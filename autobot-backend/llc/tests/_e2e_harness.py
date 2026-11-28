@@ -79,6 +79,7 @@ from llc.models.budget import LLCAgentBudget  # noqa: E402
 from llc.models.company_ceo import LLCCompanyCEO  # noqa: E402
 from llc.models.company_os_cost import CompanyOsCostEvent  # noqa: E402
 from llc.models.contact import LLCContact  # noqa: E402
+from llc.models.enums import MembershipRole  # noqa: E402
 from llc.models.goal import LLCGoal  # noqa: E402
 from llc.models.heartbeat_run import LLCHeartbeatRun  # noqa: E402
 from llc.models.label import LLCLabel, LLCWorkItemLabel  # noqa: E402
@@ -280,3 +281,28 @@ async def seed_project(session, company_id) -> str:  # noqa: ANN001
     session.add(LLCProject(id=project_id, company_id=uuid.UUID(str(company_id)), name="Project"))
     await session.flush()
     return str(project_id)
+
+
+async def grant_admin(session_factory, company_id: uuid.UUID, user_id: uuid.UUID) -> None:  # noqa: ANN001
+    """Make *user_id* an admin member of *company_id* (idempotent).
+
+    The one home of the helper eight role/tool/process test files each copied (#22157).
+    """
+    async with session_factory() as session:
+        existing = await session.execute(
+            sa.select(LLCCompanyMembership.id).where(
+                LLCCompanyMembership.company_id == company_id,
+                LLCCompanyMembership.user_id == user_id,
+            )
+        )
+        if existing.scalar_one_or_none() is not None:
+            return
+        session.add(
+            LLCCompanyMembership(
+                id=uuid.uuid4(),
+                company_id=company_id,
+                user_id=user_id,
+                role=MembershipRole.ADMIN.value,
+            )
+        )
+        await session.commit()
