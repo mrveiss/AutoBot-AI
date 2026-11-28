@@ -45,6 +45,24 @@ async def test_validation_error_is_400_with_reason_and_warning(caplog):
     assert [r.levelno for r in caplog.records if "bad_input_async" in r.getMessage()] == [logging.WARNING]
 
 
+@pytest.mark.asyncio
+async def test_client_fault_record_has_no_exc_info_and_server_fault_has_it(caplog):
+    """#22101: a client fault is one WARNING line without a traceback; a server fault keeps it."""
+    with caplog.at_level(logging.WARNING), pytest.raises(HTTPException):
+        await _async_bad_input()
+    with caplog.at_level(logging.WARNING), pytest.raises(HTTPException):
+        _sync_bad_input()
+    with caplog.at_level(logging.WARNING), pytest.raises(HTTPException):
+        await _real_fault()
+
+    client = [r for r in caplog.records if "bad_input_" in r.getMessage()]
+    server = [r for r in caplog.records if "real_fault" in r.getMessage()]
+    assert len(client) == 2 and all(r.levelno == logging.WARNING and not r.exc_info for r in client)
+    assert all("trace_id" in r.getMessage() and "code:" in r.getMessage() for r in client)
+    assert "Validation failed" in client[0].getMessage()
+    assert len(server) == 1 and server[0].levelno == logging.ERROR and server[0].exc_info
+
+
 def test_sync_validation_error_is_400():
     with pytest.raises(HTTPException) as exc:
         _sync_bad_input()

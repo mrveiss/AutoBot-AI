@@ -254,40 +254,29 @@ def _error_details(e: Exception, func_operation: str) -> Dict[str, Any]:
     return details
 
 
-def _create_api_error_response(
-    e: Exception,
-    category: ErrorCategory,
-    func_operation: str,
-    error_code_prefix: str,
-) -> APIErrorResponse:
+def _log_boundary_error(
+    e: Exception, client_fault: bool, details: Dict[str, Any], trace_id: str, error_code: str
+) -> None:
+    """The ONE place a boundary-handled exception is logged (#13740, #21998, #22101).
+
+    The exception's own type and message are logged here, where the exception is still in
+    scope, against the trace_id the client receives. A client fault is the caller's mistake:
+    one WARNING line (operation, code, trace_id, reason) and no traceback. A server fault
+    keeps its traceback at ERROR.
     """
-    Create API error response from exception.
-
-    Args:
-        e: Exception that occurred
-        category: Error category
-        func_operation: Operation name
-        error_code_prefix: Error code prefix
-
-    Returns:
-        APIErrorResponse object
-    """
-    declared = getattr(e, "error_category", None)
-    category = declared or category
-    client_fault = category in _CLIENT_FAULT_CATEGORIES
-    trace_id = f"{func_operation}_{int(time.time() * 1000)}"
-    error_code = f"{error_code_prefix}_{abs(hash(type(e).__name__)) % 10000:04d}"
-    status_code = APIErrorResponse.get_status_code_for_category(category)
-
-    # #13740: the exception's own type and message used to be interpolated into
-    # `message` and repeated in `details`, so any unhandled failure reflected
-    # internals verbatim to the caller. They are logged here — where the
-    # exception is still in scope — against the same trace_id the client
-    # receives, so a report of "trace_id X" still resolves to the real cause.
-    # A client fault (#21998) is the caller's mistake, not a server fault: WARNING.
-    (logger.warning if client_fault else logger.error)(
+    if client_fault:
+        logger.warning(
+            "Client fault in %s: %s (trace_id: %s, code: %s, reason: %s)",
+            details["operation"],
+            type(e).__name__,
+            trace_id,
+            error_code,
+            details.get("reason"),
+        )
+        return
+    logger.error(
         "Error in %s: %s: %s (trace_id: %s, code: %s)",
-        func_operation,
+        details["operation"],
         type(e).__name__,
         e,
         trace_id,
@@ -295,12 +284,30 @@ def _create_api_error_response(
         exc_info=True,
     )
 
+
+def _create_api_error_response(
+    e: Exception,
+    category: ErrorCategory,
+    func_operation: str,
+    error_code_prefix: str,
+) -> APIErrorResponse:
+    """Create the API error response from an exception, logging it once via ``_log_boundary_error``."""
+    declared = getattr(e, "error_category", None)
+    category = declared or category
+    client_fault = category in _CLIENT_FAULT_CATEGORIES
+    trace_id = f"{func_operation}_{int(time.time() * 1000)}"
+    error_code = f"{error_code_prefix}_{abs(hash(type(e).__name__)) % 10000:04d}"
+    status_code = APIErrorResponse.get_status_code_for_category(category)
+
+    details = _error_details(e, func_operation)
+    _log_boundary_error(e, client_fault, details, trace_id, error_code)
+
     return APIErrorResponse(
         category=category,
         message=APIErrorResponse.get_client_message_for_category(category),
         code=error_code,
         status_code=status_code,
-        details=_error_details(e, func_operation),
+        details=details,
         trace_id=trace_id,
     )
 
