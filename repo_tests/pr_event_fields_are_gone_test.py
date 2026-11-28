@@ -18,6 +18,8 @@ import re
 import pytest
 from repo_tests._pr_dispatch import action_files, load, strings, workflow_files
 
+from tools.lint._comment_syntax import code_lines
+
 #: pattern name -> regex over the strings a workflow evaluates or runs.
 FORBIDDEN = {
     "pull_request payload": re.compile(r"github\.event\.pull_request\b"),
@@ -34,7 +36,7 @@ FORBIDDEN = {
 
 def findings(text: str) -> list[str]:
     """The forbidden patterns in *text*, shell comment lines excluded (a comment may explain what was removed)."""
-    code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+    code = "\n".join(entry.text for entry in code_lines(text))
     return sorted(name for name, pattern in FORBIDDEN.items() if pattern.search(code))
 
 

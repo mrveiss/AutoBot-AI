@@ -64,7 +64,11 @@ def test_dropping_a_canonical_path_from_an_inline_copy_fails(tmp_path: Path) -> 
 
 
 def test_adding_to_the_canonical_set_reds_every_copy(tmp_path: Path) -> None:
-    """ "Adding a path in one place demonstrably affects all consumers": one trigger and one filter key."""
+    """ "Adding a path in one place demonstrably affects all consumers": one trigger and two filter keys.
+
+    The second key is the satellite copy of the set (satellite-paths.yml, #20825): a dispatched workflow has no
+    `on.pull_request.paths`, so ci.yml's fan-out reads that file instead.
+    """
     root = _sandbox(tmp_path)
     _edit(
         root / CANONICAL,
@@ -73,8 +77,9 @@ def test_adding_to_the_canonical_set_reds_every_copy(tmp_path: Path) -> None:
     )
     result = _run(root)
     assert result.returncode == 1, result.stdout
-    assert result.stdout.count("  FAIL   ") == 2, result.stdout
+    assert result.stdout.count("  FAIL   ") == 3, result.stdout
     assert "security_scope" in result.stdout
+    assert "satellite-paths.yml" in result.stdout
 
 
 def test_dropping_a_canonical_path_from_the_security_scope_key_fails(tmp_path: Path) -> None:

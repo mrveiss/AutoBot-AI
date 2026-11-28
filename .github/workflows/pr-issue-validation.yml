@@ -62,12 +62,6 @@ jobs:
           pr-number: ${{ inputs.pr_number }}
           head-sha: ${{ inputs.head_sha }}
           base-sha: ${{ inputs.base_sha }}
-      - name: Fail closed unless admitted to a CI slot
-        if: ${{ steps.pr.outputs.admitted != 'true' }}
-        run: |
-          echo "::error title=not admitted::this pull request is not admitted to a CI slot (no land-next label)"
-          exit 1
-
       # #20903: the repo scripts import autobot_shared, which refuses an interpreter
       # below the .python-version floor; the runner default python3 is not guaranteed to meet it.
       - name: Set up Python from .python-version
@@ -83,8 +77,15 @@ jobs:
           PR_NUMBER: ${{ steps.pr.outputs.number }}
           PR_TITLE: ${{ steps.pr.outputs.title }}
           PR_IS_FORK: ${{ steps.pr.outputs.same-repo != 'true' }}
+          PR_ADMITTED: ${{ steps.pr.outputs.admitted }}
         run: |
           set -euo pipefail
+
+          # Fails closed unless admitted to a CI slot; folded into this step so the job runs one check (#15887).
+          if [ "${PR_ADMITTED}" != 'true' ]; then
+            echo "::error title=not admitted::this pull request is not admitted to a CI slot (no land-next label)"
+            exit 1
+          fi
 
           echo "::group::PR information"
           echo "Branch: $PR_BRANCH"
@@ -234,12 +235,6 @@ jobs:
           pr-number: ${{ inputs.pr_number }}
           head-sha: ${{ inputs.head_sha }}
           base-sha: ${{ inputs.base_sha }}
-      - name: Fail closed unless admitted to a CI slot
-        if: ${{ steps.pr.outputs.admitted != 'true' }}
-        run: |
-          echo "::error title=not admitted::this pull request is not admitted to a CI slot (no land-next label)"
-          exit 1
-
       # #20903: the repo scripts import autobot_shared, which refuses an interpreter
       # below the .python-version floor; the runner default python3 is not guaranteed to meet it.
       - name: Set up Python from .python-version
@@ -253,4 +248,11 @@ jobs:
           PR_BRANCH: ${{ steps.pr.outputs.head-ref }}
           PR_TITLE: ${{ steps.pr.outputs.title }}
           PR_ACTOR: ${{ steps.pr.outputs.author }}
-        run: PR_BODY="$(cat "${PR_BODY_FILE}")" python3 scripts/check_pr_issue_batching.py
+          PR_ADMITTED: ${{ steps.pr.outputs.admitted }}
+        run: |
+          # Fails closed unless admitted to a CI slot; folded into this step so the job runs one check (#15887).
+          if [ "${PR_ADMITTED}" != 'true' ]; then
+            echo "::error title=not admitted::this pull request is not admitted to a CI slot (no land-next label)"
+            exit 1
+          fi
+          PR_BODY="$(cat "${PR_BODY_FILE}")" python3 scripts/check_pr_issue_batching.py

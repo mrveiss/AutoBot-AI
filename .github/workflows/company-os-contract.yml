@@ -18,7 +18,7 @@ name: Company OS Contract Gate
 on:
   push:
     branches: [ release, main ]
-    paths: &paths
+    paths:
       - 'autobot-backend/llc/**'
       - 'autobot-backend/api/llc/**'
       - 'autobot-backend/models/agent_org.py'

@@ -97,10 +97,11 @@ jobs:
           --health-timeout 5s
           --health-retries 10
 
+    # No `actions: write` here (#17313): this job runs the whole suite, so no test may hold a token that can cancel
+    # runs. The `pr-context` job above validates the pins and cancels a stale dispatch; this job only reads the facts.
     permissions:
       contents: read
       packages: read
-      actions: write
       pull-requests: read
     steps:
       - uses: actions/checkout@v7

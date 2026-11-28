@@ -122,6 +122,18 @@ jobs:
           # beyond that is needed (#16207).
           fetch-depth: 2
 
+      # #20825: the sweep's population floor is measured against the ratchet base (repo_tests/_reach_base.py), and a
+      # dispatched run has no merge ref, so HEAD^1 is not the base (repo_tests/_ratchet_base.py refuses it). A
+      # pull request's run names its merge base; a push or schedule run still reads HEAD^1.
+      - name: Ratchet base (#19283)
+        env:
+          EVENT_BASE: ${{ inputs.base_sha || (github.event_name == 'push' && github.event.before) || '' }}
+        run: |
+          if [ -n "${EVENT_BASE//0/}" ]; then
+            git fetch --no-tags --depth=1 origin "$EVENT_BASE"
+            echo "AUTOBOT_RATCHET_BASE_SHA=${EVENT_BASE}" >> "$GITHUB_ENV"
+          fi
+
       - uses: ./.github/actions/setup-python-ci
         with:
           cache-dependency-path: |

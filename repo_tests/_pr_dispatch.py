@@ -45,8 +45,13 @@ def load(path: Path) -> Dict[Any, Any]:
     return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
 
 
+def yml_files(directory: Path) -> List[Path]:
+    """The `.yml` files directly under *directory*, sorted. One enumeration for the three dispatch guards (#20825)."""
+    return sorted(p for p in directory.iterdir() if p.is_file() and p.suffix == ".yml")
+
+
 def workflow_files() -> List[Path]:
-    return sorted(WORKFLOWS.glob("*.yml"))
+    return yml_files(WORKFLOWS)
 
 
 def action_files() -> List[Path]:

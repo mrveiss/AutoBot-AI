@@ -21,6 +21,8 @@
 # Scrub first, same list as .claude/hooks/block-dangerous-commands_test.sh.
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
 unset GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+# #20825: the suite itself runs under a dispatched CI run; every case names the event it means (below) instead of inheriting it.
+unset GITHUB_EVENT_NAME
 
 set -uo pipefail
 

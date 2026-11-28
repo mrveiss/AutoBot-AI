@@ -86,6 +86,10 @@ jobs:
     # diff again.
     timeout-minutes: 180
 
+    # #20825: a dispatched run tests a branch head, so check-pre-commit-hook-pr.sh needs the validated merge base
+    # named for every step that calls it (it refuses to guess from HEAD^1).
+    env:
+      BASE_SHA: ${{ inputs.base_sha || github.event.merge_group.base_sha }}
     steps:
     - name: Checkout code
       uses: actions/checkout@v7

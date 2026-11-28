@@ -21,7 +21,7 @@ name: SLM Migration Gate
 on:
   push:
     branches: [ release, main ]
-    paths: &paths
+    paths:
       - 'autobot-slm-backend/migrations/**'
       - 'autobot-slm-backend/models/database.py'
       - 'autobot-slm-backend/user_management/models/**'

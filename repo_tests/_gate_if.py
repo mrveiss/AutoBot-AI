@@ -1,3 +1,5 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
 """One reading of a ci.yml gate's `if:` (#20825).
 
 A required-context gate is exactly `always()`: ci.yml has no `pull_request` trigger any more, so no event

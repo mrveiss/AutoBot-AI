@@ -98,7 +98,6 @@ jobs:
       base_ref: ${{ steps.pr.outputs.base-ref }}
       head_ref: ${{ steps.pr.outputs.head-ref }}
       same_repo: ${{ steps.pr.outputs.same-repo }}
-      author: ${{ steps.pr.outputs.author }}
       draft: ${{ steps.pr.outputs.draft }}
       admitted: ${{ steps.pr.outputs.admitted }}
       # trusted (#20825, defence in depth): the head may run secret-bearing and self-hosted jobs. A same-repository
@@ -341,7 +340,9 @@ jobs:
   # A satellite is advisory: this job being red never changes a required context.
   fan-out:
     name: Dispatch the advisory workflows
-    needs: changes
+    # Staged behind the short check like every job that starts from detection (#20552): a pull request that fails it
+    # starts no satellite run.
+    needs: [changes, short-check]
     if: ${{ needs.changes.outputs.is_pr == 'true' && needs.changes.outputs.ready == 'true' && needs.changes.outputs.trusted == 'true' && needs.changes.outputs.draft != 'true' && needs.changes.outputs.satellites != '[]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
