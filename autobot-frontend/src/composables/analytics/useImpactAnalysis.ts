@@ -20,6 +20,7 @@
 
 import { computed, ref } from 'vue'
 
+import i18n from '@/i18n'
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { sourceIdInUrl } from '@/utils/sourceIdInUrl'
@@ -78,14 +79,14 @@ export function useImpactAnalysis({ withSourceId }: UseImpactAnalysisOptions) {
   async function analyze(nodeId: string, maxDepth?: number): Promise<void> {
     const id = nodeId.trim()
     if (!id) {
-      error.value = 'A node id is required.'
+      error.value = i18n.global.t('analytics.codebase.impact.needsNodeId')
       return
     }
 
     // The route requires the code source (#21010); the view's scoper holds the selection.
     const sourceId = sourceIdInUrl(withSourceId('/'))
     if (!sourceId) {
-      error.value = 'Select a code source first.'
+      error.value = i18n.global.t('analytics.codebase.impact.needsSource')
       return
     }
 
