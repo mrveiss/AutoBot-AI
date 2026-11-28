@@ -46,6 +46,7 @@ from importlib.util import module_from_spec, spec_from_file_location
 
 _scim_spec = spec_from_file_location("api.scim", _SLM_BACKEND / "api" / "scim.py")
 _scim_mod = module_from_spec(_scim_spec)
+_PROVISIONING_MODULE = "user_management.services.scim_provisioning"
 
 
 def _load_scim_module():
@@ -101,7 +102,9 @@ def _load_scim_module():
     sys.modules.update(stubs)
     try:
         _scim_spec.loader.exec_module(_scim_mod)
+        _scim_mod._provisioning = sys.modules[_PROVISIONING_MODULE]
     finally:
+        sys.modules.pop(_PROVISIONING_MODULE, None)  # first imported under the stubs: never leave it cached
         # Shared modules first imported under the stubs hold the stubbed ``fastapi`` (a mock HTTPException):
         # left cached, a later real user of them (the last-platform-admin guard, #21018) raises a mock.
         for key in [k for k in sys.modules if k not in before and k.startswith("autobot_shared.")]:
@@ -372,11 +375,11 @@ class TestScimReservedUsername:
 
         fields = _scim._extract_scim_user_fields({"userName": name})
         with (
-            patch.object(_scim, "HTTPException", _HTTP),
-            patch.object(_scim, "UserService", return_value=self._svc()),
+            patch.object(_scim._provisioning, "HTTPException", _HTTP),
+            patch.object(_scim._provisioning, "UserService", return_value=self._svc()),
         ):
             with pytest.raises(_HTTP) as err:
-                await _scim._provision_user(AsyncMock(), fields)
+                await _scim.provision_user(AsyncMock(), fields)
         assert err.value.status_code == 400
         assert err.value.detail["scimType"] == "invalidValue"
 
@@ -385,10 +388,10 @@ class TestScimReservedUsername:
     async def test_idp_style_names_are_still_accepted(self, name):
         fields = _scim._extract_scim_user_fields({"userName": name})
         with (
-            patch.object(_scim, "UserService", return_value=self._svc()),
-            patch.object(_scim, "_commit_new_user", AsyncMock()),
+            patch.object(_scim._provisioning, "UserService", return_value=self._svc()),
+            patch.object(_scim._provisioning, "commit_new_user", AsyncMock()),
         ):
-            user = await _scim._provision_user(AsyncMock(), fields)
+            user = await _scim.provision_user(AsyncMock(), fields)
         assert user.username == "alice"
 
 

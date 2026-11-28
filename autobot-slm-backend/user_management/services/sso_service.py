@@ -645,6 +645,7 @@ class SSOService(BaseService):
 
     async def _create_sso_user(self, provider: SSOProvider, user_data: dict[str, Any]) -> User:
         """Create new user from SSO authentication."""
+        _refuse_if(account_policy.reserved_username_refusal(user_data))
         user = User(
             email=user_data["email"],
             username=user_data["username"],
@@ -759,8 +760,7 @@ class SSOService(BaseService):
         """Link an existing account by email only under the policy; otherwise JIT-provision."""
         if not provider.allow_user_creation:
             raise SSOAuthenticationError("User not found and auto-provisioning is disabled")
-        email = user_data.get("email")
-        if not email:
+        if not (email := user_data.get("email")):
             raise SSOAuthenticationError("Email not provided by SSO provider")
         user = await self._find_user_by_email(email)
         _refuse_if(account_policy.email_link_refusal(provider, user_data, user) if user else None)

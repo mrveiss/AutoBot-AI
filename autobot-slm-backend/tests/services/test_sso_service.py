@@ -1255,3 +1255,38 @@ class TestCompleteLoginReturnsTuple:
         user, pid = result
         assert user is fake_user
         assert pid == _PROVIDER_ID
+
+
+class TestJitProvisioningRefusesReservedUsernames:
+    """A JIT-provisioned SSO user obeys the same reserved-name rule as every other writer (#22420)."""
+
+    def _service(self) -> tuple[SSOService, MagicMock]:
+        session = MagicMock()
+        session.add = MagicMock()
+        session.flush = AsyncMock()
+        service = SSOService(session=session)
+        service._find_user_by_email = AsyncMock(return_value=None)  # type: ignore[assignment]
+        service._create_sso_link = AsyncMock()  # type: ignore[assignment]
+        return service, session
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("name", ["default", "DEFAULT"])
+    async def test_a_reserved_idp_username_is_refused_with_no_rows_written(self, name):
+        service, session = self._service()
+        provider = _make_full_provider({}, uuid.uuid4())
+        with pytest.raises(SSOAuthenticationError, match="reserved"):
+            await service._link_or_create_user(provider, "ext", {"email": "a@b.com", "username": name})
+        session.add.assert_not_called()
+        service._create_sso_link.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_an_idp_style_username_is_provisioned(self):
+        service, session = self._service()
+        provider = _make_full_provider({}, uuid.uuid4())
+        with patch.object(_sso_mod, "User") as user_cls:
+            user = await service._link_or_create_user(
+                provider, "ext", {"email": "user@corp.com", "username": "user@corp.com"}
+            )
+        assert user is user_cls.return_value
+        session.add.assert_called_once()
+        service._create_sso_link.assert_awaited_once()

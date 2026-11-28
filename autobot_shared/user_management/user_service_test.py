@@ -15,10 +15,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from autobot_shared.user_management import user_service_lifecycle
+from autobot_shared.user_management import user_service, user_service_lifecycle
 from autobot_shared.user_management.base_service import TenantContext
 from autobot_shared.user_management.models.audit import IdentityAuditAction
-from autobot_shared.user_management import user_service
 from autobot_shared.user_management.user_service import UserService
 from autobot_shared.user_management.user_service_errors import (
     DuplicateUserError,
@@ -114,6 +113,17 @@ async def test_create_user_refuses_a_reserved_username(name):
 async def test_update_user_refuses_renaming_to_a_reserved_username():
     with pytest.raises(ReservedUsernameError):
         await _service().update_user(uuid.uuid4(), username="Default")
+
+
+@pytest.mark.asyncio
+async def test_update_user_does_not_refuse_a_legacy_user_echoing_its_own_reserved_name():
+    svc = _service()
+    svc.get_user.return_value.username = "default"
+    svc._update_unique_field = AsyncMock()
+    svc._update_optional_profile_fields = MagicMock()
+    svc._finalize_user_update = AsyncMock()
+    await svc.update_user(uuid.uuid4(), username="Default", display_name="Legacy")
+    svc._finalize_user_update.assert_awaited_once()
 
 
 @pytest.mark.asyncio
