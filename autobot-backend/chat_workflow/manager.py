@@ -3265,7 +3265,7 @@ before summarizing.
             if context.get("model"):
                 session.metadata["model_override"] = str(context["model"])
 
-        lightweight_mode = decide_lightweight_mode([{"role": "user", "content": message}])  # MVA-1992, GH#9050
+        lightweight_mode = await decide_lightweight_mode([{"role": "user", "content": message}])  # MVA-1992, GH#9050
 
         llm_params = await self._prepare_llm_request_params(
             session, message, use_knowledge=use_knowledge, language=language, lightweight_mode=lightweight_mode
