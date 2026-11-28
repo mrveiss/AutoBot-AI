@@ -16,11 +16,14 @@ the SQL are faked, and the "table" the team lookup reads is changed by the delet
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+import pytest_asyncio
 from cachetools import TTLCache
+from sqlalchemy import select
 
 from autobot_shared import membership_epoch
 from autobot_shared.db_session import POST_COMMIT_CALLBACKS, PostCommitCallbackError, _run_post_commit_callbacks
@@ -205,6 +208,24 @@ async def test_a_deactivated_or_soft_deleted_user_loses_the_team_on_every_worker
 
 
 @pytest.mark.asyncio
+async def test_a_reactivated_user_regains_the_team_on_every_worker(redis_db):
+    """#20443: reactivation bumps the epoch too, so a worker that cached "no teams" resolves again."""
+    table = {"teams": []}  # the lookup hides the inactive user
+    workers = [TTLCache(maxsize=16, ttl=3600), TTLCache(maxsize=16, ttl=3600)]
+    for worker in workers:
+        assert await _read(worker, table) == []
+    session = _session(table)
+    service = _user_service(session)
+    await service.activate_user(USER_U)
+    assert redis_db.tokens == {}, "nothing is written before the commit"
+    table["teams"] = [TEAM_T]  # what the lookup now answers for the live user
+    await _run_post_commit_callbacks(session)
+    for worker in workers:
+        assert await _read(worker, table) == [str(TEAM_T)]
+    assert set(redis_db.tokens) == {membership_epoch.membership_epoch_key(ORG_1)}
+
+
+@pytest.mark.asyncio
 async def test_a_soft_deleted_or_deactivated_organisation_drops_its_cached_teams_on_every_worker(redis_db):
     for change in ("deactivate", "soft_delete"):
         redis_db.tokens.clear()
@@ -242,3 +263,47 @@ async def test_the_team_lookup_asks_for_a_live_user_and_a_live_organisation():
         "organizations.deleted_at IS NULL",
     ):
         assert clause in sql or clause.replace("IS true", "= true") in sql, clause
+
+
+_DELETED = datetime(2026, 1, 1, tzinfo=timezone.utc)
+#: tag -> (organisation columns, user columns); only the first standing is live.
+_STANDINGS = [
+    ("live", {}, {}),
+    ("inactive_user", {}, {"is_active": False}),
+    ("deleted_user", {}, {"deleted_at": _DELETED}),
+    ("inactive_org", {"is_active": False}, {}),
+    ("deleted_org", {"deleted_at": _DELETED}, {}),
+]
+
+
+@pytest_asyncio.fixture
+async def team_rows():
+    """A real in-memory database holding one team per (user, organisation) standing (#20443)."""
+    from tests.helpers._sqlite_test_engine import real_savepoint_session_factory  # noqa: PLC0415
+    from user_management.models import Organization, Team, TeamMembership, User  # noqa: PLC0415
+
+    tables = [m.__table__ for m in (Organization, User, Team, TeamMembership)]
+    async for factory in real_savepoint_session_factory(tables):
+        async with factory() as session:
+            for tag, org_state, user_state in _STANDINGS:
+                org = Organization(id=uuid.uuid4(), name=tag, slug=tag, **org_state)
+                user = User(id=uuid.uuid4(), email=f"{tag}@example.test", username=tag, org_id=org.id, **user_state)
+                team = Team(id=uuid.uuid4(), org_id=org.id, name=tag)
+                session.add_all([org, user, team])
+                await session.flush()
+                session.add(TeamMembership(team_id=team.id, user_id=user.id, role="member"))
+            await session.commit()
+            yield session
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tag, teams", [(t, 1 if t == "live" else 0) for t, _o, _u in _STANDINGS])
+async def test_the_team_lookup_returns_a_team_only_for_a_live_user_in_a_live_organisation(team_rows, tag, teams):
+    """#20443: the real query over real rows; a team's org_id is NOT NULL (``TenantMixin``), so no org-less team exists."""
+    from user_management.models import User  # noqa: PLC0415
+
+    from autobot_shared.user_management.team_service import TeamService  # noqa: PLC0415
+
+    user_id = (await team_rows.execute(select(User.id).where(User.username == tag))).scalar_one()
+    found = await TeamService(team_rows, TenantContext(org_id=None)).get_user_teams(user_id)
+    assert [t.name for t in found] == ([tag] * teams)
