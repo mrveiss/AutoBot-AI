@@ -25,6 +25,7 @@ RBAC that MCPDispatcher's single shared permission cannot express.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -275,6 +276,7 @@ class MCPExternalBridge:
     ) -> ExternalToolCallResult:
         """Call the external tool, then record its outcome (a follow-up to the required pre-call record)."""
         from services.audit.outcome import ERROR, SUCCESS, record_control_outcome  # noqa: PLC0415
+
         MCPClient = _get_mcp_client_class()
         try:
             async with MCPClient(
@@ -284,6 +286,9 @@ class MCPExternalBridge:
                 resource_policy=entry.resource_policy,
             ) as client:
                 result = await client.call_tool(entry.original_name, arguments)
+        except asyncio.CancelledError:
+            await record_control_outcome(attempt, ERROR, "CancelledError", {"error": "cancelled"})
+            raise
         except Exception as exc:  # noqa: BLE001
             logger.warning("mcp_external_bridge.call_tool error tool=%s: %s", name, exc)
             await record_control_outcome(attempt, ERROR, type(exc).__name__, {"error": str(exc)})

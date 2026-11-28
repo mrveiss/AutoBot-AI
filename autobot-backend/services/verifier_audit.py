@@ -36,7 +36,8 @@ def count_verifier_timeout(result: Any) -> bool:
 
 
 async def audit_verifier_degraded(result: Any, session_id: str | None = None, user_id: Any = None) -> bool:
-    """Record ``verifier.degraded`` when *result* carries a degradation; True when an event was written.
+    """Record ``verifier.degraded`` when *result* carries a degradation; True once the attempt row is written
+    (the outcome write's result is not the answer).
 
     *user_id* is the server-verified user when the caller has one in scope; the session id is kept either way.
     The row goes through ``services.audit.outcome`` as an attempt and its outcome (#22130). The verifier fails open
@@ -65,4 +66,8 @@ async def audit_verifier_degraded(result: Any, session_id: str | None = None, us
     if attempt is None:  # the verifier fails open by owner decision: an unwritable row never stops the action
         logger.warning("verifier.degraded audit event not written (tool=%s)", result.tool_name)
         return False
-    return await record_control_outcome(attempt, SUCCESS)
+    # An observation has no failing outcome: the helper's vocabulary is success/failed/denied/error and ``success``
+    # is the one that means "the record was completed". A missing outcome row is logged by the helper and does not
+    # change the answer, which is whether the attempt row (the event itself) was written.
+    await record_control_outcome(attempt, SUCCESS)
+    return True

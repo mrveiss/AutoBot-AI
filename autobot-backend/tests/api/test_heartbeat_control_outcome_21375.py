@@ -19,6 +19,7 @@ from models.heartbeat import HeartbeatStatus
 from services.audit import audit as audit_store
 from services.audit.outcome import OUTCOME_MISSING_MARKER
 from services.heartbeat_scheduler import _get_or_create_state
+from tests.helpers.audit_double import AuditDouble
 
 CALLER = {"id": "principal-7", "username": "alice", "role": "admin"}
 SCOPE = AgentScope(company_id=None, platform_admin=True)
@@ -41,13 +42,9 @@ def _state(route: str):
 
 @pytest.fixture
 def harness(monkeypatch):
-    rows: list = []
-
-    async def _record(event):
-        rows.append(SimpleNamespace(id=event.id, action=event.action, outcome=event.outcome, meta=event.metadata))
-        return True
-
-    monkeypatch.setattr(audit_store, "record_committed", _record)
+    audit = AuditDouble()
+    rows = audit.events
+    monkeypatch.setattr(audit_store, "record_committed", audit.record)
     monkeypatch.setattr(heartbeat, "_state_to_response", lambda state, *a: state)
     monkeypatch.setattr(heartbeat, "_paused_by_name", AsyncMock(return_value=None))
     session = MagicMock(commit=AsyncMock(), refresh=AsyncMock(), rollback=AsyncMock())
@@ -60,7 +57,7 @@ def harness(monkeypatch):
         handler = getattr(heartbeat, f"{route}_agent")
         return await handler("a1", BODIES[route](), session, scheduler, SCOPE, CALLER)
 
-    return SimpleNamespace(rows=rows, session=session, scheduler=scheduler, get_state=get_state, call=call)
+    return SimpleNamespace(audit=audit, rows=rows, session=session, scheduler=scheduler, get_state=get_state, call=call)
 
 
 def _outcomes(harness) -> list[str]:
@@ -72,7 +69,7 @@ def _outcomes(harness) -> list[str]:
 async def test_success_leaves_an_attempt_and_a_linked_success_row(harness, route):
     await harness.call(route, _state(route))
     assert _outcomes(harness) == ["attempted", "success"]
-    assert harness.rows[1].meta["attempt_id"] == harness.rows[0].id
+    assert harness.rows[1].metadata["attempt_id"] == harness.rows[0].id
     assert harness.rows[1].id != harness.rows[0].id
 
 
@@ -84,7 +81,7 @@ async def test_a_failed_state_commit_leaves_a_failed_row_not_a_success(harness, 
         await harness.call(route, _state(route))
     assert exc.value.status_code == 500
     assert _outcomes(harness) == ["attempted", "failed"]
-    assert harness.rows[1].meta["failure"] == "ConnectionError"
+    assert harness.rows[1].metadata["failure"] == "ConnectionError"
     harness.session.rollback.assert_awaited_once()
     harness.scheduler.disable_agent.assert_not_called()
     harness.scheduler.enable_agent.assert_not_called()
@@ -105,7 +102,7 @@ async def test_a_scheduler_failure_is_surfaced_and_the_row_is_restored(harness, 
     assert restored.pop("control_id") not in (None, before.pop("control_id"))
     assert restored == before  # the row matches the loop, which did not change
     assert _outcomes(harness) == ["attempted", "failed"]
-    assert harness.rows[1].meta["failure"] == "RuntimeError"
+    assert harness.rows[1].metadata["failure"] == "RuntimeError"
 
 
 @pytest.mark.asyncio
@@ -115,7 +112,7 @@ async def test_a_failed_restore_is_recorded_as_a_reconcile_failure(harness):
     with pytest.raises(HTTPException) as exc:
         await harness.call("pause", _state("pause"))
     assert exc.value.status_code == 503
-    assert harness.rows[-1].meta["failure"] == RECONCILE_FAILED
+    assert harness.rows[-1].metadata["failure"] == RECONCILE_FAILED
     harness.session.rollback.assert_awaited_once()
 
 
@@ -136,7 +133,7 @@ async def test_a_failed_scheduler_call_does_not_overwrite_a_newer_control(harnes
         await harness.call("pause", state)
     assert exc.value.status_code == 503
     assert (state.status, state.paused_by) == (HeartbeatStatus.TERMINATED.value, "principal-9")
-    assert harness.rows[-1].meta["failure"] == SUPERSEDED
+    assert harness.rows[-1].metadata["failure"] == SUPERSEDED
     assert calls[-1] == {"with_for_update": True}  # the restore re-takes the row lock
     harness.session.rollback.assert_awaited_once()  # the lock is released without writing
 
@@ -159,7 +156,7 @@ async def test_a_newer_identical_control_is_not_overwritten(harness):
         "principal-7",
         "newer-control",
     )
-    assert harness.rows[-1].meta["failure"] == SUPERSEDED
+    assert harness.rows[-1].metadata["failure"] == SUPERSEDED
 
 
 @pytest.mark.asyncio
@@ -177,16 +174,12 @@ async def test_a_failed_re_lock_still_records_the_reconcile_failure(harness):
     with pytest.raises(HTTPException) as exc:
         await harness.call("pause", state)
     assert exc.value.status_code == 503
-    assert harness.rows[-1].meta["failure"] == RECONCILE_FAILED
+    assert harness.rows[-1].metadata["failure"] == RECONCILE_FAILED
 
 
 @pytest.mark.asyncio
 async def test_a_missing_outcome_row_is_logged_with_a_findable_marker(harness, monkeypatch, caplog):
-    async def _only_the_attempt(event):
-        harness.rows.append(event)
-        return event.outcome == "attempted"
-
-    monkeypatch.setattr(audit_store, "record_committed", _only_the_attempt)
+    harness.audit.written = lambda event: event.outcome == "attempted"
     await harness.call("pause", _state("pause"))
     (line,) = [r.getMessage() for r in caplog.records if OUTCOME_MISSING_MARKER in r.getMessage()]
     attempt = harness.rows[0]

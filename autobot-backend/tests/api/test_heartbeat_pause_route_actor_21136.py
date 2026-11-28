@@ -16,6 +16,7 @@ from api import heartbeat, heartbeat_scope
 from api.schemas_heartbeat import HeartbeatConfigResponse
 from models.heartbeat import HeartbeatStatus
 from services.audit import audit as audit_store
+from tests.helpers.audit_double import AuditDouble
 
 _BASE = "/api/heartbeat/a1"
 _CALLER = {"id": "principal-7", "username": "alice", "role": "admin"}
@@ -61,18 +62,14 @@ def harness(real_auth_middleware, monkeypatch):
     )
     monkeypatch.setattr(real_auth_middleware, "get_auth_middleware", lambda: middleware)
 
-    audits: list = []
-
-    async def _record(event):
-        audits.append(event.actor_id)
-        return True
+    audit = AuditDouble()
 
     state = _state()
     session = MagicMock(commit=AsyncMock(), refresh=AsyncMock())
     scheduler = MagicMock(disable_agent=AsyncMock(), enable_agent=AsyncMock())
     get_state = AsyncMock(return_value=state)
     names = AsyncMock(return_value=None)
-    monkeypatch.setattr(audit_store, "record_committed", _record)
+    monkeypatch.setattr(audit_store, "record_committed", audit.record)
     monkeypatch.setattr(heartbeat, "_get_or_create_state", get_state)
     monkeypatch.setattr(heartbeat, "_paused_by_name", names)
     app = FastAPI()
@@ -88,7 +85,7 @@ def harness(real_auth_middleware, monkeypatch):
         client=TestClient(app),
         identity=identity,
         state=state,
-        audits=audits,
+        audit=audit,
         session=session,
         scheduler=scheduler,
         get_state=get_state,
@@ -103,7 +100,7 @@ def test_pause_ignores_forged_body_actor(harness) -> None:
     # Fails if the route used the body: the state write would carry "system:forged".
     assert harness.state.paused_by == "principal-7"
     # Fails if either audit row (attempted, then success) named the body's value.
-    assert harness.audits == ["principal-7", "principal-7"]
+    assert [e.actor_id for e in harness.audit.events] == ["principal-7", "principal-7"]
     body = HeartbeatConfigResponse.model_validate(response.json())
     assert (body.agent_id, body.status, body.paused_reason) == ("a1", HeartbeatStatus.PAUSED.value, "r")
     assert body.paused_by == "principal-7"
@@ -126,7 +123,7 @@ def test_an_anonymous_caller_is_refused_and_nothing_is_written(harness, action: 
     response = harness.client.post(f"{_BASE}/{action}", json=payload)
 
     assert response.status_code == 401
-    assert harness.audits == []
+    assert [e.actor_id for e in harness.audit.events] == []
     harness.get_state.assert_not_awaited()
     harness.session.commit.assert_not_awaited()
     harness.scheduler.disable_agent.assert_not_awaited()

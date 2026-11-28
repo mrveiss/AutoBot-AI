@@ -173,7 +173,9 @@ async def _audit(
     result: AuditResult,
     **details: object,
 ) -> bool:
-    """A row with no attempt before it (a refusal, a nothing-to-do run); the pair goes through ``record_control_attempt``.
+    """A row with no attempt before it (a refusal, a nothing-to-do run).
+
+    The pair goes through ``record_control_attempt``.
 
     Whether the entry was written. Durable, as an entry about a removal must not be lost (#17038).
     """
@@ -220,7 +222,8 @@ async def _remove_audited(attempt: "AuditEvent", plan: CleanupPlan, root: Path) 
     try:
         return await asyncio.to_thread(_remove_env_copies, plan, root)
     except (OSError, ValueError) as exc:
-        await record_control_outcome(attempt, FAILED, type(exc).__name__, {"phase": "failure", "error": type(exc).__name__})
+        error = type(exc).__name__
+        await record_control_outcome(attempt, FAILED, error, {"phase": "failure", "error": error})
         raise
 
 

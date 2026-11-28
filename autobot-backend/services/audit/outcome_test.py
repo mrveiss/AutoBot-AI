@@ -6,9 +6,9 @@
 
 An audit-first control records ``attempted``, changes state, then records the outcome linked to it. That pair has ONE
 implementation, ``services/audit/outcome.py``. A backend module may name the ``attempted`` result only as an argument
-of ``audit_secret_op`` (the route adapter onto that helper), ``record_audit_attempt`` or ``record_control_attempt``; any other
-call that carries it (``audit_log``, ``record``, ``AuditEvent``, ``replace(..., outcome="attempted")``, a private
-``_audit``) is a second mechanism and fails here.
+of ``audit_secret_op`` (the route adapter onto that helper), ``record_audit_attempt`` or
+``record_control_attempt``; any other call that carries it (``audit_log``, ``record``, ``AuditEvent``,
+``replace(..., outcome="attempted")``, a private ``_audit``) is a second mechanism and fails here.
 
 Boundary: this reads EVERY non-test module under the backend (routes, services, security, subpackages), except the
 implementation itself. A module still on its own writer is listed in ``_UNMIGRATED`` with the reason; the entry is
@@ -52,14 +52,14 @@ def unshared_attempts(source: str) -> list[int]:
     ]
 
 
-def _backend_modules() -> list[Path]:
-    """Every non-test backend module except the helper's own implementation."""
+def _backend_modules(root: Path = BACKEND_DIR) -> list[Path]:
+    """Every non-test module under *root* (default: the backend) except the helper's own implementation."""
     return [
         p
-        for p in sorted(BACKEND_DIR.rglob("*.py"))
+        for p in sorted(root.rglob("*.py"))
         if not is_test_filename(p.name, include_js=False)
-        and not _SKIPPED_PARTS & set(p.relative_to(BACKEND_DIR).parts)
-        and p.relative_to(BACKEND_DIR).as_posix() != _IMPLEMENTATION
+        and not _SKIPPED_PARTS & set(p.relative_to(root).parts)
+        and p.relative_to(root).as_posix() != _IMPLEMENTATION
     ]
 
 
@@ -67,9 +67,15 @@ def _relative(path: Path) -> str:
     return path.relative_to(BACKEND_DIR).as_posix()
 
 
+#: Read off the tree on 2026-11-28 (non-test ``*.py`` under the backend, minus the skipped directories): about 3170.
+#: The floor is that count less a margin of about 5%, so ordinary churn never trips it but a walk that lost a
+#: top-level package (hundreds of modules) does.
+_MODULE_FLOOR = 3000
+
+
 def test_every_attempted_row_of_a_backend_module_goes_through_the_shared_helper() -> None:
     modules = _backend_modules()
-    assert len(modules) > 500, "the scan found too few backend modules: the guard would pass vacuously"
+    assert len(modules) > _MODULE_FLOOR, "the scan found too few backend modules: the guard would pass vacuously"
     found = {_relative(p): lines for p in modules if (lines := unshared_attempts(p.read_text(encoding="utf-8")))}
     found = {path: lines for path, lines in found.items() if path not in _UNMIGRATED}
     assert found == {}, f"modules writing an attempted row outside services/audit/outcome.py: {found}"
@@ -123,7 +129,8 @@ def test_planted_second_mechanisms_are_caught() -> None:
 
 
 def test_a_planted_private_writer_in_a_service_module_fails_the_scan(tmp_path: Path) -> None:
-    """Positive control on the scan itself: a service-shaped module with its own attempt writer is reported."""
+    """Positive control through the real directory walk: a service-shaped module with its own attempt writer, in a
+    tree the scan is pointed at, is listed and reported; a planted test file beside it is not."""
     planted = tmp_path / "services" / "planted_action.py"
     planted.parent.mkdir()
     planted.write_text(
@@ -131,7 +138,14 @@ def test_a_planted_private_writer_in_a_service_module_fails_the_scan(tmp_path: P
         "async def run(approval):\n    await _audit(approval, 'attempted')\n",
         encoding="utf-8",
     )
-    assert unshared_attempts(planted.read_text(encoding="utf-8")) == [5]
+    (tmp_path / "services" / "planted_action_test.py").write_text("await _audit(1, 'attempted')\n", encoding="utf-8")
+    modules = _backend_modules(tmp_path)
+    assert modules == [planted]
+    assert unshared_attempts(modules[0].read_text(encoding="utf-8")) == [5]
+
+
+def test_the_real_listing_contains_a_known_service_module() -> None:
+    assert BACKEND_DIR / "services" / "install_cleanup_actions.py" in _backend_modules()
 
 
 def test_the_secrets_route_names_attempted_only_where_the_guard_allows() -> None:
@@ -170,7 +184,9 @@ async def test_record_attempt_writes_the_attempted_row_and_record_outcome_links_
 
     audit = AuditDouble()
     with audit.patch():
-        attempt = await record_control_attempt("session.owner_assign", user_id="alice", resource="s1", details={"stage": "a"})
+        attempt = await record_control_attempt(
+            "session.owner_assign", user_id="alice", resource="s1", details={"stage": "a"}
+        )
         assert attempt is not None and await record_control_outcome(attempt, SUCCESS, details={"stage": "b"})
     assert audit.results == ["attempted", "success"]
     assert audit.events[1].metadata["attempt_id"] == attempt.id and audit.events[1].id != attempt.id

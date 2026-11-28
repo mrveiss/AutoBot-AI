@@ -23,6 +23,7 @@ shape. ``run_audited_delete`` takes the action and a ``details`` shaper instead.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
@@ -129,10 +130,12 @@ async def run_audited_delete(
     failure: Callable[[BaseException], dict],
     completion: Callable[[Any], dict],
     details: Callable[[dict], dict] = lambda fields: fields,
+    cancelled: Callable[[BaseException], dict] | None = None,
 ) -> Any:
     """Intent entry, then the delete, then the outcome entry; returns what *delete* returned.
 
     *details* turns one row's fields into its full details (the decision fields the action adds to every row).
+    *cancelled*, when given, makes a cancelled delete leave a ``failed`` outcome linked to the attempt (#22410).
     """
     attempt = await record_control_attempt(
         action.value,
@@ -147,6 +150,19 @@ async def run_audited_delete(
     except Exception as exc:
         await record_control_outcome(attempt, FAILED, type(exc).__name__, details({**failure(exc), "phase": "failure"}))
         raise
+    except asyncio.CancelledError as exc:
+        if cancelled is not None:
+            await _record_cancelled(attempt, approval, exc, details(cancelled(exc)))
+        raise
     if not await record_control_outcome(attempt, SUCCESS, details=details({**completion(done), "phase": "completion"})):
         raise RuntimeError(f"{what} for approval {approval.id} ran but its audit record could not be written")
     return done
+
+
+async def _record_cancelled(attempt: Any, approval: "Approval", exc: BaseException, fields: dict) -> None:
+    """Write the cancelled delete's ``failed`` outcome, linked to *attempt*; shielded so a second cancellation
+    cannot drop it (the inner write still completes)."""
+    try:
+        await asyncio.shield(record_control_outcome(attempt, FAILED, type(exc).__name__, fields))
+    except asyncio.CancelledError:
+        logger.warning("cancelled again while writing the outcome for approval %s", approval.id)

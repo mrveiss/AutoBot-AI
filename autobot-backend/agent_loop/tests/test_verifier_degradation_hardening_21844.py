@@ -110,6 +110,15 @@ async def test_an_unwritable_attempt_is_reported_false_and_never_raised_the_veri
     assert audit.results == ["attempted"]  # no outcome row for an attempt that was never written
 
 
+@pytest.mark.asyncio
+async def test_a_written_attempt_is_reported_true_even_when_its_outcome_row_is_not():
+    result = VerifierResult(VerifierVerdict.SKIP, 0.0, "x", "bash", degradation=VerifierDegradation.TIMEOUT)
+    audit = AuditDouble(lambda event: event.outcome == "attempted")
+    with audit.patch():
+        assert await audit_verifier_degraded(result, "task-1") is True
+    assert audit.results == ["attempted", "success"]
+
+
 def test_an_empty_verifier_model_resolves_to_the_light_processing_model(monkeypatch) -> None:
     from autobot_shared.ssot_config import config
 
