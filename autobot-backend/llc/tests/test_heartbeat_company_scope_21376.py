@@ -120,7 +120,13 @@ def harness(session_factory, monkeypatch):  # noqa: ANN001
     monkeypatch.setattr(heartbeat, "_get_or_create_state", get_state)
     monkeypatch.setattr(heartbeat, "_find_state", find_state)
     monkeypatch.setattr(heartbeat, "_paused_by_name", names)
-    scheduler = MagicMock(disable_agent=AsyncMock(), enable_agent=AsyncMock())
+    scheduler = MagicMock(
+        disable_agent=AsyncMock(),
+        enable_agent=AsyncMock(),
+        wakeup=AsyncMock(),
+        _should_skip_heartbeat=AsyncMock(return_value=False),
+        _run_once=MagicMock(),
+    )
     app = FastAPI()
     app.include_router(heartbeat.router, prefix="/api/heartbeat")
     app.dependency_overrides[heartbeat.get_current_user] = lambda: caller["user"]
@@ -149,6 +155,40 @@ _WRITES = [
     pytest.param("error", {"error_detail": "d"}, id="error"),
     pytest.param("recover", {}, id="recover"),
 ]
+
+
+# The seven routes #22091 found untested: (method, path suffix, JSON body). A drop of the scope dependency from any
+# one of them must fail here.
+_RUN_ID = uuid.uuid4()
+_OTHER_ROUTES = [
+    pytest.param("put", "config", {"heartbeat_enabled": True}, id="put-config"),
+    pytest.param("patch", "session", {"session_params": {"k": "v"}}, id="patch-session"),
+    pytest.param("get", "runs", None, id="get-runs"),
+    pytest.param("get", f"runs/{_RUN_ID}", None, id="get-run"),
+    pytest.param("get", "wakeup", None, id="get-wakeup"),
+    pytest.param("post", "wakeup", {"priority": 0, "reason": "r"}, id="post-wakeup"),
+    pytest.param("post", "trigger", None, id="post-trigger"),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("method", "suffix", "payload"), _OTHER_ROUTES)
+async def test_cross_company_route_is_404_with_no_state_or_scheduler_touch(
+    harness, session_factory, method, suffix, payload  # noqa: ANN001
+):
+    admin_a, _member = await _seed(session_factory)
+    _as(harness, admin_a)  # an admin of company A is still a stranger to company B's agent
+    kwargs = {} if payload is None else {"json": payload}
+    response = getattr(harness.client, method)(f"/api/heartbeat/agent-b/{suffix}", **kwargs)
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Agent not found"
+    harness.get_state.assert_not_awaited()
+    harness.find_state.assert_not_awaited()
+    assert harness.audits == []
+    assert harness.states == {}
+    for call in ("disable_agent", "enable_agent", "wakeup", "_should_skip_heartbeat"):
+        getattr(harness.scheduler, call).assert_not_awaited()
+    harness.scheduler._run_once.assert_not_called()
 
 
 @pytest.mark.asyncio
