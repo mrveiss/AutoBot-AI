@@ -305,7 +305,7 @@ async def _dispatch_mcp_call(handler, call, ctx, dispatcher, lines):
 
     hooks = "chat_workflow.tool_handler"
     with (
-        patch("chat_workflow.tool_handler.is_registered_tool", AsyncMock(return_value=False)),
+        patch("chat_workflow.tool_handler.is_registered_tool", AsyncMock(return_value=True)),
         patch("services.mcp_dispatch.get_mcp_dispatcher", return_value=dispatcher),
         patch(f"{hooks}._run_before_tool_execute_hook", AsyncMock(return_value=None)),
         patch(f"{hooks}._emit_after_tool_execute", AsyncMock(side_effect=lambda _n, text, *_a, **_k: text)),
@@ -416,3 +416,74 @@ async def test_an_approved_mcp_tool_with_no_params_runs_once_and_its_repeat_is_h
     assert [m.type for m in first] == ["tool_result"]
     assert [m.type for m in second] == ["approval_required"]
     dispatcher.dispatch.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_registry_tool_shadowed_by_an_earlier_route_leaves_no_grant_for_its_param_less_repeat_22283():
+    """`delegate` routes before MCP, so a registry tool of that name never gets a second pass to spend a grant."""
+    from unittest.mock import patch
+
+    from services.ai_line_enforcement import shown_call_fingerprint
+
+    handler, dispatcher = _mcp_world()
+    ctx = _ctx(
+        approved_fingerprints=frozenset({shown_call_fingerprint("delegate", {})}),
+        consecutive_invalid_tool_calls=0,
+        agent_context=None,
+    )
+
+    async def _delegate(*_a, **_k):
+        return
+        yield  # an async generator that yields nothing: the earlier route handled the call
+
+    with patch.object(type(handler), "_handle_delegate_tool", _delegate):
+        first = await _dispatch_mcp_call(handler, {"name": "delegate"}, ctx, dispatcher, L2)
+        second = await _dispatch_mcp_call(handler, {"name": "delegate"}, ctx, dispatcher, L2)
+    assert first == []  # ran once, on the yes
+    assert [m.type for m in second] == ["approval_required"]  # the repeat is held, not run on the old yes
+    dispatcher.dispatch.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_registry_read_error_after_the_yes_is_consumed_holds_the_call_at_the_mcp_pass_22283(caplog):
+    """`has_tool` raising at the grant fails closed: no crash, no grant, the second pass holds the call."""
+    handler, dispatcher = _mcp_world()
+    dispatcher.has_tool.side_effect = RuntimeError("registry down")
+    ctx = _approved_mcp_ctx()
+    with caplog.at_level("WARNING"):
+        messages = await _dispatch_mcp_call(handler, _mcp_call(), ctx, dispatcher, {"crm:send": L2})
+    assert [m.type for m in messages] == ["approval_required"]
+    dispatcher.dispatch.assert_not_awaited()
+    assert ctx.approved_fingerprints == frozenset()  # the yes was consumed at the seam
+    assert getattr(ctx, "consumed_grant", None) is None
+    assert "registry unreadable while granting" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_param_less_approved_call_gets_a_params_object_its_mcp_copy_shares_22283():
+    from unittest.mock import patch
+
+    import chat_workflow.tool_handler as th
+    from services.ai_line_enforcement import shown_call_fingerprint
+
+    handler, dispatcher = _mcp_world()
+    ctx = _ctx(
+        approved_fingerprints=frozenset({shown_call_fingerprint("crm", {})}),
+        consecutive_invalid_tool_calls=0,
+        agent_context=None,
+    )
+    seen: list = []
+    real = th.enforce_ai_line
+
+    async def _spy(tool_call, *args, **kwargs):
+        seen.append(tool_call)
+        return await real(tool_call, *args, **kwargs)
+
+    call = {"name": "crm"}
+    with patch.object(th, "enforce_ai_line", _spy):
+        messages = await _dispatch_mcp_call(handler, call, ctx, dispatcher, L2)
+    assert [m.type for m in messages] == ["tool_result"]
+    assert isinstance(call["params"], dict) and call["params"] == {}
+    seam_seen, mcp_seen = seen
+    assert seam_seen is call and mcp_seen is not call
+    assert mcp_seen["params"] is call["params"]

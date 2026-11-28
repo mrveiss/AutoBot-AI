@@ -313,9 +313,10 @@ def _params_anchor(tool_call: dict[str, Any]) -> Any:
     """The call's own params object: shared by the copy ``_try_mcp_dispatch`` makes of the call (a shallow copy).
 
     Two calls with equal params are different objects, so the anchor tells a call from its repeat (#22283).
+    ``None`` only for params that are not a dict; ``_grant_second_pass`` records no grant for those.
     """
-    raw = tool_call.get("params") or tool_call.get("arguments")
-    return raw if isinstance(raw, dict) else None
+    found = [raw for raw in (tool_call.get("params"), tool_call.get("arguments")) if isinstance(raw, dict)]
+    return next((raw for raw in found if raw), found[0] if found else None)
 
 
 def _holds_grant(tool_call: dict[str, Any], ctx: "LLMIterationContext | None") -> bool:
@@ -367,8 +368,17 @@ async def _grant_second_pass(tool_call: dict[str, Any], ctx: "LLMIterationContex
     from services.mcp_dispatch import get_mcp_dispatcher
 
     name = tool_call.get("name", "")
-    if await get_mcp_dispatcher().has_tool(name):
-        ctx.consumed_grant = (shown_call_fingerprint(name, _call_params(tool_call)), _params_anchor(tool_call))
+    try:
+        in_registry = await get_mcp_dispatcher().has_tool(name)
+    except Exception as exc:  # noqa: BLE001 - unreadable registry: no grant, the second pass holds the call
+        logger.warning("MCP registry unreadable while granting %r its second pass: %s", name, exc)
+        return
+    if not in_registry:
+        return
+    if tool_call.get("params") is None and tool_call.get("arguments") is None:
+        tool_call["params"] = {}  # a param-less call still gets an object only it holds (#22283)
+    if (anchor := _params_anchor(tool_call)) is not None:
+        ctx.consumed_grant = (shown_call_fingerprint(name, _call_params(tool_call)), anchor)
 
 
 def is_held_message(message: Any) -> bool:
