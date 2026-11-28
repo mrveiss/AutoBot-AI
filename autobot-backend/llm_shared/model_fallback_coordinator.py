@@ -24,7 +24,7 @@ so ops dashboards can detect quota pressure before users notice.
 from __future__ import annotations
 
 import copy
-from typing import TYPE_CHECKING, Awaitable, Callable, Optional
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Optional
 
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
@@ -309,7 +309,7 @@ class ModelFallbackCoordinator:
         audit["extra"] = {**audit["extra"], "not_failed_over_reason": REASON_CALLER_CREDENTIAL}
         assert run.last_error is not None
         self._annotate(run.last_error, **audit)
-        await self._emit(run)
+        await self._emit(run, fallback_model=None, fallback_provider=None)  # no destination: nothing was switched to
 
     @staticmethod
     def _record_failure(run: "_FallbackRun", exc: Exception) -> ProviderFailure:
@@ -442,20 +442,23 @@ class ModelFallbackCoordinator:
         return None
 
     @staticmethod
-    async def _emit(run: "_FallbackRun", *, exhausted: bool = False) -> None:
-        """Publish the PROVIDER_FALLBACK event for *run* (reactive 429 or pre-emptive switch)."""
+    async def _emit(run: "_FallbackRun", *, exhausted: bool = False, **overrides: Any) -> None:
+        """Publish the PROVIDER_FALLBACK event for *run* (reactive 429 or pre-emptive switch).
+
+        ``overrides`` replace event fields, e.g. ``fallback_model=None`` when no model was switched to.
+        """
+        fields = {"fallback_model": run.model, "fallback_provider": run.provider, **overrides}
         await emit_fallback_event(
             conversation_id=run.request.metadata.get("conversation_id"),
             primary_model=run.primary_model,
-            fallback_model=run.model,
             primary_provider=run.primary_provider,
-            fallback_provider=run.provider,
             chain_tried=run.chain_tried,
             degraded_skipped=run.request.metadata.get("degraded_skipped"),
             exhausted=exhausted,
             reason=run.trail.reason,
             request_id=run.request.request_id,
             operator_configured=run.operator_configured,
+            **fields,
         )
 
     # ------------------------------------------------------------------

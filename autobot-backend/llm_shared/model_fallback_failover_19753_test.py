@@ -542,10 +542,21 @@ async def test_fail_over_emits_nothing_when_the_failure_is_not_eligible():
     assert emitted.await_count == 0
 
 
+def _not_failed_over_categories() -> list:
+    """Every failover-eligible category that ``may_fail_over`` refuses for a caller's own credential."""
+    with llm_principal_scope("u1", "o1"):
+        return [
+            c
+            for c in ProviderErrorCategory
+            if c.failover_eligible and not may_fail_over(ProviderFailure(c, "probe"))
+        ]
+
+
 @pytest.mark.asyncio
-async def test_both_entry_points_audit_a_callers_own_credential_identically():
+@pytest.mark.parametrize("category", _not_failed_over_categories(), ids=lambda c: c.value)
+async def test_both_entry_points_audit_a_callers_own_credential_identically(category):
     """#22265: the same caller-credential failure is the same non-exhausted event on both paths."""
-    auth = ProviderFailure(ProviderErrorCategory.AUTHENTICATION, "HTTP 401")
+    auth = ProviderFailure(category, "HTTP 401")
     events = []
     for run_path in ("execute_with_fallback", "fail_over"):
         with _env(_chains("claude-opus-4", ["gpt-4o"], ["openai"])) as (store, emitted), llm_principal_scope("u1", "o1"):
@@ -560,6 +571,7 @@ async def test_both_entry_points_audit_a_callers_own_credential_identically():
     assert events[0] == events[1]
     assert events[0]["exhausted"] is False
     assert events[0]["reason"] == REASON_CALLER_CREDENTIAL
+    assert events[0]["fallback_model"] is None and events[0]["fallback_provider"] is None
 
 
 @pytest.mark.asyncio
