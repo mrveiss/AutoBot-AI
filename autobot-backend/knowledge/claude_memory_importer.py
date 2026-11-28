@@ -32,6 +32,7 @@ from autobot_shared.paths import project_root
 from autobot_shared.regex_whitespace import NOT_WS, WS
 from autobot_shared.scoping import ScopeLevel
 from knowledge.ownership import AccessLevel
+from knowledge.write_scope import internal_write_scope
 
 logger = get_logger(__name__)
 
@@ -283,7 +284,8 @@ async def import_memory_file(kb: Any, path: Path, owner_id: str) -> str:
             owner_id,
         )
 
-    result = await kb.store_fact(content, metadata=metadata, fact_id=fact_id)
+    with internal_write_scope():
+        result = await kb.store_fact(content, metadata=metadata, fact_id=fact_id)
     status = result.get("status")
     if status == "duplicate":
         return "duplicate"

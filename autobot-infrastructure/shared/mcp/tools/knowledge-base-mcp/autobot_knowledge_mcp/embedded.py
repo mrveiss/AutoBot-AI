@@ -193,6 +193,7 @@ class EmbeddedKnowledgeClient:
         self,
         knowledge_base: Optional["KnowledgeBase"] = None,
         lazy_init: bool = True,
+        user: Optional[dict[str, Any]] = None,
     ):
         """
         Initialize the embedded client.
@@ -200,7 +201,10 @@ class EmbeddedKnowledgeClient:
         Args:
             knowledge_base: Existing KnowledgeBase instance (optional)
             lazy_init: If True, defer KB initialization until first use
+            user: The verified principal writes are made for (user id, org id, role). With none,
+                every write is refused: caller metadata with no one to own it (#20183).
         """
+        self._user = user
         self._kb = knowledge_base
         self._lazy_init = lazy_init
         self._initialized = knowledge_base is not None
@@ -329,11 +333,15 @@ class EmbeddedKnowledgeClient:
         kb = await self._ensure_initialized()
 
         try:
-            doc_id = await kb.add_document(
-                content=content,
-                metadata=metadata or {},
-                source=source,
+            from knowledge.write_scope import add_document_as
+
+            # The caller's metadata is theirs: the principal's ownership, never the payload's (#20183).
+            result = await add_document_as(
+                kb, self._user, content=content, metadata=metadata or {}, source=source
             )
+            if result.get("status") != "success":
+                raise RuntimeError(result.get("message") or "Knowledge base write failed: %s" % result.get("status"))
+            doc_id = result.get("fact_id", "")
 
             logger.info("Added document %s from source '%s'", doc_id, source)
             return AddResult(

@@ -23,6 +23,7 @@ from autobot_shared.url_safety import host_matches
 from config import config
 from knowledge_base import get_knowledge_base
 from services.llm_service import get_llm_service
+from knowledge.write_scope import internal_write_scope
 
 logger = get_logger(__name__)
 
@@ -341,7 +342,8 @@ class LibrarianAssistant:
 
             kb = self.knowledge_base or await get_knowledge_base()
             # add_document reports failure as {"status": "error"|"partial"|"timeout"}, which is truthy
-            result = await kb.add_document(document_content, metadata)
+            with internal_write_scope():
+                result = await kb.add_document(document_content, metadata)
             if isinstance(result, dict) and result.get("status") == "success":
                 logger.info("Stored content from %s in knowledge base", content_data.get("domain"))
                 return True

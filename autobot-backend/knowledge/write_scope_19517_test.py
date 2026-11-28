@@ -17,7 +17,13 @@ import pytest
 
 from knowledge.ingest_sanitize import guard_update, sanitize_update_metadata
 from knowledge.ingestion_visibility import system_backfill_class
-from knowledge.write_scope import KbWriteDenied, add_document_as, caller_write_scope, guard_caller_metadata
+from knowledge.write_scope import (
+    KbWriteDenied,
+    add_document_as,
+    caller_write_scope,
+    guard_caller_metadata,
+    internal_write_scope,
+)
 from knowledge_base import KnowledgeBase
 from llm_shared.run_credentials import llm_principal_scope
 from task_handlers.executor import TaskExecutor
@@ -256,3 +262,48 @@ def test_a_non_admin_scope_with_no_principal_is_refused():
 def test_outside_a_scope_the_metadata_is_untouched():
     meta = {"visibility": "system"}
     assert guard_caller_metadata(meta) is meta
+
+
+def test_an_internal_scope_keeps_the_sites_own_ownership_and_resets_on_exit(caplog):
+    """#20183: the named internal scope is a ContextVar set by code, reset on exit, never read from metadata."""
+    from knowledge.write_scope import _INTERNAL_WRITE
+
+    meta = {"owner_id": "svc", "visibility": "private"}
+    with caplog.at_level("INFO"):
+        with internal_write_scope():
+            assert _INTERNAL_WRITE.get() is True
+            assert guard_caller_metadata(meta) is meta
+        assert not caplog.records
+        assert _INTERNAL_WRITE.get() is False
+        assert guard_caller_metadata(meta) is meta
+    assert "owner_id" in caplog.text
+
+
+def test_an_internal_scope_does_not_unlock_a_caller_scope():
+    with internal_write_scope(), caller_write_scope("user-1", "org-1", "user"):
+        guarded = guard_caller_metadata(dict(_FORGED))
+    assert guarded["owner_id"] == "user-1" and guarded.get("visibility") != "system"
+
+
+@pytest.mark.asyncio
+async def test_the_embedded_client_refuses_a_write_with_no_principal_and_stamps_a_given_one(kb):
+    """#20183: ``EmbeddedKnowledgeClient.add`` took caller metadata with no principal."""
+    import importlib.util
+    from pathlib import Path
+
+    path = (
+        Path(__file__).resolve().parents[2]
+        / "autobot-infrastructure/shared/mcp/tools/knowledge-base-mcp/autobot_knowledge_mcp/embedded.py"
+    )
+    spec = importlib.util.spec_from_file_location("autobot_knowledge_mcp_embedded_20183", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    refused = await module.EmbeddedKnowledgeClient(knowledge_base=kb).add("text", metadata=dict(_FORGED))
+    assert refused.success is False and not kb.persisted
+
+    user = {"user_id": "user-1", "org_id": "org-1", "role": "user"}
+    added = await module.EmbeddedKnowledgeClient(knowledge_base=kb, user=user).add("text", metadata=dict(_FORGED))
+    assert added.success is True
+    stored = kb.persisted[-1]
+    assert stored["owner_id"] == "user-1" and stored.get("visibility") != "system"

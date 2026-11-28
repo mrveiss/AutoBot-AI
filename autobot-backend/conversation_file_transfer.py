@@ -21,6 +21,7 @@ from autobot_shared.scoping import ScopeLevel
 from autobot_shared.security.path_validator import resolve_within_sandbox
 from knowledge_factory import get_knowledge_base_async
 from utils.paths_manager import get_data_path
+from knowledge.write_scope import internal_write_scope
 
 SHARED_ROOT = get_data_path("file_manager_root").resolve()
 
@@ -85,7 +86,8 @@ async def _to_knowledge_base(
         "owner_id": owner_id,
         "visibility": ScopeLevel.PRIVATE.value,
     }
-    result = await kb.add_document(text, metadata, info["file_id"])
+    with internal_write_scope():
+        result = await kb.add_document(text, metadata, info["file_id"])
     if result.get("status") != "success":
         raise RuntimeError(result.get("message") or f"Knowledge base ingest {result.get('status')}")
     return {"file_id": info["file_id"], "destination": "kb"}

@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict
 
 from autobot_shared.logging_manager import get_logger
+from knowledge.write_scope import internal_write_scope
 
 if TYPE_CHECKING:  # WatchFolderConfig lives in the watcher, which imports this module.
     from services.kb_folder_watcher import WatchFolderConfig
@@ -214,7 +215,8 @@ async def ingest_watched_file(
     # document still sees what the folder was configured with (#17533).
     metadata["collection_name"] = metadata["collection"]
     metadata["collection"] = resolved["collection_id"]
-    return await kb.add_document(content=content, metadata=metadata)
+    with internal_write_scope():
+        return await kb.add_document(content=content, metadata=metadata)
 
 
 def ingest_stored(result: Dict[str, Any]) -> bool:

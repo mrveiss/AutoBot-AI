@@ -26,6 +26,7 @@ from .processors import ResearchResultsProcessor, ResultProcessor, ToolInfoData
 from .stable_ids import SystemFactRef, store_or_update_fact, template_digest
 from .text_extraction import TextExtractor
 from .tool_document import _build_tool_document_content
+from knowledge.write_scope import internal_write_scope
 
 logger = get_logger(__name__)
 
@@ -333,7 +334,8 @@ Found {len(tools)} tools for {tool_type}:
             "timestamp": datetime.now(tz=timezone.utc).isoformat(),
         }
 
-        await self.knowledge_base.store_fact(summary_content, metadata=metadata)
+        with internal_write_scope():
+            await self.knowledge_base.store_fact(summary_content, metadata=metadata)
 
         for tool in tools:
             await self.store_tool_knowledge(tool)

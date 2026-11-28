@@ -14,8 +14,9 @@ A write is a *caller* write only when the code that took it from a caller entere
 :func:`caller_write_scope`. That scope is a ``ContextVar`` set by Python code at the
 boundary -- never read out of the metadata, so a caller's claim to be internal (an
 ``ingest_route`` or ``source_type`` of its choosing) changes nothing. A write made with
-no scope is system-internal ingest (sync, connectors, diaries, imports) and keeps the
-ownership its own code set.
+no scope keeps the ownership its own code set; system-internal ingest (sync, connectors, diaries,
+imports) enters :func:`internal_write_scope` to say so. A write that names ownership with neither scope
+is logged, which is how the sites still to move are found before the chokepoint closes (#20183).
 
 Inside a scope an admin sets ownership as asked; anyone else's ownership fields are
 dropped (:func:`knowledge.ownership_index.drop_ownership_unless_admin`) and their own
@@ -34,7 +35,7 @@ from typing import Any, Dict, Iterator, Optional
 from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import resolve_principal_id
-from knowledge.ownership_index import drop_ownership_unless_admin
+from knowledge.ownership_index import OWNERSHIP_KEYS, drop_ownership_unless_admin
 from llm_shared.run_credentials import get_llm_principal
 
 logger = get_logger(__name__)
@@ -59,6 +60,29 @@ class CallerWrite:
 
 
 _CALLER_WRITE: ContextVar[Optional[CallerWrite]] = ContextVar("kb_caller_write", default=None)
+_INTERNAL_WRITE: ContextVar[bool] = ContextVar("kb_internal_write", default=False)
+_OWNERSHIP_FIELDS = OWNERSHIP_KEYS + ("owner_id", "user_id")
+
+
+@contextmanager
+def internal_write_scope() -> Iterator[None]:
+    """Mark the KB writes in this ``with`` block as system-internal: their own code sets the ownership (#20183).
+
+    The named counterpart of :func:`caller_write_scope`. A ``ContextVar`` set by Python code at the site,
+    never read out of metadata. Code that takes metadata from a caller must not enter it.
+    """
+    token = _INTERNAL_WRITE.set(True)
+    try:
+        yield
+    finally:
+        _INTERNAL_WRITE.reset(token)
+
+
+def _note_unscoped_ownership(metadata: Optional[Dict[str, Any]]) -> None:
+    """Log a write that names ownership with no scope: the sites still to enter one before the chokepoint closes."""
+    named = sorted(k for k in _OWNERSHIP_FIELDS if k in (metadata or {}))
+    if named and not _INTERNAL_WRITE.get():
+        logger.info("Unscoped KB write names ownership %s: enter internal_write_scope or caller_write_scope", named)
 
 
 @contextmanager
@@ -116,6 +140,8 @@ def guard_caller_metadata(metadata: Optional[Dict[str, Any]], *, stamp: bool = T
     """
     caller = _CALLER_WRITE.get()
     if caller is None:
+        if stamp:
+            _note_unscoped_ownership(metadata)
         return metadata
     if is_admin_role(caller.role):
         return metadata

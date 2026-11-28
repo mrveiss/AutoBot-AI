@@ -16,6 +16,7 @@ from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from knowledge.search_filters import filter_for_user_id
+from knowledge.write_scope import internal_write_scope
 
 logger = get_logger(__name__)
 
@@ -82,7 +83,8 @@ class AgentDiaryService:
             }
             if user_id:
                 metadata.update(owner_id=str(user_id), visibility="private")
-            result = await kb.store_fact(content=entry, metadata=metadata)
+            with internal_write_scope():
+                result = await kb.store_fact(content=entry, metadata=metadata)
             fact_id: str = result.get("fact_id", "")
             logger.debug(
                 "AgentDiary write: agent=%s session=%s fact_id=%s status=%s",

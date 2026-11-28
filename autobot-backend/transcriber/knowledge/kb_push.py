@@ -15,6 +15,7 @@ neither: ``DocIndexerService`` indexes *files* off disk and has never had an
 
 from autobot_shared.logging_manager import get_logger
 from transcriber.util import format_timestamp as _fmt_ts
+from knowledge.write_scope import internal_write_scope
 
 logger = get_logger(__name__)
 
@@ -57,7 +58,8 @@ async def _store_documents(kb, documents: list[dict]) -> tuple[list[str], dict]:
     tally = {"indexed": 0, "duplicate": 0, "failed": 0}
 
     for document in documents:
-        result = await kb.add_document(content=document["content"], metadata=document["metadata"])
+        with internal_write_scope():
+            result = await kb.add_document(content=document["content"], metadata=document["metadata"])
         status = result.get("status")
 
         if status not in ("success", "duplicate"):
