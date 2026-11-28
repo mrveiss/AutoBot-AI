@@ -35,6 +35,16 @@ async def _real_fault():
     raise RuntimeError("boom")
 
 
+@with_error_handling(category=ErrorCategory.SERVER_ERROR, operation="real_fault_sync")
+def _sync_real_fault():
+    raise RuntimeError("boom")
+
+
+@with_error_handling(category=ErrorCategory.USER_INPUT, operation="no_reason_op")
+async def _client_fault_no_reason():
+    raise ValueError("internal-detail")
+
+
 @pytest.mark.asyncio
 async def test_validation_error_is_400_with_reason_and_warning(caplog):
     with caplog.at_level(logging.WARNING), pytest.raises(HTTPException) as exc:
@@ -61,6 +71,28 @@ async def test_client_fault_record_has_no_exc_info_and_server_fault_has_it(caplo
     assert all("trace_id" in r.getMessage() and "code:" in r.getMessage() for r in client)
     assert "Validation failed" in client[0].getMessage()
     assert len(server) == 1 and server[0].levelno == logging.ERROR and server[0].exc_info
+
+
+def test_sync_server_fault_logs_error_with_exc_info(caplog):
+    """#22101: a sync server fault keeps its ERROR line and traceback."""
+    with caplog.at_level(logging.WARNING), pytest.raises(HTTPException):
+        _sync_real_fault()
+    server = [r for r in caplog.records if "real_fault_sync" in r.getMessage()]
+    assert len(server) == 1 and server[0].levelno == logging.ERROR and server[0].exc_info
+
+
+@pytest.mark.asyncio
+async def test_reasonless_client_fault_logs_the_client_facing_message(caplog):
+    """#22101: no declared reason -> the WARNING carries the message the client receives, no exc_info."""
+    from autobot_shared.error_boundaries.types import APIErrorResponse
+
+    with caplog.at_level(logging.WARNING), pytest.raises(HTTPException) as exc:
+        await _client_fault_no_reason()
+    client_message = exc.value.detail["error"]["message"]
+    assert client_message == APIErrorResponse.get_client_message_for_category(ErrorCategory.USER_INPUT)
+    records = [r for r in caplog.records if "no_reason_op" in r.getMessage()]
+    assert len(records) == 1 and records[0].levelno == logging.WARNING and not records[0].exc_info
+    assert client_message in records[0].getMessage() and "internal-detail" not in records[0].getMessage()
 
 
 def test_sync_validation_error_is_400():

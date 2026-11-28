@@ -255,13 +255,14 @@ def _error_details(e: Exception, func_operation: str) -> Dict[str, Any]:
 
 
 def _log_boundary_error(
-    e: Exception, client_fault: bool, details: Dict[str, Any], trace_id: str, error_code: str
+    e: Exception, client_fault: bool, details: Dict[str, Any], trace_id: str, error_code: str, message: str
 ) -> None:
     """The ONE place a boundary-handled exception is logged (#13740, #21998, #22101).
 
     The exception's own type and message are logged here, where the exception is still in
     scope, against the trace_id the client receives. A client fault is the caller's mistake:
-    one WARNING line (operation, code, trace_id, reason) and no traceback. A server fault
+    one WARNING line (operation, code, trace_id, reason or else the client-facing message) and no
+    traceback. A server fault
     keeps its traceback at ERROR.
     """
     if client_fault:
@@ -271,7 +272,7 @@ def _log_boundary_error(
             type(e).__name__,
             trace_id,
             error_code,
-            details.get("reason"),
+            details.get("reason") or message,
         )
         return
     logger.error(
@@ -300,11 +301,12 @@ def _create_api_error_response(
     status_code = APIErrorResponse.get_status_code_for_category(category)
 
     details = _error_details(e, func_operation)
-    _log_boundary_error(e, client_fault, details, trace_id, error_code)
+    message = APIErrorResponse.get_client_message_for_category(category)
+    _log_boundary_error(e, client_fault, details, trace_id, error_code, message)
 
     return APIErrorResponse(
         category=category,
-        message=APIErrorResponse.get_client_message_for_category(category),
+        message=message,
         code=error_code,
         status_code=status_code,
         details=details,
