@@ -309,6 +309,27 @@ def _call_params(tool_call: dict[str, Any]) -> dict[str, Any]:
     return params if isinstance(params, dict) else {"value": repr(params)}
 
 
+def _params_anchor(tool_call: dict[str, Any]) -> Any:
+    """The call's own params object: shared by the copy ``_try_mcp_dispatch`` makes of the call (a shallow copy).
+
+    Two calls with equal params are different objects, so the anchor tells a call from its repeat (#22283).
+    """
+    raw = tool_call.get("params") or tool_call.get("arguments")
+    return raw if isinstance(raw, dict) else None
+
+
+def _holds_grant(tool_call: dict[str, Any], ctx: "LLMIterationContext | None") -> bool:
+    """Spend this call's grant (#22283); any other call passing through voids it, so it never outlives its call."""
+    from services.ai_line_enforcement import shown_call_fingerprint
+
+    grant = getattr(ctx, "consumed_grant", None)
+    if grant is None:
+        return False
+    ctx.consumed_grant = None
+    shown = shown_call_fingerprint(tool_call.get("name", ""), _call_params(tool_call))
+    return grant[0] == shown and grant[1] is _params_anchor(tool_call)
+
+
 #: Set on a held ``execute_command`` call: the terminal queues it whatever its own rules say (#19951).
 COMMAND_FORCE_APPROVAL_KEY = "force_approval"
 #: Set on an ``execute_command`` call a person already said yes to in the graph's interrupt (#21959): the
@@ -331,6 +352,7 @@ def _carry_person_approval(tool_call: dict[str, Any], ctx: "LLMIterationContext 
         if is_command:
             tool_call[COMMAND_APPROVED_KEY] = True
         ctx.approved_fingerprints = approved - {shown}  # one yes, one run: a duplicate call is held again
+        ctx.consumed_grant = (shown, _params_anchor(tool_call))  # the same call's second pass runs once, free
 
 
 def is_held_message(message: Any) -> bool:
@@ -355,6 +377,8 @@ async def enforce_ai_line(
 
     tool_name = tool_call.get("name", "")
     is_command = tool_name == TERMINAL_TOOL
+    if _holds_grant(tool_call, ctx):
+        return None  # already run-approved by its first enforcement this dispatch; nothing more is consumed
     tool_call.pop(COMMAND_APPROVED_KEY, None)  # a person's yes sets it below; the model's call never does
     context = getattr(ctx, "context", None) or {}
     verdict = await enforce_line(
