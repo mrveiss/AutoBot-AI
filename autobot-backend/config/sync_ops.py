@@ -101,7 +101,8 @@ class SyncOperationsMixin:
 
     def save_settings(self) -> None:
         """Save current configuration to settings.json (synchronous, thread-safe)"""
-        with self._get_sync_lock():
+        # Same lock order as save_config_to_yaml: file lock before the sync lock (#18482)
+        with exclusive_file_lock(self.settings_file), self._get_sync_lock():
             try:
                 # Filter out prompts before saving
                 import copy

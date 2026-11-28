@@ -9,10 +9,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER
+from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER, redact_nested
 from services import config_rollback
 from services.config_revision_service import ConfigRevisionService
-from autobot_shared.secret_redaction import redact_nested
 from services.config_rollback import UnsupportedRollbackTarget, apply_snapshot, keep_live_secrets
 
 _LIVE = "live-value"  # pragma: allowlist secret
