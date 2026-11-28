@@ -3714,6 +3714,10 @@
       "sso": "SSO / OIDC",
       "webResearch": "Web Research",
       "themes": "Themes"
+    },
+    "settingConflict": {
+      "message": "ההגדרות האלה שונו על ידי מישהו אחר מאז שפתחת אותן. טען מחדש כדי לראות את הערכים הנוכחיים; שינויים שלא נשמרו יימחקו.",
+      "reload": "טען מחדש את ההגדרות"
     }
   },
   "settingsView": {

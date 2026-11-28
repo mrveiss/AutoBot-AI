@@ -9,7 +9,7 @@ Provides controls for concurrency, timeouts, memory, logging, retry, and executi
 
 <script setup lang="ts">
 import { ref, reactive, onMounted, computed } from 'vue'
-import { BaseSwitch } from '@autobot/ui'
+import { BaseButton, BaseSwitch, isHttpError } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 import ApiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
@@ -49,6 +49,8 @@ const { isLoading, wrap } = useLoadingState()
 const { isLoading: isSaving, wrap: wrapSaving } = useLoadingState()
 const saveStatus = ref<'idle' | 'success' | 'error'>('idle')
 const saveError = ref<string | null>(null)
+// #18493: the save was refused because someone else changed the settings since they were loaded.
+const saveConflict = ref(false)
 const hasChanges = ref(false)
 
 const defaults: AgentSettings = {
@@ -116,6 +118,7 @@ async function saveSettings(): Promise<void> {
 
   saveStatus.value = 'idle'
   saveError.value = null
+  saveConflict.value = false
   await wrapSaving(async () => {
   try {
     await ApiClient.saveSettings({ agentSettings: structuredClone(settings) })
@@ -125,10 +128,19 @@ async function saveSettings(): Promise<void> {
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err)
     saveStatus.value = 'error'
-    saveError.value = msg
+    saveConflict.value = isHttpError(err) && err.status === 409
+    saveError.value = saveConflict.value ? t('agent.settings.conflict.message') : msg
     logger.error('Failed to save agent settings: %s', msg)
   }
   })
+}
+
+async function reloadAfterConflict(): Promise<void> {
+  await ApiClient.reloadSettings()
+  saveStatus.value = 'idle'
+  saveError.value = null
+  saveConflict.value = false
+  await loadSettings()
 }
 
 function resetToDefaults(): void {
@@ -176,6 +188,9 @@ onMounted(() => {
           <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clip-rule="evenodd" />
         </svg>
         <span class="text-sm text-autobot-error">{{ saveError }}</span>
+        <BaseButton v-if="saveConflict" class="ml-auto" size="sm" @click="reloadAfterConflict">
+          {{ t('agent.settings.conflict.reload') }}
+        </BaseButton>
       </div>
 
       <!-- Settings Grid -->

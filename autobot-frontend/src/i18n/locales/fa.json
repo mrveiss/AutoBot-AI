@@ -351,7 +351,11 @@
       },
       "saving": "Saving...",
       "resetDefaults": "Reset to Defaults",
-      "unsavedChanges": "You have unsaved changes"
+      "unsavedChanges": "You have unsaved changes",
+      "conflict": {
+        "message": "این تنظیمات از زمان باز کردن شما توسط شخص دیگری تغییر کرده است. برای دیدن مقادیر فعلی دوباره بارگذاری کنید؛ تغییرات ذخیره‌نشده حذف می‌شود.",
+        "reload": "بارگذاری مجدد تنظیمات"
+      }
     },
     "title": "Agents",
     "orchestrator": "Orchestrator",

@@ -4786,7 +4786,11 @@
       "loading": "Loading settings...",
       "resetDefaults": "Reset to Defaults",
       "saving": "Saving...",
-      "tabTitle": "Settings"
+      "tabTitle": "Settings",
+      "conflict": {
+        "message": "قام شخص آخر بتغيير هذه الإعدادات منذ أن فتحتها. أعد التحميل لرؤية القيم الحالية؛ وسيتم تجاهل التعديلات غير المحفوظة.",
+        "reload": "إعادة تحميل الإعدادات"
+      }
     },
     "nav": {
       "label": "Agents navigation",

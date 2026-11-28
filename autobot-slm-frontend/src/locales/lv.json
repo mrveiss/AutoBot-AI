@@ -3714,6 +3714,10 @@
       "sso": "SSO / OIDC",
       "webResearch": "Tīmekļa Izpēte",
       "themes": "Themes"
+    },
+    "settingConflict": {
+      "message": "Šos iestatījumus kāds cits ir mainījis, kopš tos atvērāt. Pārlādējiet, lai redzētu pašreizējās vērtības; nesaglabātās izmaiņas tiks atmestas.",
+      "reload": "Pārlādēt iestatījumus"
     }
   },
   "settingsView": {
