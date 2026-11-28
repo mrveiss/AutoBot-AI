@@ -6,7 +6,9 @@
 
 import asyncio
 import uuid
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -14,7 +16,10 @@ from fastapi.testclient import TestClient
 import api.knowledge_code_graph_cleanup as route
 from api.user_management.dependencies import get_db_session
 from auth_middleware import get_current_user
+from models.approval import Approval
+from services import approval_execution
 from services import code_graph_unscoped_cleanup as svc
+from services.approval_gate_service import ApprovalGateService
 from testkit.canonical_gate import canonical_resolver
 from testkit.fake_async_session import FakeAsyncSession
 from testkit.fake_graph_collection import OTHER_SOURCE, SOURCE, FakeGraphCollection, legacy_records, sample_records
@@ -131,3 +136,66 @@ def test_the_action_is_registered_server_only_and_admin_decided():
     svc.register_unscoped_delete()
     assert svc.ACTION in approval_execution._REGISTRY
     assert svc.ACTION in approval_execution._SERVER_ONLY and svc.ACTION in approval_execution._ADMIN_ONLY
+
+
+def _approval(collection):
+    return MagicMock(id=uuid.uuid4(), context={"action": svc.ACTION, "collection": collection})
+
+
+def test_an_approval_naming_another_collection_deletes_nothing():
+    collection, patched = _graph(sample_records() + legacy_records())
+    record = AsyncMock()
+    with patched, patch.object(svc, "record_cleanup_outcome", record):
+        asyncio.run(svc.execute_unscoped_delete(_approval("other_subsystem_vectors"), MagicMock()))
+    assert collection.deleted == [] and len(collection._records) == len(sample_records() + legacy_records())
+    kwargs = record.await_args.kwargs
+    assert kwargs["done"] is False and kwargs["reason"] == "wrong collection"
+
+
+def test_an_approval_naming_the_graph_deletes_only_the_still_unscoped_rows():
+    scoped = sample_records(source_id=SOURCE)
+    collection, patched = _graph(scoped + legacy_records())
+    record = AsyncMock()
+    with (
+        patched,
+        patch.object(svc, "collection_name", return_value="graph"),
+        patch.object(svc, "record_cleanup_outcome", record),
+    ):
+        asyncio.run(svc.execute_unscoped_delete(_approval("graph"), MagicMock()))
+    assert sorted(collection.deleted) == sorted(i for i, _ in legacy_records())
+    assert [i for i, _ in collection._records] == [i for i, _ in scoped], "scoped rows were touched"
+    record.assert_awaited_once()
+    kwargs = record.await_args.kwargs
+    assert kwargs["done"] is True and kwargs["operation"] == "code_graph.unscoped_delete"
+    assert kwargs["resource"] == "chroma:graph"
+
+
+async def _noop():
+    return None
+
+
+@pytest.fixture
+def chain(monkeypatch):
+    monkeypatch.setattr(approval_execution, "_REGISTRY", {})
+    monkeypatch.setattr(approval_execution, "_PROPOSERS", {})
+    monkeypatch.setattr(ApprovalGateService, "_notify", lambda self, event, approval: _noop())
+    audit = AsyncMock(return_value=True)
+    monkeypatch.setattr(approval_execution, "audit_log", audit)
+    monkeypatch.setattr("services.kb_cleanup_proposals.audit_log", audit)
+    svc.register_unscoped_delete()
+
+
+def test_a_proposal_is_created_pending_and_deletes_nothing(chain):
+    session = FakeAsyncSession(assign_ids=uuid.uuid4)
+    collection, patched = _graph(sample_records() + legacy_records())
+    app = FastAPI()
+    app.include_router(route.router, prefix="/api")
+    app.dependency_overrides[get_current_user] = lambda: _ADMIN
+    app.dependency_overrides[get_db_session] = lambda: session
+    with patched, _as_admin():
+        response = TestClient(app).post(f"{_URL}/cleanup-requests")
+    assert response.status_code == 201, response.text
+    assert response.json()["unscoped"] == 3 and response.json()["status"] == "pending"
+    approval = next(o for o in session.added if isinstance(o, Approval))
+    assert approval.status == "pending" and approval.context["action"] == svc.ACTION
+    assert collection.deleted == []
