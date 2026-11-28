@@ -70,6 +70,11 @@ jobs:
           base-sha: ${{ inputs.base_sha }}
 
   store-durations:
+    # Starts only after `pr-context` passed or was skipped (no pull request): that job holds `actions: write`, so a stale
+    # head is force-cancelled THERE and never reaches this job as a red failure. The inline lookup below only reads the
+    # facts; it cannot cancel (no write token here, #17313), and the run is already cancelled when the head was stale (#20825).
+    needs: pr-context
+    if: ${{ !cancelled() && (needs.pr-context.result == 'success' || needs.pr-context.result == 'skipped') }}
     # Held (dependabot / release promotion), draft and un-admitted pull requests never reach this job: ci.yml's `fan-out` dispatches only what its `changes` job marked ready (#20825).
     # Renamed (#17313): it measures and uploads; the `land` job below is what
     # stores. The old name described an outcome this job never produced.
