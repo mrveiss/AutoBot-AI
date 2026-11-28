@@ -60,3 +60,24 @@ def test_other_openai_compatible_providers_keep_max_tokens():
     params = GroqProvider(settings={"api_key": "k"})._build_params(request, "o1")
 
     assert params["max_tokens"] == 256
+
+
+@pytest.mark.parametrize("model", ["o1", "o3-mini", "o4-mini", "o3-2025-04-16"])
+@pytest.mark.parametrize("backup", [False, True])
+def test_reasoning_model_gets_no_temperature(model, backup):
+    """#22428: the registry predicate that picks the token field also drops temperature."""
+    assert "temperature" not in _params(model, backup=backup)
+
+
+@pytest.mark.parametrize("model", ["gpt-4o", "gpt-4o-mini", "gpt-4-turbo"])
+@pytest.mark.parametrize("backup", [False, True])
+def test_chat_model_keeps_temperature(model, backup):
+    assert "temperature" in _params(model, backup=backup)
+
+
+def test_other_openai_compatible_providers_keep_temperature():
+    request = LLMRequest(messages=_MESSAGES, max_tokens=256, model_name="o1")
+
+    params = GroqProvider(settings={"api_key": "k"})._build_params(request, "o1")
+
+    assert "temperature" in params

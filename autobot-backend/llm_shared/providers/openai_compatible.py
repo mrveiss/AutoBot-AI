@@ -154,8 +154,9 @@ class OpenAICompatibleProvider(BaseProvider):
         params: Dict[str, Any] = {
             "model": model,
             "messages": request.messages,
-            "temperature": request.temperature,
         }
+        if self._accepts_temperature(model):
+            params["temperature"] = request.temperature
         if self.include_top_p:
             params["top_p"] = request.top_p
         max_tokens = request.max_tokens or self.default_max_tokens
@@ -184,6 +185,10 @@ class OpenAICompatibleProvider(BaseProvider):
         if self.sort_params_for_cache:
             params = sorted_for_cache(params)
         return params
+
+    def _accepts_temperature(self, model: str) -> bool:
+        """Whether *model* takes a ``temperature`` field (always, here)."""
+        return True
 
     def _max_tokens_param(self, model: str) -> str:
         """Name of the output-token-limit field for *model* (``max_tokens`` here)."""

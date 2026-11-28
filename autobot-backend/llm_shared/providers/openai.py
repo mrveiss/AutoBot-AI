@@ -92,6 +92,10 @@ class OpenAIProvider(OpenAICompatibleProvider):
         """Optional base URL override (Azure/OpenAI-compatible gateways)."""
         return self._get_setting("base_url") or config.openai_api_base_url
 
+    def _accepts_temperature(self, model: str) -> bool:
+        """o-series reasoning models reject ``temperature`` (#22428)."""
+        return not is_reasoning_model(model)
+
     def _max_tokens_param(self, model: str) -> str:
         """o-series reasoning models require ``max_completion_tokens`` (#22263)."""
         return "max_completion_tokens" if is_reasoning_model(model) else "max_tokens"
