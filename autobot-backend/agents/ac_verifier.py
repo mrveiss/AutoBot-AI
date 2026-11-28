@@ -185,6 +185,14 @@ def _validated(
     prefix to appear in it means a verdict can only rest on something the model
     was actually looking at. `evidence=""` keeps the old behaviour for a caller
     that has no evidence text to check against, and says so by defaulting.
+
+    Empty evidence is NOT "nothing to check against, so accept" (#17412).
+    `criterion_terms()` collects only backtick-quoted identifiers, so a
+    plain-prose criterion searches for nothing and the evidence is `""`; the old
+    `if evidence and ...` guard then skipped the anchored check and any citation
+    that merely opened passed. Such a verdict is downgraded to can't tell -- the
+    existing "unverifiable" outcome -- not rejected as wrong: the citation was
+    never checked, which is not the same as being shown to be false.
     """
     if verdict not in _EVIDENCE_REQUIRED:
         return CriterionResult(criterion=criterion, verdict=verdict, reasoning=reasoning, probability=probability)
@@ -196,7 +204,12 @@ def _validated(
     rejected = list(rejected)
     verified = []
     for citation in opened:
-        if evidence and not _quoted_in(citation, evidence):
+        if not evidence.strip():
+            rejected.append(
+                f"{citation}: real, but no evidence was shown, so it cannot be checked (not citation-checkable)"
+            )
+            continue
+        if not _quoted_in(citation, evidence):
             rejected.append(f"{citation}: real, but not in the evidence this verdict was shown")
             continue
         verified.append(citation)
