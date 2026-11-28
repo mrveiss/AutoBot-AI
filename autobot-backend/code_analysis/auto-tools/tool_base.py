@@ -13,11 +13,15 @@ two bases below and only override their own vulnerability/transform logic.
 
 This directory has no ``__init__.py`` (auto-tools is not an importable
 package — the hyphen in the directory name is not a valid Python identifier,
-and every tool here is invoked as a standalone script). Importers add this
-directory to ``sys.path`` before importing this module; see the top of any
-concrete tool for the pattern.
+and every tool here is invoked as a standalone script). Every script's first
+import is ``_bootstrap`` (#19913), which puts this directory, ``autobot-backend``
+and the repository root on ``sys.path``.
 """
 
+# isort: off
+import _bootstrap  # noqa: F401  # one import-path home for the scripts (#19913)
+
+# isort: on
 import argparse
 import json
 import os
@@ -30,9 +34,16 @@ from typing import Any, Dict, List, Tuple
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.status_enums import Severity
-from utils.file_categorization import HTML_EXTENSIONS, SKIP_DIRS
+from utils.file_categorization import SKIP_DIRS
+from utils.file_types import HTML_REWRITE_EXTENSIONS
 
 logger = get_logger(__name__)
+
+# A match's context is "minified" when it is one line longer than this with this many commas (#19046).
+MINIFIED_MIN_LENGTH = int(os.environ.get("AUTOBOT_MINIFIED_MIN_LENGTH", "200"))
+MINIFIED_MIN_COMMAS = int(os.environ.get("AUTOBOT_MINIFIED_MIN_COMMAS", "10"))
+# Directories holding third-party code the scanners must not rewrite or report (a subset of SKIP_DIRS).
+VENDORED_DIRS = frozenset({"node_modules", "vendor", "bower_components"})
 
 # Severity rungs these tools grade findings at, worst first, with the icon each
 # renders as. Hosted here once because all three sanitizers had their own copy
@@ -160,7 +171,7 @@ class SecurityFixToolBase:
     # Subclasses supply ``xss_patterns`` and the three ``_..._block`` hooks
     # (the exact text inserted, so each tool's output is byte-for-byte kept).
 
-    _HTML_EXTENSIONS = tuple(sorted(HTML_EXTENSIONS))
+    _HTML_EXTENSIONS = tuple(sorted(HTML_REWRITE_EXTENSIONS))  # #19914: rewriters skip .xhtml/.shtml
 
     def _csp_header(self) -> str:
         """Hook: the CSP ``<meta>`` tag (without surrounding newlines)."""
@@ -186,25 +197,30 @@ class SecurityFixToolBase:
         except Exception:
             return False
 
-    def analyze_context_safety(self, match: str, pattern_name: str) -> bool:
-        """Analyze if a potential vulnerability is actually safe in context."""
+    def analyze_context_safety(self, match: str, pattern_name: str, context: str = "", file_path: str = "") -> bool:
+        """Analyze if a potential vulnerability is actually safe in context.
+
+        Safe means a declared safe context, or the code is actually minified/vendored
+        (#19046) -- never merely a framework name appearing nearby.
+        """
         pattern_info = self.xss_patterns.get(pattern_name, {})
         safe_contexts = pattern_info.get("context_safe", []) if isinstance(pattern_info, dict) else []
         if any(safe_context in match for safe_context in safe_contexts):
             return True
-        if self.is_minified_library_code(match):
-            return True
-        return any(framework in match for framework in ["React", "Vue", "Angular", "__webpack"])
+        return self.is_vendored_path(file_path) or self.is_minified_library_code(context or match)
+
+    @staticmethod
+    def is_vendored_path(file_path: str) -> bool:
+        """True for a ``.min.*`` bundle or a file under a vendored directory."""
+        path = Path(file_path)
+        return bool(file_path) and (".min" in path.suffixes[:-1] or bool(VENDORED_DIRS & set(path.parts)))
 
     def is_minified_library_code(self, code: str) -> bool:
-        """Detect if code appears to be from a minified library."""
-        indicators = [
-            len(code) > 200,
-            re.search(r"[a-zA-Z]\.[a-zA-Z]\.[a-zA-Z]", code),
-            code.count(",") > 10 and "\n" not in code,
-            any(lib in code.lower() for lib in ["react", "vue", "angular", "jquery", "lodash"]),
-        ]
-        return sum(bool(i) for i in indicators) >= 2
+        """Detect minified code by its shape: one long dense line, not by a library name (#19046)."""
+        if len(code) <= MINIFIED_MIN_LENGTH or "\n" in code:
+            return False
+        dense = code.count(",") > MINIFIED_MIN_COMMAS
+        return dense or bool(re.search(r"[a-zA-Z]\.[a-zA-Z]\.[a-zA-Z]", code))
 
     def scan_directory(self, directory: str) -> List[str]:
         """Scan directory for HTML files to fix."""

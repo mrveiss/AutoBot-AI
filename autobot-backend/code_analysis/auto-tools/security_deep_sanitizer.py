@@ -23,9 +23,11 @@ NOTE: __init__ method (~141 lines) is an ACCEPTABLE EXCEPTION per Issue #490 -
 initialization of security agent with comprehensive report structure. Low priority.
 """
 
+# isort: off
+import _bootstrap  # noqa: F401  # one import-path home for the scripts (#19913)
+
+# isort: on
 import logging
-import sys
-from pathlib import Path
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.status_enums import Severity
@@ -34,11 +36,6 @@ from utils.line_index import LineIndex  # #12884
 # Configure logging
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 logger = get_logger(__name__)
-
-# Issue #12660: auto-tools/ has no __init__.py (hyphenated dir name isn't a
-# valid package identifier) — add this directory to sys.path so the shared
-# tool skeleton can be imported by every standalone script here.
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 # Issue #380: Module-level constant for HTML extensions (performance optimization)
 
@@ -127,7 +124,7 @@ class DeepSecurityFixAgent(SecurityFixToolBase):
     """
 
     REPORT_FILE_PREFIX = "enhanced_security_report"
-    USAGE_PROGRAM_NAME = "enhanced_security_tool.py"
+    USAGE_PROGRAM_NAME = "security_deep_sanitizer.py"
 
     @staticmethod
     def _build_xss_patterns() -> Dict[str, Any]:
@@ -261,14 +258,14 @@ class DeepSecurityFixAgent(SecurityFixToolBase):
                 line_num = _line_index.line_of(match.start())
                 match_text = match.group()
 
-                # Skip if this appears to be safe in context
-                if self.analyze_context_safety(match_text, pattern_name):
-                    continue
-
                 # Get surrounding context for analysis
                 context_start = max(0, match.start() - 100)
                 context_end = min(len(content), match.end() + 100)
                 context = content[context_start:context_end].strip()
+
+                # Skip only declared-safe or actually minified/vendored code (#19046)
+                if self.analyze_context_safety(match_text, pattern_name, context, file_path):
+                    continue
 
                 vulnerability = {
                     "type": pattern_name,

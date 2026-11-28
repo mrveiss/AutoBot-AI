@@ -7,23 +7,26 @@ Intelligently removes console.log statements from production code
 while preserving important console methods and handling edge cases.
 """
 
+# isort: off
+import _bootstrap  # noqa: F401  # one import-path home for the scripts (#19913)
+
+# isort: on
+import argparse
+import json
+import os
+import re
 import sys
 from pathlib import Path
+from typing import Dict, List, Tuple
 
-# Issue #12660: auto-tools/ has no __init__.py (hyphenated dir name isn't a
-# valid package identifier) — add this directory to sys.path so the shared
-# tool skeleton can be imported by every standalone script here.
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+from tool_base import ConsoleLogToolBase
 
-import argparse  # noqa: E402
-import json  # noqa: E402
-import os  # noqa: E402
-import re  # noqa: E402
-from typing import Dict, List, Tuple  # noqa: E402
+from autobot_shared.ssot_config import config
 
-from tool_base import ConsoleLogToolBase  # noqa: E402
-
-from autobot_shared.ssot_config import config  # noqa: E402
+# ``--replace-with-dev-logging`` wraps a call in this guard instead of deleting it; a call already behind
+# an environment check is dev-only code, kept by ``--dev-mode`` and never wrapped twice (#12678).
+DEV_LOG_GUARD = "import.meta.env.DEV && "
+_DEV_GUARDED_BEFORE = re.compile(r"(import\.meta\.env\.DEV|process\.env\.NODE_ENV)[^;\n]*$")
 
 
 class ConsoleLogCleaner(ConsoleLogToolBase):
@@ -45,6 +48,8 @@ class ConsoleLogCleaner(ConsoleLogToolBase):
 
     def __init__(self, project_root: str, backup_dir: str = None):
         super().__init__(project_root, backup_dir)
+        self.dev_mode = False
+        self.replace_with_dev_logging = False
 
         # Console methods to preserve
         self.preserve_methods = {
@@ -99,10 +104,16 @@ class ConsoleLogCleaner(ConsoleLogToolBase):
                 before_match = line[: match.start()]
                 if self.is_in_string_or_comment_on_line(before_match, line):
                     continue
+                if self._keeps_dev_guarded(before_match):
+                    continue
                 result = self._resolve_console_log_match(content, line, line_start_pos, match)
                 if result:
                     console_logs.append(result)
         return console_logs
+
+    def _keeps_dev_guarded(self, before_match: str) -> bool:
+        """True when the call already sits behind an env check and a dev flag asks to keep it (#12678)."""
+        return (self.dev_mode or self.replace_with_dev_logging) and bool(_DEV_GUARDED_BEFORE.search(before_match))
 
     def is_in_string_or_comment_on_line(self, before_text: str, full_line: str) -> bool:
         """Check if position is inside string or comment on current line."""
@@ -251,8 +262,17 @@ class ConsoleLogCleaner(ConsoleLogToolBase):
         return modified_content, removed_count
 
     def _transform_content(self, content: str, file_path: Path) -> Tuple[str, int]:
-        """Hook for ``ConsoleLogToolBase.process_file``: remove console.logs."""
+        """Hook for ``ConsoleLogToolBase.process_file``: remove (or, with the flag, guard) console.logs."""
+        if self.replace_with_dev_logging:
+            return self.guard_console_logs(content)
         return self.remove_console_logs(content, file_path)
+
+    def guard_console_logs(self, content: str) -> Tuple[str, int]:
+        """Prefix every console.log call with the dev-only guard instead of deleting it (#12678)."""
+        spans = sorted(self.find_console_logs(content), key=lambda span: span[0], reverse=True)
+        for start, _end, _text in spans:
+            content = content[:start] + DEV_LOG_GUARD + content[start:]
+        return content, len(spans)
 
     def run_project(self, target_dir: str = None) -> Dict:
         """Hook for ``ConsoleLogToolBase.cli_main``."""
@@ -345,20 +365,16 @@ class ConsoleLogCleaner(ConsoleLogToolBase):
         """Receive the flags declared in :meth:`_extra_cli_args` (#12678).
 
         ``--dry-run`` is honoured by ``ConsoleLogToolBase.process_file``, which
-        reports what would change without writing. ``--dev-mode`` and
-        ``--replace-with-dev-logging`` are still accepted but not implemented --
-        they are recorded here so the gap is visible in one place rather than
-        silently discarded at the parser.
+        reports what would change without writing. ``--dev-mode`` keeps console
+        calls already behind an environment check (the other console methods are
+        never removed); ``--replace-with-dev-logging`` guards the calls with that
+        check instead of deleting them.
         """
         super()._apply_cli_args(args)
         self.dev_mode = bool(getattr(args, "dev_mode", False))
         self.replace_with_dev_logging = bool(getattr(args, "replace_with_dev_logging", False))
         if self.dry_run:
             print("🔎 Dry run: no files will be modified")  # noqa: print
-        for unimplemented in ("dev_mode", "replace_with_dev_logging"):
-            if getattr(self, unimplemented):
-                flag = unimplemented.replace("_", "-")
-                print(f"⚠️  --{flag} is accepted but not yet implemented (#12678)")  # noqa: print
 
     @classmethod
     def _extra_cli_args(cls, parser: argparse.ArgumentParser) -> None:
@@ -371,12 +387,12 @@ class ConsoleLogCleaner(ConsoleLogToolBase):
         parser.add_argument(
             "--dev-mode",
             action="store_true",
-            help="Enable development mode - preserve console.error, console.warn, etc.",
+            help="Development mode - keep console.log calls already behind an environment check (console.error, console.warn, etc. are never removed)",
         )
         parser.add_argument(
             "--replace-with-dev-logging",
             action="store_true",
-            help="Replace console.log with environment-aware logging",
+            help="Guard console.log calls with a dev-only environment check instead of deleting them",
         )
 
     def _print_cli_summary(self, report: Dict) -> None:
