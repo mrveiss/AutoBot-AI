@@ -56256,10 +56256,9 @@ export interface paths {
          *     Redis as a lookup key.  Callers must save the token immediately.
          *
          *     Valid scopes: ``kb``, ``memory``, ``agents``, ``code``.  The ``code``
-         *     scope is admin-equivalent: it reads the code graph (symbols, callers,
-         *     paths) across all indexed sources, like the admin-gated analytics
-         *     routes.  ``code.similar`` reads unowned, public and shared sources and
-         *     refuses another owner's private source.
+         *     scope is per source: ``source_id`` is required, and only sources
+         *     readable without an owner identity (unowned, public and shared) are
+         *     served, until the token records its minting principal (#22437).
          */
         post: operations["create_mcp_token_api_mcp_tokens_post"];
         delete?: never;
@@ -70176,7 +70175,7 @@ export interface components {
         CreateTokenRequest: {
             /**
              * Scopes
-             * @description List of scopes: kb, memory, agents, code. The code scope grants read access to the code graph across ALL indexed sources (equivalent to the admin-gated analytics routes); code.similar reads unowned, public and shared sources and refuses another owner's private source.
+             * @description List of scopes: kb, memory, agents, code. The code scope is per source: source_id is required, and only sources readable without an owner identity (unowned, public and shared) are served, until the token records its minting principal (#22437); another owner's private source is refused.
              */
             scopes: string[];
             /**
