@@ -860,29 +860,15 @@ async def index_code(http_request: Request, request: dict = None):
 
     Returns immediately with task_id. Use /index/code/status/{task_id} to poll (#4912).
     """
-    import uuid
-
-    from api.knowledge_code_indexing import resolve_code_index_request
+    from api.knowledge_code_indexing import queue_code_index, resolve_code_index_request
     from auth_middleware import get_current_user
-    from services.knowledge.task_status_manager import TaskStatusManager
 
     params = request or {}
     source_id, root_dir = await resolve_code_index_request(
         params.get("source_id"), await get_current_user(http_request)
     )
     force = bool(params.get("force", False))
-
-    task_id = str(uuid.uuid4())
-
-    await TaskStatusManager.create_task(
-        task_id=task_id,
-        message="Code indexing started",
-        total_items=0,
-    )
-
-    from api.knowledge_code_indexing import start_code_indexing  # #4835: extracted (#5060)
-
-    start_code_indexing(task_id, source_id, root_dir, force)
+    task_id = await queue_code_index(source_id, root_dir, force)  # #4835: extracted (#5060)
 
     logger.info("Queued code indexing task: %s (source=%s force=%s)", task_id, source_id, force)
 

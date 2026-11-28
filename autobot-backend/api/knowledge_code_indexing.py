@@ -152,3 +152,24 @@ def start_code_indexing(task_id: str, source_id: str, root_dir: str, force: bool
         _index_code_background(task_id, source_id, root_dir, force),
         name=f"index_code:{task_id}",
     )
+
+
+async def create_index_task() -> str:
+    """Create the status row a code-graph index run reports through; returns its task id."""
+    import uuid
+
+    from services.knowledge.task_status_manager import TaskStatusManager
+
+    task_id = str(uuid.uuid4())
+    await TaskStatusManager.create_task(task_id=task_id, message="Code indexing started", total_items=0)
+    return task_id
+
+
+async def queue_code_index(source_id: str, root_dir: str, force: bool = False) -> str:
+    """Create the status row and dispatch the background index of one source; returns the task id (#21010).
+
+    The one entry the route, the post-sync trigger and the startup backfill share.
+    """
+    task_id = await create_index_task()
+    start_code_indexing(task_id, source_id, root_dir, force)
+    return task_id

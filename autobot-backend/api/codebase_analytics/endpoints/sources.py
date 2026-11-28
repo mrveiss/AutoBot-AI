@@ -222,6 +222,20 @@ async def _trigger_indexing(source: CodeSource) -> None:
                 await _persist_queue_entry(entry)
     except Exception as exc:
         logger.warning("Could not trigger indexing for %s: %s", source.id, exc)
+    await _trigger_code_graph_index(source)
+
+
+async def _trigger_code_graph_index(source: CodeSource) -> None:
+    """Start the code-graph (AST) index of the source's checkout, through the route's own entry (#21010).
+
+    The graph is per source; without this nothing refills it after a sync, and ``/impact`` stays ``indexed: false``.
+    """
+    try:
+        from api.knowledge_code_indexing import queue_code_index
+
+        await queue_code_index(source.id, source.clone_path)
+    except Exception as exc:
+        logger.warning("Could not start code-graph indexing for %s: %s", source.id, exc)
 
 
 # ---------------------------------------------------------------------------
