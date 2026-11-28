@@ -17,7 +17,7 @@ import pytest
 
 from llm_shared.failover_policy import may_fail_over
 from llm_shared.fallback_chain import FallbackChain, FallbackChainManager
-from llm_shared.model_fallback_coordinator import ModelFallbackCoordinator
+from llm_shared.model_fallback_coordinator import REASON_CALLER_CREDENTIAL, ModelFallbackCoordinator
 from llm_shared.models import LLMRequest, LLMResponse, ProviderType
 from llm_shared.provider_error_category import ProviderErrorCategory, ProviderFailure
 from llm_shared.run_credentials import llm_principal_scope
@@ -302,7 +302,9 @@ async def test_a_callers_expired_credential_surfaces_as_before_on_a_compat_route
     assert result.error == "HTTP 401 Unauthorized"
     assert registry.asked == ["claude-opus-4"]  # no hop to another provider
     assert store.marks == []  # and no shared mark that would change another user's route
-    assert emitted.await_count == 0 or emitted.await_args.kwargs.get("exhausted") is True
+    assert emitted.await_count == 1
+    assert emitted.await_args.kwargs["exhausted"] is False
+    assert emitted.await_args.kwargs["reason"] == REASON_CALLER_CREDENTIAL
 
 
 @pytest.mark.asyncio
@@ -541,11 +543,23 @@ async def test_fail_over_emits_nothing_when_the_failure_is_not_eligible():
 
 
 @pytest.mark.asyncio
-async def test_fail_over_emits_nothing_for_a_callers_own_credential():
+async def test_both_entry_points_audit_a_callers_own_credential_identically():
+    """#22265: the same caller-credential failure is the same non-exhausted event on both paths."""
     auth = ProviderFailure(ProviderErrorCategory.AUTHENTICATION, "HTTP 401")
-    with _env(_chains("claude-opus-4", ["gpt-4o"], ["openai"])) as (_, emitted), llm_principal_scope("u1", "o1"):
-        assert await ModelFallbackCoordinator().fail_over(_request(), _registry(_ok()), auth, acted=False) is None
-    assert emitted.await_count == 0
+    events = []
+    for run_path in ("execute_with_fallback", "fail_over"):
+        with _env(_chains("claude-opus-4", ["gpt-4o"], ["openai"])) as (store, emitted), llm_principal_scope("u1", "o1"):
+            coordinator, registry = ModelFallbackCoordinator(), _registry(_error("HTTP 401"), _ok("gpt-4o"))
+            if run_path == "fail_over":
+                assert await coordinator.fail_over(_request(), registry, auth, acted=False) is None
+            else:
+                assert (await coordinator.execute_with_fallback(_request(), registry)).error == "HTTP 401"
+        assert store.marks == [] and "gpt-4o" not in registry.asked
+        assert emitted.await_count == 1
+        events.append({k: v for k, v in emitted.await_args.kwargs.items() if k != "request_id"})
+    assert events[0] == events[1]
+    assert events[0]["exhausted"] is False
+    assert events[0]["reason"] == REASON_CALLER_CREDENTIAL
 
 
 @pytest.mark.asyncio

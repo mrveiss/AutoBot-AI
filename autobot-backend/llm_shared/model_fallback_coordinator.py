@@ -59,6 +59,8 @@ REASON_RATE_LIMIT = "rate_limit_429"
 REASON_HEADROOM_PREEMPT = "headroom_preempt"
 #: Every remaining hop was skipped because the request cannot fit its context window (#21864).
 REASON_REQUEST_TOO_LARGE = "request_exceeds_window"
+#: The caller's own credential failed, so no fallback was attempted -- not an exhaustion (#22265).
+REASON_CALLER_CREDENTIAL = "caller_credential_not_failed_over"
 
 
 def _reason_for(category: ProviderErrorCategory) -> str:
@@ -259,7 +261,8 @@ class ModelFallbackCoordinator:
             return None
         run = _FallbackRun(request)
         run.last_error = LLMResponse(content="", model=run.model, provider=run.provider or "", error=failure.message)
-        if not may_fail_over(failure):  # a caller's own credential surfaces silently
+        if not may_fail_over(failure):  # a caller's own credential: audited, not failed over (#22265)
+            await self._audit_not_failed_over(run)
             return None
         if not await self._on_failure(run, failure, 0, max_attempts, mark=not held):
             await self._emit(run, exhausted=True)  # every other exhaustion is audited, as _run_loop does
@@ -282,7 +285,10 @@ class ModelFallbackCoordinator:
                 run.switch_to(hop.next_model, hop.next_provider, hop.operator_configured)
             except (RateLimitError, _ProviderFailureError, ProviderAuthError) as exc:
                 failure = self._record_failure(run, exc)
-                if not may_fail_over(failure) or not await self._on_failure(run, failure, attempt, max_attempts):
+                if not may_fail_over(failure):
+                    await self._audit_not_failed_over(run)
+                    return run.last_error
+                if not await self._on_failure(run, failure, attempt, max_attempts):
                     break
 
         # All fallbacks exhausted.
@@ -290,6 +296,20 @@ class ModelFallbackCoordinator:
         self._annotate(run.last_error, **run.audit(len(run.chain_tried), fallback_used=True, exhausted=True))
         await self._emit(run, exhausted=True)
         return run.last_error
+
+    async def _audit_not_failed_over(self, run: "_FallbackRun") -> None:
+        """The one audit of a failure on the caller's own credential, shared by both entry points (#22265).
+
+        No fallback was attempted, so it is neither ``fallback_used`` nor ``exhausted``: the event names
+        ``REASON_CALLER_CREDENTIAL`` and the response metadata records why the chain was not walked.
+        """
+        run.trail.reasons.append(REASON_CALLER_CREDENTIAL)
+        logger.info("failover: not attempted for model=%r (%s)", run.model, REASON_CALLER_CREDENTIAL)
+        audit = run.audit(len(run.chain_tried), fallback_used=False)
+        audit["extra"] = {**audit["extra"], "not_failed_over_reason": REASON_CALLER_CREDENTIAL}
+        assert run.last_error is not None
+        self._annotate(run.last_error, **audit)
+        await self._emit(run)
 
     @staticmethod
     def _record_failure(run: "_FallbackRun", exc: Exception) -> ProviderFailure:
