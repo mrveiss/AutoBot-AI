@@ -337,12 +337,13 @@ COMMAND_FORCE_APPROVAL_KEY = "force_approval"
 COMMAND_APPROVED_KEY = "person_approved"
 
 
-def _carry_person_approval(tool_call: dict[str, Any], ctx: "LLMIterationContext | None", is_command: bool) -> None:
+def _carry_person_approval(tool_call: dict[str, Any], ctx: "LLMIterationContext | None", is_command: bool) -> bool:
     """Consume the person's yes for the call it approved -- the one place every tool kind passes (#22283).
 
     The fingerprint binds the yes to the call's tool and raw params, so it never covers a different call.
     The yes is consumed by the call it covers, so a repeat of the same call is held again, whatever the tool.
     An ``execute_command`` call is also marked (#21959) so the terminal's own hold does not ask a second time.
+    Returns whether a fingerprint was consumed.
     """
     from services.ai_line_enforcement import shown_call_fingerprint
 
@@ -352,7 +353,22 @@ def _carry_person_approval(tool_call: dict[str, Any], ctx: "LLMIterationContext 
         if is_command:
             tool_call[COMMAND_APPROVED_KEY] = True
         ctx.approved_fingerprints = approved - {shown}  # one yes, one run: a duplicate call is held again
-        ctx.consumed_grant = (shown, _params_anchor(tool_call))  # the same call's second pass runs once, free
+        return True
+    return False
+
+
+async def _grant_second_pass(tool_call: dict[str, Any], ctx: "LLMIterationContext | None") -> None:
+    """Let the call just run-approved pass its second enforcement once -- only a tool that takes one (#22283).
+
+    The MCP registry is the only route that enforces again (``_try_mcp_dispatch``); a grant for any other tool
+    would never be spent and would run its next identical call unasked. Membership is the registry's own answer.
+    """
+    from services.ai_line_enforcement import shown_call_fingerprint
+    from services.mcp_dispatch import get_mcp_dispatcher
+
+    name = tool_call.get("name", "")
+    if await get_mcp_dispatcher().has_tool(name):
+        ctx.consumed_grant = (shown_call_fingerprint(name, _call_params(tool_call)), _params_anchor(tool_call))
 
 
 def is_held_message(message: Any) -> bool:
@@ -396,7 +412,8 @@ async def enforce_ai_line(
         floor_waived=bool(getattr(ctx, "attachment_floor_waived", False)),  # #20195: the trail names the setting
     )
     if verdict.outcome is Outcome.RUN:
-        _carry_person_approval(tool_call, ctx, is_command)
+        if _carry_person_approval(tool_call, ctx, is_command) and not is_command:
+            await _grant_second_pass(tool_call, ctx)
         return None
     if is_command and verdict.outcome is Outcome.HOLD:
         # #19951: the terminal's queue is the hold that can run the command: its approval card, its execution,

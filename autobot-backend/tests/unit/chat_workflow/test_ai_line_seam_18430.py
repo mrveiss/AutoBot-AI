@@ -282,13 +282,16 @@ async def test_a_tool_found_by_mcp_dispatch_is_resolved_against_its_line_again()
 @pytest.mark.asyncio
 async def test_an_approved_non_command_call_runs_once_and_its_repeat_is_held_22283():
     """One yes, one run for every tool kind: the same approved call twice in a resumed turn (#22283)."""
+    from unittest.mock import AsyncMock, MagicMock, patch
+
     from services.ai_line_enforcement import shown_call_fingerprint
 
     lines = {"crm:send": L2}
     send = {"name": "crm", "params": {"action": "send", "to": "a"}}
     ctx = _ctx(approved_fingerprints=frozenset({shown_call_fingerprint("crm", send["params"])}))
-    first, _ = await arun_guard(dict(send), ctx, [], stored=lines)
-    second, _ = await arun_guard(dict(send), ctx, [], stored=lines)
+    with patch("services.mcp_dispatch.get_mcp_dispatcher", return_value=MagicMock(has_tool=AsyncMock(return_value=False))):
+        first, _ = await arun_guard(dict(send), ctx, [], stored=lines)
+        second, _ = await arun_guard(dict(send), ctx, [], stored=lines)
     assert first is None
     assert second is not None and second.type == "approval_required"
     assert ctx.approved_fingerprints == frozenset()
@@ -323,6 +326,7 @@ def _mcp_world():
     dispatcher = MagicMock()
     dispatcher.ensure_loaded = AsyncMock()
     dispatcher.find_tool = MagicMock(return_value={"name": "crm", "input_schema": {}})
+    dispatcher.has_tool = AsyncMock(return_value=True)
     dispatcher.dispatch = AsyncMock(return_value={"bridge": "b", "success": True, "result": "sent"})
     return ToolHandlerMixin.__new__(ToolHandlerMixin), dispatcher
 
@@ -367,10 +371,48 @@ async def test_the_same_approved_mcp_call_issued_twice_runs_then_is_held_22283()
 @pytest.mark.asyncio
 async def test_a_grant_never_lets_a_different_call_with_the_same_fingerprint_run_22283():
     """The grant belongs to the call it was earned by, not to its fingerprint."""
+    from unittest.mock import patch
+
+    _, dispatcher = _mcp_world()
     ctx = _approved_mcp_ctx()
     lines = {"crm:send": L2}
-    first, _ = await arun_guard(_mcp_call(), ctx, [], stored=lines)
-    assert first is None and ctx.consumed_grant is not None
-    other, _ = await arun_guard(_mcp_call(), ctx, [], stored=lines)  # equal params, another object
+    with patch("services.mcp_dispatch.get_mcp_dispatcher", return_value=dispatcher):
+        first, _ = await arun_guard(_mcp_call(), ctx, [], stored=lines)
+        assert first is None and ctx.consumed_grant is not None
+        other, _ = await arun_guard(_mcp_call(), ctx, [], stored=lines)  # equal params, another object
     assert other is not None and other.type == "approval_required"
     assert ctx.consumed_grant is None
+
+
+@pytest.mark.asyncio
+async def test_an_approved_non_mcp_tool_with_no_params_runs_once_and_leaves_no_grant_22283():
+    """No second pass, so no grant: the next identical call has nothing to ride on and is held."""
+    from unittest.mock import patch
+
+    from services.ai_line_enforcement import shown_call_fingerprint
+
+    _, dispatcher = _mcp_world()
+    dispatcher.has_tool.return_value = False
+    ctx = _ctx(approved_fingerprints=frozenset({shown_call_fingerprint("crm", {})}))
+    with patch("services.mcp_dispatch.get_mcp_dispatcher", return_value=dispatcher):
+        first, _ = await arun_guard({"name": "crm"}, ctx, [], stored=L2)
+        second, _ = await arun_guard({"name": "crm"}, ctx, [], stored=L2)
+    assert first is None and getattr(ctx, "consumed_grant", None) is None
+    assert second is not None and second.type == "approval_required"
+
+
+@pytest.mark.asyncio
+async def test_an_approved_mcp_tool_with_no_params_runs_once_and_its_repeat_is_held_22283():
+    from services.ai_line_enforcement import shown_call_fingerprint
+
+    handler, dispatcher = _mcp_world()
+    ctx = _ctx(
+        approved_fingerprints=frozenset({shown_call_fingerprint("crm", {})}),
+        consecutive_invalid_tool_calls=0,
+        agent_context=None,
+    )
+    first = await _dispatch_mcp_call(handler, {"name": "crm"}, ctx, dispatcher, L2)
+    second = await _dispatch_mcp_call(handler, {"name": "crm"}, ctx, dispatcher, L2)
+    assert [m.type for m in first] == ["tool_result"]
+    assert [m.type for m in second] == ["approval_required"]
+    dispatcher.dispatch.assert_awaited_once()
