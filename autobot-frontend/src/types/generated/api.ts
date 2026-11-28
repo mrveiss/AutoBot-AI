@@ -4307,6 +4307,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat-company-proposals/propose": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Propose Assignments
+         * @description Raise a proposal for each unassigned legacy CEO chat; counts say what was found and what was filed.
+         */
+        post: operations["propose_assignments_api_chat_company_proposals_propose_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/prompts/": {
         parameters: {
             query?: never;
@@ -30480,6 +30500,26 @@ export interface paths {
          *         HTTPException: If task_id is missing or analysis fails
          */
         post: operations["analyze_failure_api_diagnostics_analyze_failure_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/capability-audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Capability Audit
+         * @description Return the manifest audit report: agent count, error/warning counts and findings.
+         */
+        get: operations["get_capability_audit_api_capability_audit_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -60947,6 +60987,8 @@ export interface components {
             status: string;
             /** Requested By Agent */
             requested_by_agent?: string | null;
+            /** Requested By Name */
+            requested_by_name?: string | null;
             /** Decided By User */
             decided_by_user?: string | null;
             /** Workflow Id */
@@ -116470,6 +116512,28 @@ export interface operations {
             };
         };
     };
+    propose_assignments_api_chat_company_proposals_propose_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
     get_prompts_api_prompts__get: {
         parameters: {
             query?: never;
@@ -149866,6 +149930,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_capability_audit_api_capability_audit_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };
