@@ -34,19 +34,20 @@ async def sources_missing_a_graph() -> list[Any]:
 
 
 async def backfill_code_graphs() -> int:
-    """Index each source lacking a graph, sequentially; returns how many runs were started."""
-    from api.knowledge_code_indexing import _index_code_background, create_index_task
+    """Index each source lacking a graph, sequentially; returns how many runs succeeded."""
+    from api.knowledge_code_indexing import create_index_task, run_code_index
 
-    started = 0
+    succeeded = failed = 0
     for source in await sources_missing_a_graph():
         try:
             task_id = await create_index_task()
-            await _index_code_background(task_id, source.id, source.clone_path, False)
-            started += 1
+            ok = await run_code_index(task_id, source.id, source.clone_path, False)
         except Exception as exc:  # noqa: BLE001 -- one source failing must not stop the rest
             logger.warning("Code-graph backfill failed for source %s: %s", source.id, exc)
-    logger.info("Code-graph backfill: %d source(s) indexed", started)
-    return started
+            ok = False
+        succeeded, failed = succeeded + ok, failed + (not ok)
+    logger.info("Code-graph backfill: %d source(s) indexed, %d failed", succeeded, failed)
+    return succeeded
 
 
 async def _run_backfill() -> None:

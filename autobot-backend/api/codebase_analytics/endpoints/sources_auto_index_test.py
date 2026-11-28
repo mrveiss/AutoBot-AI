@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from api.codebase_analytics.endpoints import sources as sources_ep
 from api.codebase_analytics.source_models import CodeSource, SourceStatus
+from api.knowledge_code_indexing import trigger_code_graph_index
 
 
 class TestAutoIndexLocalSource:
@@ -102,13 +103,13 @@ class TestCodeGraphIndexAfterSync:
         source = CodeSource(name="p", source_type="local", clone_path=str(tmp_path))
         queue = AsyncMock(return_value="task-1")
         with patch("api.knowledge_code_indexing.queue_code_index", queue):
-            await sources_ep._trigger_code_graph_index(source)
+            await trigger_code_graph_index(source.id, source.clone_path)
         queue.assert_awaited_once_with(source.id, str(tmp_path))
 
     async def test_a_queue_failure_is_logged_not_raised(self, tmp_path):
         source = CodeSource(name="p", source_type="local", clone_path=str(tmp_path))
         with patch("api.knowledge_code_indexing.queue_code_index", AsyncMock(side_effect=RuntimeError("down"))):
-            await sources_ep._trigger_code_graph_index(source)
+            await trigger_code_graph_index(source.id, source.clone_path)
 
     async def test_trigger_indexing_starts_it_even_when_the_scanner_queue_fails(self, tmp_path):
         source = CodeSource(name="p", source_type="local", clone_path=str(tmp_path))
@@ -117,7 +118,7 @@ class TestCodeGraphIndexAfterSync:
         broken_lock.__aexit__ = AsyncMock(return_value=False)
         with (
             patch("api.codebase_analytics.scanner._tasks_lock", broken_lock),
-            patch.object(sources_ep, "_trigger_code_graph_index", AsyncMock()) as graph_mock,
+            patch.object(sources_ep, "trigger_code_graph_index", AsyncMock()) as graph_mock,
         ):
             await sources_ep._trigger_indexing(source)
-        graph_mock.assert_awaited_once_with(source)
+        graph_mock.assert_awaited_once_with(source.id, source.clone_path)

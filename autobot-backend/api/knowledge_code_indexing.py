@@ -79,8 +79,11 @@ async def resolve_code_index_request(source_id: "str | None", user: "dict | None
     return checked, str(await resolve_scan_root(checked))
 
 
-async def _index_code_background(task_id: str, source_id: str, root_dir: str, force: bool):
-    """Background task: index source files via AST-based CodeIndexer (#4912)."""
+async def run_code_index(task_id: str, source_id: str, root_dir: str, force: bool) -> bool:
+    """Index source files via AST-based CodeIndexer (#4912); True if the run succeeded, False if it was failed.
+
+    The one coroutine the route, the post-sync trigger and the startup backfill all run (#21010).
+    """
     from services.knowledge.code_indexer import CodeIndexer
     from services.knowledge.doc_indexer import get_doc_indexer_service
     from services.knowledge.task_status_manager import TaskStatusManager
@@ -104,7 +107,7 @@ async def _index_code_background(task_id: str, source_id: str, root_dir: str, fo
                 task_id=task_id,
                 error_message="Failed to initialize ChromaDB / embed model",
             )
-            return
+            return False
 
         await TaskStatusManager.update_task(
             task_id=task_id,
@@ -128,6 +131,7 @@ async def _index_code_background(task_id: str, source_id: str, root_dir: str, fo
 
         # #13510: name the code this run could not read. Without it the caller sees
         await _report_success(task_id, root_dir, result, elapsed)
+        return True
     except Exception as e:
         elapsed = time.time() - start_time
         logger.error("[%s] Background code indexing failed: %s", task_id, e)
@@ -135,6 +139,7 @@ async def _index_code_background(task_id: str, source_id: str, root_dir: str, fo
             task_id=task_id,
             error_message=str(e),
         )
+        return False
 
 
 def start_code_indexing(task_id: str, source_id: str, root_dir: str, force: bool) -> None:
@@ -149,7 +154,7 @@ def start_code_indexing(task_id: str, source_id: str, root_dir: str, force: bool
     sits at its size ceiling and may not grow (#5060).
     """
     fire_and_forget(
-        _index_code_background(task_id, source_id, root_dir, force),
+        run_code_index(task_id, source_id, root_dir, force),
         name=f"index_code:{task_id}",
     )
 
@@ -173,3 +178,14 @@ async def queue_code_index(source_id: str, root_dir: str, force: bool = False) -
     task_id = await create_index_task()
     start_code_indexing(task_id, source_id, root_dir, force)
     return task_id
+
+
+async def trigger_code_graph_index(source_id: str, clone_path: str) -> None:
+    """Start the code-graph (AST) index of a source's checkout after a sync; failure is logged, never raised (#21010).
+
+    The graph is per source; without this nothing refills it after a sync, and ``/impact`` stays ``indexed: false``.
+    """
+    try:
+        await queue_code_index(source_id, clone_path)
+    except Exception as exc:
+        logger.warning("Could not start code-graph indexing for %s: %s", source_id, exc)

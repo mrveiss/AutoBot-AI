@@ -19,6 +19,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from api.knowledge_code_indexing import trigger_code_graph_index
 from api.source_scope import CROSS_SOURCE_OPENAPI
 from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_handling
 from autobot_shared.logging_manager import get_logger
@@ -187,9 +188,7 @@ def _create_sync_cleanup(task_id: str):
 async def _trigger_indexing(source: CodeSource) -> None:
     """Queue an indexing job for the source's clone path (#1133).
 
-    Uses _run_indexing_subprocess (#1180) to avoid ChromaDB SIGSEGV
-    in the main process, and sets _current_indexing_task_id so
-    /index/current reports the running job.
+    Runs _run_indexing_subprocess (#1180; avoids ChromaDB SIGSEGV), sets _current_indexing_task_id for /index/current.
     """
     try:
         from ..scanner import (
@@ -222,20 +221,7 @@ async def _trigger_indexing(source: CodeSource) -> None:
                 await _persist_queue_entry(entry)
     except Exception as exc:
         logger.warning("Could not trigger indexing for %s: %s", source.id, exc)
-    await _trigger_code_graph_index(source)
-
-
-async def _trigger_code_graph_index(source: CodeSource) -> None:
-    """Start the code-graph (AST) index of the source's checkout, through the route's own entry (#21010).
-
-    The graph is per source; without this nothing refills it after a sync, and ``/impact`` stays ``indexed: false``.
-    """
-    try:
-        from api.knowledge_code_indexing import queue_code_index
-
-        await queue_code_index(source.id, source.clone_path)
-    except Exception as exc:
-        logger.warning("Could not start code-graph indexing for %s: %s", source.id, exc)
+    await trigger_code_graph_index(source.id, source.clone_path)
 
 
 # ---------------------------------------------------------------------------

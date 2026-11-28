@@ -35,10 +35,10 @@ async def test_only_a_source_with_a_checkout_and_no_graph_is_selected(registry):
 
 @pytest.mark.asyncio
 async def test_backfill_indexes_only_the_missing_source(registry, tmp_path):
-    run = AsyncMock()
+    run = AsyncMock(return_value=True)
     with (
         patch("api.knowledge_code_indexing.create_index_task", AsyncMock(return_value="t1")),
-        patch("api.knowledge_code_indexing._index_code_background", run),
+        patch("api.knowledge_code_indexing.run_code_index", run),
     ):
         assert await backfill.backfill_code_graphs() == 1
     run.assert_awaited_once_with("t1", "missing", str(tmp_path / "b"), False)
@@ -48,7 +48,7 @@ async def test_backfill_indexes_only_the_missing_source(registry, tmp_path):
 async def test_one_failing_source_does_not_stop_the_next(registry):
     with (
         patch("api.knowledge_code_indexing.create_index_task", AsyncMock(side_effect=RuntimeError("x"))),
-        patch("api.knowledge_code_indexing._index_code_background", AsyncMock()),
+        patch("api.knowledge_code_indexing.run_code_index", AsyncMock()),
     ):
         assert await backfill.backfill_code_graphs() == 0
 
