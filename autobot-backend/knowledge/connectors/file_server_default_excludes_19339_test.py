@@ -75,3 +75,14 @@ def test_a_secret_named_file_is_never_discovered(tmp_path: Path) -> None:
     assert _scanned_rel(FileServerConnector(config), tmp_path) == {"notes.md", "tokenizer.py", "key-concepts.md"}
     explicit = _connector(tmp_path, include_patterns=["*"], exclude_patterns=[])
     assert "credentials.json" not in _scanned_rel(explicit, tmp_path)  # an explicit list does not lift it
+
+
+def test_default_discovery_matches_suffix_case_insensitively_but_explicit_patterns_do_not(tmp_path: Path) -> None:
+    """Defaults use the reader's lowercase-suffix rule; explicit include_patterns stay case-sensitive (#19915)."""
+    (tmp_path / "guide.RST").write_text("x\n", encoding="utf-8")
+    (tmp_path / "README.MD").write_text("x\n", encoding="utf-8")
+    default = ConnectorConfig(
+        connector_id="fs-19915", connector_type="file_server", name="fs", config={"base_path": str(tmp_path)}
+    )
+    assert _scanned_rel(FileServerConnector(default), tmp_path) == {"guide.RST", "README.MD"}
+    assert _scanned_rel(_connector(tmp_path, include_patterns=["*.rst"]), tmp_path) == set()

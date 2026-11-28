@@ -16,7 +16,7 @@ import hashlib
 import mimetypes
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_file_names import is_secret_file_name
@@ -37,6 +37,11 @@ logger = get_logger(__name__)
 # File extensions this connector can read as plain text: the canonical text set
 # (utils.file_types). Binary office formats are NOT in it; see _SKIP_EXTENSIONS.
 _SUPPORTED_EXTENSIONS = TEXT_FILE_EXTENSIONS
+
+
+def _is_supported_suffix(path: Path) -> bool:
+    """The one readable-suffix rule (case-insensitive), shared by default discovery and the reader (#19915)."""
+    return path.suffix.lower() in _SUPPORTED_EXTENSIONS
 
 # Extensions we recognise but skip with an explicit warning
 _SKIP_EXTENSIONS = {".pdf", ".docx", ".doc", ".xls", ".xlsx", ".pptx"}
@@ -78,9 +83,9 @@ class FileServerConnector(AbstractConnector):
         super().__init__(config)
         cfg = config.config
         self._base_path = Path(cfg.get("base_path", ""))
-        # Default discovery follows the canonical text set, so every readable suffix is found (#19339).
-        default_include = [f"*{ext}" for ext in sorted(_SUPPORTED_EXTENSIONS)]  # fnmatch * spans /, root too
-        self._include_patterns: List[str] = cfg.get("include_patterns", default_include)
+        # No include_patterns: default discovery uses the reader's own suffix rule (#19339, #19915).
+        # Operator-supplied patterns keep case-sensitive fnmatch semantics.
+        self._include_patterns: Optional[List[str]] = cfg.get("include_patterns")
         # Default excludes: the canonical skip dirs (as whole path components, so a
         # root-level `node_modules/` is caught too) and minified bundles. An explicit
         # `exclude_patterns` replaces both: the operator then owns the list (#19339).
@@ -150,7 +155,9 @@ class FileServerConnector(AbstractConnector):
     # ------------------------------------------------------------------
 
     def _matches_include(self, rel_path: str) -> bool:
-        """Return True if rel_path matches any include pattern."""
+        """Return True if rel_path is included: by suffix rule by default, else by fnmatch patterns."""
+        if self._include_patterns is None:
+            return _is_supported_suffix(Path(rel_path))
         if not self._include_patterns:
             return True
         return any(fnmatch.fnmatch(rel_path, pat) for pat in self._include_patterns)
@@ -239,7 +246,7 @@ class FileServerConnector(AbstractConnector):
         file_path = Path(target.path)
         ext = file_path.suffix.lower()
 
-        if ext not in _SUPPORTED_EXTENSIONS:
+        if not _is_supported_suffix(file_path):
             logger.warning("Unsupported extension '%s' for %s", ext, file_path)
             return None
 
