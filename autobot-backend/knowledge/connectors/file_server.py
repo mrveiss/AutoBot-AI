@@ -43,6 +43,7 @@ def _is_supported_suffix(path: Path) -> bool:
     """The one readable-suffix rule (case-insensitive), shared by default discovery and the reader (#19915)."""
     return path.suffix.lower() in _SUPPORTED_EXTENSIONS
 
+
 # Extensions we recognise but skip with an explicit warning
 _SKIP_EXTENSIONS = {".pdf", ".docx", ".doc", ".xls", ".xlsx", ".pptx"}
 
