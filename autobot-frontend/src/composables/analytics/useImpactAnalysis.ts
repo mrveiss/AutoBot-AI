@@ -20,9 +20,9 @@
 
 import { computed, ref } from 'vue'
 
-import { getApiBase } from '@/config/ssot-config'
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
+import { sourceIdInUrl } from '@/utils/sourceIdInUrl'
 
 const logger = createLogger('useImpactAnalysis')
 
@@ -82,16 +82,20 @@ export function useImpactAnalysis({ withSourceId }: UseImpactAnalysisOptions) {
       return
     }
 
+    // The route requires the code source (#21010); the view's scoper holds the selection.
+    const sourceId = sourceIdInUrl(withSourceId('/'))
+    if (!sourceId) {
+      error.value = 'Select a code source first.'
+      return
+    }
+
     loading.value = true
     error.value = null
     result.value = null
 
     try {
-      const params = new URLSearchParams({ node_id: id })
-      if (maxDepth !== undefined) params.set('max_depth', String(maxDepth))
-      result.value = await apiClient.get<ImpactResponse>(
-        withSourceId(`${getApiBase()}/analytics/codebase/impact?${params.toString()}`),
-      )
+      const query = { source_id: sourceId, node_id: id, ...(maxDepth !== undefined ? { max_depth: maxDepth } : {}) }
+      result.value = (await apiClient.call('get', '/api/analytics/codebase/impact', { query })) as ImpactResponse
       logger.info(
         'Impact walk for %s: %d reached%s',
         id,

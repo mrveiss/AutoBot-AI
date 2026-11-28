@@ -12,6 +12,8 @@ raises, so a test that runs a query path against it also proves that path never 
 
 from typing import Any
 
+from services.knowledge.code_graph_provenance import provenance_id
+
 LEGACY_PROVENANCE_ID = "code_graph::provenance"
 
 #: Two registered sources whose files share paths: the same ``pkg/a.py`` is a different node in each (#21010).
@@ -25,10 +27,6 @@ DEFAULT_COMMIT = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"  # pragma: allowlist
 def nid(path_id: str, source_id: str = SOURCE) -> str:
     """The persisted node id of a module-path id in *source_id*: ``<source>:<module path>``."""
     return f"{source_id}:{path_id}"
-
-
-def provenance_id(source_id: str = SOURCE) -> str:
-    return f"{LEGACY_PROVENANCE_ID}::{source_id}"
 
 
 def node(
