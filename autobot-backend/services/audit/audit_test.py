@@ -11,8 +11,8 @@ cross-thread hand-off, the read filters, and the one retention path.
 import asyncio
 import json
 import threading
-import types
 import time
+import types
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
