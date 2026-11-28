@@ -40,6 +40,7 @@ Responsibilities:
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timezone
 from typing import List
 
 import sqlalchemy as sa
@@ -73,7 +74,6 @@ def _uuid_sqlite(type_, compiler, **kw):  # noqa: ANN001, ANN202
 # LLC models touched by the loop (work item, budget, heartbeat run, review
 # gate, goal/work-product/relation/comment that work_item relationships need).
 import llc.models.company  # noqa: E402,F401
-import llc.models.goal  # noqa: E402,F401  (work_item FK target)
 from llc.models.activity import LLCActivityLog  # noqa: E402
 from llc.models.budget import LLCAgentBudget  # noqa: E402
 from llc.models.company_ceo import LLCCompanyCEO  # noqa: E402
@@ -195,9 +195,7 @@ def _clientside_timestamps(table) -> None:  # noqa: ANN001
     mapping.
     """
 
-    def _now() -> "datetime":  # noqa: F821
-        from datetime import datetime, timezone
-
+    def _now() -> datetime:
         return datetime.now(timezone.utc)
 
     for name in ("created_at", "updated_at", "occurred_at"):  # occurred_at: the append-only activity log (#20101)
