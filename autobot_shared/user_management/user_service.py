@@ -31,12 +31,23 @@ from autobot_shared.user_management.models.role import UserRole
 from autobot_shared.user_management.models.user import UserCore
 from autobot_shared.user_management.user_service_access import UserAccessMixin
 from autobot_shared.user_management.user_service_conflict import insert_user_or_raise_duplicate
-from autobot_shared.user_management.user_service_errors import DuplicateUserError, UserNotFoundError
+from autobot_shared.user_management.schemas.user import RESERVED_USERNAMES
+from autobot_shared.user_management.user_service_errors import (
+    DuplicateUserError,
+    ReservedUsernameError,
+    UserNotFoundError,
+)
 from autobot_shared.user_management.user_service_lifecycle import UserLifecycleMixin
 
 logger = get_logger(__name__)
 
 UserLookup = Callable[[str], Awaitable[UserCore | None]]
+
+
+def _refuse_reserved_username(username: str) -> None:
+    """Refuse a reserved name for every writer, SCIM included (#22420); the pattern is not applied here."""
+    if username.lower() in RESERVED_USERNAMES:
+        raise ReservedUsernameError(f"Username '{username.lower()}' is reserved")
 
 
 class UserService(UserLifecycleMixin, UserAccessMixin):
@@ -122,7 +133,9 @@ class UserService(UserLifecycleMixin, UserAccessMixin):
         Raises:
             DuplicateUserError: the email or username is taken, including by a
                 concurrent insert that won the race.
+            ReservedUsernameError: the username is reserved (#22420).
         """
+        _refuse_reserved_username(username)
         email_lower, username_lower = email.lower(), username.lower()
         await self._check_duplicate_user(email, username, email_lower, username_lower)
         effective_org_id = org_id or self.context.org_id
@@ -241,7 +254,10 @@ class UserService(UserLifecycleMixin, UserAccessMixin):
         Raises:
             UserNotFoundError: the user does not exist.
             DuplicateUserError: the new email or username is taken.
+            ReservedUsernameError: the new username is reserved (#22420).
         """
+        if username:
+            _refuse_reserved_username(username)
         user = await self.get_user(user_id)
         if not user:
             raise UserNotFoundError(f"User {user_id} not found")

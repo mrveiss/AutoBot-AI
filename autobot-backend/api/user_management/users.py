@@ -44,6 +44,7 @@ from autobot_shared.user_management.last_platform_admin import LastPlatformAdmin
 from autobot_shared.user_management.revocation_outcome import RENAME_REVOCATION_INCOMPLETE_MESSAGE, commit_or_503
 from autobot_shared.user_management.user_service_errors import (
     DuplicateUserError,
+    ReservedUsernameError,
     SessionReassignError,
     UserNotFoundError,
 )
@@ -176,6 +177,8 @@ async def create_user(
             user=_user_to_response(user),
         )
 
+    except ReservedUsernameError as exc:  # the schema refuses it first; this keeps a direct caller off a 500 (#22420)
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     except DuplicateUserError as exc:  # admin-only (#15738): the 409 discloses nothing new (#15736)
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -281,6 +284,8 @@ async def update_user(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"User {user_id} not found",
         )
+    except ReservedUsernameError as exc:  # the schema refuses it first; this keeps a direct caller off a 500 (#22420)
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     except DuplicateUserError as exc:  # self-or-admin (#15738): inherent to the operation (#15736)
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

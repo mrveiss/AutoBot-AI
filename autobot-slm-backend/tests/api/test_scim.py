@@ -347,6 +347,51 @@ class TestScimCreateUser:
         mock_svc.deactivate_user.assert_awaited_once_with(user.id)
 
 
+class TestScimReservedUsername:
+    """The shared writer refuses reserved names; SCIM maps that to 400 invalidValue (#22420)."""
+
+    @staticmethod
+    def _svc():
+        from autobot_shared.user_management.user_service_errors import ReservedUsernameError
+
+        async def _create(email, username, display_name):
+            if username.lower() == "default":
+                raise ReservedUsernameError(f"Username '{username.lower()}' is reserved")
+            return _make_user()
+
+        svc = MagicMock()
+        svc.create_user = AsyncMock(side_effect=_create)
+        return svc
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("name", ["default", "DEFAULT"])
+    async def test_reserved_name_is_a_400_invalid_value(self, name):
+        class _HTTP(Exception):
+            def __init__(self, status_code, detail):
+                self.status_code, self.detail = status_code, detail
+
+        fields = _scim._extract_scim_user_fields({"userName": name})
+        with (
+            patch.object(_scim, "HTTPException", _HTTP),
+            patch.object(_scim, "UserService", return_value=self._svc()),
+        ):
+            with pytest.raises(_HTTP) as err:
+                await _scim._provision_user(AsyncMock(), fields)
+        assert err.value.status_code == 400
+        assert err.value.detail["scimType"] == "invalidValue"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("name", ["user@corp.com", "first.last"])
+    async def test_idp_style_names_are_still_accepted(self, name):
+        fields = _scim._extract_scim_user_fields({"userName": name})
+        with (
+            patch.object(_scim, "UserService", return_value=self._svc()),
+            patch.object(_scim, "_commit_new_user", AsyncMock()),
+        ):
+            user = await _scim._provision_user(AsyncMock(), fields)
+        assert user.username == "alice"
+
+
 # ---------------------------------------------------------------------------
 # PATCH active:false → deactivate (deprovisioning signal)
 # ---------------------------------------------------------------------------

@@ -9,6 +9,7 @@ no-ops by default, ``change_password`` writes the UNION of both forks' audit key
 and ``delete_user`` keeps the backend's fail-closed reassignment on hard delete.
 """
 
+import inspect
 import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -17,8 +18,13 @@ import pytest
 from autobot_shared.user_management import user_service_lifecycle
 from autobot_shared.user_management.base_service import TenantContext
 from autobot_shared.user_management.models.audit import IdentityAuditAction
+from autobot_shared.user_management import user_service
 from autobot_shared.user_management.user_service import UserService
-from autobot_shared.user_management.user_service_errors import DuplicateUserError, UserServiceError
+from autobot_shared.user_management.user_service_errors import (
+    DuplicateUserError,
+    ReservedUsernameError,
+    UserServiceError,
+)
 
 
 class _Bound(UserService):
@@ -92,3 +98,37 @@ async def test_a_failed_reassignment_does_not_block_a_soft_delete():
     assert await svc.delete_user(uuid.uuid4(), hard_delete=False, reassign_to=uuid.uuid4())
     details = svc._audit_log.await_args.args[3]
     assert details["hard_delete"] is False and details["reassign_counts"] == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["default", "DEFAULT"])
+async def test_create_user_refuses_a_reserved_username(name):
+    svc = _service()
+    svc._check_duplicate_user = AsyncMock()
+    with pytest.raises(ReservedUsernameError):
+        await svc.create_user(email="a@example.com", username=name)
+    svc._check_duplicate_user.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_update_user_refuses_renaming_to_a_reserved_username():
+    with pytest.raises(ReservedUsernameError):
+        await _service().update_user(uuid.uuid4(), username="Default")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["user@corp.com", "first.last"])
+async def test_create_user_does_not_apply_the_username_pattern(name):
+    svc = _service()
+    svc._check_duplicate_user = AsyncMock()
+    svc._persist_user = AsyncMock()
+    svc._log_user_creation = AsyncMock()
+    await svc.create_user(email="a@example.com", username=name)
+    svc._persist_user.assert_awaited_once()
+
+
+def test_the_writer_uses_the_shared_reserved_constant():
+    from autobot_shared.user_management.schemas.user import RESERVED_USERNAMES
+
+    assert user_service.RESERVED_USERNAMES is RESERVED_USERNAMES
+    assert "frozenset" not in inspect.getsource(user_service)

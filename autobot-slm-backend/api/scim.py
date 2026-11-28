@@ -22,6 +22,7 @@ the identical reconcile logic runs for both SSO logins and SCIM pushes.
 import logging
 import uuid
 from datetime import datetime, timezone
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse
@@ -36,7 +37,11 @@ from autobot_shared.user_management.revocation_outcome import (
     RevocationIncompleteError,
     commit_reporting_revocation,
 )
-from autobot_shared.user_management.user_service_errors import DuplicateUserError, UserNotFoundError
+from autobot_shared.user_management.user_service_errors import (
+    DuplicateUserError,
+    ReservedUsernameError,
+    UserNotFoundError,
+)
 from services.database import db_service
 from services.system_secrets_vault import retrieve_secret
 from user_management.database import get_slm_session
@@ -226,13 +231,9 @@ def _extract_scim_user_fields(body: dict) -> dict:
     }
 
 
-@router.post("/Users", dependencies=[Depends(_require_scim_bearer)], status_code=201)
-async def scim_create_user(request: Request, db: AsyncSession = Depends(_get_slm_db)) -> JSONResponse:
-    """POST /scim/v2/Users — provision a new user from an IdP push."""
-    body: dict = await request.json()
-    fields = _extract_scim_user_fields(body)
-    context = TenantContext(is_platform_admin=True)
-    user_svc = UserService(db, context)
+async def _provision_user(db: AsyncSession, fields: dict) -> Any:
+    """Create the user a SCIM push describes; refusals become SCIM errors (#22420)."""
+    user_svc = UserService(db, TenantContext(is_platform_admin=True))
     try:
         user = await user_svc.create_user(
             email=fields["email"],
@@ -242,11 +243,21 @@ async def scim_create_user(request: Request, db: AsyncSession = Depends(_get_slm
         if not fields["active"]:
             await user_svc.deactivate_user(user.id)
         await _commit_new_user(db)
+    except ReservedUsernameError as exc:
+        raise HTTPException(status_code=400, detail=_scim_error(str(exc), "invalidValue", 400)) from exc
     except DuplicateUserError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=_scim_error(str(exc), "uniqueness", 409),
         ) from exc
+    return user
+
+
+@router.post("/Users", dependencies=[Depends(_require_scim_bearer)], status_code=201)
+async def scim_create_user(request: Request, db: AsyncSession = Depends(_get_slm_db)) -> JSONResponse:
+    """POST /scim/v2/Users — provision a new user from an IdP push."""
+    body: dict = await request.json()
+    user = await _provision_user(db, _extract_scim_user_fields(body))
     return JSONResponse(status_code=201, content=_user_to_scim(user, _base_url(request)))
 
 
