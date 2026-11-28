@@ -316,7 +316,12 @@ onUnmounted(() => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 const API_BASE = '/api/heartbeat'
-const FAILURE_KEYS: Record<number, string> = { 403: 'forbidden', 404: 'notFound', 409: 'conflict' }
+const FAILURE_KEYS: Record<number, string> = {
+  403: 'forbidden',
+  404: 'notFound',
+  409: 'conflict',
+  422: 'invalid',
+}
 
 // Base URL, auth and the typed HttpError (status + the server's `detail`) come from the canonical apiClient (#12363, #22186).
 function url(path: string): string {
@@ -327,7 +332,10 @@ function url(path: string): string {
 function failureText(err: unknown): string {
   const status = isHttpError(err) ? err.status : 0
   const key = FAILURE_KEYS[status] ?? 'generic'
-  return httpErrorText(err, t(`agent.heartbeatErrors.${key}`))
+  const fallback = t(`agent.heartbeatErrors.${key}`)
+  // A FastAPI 422 sends `detail` as an array of validation errors; that is not text to show a user.
+  if (isHttpError(err) && typeof err.details?.detail !== 'string' && err.details?.detail != null) return fallback
+  return httpErrorText(err, fallback)
 }
 
 async function loadData(): Promise<void> {
@@ -360,9 +368,9 @@ async function saveConfig(): Promise<void> {
   error.value = null
   try {
     const updated = await apiClient.put(url('/config'), {
-        heartbeat_enabled: editEnabled.value,
-        heartbeat_interval_seconds: editInterval.value,
-        max_run_duration_seconds: editMaxDuration.value,
+      heartbeat_enabled: editEnabled.value,
+      heartbeat_interval_seconds: editInterval.value,
+      max_run_duration_seconds: editMaxDuration.value,
     })
     config.value = updated as HeartbeatConfig
   } catch (err) {

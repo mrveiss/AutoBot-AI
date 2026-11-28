@@ -140,4 +140,16 @@ describe('HeartbeatPanel refused actions (#22186)', () => {
     await flushPromises()
     expect(w.find('.error-banner').text()).toBe(en.agent.heartbeatErrors.conflict)
   })
+
+  it('shows the i18n text, not raw JSON, for a 422 with an array detail on save config', async () => {
+    const w = await load(config({ status: 'active', paused_by: null }))
+    const detail = [{ loc: ['body', 'heartbeat_interval_seconds'], msg: 'ensure this value is greater than 0', type: 'value_error' }]
+    put.mockRejectedValue(new HttpError(422, 'Unprocessable Entity', { detail }))
+    await w.find('.btn-save').trigger('click')
+    await flushPromises()
+    const text = w.find('.error-banner').text()
+    expect(text).toBe(en.agent.heartbeatErrors.invalid)
+    expect(text).not.toContain('{')
+    expect(text).not.toContain('[')
+  })
 })

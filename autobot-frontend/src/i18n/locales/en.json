@@ -5239,6 +5239,7 @@
       "forbidden": "You do not have permission to do that for this agent.",
       "notFound": "This agent was not found.",
       "conflict": "The agent is not in a state that allows this action.",
+      "invalid": "Some values are not valid. Check the interval and duration and try again.",
       "generic": "The action failed. Please try again."
     },
     "status": "Agent Status",
