@@ -7,6 +7,10 @@
 The end-to-end test drives the REAL route -> ``SearchMixin.search`` -> ``VectorSearchEngine`` CPU leg ->
 ``_query_chromadb`` -> a real in-memory collection. Mocked: the query embedding model, the ownership manager
 (Redis-backed) and the singleton lookups that would otherwise reach live services.
+
+``SearchMixin.search`` enforces the quarantine store-side as well, so the route's own ``with_quarantine`` is
+defense in depth. The test pins the end-to-end outcome (only the normal fact is returned) and the exact ``where``
+reaching the collection, which is one quarantine filter ANDed with the caller's because ``and_where`` is idempotent.
 """
 
 from __future__ import annotations
@@ -22,7 +26,7 @@ from api.knowledge_mcp import KnowledgeSearchRequest, mcp_search_knowledge_base
 from knowledge.quarantine import with_quarantine
 from knowledge.search import SearchMixin
 from knowledge_base import KnowledgeBase
-from testkit.quarantined_kb_collection import NORMAL_FACT_ID, SAME_VECTOR, seeded_quarantine_collection
+from testkit.quarantined_kb_collection import SAME_VECTOR, seeded_quarantine_collection
 
 
 @pytest.mark.asyncio
@@ -78,4 +82,3 @@ async def test_mcp_route_with_caller_filter_never_returns_a_quarantined_fact():
     assert response["success"] is True
     assert [r["content"] for r in response["results"]] == ["a normal docs fact"]  # the normal fact is present
     assert query_spy.call_args.kwargs["where"] == with_quarantine(caller_filters)  # the where reached the store
-    assert NORMAL_FACT_ID in collection.get()["ids"]

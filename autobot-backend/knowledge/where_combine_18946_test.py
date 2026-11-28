@@ -33,6 +33,24 @@ def test_an_existing_and_is_flattened_not_nested():
     assert and_where({"$and": [A]}, None) == A
 
 
+def test_duplicate_clauses_are_dropped_keeping_first_occurrence_order():
+    assert and_where(A, B, A) == {"$and": [A, B]}
+    assert and_where({"$and": [A, B]}, B, A) == {"$and": [A, B]}
+    assert and_where(A, A) == A
+
+
+def test_distinct_clauses_are_all_kept():
+    assert and_where(A, B, {"c": 3}, {"a": 2}) == {"$and": [A, B, {"c": 3}, {"a": 2}]}
+
+
+def test_a_twice_applied_quarantine_is_one_filter():
+    caller = {"category": "docs"}
+    once = with_quarantine(caller)
+    assert with_quarantine(once) == once
+    assert and_where(once, *RESEARCH_QUARANTINE_FILTER["$and"]) == once
+    assert with_quarantine(None) == RESEARCH_QUARANTINE_FILTER
+
+
 def test_no_caller_filter_is_the_bare_quarantine_filter():
     assert with_quarantine(None) == RESEARCH_QUARANTINE_FILTER
     assert with_quarantine({}) == RESEARCH_QUARANTINE_FILTER
