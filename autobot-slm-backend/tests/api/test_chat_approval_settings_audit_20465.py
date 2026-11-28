@@ -26,6 +26,7 @@ from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
 
+from autobot_shared import settings_version as _real_settings_version  # noqa: E402
 from testkit.fake_async_session import FakeAsyncSession  # noqa: E402
 
 _BACKEND = Path(__file__).resolve().parents[2]
@@ -137,6 +138,8 @@ def build(monkeypatch):
     _module(monkeypatch, "autobot_shared.auth")
     perm = SimpleNamespace(ADMIN_CONFIG_WRITE="admin:config:write")
     _module(monkeypatch, "autobot_shared.auth.permissions", Permission=perm)
+    # api/settings.py reads/writes the version token (#18493); the real module, not a stub
+    monkeypatch.setitem(sys.modules, "autobot_shared.settings_version", _real_settings_version)
 
     spec = importlib.util.spec_from_file_location("_settings_under_test_20465", _BACKEND / "api/settings.py")
     mod = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
