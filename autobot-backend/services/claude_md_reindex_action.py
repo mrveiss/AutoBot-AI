@@ -31,7 +31,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
 from knowledge.index_scope import kb_index_names
 from models.approval import Approval, ApprovalComment, ApprovalType
-from services.approval_execution import register_post_approval_action, verified_decider
+from services.approval_execution import ActionRefused, register_post_approval_action, verified_decider
 from services.audit.taxonomy import AuditAction
 from services.audit_logger import AuditResult, audit_log
 from services.kb_approved_delete import (
@@ -153,9 +153,9 @@ def _check_scope(approval: "Approval") -> None:
     """Refuse a proposal whose selector or index is not the code's: the scope is never taken from the client."""
     plan = (approval.context or {}).get("plan")
     if not isinstance(plan, dict) or plan.get("selector") != _selector():
-        raise ValueError(f"approval {approval.id} names a different selector; the deletion is refused")
+        raise ActionRefused(f"approval {approval.id} names a different selector; the deletion is refused")
     if not set(plan.get("indexes") or []) <= set(kb_index_names()):
-        raise ValueError(f"approval {approval.id} names an index the knowledge base does not own; refused")
+        raise ActionRefused(f"approval {approval.id} names an index the knowledge base does not own; refused")
 
 
 async def _audit(approval: "Approval", result: AuditResult, self_approval: bool, **extra: object) -> bool:
@@ -208,7 +208,7 @@ async def execute_claude_md_reindex_action(approval: "Approval", session: "Async
     """Delete the selector's chunks for an approved gate: intent entry first, then the delete, then the outcome."""
     _require_approved(approval)
     if verified_decider(approval) is None:
-        raise ValueError(f"approval {approval.id} has no verified decider; the deletion is refused")
+        raise ActionRefused(f"approval {approval.id} has no verified decider; the deletion is refused")
     self_approval = await _review(approval, session)
     _check_scope(approval)
     keys = await asyncio.to_thread(lambda: matching_chunk_keys(default_client(DATABASE)))

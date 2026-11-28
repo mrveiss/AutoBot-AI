@@ -33,7 +33,6 @@ function makeHooks(): SelectedDeleteHooks {
     fail: vi.fn(),
     dropRows: vi.fn(),
     resync: vi.fn().mockResolvedValue(undefined),
-    stillListed: vi.fn().mockReturnValue(false),
   }
 }
 
@@ -75,20 +74,15 @@ describe('proposeSelectedDelete (#21989)', () => {
     expect(bulkDeleteDocuments).toHaveBeenCalledWith(['d1', 'd2'])
     expect(hooks.notify).toHaveBeenCalledWith('knowledge.entries.deleteProposed')
     expect(hooks.fail).not.toHaveBeenCalled()
-    const [approvalId, onApproved, settled] = watchApprovedDelete.mock.calls[0]
+    const [approvalId, onDone, onNotDone] = watchApprovedDelete.mock.calls[0]
     expect(approvalId).toBe('a1')
-    onApproved()
+    expect(hooks.dropRows).not.toHaveBeenCalled()
+    onDone()
     expect(hooks.dropRows).toHaveBeenCalledWith(['d1', 'd2'])
-    expect(await settled()).toBe(true)
+    expect(hooks.resync).not.toHaveBeenCalled()
+    onNotDone()
     expect(hooks.resync).toHaveBeenCalledTimes(1)
-  })
-
-  it('the settled read is false while a selected row is still listed', async () => {
-    bulkDeleteDocuments.mockResolvedValue({ approval_id: 'a1' })
-    const hooks = makeHooks()
-    vi.mocked(hooks.stillListed).mockReturnValue(true)
-    await proposeSelectedDelete(['d1'], hooks)
-    expect(await watchApprovedDelete.mock.calls[0][2]()).toBe(false)
+    expect(hooks.dropRows).toHaveBeenCalledTimes(1)
   })
 
   it('a request failure reports deleteProposeFailed with the message and rethrows', async () => {
