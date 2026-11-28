@@ -156,6 +156,11 @@ class SetRedis:
     async def srem(self, key, *values):
         self.sets.get(key, set()).difference_update(values)
 
+    async def sscan_iter(self, name, match=None, count=None):
+        self.reads.append(("sscan_iter", name))
+        for member in sorted(self.sets.get(name, set())):
+            yield member.encode("utf-8")
+
     async def smembers(self, key):
         return {m.encode("utf-8") for m in self.sets.get(key, set())}
 

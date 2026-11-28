@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from sqlalchemy import select
 
+from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from models.approval import ApprovalStatus
 from services.category_stale_ids_action import ACTION, register_category_stale_ids_action
@@ -25,6 +26,9 @@ from services.category_stale_ids_action import ACTION, register_category_stale_i
 logger = get_logger(__name__)
 
 REQUESTED_BY = "category-stale-ids-sweep"
+
+#: Most ids one proposal lists; a category with more gets several proposals, each naming every id it covers.
+MAX_IDS_PER_PROPOSAL = env_int_clamped("AUTOBOT_CATEGORY_STALE_IDS_PER_PROPOSAL", 200, 1, 5000)
 
 # Registered at import: the handler must be in place before any approve() can reach a proposal this module
 # raised, and knowledge_factory imports this module at start-up.
@@ -69,7 +73,7 @@ async def _propose_one(service, category_id: str, fact_ids: list[str]) -> str:
 
 
 async def propose_stale_category_ids(redis) -> list[str]:
-    """Sweep the category indexes and raise one proposal per category with new stale ids. Never removes anything."""
+    """Sweep the category indexes and raise proposals (at most ``MAX_IDS_PER_PROPOSAL`` ids each) per category with new stale ids. Never removes anything."""
     from knowledge.category_stale_ids import find_stale_ids
     from services.approval_gate_service import ApprovalGateService
     from user_management.database import get_async_session_factory
@@ -83,8 +87,8 @@ async def propose_stale_category_ids(redis) -> list[str]:
         service = ApprovalGateService(db)
         for category_id, ids in stale.items():
             fresh = [f for f in ids if f not in seen.get(category_id, set())]
-            if fresh:
-                created.append(await _propose_one(service, category_id, fresh))
+            for start in range(0, len(fresh), MAX_IDS_PER_PROPOSAL):
+                created.append(await _propose_one(service, category_id, fresh[start : start + MAX_IDS_PER_PROPOSAL]))
     return created
 
 

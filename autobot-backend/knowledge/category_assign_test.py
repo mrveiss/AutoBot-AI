@@ -7,7 +7,6 @@
 import pytest
 
 from knowledge.category_keys import FACTS_KEY, QUARANTINED_KEY
-from knowledge.category_quarantine import set_fact_category
 from testkit.read_path_fakes_16665 import CategoryKB
 
 
@@ -46,7 +45,6 @@ async def test_assigning_to_an_existing_fact_still_writes_category_and_membershi
     kb = CategoryKB()
     await kb.add_fact("f1", category_id=None)
 
-    assert await set_fact_category(kb.redis(), "f1", "cat1") is True
     await kb._assign_fact_to_category("f1", "cat1")
 
     assert kb.redis().hashes["fact:f1"][b"category_id"] == b"cat1"

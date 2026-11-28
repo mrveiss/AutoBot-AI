@@ -86,7 +86,8 @@ return c
 """
 
 
-def _text(value: Any) -> str:
+def as_text(value: Any) -> str:
+    """Redis returns bytes or str by client config; the str form."""
     return value.decode("utf-8") if isinstance(value, bytes) else value
 
 
@@ -101,7 +102,7 @@ async def servable_fact_ids(redis: Any, category_ids: Iterable[str]) -> set:
     ids: set = set()
     for cat_id in category_ids:
         members = await redis.sdiff(FACTS_KEY.format(cat_id), QUARANTINED_KEY.format(cat_id))
-        ids.update(_text(m) for m in members)
+        ids.update(as_text(m) for m in members)
     return ids
 
 
@@ -178,7 +179,7 @@ async def _stored_held(redis: Any, fact_id: str) -> bool:
 async def fact_category_id(redis: Any, fact_id: str) -> str | None:
     """The fact's ``category_id`` as text (``None`` if uncategorised); the one reader (#21984)."""
     raw = await redis.hget(f"fact:{fact_id}", "category_id")
-    return _text(raw) if raw else None
+    return as_text(raw) if raw else None
 
 
 async def take_fact_hash(redis_client: Any, fact_id: str) -> tuple[int, str | None]:
@@ -187,7 +188,7 @@ async def take_fact_hash(redis_client: Any, fact_id: str) -> tuple[int, str | No
     One script, so no assign can move the fact between the category read and the delete (#21984).
     """
     removed, category = await asyncio.to_thread(redis_client.eval, _TAKE_HASH_LUA, 1, f"fact:{fact_id}")
-    return int(removed), (_text(category) if category else None)
+    return int(removed), (as_text(category) if category else None)
 
 
 async def decrement_category_count(redis: Any, category_id: str) -> None:
@@ -264,8 +265,8 @@ async def _reconcile_batch(redis: Any, category_id: str, fact_ids: list) -> bool
 
 async def _reconcile_category(redis: Any, key: Any) -> tuple[int, bool]:
     """Reconcile one category set in batches of :data:`REBUILD_BATCH`; returns (facts visited, all settled)."""
-    category_id = _text(key).split(":", 2)[2]
-    members = [_text(m) for m in await redis.smembers(_text(key))]
+    category_id = as_text(key).split(":", 2)[2]
+    members = [as_text(m) for m in await redis.smembers(as_text(key))]
     settled = True
     for start in range(0, len(members), REBUILD_BATCH):
         settled &= await _reconcile_batch(redis, category_id, members[start : start + REBUILD_BATCH])
@@ -280,7 +281,7 @@ async def rebuild_category_quarantine_index(redis: Any) -> int:
     Runs once per :data:`INDEX_VERSION` (and again after a wipe); idempotent, never deletes a fact or a set.
     The marker is written only when every batch settled; otherwise the next start retries.
     """
-    if _text(await redis.get(REBUILT_MARKER)) == INDEX_VERSION:
+    if as_text(await redis.get(REBUILT_MARKER)) == INDEX_VERSION:
         return 0
     visited, settled = 0, True
     async for key in redis.scan_iter(match=FACTS_KEY.format("*"), count=200):

@@ -16,23 +16,27 @@ re-checks both conditions at that moment, and removes the id from the two derive
 fact hash, a durable row, or the category's own hash.
 """
 
-from typing import Any, Awaitable, Callable
+from typing import Any, AsyncIterator, Awaitable, Callable, Sequence
 
+from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from knowledge.category_keys import FACTS_KEY, QUARANTINED_KEY
-from knowledge.category_quarantine import _text, remove_from_category
+from knowledge.category_quarantine import as_text, remove_from_category
 
 logger = get_logger(__name__)
 
-#: Reports whether the durable ``knowledge_facts`` row of an id exists.
-DurableExists = Callable[[str], Awaitable[bool]]
+#: Ids read from a category set, checked against Redis and the durable store, per round trip.
+SWEEP_BATCH_SIZE = env_int_clamped("AUTOBOT_CATEGORY_STALE_SWEEP_BATCH", 500, 1, 10000)
+
+#: Reports which of the given ids have a durable ``knowledge_facts`` row (ids only, one query per batch).
+DurableExisting = Callable[[Sequence[str]], Awaitable[set[str]]]
 
 
-async def durable_row_exists(fact_id: str) -> bool:
-    """Whether the durable fact store holds *fact_id*; the one durable check this sweep uses."""
+async def durable_ids_present(fact_ids: Sequence[str]) -> set[str]:
+    """The ids the durable fact store holds; the one durable check this sweep uses."""
     from knowledge import fact_store  # lazy: see fact_projection's note on importing the store
 
-    return await fact_store.load_fact(fact_id) is not None
+    return await fact_store.existing_fact_ids(fact_ids)
 
 
 async def _category_ids(redis: Any) -> list[str]:
@@ -40,42 +44,57 @@ async def _category_ids(redis: Any) -> list[str]:
     found: set[str] = set()
     for template in (FACTS_KEY, QUARANTINED_KEY):
         async for key in redis.scan_iter(match=template.format("*"), count=200):
-            found.add(_text(key).split(":", 2)[2])
+            found.add(as_text(key).split(":", 2)[2])
     return sorted(found)
 
 
-async def _members(redis: Any, category_id: str) -> list[str]:
-    """Ids in the category's fact set or quarantine index, sorted."""
-    ids: set[str] = set()
+async def _member_batches(redis: Any, category_id: str) -> AsyncIterator[list[str]]:
+    """The category's fact-set and quarantine-index ids, read with SSCAN in batches of ``SWEEP_BATCH_SIZE``."""
     for template in (FACTS_KEY, QUARANTINED_KEY):
-        ids.update(_text(m) for m in await redis.smembers(template.format(category_id)))
-    return sorted(ids)
+        batch: list[str] = []
+        async for member in redis.sscan_iter(template.format(category_id), count=SWEEP_BATCH_SIZE):
+            batch.append(as_text(member))
+            if len(batch) >= SWEEP_BATCH_SIZE:
+                yield batch
+                batch = []
+        if batch:
+            yield batch
 
 
-async def _gone_from_both(redis: Any, fact_ids: list[str], durable_exists: DurableExists) -> list[str]:
-    """The ids with no ``fact:{id}`` hash AND no durable row; a durable row keeps its id."""
-    stale = []
-    for fact_id in fact_ids:
-        if not await redis.exists(f"fact:{fact_id}") and not await durable_exists(fact_id):
-            stale.append(fact_id)
+async def _gone_from_both(redis: Any, fact_ids: Sequence[str], durable_exists: DurableExisting) -> list[str]:
+    """The ids with no ``fact:{id}`` hash AND no durable row; a durable row keeps its id. One pipeline per batch."""
+    stale: list[str] = []
+    for start in range(0, len(fact_ids), SWEEP_BATCH_SIZE):
+        batch = list(fact_ids[start : start + SWEEP_BATCH_SIZE])
+        pipe = redis.pipeline(transaction=False)
+        for fact_id in batch:
+            pipe.exists(f"fact:{fact_id}")
+        hashed = await pipe.execute()
+        missing = [f for f, found in zip(batch, hashed) if not found]
+        if missing:
+            durable = await durable_exists(missing)
+            stale.extend(f for f in missing if f not in durable)
     return stale
 
 
-async def find_stale_ids(redis: Any, durable_exists: DurableExists = durable_row_exists) -> dict[str, list[str]]:
+async def find_stale_ids(redis: Any, durable_exists: DurableExisting = durable_ids_present) -> dict[str, list[str]]:
     """``{category_id: [fact ids]}`` of ids absent from both the Redis hash and the durable store. Read-only.
 
-    A durable-store failure propagates: "could not look" is never reported as "nothing stale".
+    Bounded: a category's sets are scanned and checked ``SWEEP_BATCH_SIZE`` ids at a time. A durable-store
+    failure propagates: "could not look" is never reported as "nothing stale".
     """
     stale: dict[str, list[str]] = {}
     for category_id in await _category_ids(redis):
-        ids = await _gone_from_both(redis, await _members(redis, category_id), durable_exists)
-        if ids:
-            stale[category_id] = ids
+        found: set[str] = set()
+        async for batch in _member_batches(redis, category_id):
+            found.update(await _gone_from_both(redis, batch, durable_exists))
+        if found:
+            stale[category_id] = sorted(found)
     return stale
 
 
 async def drop_stale_ids(
-    redis: Any, category_id: str, fact_ids: list[str], durable_exists: DurableExists = durable_row_exists
+    redis: Any, category_id: str, fact_ids: list[str], durable_exists: DurableExisting = durable_ids_present
 ) -> tuple[list[str], list[str]]:
     """Remove the ids that are STILL gone from both stores from the category's two index keys.
 

@@ -63,7 +63,6 @@ async def execute_category_stale_ids_drop(approval: "Approval", session: "AsyncS
     """Drop the ids an approved gate named from the category's index keys, and record what happened."""
     from knowledge.category_stale_ids import drop_stale_ids
     from knowledge_factory import get_knowledge_base_async
-    from models.approval import ApprovalComment
     from services.audit.outcome import FAILED, SUCCESS, record_audit_attempt, record_audit_outcome
 
     category_id, fact_ids = _context(approval)
@@ -76,10 +75,17 @@ async def execute_category_stale_ids_drop(approval: "Approval", session: "AsyncS
     except Exception as exc:
         await record_audit_outcome(event, FAILED, type(exc).__name__)
         raise
-    body = f"Category {category_id}: dropped {len(removed)} stale id(s) from its index keys; kept {len(kept)}"
+    await record_audit_outcome(_with_result(event, removed, kept), SUCCESS, attempt_id=event.id)
+    # After the outcome: a failing comment write raises (the dispatcher records it) but the outcome is already linked.
+    await _comment(session, approval, category_id, len(removed), len(kept))
+
+
+async def _comment(session: "AsyncSession", approval: "Approval", category_id: str, removed: int, kept: int) -> None:
+    from models.approval import ApprovalComment
+
+    body = f"Category {category_id}: dropped {removed} stale id(s) from its index keys; kept {kept}"
     session.add(ApprovalComment(approval_id=approval.id, author="system", author_type="system", body=body))
     await session.commit()
-    await record_audit_outcome(_with_result(event, removed, kept), SUCCESS, attempt_id=event.id)
 
 
 def _with_result(event, removed: list[str], kept: list[str]):
