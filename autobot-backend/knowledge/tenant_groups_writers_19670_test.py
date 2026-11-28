@@ -4,6 +4,9 @@
 # Author: mrveiss
 """A hard user or organisation delete reaches every worker's cached team memberships (#19670).
 
+Deactivating or soft-deleting a user or an organisation does the same, and the team lookup itself hides
+a user or organisation in that state (#20443, closing the membership-cache rows of #19670).
+
 The membership rows go with a database-level cascade, never through ``TeamService``, so the
 delete services queue the per-organisation membership-epoch bump themselves, after the commit.
 The cache, epoch store and read are the real ones (``tenant_group_ids``); only the Redis client and
@@ -177,3 +180,65 @@ async def test_a_hard_deleted_organisation_drops_its_cached_teams_on_every_worke
     for worker in workers:
         assert await _read(worker, table) == []
     assert set(redis_db.tokens) == {membership_epoch.membership_epoch_key(ORG_1)}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["deactivate", "soft_delete"])
+async def test_a_deactivated_or_soft_deleted_user_loses_the_team_on_every_worker(redis_db, change):
+    """#20443: the rows stay, so only the bump and the hiding lookup take the team from a cached worker."""
+    table = {"teams": [TEAM_T]}
+    workers = [TTLCache(maxsize=16, ttl=3600), TTLCache(maxsize=16, ttl=3600)]
+    for worker in workers:
+        assert await _read(worker, table) == [str(TEAM_T)]
+    session = _session(table)
+    service = _user_service(session)
+    service.reassign_sessions = AsyncMock(return_value={})  # chat sessions are #20029's subject
+    if change == "deactivate":
+        await service.deactivate_user(USER_U)
+    else:
+        await service.delete_user(USER_U, hard_delete=False)
+    table["teams"] = []  # what the lookup now answers for this user (see the query test below)
+    await _run_post_commit_callbacks(session)
+    for worker in workers:
+        assert await _read(worker, table) == []
+    assert set(redis_db.tokens) == {membership_epoch.membership_epoch_key(ORG_1)}
+
+
+@pytest.mark.asyncio
+async def test_a_soft_deleted_or_deactivated_organisation_drops_its_cached_teams_on_every_worker(redis_db):
+    for change in ("deactivate", "soft_delete"):
+        redis_db.tokens.clear()
+        table = {"teams": [TEAM_T]}
+        worker = TTLCache(maxsize=16, ttl=3600)
+        await _read(worker, table)
+        session = _session(table)
+        service = _org_service(session)
+        if change == "deactivate":
+            await service.deactivate_organization(ORG_1)
+        else:
+            await service.delete_organization(ORG_1, hard_delete=False)
+        table["teams"] = []
+        await _run_post_commit_callbacks(session)
+        assert await _read(worker, table) == [], change
+        assert set(redis_db.tokens) == {membership_epoch.membership_epoch_key(ORG_1)}
+
+
+@pytest.mark.asyncio
+async def test_the_team_lookup_asks_for_a_live_user_and_a_live_organisation():
+    """#20443: ``get_user_teams`` itself excludes an inactive or soft-deleted user, and an inactive or deleted organisation."""
+    import user_management.models  # noqa: F401, PLC0415 -- registers User, Organization
+    from sqlalchemy.dialects import postgresql
+
+    from autobot_shared.user_management.team_service import TeamService
+
+    session = MagicMock()
+    session.execute = AsyncMock(return_value=MagicMock(scalars=lambda: MagicMock(all=lambda: [])))
+    await TeamService(session, TenantContext(org_id=ORG_1, user_id=USER_U)).get_user_teams(USER_U)
+    sql = str(session.execute.call_args.args[0].compile(dialect=postgresql.dialect()))
+    for clause in (
+        "users.is_active IS true",
+        "users.deleted_at IS NULL",
+        "organizations.is_active IS true",
+        "organizations.deleted_at IS NULL",
+    ):
+        assert clause in sql or clause.replace("IS true", "= true") in sql, clause

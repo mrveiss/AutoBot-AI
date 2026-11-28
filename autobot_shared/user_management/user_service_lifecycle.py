@@ -164,6 +164,7 @@ class UserLifecycleMixin(UserServiceBase):
         user.is_active = active
         user.updated_at = now_utc()
         await self.session.flush()
+        self._queue_team_cache_drop(user)  # the team lookup hides an inactive user; so must every worker's cache
         action = IdentityAuditAction.USER_ACTIVATED if active else IdentityAuditAction.USER_DEACTIVATED
         # Reactivation revokes nothing: the tokens from before stay void, the user signs in again (#20443).
         details = {} if active else {**handover, **self._revoke_tokens_after_commit(user.username)}
@@ -298,6 +299,14 @@ class UserLifecycleMixin(UserServiceBase):
         for org_id in sorted(org_ids, key=str):
             defer_until_commit(self.session, MembershipEpochBump(org_id), scope=True)
 
+    def _queue_team_cache_drop(self, user: UserCore) -> None:
+        """Drop every worker's cached team memberships of *user*'s organisation once this commits (#20443, #19670).
+
+        ``get_user_teams`` hides a deactivated or soft-deleted user, but a worker's cache holds what it
+        resolved before; the bump makes each worker resolve again, on deactivation and on reactivation alike.
+        """
+        defer_until_commit(self.session, MembershipEpochBump(user.org_id), scope=True)
+
     async def delete_user(
         self,
         user_id: uuid.UUID,
@@ -332,6 +341,7 @@ class UserLifecycleMixin(UserServiceBase):
         else:
             user.deleted_at = user.deleted_at or now_utc()
             user.is_active = False
+            self._queue_team_cache_drop(user)
         await self.session.flush()
         details.update(self._revoke_tokens_after_commit(user.username))  # after the reassign and the delete
 

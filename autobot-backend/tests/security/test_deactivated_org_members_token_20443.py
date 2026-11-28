@@ -63,9 +63,9 @@ async def _run_scoped(act, **session_kwargs):
     return org
 
 
-@pytest.fixture
+@pytest.fixture(autouse=True)
 def kb_epochs(monkeypatch):
-    """The knowledge-base membership epoch store (#19670): a hard delete bumps it after the commit."""
+    """The knowledge-base membership epoch store (#19670): every deactivation or delete bumps it after the commit."""
     from autobot_shared import membership_epoch  # noqa: PLC0415
 
     store = {}
@@ -99,7 +99,7 @@ async def test_a_members_token_is_refused_and_another_organisations_member_is_un
     }
     await _run_scoped(acts[how])
 
-    assert bool(kb_epochs) is (how == "hard_delete"), "only a hard delete bumps the knowledge-base epoch"
+    assert bool(kb_epochs), "each way out bumps the knowledge-base epoch: the team lookup hides the organisation (#20443)"
     await assert_refused(get_current_user, alice)
     await assert_refused(get_current_user, bob)
     assert (await get_current_user(carol))["username"] == "carol"

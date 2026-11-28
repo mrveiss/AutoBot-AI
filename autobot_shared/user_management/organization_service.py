@@ -295,6 +295,7 @@ class OrganizationService(BaseService):
         org.is_active = False
         org.updated_at = now_utc()
         await self.session.flush()
+        defer_until_commit(self.session, MembershipEpochBump(org_id), scope=True)  # team lookups hide it (#20443)
         revocation = await queue_member_token_revocation(self.session, self.user_model, org_id)
 
         await self._audit_log(
@@ -335,6 +336,7 @@ class OrganizationService(BaseService):
         else:
             org.deleted_at = org.deleted_at or now_utc()
             org.is_active = False
+            defer_until_commit(self.session, MembershipEpochBump(org_id), scope=True)  # team lookups hide it (#20443)
 
         await self.session.flush()
 
