@@ -67,7 +67,8 @@ def keyless_deploy(monkeypatch):
     monkeypatch.setattr(oauth, "sign_in_configured", lambda name: False)
     for var in _AWS_ENV:
         monkeypatch.delenv(var, raising=False)
-    # Bedrock's no-key branch registers on the boto3 IAM-role chain; a host without a role cannot build it.
+    # BedrockProvider's constructor is lazy and never raises, so the IAM-role branch registers Bedrock on every
+    # keyless host today (#22417). This patch stands in for the credential gate #22417 adds; drop it when that lands.
     monkeypatch.setattr(bootstrap, "BedrockProvider", MagicMock(side_effect=RuntimeError("no IAM role")))
     monkeypatch.delenv("AUTOBOT_LLM_PROVIDER_ORDER", raising=False)
     monkeypatch.setattr(OllamaProvider, "is_available", AsyncMock(return_value=True))
