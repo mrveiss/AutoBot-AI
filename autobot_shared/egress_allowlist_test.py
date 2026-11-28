@@ -517,3 +517,11 @@ async def test_switch_off_allows_external(monkeypatch):
     monkeypatch.delenv("AUTOBOT_DISABLE_EXTERNAL_APIS", raising=False)
     _fake_dns(monkeypatch, PUBLIC_IP)
     await assert_public_egress("https://api.example.com/v1")
+
+
+@pytest.mark.asyncio
+async def test_switch_on_allows_allowlisted_host_resolving_to_public_ip(monkeypatch):
+    monkeypatch.setenv("AUTOBOT_DISABLE_EXTERNAL_APIS", "true")
+    monkeypatch.setattr(al, "_ssot_service_urls", lambda: ["http://node.autobot.test:8001"])
+    _fake_dns(monkeypatch, PUBLIC_IP)
+    await assert_egress_policy("http://node.autobot.test:8001/api/health")

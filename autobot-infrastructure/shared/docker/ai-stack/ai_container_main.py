@@ -50,7 +50,7 @@ def setup_environment():
     os.environ.setdefault("CHROMA_DB_PATH", "/app/data/chroma_db")
 
     # AUTOBOT_DISABLE_EXTERNAL_APIS: no literal here; the default is registered in
-    # autobot_shared/env_registry_ai.py (#19822) and set by the operator when wanted.
+    # autobot_shared/env_registry_ai_stack.py (#19822) and set by the operator when wanted.
 
     logger.info("Container environment setup completed")
 
