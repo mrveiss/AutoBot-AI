@@ -316,18 +316,20 @@ COMMAND_FORCE_APPROVAL_KEY = "force_approval"
 COMMAND_APPROVED_KEY = "person_approved"
 
 
-def _carry_person_approval(tool_call: dict[str, Any], ctx: "LLMIterationContext | None") -> None:
-    """Mark an ``execute_command`` call whose exact shown fingerprint the person approved (#21959).
+def _carry_person_approval(tool_call: dict[str, Any], ctx: "LLMIterationContext | None", is_command: bool) -> None:
+    """Consume the person's yes for the call it approved -- the one place every tool kind passes (#22283).
 
-    The fingerprint binds the yes to the call's tool and raw params, so it never covers a different command.
-    The yes is consumed by the call it marks, so a repeat of the same call is not approved by it.
+    The fingerprint binds the yes to the call's tool and raw params, so it never covers a different call.
+    The yes is consumed by the call it covers, so a repeat of the same call is held again, whatever the tool.
+    An ``execute_command`` call is also marked (#21959) so the terminal's own hold does not ask a second time.
     """
     from services.ai_line_enforcement import shown_call_fingerprint
 
     shown = shown_call_fingerprint(tool_call.get("name", ""), _call_params(tool_call))
     approved = getattr(ctx, "approved_fingerprints", frozenset())
     if shown in approved:
-        tool_call[COMMAND_APPROVED_KEY] = True
+        if is_command:
+            tool_call[COMMAND_APPROVED_KEY] = True
         ctx.approved_fingerprints = approved - {shown}  # one yes, one run: a duplicate call is held again
 
 
@@ -370,8 +372,7 @@ async def enforce_ai_line(
         floor_waived=bool(getattr(ctx, "attachment_floor_waived", False)),  # #20195: the trail names the setting
     )
     if verdict.outcome is Outcome.RUN:
-        if is_command:
-            _carry_person_approval(tool_call, ctx)
+        _carry_person_approval(tool_call, ctx, is_command)
         return None
     if is_command and verdict.outcome is Outcome.HOLD:
         # #19951: the terminal's queue is the hold that can run the command: its approval card, its execution,

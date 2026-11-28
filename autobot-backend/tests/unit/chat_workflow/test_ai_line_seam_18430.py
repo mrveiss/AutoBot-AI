@@ -277,3 +277,18 @@ async def test_a_tool_found_by_mcp_dispatch_is_resolved_against_its_line_again()
         held = await _try_mcp_dispatch("some_mcp_tool", {"name": "some_mcp_tool", "params": {}}, results, ctx=_ctx())
     assert held is not None and held.type == "approval_required"
     dispatcher.dispatch.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_an_approved_non_command_call_runs_once_and_its_repeat_is_held_22283():
+    """One yes, one run for every tool kind: the same approved call twice in a resumed turn (#22283)."""
+    from services.ai_line_enforcement import shown_call_fingerprint
+
+    lines = {"crm:send": L2}
+    send = {"name": "crm", "params": {"action": "send", "to": "a"}}
+    ctx = _ctx(approved_fingerprints=frozenset({shown_call_fingerprint("crm", send["params"])}))
+    first, _ = await arun_guard(dict(send), ctx, [], stored=lines)
+    second, _ = await arun_guard(dict(send), ctx, [], stored=lines)
+    assert first is None
+    assert second is not None and second.type == "approval_required"
+    assert ctx.approved_fingerprints == frozenset()
