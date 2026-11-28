@@ -12,6 +12,7 @@ from knowledge import fact_store
 from knowledge.category_keys import FACTS_KEY, QUARANTINED_KEY
 from knowledge.category_stale_ids import drop_stale_ids, find_stale_ids
 from services import approval_gate_service, category_stale_ids_proposals as proposals
+from testkit.fake_async_session import FakeAsyncSession, FakeResult
 from testkit.read_path_fakes_16665 import CategoryKB
 
 FACTS, HELD = FACTS_KEY.format("cat1"), QUARANTINED_KEY.format("cat1")
@@ -71,20 +72,6 @@ async def test_dropping_removes_only_index_entries_and_keeps_an_id_whose_row_cam
     assert kb.redis().hashes == before  # no fact hash or category hash touched
 
 
-class _Db:
-    def __init__(self, contexts):
-        self.contexts = contexts
-
-    async def execute(self, query):
-        return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: self.contexts))
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *exc):
-        return False
-
-
 @pytest.fixture
 def filed(monkeypatch):
     """Capture the proposals filed; the session factory and approval service are fakes."""
@@ -99,7 +86,9 @@ def filed(monkeypatch):
             return SimpleNamespace(id=f"approval-{len(created)}")
 
     monkeypatch.setattr(approval_gate_service, "ApprovalGateService", Service)
-    monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: lambda: _Db(contexts))
+    monkeypatch.setattr(
+        "user_management.database.get_async_session_factory", lambda: lambda: FakeAsyncSession(results=[FakeResult(list(contexts))])
+    )
     return created, contexts
 
 
