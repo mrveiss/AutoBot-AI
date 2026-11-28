@@ -18,6 +18,7 @@ import uuid
 
 from sqlalchemy import select
 
+from autobot_shared.after_commit import defer_until_commit
 from autobot_shared.auth.permissions import Role as PlatformRole
 from autobot_shared.auth.permissions import role_value
 from autobot_shared.time_utils import now_utc
@@ -26,6 +27,7 @@ from autobot_shared.user_management.login_eligibility import login_refusal
 from autobot_shared.user_management.models.audit import AuditResourceType, IdentityAuditAction
 from autobot_shared.user_management.models.role import Role, UserRole
 from autobot_shared.user_management.models.user import UserCore
+from autobot_shared.user_management.password_epoch import DEACTIVATION_EPOCH_LEAD_SECONDS, PasswordEpochMark
 from autobot_shared.user_management.role_permission_query import user_grant_rows_query
 from autobot_shared.user_management.user_service_base import UserServiceBase
 
@@ -132,6 +134,20 @@ class UserAccessMixin(UserServiceBase):
         )
         return result.scalar_one_or_none()
 
+    async def queue_role_change_revocation(self, user_id: uuid.UUID) -> None:
+        """Queue the post-commit epoch write that voids the user's earlier tokens after a role change (#20346).
+
+        The role in a request is the token's claim, so a demoted superadmin kept root read until the token
+        expired. The same marker a password change or deactivation writes refuses every token minted before
+        the change, so the user signs in again and gets the new role claim; lead 1 voids the second it
+        happened in too. Equal marks queue once per transaction, so a replace-all route may call it freely.
+        """
+        user = await self.get_user(user_id)
+        if user is None:
+            return
+        mark = PasswordEpochMark(user.username, DEACTIVATION_EPOCH_LEAD_SECONDS, self.epoch_in_redis)
+        defer_until_commit(self.session, mark, scope=True)
+
     async def assign_role(
         self,
         user_id: uuid.UUID,
@@ -152,6 +168,7 @@ class UserAccessMixin(UserServiceBase):
         await self._audit_log(
             IdentityAuditAction.ROLE_ASSIGNED, AuditResourceType.USER, user_id, {"role_id": str(role_id)}
         )
+        await self.queue_role_change_revocation(user_id)
         return True
 
     async def revoke_role(self, user_id: uuid.UUID, role_id: uuid.UUID) -> bool:
@@ -165,6 +182,7 @@ class UserAccessMixin(UserServiceBase):
         await self._audit_log(
             IdentityAuditAction.ROLE_REVOKED, AuditResourceType.USER, user_id, {"role_id": str(role_id)}
         )
+        await self.queue_role_change_revocation(user_id)
         return True
 
     async def _assign_roles(self, user_id: uuid.UUID, role_ids: list[uuid.UUID]) -> None:

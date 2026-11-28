@@ -54,6 +54,13 @@ def _make_redis() -> AsyncMock:
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _no_revocation_queue():
+    """A role change queues a post-commit token revocation (#20346); it needs a commit scope, which these mocks lack."""
+    with patch("autobot_shared.user_management.user_service_access.defer_until_commit"):
+        yield
+
+
 @pytest.fixture
 def mock_session():
     session = AsyncMock()

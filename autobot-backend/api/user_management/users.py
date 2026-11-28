@@ -416,6 +416,7 @@ async def assign_role(
 ):
     """Assign role to user."""
     assigned = await user_service.assign_role(user_id, role_id)
+    await commit_or_503(user_service.session)  # a failed token revocation is answered, not only logged (#20346)
     if not assigned:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -447,6 +448,7 @@ async def revoke_role(
 ):
     """Revoke role from user."""
     revoked = await user_service.revoke_role(user_id, role_id)
+    await commit_or_503(user_service.session)  # a demoted user's earlier tokens end now (#20346)
     if not revoked:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -519,6 +521,8 @@ async def set_user_role(
 
     # Assign the new role
     await user_service.assign_role(user_id, target_role.id)
+    await user_service.queue_role_change_revocation(user_id)  # the replaced roles went around revoke_role (#20346)
+    await commit_or_503(user_service.session)
 
     return RoleUpdateResponse(
         message=f"Role updated to '{body.role}' for user {user.username}",
