@@ -17,6 +17,11 @@ from typing import Any, Awaitable, Callable, Dict, Set
 from autobot_shared.async_compat import fire_and_forget, run_or_schedule
 from autobot_shared.config_file_loading import SOURCE_BUILTIN_DEFAULTS, load_config_file
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.monitoring.metrics.websocket import (
+    DROP_NS_EVENTS,
+    DROP_REASON_BROADCAST_CALLBACK_FAILED,
+    record_message_dropped,
+)
 from autobot_shared.singleton_factory import lazy_singleton
 from constants.path_constants import PATH
 
@@ -132,6 +137,7 @@ class EventManager:
                 await callback(event_data)
             except Exception as exc:
                 logger.warning("WebSocket broadcast callback failed, unregistering: %s", exc)
+                record_message_dropped(DROP_NS_EVENTS, DROP_REASON_BROADCAST_CALLBACK_FAILED)
                 self._websocket_broadcast_callbacks.discard(callback)
 
         # Notify local listeners (if any)

@@ -16,6 +16,11 @@ from fastapi import WebSocket
 from starlette.websockets import WebSocketState
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.monitoring.metrics.websocket import (
+    DROP_NS_LIVE_EVENTS,
+    DROP_REASON_CLIENT_SEND_FAILED,
+    record_message_dropped,
+)
 from autobot_shared.singleton_factory import lazy_singleton
 from events.channel_stream import get_channel_event_stream
 
@@ -172,6 +177,7 @@ class LiveEventManager:
                 sent += 1
             except Exception as exc:
                 logger.debug("Failed to send live event to client: %s", exc)
+                record_message_dropped(DROP_NS_LIVE_EVENTS, DROP_REASON_CLIENT_SEND_FAILED)
                 disconnected.append(ws)
         for ws in disconnected:
             await self.remove_client(ws)

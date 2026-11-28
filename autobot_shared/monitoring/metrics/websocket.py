@@ -20,6 +20,17 @@ from prometheus_client import Counter, Gauge, Histogram
 
 from .base import BaseMetricsRecorder
 
+# Drop-site namespaces and reasons (#17287). One distinct reason per site so
+# the counter can tell "no drops" from "nobody counted".
+DROP_NS_EVENTS = "events"
+DROP_NS_LIVE_EVENTS = "live_events"
+DROP_NS_GATEWAY = "gateway"
+DROP_NS_LLC = "llc"
+DROP_REASON_BROADCAST_CALLBACK_FAILED = "broadcast_callback_failed"
+DROP_REASON_CLIENT_SEND_FAILED = "client_send_failed"
+DROP_REASON_QUEUE_FULL = "queue_full"
+DROP_REASON_NOTIFICATION_REDIS_UNAVAILABLE = "notification_redis_unavailable"
+
 
 class WebSocketMetricsRecorder(BaseMetricsRecorder):
     """Recorder for WebSocket metrics."""
@@ -285,4 +296,11 @@ class WebSocketMetricsRecorder(BaseMetricsRecorder):
         self.messages_per_second.labels(namespace=namespace, direction=direction).set(messages_per_second)
 
 
-__all__ = ["WebSocketMetricsRecorder"]
+def record_message_dropped(namespace: str, reason: str) -> None:
+    """Count a dropped message on the process-wide metrics manager (#17287)."""
+    from autobot_shared.monitoring.prometheus_metrics import get_metrics_manager
+
+    get_metrics_manager()._websocket.record_message_dropped(namespace, reason)
+
+
+__all__ = ["WebSocketMetricsRecorder", "record_message_dropped"]

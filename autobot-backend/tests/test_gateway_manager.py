@@ -799,3 +799,23 @@ class TestIngestGovernanceWiring:
 
         with pytest.raises(ValueError, match="missing required author id or message id"):
             await gateway.normalize_message(raw)
+
+
+def _dropped_count(namespace: str, reason: str) -> float:
+    """Read the dropped-messages counter sample from the process-wide registry (#17287)."""
+    from autobot_shared.monitoring.prometheus_metrics import get_metrics_manager
+
+    labels = {"namespace": namespace, "reason": reason}
+    return get_metrics_manager().registry.get_sample_value("autobot_websocket_messages_dropped_total", labels) or 0.0
+
+
+@pytest.mark.asyncio
+async def test_queue_full_increments_dropped_counter():
+    """A forced queue-full drop increments the dropped-messages counter (#17287)."""
+    queue = MessageQueue(max_queue_size=1)
+    before = _dropped_count("gateway", "queue_full")
+
+    await queue.enqueue({"platform": "web"})
+    await queue.enqueue({"platform": "web"})
+
+    assert _dropped_count("gateway", "queue_full") == before + 1
