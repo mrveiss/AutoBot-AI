@@ -14,23 +14,38 @@ from __future__ import annotations
 
 import pytest
 
+from autobot_shared.ssot_constants import (
+    OPENAI_O1,
+    OPENAI_O1_MINI,
+    OPENAI_O1_PREVIEW,
+    OPENAI_O3,
+    OPENAI_O3_MINI,
+    OPENAI_O4_MINI,
+)
+from llm_shared.model_fallback_coordinator import ModelFallbackCoordinator
 from llm_shared.model_param_registry import is_reasoning_model
 from llm_shared.models import LLMRequest
 from llm_shared.providers.groq import GroqProvider
-from llm_shared.providers.openai import OpenAIProvider
+from llm_shared.providers.openai import _OPENAI_MODELS, OpenAIProvider
 
 _MESSAGES = [{"role": "user", "content": "hi"}]
 
 
 def _params(model: str, *, backup: bool = False) -> dict:
-    """Build params for *model* as a primary request or as a failover hop."""
-    request = LLMRequest(messages=_MESSAGES, max_tokens=256, model_name="primary-model" if backup else model)
+    """Build params for *model* as a primary request or as a real failover hop.
+
+    The failover path clones the request with ``_clone_with_model`` and the
+    provider then reads ``request.model_name`` (``_chat_completion_impl``).
+    """
+    request = LLMRequest(messages=_MESSAGES, max_tokens=256, model_name="gpt-4o" if backup else model)
+    provider = OpenAIProvider(settings={"api_key": "k"})
     if backup:
-        request.model_name = model  # failover re-targets the same request at the backup model
-    return OpenAIProvider(settings={"api_key": "k"})._build_params(request, model)
+        request = ModelFallbackCoordinator._clone_with_model(request, model, "openai")
+        assert request.model_name == model
+    return provider._build_params(request, request.model_name or provider._default_model_name())
 
 
-@pytest.mark.parametrize("model", ["o1", "o1-mini", "o3", "o3-mini", "o4-mini", "o3-2025-04-16"])
+@pytest.mark.parametrize("model", ["o1", "o1-preview", "o1-mini", "o3", "o3-mini", "o4-mini", "o3-2025-04-16"])
 @pytest.mark.parametrize("backup", [False, True])
 def test_reasoning_model_gets_max_completion_tokens(model, backup):
     params = _params(model, backup=backup)
@@ -81,3 +96,22 @@ def test_other_openai_compatible_providers_keep_temperature():
     params = GroqProvider(settings={"api_key": "k"})._build_params(request, "o1")
 
     assert "temperature" in params
+
+
+@pytest.mark.parametrize(
+    "model",
+    [OPENAI_O1, OPENAI_O1_MINI, OPENAI_O1_PREVIEW, OPENAI_O3, OPENAI_O3_MINI, OPENAI_O4_MINI],
+)
+def test_every_advertised_o_series_name_is_a_reasoning_model(model):
+    assert is_reasoning_model(model) is True
+
+
+def test_provider_advertised_o_series_models_are_reasoning_models():
+    advertised = [m for m in _OPENAI_MODELS if m.startswith("o")]
+    assert advertised
+    assert all(is_reasoning_model(m) for m in advertised)
+
+
+@pytest.mark.parametrize("model", ["omni-x", "openai/o3", "o3-mini-high", "gpt-4o"])
+def test_non_reasoning_and_prefixed_names_are_not_reasoning_models(model):
+    assert is_reasoning_model(model) is False

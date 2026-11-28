@@ -35,6 +35,14 @@ from typing import Any, Dict, List, Optional
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_constants import (
+    OPENAI_O1,
+    OPENAI_O1_MINI,
+    OPENAI_O1_PREVIEW,
+    OPENAI_O3,
+    OPENAI_O3_MINI,
+    OPENAI_O4_MINI,
+)
 
 # Canonical architecture-family enum (#10892 — single source of truth).
 from .types import ArchitectureFamily
@@ -124,7 +132,11 @@ _PATTERN_MAP: list[tuple[str, str]] = [
 # OpenAI reasoning models (#22263): the one capability table. They reject the
 # ``temperature`` parameter and ``max_tokens`` (they need ``max_completion_tokens``)
 # with HTTP 400. Canonical display_names; read it only via ``is_reasoning_model``.
-_REASONING_MODELS: frozenset[str] = frozenset({"o1", "o1-mini", "o3", "o3-mini", "o4-mini"})
+# Prefixed names (e.g. ``openai/o3`` via OpenRouter) are intentionally unmatched:
+# those providers do not use the OpenAI parameter hook.
+_REASONING_MODELS: frozenset[str] = frozenset(
+    {OPENAI_O1, OPENAI_O1_MINI, OPENAI_O1_PREVIEW, OPENAI_O3, OPENAI_O3_MINI, OPENAI_O4_MINI}
+)
 _SNAPSHOT_SUFFIX = re.compile(r"-\d{4}-\d{2}-\d{2}$")
 
 # ---------------------------------------------------------------------------
