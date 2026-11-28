@@ -145,8 +145,8 @@ class AgentExecutor:
     ) -> Dict[str, Any]:
         """Process request using distributed agent system. Issue #620.
 
-        #16957: *authority* is the originator's (an A2A peer's); None is an internal
-        caller. An agent it may not reach is refused before it runs, not fallen back from.
+        #16957: *authority* is the originator's (an A2A peer's); None holds nothing
+        and fails closed. An agent it may not reach is refused before it runs, not fallen back from.
 
         #19591: takes no ``user_id`` -- the distributed path reads the KB with no user (so the
         librarian denies) until a principal for it is defined (#19810).

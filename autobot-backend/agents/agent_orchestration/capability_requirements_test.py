@@ -19,9 +19,9 @@ from agents.agent_orchestration.capability_requirements import (
     refused_agents,
 )
 from agents.agent_orchestration.routing import AgentRouter
-from security.authority import TOP, Authority
 from agents.agent_orchestration.types import AgentType
 from autobot_shared.trust_enums import TrustLevel
+from security.authority import TOP, Authority
 
 #: The distributed agents the coordinator registers (coordinator.py, builtin_distributed_agents).
 _DISTRIBUTED = {"classification", "npu_code_search"}
