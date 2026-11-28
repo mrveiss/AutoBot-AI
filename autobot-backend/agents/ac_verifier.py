@@ -167,6 +167,51 @@ def _quoted_in(citation: CriterionCitation, evidence: str) -> bool:
     return any(line.strip().startswith(prefix) for line in evidence.splitlines())
 
 
+def _partition_citations(
+    opened: Sequence[CriterionCitation], rejected: Sequence[str], evidence: str
+) -> tuple[list[CriterionCitation], list[str]]:
+    """Split opened citations into those the evidence quotes and rejection reasons.
+
+    A citation must ALSO appear in the evidence the model was shown (#17090):
+    opening the line proves only that it exists, not that it relates to the
+    criterion. The evidence is `path:line: content` per hit, so the `path:line`
+    prefix must appear in it.
+
+    Empty evidence is NOT "nothing to check against, so accept" (#17412).
+    `criterion_terms()` collects only backtick-quoted identifiers, so a
+    plain-prose criterion yields evidence `""`, and the old `if evidence and ...`
+    guard let any citation that merely opened pass. Each is now rejected as
+    not-checkable, so the verdict downgrades to can't tell (never checked, which
+    is not the same as shown to be false).
+    """
+    rejected = list(rejected)
+    verified = []
+    for citation in opened:
+        if not evidence.strip():
+            rejected.append(
+                f"{citation}: real, but no evidence was shown, so it cannot be checked (not citation-checkable)"
+            )
+        elif not _quoted_in(citation, evidence):
+            rejected.append(f"{citation}: real, but not in the evidence this verdict was shown")
+        else:
+            verified.append(citation)
+    return verified, rejected
+
+
+def _downgrade_unverifiable(
+    criterion: Criterion, verdict: Verdict, rejected: Sequence[str], reasoning: str, probability: float
+) -> CriterionResult:
+    """A verdict with no surviving citation becomes can't tell, remembering what it was."""
+    return CriterionResult(
+        criterion=criterion,
+        verdict=Verdict.CANT_TELL,
+        rejected_citations=tuple(rejected) or ("no file:line was cited",),
+        reasoning=reasoning,
+        probability=probability,
+        downgraded_from=verdict.value,
+    )
+
+
 def _validated(
     criterion: Criterion,
     verdict: Verdict,
@@ -175,25 +220,7 @@ def _validated(
     read: Callable[[str], Optional[str]],
     evidence: str = "",
 ) -> CriterionResult:
-    """Downgrade a verdict whose citations do not survive being opened.
-
-    A citation must ALSO appear in the evidence the model was shown (review
-    finding on the merged #17090). Opening the line proved only that it exists
-    and is not blank -- so a citation to a real, non-blank line anywhere in the
-    tree passed, whether or not it had anything to do with the criterion. The
-    evidence block is `path:line: content` per hit, so requiring the `path:line`
-    prefix to appear in it means a verdict can only rest on something the model
-    was actually looking at. `evidence=""` keeps the old behaviour for a caller
-    that has no evidence text to check against, and says so by defaulting.
-
-    Empty evidence is NOT "nothing to check against, so accept" (#17412).
-    `criterion_terms()` collects only backtick-quoted identifiers, so a
-    plain-prose criterion searches for nothing and the evidence is `""`; the old
-    `if evidence and ...` guard then skipped the anchored check and any citation
-    that merely opened passed. Such a verdict is downgraded to can't tell -- the
-    existing "unverifiable" outcome -- not rejected as wrong: the citation was
-    never checked, which is not the same as being shown to be false.
-    """
+    """Downgrade a verdict whose citations do not survive being opened or quoted."""
     if verdict not in _EVIDENCE_REQUIRED:
         return CriterionResult(criterion=criterion, verdict=verdict, reasoning=reasoning, probability=probability)
 
@@ -201,34 +228,16 @@ def _validated(
     # than the vaguer "not in the evidence"; the evidence check then filters what
     # survived. Both reasons are useful and they answer different questions.
     opened, rejected = verify_citations(parse_citations(reasoning), read)
-    rejected = list(rejected)
-    verified = []
-    for citation in opened:
-        if not evidence.strip():
-            rejected.append(
-                f"{citation}: real, but no evidence was shown, so it cannot be checked (not citation-checkable)"
-            )
-            continue
-        if not _quoted_in(citation, evidence):
-            rejected.append(f"{citation}: real, but not in the evidence this verdict was shown")
-            continue
-        verified.append(citation)
-    if verified:
-        return CriterionResult(
-            criterion=criterion,
-            verdict=verdict,
-            citations=tuple(verified),
-            rejected_citations=tuple(rejected),
-            reasoning=reasoning,
-            probability=probability,
-        )
+    verified, rejected = _partition_citations(opened, rejected, evidence)
+    if not verified:
+        return _downgrade_unverifiable(criterion, verdict, rejected, reasoning, probability)
     return CriterionResult(
         criterion=criterion,
-        verdict=Verdict.CANT_TELL,
-        rejected_citations=tuple(rejected) or ("no file:line was cited",),
+        verdict=verdict,
+        citations=tuple(verified),
+        rejected_citations=tuple(rejected),
         reasoning=reasoning,
         probability=probability,
-        downgraded_from=verdict.value,
     )
 
 
