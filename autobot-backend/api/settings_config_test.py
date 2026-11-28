@@ -200,6 +200,16 @@ class TestAStaleWriteIs409AndChangesNothing18493:
         assert second.headers["etag"] != etag
         assert live_config.base_config_file.read_text(encoding="utf-8") == after_first
 
+    def test_a_write_returns_the_next_version_so_the_same_editor_can_save_again(self, live_config):
+        client = _client()
+        etag = client.get("/api/settings/").headers["etag"]
+        first = client.post("/api/settings/", json={"ui": {"theme": "dark"}}, headers={"If-Match": etag})
+        assert first.headers["etag"] != etag
+        again = client.post(
+            "/api/settings/", json={"ui": {"theme": "blue"}}, headers={"If-Match": first.headers["etag"]}
+        )
+        assert again.status_code == 200
+
     def test_every_write_route_refuses_a_stale_version(self, live_config):
         client = _client()
         for path in ("/api/settings/", "/api/settings/settings", "/api/settings/config", "/api/settings/backend"):

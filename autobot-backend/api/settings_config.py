@@ -77,6 +77,7 @@ def _masked_read(data: Any, response: Response) -> Any:
 
 async def _save_with_revision(
     request: Request,
+    response: Response,
     session: AsyncSession,
     actor: str,
     *,
@@ -101,6 +102,7 @@ async def _save_with_revision(
     except Exception as e:
         logger.error("Error saving %s config: %s", entity_id, str(e))
         raise_server_error("API_0003", f"Error saving {entity_id} config")
+    response.headers[ETAG_HEADER] = format_etag(compute_settings_version(read()))  # the next write's If-Match
     await ConfigRevisionService(session).create_revision(
         entity_type="system",
         entity_id=entity_id,
@@ -156,6 +158,7 @@ async def get_settings_explicit(response: Response):
 )
 async def save_settings(
     request: Request,
+    response: Response,
     settings_data: dict,
     session: AsyncSession = Depends(get_db_session),
     actor: str = Depends(require_settings_admin),
@@ -166,6 +169,7 @@ async def save_settings(
         return {"status": "skipped", "message": "No data to save"}
     return await _save_with_revision(
         request,
+        response,
         session,
         actor,
         entity_id="settings",
@@ -183,6 +187,7 @@ async def save_settings(
 )
 async def save_settings_explicit(
     request: Request,
+    response: Response,
     settings_data: dict,
     session: AsyncSession = Depends(get_db_session),
     actor: str = Depends(require_settings_admin),
@@ -196,7 +201,7 @@ async def save_settings_explicit(
     logger.warning(
         "Deprecated endpoint called: POST /api/settings/settings. " "Use POST /api/settings/ instead. (#3334)"
     )
-    return await save_settings(request, settings_data, session, actor)
+    return await save_settings(request, response, settings_data, session, actor)
 
 
 @router.get("/backend", response_model=dict, dependencies=[Depends(require_settings_admin)])
@@ -222,6 +227,7 @@ async def get_backend_settings(response: Response):
 )
 async def save_backend_settings(
     request: Request,
+    response: Response,
     backend_settings: dict,
     session: AsyncSession = Depends(get_db_session),
     actor: str = Depends(require_settings_admin),
@@ -229,6 +235,7 @@ async def save_backend_settings(
     """Save backend-specific settings (#1747: audit trail)."""
     return await _save_with_revision(
         request,
+        response,
         session,
         actor,
         entity_id="backend",
@@ -257,6 +264,7 @@ async def get_full_config(response: Response):
 )
 async def save_full_config(
     request: Request,
+    response: Response,
     config_data: dict,
     session: AsyncSession = Depends(get_db_session),
     actor: str = Depends(require_settings_admin),
@@ -264,6 +272,7 @@ async def save_full_config(
     """Save complete application configuration (#1747: audit trail)."""
     return await _save_with_revision(
         request,
+        response,
         session,
         actor,
         entity_id="config",
