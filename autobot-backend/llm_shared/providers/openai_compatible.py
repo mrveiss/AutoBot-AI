@@ -160,7 +160,7 @@ class OpenAICompatibleProvider(BaseProvider):
             params["top_p"] = request.top_p
         max_tokens = request.max_tokens or self.default_max_tokens
         if max_tokens:
-            params["max_tokens"] = max_tokens
+            params[self._max_tokens_param(model)] = max_tokens
         if request.stop:
             params["stop"] = request.stop
         if request.tools:
@@ -184,6 +184,10 @@ class OpenAICompatibleProvider(BaseProvider):
         if self.sort_params_for_cache:
             params = sorted_for_cache(params)
         return params
+
+    def _max_tokens_param(self, model: str) -> str:
+        """Name of the output-token-limit field for *model* (``max_tokens`` here)."""
+        return "max_tokens"
 
     def _response_format(self, request: LLMRequest) -> Dict[str, Any] | None:
         """Return the ``response_format`` payload for *request*, or None (#17305).

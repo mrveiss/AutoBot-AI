@@ -1,0 +1,62 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""OpenAI output-token-limit field depends on the model family (#22263).
+
+o-series reasoning models reject ``max_tokens`` and require
+``max_completion_tokens``. Both the primary request and a failover hop to a
+backup model are built by ``_build_params`` (non-streaming and streaming share
+it), so asserting at that boundary covers every route.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from llm_shared.model_param_registry import is_reasoning_model
+from llm_shared.models import LLMRequest
+from llm_shared.providers.groq import GroqProvider
+from llm_shared.providers.openai import OpenAIProvider
+
+_MESSAGES = [{"role": "user", "content": "hi"}]
+
+
+def _params(model: str, *, backup: bool = False) -> dict:
+    """Build params for *model* as a primary request or as a failover hop."""
+    request = LLMRequest(messages=_MESSAGES, max_tokens=256, model_name="primary-model" if backup else model)
+    if backup:
+        request.model_name = model  # failover re-targets the same request at the backup model
+    return OpenAIProvider(settings={"api_key": "k"})._build_params(request, model)
+
+
+@pytest.mark.parametrize("model", ["o1", "o1-mini", "o3", "o3-mini", "o4-mini", "o3-2025-04-16"])
+@pytest.mark.parametrize("backup", [False, True])
+def test_reasoning_model_gets_max_completion_tokens(model, backup):
+    params = _params(model, backup=backup)
+
+    assert params["max_completion_tokens"] == 256
+    assert "max_tokens" not in params
+
+
+@pytest.mark.parametrize("model", ["gpt-4o", "gpt-4o-mini", "gpt-4-turbo"])
+@pytest.mark.parametrize("backup", [False, True])
+def test_chat_model_gets_max_tokens(model, backup):
+    params = _params(model, backup=backup)
+
+    assert params["max_tokens"] == 256
+    assert "max_completion_tokens" not in params
+
+
+def test_predicate_is_the_registry_one():
+    assert is_reasoning_model("o1") is True
+    assert is_reasoning_model("gpt-4o") is False
+    assert is_reasoning_model("") is False
+
+
+def test_other_openai_compatible_providers_keep_max_tokens():
+    request = LLMRequest(messages=_MESSAGES, max_tokens=256, model_name="o1")
+
+    params = GroqProvider(settings={"api_key": "k"})._build_params(request, "o1")
+
+    assert params["max_tokens"] == 256

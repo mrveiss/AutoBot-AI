@@ -34,6 +34,7 @@ from constants.model_constants import (  # used in _OPENAI_MODELS list
     OPENAI_O1_MINI,
     OPENAI_O1_PREVIEW,
 )
+from llm_shared.model_param_registry import is_reasoning_model
 from llm_shared.models import LLMRequest
 from llm_shared.structured_output import StructuredOutputMode
 from llm_shared.types import ProviderType
@@ -90,6 +91,10 @@ class OpenAIProvider(OpenAICompatibleProvider):
     def _resolve_base_url(self) -> str | None:
         """Optional base URL override (Azure/OpenAI-compatible gateways)."""
         return self._get_setting("base_url") or config.openai_api_base_url
+
+    def _max_tokens_param(self, model: str) -> str:
+        """o-series reasoning models require ``max_completion_tokens`` (#22263)."""
+        return "max_completion_tokens" if is_reasoning_model(model) else "max_tokens"
 
     def _extra_params(self, request: LLMRequest) -> Dict[str, Any]:
         """#9017: merge reasoning_effort params (e.g. ``{"reasoning_effort": "high"}`` for o1/o3)."""
