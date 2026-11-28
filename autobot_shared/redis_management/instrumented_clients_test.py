@@ -53,6 +53,23 @@ def test_an_async_command_observes_the_histogram():
     assert _observed("db18998", "incr") == before + 1
 
 
+def test_client_copies_keep_their_metrics_database_label():
+    async def _ok(self, *args, **options):
+        return 1
+
+    before_sync = _observed("analytics18998", "get")
+    with patch.object(redis.Redis, "execute_command", return_value=b"v"):
+        copy = InstrumentedRedis(connection_pool=_Pool(), metrics_database="analytics18998").client()
+        copy.execute_command("GET", "k")
+    assert _observed("analytics18998", "get") == before_sync + 1
+
+    before_async = _observed("analytics18998", "incr")
+    with patch.object(async_redis.Redis, "execute_command", _ok):
+        base = InstrumentedAsyncRedis(connection_pool=async_redis.ConnectionPool(), metrics_database="analytics18998")
+        asyncio.run(base.client().execute_command("INCR", "k"))
+    assert _observed("analytics18998", "incr") == before_async + 1
+
+
 def test_a_failed_command_still_raises_and_does_not_observe_latency():
     before = _observed("db18998", "hget")
     with patch.object(redis.Redis, "execute_command", side_effect=redis.ConnectionError("down")):

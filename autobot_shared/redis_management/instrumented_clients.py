@@ -58,6 +58,14 @@ class InstrumentedRedis(redis.Redis):
         super().__init__(*args, **kwargs)
         self._metrics_database = metrics_database
 
+    def client(self) -> "InstrumentedRedis":
+        """Single-connection copy that keeps this client's metrics database label."""
+        return self.__class__(
+            connection_pool=self.connection_pool,
+            single_connection_client=True,
+            metrics_database=self._metrics_database,
+        )
+
     def execute_command(self, *args: Any, **options: Any) -> Any:
         started = time.perf_counter()
         try:
@@ -75,6 +83,14 @@ class InstrumentedAsyncRedis(async_redis.Redis):
     def __init__(self, *args: Any, metrics_database: str = "main", **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._metrics_database = metrics_database
+
+    def client(self) -> "InstrumentedAsyncRedis":
+        """Single-connection copy that keeps this client's metrics database label."""
+        return self.__class__(
+            connection_pool=self.connection_pool,
+            single_connection_client=True,
+            metrics_database=self._metrics_database,
+        )
 
     async def execute_command(self, *args: Any, **options: Any) -> Any:
         started = time.perf_counter()
