@@ -54,6 +54,24 @@ async def test_one_failing_source_does_not_stop_the_next(registry):
 
 
 @pytest.mark.asyncio
+async def test_a_failed_run_is_counted_and_the_loop_continues(tmp_path):
+    for name in ("a", "b"):
+        (tmp_path / name).mkdir()
+    sources = [_source("bad", tmp_path / "a"), _source("good", tmp_path / "b")]
+    run = AsyncMock(side_effect=[False, True])
+    with (
+        patch("api.codebase_analytics.source_storage.list_sources", AsyncMock(return_value=sources)),
+        patch("api.codebase_analytics.code_graph_queries.graphed_source_ids", AsyncMock(return_value=set())),
+        patch("api.knowledge_code_indexing.create_index_task", AsyncMock(return_value="t1")),
+        patch("api.knowledge_code_indexing.run_code_index", run),
+        patch.object(backfill.logger, "info") as info,
+    ):
+        assert await backfill.backfill_code_graphs() == 1
+    assert run.await_count == 2
+    assert info.call_args.args[1:] == (1, 1)
+
+
+@pytest.mark.asyncio
 async def test_start_keeps_the_task_on_app_state(registry):
     app = SimpleNamespace(state=SimpleNamespace())
     with patch.object(backfill, "backfill_code_graphs", AsyncMock(return_value=0)) as run:

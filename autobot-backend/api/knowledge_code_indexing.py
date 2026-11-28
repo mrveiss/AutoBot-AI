@@ -79,66 +79,53 @@ async def resolve_code_index_request(source_id: "str | None", user: "dict | None
     return checked, str(await resolve_scan_root(checked))
 
 
+async def _init_indexer(task_id: str, source_id: str):
+    """Build the CodeIndexer for a run; None after ``fail_task`` when the doc indexer cannot initialise."""
+    from services.knowledge.code_indexer import CodeIndexer
+    from services.knowledge.doc_indexer import get_doc_indexer_service
+    from services.knowledge.task_status_manager import TaskStatusManager
+
+    await TaskStatusManager.update_task(
+        task_id=task_id, status="running", message="Initializing indexer...", progress_percent=5
+    )
+    doc_svc = get_doc_indexer_service()
+    if not await doc_svc.initialize():
+        logger.error("[%s] Indexer initialization failed", task_id)
+        await TaskStatusManager.fail_task(task_id=task_id, error_message="Failed to initialize ChromaDB / embed model")
+        return None
+    await TaskStatusManager.update_task(
+        task_id=task_id, status="running", message="Scanning and indexing source files...", progress_percent=10
+    )
+    # #17254: its OWN collection, not doc_svc's — rationale at the accessor.
+    from api.codebase_analytics.storage import require_code_graph_collection
+
+    return CodeIndexer(
+        collection=await require_code_graph_collection(),
+        embed_model=doc_svc._embed_model,
+        source_id=source_id,
+    )
+
+
 async def run_code_index(task_id: str, source_id: str, root_dir: str, force: bool) -> bool:
     """Index source files via AST-based CodeIndexer (#4912); True if the run succeeded, False if it was failed.
 
     The one coroutine the route, the post-sync trigger and the startup backfill all run (#21010).
     """
-    from services.knowledge.code_indexer import CodeIndexer
-    from services.knowledge.doc_indexer import get_doc_indexer_service
     from services.knowledge.task_status_manager import TaskStatusManager
 
     start_time = time.time()
-
     try:
         logger.info("[%s] Starting background code indexing (source=%s force=%s)...", task_id, source_id, force)
-
-        await TaskStatusManager.update_task(
-            task_id=task_id,
-            status="running",
-            message="Initializing indexer...",
-            progress_percent=5,
-        )
-
-        doc_svc = get_doc_indexer_service()
-        if not await doc_svc.initialize():
-            logger.error("[%s] Indexer initialization failed", task_id)
-            await TaskStatusManager.fail_task(
-                task_id=task_id,
-                error_message="Failed to initialize ChromaDB / embed model",
-            )
+        code_indexer = await _init_indexer(task_id, source_id)
+        if code_indexer is None:
             return False
-
-        await TaskStatusManager.update_task(
-            task_id=task_id,
-            status="running",
-            message="Scanning and indexing source files...",
-            progress_percent=10,
-        )
-
-        # #17254: its OWN collection, not doc_svc's — rationale at the accessor.
-        from api.codebase_analytics.storage import require_code_graph_collection
-
-        code_indexer = CodeIndexer(
-            collection=await require_code_graph_collection(),
-            embed_model=doc_svc._embed_model,
-            source_id=source_id,
-        )
-
         result = await code_indexer.index_directory(root_dir, force)
-
-        elapsed = time.time() - start_time
-
         # #13510: name the code this run could not read. Without it the caller sees
-        await _report_success(task_id, root_dir, result, elapsed)
+        await _report_success(task_id, root_dir, result, time.time() - start_time)
         return True
     except Exception as e:
-        elapsed = time.time() - start_time
         logger.error("[%s] Background code indexing failed: %s", task_id, e)
-        await TaskStatusManager.fail_task(
-            task_id=task_id,
-            error_message=str(e),
-        )
+        await TaskStatusManager.fail_task(task_id=task_id, error_message=str(e))
         return False
 
 
