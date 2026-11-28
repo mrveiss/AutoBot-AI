@@ -137,32 +137,47 @@ async def run_audited_delete(
     *details* turns one row's fields into its full details (the decision fields the action adds to every row).
     *cancelled*, when given, makes a cancelled delete leave a ``failed`` outcome linked to the attempt (#22410).
     """
-    attempt = await record_control_attempt(
-        action.value,
-        user_id=approval.decided_by_user,
-        resource="knowledge_base",
-        details=details({**intent, "phase": "intent"}),
-    )
-    if attempt is None:
-        raise RuntimeError(f"the audit entry for approval {approval.id} could not be written; nothing was deleted")
+    attempt = await _open_attempt(approval, action, details({**intent, "phase": "intent"}))
     try:
         done = await delete()
     except Exception as exc:
         await record_control_outcome(attempt, FAILED, type(exc).__name__, details({**failure(exc), "phase": "failure"}))
         raise
     except asyncio.CancelledError as exc:
-        if cancelled is not None:
-            await _record_cancelled(attempt, approval, exc, details(cancelled(exc)))
+        await _record_cancelled(attempt, approval, exc, cancelled, details)
         raise
     if not await record_control_outcome(attempt, SUCCESS, details=details({**completion(done), "phase": "completion"})):
         raise RuntimeError(f"{what} for approval {approval.id} ran but its audit record could not be written")
     return done
 
 
-async def _record_cancelled(attempt: Any, approval: "Approval", exc: BaseException, fields: dict) -> None:
-    """Write the cancelled delete's ``failed`` outcome, linked to *attempt*; shielded so a second cancellation
-    cannot drop it (the inner write still completes)."""
+async def _open_attempt(approval: "Approval", action: AuditAction, fields: dict) -> Any:
+    """Write the intent entry; refuses the delete when it cannot be written."""
+    attempt = await record_control_attempt(
+        action.value, user_id=approval.decided_by_user, resource="knowledge_base", details=fields
+    )
+    if attempt is None:
+        raise RuntimeError(f"the audit entry for approval {approval.id} could not be written; nothing was deleted")
+    return attempt
+
+
+async def _record_cancelled(
+    attempt: Any,
+    approval: "Approval",
+    exc: BaseException,
+    cancelled: Callable[[BaseException], dict] | None,
+    details: Callable[[dict], dict],
+) -> None:
+    """Write the cancelled delete's ``failed`` outcome, linked to *attempt*, when *cancelled* is given.
+
+    Shielded so a second cancellation cannot drop the write, and fully guarded (the details are built inside it too)
+    so nothing here can replace the original CancelledError, which the caller always re-raises."""
+    if cancelled is None:
+        return
     try:
+        fields = details(cancelled(exc))
         await asyncio.shield(record_control_outcome(attempt, FAILED, type(exc).__name__, fields))
     except asyncio.CancelledError:
         logger.warning("cancelled again while writing the outcome for approval %s", approval.id)
+    except Exception as err:  # noqa: BLE001 - must never replace the CancelledError
+        logger.warning("cancelled outcome for approval %s not written (%s: %r)", approval.id, type(err).__name__, err)

@@ -125,7 +125,8 @@ def test_planted_second_mechanisms_are_caught() -> None:
         assert unshared_attempts(source) == [1], source
     assert unshared_attempts('await audit_secret_op("DELETE", ref, request, "attempted", required=True)') == []
     assert unshared_attempts("await record_audit_attempt(event)") == []
-    assert unshared_attempts('await record_control_attempt("session.owner_assign", user_id=actor, details=details)') == []
+    owner_assign = 'await record_control_attempt("session.owner_assign", user_id=actor, details=details)'
+    assert unshared_attempts(owner_assign) == []
 
 
 def test_a_planted_private_writer_in_a_service_module_fails_the_scan(tmp_path: Path) -> None:

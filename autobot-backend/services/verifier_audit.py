@@ -35,6 +35,18 @@ def count_verifier_timeout(result: Any) -> bool:
         return False
 
 
+def _degraded_details(result: Any) -> dict:
+    """The ``verifier.degraded`` row's details."""
+    return {
+        "tool": result.tool_name,
+        "degradation": result.degradation.value,
+        "model": result.model_used,
+        "provider": result.provider_used,
+        "verdict": result.verdict.value,
+        "rationale": result.rationale,  # a timeout names the deadline it hit (#22254)
+    }
+
+
 async def audit_verifier_degraded(result: Any, session_id: str | None = None, user_id: Any = None) -> bool:
     """Record ``verifier.degraded`` when *result* carries a degradation; True once the attempt row is written
     (the outcome write's result is not the answer).
@@ -48,26 +60,16 @@ async def audit_verifier_degraded(result: Any, session_id: str | None = None, us
     count_verifier_timeout(result)
     from services.audit.outcome import SUCCESS, record_control_attempt, record_control_outcome  # noqa: PLC0415
 
-    details = {
-        "tool": result.tool_name,
-        "degradation": result.degradation.value,
-        "model": result.model_used,
-        "provider": result.provider_used,
-        "verdict": result.verdict.value,
-        "rationale": result.rationale,  # a timeout names the deadline it hit (#22254)
-    }
     attempt = await record_control_attempt(
         AuditAction.VERIFIER_DEGRADED.value,
         user_id=str(user_id) if user_id else None,
         session_id=session_id,
         resource=result.tool_name,
-        details=details,
+        details=_degraded_details(result),
     )
     if attempt is None:  # the verifier fails open by owner decision: an unwritable row never stops the action
         logger.warning("verifier.degraded audit event not written (tool=%s)", result.tool_name)
         return False
-    # An observation has no failing outcome: the helper's vocabulary is success/failed/denied/error and ``success``
-    # is the one that means "the record was completed". A missing outcome row is logged by the helper and does not
-    # change the answer, which is whether the attempt row (the event itself) was written.
+    # ``success`` means "record completed"; a missing outcome row is logged by the helper, the answer is the attempt.
     await record_control_outcome(attempt, SUCCESS)
     return True
