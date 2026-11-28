@@ -21,12 +21,7 @@ from api import chat_session_sharing as _sharing  # #18890, #21898: share routes
 from api.chat_activity_store import _process_activity_batch, _store_single_activity, activity_principal
 from api.chat_session_messages import fetch_session_messages
 from api.chat_session_team_access import require_team_member
-from api.chat_sessions_pagination import (  # noqa: F401  (CHAT_MAX_PER_PAGE: the one bound, re-exported)
-    CHAT_MAX_PER_PAGE,
-    _validate_pagination_params,
-    paginate_listing,
-    resolve_list_page,
-)
+from api.chat_sessions_pagination import SessionListing, _validate_pagination_params, page_listing, resolve_list_page
 from api.chat_sessions_update import apply_session_update
 from api.schemas_chat import (
     ActivityAddData,
@@ -342,16 +337,19 @@ async def list_sessions(
         scope: "user" (default) | "org" | "team" | "shared"
         team_id: required when scope=team
         page, per_page: opt-in (#22100). Absent: the full list. Given: the same bound as
-            ``GET /chat/sessions/{id}``, ``sessions`` sliced, ``count`` still the total, page fields echoed
+            ``GET /chat/sessions/{id}``, ``sessions`` sliced, page fields echoed. ``unassigned`` /
+            ``unassigned_count`` are never paged; ``count`` is the scoped total.
     """
     paging = resolve_list_page(page, per_page)
-    response = await _list_sessions_unpaged(request, current_user, scope, team_id)
-    return response if paging is None else paginate_listing(response, *paging)
-
-
-async def _list_sessions_unpaged(request: Request, current_user: dict, scope: str | None, team_id: str | None):
-    """The full session list for ``list_sessions`` (#684, #689)."""
     request_id = generate_request_id()
+    data, message = await _session_listing(request, current_user, scope, team_id)
+    return create_chat_response(data=page_listing(data, paging), message=message, request_id=request_id)
+
+
+async def _session_listing(
+    request: Request, current_user: dict, scope: str | None, team_id: str | None
+) -> SessionListing:
+    """The full (data, message) listing for ``list_sessions`` (#684, #689)."""
     chat_history_manager = get_chat_history_manager(request)
 
     if chat_history_manager is None:
@@ -370,13 +368,17 @@ async def _list_sessions_unpaged(request: Request, current_user: dict, scope: st
     company = await resolve_company_scope(request, current_user)  # #21997: the active company, server side
     # Issue #689: Shared session listing
     if scope == "shared":
-        return await _list_shared_sessions(request, request_id, chat_history_manager, company)
+        return await _list_shared_sessions(request, chat_history_manager, company)
 
     # Issue #684: Scoped session listing
     if scope in ("org", "team"):
-        return await _list_scoped_sessions(request, request_id, chat_history_manager, scope, team_id, company)
+        return await _list_scoped_sessions(request, chat_history_manager, scope, team_id, company)
 
-    # Default: the caller's own ordinary sessions (fast mode)
+    return await _list_own_sessions(chat_history_manager, current_user, company)
+
+
+async def _list_own_sessions(chat_history_manager, current_user: dict, company: ActiveCompany | None) -> SessionListing:
+    """The caller's own ordinary sessions (fast mode)."""
     sessions = await list_user_sessions(chat_history_manager, current_user.get("username"), company)
 
     # Issue #4352: Signal intentional empty to distinguish from API failure.
@@ -386,11 +388,7 @@ async def _list_sessions_unpaged(request: Request, current_user: dict, scope: st
     if len(sessions) == 0:
         response_data["intentional_empty"] = True
 
-    return create_chat_response(
-        data=response_data,
-        message="Sessions retrieved successfully",
-        request_id=request_id,
-    )
+    return response_data, "Sessions retrieved successfully"
 
 
 def _is_agent_scoped_session(session: dict) -> bool:
@@ -460,12 +458,11 @@ def _company_listing(sessions: list, company: ActiveCompany | None) -> dict:
 
 async def _list_scoped_sessions(
     request: Request,
-    request_id: str,
     chat_history_manager,
     scope: str,
     team_id: str | None,
     company: ActiveCompany | None = None,
-):
+) -> SessionListing:
     """List sessions scoped to org or team.
 
     Requires admin role for org scope.
@@ -482,22 +479,21 @@ async def _list_scoped_sessions(
     validator = _build_ownership_validator(redis)
 
     if scope == "org":
-        return await _list_org_sessions(user_data, validator, chat_history_manager, request_id, company)
+        return await _list_org_sessions(user_data, validator, chat_history_manager, company)
 
     # scope == "team"
     if not team_id:
         raise ScopeValidationError("team_id required for team scope")
     await require_team_member(user_data, team_id)  # #21667
-    return await _list_team_sessions(team_id, validator, chat_history_manager, request_id, company)
+    return await _list_team_sessions(team_id, validator, chat_history_manager, company)
 
 
 async def _list_org_sessions(
     user_data: dict,
     validator,
     chat_history_manager,
-    request_id: str,
     company: ActiveCompany | None = None,
-):
+) -> SessionListing:
     """List all sessions in the user's organization.
 
     Requires admin or org_admin role.
@@ -507,9 +503,7 @@ async def _list_org_sessions(
     org_id = user_data.get("org_id")
     user_role = user_data.get("role", "")
     if not org_id:
-        return create_chat_response(
-            data={"sessions": [], "count": 0, "scope": "org"}, message="User has no organization", request_id=request_id
-        )
+        return {"sessions": [], "count": 0, "scope": "org"}, "User has no organization"
     if not (is_admin_role(user_role) or user_role == "org_admin"):
         raise AuthorizationError("Admin role required for org-scoped listing")
 
@@ -518,24 +512,15 @@ async def _list_org_sessions(
     filtered = [s for s in all_sessions if s.get("id") in session_ids]
     filtered.sort(key=lambda x: x.get("lastModified", ""), reverse=True)
 
-    return create_chat_response(
-        data={
-            **_company_listing(filtered, company),
-            "scope": "org",
-            "org_id": org_id,
-        },
-        message="Organization sessions retrieved",
-        request_id=request_id,
-    )
+    return {**_company_listing(filtered, company), "scope": "org", "org_id": org_id}, "Organization sessions retrieved"
 
 
 async def _list_team_sessions(
     team_id: str,
     validator,
     chat_history_manager,
-    request_id: str,
     company: ActiveCompany | None = None,
-):
+) -> SessionListing:
     """List all sessions for a specific team.
 
     Helper for _list_scoped_sessions (#684).
@@ -545,34 +530,21 @@ async def _list_team_sessions(
     filtered = [s for s in all_sessions if s.get("id") in session_ids]
     filtered.sort(key=lambda x: x.get("lastModified", ""), reverse=True)
 
-    return create_chat_response(
-        data={
-            **_company_listing(filtered, company),
-            "scope": "team",
-            "team_id": team_id,
-        },
-        message="Team sessions retrieved",
-        request_id=request_id,
-    )
+    return {**_company_listing(filtered, company), "scope": "team", "team_id": team_id}, "Team sessions retrieved"
 
 
 async def _list_shared_sessions(
     request: Request,
-    request_id: str,
     chat_history_manager,
     company: ActiveCompany | None = None,
-):
+) -> SessionListing:
     """List sessions shared with the authenticated user (#689).
 
     Helper for list_sessions.
     """
     user_data = get_auth_middleware().get_user_from_request(request)
     if not user_data:
-        return create_chat_response(
-            data={"sessions": [], "count": 0, "scope": "shared"},
-            message="Authentication required",
-            request_id=request_id,
-        )
+        return {"sessions": [], "count": 0, "scope": "shared"}, "Authentication required"
 
     from autobot_shared.redis_client import get_redis_client as get_redis_mgr
 
@@ -584,21 +556,13 @@ async def _list_shared_sessions(
     session_ids = set(await validator.get_shared_sessions(user_id))
 
     if not session_ids:
-        return create_chat_response(
-            data={"sessions": [], "count": 0, "scope": "shared"},
-            message="No shared sessions",
-            request_id=request_id,
-        )
+        return {"sessions": [], "count": 0, "scope": "shared"}, "No shared sessions"
 
     all_sessions = await chat_history_manager.list_sessions_fast()
     filtered = [s for s in all_sessions if s.get("id") in session_ids]
     filtered.sort(key=lambda x: x.get("lastModified", ""), reverse=True)
 
-    return create_chat_response(
-        data={**_company_listing(filtered, company), "scope": "shared"},
-        message="Shared sessions retrieved",
-        request_id=request_id,
-    )
+    return {**_company_listing(filtered, company), "scope": "shared"}, "Shared sessions retrieved"
 
 
 async def _register_session_ownership(

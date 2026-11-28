@@ -11,6 +11,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import api.chat_sessions as chat_sessions
+import api.chat_sessions_pagination as chat_sessions_pagination
 from security.session_ownership import validate_session_ownership
 
 SID = "6a1d0b6f-2c3d-4e4f-9a01-1b2c3d4e5f60"
@@ -35,9 +36,9 @@ def test_out_of_range_is_4xx_with_the_range_stated(client, query):
 
     assert response.status_code == 400
     reason = response.json()["detail"]["error"]["details"]["reason"]
-    assert reason == f"page must be >= 1 and per_page 1-{chat_sessions.CHAT_MAX_PER_PAGE}"
+    assert reason == f"page must be >= 1 and per_page 1-{chat_sessions_pagination.CHAT_MAX_PER_PAGE}"
     assert "page must be >= 1" in reason
-    assert f"1-{chat_sessions.CHAT_MAX_PER_PAGE}" in reason
+    assert f"1-{chat_sessions_pagination.CHAT_MAX_PER_PAGE}" in reason
 
 
 def test_out_of_range_is_not_logged_as_a_server_fault(client, caplog):
@@ -77,7 +78,7 @@ def list_client(client, monkeypatch):
 
 
 def test_both_routes_accept_the_bound(list_client):
-    bound = chat_sessions.CHAT_MAX_PER_PAGE
+    bound = chat_sessions_pagination.CHAT_MAX_PER_PAGE
     messages = list_client.get(f"/api/chat/sessions/{SID}?per_page={bound}")
     listing = list_client.get(f"/api/chat/sessions?per_page={bound}")
 
@@ -111,7 +112,7 @@ def test_list_missing_partner_is_filled_for_slicing(list_client):
 
 @pytest.mark.parametrize("query", ["per_page=101", "per_page=0", "page=0", "page=-1"])
 def test_both_routes_refuse_past_the_bound_the_same_way(list_client, query):
-    bound = chat_sessions.CHAT_MAX_PER_PAGE
+    bound = chat_sessions_pagination.CHAT_MAX_PER_PAGE
     query = query.replace("101", str(bound + 1))
     responses = [list_client.get(f"{path}?{query}") for path in _routes(list_client)]
 

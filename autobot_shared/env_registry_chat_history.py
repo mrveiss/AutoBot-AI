@@ -245,7 +245,7 @@ register_env_var(
         default=100,
         range=(1, None),
         description=(
-            "Largest per_page a client may request on any chat session route (api/chat_sessions.py, #22100). "
+            "Largest per_page a client may request on any chat session route (api/chat_sessions_pagination.py, #22100). "
             "A request past it, or with page below 1, is refused with 400 on every such route. Minimum 1."
         ),
         component="chat",

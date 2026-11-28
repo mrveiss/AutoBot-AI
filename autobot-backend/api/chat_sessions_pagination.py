@@ -4,14 +4,11 @@
 # Author: mrveiss
 """Page bound and opt-in pagination for the chat session routes (#620, #21998, #22100)."""
 
-import json
-
-from fastapi.responses import JSONResponse
-
 from autobot_shared.env_utils import env_int
 from exceptions import get_exceptions_lazy
 
 CHAT_MAX_PER_PAGE = env_int("AUTOBOT_CHAT_MAX_PER_PAGE", default=100)  # one bound, every chat route (#22100)
+SessionListing = tuple[dict, str]  # the (data, message) one listing branch yields
 DEFAULT_PER_PAGE = 50  # the messages route default; fills a missing partner on the list route
 
 
@@ -42,12 +39,13 @@ def resolve_list_page(page: int | None, per_page: int | None) -> tuple[int, int]
     return page, per_page
 
 
-def paginate_listing(response: JSONResponse, page: int, per_page: int) -> JSONResponse:
-    """Slice ``data.sessions`` to the requested page; ``count`` stays the total, as on the messages route."""
-    body = json.loads(response.body)
-    data = body.get("data")
-    if isinstance(data, dict) and isinstance(data.get("sessions"), list):
-        start = (page - 1) * per_page
-        data["sessions"] = data["sessions"][start : start + per_page]
-        data["page"], data["per_page"] = page, per_page
-    return JSONResponse(content=body, status_code=response.status_code)
+def page_listing(data: dict, paging: tuple[int, int] | None) -> dict:
+    """``data`` with ``sessions`` sliced to the page and the page fields echoed; unpaged when ``paging`` is None.
+
+    ``count`` stays the scoped total; ``unassigned`` / ``unassigned_count`` are never paged.
+    """
+    if paging is None:
+        return data
+    page, per_page = paging
+    start = (page - 1) * per_page
+    return {**data, "sessions": data["sessions"][start : start + per_page], "page": page, "per_page": per_page}
