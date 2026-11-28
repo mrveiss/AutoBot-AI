@@ -13,12 +13,18 @@ A role change queues the token revocation marker (#20346).
 import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import fakeredis.aioredis
 import pytest
 
-from autobot_shared.user_management import user_service_access, user_service_lifecycle
+from autobot_shared.db_session import POST_COMMIT_CALLBACKS, _run_post_commit_callbacks
+from autobot_shared.user_management import password_epoch, user_service_access, user_service_lifecycle
 from autobot_shared.user_management.base_service import TenantContext
 from autobot_shared.user_management.models.audit import IdentityAuditAction
-from autobot_shared.user_management.password_epoch import DEACTIVATION_EPOCH_LEAD_SECONDS, PasswordEpochMark
+from autobot_shared.user_management.password_epoch import (
+    DEACTIVATION_EPOCH_LEAD_SECONDS,
+    PasswordEpochMark,
+    is_token_revoked_by_password_change,
+)
 from autobot_shared.user_management.user_service import UserService
 from autobot_shared.user_management.user_service_errors import DuplicateUserError, UserServiceError
 
@@ -106,27 +112,63 @@ def _role_service(existing_assignment):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", ["assign_role", "revoke_role"])
-async def test_a_role_change_queues_the_revocation_marker_that_voids_earlier_tokens(change):
-    """A demoted superadmin's token carries the old role claim: the change writes the epoch (#20346).
-
-    Lead 1 so a token minted in the second of the change is void too; the user signs in again.
-    """
-    svc = _role_service(None if change == "assign_role" else MagicMock())
+async def test_revoking_a_held_role_queues_the_marker_that_voids_earlier_tokens():
+    """A demotion writes the epoch; lead 1 so a token minted in the second of the change is void too (#20346)."""
+    svc = _role_service(MagicMock())
     with patch.object(user_service_access, "defer_until_commit") as defer:
-        assert await getattr(svc, change)(uuid.uuid4(), uuid.uuid4())
+        assert await svc.revoke_role(uuid.uuid4(), uuid.uuid4())
     defer.assert_called_once_with(
         svc.session, PasswordEpochMark("alice", DEACTIVATION_EPOCH_LEAD_SECONDS, False), scope=True
     )
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change,existing", [("assign_role", MagicMock()), ("revoke_role", None)])
-async def test_a_role_change_that_changed_nothing_queues_no_marker(change, existing):
-    svc = _role_service(existing)
+async def test_a_login_revocation_uses_the_lead_its_caller_names():
+    svc = _role_service(MagicMock())
     with patch.object(user_service_access, "defer_until_commit") as defer:
-        assert not await getattr(svc, change)(uuid.uuid4(), uuid.uuid4())
+        await svc.revoke_role(uuid.uuid4(), uuid.uuid4(), epoch_lead_seconds=0)
+    defer.assert_called_once_with(svc.session, PasswordEpochMark("alice", 0, False), scope=True)
+
+
+@pytest.mark.asyncio
+async def test_a_grant_queues_nothing_and_needs_no_commit_scope():
+    """A grant never voids tokens, and a plain session (seeding, first-admin linking) must not raise (#20346)."""
+    svc = _role_service(None)
+    svc.session.info = {}  # no POST_COMMIT_CALLBACKS list: queueing would raise NoCommitScopeError
+    assert await svc.assign_role(uuid.uuid4(), uuid.uuid4())
+    assert POST_COMMIT_CALLBACKS not in svc.session.info
+
+
+@pytest.mark.asyncio
+async def test_a_revoke_that_changed_nothing_queues_no_marker():
+    svc = _role_service(None)
+    with patch.object(user_service_access, "defer_until_commit") as defer:
+        assert not await svc.revoke_role(uuid.uuid4(), uuid.uuid4())
     defer.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "lead,old_iat,new_iat", [(DEACTIVATION_EPOCH_LEAD_SECONDS, 1000, 1002), (0, 999, 1000)]
+)
+async def test_a_demoted_superadmins_old_token_is_refused_and_a_relogin_token_is_not(lead, old_iat, new_iat):
+    """AC1 end to end: demote through the service, run the post-commit callbacks, check the real epoch rule.
+
+    Lead 1 (admin routes): epoch 1001, the token minted in the second of the change is void, a re-login after it
+    passes. Lead 0 (login sync, mint after the mark): epoch 1000, an earlier token is void, the login's own passes.
+    """
+    svc = _role_service(MagicMock())
+    svc.session.info = {POST_COMMIT_CALLBACKS: []}
+    redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
+    superadmin = {"sub": "alice", "role": "superadmin"}
+    with (
+        patch("autobot_shared.user_management.password_epoch.get_async_redis_client", AsyncMock(return_value=redis)),
+        patch.object(password_epoch.time, "time", return_value=1000.4),
+    ):
+        assert await svc.revoke_role(uuid.uuid4(), uuid.uuid4(), epoch_lead_seconds=lead)
+        await _run_post_commit_callbacks(svc.session)  # the commit happened; this is what runs after it
+        assert await is_token_revoked_by_password_change({**superadmin, "iat": old_iat}) is True
+        assert await is_token_revoked_by_password_change({**superadmin, "iat": new_iat}) is False
 
 
 @pytest.mark.asyncio

@@ -737,7 +737,7 @@ class SSOService(BaseService):
             if name in desired_names and name not in current_managed:
                 await user_svc.assign_role(user.id, role.id)
             elif name not in desired_names and name in current_managed:
-                await user_svc.revoke_role(user.id, role.id)
+                await user_svc.revoke_role(user.id, role.id, epoch_lead_seconds=0)  # login mints after (#20346)
 
     async def _find_or_provision_user(self, provider: SSOProvider, external_id: str, user_data: dict[str, Any]) -> User:
         """The linked, linked-by-policy or JIT user; never an ineligible one (#18338). Groups re-sync each login."""

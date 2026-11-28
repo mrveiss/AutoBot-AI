@@ -821,7 +821,8 @@ class TestSyncIdpGroupsToRoles:
         with self._patch_user_service(user_svc):
             await service._sync_idp_groups_to_roles(user, provider, [])  # empty groups list
 
-        user_svc.revoke_role.assert_awaited_once_with(user.id, eng_role.id)
+        # lead 0: the login mints its token after the mark, so the mark must not void it (#20346)
+        user_svc.revoke_role.assert_awaited_once_with(user.id, eng_role.id, epoch_lead_seconds=0)
         user_svc.assign_role.assert_not_awaited()
 
     @pytest.mark.asyncio

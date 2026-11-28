@@ -416,7 +416,6 @@ async def assign_role(
 ):
     """Assign role to user."""
     assigned = await user_service.assign_role(user_id, role_id)
-    await commit_or_503(user_service.session)  # a failed token revocation is answered, not only logged (#20346)
     if not assigned:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -448,12 +447,12 @@ async def revoke_role(
 ):
     """Revoke role from user."""
     revoked = await user_service.revoke_role(user_id, role_id)
-    await commit_or_503(user_service.session)  # a demoted user's earlier tokens end now (#20346)
     if not revoked:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Role not assigned to user",
         )
+    await commit_or_503(user_service.session)  # a demoted user's earlier tokens end now (#20346)
 
     return RoleAssignmentResponse(
         message="Role revoked successfully",
@@ -510,6 +509,7 @@ async def set_user_role(
     # Remove all existing system role assignments for this user
     system_role_ids_result = await session.execute(select(Role.id).where(Role.is_system.is_(True)))
     system_role_ids = [r for (r,) in system_role_ids_result.all()]
+    held_priority = await user_service.highest_role_priority(user_id, system_role_ids)  # a lower landing = demotion
     if system_role_ids:
         await session.execute(
             delete(UserRole).where(
@@ -521,7 +521,8 @@ async def set_user_role(
 
     # Assign the new role
     await user_service.assign_role(user_id, target_role.id)
-    await user_service.queue_role_change_revocation(user_id)  # the replaced roles went around revoke_role (#20346)
+    if held_priority is not None and target_role.priority < held_priority:
+        await user_service.queue_role_change_revocation(user_id)  # the replaced roles went around revoke_role (#20346)
     await commit_or_503(user_service.session)
 
     return RoleUpdateResponse(

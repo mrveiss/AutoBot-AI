@@ -484,6 +484,20 @@ def _make_sso_service_stub(*, succeed: bool, provider_id: uuid.UUID | None = Non
     return stub, fake_user, fake_provider_id
 
 
+def test_login_settles_the_queued_revocation_before_it_mints(monkeypatch):
+    """A demotion's epoch mark is committed and written before the token is minted, never after (#20346)."""
+    sso_auth = _load_sso_auth_with_stubs()
+    settled = AsyncMock()
+    monkeypatch.setattr(sso_auth, "commit_and_run_post_commit", settled)
+    db = MagicMock()
+    db.info = {sso_auth.POST_COMMIT_CALLBACKS: []}
+    asyncio.run(sso_auth._settle_role_sync(db))
+    settled.assert_not_awaited()  # nothing queued: nothing to settle
+    db.info[sso_auth.POST_COMMIT_CALLBACKS].append(object())
+    asyncio.run(sso_auth._settle_role_sync(db))
+    settled.assert_awaited_once_with(db)
+
+
 def test_oauth_callback_success_writes_audit_log():
     """oauth_callback writes audit log with success=True on successful login.
 
