@@ -48,6 +48,7 @@ from api.session_events import (
 from auth_middleware import get_auth_middleware, get_current_user, resolve_human_user
 from autobot_memory_graph import AutoBotMemoryGraph
 from autobot_shared.auth.permissions import is_admin_role
+from autobot_shared.env_utils import env_int
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from chat_history.company_scope import ActiveCompany, is_agent_kind
@@ -200,7 +201,7 @@ def _validate_session_id_or_raise(session_id: str) -> None:
         raise ValidationError("Invalid session ID format", client_message="Invalid session ID format")
 
 
-CHAT_MESSAGES_MAX_PER_PAGE = 100  # largest page a client may request (#21998)
+CHAT_MESSAGES_MAX_PER_PAGE = env_int("AUTOBOT_CHAT_MAX_PER_PAGE", default=100)  # one bound, every chat route (#22100)
 
 
 def _validate_pagination_params(page: int, per_page: int) -> None:
@@ -345,6 +346,8 @@ async def list_sessions(
     current_user: dict = Depends(get_current_user),
     scope: str | None = None,
     team_id: str | None = None,
+    page: int = 1,
+    per_page: int = 50,
 ):
     """List chat sessions with optional org/team/shared scope filtering (#684, #689).
 
@@ -353,7 +356,9 @@ async def list_sessions(
     Query params:
         scope: "user" (default) | "org" | "team" | "shared"
         team_id: required when scope=team
+        page, per_page: held to the same bound as ``GET /chat/sessions/{id}`` (#22100); the list is not sliced
     """
+    _validate_pagination_params(page, per_page)
     request_id = generate_request_id()
     chat_history_manager = get_chat_history_manager(request)
 
