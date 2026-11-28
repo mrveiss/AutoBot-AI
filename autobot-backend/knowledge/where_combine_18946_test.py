@@ -6,10 +6,9 @@
 
 from __future__ import annotations
 
-from autobot_shared.ssot_config import config
-from knowledge.backends import InMemoryClient
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER, with_quarantine
 from knowledge.where_combine import and_where
+from testkit.quarantined_kb_collection import seeded_quarantine_collection
 
 A = {"a": 1}
 B = {"b": 2}
@@ -40,15 +39,7 @@ def test_no_caller_filter_is_the_bare_quarantine_filter():
 
 
 def _collection():
-    c = InMemoryClient().get_or_create_collection("where_combine_18946_test")
-    c.add(
-        ids=["ok", "bad"],
-        metadatas=[
-            {"category": "docs", "collection": "main"},
-            {"category": "docs", "collection": config.research_quarantine_collection},
-        ],
-    )
-    return c
+    return seeded_quarantine_collection("where_combine_18946_test")
 
 
 def test_caller_filter_does_not_leak_a_quarantined_fact():
