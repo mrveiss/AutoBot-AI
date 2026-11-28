@@ -189,7 +189,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { httpErrorText, isHttpError } from '@autobot/ui'
+import { heartbeatFailureText } from './heartbeatFailureText'
 
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
@@ -316,26 +316,14 @@ onUnmounted(() => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 const API_BASE = '/api/heartbeat'
-const FAILURE_KEYS: Record<number, string> = {
-  403: 'forbidden',
-  404: 'notFound',
-  409: 'conflict',
-  422: 'invalid',
-}
 
 // Base URL, auth and the typed HttpError (status + the server's `detail`) come from the canonical apiClient (#12363, #22186).
 function url(path: string): string {
   return `${API_BASE}/${agentId.value}${path}`
 }
 
-/** What the user reads for a failed call: the server's own `detail`, else a message keyed by the status. */
 function failureText(err: unknown): string {
-  const status = isHttpError(err) ? err.status : 0
-  const key = FAILURE_KEYS[status] ?? 'generic'
-  const fallback = t(`agent.heartbeatErrors.${key}`)
-  // A FastAPI 422 sends `detail` as an array of validation errors; that is not text to show a user.
-  if (isHttpError(err) && typeof err.details?.detail !== 'string' && err.details?.detail != null) return fallback
-  return httpErrorText(err, fallback)
+  return heartbeatFailureText(err, t)
 }
 
 async function loadData(): Promise<void> {
