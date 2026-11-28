@@ -250,6 +250,9 @@ ollama/
 *.pid
 *.seed
 *.pid.lock
+# Sidecar locks beside the live config writers (#18482)
+*.yaml.lock
+*.json.lock
 *.sock
 *.dmp
 # Core dumps (Linux)
