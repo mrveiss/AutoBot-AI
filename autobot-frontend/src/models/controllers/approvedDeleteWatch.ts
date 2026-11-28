@@ -10,7 +10,9 @@
  * still exist, so the list is re-read). `approval_approved` is deliberately ignored -- it is published BEFORE the
  * action runs and says nothing about whether it finished. A rejected, withdrawn or expired approval drops the watch
  * without touching the list. A watch also expires after `WATCH_TTL_MS`, so no entry outlives a page that never
- * receives the event (navigation, a missed WebSocket).
+ * receives the event (navigation, a missed WebSocket). The completion event is not replayed on a reconnect
+ * (`PersistStrategy.NONE`), so expiry runs `onNotDone` ONCE -- a single bounded re-read, never a retry loop -- before
+ * the watch is forgotten.
  */
 import liveEventService, { type LiveEvent } from '@/services/LiveEventService'
 
@@ -62,7 +64,7 @@ function onEvent(event: LiveEvent): void {
 /** Run `onDone` when approval `approvalId`'s action completed, `onNotDone` when it was refused or failed. */
 export function watchApprovedDelete(approvalId: string, onDone: () => void, onNotDone: () => void): void {
   forget(approvalId)
-  const expiry = setTimeout(() => forget(approvalId), WATCH_TTL_MS)
+  const expiry = setTimeout(() => forget(approvalId)?.onNotDone(), WATCH_TTL_MS)
   waiting.set(approvalId, { onDone, onNotDone, expiry })
   if (!unsubscribe) unsubscribe = liveEventService.subscribe(GLOBAL_CHANNEL, onEvent)
 }

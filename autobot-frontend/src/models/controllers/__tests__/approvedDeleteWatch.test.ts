@@ -99,13 +99,19 @@ describe('watchApprovedDelete (#21946)', () => {
 
   it('an entry expires after WATCH_TTL_MS and a later completion does nothing', () => {
     const onDone = vi.fn()
-    watchApprovedDelete('a1', onDone, vi.fn())
+    const onNotDone = vi.fn()
+    watchApprovedDelete('a1', onDone, onNotDone)
     vi.advanceTimersByTime(WATCH_TTL_MS - 1)
     expect(unsubscribe).not.toHaveBeenCalled()
+    expect(onNotDone).not.toHaveBeenCalled()
     vi.advanceTimersByTime(1)
     expect(unsubscribe).toHaveBeenCalledTimes(1)
+    // A missed completion event is not replayed: expiry resyncs exactly once, then forgets.
+    expect(onNotDone).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(WATCH_TTL_MS * 2)
     emit('approval_action_completed', 'a1', { outcome: 'done' })
     expect(onDone).not.toHaveBeenCalled()
+    expect(onNotDone).toHaveBeenCalledTimes(1)
   })
 
   it('watching the same approval again replaces the earlier watch', () => {
