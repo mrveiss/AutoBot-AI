@@ -26,9 +26,29 @@ def _function_bodies_walking_choices(tree: ast.AST):
     for node in ast.walk(tree):
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
-        consts = {n.value for n in ast.walk(node) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+        consts = {
+            n.value
+            for n in ast.walk(node)
+            if isinstance(n, ast.Constant) and isinstance(n.value, str)
+        }
         if {"choices", "message", "content"} <= consts:
             yield node
+
+
+def _duplicate_extractors(source: str, name: str = "<src>") -> list:
+    """Return ``name:func`` for each duplicate extractor body in ``source``."""
+    tree = ast.parse(source)
+    return [f"{name}:{node.name}" for node in _function_bodies_walking_choices(tree)]
+
+
+def test_scan_flags_synthetic_duplicate_extractor():
+    dup = (
+        "def pull(r):\n"
+        "    return r['choices'][0]['message']['content']\n"
+    )
+    clean = "def pull(r):\n    return r['text']\n"
+    assert _duplicate_extractors(dup) == ["<src>:pull"]
+    assert _duplicate_extractors(clean) == []
 
 
 def test_extractor_has_one_home_under_agents():
@@ -36,9 +56,7 @@ def test_extractor_has_one_home_under_agents():
     for path in _AGENTS_DIR.rglob("*.py"):
         if path.name == _HOME or path.name.endswith("_test.py"):
             continue
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in _function_bodies_walking_choices(tree):
-            offenders.append(f"{path.name}:{node.name}")
+        offenders += _duplicate_extractors(path.read_text(encoding="utf-8"), path.name)
     assert offenders == [], f"second LLM response extractor body outside {_HOME}: {offenders}"
 
 

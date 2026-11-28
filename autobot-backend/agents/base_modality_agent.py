@@ -151,6 +151,11 @@ class BaseModalityAgent(StandardizedAgent):
                 f"{self.AGENT_ID}: _extract_content got an unrecognized LLM response "
                 f"type {type(response).__name__!r}; expected str, dict, or LLMResponse"
             )
+        if isinstance(response, dict) and not isinstance(response.get("content", ""), str):
+            raise TypeError(
+                f"{self.AGENT_ID}: _extract_content got a dict whose 'content' is "
+                f"{type(response['content']).__name__!r}; expected str"
+            )
         return extract_response_content(response)
 
     def _extract_token_usage(self, response: Any) -> Dict[str, Any]:

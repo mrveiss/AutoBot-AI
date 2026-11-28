@@ -133,6 +133,10 @@ class TestExtractContent:
         with pytest.raises(TypeError):
             self._agent()._extract_content(12345)
 
+    def test_dict_with_non_str_content_raises(self):
+        with pytest.raises(TypeError):
+            self._agent()._extract_content({"content": 123})
+
 
 class TestExtractTokenUsage:
     """`_extract_token_usage` (Issue #14559): populated from `LLMResponse.usage`."""
