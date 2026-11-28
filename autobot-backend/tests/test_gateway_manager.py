@@ -819,3 +819,21 @@ async def test_queue_full_increments_dropped_counter():
     await queue.enqueue({"platform": "web"})
 
     assert _dropped_count("gateway", "queue_full") == before + 1
+
+
+@pytest.mark.asyncio
+async def test_queue_full_drop_survives_metrics_failure(monkeypatch):
+    """A failing metrics manager must not turn a queue-full drop into a crash (#17287)."""
+    import autobot_shared.monitoring.prometheus_metrics as prom
+    from autobot_shared.monitoring.metrics.websocket import record_message_dropped
+
+    def _boom():
+        raise RuntimeError("metrics unavailable")
+
+    monkeypatch.setattr(prom, "get_metrics_manager", _boom)
+    assert record_message_dropped("gateway", "queue_full") is None
+
+    queue = MessageQueue(max_queue_size=1)
+    await queue.enqueue({"platform": "web"})
+    await queue.enqueue({"platform": "web"})  # queue full: drop path completes without raising
+    assert queue.queue.qsize() == 1
