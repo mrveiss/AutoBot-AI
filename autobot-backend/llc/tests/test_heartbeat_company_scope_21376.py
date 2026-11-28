@@ -182,6 +182,8 @@ def state_sql(engine):  # noqa: ANN001
 
 def _touches_state_tables(statements: list[str]) -> list[str]:
     return [s for s in statements if any(table in s for table in _STATE_TABLES)]
+
+
 _OTHER_ROUTES = [
     pytest.param("put", "config", {"heartbeat_enabled": True}, id="put-config"),
     pytest.param("patch", "session", {"session_params": {"k": "v"}}, id="patch-session"),
