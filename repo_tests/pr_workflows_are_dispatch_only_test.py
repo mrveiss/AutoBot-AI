@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import pytest
 import yaml
-from repo_tests._pr_dispatch import WORKFLOWS, load, trigger_violations, triggers, workflow_files, yml_files
+from repo_tests._pr_dispatch import REPO_ROOT, WORKFLOW_GLOB, load, trigger_violations, triggers, workflow_files
 
 #: file -> reason. Empty: an entry needs an owner decision recorded on #20825.
 ALLOWLIST: dict[str, str] = {}
@@ -27,7 +27,7 @@ def test_the_allowlist_is_empty() -> None:
 
 def test_every_workflow_file_is_read_and_has_triggers() -> None:
     files = workflow_files()
-    assert len(files) == len(yml_files(WORKFLOWS)) and len(files) > 60, f"only {len(files)} workflow files read"
+    assert len(files) == len(list(REPO_ROOT.glob(WORKFLOW_GLOB))) and len(files) > 60, f"only {len(files)} workflow files read"
     assert all(triggers(load(path)) for path in files), [p.name for p in files if not triggers(load(p))]
 
 

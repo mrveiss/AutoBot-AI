@@ -28,10 +28,10 @@ from repo_tests._pr_dispatch import (
     ACTIONS,
     WORKFLOWS,
     dispatch_inputs,
+    filter_files,
     load,
     satellite_keys,
     workflow_files,
-    yml_files,
 )
 
 #: Dispatched workflows whose concurrency group is deliberately NOT per pull request, with the reason.
@@ -82,7 +82,7 @@ def test_every_satellite_declares_the_pins_and_the_filter_keys_are_the_satellite
 
 def test_every_filter_key_is_unique_across_the_filter_directory() -> None:
     seen: Dict[str, str] = {}
-    for path in yml_files(WORKFLOWS.parent / "filters"):
+    for path in filter_files():
         for key in load(path):
             assert key not in seen, f"{key} is in both {seen[key]} and {path.name}"
             seen[key] = path.name

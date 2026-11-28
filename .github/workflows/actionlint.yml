@@ -10,6 +10,11 @@ on:
       - "repo_tests/release_promotion_base_wiring_21713_test.py"  # #21713
       - "scripts/**"  # #22195: the pipefail guard reads every script
       - "repo_tests/test_pr_issue_validation_14241.py"  # #22195
+      - ".github/filters/**"  # #20825
+      - "repo_tests/_pr_dispatch.py"  # #20825: the dispatch guards
+      - "repo_tests/pr_workflows_are_dispatch_only_test.py"
+      - "repo_tests/pr_event_fields_are_gone_test.py"
+      - "repo_tests/pr_dispatch_contract_test.py"
 # Least privilege (#15331). Lints workflow files; no token writes.
   workflow_dispatch:
     inputs:
@@ -117,3 +122,11 @@ jobs:
       # (GLOB_RUN_BY_A_DEDICATED_WORKFLOW in repo_tests/_glob_declared_uncovered.py).
       - name: No producer is piped into grep -q under pipefail
         run: python3 -m pytest repo_tests/test_pr_issue_validation_14241.py -k pipes_a_producer_into_quiet_grep -q
+
+      # #20825: the dispatch-only guards read every workflow and satellite filter, so they run here on a change to
+      # either (GLOB_RUN_BY_A_DEDICATED_WORKFLOW in repo_tests/_glob_declared_uncovered.py). `_pr_dispatch.py` is their
+      # shared reader and the one file that declares the globs, so it is named with them.
+      - name: Pull requests are dispatch-only and the dispatch contract holds
+        run: >-
+          python3 -m pytest repo_tests/_pr_dispatch.py repo_tests/pr_workflows_are_dispatch_only_test.py
+          repo_tests/pr_event_fields_are_gone_test.py repo_tests/pr_dispatch_contract_test.py -q

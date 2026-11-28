@@ -22,6 +22,11 @@ WORKFLOWS = REPO_ROOT / ".github" / "workflows"
 ACTIONS = REPO_ROOT / ".github" / "actions"
 FILTERS = REPO_ROOT / ".github" / "filters"
 
+#: The two repo-relative globs the dispatch guards sweep. Declared HERE, as full paths, so the #15900 sweep sees a read of
+#: `.github/` rather than a root-relative `*.yml`; the record is GLOB_RUN_BY_A_DEDICATED_WORKFLOW (actionlint.yml runs the guards).
+WORKFLOW_GLOB = ".github/workflows/*.yml"
+FILTER_GLOB = ".github/filters/*.yml"
+
 #: The pins every dispatched run carries. The names are the PR coordinator's (dev-skills scripts/pr-coordinator,
 #: `dispatch_workflow`: inputs[pr_number], inputs[head_sha], inputs[base_sha]); a rename here breaks every dispatch.
 PINS = ("pr_number", "head_sha", "base_sha")
@@ -45,13 +50,12 @@ def load(path: Path) -> Dict[Any, Any]:
     return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
 
 
-def yml_files(directory: Path) -> List[Path]:
-    """The `.yml` files directly under *directory*, sorted. One enumeration for the three dispatch guards (#20825)."""
-    return sorted(p for p in directory.iterdir() if p.is_file() and p.suffix == ".yml")
-
-
 def workflow_files() -> List[Path]:
-    return yml_files(WORKFLOWS)
+    return sorted(REPO_ROOT.glob(WORKFLOW_GLOB))
+
+
+def filter_files() -> List[Path]:
+    return sorted(REPO_ROOT.glob(FILTER_GLOB))
 
 
 def action_files() -> List[Path]:

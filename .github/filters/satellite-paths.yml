@@ -12,6 +12,11 @@ actionlint:
   - 'repo_tests/release_promotion_base_wiring_21713_test.py'
   - 'scripts/**'
   - 'repo_tests/test_pr_issue_validation_14241.py'
+  - '.github/filters/**'  # #20825
+  - 'repo_tests/_pr_dispatch.py'  # #20825: the dispatch guards
+  - 'repo_tests/pr_workflows_are_dispatch_only_test.py'
+  - 'repo_tests/pr_event_fields_are_gone_test.py'
+  - 'repo_tests/pr_dispatch_contract_test.py'
 ansible-file-references:
   - '**/ansible/**/*.yml'
   - '**/ansible/**/*.yaml'

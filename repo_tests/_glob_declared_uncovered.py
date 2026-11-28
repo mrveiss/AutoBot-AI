@@ -318,6 +318,20 @@ GLOB_RUN_BY_A_DEDICATED_WORKFLOW: dict[str, tuple[set[str], str, str]] = {
         "workflow change, and covering `.github/workflows/**` in the python filter would run the "
         "twelve-shard suite on each one (#21713; #22195 adds the pipefail-grep guard over run blocks)",
     ),
+    # #20825: the dispatch guards read every workflow and satellite filter through `_pr_dispatch`, which holds the
+    # only literal of each glob; actionlint.yml fires on both trees and runs the guards that read them.
+    ".github/workflows/*.yml": (
+        {"repo_tests/_pr_dispatch.py"},
+        ".github/workflows/actionlint.yml",
+        "the dispatch-only guards read only workflow YAML; actionlint.yml fires on every workflow change, "
+        "and covering `.github/workflows/**` in the python filter would run the twelve-shard suite on each one (#20825)",
+    ),
+    ".github/filters/*.yml": (
+        {"repo_tests/_pr_dispatch.py"},
+        ".github/workflows/actionlint.yml",
+        "the dispatch contract guard reads only the satellite filter files; actionlint.yml fires on them, "
+        "and covering `.github/filters/**` in the python filter would run the twelve-shard suite on each edit (#20825)",
+    ),
     "scripts/*.sh": (
         {"repo_tests/test_pr_issue_validation_14241.py"},
         ".github/workflows/actionlint.yml",
