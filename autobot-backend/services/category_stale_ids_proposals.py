@@ -1,0 +1,98 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Proposes dropping category-index ids whose fact is gone from the durable store; a human decides (#22223, #17038).
+
+A proposal only asks. It removes nothing, cannot approve itself, and never expires into approval: one nobody
+reviews stays pending in the Approvals inbox. Its title, description and context name the category and every id
+(the paper trail); ``services/category_stale_ids_action.py`` removes exactly those ids, from the derived index
+keys only, once it is approved. An id that already has a pending, rejected or revision-requested proposal is not
+proposed again -- a denial is a person's decision and stays one.
+
+Triggered by ``knowledge_factory._adopt_then_backfill``, the start-up step that also rebuilds the category
+quarantine index: the builtin updater restarts the backend after an update, so every update re-runs the sweep.
+"""
+
+from __future__ import annotations
+
+from sqlalchemy import select
+
+from autobot_shared.logging_manager import get_logger
+from models.approval import ApprovalStatus
+from services.category_stale_ids_action import ACTION, register_category_stale_ids_action
+
+logger = get_logger(__name__)
+
+REQUESTED_BY = "category-stale-ids-sweep"
+
+# Registered at import: the handler must be in place before any approve() can reach a proposal this module
+# raised, and knowledge_factory imports this module at start-up.
+register_category_stale_ids_action()
+
+#: Proposal states that keep an id from being proposed again.
+_BLOCKING = (ApprovalStatus.PENDING.value, ApprovalStatus.REJECTED.value, ApprovalStatus.REVISION_REQUESTED.value)
+
+
+async def _already_proposed(db) -> dict[str, set[str]]:
+    """``{category_id: ids}`` with a proposal that must not be repeated. Plain columns only, any SQL dialect."""
+    from models.approval import Approval, ApprovalType
+
+    query = select(Approval.context).where(
+        Approval.approval_type == ApprovalType.DESTRUCTIVE_ACTION.value,
+        Approval.requested_by_agent == REQUESTED_BY,
+        Approval.status.in_(_BLOCKING),
+    )
+    seen: dict[str, set[str]] = {}
+    for context in (await db.execute(query)).scalars().all():
+        if context and context.get("action") == ACTION and context.get("category_id"):
+            seen.setdefault(str(context["category_id"]), set()).update(str(f) for f in context.get("fact_ids", []))
+    return seen
+
+
+async def _propose_one(service, category_id: str, fact_ids: list[str]) -> str:
+    from models.approval import ApprovalType
+
+    shown = ", ".join(fact_ids)
+    approval = await service.create_approval(
+        title=f"Drop {len(fact_ids)} stale fact id(s) from category {category_id}"[:200],
+        approval_type=ApprovalType.DESTRUCTIVE_ACTION.value,
+        description=(
+            f"Category {category_id} still lists fact ids that are in neither the Redis fact store nor the "
+            f"durable fact store. Approving removes them from the category's index keys only; no fact data is "
+            f"touched. Ids: {shown}"
+        ),
+        requested_by_agent=REQUESTED_BY,
+        context={"action": ACTION, "category_id": category_id, "fact_ids": fact_ids},
+    )
+    return str(approval.id)
+
+
+async def propose_stale_category_ids(redis) -> list[str]:
+    """Sweep the category indexes and raise one proposal per category with new stale ids. Never removes anything."""
+    from knowledge.category_stale_ids import find_stale_ids
+    from services.approval_gate_service import ApprovalGateService
+    from user_management.database import get_async_session_factory
+
+    stale = await find_stale_ids(redis)
+    if not stale:
+        return []
+    created = []
+    async with get_async_session_factory()() as db:
+        seen = await _already_proposed(db)
+        service = ApprovalGateService(db)
+        for category_id, ids in stale.items():
+            fresh = [f for f in ids if f not in seen.get(category_id, set())]
+            if fresh:
+                created.append(await _propose_one(service, category_id, fresh))
+    return created
+
+
+async def propose_stale_category_ids_logged(redis) -> None:
+    """Trigger for the start-up path, which must not fail on it: a failure is logged at error, the ids stay."""
+    try:
+        created = await propose_stale_category_ids(redis)
+        if created:
+            logger.info("Raised %d stale category id proposal(s) for review", len(created))
+    except Exception as exc:
+        logger.error("Could not raise stale category id proposals (nothing removed): %s", exc)

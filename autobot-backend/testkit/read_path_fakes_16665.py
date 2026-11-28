@@ -147,6 +147,9 @@ class SetRedis:
         for key in [k for k in list(self.sets) if fnmatchcase(k, match)]:
             yield key.encode("utf-8")
 
+    async def exists(self, key):
+        return int(key in self.hashes or key in self.sets or key in self.strings)
+
     async def sadd(self, key, *values):
         self.sets.setdefault(key, set()).update(values)
 
@@ -200,12 +203,17 @@ class SetRedis:
         return value
 
     async def eval(self, script, numkeys, *args):
-        """The two scripts the category code runs (#21984), each applied atomically (no await inside)."""
-        from knowledge.category_quarantine import _FLOOR_DECR_LUA, _MEMBERSHIP_LUA
+        """The scripts the category code runs (#21984, #22239), each applied atomically (no await inside)."""
+        from knowledge.category_quarantine import _FLOOR_DECR_LUA, _MEMBERSHIP_LUA, _SET_CATEGORY_LUA
 
         keys, argv = args[:numkeys], args[numkeys:]
         if script == _MEMBERSHIP_LUA:
             return self._membership(keys, argv)
+        if script == _SET_CATEGORY_LUA:  # only while the hash exists (#22239)
+            if keys[0] not in self.hashes:
+                return 0
+            self.hashes[keys[0]][b"category_id"] = self._b(argv[0])
+            return 1
         assert script == _FLOOR_DECR_LUA, "the fake models only the category scripts"
         field = argv[0]
         row = self.hashes.get(keys[0], {})

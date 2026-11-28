@@ -66,6 +66,13 @@ if redis.call('SADD', KEYS[2], ARGV[2]) == 1 then redis.call('HINCRBY', KEYS[4],
 if ARGV[3] == '1' then redis.call('SADD', KEYS[3], ARGV[2]) else redis.call('SREM', KEYS[3], ARGV[2]) end
 return 1
 """
+#: Write ``category_id`` on a fact hash only while that hash exists, so an assign landing after a delete's
+#: hash-take cannot recreate a stub hash (#22239); ``ARGV = category_id``. Same gate as ``_MEMBERSHIP_LUA``.
+_SET_CATEGORY_LUA = """
+if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
+redis.call('HSET', KEYS[1], 'category_id', ARGV[1])
+return 1
+"""
 #: Delete a fact hash and return the ``category_id`` it held at that moment, atomically (#21984).
 _TAKE_HASH_LUA = """
 local category = redis.call('HGET', KEYS[1], 'category_id')
@@ -113,6 +120,11 @@ async def _write_membership(redis: Any, fact_id: str, category_id: str, held: bo
     )
 
 
+async def set_fact_category(redis: Any, fact_id: str, category_id: str) -> bool:
+    """Write ``category_id`` on ``fact:{id}`` only while the fact exists; False (nothing written) if it is gone (#22239)."""
+    return bool(await redis.eval(_SET_CATEGORY_LUA, 1, f"fact:{fact_id}", category_id))
+
+
 async def _settle_index(read: Any, write: Any, count: int, what: str) -> bool:
     """Write the index decisions, re-read the stored ones, and write again until they agree (#21990).
 
@@ -138,7 +150,7 @@ async def _settle_index(read: Any, write: Any, count: int, what: str) -> bool:
 async def add_to_category(redis: Any, fact_id: str, category_id: str) -> None:
     """Add *fact_id* to the category set and index it by its own marker; re-read until it agrees.
 
-    The caller has already written ``category_id`` on the fact hash (see the module docstring).
+    The caller has already written ``category_id`` on the fact hash, through :func:`set_fact_category`.
     """
 
     async def read() -> list:
