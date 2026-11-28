@@ -37,9 +37,11 @@ _DEV_COND = (
     r"(?:import\.meta\.env\.DEV|process\.env\.NODE_ENV\s*"
     r"(?:!==?\s*['\"]production['\"]|===?\s*['\"]development['\"]))"
 )
-_DEV_GUARDED_BEFORE = re.compile(rf"(?:\bif\s*\(\s*{_DEV_COND}\s*\)\s*\{{?\s*|{_DEV_COND}\s*&&\s*)$")
+# A leading positive term may be ANDed with more terms (``if (DEV && verbose)``); ``||`` is excluded (not dev-only).
+_DEV_IF_COND = rf"{_DEV_COND}(?:\s*&&[^()|]*)?"
+_DEV_GUARDED_BEFORE = re.compile(rf"(?:\bif\s*\(\s*{_DEV_IF_COND}\s*\)\s*\{{?\s*|{_DEV_COND}\s*&&\s*)$")
 # A multi-line ``if (<dev check>) {`` opener: calls until its closing brace are dev code (braces counted naively).
-_DEV_BLOCK_OPEN = re.compile(rf"^\s*if\s*\(\s*{_DEV_COND}\s*\)\s*\{{\s*$")
+_DEV_BLOCK_OPEN = re.compile(rf"^\s*if\s*\(\s*{_DEV_IF_COND}\s*\)\s*\{{\s*$")
 
 
 def _dev_block_lines(lines: List[str]) -> set:
@@ -52,9 +54,12 @@ def _dev_block_lines(lines: List[str]) -> set:
             continue
         depth, i = 1, i + 1
         while i < len(lines) and depth > 0:
-            depth += lines[i].count("{") - lines[i].count("}")
-            if depth > 0:
-                inside.add(i)
+            if depth == 1 and lines[i].lstrip().startswith("}"):
+                depth = 0  # the block's own closing brace, even in ``} else {``
+            else:
+                depth += lines[i].count("{") - lines[i].count("}")
+                if depth > 0:
+                    inside.add(i)
             i += 1
     return inside
 

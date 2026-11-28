@@ -152,3 +152,27 @@ def test_dev_mode_keeps_calls_inside_a_multiline_dev_block_only(tmp_path):
     out, _ = _run_source(tmp_path, "app.ts", source, dev_mode=True)
     assert "console.log('in')" in out and "console.log('nested')" in out
     assert "console.log('out')" not in out
+
+
+_ELSE_SOURCE = "if (import.meta.env.DEV) {\n  console.log('d');\n} else {\n  console.log('p');\n}\n"
+
+
+def test_dev_mode_removes_calls_in_the_else_of_a_dev_block(tmp_path):
+    out, _ = _run_source(tmp_path, "app.ts", _ELSE_SOURCE, dev_mode=True)
+    assert "console.log('d')" in out and "console.log('p')" not in out
+
+
+def test_replace_with_dev_logging_guards_the_else_of_a_dev_block(tmp_path):
+    out, _ = _run_source(tmp_path, "app.ts", _ELSE_SOURCE, replace_with_dev_logging=True)
+    assert "  console.log('d');" in out and f"{GUARD}console.log('p')" in out
+
+
+def test_dev_mode_keeps_a_dev_check_anded_with_more_terms(tmp_path):
+    line = "if (import.meta.env.DEV && verbose) console.log('d');"
+    out, original = _run_source(tmp_path, "app.ts", line + "\n", dev_mode=True)
+    assert out == original
+
+
+def test_dev_mode_removes_a_dev_check_ored_with_more_terms(tmp_path):
+    out, _ = _run_source(tmp_path, "app.ts", "if (import.meta.env.DEV || verbose) console.log('p');\n", dev_mode=True)
+    assert "console.log" not in out

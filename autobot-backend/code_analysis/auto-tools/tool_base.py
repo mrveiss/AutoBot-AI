@@ -43,9 +43,9 @@ logger = get_logger(__name__)
 # A match's context is "minified" when it is one line longer than this with this many commas (#19046).
 MINIFIED_MIN_LENGTH = int(os.environ.get("AUTOBOT_MINIFIED_MIN_LENGTH", "200"))
 MINIFIED_MIN_COMMAS = int(os.environ.get("AUTOBOT_MINIFIED_MIN_COMMAS", "10"))
-# Directories holding third-party code the scanners must not rewrite or report (a subset of SKIP_DIRS).
-# ...and at most this fraction of it is whitespace (hand-written code is not).
+# A context with more than this fraction of whitespace is hand-written, not minified (#19046).
 MINIFIED_MAX_WHITESPACE_RATIO = float(os.environ.get("AUTOBOT_MINIFIED_MAX_WHITESPACE_RATIO", "0.1"))
+# Directories holding third-party code the scanners must not rewrite or report (a subset of SKIP_DIRS).
 VENDORED_DIRS = frozenset({"node_modules", "vendor", "bower_components"})
 
 # Severity rungs these tools grade findings at, worst first, with the icon each

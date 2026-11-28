@@ -697,14 +697,17 @@ The Enhanced Security Fix Agent implements a multi-layered defense strategy:
 
         return report_content
 
+    def _set_scan_root(self, target_path: str) -> None:
+        """Vendored-dir matching is relative to the scan root: the directory, or the file's parent (#19046)."""
+        self.scan_root = target_path if os.path.isdir(target_path) else os.path.dirname(target_path)
+
     def run(self, target_path: str) -> None:
         """Main execution method."""
         logger.info("🛡️  AutoBot Enhanced Security Fix Agent v2.0.0")
         logger.info("   Advanced XSS Vulnerability Remediation Suite")
         logger.info("=" * 55)
 
-        # Determine if target is file or directory
-        self.scan_root = target_path if os.path.isdir(target_path) else os.path.dirname(target_path)
+        self._set_scan_root(target_path)
         if os.path.isfile(target_path):
             files_to_process = [target_path]
         elif os.path.isdir(target_path):
