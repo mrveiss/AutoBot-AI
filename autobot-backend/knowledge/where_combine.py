@@ -19,7 +19,8 @@ def and_where(*clauses: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
 
     ``None`` and empty clauses are dropped; an input that is already ``{"$and": [...]}`` is
     flattened rather than nested. A clause equal to one already kept is dropped (first occurrence wins),
-    so applying the same filter twice, e.g. the quarantine, is one filter. One surviving clause is returned unwrapped, none gives ``None``.
+    so applying the same filter twice, e.g. the quarantine, is one filter. One surviving clause is returned
+    unwrapped, none gives ``None``.
     """
     flat: list = []
     for clause in clauses:
