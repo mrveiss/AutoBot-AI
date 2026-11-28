@@ -232,7 +232,7 @@ class AuthService:
 
     async def get_user_by_username(self, db: AsyncSession, username: str) -> User | None:
         """Get a user by username."""
-        result = await db.execute(select(User).where(func.lower(User.username) == username.lower()))
+        result = await db.execute(select(User).where(User.username == username))
         return result.scalar_one_or_none()
 
     async def create_token_response(self, user: User) -> TokenResponse:
