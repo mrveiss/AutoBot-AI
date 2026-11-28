@@ -42,7 +42,7 @@ SOURCE = (
 
 @pytest.fixture
 def js_file(tmp_path):
-    path = tmp_path / "app.js"
+    path = tmp_path / "app.ts"
     path.write_text(SOURCE, encoding="utf-8")
     return path
 
@@ -82,3 +82,73 @@ def test_replace_with_dev_logging_is_idempotent(tmp_path, js_file):
 
 def test_replace_with_dev_logging_dry_run_leaves_bytes(tmp_path, js_file):
     assert _run(tmp_path, js_file, replace_with_dev_logging=True, dry_run=True) == SOURCE
+
+
+def _run_source(tmp_path, name, source, **flags):
+    path = tmp_path / name
+    path.write_text(source, encoding="utf-8")
+    return _run(tmp_path, path, **flags), source
+
+
+@pytest.mark.parametrize(
+    "name, source",
+    [
+        ("app.js", "console.log('x');\n"),  # import.meta is not valid in CommonJS
+        ("app.cjs", "console.log('x');\n"),
+        ("app.ts", "const f = (x) => console.log(x);\n"),  # arrow-expression body
+        ("app.ts", "const f = (x) =>\n  console.log(x);\n"),
+        ("app.ts", "const v = a ?? console.log('x');\n"),
+        ("app.ts", "console.log('x') ?? y;\n"),
+        ("App.vue", "<template>\n  <p @click=\"console.log('x')\">{{ console.log('y') }}</p>\n</template>\n"),
+    ],
+)
+def test_replace_with_dev_logging_leaves_unsafe_shapes_unchanged(tmp_path, name, source):
+    out, original = _run_source(tmp_path, name, source, replace_with_dev_logging=True)
+    assert out == original
+
+
+def test_replace_with_dev_logging_guards_statement_positions(tmp_path):
+    source = "if (a) { console.log('a'); }\nfoo(); console.log('b');\n  console.log('c');\n"
+    out, _ = _run_source(tmp_path, "app.mjs", source, replace_with_dev_logging=True)
+    assert f"{GUARD}console.log('a')" in out and f"{GUARD}console.log('b')" in out
+    assert f"  {GUARD}console.log('c')" in out
+
+
+def test_replace_with_dev_logging_guards_only_the_vue_script_block(tmp_path):
+    source = "<template>\n  <p>{{ console.log('t') }}</p>\n</template>\n<script setup>\nconsole.log('s');\n</script>\n"
+    out, _ = _run_source(tmp_path, "App.vue", source, replace_with_dev_logging=True)
+    assert f"{GUARD}console.log('s')" in out
+    assert "{{ console.log('t') }}" in out
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "if (process.env.NODE_ENV === 'production') console.log('p');",
+        "if (!import.meta.env.DEV) console.log('p');",
+        "if (import.meta.env.PROD) console.log('p');",
+    ],
+)
+def test_dev_mode_removes_prod_only_calls(tmp_path, line):
+    out, _ = _run_source(tmp_path, "app.ts", line + "\n", dev_mode=True)
+    assert "console.log" not in out
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "if (import.meta.env.DEV) console.log('d');",
+        "if (process.env.NODE_ENV !== 'production') console.log('d');",
+        "if (process.env.NODE_ENV === 'development') console.log('d');",
+    ],
+)
+def test_dev_mode_keeps_positive_dev_checks(tmp_path, line):
+    out, original = _run_source(tmp_path, "app.ts", line + "\n", dev_mode=True)
+    assert out == original
+
+
+def test_dev_mode_keeps_calls_inside_a_multiline_dev_block_only(tmp_path):
+    source = "if (import.meta.env.DEV) {\n  console.log('in');\n  if (x) {\n    console.log('nested');\n  }\n}\nconsole.log('out');\n"
+    out, _ = _run_source(tmp_path, "app.ts", source, dev_mode=True)
+    assert "console.log('in')" in out and "console.log('nested')" in out
+    assert "console.log('out')" not in out
