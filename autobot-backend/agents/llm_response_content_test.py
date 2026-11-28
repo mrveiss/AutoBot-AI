@@ -67,8 +67,14 @@ def test_extractor_named_copies_only_delegate():
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.FunctionDef) and node.name in _EXTRACTOR_NAMES:
-                called = {c.func.id for c in ast.walk(node) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
-                assert "extract_response_content" in called, f"{path.name}:{node.name} does not delegate"
+                called = {
+                    c.func.id
+                    for c in ast.walk(node)
+                    if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)
+                }
+                assert "extract_response_content" in called, (
+                    f"{path.name}:{node.name} does not delegate"
+                )
 
 
 def test_error_text_is_caller_supplied():
