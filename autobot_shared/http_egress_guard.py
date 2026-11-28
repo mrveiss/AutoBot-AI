@@ -27,6 +27,23 @@ class EgressBlockedError(aiohttp.ClientError, ValueError):
     """
 
 
+async def _refuse_external_when_disabled(url: str) -> None:
+    """Privacy switch (#19822): with ``AUTOBOT_DISABLE_EXTERNAL_APIS`` on, refuse a public (external) target.
+
+    "External" is any address :func:`is_public_url_async` calls public. Loopback, private-network and
+    internal-allowlist hosts (AutoBot services, a local Ollama) are not external and fall through to the
+    ordinary policy. Every guarded entry point ends in :func:`_assert_egress_allowed`, so this is the one check.
+    """
+    from autobot_shared.env_registry import env
+    from autobot_shared.url_safety import is_public_url_async
+
+    if env("AUTOBOT_DISABLE_EXTERNAL_APIS") and await is_public_url_async(url, allow_private=False):
+        raise EgressBlockedError(
+            f"Refusing outbound request to an external address: {url!r}. "
+            "AUTOBOT_DISABLE_EXTERNAL_APIS is on; only AutoBot-internal and private-network targets are allowed."
+        )
+
+
 async def _assert_egress_allowed(url: str, *, allow_private: bool, private_network_hint: bool = True) -> None:
     """Refuse a URL that outbound connector traffic must not reach (#13625).
 
@@ -37,6 +54,7 @@ async def _assert_egress_allowed(url: str, *, allow_private: bool, private_netwo
     """
     from autobot_shared.url_safety import is_public_url_async
 
+    await _refuse_external_when_disabled(url)
     if await is_public_url_async(url, allow_private=allow_private):
         return
     if private_network_hint:
