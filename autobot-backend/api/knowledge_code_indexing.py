@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import time
 
+from fastapi import HTTPException
+
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.logging_manager import get_logger
 
@@ -59,7 +61,25 @@ async def _report_success(task_id: str, root_dir: str, result, elapsed: float) -
     )
 
 
-async def _index_code_background(task_id: str, root_dir: str, force: bool):
+async def resolve_code_index_request(source_id: "str | None", user: "dict | None") -> tuple[str, str]:
+    """The ``(source_id, root_dir)`` a code-graph index run covers (#21010).
+
+    The graph is stored per registered source, so a run names its source: the id is required and well-formed
+    (``require_source_id``), the caller must be allowed to use that source, and the directory is that source's
+    checkout -- never a path the caller supplies, so nothing outside a registered source can be indexed.
+    """
+    from api.codebase_analytics.endpoints.shared import authorize_source_access, resolve_scan_root
+    from api.source_scope import require_source_id
+
+    try:
+        checked = require_source_id(source_id, "code-graph index")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    await authorize_source_access(checked, user)
+    return checked, str(await resolve_scan_root(checked))
+
+
+async def _index_code_background(task_id: str, source_id: str, root_dir: str, force: bool):
     """Background task: index source files via AST-based CodeIndexer (#4912)."""
     from services.knowledge.code_indexer import CodeIndexer
     from services.knowledge.doc_indexer import get_doc_indexer_service
@@ -68,7 +88,7 @@ async def _index_code_background(task_id: str, root_dir: str, force: bool):
     start_time = time.time()
 
     try:
-        logger.info("[%s] Starting background code indexing (root=%s force=%s)...", task_id, root_dir, force)
+        logger.info("[%s] Starting background code indexing (source=%s force=%s)...", task_id, source_id, force)
 
         await TaskStatusManager.update_task(
             task_id=task_id,
@@ -99,6 +119,7 @@ async def _index_code_background(task_id: str, root_dir: str, force: bool):
         code_indexer = CodeIndexer(
             collection=await require_code_graph_collection(),
             embed_model=doc_svc._embed_model,
+            source_id=source_id,
         )
 
         result = await code_indexer.index_directory(root_dir, force)
@@ -116,7 +137,7 @@ async def _index_code_background(task_id: str, root_dir: str, force: bool):
         )
 
 
-def start_code_indexing(task_id: str, root_dir: str, force: bool) -> None:
+def start_code_indexing(task_id: str, source_id: str, root_dir: str, force: bool) -> None:
     """Dispatch the background index, retaining the task.
 
     Not a bare ``asyncio.create_task``: the loop holds only a weak reference to a
@@ -128,6 +149,6 @@ def start_code_indexing(task_id: str, root_dir: str, force: bool) -> None:
     sits at its size ceiling and may not grow (#5060).
     """
     fire_and_forget(
-        _index_code_background(task_id, root_dir, force),
+        _index_code_background(task_id, source_id, root_dir, force),
         name=f"index_code:{task_id}",
     )

@@ -24,6 +24,8 @@ pytest.importorskip("tree_sitter_python", reason="tree-sitter is required to ext
 
 from services.knowledge.code_indexer import CodeIndexer  # noqa: E402
 
+SOURCE = "src-a"
+
 ORIGINAL = """
 import os
 
@@ -46,6 +48,15 @@ class _CountingEmbedder:
     def get_text_embedding(self, _text):
         self.calls += 1
         return [0.0, 0.1, 0.2]
+
+
+def _where_matches(meta: dict, where: dict | None) -> bool:
+    """Equality, ``$eq`` and ``$and`` -- the shapes the indexer's reads issue (#21010 scopes every one by source)."""
+    if not where:
+        return True
+    if "$and" in where:
+        return all(_where_matches(meta, clause) for clause in where["$and"])
+    return all(meta.get(key) == (cond["$eq"] if isinstance(cond, dict) else cond) for key, cond in where.items())
 
 
 class _FakeCollection:
@@ -86,12 +97,7 @@ class _FakeCollection:
         if ids is not None:
             present = [rid for rid in ids if rid in self.records]
             return {"ids": present, "metadatas": [self.records[rid][1] for rid in present]}
-        wanted = (where or {}).get("record_type", {}).get("$eq") if where else None
-        matched = [
-            rid
-            for rid, (_doc, meta) in self.records.items()
-            if wanted is None or (meta or {}).get("record_type") == wanted
-        ]
+        matched = [rid for rid, (_doc, meta) in self.records.items() if _where_matches(meta or {}, where)]
         return {"ids": matched, "metadatas": [self.records[rid][1] for rid in matched]}
 
     def metadata_of(self, record_id: str) -> dict:
@@ -107,6 +113,7 @@ def _indexer(tmp_path: Path):
     idx = CodeIndexer(
         collection=collection,
         embed_model=embedder,
+        source_id=SOURCE,
         cache_file=tmp_path / "cache.json",
     )
     return idx, embedder, collection
@@ -240,7 +247,7 @@ class TestTheSkipPathCannotStrandARecord:
         """
         path = _write(tmp_path, ORIGINAL)
         idx, embedder, collection = _indexer(tmp_path)
-        missing = "sample.fetch"
+        missing = f"{SOURCE}:sample.fetch"
         collection.refuse_upsert_ids = {missing}
         _index(idx, path, tmp_path)
         assert missing not in collection.records, "fixture must leave one record unwritten"
@@ -385,8 +392,8 @@ class TestFailsOpen:
 
         from services.knowledge.code_indexer import _SIGNATURE_KEY_PREFIX
 
-        rel = str(Path(path).relative_to(tmp_path))
-        assert _SIGNATURE_KEY_PREFIX + rel not in idx._hash_cache, "a failed refresh must force a rebuild next run"
+        key = _SIGNATURE_KEY_PREFIX + idx._cache_key(str(Path(path).relative_to(tmp_path)))
+        assert key not in idx._hash_cache, "a failed refresh must force a rebuild next run"
 
     def test_unchanged_content_still_short_circuits_before_any_work(self, tmp_path):
         """The existing content-hash skip must survive this change."""

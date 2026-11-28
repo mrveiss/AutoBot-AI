@@ -25,8 +25,12 @@ vi.mock('@/config/ssot-config', () => ({ getApiBase: () => '/api' }))
 
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
 
+const SOURCE = 'src-1'
+const withSourceId = (url: string) => `${url}${url.includes('?') ? '&' : '?'}source_id=${SOURCE}`
+
 function mountPanel() {
   return mount(CodebaseImpactPanel, {
+    props: { withSourceId },
     global: { plugins: [i18n], stubs: { Icon: true, EmptyState: { props: ['title'], template: '<div class="empty-state">{{ title }}</div>' } } },
   })
 }
@@ -139,5 +143,14 @@ describe('CodebaseImpactPanel', () => {
 
     expect(get).toHaveBeenCalledTimes(1)
     expect(String(get.mock.calls[0][0])).toContain('node_id=my.pkg.Widget')
+  })
+
+  it('sends the selected code source with the request (#21010)', async () => {
+    get.mockResolvedValue(COMPLETE)
+    const wrapper = mountPanel()
+
+    await analyze(wrapper)
+
+    expect(String(get.mock.calls[0][0])).toContain(`source_id=${SOURCE}`)
   })
 })
