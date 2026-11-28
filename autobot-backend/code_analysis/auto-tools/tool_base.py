@@ -34,6 +34,7 @@ from typing import Any, Dict, List, Tuple
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.status_enums import Severity
+from code_intelligence.python_files import is_excluded
 from utils.file_categorization import SKIP_DIRS
 from utils.file_types import HTML_REWRITE_EXTENSIONS
 
@@ -43,6 +44,8 @@ logger = get_logger(__name__)
 MINIFIED_MIN_LENGTH = int(os.environ.get("AUTOBOT_MINIFIED_MIN_LENGTH", "200"))
 MINIFIED_MIN_COMMAS = int(os.environ.get("AUTOBOT_MINIFIED_MIN_COMMAS", "10"))
 # Directories holding third-party code the scanners must not rewrite or report (a subset of SKIP_DIRS).
+# ...and at most this fraction of it is whitespace (hand-written code is not).
+MINIFIED_MAX_WHITESPACE_RATIO = float(os.environ.get("AUTOBOT_MINIFIED_MAX_WHITESPACE_RATIO", "0.1"))
 VENDORED_DIRS = frozenset({"node_modules", "vendor", "bower_components"})
 
 # Severity rungs these tools grade findings at, worst first, with the icon each
@@ -197,27 +200,51 @@ class SecurityFixToolBase:
         except Exception:
             return False
 
-    def analyze_context_safety(self, match: str, pattern_name: str, context: str = "", file_path: str = "") -> bool:
+    def analyze_context_safety(
+        self,
+        match: str,
+        pattern_name: str,
+        context: str = "",
+        file_path: str = "",
+        scan_root: str = "",
+        line: str = "",
+    ) -> bool:
         """Analyze if a potential vulnerability is actually safe in context.
 
-        Safe means a declared safe context, or the code is actually minified/vendored
-        (#19046) -- never merely a framework name appearing nearby.
+        Safe means a declared safe context, or minified code backed by an
+        independent signal (#19046): a ``.min.`` filename or a vendored directory
+        below ``scan_root``, AND the whole physical ``line`` has minified shape.
+        Never a framework name nearby, and never the shape of the +-100 char window.
         """
         pattern_info = self.xss_patterns.get(pattern_name, {})
         safe_contexts = pattern_info.get("context_safe", []) if isinstance(pattern_info, dict) else []
         if any(safe_context in match for safe_context in safe_contexts):
             return True
-        return self.is_vendored_path(file_path) or self.is_minified_library_code(context or match)
+        return self.is_vendored_path(file_path, scan_root) and self.is_minified_library_code(line or context or match)
 
     @staticmethod
-    def is_vendored_path(file_path: str) -> bool:
-        """True for a ``.min.*`` bundle or a file under a vendored directory."""
+    def is_vendored_path(file_path: str, scan_root: str = "") -> bool:
+        """True for a ``.min.*`` bundle or a file under a vendored directory BELOW ``scan_root``.
+
+        Matching the absolute path would also match the root's own ancestry, so a
+        scan under ``/x/vendor/proj`` skipped everything -- an empty report that
+        reads as clean (#19046). ``is_excluded`` is the canonical root-relative
+        check (#7128b, #13602, #20493).
+        """
+        if not file_path:
+            return False
         path = Path(file_path)
-        return bool(file_path) and (".min" in path.suffixes[:-1] or bool(VENDORED_DIRS & set(path.parts)))
+        if ".min" in path.suffixes[:-1]:
+            return True
+        if not scan_root and path.is_absolute():
+            return False  # no root to be relative to: cannot place a vendored directory
+        return is_excluded(path, Path(scan_root or "."), VENDORED_DIRS)
 
     def is_minified_library_code(self, code: str) -> bool:
-        """Detect minified code by its shape: one long dense line, not by a library name (#19046)."""
+        """Detect minified shape of one physical line: long, dense, little whitespace (#19046)."""
         if len(code) <= MINIFIED_MIN_LENGTH or "\n" in code:
+            return False
+        if sum(c.isspace() for c in code) / len(code) > MINIFIED_MAX_WHITESPACE_RATIO:
             return False
         dense = code.count(",") > MINIFIED_MIN_COMMAS
         return dense or bool(re.search(r"[a-zA-Z]\.[a-zA-Z]\.[a-zA-Z]", code))

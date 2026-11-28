@@ -95,12 +95,32 @@ def test_a_framework_name_inside_the_match_is_not_a_reason_to_skip_it():
     assert agent.analyze_context_safety("innerHTML = React.state", name) is False
 
 
-def test_a_minified_vendor_bundle_is_skipped():
+def test_a_minified_min_js_bundle_is_skipped():
     agent = _deep_agent()
-    assert agent.scan_for_vulnerabilities(MINIFIED_BUNDLE, "dist/app.js") == []
+    assert agent.scan_for_vulnerabilities(MINIFIED_BUNDLE, "dist/app.min.js") == []
 
 
-@pytest.mark.parametrize("path", ["static/vendor/lib.js", "static/jquery.min.js", "node_modules/x/index.js"])
-def test_a_vendored_path_is_skipped(path):
+def test_minified_shape_without_a_path_signal_is_reported():
     agent = _deep_agent()
-    assert agent.scan_for_vulnerabilities(HAND_WRITTEN, path) == []
+    assert agent.scan_for_vulnerabilities(MINIFIED_BUNDLE, "dist/app.js")
+
+
+@pytest.mark.parametrize("path", ["static/vendor/lib.js", "node_modules/x/index.js"])
+def test_a_minified_file_in_a_vendored_dir_is_skipped(path):
+    agent = _deep_agent()
+    assert agent.scan_for_vulnerabilities(MINIFIED_BUNDLE, path) == []
+
+
+def test_a_scan_root_under_a_vendor_ancestor_is_still_scanned():
+    agent = _deep_agent()
+    root = "/x/vendor/proj"
+    assert agent.scan_for_vulnerabilities(MINIFIED_BUNDLE, "/x/vendor/proj/src/app.js", root)
+    assert agent.scan_for_vulnerabilities(MINIFIED_BUNDLE, "/x/vendor/proj/vendor/lib.js", root) == []
+
+
+def test_hand_written_innerhtml_on_a_long_comma_padded_line_is_reported():
+    agent = _deep_agent()
+    line = "el.innerHTML = userInput; // " + ", ".join(f"c{i}" for i in range(120)) + "\n"
+    assert len(line) > 200
+    assert agent.scan_for_vulnerabilities(line, "src/app.js")
+    assert agent.scan_for_vulnerabilities(line, "src/app.min.js")  # spaced prose is not minified shape
