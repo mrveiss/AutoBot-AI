@@ -52,6 +52,7 @@ const SETTINGS = {
   store_results_in_kb: true,
   filter_adult_content: true,
   anonymize_requests: true,
+  third_party_fast_paths_enabled: false,
 }
 const STATUS = {
   status: 'success',
@@ -186,5 +187,59 @@ describe('WebResearchSettings (SLM, #19217)', () => {
     await wrapper.find('[data-test="reset-breakers"]').trigger('click')
     await flushPromises()
     expect(api.resetCircuitBreakers).toHaveBeenCalledTimes(1)
+  })
+
+  describe('third-party fast paths toggle', () => {
+    const body = (sel: string) => document.body.querySelector(sel) as HTMLElement | null
+    const putResult = (on: boolean) => ({ status: 'success', message: 'ok', settings: { ...SETTINGS, third_party_fast_paths_enabled: on }, timestamp: 't' })
+
+    it('renders off by default from the GET, with help text that names the egress', async () => {
+      const wrapper = await mountView()
+      const sw = wrapper.find('[data-test="third-party-switch"]')
+      expect(sw.exists()).toBe(true)
+      expect(sw.attributes('aria-checked')).toBe('false')
+      expect(wrapper.find('[data-test="third-party-help"]').text()).toBe(copy.thirdPartyHelp)
+      expect(copy.thirdPartyHelp).toMatch(/URLs and search queries are sent to a third-party/)
+      expect(copy.thirdPartyHelp).toMatch(/default is off/)
+      wrapper.unmount()
+    })
+
+    it('turning it on asks first, then PUTs true', async () => {
+      api.updateSettings.mockResolvedValue(putResult(true))
+      const wrapper = await mountView()
+      await wrapper.find('[data-test="third-party-switch"]').trigger('click')
+      await flushPromises()
+      expect(api.updateSettings).not.toHaveBeenCalled()
+      expect(body('[data-test="third-party-confirm"]')).not.toBeNull()
+      body('[data-test="third-party-confirm"]')!.click()
+      await flushPromises()
+      expect(api.updateSettings).toHaveBeenCalledTimes(1)
+      expect(api.updateSettings).toHaveBeenCalledWith({ third_party_fast_paths_enabled: true })
+      expect(wrapper.find('[data-test="third-party-switch"]').attributes('aria-checked')).toBe('true')
+      wrapper.unmount()
+    })
+
+    it('declining sends nothing', async () => {
+      const wrapper = await mountView()
+      await wrapper.find('[data-test="third-party-switch"]').trigger('click')
+      await flushPromises()
+      body('[data-test="third-party-cancel"]')!.click()
+      await flushPromises()
+      expect(api.updateSettings).not.toHaveBeenCalled()
+      expect(wrapper.find('[data-test="third-party-switch"]').attributes('aria-checked')).toBe('false')
+      wrapper.unmount()
+    })
+
+    it('turning it off PUTs false without a confirmation', async () => {
+      api.getSettings.mockResolvedValue({ ...SETTINGS, third_party_fast_paths_enabled: true })
+      api.updateSettings.mockResolvedValue(putResult(false))
+      const wrapper = await mountView()
+      await wrapper.find('[data-test="third-party-switch"]').trigger('click')
+      await flushPromises()
+      expect(body('[data-test="third-party-confirm"]')).toBeNull()
+      expect(api.updateSettings).toHaveBeenCalledTimes(1)
+      expect(api.updateSettings).toHaveBeenCalledWith({ third_party_fast_paths_enabled: false })
+      wrapper.unmount()
+    })
   })
 })

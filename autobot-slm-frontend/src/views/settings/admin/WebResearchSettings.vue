@@ -13,7 +13,7 @@
  */
 
 import { ref, reactive, computed, onMounted } from 'vue'
-import { BaseAlert, BaseSwitch } from '@autobot/ui'
+import { BaseAlert, BaseModal, BaseSwitch } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 import { autobotApiErrorMessage } from '@/composables/useAutobotApi'
 import {
@@ -57,6 +57,8 @@ const NOT_ENFORCED = new Set<EditableKey>([
 const loading = ref(false)
 const saving = ref(false)
 const toggling = ref(false)
+const confirmingEgress = ref(false)
+const togglingEgress = ref(false)
 const working = ref(false)
 const error = ref<string | null>(null)
 const success = ref<string | null>(null)
@@ -172,6 +174,29 @@ async function setEnabled(next: boolean): Promise<void> {
     error.value = autobotApiErrorMessage(e, t(`${NS}.toggleFailed`))
   } finally {
     toggling.value = false
+  }
+}
+
+// Third-party egress (#21850): applied at once, not through the form's Save. Turning it on
+// asks first (it sends URLs and queries off-platform); turning it off needs no question.
+function onEgressSwitch(next: boolean): void {
+  if (next) confirmingEgress.value = true
+  else void setEgress(false)
+}
+
+async function setEgress(next: boolean): Promise<void> {
+  confirmingEgress.value = false
+  if (togglingEgress.value || !saved.value) return
+  togglingEgress.value = true
+  clearMessages()
+  try {
+    const result = await api.updateSettings({ third_party_fast_paths_enabled: next })
+    syncForm(result.settings)
+    report(result, t(next ? `${NS}.thirdPartyOnMessage` : `${NS}.thirdPartyOffMessage`))
+  } catch (e) {
+    error.value = autobotApiErrorMessage(e, t(`${NS}.thirdPartyFailed`))
+  } finally {
+    togglingEgress.value = false
   }
 }
 
@@ -296,6 +321,20 @@ onMounted(refreshAll)
         <p v-if="NOT_ENFORCED.has(key)" class="text-xs text-autobot-text-secondary mt-1" data-test="not-enforced">{{ $t('settings.admin.webResearchSettings.notEnforced') }}</p>
       </div>
 
+      <div data-test="third-party-section">
+        <div class="flex items-center gap-3">
+          <BaseSwitch
+            :model-value="Boolean(saved.third_party_fast_paths_enabled)"
+            :label="$t('settings.admin.webResearchSettings.thirdPartyLabel')"
+            :disabled="togglingEgress"
+            data-test="third-party-switch"
+            @change="onEgressSwitch"
+          />
+          <span class="text-sm font-medium text-autobot-text-primary">{{ $t('settings.admin.webResearchSettings.thirdPartyLabel') }}</span>
+        </div>
+        <p class="text-xs text-autobot-text-secondary mt-1" data-test="third-party-help">{{ $t('settings.admin.webResearchSettings.thirdPartyHelp') }}</p>
+      </div>
+
       <div class="flex items-center gap-3 pt-4 border-t border-autobot-border">
         <button type="submit" data-test="save" class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover disabled:opacity-50" :disabled="saving || !hasChanges || anyInvalid">
           {{ saving ? $t('settings.admin.webResearchSettings.saving') : $t('settings.admin.webResearchSettings.save') }}
@@ -305,5 +344,19 @@ onMounted(refreshAll)
         </button>
       </div>
     </form>
+
+    <BaseModal
+      :model-value="confirmingEgress"
+      :title="$t('settings.admin.webResearchSettings.thirdPartyConfirmTitle')"
+      size="sm"
+      :close-label="$t('settings.admin.webResearchSettings.dismiss')"
+      @close="confirmingEgress = false"
+    >
+      <p class="text-autobot-text-secondary mb-6">{{ $t('settings.admin.webResearchSettings.thirdPartyConfirmBody') }}</p>
+      <template #actions>
+        <button type="button" data-test="third-party-cancel" class="px-4 py-2 bg-autobot-bg-tertiary text-autobot-text-secondary rounded-lg hover:bg-autobot-bg-active" @click="confirmingEgress = false">{{ $t('settings.admin.webResearchSettings.thirdPartyCancel') }}</button>
+        <button type="button" data-test="third-party-confirm" class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover" @click="setEgress(true)">{{ $t('settings.admin.webResearchSettings.thirdPartyConfirmAction') }}</button>
+      </template>
+    </BaseModal>
   </div>
 </template>
