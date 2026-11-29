@@ -22,6 +22,7 @@ from knowledge.pipeline.cognifiers.llm_utils import (
     literal_prompt_list,
     parse_llm_json_response,
     render_prompt_sentinels,
+    response_failed,
 )
 from knowledge.pipeline.models.causal_edge import CausalEdge, EffectType
 from knowledge.pipeline.models.chunk import ProcessedChunk
@@ -360,6 +361,8 @@ class CausalRelationshipExtractor(BaseCognifier):
                 structured_output=True,
                 priority=AdmissionPriority.BACKGROUND,
             )
+            if response_failed(response, what="Causal extraction"):
+                return []
             # #10645: parse strictly so malformed JSON surfaces as an error
             # rather than being silently coerced; a bad response for one chunk
             # must not crash the whole document pipeline, so log + skip it.

@@ -31,6 +31,20 @@ _BATCH_MAX_TOKENS_PER_CHUNK = env_int("AUTOBOT_COGNIFIER_BATCH_MAX_TOKENS_PER_CH
 _BATCH_MAX_TOKENS_CAP = env_int("AUTOBOT_COGNIFIER_BATCH_MAX_TOKENS_CAP", 8192)
 
 
+def response_failed(response: Any, *, what: str) -> bool:
+    """True (and logged at WARNING) when an LLM response carries an error (#21917).
+
+    Background callers run at ``AdmissionPriority.BACKGROUND``; an admission timeout comes back as
+    ``LLMResponse(content="", error=...)`` rather than raising, so each caller must treat it as the same
+    transient failure as a raised exception instead of parsing the empty content.
+    """
+    error = getattr(response, "error", None)
+    if not error:
+        return False
+    logger.warning("%s: LLM call returned an error response (transient): %s", what, error)
+    return True
+
+
 def parse_llm_json_response(
     content: str,
     *,
@@ -255,6 +269,8 @@ async def batched_chunk_extract(
             max_tokens=batch_max_tokens,
             priority=AdmissionPriority.BACKGROUND,
         )
+        if response_failed(response, what="Batched extraction"):
+            return []
         by_index = parse_indexed_batch_response(response.content, len(chunks))
     except Exception as exc:
         logger.warning("Batched extraction failed (%s); falling back to per-chunk", exc)

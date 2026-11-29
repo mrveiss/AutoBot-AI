@@ -19,6 +19,7 @@ from knowledge.pipeline.cognifiers.llm_utils import (
     batched_chunk_extract,
     build_entity_map,
     parse_llm_json_response,
+    response_failed,
 )
 from knowledge.pipeline.models.chunk import ProcessedChunk
 from knowledge.pipeline.models.entity import Entity
@@ -310,6 +311,8 @@ class RelationshipExtractor(BaseCognifier):
             )
         except Exception as e:
             logger.error("Relationship extraction LLM call failed (transient): %s", e)
+            return []
+        if response_failed(response, what="Relationship extraction"):
             return []
         parsed = parse_llm_json_response(response.content, strict=True)
         raw_rels = parsed if isinstance(parsed, list) else []

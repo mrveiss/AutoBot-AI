@@ -21,6 +21,7 @@ from knowledge.pipeline.base import BaseCognifier, PipelineContext
 from knowledge.pipeline.cognifiers.llm_utils import (
     build_entity_map,
     parse_llm_json_response,
+    response_failed,
 )
 from knowledge.pipeline.cognifiers.summarizer import SUMMARY_PROMPT
 from knowledge.pipeline.models.chunk import ProcessedChunk
@@ -314,6 +315,8 @@ class RecursiveSummarizer(BaseCognifier):
         response = await self.llm.chat(
             [{"role": "user", "content": prompt}], llm_type=LLMType.ANALYSIS, priority=AdmissionPriority.BACKGROUND
         )
+        if response_failed(response, what="Recursive summarization"):
+            return {"summary": "", "key_topics": [], "key_entities": []}
         raw = parse_llm_json_response(response.content, fallback_dict=True)
         if isinstance(raw, dict):
             return raw

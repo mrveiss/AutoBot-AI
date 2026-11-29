@@ -22,6 +22,7 @@ from knowledge.pipeline.cognifiers.llm_utils import (
     literal_prompt_list,
     parse_llm_json_response,
     render_prompt_sentinels,
+    response_failed,
 )
 from knowledge.pipeline.models.chunk import ProcessedChunk
 from knowledge.pipeline.models.fact import FactType, PipelineAtomicFact
@@ -296,6 +297,8 @@ class FactExtractor(BaseCognifier):
             )
         except Exception as e:
             logger.error("Fact extraction LLM call failed (transient) for chunk %s: %s", chunk.id, e)
+            return []
+        if response_failed(response, what="Fact extraction"):
             return []
         parsed = parse_llm_json_response(response.content, strict=True)
         raw_facts = parsed if isinstance(parsed, list) else []

@@ -111,7 +111,7 @@ class AdmissionGate:
     @asynccontextmanager
     async def slot(self, priority: int = AdmissionPriority.INTERACTIVE) -> AsyncIterator[None]:
         """Hold a slot for the body; non-interactive waits are time-bounded."""
-        bounded = priority > AdmissionPriority.INTERACTIVE and BACKGROUND_ADMISSION_TIMEOUT_S > 0
+        bounded = priority > AdmissionPriority.INTERACTIVE
         await self.acquire(priority, BACKGROUND_ADMISSION_TIMEOUT_S if bounded else None)
         try:
             yield

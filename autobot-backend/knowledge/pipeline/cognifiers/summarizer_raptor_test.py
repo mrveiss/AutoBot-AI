@@ -140,3 +140,19 @@ class TestProcessPopulatesRaptorTree:
 
         mock_brt.assert_not_called()
         assert result.raptor_tree is None
+
+
+class TestErrorResponseIsTransient:
+    """#21917: an admission-timeout error response yields no summary instead of an empty one."""
+
+    @pytest.mark.asyncio
+    async def test_error_response_returns_none_and_logs(self):
+        from types import SimpleNamespace
+
+        s = HierarchicalSummarizer()
+        s.llm = MagicMock()
+        s.llm.chat = AsyncMock(return_value=SimpleNamespace(content="", error="admission timeout: x"))
+        with patch("knowledge.pipeline.cognifiers.llm_utils.logger") as log:
+            result = await s._summarize_text("some text here", [], "doc1", "chunk", 50, {})
+        assert result is None
+        log.warning.assert_called_once()

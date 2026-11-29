@@ -19,6 +19,7 @@ from knowledge.pipeline.base import BaseCognifier, PipelineContext
 from knowledge.pipeline.cognifiers.llm_utils import (
     build_entity_map,
     parse_llm_json_response,
+    response_failed,
 )
 from knowledge.pipeline.models.chunk import ProcessedChunk
 from knowledge.pipeline.models.entity import Entity
@@ -221,6 +222,8 @@ class HierarchicalSummarizer(BaseCognifier):
             response = await self.llm.chat(
                 [{"role": "user", "content": prompt}], llm_type=LLMType.ANALYSIS, priority=AdmissionPriority.BACKGROUND
             )
+            if response_failed(response, what="Summarization"):
+                return None
             raw = parse_llm_json_response(response.content, fallback_dict=True)
             parsed = raw if isinstance(raw, dict) else {"summary": "", "key_topics": [], "key_entities": []}
 

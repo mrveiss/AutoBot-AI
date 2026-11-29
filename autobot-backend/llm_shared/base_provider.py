@@ -235,7 +235,7 @@ class BaseProvider(ABC):
             processing_time=time.monotonic() - entered,
             request_id=request.request_id,
             error=f"admission timeout: {exc}",
-            metadata={ADMISSION_TIMEOUT_KEY: True},
+            metadata={ADMISSION_TIMEOUT_KEY: True, "request_type": self._request_type_label(request)},
         )
         self._notify_response(response, response.processing_time * 1000)  # the one terminal event
         return response

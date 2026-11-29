@@ -21,6 +21,7 @@ from knowledge.pipeline.cognifiers.llm_utils import (
     literal_prompt_list,
     parse_llm_json_response,
     render_prompt_sentinels,
+    response_failed,
 )
 from knowledge.pipeline.models.chunk import ProcessedChunk
 from knowledge.pipeline.models.entity import Entity
@@ -169,6 +170,8 @@ class EventExtractor(BaseCognifier):
             )
         except Exception as e:
             logger.error("Event extraction LLM call failed (transient): %s", e)
+            return []
+        if response_failed(response, what="Event extraction"):
             return []
         parsed = parse_llm_json_response(response.content, strict=True)
         raw_events = parsed if isinstance(parsed, list) else []
