@@ -224,3 +224,60 @@ async def test_a_legacy_only_credential_is_still_served_until_migrated(vault):
     out = await ConnectorCredentialStore(svc).load("legacy-1", {}, _Auth, "u1")
 
     assert out == {"key": "legacy-value"} and "legacy-1" not in vault.copies  # read-through copies nothing
+
+
+# ---------------------------------------------------------------------------
+# #10337 / #10088 — a vault copy is served only while the legacy row is live (revoke-resurrection guard)
+# ---------------------------------------------------------------------------
+
+
+def _legacy_db(tmp_path, *, active=1, expires_at=None, present=True):
+    import sqlite3
+
+    path = str(tmp_path / "legacy.db")
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE secrets (id TEXT PRIMARY KEY, is_active INTEGER, expires_at TEXT)")
+    if present:
+        conn.execute("INSERT INTO secrets VALUES ('sid', ?, ?)", (active, expires_at))
+    conn.commit()
+    conn.close()
+    return path
+
+
+async def _load_with_vault_copy(monkeypatch, db_path):
+    from types import SimpleNamespace
+
+    from services import credential_read as cr
+
+    async def _in_session(session, secret_id, owner_id, root_key):
+        return {"created_by": owner_id, "value": "vault-copy"}
+
+    class _Session:
+        async def __aenter__(self):
+            return object()
+
+        async def __aexit__(self, *exc):
+            return False
+
+    monkeypatch.setattr("autobot_shared.secrets_envelope.load_root_key", lambda: b"k")
+    monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: _Session)
+    monkeypatch.setattr(cr, "read_imported_credential_in_session", _in_session)
+    monkeypatch.setattr("services.secrets_service.get_secrets_service", lambda: SimpleNamespace(db_path=db_path))
+    return await cr.load_imported_credential("sid", "u1")
+
+
+async def test_active_legacy_row_serves_the_vault_copy(monkeypatch, tmp_path):
+    assert await _load_with_vault_copy(monkeypatch, _legacy_db(tmp_path)) == {"created_by": "u1", "value": "vault-copy"}
+
+
+async def test_revoked_legacy_row_never_serves_a_stale_vault_copy(monkeypatch, tmp_path):
+    assert await _load_with_vault_copy(monkeypatch, _legacy_db(tmp_path, active=0)) is None
+
+
+async def test_absent_legacy_row_never_serves_a_stale_vault_copy(monkeypatch, tmp_path):
+    assert await _load_with_vault_copy(monkeypatch, _legacy_db(tmp_path, present=False)) is None
+
+
+async def test_expired_legacy_row_never_serves_a_vault_copy(monkeypatch, tmp_path):
+    db = _legacy_db(tmp_path, expires_at="2000-01-01T00:00:00+00:00")
+    assert await _load_with_vault_copy(monkeypatch, db) is None

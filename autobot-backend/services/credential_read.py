@@ -93,10 +93,13 @@ async def load_imported_credential(secret_id: str, owner_id: str) -> dict | None
     try:
         factory = get_async_session_factory()
         async with factory() as session:
-            return await read_imported_credential_in_session(session, secret_id, owner_id, root_key)
+            secret = await read_imported_credential_in_session(session, secret_id, owner_id, root_key)
     except Exception as exc:  # the vault read is on by default (#22629): an unreachable store falls back, logged
         logger.warning("Vault read unavailable (%s) -- falling back to the legacy store", type(exc).__name__)
         return None
+    if secret is not None and not await _legacy_liveness(secret_id):
+        return None  # revoked/expired/absent in the legacy store: a stale vault copy is never served (#10337)
+    return secret
 
 
 def _active_secret_ids_newest_first(db_path: str, name: str) -> list[str]:
@@ -115,6 +118,29 @@ def _active_secret_ids_newest_first(db_path: str, name: str) -> list[str]:
     finally:
         conn.close()
     return [row[0] for row in rows]
+
+
+def _legacy_row_is_live_sync(db_path: str, secret_id: str) -> bool:
+    """True when the legacy row *secret_id* exists, is active and is unexpired (point query, no value read)."""
+    import sqlite3
+
+    from autobot_shared.time_utils import now_utc
+
+    conn = sqlite3.connect(db_path)
+    try:
+        row = conn.execute("SELECT is_active, expires_at FROM secrets WHERE id = ?", (secret_id,)).fetchone()
+    finally:
+        conn.close()
+    return row is not None and bool(row[0]) and (row[1] is None or row[1] > now_utc().isoformat())
+
+
+async def _legacy_liveness(secret_id: str) -> bool:
+    """Off-loop :func:`_legacy_row_is_live_sync` against the legacy store's database."""
+    import asyncio
+
+    from services.secrets_service import get_secrets_service
+
+    return await asyncio.to_thread(_legacy_row_is_live_sync, get_secrets_service().db_path, secret_id)
 
 
 async def find_connector_secret_ids(connector_id: str) -> list[str]:
