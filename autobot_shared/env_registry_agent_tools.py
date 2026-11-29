@@ -49,6 +49,22 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_AGENT_LOOP_TOTAL_TASK_TIMEOUT_MS",
+        type=int,
+        default=600000,
+        range=(1, None),
+        description=(
+            "Milliseconds one whole agent-loop task may run before it is cancelled and fails with "
+            "a timeout (autobot_shared/tool_timeouts.py, agent_loop/timeouts.py, #17469). Default "
+            "600000 (10 minutes). The chat-graph turn keeps its own budget, "
+            "AUTOBOT_CHAT_TURN_TIMEOUT_SECONDS. Minimum 1."
+        ),
+        component="agent_loop",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_ASK_HUMAN_ESCALATION_POLICY",
         type=str,
         default="abandon",

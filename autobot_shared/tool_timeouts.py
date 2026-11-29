@@ -29,3 +29,7 @@ TOOL_CALL_TIMEOUT_MS: int = env_int_clamped("AUTOBOT_TOOL_CALL_TIMEOUT_MS", 3000
 TOOL_GROUP_TIMEOUT_MS: int = clamp_group_timeout(
     TOOL_CALL_TIMEOUT_MS, env_int_clamped("AUTOBOT_TOOL_GROUP_TIMEOUT_MS", 60000, min_v=1)
 )
+
+#: The budget for one whole agent-loop task, in milliseconds (#17469).
+#: Override with AUTOBOT_AGENT_LOOP_TOTAL_TASK_TIMEOUT_MS.
+TOTAL_TASK_TIMEOUT_MS: int = env_int_clamped("AUTOBOT_AGENT_LOOP_TOTAL_TASK_TIMEOUT_MS", 600000, min_v=1)

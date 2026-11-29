@@ -8,6 +8,7 @@ The agent loop and the parallel tool executor each restated 30000 / 60000 ms as 
 Both now default to the shared constants, and an env override reaches both.
 """
 
+import contextlib
 import importlib
 
 import pytest
@@ -101,3 +102,84 @@ def test_clamp_group_timeout_is_the_single_rule() -> None:
     assert tool_timeouts.clamp_group_timeout(4500, 0) == 4500
     assert tool_timeouts.clamp_group_timeout(4500, 4500) == 4500
     assert tool_timeouts.clamp_group_timeout(4500, 9000) == 9000
+
+
+# --- #17469: the three AgentLoopConfig budgets are enforced by agent_loop/timeouts.py ---
+
+
+async def _hang() -> None:
+    import asyncio
+
+    await asyncio.sleep(30)
+
+
+def _tiny_config(**ms: int) -> AgentLoopConfig:
+    return AgentLoopConfig(**ms)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("runner", "field", "budget"),
+    [
+        ("bounded_iteration", "iteration_timeout_ms", "iteration"),
+        ("bounded_task", "total_task_timeout_ms", "total_task"),
+    ],
+)
+async def test_iteration_and_total_budgets_fire(runner: str, field: str, budget: str) -> None:
+    """#17469: a hung iteration or task is cancelled and raises, naming the budget."""
+    from agent_loop import timeouts
+
+    with pytest.raises(timeouts.AgentLoopTimeout) as exc:
+        await getattr(timeouts, runner)(_hang(), _tiny_config(**{field: 20}))
+    assert exc.value.budget == budget and exc.value.limit_ms == 20
+
+
+@pytest.mark.asyncio
+async def test_tool_budget_fires_and_names_the_tool() -> None:
+    from agent_loop import timeouts
+
+    with pytest.raises(timeouts.AgentLoopTimeout, match="tool=slow_tool") as exc:
+        await timeouts.bounded_tool(_hang(), _tiny_config(tool_timeout_ms=20), "slow_tool")
+    assert exc.value.budget == "tool"
+
+
+@pytest.mark.asyncio
+async def test_a_call_inside_its_budget_returns_its_value() -> None:
+    from agent_loop import timeouts
+
+    async def quick() -> str:
+        return "ok"
+
+    assert await timeouts.bounded_tool(quick(), _tiny_config(), "t") == "ok"
+
+
+@pytest.mark.asyncio
+async def test_sequential_loop_turns_a_tool_timeout_into_an_error_result() -> None:
+    """The loop's sequential path catches the timeout and records a failed tool result."""
+    from unittest.mock import MagicMock, patch
+
+    from agent_loop.loop import AgentLoop
+
+    loop = AgentLoop(event_stream=MagicMock(), config=_tiny_config(tool_timeout_ms=20, enable_parallel_tools=False))
+    loop._dispatch_tool = lambda tool: _hang()
+    gates = {
+        "_check_tool_call_repetition": None,
+        "_check_forbidden": {},
+        "_check_config_protection": {},
+        "_check_fact_forcing": {},
+        "_check_approvals": {},
+        "_think_before_tools": None,
+    }
+    with contextlib.ExitStack() as stack:
+        for name, value in gates.items():
+            stack.enter_context(patch.object(AgentLoop, name, return_value=value))
+        out = await loop._execute_tools([{"tool_name": "slow"}])
+    assert out == {"slow": {"error": "Tool execution failed"}}
+
+
+def test_total_budget_default_is_env_backed_and_not_a_literal() -> None:
+    from pathlib import Path
+
+    assert tool_timeouts.TOTAL_TASK_TIMEOUT_MS == AgentLoopConfig().total_task_timeout_ms
+    source = (Path(__file__).resolve().parents[1] / "agent_loop/types.py").read_text(encoding="utf-8")
+    assert "total_task_timeout_ms: int = 600000" not in source

@@ -28,6 +28,7 @@ from agent_loop.belief_state import BeliefStateUpdater
 from agent_loop.pre_action_verifier import PreActionVerifier, VerifierResult, VerifierVerdict
 from agent_loop.slack_hook import get_slack_hook
 from agent_loop.think_tool import ThinkTool
+from agent_loop.timeouts import bounded_iteration, bounded_task, bounded_tool
 from agent_loop.tool_output_spill import bind_task as _bind_spill_task
 from agent_loop.tool_output_spill import spill_results_async as _spill_results_async
 from agent_loop.types import (
@@ -319,7 +320,7 @@ class AgentLoop:
         results: list[IterationResult] = []
 
         while self._should_continue():
-            iteration_result = await self._run_iteration()
+            iteration_result = await bounded_iteration(self._run_iteration(), self.config)
             results.append(iteration_result)
 
             # GH#11175: persist progress so a crash/restart can resume_run().
@@ -424,7 +425,7 @@ class AgentLoop:
             # Issue #620: Use helper for plan creation
             await self._create_task_plan(task_description, initial_context)
 
-            results = await self._execute_main_loop()
+            results = await bounded_task(self._execute_main_loop(), self.config)
 
             # Issue #620: Use helper for task finalization
             result = await self._finalize_task(results)
@@ -498,7 +499,7 @@ class AgentLoop:
         )
 
         try:
-            results = await self._execute_main_loop()
+            results = await bounded_task(self._execute_main_loop(), self.config)
             result = await self._finalize_task(results)
             await self._clear_run_checkpoint(task_id)
             return result
@@ -973,8 +974,7 @@ class AgentLoop:
         for tool in tools:
             tool_name = tool.get("tool_name", "unknown")
             try:
-                # This would integrate with actual tool dispatcher
-                result = await self._dispatch_tool(tool)
+                result = await bounded_tool(self._dispatch_tool(tool), self.config, tool_name)
                 results[tool_name] = result
             except Exception as e:
                 logger.error("Tool %s execution failed: %s", tool_name, e)

@@ -17,7 +17,7 @@ from typing import Any
 
 from autobot_shared.ssot_config import config as _ssot_config
 from autobot_shared.time_utils import now_utc
-from autobot_shared.tool_timeouts import TOOL_CALL_TIMEOUT_MS, TOOL_GROUP_TIMEOUT_MS
+from autobot_shared.tool_timeouts import TOOL_CALL_TIMEOUT_MS, TOOL_GROUP_TIMEOUT_MS, TOTAL_TASK_TIMEOUT_MS
 from constants.threshold_constants import BatchConfig, RetryConfig
 
 # ---------------------------------------------------------------------------
@@ -189,7 +189,7 @@ class AgentLoopConfig:
 
     iteration_timeout_ms: int = TOOL_GROUP_TIMEOUT_MS  # Max time per iteration (ms, #19729)
     tool_timeout_ms: int = TOOL_CALL_TIMEOUT_MS  # Max time per tool execution (ms, #19729)
-    total_task_timeout_ms: int = 600000  # Max time for entire task (10 min)
+    total_task_timeout_ms: int = TOTAL_TASK_TIMEOUT_MS  # Max time for entire task (ms, #17469)
 
     # Think tool settings
     mandatory_think_enabled: bool = True  # Require thinking at decision points
