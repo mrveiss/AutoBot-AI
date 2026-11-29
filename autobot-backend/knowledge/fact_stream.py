@@ -60,9 +60,9 @@ def is_retention_exempt(raw_metadata: Any) -> bool:
     Claude-memory facts and connector-synced facts are exempt. Read from ``metadata``, not the id: ids come from
     several builders (``claude_code_memory:<owner>:<slug>``, ``<type>:<connector>:file:<id>``, ``ext:``/``stream:``
     and a connector's own source ids), but every connector write goes through ``_ingest_content``, which stamps
-    its connector origin (read via ``document_origin``), and the importer stamps ``category`` (``CATEGORY``). That covers
-    ``ext:`` and ``stream:`` facts too, since the external adapter ingests through the same path. One predicate for
-    the retention task and the admin count, so the count excludes exactly what retention keeps.
+    its connector origin (read via ``document_origin``), and the importer stamps ``category`` (``CATEGORY``). That
+    covers ``ext:`` and ``stream:`` facts too, since the external adapter ingests through the same path. One
+    predicate for the retention task and the admin count, so the count excludes exactly what retention keeps.
 
     Fail-safe direction: if the rules cannot be loaded (:func:`retention_exemption_rules`) this raises
     ``ImportError`` rather than answering "not exempt" -- an unloadable memory rule must never become a deletion.
