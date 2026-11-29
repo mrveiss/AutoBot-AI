@@ -38,6 +38,8 @@ _AGENT_COST_NS = "llm_cost:by_agent"
 #: An hourly counter only has to outlive its own hour; a day is the shortest lifetime the shared constants offer (#20586).
 HOURLY_COUNTER_TTL = TTL_24_HOURS
 _HOURLY_STAMP = "%Y-%m-%dT%H"
+#: Outside every ``llm_cost:by_*`` listing scan, which would WRONGTYPE on a string counter (#20586).
+_HOURLY_NS = "llm_cost:hourly"
 
 _session_factory: Optional[async_sessionmaker] = None
 
@@ -190,15 +192,21 @@ async def get_period_spend(agent_id: str, period: str) -> float:
 
 
 def hourly_spend_key(namespace: str, subject_id: str, when=None) -> str:
-    """``{namespace}:{subject_id}:hourly:{YYYY-MM-DDTHH}`` -- the counter the hour window reads and the writers add to."""
-    return f"{namespace}:{subject_id}:hourly:{(when or now_utc()).strftime(_HOURLY_STAMP)}"
+    """``llm_cost:hourly:{scope}:{subject_id}:{YYYY-MM-DDTHH}`` -- the counter the hour window reads and the writers add to.
+
+    ``scope`` (user, agent, tenant) is the tail of ``namespace`` (``llm_cost:by_<scope>``). The key sits outside the
+    ``llm_cost:by_*`` namespaces, so the cost listings' SCANs (``get_all_agent_costs``/``get_all_user_costs``), which
+    expect hashes, never see it.
+    """
+    scope = namespace.rsplit(":", 1)[-1].removeprefix("by_")
+    return f"{_HOURLY_NS}:{scope}:{subject_id}:{(when or now_utc()).strftime(_HOURLY_STAMP)}"
 
 
 async def get_namespace_period_spend(namespace: str, subject_id: str, period: str) -> float:
     """
     Read accumulated spend for the given period from cost tracker Redis keys.
 
-    HOUR     -> {namespace}:{subject_id}:hourly:{YYYY-MM-DDTHH}  (#20586; its own counter, never the day total)
+    HOUR     -> llm_cost:hourly:{scope}:{subject_id}:{YYYY-MM-DDTHH}  (#20586; own counter, see hourly_spend_key)
     DAY      -> {namespace}:{subject_id}:daily:{YYYY-MM-DD}
     MONTH    -> sum of daily keys for current calendar month
 

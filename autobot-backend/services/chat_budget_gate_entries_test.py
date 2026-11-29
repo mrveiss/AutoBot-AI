@@ -36,6 +36,7 @@ from services.budget_policy import (
     BudgetPolicy,
     create_policy,
 )
+from services.llm_cost_tracker import LLMCostTracker
 
 USER, ORG = "alice", "acme"
 
@@ -274,3 +275,20 @@ def test_anthropic_gateway_refuses_with_402(redis, monkeypatch):
     response = TestClient(app).post("/messages", json=body)
     assert response.status_code == 402
     assert response.json()["detail"]["i18n_param_keys"]["scope"] == "chat.errors.budgetScope.user"
+
+
+@pytest.mark.asyncio
+async def test_hourly_counters_stay_out_of_the_agent_and_user_cost_listings(redis):
+    """The listings SCAN ``llm_cost:by_agent:*`` / ``by_user:*`` and hgetall each hit; a string counter there
+    raised WRONGTYPE and emptied both listings (#20586)."""
+    tracker = LLMCostTracker()
+    for namespace, subject in ((tracker.AGENT_TOTALS_KEY, "agent-1"), (tracker.USER_TOTALS_KEY, USER)):
+        totals = {"cost_usd": "2.5", "input_tokens": 10, "output_tokens": 20, "call_count": 1}
+        await redis.hset(f"{namespace}:{subject}", mapping=totals)
+    with llm_principal_scope(USER, ORG):
+        await gate.record_hourly_spend(SimpleNamespace(cost_usd=1.5, user_id=USER, agent_id="agent-1"))
+    assert await redis.exists(bp_mod.hourly_spend_key(gate.USER_SPEND_NS, USER))  # the counters exist
+    tracker.get_redis = AsyncMock(return_value=redis)
+    agents, users = await tracker.get_all_agent_costs(), await tracker.get_all_user_costs()
+    assert [(a["agent_id"], a["cost_usd"]) for a in agents] == [("agent-1", 2.5)]
+    assert [(u["user_id"], u["cost_usd"]) for u in users] == [(USER, 2.5)]

@@ -18,7 +18,7 @@ compat-gateway request; policies are looked up under ``user`` and ``tenant``
 * tenant -> ``llm_cost:by_tenant:{id}:daily:{date}``, written here by
   :func:`record_tenant_spend` (the tracker keeps no per-tenant figure)
 
-An ``hour`` policy reads ``{ns}:{id}:hourly:{date}T{hh}`` instead, written by
+An ``hour`` policy reads ``llm_cost:hourly:{scope}:{id}:{date}T{hh}`` instead, written by
 :func:`record_hourly_spend` for the user, the agent and the tenant (#20586).
 
 Only ``pause`` and ``alert_then_pause`` policies refuse, as in

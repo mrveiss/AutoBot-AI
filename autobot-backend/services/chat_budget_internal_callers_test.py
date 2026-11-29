@@ -84,6 +84,18 @@ class TestResearchSteps:
         subs = await decompose_question(_llm_returning(failed), "what is the hourly limit")
         assert [s.text for s in subs] == ["what is the hourly limit"]
 
+    @pytest.mark.asyncio
+    async def test_an_ordinary_llm_error_still_degrades_the_extractor_to_no_claims(self):
+        failed = LLMResponse(content="", model="m", provider="p", request_id="r", error="boom")
+        claims = await extract_claims(_llm_returning(failed), "page text", "https://example.org", "doc-1", 1000)
+        assert claims == []
+
+    @pytest.mark.asyncio
+    async def test_an_ordinary_llm_error_still_degrades_the_synthesizer_to_its_notice(self):
+        failed = LLMResponse(content="", model="m", provider="p", request_id="r", error="boom")
+        result = await synthesize_answer(_llm_returning(failed), "q?", [MagicMock(spec=StoredFact)])
+        assert result.answer.startswith("Synthesis failed") and result.confidence == 0.0
+
 
 class TestResearchRoute:
     def _client(self, orchestrator) -> TestClient:
