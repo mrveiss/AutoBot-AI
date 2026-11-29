@@ -37,8 +37,8 @@ describe('code smells markdown export (#21130)', () => {
     expect(generateSectionMarkdown('code-smells', buildSmellsExport(smells, 'backup'))).toContain('- **Files:** backup')
   })
 
-  it('writes unknown when the export carries no category', () => {
+  it('writes the i18n unknown label when the export carries no category', () => {
     const md = generateSectionMarkdown('code-smells', { summary: { total_smells: 0 }, smells: [] } as never)
-    expect(md).toContain('- **Files:** unknown')
+    expect(md).toContain('- **Files:** ' + en.common.unknown)
   })
 })
