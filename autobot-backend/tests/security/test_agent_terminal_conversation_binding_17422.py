@@ -234,3 +234,23 @@ async def test_the_gate_refuses_when_no_manager_is_present(monkeypatch):
 
     assert manager.sessions == {}
     manager._restore_pending_approval.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_missing_manager_leaves_the_implicit_owner_none_despite_a_grant(monkeypatch):
+    """#22664: conversation_owner does not fall back to the Redis grant without a manager."""
+    from services.agent_terminal.conversation_owner import conversation_owner
+
+    await _grant(monkeypatch, "conv-unowned", "mallory")
+
+    assert await conversation_owner(None, "conv-unowned") is None
+
+
+@pytest.mark.asyncio
+async def test_a_present_manager_still_falls_back_to_the_grant_for_an_unowned_conversation(monkeypatch):
+    """#22664 control: a readable but unowned conversation still resolves to the gate's grant (#17053)."""
+    from services.agent_terminal.conversation_owner import conversation_owner
+
+    await _grant(monkeypatch, "conv-unowned", "mallory")
+
+    assert await conversation_owner(_ChatHistory(), "conv-unowned") == "mallory"

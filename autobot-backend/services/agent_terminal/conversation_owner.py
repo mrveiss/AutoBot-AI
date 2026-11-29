@@ -29,8 +29,15 @@ class ConversationNotOwnedError(PermissionError):
 
 
 async def conversation_owner(chat_history_manager: Any, conversation_id: Optional[str]) -> Optional[str]:
-    """The conversation's owner username, or None."""
+    """The conversation's owner username, or None.
+
+    With no history manager there is no owner record to read, and the Redis grant
+    proves nothing without it (#22664), so the session is admin-only (#17053).
+    """
     if not conversation_id:
+        return None
+    if chat_history_manager is None:
+        logger.warning("No owner for conversation %s: no chat history manager", conversation_id[:8])
         return None
     return await _durable_owner(chat_history_manager, conversation_id) or await _granted_owner(conversation_id)
 
