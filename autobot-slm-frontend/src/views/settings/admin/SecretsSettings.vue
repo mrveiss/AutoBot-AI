@@ -403,10 +403,8 @@ watch(
                   class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium"
                   :class="{
                     'bg-autobot-illus-1-tint text-autobot-text-primary': secret.category === 'system',
-                    'bg-autobot-illus-2-tint text-autobot-text-primary': secret.category === 'api_token',
-                    'bg-autobot-illus-3-tint text-autobot-text-primary': secret.category === 'service',
-                    'bg-autobot-illus-2-tint text-autobot-text-primary': categoryOf(secret) === 'sso',
-                    'bg-autobot-illus-3-tint text-autobot-text-primary': categoryOf(secret) === 'llm',
+                    'bg-autobot-illus-2-tint text-autobot-text-primary': ['api_token', 'sso'].includes(categoryOf(secret)),
+                    'bg-autobot-illus-3-tint text-autobot-text-primary': ['service', 'llm'].includes(categoryOf(secret)),
                   }"
                 >
                   {{ categoryLabel(categoryOf(secret)) }}

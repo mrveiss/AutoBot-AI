@@ -505,7 +505,7 @@ onMounted(fetchProviders)
             <label class="block text-sm font-medium text-autobot-text-secondary mb-1">{{ $t('settings.admin.sSOSettings.providerName') }}</label>
             <input
               v-model="formData.name"
-              type="text"
+              type="text" data-testid="sso-provider-name"
               class="w-full px-3 py-2 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-focus focus:border-transparent"
               :placeholder="$t('settings.admin.sSOSettings.eGCompanyOkta')"
             />

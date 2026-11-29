@@ -77,7 +77,7 @@ describe('SSOSettings payloads carry no secret', () => {
     const wrapper = mountSettings()
     await flushPromises()
     await button(wrapper, en.settings.admin.sSOSettings.addProvider).trigger('click')
-    await wrapper.find('input[type="text"]').setValue('New IdP')
+    await wrapper.find('[data-testid="sso-provider-name"]').setValue('New IdP')
     await button(wrapper, en.settings.admin.sSOSettings.createProvider).trigger('click')
     await flushPromises()
     expect(sso.createProvider).toHaveBeenCalledTimes(1)

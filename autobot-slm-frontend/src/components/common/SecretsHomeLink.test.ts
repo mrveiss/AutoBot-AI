@@ -71,4 +71,30 @@ describe('SecretsHomeLink (#22630)', () => {
     const badges = w.findAll('span.rounded-full').map((b) => b.text())
     expect(badges).toEqual(['SSO', 'LLM'])
   })
+
+  it('badge classes: api_token illus-2, service illus-3, sso illus-2, llm illus-3 (#22661)', async () => {
+    route.query = {}
+    listSecrets.mockResolvedValue([
+      { id: '1', key: 'plain:a', category: 'api_token' },
+      { id: '2', key: 'plain:b', category: 'service' },
+      { id: '3', key: 'sso:provider:p1:client_secret', category: 'system' },  // pragma: allowlist secret
+      { id: '4', key: 'llm:provider:openai:api_key', category: 'system' },  // pragma: allowlist secret
+    ])
+    const w = mount(SecretsSettings, { global })
+    await flushPromises()
+    const badges = w.findAll('span.rounded-full')
+    expect(badges[0].classes()).toContain('bg-autobot-illus-2-tint')
+    expect(badges[1].classes()).toContain('bg-autobot-illus-3-tint')
+    expect(badges[2].classes()).toContain('bg-autobot-illus-2-tint')
+    expect(badges[3].classes()).toContain('bg-autobot-illus-3-tint')
+  })
+
+  it('?key=sso:... prefills category sso in the add form (#22661)', async () => {
+    listSecrets.mockResolvedValue([])
+    route.query = { key: 'sso:provider:x:client_secret' }  // pragma: allowlist secret
+    const w = mount(SecretsSettings, { global })
+    await flushPromises()
+    const selects = w.findAll('select').map((s) => (s.element as HTMLSelectElement).value)
+    expect(selects).toContain('sso')
+  })
 })
