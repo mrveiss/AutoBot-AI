@@ -490,8 +490,8 @@ class ActivityEventType(str, Enum):
     TEMPLATE_IMPORTED = "template.imported"
 
     # Smaller services (#20101): API keys, routines, review gate policies, work products.
-    API_KEY_ISSUED = "api_key.issued"  # pragma: allowlist secret
-    API_KEY_REVOKED = "api_key.revoked"  # pragma: allowlist secret
+    API_KEY_ISSUED = "api_key.issued"  # pragma: allowlist secret — event-name string, not a credential
+    API_KEY_REVOKED = "api_key.revoked"  # pragma: allowlist secret — event-name string, not a credential
     ROUTINE_CREATED = "routine.created"
     ROUTINE_UPDATED = "routine.updated"
     ROUTINE_ARCHIVED = "routine.archived"

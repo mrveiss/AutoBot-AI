@@ -114,3 +114,41 @@ async def test_issue_key_defaults_no_expiry() -> None:
     await svc.issue_key(session, "agent-001", "co-001", "longlived")
     added = session.add.call_args[0][0]
     assert added.expires_at is None
+
+
+def _failing_log() -> MagicMock:
+    """An activity log whose every write faults, to prove a path does not depend on it (#20101)."""
+    return MagicMock(record=AsyncMock(side_effect=RuntimeError("activity log down")))
+
+
+@pytest.mark.asyncio
+async def test_unaudited_issue_writes_no_activity_row() -> None:
+    session = _make_session()
+    log = _failing_log()
+    await ApiKeyService(activity_log=log).issue_key(session, "agent-001", "co-001", "run-key", audited=False)
+    log.record.assert_not_awaited()
+    session.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_unaudited_revoke_commits_despite_failing_activity_log() -> None:
+    record = _make_key_record()
+    session = _make_session(scalar=record)
+    log = _failing_log()
+    await ApiKeyService(activity_log=log).revoke_key(session, "agent-001", record.id, audited=False)
+    log.record.assert_not_awaited()
+    assert record.revoked_at is not None
+    session.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_audited_revoke_still_fails_on_activity_log_fault() -> None:
+    from llc.services.actor import ActivityRecordError
+
+    record = _make_key_record()
+    session = _make_session(scalar=record)
+    with pytest.raises(ActivityRecordError):
+        await ApiKeyService(activity_log=_failing_log()).revoke_key(
+            session, "agent-001", record.id, actor_agent_id="agent-001"
+        )
+    session.commit.assert_not_awaited()

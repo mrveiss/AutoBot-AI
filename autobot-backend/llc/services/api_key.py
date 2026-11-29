@@ -42,12 +42,14 @@ class ApiKeyService(LLCServiceBase):
         *,
         actor_user_id: Optional[str] = None,
         actor_agent_id: Optional[str] = None,
+        audited: bool = True,
     ) -> Tuple[LLCApiKey, str]:
         """Create a new API key. Returns (record, plaintext). Plaintext shown once.
 
         ``expires_at`` (optional) sets a TTL backstop — after it passes the key
         is rejected by :meth:`validate_key` even if never explicitly revoked.
-        The issue is audited under the acting user or agent (none: the system's act, #20101).
+        The issue is audited under the acting user or agent (none: the system's act, #20101)
+        unless ``audited=False`` (ephemeral scheduler run keys write no activity row).
         """
         raw = _KEY_PREFIX + secrets.token_urlsafe(48)
         record = LLCApiKey(
@@ -60,9 +62,10 @@ class ApiKeyService(LLCServiceBase):
             created_at=datetime.now(timezone.utc),
         )
         session.add(record)
-        await self._audit(
-            session, record, ActivityEventType.API_KEY_ISSUED, actor_user_id, actor_agent_id, after={"name": name}
-        )
+        if audited:
+            await self._audit(
+                session, record, ActivityEventType.API_KEY_ISSUED, actor_user_id, actor_agent_id, after={"name": name}
+            )
         await session.commit()
         await session.refresh(record)
         return record, raw
@@ -101,6 +104,7 @@ class ApiKeyService(LLCServiceBase):
         company_id: Optional[str] = None,
         actor_user_id: Optional[str] = None,
         actor_agent_id: Optional[str] = None,
+        audited: bool = True,
     ) -> None:
         """Revoke a key (sets revoked_at). Raises KeyError if not found or not owned.
 
@@ -108,6 +112,7 @@ class ApiKeyService(LLCServiceBase):
         scope is already established stay unchanged (#13771); the HTTP route,
         where an untrusted agent/key id pair arrives, always passes it. A
         mismatch raises ``KeyError`` — indistinguishable from "no such key".
+        ``audited=False`` skips the activity row so the revoke commits on its own (run keys).
         """
         conditions = [
             LLCApiKey.id == key_id,
@@ -121,14 +126,15 @@ class ApiKeyService(LLCServiceBase):
         if record is None:
             raise KeyError(f"API key {key_id} not found for agent {agent_id}")
         record.revoked_at = datetime.now(timezone.utc)
-        await self._audit(
-            session,
-            record,
-            ActivityEventType.API_KEY_REVOKED,
-            actor_user_id,
-            actor_agent_id,
-            after={"revoked_at": record.revoked_at.isoformat()},
-        )
+        if audited:
+            await self._audit(
+                session,
+                record,
+                ActivityEventType.API_KEY_REVOKED,
+                actor_user_id,
+                actor_agent_id,
+                after={"revoked_at": record.revoked_at.isoformat()},
+            )
         await session.commit()
 
     async def validate_key(
