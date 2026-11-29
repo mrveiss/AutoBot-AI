@@ -39,6 +39,7 @@ from autobot_shared.ssot_config import config
 from constants.path_constants import PATH
 from type_defs.common import Metadata
 
+from .bug_prediction_scope import begin_scan as _begin_bug_prediction_scan
 from .chromadb_storage import _recreate_chromadb_collection  # noqa: F401
 from .chromadb_storage import (
     CHROMADB_BATCH_SIZE,
@@ -281,6 +282,7 @@ async def scan_codebase(
 
     try:
         root_path_obj = Path(root_path)
+        _begin_bug_prediction_scan(root_path_obj)
 
         total_files, all_files = await _gather_scannable_files(
             root_path_obj, progress_callback, _run_in_indexing_thread

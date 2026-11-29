@@ -118,3 +118,42 @@ def test_the_cache_is_bounded(tmp_path, monkeypatch):
         scope.predictor_for_root(r, _Predictor)
 
     assert list(scope._cache) == [str(roots[1]), str(roots[2])]
+
+
+def test_a_root_rejected_in_one_scan_is_accepted_in_the_next_after_git_init(tmp_path):
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "m.py").write_text("x = 1\n", encoding="utf-8")
+    scope.begin_scan(src)
+    assert scope.run_bug_prediction(str(src / "m.py"), src, _Predictor) == []
+
+    subprocess.run(["git", "init", "-q", str(src)], check=True)
+    assert scope.run_bug_prediction(str(src / "m.py"), src, _Predictor) == []  # same scan: cached
+    scope.begin_scan(src)
+
+    assert scope.run_bug_prediction(str(src / "m.py"), src, _Predictor)[0]["suggestion"] == f"built for {src.resolve()}"
+
+
+def test_two_spellings_of_one_root_build_one_predictor(tmp_path):
+    a = _repo(tmp_path / "a")
+    built = []
+
+    def factory(root):
+        built.append(root)
+        return _Predictor(root)
+
+    scope.run_bug_prediction(str(a / "m.py"), a, factory)
+    scope.run_bug_prediction(str(a / "m.py"), tmp_path / "a" / ".." / "a", factory)
+
+    assert len(built) == 1
+
+
+def test_an_unexpected_constructor_failure_yields_no_findings_and_a_warning(tmp_path, caplog):
+    a = _repo(tmp_path / "a")
+
+    def factory(root):
+        raise RuntimeError("boom")
+
+    with caplog.at_level(logging.WARNING, logger=scope.logger.name):
+        assert scope.run_bug_prediction(str(a / "m.py"), a, factory) == []
+    assert any("RuntimeError" in r.getMessage() and r.levelno == logging.WARNING for r in caplog.records)

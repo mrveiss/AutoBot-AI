@@ -12,6 +12,10 @@ Cache: an LRU of ``AUTOBOT_BUG_PREDICTOR_CACHE_SIZE`` roots (a scan fans out ove
 one root, so per-file construction would re-read git history each time; a per-process singleton
 is the bug). Lookups and construction hold one lock, since scans analyse files from threads.
 A rejected root is cached too, so one scan logs its WARNING once rather than once per file.
+Rejections are per scan: ``begin_scan`` evicts the root's entry (accepted or rejected) when a scan
+starts, so a source fixed since (re-synced, cloned, ``git init``) is re-validated and a predictor
+never reads git history older than its scan. The key is the resolved path, so two spellings of
+one root share an entry.
 """
 
 import os
@@ -46,14 +50,30 @@ def _build_predictor(scan_root: Path, factory: Callable[[str], Any]) -> Optional
         return None
     try:
         return factory(str(repo))
-    except (ValueError, OSError) as e:
-        logger.warning("Bug prediction skipped for source root %s: predictor failed: %s", scan_root, e)
+    except Exception as e:
+        logger.warning(
+            "Bug prediction skipped for source root %s: predictor failed (%s): %s", scan_root, type(e).__name__, e
+        )
         return None
+
+
+def _cache_key(scan_root: Path) -> str:
+    """One key per root however it is spelled."""
+    try:
+        return str(Path(scan_root).resolve())
+    except (OSError, RuntimeError):
+        return str(scan_root)
+
+
+def begin_scan(scan_root: Path) -> None:
+    """Forget `scan_root`'s cached predictor or rejection so this scan re-validates it."""
+    with _cache_lock:
+        _cache.pop(_cache_key(scan_root), None)
 
 
 def predictor_for_root(scan_root: Path, factory: Callable[[str], Any]) -> Optional[Any]:
     """Cached per-root predictor; None when the root's checkout is rejected."""
-    key = str(scan_root)
+    key = _cache_key(scan_root)
     with _cache_lock:
         if key in _cache:
             _cache.move_to_end(key)
