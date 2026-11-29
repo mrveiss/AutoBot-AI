@@ -98,7 +98,7 @@
             <span>{{ $t('llc.routines.fieldAssignee') }}</span>
             <select v-model="form.assignee_agent_id">
               <option :value="null">{{ $t('llc.routines.assigneeUnset') }}</option>
-              <option v-for="agent in agents" :key="agent.id" :value="agent.id">{{ agent.name }}</option>
+              <option v-for="agent in agents" :key="agent.id" :value="agent.id">{{ agentOptionText(agent, agentLabels, t('llc.agent.cannotRun')) }}</option>
             </select>
           </label>
           <label class="field">
@@ -148,13 +148,14 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
 import { formatDateTime, formatDuration } from '@/utils/formatHelpers'
 import { useI18n } from 'vue-i18n'
 import type { ScheduleSpec } from '@autobot/ui'
 import SchedulePickerField from '@/components/schedule/SchedulePickerField.vue'
+import { agentLabelMap, agentOptionText, type LabelledAgent } from '@/composables/llc/agentLabels'
 import { ROUTINE_ZONES, routineSpec, schedulePayload, useScheduleSummary } from '@/composables/useSchedule'
 
 const props = defineProps<{ companyId?: string }>()
@@ -190,13 +191,12 @@ interface RoutineRun {
   created_at: string
 }
 
-interface Agent {
-  id: string
-  name: string
-}
+// #20507: the list rows carry can_run / title / adapter_type, which the picker marks and disambiguates by.
+type Agent = LabelledAgent
 
 const routines = ref<Routine[]>([])
 const agents = ref<Agent[]>([])
+const agentLabels = computed(() => agentLabelMap(agents.value))
 const isLoading = ref(false)
 const loadError = ref('')
 const triggering = ref<Set<string>>(new Set())
