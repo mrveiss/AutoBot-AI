@@ -29,6 +29,21 @@ def _hash_key(raw: str) -> str:
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
+def _build_key(agent_id: str, company_id: str, name: str, expires_at: Optional[datetime]) -> Tuple[LLCApiKey, str]:
+    """Build an unsaved key record and its plaintext."""
+    raw = _KEY_PREFIX + secrets.token_urlsafe(48)
+    record = LLCApiKey(
+        id=uuid.uuid4(),
+        agent_id=agent_id,
+        company_id=company_id,
+        name=name,
+        key_hash=_hash_key(raw),
+        expires_at=expires_at,
+        created_at=datetime.now(timezone.utc),
+    )
+    return record, raw
+
+
 class ApiKeyService(LLCServiceBase):
     """Issue, revoke, and validate LLC agent API keys."""
 
@@ -51,21 +66,10 @@ class ApiKeyService(LLCServiceBase):
         The issue is audited under the acting user or agent (none: the system's act, #20101)
         unless ``audited=False`` (ephemeral scheduler run keys write no activity row).
         """
-        raw = _KEY_PREFIX + secrets.token_urlsafe(48)
-        record = LLCApiKey(
-            id=uuid.uuid4(),
-            agent_id=agent_id,
-            company_id=company_id,
-            name=name,
-            key_hash=_hash_key(raw),
-            expires_at=expires_at,
-            created_at=datetime.now(timezone.utc),
-        )
+        record, raw = _build_key(agent_id, company_id, name, expires_at)
         session.add(record)
         if audited:
-            await self._audit(
-                session, record, ActivityEventType.API_KEY_ISSUED, actor_user_id, actor_agent_id, after={"name": name}
-            )
+            await self._audit_issued(session, record, actor_user_id, actor_agent_id)
         await session.commit()
         await session.refresh(record)
         return record, raw
@@ -95,6 +99,50 @@ class ApiKeyService(LLCServiceBase):
             metadata=actor.metadata(),
         )
 
+    async def _audit_issued(
+        self, session: AsyncSession, record: LLCApiKey, actor_user_id: Optional[str], actor_agent_id: Optional[str]
+    ) -> None:
+        """Audit an issue in the caller's transaction."""
+        await self._audit(
+            session,
+            record,
+            ActivityEventType.API_KEY_ISSUED,
+            actor_user_id,
+            actor_agent_id,
+            after={"name": record.name},
+        )
+
+    async def _audit_revoked(
+        self, session: AsyncSession, record: LLCApiKey, actor_user_id: Optional[str], actor_agent_id: Optional[str]
+    ) -> None:
+        """Audit a revoke in the caller's transaction."""
+        await self._audit(
+            session,
+            record,
+            ActivityEventType.API_KEY_REVOKED,
+            actor_user_id,
+            actor_agent_id,
+            after={"revoked_at": record.revoked_at.isoformat()},
+        )
+
+    @staticmethod
+    async def _active_key(
+        session: AsyncSession, agent_id: str, key_id: uuid.UUID, company_id: Optional[str]
+    ) -> LLCApiKey:
+        """The agent's unrevoked key, optionally company-scoped; ``KeyError`` when there is none."""
+        conditions = [
+            LLCApiKey.id == key_id,
+            LLCApiKey.agent_id == agent_id,
+            LLCApiKey.revoked_at.is_(None),
+        ]
+        if company_id is not None:
+            conditions.append(LLCApiKey.company_id == str(company_id))
+        result = await session.execute(select(LLCApiKey).where(*conditions))
+        record = result.scalar_one_or_none()
+        if record is None:
+            raise KeyError(f"API key {key_id} not found for agent {agent_id}")
+        return record
+
     async def revoke_key(
         self,
         session: AsyncSession,
@@ -114,27 +162,10 @@ class ApiKeyService(LLCServiceBase):
         mismatch raises ``KeyError`` — indistinguishable from "no such key".
         ``audited=False`` skips the activity row so the revoke commits on its own (run keys).
         """
-        conditions = [
-            LLCApiKey.id == key_id,
-            LLCApiKey.agent_id == agent_id,
-            LLCApiKey.revoked_at.is_(None),
-        ]
-        if company_id is not None:
-            conditions.append(LLCApiKey.company_id == str(company_id))
-        result = await session.execute(select(LLCApiKey).where(*conditions))
-        record = result.scalar_one_or_none()
-        if record is None:
-            raise KeyError(f"API key {key_id} not found for agent {agent_id}")
+        record = await self._active_key(session, agent_id, key_id, company_id)
         record.revoked_at = datetime.now(timezone.utc)
         if audited:
-            await self._audit(
-                session,
-                record,
-                ActivityEventType.API_KEY_REVOKED,
-                actor_user_id,
-                actor_agent_id,
-                after={"revoked_at": record.revoked_at.isoformat()},
-            )
+            await self._audit_revoked(session, record, actor_user_id, actor_agent_id)
         await session.commit()
 
     async def validate_key(

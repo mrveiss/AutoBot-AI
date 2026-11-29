@@ -305,7 +305,6 @@ async def upload_work_product(body: WorkProduct, request: Request) -> Dict[str, 
         from fastapi import HTTPException as _HTTPException
 
         raise _HTTPException(status_code=422, detail=f"Unknown product type: {body.type!r}")
-
     svc = get_work_product_service()
     factory = get_async_session_factory()
     async with factory() as session:

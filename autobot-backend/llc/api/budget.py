@@ -6,11 +6,11 @@
 
 import uuid
 from decimal import Decimal
-from typing import Annotated, Any, Dict, List, Optional, Union
+from typing import Annotated, Any, Dict, List, Optional, Tuple, Union
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, select, text, update
+from sqlalchemy import and_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.user_management.dependencies import get_current_user, get_tenant_context, require_org_context
@@ -18,6 +18,7 @@ from autobot_shared.http_refusal import http_refusal
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.redaction import safe_log_text
 from llc.api._common import acting_user_id
+from llc.api.budget_limit_update import apply_limit_update
 from llc.config import DEFAULT_BUDGET_LIMIT
 from llc.deps import SESSION_DEP, assert_company_access, load_authorized
 from llc.exceptions import BudgetExhausted, UnpricedModel
@@ -25,7 +26,7 @@ from llc.models.budget import TOKEN_LIMIT_MAX, TOKEN_LIMIT_MIN, LLCAgentBudget, 
 from llc.services.accessors import get_budget_service
 from llc.services.approval import ApprovalService
 from llc.services.authz import NotAuthorisedError, require_company_admin_unless_platform
-from llc.services.budget import BudgetService, limit_snapshot
+from llc.services.budget import BudgetService
 from llc.services.budget_idempotency import IngestInFlight
 from llc.services.budget_raise import (
     BudgetRaisePending,
@@ -174,6 +175,21 @@ async def _agent_company_id(session: AsyncSession, agent_id: str) -> str:
     return str(uuid.UUID(str(agent_record[0])))
 
 
+async def _provision_row(
+    session: AsyncSession, agent_id: str, company_id: str, budget_limit: Optional[Decimal], current_user: dict
+) -> Tuple[LLCAgentBudget, bool, bool]:
+    """Provision the row, audited under the caller; ``gated`` when a limit over the default needs board approval.
+
+    A gated row is created at the default and the requested limit is filed as a pending override by the caller.
+    """
+    over_default = budget_limit is not None and budget_limit > DEFAULT_BUDGET_LIMIT
+    gated = over_default and await company_requires_budget_approval(session, uuid.UUID(company_id))
+    row, created = await get_budget_service().provision_budget(
+        session, agent_id, company_id, None if gated else budget_limit, actor_user_id=acting_user_id(current_user)
+    )
+    return row, created, gated
+
+
 @router.post(
     "/{agent_id}", response_model=Union[BudgetResponse, BudgetRaisePending], status_code=status.HTTP_201_CREATED
 )
@@ -200,12 +216,7 @@ async def provision_budget(
     # The first row carries a limit the caller chose, so it is the same admin act as changing one (#20422).
     await _require_budget_admin(session, company_id, agent_id, ctx)
 
-    svc = get_budget_service()
-    over_default = body.budget_limit is not None and body.budget_limit > DEFAULT_BUDGET_LIMIT
-    gated = over_default and await company_requires_budget_approval(session, uuid.UUID(company_id))
-    row, created = await svc.provision_budget(
-        session, agent_id, company_id, None if gated else body.budget_limit, actor_user_id=acting_user_id(_current_user)
-    )
+    row, created, gated = await _provision_row(session, agent_id, company_id, body.budget_limit, _current_user)
     if not created:
         raise HTTPException(
             status_code=409,
@@ -411,17 +422,7 @@ async def update_limit(
         response.status_code = status.HTTP_202_ACCEPTED
         return await _file_raise(session, row, values, ctx)
 
-    before = limit_snapshot(row)
-    await session.execute(
-        update(LLCAgentBudget)
-        .where(
-            LLCAgentBudget.agent_id == agent_id,
-            LLCAgentBudget.company_id == row.company_id,
-        )
-        .values(**values)
-    )
-    await session.refresh(row)
-    await get_budget_service().audit_limit_update(session, row, before, acting_user_id(_current_user))
+    await apply_limit_update(session, row, agent_id, values, _current_user)
     # Commit before the cache is dropped: a reader that re-populated the cache between the drop and a later
     # commit would see the old limit again (#21332).
     await session.commit()

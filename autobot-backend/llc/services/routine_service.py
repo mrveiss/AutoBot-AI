@@ -61,6 +61,19 @@ class RoutineService(LLCServiceBase):
             metadata=actor.metadata(),
         )
 
+    async def _add_and_audit(
+        self, session: AsyncSession, routine: LLCRoutine, actor_user_id: Optional[str], actor_agent_id: Optional[str]
+    ) -> None:
+        """Persist a new routine, then audit its creation in the same transaction."""
+        session.add(routine)
+        await session.flush()
+        after = {
+            "name": routine.name,
+            "cron_schedule": routine.cron_schedule,
+            "produces": getattr(routine.produces, "value", routine.produces),
+        }
+        await self._audit(session, routine, ActivityEventType.ROUTINE_CREATED, actor_user_id, actor_agent_id, after)
+
     # ------------------------------------------------------------------
     # CRUD
     # ------------------------------------------------------------------
@@ -93,10 +106,7 @@ class RoutineService(LLCServiceBase):
             recurring_work_item_id=recurring_work_item_id,
             status=RoutineStatus.ACTIVE,
         )
-        session.add(routine)
-        await session.flush()
-        after = {"name": name, "cron_schedule": cron_schedule, "produces": getattr(produces, "value", produces)}
-        await self._audit(session, routine, ActivityEventType.ROUTINE_CREATED, actor_user_id, actor_agent_id, after)
+        await self._add_and_audit(session, routine, actor_user_id, actor_agent_id)
         return routine
 
     async def get(

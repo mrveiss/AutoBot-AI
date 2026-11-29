@@ -52,6 +52,20 @@ def limit_snapshot(row: LLCAgentBudget) -> dict:
     return {f: None if getattr(row, f, None) is None else str(getattr(row, f)) for f in fields}
 
 
+def _default_budget_row(agent_id: str, company_id: str, limit: Decimal) -> LLCAgentBudget:
+    """An unsaved dollar-mode budget row with nothing spent."""
+    return LLCAgentBudget(
+        id=uuid.uuid4(),
+        company_id=company_id,
+        agent_id=agent_id,
+        budget_mode="dollars",
+        budget_limit=limit,
+        budget_spent=Decimal("0"),
+        tokens_spent=0,
+        alert_threshold=0.8,
+    )
+
+
 def _for_agent(agent_id: str, company_id: str):
     """Select one agent's budget row, scoped to its company.
 
@@ -235,16 +249,7 @@ class BudgetService(LLCServiceBase):
             return existing, False
 
         limit = budget_limit if budget_limit is not None else DEFAULT_BUDGET_LIMIT
-        row = LLCAgentBudget(
-            id=uuid.uuid4(),
-            company_id=company_id,
-            agent_id=agent_id,
-            budget_mode="dollars",
-            budget_limit=limit,
-            budget_spent=Decimal("0"),
-            tokens_spent=0,
-            alert_threshold=0.8,
-        )
+        row = _default_budget_row(agent_id, company_id, limit)
         session.add(row)
         try:
             async with session.begin_nested():

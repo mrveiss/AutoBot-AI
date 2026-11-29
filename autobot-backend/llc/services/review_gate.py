@@ -43,6 +43,24 @@ class ReviewGatePolicyConflictError(Exception):
     """Raised when a policy already exists for (company_id, item_type)."""
 
 
+def _new_policy(
+    company_id: str,
+    item_type: WorkItemType,
+    requires_human_review: bool,
+    reviewer_role: Optional[str],
+    requires_cross_vendor_review: bool,
+) -> LLCReviewGatePolicy:
+    """Build an unsaved policy row."""
+    return LLCReviewGatePolicy(
+        id=uuid.uuid4(),
+        company_id=uuid.UUID(company_id),
+        item_type=item_type,
+        requires_human_review=requires_human_review,
+        reviewer_role=reviewer_role,
+        requires_cross_vendor_review=requires_cross_vendor_review,
+    )
+
+
 class ReviewGatePolicyService(LLCServiceBase):
     """CRUD + query service for llc_review_gate_policies."""
 
@@ -70,6 +88,21 @@ class ReviewGatePolicyService(LLCServiceBase):
             metadata=actor.metadata(),
         )
 
+    async def _audit_created(
+        self,
+        session: AsyncSession,
+        policy: LLCReviewGatePolicy,
+        actor_user_id: Optional[str],
+        actor_agent_id: Optional[str],
+        *,
+        seeded: bool = False,
+    ) -> None:
+        """Audit a created policy: a seeded default records ``seeded``, an explicit one its reviewer role."""
+        after: dict = {"requires_human_review": policy.requires_human_review}
+        after.update({"seeded": True} if seeded else {"reviewer_role": policy.reviewer_role})
+        event = ActivityEventType.REVIEW_GATE_POLICY_CREATED
+        await self._audit(session, policy, event, actor_user_id, actor_agent_id, after)
+
     async def create_policy(
         self,
         session: AsyncSession,
@@ -83,14 +116,7 @@ class ReviewGatePolicyService(LLCServiceBase):
         actor_agent_id: Optional[str] = None,
     ) -> LLCReviewGatePolicy:
         """Create a review gate policy. Raises ReviewGatePolicyConflictError on duplicate."""
-        policy = LLCReviewGatePolicy(
-            id=uuid.uuid4(),
-            company_id=uuid.UUID(company_id),
-            item_type=item_type,
-            requires_human_review=requires_human_review,
-            reviewer_role=reviewer_role,
-            requires_cross_vendor_review=requires_cross_vendor_review,
-        )
+        policy = _new_policy(company_id, item_type, requires_human_review, reviewer_role, requires_cross_vendor_review)
         session.add(policy)
         try:
             await session.flush()
@@ -99,9 +125,7 @@ class ReviewGatePolicyService(LLCServiceBase):
             raise ReviewGatePolicyConflictError(
                 f"Policy already exists for company {company_id} / item_type {item_type.value}"
             )
-        after = {"requires_human_review": requires_human_review, "reviewer_role": reviewer_role}
-        event = ActivityEventType.REVIEW_GATE_POLICY_CREATED
-        await self._audit(session, policy, event, actor_user_id, actor_agent_id, after)
+        await self._audit_created(session, policy, actor_user_id, actor_agent_id)
         return policy
 
     async def get_policy(
@@ -216,23 +240,13 @@ class ReviewGatePolicyService(LLCServiceBase):
                 continue
             requires = _DEFAULT_POLICIES.get(item_type, False)
             requires_cv = _DEFAULT_CROSS_VENDOR_POLICIES.get(item_type, False)
-            policy = LLCReviewGatePolicy(
-                id=uuid.uuid4(),
-                company_id=uuid.UUID(company_id),
-                item_type=item_type,
-                requires_human_review=requires,
-                reviewer_role=None,
-                requires_cross_vendor_review=requires_cv,
-            )
+            policy = _new_policy(company_id, item_type, requires, None, requires_cv)
             session.add(policy)
             created.append(policy)
         if created:
             await session.flush()
         for policy in created:
-            after = {"requires_human_review": policy.requires_human_review, "seeded": True}
-            await self._audit(
-                session, policy, ActivityEventType.REVIEW_GATE_POLICY_CREATED, actor_user_id, actor_agent_id, after
-            )
+            await self._audit_created(session, policy, actor_user_id, actor_agent_id, seeded=True)
         return created
 
     async def requires_review(

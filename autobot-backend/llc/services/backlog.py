@@ -33,6 +33,32 @@ logger = logging.getLogger(__name__)
 # one an owner sees, with the reorder appearing to have done nothing.
 
 
+def _assign_sprint_stmt(parsed_ids: List[uuid.UUID], company_id: str, sprint_id: str):
+    """The sprint-assign UPDATE, returning the ids of the rows it matched."""
+    return (
+        update(LLCWorkItem)
+        .where(
+            LLCWorkItem.id.in_(parsed_ids),
+            LLCWorkItem.company_id == uuid.UUID(company_id),
+        )
+        .values(sprint_id=uuid.UUID(sprint_id))
+        .returning(LLCWorkItem.id)
+        .execution_options(synchronize_session=False)
+    )
+
+
+def _dedupe_ids(ordered_ids: List[str]) -> List[uuid.UUID]:
+    """Parse ids, keeping the first occurrence so positions 0..n-1 stay contiguous and the counts are correct."""
+    seen: set = set()
+    deduped_ids: List[uuid.UUID] = []
+    for wid in ordered_ids:
+        uid = uuid.UUID(wid)
+        if uid not in seen:
+            seen.add(uid)
+            deduped_ids.append(uid)
+    return deduped_ids
+
+
 class BacklogService(LLCServiceBase):
     """Backlog-specific queries: filtered list, pagination, bulk sprint assign."""
 
@@ -62,6 +88,34 @@ class BacklogService(LLCServiceBase):
             after=after,
             metadata=who.metadata(),
         )
+
+    async def _audit_assigned(
+        self,
+        session: AsyncSession,
+        company_id: str,
+        sprint_id: str,
+        assigned_ids: List[uuid.UUID],
+        actor: tuple[Optional[str], Optional[str]],
+    ) -> None:
+        """Sprint-assign summary row; it lists only the rows the UPDATE matched, not the requested ids."""
+        if not assigned_ids:
+            return
+        after = {"work_item_ids": [str(i) for i in assigned_ids], "updated": len(assigned_ids)}
+        event, entity = ActivityEventType.SPRINT_ITEM_ADDED, ("llc_sprint", sprint_id)
+        await self._audit(session, company_id, event, entity, actor, after)
+
+    async def _audit_reordered(
+        self,
+        session: AsyncSession,
+        company_id: str,
+        written_ids: List[uuid.UUID],
+        unknown_count: int,
+        actor: tuple[Optional[str], Optional[str]],
+    ) -> None:
+        """Backlog-reorder summary row listing the rows written."""
+        after = {"ordered_ids": [str(i) for i in written_ids], "unknown_count": unknown_count}
+        event, entity = ActivityEventType.BACKLOG_REORDERED, ("llc_backlog", company_id)
+        await self._audit(session, company_id, event, entity, actor, after)
 
     async def list_backlog(
         self,
@@ -126,24 +180,11 @@ class BacklogService(LLCServiceBase):
             return 0
 
         parsed_ids = [uuid.UUID(wid) for wid in work_item_ids]
-        stmt = (
-            update(LLCWorkItem)
-            .where(
-                LLCWorkItem.id.in_(parsed_ids),
-                LLCWorkItem.company_id == uuid.UUID(company_id),
-            )
-            .values(sprint_id=uuid.UUID(sprint_id))
-            .returning(LLCWorkItem.id)
-            .execution_options(synchronize_session=False)
-        )
-        # The audit lists only the rows the UPDATE matched, not the requested ids.
+        stmt = _assign_sprint_stmt(parsed_ids, company_id, sprint_id)
         assigned_ids = [row[0] for row in (await session.execute(stmt)).all()]
         await session.flush()
         updated = len(assigned_ids)
-        if updated:
-            after = {"work_item_ids": [str(i) for i in assigned_ids], "updated": updated}
-            event, entity = ActivityEventType.SPRINT_ITEM_ADDED, ("llc_sprint", sprint_id)
-            await self._audit(session, company_id, event, entity, (actor_user_id, actor_agent_id), after)
+        await self._audit_assigned(session, company_id, sprint_id, assigned_ids, (actor_user_id, actor_agent_id))
         logger.info(
             "bulk_assign_sprint: %d/%d items assigned to sprint %s for company %s",
             updated,
@@ -177,15 +218,7 @@ class BacklogService(LLCServiceBase):
         if not ordered_ids:
             return {"updated": 0, "unknown_count": 0}
 
-        # Deduplicate preserving first occurrence so positions 0..n-1 are
-        # contiguous and unknown_count / updated accounting is correct.
-        seen: set = set()
-        deduped_ids: List[uuid.UUID] = []
-        for wid in ordered_ids:
-            uid = uuid.UUID(wid)
-            if uid not in seen:
-                seen.add(uid)
-                deduped_ids.append(uid)
+        deduped_ids = _dedupe_ids(ordered_ids)
 
         # Fetch all matching items for this company in one query to validate.
         ownership_q = select(LLCWorkItem.id).where(
@@ -221,9 +254,8 @@ class BacklogService(LLCServiceBase):
         updated = len(written_ids)
         if updated:
             await session.flush()
-            after = {"ordered_ids": [str(i) for i in written_ids], "unknown_count": unknown_count}
-            event, entity = ActivityEventType.BACKLOG_REORDERED, ("llc_backlog", company_id)
-            await self._audit(session, company_id, event, entity, (actor_user_id, actor_agent_id), after)
+            actor = (actor_user_id, actor_agent_id)
+            await self._audit_reordered(session, company_id, written_ids, unknown_count, actor)
 
         logger.info(
             "bulk_reorder: %d items repositioned for company %s",
