@@ -52,6 +52,11 @@ def _load_local_admin_socket():
     ``services`` is a MagicMock in the root conftest (#3499) -- only
     ``tests/services/conftest.py`` swaps it for a real hollow package, and
     this file must not depend on collection order to get the REAL module.
+    Tests below patch it with ``patch.object`` on the loaded module, never by
+    the dotted string ``"services.local_admin_socket.X"``: that resolves via
+    ``getattr(services, "local_admin_socket")``, and the ``services`` package
+    here (a stub or a hollow package, depending on which conftest ran) never
+    gains that attribute from a by-path load -- the #18234 AttributeError.
     Same pattern conftest.py's own ``_REAL_SERVICE_MODULES`` loader uses.
     """
     cached = sys.modules.get("services.local_admin_socket")
@@ -146,9 +151,9 @@ def test_start_returns_a_handle_when_socket_activated():
 
     with (
         patch.dict(os.environ, env, clear=True),
-        patch("services.local_admin_socket.uvicorn.Config") as mock_config,
-        patch("services.local_admin_socket.uvicorn.Server", return_value=fake_server),
-        patch("services.local_admin_socket._run_local_admin_server", AsyncMock(return_value=None)),
+        patch.object(local_admin_socket.uvicorn, "Config") as mock_config,
+        patch.object(local_admin_socket.uvicorn, "Server", return_value=fake_server),
+        patch.object(local_admin_socket, "_run_local_admin_server", AsyncMock(return_value=None)),
     ):
         handle = _run(_start_and_drain())
 
@@ -222,8 +227,9 @@ def test_local_self_update_route_delegates_to_the_shared_trigger():
     route = next(m.route for m in effective_routes(app.router) if m.path == "/self-update")
     fake_db = object()
 
-    with patch(
-        "services.local_admin_socket.resolve_and_queue_self_update",
+    with patch.object(
+        local_admin_socket,
+        "resolve_and_queue_self_update",
         AsyncMock(return_value="sentinel"),
     ) as mock_trigger:
         result = _run(route.endpoint(fake_db))
