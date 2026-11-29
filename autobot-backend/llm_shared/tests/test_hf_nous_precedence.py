@@ -91,3 +91,16 @@ def test_huggingface_provider_prefers_hf_token_over_huggingface_api_token(resolv
     hf = _populated_registry().get_provider_by_name("huggingface")
     assert hf is not None
     assert hf.settings["api_token"] == "hf-value"
+
+
+def test_a_vault_rotation_is_used_by_the_next_call(monkeypatch) -> None:
+    """#22628: the Nous key is resolved on every call, so a rotated value wins without a restart."""
+    import services.provider_key_vault as vault_mod
+    from llm_shared.providers.nous_portal import NousPortalProvider
+
+    provider = NousPortalProvider(settings={"api_key": "explicit-value"})
+    assert provider._resolve_api_key() == "explicit-value"
+    monkeypatch.setitem(vault_mod._hydrated_keys, "NOUS_API_KEY", "old-value")
+    assert provider._resolve_api_key() == "old-value"
+    monkeypatch.setitem(vault_mod._hydrated_keys, "NOUS_API_KEY", "rotated-value")
+    assert provider._resolve_api_key() == "rotated-value"

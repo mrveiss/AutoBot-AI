@@ -78,16 +78,16 @@ class MistralProvider(BaseProvider):
 
     def __init__(self, settings: Dict[str, Any] | None = None) -> None:
         super().__init__(settings)
-        self._api_key: str | None = None
+        self._client_key: str | None = None
         self._base_url: str | None = None
         self._client = None
 
     def _resolve_api_key(self) -> str | None:
-        """Resolve API key from settings or environment."""
-        if self._api_key:
-            return self._api_key
-        self._api_key = self._get_setting("api_key") or resolve_provider_key("MISTRAL_API_KEY", config.mistral_api_key)
-        return self._api_key
+        """Vault first, resolved on every call so a /secrets rotation applies without a restart (#22628).
+
+        An explicit ``api_key`` in settings is only the fallback behind the vault, never ahead of it.
+        """
+        return resolve_provider_key("MISTRAL_API_KEY", self._get_setting("api_key") or config.mistral_api_key) or None
 
     def _resolve_base_url(self) -> str:
         """Resolve base URL, defaulting to the public Mistral endpoint."""
@@ -98,17 +98,18 @@ class MistralProvider(BaseProvider):
 
     def _ensure_client(self):
         """Lazily initialize the async OpenAI client aimed at Mistral."""
-        if self._client is not None:
+        api_key = self._resolve_api_key()
+        if self._client is not None and self._client_key in (None, api_key):  # a rotated key rebuilds it (#22628)
             return self._client
         try:
             from openai import AsyncOpenAI
         except ImportError as exc:
             raise ImportError("openai package not installed. Run: pip install openai") from exc
-        api_key = self._resolve_api_key()
         if not api_key:
             raise ValueError(
                 "Mistral API key not configured. Set MISTRAL_API_KEY or provide api_key in provider settings."
             )
+        self._client_key = api_key
         self._client = AsyncOpenAI(api_key=api_key, base_url=self._resolve_base_url())
         return self._client
 

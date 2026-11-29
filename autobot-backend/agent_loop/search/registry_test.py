@@ -104,3 +104,21 @@ def test_a_resolve_failure_degrades_to_no_provider_never_an_exception(monkeypatc
     accessor = gated_registry_singleton(SearchProviderRegistry, _populate_default_providers)
     registry = accessor()  # must not raise -- population failures are caught and logged
     assert registry is not None
+
+
+def test_a_vault_rotation_is_used_by_the_next_call(monkeypatch) -> None:
+    """#22628: Brave and SearXNG re-resolve their credentials on every read; settings are the fallback."""
+    import services.provider_key_vault as vault_mod
+    from agent_loop.search.brave_provider import BraveSearchProvider
+    from agent_loop.search.searxng_provider import SearXNGSearchProvider
+
+    brave = BraveSearchProvider(settings={"api_key": "explicit"})
+    searx = SearXNGSearchProvider(settings={"instance_url": "https://s.example", "token": "explicit"})
+    assert (brave.api_key, searx.token) == ("explicit", "explicit")
+    monkeypatch.setitem(vault_mod._hydrated_keys, "BRAVE_SEARCH_API_KEY", "old")
+    monkeypatch.setitem(vault_mod._hydrated_keys, "SEARXNG_TOKEN", "old")
+    assert (brave.api_key, searx.token) == ("old", "old")
+    monkeypatch.setitem(vault_mod._hydrated_keys, "BRAVE_SEARCH_API_KEY", "rotated")
+    monkeypatch.setitem(vault_mod._hydrated_keys, "SEARXNG_TOKEN", "rotated")
+    assert brave._build_headers()["X-Subscription-Token"] == "rotated"
+    assert searx._build_headers() == {"Authorization": "Bearer rotated"}

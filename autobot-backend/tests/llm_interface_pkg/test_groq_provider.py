@@ -168,3 +168,20 @@ class TestGroqProviderIsAvailable:
         provider._client = mock_client
 
         assert await provider.is_available() is False
+
+
+def test_a_vault_rotation_is_used_by_the_next_call(monkeypatch) -> None:
+    """#22628: the key is resolved on every call and the client is rebuilt when it changes."""
+    import services.provider_key_vault as vault_mod
+
+    monkeypatch.setitem(vault_mod._hydrated_keys, "GROQ_API_KEY", "gsk_old")
+    provider = GroqProvider(settings={"api_key": "gsk_explicit"})
+    built: list[str] = []
+    monkeypatch.setattr(provider, "_create_client", lambda: built.append(provider._resolve_api_key()) or object())
+
+    first = provider._ensure_client()
+    assert provider._ensure_client() is first
+    monkeypatch.setitem(vault_mod._hydrated_keys, "GROQ_API_KEY", "gsk_rotated")
+    assert provider._resolve_api_key() == "gsk_rotated"
+    assert provider._ensure_client() is not first
+    assert built == ["gsk_old", "gsk_rotated"]

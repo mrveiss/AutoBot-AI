@@ -263,28 +263,29 @@ class AnthropicProvider(BaseProvider):
 
     def __init__(self, settings: Dict[str, Any] | None = None) -> None:
         super().__init__(settings)
-        self._api_key: str | None = None
+        self._client_key: str | None = None
         self._client = None
         self._oauth_client = None  # #19241: base client for signed-in tokens
 
     def _resolve_api_key(self) -> str | None:
-        """Resolve API key from settings or environment."""
-        if self._api_key:
-            return self._api_key
-        self._api_key = self._get_setting("api_key") or resolve_provider_key(
-            "ANTHROPIC_API_KEY", config.anthropic_api_key
+        """Vault first, resolved on every call so a /secrets rotation applies without a restart (#22628).
+
+        An explicit ``api_key`` in settings is only the fallback behind the vault, never ahead of it.
+        """
+        return (
+            resolve_provider_key("ANTHROPIC_API_KEY", self._get_setting("api_key") or config.anthropic_api_key) or None
         )
-        return self._api_key
 
     def _ensure_client(self):
         """Lazily initialize the async Anthropic client."""
-        if self._client is not None:
-            return self._client
         api_key = self._resolve_api_key()
+        if self._client is not None and self._client_key in (None, api_key):  # a rotated key rebuilds it (#22628)
+            return self._client
         if not api_key:
             raise ValueError(
                 "Anthropic API key not configured. " "Set ANTHROPIC_API_KEY or provide api_key in provider settings."
             )
+        self._client_key = api_key
         self._client = self._new_client(api_key=api_key)
         return self._client
 

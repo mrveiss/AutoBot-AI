@@ -113,3 +113,27 @@ def test_a_resolve_failure_degrades_to_no_registration_never_an_exception(monkey
     accessor = gated_registry_singleton(CapabilityRegistry, _populate_default_providers)
     registry = accessor()  # must not raise -- population failures are caught and logged
     assert registry is not None
+
+
+def test_a_registered_integration_re_resolves_its_token_after_a_rotation(monkeypatch) -> None:
+    """#22628: the token the Slack integration sends follows the vault, not the value at registration."""
+    import services.provider_key_vault as vault_mod
+
+    monkeypatch.setitem(vault_mod._hydrated_keys, "SLACK_BOT_TOKEN", "old-token")
+    seen: list[object] = []
+
+    class _Integration:
+        def __init__(self, config):
+            self.config = config
+
+    capability_registry_mod._register_messaging_if_token(
+        CapabilityRegistry(),
+        "slack",
+        "old-token",
+        _Integration,
+        lambda integration: seen.append(integration) or object(),
+    )
+    config = seen[0].config
+    assert config.token == "old-token"
+    monkeypatch.setitem(vault_mod._hydrated_keys, "SLACK_BOT_TOKEN", "rotated-token")
+    assert config.token == "rotated-token"

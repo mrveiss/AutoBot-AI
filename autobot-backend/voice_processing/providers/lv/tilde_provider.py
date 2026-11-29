@@ -42,20 +42,31 @@ class TildeProvider(SpeechProvider):
             api_key: Tilde API key (defaults to env var)
             api_url: Tilde API URL (defaults to env var or public endpoint)
         """
-        from services.provider_key_vault import VaultKeyUnavailableError, resolve_provider_key
-
+        self._explicit_key = api_key
         self._refusal = ""
-        try:  # vault first; env as a logged fallback; an unreadable vault key is refused (#18094)
-            self.api_key = api_key or resolve_provider_key("TILDE_API_KEY", os.getenv("TILDE_API_KEY", "")) or None
-        except VaultKeyUnavailableError as exc:
-            self.api_key, self._refusal = None, str(exc)
-            logger.error("Tilde provider unavailable: %s", exc)
-        self.api_url = api_url or os.getenv("TILDE_API_URL", "https://api.tilde.com/v1/asr")
-
         if not self.api_key:
             logger.debug(
                 "TILDE_API_KEY not set - Tilde provider will not work. " "Set TILDE_API_KEY environment variable."
             )
+        self.api_url = api_url or os.getenv("TILDE_API_URL", "https://api.tilde.com/v1/asr")
+
+    @property
+    def api_key(self) -> Optional[str]:
+        """Vault first on every read, so a rotation applies without a restart (#22628).
+
+        An unreadable vault key is refused, never served from the environment (#18094): the
+        refusal is kept in ``_refusal`` for ``transcribe`` to report.
+        """
+        from services.provider_key_vault import VaultKeyUnavailableError, resolve_provider_key
+
+        try:
+            key = resolve_provider_key("TILDE_API_KEY", self._explicit_key or os.getenv("TILDE_API_KEY", ""))
+        except VaultKeyUnavailableError as exc:
+            self._refusal = str(exc)
+            logger.error("Tilde provider unavailable: %s", exc)
+            return None
+        self._refusal = ""
+        return key or None
 
     async def transcribe(self, audio_path: str, language: Optional[str] = None) -> List[TranscriptSegment]:
         """Transcribe audio using Tilde ASR.
@@ -67,7 +78,7 @@ class TildeProvider(SpeechProvider):
         Returns:
             List of transcript segments
         """
-        if self._refusal:
+        if not self.api_key and self._refusal:
             raise ProviderUnavailable(f"Tilde: {self._refusal}")
         if not self.api_key:
             raise ProviderUnavailable("Tilde: TILDE_API_KEY not configured")

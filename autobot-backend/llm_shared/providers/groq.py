@@ -40,6 +40,7 @@ from llm_shared.types import ProviderType
 from services.provider_key_vault import resolve_provider_key
 
 from .openai_compatible import OpenAICompatibleProvider
+from .rotating_client import KeyRotatingClientMixin
 
 GROQ_MODELS: List[str] = [
     GROQ_LLAMA33_70B,
@@ -53,7 +54,7 @@ GROQ_MODELS: List[str] = [
 _DEFAULT_MODEL = hosted_default_model("groq")  # #15501
 
 
-class GroqProvider(OpenAICompatibleProvider):
+class GroqProvider(KeyRotatingClientMixin, OpenAICompatibleProvider):
     """
     Groq LLM provider implementation.
 
@@ -69,11 +70,11 @@ class GroqProvider(OpenAICompatibleProvider):
     missing_key_error = "Groq API key not configured. Set GROQ_API_KEY or provide api_key in provider settings."
 
     def _resolve_api_key(self) -> str | None:
-        """Resolve API key from settings or environment."""
-        if self._api_key:
-            return self._api_key
-        self._api_key = self._get_setting("api_key") or resolve_provider_key("GROQ_API_KEY", config.groq_api_key)
-        return self._api_key
+        """Vault first, resolved on every call so a /secrets rotation applies without a restart (#22628).
+
+        An explicit ``api_key`` in settings is only the fallback behind the vault, never ahead of it.
+        """
+        return resolve_provider_key("GROQ_API_KEY", self._get_setting("api_key") or config.groq_api_key) or None
 
     def _create_client(self):
         """Lazily construct the async Groq client (mirrors the openai SDK surface)."""

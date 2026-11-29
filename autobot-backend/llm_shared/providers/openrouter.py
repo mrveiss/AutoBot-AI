@@ -29,9 +29,10 @@ from llm_shared.types import ProviderType
 from services.provider_key_vault import resolve_provider_key
 
 from .openai_compatible import OpenAICompatibleProvider
+from .rotating_client import KeyRotatingClientMixin
 
 
-class OpenRouterProvider(OpenAICompatibleProvider):
+class OpenRouterProvider(KeyRotatingClientMixin, OpenAICompatibleProvider):
     """
     OpenRouter provider implementation.
 
@@ -53,13 +54,14 @@ class OpenRouterProvider(OpenAICompatibleProvider):
     missing_key_error = "OpenRouter API key not found. Set OPENROUTER_API_KEY or provide api_key in settings."
 
     def _resolve_api_key(self) -> str | None:
-        """Resolve API key from settings or environment."""
-        if self._api_key:
-            return self._api_key
-        self._api_key = self._get_setting("api_key") or resolve_provider_key(
-            "OPENROUTER_API_KEY", config.openrouter_api_key
+        """Vault first, resolved on every call so a /secrets rotation applies without a restart (#22628).
+
+        An explicit ``api_key`` in settings is only the fallback behind the vault, never ahead of it.
+        """
+        return (
+            resolve_provider_key("OPENROUTER_API_KEY", self._get_setting("api_key") or config.openrouter_api_key)
+            or None
         )
-        return self._api_key
 
     def _resolve_base_url(self) -> str:
         """Resolve base URL with the OpenRouter gateway default."""
