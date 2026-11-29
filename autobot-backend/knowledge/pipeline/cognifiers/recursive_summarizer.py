@@ -13,7 +13,7 @@ Issue #1383: Follow-up from #1373.
 """
 
 import math
-from typing import Dict, List
+from typing import Any, Dict, List
 from uuid import UUID
 
 from autobot_shared.logging_manager import get_logger
@@ -301,11 +301,7 @@ class RecursiveSummarizer(BaseCognifier):
                     )
                     break
 
-                hint = result.refinement_hint or result.critique
-                prompt = (
-                    SUMMARY_PROMPT.format(max_words=max_words, text=text)
-                    + f"\n\n[Feedback — improve your summary: {hint}]"
-                )
+                prompt = self._refinement_prompt(text, max_words, result)
             except Exception as exc:
                 logger.warning(
                     "Recursive summarizer attempt %d failed: %s",
@@ -314,6 +310,12 @@ class RecursiveSummarizer(BaseCognifier):
                 )
 
         return best_summary
+
+    @staticmethod
+    def _refinement_prompt(text: str, max_words: int, result: Any) -> str:
+        """Summary prompt carrying the evaluator's feedback for the next attempt."""
+        hint = result.refinement_hint or result.critique
+        return SUMMARY_PROMPT.format(max_words=max_words, text=text) + f"\n\n[Feedback — improve your summary: {hint}]"
 
     async def _generate_and_parse(self, prompt: str) -> dict:
         """Call LLM and parse JSON response (#1383: extracted helper)."""

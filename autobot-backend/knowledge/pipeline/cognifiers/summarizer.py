@@ -207,6 +207,16 @@ class HierarchicalSummarizer(BaseCognifier):
 
         return summary
 
+    async def _generate_parsed(self, prompt: str) -> dict | None:
+        """Call the LLM and parse its JSON reply; None when the response carries an error (#21917)."""
+        response = await self.llm.chat(
+            [{"role": "user", "content": prompt}], llm_type=LLMType.ANALYSIS, priority=AdmissionPriority.BACKGROUND
+        )
+        if response_failed(response, what="Summarization"):
+            return None
+        raw = parse_llm_json_response(response.content, fallback_dict=True)
+        return raw if isinstance(raw, dict) else {"summary": "", "key_topics": [], "key_entities": []}
+
     async def _summarize_text(
         self,
         text: str,
@@ -219,13 +229,9 @@ class HierarchicalSummarizer(BaseCognifier):
         """Summarize text using LLM."""
         try:
             prompt = SUMMARY_PROMPT.format(max_words=max_words, text=text)
-            response = await self.llm.chat(
-                [{"role": "user", "content": prompt}], llm_type=LLMType.ANALYSIS, priority=AdmissionPriority.BACKGROUND
-            )
-            if response_failed(response, what="Summarization"):
+            parsed = await self._generate_parsed(prompt)
+            if parsed is None:
                 return None
-            raw = parse_llm_json_response(response.content, fallback_dict=True)
-            parsed = raw if isinstance(raw, dict) else {"summary": "", "key_topics": [], "key_entities": []}
 
             key_entity_ids = self._resolve_entity_ids(parsed.get("key_entities", []), entity_map)
 
@@ -299,6 +305,14 @@ class HierarchicalSummarizer(BaseCognifier):
         kmeans = KMeans(n_clusters=n_clusters, random_state=42, n_init=10)
         return kmeans.fit_predict(embeddings)
 
+    @staticmethod
+    def _split_survivors(by_cluster: Dict[int, Summary], groups: Dict[int, list]) -> tuple:
+        """Summaries plus the groups they came from, failed clusters dropped from both.
+
+        Items and embeddings stay index-aligned only if a failed cluster leaves both (#21917).
+        """
+        return list(by_cluster.values()), {cid: groups[cid] for cid in by_cluster}
+
     def _group_by_cluster(
         self,
         items: list,
@@ -336,10 +350,7 @@ class HierarchicalSummarizer(BaseCognifier):
             labels = self._cluster_embeddings(current_embeddings, n_clusters)
             groups = self._group_by_cluster(current_items, labels)
             by_cluster = await self._summarize_group_map(groups, level, document_id, entity_map)
-            # A cluster whose summary failed is dropped from the items AND from
-            # the embeddings together, so the two stay index-aligned (#21917).
-            survivors = {cid: groups[cid] for cid in by_cluster}
-            summaries = list(by_cluster.values())
+            summaries, survivors = self._split_survivors(by_cluster, groups)
             tree[f"L{level}"] = summaries
             current_items = summaries
             current_embeddings = self._compute_level_embeddings(survivors, labels, current_embeddings)
@@ -430,7 +441,6 @@ class HierarchicalSummarizer(BaseCognifier):
         summaries: Dict[int, Summary] = {}
         for cluster_id, items in sorted(groups.items()):
             text = "\n\n".join(getattr(i, "content", str(i)) for i in items)
-            chunk_ids = self._collect_chunk_ids(items)
             summary = await self._summarize_text(
                 text,
                 max_words=self.section_max_words,
@@ -444,7 +454,7 @@ class HierarchicalSummarizer(BaseCognifier):
                 # built at all, which is why nothing ever noticed it had no
                 # provenance. recursive_summarizer.py passes the plain string.
                 level="section",
-                source_chunk_ids=chunk_ids,
+                source_chunk_ids=self._collect_chunk_ids(items),
             )
             if summary:
                 self._link_children(items, summary)

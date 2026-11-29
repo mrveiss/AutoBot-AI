@@ -205,21 +205,25 @@ class BaseProvider(ABC):
             async with self._admission.slot(request.priority):
                 # Issue #8170: cross-worker Redis token; allow-all when Redis is unavailable.
                 async with get_llm_rate_limiter().acquire(provider_key):
-                    start = time.monotonic()
-                    response = await self._guarded_completion(request)
-                    latency_ms = (time.monotonic() - start) * 1000
-                    response.metadata.setdefault("request_type", self._request_type_label(request))
-                    response.metadata["queue_wait_ms"] = (start - entered) * 1000
-                    # GH#8502: raise so the backoff handler can retry. Checked before notify_response so a
-                    # rate-limited attempt ends in ONE terminal event, the notify_error below (#21929).
-                    raise_if_rate_limited(response)
-                    self._notify_response(response, latency_ms)
-                    return response
+                    return await self._timed_completion(request, entered)
         except AdmissionTimeout as exc:
             return self._admission_timeout_response(request, exc, entered)
         except (Exception, asyncio.CancelledError) as exc:
             self._notify_error(exc, request)
             raise
+
+    async def _timed_completion(self, request: LLMRequest, entered: float) -> LLMResponse:
+        """Run the provider call once slot and token are held; stamp latency and queue wait (#21914)."""
+        start = time.monotonic()
+        response = await self._guarded_completion(request)
+        latency_ms = (time.monotonic() - start) * 1000
+        response.metadata.setdefault("request_type", self._request_type_label(request))
+        response.metadata["queue_wait_ms"] = (start - entered) * 1000
+        # GH#8502: raise so the backoff handler can retry. Checked before notify_response so a
+        # rate-limited attempt ends in ONE terminal event, the notify_error below (#21929).
+        raise_if_rate_limited(response)
+        self._notify_response(response, latency_ms)
+        return response
 
     def _admission_timeout_response(self, request: LLMRequest, exc: AdmissionTimeout, entered: float) -> LLMResponse:
         """Error response for a call that never got a slot (#21917).
