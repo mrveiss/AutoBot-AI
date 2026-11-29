@@ -76,8 +76,39 @@ def test_a_rewrap_moves_the_dek_to_a_new_root_key_and_the_value_opens_under_it(v
     assert (vault.audit[-1]["actor"], vault.audit[-1]["operation"]) == ("admin-2", "rewrap")
     monkeypatch.setenv(ROOT_KEY_ENV, new_root)
     assert _run(vault.module.get_secret(None, KEY)) == FIRST
-    with pytest.raises(vault.module.SlmVaultError):
+    with pytest.raises(vault.module.SlmVaultError) as refused:
         _run(vault.module.rewrap_secret(None, KEY, "not-32-bytes"))
+    assert new_root not in repr(vault.audit) and new_root not in str(refused.value)
+
+
+def test_a_rewrap_retried_after_it_landed_succeeds_and_changes_nothing(vault, monkeypatch):
+    import base64
+    import os
+
+    _run(vault.module.set_secret(None, KEY, FIRST, secret_type=_TYPE_SYSTEM, actor="admin-1"))
+    new_root = base64.urlsafe_b64encode(os.urandom(32)).decode()
+    assert _run(vault.module.rewrap_secret(None, KEY, new_root, actor="admin-2")) is True
+    landed, audited = dict(vault.rows[KEY].wrapped_dek), len(vault.audit)
+
+    assert _run(vault.module.rewrap_secret(None, KEY, new_root, actor="admin-2")) is True  # the retry
+
+    assert vault.rows[KEY].wrapped_dek == landed and len(vault.audit) == audited
+    assert new_root not in repr(vault.audit)
+    monkeypatch.setenv(ROOT_KEY_ENV, new_root)
+    assert _run(vault.module.get_secret(None, KEY)) == FIRST
+
+
+def test_a_rewrap_of_a_tampered_row_still_fails_and_never_names_the_new_key(vault):
+    import base64
+    import os
+
+    _run(vault.module.set_secret(None, KEY, FIRST, secret_type=_TYPE_SYSTEM, actor="admin-1"))
+    other = base64.urlsafe_b64encode(os.urandom(32)).decode()
+    _run(vault.module.set_secret(None, "other", SECOND, secret_type=_TYPE_SYSTEM, actor="admin-1"))
+    vault.rows[KEY].wrapped_dek = dict(vault.rows["other"].wrapped_dek)  # a DEK bound to another secret
+    with pytest.raises(vault.module.SlmVaultError) as refused:
+        _run(vault.module.rewrap_secret(None, KEY, other))
+    assert other not in str(refused.value) and other not in repr(vault.audit)
 
 
 def test_set_rotate_and_delete_each_audit_one_entry_without_the_value(vault):

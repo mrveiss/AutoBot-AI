@@ -178,31 +178,44 @@ class SSOSecretsManager:
             logger.error("unified-vault: read failed field=%s: %s; falling back", field, type(exc).__name__)
         return None
 
-    async def _delete_slm_entries(self, provider_id: uuid.UUID, actor: str | None) -> None:
-        """Remove the provider's entries from the SLM vault (each audited)."""
+    async def _delete_slm_entries(self, provider_id: uuid.UUID, actor: str | None) -> set[str]:
+        """Remove the provider's entries from the SLM vault (each audited); the fields that had one."""
         from services import slm_vault
 
+        removed: set[str] = set()
         for field in SENSITIVE_FIELDS:  # a delete needs no key, so an unusable root key must not leave an entry
-            await slm_vault.delete_secret(None, _vault_name(provider_id, field), actor=actor or slm_vault.SERVICE_ACTOR)
+            name = _vault_name(provider_id, field)
+            if await slm_vault.delete_secret(None, name, actor=actor or slm_vault.SERVICE_ACTOR):
+                removed.add(field)
+        return removed
 
     async def delete_secrets(self, provider_id: uuid.UUID, *, actor: str | None = None) -> None:
-        """Delete every copy of an SSO provider's secrets (an admin asked): the SLM vault's, the earlier ones."""
-        await self._delete_slm_entries(provider_id, actor)
-        await self._delete_backend_copies(provider_id)
-        await self._delete_legacy(provider_id)
+        """Delete every copy of an SSO provider's secrets (an admin asked): the SLM vault's, the earlier ones.
 
-    async def _delete_backend_copies(self, provider_id: uuid.UUID) -> None:
-        """Remove the main backend's copies, when it is provisioned (else only legacy rows exist)."""
+        A field whose only copy was an earlier one (no vault entry) is audited as a legacy delete.
+        """
+        from services import slm_vault
+
+        in_vault = await self._delete_slm_entries(provider_id, actor)
+        earlier = await self._delete_backend_copies(provider_id) | await self._delete_legacy(provider_id)
+        for field in sorted(earlier - in_vault):
+            await slm_vault.record_legacy_delete(_vault_name(provider_id, field), actor or slm_vault.SERVICE_ACTOR)
+
+    async def _delete_backend_copies(self, provider_id: uuid.UUID) -> set[str]:
+        """Remove the main backend's copies, when it is provisioned (else only legacy rows exist); the fields hit."""
         from user_management.services.vault_client import delete_backend_copy, is_configured
 
+        removed: set[str] = set()
         if not is_configured():
-            return
+            return removed
         for field in SENSITIVE_FIELDS:
             vault_id = await self._resolve_vault_id(provider_id, field)
             if vault_id is None:
                 vault_id = await self._find_vault_id_by_name(provider_id, field)
             if vault_id is not None and await delete_backend_copy(vault_id):
+                removed.add(field)
                 logger.info("unified-vault: deleted SSO secret field=%s provider=%s", field, provider_id)
+        return removed
 
     async def has_plaintext_secrets(self, config: dict) -> bool:
         """Return True when config contains un-migrated plaintext secrets."""
@@ -256,8 +269,9 @@ class SSOSecretsManager:
             pass
         return None
 
-    async def _delete_legacy(self, provider_id: uuid.UUID) -> None:
-        """Remove legacy SystemSecret rows for a provider (cleanup after migration)."""
+    async def _delete_legacy(self, provider_id: uuid.UUID) -> set[str]:
+        """Remove legacy SystemSecret rows for a provider (cleanup after migration); the fields that had one."""
+        removed: set[str] = set()
         try:
             from models.database import SystemSecret
 
@@ -267,5 +281,7 @@ class SSOSecretsManager:
                 secret = row.scalar_one_or_none()
                 if secret is not None:
                     await self._session.delete(secret)
+                    removed.add(field)
         except Exception as exc:
             logger.warning("_delete_legacy failed for provider %s: %s", provider_id, type(exc).__name__)
+        return removed

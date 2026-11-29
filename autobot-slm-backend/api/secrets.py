@@ -115,15 +115,6 @@ async def _entry_for(db: AsyncSession, key: str) -> _Entry | None:
     return None if legacy is None else _entry_of(legacy, key)
 
 
-ROOT_KEY_UNUSABLE_DETAIL = slm_vault.ROOT_KEY_UNUSABLE_DETAIL
-
-
-def _vault_failure(exc: Exception) -> HTTPException:
-    """A 503 for a vault refusal; an unusable root key is named so an admin knows what to fix (never its value)."""
-    logger.error("System secrets: the SLM vault refused the operation (%s)", type(exc).__name__)
-    return HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=slm_vault.refusal_detail(exc))
-
-
 def _actor_of(user: dict) -> str:
     return str(user.get("sub") or slm_vault.SERVICE_ACTOR)
 
@@ -175,7 +166,7 @@ async def _store(
         )
     except slm_vault.SlmVaultError as exc:
         await db.rollback()
-        raise _vault_failure(exc) from exc
+        raise slm_vault.refusal_http(exc) from exc
     await db.commit()
 
 
@@ -330,7 +321,7 @@ async def delete_secret(
         in_vault = await slm_vault.delete_secret(db, key, actor=_actor_of(user))
     except slm_vault.SlmVaultError as exc:
         await db.rollback()
-        raise _vault_failure(exc) from exc
+        raise slm_vault.refusal_http(exc) from exc
     await _delete_legacy_row(db, key, _actor_of(user), audited=in_vault)
     await db.commit()
     _drop_pepper_cache_for(key)
@@ -353,7 +344,7 @@ async def _audit_legacy_delete(db: AsyncSession, key: str, actor: str) -> None:
         await slm_vault.record_legacy_delete(key, actor)
     except slm_vault.SlmVaultError as exc:
         await db.rollback()
-        raise _vault_failure(exc) from exc
+        raise slm_vault.refusal_http(exc) from exc
 
 
 @router.post("/apply", response_model=ApplySecretsResponse)

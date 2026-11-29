@@ -133,12 +133,16 @@ async def delete_provider_api_key(
     from services import slm_vault
     from user_management.services.vault_client import delete_backend_copy, is_configured
 
-    removed = await slm_vault.delete_secret(None, _vault_name(provider_name), actor=actor or slm_vault.SERVICE_ACTOR)
+    who = actor or slm_vault.SERVICE_ACTOR
+    removed = await slm_vault.delete_secret(None, _vault_name(provider_name), actor=who)
     if removed:  # a delete needs no key: it must remove the entry even when the root key is unusable
         logger.info("slm-vault: deleted LLM api_key for provider=%s", provider_name)
+    legacy_removed = bool(provider_dict.get(_SENSITIVE_FIELD))
     vault_id_str = provider_dict.get(_VAULT_ID_KEY)
     if vault_id_str and is_configured():
-        await delete_backend_copy(uuid.UUID(vault_id_str))
+        legacy_removed = await delete_backend_copy(uuid.UUID(vault_id_str)) or legacy_removed
+    if legacy_removed and not removed:  # only an earlier copy went: the vault wrote no entry, so write this one
+        await slm_vault.record_legacy_delete(_vault_name(provider_name), who)
     for field in _SECRET_REF_FIELDS:
         provider_dict.pop(field, None)
 

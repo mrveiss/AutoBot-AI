@@ -36,6 +36,7 @@ import uuid
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
+from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -50,6 +51,7 @@ from autobot_shared.secrets_envelope import (
     open_secret,
     rewrap_dek,
     seal,
+    unwrap_dek,
     wrap_dek,
 )
 from autobot_shared.secrets_vault import VaultKind, VaultRef
@@ -88,6 +90,12 @@ ROOT_KEY_UNUSABLE_DETAIL = (
 def refusal_detail(exc: SlmVaultError) -> str:
     """What an API tells an admin about a vault refusal: an unusable root key is named, never its value."""
     return ROOT_KEY_UNUSABLE_DETAIL if isinstance(exc, SlmVaultUnavailable) else "The SLM secrets vault is unavailable"
+
+
+def refusal_http(exc: SlmVaultError) -> HTTPException:
+    """Log a vault refusal (type only) and return the 503 an API raises for it; an unusable root key is named."""
+    logger.error("the SLM vault refused the operation (%s)", type(exc).__name__)
+    return HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=refusal_detail(exc))
 
 
 def root_key_usable() -> bool:
@@ -258,19 +266,33 @@ def _new_kek(new_root_key_b64: str) -> bytes:
     return derive_vault_key(root, VAULT.to_str())
 
 
+def _already_under(row: SlmVaultSecret, new_kek: bytes) -> bool:
+    """Whether the row's DEK already opens under *new_kek* (an earlier rewrap landed)."""
+    try:
+        unwrap_dek(WrappedDek.from_dict(row.wrapped_dek), new_kek, secret_id=row.secret_id)
+    except DecryptionError:
+        return False
+    return True
+
+
 async def rewrap_secret(
     db: AsyncSession | None, name: str, new_root_key_b64: str, *, actor: str = SERVICE_ACTOR
 ) -> bool:
     """Re-wrap *name*'s DEK from the current KEK to the one a new root key derives; the sealed value is untouched.
 
-    ``False`` when the vault holds no such entry. The entry opens again only once the process runs with the
-    new root key, so the operator rewraps every entry, then switches the key. Audited (``rewrap``).
+    ``False`` when the vault holds no such entry. Idempotent: an entry whose DEK already opens under the new
+    key is left as is (nothing audited) and ``True`` is returned, so a retry after a partial failure succeeds.
+    The entry opens again only once the process runs with the new root key, so the operator rewraps every
+    entry, then switches the key; rewrapping all entries in one pass is tracked in #22658 (this is its
+    per-entry primitive). Audited (``rewrap``).
     """
     new_kek = _new_kek(new_root_key_b64)
     async with _scoped(db) as session:
         row = await _find(session, name)
         if row is None:
             return False
+        if _already_under(row, new_kek):
+            return True
         try:
             row.wrapped_dek = rewrap_dek(
                 WrappedDek.from_dict(row.wrapped_dek), _kek(), new_kek, secret_id=row.secret_id

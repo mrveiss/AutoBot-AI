@@ -376,6 +376,33 @@ class TestRotateKEK:
         assert [(e["actor"], e["operation"]) for e in slm.audit] == [("admin", "set"), ("admin-2", "rewrap")]
         monkeypatch.setenv("AUTOBOT_SECRETS_ROOT_KEY", new_root)  # the operator then switches the key
         assert await slm.module.get_secret(None, name) == "kept-secret"
+        assert new_root not in repr(slm.audit)
+
+    @pytest.mark.asyncio
+    async def test_a_rotate_retried_after_the_rewrap_landed_succeeds(self, monkeypatch):
+        """The rewrap commits before the provider timestamp; a failure there must not strand the retry."""
+        slm = _slm_double.install(monkeypatch)
+        pid = uuid.uuid4()
+        name = f"sso:provider:{pid}:client_secret"
+        await slm.module.set_secret(None, name, "kept-secret", secret_type=_TYPE_SSO, actor="admin")
+        new_root = base64.urlsafe_b64encode(os.urandom(32)).decode()
+        session = _make_session_with_provider(_mock_provider(pid, {}))
+        finish = _sso_rotation_mod._finish_rewrap
+        monkeypatch.setattr(_sso_rotation_mod, "_finish_rewrap", AsyncMock(side_effect=RuntimeError("db down")))
+        with _rotation_stubs(), pytest.raises(RuntimeError):
+            await _sso_rotation_mod.rotate_kek(
+                session, provider_id=pid, field="client_secret", new_root_key_b64=new_root, actor_id="admin-2"
+            )
+        monkeypatch.setattr(_sso_rotation_mod, "_finish_rewrap", finish)
+
+        with _rotation_stubs():
+            result = await _sso_rotation_mod.rotate_kek(
+                session, provider_id=pid, field="client_secret", new_root_key_b64=new_root, actor_id="admin-2"
+            )
+
+        assert result["action"] == "rotate_kek" and result["vault_name"] == name
+        assert [e["operation"] for e in slm.audit] == ["set", "rewrap"]  # the retry added no second rewrap
+        assert new_root not in repr(slm.audit)
 
 
 # ---------------------------------------------------------------------------

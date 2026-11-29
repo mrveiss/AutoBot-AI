@@ -430,6 +430,38 @@ class TestSSOSecretsManagerLegacyReadFallback:
         assert slm.names() == [], "reading a legacy row must not copy it into the vault"
 
     @pytest.mark.asyncio
+    async def test_deleting_a_legacy_only_secret_is_audited_with_its_store(self, async_session, provider_id, slm):
+        from services.encryption import encrypt_data
+
+        key = f"sso:provider:{provider_id}:client_secret"
+        async_session.add(SystemSecret(key=key, encrypted_value=encrypt_data("legacy-secret"), category="sso"))
+        await async_session.commit()
+
+        await SSOSecretsManager(async_session).delete_secrets(provider_id, actor="admin-2")
+        await async_session.commit()
+
+        assert (await async_session.execute(select(SystemSecret).where(SystemSecret.key == key))).first() is None
+        assert [(e["resource"], e["actor"], e["operation"], e.get("store")) for e in slm.audit] == [
+            (key, "admin-2", "delete", "legacy")
+        ]
+        assert "legacy-secret" not in repr(slm.audit)
+
+    @pytest.mark.asyncio
+    async def test_a_vault_entry_and_a_legacy_row_are_one_audited_delete(
+        self, async_session, provider_id, oauth_config, slm
+    ):
+        from services.encryption import encrypt_data
+
+        key = f"sso:provider:{provider_id}:client_secret"
+        async_session.add(SystemSecret(key=key, encrypted_value=encrypt_data("stale-legacy"), category="sso"))
+        manager = SSOSecretsManager(async_session)
+        await manager.store_secrets(provider_id, oauth_config, actor="admin-1")
+
+        await manager.delete_secrets(provider_id, actor="admin-2")
+
+        assert [(e["actor"], e["operation"]) for e in slm.audit] == [("admin-1", "set"), ("admin-2", "delete")]
+
+    @pytest.mark.asyncio
     async def test_the_vault_wins_over_a_legacy_row_and_a_save_never_writes_the_legacy_table(
         self, async_session, provider_id, oauth_config, slm
     ):

@@ -412,5 +412,5 @@ def test_an_unusable_root_key_is_a_distinct_503_that_names_the_key_and_never_its
             )
         )
     assert refused.value.status_code == 503
-    assert refused.value.detail == _secrets_mod.ROOT_KEY_UNUSABLE_DETAIL and "root key" in refused.value.detail
+    assert refused.value.detail == vault_routes.module.ROOT_KEY_UNUSABLE_DETAIL and "root key" in refused.value.detail
     assert _slm_double.ROOT_KEY_ENV not in refused.value.detail

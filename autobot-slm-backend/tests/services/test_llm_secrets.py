@@ -260,6 +260,22 @@ class TestDeleteProviderApiKey:
         assert await _llm_sec.retrieve_provider_api_key("openai", stored) == ""
 
     @pytest.mark.asyncio
+    async def test_deleting_a_legacy_only_key_is_audited_with_its_store(self, slm):
+        """No vault entry, only the inline value: the admin's delete still leaves one audit entry."""
+        stored = _provider("openai", "ENC[sk-gone]", keep="me")
+        await _llm_sec.delete_provider_api_key("openai", stored, actor="admin-2")
+        assert [(e["resource"], e["actor"], e["operation"], e.get("store")) for e in slm.audit] == [
+            (_NAME, "admin-2", "delete", "legacy")
+        ]
+        assert "sk-gone" not in repr(slm.audit) and stored == {"name": "openai", "keep": "me"}
+
+    @pytest.mark.asyncio
+    async def test_a_vault_entry_and_an_inline_value_are_one_audited_delete(self, slm):
+        await _store(slm, _NAME, "sk-gone")
+        await _llm_sec.delete_provider_api_key("openai", _provider("openai", "ENC[old]"), actor="admin-2")
+        assert [(e["actor"], e["operation"]) for e in slm.audit] == [("admin-1", "set"), ("admin-2", "delete")]
+
+    @pytest.mark.asyncio
     async def test_no_op_when_not_configured(self, slm, monkeypatch):
         monkeypatch.delenv("AUTOBOT_SECRETS_ROOT_KEY")
         await _llm_sec.delete_provider_api_key("openai", {})
