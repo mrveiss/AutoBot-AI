@@ -45,15 +45,17 @@ def _is_supported_suffix(path: Path) -> bool:
 
 
 def _effective_patterns(config: ConnectorConfig, key: str) -> Optional[List[str]]:
-    """The saved glob list for *key*, or None for "use the defaults" (#22442).
+    """The glob list for *key*, or None for "use the defaults" (#22442).
 
-    The connector's own top-level list wins, then ``config.config[key]``. A list that is absent,
-    ``None``, empty or only blank strings counts as unset, so an empty GUI field means the defaults.
+    1. The top-level list wins when it has a non-blank entry (nothing read it before, so an empty one is "unset").
+    2. Else a ``config.config[key]`` that is present is used raw: ``[]`` keeps its meaning (all files / no excludes).
+    3. Else None: the defaults.
     """
-    for raw in (getattr(config, key, None), config.config.get(key)):
-        patterns = [p.strip() for p in raw or [] if isinstance(p, str) and p.strip()]
-        if patterns:
-            return patterns
+    top = [p.strip() for p in getattr(config, key, None) or [] if isinstance(p, str) and p.strip()]
+    if top:
+        return top
+    if key in config.config:
+        return list(config.config[key] or [])
     return None
 
 
@@ -68,9 +70,10 @@ class FileServerConnector(AbstractConnector):
     Config keys (all under ``config.config``):
         base_path (str): Absolute path to the root directory.
         include_patterns (list[str]): Glob patterns to include; ``**`` or ``*`` means every file.
-            Empty or absent means all supported text files (the connector's top-level list wins).
+            Absent means all supported text files; an explicit empty list means every file.
+            A top-level list with a non-blank entry wins over this key.
         exclude_patterns (list[str]): Glob patterns to exclude.
-            Empty or absent means the default excludes (skip dirs, minified bundles).
+            Absent means the default excludes (skip dirs, minified bundles); an explicit empty list excludes nothing.
         max_file_size_mb (int): Skip files larger than this. Default 10.
     """
 
@@ -97,12 +100,12 @@ class FileServerConnector(AbstractConnector):
         super().__init__(config)
         cfg = config.config
         self._base_path = Path(cfg.get("base_path", ""))
-        # No effective include list: default discovery uses the reader's own suffix rule (#19339, #19915).
+        # None = default discovery by the reader's own suffix rule (#19339, #19915); `[]` includes every file.
         # Operator-supplied patterns keep case-sensitive fnmatch semantics; `**` or `*` includes everything.
         self._include_patterns: Optional[List[str]] = _effective_patterns(config, "include_patterns")
         # Default excludes: the canonical skip dirs (as whole path components, so a
-        # root-level `node_modules/` is caught too) and minified bundles. An effective non-empty
-        # exclude list replaces both: the operator then owns the list (#19339, #22442).
+        # root-level `node_modules/` is caught too) and minified bundles. A top-level or explicit
+        # `exclude_patterns` (even `[]`) replaces both: the operator then owns the list (#19339, #22442).
         exclude = _effective_patterns(config, "exclude_patterns")
         self._exclude_patterns: List[str] = exclude if exclude is not None else ["*.min.*"]
         self._skip_dirs = frozenset() if exclude is not None else SKIP_DIRS
@@ -173,6 +176,8 @@ class FileServerConnector(AbstractConnector):
         """Return True if rel_path is included: by suffix rule by default, else by fnmatch patterns."""
         if self._include_patterns is None:
             return _is_supported_suffix(Path(rel_path))
+        if not self._include_patterns:
+            return True
         return any(fnmatch.fnmatch(rel_path, pat) for pat in self._include_patterns)
 
     def _matches_exclude(self, rel_path: str) -> bool:

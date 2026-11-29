@@ -115,14 +115,21 @@ def test_config_patterns_are_still_honoured_when_top_level_is_empty(tree: Path) 
     assert _scanned_rel(connector, tree) == {"pkg/app.py"}
 
 
-@pytest.mark.parametrize("unset", [[], None, ["", "  "], [" "]])
-def test_an_empty_or_blank_list_means_the_defaults(tmp_path: Path, unset) -> None:
+@pytest.mark.parametrize("unset", [[], ["", "  "], [" "]])
+def test_an_empty_or_blank_top_level_list_means_the_defaults(tmp_path: Path, unset) -> None:
+    """An empty GUI field reaches the connector as a top-level list: it is "unset", never an override (#22442)."""
     (tmp_path / "guide.rst").write_text("x\n", encoding="utf-8")
     (tmp_path / "image.png").write_text("x\n", encoding="utf-8")
-    connector = _saved(tmp_path, include_patterns=unset, exclude_patterns=unset)
+    connector = _saved(tmp_path, top={"include_patterns": unset, "exclude_patterns": unset})
     assert _scanned_rel(connector, tmp_path) == {"guide.rst"}
-    top_only = _saved(tmp_path, top={"include_patterns": [] if unset is None else unset})
-    assert _scanned_rel(top_only, tmp_path) == {"guide.rst"}
+
+
+def test_a_config_include_list_that_is_empty_includes_every_file(tmp_path: Path) -> None:
+    """config.config include_patterns=[] keeps its raw meaning: all files (a .png is indexed)."""
+    (tmp_path / "image.png").write_text("x\n", encoding="utf-8")
+    (tmp_path / "guide.rst").write_text("x\n", encoding="utf-8")
+    got = _scanned_rel(_saved(tmp_path, include_patterns=[]), tmp_path)
+    assert got == {"image.png", "guide.rst"}
 
 
 def test_a_blank_entry_next_to_a_real_pattern_is_dropped(tree: Path) -> None:
@@ -139,12 +146,12 @@ def test_a_double_star_pattern_includes_every_file(tmp_path: Path, everything: s
     assert got == {"a.png", "deep/er/b.bin", "c.md"}
 
 
-def test_an_empty_effective_exclude_list_keeps_the_default_excludes(tree: Path) -> None:
-    """The defaults key off the normalised list, not the key's presence: `[]` no longer drops them."""
+def test_exclude_semantics_for_empty_lists(tree: Path) -> None:
+    """A top-level [] keeps the defaults; a config.config [] excludes nothing (no SKIP_DIRS, no *.min.*)."""
     defaults = {"keep.py", "pkg/app.py"}
-    assert _scanned_rel(_saved(tree, exclude_patterns=[]), tree) == defaults
-    assert _scanned_rel(_saved(tree, exclude_patterns=[" "]), tree) == defaults
     assert _scanned_rel(_saved(tree, top={"exclude_patterns": []}), tree) == defaults
+    everything = _scanned_rel(_saved(tree, exclude_patterns=[], include_patterns=["*"]), tree)
+    assert {"node_modules/dep.js", "web/app.min.js", ".worktrees/wt/copy.py"} <= everything
 
 
 def test_a_saved_top_level_exclude_list_replaces_the_defaults(tree: Path) -> None:
