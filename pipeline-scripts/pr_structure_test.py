@@ -87,7 +87,8 @@ def test_the_workflow_is_dispatched_with_the_pull_request_it_judges() -> None:
     # #20825: no pull_request trigger; the coordinator dispatches it at a head, and pr-context reads the live labels.
     assert "pull_request" not in document[True]
     assert {"pr_number", "head_sha", "base_sha"} <= set(document[True]["workflow_dispatch"]["inputs"])
-    assert document["permissions"] == {"contents": "read"}
+    # pr-context cancels a stale dispatch (actions: write) and reads the live labels (pull-requests: read).
+    assert document["permissions"] == {"contents": "read", "actions": "write", "pull-requests": "read"}
 
 
 def test_a_pin_lowering_head_opened_with_a_personal_token_is_not_asked() -> None:
