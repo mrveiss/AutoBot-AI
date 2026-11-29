@@ -113,6 +113,19 @@ async def test_an_agent_with_no_org_node_row_is_refused_the_claim(factory, caplo
     assert row.status == LLCRunStatus.SKIPPED.value and row.error == NO_ORG_NODE_REASON
 
 
+async def test_a_superseded_run_with_no_row_still_raises_run_superseded(factory, caplog) -> None:  # noqa: ANN001
+    """#21476: a missing run row keeps the old behaviour -- RunSuperseded, not the failure path."""
+    missing = uuid.uuid4()
+    with (
+        caplog.at_level("WARNING"),
+        patch("llc.scheduler.run_status._mark_failed") as failed,
+        pytest.raises(RunSuperseded),
+    ):
+        await mark_running(factory, missing)
+    failed.assert_not_called()
+    assert str(missing) in caplog.text and "superseded run row missing; nothing to release" in caplog.text
+
+
 async def test_a_superseded_run_releases_the_checkouts_it_was_stamped_with(factory) -> None:  # noqa: ANN001
     """#21476: a SKIPPED run is never swept, so the item it holds must go back to the queue with it."""
     node = await _agent(factory)

@@ -145,6 +145,9 @@ async def _mark_superseded(session: AsyncSession, run_id: UUID, reason: str) -> 
     transaction as the status write; the fences are dropped after the commit (#21476).
     """
     run = await session.get(LLCHeartbeatRun, run_id)
+    if run is None:
+        logger.warning("Run %s: superseded run row missing; nothing to release", run_id)
+        return
     run.status = LLCRunStatus.SKIPPED.value
     run.finished_at = datetime.now(tz=timezone.utc)
     run.error = reason
