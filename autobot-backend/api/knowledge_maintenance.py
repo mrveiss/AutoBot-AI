@@ -1506,11 +1506,11 @@ async def delete_fact(
     result = await kb.delete_fact(fact_id=fact_id)
 
     # Check if deletion was successful
-    if result.get("success"):
+    if result.get("status") == "success":  # delete_fact reports ``status``, never ``success`` (#21261)
         return {
             "status": "success",
             "fact_id": fact_id,
-            "vector_deleted": result.get("vector_deleted", False),
+            "vector_deleted": True,  # delete_fact fails closed when the vector delete fails
             "message": result.get("message", "Fact deleted successfully"),
         }
     else:

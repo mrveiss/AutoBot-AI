@@ -286,7 +286,10 @@ class TemporalKnowledgeManager:
             async def delete_content(content_id: str) -> bool:
                 """Delete a single content item and return success status."""
                 try:
-                    await kb_instance.delete_fact(content_id)
+                    result = await kb_instance.delete_fact(content_id)
+                    if result.get("status") != "success" and result.get("message") != "Fact not found":
+                        logger.warning("Failed to invalidate content %s: %s", content_id, result.get("message"))
+                        return False  # kept (e.g. its vector delete failed): stays tracked for a retry (#21261)
                     return True
                 except Exception as e:
                     logger.warning("Failed to invalidate content %s: %s", content_id, e)
