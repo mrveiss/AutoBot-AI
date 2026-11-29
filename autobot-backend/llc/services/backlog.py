@@ -133,13 +133,15 @@ class BacklogService(LLCServiceBase):
                 LLCWorkItem.company_id == uuid.UUID(company_id),
             )
             .values(sprint_id=uuid.UUID(sprint_id))
+            .returning(LLCWorkItem.id)
             .execution_options(synchronize_session=False)
         )
-        result = await session.execute(stmt)
+        # The audit lists only the rows the UPDATE matched, not the requested ids.
+        assigned_ids = [row[0] for row in (await session.execute(stmt)).all()]
         await session.flush()
-        updated = result.rowcount
+        updated = len(assigned_ids)
         if updated:
-            after = {"work_item_ids": [str(i) for i in parsed_ids], "updated": updated}
+            after = {"work_item_ids": [str(i) for i in assigned_ids], "updated": updated}
             event, entity = ActivityEventType.SPRINT_ITEM_ADDED, ("llc_sprint", sprint_id)
             await self._audit(session, company_id, event, entity, (actor_user_id, actor_agent_id), after)
         logger.info(
@@ -202,7 +204,7 @@ class BacklogService(LLCServiceBase):
 
         # Assign positions 0..n-1 only to owned items, preserving caller-supplied
         # order.  Cross-tenant / unknown ids are counted but not written.
-        updated = 0
+        written_ids: List[uuid.UUID] = []
         for position, item_id in enumerate(deduped_ids):
             if item_id not in owned_ids:
                 continue
@@ -212,12 +214,14 @@ class BacklogService(LLCServiceBase):
                 .values(backlog_position=position)
                 .execution_options(synchronize_session=False)
             )
-            await session.execute(stmt)
-            updated += 1
+            # A row deleted since the ownership SELECT matches nothing: skip it.
+            if (await session.execute(stmt)).rowcount:
+                written_ids.append(item_id)
 
+        updated = len(written_ids)
         if updated:
             await session.flush()
-            after = {"ordered_ids": [str(i) for i in deduped_ids if i in owned_ids], "unknown_count": unknown_count}
+            after = {"ordered_ids": [str(i) for i in written_ids], "unknown_count": unknown_count}
             event, entity = ActivityEventType.BACKLOG_REORDERED, ("llc_backlog", company_id)
             await self._audit(session, company_id, event, entity, (actor_user_id, actor_agent_id), after)
 

@@ -408,6 +408,16 @@ async def test_assigning_backlog_items_to_a_sprint_writes_a_row_naming_the_user(
     assert row.after_state["work_item_ids"] == [str(item.id)]
 
 
+async def test_assigning_to_a_sprint_audits_only_the_items_the_update_matched(session):  # noqa: ANN001
+    company, sprint = str(uuid.uuid4()), str(uuid.uuid4())
+    item = await _item(session, company, "t")
+    foreign, missing = str(uuid.uuid4()), str(uuid.uuid4())
+    ids = [str(item.id), str(item.id), foreign, missing]
+    updated = await BacklogService().bulk_assign_sprint(session, company, ids, sprint, actor_user_id=USER)
+    row = await _only(session, "sprint.item_added")
+    assert (updated, row.after_state["work_item_ids"], row.after_state["updated"]) == (1, [str(item.id)], 1)
+
+
 async def test_reordering_the_backlog_writes_a_row_naming_the_user(session):  # noqa: ANN001
     company = str(uuid.uuid4())
     item = await _item(session, company, "t")
@@ -465,6 +475,13 @@ async def test_changing_a_budget_limit_writes_a_row_with_before_and_after(sessio
     assert str(log.actor_user_id) == USER
     assert Decimal(log.before_state["budget_limit"]) == Decimal("10")
     assert Decimal(log.after_state["budget_limit"]) == Decimal("25")
+
+
+async def test_a_threshold_only_change_differs_between_the_budget_snapshots(session):  # noqa: ANN001
+    row, _ = await BudgetService().provision_budget(session, "agent-a", str(uuid.uuid4()), Decimal("10"))
+    before = limit_snapshot(row)
+    row.alert_threshold = 0.9
+    assert (before["alert_threshold"], limit_snapshot(row)["alert_threshold"]) == ("0.8", "0.9")
 
 
 async def test_a_failed_audit_write_fails_the_budget_provision(session):  # noqa: ANN001

@@ -48,7 +48,7 @@ _tracker = AgentBudgetTracker()  # noqa: SRB001 — canonical SharedRuntimeBag c
 
 def limit_snapshot(row: LLCAgentBudget) -> dict:
     """The limit fields of a budget row as JSON-safe text, for an activity row's before/after (#20101)."""
-    fields = ("budget_mode", "budget_limit", "token_limit")
+    fields = ("budget_mode", "budget_limit", "token_limit", "alert_threshold")
     return {f: None if getattr(row, f, None) is None else str(getattr(row, f)) for f in fields}
 
 
