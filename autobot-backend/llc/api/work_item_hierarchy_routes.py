@@ -93,8 +93,12 @@ async def get_hierarchy_violations(
 ) -> HierarchyViolationsResponse:
     assert_company_access(ctx, company_id)
     try:
+        company_uuid = uuid.UUID(str(company_id))
+    except ValueError as exc:  # a platform admin may pass any string; a fixable request is not a 500 (#21790)
+        raise HTTPException(status_code=422, detail="company_id is not a UUID") from exc
+    try:
         await require_company_admin_unless_platform(
-            session, uuid.UUID(str(company_id)), ctx.user_id, platform_admin=ctx.is_platform_admin
+            session, company_uuid, ctx.user_id, platform_admin=ctx.is_platform_admin
         )
     except NotAuthorisedError as exc:
         logger.warning(
