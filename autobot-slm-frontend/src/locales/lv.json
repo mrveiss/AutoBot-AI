@@ -3130,6 +3130,8 @@
         "cancel": "Atcelt",
         "category": "Kategorija",
         "categoryApiToken": "API Token",
+        "categorySso": "SSO",
+        "categoryLlm": "LLM",
         "categoryService": "Service",
         "categorySystem": "Sistēma",
         "confirmDeleteSecret": "Delete secret \"{key}\"? This cannot be undone.",

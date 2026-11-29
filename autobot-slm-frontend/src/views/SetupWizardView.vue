@@ -344,7 +344,7 @@
         </p>
 
         <div class="secrets-form">
-          <div class="secret-entry">
+          <div class="secret-entry"><!-- First-run exception (#22630) to the single-secrets-home rule: the router guard forces /setup first. The hf_token is written only via upsertSecret to the SLM /secrets API (the SLM vault, #22650). -->
             <h3>{{ $t('setupWizardView.huggingFaceToken') }}</h3>
             <p class="secret-desc">
               {{ $t('setupWizardView.requiredForTTSVoice') }}

@@ -3130,6 +3130,8 @@
         "cancel": "لغو",
         "category": "دسته",
         "categoryApiToken": "API Token",
+        "categorySso": "SSO",
+        "categoryLlm": "LLM",
         "categoryService": "Service",
         "categorySystem": "سیستمی",
         "confirmDeleteSecret": "Delete secret \"{key}\"? This cannot be undone.",

@@ -80,7 +80,19 @@ const categories = [
   { value: 'system', label: t('settings.admin.secretsSettings.categorySystem') },
   { value: 'api_token', label: t('settings.admin.secretsSettings.categoryApiToken') },
   { value: 'service', label: t('settings.admin.secretsSettings.categoryService') },
+  { value: 'sso', label: t('settings.admin.secretsSettings.categorySso') },
+  { value: 'llm', label: t('settings.admin.secretsSettings.categoryLlm') },
 ]
+
+// #22661: the SSO and LLM provider forms write keys under these prefixes.
+const KEY_PREFIX_CATEGORIES: [string, string][] = [
+  ['sso:provider:', 'sso'],
+  ['llm:provider:', 'llm'],
+]
+
+function categoryOf(secret: { key: string; category: string }): string {
+  return KEY_PREFIX_CATEGORIES.find(([prefix]) => secret.key.startsWith(prefix))?.[1] ?? secret.category
+}
 
 async function fetchSecrets(): Promise<void> {
   loading.value = true
@@ -217,7 +229,11 @@ function openRequestedKey(): void {
     startEdit(requested)
     return
   }
-  newSecret.value = { ...newSecret.value, key: requested }
+  newSecret.value = {
+    ...newSecret.value,
+    key: requested,
+    category: categoryOf({ key: requested, category: newSecret.value.category }),
+  }
   showAddForm.value = true
 }
 
@@ -389,9 +405,11 @@ watch(
                     'bg-autobot-illus-1-tint text-autobot-text-primary': secret.category === 'system',
                     'bg-autobot-illus-2-tint text-autobot-text-primary': secret.category === 'api_token',
                     'bg-autobot-illus-3-tint text-autobot-text-primary': secret.category === 'service',
+                    'bg-autobot-illus-2-tint text-autobot-text-primary': categoryOf(secret) === 'sso',
+                    'bg-autobot-illus-3-tint text-autobot-text-primary': categoryOf(secret) === 'llm',
                   }"
                 >
-                  {{ categoryLabel(secret.category) }}
+                  {{ categoryLabel(categoryOf(secret)) }}
                 </span>
               </td>
               <td class="px-6 py-4 text-sm text-autobot-text-tertiary">

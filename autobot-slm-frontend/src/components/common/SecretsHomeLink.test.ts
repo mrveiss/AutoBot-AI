@@ -59,4 +59,16 @@ describe('SecretsHomeLink (#22630)', () => {
     const inputs = w.findAll('input').map((i) => (i.element as HTMLInputElement).value)
     expect(inputs).toContain('sso:provider:p2:client_secret')
   })
+
+  it('SecretsSettings groups sso and llm provider keys under their categories (#22661)', async () => {
+    route.query = {}
+    listSecrets.mockResolvedValue([
+      { id: '1', key: 'sso:provider:p1:client_secret', category: 'system' },  // pragma: allowlist secret
+      { id: '2', key: 'llm:provider:openai:api_key', category: 'system' },  // pragma: allowlist secret
+    ])
+    const w = mount(SecretsSettings, { global })
+    await flushPromises()
+    const badges = w.findAll('span.rounded-full').map((b) => b.text())
+    expect(badges).toEqual(['SSO', 'LLM'])
+  })
 })

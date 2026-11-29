@@ -3130,6 +3130,8 @@
         "cancel": "Abbrechen",
         "category": "Kategorie",
         "categoryApiToken": "API Token",
+        "categorySso": "SSO",
+        "categoryLlm": "LLM",
         "categoryService": "Service",
         "categorySystem": "System",
         "confirmDeleteSecret": "Delete secret \"{key}\"? This cannot be undone.",
