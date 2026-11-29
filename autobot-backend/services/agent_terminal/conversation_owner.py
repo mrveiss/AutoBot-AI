@@ -36,7 +36,7 @@ async def conversation_owner(chat_history_manager: Any, conversation_id: Optiona
     """
     if not conversation_id:
         return None
-    if chat_history_manager is None:
+    if not chat_history_manager:
         logger.warning("No owner for conversation %s: no chat history manager", conversation_id[:8])
         return None
     return await _durable_owner(chat_history_manager, conversation_id) or await _granted_owner(conversation_id)
@@ -51,7 +51,7 @@ async def verified_conversation_owner(chat_history_manager: Any, conversation_id
     grant written then proves nothing about who owns it. A missing manager (#22605)
     is the same case: nothing can be read, so it refuses without consulting the grant.
     """
-    if chat_history_manager is None:
+    if not chat_history_manager:
         logger.warning("Refusing a claim on conversation %s: no chat history manager", conversation_id[:8])
         raise ConversationNotOwnedError(conversation_id)
     try:
