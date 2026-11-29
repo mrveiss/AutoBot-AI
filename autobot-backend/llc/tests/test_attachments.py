@@ -194,6 +194,18 @@ async def test_get_text_returns_extracted():
 # ---------------------------------------------------------------------------
 
 
+def _draining_session(row) -> AsyncMock:
+    """A session whose drain claims whatever the delete enqueued, as a real session returns it."""
+    session = _make_session(scalar_one_or_none=row)
+    enqueued: list = []
+    session.add = enqueued.append
+    session.add_all = enqueued.extend
+    session.execute = AsyncMock(
+        side_effect=lambda *_a, **_k: MagicMock(scalars=lambda: MagicMock(all=lambda: list(enqueued)))
+    )
+    return session
+
+
 @pytest.mark.asyncio
 async def test_delete_removes_file(tmp_path: Path):
     svc = AttachmentService()
@@ -206,14 +218,7 @@ async def test_delete_removes_file(tmp_path: Path):
     await asyncio.to_thread(fake_file.write_text, "data", encoding="utf-8")
 
     row = _make_row(storage_path=str(fake_file))
-    session = _make_session(scalar_one_or_none=row)
-    enqueued = []
-    session.add = enqueued.append
-    session.add_all = enqueued.extend
-    # The drain claims what the delete enqueued; a real session returns those rows.
-    session.execute = AsyncMock(
-        side_effect=lambda *_a, **_k: MagicMock(scalars=lambda: MagicMock(all=lambda: list(enqueued)))
-    )
+    session = _draining_session(row)
 
     # #19756: the outbox only unlinks inside the storage root, so the root is the tmp dir.
     with (

@@ -13251,7 +13251,7 @@
     "autobot-backend/llc/services/attachment_path_17300_test.py::test_a_percent_encoded_extension_is_decoded_before_the_write": 0.0027615850001438957,
     "autobot-backend/llc/services/attachment_path_17300_test.py::test_a_very_long_extension_is_bounded": 0.0027350369998657698,
     "autobot-backend/llc/services/attachment_path_17300_test.py::test_a_well_formed_upload_lands_under_the_root": 0.004609577999872272,
-    "autobot-backend/llc/services/attachment_path_17300_test.py::test_a_well_formed_upload_still_lands_in_its_tenant_directory": 0.004230673999927603,
+    "autobot-backend/llc/services/attachment_path_17300_test.py::test_a_well_formed_upload_still_lands_in_its_company_directory": 0.004230673999927603,
     "autobot-backend/llc/services/attachment_path_17300_test.py::test_a_well_formed_upload_still_writes": 0.01541442399980042,
     "autobot-backend/llc/services/attachment_path_17300_test.py::test_an_extension_that_decodes_into_a_traversal_is_refused_at_every_depth[1]": 0.0028214660001140146,
     "autobot-backend/llc/services/attachment_path_17300_test.py::test_an_extension_that_decodes_into_a_traversal_is_refused_at_every_depth[2]": 0.0028339340003640245,

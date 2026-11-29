@@ -191,17 +191,17 @@ def test_an_extension_that_decodes_into_a_traversal_is_refused_at_every_depth(gr
 
         1 group  -> <root>/<company>/<item>/x     same dir
         2        -> <root>/<company>/x            escapes the work item
-        3        -> <root>/x                      escapes the tenant, ON the root
+        3        -> <root>/x                      escapes the company, ON the root
         4, 5     -> above <root>                  escapes the root entirely
 
     The original test used **five**, which climbs above the root and is refused
     by a root-level containment check. The reviewer used **three**, which stops
     exactly on the root -- so `is_relative_to(root)` was True and the file
-    landed outside its tenant's directory while still "in the root". The
+    landed outside its company's directory while still "in the root". The
     assertion passed for the wrong reason and the defect sat one repetition
     away from it.
 
-    Containment is now to the tenant directory, so every depth that leaves
+    Containment is now to the company directory, so every depth that leaves
     `<root>/<company>/<item>/` is refused, not only the ones that leave the root.
     """
     hostile = "notes." + "\uff0f\ufe52\ufe52" * groups
@@ -210,8 +210,8 @@ def test_an_extension_that_decodes_into_a_traversal_is_refused_at_every_depth(gr
         _storage_path(_COMPANY, _WORK_ITEM, _ATTACHMENT, hostile)
 
 
-def test_a_well_formed_upload_still_lands_in_its_tenant_directory():
-    """The contrast. Tenant-level containment must not refuse ordinary uploads."""
+def test_a_well_formed_upload_still_lands_in_its_company_directory():
+    """The contrast. Company-level containment must not refuse ordinary uploads."""
     dest = _storage_path(_COMPANY, _WORK_ITEM, _ATTACHMENT, "notes.txt")
 
     assert dest.parent == (_resolve_storage_root() / _COMPANY / _WORK_ITEM).resolve()
