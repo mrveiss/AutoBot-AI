@@ -347,7 +347,8 @@ async def note_refused_wake(session: AsyncSession, company_id: Any, agent_ref: A
     remaining amount, set with ``SET EX`` after the row is committed (so a crash duplicates, never loses),
     marks the episode. A later refusal is written only when the amount differs (the limit was raised
     and spent again, so a new key) or the key expired
-    (``AUTOBOT_LLC_BUDGET_REFUSAL_DEDUP_TTL_SECONDS``, default one day, so a long episode is restated daily). No schema change, and a budget that stays exhausted writes nothing further.
+    (``AUTOBOT_LLC_BUDGET_REFUSAL_DEDUP_TTL_SECONDS``, default one day, so a long episode is restated daily). No schema change, and a budget that stays exhausted writes
+    nothing further.
     """
     logger.info("Heartbeat skipped for agent %s: %s", agent_ref, reason)
     await record_budget_refusal(session, company_id, agent_ref, reason)
