@@ -419,24 +419,24 @@ class LLCHeartbeatScheduler:
     async def _record_idle_wake(self, agent_id: str, redis: Any) -> None:
         """Leave evidence that a wake happened and found nothing (#17726).
 
-        The AC this satisfies is *distinguishable from a wake that never
-        happened*: with no run row, silence means both. A counter and a
-        timestamp per agent are the cheapest pair that separates them --
+        The AC is *distinguishable from a wake that never happened*: with no
+        run row, silence means both. A counter and a timestamp per agent are
+        the cheapest pair that separates them --
         ``last_idle_wake_at`` answers "is it alive" and the count answers "how
-        much of its cadence is finding nothing", which is what tells an operator
-        the cadence is wrong. Deliberately not a log line per wake: at a
-        one-minute cron that is 1,440 lines a day per agent saying nothing
-        happened, and the ruling asked for no log noise.
+        much of its cadence finds nothing" (a wrong cadence). Not an INFO line per wake (1,440 a day per agent
+        at a one-minute cron): only the first idle wake in the TTL window
+        (``hincrby`` returns 1) logs INFO (#20122, #19190); the rest DEBUG.
 
-        Never raises into the caller. A bookkeeping failure must not turn a free
-        wake into a skipped schedule advance.
+        Never raises: a bookkeeping failure must not skip the schedule advance.
         """
         try:
             key = f"{_IDLE_WAKE_KEY_PREFIX}{agent_id}"
-            await redis.hincrby(key, "count", 1)
+            count = await redis.hincrby(key, "count", 1)
             await redis.hset(key, "at", datetime.now(tz=timezone.utc).isoformat())
             await redis.expire(key, int(_IDLE_WAKE_TTL_SECONDS))
-            logger.info("Heartbeat wake skipped for agent %s: no eligible work (idle wake recorded)", agent_id)
+            (logger.info if count == 1 else logger.debug)(
+                "Heartbeat wake skipped for agent %s: no eligible work", agent_id
+            )
         except Exception:
             logger.warning("Could not record idle wake for agent %s", agent_id, exc_info=True)
 
