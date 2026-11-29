@@ -49,6 +49,21 @@ OPEN_LIST_LIMIT=1000
 # `--argjson` binds $skip as a NUMBER so the `!=` compares like with like;
 # `.number` from `gh` is numeric, and a string bound with --arg would never
 # match, silently leaving the current PR in its own "currently open" list.
-gh pr list --repo "$REPO" --state open --limit "$OPEN_LIST_LIMIT" --json number,title \
+LIST_JSON=$(gh pr list --repo "$REPO" --state open --limit "$OPEN_LIST_LIMIT" --json number,title)
+printf '%s' "$LIST_JSON" \
     | jq -r --argjson skip "$SKIP" \
         '[.[] | select(.number != $skip) | "- #\(.number) \(.title)"] | join("\n")'
+
+# `--limit` is still a cap. Say so loudly when the list is shorter than the
+# true open total (the exact search count); warn-only, a failed count is
+# silent because this notice must never block.
+LISTED=$(printf '%s' "$LIST_JSON" | jq 'length')
+TOTAL=$(gh api "search/issues?q=repo:${REPO}+is:pr+is:open&per_page=1" --jq .total_count 2>/dev/null) || TOTAL=""
+case "$TOTAL" in
+    '' | *[!0-9]*) ;;
+    *)
+        if [ "$LISTED" -lt "$TOTAL" ]; then
+            printf '\n- _(list truncated: showing %s of %s open PRs)_\n' "$LISTED" "$TOTAL"
+        fi
+        ;;
+esac

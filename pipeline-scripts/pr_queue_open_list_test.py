@@ -266,19 +266,50 @@ def test_the_runaway_notice_never_tells_a_reader_to_merge_directly() -> None:
     assert not re.search(r"gh pr merge\b", text)
 
 
+_COUNT_QUERY = "is:pr+is:open"
+_BRANCH_HEALTH = _REPO_ROOT / ".github" / "workflows" / "branch-health-report.yml"
+_PRE_FIX_FIXTURE = "gh pr list --state open --json number,title \\\n  | jq length\n"
+
+
+def _joined_commands(text: str) -> list[str]:
+    """Join backslash-continued shell lines into whole commands; drop comments."""
+    commands = []
+    for raw in text.replace("\\\n", " ").splitlines():
+        if not raw.lstrip().startswith("#"):
+            commands.append(raw)
+    return commands
+
+
+def _uncapped_pr_lists(text: str) -> list[str]:
+    """Every `gh pr list` command with no --head/--search that lacks --limit."""
+    return [
+        c
+        for c in _joined_commands(text)
+        if "gh pr list" in c and "--head" not in c and "--search" not in c and "--limit" not in c
+    ]
+
+
+def test_the_uncapped_check_rejects_the_pre_fix_continued_command() -> None:
+    """Self-check: a continued `gh pr list` with no --limit on any line must be flagged."""
+    assert _uncapped_pr_lists(_PRE_FIX_FIXTURE), "the detector is vacuous on the pre-fix form"
+    assert not _uncapped_pr_lists(_PRE_FIX_FIXTURE.replace("--json", "--limit 1000 --json"))
+
+
 def test_the_count_cannot_silently_cap_at_the_gh_default() -> None:
     """#22625: `gh pr list` returns 30 rows unless `--limit` is given.
 
     Counting its rows made the runaway notice read 29 with ~150 open PRs. The
-    count must come from the search total, and any `gh pr list` in the gate or
-    the open-list script must carry an explicit `--limit`.
+    count must come from the search total at every call site, and any
+    `gh pr list` in the gate, the open-list script or the health report must
+    carry an explicit `--limit`.
     """
     block = _gate_run_block()
-    assert "search/issues" in block and ".total_count" in block
+    health = _BRANCH_HEALTH.read_text(encoding="utf-8")
+    for name, text in (("pr-queue-gate.yml", block), ("branch-health-report.yml", health)):
+        count_lines = [c for c in _joined_commands(text) if "search/issues" in c]
+        assert count_lines, f"{name}: no search/issues count"
+        assert all(_COUNT_QUERY in c and ".total_count" in c for c in count_lines), name
     assert not re.search(r"gh pr list[^\n]*length", block), "counting rows of gh pr list caps at 30"
-    for text in (block, _SCRIPT.read_text(encoding="utf-8")):
-        for line in text.splitlines():
-            if line.lstrip().startswith("#") or "gh pr list" not in line:
-                continue
-            assert "--limit" in line or line.rstrip().endswith("\\"), f"uncapped gh pr list: {line}"
-    assert "--limit" in _SCRIPT.read_text(encoding="utf-8")
+    for text in (block, _SCRIPT.read_text(encoding="utf-8"), health):
+        assert not _uncapped_pr_lists(text), f"uncapped gh pr list: {_uncapped_pr_lists(text)}"
+    assert "--limit" in " ".join(c for c in _joined_commands(_SCRIPT.read_text(encoding="utf-8")) if "gh pr list" in c)
