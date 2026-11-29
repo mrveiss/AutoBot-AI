@@ -381,6 +381,27 @@ async def test_update_without_a_new_key_never_loses_a_legacy_clear_text_copy():
     assert store.calls == [] and req.config == {"x": 1, "key": "legacy-clear"}
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "API_KEY",
+        "Token",
+        "api_token",
+        "secret_key",
+        "Authorization",
+        "bearer_token",
+        "passwd",
+        "private_key",
+        "client_key",
+    ],
+)
+def test_the_served_config_drops_credential_aliases_in_any_case(name):
+    from api import _connector_auth_validation as cav
+
+    cfg = _record(config={name: "clear", "nested": [{name: "clear", "keep": 1}], "gitlab_url": "u"})
+    assert cav.served_config(cfg) == {"nested": [{"keep": 1}], "gitlab_url": "u"}
+
+
 def test_the_served_config_never_carries_a_credential_even_a_legacy_copy():
     from api import _connector_auth_validation as cav
 

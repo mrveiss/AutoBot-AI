@@ -231,26 +231,27 @@ async def test_a_legacy_only_credential_is_still_served_until_migrated(vault):
 # ---------------------------------------------------------------------------
 
 
-def _legacy_db(tmp_path, *, active=1, expires_at=None, present=True):
+def _legacy_db(tmp_path, *, active=1, expires_at=None, present=True, updated_at="2020-01-01T00:00:00+00:00"):
     import sqlite3
 
     path = str(tmp_path / "legacy.db")
     conn = sqlite3.connect(path)
-    conn.execute("CREATE TABLE secrets (id TEXT PRIMARY KEY, is_active INTEGER, expires_at TEXT)")
+    conn.execute("CREATE TABLE secrets (id TEXT PRIMARY KEY, is_active INTEGER, expires_at TEXT, updated_at TEXT)")
     if present:
-        conn.execute("INSERT INTO secrets VALUES ('sid', ?, ?)", (active, expires_at))
+        conn.execute("INSERT INTO secrets VALUES ('sid', ?, ?, ?)", (active, expires_at, updated_at))
     conn.commit()
     conn.close()
     return path
 
 
 async def _load_with_vault_copy(monkeypatch, db_path):
+    from datetime import datetime, timezone
     from types import SimpleNamespace
 
     from services import credential_read as cr
 
     async def _in_session(session, secret_id, owner_id, root_key):
-        return {"created_by": owner_id, "value": "vault-copy"}
+        return {"created_by": owner_id, "value": "vault-copy"}, datetime(2024, 1, 1, tzinfo=timezone.utc)
 
     class _Session:
         async def __aenter__(self):
@@ -261,7 +262,7 @@ async def _load_with_vault_copy(monkeypatch, db_path):
 
     monkeypatch.setattr("autobot_shared.secrets_envelope.load_root_key", lambda: b"k")
     monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: _Session)
-    monkeypatch.setattr(cr, "read_imported_credential_in_session", _in_session)
+    monkeypatch.setattr(cr, "read_imported_credential_with_stamp_in_session", _in_session)
     monkeypatch.setattr("services.secrets_service.get_secrets_service", lambda: SimpleNamespace(db_path=db_path))
     return await cr.load_imported_credential("sid", "u1")
 
@@ -281,3 +282,25 @@ async def test_absent_legacy_row_never_serves_a_stale_vault_copy(monkeypatch, tm
 async def test_expired_legacy_row_never_serves_a_vault_copy(monkeypatch, tmp_path):
     db = _legacy_db(tmp_path, expires_at="2000-01-01T00:00:00+00:00")
     assert await _load_with_vault_copy(monkeypatch, db) is None
+
+
+async def test_legacy_row_newer_than_the_vault_copy_never_serves_the_stale_copy(monkeypatch, tmp_path):
+    """Mirror and copy-delete both failed: SQLite holds a rotation the vault copy predates (#10337)."""
+    db = _legacy_db(tmp_path, updated_at="2025-06-01T00:00:00Z")
+    assert await _load_with_vault_copy(monkeypatch, db) is None
+
+
+async def test_a_sqlite_error_in_the_liveness_check_never_serves_the_vault_copy(monkeypatch, tmp_path, caplog):
+    import logging
+
+    with caplog.at_level(logging.WARNING):
+        out = await _load_with_vault_copy(monkeypatch, str(tmp_path / "no-such-dir" / "legacy.db"))
+    assert out is None and "Legacy liveness check failed" in caplog.text and "vault-copy" not in caplog.text
+
+
+async def test_an_expiry_in_z_form_is_compared_as_a_time_not_a_string(monkeypatch, tmp_path):
+    assert await _load_with_vault_copy(monkeypatch, _legacy_db(tmp_path, expires_at="2000-01-01T00:00:00Z")) is None
+    assert await _load_with_vault_copy(monkeypatch, _legacy_db(tmp_path, expires_at="2999-01-01T00:00:00Z")) == {
+        "created_by": "u1",
+        "value": "vault-copy",
+    }

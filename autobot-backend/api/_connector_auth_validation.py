@@ -14,7 +14,7 @@ from autobot_shared.auth import validate_config_against_schema
 from knowledge.connectors.credential_store import get_credential_store
 from knowledge.connectors.registry import ConnectorRegistry
 from knowledge.schemas.connectors import CreateConnectorRequest
-from services.connector_credential_scan import credential_names_for, sensitive_fields_for
+from services.connector_credential_scan import credential_names_for, is_credential_name, sensitive_fields_for
 
 
 def validated_connector_auth(request: CreateConnectorRequest) -> tuple[Any, Any, str | None]:
@@ -51,7 +51,7 @@ def _auth_cls(connector_type: str) -> type | None:
 def _without_names(value: Any, names: frozenset) -> Any:
     """*value* with every key in *names* dropped at any depth (nested dicts and lists included)."""
     if isinstance(value, dict):
-        return {k: _without_names(v, names) for k, v in value.items() if k not in names}
+        return {k: _without_names(v, names) for k, v in value.items() if not is_credential_name(k, names)}
     if isinstance(value, list):
         return [_without_names(v, names) for v in value]
     return value
@@ -70,7 +70,7 @@ def served_config(cfg: Any) -> dict:
 def _held_credentials(cfg: Any) -> dict:
     """The credential values (any known name, top level) the stored record still holds in clear text."""
     names = credential_names_for(cfg.connector_type)
-    return {k: v for k, v in (cfg.config or {}).items() if k in names and v not in (None, "")}
+    return {k: v for k, v in (cfg.config or {}).items() if is_credential_name(k, names) and v not in (None, "")}
 
 
 async def _save_credentials(cfg: Any, auth_cls: type, new_creds: dict, owner_id: str) -> None:
@@ -99,7 +99,7 @@ async def apply_credential_update(cfg: Any, request: Any) -> None:
         return
     names = credential_names_for(cfg.connector_type)
     new_creds = {k: v for k, v in request.config.items() if k in sensitive and str(v or "").strip()}
-    rest = {k: v for k, v in request.config.items() if k not in names}
+    rest = {k: v for k, v in request.config.items() if not is_credential_name(k, names)}
     owner_id = cfg.owner_id or "system"
     if new_creds:
         errors = validate_config_against_schema(auth_cls, {**rest, **new_creds})

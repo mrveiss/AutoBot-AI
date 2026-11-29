@@ -83,13 +83,29 @@ LEGACY_CREDENTIAL_NAMES: frozenset[str] = frozenset(
         "refresh_token",
         "private_token",
         "connection_string",
+        "api_token",
+        "secret_key",
+        "authorization",
+        "bearer_token",
+        "passwd",
+        "private_key",
+        "client_key",
     }
 )
 
 
 def credential_names_for(connector_type: str) -> frozenset[str]:
-    """Every field name that may hold a credential for *connector_type*: its schema's plus the legacy names."""
-    return (sensitive_fields_for(connector_type) or frozenset()) | LEGACY_CREDENTIAL_NAMES
+    """Lowercased field names that may hold a credential for *connector_type*: its schema's plus the legacy names.
+
+    Match a record key with :func:`is_credential_name`; the comparison is case-insensitive.
+    """
+    schema = sensitive_fields_for(connector_type) or frozenset()
+    return frozenset(name.lower() for name in schema) | LEGACY_CREDENTIAL_NAMES
+
+
+def is_credential_name(key: Any, names: frozenset[str]) -> bool:
+    """True when *key* names a credential in *names* (from :func:`credential_names_for`), ignoring case."""
+    return isinstance(key, str) and key.lower() in names
 
 
 def held_fields(record: dict[str, Any], sensitive: frozenset[str]) -> tuple[str, ...]:
