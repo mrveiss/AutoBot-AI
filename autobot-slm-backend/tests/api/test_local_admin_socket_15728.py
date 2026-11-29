@@ -50,9 +50,10 @@ def _load_local_admin_socket():
     """Load services.local_admin_socket by path (#15728).
 
     When ``services`` is absent, ``autobot-slm-backend/conftest.py`` builds a
-    hollow ``ModuleType`` package for it, and ``tests/services/conftest.py``
-    swaps in its own; this file must not depend on collection order to get
-    the REAL module.
+    hollow ``ModuleType`` package for it; ``tests/services/conftest.py``
+    replaces a non-package ``services`` entry with its own hollow package and
+    keeps an existing package. This file must not depend on collection order
+    to get the REAL module.
     Tests below patch it with ``patch.object`` on the loaded module, never by
     the dotted string ``"services.local_admin_socket.X"``: that resolves via
     ``getattr(services, "local_admin_socket")``, and the ``services`` package
