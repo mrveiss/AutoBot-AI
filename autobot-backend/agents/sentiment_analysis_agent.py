@@ -13,6 +13,7 @@ from typing import Any, Dict, List
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import lazy_singleton
 from constants.threshold_constants import LLMDefaults
+from memory.session_binding import owned_session_id
 
 from .base_agent import AgentRequest
 from .base_modality_agent import BaseModalityAgent
@@ -92,7 +93,7 @@ class SentimentAnalysisAgent(BaseModalityAgent):
 
     async def _before_process(self, context: dict) -> dict:
         """Inject cached session sentiment history into context."""
-        session_id = context.get("session_id")
+        session_id = await owned_session_id(context)
         if session_id:
             history = await self.memory_manager.working_memory.get(session_id, "sentiment_history")
             if history:
@@ -103,7 +104,7 @@ class SentimentAnalysisAgent(BaseModalityAgent):
         """Persist the most recent sentiment label to working memory."""
         if not result:
             return
-        session_id = context.get("session_id")
+        session_id = await owned_session_id(context)
         if not session_id:
             return
         sentiment = result.get("response", "") if isinstance(result, dict) else ""

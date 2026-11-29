@@ -53,6 +53,9 @@ class AgentRequest:
     # inbound message's header, so a peer's request is never taken for this agent's own.
     originator: str | None = None
     chain: List[str] = field(default_factory=list)
+    # #16968: the verified user this request runs for, set only by an authenticated producer and
+    # never read from ``context`` (caller-supplied). None means no session-keyed memory is touched.
+    user_id: str | None = None
 
 
 @dataclass
