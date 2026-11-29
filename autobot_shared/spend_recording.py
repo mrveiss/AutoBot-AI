@@ -21,17 +21,28 @@ global flag would hide it behind the first.
 and its response is in hand; recording is best-effort with respect to the
 caller, as in ``record_response_usage``. The failure is logged with a traceback
 at error level, never swallowed.
+
+**A hung recorder never holds the caller (#20482).** The recording runs as a retained background task
+(``fire_and_forget``) and the caller waits for it at most ``SPEND_RECORD_TIMEOUT_SECONDS`` (the same registered bound
+the stream path uses). Past it the overrun is logged and the caller proceeds; the task keeps running, so a merely slow
+recorder still records and a failing one is logged with its traceback.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any, Awaitable, Callable, Dict
 
+from autobot_shared.async_compat import fire_and_forget
+from autobot_shared.env_utils import env_registered
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once, reset_log_once
 
 logger = get_logger(__name__)
+
+#: Seconds a caller waits for its spend to be recorded; the recording itself is not cancelled past it.
+SPEND_RECORD_TIMEOUT_SECONDS: float = env_registered("AUTOBOT_LLM_SPEND_RECORD_TIMEOUT_SECONDS")
 
 #: ``hook(response, *, endpoint, metadata)`` -- records one finished call's usage.
 SpendRecorder = Callable[..., Awaitable[None]]
@@ -71,6 +82,19 @@ async def report_spend(response: Any, *, site: str, metadata: Dict[str, Any] | N
             site,
         )
         return
+    task = fire_and_forget(_record(recorder, response, site, metadata), name=f"spend-record-{site}")
+    try:
+        await asyncio.wait_for(asyncio.shield(task), timeout=SPEND_RECORD_TIMEOUT_SECONDS)
+    except TimeoutError:
+        logger.warning(
+            "Spend recorder for %s still running after %.1fs; the caller proceeds, the recording continues (#20482)",
+            site,
+            SPEND_RECORD_TIMEOUT_SECONDS,
+        )
+
+
+async def _record(recorder: SpendRecorder, response: Any, site: str, metadata: Dict[str, Any] | None) -> None:
+    """Run the recorder; a failure is logged with its traceback, never raised."""
     try:
         await recorder(response, endpoint=site, metadata=metadata)
     except Exception:

@@ -4,6 +4,7 @@
 # Author: mrveiss
 """The spend-recording hook: delivers, warns once per site when unset, never loses the answer (#19650)."""
 
+import asyncio
 import logging
 
 import pytest
@@ -65,3 +66,37 @@ async def test_registration_toggles_the_registered_flag():
 
     hook.register_spend_recorder(recorder)
     assert hook.spend_recorder_registered() is True
+
+
+@pytest.mark.asyncio
+async def test_a_hung_recorder_cannot_hold_the_caller_past_the_bound(caplog, monkeypatch):
+    """#20482: the caller returns after the bound and the overrun is logged."""
+    monkeypatch.setattr(hook, "SPEND_RECORD_TIMEOUT_SECONDS", 0.05)
+    release = asyncio.Event()
+
+    async def hung(response, *, endpoint, metadata):
+        await release.wait()
+
+    hook.register_spend_recorder(hung)
+    with caplog.at_level(logging.WARNING, logger=hook.logger.name):
+        await asyncio.wait_for(hook.report_spend("r", site="site_a"), timeout=2)
+    assert any("still running" in r.getMessage() for r in caplog.records)
+    release.set()
+    await asyncio.sleep(0)
+
+
+@pytest.mark.asyncio
+async def test_a_slow_recorder_still_records_after_the_caller_moved_on(monkeypatch):
+    """#20482: the bound ends the wait, not the recording."""
+    monkeypatch.setattr(hook, "SPEND_RECORD_TIMEOUT_SECONDS", 0.05)
+    recorded = []
+
+    async def slow(response, *, endpoint, metadata):
+        await asyncio.sleep(0.2)
+        recorded.append(response)
+
+    hook.register_spend_recorder(slow)
+    await hook.report_spend("resp", site="site_a")
+    assert recorded == []
+    await asyncio.sleep(0.4)
+    assert recorded == ["resp"]
