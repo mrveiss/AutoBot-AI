@@ -40,6 +40,7 @@ same way and no longer swallow a real config error.
 
 import logging
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -67,19 +68,33 @@ for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):  # the backend, and `
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+#: Hard ceiling for the average config access in test_config_performance (ms).
+_MAX_AVG_ACCESS_MS = 50.0
+#: The frontend's single config module (#17918; ``autobot-vue/src/config/environment.js`` is gone).
+_FRONTEND_CONFIG = Path("autobot-frontend/src/config/ssot-config.ts")
+#: Public accessors the rest of the frontend imports from that module.
+_FRONTEND_REQUIRED_EXPORTS = (
+    "getConfig",
+    "reloadConfig",
+    "getBackendUrl",
+    "getApiBase",
+    "getWebsocketUrl",
+    "getApiTimeout",
+)
+
 
 def test_config_imports():
     """Test that configuration imports work correctly"""
     logger.info("Testing configuration imports...")
 
-    try:
-        import config  # noqa: F401 - test imports work
+    # #17918: an ImportError now propagates and fails the test; it used to be
+    # caught and turned into ``return False``, which pytest reads as a pass.
+    import config
+    from autobot_shared.ssot_config import config as ssot_config
 
-        logger.info("   All configuration imports successful")
-        return True
-    except ImportError as e:
-        logger.error("   Configuration import failed: %s", e)
-        return False
+    assert config.config_manager is not None, "config.config_manager should be exported"
+    assert ssot_config is not None, "the SSOT config singleton should import"
+    logger.info("   All configuration imports successful")
 
 
 def test_config_values():
@@ -120,8 +135,6 @@ def test_config_values():
     logger.info("   VNC_PORT: %d", ssot_config.port.vnc)
     logger.info("   VNC_URL: %s", vnc_url)
 
-    return True
-
 
 def test_config_manager():
     """Test configuration manager functionality.
@@ -155,8 +168,6 @@ def test_config_manager():
     logger.info("   LLM config keys: %d", len(llm_config))
     logger.info("   Redis config keys: %d", len(redis_config))
 
-    return True
-
 
 def test_environment_overrides():
     """Test environment variable overrides work.
@@ -171,28 +182,27 @@ def test_environment_overrides():
     """
     logger.info("Testing environment variable overrides...")
 
+    from autobot_shared.ssot_config import config as ssot_config
     from autobot_shared.ssot_config import reload_config
 
-    test_value = "http://test-server:9999"
-    os.environ["AUTOBOT_API_BASE_URL"] = test_value
+    # #17918: this used the retired ``AUTOBOT_API_BASE_URL``, which the SSOT
+    # never read, so the override could not take effect and a warning-only
+    # branch hid that. The documented override is ``AUTOBOT_BACKEND_PORT``
+    # (``PortConfig.backend``), the same one validate_configuration.py drives.
+    test_port = 9999
+    original = os.environ.get("AUTOBOT_BACKEND_PORT")
+    os.environ["AUTOBOT_BACKEND_PORT"] = str(test_port)
     try:
-        # Reload configuration to pick up changes
         reload_config()
-
-        from autobot_shared.ssot_config import config as ssot_config
-
-        # Check if override worked
-        if ssot_config.backend_url == test_value:
-            logger.info("   Environment override successful: %s", ssot_config.backend_url)
-        else:
-            logger.warning(
-                "   Environment override partial: got %s, expected %s",
-                ssot_config.backend_url,
-                test_value,
-            )
-        return True
+        assert ssot_config.port.backend == test_port, (
+            f"AUTOBOT_BACKEND_PORT override not applied: got {ssot_config.port.backend}, " f"expected {test_port}"
+        )
+        logger.info("   Environment override successful: port.backend=%d", ssot_config.port.backend)
     finally:
-        os.environ.pop("AUTOBOT_API_BASE_URL", None)
+        if original is None:
+            os.environ.pop("AUTOBOT_BACKEND_PORT", None)
+        else:
+            os.environ["AUTOBOT_BACKEND_PORT"] = original
         reload_config()
 
 
@@ -225,8 +235,6 @@ def test_config_validation():
     else:
         logger.info("   No configuration issues found")
 
-    return True
-
 
 def test_config_performance():
     """Test configuration access performance.
@@ -251,52 +259,38 @@ def test_config_performance():
 
     avg_time_ms = (duration / 1000) * 1000
 
-    if avg_time_ms < 1.0:  # Less than 1ms average
-        logger.info("   Configuration access performance good: %.2fms avg", avg_time_ms)
+    # #17918: a warning-only branch could never fail. The bound is generous (50x
+    # the 1ms target) so it catches a real regression without flaking on a busy CI box.
+    assert avg_time_ms < _MAX_AVG_ACCESS_MS, f"config access too slow: {avg_time_ms:.2f}ms avg"
+    if avg_time_ms >= 1.0:
+        logger.warning("   Configuration access slower than the 1ms target: %.2fms avg", avg_time_ms)
     else:
-        logger.warning("   Configuration access slower than expected: %.2fms avg", avg_time_ms)
-
-    return True
+        logger.info("   Configuration access performance good: %.2fms avg", avg_time_ms)
 
 
 def test_frontend_config():
-    """Test frontend configuration file existence and validity"""
+    """The frontend's SSOT config module exists and exports its public accessors.
+
+    #17918: the old target, ``autobot-vue/src/config/environment.js``, was
+    replaced by ``autobot-frontend/src/config/ssot-config.ts``. That module has
+    no ``API_CONFIG``/``ENDPOINTS``/``validateApiConnection`` any more; the
+    contract callers rely on is the ``get*`` accessor set listed above.
+    """
     logger.info("Testing frontend configuration...")
 
-    try:
-        frontend_config_path = Path("autobot-vue/src/config/environment.js")
+    path = _REPO_ROOT / _FRONTEND_CONFIG
+    assert path.is_file(), f"Frontend config file not found: {_FRONTEND_CONFIG}"
+    content = path.read_text(encoding="utf-8")
 
-        if not frontend_config_path.exists():
-            logger.error("   Frontend config file not found: %s", frontend_config_path)
-            return False
+    missing = [
+        name
+        for name in _FRONTEND_REQUIRED_EXPORTS
+        if not re.search(rf"^export (?:async )?function {name}\b", content, re.MULTILINE)
+    ]
+    assert not missing, f"Frontend config missing exports: {missing}"
+    assert re.search(r"^export default ", content, re.MULTILINE), "missing default export"
 
-        # Read and validate frontend config content
-        content = frontend_config_path.read_text()
-
-        required_exports = [
-            "API_CONFIG",
-            "ENDPOINTS",
-            "getApiUrl",
-            "getWsUrl",
-            "validateApiConnection",
-        ]
-
-        missing_exports = []
-        for export in required_exports:
-            if export not in content:
-                missing_exports.append(export)
-
-        if missing_exports:
-            logger.error("   Frontend config missing exports: %s", missing_exports)
-            return False
-
-        logger.info("   Frontend config file exists and has required exports")
-        logger.info("   Config file size: %d characters", len(content))
-
-        return True
-    except Exception as e:
-        logger.error("   Frontend configuration test failed: %s", e)
-        return False
+    logger.info("   Frontend config exists and exports %d accessors", len(_FRONTEND_REQUIRED_EXPORTS))
 
 
 def main():
@@ -321,12 +315,11 @@ def main():
     for test_name, test_func in tests:
         logger.info("Running: %s", test_name)
         try:
-            success = test_func()
-            results.append((test_name, success))
-            if success:
-                passed += 1
+            test_func()  # a test fails by raising (#17918); it returns nothing
+            results.append((test_name, True))
+            passed += 1
         except Exception as e:
-            logger.error("   Test crashed: %s", e)
+            logger.error("   Test failed: %s", e)
             results.append((test_name, False))
 
     # Print summary

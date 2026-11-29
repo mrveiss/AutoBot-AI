@@ -149,7 +149,10 @@ _KNOWN_OFFENDERS = {
     # to its proper form here.
     # 118 -> 110 with #19247 (redis slice 2): operator scripts moved onto the canonical client,
     # measured by the guard (actual 110). A shrink, not a re-measurement.
-    "autobot-infrastructure": (110, 250),
+    # 110 -> 102 with #17918: shared/scripts/test_configuration.py's four bool-returning
+    # tests (test_config_imports 2, test_environment_overrides 1, test_config_performance 1,
+    # test_frontend_config 4 = 8 counted returns) now assert and return nothing. A shrink.
+    "autobot-infrastructure": (102, 250),
     "autobot-npu-worker": (7, 150),
 }
 
