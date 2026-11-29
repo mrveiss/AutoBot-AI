@@ -28,6 +28,7 @@ from autobot_shared.coordination.run_progress import record_progress
 from autobot_shared.logging_manager import get_logger
 from constants import CircuitBreakerDefaults
 
+from .admission import AdmissionGate
 from .cross_worker_rate_limiter import get_llm_rate_limiter
 from .models import LLMRequest, LLMResponse, LLMSettings
 from .observability import registry as obs_registry
@@ -133,7 +134,7 @@ class BaseProvider(ABC):
         max_concurrent = self.settings.get("max_concurrent_requests")
         if max_concurrent is None:
             max_concurrent = LLMSettings().max_concurrent_requests
-        self._concurrency_semaphore = asyncio.Semaphore(max_concurrent)
+        self._admission = AdmissionGate(max_concurrent)
         logger.debug("Initialized %s provider (auth=%s)", self.provider_name, type(self._auth_strategy).__name__)
 
     async def chat_completion(self, request: LLMRequest) -> LLMResponse:
@@ -201,7 +202,7 @@ class BaseProvider(ABC):
         """
         try:
             # GH#16527: bound in-flight requests per provider before the rate-limit token.
-            async with self._concurrency_semaphore:
+            async with self._admission.slot(request.priority):
                 # Issue #8170: cross-worker Redis token; allow-all when Redis is unavailable.
                 async with get_llm_rate_limiter().acquire(provider_key):
                     start = time.monotonic()

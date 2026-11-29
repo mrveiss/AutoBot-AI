@@ -17,6 +17,7 @@ from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from knowledge.pipeline.models.entity import Entity
+from llm_shared.admission import Priority
 
 logger = get_logger(__name__)
 
@@ -252,6 +253,7 @@ async def batched_chunk_extract(
             llm_type=llm_type,
             structured_output=True,
             max_tokens=batch_max_tokens,
+            priority=Priority.BACKGROUND,
         )
         by_index = parse_indexed_batch_response(response.content, len(chunks))
     except Exception as exc:
