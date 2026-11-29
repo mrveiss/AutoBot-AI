@@ -18,7 +18,7 @@ from typing import AsyncIterator, List
 
 from autobot_shared.eventually import eventually
 
-from .admission import Priority
+from .admission import AdmissionPriority
 from .base_provider import BaseProvider
 from .models import LLMRequest, LLMResponse, LLMSettings
 
@@ -112,7 +112,7 @@ class TestPriorityAdmission:
         """#21917: at cap 2 one background call runs, a second background call waits
         (the last slot is reserved) and an interactive call is admitted."""
         provider = _GatedProvider("cctest-priority", settings={"max_concurrent_requests": 2})
-        bg = LLMRequest(messages=[{"role": "user", "content": "bg"}], priority=Priority.BACKGROUND)
+        bg = LLMRequest(messages=[{"role": "user", "content": "bg"}], priority=AdmissionPriority.BACKGROUND)
 
         first = asyncio.create_task(provider.chat_completion(bg))
         await eventually(lambda: provider.in_flight == 1)

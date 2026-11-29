@@ -8,7 +8,7 @@ The last ``reserved`` slots are held back from non-interactive classes, so a
 background job can never take the slot an interactive turn needs.
 
 This module imports nothing from ``models`` so ``LLMRequest`` can carry the
-:class:`Priority` enum without an import cycle.
+:class:`AdmissionPriority` enum without an import cycle.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ BACKGROUND_RESERVED_SLOTS: int = int(os.environ.get("LLM_BACKGROUND_RESERVED_SLO
 BACKGROUND_ADMISSION_TIMEOUT_S: float = float(os.environ.get("LLM_BACKGROUND_ADMISSION_TIMEOUT_S", "300"))
 
 
-class Priority(IntEnum):
+class AdmissionPriority(IntEnum):
     """Admission classes, lower value admitted first.  The default is INTERACTIVE."""
 
     INTERACTIVE = 0  # chat turns and tool approval: a user is waiting
@@ -56,7 +56,7 @@ class AdmissionGate:
         return self.limit - self._in_flight
 
     def _admissible(self, priority: int) -> bool:
-        cap = self.limit if priority <= Priority.INTERACTIVE else self.limit - self.reserved
+        cap = self.limit if priority <= AdmissionPriority.INTERACTIVE else self.limit - self.reserved
         return self._in_flight < cap
 
     def _dispatch(self) -> None:
@@ -72,7 +72,7 @@ class AdmissionGate:
             else:
                 return
 
-    async def acquire(self, priority: int = Priority.INTERACTIVE, timeout: float | None = None) -> None:
+    async def acquire(self, priority: int = AdmissionPriority.INTERACTIVE, timeout: float | None = None) -> None:
         """Wait for a slot.  Cancellation or timeout while queued leaves no slot held."""
         fut: asyncio.Future = asyncio.get_running_loop().create_future()
         heapq.heappush(self._waiters, (int(priority), next(self._seq), fut))
@@ -98,9 +98,9 @@ class AdmissionGate:
         self._dispatch()
 
     @asynccontextmanager
-    async def slot(self, priority: int = Priority.INTERACTIVE) -> AsyncIterator[None]:
+    async def slot(self, priority: int = AdmissionPriority.INTERACTIVE) -> AsyncIterator[None]:
         """Hold a slot for the body; non-interactive waits are time-bounded."""
-        bounded = priority > Priority.INTERACTIVE and BACKGROUND_ADMISSION_TIMEOUT_S > 0
+        bounded = priority > AdmissionPriority.INTERACTIVE and BACKGROUND_ADMISSION_TIMEOUT_S > 0
         await self.acquire(priority, BACKGROUND_ADMISSION_TIMEOUT_S if bounded else None)
         try:
             yield
@@ -108,4 +108,4 @@ class AdmissionGate:
             self.release()
 
 
-__all__ = ["AdmissionGate", "AdmissionTimeout", "Priority"]
+__all__ = ["AdmissionGate", "AdmissionTimeout", "AdmissionPriority"]

@@ -26,7 +26,7 @@ from knowledge.pipeline.models.chunk import ProcessedChunk
 from knowledge.pipeline.models.entity import Entity
 from knowledge.pipeline.models.event import EventType, TemporalEvent, TemporalType
 from knowledge.pipeline.registry import TaskRegistry
-from llm_shared.admission import Priority
+from llm_shared.admission import AdmissionPriority
 from llm_shared.types import LLMType
 from services.llm_service import get_llm_service
 
@@ -165,7 +165,7 @@ class EventExtractor(BaseCognifier):
                 [{"role": "user", "content": prompt}],
                 llm_type=LLMType.EXTRACTION,
                 structured_output=True,
-                priority=Priority.BACKGROUND,
+                priority=AdmissionPriority.BACKGROUND,
             )
         except Exception as e:
             logger.error("Event extraction LLM call failed (transient): %s", e)

@@ -26,7 +26,7 @@ from knowledge.pipeline.cognifiers.llm_utils import (
 from knowledge.pipeline.models.chunk import ProcessedChunk
 from knowledge.pipeline.models.fact import FactType, PipelineAtomicFact
 from knowledge.pipeline.registry import TaskRegistry
-from llm_shared.admission import Priority
+from llm_shared.admission import AdmissionPriority
 from llm_shared.types import LLMType
 from services.llm_service import get_llm_service
 
@@ -292,7 +292,7 @@ class FactExtractor(BaseCognifier):
                 [{"role": "user", "content": prompt}],
                 llm_type=LLMType.EXTRACTION,
                 structured_output=True,
-                priority=Priority.BACKGROUND,
+                priority=AdmissionPriority.BACKGROUND,
             )
         except Exception as e:
             logger.error("Fact extraction LLM call failed (transient) for chunk %s: %s", chunk.id, e)

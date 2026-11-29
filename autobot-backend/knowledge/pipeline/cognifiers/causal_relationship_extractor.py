@@ -26,7 +26,7 @@ from knowledge.pipeline.cognifiers.llm_utils import (
 from knowledge.pipeline.models.causal_edge import CausalEdge, EffectType
 from knowledge.pipeline.models.chunk import ProcessedChunk
 from knowledge.pipeline.registry import TaskRegistry
-from llm_shared.admission import Priority
+from llm_shared.admission import AdmissionPriority
 from llm_shared.types import LLMType
 from services.llm_service import get_llm_service
 
@@ -358,7 +358,7 @@ class CausalRelationshipExtractor(BaseCognifier):
                 [{"role": "user", "content": prompt}],
                 llm_type=LLMType.EXTRACTION,
                 structured_output=True,
-                priority=Priority.BACKGROUND,
+                priority=AdmissionPriority.BACKGROUND,
             )
             # #10645: parse strictly so malformed JSON surfaces as an error
             # rather than being silently coerced; a bad response for one chunk

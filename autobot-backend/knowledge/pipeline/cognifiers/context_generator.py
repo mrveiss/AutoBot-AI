@@ -17,7 +17,7 @@ from autobot_shared.ssot_config import config
 from autobot_shared.time_utils import now_utc
 from knowledge.pipeline.base import BaseCognifier, PipelineContext
 from knowledge.pipeline.registry import TaskRegistry
-from llm_shared.admission import Priority
+from llm_shared.admission import AdmissionPriority
 from llm_shared.types import LLMType
 from services.llm_service import get_llm_service
 
@@ -93,7 +93,7 @@ class ContextGeneratorCognifier(BaseCognifier):
         prompt = _SUMMARY_PROMPT.format(doc_text=doc_text[:_DOC_TEXT_LIMIT])
         try:
             response = await self.llm.chat(
-                [{"role": "user", "content": prompt}], llm_type=LLMType.ANALYSIS, priority=Priority.BACKGROUND
+                [{"role": "user", "content": prompt}], llm_type=LLMType.ANALYSIS, priority=AdmissionPriority.BACKGROUND
             )
             return response.content.strip()
         except Exception as e:  # noqa: BLE001
@@ -117,7 +117,7 @@ class ContextGeneratorCognifier(BaseCognifier):
         prompt = _CHUNK_PROMPT.format(doc_summary=doc_summary, chunk_text=chunk_text)
         try:
             response = await self.llm.chat(
-                [{"role": "user", "content": prompt}], llm_type=LLMType.ANALYSIS, priority=Priority.BACKGROUND
+                [{"role": "user", "content": prompt}], llm_type=LLMType.ANALYSIS, priority=AdmissionPriority.BACKGROUND
             )
             return response.content.strip()
         except Exception as e:  # noqa: BLE001

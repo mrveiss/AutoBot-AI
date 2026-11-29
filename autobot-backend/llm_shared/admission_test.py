@@ -14,11 +14,11 @@ import asyncio
 
 import pytest
 
-from .admission import AdmissionGate, AdmissionTimeout, Priority
+from .admission import AdmissionGate, AdmissionPriority, AdmissionTimeout
 from .models import LLMRequest
 
-BG = Priority.BACKGROUND
-UI = Priority.INTERACTIVE
+BG = AdmissionPriority.BACKGROUND
+UI = AdmissionPriority.INTERACTIVE
 
 
 async def _settle() -> None:
@@ -28,8 +28,8 @@ async def _settle() -> None:
 
 def test_default_priority_is_interactive_for_existing_callers():
     """#21917: a caller that sets nothing keeps today's behaviour."""
-    assert LLMRequest(messages=[]).priority is Priority.INTERACTIVE
-    assert Priority.INTERACTIVE < Priority.BACKGROUND
+    assert LLMRequest(messages=[]).priority is AdmissionPriority.INTERACTIVE
+    assert AdmissionPriority.INTERACTIVE < AdmissionPriority.BACKGROUND
 
 
 async def test_interactive_admitted_while_background_saturates():
@@ -61,7 +61,7 @@ async def test_priority_then_arrival_order():
     await gate.acquire(UI)
     order: list[str] = []
 
-    async def take(name: str, priority: Priority) -> None:
+    async def take(name: str, priority: AdmissionPriority) -> None:
         await gate.acquire(priority)
         order.append(name)
         gate.release()
