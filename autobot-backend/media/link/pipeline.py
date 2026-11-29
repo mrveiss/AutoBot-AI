@@ -219,19 +219,24 @@ class LinkPipeline(BasePipeline):
 
         jina_url = f"{_JINA_BASE_URL}{url}"
         try:
-            # Server-chosen SSOT host (the page URL rides in the path): EGRESS_POLICY, no redirects (#21850).
-            await assert_egress_policy(jina_url)
-            async with _get_jina_session() as session:
-                async with session.get(jina_url, allow_redirects=False, timeout=_JINA_TIMEOUT) as response:
-                    if response.status == 200:
-                        text = await response.text(encoding="utf-8", errors="replace")
-                        _record_jina_success()
-                        return text
-                    # Non-200 counts as a failure for circuit-breaker purposes.
-                    _record_jina_failure()
+            return await self._jina_get_text(jina_url)
         except Exception as exc:
             logger.debug("Jina Reader fast-path failed for %s: %s", url, exc)
             _record_jina_failure()
+        return None
+
+    async def _jina_get_text(self, jina_url: str) -> str | None:
+        """GET the reader URL; record breaker success/failure, return text on HTTP 200."""
+        # Server-chosen SSOT host (the page URL rides in the path): EGRESS_POLICY, no redirects (#21850).
+        await assert_egress_policy(jina_url)
+        async with _get_jina_session() as session:
+            async with session.get(jina_url, allow_redirects=False, timeout=_JINA_TIMEOUT) as response:
+                if response.status == 200:
+                    text = await response.text(encoding="utf-8", errors="replace")
+                    _record_jina_success()
+                    return text
+                # Non-200 counts as a failure for circuit-breaker purposes.
+                _record_jina_failure()
         return None
 
     def _jina_result(self, url: str, content: str, metadata: Dict) -> Dict[str, Any]:

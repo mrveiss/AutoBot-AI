@@ -9,7 +9,9 @@ metadata:
 tools:
   - name: reader-service
     type: web_content_extractor
-    purpose: Extract clean markdown from a URL through the gated web_fetch tool (a third-party reader fast path is an admin opt-in, off by default)
+    purpose: >-
+      Extract clean markdown from a URL through the gated web_fetch tool
+      (a third-party reader fast path is an admin opt-in, off by default)
     installation:
       system: No installation required — use the web_fetch tool, never a direct curl to a reader service
     usage:
@@ -20,11 +22,17 @@ tools:
         expected_output: "Clean markdown version of the article without ads/nav"
     troubleshooting:
       - problem: "Content truncated"
-        solution: "Some pages with heavy JavaScript may not render fully; the tool falls back to the headless browser, or try wget or httpx"
+        solution: >-
+          Some pages with heavy JavaScript may not render fully; the tool
+          falls back to the headless browser, or try wget or httpx
     related_tools: ["wget", "httpx", "curl"]
     performance_notes:
-      - "Third-party fast paths send every URL to an outside service, so they are an admin opt-in (web research settings), off by default"
-      - "Never call a reader or search service directly with curl; the web_fetch tool honours the opt-in and the egress policy"
+      - >-
+        Third-party fast paths send every URL to an outside service, so they
+        are an admin opt-in (web research settings), off by default
+      - >-
+        Never call a reader or search service directly with curl; the
+        web_fetch tool honours the opt-in and the egress policy
 
   - name: wget
     type: web_downloader

@@ -331,9 +331,14 @@ onMounted(refreshAll)
             data-test="third-party-switch"
             @change="onEgressSwitch"
           />
-          <span class="text-sm font-medium text-autobot-text-primary">{{ $t('settings.admin.webResearchSettings.thirdPartyLabel') }}</span>
+          <span class="text-sm font-medium text-autobot-text-primary">{{
+            $t('settings.admin.webResearchSettings.thirdPartyLabel')
+          }}</span>
         </div>
-        <p class="text-xs text-autobot-text-secondary mt-1" data-test="third-party-help">{{ $t('settings.admin.webResearchSettings.thirdPartyHelp') }}</p>
+        <p
+          class="text-xs text-autobot-text-secondary mt-1"
+          data-test="third-party-help"
+        >{{ $t('settings.admin.webResearchSettings.thirdPartyHelp') }}</p>
       </div>
 
       <div class="flex items-center gap-3 pt-4 border-t border-autobot-border">
@@ -353,10 +358,22 @@ onMounted(refreshAll)
       :close-label="$t('settings.admin.webResearchSettings.dismiss')"
       @close="confirmingEgress = false"
     >
-      <p class="text-autobot-text-secondary mb-6">{{ $t('settings.admin.webResearchSettings.thirdPartyConfirmBody') }}</p>
+      <p class="text-autobot-text-secondary mb-6">{{
+        $t('settings.admin.webResearchSettings.thirdPartyConfirmBody')
+      }}</p>
       <template #actions>
-        <button type="button" data-test="third-party-cancel" class="px-4 py-2 bg-autobot-bg-tertiary text-autobot-text-secondary rounded-lg hover:bg-autobot-bg-active" @click="confirmingEgress = false">{{ $t('settings.admin.webResearchSettings.thirdPartyCancel') }}</button>
-        <button type="button" data-test="third-party-confirm" class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover" @click="setEgress(true)">{{ $t('settings.admin.webResearchSettings.thirdPartyConfirmAction') }}</button>
+        <button
+          type="button"
+          data-test="third-party-cancel"
+          class="px-4 py-2 bg-autobot-bg-tertiary text-autobot-text-secondary rounded-lg hover:bg-autobot-bg-active"
+          @click="confirmingEgress = false"
+        >{{ $t('settings.admin.webResearchSettings.thirdPartyCancel') }}</button>
+        <button
+          type="button"
+          data-test="third-party-confirm"
+          class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover"
+          @click="setEgress(true)"
+        >{{ $t('settings.admin.webResearchSettings.thirdPartyConfirmAction') }}</button>
       </template>
     </BaseModal>
   </div>

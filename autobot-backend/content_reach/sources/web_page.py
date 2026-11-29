@@ -132,6 +132,23 @@ class JinaReaderBackend(ContentBackend):
         """True only when a user opted in to the third-party fast paths (#21850)."""
         return web_research_config.third_party_fast_paths_enabled()
 
+    @staticmethod
+    def _checked_text(response: httpx.Response, page_url: str) -> str:
+        """Return the stripped body; raise BackendError on non-200 or empty body."""
+        if response.status_code != 200:
+            logger.debug(
+                "JinaReaderBackend: HTTP %s for %r",
+                response.status_code,
+                page_url,
+            )
+            raise BackendError(f"JinaReaderBackend: HTTP {response.status_code} for {page_url!r}")
+
+        text = response.text.strip()
+        if not text:
+            logger.debug("JinaReaderBackend: empty response for %r", page_url)
+            raise BackendError(f"JinaReaderBackend: empty response for {page_url!r}")
+        return text
+
     async def fetch(self, request: ContentRequest) -> ContentReachResult:
         """GET <reader base><url>; raise BackendError when not opted in, on non-200 or on empty body."""
         if not web_research_config.third_party_fast_paths_enabled():
@@ -150,18 +167,7 @@ class JinaReaderBackend(ContentBackend):
         except SSRFError as exc:
             raise BackendError(f"JinaReaderBackend: blocked by SSRF guard at connect time: {exc}") from exc
 
-        if response.status_code != 200:
-            logger.debug(
-                "JinaReaderBackend: HTTP %s for %r",
-                response.status_code,
-                request.url,
-            )
-            raise BackendError(f"JinaReaderBackend: HTTP {response.status_code} for {request.url!r}")
-
-        text = response.text.strip()
-        if not text:
-            logger.debug("JinaReaderBackend: empty response for %r", request.url)
-            raise BackendError(f"JinaReaderBackend: empty response for {request.url!r}")
+        text = self._checked_text(response, request.url)
 
         return ContentReachResult(
             success=True,

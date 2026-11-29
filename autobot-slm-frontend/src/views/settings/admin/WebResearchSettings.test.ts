@@ -191,7 +191,12 @@ describe('WebResearchSettings (SLM, #19217)', () => {
 
   describe('third-party fast paths toggle', () => {
     const body = (sel: string) => document.body.querySelector(sel) as HTMLElement | null
-    const putResult = (on: boolean) => ({ status: 'success', message: 'ok', settings: { ...SETTINGS, third_party_fast_paths_enabled: on }, timestamp: 't' })
+    const putResult = (on: boolean) => ({
+  status: 'success',
+  message: 'ok',
+  settings: { ...SETTINGS, third_party_fast_paths_enabled: on },
+  timestamp: 't',
+})
 
     it('renders off by default from the GET, with help text that names the egress', async () => {
       const wrapper = await mountView()
