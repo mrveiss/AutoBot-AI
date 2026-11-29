@@ -56,8 +56,6 @@ class SkillGenerator:
 
         Returns dict with keys: name, skill_md, skill_py, manifest, gap_description.
         """
-        import json
-
         prompt = (
             f"Generate a skill package for this capability: {gap_description}\n\n"
             "Return ONLY a JSON object with keys 'skill_md' and 'skill_py'. No prose."
@@ -71,12 +69,7 @@ class SkillGenerator:
         )
         if response_failed(response, what="SkillGenerator.generate"):
             raise ValueError(f"LLM call failed: {response.error}")
-        try:
-            result = json.loads(response.content)
-        except json.JSONDecodeError as e:
-            raise ValueError(f"LLM returned invalid JSON: {e}\nResponse: {response.content[:500]}") from e
-        if not isinstance(result, dict) or "skill_md" not in result or "skill_py" not in result:
-            raise ValueError(f"LLM response missing required keys: {list(result.keys())}")
+        result = self._parse_skill_response(response.content)
         manifest = parse_frontmatter_mapping(result["skill_md"])
         return {
             "name": manifest.get("name", "generated-skill"),
@@ -85,6 +78,19 @@ class SkillGenerator:
             "manifest": manifest,
             "gap_description": gap_description,
         }
+
+    @staticmethod
+    def _parse_skill_response(content: str) -> Dict[str, Any]:
+        """Parse the LLM JSON reply; raise ValueError when invalid or missing keys."""
+        import json
+
+        try:
+            result = json.loads(content)
+        except json.JSONDecodeError as e:
+            raise ValueError(f"LLM returned invalid JSON: {e}\nResponse: {content[:500]}") from e
+        if not isinstance(result, dict) or "skill_md" not in result or "skill_py" not in result:
+            raise ValueError(f"LLM response missing required keys: {list(result.keys())}")
+        return result
 
     @staticmethod
     def _get_default_llm() -> Any:

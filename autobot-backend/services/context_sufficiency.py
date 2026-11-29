@@ -330,12 +330,10 @@ async def _llm_evaluate(
         from services.llm_service import get_llm_service
 
         llm = get_llm_service()
-        messages = _build_sufficiency_messages(query, context)
-
         start = time.monotonic()
         response = await asyncio.wait_for(
             llm.chat(
-                messages=messages,
+                messages=_build_sufficiency_messages(query, context),
                 llm_type=LLMType.TASK,
                 max_tokens=5,
                 temperature=0.0,

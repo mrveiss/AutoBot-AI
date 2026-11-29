@@ -274,34 +274,30 @@ Format as JSON array of objects with fields: claim_text, subject, predicate, obj
                 max_tokens=1024,
                 structured_output=True,  # #10599 §3.4: prevent silent JSON drops
             )
-
             if response_failed(response_obj, what="claim extraction"):
                 return []
-
-            # Parse JSON response — structured_output=True asks the provider for
-            # valid JSON; the fence-stripping fallback in _extract_json_object
-            # covers providers that ignore the flag (#10672).
-            import json
-
-            from judges import _extract_json_object
-
-            try:
-                claims_data = _extract_json_object(response_obj.content)
-            except json.JSONDecodeError:
-                logger.warning("Failed to parse claim extraction JSON")
-                claims_data = []
-
-            claims = []
-            for item in claims_data:
-                claim = self._build_claim(item)
-                if claim is not None:
-                    claims.append(claim)
-
-            return claims
-
+            return self._parse_claims(response_obj.content)
         except Exception as e:
             logger.error("Error extracting claims: %s", e)
             return []
+
+    def _parse_claims(self, content: str) -> List[Claim]:
+        """Parse the extraction response into Claim objects; unparsable JSON yields none."""
+        # Parse JSON response — structured_output=True asks the provider for
+        # valid JSON; the fence-stripping fallback in _extract_json_object
+        # covers providers that ignore the flag (#10672).
+        import json
+
+        from judges import _extract_json_object
+
+        try:
+            claims_data = _extract_json_object(content)
+        except json.JSONDecodeError:
+            logger.warning("Failed to parse claim extraction JSON")
+            claims_data = []
+
+        built = (self._build_claim(item) for item in claims_data)
+        return [claim for claim in built if claim is not None]
 
     @staticmethod
     def _build_claim(item) -> "Claim | None":

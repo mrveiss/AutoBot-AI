@@ -181,12 +181,7 @@ class AcSuggester:
             from llm_shared.types import LLMType
             from services.llm_service import get_llm_service
 
-            user_msg = _USER_PROMPT_TEMPLATE.format(
-                title=title,
-                description=description or "(no description)",
-                policies=_format_chunks(policies) or "(none available)",
-                past_items=_format_chunks(past_items) or "(none available)",
-            )
+            user_msg = _build_user_message(title, description, policies, past_items)
             svc = get_llm_service()
             response = await svc.chat(
                 messages=[
@@ -243,6 +238,20 @@ def _zip_results(results: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 def _format_chunks(chunks: List[Dict[str, Any]]) -> str:
     return "\n\n".join(c["document"] for c in chunks if c.get("document"))
+
+
+def _build_user_message(
+    title: str,
+    description: str,
+    policies: List[Dict[str, Any]],
+    past_items: List[Dict[str, Any]],
+) -> str:
+    return _USER_PROMPT_TEMPLATE.format(
+        title=title,
+        description=description or "(no description)",
+        policies=_format_chunks(policies) or "(none available)",
+        past_items=_format_chunks(past_items) or "(none available)",
+    )
 
 
 def _parse_bullet_list(raw: str) -> List[str]:

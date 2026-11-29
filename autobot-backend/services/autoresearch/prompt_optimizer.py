@@ -223,16 +223,8 @@ class PromptOptimizer(AsyncRedisClientMixin):
         # Capture pre-cancel state before starting (caller may have called cancel())
         pre_cancelled = self._cancel_event.is_set()
 
-        archive_max_size = getattr(target, "archive_max_size", target.top_k * 10)
-        archive = Archive(max_size=archive_max_size)
-
-        session = OptimizationSession(
-            target=target,
-            status=OptimizationStatus.RUNNING,
-            max_rounds=max_rounds,
-            started_at=time.time(),
-            archive=archive,
-        )
+        session = self._new_session(target, max_rounds)
+        archive = session.archive
         self._current_session = session
 
         if not pre_cancelled:
@@ -290,6 +282,33 @@ class PromptOptimizer(AsyncRedisClientMixin):
 
         return session
 
+    @staticmethod
+    def _new_session(target: PromptOptTarget, max_rounds: int) -> OptimizationSession:
+        """Build the RUNNING session with its archive sized from the target."""
+        archive_max_size = getattr(target, "archive_max_size", target.top_k * 10)
+        archive = Archive(max_size=archive_max_size)
+
+        return OptimizationSession(
+            target=target,
+            status=OptimizationStatus.RUNNING,
+            max_rounds=max_rounds,
+            started_at=time.time(),
+            archive=archive,
+        )
+
+    @staticmethod
+    def _record_round_best(round_variants: List[PromptVariant], session: OptimizationSession) -> None:
+        """Promote the round's best variant to the session best when it beats the baseline."""
+        best_in_round = max(round_variants, key=lambda v: v.final_score)
+        if best_in_round.final_score > session.baseline_score:
+            session.best_variant = best_in_round
+            session.baseline_score = best_in_round.final_score
+            logger.info(
+                "PromptOptimizer: new best variant %s (score=%.3f)",
+                best_in_round.id,
+                best_in_round.final_score,
+            )
+
     def _update_archive(
         self,
         archive: Archive,
@@ -318,15 +337,7 @@ class PromptOptimizer(AsyncRedisClientMixin):
                 )
             )
 
-        best_in_round = max(round_variants, key=lambda v: v.final_score)
-        if best_in_round.final_score > session.baseline_score:
-            session.best_variant = best_in_round
-            session.baseline_score = best_in_round.final_score
-            logger.info(
-                "PromptOptimizer: new best variant %s (score=%.3f)",
-                best_in_round.id,
-                best_in_round.final_score,
-            )
+        self._record_round_best(round_variants, session)
 
         chosen = archive.select_parent()
         if chosen is not None:
