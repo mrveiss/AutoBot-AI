@@ -128,8 +128,9 @@ async function clearCache(type: string): Promise<void> {
     success.value = t('settings.admin.cacheSettings.cacheCleared', { type: formatCacheType(type) })
     await fetchCacheStats()
     setTimeout(() => { success.value = null }, 3000)
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : t('settings.admin.cacheSettings.failedToClearCache')
+  } catch {
+    // The backend detail is English; show the localized text instead.
+    error.value = t('settings.admin.cacheSettings.failedToClearCache')
   } finally {
     clearing.value = false
   }

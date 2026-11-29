@@ -215,8 +215,8 @@ _WARMUP_TYPES = ("templates", "system_status", "project_status")
     operation="warmup_caches",
     error_code_prefix="CACHE_MANAGEMENT",
 )
-async def warmup_caches():
-    """Warm the caches that have a real warming strategy (the ones ``POST /cache/warm`` warms).
+async def warmup_caches(admin_check: bool = Depends(check_admin_permission)):
+    """Admin-only: warm the caches that have a real strategy (the ones ``POST /cache/warm`` warms).
 
     Each entry reports whether that cache was actually populated; nothing is simulated (#19801).
     """

@@ -95,6 +95,11 @@ def test_the_route_requires_an_admin_and_an_authenticated_user():
     assert {check_admin_permission, get_current_user} <= deps
 
 
+def test_warmup_requires_an_admin():
+    route = next(r for r in cache_management.router.routes if r.path == "/warmup")
+    assert check_admin_permission in {d.call for d in route.dependant.dependencies}
+
+
 def test_a_failed_l2_clear_is_a_503_and_an_audited_failure_never_a_success(monkeypatch):
     class _Cache:
         async def clear_all(self):

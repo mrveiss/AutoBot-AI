@@ -1076,7 +1076,8 @@ export function useAutobotApi() {
   }
 
   // No combined hardware route: the three served ones (monitoring.py, admin-gated GETs) are read
-  // together and returned as the three parts (#22613).
+  // together and returned as the three parts (#22613). Promise.all is all-or-nothing; a future
+  // caller that wants partial results may prefer allSettled.
   async function getHardwareInfo(): Promise<LF.HardwareInfo> {
     const [gpu, npu, system] = await Promise.all([
       client.get<LF.HardwareSection>('/monitoring/hardware/gpu'),
