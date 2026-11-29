@@ -14,8 +14,8 @@ the send.
 Helper resolution: a bare-name call counts only for a same-module function, or a name
 ``from``-imported from a module that defines it; ``self.x`` / ``cls.x`` only for a method of
 the same class. A helper counts only if its governor call is unconditional (not under an
-``if`` / ``try`` / loop). Known limit: a helper that only delegates to another helper is not
-followed, and a send function's own direct governor call may sit anywhere ahead of the send.
+``if`` / ``try`` / loop), and the same rule applies to the send function's own gate. Known limit:
+a helper that only delegates to another helper is not followed.
 """
 
 import ast
@@ -143,11 +143,6 @@ def _is_helper_call(sub: ast.AST, names: set[str], methods: set[str]) -> bool:
     )
 
 
-def _calls_governor(node: ast.AST, names: set[str] = frozenset(), methods: set[str] = frozenset()) -> list[int]:
-    """Line numbers of governor calls, or of calls to a governed helper."""
-    return [s.lineno for s in ast.walk(node) if _is_governor_call(s) or _is_helper_call(s, names, methods)]
-
-
 def _unconditional_nodes(body: list[ast.stmt]):
     """Nodes that run on every call of a function body: not under if/try/loops/match or in a nested def."""
     for stmt in body:
@@ -155,6 +150,12 @@ def _unconditional_nodes(body: list[ast.stmt]):
             yield from _unconditional_nodes(stmt.body)
         elif not isinstance(stmt, _CONDITIONAL_STMTS):
             yield from ast.walk(stmt)
+
+
+def _gate_lines(func: ast.FunctionDef | ast.AsyncFunctionDef, names: set[str], methods: set[str]) -> list[int]:
+    """Lines of governor / governed-helper calls that run on every call of *func* (same rule as helpers)."""
+    nodes = _unconditional_nodes(func.body)
+    return [n.lineno for n in nodes if _is_governor_call(n) or _is_helper_call(n, names, methods)]
 
 
 def _is_governed_def(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
@@ -276,7 +277,7 @@ def ungoverned_email_sends(source: str, governed: dict[str, set[str]] | None = N
     offenders = []
     for func, cls in owner.items():
         methods = {m.name for m in cls.body if m in owner and _is_governed_def(m)} if cls else set()
-        sends, gates = _send_lines(func, consts), _calls_governor(func, names, methods)
+        sends, gates = _send_lines(func, consts), _gate_lines(func, names, methods)
         if sends and not (gates and min(gates) < min(sends)):
             offenders.append(f"{func.name}:{min(sends)}")
     return offenders
@@ -370,6 +371,18 @@ class TestEmailSendGuard:
             "async def f(c):\n    await g(0)\n    await c.post('/me/sendMail')\n"
         )
         assert ungoverned_email_sends(src) == ["f:6"]
+
+    def test_a_send_whose_only_gate_is_conditional_is_flagged(self):
+        src = (
+            "async def f(c, x):\n    if x:\n        await egress_governor.gate(platform='x')\n"
+            "    await c.post('/me/sendMail')\n"
+        )
+        helper = (
+            "async def g():\n    return await egress_governor.gate(platform='x')\n"
+            "async def f(c, x):\n    try:\n        await g()\n    finally:\n        pass\n"
+            "    await c.post('/me/sendMail')\n"
+        )
+        assert ungoverned_email_sends(src) == ["f:4"] and ungoverned_email_sends(helper) == ["f:8"]
 
     def test_every_backend_email_send_has_a_governor_verdict(self):
         sources = {}
