@@ -54,6 +54,10 @@ _TOKENIZERS_BY_TRANSFORMERS = (
     ((5, 2, 0), "<=0.23.0,>=0.22.0"),
     ((5, 16, 0), "<0.24.0,>=0.23.1"),
 )
+# The highest transformers release whose `requires_dist` was checked (PyPI
+# newest 5.x at authoring: 5.24.1). A floor above it has no row, so the last
+# row must not be assumed to apply.
+_VERIFIED_THROUGH = (5, 24, 1)
 
 _REQUIREMENT_FILES = (
     "autobot-infrastructure/shared/docker/ai-stack/requirements-ai.txt",
@@ -114,6 +118,10 @@ def _declared_by_transformers(text: str) -> list[tuple[str, tuple[int, ...]]]:
     """The tokenizers range transformers declares for the version `text` resolves to."""
     floor = _transformers_floor(text)
     rows = [spec for start, spec in _TOKENIZERS_BY_TRANSFORMERS if start <= floor]
+    assert floor <= _VERIFIED_THROUGH, (
+        f"transformers {'.'.join(map(str, floor))} is newer than the verified table — "
+        "add its requires_dist row and bump _VERIFIED_THROUGH"
+    )
     assert rows, f"transformers {floor} predates _TOKENIZERS_BY_TRANSFORMERS — add its requires_dist row"
     return _parse_specs(rows[-1])
 
@@ -241,6 +249,19 @@ def test_the_same_floor_is_accepted_for_the_series_that_declares_it():
 
     assert not _floor_above_cap(specs, declared)
     assert _intersects(specs, declared)
+
+
+def test_a_floor_above_the_verified_bound_fails_with_the_table_message():
+    above = "transformers==5.25.0\ntokenizers>=0.23.1,<0.24\n"
+
+    with pytest.raises(AssertionError, match="newer than the verified table"):
+        _declared_by_transformers(above)
+
+
+def test_a_floor_at_the_verified_bound_passes():
+    at_bound = "transformers==" + ".".join(map(str, _VERIFIED_THROUGH)) + "\ntokenizers>=0.23.1,<0.24\n"
+
+    assert _declared_by_transformers(at_bound) == _parse_specs("<0.24.0,>=0.23.1")
 
 
 def test_every_file_declaring_tokenizers_is_covered():
