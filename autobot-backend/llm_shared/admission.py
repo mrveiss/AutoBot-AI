@@ -18,7 +18,7 @@ import heapq
 import itertools
 from contextlib import asynccontextmanager
 from enum import IntEnum
-from typing import AsyncIterator, List, Tuple
+from typing import Any, AsyncIterator, List, Tuple
 
 from autobot_shared.env_utils import env_float_clamped, env_int_clamped
 
@@ -31,6 +31,14 @@ BACKGROUND_ADMISSION_TIMEOUT_S: float = env_float_clamped(
 # ``LLMResponse.metadata`` key marking an error response as an admission timeout: the provider never saw the
 # call, so it is neither a provider failure (breaker) nor a reason to fail over to another provider.
 ADMISSION_TIMEOUT_KEY = "admission_timeout"
+
+
+def is_admission_timeout(response: Any) -> bool:
+    """True when the response is our own admission queue giving up (#21917).
+
+    Retrying per chunk or per provider after this would multiply the queue wait, so callers drop instead.
+    """
+    return bool((getattr(response, "metadata", None) or {}).get(ADMISSION_TIMEOUT_KEY))
 
 
 class AdmissionPriority(IntEnum):
@@ -119,4 +127,10 @@ class AdmissionGate:
             self.release()
 
 
-__all__ = ["ADMISSION_TIMEOUT_KEY", "AdmissionGate", "AdmissionTimeout", "AdmissionPriority"]
+__all__ = [
+    "ADMISSION_TIMEOUT_KEY",
+    "AdmissionGate",
+    "AdmissionTimeout",
+    "AdmissionPriority",
+    "is_admission_timeout",
+]

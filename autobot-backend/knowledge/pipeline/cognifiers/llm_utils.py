@@ -17,7 +17,7 @@ from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from knowledge.pipeline.models.entity import Entity
-from llm_shared.admission import ADMISSION_TIMEOUT_KEY, AdmissionPriority
+from llm_shared.admission import AdmissionPriority, is_admission_timeout
 
 logger = get_logger(__name__)
 
@@ -51,14 +51,6 @@ async def _extract_each(chunks: List[Any], extract_one: Callable[[Any], Awaitabl
     for chunk in chunks:
         results.extend(await extract_one(chunk))
     return results
-
-
-def is_admission_timeout(response: Any) -> bool:
-    """True when the response is our own admission queue giving up (#21917).
-
-    Retrying per chunk after this would multiply the queue wait, so batch callers drop instead of falling back.
-    """
-    return bool((getattr(response, "metadata", None) or {}).get(ADMISSION_TIMEOUT_KEY))
 
 
 def parse_llm_json_response(

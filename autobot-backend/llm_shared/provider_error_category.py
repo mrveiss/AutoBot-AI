@@ -36,7 +36,7 @@ from typing import Optional
 
 import aiohttp
 
-from .admission import ADMISSION_TIMEOUT_KEY
+from .admission import is_admission_timeout
 from .models import LLMResponse
 from .provider_auth import ProviderAuthError
 from .rate_limit_backoff import extract_rate_limit_info
@@ -164,7 +164,7 @@ def failure_from_response(response: LLMResponse) -> Optional[ProviderFailure]:
     """The classified failure of an error response, or ``None`` when the response succeeded."""
     if not response.error:
         return None
-    if response.metadata.get(ADMISSION_TIMEOUT_KEY):  # our own queue gave up (#21917): another provider is no cure
+    if is_admission_timeout(response):  # our own queue gave up (#21917): another provider is no cure
         return ProviderFailure(ProviderErrorCategory.UNKNOWN, str(response.error))
     _, retry_after = extract_rate_limit_info(response)
     return classify_provider_error(str(response.error), retry_after)

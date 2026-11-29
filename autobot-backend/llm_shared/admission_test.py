@@ -11,10 +11,17 @@ and the timeout path uses a zero timeout.
 from __future__ import annotations
 
 import asyncio
+import types
 
 import pytest
 
-from .admission import AdmissionGate, AdmissionPriority, AdmissionTimeout
+from .admission import (
+    ADMISSION_TIMEOUT_KEY,
+    AdmissionGate,
+    AdmissionPriority,
+    AdmissionTimeout,
+    is_admission_timeout,
+)
 from .models import LLMRequest
 
 BG = AdmissionPriority.BACKGROUND
@@ -111,3 +118,10 @@ async def test_slot_releases_on_error():
         async with gate.slot(UI):
             raise RuntimeError("provider failed")
     assert gate.available == 1
+
+
+def test_is_admission_timeout_reads_marker():
+    marked = types.SimpleNamespace(error="x", metadata={ADMISSION_TIMEOUT_KEY: True})
+    assert is_admission_timeout(marked) is True
+    assert is_admission_timeout(types.SimpleNamespace(error="x", metadata={})) is False
+    assert is_admission_timeout(types.SimpleNamespace(error="x", metadata=None)) is False

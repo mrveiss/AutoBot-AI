@@ -4,7 +4,7 @@
 # Author: mrveiss
 """Spacy-free unit tests for the shared cognifier LLM helpers (#21917).
 
-Covers ``response_failed`` / ``is_admission_timeout`` and the batch-failure rule in
+Covers ``response_failed`` and the batch-failure rule in
 ``batched_chunk_extract``: only an admission timeout drops a batch; any other error
 response keeps the per-chunk fallback.
 """
@@ -53,12 +53,6 @@ def test_response_failed_false_without_error(error, caplog):
     with caplog.at_level(logging.WARNING):
         assert llm_utils.response_failed(_response(error=error), what="Unit") is False
     assert not [r for r in caplog.records if r.levelno == logging.WARNING]
-
-
-def test_is_admission_timeout_reads_marker():
-    assert llm_utils.is_admission_timeout(_response(error="x", metadata={ADMISSION_TIMEOUT_KEY: True})) is True
-    assert llm_utils.is_admission_timeout(_response(error="x")) is False
-    assert llm_utils.is_admission_timeout(types.SimpleNamespace(error="x", metadata=None)) is False
 
 
 @pytest.mark.asyncio
