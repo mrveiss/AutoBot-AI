@@ -39,8 +39,6 @@ from .base import AdapterRunStatus
 from .subprocess_base import SIGTERM_GRACE_SECONDS
 from .subprocess_support import (
     inject_agent_credentials,
-    is_identity_mismatch,
-    log_identity_mismatch,
     probe_pid_identity,
     serialize_invoke_context,
     spawn_create_time,
@@ -136,10 +134,7 @@ class LLCProcessAdapter:
             pid, create_time = _decode_run_id(run_id)
         except ValueError as exc:
             return AdapterRunStatus(status=LLCRunStatus.FAILED, error=str(exc))
-        result = probe_pid_identity(pid, create_time)
-        if is_identity_mismatch(result):
-            log_identity_mismatch(_LOG_NAME, pid, run_id)  # #22555: never signalled
-        return result
+        return probe_pid_identity(pid, create_time, _LOG_NAME, run_id)  # #22555: a mismatch is never signalled
 
     async def cancel(self, agent_config: dict, run_id: str) -> None:
         pid, create_time = _decode_run_id(run_id)

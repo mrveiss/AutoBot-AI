@@ -368,7 +368,12 @@ def probe_pid(pid: int) -> AdapterRunStatus:
         return AdapterRunStatus(status=LLCRunStatus.FAILED, error=str(exc))
 
 
-def probe_pid_identity(pid: int, expected_create_time: float | None) -> AdapterRunStatus:
+def probe_pid_identity(
+    pid: int,
+    expected_create_time: float | None,
+    log_name: str = "probe_pid_identity",
+    run_id: str = "",
+) -> AdapterRunStatus:
     """Like :func:`probe_pid`, but a PID reused by a different process reports FAILED.
 
     *expected_create_time* is the run's own psutil-recorded start time
@@ -383,7 +388,10 @@ def probe_pid_identity(pid: int, expected_create_time: float | None) -> AdapterR
     Rule (#22555): never signal a process whose identity is unverified -- a
     mismatch may be another process reusing the PID, so stop a process only
     on a verified identity stamp. This probe only reports; signalling is
-    gated by :func:`_identity_verified` inside :func:`terminate_pid`.
+    gated by :func:`_identity_verified` inside :func:`terminate_pid`. A
+    drifted-stamp process of ours cannot be told apart from PID reuse, which
+    is why a mismatch is never signalled. A mismatch logs ONE warning naming
+    *log_name*, *run_id*, the PID and both stamps.
     """
     if expected_create_time is None:
         return probe_pid(pid)
@@ -396,23 +404,15 @@ def probe_pid_identity(pid: int, expected_create_time: float | None) -> AdapterR
         return probe_pid(pid)
     if actual != expected_create_time:
         _logger.warning(
-            "probe_pid_identity: PID %d exists but its identity differs (expected=%r actual=%r); reporting FAILED",
+            "%s: run_id %s settled FAILED: PID %d identity mismatch (expected=%r actual=%r); not signalling it",
+            log_name,
+            run_id,
             pid,
             expected_create_time,
             actual,
         )
         return AdapterRunStatus(status=LLCRunStatus.FAILED, exit_code=1, error=IDENTITY_MISMATCH_REASON)
     return AdapterRunStatus(status=LLCRunStatus.RUNNING)
-
-
-def log_identity_mismatch(log_name: str, pid: int, run_id: str) -> None:
-    """WARN that run *run_id* settled FAILED on a PID identity mismatch; nothing is signalled (#22555)."""
-    _logger.warning(
-        "%s: run_id %s settled FAILED: PID %d identity mismatch; not signalling it (may be another process)",
-        log_name,
-        run_id,
-        pid,
-    )
 
 
 def is_identity_mismatch(status: AdapterRunStatus) -> bool:
@@ -527,7 +527,9 @@ async def terminate_pid(
     Rule (#22555): never signal a process whose identity is unverified -- a
     mismatch may be another process reusing the PID, so stop only on a
     verified identity stamp (:func:`_identity_verified`, checked before
-    SIGTERM and again before SIGKILL).
+    SIGTERM and again before SIGKILL). A drifted-stamp process of ours
+    cannot be told apart from PID reuse, which is why a mismatch is never
+    signalled.
 
     Kills the whole group only when *pid* leads it — see
     :func:`_process_group_id`. Returns ``True`` when no signal was sent (the
@@ -578,7 +580,6 @@ __all__ = [
     "inject_agent_credentials",
     "probe_pid",
     "IDENTITY_MISMATCH_REASON",
-    "log_identity_mismatch",
     "is_identity_mismatch",
     "probe_pid_identity",
     "check_output_stall",

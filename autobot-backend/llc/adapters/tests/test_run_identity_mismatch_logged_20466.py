@@ -6,6 +6,7 @@
 
 import json
 import logging
+import signal
 import tempfile
 from unittest.mock import AsyncMock, patch
 
@@ -76,14 +77,18 @@ async def test_base_status_mismatch_logs_pid_and_run_id_and_never_signals(caplog
     assert status.status is LLCRunStatus.FAILED
     kill.assert_not_called()
     killpg.assert_not_called()
-    assert any("4242" in r.getMessage() and "run_id 4242" in r.getMessage() for r in caplog.records)
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1  # one warning per poll, not one from the probe plus one from the adapter
+    assert "4242" in warnings[0] and "run_id 4242" in warnings[0] and "222.5" in warnings[0]
 
 
 async def test_process_adapter_status_mismatch_logs_pid_and_run_id(caplog) -> None:
     with patch(f"{_SRC}._start_stamp", return_value=222.5), caplog.at_level(logging.WARNING):
         status = await LLCProcessAdapter().status({}, "4242:111.5")
     assert status.status is LLCRunStatus.FAILED
-    assert any("run_id 4242:111.5" in r.getMessage() and "4242" in r.getMessage() for r in caplog.records)
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert "run_id 4242:111.5" in warnings[0] and "PID 4242" in warnings[0]
 
 
 async def test_terminate_pid_never_signals_a_mismatched_identity() -> None:
@@ -110,3 +115,15 @@ async def test_verified_stalled_failed_run_is_terminated() -> None:
             status = await adapter.status(cfg, "4242")
     assert status.status is LLCRunStatus.FAILED
     cancel.assert_awaited_once()
+
+
+async def test_terminate_pid_sends_sigterm_to_a_verified_identity() -> None:
+    """A matching stamp is the only thing that lets terminate_pid signal: SIGTERM goes to the group."""
+    with (
+        patch(f"{_SRC}._start_stamp", return_value=111.5),
+        patch(f"{_SRC}.os.getpgid", return_value=4242),
+        patch(f"{_SRC}.os.killpg") as killpg,
+        patch(f"{_SRC}.os.kill", side_effect=ProcessLookupError),
+    ):
+        assert await terminate_pid(4242, 1, "t", 111.5) is False  # signalled, then seen gone
+    killpg.assert_called_once_with(4242, signal.SIGTERM)
