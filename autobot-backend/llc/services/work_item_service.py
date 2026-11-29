@@ -68,6 +68,7 @@ from .work_item_own_task import (
     InvalidTransition,
     checkout_fence_value,
     claim_conflict_holder,
+    create_assignee_type,
     drop_fence,
     fence_agent,
     is_own_task,
@@ -224,7 +225,6 @@ class WorkItemService(LLCServiceBase):
         status: Optional[WorkItemStatus] = None,
         status_times: Optional[Dict[str, datetime]] = None,
     ) -> LLCWorkItem:
-        """``status`` (+ its exported ``status_times``) is for a restore: an import records an item as it was."""
         project_id, parent = await validate_create(session, self.get, company_id, type, parent_id, project_id)
         # GH#6469: inherit goal_id from parent when not explicitly provided
         resolved_goal_id: Optional[uuid.UUID] = uuid.UUID(goal_id) if goal_id else None
@@ -232,13 +232,7 @@ class WorkItemService(LLCServiceBase):
             resolved_goal_id = parent.goal_id
 
         identifier = await self._next_identifier(session, company_id)
-        # GH#13937: mirror update()'s single-assignee invariant -- an assignee id must not
-        # land with a NULL discriminator (_assignee_display() would report the item unassigned).
-        resolved_assignee_type: Optional[str] = None
-        if assignee_user_id:
-            resolved_assignee_type = AssigneeType.USER.value
-        elif assignee_agent_id:
-            resolved_assignee_type = AssigneeType.AGENT.value
+        resolved_assignee_type = create_assignee_type(assignee_user_id, assignee_agent_id)
         item = LLCWorkItem(
             id=uuid.uuid4(),
             company_id=uuid.UUID(company_id),
