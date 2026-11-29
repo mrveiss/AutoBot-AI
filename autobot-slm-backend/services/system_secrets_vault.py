@@ -32,7 +32,8 @@ Appendix's "auth-bootstrap" classification exists to prevent — it is
 irreducible and MUST stay in ``system_secrets`` (or, per the Appendix, an
 env file) regardless of vault availability. ``sso:provider:*`` keys are
 written by ``user_management.services.sso_secrets`` straight to the SLM vault when the provider is
-saved — skipped here to avoid a duplicate entry under the same name.
+saved; a legacy ``sso:provider:*`` row moves through the same approved migration as any other key, under
+the SSO type and category (an already-saved entry of that name is skipped, never overwritten).
 
 Never log a secret value. Never expose one in an exception message.
 """
@@ -51,7 +52,7 @@ logger = logging.getLogger(__name__)
 #: Migrating it would create a confused-deputy cycle; see module docstring.
 IRREDUCIBLE_KEYS: frozenset[str] = frozenset({"autobot_internal_api_key"})  # nosec B105  # key name, not a credential
 
-#: SSO provider secrets already have a dedicated migration path (#10153).
+#: SSO provider secrets are named ``sso:provider:<id>:<field>``; they are migrated under the SSO type.
 _SSO_KEY_PREFIX = "sso:provider:"
 
 #: Vault secret-type label for system_secrets rows imported by this module.
@@ -60,12 +61,17 @@ SECRET_TYPE = _SECRET_TYPE  # the label the SLM vault entries of this store carr
 
 
 def is_migratable(key: str) -> bool:
-    """True when *key* is eligible to move into the System vault.
+    """True when *key* is eligible to move into the SLM vault: everything but the auth-bootstrap key (#10088)."""
+    return key not in IRREDUCIBLE_KEYS
 
-    False for the auth-bootstrap key (irreducible, #10088 Appendix) and for
-    SSO provider fields (already migrated under a dedicated #10153 path).
-    """
-    return key not in IRREDUCIBLE_KEYS and not key.startswith(_SSO_KEY_PREFIX)
+
+def _vault_kind(key: str) -> tuple[str, str]:
+    """The SLM vault ``(secret_type, category)`` a migrated *key* is stored under."""
+    if key.startswith(_SSO_KEY_PREFIX):
+        from user_management.services.sso_secrets import _SECRET_TYPE as sso_type
+
+        return sso_type, "sso"
+    return _SECRET_TYPE, "system"
 
 
 async def _legacy_get(session: AsyncSession, key: str) -> str | None:
@@ -131,7 +137,7 @@ async def _slm_vault_get(session: AsyncSession, key: str) -> str | None:
         return None  # the auth-bootstrap key stays in system_secrets
     from services import slm_vault
 
-    if not slm_vault.root_key_usable():
+    if not slm_vault.vault_readable():
         return None
     return await slm_vault.get_secret(session, key)
 
@@ -189,25 +195,13 @@ async def delete_vault_copy(key: str) -> None:
     if key in IRREDUCIBLE_KEYS:
         return  # never touches the vault for the auth-bootstrap key
 
-    from user_management.services.vault_client import (
-        VaultClientError,
-        VaultSecretNotFound,
-        is_configured,
-        vault_delete,
-    )
+    from user_management.services.vault_client import delete_backend_copy, is_configured
 
     if not is_configured():
         return
     vault_id = await _find_vault_id_by_name(key, expected_type=_SECRET_TYPE)
-    if vault_id is None:
-        return
-    try:
-        await vault_delete(vault_id)
+    if vault_id is not None and await delete_backend_copy(vault_id):
         logger.info("system-secrets-vault: deleted vault copy key=%s", key)
-    except VaultSecretNotFound:
-        pass  # already gone — idempotent
-    except VaultClientError as exc:
-        logger.warning("system-secrets-vault: delete failed key=%s: %s", key, type(exc).__name__)
 
 
 async def mirror_secret_to_vault(key: str, plaintext: str, *, actor: str | None = None) -> bool:
@@ -218,7 +212,7 @@ async def mirror_secret_to_vault(key: str, plaintext: str, *, actor: str | None 
     and fails loudly; this one is best-effort because the legacy row it accompanies is still readable.
     The auth-bootstrap key and SSO provider fields are never written here.
     """
-    if not is_migratable(key):
+    if not is_migratable(key) or key.startswith(_SSO_KEY_PREFIX):
         return False
     from services import slm_vault
 
@@ -251,11 +245,13 @@ async def migrate_key_to_vault(session: AsyncSession, key: str, *, actor: str | 
     plaintext = await _legacy_get(session, key)
     if plaintext is None:
         return False
+    secret_type, category = _vault_kind(key)
     await slm_vault.set_secret(
         session,
         key,
         plaintext,
-        secret_type=_SECRET_TYPE,
+        secret_type=secret_type,
+        category=category,
         actor=actor or slm_vault.SERVICE_ACTOR,
         operation=slm_vault.OP_MIGRATE,
     )

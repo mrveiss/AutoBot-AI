@@ -169,6 +169,23 @@ def check_staleness(provider_id: uuid.UUID, config: dict[str, Any], fields: list
     return report
 
 
+async def _backend_vault_id(session: AsyncSession, provider_id: uuid.UUID, field: str) -> uuid.UUID:
+    """The main-backend vault id a provider's field is held under; ``SSORotationError`` when it holds none."""
+    from user_management.models.sso import SSOProvider
+
+    row = await session.execute(select(SSOProvider).where(SSOProvider.id == provider_id))
+    provider = row.scalar_one_or_none()
+    if provider is None:
+        raise SSORotationError(f"SSO provider {provider_id} not found")
+    vault_id_str = provider.config.get(_vault_id_key(field))
+    if not vault_id_str:
+        raise SSORotationError(
+            f"field {field!r} has no vault_id in config for provider {provider_id}: "
+            "it is not held in the main backend's vault"
+        )
+    return uuid.UUID(vault_id_str)
+
+
 async def rotate_kek(
     session: AsyncSession,
     *,
@@ -182,36 +199,17 @@ async def rotate_kek(
     The sealed plaintext is unchanged (key-hygiene rotation only).
     Returns metadata from the vault response.
     """
-    from user_management.models.sso import SSOProvider
     from user_management.services.vault_client import VaultClientError, vault_rewrap_kek
 
-    row = await session.execute(select(SSOProvider).where(SSOProvider.id == provider_id))
-    provider = row.scalar_one_or_none()
-    if provider is None:
-        raise SSORotationError(f"SSO provider {provider_id} not found")
-
-    vault_id_str = provider.config.get(_vault_id_key(field))
-    if not vault_id_str:
-        raise SSORotationError(
-            f"field {field!r} has no vault_id in config for provider {provider_id}: "
-            "it is not held in the main backend's vault"
-        )
-    vault_id = uuid.UUID(vault_id_str)
-
+    vault_id = await _backend_vault_id(session, provider_id, field)
     try:
         meta = await vault_rewrap_kek(vault_id, new_root_key_b64)
     except VaultClientError as exc:
         raise SSORotationError(f"KEK rotation failed for provider {provider_id} field {field}: {exc}") from exc
-
     now_iso = utc_timestamp()
     await _update_provider_config(session, provider_id, {_rotated_at_key(field): now_iso})
-    await _write_audit(
-        session,
-        provider_id=provider_id,
-        action="rotate_kek",
-        actor_id=actor_id,
-        details={"field": field, "vault_id": str(vault_id), "rotated_at": now_iso},
-    )
+    details = {"field": field, "vault_id": str(vault_id), "rotated_at": now_iso}
+    await _write_audit(session, provider_id=provider_id, action="rotate_kek", actor_id=actor_id, details=details)
     logger.info("SSO KEK rotation complete: provider=%s field=%s vault_id=%s", provider_id, field, vault_id)
     return {"vault_id": str(vault_id), "rotated_at": now_iso, "action": "rotate_kek", **meta}
 

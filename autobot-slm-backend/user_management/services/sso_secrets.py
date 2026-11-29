@@ -138,7 +138,7 @@ class SSOSecretsManager:
         """Return the plaintext secret, resolved on every call: the SLM vault first, then the legacy reads."""
         from services import slm_vault
 
-        if slm_vault.root_key_usable():
+        if slm_vault.vault_readable():
             value = await slm_vault.get_secret(None, _vault_name(provider_id, field))
             if value is not None:
                 return value
@@ -146,52 +146,33 @@ class SSOSecretsManager:
 
     async def _retrieve_legacy(self, provider_id: uuid.UUID, field: str) -> str | None:
         """Read what an earlier version stored: a main-backend System vault copy, then the SystemSecret row."""
-        from user_management.services.vault_client import (
-            VaultClientError,
-            VaultSecretNotFound,
-            is_configured,
-            vault_read,
-        )
+        from user_management.services.vault_client import is_configured
 
         # Rollout fallback: vault not provisioned → read straight from legacy.
         # strict: legacy is the PRIMARY store here, so corruption must raise.
         if not is_configured():
             return await _legacy_retrieve(self._session, provider_id, field, strict=True)
+        value = await self._read_backend_copy(provider_id, field)
+        if value is not None:
+            return value
+        return await _legacy_retrieve(self._session, provider_id, field)  # migration window only
 
-        # Try to resolve vault_id from the provider's stored config.
+    async def _read_backend_copy(self, provider_id: uuid.UUID, field: str) -> str | None:
+        """The main backend's copy: by the id in the provider's config, else found by name; ``None`` on any miss."""
+        from user_management.services.vault_client import VaultClientError, VaultSecretNotFound, vault_read
+
         vault_id = await self._resolve_vault_id(provider_id, field)
-
-        if vault_id is not None:
-            try:
-                return await vault_read(vault_id)
-            except VaultSecretNotFound:
-                logger.warning(
-                    "unified-vault: secret not found, falling back to legacy; field=%s provider=%s",
-                    field,
-                    provider_id,
-                )
-            except VaultClientError as exc:
-                logger.error(
-                    "unified-vault: read failed field=%s: %s; falling back to legacy",
-                    field,
-                    type(exc).__name__,
-                )
-        else:
-            # vault_id not in config — try finding by name in vault listing.
+        if vault_id is None:
             vault_id = await self._find_vault_id_by_name(provider_id, field)
-            if vault_id is not None:
-                try:
-                    return await vault_read(vault_id)
-                except VaultClientError as exc:
-                    logger.warning(
-                        "unified-vault: read-by-name failed field=%s provider=%s: %s; falling back to legacy",
-                        field,
-                        provider_id,
-                        type(exc).__name__,
-                    )
-
-        # Legacy fallback (migration window only).
-        return await _legacy_retrieve(self._session, provider_id, field)
+        if vault_id is None:
+            return None
+        try:
+            return await vault_read(vault_id)
+        except VaultSecretNotFound:
+            logger.warning("unified-vault: secret not found, falling back; field=%s provider=%s", field, provider_id)
+        except VaultClientError as exc:
+            logger.error("unified-vault: read failed field=%s: %s; falling back", field, type(exc).__name__)
+        return None
 
     async def _delete_slm_entries(self, provider_id: uuid.UUID, actor: str | None) -> None:
         """Remove the provider's entries from the SLM vault (each audited), when the vault is configured."""
@@ -203,37 +184,23 @@ class SSOSecretsManager:
             await slm_vault.delete_secret(None, _vault_name(provider_id, field), actor=actor or slm_vault.SERVICE_ACTOR)
 
     async def delete_secrets(self, provider_id: uuid.UUID, *, actor: str | None = None) -> None:
-        """Delete all vault secrets for an SSO provider: the SLM vault's, and any earlier copies."""
+        """Delete every copy of an SSO provider's secrets (an admin asked): the SLM vault's, the earlier ones."""
         await self._delete_slm_entries(provider_id, actor)
+        await self._delete_backend_copies(provider_id)
+        await self._delete_legacy(provider_id)
 
-        from user_management.services.vault_client import (
-            VaultClientError,
-            VaultSecretNotFound,
-            is_configured,
-            vault_delete,
-        )
+    async def _delete_backend_copies(self, provider_id: uuid.UUID) -> None:
+        """Remove the main backend's copies, when it is provisioned (else only legacy rows exist)."""
+        from user_management.services.vault_client import delete_backend_copy, is_configured
 
-        # Rollout fallback: vault not provisioned → only legacy rows exist.
         if not is_configured():
-            await self._delete_legacy(provider_id)
             return
-
         for field in SENSITIVE_FIELDS:
             vault_id = await self._resolve_vault_id(provider_id, field)
             if vault_id is None:
                 vault_id = await self._find_vault_id_by_name(provider_id, field)
-            if vault_id is None:
-                continue
-            try:
-                await vault_delete(vault_id)
+            if vault_id is not None and await delete_backend_copy(vault_id):
                 logger.info("unified-vault: deleted SSO secret field=%s provider=%s", field, provider_id)
-            except VaultSecretNotFound:
-                pass  # already gone — idempotent
-            except VaultClientError as exc:
-                logger.warning("unified-vault: delete failed field=%s: %s", field, type(exc).__name__)
-
-        # Also clean up legacy SystemSecret rows if present.
-        await self._delete_legacy(provider_id)
 
     async def has_plaintext_secrets(self, config: dict) -> bool:
         """Return True when config contains un-migrated plaintext secrets."""

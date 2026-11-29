@@ -64,6 +64,13 @@ def test_set_rotate_and_delete_each_audit_one_entry_without_the_value(vault):
     assert vault.names() == []
 
 
+def test_every_audit_entry_is_an_intent_because_the_audit_commits_before_the_caller_does(vault):
+    _run(vault.module.set_secret(None, KEY, FIRST, secret_type=_TYPE_SYSTEM, actor="admin-1"))
+    _run(vault.module.delete_secret(None, KEY, actor="admin-1"))
+    assert [e["phase"] for e in vault.audit] == ["intent", "intent"]
+    assert {e["outcome"] for e in vault.audit} == {"success"}  # an authorised change, never a completion claim
+
+
 def test_deleting_an_absent_key_audits_nothing(vault):
     assert _run(vault.module.delete_secret(None, KEY, actor="admin-1")) is False
     assert vault.audit == []
@@ -80,6 +87,24 @@ def test_without_a_root_key_nothing_is_sealed(vault, monkeypatch):
     assert vault.module.root_key_usable() is False
     with pytest.raises(vault.module.SlmVaultUnavailable):
         _run(vault.module.set_secret(None, KEY, FIRST, secret_type=_TYPE_SYSTEM, actor="admin-1"))
+
+
+def test_an_unusable_root_key_is_said_once_when_readers_fall_back_never_per_read(vault, monkeypatch, caplog):
+    from autobot_shared.logging_once import reset_log_once
+
+    reset_log_once()
+    monkeypatch.delenv(ROOT_KEY_ENV)
+    with caplog.at_level("WARNING"):
+        assert [vault.module.vault_readable() for _ in range(3)] == [False, False, False]
+    assert caplog.text.count("root key is unset or unusable") == 1
+    assert ROOT_KEY_ENV not in caplog.text
+
+
+def test_a_legacy_only_delete_is_audited_with_its_store(vault):
+    _run(vault.module.record_legacy_delete(KEY, "admin-1"))
+    assert [(e["resource"], e["actor"], e["operation"], e["store"]) for e in vault.audit] == [
+        (KEY, "admin-1", "delete", "legacy")
+    ]
 
 
 def test_a_row_moved_onto_another_secret_does_not_open(vault):

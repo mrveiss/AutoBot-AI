@@ -46,13 +46,15 @@ _SSH_DESCRIPTION = (
 )
 
 _MIGRATE_DESCRIPTION = (
-    "The SLM holds the secret named {node} in its legacy store. Approving lets an SLM admin move it into "
-    "the SLM's own vault: the copy is made when the admin runs the migration, the legacy row is kept, and "
-    "no value passes through the backend. Rejecting leaves the secret where it is (#22630)."
+    "The SLM holds these secrets in its legacy store: {node}. Approving lets an SLM admin move them into "
+    "the SLM's own vault: the copy is made when the admin runs the migration, the legacy rows are kept, and "
+    "no value passes through the backend. Rejecting leaves them where they are (#22630)."
 )
+#: How many key names a migration approval's text lists before it says "and N more".
+_LISTED_KEYS = 20
 
 _TEXTS = {
-    SLM_SECRET_MIGRATE.name: ("Move the SLM secret {node} into the SLM vault", _MIGRATE_DESCRIPTION),
+    SLM_SECRET_MIGRATE.name: ("Move {node} SLM secret(s) into the SLM vault", _MIGRATE_DESCRIPTION),
     SSH_PASSWORD_DELETE.name: ("Delete the stored SSH password of node {node}", _SSH_DESCRIPTION),
     INTERNAL_KEY_REALIGN.name: ("Re-align node {node}'s backend internal API key to the SLM's", _REALIGN_DESCRIPTION),
 }
@@ -66,9 +68,17 @@ _REALIGN_AUDIT = {
 }
 
 
-def proposal_text(action: SlmApprovalAction, node_id: str) -> tuple[str, str]:
-    """The approval's title and description for *action* on *node_id*."""
+def _key_list(keys: list[str]) -> str:
+    listed = sorted(set(keys))
+    shown = ", ".join(listed[:_LISTED_KEYS])
+    return shown if len(listed) <= _LISTED_KEYS else f"{shown} and {len(listed) - _LISTED_KEYS} more"
+
+
+def proposal_text(action: SlmApprovalAction, node_id: str, keys: list[str] | None = None) -> tuple[str, str]:
+    """The approval's title and description for *action* on *node_id*; a migration lists its key names."""
     title, description = _TEXTS[action.name]
+    if keys:
+        return title.format(node=len(set(keys))), description.format(node=_key_list(keys))
     return title.format(node=node_id), description.format(node=node_id)
 
 

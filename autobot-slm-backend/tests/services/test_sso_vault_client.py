@@ -15,6 +15,7 @@ import importlib.util
 import sys
 import types
 import uuid
+from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -356,6 +357,16 @@ class TestRotateKEK:
 # ---------------------------------------------------------------------------
 
 
+def _rotation_stubs():
+    """The provider-config write, the rotation audit row and the sso_secrets names, stubbed for a value rotation."""
+    names = types.SimpleNamespace(_SECRET_TYPE=_TYPE_SSO, _vault_name=lambda p, f: f"sso:provider:{p}:{f}")
+    stack = ExitStack()
+    stack.enter_context(patch.object(_sso_rotation_mod, "_update_provider_config", new=AsyncMock()))
+    stack.enter_context(patch.object(_sso_rotation_mod, "_write_audit", new=AsyncMock()))
+    stack.enter_context(patch.dict(sys.modules, {"user_management.services.sso_secrets": names}))
+    return stack
+
+
 class TestRotateValue:
     """#22630: a value rotation re-seals the entry in the SLM's own vault, addressed by its canonical name."""
 
@@ -370,18 +381,7 @@ class TestRotateValue:
         _sso_model_stub.SSOProvider = MagicMock()
         session = _make_session_with_provider(_mock_provider(pid, {}))
 
-        with (
-            patch.object(_sso_rotation_mod, "_update_provider_config", new=AsyncMock()),
-            patch.object(_sso_rotation_mod, "_write_audit", new=AsyncMock()),
-            patch.dict(
-                sys.modules,
-                {
-                    "user_management.services.sso_secrets": types.SimpleNamespace(
-                        _SECRET_TYPE=_TYPE_SSO, _vault_name=lambda p, f: f"sso:provider:{p}:{f}"
-                    )
-                },
-            ),
-        ):
+        with _rotation_stubs():
             result = await _sso_rotation_mod.rotate_value(
                 session, provider_id=pid, field="client_secret", new_value="new-super-secret", actor_id="admin-2"
             )

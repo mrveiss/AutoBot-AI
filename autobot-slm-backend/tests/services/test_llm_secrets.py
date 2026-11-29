@@ -245,10 +245,19 @@ class TestDeleteProviderApiKey:
         assert [(e["actor"], e["operation"]) for e in slm.audit] == [("admin-1", "set"), ("admin-2", "delete")]
 
     @pytest.mark.asyncio
-    async def test_delete_never_touches_the_earlier_main_vault_copy(self, slm, uvc, monkeypatch):
-        monkeypatch.setattr(uvc, "vault_delete", AsyncMock())
-        await _llm_sec.delete_provider_api_key("openai", {"api_key_vault_id": str(uuid.uuid4())})
-        uvc.vault_delete.assert_not_called()
+    async def test_an_admin_delete_removes_every_copy_so_the_key_cannot_resurrect(self, slm, uvc, monkeypatch):
+        """#10337: the vault entry, the earlier main-backend copy and the inline value all go (same rule as SSO)."""
+        copy_id = uuid.uuid4()
+        removed = AsyncMock(return_value=True)
+        monkeypatch.setattr(uvc, "is_configured", lambda: True)
+        monkeypatch.setattr(uvc, "delete_backend_copy", removed, raising=False)
+        await _store(slm, _NAME, "sk-gone")
+        stored = _provider("openai", "ENC[sk-gone]", api_key_vault_id=str(copy_id), api_key_ref=_NAME, keep="me")
+        await _llm_sec.delete_provider_api_key("openai", stored, actor="admin-2")
+        removed.assert_awaited_once_with(copy_id)
+        assert slm.names() == []
+        assert stored == {"name": "openai", "keep": "me"}
+        assert await _llm_sec.retrieve_provider_api_key("openai", stored) == ""
 
     @pytest.mark.asyncio
     async def test_no_op_when_not_configured(self, slm, monkeypatch):

@@ -194,9 +194,9 @@ class TestIsMigratable:
         with _real_modules_swapped():
             assert ssv.is_migratable("autobot_internal_api_key") is False
 
-    def test_sso_prefixed_key_rejected(self):
+    def test_sso_prefixed_key_accepted_it_moves_through_the_same_approved_migration(self):
         with _real_modules_swapped():
-            assert ssv.is_migratable(f"sso:provider:{uuid.uuid4()}:client_secret") is False
+            assert ssv.is_migratable(f"sso:provider:{uuid.uuid4()}:client_secret") is True
 
     def test_ordinary_key_accepted(self):
         with _real_modules_swapped():
@@ -298,14 +298,18 @@ class TestMigrateKeyToVault:
             assert fake_vault.slm.names() == []
 
     @pytest.mark.asyncio
-    async def test_skips_sso_prefixed_key(self, async_session, fake_vault):
+    async def test_an_sso_prefixed_key_migrates_under_the_sso_type_and_category(self, async_session, fake_vault):
         provider_id = uuid.uuid4()
         key = f"sso:provider:{provider_id}:client_secret"
         with _real_modules_swapped():
             await _add_legacy(async_session, key, "sso-secret-value")
             migrated = await ssv.migrate_key_to_vault(async_session, key)
-            assert migrated is False
-            assert fake_vault.slm.names() == []
+            assert migrated is True
+            assert fake_vault.slm.names() == [key]
+            assert (fake_vault.slm.rows[key].secret_type, fake_vault.slm.rows[key].category) == (
+                "sso-credential",
+                "sso",
+            )
 
     @pytest.mark.asyncio
     async def test_absent_legacy_key_not_migrated(self, async_session, fake_vault):

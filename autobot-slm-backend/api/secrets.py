@@ -37,7 +37,8 @@ from services.api_key_pepper import HMAC_PEPPER_KEY, invalidate_pepper_cache
 from services.auth import require_permission
 from services.database import get_db
 from services.hf_token_validator import probe_hf_token
-from services.slm_secret_migration import MigrationRefused, apply_migration, propose_migration
+from services.slm_approval_client import ApprovalRefused
+from services.slm_secret_migration import apply_migration, propose_migration
 from services.system_secrets_vault import SECRET_TYPE, delete_vault_copy, retrieve_secret
 
 logger = logging.getLogger(__name__)
@@ -114,9 +115,20 @@ async def _entry_for(db: AsyncSession, key: str) -> _Entry | None:
     return None if legacy is None else _entry_of(legacy, key)
 
 
+ROOT_KEY_UNUSABLE_DETAIL = (
+    "The SLM secrets vault root key is not set or not usable; set it in the SLM's environment and retry"
+)
+
+
 def _vault_failure(exc: Exception) -> HTTPException:
+    """A 503 for a vault refusal; an unusable root key is named so an admin knows what to fix (never its value)."""
     logger.error("System secrets: the SLM vault refused the operation (%s)", type(exc).__name__)
-    return HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail="The SLM secrets vault is unavailable")
+    detail = (
+        ROOT_KEY_UNUSABLE_DETAIL
+        if isinstance(exc, slm_vault.SlmVaultUnavailable)
+        else "The SLM secrets vault is unavailable"
+    )
+    return HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=detail)
 
 
 def _actor_of(user: dict) -> str:
@@ -181,21 +193,21 @@ async def _require_entry(db: AsyncSession, key: str) -> _Entry:
     return entry
 
 
-# --- Moving a legacy secret into the SLM vault, only through a human approval (#22630, #17038) ---
-class MigrationKey(BaseModel):
-    """The key to move; the proposal and the run name it, never a value."""
+# --- Moving legacy secrets into the SLM vault, only through ONE human approval (#22630, #17038) ---
+class MigrationKeys(BaseModel):
+    """The keys to move (system and ``sso:provider:*`` keys); the proposal and the run name them, never a value."""
 
-    key: str = Field(..., min_length=1, max_length=128)
+    keys: List[str] = Field(..., min_length=1)  # the backend queue and apply_migration cap and check each name
 
 
-class MigrationRun(MigrationKey):
-    """The key to move and the approval a human gave for it."""
+class MigrationRun(MigrationKeys):
+    """The keys to move and the approval a human gave for exactly that set."""
 
     approval_id: uuid.UUID
 
 
 class MigrationProposal(BaseModel):
-    """The open approval for the key's move, and whether this call created it."""
+    """The open approval for the keys' move, and whether this call created it."""
 
     approval_id: str
     status: str
@@ -203,21 +215,21 @@ class MigrationProposal(BaseModel):
 
 
 class MigrationResult(BaseModel):
-    """What the migration did; ``copied`` is false when the legacy row was already gone."""
+    """What the migration did: the keys copied, and those skipped (already in the vault, or no legacy row)."""
 
-    key: str
-    copied: bool
+    copied: List[str]
+    skipped: List[str]
 
 
 @router.post("/migration/proposals", response_model=MigrationProposal)
 async def propose_secret_migration(
-    body: MigrationKey,
+    body: MigrationKeys,
     _: Annotated[dict, Depends(require_permission(Permission.SECURITY_MANAGE))],
 ) -> MigrationProposal:
-    """Propose moving a key into the SLM vault; a human decides it in the Approvals inbox."""
+    """Propose moving keys into the SLM vault in one approval; a human decides it in the Approvals inbox."""
     try:
-        return MigrationProposal(**await propose_migration(body.key))
-    except MigrationRefused as refusal:
+        return MigrationProposal(**await propose_migration(body.keys))
+    except ApprovalRefused as refusal:
         raise HTTPException(refusal.status_code, refusal.reason) from refusal
 
 
@@ -227,14 +239,13 @@ async def run_secret_migration(
     db: Annotated[AsyncSession, Depends(get_db)],
     user: Annotated[dict, Depends(require_permission(Permission.SECURITY_MANAGE))],
 ) -> MigrationResult:
-    """Move a key into the SLM vault under an approval a human gave; the legacy row is kept."""
+    """Move the keys into the SLM vault under the approval a human gave; the legacy rows are kept."""
     try:
-        copied = await apply_migration(db, body.key, body.approval_id, str(user.get("sub") or "unknown"))
-    except MigrationRefused as refusal:
-        logger.warning("Migration of a system secret refused: %s", refusal.reason)
+        result = await apply_migration(db, body.keys, body.approval_id, _actor_of(user))
+    except ApprovalRefused as refusal:
+        logger.warning("Migration of system secrets refused: %s", refusal.reason)
         raise HTTPException(refusal.status_code, refusal.reason) from refusal
-    await db.commit()
-    return MigrationResult(key=body.key, copied=copied)
+    return MigrationResult(**result)
 
 
 @router.get("/dependent-roles", response_model=DependentRolesResponse)
@@ -323,17 +334,33 @@ async def delete_secret(
     """
     await _require_entry(db, key)
     try:
-        await slm_vault.delete_secret(db, key, actor=_actor_of(user))
+        in_vault = await slm_vault.delete_secret(db, key, actor=_actor_of(user))
     except slm_vault.SlmVaultError as exc:
         await db.rollback()
         raise _vault_failure(exc) from exc
-    legacy = await _legacy_row(db, key)
-    if legacy is not None:
-        await db.delete(legacy)
+    await _delete_legacy_row(db, key, _actor_of(user), audited=in_vault)
     await db.commit()
     _drop_pepper_cache_for(key)
     await delete_vault_copy(key)
     logger.info("System secret deleted: %s", key)
+
+
+async def _delete_legacy_row(db: AsyncSession, key: str, actor: str, *, audited: bool) -> None:
+    """Delete the key's legacy row; audited unless the vault delete (*audited*) already wrote this delete's entry."""
+    legacy = await _legacy_row(db, key)
+    if legacy is None:
+        return
+    if not audited:
+        await _audit_legacy_delete(db, key, actor)
+    await db.delete(legacy)
+
+
+async def _audit_legacy_delete(db: AsyncSession, key: str, actor: str) -> None:
+    try:
+        await slm_vault.record_legacy_delete(key, actor)
+    except slm_vault.SlmVaultError as exc:
+        await db.rollback()
+        raise _vault_failure(exc) from exc
 
 
 @router.post("/apply", response_model=ApplySecretsResponse)

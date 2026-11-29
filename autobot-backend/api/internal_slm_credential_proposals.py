@@ -122,14 +122,14 @@ async def _create_proposal(
     proposer: str,
 ) -> Approval:
     """Create the approval; a realign whose "proposed" row exists but whose approval cannot be made is compensated."""
-    title, description = proposal_text(action, body.node_id)
+    title, description = proposal_text(action, body.node_id, body.keys)
     try:
         return await service.create_approval(
             title=title,
             approval_type=ApprovalType.DESTRUCTIVE_ACTION.value,
             description=description,
             requested_by_agent=proposer,
-            context={"action": action.name, "node_id": body.node_id, "credential_kind": action.credential_kind},
+            context=_proposal_context(action, body),
             approval_id=approval_id,
         )
     except Exception as exc:
@@ -139,6 +139,14 @@ async def _create_proposal(
         if isinstance(exc, IntegrityError):  # a concurrent proposal won the one-pending-per-node index
             raise
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, _NOT_RECORDED) from exc
+
+
+def _proposal_context(action: SlmApprovalAction, body: CredentialProposal) -> dict:
+    """The approval's context; a migration also carries the key NAMES it covers (never values)."""
+    context = {"action": action.name, "node_id": body.node_id, "credential_kind": action.credential_kind}
+    if body.keys:
+        context["keys"] = sorted(set(body.keys))
+    return context
 
 
 async def _record_proposal_failed(approval_id: uuid.UUID, node_id: str, proposer: str, exc: Exception) -> None:

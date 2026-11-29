@@ -96,7 +96,7 @@ async def retrieve_provider_api_key(provider_name: str, provider_dict: dict[str,
     """
     from services import slm_vault
 
-    if slm_vault.root_key_usable():
+    if slm_vault.vault_readable():
         value = await slm_vault.get_secret(None, _vault_name(provider_name))
         if value is not None:
             return value
@@ -124,18 +124,26 @@ async def _legacy_retrieve(provider_name: str, provider_dict: dict[str, Any]) ->
 async def delete_provider_api_key(
     provider_name: str, provider_dict: dict[str, Any], *, actor: str | None = None
 ) -> None:
-    """Delete the SLM vault entry for a provider's api_key (no-op if absent).
+    """Delete every copy of a provider's api_key because an admin asked: same rule as an SSO delete.
 
-    The earlier main-backend copy, when there is one, is left alone: removing a stored credential is
-    an approved action, never a side effect of this call (#17038).
+    The SLM vault entry (audited), the earlier main-backend copy, and the inline value and references in
+    *provider_dict*, which is edited in place so the caller persists it without them. Leaving any copy would
+    let the key resurrect through the fallback read (#10337).
     """
     from services import slm_vault
+    from user_management.services.vault_client import delete_backend_copy, is_configured
 
-    if not slm_vault.root_key_usable():
-        return
-    removed = await slm_vault.delete_secret(None, _vault_name(provider_name), actor=actor or slm_vault.SERVICE_ACTOR)
-    if removed:
-        logger.info("slm-vault: deleted LLM api_key for provider=%s", provider_name)
+    if slm_vault.root_key_usable():
+        removed = await slm_vault.delete_secret(
+            None, _vault_name(provider_name), actor=actor or slm_vault.SERVICE_ACTOR
+        )
+        if removed:
+            logger.info("slm-vault: deleted LLM api_key for provider=%s", provider_name)
+    vault_id_str = provider_dict.get(_VAULT_ID_KEY)
+    if vault_id_str and is_configured():
+        await delete_backend_copy(uuid.UUID(vault_id_str))
+    for field in _SECRET_REF_FIELDS:
+        provider_dict.pop(field, None)
 
 
 # ---------------------------------------------------------------------------

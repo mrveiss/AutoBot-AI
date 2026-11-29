@@ -32,6 +32,7 @@ import importlib.util
 import sys
 from enum import Enum
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -66,6 +67,7 @@ _STUB_MODULE_NAMES = [
     "services.hf_token_validator",
     "services.system_secrets_vault",
     "services.slm_secret_migration",  # api/secrets.py imports the approved-migration service (#22630)
+    "services.slm_approval_client",  # ...and the approval client's refusal type
     "services.playbook_executor",
     "services.api_key_pepper",  # api/secrets.py imports HMAC_PEPPER_KEY + invalidate_pepper_cache (#16299)
     "autobot_shared",
@@ -372,3 +374,43 @@ def test_a_write_the_vault_cannot_audit_is_a_503_and_never_a_silent_success(vaul
             )
         )
     assert refused.value.status_code == 503
+
+
+def test_deleting_a_legacy_only_secret_is_audited_with_the_actor_and_the_legacy_store(vault_routes, monkeypatch):
+    legacy = SimpleNamespace(id=7, category="system", description=None, created_at=None, updated_at=None)
+    monkeypatch.setattr(_secrets_mod, "_legacy_row", AsyncMock(return_value=legacy))
+    db = FakeAsyncSession()
+    db.delete = AsyncMock()
+
+    _run(_secrets_mod.delete_secret(_KEY, db, _ADMIN))
+
+    db.delete.assert_awaited_once_with(legacy)
+    assert [(e["resource"], e["actor"], e["operation"], e["store"]) for e in vault_routes.audit] == [
+        (_KEY, "admin-1", "delete", "legacy")
+    ]
+
+
+def test_a_secret_in_both_stores_audits_one_delete_not_two(vault_routes, monkeypatch):
+    db = FakeAsyncSession()
+    _run(_secrets_mod.create_secret(_secrets_mod.SecretCreate(key=_KEY, value="first-value-0123"), db, _ADMIN))
+    monkeypatch.setattr(_secrets_mod, "_legacy_row", AsyncMock(return_value=SimpleNamespace(id=7)))
+    db.delete = AsyncMock()
+
+    _run(_secrets_mod.delete_secret(_KEY, db, _ADMIN))
+
+    assert [e["operation"] for e in vault_routes.audit] == ["set", "delete"]
+
+
+def test_an_unusable_root_key_is_a_distinct_503_that_names_the_key_and_never_its_value(vault_routes, monkeypatch):
+    from fastapi import HTTPException
+
+    monkeypatch.delenv(_slm_double.ROOT_KEY_ENV)
+    with pytest.raises(HTTPException) as refused:
+        _run(
+            _secrets_mod.create_secret(
+                _secrets_mod.SecretCreate(key=_KEY, value="v-0123456789"), FakeAsyncSession(), _ADMIN
+            )
+        )
+    assert refused.value.status_code == 503
+    assert refused.value.detail == _secrets_mod.ROOT_KEY_UNUSABLE_DETAIL and "root key" in refused.value.detail
+    assert _slm_double.ROOT_KEY_ENV not in refused.value.detail

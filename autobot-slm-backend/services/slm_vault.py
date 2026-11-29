@@ -16,6 +16,11 @@ rotation takes effect on the next read with no restart.
 Every set, rotate and delete writes ONE audit entry, through the SLM's one ``audit_logs`` writer,
 carrying the key name, the actor and the operation, never a value. The entry is written after the row
 is flushed and before the caller commits; if it cannot be stored nothing is committed (fail closed).
+
+The audit writer (``rollback_audit.record_audit_step``) commits in its own session, so it cannot join the
+caller's transaction. The entry is therefore recorded as an INTENT (``details.phase = "intent"``): it says
+the change was authorised and is about to be committed, not that it was. A caller commit that then fails
+leaves an intent row and no change, which is the true state; it never leaves a row claiming a completed write.
 Audit action: ``AuditAction.CONFIG_UPDATE`` (``config.update``), resource type ``slm_secret``.
 
 Rows are reached through ``_find`` / ``_list`` / ``_add`` / ``_remove`` only, which is the one seam a
@@ -24,6 +29,7 @@ test replaces to run the real envelope without a database.
 
 from __future__ import annotations
 
+import logging
 import uuid
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
@@ -32,6 +38,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.logging_once import log_once
 from autobot_shared.secrets_envelope import (
     DecryptionError,
     SealedSecret,
@@ -55,6 +62,8 @@ VAULT = VaultRef(VaultKind.SERVICE, "slm-backend")
 SERVICE_ACTOR = "slm-backend"
 AUDIT_ACTION = "config.update"  # AuditAction.CONFIG_UPDATE; the SLM cannot import the backend's taxonomy
 AUDIT_RESOURCE_TYPE = "slm_secret"
+#: The audit phase of every entry: written before the caller commits, so it records intent, not completion.
+PHASE_INTENT = "intent"
 OP_SET, OP_ROTATE, OP_DELETE, OP_MIGRATE = "set", "rotate", "delete", "migrate"
 
 
@@ -73,6 +82,24 @@ def root_key_usable() -> bool:
     except RuntimeError:
         return False
     return True
+
+
+def vault_readable() -> bool:
+    """Whether a reader may consult this vault; logs once per process when it cannot, then serves legacy copies.
+
+    A reader that skips an unusable vault serves whatever an earlier version stored, which may be older than
+    the vault's value. That is stale-read territory, so the fallback is said out loud once, never per read.
+    """
+    if root_key_usable():
+        return True
+    log_once(
+        logger,
+        logging.WARNING,
+        "root-key-unusable",
+        "SLM vault root key is unset or unusable: readers serve legacy copies, which may be stale; "
+        "set the root key to read the vault",
+    )
+    return False
 
 
 def _kek() -> bytes:
@@ -126,8 +153,8 @@ def _open(row: SlmVaultSecret) -> str:
         raise SlmVaultError("a vault entry cannot be opened (wrong key or tampered row)") from exc
 
 
-async def _audit(name: str, operation: str, actor: str) -> None:
-    """One entry: the key name, the actor and the operation. Never a value. Raises when it cannot be stored."""
+async def _audit(name: str, operation: str, actor: str, **details: str) -> None:
+    """One INTENT entry: the key name, the actor and the operation. Never a value. Raises when it cannot be stored."""
     try:
         await record_audit_step(
             action=AUDIT_ACTION,
@@ -135,8 +162,9 @@ async def _audit(name: str, operation: str, actor: str) -> None:
             resource=name,
             actor=actor,
             outcome=SUCCESS,
-            phase=operation,
+            phase=PHASE_INTENT,
             operation=operation,
+            **details,
         )
     except AuditRowUnavailable as exc:
         raise SlmVaultError("the audit entry could not be stored, so the vault was not changed") from exc
@@ -201,6 +229,15 @@ async def delete_secret(db: AsyncSession | None, name: str, *, actor: str = SERV
         await session.flush()
         await _audit(name, OP_DELETE, actor)
         return True
+
+
+async def record_legacy_delete(name: str, actor: str) -> None:
+    """Audit an admin's delete of a legacy-only secret (no vault entry), the same entry a vault delete writes.
+
+    The entry carries ``store="legacy"`` so the trail says which store held it. Raises ``SlmVaultError`` when
+    it cannot be stored; the caller then does not commit the delete.
+    """
+    await _audit(name, OP_DELETE, actor, store="legacy")
 
 
 async def update_metadata(
