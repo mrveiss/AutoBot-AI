@@ -58,16 +58,16 @@ async def known_user_ids(session: "AsyncSession", candidates: set[str]) -> set[s
     return {c for c, u in parsed.items() if str(u) in existing}
 
 
-def _usable_user():
-    """The filter a grant target must pass: an active, not-deleted account."""
-    return (User.is_active.is_(True), User.deleted_at.is_(None))
-
-
 async def usernames_to_ids(session: "AsyncSession", usernames: set[str]) -> dict[str, str]:
     """One query: name -> id for active, not-deleted users. A name held by several rows is left out (ambiguous)."""
     if not usernames:
         return {}
-    query = select(User.username, User.id).where(User.username.in_(usernames), *_usable_user())
+    # An active, not-deleted account, as chat_session_owner_action.active_user_id selects one (keyword form).
+    query = (
+        select(User.username, User.id)
+        .where(User.username.in_(usernames))
+        .filter_by(is_active=True, deleted_at=None)
+    )
     seen: dict[str, list[str]] = {}
     for name, found in (await session.execute(query)).all():
         seen.setdefault(name, []).append(str(found))
@@ -81,7 +81,7 @@ async def username_to_id(session: "AsyncSession", username: str) -> str | None:
 
 async def usable_grant_target_id(session: "AsyncSession", candidate: uuid.UUID) -> str | None:
     """*candidate* as a string when it is the id of an active, not-deleted user, else None."""
-    query = select(User.id).where(User.id == candidate, *_usable_user())
+    query = select(User.id).where(User.id == candidate).filter_by(is_active=True, deleted_at=None)
     return str(candidate) if (await session.execute(query)).scalars().first() is not None else None
 
 
