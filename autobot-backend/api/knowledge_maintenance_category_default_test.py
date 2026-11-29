@@ -6,8 +6,13 @@
 ``_build_orphan_fact_info`` (#14047)."""
 
 import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
-from api.knowledge_maintenance import _build_orphan_fact_info, _process_fact_metadata
+import pytest
+from fastapi import HTTPException
+
+from api.knowledge_maintenance import _build_orphan_fact_info, _process_fact_metadata, delete_fact
 from constants.threshold_constants import CategoryDefaults
 
 
@@ -37,3 +42,35 @@ class TestBuildOrphanFactInfo:
         info = _build_orphan_fact_info("fact:f1", {"content": b"hello"}, {"category": "security"}, "session-1")
 
         assert info["category"] == "security"
+
+
+class TestDeleteFactRoute:
+    """``DELETE /fact/{id}`` maps ``delete_fact``'s ``status`` result to HTTP codes (#21261)."""
+
+    @staticmethod
+    async def _call(delete_result):
+        kb = SimpleNamespace(delete_fact=AsyncMock(return_value=delete_result))
+        req = SimpleNamespace(app=SimpleNamespace())
+        with patch("api.knowledge_maintenance.get_or_create_knowledge_base", AsyncMock(return_value=kb)):
+            return await delete_fact(admin_check=True, fact_id="f1", req=req)
+
+    @pytest.mark.asyncio
+    async def test_success_returns_200_payload(self):
+        result = await self._call({"status": "success", "message": "deleted"})
+
+        assert result["status"] == "success"
+        assert result["fact_id"] == "f1"
+
+    @pytest.mark.asyncio
+    async def test_fact_not_found_is_404(self):
+        with pytest.raises(HTTPException) as exc:
+            await self._call({"status": "error", "message": "Fact not found"})
+
+        assert exc.value.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_other_error_is_500(self):
+        with pytest.raises(HTTPException) as exc:
+            await self._call({"status": "error", "message": "vector delete failed"})
+
+        assert exc.value.status_code == 500
