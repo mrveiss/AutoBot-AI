@@ -28,6 +28,37 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# #17921: the shared hooks directory is installed from the main checkout on the
+# base branch ONLY. `.git/hooks` serves every worktree, so an install from a
+# linked worktree, or from a checkout of any other branch, replaces the hooks
+# of every session with that tree's copy: older (a downgrade) or unmerged (an
+# upgrade no review has passed). Checked once; the shared-hook installs below
+# (sections 4 and 6) are skipped, with one line saying why, and the per-tree
+# steps still run. Never fails the checkout.
+# ---------------------------------------------------------------------------
+_hook_sync_skip_reason() {
+    local git_dir common_dir branch want="${AUTOBOT_HOOK_SYNC_BRANCH:-main}"
+    git_dir="$(git rev-parse --absolute-git-dir 2>/dev/null)" || { echo "not inside a git repository"; return; }
+    common_dir="$(git rev-parse --git-common-dir 2>/dev/null)" || { echo "no git common dir"; return; }
+    git_dir="$(cd "$git_dir" 2>/dev/null && pwd -P)"
+    common_dir="$(cd "$common_dir" 2>/dev/null && pwd -P)"
+    if [ -z "$git_dir" ] || [ "$git_dir" != "$common_dir" ]; then
+        echo "this is a linked worktree, not the main checkout"
+        return
+    fi
+    branch="$(git symbolic-ref --short -q HEAD 2>/dev/null)"
+    if [ "$branch" != "$want" ]; then
+        echo "the main checkout is on '${branch:-a detached HEAD}', not '$want'"
+    fi
+}
+SYNC_SKIP_REASON="$(_hook_sync_skip_reason)"
+SYNC_OK=1
+if [ -n "$SYNC_SKIP_REASON" ]; then
+    SYNC_OK=0
+    echo "post-checkout: shared hooks not synced: $SYNC_SKIP_REASON; they install only from the main checkout on the base branch (#17921)" >&2
+fi
+
+# ---------------------------------------------------------------------------
 # 1. Fix WSL2 symlinks (Issue #886)
 # ---------------------------------------------------------------------------
 BACKEND_DIR="$GIT_ROOT/autobot-backend"
@@ -191,7 +222,7 @@ fi
 WRAPPER_SRC="$GIT_ROOT/scripts/hooks/pre-commit-branch-guard-wrapper"
 NEW_PRECOMMIT_SRC="$GIT_ROOT/tools/git-hooks/pre-commit"
 
-if [ -d "$HOOKS_DIR" ] && [ -f "$NEW_PRECOMMIT_SRC" ]; then
+if [ "$SYNC_OK" = 1 ] && [ -d "$HOOKS_DIR" ] && [ -f "$NEW_PRECOMMIT_SRC" ]; then
     # tools/git-hooks/pre-commit exists in this checkout, so it -- not the
     # older wrapper -- is what .git/hooks/pre-commit is kept in sync with.
     # Self-synced the same way section 6 below keeps post-checkout itself
@@ -234,7 +265,7 @@ if [ -d "$HOOKS_DIR" ] && [ -f "$NEW_PRECOMMIT_SRC" ]; then
             chmod +x "$PRECOMMIT_HOOK"
         fi
     fi
-elif [ -d "$HOOKS_DIR" ] && [ -f "$WRAPPER_SRC" ]; then
+elif [ "$SYNC_OK" = 1 ] && [ -d "$HOOKS_DIR" ] && [ -f "$WRAPPER_SRC" ]; then
     # tools/git-hooks/pre-commit does not exist in this checkout (a branch
     # or tag from before #16923) -- fall back to the original wrapper-based
     # install/update behaviour unchanged.
@@ -330,7 +361,7 @@ fi
 # before the guard existed. A tree without the mode now simply does not sync,
 # which is correct and silent.
 INSTALLER="$GIT_ROOT/scripts/install-git-hooks.sh"
-if [ -f "$INSTALLER" ] && grep -q 'SYNC_ONLY=' "$INSTALLER"; then
+if [ "$SYNC_OK" = 1 ] && [ -f "$INSTALLER" ] && grep -q 'SYNC_ONLY=' "$INSTALLER"; then
     # Provenance (#17578, 63's ask): say which pre-push is in place, so nobody
     # has to ask afterwards which hook ran. `git hash-object` is the same
     # identity git itself uses, so the two sides are directly comparable, and
@@ -349,7 +380,7 @@ fi
 CANONICAL="$GIT_ROOT/scripts/hooks/post-checkout"
 COMMON_HOOKS="$(git rev-parse --git-common-dir 2>/dev/null)/hooks"
 INSTALLED="${COMMON_HOOKS}/post-checkout"
-if [ -f "$CANONICAL" ] && [ -d "$COMMON_HOOKS" ]; then
+if [ "$SYNC_OK" = 1 ] && [ -f "$CANONICAL" ] && [ -d "$COMMON_HOOKS" ]; then
     if [ ! -f "$INSTALLED" ] || ! diff -q "$CANONICAL" "$INSTALLED" > /dev/null 2>&1; then
         # #15532: never cp over the path this script is executing from. bash reads
         # a script incrementally and remembers a byte offset; rewriting the live
