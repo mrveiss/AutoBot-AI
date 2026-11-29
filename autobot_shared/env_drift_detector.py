@@ -261,6 +261,14 @@ def _find_unknown_keys(declared: Iterable[str], env_values: Dict[str, str]) -> L
 # ---------------------------------------------------------------------------
 
 
+def _classify_env_keys(report: DriftReport, declared: Iterable[str], env_values: Dict[str, str]) -> None:
+    """Fill the unknown-key, suggestion, policy and retired-key findings of ``report``."""
+    report.unknown_keys = _find_unknown_keys(declared, env_values)
+    report.unknown_suggestions = {key: suggest_key(key, declared) for key in report.unknown_keys}
+    report.unknown_key_policy = resolve_policy()
+    report.retired_keys = sorted(k for k in env_values if is_retired_key(k))
+
+
 def check_env_drift(env_path: str | None = None) -> DriftReport:
     """Compare .env file against SSOT config field definitions.
 
@@ -310,10 +318,7 @@ def check_env_drift(env_path: str | None = None) -> DriftReport:
         report.error = f"declaration lookup failed: {exc}"
         logger.warning("env_drift_detector: %s", report.error)
         return report
-    report.unknown_keys = _find_unknown_keys(declared, env_values)
-    report.unknown_suggestions = {key: suggest_key(key, declared) for key in report.unknown_keys}
-    report.unknown_key_policy = resolve_policy()
-    report.retired_keys = sorted(k for k in env_values if is_retired_key(k))
+    _classify_env_keys(report, declared, env_values)
 
     _emit_drift_warnings(report)
 

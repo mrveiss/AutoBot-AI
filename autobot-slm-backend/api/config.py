@@ -48,6 +48,20 @@ def _config_version(config: NodeConfig) -> str:
     )
 
 
+def _config_response(config: NodeConfig) -> NodeConfigResponse:
+    """The API shape of one config row; a row with no node is a global default."""
+    return NodeConfigResponse(
+        id=config.id,
+        node_id=config.node_id,
+        config_key=config.config_key,
+        config_value=config.config_value,
+        value_type=config.value_type,
+        is_global=config.node_id is None,
+        created_at=config.created_at,
+        updated_at=config.updated_at,
+    )
+
+
 def _cast_config_value(value: str | None, value_type: str):
     """Cast config value to appropriate type."""
     if value is None:
@@ -145,16 +159,7 @@ async def get_global_default(
         )
 
     publish_version(response, _config_version(config))
-    return NodeConfigResponse(
-        id=config.id,
-        node_id=None,
-        config_key=config.config_key,
-        config_value=config.config_value,
-        value_type=config.value_type,
-        is_global=True,
-        created_at=config.created_at,
-        updated_at=config.updated_at,
-    )
+    return _config_response(config)
 
 
 @router.put("/defaults/{key}")
@@ -195,16 +200,7 @@ async def set_global_default(
     logger.info("Global config '%s' set", key)
 
     publish_version(response, _config_version(config))
-    return NodeConfigResponse(
-        id=config.id,
-        node_id=None,
-        config_key=config.config_key,
-        config_value=config.config_value,
-        value_type=config.value_type,
-        is_global=True,
-        created_at=config.created_at,
-        updated_at=config.updated_at,
-    )
+    return _config_response(config)
 
 
 @router.delete("/defaults/{key}")
@@ -311,16 +307,7 @@ async def get_node_config_key(
 
     if config.node_id == node_id:
         publish_version(response, _config_version(config))
-    return NodeConfigResponse(
-        id=config.id,
-        node_id=config.node_id,
-        config_key=config.config_key,
-        config_value=config.config_value,
-        value_type=config.value_type,
-        is_global=config.node_id is None,
-        created_at=config.created_at,
-        updated_at=config.updated_at,
-    )
+    return _config_response(config)
 
 
 @node_config_router.put("/{node_id}/config/{key}")
@@ -369,16 +356,7 @@ async def set_node_config_key(
     logger.info("Node %s config '%s' set", node_id, key)
 
     publish_version(response, _config_version(config))
-    return NodeConfigResponse(
-        id=config.id,
-        node_id=config.node_id,
-        config_key=config.config_key,
-        config_value=config.config_value,
-        value_type=config.value_type,
-        is_global=False,
-        created_at=config.created_at,
-        updated_at=config.updated_at,
-    )
+    return _config_response(config)
 
 
 @node_config_router.delete("/{node_id}/config/{key}")

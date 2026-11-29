@@ -75,6 +75,24 @@ def _masked_read(data: Any, response: Response) -> Any:
     return redact_nested(data)
 
 
+def _guarded_save(
+    request: Request, entity_id: str, read: Callable[[], Any], save: Callable[..., Dict[str, str]], data: dict
+) -> tuple:
+    """Run the save; returns ``(before_config, result)``. A stale ``If-Match`` is a 409 (#18493)."""
+    try:
+        before_config = read()
+        result = save(
+            keep_live_secrets(data, before_config),
+            expected_version=expected_version(request),
+        )
+    except StaleSettingsVersion as exc:
+        raise stale_conflict(exc) from exc
+    except Exception as e:
+        logger.error("Error saving %s config: %s", entity_id, str(e))
+        raise_server_error("API_0003", f"Error saving {entity_id} config")
+    return before_config, result
+
+
 async def _save_with_revision(
     request: Request,
     response: Response,
@@ -91,17 +109,7 @@ async def _save_with_revision(
     A masked placeholder in ``data`` keeps the stored value (#18207); a stale ``If-Match`` is a 409 that
     changes nothing (#18493).
     """
-    try:
-        before_config = read()
-        result = save(
-            keep_live_secrets(data, before_config),
-            expected_version=expected_version(request),
-        )
-    except StaleSettingsVersion as exc:
-        raise stale_conflict(exc) from exc
-    except Exception as e:
-        logger.error("Error saving %s config: %s", entity_id, str(e))
-        raise_server_error("API_0003", f"Error saving {entity_id} config")
+    before_config, result = _guarded_save(request, entity_id, read, save, data)
     response.headers[ETAG_HEADER] = format_etag(compute_settings_version(read()))  # the next write's If-Match
     await ConfigRevisionService(session).create_revision(
         entity_type="system",

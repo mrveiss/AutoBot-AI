@@ -94,6 +94,15 @@ def _setting_version(setting: Setting) -> str:
     return compute_settings_version({"key": setting.key, "value": setting.value, "description": setting.description})
 
 
+def _apply_setting_update(setting: Setting, setting_data: SettingUpdate) -> str | None:
+    """Apply an update to the row in place; returns the value it replaced."""
+    old_value = setting.value
+    setting.value = setting_data.value
+    if setting_data.description is not None:
+        setting.description = setting_data.description
+    return old_value
+
+
 @router.get("/time/config", response_model=TimeConfig)
 async def get_time_config(
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -256,10 +265,7 @@ async def update_setting(
         )
 
     await require_current_row_version(db, setting, request, _setting_version)
-    old_value = setting.value
-    setting.value = setting_data.value
-    if setting_data.description is not None:
-        setting.description = setting_data.description
+    old_value = _apply_setting_update(setting, setting_data)
 
     await _audit_setting_change(db, key, "setting.update", user, old_value, setting_data.value)
     await db.commit()
