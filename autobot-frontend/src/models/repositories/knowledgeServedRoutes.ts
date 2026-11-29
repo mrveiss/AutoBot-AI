@@ -14,7 +14,10 @@
  */
 import { getApiBase } from '@/config/ssot-config'
 import type { KnowledgeDocument } from '@/stores/useKnowledgeStore'
+import { createLogger } from '@/utils/debugUtils'
 import { ENTRIES_MAX_PAGES, factToDocument } from './knowledgeFactMapping'
+
+const logger = createLogger('knowledgeServedRoutes')
 
 /** Bounds of POST /knowledge_base/suggestions/context (ContextSuggestionsRequest: context min_length, limit le). */
 export const SUGGESTION_MIN_QUERY_LENGTH = 10
@@ -57,27 +60,49 @@ function categoryFactToDocument(fact: CategoryFactRow): KnowledgeDocument {
 }
 
 /** Follow the facts route's `has_more` / `offset` pagination, bounded by ENTRIES_MAX_PAGES. */
-async function getCategoryFacts(get: GetJson, factsUrl: string): Promise<CategoryFactRow[]> {
+async function getCategoryFacts(get: GetJson, factsUrl: string, category: string): Promise<CategoryFactRow[]> {
   const facts: CategoryFactRow[] = []
   let offset = 0
   for (let page = 0; page < ENTRIES_MAX_PAGES; page++) {
     const { data } = await get<CategoryFactsBody>(`${factsUrl}?limit=${CATEGORY_FACTS_PAGE_SIZE}&offset=${offset}`)
     const batch = data?.facts ?? []
     facts.push(...batch)
-    if (!data?.has_more || batch.length === 0) break
+    if (!data?.has_more || batch.length === 0) return facts
     offset += batch.length
   }
+  logger.warn(`Category "${category}" facts truncated: stopped after ${ENTRIES_MAX_PAGES} pages while has_more was still true`)
   return facts
 }
 
-/** Documents of the category named `category`; a name that resolves to no category yields none. */
+/** True for the ApiRepository error of a 404 response (message `HTTP 404: ...`, see describeFailedResponse). */
+function isNotFound(error: unknown): boolean {
+  const status = (error as { status?: unknown } | null)?.status
+  return status === 404 || (error instanceof Error && /^HTTP 404\b/.test(error.message))
+}
+
+/** Resolve a category-tree path to its id; the route answers 404 for a path with no category. */
+async function resolveCategoryId(get: GetJson, base: string, path: string): Promise<string | undefined> {
+  try {
+    const found = await get<{ category?: { id?: string } | null }>(`${base}/path/${path}`)
+    return found.data?.category?.id || undefined
+  } catch (error) {
+    if (isNotFound(error)) return undefined
+    throw error
+  }
+}
+
+/**
+ * Documents of the category at tree path `category`: the facts assigned to that category-tree node
+ * (via POST /facts/{id}/category). It is NOT a match on a fact's `metadata.category` string, and a
+ * nested category is passed as its full path (`parent/child`). A path with no category (404) or an
+ * empty result yields none; any other error propagates.
+ */
 export async function fetchCategoryDocuments(get: GetJson, category: string): Promise<KnowledgeDocument[]> {
   const base = `${getApiBase()}/knowledge_base/categories`
   const path = category.split('/').map(encodeURIComponent).join('/')
-  const found = await get<{ category?: { id?: string } | null }>(`${base}/path/${path}`)
-  const categoryId = found.data?.category?.id
+  const categoryId = await resolveCategoryId(get, base, path)
   if (!categoryId) return []
-  const facts = await getCategoryFacts(get, `${base}/${encodeURIComponent(categoryId)}/facts`)
+  const facts = await getCategoryFacts(get, `${base}/${encodeURIComponent(categoryId)}/facts`, category)
   return facts.map(categoryFactToDocument)
 }
 
@@ -92,7 +117,8 @@ export async function fetchSearchSuggestions(post: PostJson, query: string, limi
     )
     const titles = (data?.suggestions ?? []).map(item => item?.title)
     return [...new Set(titles.filter((t): t is string => typeof t === 'string' && t.length > 0))]
-  } catch {
+  } catch (error) {
+    logger.debug('Search suggestions unavailable, showing none:', error)
     return [] // suggestions are best-effort: an unavailable endpoint shows none
   }
 }

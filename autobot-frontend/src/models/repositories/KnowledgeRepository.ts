@@ -456,7 +456,11 @@ export class KnowledgeRepository extends ApiRepository {
     return Array.isArray(list) ? list : []
   }
 
-  /** Get documents by category NAME: path route -> id -> facts route (#22613, see knowledgeServedRoutes). */
+  /**
+   * Get the documents of a category-TREE path (path route -> id -> facts route, #22613): the facts
+   * assigned to that node via POST /facts/{id}/category, not a match on `metadata.category`. A nested
+   * category is passed as its full path; a path with no category yields [].
+   */
   async getDocumentsByCategory(category: string): Promise<KnowledgeDocument[]> {
     return fetchCategoryDocuments(<T>(url: string) => this.get<T>(url), category)
   }

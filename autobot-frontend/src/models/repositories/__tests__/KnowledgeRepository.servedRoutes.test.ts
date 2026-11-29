@@ -11,6 +11,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { KnowledgeRepository } from '../KnowledgeRepository'
+import { ENTRIES_MAX_PAGES } from '../knowledgeFactMapping'
 
 vi.mock('@/config/ssot-config', async importOriginal => ({
   ...(await importOriginal<typeof import('@/config/ssot-config')>()),
@@ -67,6 +68,30 @@ describe('KnowledgeRepository.getDocumentsByCategory (#22613)', () => {
     getSpy.mockResolvedValueOnce({ data: { status: 'success', category: null } })
     expect(await repo.getDocumentsByCategory('ghost')).toEqual([])
     expect(getSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('returns no documents when the path route answers 404', async () => {
+    getSpy.mockRejectedValueOnce(new Error('HTTP 404: Not Found — Category not found'))
+    expect(await repo.getDocumentsByCategory('ghost')).toEqual([])
+    expect(getSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['HTTP 500: Internal Server Error', 'HTTP 403: Forbidden', 'HTTP 400: Bad Request'])(
+    'propagates a non-404 failure of the path route (%s)',
+    async message => {
+      getSpy.mockRejectedValueOnce(new Error(message))
+      await expect(repo.getDocumentsByCategory('tech')).rejects.toThrow(message)
+    }
+  )
+
+  it('stops at ENTRIES_MAX_PAGES while has_more stays true', async () => {
+    getSpy.mockResolvedValueOnce({ data: { category: { id: 'c' } } })
+    getSpy.mockResolvedValue({ data: { facts: [{ id: 'x' }], has_more: true } })
+
+    const docs = await repo.getDocumentsByCategory('x')
+
+    expect(getSpy).toHaveBeenCalledTimes(1 + ENTRIES_MAX_PAGES)
+    expect(docs).toHaveLength(ENTRIES_MAX_PAGES)
   })
 
   it('follows has_more with the running offset', async () => {
