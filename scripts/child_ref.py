@@ -92,11 +92,7 @@ def _is_label_prefix(prefix: str) -> bool:
 
 def _disqualified(prefix: str) -> bool:
     """True when the preceding clause makes this reference someone else's."""
-    return bool(
-        _PR_TAIL.search(prefix)
-        or _RANGE_TAIL.search(prefix)
-        or _SIBLING_TAIL.search(prefix)
-    )
+    return bool(_PR_TAIL.search(prefix) or _RANGE_TAIL.search(prefix) or _SIBLING_TAIL.search(prefix))
 
 
 def _depends_on_spans(body: str) -> List[range]:
