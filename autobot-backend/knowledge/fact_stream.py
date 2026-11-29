@@ -39,8 +39,8 @@ def retention_exemption_rules() -> str:
     still gates loading: if it fails the rules count as unloadable.
     """
     try:
-        from knowledge.claude_memory_importer import CATEGORY
         import knowledge.connectors.base  # noqa: F401  (load gate only)
+        from knowledge.claude_memory_importer import CATEGORY
     except ImportError:
         log_once(
             logger,
