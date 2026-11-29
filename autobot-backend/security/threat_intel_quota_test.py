@@ -231,3 +231,42 @@ class TestRotationReachesTheClients:
         assert not any(
             v in repr(c) for c in calls for v in ("first-v", "second-v")
         )  # neither value appears in any audit call
+
+
+class TestUnavailableVaultAndKeyRedaction:
+    """#22614 review: an unreadable vault is "not configured", a quota miss burns no minute slot, no key in logs."""
+
+    @pytest.mark.parametrize("client_cls", [VirusTotalClient, URLVoidClient])
+    @pytest.mark.asyncio
+    async def test_unavailable_vault_reads_as_not_configured(self, client_cls, caplog):
+        unavailable = provider_key_vault.VaultKeyUnavailableError("VIRUSTOTAL_API_KEY")
+        with patch("security.threat_intel_quota.resolve_provider_key", side_effect=unavailable):
+            client = client_cls()
+            assert client.is_configured is False
+            result = await (client.check_url if client_cls is VirusTotalClient else client.check_domain)(
+                "https://x.test"
+            )
+        assert result["success"] is False
+        assert "key unavailable from the vault" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_exhausted_quota_does_not_take_a_minute_slot(self, redis):
+        redis.counts[quota._counter_key(quota.VIRUSTOTAL, "day")] = 2
+        limiter = MagicMock(acquire_window=AsyncMock(return_value=True))
+        blocked = await quota.acquire_provider_slot(limiter, "k", quota.VIRUSTOTAL, 4)
+        assert blocked["limit_reason"] == "quota_exhausted"
+        limiter.acquire_window.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_urlvoid_failure_never_logs_the_key(self, redis, caplog):
+        secret = "UV-KEY-SHOULD-NOT-LEAK"  # pragma: allowlist secret
+        client = URLVoidClient(api_key=secret)
+        client._rate_limiter.acquire_window = AsyncMock(return_value=True)
+        client._http_client = MagicMock()
+        client._http_client.get = AsyncMock(
+            side_effect=RuntimeError(f"cannot reach {client.BASE_URL}/{secret}/host/x/")
+        )
+        result = await client.check_domain("https://x.test")
+        assert result["success"] is False
+        assert secret not in caplog.text and secret not in repr(result)
+        assert "RuntimeError" in caplog.text

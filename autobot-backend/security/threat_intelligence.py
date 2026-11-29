@@ -387,7 +387,7 @@ class URLVoidClient:
             logger.warning("URLVoid API timeout for domain: %s", domain)
             return {"success": False, "error": "Request timeout", "score": None}
         except Exception as e:
-            logger.error("URLVoid API error: %s", e)
+            logger.error("URLVoid API error: %s", type(e).__name__)  # the exception text can carry the key-bearing URL
             return {
                 "success": False,
                 "error": "URLVoid API request failed",

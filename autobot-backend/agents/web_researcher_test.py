@@ -37,6 +37,11 @@ class TestRateLimiterWiring:
         assert researcher._rl_max_requests == 9
         assert researcher._rl_window_seconds == 30
 
+    @pytest.mark.parametrize("legacy", [0, -3])
+    def test_non_positive_legacy_limit_is_clamped_to_one(self, legacy: int) -> None:
+        """#22614: a legacy 0 or negative limit would raise ValueError on every research call."""
+        assert WebResearcher({"rate_limit_requests": legacy})._rl_max_requests == 1
+
     def test_distinct_instances_get_distinct_keys(self) -> None:
         """Two WebResearcher instances must not share a rate-limit bucket."""
         a = WebResearcher()

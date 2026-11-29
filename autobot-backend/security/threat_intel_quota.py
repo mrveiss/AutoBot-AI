@@ -17,7 +17,7 @@ from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.ssot_config import config as _ssot
-from services.provider_key_vault import resolve_provider_key
+from services.provider_key_vault import VaultKeyUnavailableError, resolve_provider_key
 
 logger = get_logger(__name__)
 
@@ -46,9 +46,13 @@ class LazyProviderKey:
     def __get__(self, obj: Any, owner: Any = None) -> Any:
         if obj is None:
             return self
-        return obj.__dict__.get("_explicit_key") or resolve_provider_key(
-            self._env_var, getattr(_ssot, self._config_attr)
-        )
+        if explicit := obj.__dict__.get("_explicit_key"):
+            return explicit
+        try:
+            return resolve_provider_key(self._env_var, getattr(_ssot, self._config_attr))
+        except VaultKeyUnavailableError as exc:  # #22614: an unreadable vault is "no key", not a 500
+            logger.error("threat-intel: %s key unavailable from the vault (%s); provider disabled", self._env_var, exc)
+            return ""
 
     def __set__(self, obj: Any, value: str | None) -> None:
         obj.__dict__["_explicit_key"] = value
@@ -93,16 +97,19 @@ async def consume_quota(provider: str) -> str | None:
 
 
 async def acquire_provider_slot(limiter: Any, rl_key: str, provider: str, per_minute: int) -> Dict[str, Any] | None:
-    """Take a per-minute slot and a quota unit; None when granted, else the error result to return."""
+    """Spend a quota unit, then take a per-minute slot; None when granted, else the error result to return.
+
+    The quota is checked first, so an exhausted quota never burns a per-minute slot (#22614).
+    """
+    period = await consume_quota(provider)
+    if period:
+        logger.warning("threat-intel: %s %s quota exhausted; not calling out", provider, period)
+        return _blocked(f"{provider} {_PERIOD_LABEL[period]} quota exhausted", "quota_exhausted")
     try:
         await limiter.acquire_window(rl_key, max_requests=per_minute, window_seconds=RATE_WINDOW_SECONDS, wait=True)
     except ValueError:
         logger.error("threat-intel: %s rate limit %s is not positive; refusing to call out", provider, per_minute)
         return _blocked(f"{provider} rate limit is misconfigured (must be greater than 0)", "rate_limit_misconfigured")
-    period = await consume_quota(provider)
-    if period:
-        logger.warning("threat-intel: %s %s quota exhausted; not calling out", provider, period)
-        return _blocked(f"{provider} {_PERIOD_LABEL[period]} quota exhausted", "quota_exhausted")
     return None
 
 

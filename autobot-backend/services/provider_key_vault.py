@@ -399,7 +399,9 @@ def refresh_hydrated_key(name: str, plaintext: str) -> None:
     """Keep the process cache in step with a successful vault write (never logs the value).
 
     The vault wins at resolution (#18094), so a captured value takes effect at
-    once, whether or not the env var is also set.
+    once, whether or not the env var is also set. ``_hydrated_keys`` is per process:
+    only the worker that handled the write sees it at once, the others pick it up at
+    their next hydration (restart) until cross-process refresh lands (#22628).
     """
     if name in VAULT_RESOLVED_CREDENTIAL_NAMES:
         _hydrated_keys[name] = plaintext
