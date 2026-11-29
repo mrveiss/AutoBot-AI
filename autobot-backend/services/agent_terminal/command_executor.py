@@ -402,7 +402,13 @@ class CommandExecutor:
         start = pty.transcript_position() if pty else 0
         if pty is None or not pty.write_input(typed_input(typed, marker)):
             return self._build_pty_error_result("Failed to write command to PTY")
+        return await self._collect_typed_result(session, command, typed, (pty, start, marker), timeout)
 
+    async def _collect_typed_result(
+        self, session: AgentTerminalSession, command: str, typed: str, cursor: tuple, timeout: float
+    ) -> Metadata:
+        """Wait for the typed command's exit code, then slice its output and build the result."""
+        pty, start, marker = cursor
         try:
             return_code, timed_out = await await_exit_code(
                 pty, start, marker, timeout, on_timeout=lambda: self._handle_poll_timeout(session, timeout)
