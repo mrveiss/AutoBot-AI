@@ -776,9 +776,9 @@ function closeModal() {
           <input
             id="db-conn"
             v-model="dbConnectionString"
-            type="password"
-            class="form-input"
-            :placeholder="isEditing ? $t('knowledge.connectors.config.credentialKeepHint') : $t('knowledge.connectors.config.dbConnectionStringPlaceholder')"
+            type="password" class="form-input"
+            :placeholder="isEditing ? $t('knowledge.connectors.config.credentialKeepHint')
+              : $t('knowledge.connectors.config.dbConnectionStringPlaceholder')"
           />
         </div>
         <div class="form-group">
@@ -1059,9 +1059,9 @@ function closeModal() {
             id="gl-token"
             v-model="glToken"
             type="password"
-            class="form-input"
-            autocomplete="off"
-            :placeholder="isEditing ? $t('knowledge.connectors.config.credentialKeepHint') : $t('knowledge.connectors.config.tokenPlaceholder')"
+            class="form-input" autocomplete="off"
+            :placeholder="isEditing ? $t('knowledge.connectors.config.credentialKeepHint')
+              : $t('knowledge.connectors.config.tokenPlaceholder')"
           />
           <span class="form-hint">{{ $t('knowledge.connectors.config.gitTokenHint') }}</span>
         </div>
@@ -1120,9 +1120,9 @@ function closeModal() {
             id="gt-token"
             v-model="gtToken"
             type="password"
-            class="form-input"
-            autocomplete="off"
-            :placeholder="isEditing ? $t('knowledge.connectors.config.credentialKeepHint') : $t('knowledge.connectors.config.tokenPlaceholder')"
+            class="form-input" autocomplete="off"
+            :placeholder="isEditing ? $t('knowledge.connectors.config.credentialKeepHint')
+              : $t('knowledge.connectors.config.tokenPlaceholder')"
           />
           <span class="form-hint">{{ $t('knowledge.connectors.config.gitTokenHint') }}</span>
         </div>

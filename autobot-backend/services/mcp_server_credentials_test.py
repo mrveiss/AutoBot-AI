@@ -2,7 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Tests for services.mcp_server_credentials (#11542); #22629: the vault is read first, a rotation reaches the header."""
+"""Tests for services.mcp_server_credentials (#11542).
+
+#22629: the vault is read first, a rotation reaches the header.
+"""
 
 from __future__ import annotations
 
