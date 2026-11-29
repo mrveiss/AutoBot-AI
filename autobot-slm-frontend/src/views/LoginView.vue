@@ -112,7 +112,7 @@ onMounted(async () => {
       </div>
 
       <!-- Login Form -->
-      <div class="bg-white rounded-xl shadow-lg p-8">
+      <div class="bg-autobot-bg-secondary rounded-xl shadow-lg p-8">
         <!-- Standard Login Form -->
         <form
           v-if="!authStore.mfaPending"
@@ -253,7 +253,7 @@ onMounted(async () => {
               <div class="w-full border-t border-autobot-border-strong"></div>
             </div>
             <div class="relative flex justify-center text-sm">
-              <span class="px-3 bg-white text-autobot-text-tertiary">{{ $t('loginView.orContinueWith') }}</span>
+              <span class="px-3 bg-autobot-bg-primary text-autobot-text-tertiary">{{ $t('loginView.orContinueWith') }}</span>
             </div>
           </div>
 
