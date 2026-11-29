@@ -196,6 +196,18 @@ def audit_excludes(
     return len(entries), problems
 
 
+def _audit_args(argv: list[str], description: str, label: str) -> None:
+    """Parse the ``--audit-excludes`` CLI; exit unless the flag is present."""
+    parser = argparse.ArgumentParser(description=description)
+    parser.add_argument(
+        "--audit-excludes",
+        action="store_true",
+        help=f"apply the anchoring invariant to every {label} entry",
+    )
+    if not parser.parse_args(argv).audit_excludes:
+        parser.error("nothing to do — pass --audit-excludes")
+
+
 def audit_main(
     argv: list[str],
     *,
@@ -211,15 +223,7 @@ def audit_main(
     *issue* is the ``#N`` the summaries cite.
     """
     configure_logging(logger)
-    parser = argparse.ArgumentParser(description=description)
-    parser.add_argument(
-        "--audit-excludes",
-        action="store_true",
-        help=f"apply the anchoring invariant to every {label} entry",
-    )
-    args = parser.parse_args(argv)
-    if not args.audit_excludes:
-        parser.error("nothing to do — pass --audit-excludes")
+    _audit_args(argv, description, label)
     reached, problems = audit()
     return report_audit(
         logger,
