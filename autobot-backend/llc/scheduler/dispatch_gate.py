@@ -296,6 +296,7 @@ async def _write_refusal(session: Any, company_id: Any, node_id: Any, slug: str,
 
 
 async def _rollback_after_failed_commit(session: Any) -> None:
+    """Roll the session back after a failed commit; nothing else is undone (#21304)."""
     try:
         await session.rollback()
     except Exception:
@@ -343,8 +344,8 @@ async def note_refused_wake(session: AsyncSession, company_id: Any, agent_ref: A
     * ``assigned agent was not found ...``: a routine's own configuration fault, not the refusal of a known agent.
 
     De-duplication is one record per exhaustion episode, not per wake. A short Redis key per agent and
-    remaining amount, set with ``SET EX`` after the row is committed (so a crash duplicates, never loses), marks the episode. A later refusal is written
-    only when the amount differs (the limit was raised and spent again, so a new key) or the key
+    remaining amount, set with ``SET EX`` after the row is committed (so a crash duplicates, never loses),
+    marks the episode. A later refusal is written only when the amount differs (the limit was raised and spent again, so a new key) or the key
     expired (``AUTOBOT_LLC_BUDGET_REFUSAL_DEDUP_TTL_SECONDS``, default one day, so a long episode is
     restated daily). No schema change, and a budget that stays exhausted writes nothing further.
     """
