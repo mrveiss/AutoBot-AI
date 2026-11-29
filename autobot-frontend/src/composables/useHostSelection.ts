@@ -28,7 +28,7 @@
  * loadHosts and loadTerminalHosts (Issue #6089).
  */
 
-import { DEFAULT_SSH_PORT } from '@/constants/network';
+import { DEFAULT_SSH_PORT } from '@autobot/ui';
 import { ref, computed, readonly } from 'vue';
 import { createLogger } from '@/utils/debugUtils';
 import { useFetchEndpoint } from '@/composables/api/useFetchEndpoint';

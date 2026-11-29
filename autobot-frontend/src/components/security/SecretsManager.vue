@@ -755,7 +755,6 @@
 import type { IconName } from '@/components/ui/Icon.vue'
 import type { SecretType } from '@/types/secretKind'
 import Icon from '@/components/ui/Icon.vue'
-import { DEFAULT_SSH_PORT } from '@/constants/network';
 import { ref, reactive, computed, onMounted, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { secretsApiClient } from '@/utils/SecretsApiClient';
@@ -772,7 +771,7 @@ import EmptyState from '@/components/ui/EmptyState.vue';
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue';
 import ShareSecretDialog from '@/components/secrets/ShareSecretDialog.vue';
 import SystemVaultSecrets, { type SystemVaultListing } from '@/components/secrets/SystemVaultSecrets.vue';
-import { BaseAlert, BaseModal, createRecencyFormatter } from '@autobot/ui'
+import { BaseAlert, BaseModal, createRecencyFormatter, DEFAULT_SSH_PORT } from '@autobot/ui'
 import { getCssVar } from '@/composables/useCssVars'
 
 const { t, locale } = useI18n();

@@ -31,9 +31,6 @@ const config = getConfig();
  * browser worker): plain HTTP on the service network. The backend's own protocol is
  * `getConfig().httpProtocol` in `config/ssot-config.ts`, which follows the page (#19821).
  */
-/** Port `sshd` listens on when a host row names none; mirrors `DEFAULT_SSH_PORT` in `autobot_shared/ssot_ssh.py` (#22391). */
-export const DEFAULT_SSH_PORT = 22
-
 export const INTERNAL_SERVICE_PROTOCOL = 'http' as const
 
 /**

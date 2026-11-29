@@ -288,3 +288,6 @@ export type {
   SelectMenuOption,
 } from './src/components/BaseSelectMenu.vue'
 export type { AuditQueryResponse } from './src/types/audit'
+
+// The default SSH port, once for both GUIs (#22391).
+export { DEFAULT_SSH_PORT } from './src/utils/sshPort'
