@@ -33,7 +33,8 @@ REASON_PARENT_MISSING = "parent_missing"
 REASON_PARENT_NOT_IMPORTED = "parent_not_imported"
 REASON_PARENT_CYCLE = "parent_cycle"
 REASON_HIERARCHY = "hierarchy_violation"
-# Field-level reasons: the item IS created, without the one value that cannot be restored (#21345).
+# Field-level reasons: the item IS created, without the one value that cannot be restored (#21345);
+# the exception is REASON_APPROVAL_CATEGORY_UNKNOWN below, which skips the whole item.
 REASON_STATUS_INVALID = "status_invalid"
 REASON_ASSIGNEE_AGENT_NOT_IMPORTED = "assignee_agent_not_imported"
 REASON_ASSIGNEE_USER_NOT_MEMBER = "assignee_user_not_member"
@@ -117,7 +118,8 @@ def _moment_of(value: Any, _restore: RestoreMap) -> Tuple[Optional[datetime], Op
 def _approval_of(value: Any, _restore: RestoreMap) -> Tuple[Optional[List[str]], Optional[str]]:
     """(categories, reason): fail closed, so one unknown category (or a non-string one) rejects them all.
 
-    Keeping only the valid ones would create the item with a weaker gate than its author wrote, or none.
+    Keeping only the valid ones would create the item with a weaker gate than its author wrote, or none, so
+    the caller skips the whole item (and its children) on this reason instead of creating it without the field.
     """
     asked = value if isinstance(value, list) else [value]
     if not all(isinstance(category, str) for category in asked):
@@ -138,7 +140,10 @@ _RESTORED_FIELDS = (
 
 
 def restorable(item: Dict[str, Any], restore: RestoreMap) -> Tuple[Dict[str, Any], List[Tuple[str, str]]]:
-    """(item holding only restorable values, [(field, reason)] for each one that is not); ids are remapped."""
+    """(item holding only restorable values, [(field, reason)] for each one that is not); ids are remapped.
+
+    The caller skips the whole item when a reason is ``REASON_APPROVAL_CATEGORY_UNKNOWN``.
+    """
     clean, dropped = dict(item), []
     for field, resolve in _RESTORED_FIELDS:
         if not item.get(field):
@@ -249,7 +254,8 @@ async def import_work_items(
 
     ``restore`` (see :func:`build_restore_map`) decides which exported status and assignees can be kept; with
     none, an item keeps its status when it is a valid one and loses any assignee. A value that cannot be
-    restored is reported as a skip with a ``field``; the item is still created.
+    restored is reported as a skip with a ``field`` and the item is still created, except an unknown or
+    non-string ``requires_approval_before`` category: that skips the whole item and its children.
 
     Returns ``{"created": [ids], "skipped_items": [{title, source_id, reason}], "skipped_titles", "warnings"}``.
     """
