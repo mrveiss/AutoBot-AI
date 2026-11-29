@@ -426,12 +426,13 @@ class TestDefaultBenchmarkLlmFailure:
         return opt.register_optimization_target.call_args.kwargs["benchmark_fn"]
 
     @pytest.mark.asyncio
-    async def test_failed_response_returns_prompt_not_empty_content(self) -> None:
+    async def test_failed_response_raises_not_returns_prompt(self) -> None:
         llm = MagicMock()
         llm.chat = AsyncMock(return_value=MagicMock(content="", error="admission timeout"))
         benchmark = await self._registered_benchmark()
         with patch("services.llm_service.get_llm_service", return_value=llm):
-            assert await benchmark("the prompt") == "the prompt"
+            with pytest.raises(RuntimeError):
+                await benchmark("the prompt")
 
     @pytest.mark.asyncio
     async def test_successful_response_returns_content(self) -> None:

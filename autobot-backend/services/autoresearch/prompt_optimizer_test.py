@@ -430,6 +430,28 @@ class TestPromptOptimizerLoop:
         assert len(invalid) == 3  # all variants failed scoring
 
     @pytest.mark.asyncio
+    async def test_raising_benchmark_fails_only_that_variant(self, optimizer, mock_scorer):
+        """A benchmark exception fails one variant: session completes, it is unscored and not a parent (#22649)."""
+        target = PromptOptTarget(
+            agent_name="test", current_prompt="base", scorer_chain=["test_scorer"], mutation_count=3, top_k=1
+        )
+
+        async def benchmark_fn(prompt: str) -> str:
+            if prompt == "variant B":
+                raise RuntimeError("llm down")
+            return "output"
+
+        session = await optimizer.optimize(target, benchmark_fn, max_rounds=1)
+
+        assert session.status.value == "completed"
+        assert mock_scorer.score.await_count == 2
+        failed = next(v for v in session.all_variants if v.prompt_text == "variant B")
+        assert failed.scores == {} and failed.final_score == 0.0
+        invalid = [e for e in session.archive._entries if not e.valid_parent]
+        assert [e.variant_id for e in invalid] == [failed.id]
+        assert failed.id not in {e.variant_id for e in session.archive.valid_parents}
+
+    @pytest.mark.asyncio
     async def test_load_archive_returns_none_when_missing(self, optimizer) -> None:
         optimizer._redis.get.return_value = None
         result = await optimizer.load_archive("nonexistent-session-id")

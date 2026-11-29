@@ -345,32 +345,48 @@ class PromptOptimizer(AsyncRedisClientMixin):
         """Execute a single mutation -> benchmark -> score round.
 
         Returns (variants, failed_ids) where failed_ids is the set of variant
-        IDs that raised a scorer exception. Caller marks those invalid after
+        IDs that raised a benchmark or scorer exception. Caller marks those invalid after
         adding all entries to the archive.
         """
         # 1. Mutate
         prompt_texts = await self._mutate_prompt(current_best_prompt, target.mutation_count)
 
-        # 2. Benchmark each variant
-        variants: List[PromptVariant] = []
-        for prompt_text in prompt_texts:
-            output = await benchmark_fn(prompt_text)
-            variant = PromptVariant(
-                prompt_text=prompt_text,
-                output=output,
-                round_number=round_number,
-            )
-            variants.append(variant)
+        # 2. Benchmark each variant; a raising benchmark fails only that variant
+        variants, benchmark_failed = await self._benchmark_variants(prompt_texts, benchmark_fn, round_number)
 
-        # 3. Score through the chain with staged gating; collect failed IDs
+        # 3. Score the successful variants through the chain; collect failed IDs
         failed_ids = await self._score_through_chain(
-            variants=variants,
+            variants=[v for v in variants if v.id not in benchmark_failed],
             target=target,
             session=session,
         )
+        failed_ids |= benchmark_failed
 
         session.all_variants.extend(variants)
         return variants, failed_ids
+
+    async def _benchmark_variants(
+        self,
+        prompt_texts: List[str],
+        benchmark_fn: BenchmarkFn,
+        round_number: int,
+    ) -> tuple:
+        """Run benchmark_fn per prompt; return (variants, benchmark_failed_ids).
+
+        A benchmark exception marks that variant failed (never scored, never a
+        parent) instead of aborting the session (#22649).
+        """
+        variants: List[PromptVariant] = []
+        failed: set = set()
+        for prompt_text in prompt_texts:
+            variant = PromptVariant(prompt_text=prompt_text, round_number=round_number)
+            try:
+                variant.output = await benchmark_fn(prompt_text)
+            except Exception as exc:
+                logger.warning("PromptOptimizer: benchmark failed for variant %s: %s", variant.id, exc)
+                failed.add(variant.id)
+            variants.append(variant)
+        return variants, failed
 
     async def _score_through_chain(
         self,
