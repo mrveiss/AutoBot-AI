@@ -399,3 +399,76 @@ def _full_record(cfg):
         config=cfg.config,
         created_at=datetime.now(timezone.utc),
     )
+
+
+# ---------------------------------------------------------------------------
+# #22629 review round: legacy aliases, nested config, no-schema types, validation, orphaned secrets
+# ---------------------------------------------------------------------------
+
+
+def test_the_served_config_drops_the_legacy_token_alias_of_a_git_connector():
+    from api import _connector_auth_validation as cav
+
+    cfg = _record(config={"token": "glpat-legacy", "gitlab_url": "https://gl.example.org"})
+    assert cav.served_config(cfg) == {"gitlab_url": "https://gl.example.org"}
+
+
+def test_the_served_config_drops_credentials_nested_in_source_config():
+    from api import _connector_auth_validation as cav
+
+    cfg = _record(
+        connector_type="external_adapter",
+        config={"entrypoint": "e", "source_config": {"host": "h", "password": "p", "opts": [{"api_key": "k", "n": 1}]}},
+    )
+    assert cav.served_config(cfg) == {"entrypoint": "e", "source_config": {"host": "h", "opts": [{"n": 1}]}}
+
+
+def test_the_served_config_default_denies_credential_names_on_a_type_with_no_schema():
+    from api import _connector_auth_validation as cav
+
+    cfg = _record(connector_type="not_a_registered_type", config={"api_key": "k", "access_token": "t", "url": "u"})
+    assert cav.served_config(cfg) == {"url": "u"}
+
+
+@pytest.mark.asyncio
+async def test_update_with_a_blank_key_keeps_a_legacy_token_alias_of_a_record_without_a_secret():
+    from api import _connector_auth_validation as cav
+
+    store, cfg, req = _RecordingStore(), _record(config={"token": "legacy-clear"}), _update({"key": "  ", "x": 1})
+    with patch.object(cav, "get_credential_store", return_value=store):
+        await cav.apply_credential_update(cfg, req)
+    assert store.calls == [] and req.config == {"x": 1, "token": "legacy-clear"}
+
+
+@pytest.mark.asyncio
+async def test_update_treats_a_whitespace_only_key_as_blank():
+    from api import _connector_auth_validation as cav
+
+    store, cfg, req = _RecordingStore(), _record(secret_id="s1", auth_type="ApiKeyAuth"), _update({"key": "   "})
+    with patch.object(cav, "get_credential_store", return_value=store):
+        await cav.apply_credential_update(cfg, req)
+    assert store.calls == []
+
+
+@pytest.mark.asyncio
+async def test_update_with_a_secret_but_no_auth_type_rotates_it_and_never_creates_a_second_secret():
+    from api import _connector_auth_validation as cav
+
+    store, cfg, req = _RecordingStore(), _record(secret_id="s1", auth_type=None), _update({"key": "v"})
+    with patch.object(cav, "get_credential_store", return_value=store):
+        await cav.apply_credential_update(cfg, req)
+    assert store.calls == [("rotate", "s1", ["key"])]
+    assert (cfg.secret_id, cfg.auth_type) == ("s1", "ApiKeyAuth")
+
+
+@pytest.mark.asyncio
+async def test_update_validates_a_new_credential_against_the_auth_schema():
+    from fastapi import HTTPException
+
+    from api import _connector_auth_validation as cav
+
+    store, cfg = _RecordingStore(), _record(connector_type="confluence")
+    with patch.object(cav, "get_credential_store", return_value=store):
+        with pytest.raises(HTTPException) as err:
+            await cav.apply_credential_update(cfg, _update({"password": "p"}))
+    assert err.value.status_code == 422 and store.calls == []

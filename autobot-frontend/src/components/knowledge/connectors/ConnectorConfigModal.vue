@@ -778,7 +778,7 @@ function closeModal() {
             v-model="dbConnectionString"
             type="password"
             class="form-input"
-            :placeholder="isEditing ? $t('knowledge.connectors.config.credentialKeepHint') : 'postgresql://user:pass@host:5432/db'"
+            :placeholder="isEditing ? $t('knowledge.connectors.config.credentialKeepHint') : $t('knowledge.connectors.config.dbConnectionStringPlaceholder')"
           />
         </div>
         <div class="form-group">
@@ -1061,7 +1061,7 @@ function closeModal() {
             type="password"
             class="form-input"
             autocomplete="off"
-            :placeholder="isEditing ? $t('knowledge.connectors.config.credentialKeepHint') : 'glpat-xxxxxxxxxxxxxxxxxxxx'"
+            :placeholder="isEditing ? $t('knowledge.connectors.config.credentialKeepHint') : $t('knowledge.connectors.config.tokenPlaceholder')"
           />
           <span class="form-hint">{{ $t('knowledge.connectors.config.gitTokenHint') }}</span>
         </div>
@@ -1122,7 +1122,7 @@ function closeModal() {
             type="password"
             class="form-input"
             autocomplete="off"
-            :placeholder="isEditing ? $t('knowledge.connectors.config.credentialKeepHint') : 'xxxxxxxxxxxxxxxxxxxx'"
+            :placeholder="isEditing ? $t('knowledge.connectors.config.credentialKeepHint') : $t('knowledge.connectors.config.tokenPlaceholder')"
           />
           <span class="form-hint">{{ $t('knowledge.connectors.config.gitTokenHint') }}</span>
         </div>

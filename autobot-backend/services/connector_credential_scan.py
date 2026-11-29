@@ -67,6 +67,31 @@ def sensitive_fields_for(connector_type: str) -> frozenset[str] | None:
     return frozenset(getattr(auth_cls, "__sensitive_fields__", None) or ())
 
 
+#: Credential field names a connector record may hold beyond its auth schema's sensitive set: legacy aliases (a
+#: GitLab/Gitea record written with ``token`` while the schema's field is ``key``), and the names an unschema'd or
+#: nested config (``external_adapter.source_config``) uses. Default-deny when a config is served (#22629).
+LEGACY_CREDENTIAL_NAMES: frozenset[str] = frozenset(
+    {
+        "token",
+        "key",
+        "api_key",
+        "apikey",
+        "password",
+        "secret",
+        "client_secret",
+        "access_token",
+        "refresh_token",
+        "private_token",
+        "connection_string",
+    }
+)
+
+
+def credential_names_for(connector_type: str) -> frozenset[str]:
+    """Every field name that may hold a credential for *connector_type*: its schema's plus the legacy names."""
+    return (sensitive_fields_for(connector_type) or frozenset()) | LEGACY_CREDENTIAL_NAMES
+
+
 def held_fields(record: dict[str, Any], sensitive: frozenset[str]) -> tuple[str, ...]:
     """Names of the sensitive fields that hold a non-empty value in the record's ``config``."""
     config = record.get("config")
