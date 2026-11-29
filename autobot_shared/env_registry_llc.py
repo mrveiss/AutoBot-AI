@@ -430,8 +430,9 @@ env_registry.register_env_var(
         default=1800,
         description=(
             "Seconds a closed sprint's KB summary run holds its per-sprint claim (#20209), which keeps the hourly"
-            " re-run and a still-running first summary from overlapping. The claim also expires on its own if the"
-            " holder dies."
+            " re-run and a still-running first summary from overlapping. Must exceed the longest a summary can run (the"
+            " summarizer's LLM call times out at 60 s by default). The claim also expires on its own if the holder"
+            " dies."
         ),
         range=(60, 86400),
         component="orchestrator",

@@ -19,7 +19,7 @@ from llc.kb.collections import KbCollectionManager
 from llc.kb.sprint_summarizer import SprintKbSummarizer
 from llc.models.enums import ApprovalStatus, ApprovalType, SprintStatus
 from llc.models.sprint import LLCSprint
-from llc.services.sprint_autoclose import SprintAutoCloseService
+from llc.services.sprint_autoclose import SprintAutoCloseService, SummaryOutcome
 
 # ------------------------------------------------------------------ Helpers
 
@@ -328,7 +328,7 @@ async def test_failed_summary_returns_false_and_leaves_sprint_closed() -> None:
     svc = SprintAutoCloseService(summarizer=summarizer)
     session = _make_session()
     with patch("user_management.database.get_async_session_factory", _factory_returning(session)):
-        assert await svc.summarize_closed_sprint(uuid.uuid4()) is False
+        assert await svc.summarize_closed_sprint(uuid.uuid4()) is SummaryOutcome.FAILED
     session.commit.assert_not_called()
 
 
@@ -343,7 +343,7 @@ async def test_rerun_resummarizes_only_sprints_with_an_intact_collection() -> No
     session = _make_session(scalars=[intact, archived])
     with patch("user_management.database.get_async_session_factory", _factory_returning(session)):
         result = await svc.rerun_unsummarized_closed_sprints(lookback_days=30, batch_size=20)
-    assert result == {"rerun": 1, "failed": 0}
+    assert result == {"rerun": 1, "failed": 0, "skipped": 0}
     summarizer.summarize_and_merge.assert_awaited_once()
     assert summarizer.summarize_and_merge.await_args.args == (intact,)
 
@@ -358,7 +358,7 @@ async def test_rerun_counts_a_sprint_whose_summary_fails_again() -> None:
     session = _make_session(scalars=[uuid.uuid4()])
     with patch("user_management.database.get_async_session_factory", _factory_returning(session)):
         result = await svc.rerun_unsummarized_closed_sprints(lookback_days=30, batch_size=20)
-    assert result == {"rerun": 1, "failed": 1}
+    assert result == {"rerun": 1, "failed": 1, "skipped": 0}
 
 
 @pytest.mark.asyncio
@@ -367,7 +367,7 @@ async def test_summary_claims_the_sprint_then_releases_it(_summary_claim_redis) 
     svc = SprintAutoCloseService(summarizer=summarizer)
     sprint_id = uuid.uuid4()
     with patch("user_management.database.get_async_session_factory", _factory_returning(_make_session())):
-        assert await svc.summarize_closed_sprint(sprint_id) is True
+        assert await svc.summarize_closed_sprint(sprint_id) is SummaryOutcome.DONE
     key = f"llc:sprint:summary:claim:{sprint_id}"
     assert _summary_claim_redis.set.await_args.args[0] == key
     assert _summary_claim_redis.set.await_args.kwargs["nx"] is True
@@ -379,7 +379,7 @@ async def test_summary_releases_the_claim_when_it_fails(_summary_claim_redis) ->
     summarizer = MagicMock(summarize_and_merge=AsyncMock(side_effect=RuntimeError("llm down")))
     svc = SprintAutoCloseService(summarizer=summarizer)
     with patch("user_management.database.get_async_session_factory", _factory_returning(_make_session())):
-        assert await svc.summarize_closed_sprint(uuid.uuid4()) is False
+        assert await svc.summarize_closed_sprint(uuid.uuid4()) is SummaryOutcome.FAILED
     _summary_claim_redis.eval.assert_awaited_once()
 
 
@@ -388,9 +388,39 @@ async def test_summary_that_cannot_claim_does_not_run(_summary_claim_redis) -> N
     _summary_claim_redis.set.return_value = False
     summarizer = MagicMock(summarize_and_merge=AsyncMock())
     svc = SprintAutoCloseService(summarizer=summarizer)
-    assert await svc.summarize_closed_sprint(uuid.uuid4()) is False
+    assert await svc.summarize_closed_sprint(uuid.uuid4()) is SummaryOutcome.SKIPPED
     summarizer.summarize_and_merge.assert_not_called()
     _summary_claim_redis.eval.assert_not_called()  # it never held the claim, so it releases nothing
+
+
+@pytest.mark.asyncio
+async def test_summary_runs_unclaimed_when_the_claim_set_raises(_summary_claim_redis) -> None:
+    _summary_claim_redis.set.side_effect = ConnectionError("redis down")
+    summarizer = MagicMock(summarize_and_merge=AsyncMock())
+    svc = SprintAutoCloseService(summarizer=summarizer)
+    with patch("user_management.database.get_async_session_factory", _factory_returning(_make_session())):
+        assert await svc.summarize_closed_sprint(uuid.uuid4()) is SummaryOutcome.DONE
+    summarizer.summarize_and_merge.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_summary_result_survives_a_release_error(_summary_claim_redis) -> None:
+    _summary_claim_redis.eval.side_effect = ConnectionError("redis down")
+    summarizer = MagicMock(summarize_and_merge=AsyncMock())
+    svc = SprintAutoCloseService(summarizer=summarizer)
+    with patch("user_management.database.get_async_session_factory", _factory_returning(_make_session())):
+        assert await svc.summarize_closed_sprint(uuid.uuid4()) is SummaryOutcome.DONE
+
+
+@pytest.mark.asyncio
+async def test_rerun_counts_a_claimed_sprint_as_skipped_not_failed(_summary_claim_redis) -> None:
+    _summary_claim_redis.set.return_value = False
+    summarizer = MagicMock(summarize_and_merge=AsyncMock(), has_unarchived_collection=AsyncMock(return_value=True))
+    svc = SprintAutoCloseService(summarizer=summarizer)
+    session = _make_session(scalars=[uuid.uuid4()])
+    with patch("user_management.database.get_async_session_factory", _factory_returning(session)):
+        result = await svc.rerun_unsummarized_closed_sprints(lookback_days=30, batch_size=20)
+    assert result == {"rerun": 1, "failed": 0, "skipped": 1}
 
 
 @pytest.mark.asyncio
@@ -411,7 +441,7 @@ async def test_rerun_warns_for_sprints_past_the_window_that_still_hold_a_collect
             result = await svc.rerun_unsummarized_closed_sprints(lookback_days=30, batch_size=20)
     warned = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
     assert len(warned) == 1 and str(stale) in warned[0]
-    assert result == {"rerun": 1, "failed": 0}
+    assert result == {"rerun": 1, "failed": 0, "skipped": 0}
 
 
 @pytest.mark.asyncio

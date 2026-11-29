@@ -18,6 +18,7 @@ Rollover behaviour (GH#8224 configurable):
 
 import logging
 import uuid
+from enum import Enum
 from datetime import date, datetime, timedelta, timezone
 from typing import List, Optional
 
@@ -49,9 +50,21 @@ _INCOMPLETE_STATUSES = frozenset(
 )
 
 # #20209: the per-sprint claim that keeps the hourly re-run and a still-running first summary from overlapping.
-# It outlives the slowest expected summary (an LLM call) and still expires on its own if the holder dies.
+# It must exceed the longest a summary can run: the summarizer's one LLM call uses the ``LLMService.chat`` default
+# timeout of 60 s (services/llm_service.py), plus the direct-merge fallback and DB commit, so 1800 s is ample.
+# Raise it with any longer LLM timeout; it still expires on its own if the holder dies.
 SUMMARY_CLAIM_TTL_SECONDS = env_int_clamped("AUTOBOT_LLC_SPRINT_SUMMARY_CLAIM_TTL_SECONDS", 1800, min_v=60, max_v=86400)
 _SUMMARY_CLAIM_KEY = "llc:sprint:summary:claim:{sprint_id}"
+
+
+
+class SummaryOutcome(str, Enum):
+    """Result of one ``summarize_closed_sprint`` run (#20209): ``SKIPPED`` means another run holds the claim."""
+
+    DONE = "done"
+    FAILED = "failed"
+    SKIPPED = "skipped"
+
 
 _SYSTEM_AGENT_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
 
@@ -61,6 +74,7 @@ def _closed_at_expr():
     completed = (
         select(func.max(LLCActivityLog.occurred_at))
         .where(
+            LLCActivityLog.company_id == LLCSprint.company_id,
             LLCActivityLog.entity_type == "sprint",
             LLCActivityLog.entity_id == LLCSprint.id,
             LLCActivityLog.action == ActivityEventType.SPRINT_COMPLETED.value,
@@ -292,25 +306,47 @@ class SprintAutoCloseService(LLCServiceBase):
 
         fire_and_forget(self.summarize_closed_sprint(sprint_id), name=f"sprint-summary-{sprint_id}")
 
-    async def summarize_closed_sprint(self, sprint_id: uuid.UUID) -> bool:
+    async def summarize_closed_sprint(self, sprint_id: uuid.UUID) -> SummaryOutcome:
         """Archive and summarise a closed sprint's KB, in its own transaction, after the close committed.
 
         The close is the authority; the KB is derived from it. A failure here is logged and leaves the sprint
         closed with its KB collection intact (#20209), so ``rerun_unsummarized_closed_sprints`` picks it up,
         rather than undoing a decision that is already committed. Only one run per sprint holds the claim at a
-        time; a run that cannot claim returns False. Returns whether the summary completed.
+        time; a run that cannot claim returns ``SKIPPED``. Redis being down runs the summary unclaimed.
         """
         redis = await get_async_redis_client()
         key = _SUMMARY_CLAIM_KEY.format(sprint_id=sprint_id)
         token = str(uuid.uuid4())
-        if redis is not None and not await redis.set(key, token, nx=True, ex=SUMMARY_CLAIM_TTL_SECONDS):
+        if not await self._try_claim(redis, key, token, sprint_id):
             logger.info("Sprint %s summary already running; skipping this run", sprint_id)
-            return False
+            return SummaryOutcome.SKIPPED
         try:
-            return await self._summarize_in_own_transaction(sprint_id)
+            done = await self._summarize_in_own_transaction(sprint_id)
         finally:
-            if redis is not None:
-                await delete_if_value(redis, key, token)
+            await self._release_claim(redis, key, token, sprint_id)
+        return SummaryOutcome.DONE if done else SummaryOutcome.FAILED
+
+    @staticmethod
+    async def _try_claim(redis: object, key: str, token: str, sprint_id: uuid.UUID) -> bool:
+        """Take the per-sprint claim; with Redis missing or erroring, run unclaimed (True) rather than not at all."""
+        if redis is None:
+            logger.warning("Redis unavailable; running sprint %s summary without a claim", sprint_id)
+            return True
+        try:
+            return bool(await redis.set(key, token, nx=True, ex=SUMMARY_CLAIM_TTL_SECONDS))
+        except Exception:
+            logger.warning("Sprint %s summary claim failed; running without a claim", sprint_id, exc_info=True)
+            return True
+
+    @staticmethod
+    async def _release_claim(redis: object, key: str, token: str, sprint_id: uuid.UUID) -> None:
+        """Release the claim; an error is swallowed (it expires by TTL) so it never replaces the summary result."""
+        if redis is None:
+            return
+        try:
+            await delete_if_value(redis, key, token)
+        except Exception:
+            logger.warning("Sprint %s summary claim release failed; it expires by TTL", sprint_id, exc_info=True)
 
     async def _summarize_in_own_transaction(self, sprint_id: uuid.UUID) -> bool:
         """Run the summary in a fresh session; log and return False on failure."""
@@ -329,17 +365,24 @@ class SprintAutoCloseService(LLCServiceBase):
         """Re-run the summary for recently closed sprints that have none and whose KB collection is intact (#20209).
 
         Safe to repeat: the merge upserts by document id, and a sprint whose summary lands leaves the scan.
+        ``failed`` counts runs that errored; ``skipped`` counts sprints another run already holds the claim for.
         """
         candidates = await self._unsummarized_closed_sprints(lookback_days, batch_size)
-        rerun = failed = 0
+        counts = {"rerun": 0, "failed": 0, "skipped": 0}
         for sprint_id in candidates:
             if not await self._summarizer.has_unarchived_collection(sprint_id):
                 continue
-            rerun += 1
-            if not await self.summarize_closed_sprint(sprint_id):
-                failed += 1
-        logger.info("Closed-sprint summary re-run: %d re-run, %d still failing", rerun, failed)
-        return {"rerun": rerun, "failed": failed}
+            counts["rerun"] += 1
+            outcome = await self.summarize_closed_sprint(sprint_id)
+            if outcome is not SummaryOutcome.DONE:
+                counts[outcome.value] += 1
+        logger.info(
+            "Closed-sprint summary re-run: %d re-run, %d still failing, %d skipped (claimed by another run)",
+            counts["rerun"],
+            counts["failed"],
+            counts["skipped"],
+        )
+        return counts
 
     async def _unsummarized_closed_sprints(self, lookback_days: int, batch_size: int) -> List[uuid.UUID]:
         """Closed sprints with no summary inside the window; warn for those past it that still hold a collection."""
