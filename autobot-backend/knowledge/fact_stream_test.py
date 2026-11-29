@@ -208,10 +208,12 @@ async def test_retention_abort_reports_one_error_and_never_opens_the_knowledge_b
     get_kb.assert_not_called()
 
 
-def test_the_exemption_load_failure_is_logged_again_after_a_successful_load(monkeypatch):
+def test_the_exemption_load_failure_is_logged_again_after_a_successful_load(monkeypatch, caplog):
     import builtins
+    import logging
 
     import knowledge.fact_stream as fs
+    from autobot_shared.logging_once import reset_log_once
 
     real_import = builtins.__import__
 
@@ -220,11 +222,20 @@ def test_the_exemption_load_failure_is_logged_again_after_a_successful_load(monk
             raise ImportError("down")
         return real_import(name, *a, **k)
 
-    monkeypatch.setattr(fs, "_exemption_load_logged", False)
+    def failure_records():
+        return [r for r in caplog.records if "Retention exemption rules cannot be loaded" in r.getMessage()]
+
+    reset_log_once(fs.logger, fs._EXEMPTION_LOG_KEY)
+    caplog.set_level(logging.WARNING, logger=fs.logger.name)
+    monkeypatch.setattr(builtins, "__import__", failing)
+    for _ in range(2):
+        with pytest.raises(ImportError):
+            fs.retention_exemption_rules()
+    assert len(failure_records()) == 1  # logged once per outage
+    monkeypatch.setattr(builtins, "__import__", real_import)
+    fs.retention_exemption_rules()  # a successful load resets the log-once key
     monkeypatch.setattr(builtins, "__import__", failing)
     with pytest.raises(ImportError):
         fs.retention_exemption_rules()
-    assert fs._exemption_load_logged is True
-    monkeypatch.setattr(builtins, "__import__", real_import)
-    fs.retention_exemption_rules()
-    assert fs._exemption_load_logged is False
+    assert len(failure_records()) == 2  # the later outage is logged again
+    reset_log_once(fs.logger, fs._EXEMPTION_LOG_KEY)
