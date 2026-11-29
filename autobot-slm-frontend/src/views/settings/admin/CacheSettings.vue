@@ -110,8 +110,8 @@ async function saveCacheConfig(): Promise<void> {
     await api.updateCacheConfig(cacheConfig)
     success.value = t('settings.admin.cacheSettings.configurationSaved')
     setTimeout(() => { success.value = null }, 3000)
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : t('settings.admin.cacheSettings.failedToSaveCacheConfiguration')
+  } catch {
+    error.value = t('settings.admin.cacheSettings.failedToSaveCacheConfiguration')
   } finally {
     saving.value = false
   }
