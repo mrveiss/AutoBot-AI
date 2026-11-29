@@ -92,6 +92,11 @@ class TestWalkerBan:
             "from os import walk\nfor r in walk(top):\n    pass\n",
             "import ast\nfor r in unknown.walk(top):\n    pass\n",
             "from pathlib import Path\nfor r in Path(top).walk():\n    pass\n",
+            "for n in ast.walk(tree):\n    pass\n",
+            "import os\nfrom ast import walk\nwalk = os.walk\nfor r in walk(top):\n    pass\n",
+            "from os import walk\nfrom ast import walk\nfor r in walk(top):\n    pass\n",
+            "from pathlib import Path\nast = Path(root)\nfor r in ast.walk():\n    pass\n",
+            "import ast as _ast\n_ast = Path(root)\nfor r in _ast.walk():\n    pass\n",
         ],
     )
     def test_a_filesystem_or_unresolvable_walk_is_a_walk(self, source):

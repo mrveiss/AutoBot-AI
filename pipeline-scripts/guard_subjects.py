@@ -144,18 +144,56 @@ def _is_git_grep(node: ast.AST) -> bool:
     return False
 
 
-def _ast_aliases(tree: ast.AST) -> tuple[frozenset[str], frozenset[str]]:
-    """Names bound to the ``ast`` module, and names bound to ``ast.walk``, by this module's imports."""
-    modules, walkers = {"ast"}, set()
+_AstNames = tuple[frozenset[str], frozenset[str]]
+_NO_AST_NAMES: _AstNames = (frozenset(), frozenset())
+
+
+def _import_bindings(n: ast.AST) -> tuple[set[str], set[str], set[str]]:
+    """``(ast module names, ast.walk names, other names)`` an import statement binds."""
+    modules: set[str] = set()
+    walkers: set[str] = set()
+    other: set[str] = set()
+    for a in n.names:  # type: ignore[attr-defined]
+        bound = a.asname or a.name.split(".")[0]
+        if isinstance(n, ast.Import) and a.name == "ast":
+            modules.add(bound)
+        elif isinstance(n, ast.ImportFrom) and n.module == "ast" and not n.level and a.name == "walk":
+            walkers.add(bound)
+        else:
+            other.add(bound)
+    return modules, walkers, other
+
+
+def _other_bindings(n: ast.AST) -> set[str]:
+    """Names a non-import node binds: assignment/loop/with targets, def and class names, arguments."""
+    if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del)):
+        return {n.id}
+    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return {n.name}
+    if isinstance(n, ast.arg):
+        return {n.arg}
+    if isinstance(n, ast.ExceptHandler) and n.name:
+        return {n.name}
+    return set()
+
+
+def _ast_aliases(tree: ast.AST) -> _AstNames:
+    """Names bound only to ``ast`` / ``ast.walk``; a name also bound any other way is not exempt (fails closed)."""
+    modules: set[str] = set()
+    walkers: set[str] = set()
+    other: set[str] = set()
     for n in ast.walk(tree):
-        if isinstance(n, ast.Import):
-            modules.update(a.asname or a.name for a in n.names if a.name == "ast")
-        elif isinstance(n, ast.ImportFrom) and n.module == "ast" and not n.level:
-            walkers.update(a.asname or a.name for a in n.names if a.name == "walk")
-    return frozenset(modules), frozenset(walkers)
+        if isinstance(n, (ast.Import, ast.ImportFrom)):
+            m, w, o = _import_bindings(n)
+            modules |= m
+            walkers |= w
+            other |= o
+        else:
+            other |= _other_bindings(n)
+    return frozenset(modules - other), frozenset(walkers - other)
 
 
-def _walks(node: ast.AST, ast_names: tuple[frozenset[str], frozenset[str]] = (frozenset({"ast"}), frozenset())) -> bool:
+def _walks(node: ast.AST, ast_names: _AstNames = _NO_AST_NAMES) -> bool:
     """``ast.walk`` (by any alias) walks syntax, not a filesystem; any other ``walk`` fails closed."""
     modules, walkers = ast_names
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
