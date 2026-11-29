@@ -60,10 +60,18 @@ class TestWalkerBan:
             "subprocess.run(['git', 'ls-files'])",
             "repo_root().iterdir()",
             "p.glob('**/*.vue')",
+            "os.scandir(base)",
+            "os.listdir(base)",
+            "subprocess.run(['git', '-C', d, 'grep', 'x'])",
+            "subprocess.run('git grep x', shell=True)",
+            "p.glob(pattern)",
         ],
     )
     def test_each_walk_shape_is_detected(self, body):
         assert gs.walks_repo(f"def t():\n    {body}\n")
+
+    def test_a_literal_glob_without_a_double_star_is_not_a_walk(self):
+        assert not gs.walks_repo("def t():\n    p.glob('*.vue')\n")
 
     def test_a_docstring_naming_a_walk_is_not_a_walk(self):
         assert not gs.walks_repo('"""uses rglob and ls-files"""\n')
@@ -186,3 +194,10 @@ class TestReport:
         monkeypatch.setattr(report, "changed_paths", lambda *_: ["autobot-backend/x.py"])
         plan = report.build_plan(tmp_path, "b", "h", "")
         assert "repo_tests/bad_test.py" in plan["rejected_declarations"] and plan["would_skip"] == []
+
+    def test_a_nested_and_a_test_prefixed_module_are_swept_and_guarded(self, tmp_path):
+        _write(tmp_path, "sub/deep_test.py", 'SUBJECTS = ("frontend",)\nA = "autobot-backend/x"\n')
+        _write(tmp_path, "test_lead.py", "x = 1\n")
+        names = [p.relative_to(tmp_path).as_posix() for p in gs.guard_modules(tmp_path)]
+        assert names == ["repo_tests/sub/deep_test.py", "repo_tests/test_lead.py"]
+        assert "repo_tests/sub/deep_test.py" in report.build_plan(tmp_path, "", "", "")["rejected_declarations"]

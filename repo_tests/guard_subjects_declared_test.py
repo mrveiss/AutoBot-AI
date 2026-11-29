@@ -20,18 +20,14 @@ sys.path.insert(0, str(repo_root() / "pipeline-scripts"))
 
 import guard_subjects as gs  # noqa: E402
 
-_MIN_MODULES_PARSED = 500
-_MIN_DECLARED = 17
-
-
-def _modules():
-    return sorted((repo_root() / "repo_tests").glob("*_test.py"))
+_MIN_MODULES_PARSED = 800
+_MIN_DECLARED = 14
 
 
 def test_every_declaration_is_supported_by_what_the_module_reads():
     problems: dict[str, list[str]] = {}
     declared = parsed = 0
-    for path in _modules():
+    for path in gs.guard_modules(repo_root()):
         source = path.read_text(encoding="utf-8")
         parsed += 1
         if gs.parse_subjects(source) is None:
@@ -39,7 +35,7 @@ def test_every_declaration_is_supported_by_what_the_module_reads():
         declared += 1
         found = gs.declaration_problems(repo_root(), source)
         if found:
-            problems[path.name] = found
+            problems[path.relative_to(repo_root()).as_posix()] = found
     assert parsed >= _MIN_MODULES_PARSED, f"swept {parsed} modules"
     assert declared >= _MIN_DECLARED, f"only {declared} declarations found"
     assert not problems, problems

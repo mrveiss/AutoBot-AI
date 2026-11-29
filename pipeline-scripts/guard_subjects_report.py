@@ -27,8 +27,6 @@ logger = get_logger(__name__)
 
 DURATIONS_FILE = ".test_durations"
 FULL_LABEL = "ci:full"
-TEST_GLOBS = ("test_*.py", "*_test.py")
-GUARD_DIR = "repo_tests"
 SKIP_LIST_LIMIT = 50
 
 
@@ -44,12 +42,6 @@ def changed_paths(root: Path, base: str, head: str) -> list[str]:
         env=scrubbed_git_env(),
     ).stdout
     return [line for line in out.splitlines() if line]
-
-
-def guard_modules(root: Path) -> list[str]:
-    """Repo-relative paths of every ``repo_tests`` test module."""
-    found = {p for pattern in TEST_GLOBS for p in (root / GUARD_DIR).rglob(pattern)}
-    return sorted(p.relative_to(root).as_posix() for p in found)
 
 
 def declarations(root: Path, modules: list[str]) -> tuple[dict[str, tuple[str, ...]], dict[str, list[str]]]:
@@ -87,7 +79,7 @@ def build_plan(root: Path, base: str, head: str, labels: str) -> dict:
     changed = changed_paths(root, base, head)
     selected, everything = gs.resolve(changed)
     forced = FULL_LABEL in labels
-    modules = guard_modules(root)
+    modules = [p.relative_to(root).as_posix() for p in gs.guard_modules(root)]
     accepted, rejected = declarations(root, modules)
     would_skip = (
         [] if (everything or forced) else sorted(m for m, s in accepted.items() if not gs.module_runs(s, selected))

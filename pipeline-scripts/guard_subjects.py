@@ -12,7 +12,8 @@ A declaration is only as good as the module's own words, so it is accepted only 
 * the module's string literals, and those of every ``repo_tests`` helper it imports (transitively), name
   no subject tree other than the declared ones, and name every declared one (an unambiguous read);
 * neither the module nor those helpers walk the repository from its root (``rglob``, ``os.walk``,
-  ``git ls-files``, a root-level ``iterdir``): a walker reads every component by construction.
+  ``os.scandir``, ``os.listdir``, a non-literal ``glob``, ``git ls-files``, ``git grep``, a root-level
+  ``iterdir``): a walker reads every component by construction.
 
 KNOWN LIMIT: a path reached only through a helper outside ``repo_tests`` (``tools``, ``autobot_shared``)
 is not seen by the literal check; a tag is reviewed against that when it is added.
@@ -34,6 +35,7 @@ for _entry in (str(Path(__file__).resolve().parent.parent), str(Path(__file__).r
         sys.path.insert(0, _entry)
 
 from preboard_guard_lane import OWN_TEST_ROOTS, SLM_ROOT  # noqa: E402
+from repo_tests._docstring_restatement import docstring_node_ids  # noqa: E402
 
 #: The subjects a module may declare. Each maps to the roots whose change selects it. The backend and SLM
 #: roots are ``preboard_guard_lane``'s, so there is one copy of those lists.
@@ -56,8 +58,10 @@ EVERYTHING_NAMES = ("requirements*.txt", "pyproject.toml", "Dockerfile*", "packa
 EVERYTHING_SEGMENTS = ("ansible",)
 
 #: A call of one of these attribute names walks a tree, whatever its root.
-_WALK_ATTRS = frozenset({"rglob", "walk"})
+_WALK_ATTRS = frozenset({"rglob", "walk", "scandir", "listdir"})
 _WALK_LITERALS = ("ls-files", "ls-tree")
+_GUARD_DIR = "repo_tests"
+_TEST_GLOBS = ("test_*.py", "*_test.py")
 _ROOT_NAME = re.compile(r"root", re.IGNORECASE)
 _HELPER_PREFIX = "repo_tests"
 
@@ -96,19 +100,9 @@ def parse_subjects(source: str) -> tuple[str, ...] | None:
     return tuple(names)
 
 
-def _docstring_ids(tree: ast.AST) -> set[int]:
-    ids: set[int] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.body:
-            first = node.body[0]
-            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant):
-                ids.add(id(first.value))
-    return ids
-
-
 def string_literals(tree: ast.AST) -> list[str]:
     """Every string constant that is not a docstring (f-string text parts included)."""
-    skip = _docstring_ids(tree)
+    skip = docstring_node_ids(tree)
     return [
         n.value
         for n in ast.walk(tree)
@@ -130,22 +124,46 @@ def _is_root_receiver(node: ast.expr) -> bool:
     return False
 
 
+def _glob_walks(call: ast.Call) -> bool:
+    """A ``.glob()`` walks unless its pattern is a literal with no ``**`` (a non-literal one is unknowable)."""
+    if not call.args:
+        return False
+    first = call.args[0]
+    if isinstance(first, ast.Constant):
+        return "**" in str(first.value)
+    return True
+
+
+def _is_git_grep(node: ast.AST) -> bool:
+    """``git grep`` as one string, or as ``"git"`` ... ``"grep"`` in an argv list."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return "git grep" in node.value
+    if isinstance(node, (ast.List, ast.Tuple)):
+        words = [e.value for e in node.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)]
+        return "git" in words and "grep" in words[words.index("git") :]
+    return False
+
+
 def _walks(node: ast.AST) -> bool:
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+        return node.func.id in _WALK_ATTRS
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
         attr = node.func.attr
         if attr in _WALK_ATTRS:
             return True
         if attr == "iterdir" and _is_root_receiver(node.func.value):
             return True
-        if attr == "glob" and node.args and isinstance(node.args[0], ast.Constant):
-            return "**" in str(node.args[0].value)
-    return isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in _WALK_LITERALS
+        if attr == "glob":
+            return _glob_walks(node)
+    if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in _WALK_LITERALS:
+        return True
+    return _is_git_grep(node)
 
 
 def walks_repo(source: str) -> bool:
     """True when the module walks a tree from a root: it reads every component, so it cannot be scoped."""
     tree = ast.parse(source)
-    skip = _docstring_ids(tree)
+    skip = docstring_node_ids(tree)
     return any(_walks(n) for n in ast.walk(tree) if id(n) not in skip)
 
 
@@ -180,6 +198,12 @@ def helper_closure(root: Path, source: str) -> dict[str, str]:
         seen[name] = path.read_text(encoding="utf-8")
         queue.extend(sorted(helper_modules(seen[name])))
     return seen
+
+
+def guard_modules(root: Path) -> list[Path]:
+    """Every ``repo_tests`` test module, nested ones included: the one list the report and the sweep share."""
+    found = {p for pattern in _TEST_GLOBS for p in (root / _GUARD_DIR).rglob(pattern)}
+    return sorted(found)
 
 
 def declaration_problems(root: Path, source: str) -> list[str]:
