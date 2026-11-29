@@ -120,6 +120,18 @@ def test_the_workflow_directory_is_classified_by_declared_concurrency(sup, tmp_p
     assert sup.concurrency_workflow_paths(str(tmp_path / "missing")) is None
 
 
+def test_the_shared_loader_filters_by_predicate_and_suffix(sup, tmp_path):
+    (tmp_path / "a.yml").write_text("hit\n", encoding="utf-8")
+    (tmp_path / "b.yaml").write_text("miss\n", encoding="utf-8")
+    (tmp_path / "c.txt").write_text("hit\n", encoding="utf-8")
+
+    def has_hit(text):
+        return "hit" in text
+
+    assert sup.workflow_paths_matching(str(tmp_path / "missing"), has_hit) is None
+    assert sup.workflow_paths_matching(str(tmp_path), has_hit) == {(tmp_path / "a.yml").as_posix()}
+
+
 def test_the_reported_count_is_the_count_found_not_the_print_cap(sup):
     found = [_run(n, 100 - n, pr=10) for n in range(1, 6)]
     lines = sup.superseded_report_lines(found, 9, REPO, NOW, 5, lambda r: "u", reported_cap=2)

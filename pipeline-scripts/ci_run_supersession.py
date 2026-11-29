@@ -113,28 +113,36 @@ def declares_workflow_concurrency(text: str) -> bool:
     return WORKFLOW_CONCURRENCY_RE.search(text) is not None
 
 
-def concurrency_workflow_paths(workflow_dir: str) -> Optional[Set[str]]:
-    """Repo-relative paths of workflows declaring a workflow-level ``concurrency:``.
+def workflow_paths_matching(directory: str, predicate: Callable[[str], bool]) -> Optional[Set[str]]:
+    """Posix paths of the workflow files in *directory* whose text satisfies *predicate*.
 
-    Without one, two queued runs on a branch are both real work: neither holds a
-    group, so neither supersedes the other (#18036). ``None`` means the directory
-    could not be read, and the caller then does not filter; an unreadable file
-    is kept for the same reason, since the absence cannot be shown.
+    The one loader behind every "which workflows declare X" question. ``None``
+    means the directory could not be read, and the caller then does not filter;
+    an unreadable file is kept for the same reason, since the absence of X
+    cannot be shown.
     """
     try:
-        files = sorted(p for p in Path(workflow_dir).iterdir() if p.suffix in WORKFLOW_SUFFIXES)
+        files = sorted(p for p in Path(directory).iterdir() if p.suffix in WORKFLOW_SUFFIXES)
     except OSError:
         return None
     paths: Set[str] = set()
     for path in files:
         try:
-            text = path.read_text(encoding="utf-8")
+            matches = predicate(path.read_text(encoding="utf-8"))
         except OSError:
-            paths.add(path.as_posix())
-            continue
-        if declares_workflow_concurrency(text):
+            matches = True
+        if matches:
             paths.add(path.as_posix())
     return paths
+
+
+def concurrency_workflow_paths(workflow_dir: str) -> Optional[Set[str]]:
+    """Repo-relative paths of workflows declaring a workflow-level ``concurrency:``.
+
+    Without one, two queued runs on a branch are both real work: neither holds a
+    group, so neither supersedes the other (#18036).
+    """
+    return workflow_paths_matching(workflow_dir, declares_workflow_concurrency)
 
 
 def run_has_concurrency_group(run: Dict[str, Any], concurrency_paths: Optional[Set[str]]) -> bool:
@@ -176,6 +184,18 @@ def _run_ordering_key(run: Dict[str, Any]) -> Tuple[Any, Any]:
     return (run.get("run_number") or 0, run.get("created_at") or "")
 
 
+def _same_repo_concurrency_groups(
+    runs: Sequence[Dict[str, Any]], repository: str, concurrency_paths: Optional[Set[str]]
+) -> Dict[Tuple[Any, Any, Any], List[Dict[str, Any]]]:
+    """Same-repo runs whose workflow holds a concurrency group, keyed by that group."""
+    groups: Dict[Tuple[Any, Any, Any], List[Dict[str, Any]]] = {}
+    for run in runs:
+        if not run_is_same_repo(run, repository) or not run_has_concurrency_group(run, concurrency_paths):
+            continue
+        groups.setdefault(concurrency_group_key(run), []).append(run)
+    return groups
+
+
 def superseded_stuck_runs(
     runs: Sequence[Dict[str, Any]],
     now: datetime,
@@ -206,12 +226,7 @@ def superseded_stuck_runs(
     *runs* must be the LIVE population, not just the queued one — see
     :data:`SUPERSESSION_POPULATION_STATUSES` for why.
     """
-    groups: Dict[Tuple[Any, Any, Any], List[Dict[str, Any]]] = {}
-    for run in runs:
-        if not run_is_same_repo(run, repository) or not run_has_concurrency_group(run, concurrency_paths):
-            continue
-        groups.setdefault(concurrency_group_key(run), []).append(run)
-
+    groups = _same_repo_concurrency_groups(runs, repository, concurrency_paths)
     stuck: List[Dict[str, Any]] = []
     for members in groups.values():
         if len(members) < 2:

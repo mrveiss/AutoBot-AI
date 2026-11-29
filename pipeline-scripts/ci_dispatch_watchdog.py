@@ -158,6 +158,7 @@ from ci_run_supersession import (  # noqa: E402
     run_is_same_repo,
     superseded_report_lines,
     superseded_stuck_runs,
+    workflow_paths_matching,
 )
 from github_api import (  # noqa: E402,F401  # #15411: re-exported for the callers still importing from here
     DEFAULT_API_ROOT,
@@ -185,7 +186,6 @@ UPDATE_BOT_LOGIN = "github-actions[bot]"
 # payload carries the workflow's `path`, and `runs-on` is declared in that file.
 # A run whose jobs can be read is placed by their labels instead (#16309).
 DEFAULT_WORKFLOW_DIR = ".github/workflows"
-WORKFLOW_SUFFIXES = frozenset({".yml", ".yaml"})
 RUNS_ON_RE = re.compile(r"^\s*runs-on:\s*(?P<value>.*)$")
 YAML_LIST_ITEM_RE = re.compile(r"^\s*-\s*(?P<value>.+)$")
 
@@ -443,22 +443,7 @@ def self_hosted_workflow_paths(workflow_dir: str) -> Optional[Set[str]]:
     ``None`` means the directory could not be read at all, so no run can be
     attributed to a pool — the caller must say "unknown", never guess.
     """
-    root = Path(workflow_dir)
-    try:
-        files = sorted(path for path in root.iterdir() if path.suffix in WORKFLOW_SUFFIXES)
-    except OSError:
-        return None
-    paths: Set[str] = set()
-    for path in files:
-        try:
-            text = path.read_text(encoding="utf-8")
-        except OSError:
-            # Unreadable file: a self-hosted job cannot be ruled out, so keep it.
-            paths.add(path.as_posix())
-            continue
-        if declares_self_hosted(text):
-            paths.add(path.as_posix())
-    return paths
+    return workflow_paths_matching(workflow_dir, declares_self_hosted)
 
 
 def job_is_overdue(job: Dict[str, Any], now: datetime, overdue_minutes: int) -> bool:
