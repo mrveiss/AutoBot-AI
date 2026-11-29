@@ -170,3 +170,30 @@ async def test_a_failing_report_never_costs_the_caller_its_answer(monkeypatch) -
     assert response.status_code == 401
     await asyncio.gather(*backend._pending_reports, return_exceptions=True)
     assert not backend._pending_reports, "the finished task is released"
+
+
+def test_the_proxy_endpoints_the_frontend_calls_are_in_the_openapi_schema() -> None:
+    """#22613: the hidden multi-method catch-alls left 11 correct calls absent from the generated api.ts."""
+    from fastapi import FastAPI
+
+    from api import personality_proxy, voice_proxy
+
+    app = FastAPI()
+    app.include_router(personality_proxy.router, prefix="/api")
+    app.include_router(voice_proxy.router, prefix="/api")
+    schema = app.openapi()
+    expected = {
+        "/api/personality/profiles": {"get", "post"},
+        "/api/personality/profiles/{profile_id}": {"get", "put", "delete"},
+        "/api/personality/profiles/{profile_id}/activate": {"post"},
+        "/api/personality/profiles/{profile_id}/reset": {"post"},
+        "/api/personality/status": {"get"},
+        "/api/personality/active": {"get"},
+        "/api/personality/toggle": {"post"},
+        "/api/voice/voices": {"get"},
+    }
+    for path, methods in expected.items():
+        assert set(schema["paths"][path]) == methods, path
+    assert "/api/personality/{path}" not in schema["paths"]  # the catch-all stays hidden (#12420)
+    ids = [op["operationId"] for item in schema["paths"].values() for op in item.values()]
+    assert len(ids) == len(set(ids)), "duplicate operationIds"
