@@ -248,6 +248,69 @@ def test_a_threat_that_names_no_company_or_agent_alerts_and_never_pauses(details
     alert.assert_awaited_once()
 
 
+def test_ai_line_change_is_not_an_agent_action_but_the_gate_outcomes_are() -> None:
+    from security.enterprise.threat_detection.ingest import AGENT_ACTIONS, DEFAULT_ENGINE_ACTION
+
+    assert engine_action("ai_line.change") == DEFAULT_ENGINE_ACTION != "agent_action"
+    assert {engine_action(f"ai_line.{o.value}") for o in Outcome} == {"agent_action"}
+    assert AGENT_ACTIONS == {f"ai_line.{o.value}" for o in Outcome}  # the gate's outcome actions, no more
+
+
+def _two_agent_threat(flooder: str, other: str = "agent-8"):
+    """One user with two agents; only ``flooder``'s own actions crossed the limit."""
+    from collections import deque
+
+    from autobot_shared.time_utils import utc_timestamp
+    from security.enterprise.threat_detection.models import EventHistory
+
+    now = utc_timestamp()
+    rows = [{"timestamp": now, "user_id": "alice", "action": "agent_action", "details": {"agent_id": flooder}}] * 40
+    rows += [{"timestamp": now, "user_id": "alice", "action": "agent_action", "details": {"agent_id": other}}] * 5
+    ctx = type("Ctx", (), {"config": {"thresholds": {"agent_action_rate_limit_per_minute": 30}}})()
+    history = EventHistory(events=deque(rows))
+    ctx.count_recent_actions = history.count_recent_actions
+
+    def threat_for(agent: str):
+        payload = {
+            "id": "e",
+            "action": "ai_line.run",
+            "actor_id": "alice",
+            "occurred_at": time.time(),
+            "outcome": "success",
+            "metadata": {"company_id": COMPANY, "agent_id": agent},
+        }
+        event = SecurityEvent(raw_event=audit_event_to_engine_event(payload))
+        return asyncio.run(APIAbuseAnalyzer.__new__(APIAbuseAnalyzer).analyze(event, ctx))
+
+    return threat_for
+
+
+def test_only_the_agent_whose_own_actions_crossed_the_limit_is_paused() -> None:
+    threat_for = _two_agent_threat("agent-7")
+    assert "pause_agent" in threat_for("agent-7").mitigation_actions
+    quiet = threat_for("agent-8")  # the user's pooled volume is over the limit, this agent's own is not
+    assert quiet is not None and "pause_agent" not in quiet.mitigation_actions
+    assert "alert_security_team" in quiet.mitigation_actions
+
+
+def test_a_company_paired_with_another_companys_agent_pauses_nothing() -> None:
+    from llc.services.controls_service import ControlsService
+    from security.enterprise.threat_detection import response_actions
+
+    # The real ControlsService runs; its company-scoped pause matches no row and the re-read finds none either.
+    async def no_row(*_args):
+        return None
+
+    with (
+        patch.object(ControlsService, "_pause_row", no_row),
+        patch.object(ControlsService, "_get_agent_row", no_row),
+        patch("user_management.database.get_async_session_factory", lambda: FakeAsyncSession),
+        patch.object(response_actions.logger, "warning") as warning,
+    ):
+        asyncio.run(response_actions.pause_flooding_agent(_flood_threat()))
+    assert "is not in company" in warning.call_args.args[0]
+
+
 def test_the_default_config_and_the_shipped_yaml_both_leave_the_pause_off() -> None:
     from pathlib import Path
 
@@ -291,7 +354,10 @@ def _emitted_labels() -> set[str]:
             continue
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.keyword) and node.arg == "mitigation_actions":
-                labels |= {e.value for e in node.value.elts if isinstance(e, ast.Constant)}
+                consts = (c.value for c in ast.walk(node.value) if isinstance(c, ast.Constant))
+                found = {v for v in consts if isinstance(v, str)}
+                assert found, f"{path.name}:{node.lineno}: mitigation_actions= has no string literal to read"
+                labels |= found
     return labels
 
 

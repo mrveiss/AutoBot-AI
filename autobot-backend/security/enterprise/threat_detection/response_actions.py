@@ -7,7 +7,8 @@
 ``pause_agent`` is the response the ``agent_action`` volume rule (#18844) asks for: a flooding agent is paused through
 the company agent control, as a system actor. It is OFF unless ``response_actions.auto_pause_agent`` is true, so by
 default the same threat only alerts. The agent is named by the audit event itself (``company_id`` and ``agent_id`` in
-its details); a threat without both is never paused on a guess.
+its details, only ever a platform-assigned company agent id -- see ``enforce_line``); a threat without both, or
+whose agent is not in that company, is never paused on a guess.
 """
 
 from __future__ import annotations
@@ -71,13 +72,23 @@ async def pause_flooding_agent(threat: Any) -> None:
         )
         return
     # Imported here: the engine is built inside the audit write path; the company-controls graph is heavy.
-    from llc.services.controls_service import ControlsService
+    from llc.services.controls_service import AgentNotFoundError, ControlsService
     from user_management.database import get_async_session_factory
 
     reason = _PAUSE_REASON.format(
         rate=threat.details.get("request_rate"), limit=threat.details.get("rate_limit"), threat_id=threat.event_id
     )
     async with get_async_session_factory()() as session:
-        paused = await ControlsService().auto_pause_agent(session, str(company_id), str(agent_id), reason)
+        try:
+            paused = await ControlsService().auto_pause_agent(session, str(company_id), str(agent_id), reason)
+        except AgentNotFoundError:
+            # The pause is company-scoped: no such agent in THIS company (a mismatched or unknown pairing).
+            logger.warning(
+                "pause_agent refused for threat %s: agent %s is not in company %s",
+                threat.event_id,
+                agent_id,
+                company_id,
+            )
+            return
         await session.commit()
     logger.warning("SECURITY ACTION: agent %s %s", agent_id, "paused" if paused else "not pausable (terminated)")

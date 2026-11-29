@@ -351,7 +351,10 @@ async def enforce_line(
     """Decide and apply the line for one agent action: line 1 RUN (reported), 2 HOLD, 3 REFUSE.
 
     ``floor_waived``: the admin setting lifted the attachment floor for this call (#20195); the report says so.
-    ``agent_id``: the company agent acting, where the surface has one (#21853); the report carries it too.
+    ``agent_id``: ONLY a platform-assigned company agent id (an ``agent_org_nodes.agent_id`` the platform itself
+    resolved, e.g. a heartbeat/dispatch run); never a caller-supplied string such as a create-session body field, or
+    a caller could name another agent and flood to get it paused. The report carries it for threat detection's
+    ``pause_agent`` (#21853). No surface passes one today, so that response stays alert-only (#21869).
 
     ``hold_in_approvals=False`` is for a surface that holds the action in its own live queue (the terminal):
     the decision is still made here, the hold is not duplicated. ``approved_fingerprints`` are the
