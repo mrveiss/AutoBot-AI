@@ -17,7 +17,7 @@ from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from knowledge.pipeline.models.entity import Entity
-from llm_shared.admission import AdmissionPriority
+from llm_shared.admission import ADMISSION_TIMEOUT_KEY, AdmissionPriority
 
 logger = get_logger(__name__)
 
@@ -43,6 +43,22 @@ def response_failed(response: Any, *, what: str) -> bool:
         return False
     logger.warning("%s: LLM call returned an error response (transient): %s", what, error)
     return True
+
+
+async def _extract_each(chunks: List[Any], extract_one: Callable[[Any], Awaitable[List[_R]]]) -> List[_R]:
+    """Run the per-chunk extractor over every chunk, in order."""
+    results: List[_R] = []
+    for chunk in chunks:
+        results.extend(await extract_one(chunk))
+    return results
+
+
+def is_admission_timeout(response: Any) -> bool:
+    """True when the response is our own admission queue giving up (#21917).
+
+    Retrying per chunk after this would multiply the queue wait, so batch callers drop instead of falling back.
+    """
+    return bool((getattr(response, "metadata", None) or {}).get(ADMISSION_TIMEOUT_KEY))
 
 
 def parse_llm_json_response(
@@ -270,14 +286,13 @@ async def batched_chunk_extract(
             priority=AdmissionPriority.BACKGROUND,
         )
         if response_failed(response, what="Batched extraction"):
-            return []
+            if is_admission_timeout(response):
+                return []
+            return await _extract_each(chunks, extract_one)
         by_index = parse_indexed_batch_response(response.content, len(chunks))
     except Exception as exc:
         logger.warning("Batched extraction failed (%s); falling back to per-chunk", exc)
-        results: List[_R] = []
-        for chunk in chunks:
-            results.extend(await extract_one(chunk))
-        return results
+        return await _extract_each(chunks, extract_one)
     items: List[_R] = []
     for i, chunk in enumerate(chunks):
         if i in by_index:

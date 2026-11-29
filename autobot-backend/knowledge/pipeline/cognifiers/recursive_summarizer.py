@@ -20,6 +20,7 @@ from autobot_shared.logging_manager import get_logger
 from knowledge.pipeline.base import BaseCognifier, PipelineContext
 from knowledge.pipeline.cognifiers.llm_utils import (
     build_entity_map,
+    is_admission_timeout,
     parse_llm_json_response,
     response_failed,
 )
@@ -35,6 +36,9 @@ from rlm.types import RLMConfig
 from services.llm_service import get_llm_service
 
 logger = get_logger(__name__)
+
+#: Key set on a failed ``_generate_and_parse`` result when the admission queue timed out (#21917).
+_ADMISSION_TIMEOUT_FLAG = "admission_timeout"
 
 # -----------------------------------------------------------------------
 # Evaluation prompt specialised for summaries
@@ -266,6 +270,8 @@ class RecursiveSummarizer(BaseCognifier):
         for attempt in range(self.max_refinement_depth + 1):
             try:
                 parsed = await self._generate_and_parse(prompt)
+                if parsed.get(_ADMISSION_TIMEOUT_FLAG):
+                    break  # the queue gave up; more refinement rounds would only repeat the wait (#21917)
                 summary_text = parsed.get("summary", "")
                 if not summary_text:
                     continue
@@ -316,7 +322,10 @@ class RecursiveSummarizer(BaseCognifier):
             [{"role": "user", "content": prompt}], llm_type=LLMType.ANALYSIS, priority=AdmissionPriority.BACKGROUND
         )
         if response_failed(response, what="Recursive summarization"):
-            return {"summary": "", "key_topics": [], "key_entities": []}
+            failed = {"summary": "", "key_topics": [], "key_entities": []}
+            if is_admission_timeout(response):
+                failed[_ADMISSION_TIMEOUT_FLAG] = True
+            return failed
         raw = parse_llm_json_response(response.content, fallback_dict=True)
         if isinstance(raw, dict):
             return raw
