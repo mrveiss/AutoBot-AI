@@ -26,7 +26,6 @@ from autobot_shared.time_utils import now_utc
 from events.bus import publish_event
 from events.event_types import HEARTBEAT_RUN_COMPLETED, HEARTBEAT_RUN_STARTED
 from models.agent import Agent
-from models.agent_org import AgentOrgNode
 from models.heartbeat import (
     AgentRuntimeState,
     AgentWakeupRequest,
@@ -241,6 +240,9 @@ class HeartbeatScheduler:
         imported here because this scheduler is the fallback for when the ``llc`` package cannot load; a node
         that exists while the gate cannot load is refused, since unknown is not "may run".
         """
+        # Imported lazily: four test harnesses load this module with a stubbed `models` package that has no `agent_org`.
+        from models.agent_org import AgentOrgNode
+
         async with self._session_factory() as session:
             result = await session.execute(
                 select(AgentOrgNode.company_id, AgentOrgNode.status).where(AgentOrgNode.agent_id == agent_id)

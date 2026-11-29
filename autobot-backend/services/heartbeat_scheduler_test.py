@@ -78,7 +78,7 @@ async def test_node_with_unloadable_gate_starts_no_run(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_gate_raising_fails_closed(monkeypatch):
+async def test_gate_raising_raises_and_starts_no_run(monkeypatch):
     monkeypatch.setattr(dispatch_gate, "dispatch_block_reason", AsyncMock(side_effect=RuntimeError("gate down")))
     scheduler = _scheduler(FakeAsyncSession(), node=(COMPANY, LLCAgentStatus.AVAILABLE.value))
     with pytest.raises(RuntimeError, match="gate down"):
@@ -87,7 +87,7 @@ async def test_gate_raising_fails_closed(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_node_query_raising_fails_closed():
+async def test_node_query_raising_raises_and_starts_no_run():
     session = FakeAsyncSession()
     session.execute = AsyncMock(side_effect=RuntimeError("db down"))
     scheduler = _scheduler(session, node=None)
