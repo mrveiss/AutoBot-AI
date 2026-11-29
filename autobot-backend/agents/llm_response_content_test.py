@@ -26,11 +26,7 @@ def _function_bodies_walking_choices(tree: ast.AST):
     for node in ast.walk(tree):
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
-        consts = {
-            n.value
-            for n in ast.walk(node)
-            if isinstance(n, ast.Constant) and isinstance(n.value, str)
-        }
+        consts = {n.value for n in ast.walk(node) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
         if {"choices", "message", "content"} <= consts:
             yield node
 
@@ -42,10 +38,7 @@ def _duplicate_extractors(source: str, name: str = "<src>") -> list:
 
 
 def test_scan_flags_synthetic_duplicate_extractor():
-    dup = (
-        "def pull(r):\n"
-        "    return r['choices'][0]['message']['content']\n"
-    )
+    dup = "def pull(r):\n    return r['choices'][0]['message']['content']\n"
     clean = "def pull(r):\n    return r['text']\n"
     assert _duplicate_extractors(dup) == ["<src>:pull"]
     assert _duplicate_extractors(clean) == []
@@ -67,14 +60,8 @@ def test_extractor_named_copies_only_delegate():
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.FunctionDef) and node.name in _EXTRACTOR_NAMES:
-                called = {
-                    c.func.id
-                    for c in ast.walk(node)
-                    if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)
-                }
-                assert "extract_response_content" in called, (
-                    f"{path.name}:{node.name} does not delegate"
-                )
+                called = {c.func.id for c in ast.walk(node) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
+                assert "extract_response_content" in called, f"{path.name}:{node.name} does not delegate"
 
 
 def test_error_text_is_caller_supplied():
