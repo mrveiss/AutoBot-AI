@@ -19,9 +19,9 @@ from llc.models.routine import LLCRoutine
 from llc.models.secret import LLCSecret
 from llc.models.sprint import LLCPortfolio, LLCProject, LLCSprint
 from llc.models.work_item import LLCWorkItem
-from llc.services.work_item_own_task import STATUS_TIMES
 from llc.services.portability_ceo import CEO_EXPORT_KEY, exported_ceo_agent_id
 from llc.services.portability_export_names import export_masks
+from llc.services.work_item_own_task import STATUS_TIMES
 
 _SEED_ITEM_TYPES = ("epic", "feature")
 _SEED_ITEM_LIMIT = 20

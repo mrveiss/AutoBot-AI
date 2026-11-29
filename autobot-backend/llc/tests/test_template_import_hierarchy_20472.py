@@ -17,7 +17,8 @@ import pytest_asyncio
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from llc.models.enums import MembershipRole, WorkItemType as T
+from llc.models.enums import MembershipRole
+from llc.models.enums import WorkItemType as T
 from llc.models.membership import LLCCompanyMembership
 from llc.models.sprint import LLCProject
 from llc.models.work_item import LLCWorkItem
