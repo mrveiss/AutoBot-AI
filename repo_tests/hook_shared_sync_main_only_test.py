@@ -29,6 +29,8 @@ _ROOT = repo_root()
 _POST_CHECKOUT = _ROOT / "scripts" / "hooks" / "post-checkout"
 _POST_MERGE = _ROOT / "scripts" / "hooks" / "post-merge"
 _INSTALLER = _ROOT / "scripts" / "install-git-hooks.sh"
+_GUARD_LIB_REL = "scripts/lib/hook-sync-guard.sh"
+_GUARD_LIB = _ROOT / _GUARD_LIB_REL
 _SKIP_LINE = "shared hooks not synced"
 _MAIN_PRE_PUSH = "#!/bin/bash\n# AutoBot pre-push: main\n"
 _BRANCH_PRE_PUSH = "#!/bin/bash\n# AutoBot pre-push: unmerged branch\n"
@@ -51,6 +53,7 @@ def _seed(tmp_path: Path) -> Path:
     for src, rel in ((_POST_CHECKOUT, "scripts/hooks/post-checkout"), (_POST_MERGE, "scripts/hooks/post-merge")):
         _write(repo / rel, src.read_text(encoding="utf-8"))
         _write(repo / ".git" / "hooks" / src.name, src.read_text(encoding="utf-8"))
+    _write(repo / _GUARD_LIB_REL, _GUARD_LIB.read_text(encoding="utf-8"), 0o644)
     _write(repo / "scripts" / "install-git-hooks.sh", _INSTALLER.read_text(encoding="utf-8"))
     _write(repo / "tools" / "git-hooks" / "pre-push", _MAIN_PRE_PUSH)
     _write(repo / ".git" / "hooks" / "pre-push", _MAIN_PRE_PUSH)
@@ -124,3 +127,27 @@ def test_a_merge_on_main_in_the_main_checkout_installs_the_new_pre_push(tmp_path
     assert merged.returncode == 0, merged.stderr
     assert _SKIP_LINE not in merged.stderr, merged.stderr
     assert _installed(repo, "pre-push") == _BRANCH_PRE_PUSH, "the main checkout on main did not install"
+
+
+def test_a_worktree_whose_tree_lacks_the_guard_library_skips_and_does_not_install(tmp_path: Path) -> None:
+    repo = _seed(tmp_path)
+    seeded = _installed(repo, "post-checkout")
+    _newer_post_checkout(repo)
+    _git(repo, "rm", "-q", _GUARD_LIB_REL)
+    _git(repo, "commit", "--quiet", "-m", "tree without the library")
+    added = _git(repo, "worktree", "add", "-b", "feat", str(tmp_path / "wt"), "main")
+    assert added.returncode == 0, f"the hook failed the checkout: {added.stderr}"
+    assert _SKIP_LINE in added.stderr, added.stderr
+    assert _installed(repo, "post-checkout") == seeded, "a library-less worktree replaced the shared post-checkout"
+
+
+def test_a_missing_guard_library_everywhere_fails_closed_without_failing_the_checkout(tmp_path: Path) -> None:
+    repo = _seed(tmp_path)
+    seeded = _installed(repo, "post-checkout")
+    _newer_post_checkout(repo)
+    _git(repo, "checkout", "-q", "other")
+    (repo / _GUARD_LIB_REL).unlink()
+    switched = _git(repo, "checkout", "main")
+    assert switched.returncode == 0, switched.stderr
+    assert _SKIP_LINE in switched.stderr and "guard library missing" in switched.stderr, switched.stderr
+    assert _installed(repo, "post-checkout") == seeded, "a missing guard library must fail closed"

@@ -27,26 +27,20 @@ fi
 # base branch ONLY. `.git/hooks` serves every worktree, so an install from a
 # linked worktree, or from a checkout of any other branch, replaces the hooks
 # of every session with that tree's copy: older (a downgrade) or unmerged (an
-# upgrade no review has passed). Checked once; the shared-hook installs below
-# (the pre-push sync below) are skipped, with one line saying why, and the doc-sync
+# upgrade no review has passed). Checked once; the pre-push sync below is skipped, with one line saying why, and the doc-sync
 # chain above still runs. Never fails the merge.
 # ---------------------------------------------------------------------------
-_hook_sync_skip_reason() {
-    local git_dir common_dir branch want="${AUTOBOT_HOOK_SYNC_BRANCH:-main}"
-    git_dir="$(git rev-parse --absolute-git-dir 2>/dev/null)" || { echo "not inside a git repository"; return; }
-    common_dir="$(git rev-parse --git-common-dir 2>/dev/null)" || { echo "no git common dir"; return; }
-    git_dir="$(cd "$git_dir" 2>/dev/null && pwd -P)"
-    common_dir="$(cd "$common_dir" 2>/dev/null && pwd -P)"
-    if [ -z "$git_dir" ] || [ "$git_dir" != "$common_dir" ]; then
-        echo "this is a linked worktree, not the main checkout"
-        return
-    fi
-    branch="$(git symbolic-ref --short -q HEAD 2>/dev/null)"
-    if [ "$branch" != "$want" ]; then
-        echo "the main checkout is on '${branch:-a detached HEAD}', not '$want'"
-    fi
-}
-SYNC_SKIP_REASON="$(_hook_sync_skip_reason)"
+# The checked-out tree's copy wins; the installed hook may be newer than the tree it
+# was installed from, so it falls back to the hook's own repository. A missing library
+# fails CLOSED (nothing installs); a post-* hook never exits non-zero.
+_SYNC_GUARD_LIB="$GIT_ROOT/scripts/lib/hook-sync-guard.sh"
+[ -r "$_SYNC_GUARD_LIB" ] || _SYNC_GUARD_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." 2>/dev/null && pwd)/scripts/lib/hook-sync-guard.sh"
+# shellcheck source=../lib/hook-sync-guard.sh
+if [ -r "$_SYNC_GUARD_LIB" ] && . "$_SYNC_GUARD_LIB"; then
+    SYNC_SKIP_REASON="$(_hook_sync_skip_reason)"
+else
+    SYNC_SKIP_REASON="guard library missing ($_SYNC_GUARD_LIB)"
+fi
 SYNC_OK=1
 if [ -n "$SYNC_SKIP_REASON" ]; then
     SYNC_OK=0

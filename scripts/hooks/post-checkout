@@ -3,7 +3,8 @@
 # Copyright (c) 2025 mrveiss
 # Author: mrveiss
 #
-# Post-checkout hook:
+# Post-checkout hook (#17921: sections 4, 5 and 6 write the shared .git/hooks and run
+# only from the main checkout on the base branch, see scripts/lib/hook-sync-guard.sh):
 #   1. Fix WSL2 symlink breakage (Issue #886)
 #   2. Fix pre-commit hook script permissions (Issue #1683)
 #   3. Auto-install prepare-commit-msg hook type (Issue #1679)
@@ -33,25 +34,20 @@ fi
 # linked worktree, or from a checkout of any other branch, replaces the hooks
 # of every session with that tree's copy: older (a downgrade) or unmerged (an
 # upgrade no review has passed). Checked once; the shared-hook installs below
-# (sections 4 and 6) are skipped, with one line saying why, and the per-tree
+# (sections 4, 5 and 6) are skipped, with one line saying why, and the per-tree
 # steps still run. Never fails the checkout.
 # ---------------------------------------------------------------------------
-_hook_sync_skip_reason() {
-    local git_dir common_dir branch want="${AUTOBOT_HOOK_SYNC_BRANCH:-main}"
-    git_dir="$(git rev-parse --absolute-git-dir 2>/dev/null)" || { echo "not inside a git repository"; return; }
-    common_dir="$(git rev-parse --git-common-dir 2>/dev/null)" || { echo "no git common dir"; return; }
-    git_dir="$(cd "$git_dir" 2>/dev/null && pwd -P)"
-    common_dir="$(cd "$common_dir" 2>/dev/null && pwd -P)"
-    if [ -z "$git_dir" ] || [ "$git_dir" != "$common_dir" ]; then
-        echo "this is a linked worktree, not the main checkout"
-        return
-    fi
-    branch="$(git symbolic-ref --short -q HEAD 2>/dev/null)"
-    if [ "$branch" != "$want" ]; then
-        echo "the main checkout is on '${branch:-a detached HEAD}', not '$want'"
-    fi
-}
-SYNC_SKIP_REASON="$(_hook_sync_skip_reason)"
+# The checked-out tree's copy wins; the installed hook may be newer than the tree it
+# was installed from, so it falls back to the hook's own repository. A missing library
+# fails CLOSED (nothing installs); a post-* hook never exits non-zero.
+_SYNC_GUARD_LIB="$GIT_ROOT/scripts/lib/hook-sync-guard.sh"
+[ -r "$_SYNC_GUARD_LIB" ] || _SYNC_GUARD_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." 2>/dev/null && pwd)/scripts/lib/hook-sync-guard.sh"
+# shellcheck source=../lib/hook-sync-guard.sh
+if [ -r "$_SYNC_GUARD_LIB" ] && . "$_SYNC_GUARD_LIB"; then
+    SYNC_SKIP_REASON="$(_hook_sync_skip_reason)"
+else
+    SYNC_SKIP_REASON="guard library missing ($_SYNC_GUARD_LIB)"
+fi
 SYNC_OK=1
 if [ -n "$SYNC_SKIP_REASON" ]; then
     SYNC_OK=0
@@ -310,8 +306,15 @@ fi
 # The lock file lives in git-common-dir (shared across worktrees).
 # The fd (200) is inherited by the exec'd pre-commit process and
 # auto-released when pre-commit exits.
+#
+# #17921: gated. The script edits "$(git rev-parse --git-dir)/hooks/pre-commit",
+# which is the SHARED .git/hooks/pre-commit in the main checkout, and the script
+# run is this tree's own copy; an off-main checkout would rewrite every session's
+# pre-commit with unreviewed code. (In a linked worktree it finds no hook and no-ops.)
 INJECT_SCRIPT="$GIT_ROOT/autobot-infrastructure/shared/scripts/hooks/inject-flock-wrapper"
-if [ -x "$INJECT_SCRIPT" ]; then
+if [ "$SYNC_OK" != 1 ]; then
+    :
+elif [ -x "$INJECT_SCRIPT" ]; then
     "$INJECT_SCRIPT"
 elif [ -f "$INJECT_SCRIPT" ]; then
     bash "$INJECT_SCRIPT"
