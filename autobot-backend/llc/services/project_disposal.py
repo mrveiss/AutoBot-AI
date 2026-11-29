@@ -29,8 +29,8 @@ logger = logging.getLogger(__name__)
 async def dispose(project: LLCProject, session: AsyncSession) -> tuple[Path, list[uuid.UUID]]:
     """Delete the project's work-items, sprints, the project row, and — when the
     linked CodeSource is not shared with other users — that source's clone + index.
-    Idempotent; caller owns the surrounding transaction/commit. The KB collections and the source are
-    removed only after that commit succeeds (#22587); a failed commit or sweep batch removes neither.
+    Idempotent; caller owns the surrounding transaction/commit. The KB collections are dropped only after
+    that commit succeeds (#22587). The source drop stays inline: a failure aborts the batch and is retried.
 
     Returns ``(root, entry_ids)``: the attachment-file removals recorded in this transaction (#20160).
     The caller commits through ``commit_and_drain``."""
@@ -54,12 +54,10 @@ async def dispose(project: LLCProject, session: AsyncSession) -> tuple[Path, lis
     await session.execute(delete(LLCSprint).where(LLCSprint.project_id == project_id))
     await session.execute(delete(LLCProject).where(LLCProject.id == project_id))
 
-    # #22587: the KB collections and the source are external; they go only once this transaction commits.
-    defer_until_commit(
-        session,
-        lambda: _drop_external_resources(project_id, list(child_work_items), list(child_sprints), code_source_id),
-        f"project {project_id} external resources",
-    )
+    # #22587: KB collections (never raise) wait for the commit; the source drop stays inline so a failure retries.
+    if code_source_id:
+        await _dispose_source(code_source_id)
+    _drop_kb_after_commit(session, project_id, list(child_work_items), list(child_sprints))
     logger.info("Disposed project %s (source=%s)", project_id, code_source_id)
     return root, entry_ids
 
@@ -73,11 +71,13 @@ async def commit_and_drain(session: AsyncSession, removals: list[tuple[Path, lis
         await AttachmentService().drain_after_work_item_delete(session, root, entry_ids)
 
 
-async def _drop_external_resources(project_id, work_item_ids, sprint_ids, code_source_id) -> None:
-    """Remove the disposed project's KB collections and non-shared source, after the commit (#22587)."""
-    await _drop_kb_collections(project_id, work_item_ids, sprint_ids)
-    if code_source_id:
-        await _dispose_source(code_source_id)
+def _drop_kb_after_commit(session: AsyncSession, project_id, work_item_ids, sprint_ids) -> None:
+    """Register the disposed project's KB collection drops to run after the commit (#22587)."""
+    defer_until_commit(
+        session,
+        lambda: _drop_kb_collections(project_id, work_item_ids, sprint_ids),
+        f"project {project_id} KB collections",
+    )
 
 
 async def _drop_kb_collections(project_id, work_item_ids, sprint_ids) -> None:

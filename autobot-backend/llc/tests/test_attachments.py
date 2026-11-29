@@ -275,3 +275,19 @@ async def test_record_removals_chunks_a_list_longer_than_one_batch(tmp_path: Pat
     assert root == tmp_path
     assert session.execute.await_count == 3  # 5 ids at 2 per batch: 2 + 2 + 1
     assert entry_ids == [e.id for row in rows for e in entries[row.id]]
+
+
+@pytest.mark.asyncio
+async def test_record_removals_exact_multiple_of_batch_issues_no_extra_query(tmp_path: Path):
+    """#22587: ids that exactly fill whole batches (4 at 2 per batch) cost 2 queries, not 3."""
+    ids = [uuid.uuid4() for _ in range(4)]
+    empty = MagicMock()
+    empty.scalars.return_value.all.return_value = []
+    session = AsyncMock()
+    session.execute = AsyncMock(return_value=empty)
+    with (
+        patch("llc.services.attachment_service.LLC_ATTACHMENT_REMOVAL_ID_BATCH", 2),
+        patch("llc.services.attachment_service._resolve_storage_root", return_value=tmp_path),
+    ):
+        await AttachmentService().record_removals_for_work_items(session, _COMPANY, ids)
+    assert session.execute.await_count == 2

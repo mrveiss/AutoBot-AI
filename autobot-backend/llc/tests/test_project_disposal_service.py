@@ -164,8 +164,8 @@ def _real_session_failing_commit(fail: bool):
 
 
 @pytest.mark.asyncio
-async def test_failed_commit_leaves_kb_collections_and_source_in_place():
-    """#22587: the external drops are deferred to after the commit; a failed commit never runs them."""
+async def test_failed_commit_never_drops_kb_collections():
+    """#22587: the KB drops are deferred to after the commit; a failed commit never runs them."""
     project = _project(code_source_id="src-1")
     session = _real_session_failing_commit(fail=True)
     source = SimpleNamespace(id="src-1", shared_with=[])
@@ -175,20 +175,19 @@ async def test_failed_commit_leaves_kb_collections_and_source_in_place():
         patch("llc.kb.collections.KbCollectionManager.drop_collection", AsyncMock()) as drop,
     ):
         removals = await dispose(project, session)
-        # Disposing alone removes nothing external: that waits for the commit.
+        # The source drop is inline (retried on failure); the KB drops wait for the commit.
         await _settle_after_commit()
-        del_src.assert_not_awaited()
+        del_src.assert_awaited_once_with("src-1")
         drop.assert_not_awaited()
         with pytest.raises(RuntimeError):
             await commit_and_drain(session, [removals])
         await _settle_after_commit()
-    del_src.assert_not_awaited()
     drop.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_successful_commit_then_drops_kb_collections_and_source():
-    """#22587: the same deferred drops do run once the commit succeeds."""
+async def test_successful_commit_drops_source_inline_and_kb_after_commit():
+    """#22587: the source is deleted inline; the KB drops run only once the commit succeeds."""
     project = _project(code_source_id="src-1")
     session = _real_session_failing_commit(fail=False)
     source = SimpleNamespace(id="src-1", shared_with=[])
@@ -199,8 +198,31 @@ async def test_successful_commit_then_drops_kb_collections_and_source():
         patch("llc.services.project_disposal.AttachmentService"),
     ):
         removals = await dispose(project, session)
-        del_src.assert_not_awaited()
+        del_src.assert_awaited_once_with("src-1")
+        drop.assert_not_awaited()
         await commit_and_drain(session, [removals])
         await _settle_after_commit()
     del_src.assert_awaited_once_with("src-1")
     drop.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_source_drop_failure_raises_and_registers_no_kb_drop():
+    """#22587: a failing source drop aborts dispose (the sweep retries); no KB drop is left pending."""
+    project = _project(code_source_id="src-1")
+    session = _real_session_failing_commit(fail=False)
+    source = SimpleNamespace(id="src-1", shared_with=[])
+    with (
+        patch("api.codebase_analytics.source_storage.get_source", AsyncMock(return_value=source)),
+        patch(
+            "api.codebase_analytics.source_service.delete_source_and_cleanup",
+            AsyncMock(side_effect=RuntimeError("clone busy")),
+        ),
+        patch("llc.kb.collections.KbCollectionManager.drop_collection", AsyncMock()) as drop,
+        patch("llc.services.project_disposal.AttachmentService"),
+    ):
+        with pytest.raises(RuntimeError):
+            await dispose(project, session)
+        await session.commit()
+        await _settle_after_commit()
+    drop.assert_not_awaited()
