@@ -364,7 +364,7 @@ async def _queue_system_pause_resume(agent_id: str, paused_by: str, user: Any) -
     claims = user if isinstance(user, dict) else vars(user)
     if is_admin_role(claims.get("role", "")):
         return None
-    approval_id = await _request_skill_approval_for_resume(agent_id, paused_by, _actor_id(claims))
+    approval_id = await _request_skill_approval_for_resume(agent_id, paused_by, claims.get("username", ""))
     return JSONResponse(
         status_code=202,
         content={
