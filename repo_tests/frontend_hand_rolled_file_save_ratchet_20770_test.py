@@ -65,7 +65,7 @@ _ANCHOR_SOURCE = re.compile(
     re.I,
 )
 
-PIN = 5
+PIN = 4
 
 
 def _is_anchor(receiver: str | None, bindings: dict[str, str] | None = None) -> bool:
