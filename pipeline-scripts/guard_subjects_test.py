@@ -167,7 +167,7 @@ class TestResolver:
         ],
     )
     def test_a_claimed_change_selects_its_subjects(self, paths, expected):
-        assert gs.resolve(paths) == (frozenset(expected), False)
+        assert gs.resolve_guard_subjects(paths) == (frozenset(expected), False)
 
     @pytest.mark.parametrize(
         "paths",
@@ -185,7 +185,7 @@ class TestResolver:
         ],
     )
     def test_anything_unclaimed_selects_everything(self, paths):
-        assert gs.resolve(paths) == (ALL, True)
+        assert gs.resolve_guard_subjects(paths) == (ALL, True)
 
     def test_a_prefix_lookalike_is_not_claimed(self):
         assert gs.subjects_for_path("autobot-backend-extra/x.py") == frozenset()
@@ -204,25 +204,25 @@ class TestReport:
 
     def test_a_plan_without_a_base_runs_everything_and_skips_nothing(self, tmp_path):
         self._repo(tmp_path)
-        plan = report.build_plan(tmp_path, "", "", "")
+        plan = report.guard_subject_plan(tmp_path, "", "", "")
         assert plan["everything"] and plan["would_skip"] == [] and plan["declared_modules"] == 1
 
     def test_a_backend_only_change_would_skip_the_frontend_module(self, tmp_path, monkeypatch):
         self._repo(tmp_path)
-        monkeypatch.setattr(report, "changed_paths", lambda *_: ["autobot-backend/x.py"])
-        plan = report.build_plan(tmp_path, "b", "h", "")
+        monkeypatch.setattr(report, "pr_changed_paths_for_subjects", lambda *_: ["autobot-backend/x.py"])
+        plan = report.guard_subject_plan(tmp_path, "b", "h", "")
         assert plan["would_skip"] == ["repo_tests/fe_test.py"] and plan["would_skip_seconds"] == 2.5
         assert plan["skips_nothing"] is True
 
     def test_the_full_label_skips_nothing(self, tmp_path, monkeypatch):
         self._repo(tmp_path)
-        monkeypatch.setattr(report, "changed_paths", lambda *_: ["autobot-backend/x.py"])
-        assert report.build_plan(tmp_path, "b", "h", "ci:full")["would_skip"] == []
+        monkeypatch.setattr(report, "pr_changed_paths_for_subjects", lambda *_: ["autobot-backend/x.py"])
+        assert report.guard_subject_plan(tmp_path, "b", "h", "ci:full")["would_skip"] == []
 
     def test_a_rejected_declaration_is_reported_not_skipped(self, tmp_path, monkeypatch):
         _write(tmp_path, "bad_test.py", 'SUBJECTS = ("frontend",)\nA = "autobot-backend/x"\n')
-        monkeypatch.setattr(report, "changed_paths", lambda *_: ["autobot-backend/x.py"])
-        plan = report.build_plan(tmp_path, "b", "h", "")
+        monkeypatch.setattr(report, "pr_changed_paths_for_subjects", lambda *_: ["autobot-backend/x.py"])
+        plan = report.guard_subject_plan(tmp_path, "b", "h", "")
         assert "repo_tests/bad_test.py" in plan["rejected_declarations"] and plan["would_skip"] == []
 
     def test_a_nested_and_a_test_prefixed_module_are_swept_and_guarded(self, tmp_path):
@@ -230,4 +230,4 @@ class TestReport:
         _write(tmp_path, "test_lead.py", "x = 1\n")
         names = [p.relative_to(tmp_path).as_posix() for p in gs.guard_modules(tmp_path)]
         assert names == ["repo_tests/sub/deep_test.py", "repo_tests/test_lead.py"]
-        assert "repo_tests/sub/deep_test.py" in report.build_plan(tmp_path, "", "", "")["rejected_declarations"]
+        assert "repo_tests/sub/deep_test.py" in report.guard_subject_plan(tmp_path, "", "", "")["rejected_declarations"]

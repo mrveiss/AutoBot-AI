@@ -30,7 +30,7 @@ FULL_LABEL = "ci:full"
 SKIP_LIST_LIMIT = 50
 
 
-def changed_paths(root: Path, base: str, head: str) -> list[str]:
+def pr_changed_paths_for_subjects(root: Path, base: str, head: str) -> list[str]:
     """Files the head changes against the merge base (three-dot); empty without a base."""
     if not base or not head:
         return []
@@ -74,10 +74,10 @@ def seconds_by_module(root: Path) -> dict[str, float]:
     return totals
 
 
-def build_plan(root: Path, base: str, head: str, labels: str) -> dict:
+def guard_subject_plan(root: Path, base: str, head: str, labels: str) -> dict:
     """The plan for one run: what is selected, and which declared modules a scoped run would leave out."""
-    changed = changed_paths(root, base, head)
-    selected, everything = gs.resolve(changed)
+    changed = pr_changed_paths_for_subjects(root, base, head)
+    selected, everything = gs.resolve_guard_subjects(changed)
     forced = FULL_LABEL in labels
     modules = [p.relative_to(root).as_posix() for p in gs.guard_modules(root)]
     accepted, rejected = declarations(root, modules)
@@ -100,7 +100,7 @@ def build_plan(root: Path, base: str, head: str, labels: str) -> dict:
     }
 
 
-def summary(plan: dict) -> str:
+def guard_plan_summary(plan: dict) -> str:
     """The job summary: one table of the plan and the modules a scoped run would skip."""
     scope = "everything runs" if plan["everything"] else "scoped to " + ", ".join(plan["selected_subjects"])
     lines = [
@@ -129,9 +129,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json-out", required=True)
     parser.add_argument("--summary-out", default="")
     args = parser.parse_args(argv)
-    plan = build_plan(Path(args.root).resolve(), args.base, args.head, args.labels)
+    plan = guard_subject_plan(Path(args.root).resolve(), args.base, args.head, args.labels)
     Path(args.json_out).write_text(json.dumps(plan, indent=2, sort_keys=True), encoding="utf-8")
-    text = summary(plan)
+    text = guard_plan_summary(plan)
     if args.summary_out:
         with open(args.summary_out, "a", encoding="utf-8") as handle:
             handle.write(text)

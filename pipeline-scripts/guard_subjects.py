@@ -303,7 +303,7 @@ def subjects_for_path(path: str) -> frozenset[str]:
     return frozenset(s for s, roots in SUBJECT_ROOTS.items() if any(_claims(path, r) for r in roots))
 
 
-def resolve(changed: list[str]) -> tuple[frozenset[str], bool]:
+def resolve_guard_subjects(changed: list[str]) -> tuple[frozenset[str], bool]:
     """``(selected subjects, everything)``. Any unclaimed path, or no path at all, selects every subject."""
     everything = frozenset(SUBJECT_ROOTS)
     if not changed:
