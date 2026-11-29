@@ -52,7 +52,7 @@ async def post_to_queue(path: str, body: dict[str, Any]) -> httpx.Response:
         raise ApprovalRefused(503, f"the backend's approval queue could not be reached ({reason})") from exc
 
 
-async def claim(action: str, approval_id: uuid.UUID, body: dict[str, Any]) -> None:
+async def claim_at_queue(action: str, approval_id: uuid.UUID, body: dict[str, Any]) -> None:
     """Have the backend verify the approval is a human's, for *action* and *body*'s subject, and spend it."""
     response = await post_to_queue(claim_path(str(approval_id)), {"action": action, **body})
     if response.status_code != 200:

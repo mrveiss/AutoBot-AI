@@ -87,7 +87,7 @@ def _fake_approval_client() -> types.ModuleType:
             status_code=201, json=lambda: {"approval_id": str(APPROVAL), "status": "pending", "created": True}
         )
     )
-    client.claim, client.report = AsyncMock(), AsyncMock()
+    client.claim_at_queue, client.report = AsyncMock(), AsyncMock()
     return client
 
 
@@ -181,7 +181,7 @@ class TestMigrateSystemSecretsToVault:
             assert asyncio.run(env.vault.module.get_secret(None, key)) == SEEDED[key]
         assert sorted((e["resource"], e["operation"]) for e in env.vault.audit) == [(k, "migrate") for k in ELIGIBLE]
         assert not any(value in repr(env.vault.audit) for value in SEEDED.values())
-        env.client.claim.assert_awaited_once()
+        env.client.claim_at_queue.assert_awaited_once()
 
     def test_the_legacy_rows_are_kept(self, migration_env):
         env = migration_env
@@ -196,7 +196,7 @@ class TestMigrateSystemSecretsToVault:
         again = env.mig.migrate(env.db_url, approval_id=APPROVAL)
 
         assert again["copied"] == [] and len(env.vault.audit) == audits == len(ELIGIBLE)
-        env.client.claim.assert_awaited_once()  # nothing was left to copy, so no second approval was spent
+        env.client.claim_at_queue.assert_awaited_once()  # nothing was left to copy, so no second approval was spent
 
     def test_the_sso_entry_point_is_the_same_path_limited_to_sso_keys(self, migration_env):
         env = migration_env

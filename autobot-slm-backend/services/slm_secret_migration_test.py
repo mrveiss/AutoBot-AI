@@ -5,7 +5,7 @@
 """Legacy secrets move into the SLM vault only after a human's approval was claimed (#22630, #17038).
 
 ONE approval covers N named keys, an SSO key among them. The approval client is faked at its three calls
-(``post_to_queue``, ``claim``, ``report``); the vault is the real ``services/slm_vault.py`` and envelope over
+(``post_to_queue``, ``claim_at_queue``, ``report``); the vault is the real ``services/slm_vault.py`` and envelope over
 in-memory rows (``tests/test_slm_vault_double.py``). The proofs: a proposal names keys and never a value, a
 refused claim copies and audits nothing, an approved claim copies every key and audits one ``migrate``
 entry per key, the legacy rows are kept, a rerun copies nothing twice, and "applied" is reported only after
@@ -56,7 +56,7 @@ def env(monkeypatch):
     double = _slm_double.install(monkeypatch)
     client = types.ModuleType("services.slm_approval_client")
     client.ApprovalRefused = _Refused
-    client.post_to_queue, client.claim, client.report = AsyncMock(), AsyncMock(), AsyncMock()
+    client.post_to_queue, client.claim_at_queue, client.report = AsyncMock(), AsyncMock(), AsyncMock()
     monkeypatch.setitem(sys.modules, "services.slm_approval_client", client)
     sso_names = SimpleNamespace(_SECRET_TYPE="sso-credential")  # pragma: allowlist secret -- a type label
     monkeypatch.setitem(sys.modules, "user_management.services.sso_secrets", sso_names)
@@ -72,7 +72,7 @@ def _apply(env, keys=None):
 
 
 def test_a_refused_claim_copies_and_audits_nothing(env):
-    env.client.claim.side_effect = _Refused(403, "the approval does not authorize this change")
+    env.client.claim_at_queue.side_effect = _Refused(403, "the approval does not authorize this change")
     with pytest.raises(_Refused) as refused:
         _apply(env)
     assert refused.value.status_code == 403
@@ -91,8 +91,8 @@ def test_one_approved_claim_copies_every_key_including_the_sso_key_and_audits_ea
     ]
     assert not any(value in repr(env.vault.audit) for value in VALUES.values())
     assert (env.vault.rows[SSO_KEY].secret_type, env.vault.rows[SSO_KEY].category) == ("sso-credential", "sso")
-    env.client.claim.assert_awaited_once()
-    assert env.client.claim.await_args.args[2] == {"node_id": batch_id(KEYS), "keys": KEYS}
+    env.client.claim_at_queue.assert_awaited_once()
+    assert env.client.claim_at_queue.await_args.args[2] == {"node_id": batch_id(KEYS), "keys": KEYS}
 
 
 def test_the_legacy_rows_are_kept(env):
@@ -105,13 +105,13 @@ def test_a_rerun_skips_the_keys_already_in_the_vault_and_spends_no_second_approv
     again = _apply(env)
 
     assert again == {"copied": [], "skipped": KEYS}
-    env.client.claim.assert_awaited_once()
+    env.client.claim_at_queue.assert_awaited_once()
     assert len(env.vault.audit) == len(KEYS)
 
 
 def test_applied_is_reported_only_after_the_commit_succeeded(env):
     order: list[str] = []
-    env.client.claim.side_effect = lambda *a: order.append("claim")
+    env.client.claim_at_queue.side_effect = lambda *a: order.append("claim")
     env.session.commit.side_effect = lambda: order.append("commit")
     env.client.report.side_effect = lambda *a: order.append("report")
 

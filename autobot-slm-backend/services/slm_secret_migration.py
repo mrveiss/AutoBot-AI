@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.slm_credential_actions import MIGRATION_MAX_KEYS, PROPOSAL_PATH, SLM_SECRET_MIGRATE, batch_id
 from services import slm_vault
-from services.slm_approval_client import ApprovalRefused, claim, post_to_queue, report
+from services.slm_approval_client import ApprovalRefused, claim_at_queue, post_to_queue, report
 from services.system_secrets_vault import is_migratable, migrate_key_to_vault
 
 logger = get_logger(__name__)
@@ -101,7 +101,7 @@ async def apply_migration(
     pending = [key for key in unique if not await slm_vault.has_secret(db, key)]
     if not pending:
         return {"copied": [], "skipped": unique}
-    await claim(SLM_SECRET_MIGRATE.name, approval_id, _subject(unique))
+    await claim_at_queue(SLM_SECRET_MIGRATE.name, approval_id, _subject(unique))
     subject = {"node_id": batch_id(unique)}  # the outcome names the approved batch, not just what was pending
     copied, skipped = await _apply_claimed(db, pending, approval_id, actor, subject)
     await report(SLM_SECRET_MIGRATE.name, approval_id, subject, True, f"copied {len(copied)}, skipped {len(skipped)}")
