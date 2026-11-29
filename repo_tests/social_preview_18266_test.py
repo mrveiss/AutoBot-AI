@@ -17,6 +17,9 @@ import struct
 
 from repo_tests._paths import repo_root
 
+# What this guard reads, declared for scoping (#22586): only the frontend trees.
+SUBJECTS = ("frontend",)
+
 _MARK = "libs/autobot-ui/src/assets/brand/mark.svg"
 _PREVIEW = "docs/assets/social-preview.png"
 _RENDERED_FROM = {

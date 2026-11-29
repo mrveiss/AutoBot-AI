@@ -100,9 +100,7 @@ class GenerateVideoTool(BaseTool):
             )
 
         try:
-            job_id = await provider.submit(
-                prompt, duration=duration, resolution=resolution, aspect_ratio=aspect_ratio
-            )
+            job_id = await provider.submit(prompt, duration=duration, resolution=resolution, aspect_ratio=aspect_ratio)
             return await self._await_completion(provider, job_id, prompt, duration)
         except ProviderError as exc:
             logger.warning("generate_video provider error (provider=%s): %s", provider_name, exc)

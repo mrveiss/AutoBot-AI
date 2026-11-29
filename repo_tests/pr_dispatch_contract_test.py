@@ -23,9 +23,9 @@ from typing import Any, Dict, List, Set
 import pytest
 import yaml
 from repo_tests._pr_dispatch import (
+    ACTIONS,
     COORDINATOR_DISPATCHED,
     PINS,
-    ACTIONS,
     WORKFLOWS,
     dispatch_inputs,
     filter_files,
@@ -35,7 +35,9 @@ from repo_tests._pr_dispatch import (
 )
 
 #: Dispatched workflows whose concurrency group is deliberately NOT per pull request, with the reason.
-GLOBAL_GROUP = {"marker-tests.yml": "one global queue (a GitHub-hosted, scheduled long suite): runs wait their turn and are never cancelled"}
+GLOBAL_GROUP = {
+    "marker-tests.yml": "one global queue (a GitHub-hosted, scheduled long suite): runs wait their turn and are never cancelled"
+}
 
 FANOUT_BASE_LISTS = re.compile(r'(main_only|main_or_release|release_only)="([^"]*)"')
 
@@ -75,9 +77,18 @@ def test_every_satellite_declares_the_pins_and_the_filter_keys_are_the_satellite
     assert len(keys) >= 25, f"the filter files hold {len(keys)} keys; the parse found almost nothing"
     files = {p.stem: p for p in workflow_files()}
     assert not (keys - set(files)), f"filter keys with no workflow file: {sorted(keys - set(files))}"
-    assert {n: pin_problems(load(files[k]), required=False) for k in keys for n in [files[k].name] if pin_problems(load(files[k]), required=False)} == {}
-    declaring = {n.removesuffix(".yml") for n in _declaring_pins()} - {c.removesuffix(".yml") for c in COORDINATOR_DISPATCHED}
-    assert declaring == keys, f"declares the pins without a filter key: {sorted(declaring - keys)}; key without pins: {sorted(keys - declaring)}"
+    assert {
+        n: pin_problems(load(files[k]), required=False)
+        for k in keys
+        for n in [files[k].name]
+        if pin_problems(load(files[k]), required=False)
+    } == {}
+    declaring = {n.removesuffix(".yml") for n in _declaring_pins()} - {
+        c.removesuffix(".yml") for c in COORDINATOR_DISPATCHED
+    }
+    assert (
+        declaring == keys
+    ), f"declares the pins without a filter key: {sorted(declaring - keys)}; key without pins: {sorted(keys - declaring)}"
 
 
 def test_every_filter_key_is_unique_across_the_filter_directory() -> None:
@@ -120,7 +131,10 @@ def test_a_dispatched_workflow_calls_pr_context_and_keys_its_group_on_the_pull_r
             continue
         assert "inputs.pr_number" in group, f"{name}: concurrency group {group!r} is not keyed on the pull request"
         cancel = doc["concurrency"].get("cancel-in-progress")
-        assert cancel in ("${{ inputs.pr_number != '' }}", False), f"{name}: cancel-in-progress {cancel!r} must cancel in PR mode only or never"
+        assert cancel in (
+            "${{ inputs.pr_number != '' }}",
+            False,
+        ), f"{name}: cancel-in-progress {cancel!r} must cancel in PR mode only or never"
 
 
 def test_ci_is_dispatched_and_the_other_events_keep_their_groups() -> None:
@@ -143,9 +157,19 @@ def test_the_gates_are_always_and_read_the_looked_up_facts() -> None:
 
 
 #: ci.yml jobs that hold a secret or run on a self-hosted runner. They run only when `changes` says `trusted`.
-TRUSTED_ONLY_JOBS = ("run-code-quality", "run-ai-security-review", "run-frontend-test", "run-generated-types", "run-precommit", "fan-out")
+TRUSTED_ONLY_JOBS = (
+    "run-code-quality",
+    "run-ai-security-review",
+    "run-frontend-test",
+    "run-generated-types",
+    "run-precommit",
+    "fan-out",
+)
 #: Satellites that build and run containers: their work jobs wait for `pr-context`, which refuses an unmirrored fork head.
-PR_CONTEXT_GATED_SATELLITES = {"co-located-smoke.yml": ("authz-and-selection", "colocated-stack"), "hardened-smoke-test.yml": ("hardened-smoke-test",)}
+PR_CONTEXT_GATED_SATELLITES = {
+    "co-located-smoke.yml": ("authz-and-selection", "colocated-stack"),
+    "hardened-smoke-test.yml": ("hardened-smoke-test",),
+}
 
 
 def not_trusted_only(jobs: Dict[str, Any], names: Any = TRUSTED_ONLY_JOBS) -> List[str]:
@@ -194,10 +218,15 @@ def _spec(required: bool) -> Dict[str, Any]:
 def test_control_a_missing_a_renamed_and_a_mistyped_pin_are_caught() -> None:
     good = {pin: _spec(True) for pin in PINS}
     assert pin_problems(_doc(good), required=True) == []
-    assert any("head_sha" in p for p in pin_problems(_doc({k: v for k, v in good.items() if k != "head_sha"}), required=True))
+    assert any(
+        "head_sha" in p for p in pin_problems(_doc({k: v for k, v in good.items() if k != "head_sha"}), required=True)
+    )
     renamed = {("base" if k == "base_sha" else k): v for k, v in good.items()}
     assert any("base_sha" in p for p in pin_problems(_doc(renamed), required=True))
-    assert any("not a string" in p for p in pin_problems(_doc({**good, "pr_number": {"type": "number", "required": True}}), required=True))
+    assert any(
+        "not a string" in p
+        for p in pin_problems(_doc({**good, "pr_number": {"type": "number", "required": True}}), required=True)
+    )
     assert any("must be optional" in p for p in pin_problems(_doc(good), required=False))
     assert any("must be required" in p for p in pin_problems(_doc({pin: _spec(False) for pin in PINS}), required=True))
 
@@ -214,7 +243,9 @@ def test_control_a_filter_key_without_a_file_and_a_file_without_a_key_are_both_v
     keys = satellite_keys()
     files = {p.stem for p in workflow_files()}
     assert "no-such-workflow" not in files and ("no-such-workflow" in (keys | {"no-such-workflow"}) - files)
-    assert files - keys, "control: most workflow files are not satellites, so a file with pins and no key would be a difference"
+    assert (
+        files - keys
+    ), "control: most workflow files are not satellites, so a file with pins and no key would be a difference"
 
 
 @pytest.mark.parametrize("name", ["ci.yml", "no-commit-trailers.yml", "pr-blocking-findings.yml"])
@@ -223,5 +254,9 @@ def test_control_the_required_context_workflows_are_in_the_dispatched_set(name: 
 
 
 def test_control_a_job_without_the_trusted_condition_is_caught() -> None:
-    jobs = {"a": {"if": "${{ needs.changes.outputs.ready == 'true' }}"}, "b": {"if": "${{ needs.changes.outputs.trusted == 'true' }}"}, "c": {}}
+    jobs = {
+        "a": {"if": "${{ needs.changes.outputs.ready == 'true' }}"},
+        "b": {"if": "${{ needs.changes.outputs.trusted == 'true' }}"},
+        "c": {},
+    }
     assert not_trusted_only(jobs, ("a", "b", "c")) == ["a", "c"]

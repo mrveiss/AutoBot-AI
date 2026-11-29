@@ -11,6 +11,9 @@ import json
 
 from repo_tests._paths import repo_root
 
+# What this guard reads, declared for scoping (#22586): only the frontend trees.
+SUBJECTS = ("frontend",)
+
 _SPEC = importlib.util.spec_from_file_location(
     "lift_locale_translations", repo_root() / "scripts" / "lift_locale_translations.py"
 )
