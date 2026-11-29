@@ -265,6 +265,7 @@ async def batched_chunk_extract(
         for chunk in chunks:
             results.extend(await extract_one(chunk))
         return results
+    by_index = None
     try:
         aux = [aux_of(c) for c in chunks] if aux_of is not None else None
         blocks = build_indexed_chunk_blocks([content_of(c) for c in chunks], max_chunk_chars, aux=aux)
@@ -280,10 +281,13 @@ async def batched_chunk_extract(
         if response_failed(response, what="Batched extraction"):
             if is_admission_timeout(response):
                 return []
-            return await _extract_each(chunks, extract_one)
-        by_index = parse_indexed_batch_response(response.content, len(chunks))
+        else:
+            by_index = parse_indexed_batch_response(response.content, len(chunks))
     except Exception as exc:
         logger.warning("Batched extraction failed (%s); falling back to per-chunk", exc)
+    if by_index is None:
+        # Fallback runs OUTSIDE the batch try/except so an error raised by a
+        # per-chunk extraction is not caught and re-run (#21917).
         return await _extract_each(chunks, extract_one)
     items: List[_R] = []
     for i, chunk in enumerate(chunks):

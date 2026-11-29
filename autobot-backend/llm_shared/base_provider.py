@@ -228,16 +228,21 @@ class BaseProvider(ABC):
         breaker is untouched (admission precedes ``_guarded_completion``), it is not a provider error and the
         error counters are not bumped; ``failure_from_response`` reads the metadata marker and never fails over.
         """
+        waited = time.monotonic() - entered
         response = LLMResponse(
             content="",
             model=request.model_name or "",
             provider=self.provider_name,
-            processing_time=time.monotonic() - entered,
+            processing_time=waited,
             request_id=request.request_id,
             error=f"admission timeout: {exc}",
-            metadata={ADMISSION_TIMEOUT_KEY: True, "request_type": self._request_type_label(request)},
+            metadata={
+                ADMISSION_TIMEOUT_KEY: True,
+                "request_type": self._request_type_label(request),
+                "queue_wait_ms": waited * 1000,  # the queue wait, kept out of provider latency (#21914)
+            },
         )
-        self._notify_response(response, response.processing_time * 1000)  # the one terminal event
+        self._notify_response(response, 0.0)  # the one terminal event; the provider never ran, so latency is 0
         return response
 
     def applied_structured_output_mode(self, request: LLMRequest) -> StructuredOutputMode:

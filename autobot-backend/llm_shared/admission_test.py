@@ -47,7 +47,7 @@ async def test_interactive_admitted_while_background_saturates():
     await _settle()
     assert not extra_bg.done()  # background waits: the last slot is reserved
 
-    await asyncio.wait_for(gate.acquire(UI), 0)  # interactive is admitted at once
+    await gate.acquire(UI, timeout=0)  # interactive is admitted at once
     assert gate.available == 0
     extra_bg.cancel()
 
@@ -87,7 +87,7 @@ async def test_priority_then_arrival_order():
 async def test_reservation_never_starves_background_at_limit_one():
     gate = AdmissionGate(limit=1, reserved=1)
     assert gate.reserved == 0
-    await asyncio.wait_for(gate.acquire(BG), 0)
+    await gate.acquire(BG, timeout=0)
 
 
 async def test_background_wait_times_out_and_leaves_no_slot_held():
@@ -97,7 +97,7 @@ async def test_background_wait_times_out_and_leaves_no_slot_held():
         await gate.acquire(BG, timeout=0)
     gate.release()
     assert gate.available == 2
-    await asyncio.wait_for(gate.acquire(BG), 0)
+    await gate.acquire(BG, timeout=0)
 
 
 async def test_cancelled_waiter_does_not_block_later_waiters():

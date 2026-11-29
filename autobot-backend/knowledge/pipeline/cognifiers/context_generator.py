@@ -80,6 +80,10 @@ class ContextGeneratorCognifier(BaseCognifier):
         if cached:
             return json.loads(cached).get("summary", "")
         summary = await self._call_llm_for_summary(doc_text)
+        if not summary:
+            # A failed/admission-timed-out call returns "": never cache a failure
+            # as the document summary, so a later run retries (#21917).
+            return summary
         payload = json.dumps(
             {
                 "summary": summary,

@@ -335,11 +335,14 @@ class HierarchicalSummarizer(BaseCognifier):
                 break
             labels = self._cluster_embeddings(current_embeddings, n_clusters)
             groups = self._group_by_cluster(current_items, labels)
-            summaries = await self._summarize_groups(groups, level, document_id, entity_map)
-            level_key = f"L{level}"
-            tree[level_key] = summaries
+            by_cluster = await self._summarize_group_map(groups, level, document_id, entity_map)
+            # A cluster whose summary failed is dropped from the items AND from
+            # the embeddings together, so the two stay index-aligned (#21917).
+            survivors = {cid: groups[cid] for cid in by_cluster}
+            summaries = list(by_cluster.values())
+            tree[f"L{level}"] = summaries
             current_items = summaries
-            current_embeddings = self._compute_level_embeddings(groups, labels, current_embeddings)
+            current_embeddings = self._compute_level_embeddings(survivors, labels, current_embeddings)
         return tree
 
     @staticmethod
@@ -392,7 +395,17 @@ class HierarchicalSummarizer(BaseCognifier):
         entity_map: dict,
     ) -> List[Summary]:
         """Summarize each cluster group into a Summary."""
-        summaries = []
+        return list((await self._summarize_group_map(groups, level, document_id, entity_map)).values())
+
+    async def _summarize_group_map(
+        self,
+        groups: Dict[int, list],
+        level: int,
+        document_id: str,
+        entity_map: dict,
+    ) -> Dict[int, Summary]:
+        """Summarize each cluster group; map cluster id -> Summary for successes only."""
+        summaries: Dict[int, Summary] = {}
         for cluster_id, items in sorted(groups.items()):
             text = "\n\n".join(getattr(i, "content", str(i)) for i in items)
             # #14968: this was hardcoded to [], so every node above L0 was
@@ -429,5 +442,5 @@ class HierarchicalSummarizer(BaseCognifier):
                     if isinstance(item, Summary):
                         item.parent_summary_id = summary.id
                         summary.child_summary_ids.append(item.id)
-                summaries.append(summary)
+                summaries[cluster_id] = summary
         return summaries

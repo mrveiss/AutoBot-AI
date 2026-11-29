@@ -110,9 +110,10 @@ class TestConcurrencyCapEnforcement:
 
 
 class TestPriorityAdmission:
-    async def test_interactive_call_admitted_while_background_waits(self):
+    async def test_interactive_call_admitted_while_background_waits(self, monkeypatch):
         """#21917: at cap 2 one background call runs, a second background call waits
         (the last slot is reserved) and an interactive call is admitted."""
+        monkeypatch.setattr(admission, "BACKGROUND_RESERVED_SLOTS", 1)  # not env-dependent
         provider = _GatedProvider("cctest-priority", settings={"max_concurrent_requests": 2})
         bg = LLMRequest(messages=[{"role": "user", "content": "bg"}], priority=AdmissionPriority.BACKGROUND)
 
@@ -135,6 +136,7 @@ class TestAdmissionTimeoutResponse:
         """#21917: a background call that never gets a slot returns an error response, not a raise;
         the breaker count is unchanged and the failover classifier refuses to move it elsewhere."""
         monkeypatch.setattr(admission, "BACKGROUND_ADMISSION_TIMEOUT_S", 0.05)
+        monkeypatch.setattr(admission, "BACKGROUND_RESERVED_SLOTS", 1)  # not env-dependent
 
         provider = _GatedProvider("cctest-admission-timeout", settings={"max_concurrent_requests": 2})
         breaker = provider._completion_circuit_breaker()
