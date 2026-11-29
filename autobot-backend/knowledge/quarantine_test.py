@@ -42,8 +42,43 @@ class TestResearchQuarantineFilter:
             "$and": [
                 {"collection": {"$ne": config.research_quarantine_collection}},
                 {"verification_status": {"$ne": "rejected"}},
+                {"superseded_pending": {"$ne": True}},
             ]
         }
+
+    def test_superseded_pending_fact_is_absent_until_the_approval_is_rejected(self):
+        """#22384: a fact whose removal awaits approval is withheld; rejecting the removal serves it again."""
+        from knowledge.serving import is_servable, not_superseded
+
+        collection = _collection()
+        collection.add(
+            ids=["old-copy", "new-copy"],
+            metadatas=[
+                {"fact_id": "old-copy", "superseded_pending": True},
+                {"fact_id": "new-copy"},
+            ],
+        )
+        assert collection.get(where=RESEARCH_QUARANTINE_FILTER)["ids"] == ["new-copy"]
+        assert not is_servable({"metadata": {"superseded_pending": True}})
+        assert not not_superseded({"superseded_pending": "True"})
+        assert collection.get(ids=["old-copy"])["ids"] == ["old-copy"]  # nothing deleted
+
+        collection.update(ids=["old-copy"], metadatas=[{"fact_id": "old-copy", "superseded_pending": False}])
+
+        assert sorted(collection.get(where=RESEARCH_QUARANTINE_FILTER)["ids"]) == ["new-copy", "old-copy"]
+        assert is_servable({"metadata": {"superseded_pending": False}})
+
+    def test_listing_drops_a_superseded_fact_unless_the_read_opts_out(self):
+        """#22384: ``fact_stream._eligible`` (get_all_facts, essential story) applies the same check."""
+        from knowledge.fact_stream import _eligible
+
+        rows = [{"superseded_pending": True}, {}]
+
+        def process(key, row, _collection):
+            return {"id": key, "metadata": row}
+
+        assert [f["id"] for f in _eligible(["a", "b"], rows, process, None, False)] == ["b"]
+        assert [f["id"] for f in _eligible(["a", "b"], rows, process, None, True)] == ["a", "b"]
 
     def test_quarantined_fact_is_excluded(self):
         collection = _collection()
