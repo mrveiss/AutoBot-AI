@@ -485,7 +485,13 @@ class TestWholeStoreReadersUseFactHashes:
             redis=lambda: (_ for _ in ()).throw(ConnectionError("down")),
         )
         req = SimpleNamespace(app=object())
-        with patch.object(kn, "get_or_create_knowledge_base", AsyncMock(return_value=kb)):
+        # autobot_docs is a ChromaDB-backed category (api/knowledge.py), independent of the Redis
+        # fact read: isolate it so this test pins only the Redis-backed degrade contract.
+        no_docs = SimpleNamespace(initialize=AsyncMock(return_value=False))
+        with (
+            patch.object(kn, "get_or_create_knowledge_base", AsyncMock(return_value=kb)),
+            patch("services.knowledge.doc_indexer.get_doc_indexer_service", return_value=no_docs),
+        ):
             resp = await kn.get_knowledge_categories(admin_check=True, req=req)
         dump = [c if isinstance(c, dict) else c.model_dump() for c in resp.categories]
         assert [(c["name"], c["count"]) for c in dump] == [("a", 0)]
