@@ -358,5 +358,17 @@ describe('SystemRepository shape handling (#5207 audit)', () => {
     it('updateConfigFile is not present on SystemRepository', () => {
       expect((repo as unknown as Record<string, unknown>).updateConfigFile).toBeUndefined()
     })
+
+    // #22613 D2 — restart/shutdown/backup controls live only in the SLM admin panel.
+    it.each([
+      'restartBackend',
+      'shutdownSystem',
+      'createBackup',
+      'listBackups',
+      'restoreBackup',
+      'deleteBackup',
+    ])('%s is not present on SystemRepository', (name) => {
+      expect((repo as unknown as Record<string, unknown>)[name]).toBeUndefined()
+    })
   })
 })
