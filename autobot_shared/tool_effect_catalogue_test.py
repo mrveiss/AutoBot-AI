@@ -4,6 +4,7 @@
 # Author: mrveiss
 """Tool-effect facts are declared once and every consumer's tools exist in the catalogue (#18294)."""
 
+import ast
 import sys
 from pathlib import Path
 
@@ -93,16 +94,28 @@ def test_desktop_actuation_is_mutating_and_gated_and_observation_is_a_read():
         assert has_effect(tool, ToolEffect.READ) and match_tool_name(tool, SENSITIVE_TOOLS) is None, tool
 
 
+def _declared_vnc_tool_names() -> set:
+    """First element of each tuple in VNC_MCP_TOOL_DEFINITIONS, read by ast (no import of the module)."""
+    source = (Path(_BACKEND) / "api" / "vnc_mcp.py").read_text(encoding="utf-8")
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "VNC_MCP_TOOL_DEFINITIONS" for t in node.targets
+        ):
+            return {
+                entry.elts[0].value
+                for entry in node.value.elts
+                if isinstance(entry, ast.Tuple) and isinstance(entry.elts[0], ast.Constant)
+            }
+    return set()
+
+
 def test_every_desktop_mcp_tool_is_classified():
     """#21920: a tool added to api/vnc_mcp.py without a catalogue entry fails here, not silently ungated."""
-    import re
-
     from autobot_shared.tool_catalogue import DESKTOP_ACTION_TOOLS, DESKTOP_READ_TOOLS
 
-    source = (Path(_BACKEND) / "api" / "vnc_mcp.py").read_text(encoding="utf-8")
-    declared = re.findall(r'^        "([a-z_]+)",\n        \(', source, re.M)
+    declared = _declared_vnc_tool_names()
     assert declared, "parsed no tool names from VNC_MCP_TOOL_DEFINITIONS"
-    assert set(declared) == set(DESKTOP_ACTION_TOOLS) | set(DESKTOP_READ_TOOLS)
+    assert declared == set(DESKTOP_ACTION_TOOLS) | set(DESKTOP_READ_TOOLS)
 
 
 def test_no_read_or_poll_tool_is_approval_gated():
