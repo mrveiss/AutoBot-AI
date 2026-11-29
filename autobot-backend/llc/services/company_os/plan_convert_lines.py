@@ -15,10 +15,13 @@ from __future__ import annotations
 import uuid
 from typing import List, Optional
 
+from sqlalchemy import select
+
 from autobot_shared.ai_lines import SCOPE_COMPANY, AiLine, LineScope
 from autobot_shared.logging_manager import get_logger
-from models.approval import ApprovalStatus
+from models.approval import Approval, ApprovalStatus
 from services.ai_line_change_proposal import propose_line_change
+from user_management.database import get_async_session_factory
 
 from .plan_types import AiLineProposal, ProposalOutcome
 
@@ -28,6 +31,32 @@ logger = get_logger(__name__)
 _SETTLED = (ProposalOutcome.FILED, ProposalOutcome.DECLINED)
 #: Statuses of a request a person turned down or sent back: the line did not change.
 _DECLINED = (ApprovalStatus.REJECTED.value, ApprovalStatus.REVISION_REQUESTED.value)
+
+
+def _outcome_of(status: str, current: ProposalOutcome) -> ProposalOutcome:
+    """The outcome a request's status means; a withdrawn or expired one says nothing, so *current* stands."""
+    if status in _DECLINED:
+        return ProposalOutcome.DECLINED
+    if status in (ApprovalStatus.PENDING.value, ApprovalStatus.APPROVED.value):
+        return ProposalOutcome.FILED
+    return current
+
+
+async def refresh_outcomes(proposals: List[AiLineProposal]) -> None:
+    """Set each filed or declined proposal's outcome from its request's current status (#20240).
+
+    The request is the system of record: a person may reject a request the plan recorded as ``filed`` while it
+    was pending. Run on every read and before a retry, so the stored outcome is never what a reader sees stale.
+    """
+    held = {p.approval_id: p for p in proposals if p.approval_id and p.outcome in _SETTLED}
+    if not held:
+        return
+    ids = [uuid.UUID(i) for i in held]
+    async with get_async_session_factory()() as session:
+        rows = (await session.execute(select(Approval.id, Approval.status).where(Approval.id.in_(ids)))).all()
+    for approval_id, status in rows:
+        prop = held[str(approval_id)]
+        prop.outcome = _outcome_of(status, prop.outcome)
 
 
 async def file_proposals(
@@ -41,6 +70,7 @@ async def file_proposals(
     request's status judged by the plan's identity, not by the line's current state: the line may have been
     changed since by someone else.
     """
+    await refresh_outcomes(proposals)
     for prop in proposals:
         if prop.outcome in _SETTLED:
             continue

@@ -249,3 +249,20 @@ async def test_a_stored_plan_with_a_policy_reads_back_and_the_derived_fields_are
     served = (await admin.get(f"{PREFIX}/intake")).json()
     assert served["policy_enforcement"] == "not_enforced"  # in the response all the same
     assert served["approval_policies"][0]["approval_type"] == "workflow_gate"
+
+
+async def test_a_filed_proposal_reads_declined_once_its_pending_request_is_rejected(ctx):
+    """A proposal filed while pending follows its request when read, and a retry keeps it (#20240)."""
+    admin, role, factory = ctx
+    await _approved(admin, role)
+    filed = (await admin.post(f"{PREFIX}/intake/convert")).json()["conversion"]["ai_line_proposals"]
+    assert {p["outcome"] for p in filed} == {"filed"}
+    async with factory() as s:  # a person rejects both pending requests after the conversion
+        await s.execute(update(Approval).values(status=ApprovalStatus.REJECTED.value))
+        await s.commit()
+    read = (await admin.get(f"{PREFIX}/intake")).json()["conversion"]["ai_line_proposals"]
+    assert {p["outcome"] for p in read} == {"declined"}
+    assert {p["approval_id"] for p in read} == {p["approval_id"] for p in filed}
+    retried = (await admin.post(f"{PREFIX}/intake/convert/retry-ai-line-proposals")).json()
+    assert {p["outcome"] for p in retried["conversion"]["ai_line_proposals"]} == {"declined"}
+    assert await _count(factory, Approval, None) == 2  # nothing was filed again
