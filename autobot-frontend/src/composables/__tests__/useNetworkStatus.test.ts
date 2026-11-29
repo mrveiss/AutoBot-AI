@@ -76,6 +76,30 @@ describe('useNetworkStatus - browser events', () => {
   })
 })
 
+describe('useNetworkStatus - health probe', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  // #22613: /api/health serves GET only; a HEAD probe is a 405 the <500 rule masked.
+  it('probes the health endpoint with GET', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+    vi.stubGlobal('fetch', fetchMock)
+    const { useNetworkStatus } = await import('../useNetworkStatus')
+    const { mount } = await import('@vue/test-utils')
+    const { defineComponent } = await import('vue')
+    const wrapper = mount(defineComponent({
+      setup() { useNetworkStatus() },
+      template: '<div />'
+    }))
+    const probe = fetchMock.mock.calls.find(([u]) => String(u).endsWith('/health'))
+    expect(probe).toBeDefined()
+    expect(probe![1].method).toBe('GET')
+    wrapper.unmount()
+  })
+})
+
 // ========================================
 // Scope-aware lifecycle (#5406)
 // ========================================

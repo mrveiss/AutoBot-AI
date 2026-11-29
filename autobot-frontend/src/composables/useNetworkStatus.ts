@@ -68,12 +68,12 @@ function _registerProbeFailure(): void {
   }
 }
 
-/** Probe the backend health endpoint — avoids trusting captive-portal "connected" state */
+/** Probe the backend health endpoint (GET: the route serves no HEAD) — avoids trusting captive-portal "connected" state */
 async function _probe(): Promise<void> {
   const url = `${getApiBase()}/health`
   try {
     const res = await fetchWithAuth(url, {
-      method: 'HEAD',
+      method: 'GET',
       cache: 'no-store',
       signal: AbortSignal.timeout(4500), // must resolve within 5 s window
     })
