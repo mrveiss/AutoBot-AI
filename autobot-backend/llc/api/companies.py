@@ -42,6 +42,7 @@ from api.user_management.dependencies import (
 )
 from autobot_shared.http_refusal import fixed_refusal, http_refusal
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.principal import require_audit_actor_id
 from autobot_shared.ssot_constants import QueryDefaults
 from autobot_shared.user_management.models.user import resolve_display_name
 from llc.api.company_member_schemas import CompanyMembersResponse
@@ -1562,7 +1563,7 @@ async def export_template(
     # Issue #12233: tenant authz — exporting another tenant's structure is a
     # cross-tenant data leak; caller's org must match company_id unless admin.
     assert_company_access(ctx, company_id)  # shared guard (#12238)
-    payload = await svc.export_template(company_id, actor=str(_current_user.get("id") or "system"))
+    payload = await svc.export_template(company_id, actor=require_audit_actor_id(_current_user))
     filename = f"company_{company_id}_template.json"
     return JSONResponse(
         content=payload,
@@ -1585,7 +1586,7 @@ async def export_snapshot(
     # Issue #12233: tenant authz — a full-state snapshot of another tenant is a
     # cross-tenant data leak; caller's org must match company_id unless admin.
     assert_company_access(ctx, company_id)  # shared guard (#12238)
-    payload = await svc.export_snapshot(company_id, actor=str(_current_user.get("id") or "system"))
+    payload = await svc.export_snapshot(company_id, actor=require_audit_actor_id(_current_user))
     filename = f"company_{company_id}_snapshot.json"
     return JSONResponse(
         content=payload,

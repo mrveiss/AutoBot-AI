@@ -46,7 +46,7 @@ from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.principal import resolve_principal_id
+from autobot_shared.principal import require_audit_actor_id
 from autobot_shared.time_utils import now_utc
 from llc.services.member_standing import display_name_of
 from models.heartbeat import (
@@ -287,9 +287,9 @@ async def trigger_manual(
 
 
 def _actor_id(user: Any) -> str:
-    """The verified caller's principal id, from the auth dependency only (#21136)."""
+    """The verified caller's audit actor id (human id or admitted service), 401 if none (#21136, #21368)."""
     claims = user if isinstance(user, dict) else vars(user)
-    return resolve_principal_id(claims) or str(claims.get("username") or "unknown")
+    return require_audit_actor_id(claims)
 
 
 @router.post("/{agent_id}/pause", response_model=HeartbeatConfigResponse)
@@ -364,7 +364,7 @@ async def _queue_system_pause_resume(agent_id: str, paused_by: str, user: Any) -
     claims = user if isinstance(user, dict) else vars(user)
     if is_admin_role(claims.get("role", "")):
         return None
-    approval_id = await _request_skill_approval_for_resume(agent_id, paused_by, claims.get("username", ""))
+    approval_id = await _request_skill_approval_for_resume(agent_id, paused_by, _actor_id(claims))
     return JSONResponse(
         status_code=202,
         content={
