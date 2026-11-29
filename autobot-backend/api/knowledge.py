@@ -72,7 +72,7 @@ from autobot_shared.ssot_constants import SecurityConstants
 from constants.threshold_constants import CategoryDefaults, QueryDefaults
 from exceptions import InternalError
 from knowledge.fact_aggregate import fact_rows
-from knowledge.fact_stream import fact_keys_only
+from knowledge.fact_stream import fact_keys_only, get_facts_page
 from knowledge.kb_ingest_result import ingest_in_kb, partial_note
 from knowledge.query_sanitizer import sanitize_document as _sanitize_document
 from knowledge.schemas.documents import (
@@ -1566,8 +1566,6 @@ async def get_knowledge_entries(
     current_cursor = int(cursor) if cursor else 0
 
     try:
-
-        from knowledge.fact_stream import get_facts_page
 
         next_cursor, facts = await get_facts_page(kb, current_cursor, limit)
         entries = _parse_and_filter_facts(facts, category)

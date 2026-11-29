@@ -588,10 +588,7 @@ class KnowledgeBaseCore:
         try:
             keys = []
             for key in self.redis_client.scan_iter(match=pattern):
-                if isinstance(key, bytes):
-                    keys.append(key.decode("utf-8"))
-                else:
-                    keys.append(str(key))
+                keys.append(key.decode("utf-8") if isinstance(key, bytes) else str(key))
             return fact_keys_only(keys) if pattern == FACT_KEY_PATTERN else keys
         except Exception as e:
             logger.error("Error scanning Redis keys: %s", e)

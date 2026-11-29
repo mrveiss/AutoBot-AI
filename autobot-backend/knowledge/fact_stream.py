@@ -11,21 +11,22 @@ time, so the caller can stop scanning as soon as ``offset + limit`` eligible fac
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any, AsyncIterator, Callable, Dict, List
 
 from autobot_shared.env_utils import env_int
 from autobot_shared.fact_key_families import fact_keys_only, is_fact_key
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.logging_once import log_once, reset_log_once
+from knowledge.provenance import CONNECTOR, document_origin
 from knowledge.quarantine import not_quarantined
 
 logger = get_logger(__name__)
 FACT_KEY_PATTERN = "fact:*"
+_EXEMPTION_LOG_KEY = "retention-exemption-rules-unloadable"
 FACT_SCAN_BATCH_SIZE: int = env_int("AUTOBOT_FACT_SCAN_BATCH_SIZE", 200)
 
 FactProcessor = Callable[[Any, Any, "str | None"], "Dict[str, Any] | None"]
-
-
-_exemption_load_logged = False
 
 
 def retention_exemption_rules() -> "tuple[str, str]":
@@ -35,16 +36,19 @@ def retention_exemption_rules() -> "tuple[str, str]":
     WARNING once per process and RE-RAISED: silently treating "memory" as "not memory" would let retention delete
     Claude-memory facts the owner wants kept, so the retention task aborts its run on this error instead.
     """
-    global _exemption_load_logged
     try:
         from knowledge.claude_memory_importer import CATEGORY
         from knowledge.connectors.base import CONNECTOR_SOURCE_TYPE
     except ImportError:
-        if not _exemption_load_logged:
-            _exemption_load_logged = True
-            logger.warning("Retention exemption rules cannot be loaded; retention will not delete", exc_info=True)
+        log_once(
+            logger,
+            logging.WARNING,
+            _EXEMPTION_LOG_KEY,
+            "Retention exemption rules cannot be loaded; retention will not delete",
+            exc_info=True,
+        )
         raise
-    _exemption_load_logged = False  # a later outage logs again
+    reset_log_once(logger, _EXEMPTION_LOG_KEY)  # a later outage logs again
     return CATEGORY, CONNECTOR_SOURCE_TYPE
 
 
@@ -61,7 +65,7 @@ def is_retention_exempt(raw_metadata: Any) -> bool:
     Fail-safe direction: if the rules cannot be loaded (:func:`retention_exemption_rules`) this raises
     ``ImportError`` rather than answering "not exempt" -- an unloadable memory rule must never become a deletion.
     """
-    CATEGORY, CONNECTOR_SOURCE_TYPE = retention_exemption_rules()
+    category, _connector_source_type = retention_exemption_rules()
 
     if isinstance(raw_metadata, (bytes, str)):
         try:
@@ -69,7 +73,7 @@ def is_retention_exempt(raw_metadata: Any) -> bool:
         except ValueError:
             return False
     meta = raw_metadata if isinstance(raw_metadata, dict) else {}
-    return meta.get("source_type") == CONNECTOR_SOURCE_TYPE or meta.get("category") == CATEGORY
+    return document_origin(meta).leg == CONNECTOR or meta.get("category") == category
 
 
 def scan_fact_keys(client: Any, cursor: Any, count: int) -> "tuple[Any, List[Any]]":

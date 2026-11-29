@@ -165,8 +165,7 @@ class CollectionsMixin:
         collection_ids = await self.redis().smembers("collection:all")
         collections = []
         for cid in collection_ids:
-            if isinstance(cid, bytes):
-                cid = cid.decode("utf-8")
+            cid = cid.decode("utf-8") if isinstance(cid, bytes) else cid
             data = await self._get_collection_data(cid)
             if data:
                 collections.append(data)
@@ -525,8 +524,7 @@ class CollectionsMixin:
 
             collections = []
             for cid in collection_ids:
-                if isinstance(cid, bytes):
-                    cid = cid.decode("utf-8")
+                cid = cid.decode("utf-8") if isinstance(cid, bytes) else cid
                 data = await self._get_collection_data(cid)
                 if data:
                     collections.append(data)
