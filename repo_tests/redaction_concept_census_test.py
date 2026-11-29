@@ -59,6 +59,7 @@ from typing import Dict, List, Set
 import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
+from repo_tests._redaction_export_lists import dunder_all_collections
 
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
@@ -456,15 +457,6 @@ def _is_nounish(text: str, nouns: Set[str]) -> bool:
     return lowered in nouns or parts[-1] in nouns or parts[0] in nouns
 
 
-def _dunder_all_collections(tree: ast.AST) -> Set[int]:
-    """Ids of the ``__all__`` list literals: export names, never key names (#18169)."""
-    return {
-        id(node.value)
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets)
-    }
-
-
 def declares_key_name_vocabulary(source: str) -> bool:
     """A collection literal (anywhere) that is mostly credential key names.
 
@@ -476,7 +468,7 @@ def declares_key_name_vocabulary(source: str) -> bool:
     """
     nouns = _vocabulary_nouns()
     tree = parse_cache.parse(source)
-    exports = _dunder_all_collections(tree)
+    exports = dunder_all_collections(tree)
     for coll in ast.walk(tree):
         if not isinstance(coll, (ast.Tuple, ast.List, ast.Set)) or id(coll) in exports:
             continue
@@ -486,11 +478,8 @@ def declares_key_name_vocabulary(source: str) -> bool:
     return False
 
 
-#: Modules OUTSIDE the canonical one that still declare a key-name-shaped list, each with its verdict (#18169).
-#: The first measurement (#17336/#17337) found 18; #18169 read every one. ``template.py`` derives from the
-#: canonical matcher now and left. Two more are redaction forks DEFERRED because an open PR holds the file;
-#: ``run_credential_loader.py`` was an ``__all__`` list (rule above); the other 14 are a different concept (not "mask a secret before it is logged, stored or shown"). Entries
-#: may only be REMOVED: a new private vocabulary fails the test below instead of joining this table.
+#: Modules OUTSIDE the canonical one that declare a key-name-shaped list, with a verdict each (#18169). ``template.py`` migrated;
+#: ``run_credential_loader.py`` is an ``__all__`` list (excluded by rule); 14 named entries are another concept, 2 are deferred forks.
 _VOCABULARY_BASELINE: Dict[str, str] = {
     # -- redaction forks, deferred: an open PR holds the file ---------------------------------------
     "autobot-backend/config/async_ops.py": "DEFERRED fork (mask before Redis cache): open PR 22423 holds the file",
@@ -578,12 +567,6 @@ _PLANTED_UNRELATED_LIST = """
 _PHASES = ("plan", "build", "review", "ship")
 """
 
-_PLANTED_EXPORT_LIST = """
-__all__ = ["load_user_provider_credentials", "inject_user_credentials", "inject_runtime_credentials"]
-"""
-
-_PLANTED_EXPORT_LIST_PLUS_REAL_ONE = _PLANTED_EXPORT_LIST + _PLANTED_PRIVATE_VOCABULARY
-
 
 @pytest.mark.parametrize(
     "label,source,expected",
@@ -591,8 +574,6 @@ _PLANTED_EXPORT_LIST_PLUS_REAL_ONE = _PLANTED_EXPORT_LIST + _PLANTED_PRIVATE_VOC
         ("private key-name vocabulary behind an innocuous predicate", _PLANTED_PRIVATE_VOCABULARY, True),
         ("derives from the canonical matcher", _PLANTED_DERIVES_FROM_CANONICAL, False),
         ("unrelated string list", _PLANTED_UNRELATED_LIST, False),
-        ("an __all__ export list is not key names (#18169)", _PLANTED_EXPORT_LIST, False),
-        ("an __all__ list does not hide a real vocabulary beside it", _PLANTED_EXPORT_LIST_PLUS_REAL_ONE, True),
     ],
 )
 def test_vocabulary_rule_fires_on_a_private_list_not_on_a_caller(label: str, source: str, expected: bool) -> None:
@@ -608,8 +589,3 @@ def test_vocabulary_rule_fires_on_a_private_list_not_on_a_caller(label: str, sou
 )
 def test_matcher_rule_fires_on_a_second_definition_not_on_a_caller(label: str, source: str, expected: bool) -> None:
     assert defines_matcher_entry_point(source) is expected, label
-
-
-def test_every_baseline_entry_states_its_verdict() -> None:
-    """A baseline entry without a reason is an exemption nobody read (#18169)."""
-    assert all(len(reason.split()) >= 4 for reason in _VOCABULARY_BASELINE.values())

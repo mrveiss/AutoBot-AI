@@ -225,7 +225,7 @@ and given a verdict; the table lives with its reasons in `_VOCABULARY_BASELINE` 
 |---|---|---|
 | (a) fork, migrated to `BROAD` | 1 | `llc/services/template.py` (secret-path warning) |
 | (a) fork, deferred: an open PR holds the file | 2 | `config/async_ops.py` (PR 22423), `services/audit_logger.py` (PR 22385); both only need `is_credential_field(key, MatchPolicy.BROAD)`, and the nouns they carried are in the vocabulary now |
-| (b) not a credential-name list | 15 | header deny-lists (`http_client_mcp`, `idempotency_middleware`, `ssrf_guard`: exact headers to refuse, hash or drop, where a pattern would over-strip), env-var lists (`provider_key_vault`, the subscription adapter), `field_encryption` (a closed at-rest field set), `log_forwarding` and `memory_graph/secrets` (UI schema and enum), `costs` (token counts), `search_quality`, the two code analysers, `security_risk_judge`, threat-detection `types`, and `run_credential_loader` (an `__all__` list, excluded by rule) |
+| (b) not a credential-name list | 14 named, plus `run_credential_loader` | header deny-lists (`http_client_mcp`, `idempotency_middleware`, `ssrf_guard`: exact headers to refuse, hash or drop, where a pattern would over-strip), env-var lists (`provider_key_vault`, the subscription adapter), `field_encryption` (a closed at-rest field set), `log_forwarding` and `memory_graph/secrets` (UI schema and enum), `costs` (token counts), `search_quality`, the two code analysers, `security_risk_judge`, threat-detection `types`, and `run_credential_loader` (an `__all__` list, excluded by rule) |
 | (c) other layer's redactor | 0 | none |
 
 Nouns added to the vocabulary for them: `jwt`, `cookie`, `pwd` (in `BROAD_ONLY_STEMS`, so `PRECISE` is unchanged and
