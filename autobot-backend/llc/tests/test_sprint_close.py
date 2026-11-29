@@ -11,7 +11,7 @@ Run with: python -m pytest autobot-backend/llc/ -k sprint_close
 import uuid
 from datetime import date
 from typing import Optional
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -295,3 +295,52 @@ async def test_kb_summarizer_stub_is_called() -> None:
     sprint_id = uuid.uuid4()
     # Should complete without raising
     await summarizer.summarize_and_merge(sprint_id)
+
+
+# ------------------------------------------------------------------ summary re-run (#20209)
+
+
+def _factory_returning(session: AsyncMock) -> MagicMock:
+    ctx = MagicMock()
+    ctx.__aenter__ = AsyncMock(return_value=session)
+    ctx.__aexit__ = AsyncMock(return_value=False)
+    return MagicMock(return_value=MagicMock(return_value=ctx))
+
+
+@pytest.mark.asyncio
+async def test_failed_summary_returns_false_and_leaves_sprint_closed() -> None:
+    summarizer = MagicMock(summarize_and_merge=AsyncMock(side_effect=RuntimeError("chroma down")))
+    svc = SprintAutoCloseService(summarizer=summarizer)
+    session = _make_session()
+    with patch("user_management.database.get_async_session_factory", _factory_returning(session)):
+        assert await svc.summarize_closed_sprint(uuid.uuid4()) is False
+    session.commit.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_rerun_resummarizes_only_sprints_with_an_intact_collection() -> None:
+    intact, archived = uuid.uuid4(), uuid.uuid4()
+    summarizer = MagicMock(
+        summarize_and_merge=AsyncMock(),
+        has_unarchived_collection=AsyncMock(side_effect=lambda sid: sid == intact),
+    )
+    svc = SprintAutoCloseService(summarizer=summarizer)
+    session = _make_session(scalars=[intact, archived])
+    with patch("user_management.database.get_async_session_factory", _factory_returning(session)):
+        result = await svc.rerun_unsummarized_closed_sprints(lookback_days=30, batch_size=20)
+    assert result == {"rerun": 1, "failed": 0}
+    summarizer.summarize_and_merge.assert_awaited_once()
+    assert summarizer.summarize_and_merge.await_args.args == (intact,)
+
+
+@pytest.mark.asyncio
+async def test_rerun_counts_a_sprint_whose_summary_fails_again() -> None:
+    summarizer = MagicMock(
+        summarize_and_merge=AsyncMock(side_effect=RuntimeError("llm down")),
+        has_unarchived_collection=AsyncMock(return_value=True),
+    )
+    svc = SprintAutoCloseService(summarizer=summarizer)
+    session = _make_session(scalars=[uuid.uuid4()])
+    with patch("user_management.database.get_async_session_factory", _factory_returning(session)):
+        result = await svc.rerun_unsummarized_closed_sprints(lookback_days=30, batch_size=20)
+    assert result == {"rerun": 1, "failed": 1}

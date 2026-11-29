@@ -18,7 +18,7 @@ Rollover behaviour (GH#8224 configurable):
 
 import logging
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import List, Optional
 
 from sqlalchemy import func, select, update
@@ -269,11 +269,12 @@ class SprintAutoCloseService(LLCServiceBase):
 
         fire_and_forget(self.summarize_closed_sprint(sprint_id), name=f"sprint-summary-{sprint_id}")
 
-    async def summarize_closed_sprint(self, sprint_id: uuid.UUID) -> None:
+    async def summarize_closed_sprint(self, sprint_id: uuid.UUID) -> bool:
         """Archive and summarise a closed sprint's KB, in its own transaction, after the close committed.
 
         The close is the authority; the KB is derived from it. A failure here is logged and leaves the sprint
-        closed, so the summary can be re-run, rather than undoing a decision that is already committed.
+        closed with its KB collection intact (#20209), so ``rerun_unsummarized_closed_sprints`` picks it up,
+        rather than undoing a decision that is already committed. Returns whether the summary completed.
         """
         from user_management.database import get_async_session_factory  # noqa: PLC0415
 
@@ -283,6 +284,38 @@ class SprintAutoCloseService(LLCServiceBase):
                 await session.commit()
         except Exception:
             logger.exception("KB summary failed for closed sprint %s; the sprint stays closed", sprint_id)
+            return False
+        return True
+
+    async def rerun_unsummarized_closed_sprints(self, *, lookback_days: int, batch_size: int) -> dict:
+        """Re-run the summary for recently closed sprints that have none and whose KB collection is intact (#20209).
+
+        Safe to repeat: the merge upserts by document id, and a sprint whose summary lands leaves the scan.
+        """
+        from user_management.database import get_async_session_factory  # noqa: PLC0415
+
+        since = datetime.now(timezone.utc) - timedelta(days=lookback_days)
+        async with get_async_session_factory()() as session:
+            result = await session.execute(
+                select(LLCSprint.id)
+                .where(
+                    LLCSprint.status == SprintStatus.CLOSED.value,
+                    LLCSprint.kb_summary.is_(None),
+                    LLCSprint.updated_at >= since,
+                )
+                .order_by(LLCSprint.updated_at)
+                .limit(batch_size)
+            )
+            candidates = list(result.scalars().all())
+        rerun = failed = 0
+        for sprint_id in candidates:
+            if not await self._summarizer.has_unarchived_collection(sprint_id):
+                continue
+            rerun += 1
+            if not await self.summarize_closed_sprint(sprint_id):
+                failed += 1
+        logger.info("Closed-sprint summary re-run: %d re-run, %d still failing", rerun, failed)
+        return {"rerun": rerun, "failed": failed}
 
     # ------------------------------------------------------------------
     # Internal helpers
