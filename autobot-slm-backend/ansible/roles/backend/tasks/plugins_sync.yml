@@ -41,7 +41,7 @@
 
 - name: Write the shipped-core plugin list (#21962)
   ansible.builtin.copy:
-    content: "{{ _core_plugins_shipped.files | map(attribute='path') | map('basename') | sort | list | to_nice_json }}\n"
+    content: "{{ _core_plugins_shipped.files | map(attribute='path') | map('basename') | sort | to_nice_json }}\n"
     dest: "{{ backend_code_dir }}/plugins/core-plugins.manifest.json"
     owner: "{{ backend_user }}"
     mode: '0644'
