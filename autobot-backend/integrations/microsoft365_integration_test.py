@@ -256,6 +256,25 @@ class TestMicrosoft365Integration:
         assert result["id"] == "msg-id"
 
     @patch("integrations.microsoft365_integration.get_http_client")
+    async def test_denied_send_teams_message_never_reaches_graph(self, mock_get_client):
+        """#22470: a denied verdict is returned as a held send and nothing is posted."""
+        from services.gateway.egress_governor import EgressVerdict
+
+        deny = EgressVerdict(allowed=False, reason="denied by test", rule="approver")
+        integration = Microsoft365Integration(_make_config())
+        with patch(
+            "integrations.microsoft365_integration.egress_governor.evaluate", new=AsyncMock(return_value=deny)
+        ) as evaluate:
+            result = await integration.execute_action(
+                "send_teams_message", {"team_id": "team-1", "channel_id": "channel-1", "content": "hi"}
+            )
+
+        mock_get_client.assert_not_called()
+        assert result == {"ok": False, "error": "egress_denied", "reason": "denied by test"}
+        assert evaluate.await_args.kwargs["platform"] == "microsoft365"
+        assert evaluate.await_args.kwargs["channel_id"] == "teams:team-1/channel-1"
+
+    @patch("integrations.microsoft365_integration.get_http_client")
     async def test_list_teams(self, mock_get_client):
         """Successfully lists joined teams."""
         mock_get_client.return_value = _mock_client(

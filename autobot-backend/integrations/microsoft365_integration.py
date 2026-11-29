@@ -49,6 +49,11 @@ def _egress_channel(params: Dict[str, Any]) -> str:
     return f"outlook:{mask_email(recipients[0] if recipients else '')}{extra}"
 
 
+def _teams_egress_channel(team_id: str, channel_id: str) -> str:
+    """Audit identifier for a Teams Graph post: the opaque tenant-scoped ids, recorded as-is (#14540, #22470)."""
+    return f"teams:{team_id}/{channel_id}"
+
+
 def _validate_graph_id(value: str, name: str = "ID") -> str:
     """Validate and sanitize a Microsoft Graph resource ID.
 
@@ -320,16 +325,20 @@ class Microsoft365Integration(BaseIntegration):
         ``error == "egress_denied"``) instead of raising, so callers see a held message.
         """
         message_data = self._build_send_mail_payload(params)
-        verdict = await egress_governor.gate(
-            platform=EGRESS_PLATFORM_MICROSOFT365,
-            channel_id=_egress_channel(params),
-            subject="Microsoft 365 mail send",
-        )
-        if not verdict.allowed:
-            return egress_governor.denial_payload(verdict)
+        denied = await self._gate_send(_egress_channel(params), "Microsoft 365 mail send")
+        if denied is not None:
+            return denied
         url = f"{self.graph_url}/me/sendMail"
         result = await self._make_graph_request("POST", url, json_data=message_data)
         return {"success": result.get("status_code") == 202}
+
+    @staticmethod
+    async def _gate_send(channel_id: str, subject: str) -> Dict[str, Any] | None:
+        """The egress verdict for one outbound Graph send: the denial payload, or None when allowed (#21867, #22470)."""
+        verdict = await egress_governor.gate(
+            platform=EGRESS_PLATFORM_MICROSOFT365, channel_id=channel_id, subject=subject
+        )
+        return None if verdict.allowed else egress_governor.denial_payload(verdict)
 
     @staticmethod
     def _build_send_mail_payload(params: Dict[str, Any]) -> Dict[str, Any]:
@@ -389,10 +398,13 @@ class Microsoft365Integration(BaseIntegration):
     # Teams operations
 
     async def _send_teams_message(self, params: Dict[str, Any]) -> Dict[str, Any]:
-        """Send a message to a Teams channel."""
+        """Send a message to a Teams channel, after the egress governance gate (#22470)."""
         safe_team_id = _validate_graph_id(params["team_id"], "team_id")
         safe_channel_id = _validate_graph_id(params["channel_id"], "channel_id")
         url = f"{self.graph_url}/teams/{safe_team_id}/channels/{safe_channel_id}/messages"
+        denied = await self._gate_send(_teams_egress_channel(safe_team_id, safe_channel_id), "Microsoft 365 Teams send")
+        if denied is not None:
+            return denied
 
         message_data = {
             "body": {
