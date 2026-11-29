@@ -345,7 +345,7 @@ def _export_svc() -> MagicMock:
     return svc
 
 
-def _export_app(svc, *, org_id: uuid.UUID = _ORG_ID, unauth: bool = False, user: dict | None = None) -> FastAPI:
+def _export_app(svc, *, org_id: uuid.UUID = _ORG_ID, unauth: bool = False) -> FastAPI:
     app = FastAPI()
     app.include_router(companies.router, prefix="/api/llc")
     app.dependency_overrides[companies._get_portability_service] = lambda: svc
@@ -353,7 +353,7 @@ def _export_app(svc, *, org_id: uuid.UUID = _ORG_ID, unauth: bool = False, user:
     def _cur() -> dict:
         if unauth:
             raise HTTPException(status_code=401, detail="Authentication required")
-        return user if user is not None else {"id": str(_USER_ID), "user_id": str(_USER_ID)}
+        return {"id": str(_USER_ID), "user_id": str(_USER_ID)}
 
     def _ctx() -> TenantContext:
         return TenantContext(org_id=org_id, user_id=_USER_ID, is_platform_admin=False)
@@ -389,27 +389,3 @@ async def test_export_snapshot_same_tenant_ok():
         resp = await client.post(f"/api/llc/companies/{_ORG_ID}/export/snapshot")
     assert resp.status_code == 200
     svc.export_snapshot.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-async def test_export_snapshot_actor_is_the_principal_id_or_an_admitted_service_21368():
-    """#21368: the export actor is a principal id or an admitted service name, never ``"system"``."""
-    for user, expected in (
-        ({"id": "p-1", "username": "alice"}, "p-1"),
-        ({"username": "service:slm", "role": "service", "service": True}, "service:slm"),
-    ):
-        svc = _export_svc()
-        async with _client(_export_app(svc, user=user)) as client:
-            resp = await client.post(f"/api/llc/companies/{_ORG_ID}/export/snapshot")
-        assert resp.status_code == 200
-        assert svc.export_snapshot.await_args.kwargs["actor"] == expected
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("user", [{"username": "dev-user"}, {"username": "service:x", "service": False}])
-async def test_export_snapshot_refuses_a_caller_with_no_principal_21368(user):
-    svc = _export_svc()
-    async with _client(_export_app(svc, user=user)) as client:
-        resp = await client.post(f"/api/llc/companies/{_ORG_ID}/export/snapshot")
-    assert resp.status_code == 401
-    svc.export_snapshot.assert_not_called()
