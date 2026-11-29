@@ -82,7 +82,7 @@ describe('HandoffModal (GH#10531)', () => {
         { node_id: 'agent-pk-1', name: 'Builder', title: 'Dev', is_human: false, can_run: false },
         { node_id: 'agent-pk-2', name: 'Builder', title: 'QA', is_human: false, can_run: true },
       ] })
-      : Promise.resolve([]))
+      : Promise.resolve({ members: [], viewer_can_manage: false, viewer_role: 'member', viewer_grantable_roles: [] }))
     const wrapper = mount(HandoffModal, {
       props: { workItemId: 'wi-1', companyId: 'c1', direction: 'to_agent' },
       ...mountOpts,
