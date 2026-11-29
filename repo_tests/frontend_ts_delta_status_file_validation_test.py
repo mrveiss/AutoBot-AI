@@ -55,6 +55,9 @@ import pytest
 
 from autobot_shared.paths import project_root
 
+# What this guard reads, declared for scoping (#22586): only the frontend trees.
+SUBJECTS = ("frontend",)
+
 SCRIPT_RELATIVE_PATH = "autobot-frontend/scripts/check-ts-delta.sh"
 
 # Crash-shaped compiler output: zero "error TS" lines, as if vue-tsc died
