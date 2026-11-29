@@ -54,7 +54,13 @@ if str(Path(__file__).resolve().parents[2]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from autobot_shared.html_comments import HTML_COMMENT_PATTERN  # noqa: E402
-from autobot_shared.js_lexer import BLOCK_COMMENT, LINE_COMMENT, blank_block_comment, lex_js  # noqa: E402
+from autobot_shared.js_lexer import (  # noqa: E402
+    BLOCK_COMMENT,
+    LINE_COMMENT,
+    blank_block_comment,
+    is_closed_block_comment,
+    lex_js,
+)
 
 #: Comment markers by file suffix. Selected by file type rather than assumed,
 #: because the whole point is that the caller's file may not be Python.
@@ -509,15 +515,13 @@ def _blank(text: str) -> str:
     return re.sub(r"[^\n]", " ", text)
 
 
-def _is_closed(comment: str) -> bool:
-    return len(comment) >= 4 and comment.endswith("*/")
-
-
 def _blank_code_comments(code: str) -> str:
     """The body of a ``<script>`` or ``<style>`` element with its closed `/* */` comments blanked, read by the
     string-aware lexer, once for the body (#22557). An unclosed ``/*`` stays as text."""
     lexed = lex_js(code, line_comments=False).pieces
-    return "".join(_blank(piece) if kind == BLOCK_COMMENT and _is_closed(piece) else piece for kind, piece in lexed)
+    return "".join(
+        _blank(piece) if kind == BLOCK_COMMENT and is_closed_block_comment(piece) else piece for kind, piece in lexed
+    )
 
 
 def _strip_markup_token(match: re.Match) -> str:

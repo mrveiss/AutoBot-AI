@@ -267,9 +267,14 @@ class _Lexer:
             self.recent = (self.recent + folded)[-_RECENT_SIZE:]
 
 
+def is_closed_block_comment(piece: str) -> bool:
+    """Whether a `/* */` comment piece ends in its own `*/`; ``/*/`` and an unterminated ``/*`` do not."""
+    return len(piece) >= 4 and piece.endswith("*/")
+
+
 def _comment_body(piece: str) -> str:
     """A `/* */` comment without its delimiters; an unclosed one has only its opener."""
-    return piece[2:-2] if len(piece) >= 4 and piece.endswith("*/") else piece[2:]
+    return piece[2:-2] if is_closed_block_comment(piece) else piece[2:]
 
 
 def blank_block_comment(piece: str) -> str:
