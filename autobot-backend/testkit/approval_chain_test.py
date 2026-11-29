@@ -21,6 +21,8 @@ from testkit.approval_chain import ApprovalChain
 BACKEND = Path(__file__).resolve().parents[1]
 HOME = BACKEND / "testkit" / "approval_chain.py"
 FIXTURE_NAMES = frozenset({"chain", "approval_chain"})
+#: Not yet migrated: an open PR (#22411) edits the file, and one file goes in one PR. It may only shrink.
+DEFERRED = frozenset({"services/kb_wipe_gate_21048_test.py"})
 
 
 def _is_fixture(node: ast.AST) -> bool:
@@ -46,6 +48,10 @@ def _scanned() -> list[Path]:
     return [p for p in BACKEND.rglob("*.py") if "node_modules" not in p.parts and p != HOME]
 
 
+def _rel(path: Path) -> str:
+    return path.relative_to(BACKEND).as_posix()
+
+
 def test_no_module_redefines_the_approval_chain_fixture() -> None:
     files = _scanned()
     assert len(files) > 100, "instrument check: the scan must see the backend tree"
@@ -53,6 +59,11 @@ def test_no_module_redefines_the_approval_chain_fixture() -> None:
         f"{p.relative_to(BACKEND)}::{name}" for p in files for name in redefinitions(p.read_text(encoding="utf-8"))
     ]
     assert not offenders, f"define the fixture only in testkit/approval_chain.py: {offenders}"
+
+
+def test_a_deferred_module_still_carries_its_copy() -> None:
+    stale = [d for d in DEFERRED if not redefinitions((BACKEND / d).read_text(encoding="utf-8"))]
+    assert not stale, f"migrated: drop from DEFERRED: {stale}"
 
 
 def test_a_module_local_chain_fixture_is_caught() -> None:
