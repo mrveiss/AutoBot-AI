@@ -59,6 +59,7 @@ class CommandExecutor:
         self.chat_history_manager = chat_history_manager
         # session id -> the lock serializing command execution in that session's PTY (#20249)
         self._exec_locks: dict[str, asyncio.Lock] = {}
+        self._closing: set[str] = set()  # closed sessions whose lock was still held
 
     def _send_sigint_to_pty(self, session: AgentTerminalSession) -> bool:
         """
@@ -309,21 +310,51 @@ class CommandExecutor:
         return self._exec_locks.setdefault(session_id, asyncio.Lock())
 
     def release_exec_lock(self, session_id: str) -> None:
-        """Forget a closed session's execution lock so the map does not grow with every session (#20249)."""
-        self._exec_locks.pop(session_id, None)
+        """Forget a closed session's lock, unless a command still holds it; that command's exit forgets it (#20249)."""
+        lock = self._exec_locks.get(session_id)
+        if lock is not None and lock.locked():
+            self._closing.add(session_id)
+        else:
+            self._exec_locks.pop(session_id, None)
+
+    def _forget_if_closing(self, session_id: str) -> None:
+        if session_id in self._closing:
+            self._closing.discard(session_id)
+            self._exec_locks.pop(session_id, None)
+
+    async def _acquire_exec_lock(self, session: AgentTerminalSession) -> asyncio.Lock | None:
+        """Take the session's lock, waiting at most one command timeout; None when it stayed busy (#20249)."""
+        lock = self._exec_lock(session.session_id)
+        if lock.locked():
+            logger.info("waiting for session lock: %s", session.session_id)
+        try:
+            await asyncio.wait_for(lock.acquire(), AGENT_COMMAND_TIMEOUT_S)
+        except asyncio.TimeoutError:
+            return None
+        return lock
 
     async def execute_in_pty(
         self, session: AgentTerminalSession, command: str, timeout: float | None = None
     ) -> Metadata:
         """Execute in the session's PTY, one command at a time per session (#20249).
 
-        Every execution path (run-line, auto-approved, approved-after-hold) arrives here. A command held for
-        approval has not reached this point, so a pending approval never holds the lock; the approved command
-        takes it when it runs. ``async with`` releases it on cancellation. The lock is per process: a PTY is
-        owned by one process (``simple_pty_manager``), so it covers every writer of that PTY.
+        The ONE acquisition point: every path (run-line, auto-approved, approved-after-hold) arrives here. A command
+        held for approval has not reached it, so a pending approval never holds the lock. ``running_command_task``
+        (the #16947 busy signal, the #17273 cancel target) is set only once the lock is held, so it always names the
+        running command, never a waiter. The lock is per process: a PTY is owned by one process.
         """
-        async with self._exec_lock(session.session_id):
-            return await self._execute_in_pty_locked(session, command, timeout)
+        lock = await self._acquire_exec_lock(session)
+        if lock is None:
+            return self._build_pty_error_result("session busy: another command is running")
+        task = asyncio.ensure_future(self._execute_in_pty_locked(session, command, timeout))
+        session.running_command_task = task
+        try:
+            return await task
+        finally:
+            if session.running_command_task is task:
+                session.running_command_task = None
+            lock.release()
+            self._forget_if_closing(session.session_id)
 
     async def _execute_in_pty_locked(
         self, session: AgentTerminalSession, command: str, timeout: float | None = None

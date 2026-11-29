@@ -13,6 +13,7 @@ like the real one: each line it reads is echoed, run, and followed by the next
 prompt, and a line typed ahead waits until the running command returns.
 """
 
+import asyncio
 import time
 
 import pytest
@@ -21,6 +22,7 @@ import services.simple_pty as simple_pty_module
 from services.agent_terminal import command_executor as executor_module
 from services.agent_terminal.command_executor import TIMED_OUT_RETURN_CODE, TRUNCATED_NOTE, CommandExecutor
 from services.agent_terminal.models import AgentTerminalSession
+from services.agent_terminal.service import AgentTerminalService
 from services.command_approval_manager import AgentRole
 from tests.helpers._fake_pty_shell import FakeManager, FakeShell
 
@@ -146,3 +148,152 @@ async def test_a_command_finishing_at_the_deadline_reports_its_exit_code_not_a_t
 
     assert (result["status"], result["return_code"], result["stdout"]) == ("error", 3, "done")
     assert manager.closed == [], "a finished command is not cancelled"
+
+
+# --- One command at a time per session, whichever path started it (#20249) ---
+
+
+def _session(session_id="s-1", pty="pty-1"):
+    return AgentTerminalSession(
+        session_id=session_id, agent_id="agent-1", agent_role=AgentRole.CHAT_AGENT, pty_session_id=pty
+    )
+
+
+async def _until(predicate):
+    for _ in range(300):
+        if predicate():
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("condition never held")
+
+
+def _typed(shell, command):
+    return any(command in w for w in shell.writes)
+
+
+@pytest.mark.asyncio
+async def test_two_commands_in_one_session_never_overlap(monkeypatch):
+    """#20249: a second command waits for the first; the lock is held for the execution only."""
+    shell = FakeShell(finishes_after=("sleep 5", 0.3), results={"sleep 5": ("a", 0), "echo b": ("b", 0)})
+    monkeypatch.setattr(simple_pty_module, "simple_pty_manager", FakeManager(shell))
+    executor, session = CommandExecutor(), _session()
+
+    first = asyncio.ensure_future(executor.execute_in_pty(session, "sleep 5"))
+    await _until(lambda: _typed(shell, "sleep 5"))
+    second = asyncio.ensure_future(executor.execute_in_pty(session, "echo b"))
+    await asyncio.sleep(0.1)
+    assert not _typed(shell, "echo b"), "the second command must wait for the first to finish"
+
+    assert (await first)["status"] == "success"
+    assert (await second)["status"] == "success"
+    assert not executor._exec_lock(session.session_id).locked()
+
+
+@pytest.mark.asyncio
+async def test_the_handle_names_the_running_command_and_cancel_stops_it_not_the_waiter(monkeypatch):
+    """#20249 review: a queued command must not take the handle; cancel hits the holder (SIGINT), then the waiter runs."""
+    shell = FakeShell(hangs={"sleep 999"}, results={"echo next": ("n", 0)})
+    monkeypatch.setattr(simple_pty_module, "simple_pty_manager", FakeManager(shell))
+    executor, session = CommandExecutor(), _session()
+
+    holder = asyncio.ensure_future(executor.execute_in_pty(session, "sleep 999", timeout=30.0))
+    await _until(lambda: _typed(shell, "sleep 999"))
+    handle = session.running_command_task
+    waiter = asyncio.ensure_future(executor.execute_in_pty(session, "echo next"))
+    await asyncio.sleep(0.05)
+    assert session.running_command_task is handle and session.has_running_task()
+
+    assert await session.cancel_running_task() is True
+    assert "\x03" in shell.writes, "the RUNNING command receives the cancel"
+    shell.busy = False  # Ctrl+C ended it, as in a real shell
+    await _until(lambda: _typed(shell, "echo next"))
+    assert session.has_running_task() and session.running_command_task is not handle
+    assert (await asyncio.wait_for(waiter, 5))["status"] == "success"
+    assert not session.has_running_task()
+    holder.cancel()
+
+
+@pytest.mark.asyncio
+async def test_a_command_that_cannot_get_the_lock_in_time_reports_session_busy(monkeypatch):
+    """#20249: the wait is bounded by AGENT_COMMAND_TIMEOUT_S; the waiter gets the normal error result."""
+    shell = FakeShell(hangs={"sleep 999"})
+    monkeypatch.setattr(simple_pty_module, "simple_pty_manager", FakeManager(shell))
+    monkeypatch.setattr(executor_module, "AGENT_COMMAND_TIMEOUT_S", 0.05)
+    executor, session = CommandExecutor(), _session()
+
+    holder = asyncio.ensure_future(executor.execute_in_pty(session, "sleep 999", timeout=30.0))
+    await _until(lambda: _typed(shell, "sleep 999"))
+    result = await executor.execute_in_pty(session, "echo late")
+
+    assert result["status"] == "error" and "session busy" in result["stderr"]
+    assert not _typed(shell, "echo late")
+    assert executor._exec_lock(session.session_id).locked(), "the holder still holds it"
+    holder.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await holder
+    assert not executor._exec_lock(session.session_id).locked()
+
+
+@pytest.mark.asyncio
+async def test_different_sessions_do_not_block_each_other(monkeypatch):
+    slow_shell, fast_shell = FakeShell(hangs={"sleep 999"}), FakeShell(results={"echo x": ("x", 0)})
+    shells = {"pty-slow": slow_shell, "pty-fast": fast_shell}
+
+    class _Manager:
+        def get_session(self, pty_id):
+            return shells[pty_id]
+
+    monkeypatch.setattr(simple_pty_module, "simple_pty_manager", _Manager())
+    executor = CommandExecutor()
+
+    hung = asyncio.ensure_future(executor.execute_in_pty(_session("s-slow", "pty-slow"), "sleep 999", timeout=30.0))
+    await _until(lambda: _typed(slow_shell, "sleep 999"))
+    result = await asyncio.wait_for(executor.execute_in_pty(_session("s-fast", "pty-fast"), "echo x"), 5)
+
+    assert result["status"] == "success"
+    hung.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await hung
+
+
+@pytest.mark.asyncio
+async def test_closing_a_session_stops_its_command_then_forgets_the_lock(monkeypatch):
+    """#20249: close_session cancels the running command first; a held lock is never popped from under it."""
+    shell = FakeShell(hangs={"sleep 999"})
+    monkeypatch.setattr(simple_pty_module, "simple_pty_manager", FakeManager(shell))
+    executor, session = CommandExecutor(), _session()
+    service = AgentTerminalService.__new__(AgentTerminalService)
+    service.command_executor = executor
+
+    class _Approval:
+        async def cleanup_approval_lock(self, _sid):
+            return None
+
+    class _Sessions:
+        async def get_session(self, _sid):
+            return session
+
+        async def close_session(self, _sid):
+            return True
+
+    service.approval_handler, service.session_manager = _Approval(), _Sessions()
+    running = asyncio.ensure_future(executor.execute_in_pty(session, "sleep 999", timeout=30.0))
+    await _until(lambda: _typed(shell, "sleep 999"))
+
+    assert await service.close_session("s-1") is True
+    with pytest.raises(asyncio.CancelledError):
+        await running
+
+    assert "\x03" in shell.writes
+    assert "s-1" not in executor._exec_locks and "s-1" not in executor._closing
+
+
+def test_closing_an_idle_session_forgets_its_lock():
+    executor = CommandExecutor()
+    lock = executor._exec_lock("s-1")
+    assert executor._exec_lock("s-1") is lock
+
+    executor.release_exec_lock("s-1")
+    executor.release_exec_lock("s-1")  # closing twice is harmless
+
+    assert "s-1" not in executor._exec_locks
