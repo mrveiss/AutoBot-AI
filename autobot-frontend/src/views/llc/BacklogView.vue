@@ -57,7 +57,7 @@
 
     <BaseAlert v-if="loadFailed" variant="error" :message="t('llc.backlog.fetchFailed')">
       <template #actions>
-        <BaseButton size="sm" variant="secondary" data-testid="retry-load" @click="fetchBacklog">{{ t('common.retry') }}</BaseButton>
+        <BaseButton size="sm" variant="secondary" data-testid="retry-load" @click="refreshList">{{ t('common.retry') }}</BaseButton>
       </template>
     </BaseAlert>
 
