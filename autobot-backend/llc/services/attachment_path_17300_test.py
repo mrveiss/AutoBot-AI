@@ -216,3 +216,118 @@ def test_a_well_formed_upload_still_lands_in_its_tenant_directory():
 
     assert dest.parent == (_resolve_storage_root() / _COMPANY / _WORK_ITEM).resolve()
     assert dest.name.endswith(".txt")
+
+
+# ---------------------------------------------------------------------------
+# A stored storage_path is confined to its OWN company tree at use time (#17416)
+# ---------------------------------------------------------------------------
+
+
+def _plant_file(path, data: bytes = b"x"):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return path
+
+
+def test_a_nested_path_inside_the_tenant_tree_is_accepted(tmp_path):
+    from llc.storage_root import tenant_confined_path
+
+    target = _plant_file(tmp_path / _COMPANY / _WORK_ITEM / "a" / "b.txt")
+
+    assert tenant_confined_path(str(target), _COMPANY, tmp_path) == target.resolve()
+
+
+def test_a_dotdot_traversal_out_of_the_tenant_tree_is_refused(tmp_path):
+    from llc.storage_root import tenant_confined_path
+
+    _plant_file(tmp_path / "elsewhere" / "secret.txt")
+    raw = str(tmp_path / _COMPANY / ".." / "elsewhere" / "secret.txt")
+
+    with pytest.raises(ValueError):
+        tenant_confined_path(raw, _COMPANY, tmp_path)
+
+
+def test_an_absolute_path_outside_the_root_is_refused(tmp_path):
+    from llc.storage_root import tenant_confined_path
+
+    outside = _plant_file(tmp_path.parent / f"outside-{uuid.uuid4()}.txt")
+
+    with pytest.raises(ValueError):
+        tenant_confined_path(str(outside), _COMPANY, tmp_path / "root")
+
+
+def test_another_companys_file_in_the_same_root_is_refused(tmp_path):
+    """The #17416 defect: in the shared root, not in the caller's tenant tree."""
+    from llc.storage_root import tenant_confined_path
+
+    theirs = _plant_file(tmp_path / str(uuid.uuid4()) / _WORK_ITEM / f"{_ATTACHMENT}.txt")
+    mine = _plant_file(tmp_path / _COMPANY / _WORK_ITEM / f"{_ATTACHMENT}.txt")
+
+    with pytest.raises(ValueError):
+        tenant_confined_path(str(theirs), _COMPANY, tmp_path)
+    assert tenant_confined_path(str(mine), _COMPANY, tmp_path) == mine.resolve()
+
+
+def test_a_symlink_out_of_the_tenant_tree_is_refused(tmp_path):
+    from llc.storage_root import tenant_confined_path
+
+    secret = _plant_file(tmp_path / "elsewhere" / "secret.txt")
+    link = tmp_path / _COMPANY / _WORK_ITEM / "link.txt"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(secret)
+
+    with pytest.raises(ValueError):
+        tenant_confined_path(str(link), _COMPANY, tmp_path)
+
+
+def test_the_tenant_directory_itself_and_a_non_uuid_company_are_refused(tmp_path):
+    from llc.storage_root import tenant_confined_path
+
+    (tmp_path / _COMPANY).mkdir()
+    with pytest.raises(ValueError):
+        tenant_confined_path(str(tmp_path / _COMPANY), _COMPANY, tmp_path)
+    with pytest.raises(ValueError):
+        tenant_confined_path(str(tmp_path / _COMPANY / "f"), "../x", tmp_path)
+
+
+def _row(path: str, company_id: str = _COMPANY):
+    from llc.models.attachment import LLCWorkItemAttachment
+
+    return LLCWorkItemAttachment(
+        id=uuid.UUID(_ATTACHMENT),
+        company_id=uuid.UUID(company_id),
+        work_item_id=uuid.UUID(_WORK_ITEM),
+        filename="a.txt",
+        storage_path=path,
+    )
+
+
+@pytest.mark.asyncio
+async def test_download_refuses_a_stored_path_outside_the_tenant_tree_without_reading_it(tmp_path):
+    from llc.services import attachment_service as svc_mod
+
+    theirs = _plant_file(tmp_path / str(uuid.uuid4()) / _WORK_ITEM / "a.txt", b"theirs")
+    svc = svc_mod.AttachmentService()
+    with (
+        patch.object(svc_mod, "_LOCAL_STORAGE_PATH", tmp_path),
+        patch.object(svc, "get", AsyncMock(return_value=_row(str(theirs)))),
+        pytest.raises(svc_mod.AttachmentNotFound),
+    ):
+        await svc.download(AsyncMock(), attachment_id=_ATTACHMENT, work_item_id=_WORK_ITEM, company_id=_COMPANY)
+
+
+@pytest.mark.asyncio
+async def test_download_still_serves_a_path_inside_its_own_tenant_tree(tmp_path):
+    from llc.services import attachment_service as svc_mod
+
+    mine = _plant_file(tmp_path / _COMPANY / _WORK_ITEM / "a.txt", b"mine")
+    svc = svc_mod.AttachmentService()
+    with (
+        patch.object(svc_mod, "_LOCAL_STORAGE_PATH", tmp_path),
+        patch.object(svc, "get", AsyncMock(return_value=_row(str(mine)))),
+    ):
+        _, content = await svc.download(
+            AsyncMock(), attachment_id=_ATTACHMENT, work_item_id=_WORK_ITEM, company_id=_COMPANY
+        )
+
+    assert content == b"mine"
