@@ -26,6 +26,7 @@ import re
 from pathlib import Path
 
 from repo_tests._paths import repo_root
+
 from tools.lint._comment_syntax import (
     SCRIPT_ELEMENT_FLAGS,
     SCRIPT_OR_STYLE_ELEMENT,
@@ -416,13 +417,11 @@ def test_exclusive_ternary_branches_never_repeat_but_a_static_base_with_a_condit
         (3, "hover:bg-autobot-primary")
     ]
     # a double-quoted string with an apostrophe and a colon but no '...' pair is read whole, not dropped
-    lone = "\"don't bg-autobot-primary hover:bg-autobot-primary\"\n"
+    lone = '"don\'t bg-autobot-primary hover:bg-autobot-primary"\n'
     assert [(n, r) for n, s in _line_class_lists(lone) for r in _state_repeats(s, v)] == [
         (1, "hover:bg-autobot-primary")
     ]
-    assert [r for _, s in _element_class_lists(together) for r in _state_repeats(s, v)] == [
-        "hover:bg-autobot-primary"
-    ]
+    assert [r for _, s in _element_class_lists(together) for r in _state_repeats(s, v)] == ["hover:bg-autobot-primary"]
 
 
 def test_no_class_attribute_is_lost_to_quote_mispairing() -> None:
@@ -552,5 +551,7 @@ def test_no_bg_autobot_bg_card_in_user_frontend_outside_the_held_files() -> None
     files = [p for p in src.rglob("*") if p.suffix in (".vue", ".ts", ".css") and "node_modules" not in p.parts]
     assert any(p.suffix == ".vue" for p in files) and any(p.suffix == ".css" for p in files)
     found = {str(p.relative_to(_ROOT)) for p in files if _retired_card_uses(_read(p), p.name)}
-    assert not found - _USER_CARD_HELD, f"bg-autobot-bg-card is retired; use bg-autobot-bg-elevated or -input: {sorted(found - _USER_CARD_HELD)}"
+    assert (
+        not found - _USER_CARD_HELD
+    ), f"bg-autobot-bg-card is retired; use bg-autobot-bg-elevated or -input: {sorted(found - _USER_CARD_HELD)}"
     assert not _USER_CARD_HELD - found, f"converted; remove from _USER_CARD_HELD: {sorted(_USER_CARD_HELD - found)}"
