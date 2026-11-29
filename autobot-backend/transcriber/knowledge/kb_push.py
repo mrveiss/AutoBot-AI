@@ -14,8 +14,8 @@ neither: ``DocIndexerService`` indexes *files* off disk and has never had an
 """
 
 from autobot_shared.logging_manager import get_logger
-from transcriber.util import format_timestamp as _fmt_ts
 from knowledge.write_scope import internal_write_scope
+from transcriber.util import format_timestamp as _fmt_ts
 
 logger = get_logger(__name__)
 
@@ -58,6 +58,8 @@ async def _store_documents(kb, documents: list[dict]) -> tuple[list[str], dict]:
     tally = {"indexed": 0, "duplicate": 0, "failed": 0}
 
     for document in documents:
+        # System-internal: build_segment_documents sets source_type itself and stamps no owner; the caller's id
+        # travels only as pushed_by. A caller scope would drop source_type and stamp owner_id (#20183).
         with internal_write_scope():
             result = await kb.add_document(content=document["content"], metadata=document["metadata"])
         status = result.get("status")

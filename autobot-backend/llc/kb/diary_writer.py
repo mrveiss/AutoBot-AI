@@ -26,8 +26,9 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .write_guard import assert_not_writing_to_ancestor_kb
 from knowledge.write_scope import internal_write_scope
+
+from .write_guard import assert_not_writing_to_ancestor_kb
 
 logger = logging.getLogger(__name__)
 

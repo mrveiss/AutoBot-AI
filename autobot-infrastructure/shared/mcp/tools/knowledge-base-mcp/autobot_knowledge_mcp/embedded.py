@@ -339,7 +339,8 @@ class EmbeddedKnowledgeClient:
             result = await add_document_as(
                 kb, self._user, content=content, metadata=metadata or {}, source=source
             )
-            if result.get("status") != "success":
+            # ``duplicate`` is a stored fact (kb_ingest_result contract); ``partial`` is incomplete, so a failure.
+            if result.get("status") not in ("success", "duplicate"):
                 raise RuntimeError(result.get("message") or "Knowledge base write failed: %s" % result.get("status"))
             doc_id = result.get("fact_id", "")
 

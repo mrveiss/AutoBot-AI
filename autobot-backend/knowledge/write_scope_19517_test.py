@@ -307,3 +307,46 @@ async def test_the_embedded_client_refuses_a_write_with_no_principal_and_stamps_
     assert added.success is True
     stored = kb.persisted[-1]
     assert stored["owner_id"] == "user-1" and stored.get("visibility") != "system"
+
+
+def test_an_unscoped_ownership_write_is_logged_once_per_call_site(caplog):
+    """#20183: a bulk site left unwrapped logs on its first fact, not on every one."""
+    meta = {"owner_id": "svc"}
+
+    def bulk_site():
+        guard_caller_metadata(meta)
+
+    def other_site():
+        guard_caller_metadata(meta)
+
+    with caplog.at_level("INFO"):
+        for _ in range(5):
+            bulk_site()
+        other_site()
+    assert len(caplog.records) == 2
+    assert "bulk_site" in caplog.records[0].getMessage() and "other_site" in caplog.records[1].getMessage()
+
+
+def _embedded_module():
+    import importlib.util
+    from pathlib import Path
+
+    path = (
+        Path(__file__).resolve().parents[2]
+        / "autobot-infrastructure/shared/mcp/tools/knowledge-base-mcp/autobot_knowledge_mcp/embedded.py"
+    )
+    spec = importlib.util.spec_from_file_location("autobot_knowledge_mcp_embedded_20183_status", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status,ok", [("success", True), ("duplicate", True), ("partial", False)])
+async def test_the_embedded_client_counts_a_duplicate_as_stored_and_a_partial_as_failed(status, ok):
+    """#20183: ``duplicate`` is in the KB already; ``partial`` is an incomplete ingest."""
+    kb = AsyncMock()
+    kb.add_document = AsyncMock(return_value={"status": status, "fact_id": "f1", "message": "m"})
+    user = {"user_id": "user-1", "org_id": "org-1", "role": "user"}
+    added = await _embedded_module().EmbeddedKnowledgeClient(knowledge_base=kb, user=user).add("text")
+    assert added.success is ok

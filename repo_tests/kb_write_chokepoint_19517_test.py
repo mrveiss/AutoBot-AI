@@ -65,12 +65,13 @@ WRITE_PATHS: dict[str, tuple[str, str]] = {
     _B + "knowledge/documents.py": (DELEGATED, "add_document -> store_fact"),
     _B + "knowledge/document_ingest.py": (DELEGATED, "ingest_document -> _add_document_internal"),
     _B + "knowledge/kb_ingest_result.py": (DELEGATED, "ingest_in_kb -> add_document"),
-    _B + "conversation_file_route_api.py": (DELEGATED, "transfer_files -> conversation_file_transfer"),
     _B
-    + "conversation_file_transfer.py": (
-        SYSTEM,
-        "admin-only transfer route: metadata built here with owner_id and private visibility (#20233)",
+    + "conversation_file_route_api.py": (
+        CALLER_SCOPED,
+        "transfer_files enters caller_write_scope_for(principal) around the whole transfer (#20233)",
     ),
+    _B
+    + "conversation_file_transfer.py": (DELEGATED, "writes inside conversation_file_route_api.transfer_files' scope"),
     _B + "knowledge/bulk.py": (SYSTEM, "backup restore / bulk import: admin routes, stored facts"),
     _B + "api/knowledge.py": (ROUTE_ADMIN, "upload / add_text routes: admin or owner checks at the route"),
     _B + "api/knowledge_extract.py": (ROUTE_BUILT, "extraction route"),
@@ -82,7 +83,8 @@ WRITE_PATHS: dict[str, tuple[str, str]] = {
     _B + "api/workflow.py": (SYSTEM, "workflow step result: metadata built by code"),
     _B + "api/chat_knowledge_manager.py": (ROUTE_ADMIN, "guarded at site with drop_ownership_unless_admin"),
     _B + "conversation_file_manager.py": (ROUTE_BUILT, "conversation uploads"),
-    _B + "services/kb_folder_watcher.py": (SYSTEM, "admin-configured watch folders"),
+    _B
+    + "services/kb_folder_watcher.py": (DELEGATED, "writes only via ingest_watched_file, wrapped in kb_watch_ingest"),
     _B + "services/kb_watch_ingest.py": (SYSTEM, "admin-configured watch folders"),
     _B + "knowledge_sync_incremental.py": (SYSTEM, "repo documentation sync"),
     _B + "knowledge/connectors/base.py": (SYSTEM, "connectors: owner from the connector config"),
@@ -306,7 +308,6 @@ UNSCOPED_SYSTEM: dict[str, str] = {
     _B + "knowledge_sync_incremental.py": "held by an open PR",
     _B + "services/man_page_ingestion.py": "held by an open PR",
     _B + "services/fact_extraction_service.py": "spreads its caller's metadata: needs the caller's scope",
-    _B + "services/kb_folder_watcher.py": "writes through kb_watch_ingest.ingest_watched_file",
 }
 for _script in (
     "scripts/claude_md_reindex_cli.py",

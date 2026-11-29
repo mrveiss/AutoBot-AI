@@ -14,9 +14,9 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from knowledge.write_scope import internal_write_scope
 
 from .types import AgentProfile, DocumentationType, WorkflowDocumentation
-from knowledge.write_scope import internal_write_scope
 
 logger = get_logger(__name__)
 

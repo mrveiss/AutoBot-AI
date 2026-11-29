@@ -284,6 +284,8 @@ async def import_memory_file(kb: Any, path: Path, owner_id: str) -> str:
             owner_id,
         )
 
+    # System-internal: the importer builds the metadata; owner_id is the admin who triggered the (admin-only,
+    # fixed-directory) import route, never a request-supplied owner (api/knowledge_claude_memory.py).
     with internal_write_scope():
         result = await kb.store_fact(content, metadata=metadata, fact_id=fact_id)
     status = result.get("status")
