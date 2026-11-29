@@ -397,6 +397,28 @@ class HierarchicalSummarizer(BaseCognifier):
         """Summarize each cluster group into a Summary."""
         return list((await self._summarize_group_map(groups, level, document_id, entity_map)).values())
 
+    def _collect_chunk_ids(self, items: list) -> List[UUID]:
+        """Provenance ids of *items*, deduped in first-contribution order (#14968).
+
+        Previously hardcoded to ``[]``, which left every node above L0 uncitable.
+        """
+        chunk_ids: List[UUID] = []
+        seen: set = set()
+        for item in items:
+            for chunk_id in self._provenance_of(item):
+                if chunk_id not in seen:
+                    seen.add(chunk_id)
+                    chunk_ids.append(chunk_id)
+        return chunk_ids
+
+    @staticmethod
+    def _link_children(items: list, summary: Summary) -> None:
+        """Wire parent<->child links so the tree is walkable both ways (#14968)."""
+        for item in items:
+            if isinstance(item, Summary):
+                item.parent_summary_id = summary.id
+                summary.child_summary_ids.append(item.id)
+
     async def _summarize_group_map(
         self,
         groups: Dict[int, list],
@@ -408,17 +430,7 @@ class HierarchicalSummarizer(BaseCognifier):
         summaries: Dict[int, Summary] = {}
         for cluster_id, items in sorted(groups.items()):
             text = "\n\n".join(getattr(i, "content", str(i)) for i in items)
-            # #14968: this was hardcoded to [], so every node above L0 was
-            # uncitable by construction -- the ids were in scope at this call
-            # site and thrown away. Deduped in first-contribution order so an
-            # L2 node's ids read in the order its children supplied them.
-            chunk_ids: List[UUID] = []
-            seen: set = set()
-            for item in items:
-                for chunk_id in self._provenance_of(item):
-                    if chunk_id not in seen:
-                        seen.add(chunk_id)
-                        chunk_ids.append(chunk_id)
+            chunk_ids = self._collect_chunk_ids(items)
             summary = await self._summarize_text(
                 text,
                 max_words=self.section_max_words,
@@ -435,12 +447,6 @@ class HierarchicalSummarizer(BaseCognifier):
                 source_chunk_ids=chunk_ids,
             )
             if summary:
-                # #14968: children point up and the parent points down, so the
-                # tree is walkable in both directions -- the same wiring
-                # recursive_summarizer.py already does for its own levels.
-                for item in items:
-                    if isinstance(item, Summary):
-                        item.parent_summary_id = summary.id
-                        summary.child_summary_ids.append(item.id)
+                self._link_children(items, summary)
                 summaries[cluster_id] = summary
         return summaries
