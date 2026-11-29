@@ -343,6 +343,10 @@ def spawn_create_time(pid: int) -> float | None:
         return None
 
 
+# #21069: fixed reason for a run whose pid now belongs to another process and wrote no result.
+IDENTITY_MISMATCH_REASON = "run process identity mismatch (PID reused or stamp drift) - no exit result recorded"
+
+
 def probe_pid(pid: int) -> AdapterRunStatus:
     """Return an :class:`AdapterRunStatus` reflecting the liveness of *pid*.
 
@@ -365,11 +369,14 @@ def probe_pid(pid: int) -> AdapterRunStatus:
 
 
 def probe_pid_identity(pid: int, expected_create_time: float | None) -> AdapterRunStatus:
-    """Like :func:`probe_pid`, but a PID reused by a different process reports COMPLETED.
+    """Like :func:`probe_pid`, but a PID reused by a different process reports FAILED.
 
     *expected_create_time* is the run's own psutil-recorded start time
     (PR#16284 review). A pid that is alive but under a DIFFERENT identity is
-    not this run — the run itself is over, whoever now holds that number.
+    not this run — the run is over, but how it ended is unknown, so it is
+    FAILED with :data:`IDENTITY_MISMATCH_REASON` (#21069), never a success.
+    An adapter that can read the run's own output may settle it from a
+    recorded ``result`` event (see :func:`is_identity_mismatch`).
     ``None`` (an old state file, predating this field) can't be verified
     either way, so it falls back to the plain liveness probe.
     """
@@ -384,13 +391,18 @@ def probe_pid_identity(pid: int, expected_create_time: float | None) -> AdapterR
         return probe_pid(pid)
     if actual != expected_create_time:
         _logger.warning(
-            "probe_pid_identity: PID %d exists but its identity differs (expected=%r actual=%r); reporting COMPLETED",
+            "probe_pid_identity: PID %d exists but its identity differs (expected=%r actual=%r); reporting FAILED",
             pid,
             expected_create_time,
             actual,
         )
-        return AdapterRunStatus(status=LLCRunStatus.COMPLETED)
+        return AdapterRunStatus(status=LLCRunStatus.FAILED, exit_code=1, error=IDENTITY_MISMATCH_REASON)
     return AdapterRunStatus(status=LLCRunStatus.RUNNING)
+
+
+def is_identity_mismatch(status: AdapterRunStatus) -> bool:
+    """True when *status* is the FAILED outcome :func:`probe_pid_identity` gives a reused PID (#21069)."""
+    return status.status is LLCRunStatus.FAILED and status.error == IDENTITY_MISMATCH_REASON
 
 
 def check_output_stall(
@@ -545,6 +557,8 @@ __all__ = [
     "serialize_invoke_context",
     "inject_agent_credentials",
     "probe_pid",
+    "IDENTITY_MISMATCH_REASON",
+    "is_identity_mismatch",
     "probe_pid_identity",
     "check_output_stall",
     "spawn_create_time",
