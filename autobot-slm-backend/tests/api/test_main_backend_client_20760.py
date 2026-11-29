@@ -232,7 +232,16 @@ async def test_a_non_admin_cannot_reach_the_backend_through_a_mutating_explicit_
 
     monkeypatch.setattr(personality_proxy, "forward_to_main_backend", fake_forward)
     mutating = [r for r in personality_proxy.router.routes if r.include_in_schema and r.methods - {"GET"}]
-    assert len(mutating) >= 5, "the mutating explicit routes were found"
+    expected = {
+        ("POST", "/profiles"),
+        ("PUT", "/profiles/{profile_id}"),
+        ("DELETE", "/profiles/{profile_id}"),
+        ("POST", "/profiles/{profile_id}/activate"),
+        ("POST", "/profiles/{profile_id}/reset"),
+        ("POST", "/toggle"),
+    }
+    found = {(m, r.path) for r in mutating for m in r.methods}
+    assert found == expected and len(mutating) == 6, f"expected exactly {sorted(expected)}, found {sorted(found)}"
     for route in mutating:
         kwargs = {"profile_id": "p"} if "{profile_id}" in route.path else {}
         request = _Request()
