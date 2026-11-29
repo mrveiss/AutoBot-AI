@@ -7,7 +7,9 @@
 # sync-env.sh - Environment File Synchronization Script
 # ======================================================
 #
-# Generates the frontend .env files from the master .env file.
+# Generates the frontend .env files from the master .env file. Only the managed
+# block (between the "sync-env managed block" markers) is rewritten; every line
+# outside it is preserved byte-for-byte and the file is replaced atomically.
 # Maps AUTOBOT_* variables to VITE_* variables for Vite compatibility.
 # Each VITE_* key lands only in the app that reads it (#18566): keys read by
 # the main app alone go to autobot-frontend/.env, keys read by both apps go to
@@ -47,6 +49,13 @@ MAIN_ONLY_KEYS=(
     VITE_API_TIMEOUT VITE_BROWSER_PORT VITE_DEBUG VITE_DEPLOYMENT_MODE
     VITE_ENABLE_DEBUG VITE_NPU_WORKER_PORT VITE_OLLAMA_HOST VITE_WEBSOCKET_TIMEOUT
 )
+
+# Managed block: sync-env only ever writes between these markers, so hand-edited
+# lines in a frontend .env survive a sync.
+BLOCK_BEGIN="# >>> sync-env managed block"
+BLOCK_END="# <<< sync-env managed block"
+MAIN_BLOCK=""
+SLM_BLOCK=""
 
 # Colors for output
 RED='\033[0;31m'
@@ -98,7 +107,7 @@ check_frontend_dir() {
 
 # True when the given file path is older than the master .env (or missing)
 is_stale() {
-    [[ ! -f "$1" ]] || [[ "$MASTER_ENV" -nt "$1" ]]
+    [[ ! -f "$1" ]] || ! has_block "$1" || [[ "$MASTER_ENV" -nt "$1" ]]
 }
 
 # True when $1 (a VITE_* key) is in MAIN_ONLY_KEYS
@@ -115,19 +124,27 @@ app_reads() {
     grep -rqw --include='*' -e "$2" "$1/src" "$1"/vite.config.* 2> /dev/null
 }
 
-# Append one VITE_* line to the .env of every app that reads the key.
+# Append one VITE_* line to the block of every app that reads the key.
 # $1 = key, $2 = full KEY=value line, $3 = "mapped" (static routing) or
 # "passthrough" (the key is read from the app sources).
+# Returns 0 when the line was written to at least one app, 1 when no app reads it.
 emit_line() {
-    local key="$1" line="$2" mode="$3"
+    local key="$1" line="$2" mode="$3" wrote=1
     if [[ "$mode" == "mapped" ]]; then
-        echo "$line" >> "$MAIN_ENV"
-        is_main_only "$key" || echo "$line" >> "$SLM_ENV"
-        return
+        echo "$line" >> "$MAIN_BLOCK"
+        is_main_only "$key" || echo "$line" >> "$SLM_BLOCK"
+        return 0
     fi
-    app_reads "$MAIN_DIR" "$key" && echo "$line" >> "$MAIN_ENV"
-    app_reads "$SLM_DIR" "$key" && echo "$line" >> "$SLM_ENV"
-    return 0
+    if app_reads "$MAIN_DIR" "$key"; then
+        echo "$line" >> "$MAIN_BLOCK"
+        wrote=0
+    fi
+    if app_reads "$SLM_DIR" "$key"; then
+        echo "$line" >> "$SLM_BLOCK"
+        wrote=0
+    fi
+    [[ "$wrote" -eq 0 ]] || log_warning "Skipped $key: no app reads it"
+    return "$wrote"
 }
 
 # Map one master-.env key/value to its VITE_* line on stdout (nothing if unmapped)
@@ -215,23 +232,57 @@ map_key() {
     esac
 }
 
-write_header() {
-    cat > "$1" << 'HEADER'
-# AUTO-GENERATED from master .env - DO NOT EDIT DIRECTLY
-# ========================================================
-# Run: ./scripts/sync-env.sh to regenerate from master .env
-#
-# This file maps AUTOBOT_* variables to VITE_* for Vite compatibility.
-# All configuration should be done in the master .env file.
-#
-# Issue: #601 - SSOT Configuration System
-# AutoBot - AI-Powered Automation Platform
-# Copyright (c) 2025 mrveiss
-# Author: mrveiss
+# Emit the managed block (markers, notice, generated lines from $1) on stdout
+emit_block() {
+    echo "$BLOCK_BEGIN"
+    echo "# AUTO-GENERATED from master .env - DO NOT EDIT BETWEEN THE MARKERS"
+    echo "# Run: ./scripts/sync-env.sh to regenerate from master .env"
+    echo "# Lines outside this block are never touched."
+    echo "# Issue: #601 - SSOT Configuration System"
+    echo "# Generated: $(date '+%Y-%m-%d %H:%M:%S')"
+    cat "$1"
+    echo "$BLOCK_END"
+}
 
-HEADER
-    echo "# Generated: $(date '+%Y-%m-%d %H:%M:%S')" >> "$1"
-    echo "" >> "$1"
+# Print the target file with the managed block replaced by the block in $2
+# (appended when the file has none). Everything outside the markers is copied
+# byte-for-byte.
+splice_block() {
+    local target="$1" blockfile="$2" begin end
+    if [[ ! -f "$target" ]]; then
+        emit_block "$blockfile"
+        return
+    fi
+    begin="$(grep -n -m1 -Fx -e "$BLOCK_BEGIN" "$target" | cut -d: -f1)"
+    end="$(grep -n -m1 -Fx -e "$BLOCK_END" "$target" | cut -d: -f1)"
+    if [[ -n "$begin" && -n "$end" && "$end" -gt "$begin" ]]; then
+        head -n $((begin - 1)) "$target"
+        emit_block "$blockfile"
+        tail -n +$((end + 1)) "$target"
+        return
+    fi
+    cat "$target"
+    # Keep the last user line intact: add a newline only if it lacks one
+    [[ ! -s "$target" || -z "$(tail -c1 "$target")" ]] || echo
+    emit_block "$blockfile"
+}
+
+# Atomically install the managed block from $2 into env file $1: build the new
+# file in a temp file in the same directory, then mv it into place.
+install_block() {
+    local target="$1" blockfile="$2" tmp
+    tmp="$(mktemp "$(dirname "$target")/.env.sync.XXXXXX")" || return 1
+    if ! splice_block "$target" "$blockfile" > "$tmp"; then
+        rm -f "$tmp"
+        return 1
+    fi
+    [[ ! -f "$target" ]] || chmod --reference="$target" "$tmp"
+    mv "$tmp" "$target"
+}
+
+# True when env file $1 contains a complete managed block
+has_block() {
+    grep -qFx -e "$BLOCK_BEGIN" "$1" && grep -qFx -e "$BLOCK_END" "$1"
 }
 
 # =============================================================================
@@ -252,8 +303,9 @@ sync_env() {
     fi
 
     log_info "Generating frontend .env files from master .env..."
-    write_header "$MAIN_ENV"
-    write_header "$SLM_ENV"
+    MAIN_BLOCK="$(mktemp)" || exit 1
+    SLM_BLOCK="$(mktemp)" || exit 1
+    trap 'rm -f "$MAIN_BLOCK" "$SLM_BLOCK"' EXIT
 
     local count=0 key value line mode
     while IFS= read -r line || [[ -n "$line" ]]; do
@@ -267,11 +319,13 @@ sync_env() {
         [[ "$key" == VITE_* ]] && mode="passthrough"
         line="$(map_key "$key" "$value")"
         [[ -z "$line" ]] && continue
-        emit_line "${line%%=*}" "$line" "$mode"
-        count=$((count + 1))
+        emit_line "${line%%=*}" "$line" "$mode" && count=$((count + 1))
     done < "$MASTER_ENV"
 
-    log_success "Frontend .env files synchronized: $count variables mapped"
+    install_block "$MAIN_ENV" "$MAIN_BLOCK" || { log_error "Failed to update $MAIN_ENV"; exit 1; }
+    install_block "$SLM_ENV" "$SLM_BLOCK" || { log_error "Failed to update $SLM_ENV"; exit 1; }
+
+    log_success "Frontend .env files synchronized: $count variables written"
     log_info "Output: $MAIN_ENV"
     log_info "Output: $SLM_ENV"
 }
@@ -287,6 +341,11 @@ check_sync() {
     for env in "${FRONTEND_ENVS[@]}"; do
         if [[ ! -f "$env" ]]; then
             log_warning "Frontend .env does not exist: $env"
+            log_info "Run: ./scripts/sync-env.sh to generate"
+            exit 1
+        fi
+        if ! has_block "$env"; then
+            log_warning "Frontend .env has no sync-env managed block: $env"
             log_info "Run: ./scripts/sync-env.sh to generate"
             exit 1
         fi

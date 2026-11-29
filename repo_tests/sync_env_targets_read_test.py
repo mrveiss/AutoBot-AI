@@ -27,6 +27,7 @@ _APPS = {"main": "autobot-frontend", "slm": "autobot-slm-frontend"}
 _MIN_MAPPED_KEYS = 20
 _MAPPED = re.compile(r'^\s*echo "(VITE_[A-Z0-9_]+)=\$value"', re.MULTILINE)
 _MAIN_ONLY = re.compile(r"MAIN_ONLY_KEYS=\((.*?)\)", re.DOTALL)
+_KIT_SRC = "libs/autobot-ui/src"
 _SOURCE_SUFFIXES = {".ts", ".tsx", ".js", ".jsx", ".vue", ".mjs", ".cjs", ".mts"}
 
 
@@ -37,7 +38,10 @@ def written_targets(script_text: str) -> dict[str, set[str]]:
 
 
 def _app_sources(app_dir: Path) -> list[Path]:
-    files = [p for p in (app_dir / "src").rglob("*") if p.suffix in _SOURCE_SUFFIXES and p.is_file()]
+    """The app's src/ and vite.config.* plus the shared kit both apps import."""
+    files = []
+    for src in (app_dir / "src", _ROOT / _KIT_SRC):
+        files += [p for p in src.rglob("*") if p.suffix in _SOURCE_SUFFIXES and p.is_file()]
     return files + sorted(app_dir.glob("vite.config.*"))
 
 
@@ -67,12 +71,6 @@ def test_every_written_key_is_read_by_the_app_it_lands_in():
     assert not bad, f"sync-env.sh writes keys the target app never reads: {bad}"
 
 
-def test_every_mapped_key_is_read_by_the_main_app():
-    """Main-only routing is only valid if the main app reads the key (it is the superset)."""
-    targets = written_targets(_SCRIPT.read_text(encoding="utf-8"))
-    assert all("main" in apps for apps in targets.values())
-
-
 def test_known_bad_routing_is_caught():
     """Control: the pre-fix behaviour (a main-only key written to the SLM) must be flagged."""
     blobs = _blobs()
@@ -84,8 +82,34 @@ def test_known_bad_routing_is_caught():
     ), "the guard passed a script that writes main-only keys to the SLM"
 
 
+def _declared_main_only(text: str) -> set[str]:
+    match = _MAIN_ONLY.search(text)
+    return set(match.group(1).split()) if match else set()
+
+
 def test_main_only_keys_are_declared():
-    """The eleven main-only keys the issue measured are the ones routed to the main app alone."""
+    """MAIN_ONLY_KEYS is exactly the mapped keys the SLM app never reads (derived, not pinned)."""
     text = _SCRIPT.read_text(encoding="utf-8")
-    only = {k for k, apps in written_targets(text).items() if apps == {"main"}}
-    assert len(only) == 11, sorted(only)
+    blobs = _blobs()
+    computed = {k for k in written_targets(text) if not re.search(rf"\b{re.escape(k)}\b", blobs["slm"])}
+    assert _declared_main_only(text) == computed, sorted(_declared_main_only(text) ^ computed)
+
+
+def test_main_only_keys_are_not_read_by_the_slm_app():
+    """Converse guard: a key the SLM app reads must not be withheld from it."""
+    text = _SCRIPT.read_text(encoding="utf-8")
+    slm = _blobs()["slm"]
+    declared = _declared_main_only(text)
+    assert declared, "parsed no MAIN_ONLY_KEYS; the parser lost the script"
+    wrongly = sorted(k for k in declared if re.search(rf"\b{re.escape(k)}\b", slm))
+    assert not wrongly, f"MAIN_ONLY_KEYS the SLM app reads (it would stop getting them): {wrongly}"
+
+
+def test_script_writes_a_managed_block_never_truncating_env_files():
+    """#18566: autobot-frontend/.env is hand-edited; only the marker block may be rewritten."""
+    text = _SCRIPT.read_text(encoding="utf-8")
+    assert "# >>> sync-env managed block" in text and "# <<< sync-env managed block" in text
+    assert not re.search(r"\bcat\s*>", text), "bare `cat >` truncates the whole .env"
+    assert not re.search(r">\s*\"\$(MAIN_ENV|SLM_ENV|env|target)\"", text.replace(">>", "")), "direct env write"
+    assert "mktemp" in text and re.search(r"\bmv\b", text), "the env file must be replaced atomically"
+    assert "has_block" in text, "--check must read the managed block"
