@@ -210,7 +210,9 @@ async def import_work_items(
 
     ``restore`` (see :func:`build_restore_map`) decides which exported status and assignees can be kept; with
     none, an item keeps its status when it is a valid one and loses any assignee. A value that cannot be
-    restored is reported as a skip with a ``field``; the item is still created. Returns ``{"created": [ids], "skipped_items": [{title, source_id, reason}], "skipped_titles", "warnings"}``.
+    restored is reported as a skip with a ``field``; the item is still created.
+
+    Returns ``{"created": [ids], "skipped_items": [{title, source_id, reason}], "skipped_titles", "warnings"}``.
     """
     report = {"created": [], "skipped_items": [], "skipped_titles": [], "warnings": []}
     source_ids = {str(i["id"]) for i in items if i.get("id")}
@@ -364,7 +366,9 @@ async def build_restore_map(
     landed_agents = landed_agents or {}
     by_node = {str(a["node_id"]): a["agent_id"] for a in template.get("agents", []) if a.get("node_id")}
     new_ids = await _new_node_ids(session, company_id, sorted(set(landed_agents.values())))
-    agents = {node: new_ids[landed_agents[slug]] for node, slug in by_node.items() if landed_agents.get(slug) in new_ids}
+    agents = {
+        node: new_ids[landed_agents[slug]] for node, slug in by_node.items() if landed_agents.get(slug) in new_ids
+    }
     return {"agents": agents, "users": await _member_users(session, company_id, select_items(template))}
 
 
