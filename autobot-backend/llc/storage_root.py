@@ -66,3 +66,9 @@ LLC_ATTACHMENT_REMOVAL_RETRY_SECONDS = env_int_clamped("AUTOBOT_LLC_ATTACHMENT_R
 #: Names the storage this node owns, stamped on every outbox row (#19756). Empty means derive it
 #: from host and root path; set the SAME value on every node that mounts one shared volume.
 LLC_ATTACHMENT_ROOT_ID_OVERRIDE = env_str("AUTOBOT_LLC_ATTACHMENT_ROOT_ID", "")
+
+#: File in the attachment root holding the storage id of the volume mounted there (#20226).
+#: Draining an owed removal requires it to match, so a detached volume (its mountpoint a bare
+#: directory) cannot make every file look "already gone". Written by the outbox on the first drain
+#: that sees a root with content and no marker (existing volumes included); never on an empty root.
+LLC_ATTACHMENT_VOLUME_MARKER = ".autobot-storage-id"
