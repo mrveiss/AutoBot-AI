@@ -469,6 +469,8 @@ async def mcp_search_knowledge_base(
             "count": len(formatted_results),
         }
 
+    except HTTPException:
+        raise  # #20384: an admin read whose audit cannot be committed is a 503, never an error dict
     except Exception as e:
         logger.error("Error searching knowledge base: %s", e)
         return {"success": False, "error": "Internal server error", "results": []}
@@ -601,6 +603,7 @@ async def mcp_summarize_knowledge_topic(
         }
 
     except Exception as e:
+        # safe fallback (#20384): scoped_reader never bypasses or audits, so nothing leaks
         logger.error("Error summarizing topic: %s", e)
         return {"success": False, "error": "Internal server error", "summary": ""}
 
@@ -652,6 +655,8 @@ async def mcp_vector_similarity_search(
                 "results": [],
             }
 
+    except HTTPException:
+        raise  # #20384: an admin read whose audit cannot be committed is a 503, never an error dict
     except Exception as e:
         logger.error("Error in vector similarity search: %s", e)
         return {"success": False, "error": "Internal server error", "results": []}
@@ -714,6 +719,7 @@ async def mcp_langchain_qa_chain(
         }
 
     except Exception as e:
+        # safe fallback (#20384): scoped_reader never bypasses or audits, so nothing leaks
         logger.error("Error in LangChain QA chain: %s", e)
         return {"success": False, "error": "Internal server error", "answer": ""}
 
@@ -1152,6 +1158,8 @@ async def read_kb_resource(
             "size_bytes": len(content),
         }
 
+    except HTTPException:
+        raise  # #20384: an admin read whose audit cannot be committed is a 503, never an error dict
     except Exception as e:
         logger.error("Error reading KB resource: %s", e)
         return {"success": False, "error": "Internal server error"}

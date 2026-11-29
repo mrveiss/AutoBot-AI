@@ -16,7 +16,6 @@ from api.schemas_knowledge import (
     ScopedSearchRequest,
 )
 from auth_middleware import get_current_user
-from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from knowledge.search_filters import (
@@ -24,6 +23,7 @@ from knowledge.search_filters import (
     extract_user_context_from_request,
     filter_search_results_by_permission,
 )
+from knowledge.root_read import admin_read_audit
 from knowledge_factory import get_or_create_knowledge_base
 from user_management.models.user import User
 
@@ -167,9 +167,11 @@ async def scoped_search(
         Filtered search results respecting user's access permissions
     """
     try:
-        # #16662: plain scoped search is an explicit read API, so an admin reads every fact here
-        role = current_user.get("role") if isinstance(current_user, dict) else getattr(current_user, "role", None)
-        return await _scoped_search_results(search_request, request, current_user, is_admin=is_admin_role(role))
+        # #16662: plain scoped search is an explicit read API, so an admin reads every fact here;
+        # #20384: audited on return through the verified caller, a failed audit is a 503
+        user_id = extract_user_context_from_request(current_user)[0]
+        async with admin_read_audit(current_user, user_id, "kb.scoped_search") as is_admin:
+            return await _scoped_search_results(search_request, request, current_user, is_admin=is_admin)
 
     except HTTPException:
         # Deliberate status codes (503 "knowledge base not available",

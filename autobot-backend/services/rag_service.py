@@ -551,6 +551,7 @@ class RAGService(RAGDerivedContextMixin, RAGCacheTiersMixin, RAGLegsMixin, RAGLe
             return context, metrics
 
         except Exception as e:
+            # safe fallback (#20384): grounding degrades to an error string; a failed root-read audit leaks no fact
             logger.error("Failed to get optimized context: %s", e)
             return "Error: RAG context retrieval failed", RAGMetrics()
 
@@ -589,6 +590,7 @@ class RAGService(RAGDerivedContextMixin, RAGCacheTiersMixin, RAGLegsMixin, RAGLe
                 collection = await client.get_or_create_collection(name=col_name)
                 all_docs.extend(await self._visible_synthesis_docs(collection, query, principal))
             except Exception as exc:
+                # safe fallback (#20384): a failed visibility or audit step drops that collection, no fact leaks
                 logger.debug("KB synthesis fetch from '%s' failed (non-fatal): %s", col_name, exc)
 
         if not all_docs:

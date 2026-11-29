@@ -256,6 +256,7 @@ class KnowledgeRetrievalAgent(StandardizedAgent):
             return self._build_query_payload(query, processed_results, summary, processing_time, similarity_threshold)
 
         except Exception as e:
+            # safe fallback (#20384): a bare user id is the scoped view and is never audited; no fact leaks
             logger.error("Knowledge Retrieval Agent error: %s", e)
             return self._build_error_response(query, e)
 
@@ -299,6 +300,7 @@ class KnowledgeRetrievalAgent(StandardizedAgent):
             }
 
         except Exception as e:
+            # safe fallback (#20384): a bare user id is the scoped view and is never audited; no fact leaks
             logger.error("Similar document search error: %s", e)
             return {
                 "status": "error",
