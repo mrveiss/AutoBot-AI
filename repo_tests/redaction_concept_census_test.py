@@ -54,7 +54,7 @@ from __future__ import annotations
 import ast
 import re
 from pathlib import Path
-from typing import List, Set
+from typing import Dict, List, Set
 
 import pytest
 from repo_tests._paths import repo_root
@@ -456,6 +456,15 @@ def _is_nounish(text: str, nouns: Set[str]) -> bool:
     return lowered in nouns or parts[-1] in nouns or parts[0] in nouns
 
 
+def _dunder_all_collections(tree: ast.AST) -> Set[int]:
+    """Ids of the ``__all__`` list literals: export names, never key names (#18169)."""
+    return {
+        id(node.value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets)
+    }
+
+
 def declares_key_name_vocabulary(source: str) -> bool:
     """A collection literal (anywhere) that is mostly credential key names.
 
@@ -466,8 +475,10 @@ def declares_key_name_vocabulary(source: str) -> bool:
     ``_is_sensitive`` / ``_is_secret_key``, which the census rule cannot see.
     """
     nouns = _vocabulary_nouns()
-    for coll in ast.walk(parse_cache.parse(source)):
-        if not isinstance(coll, (ast.Tuple, ast.List, ast.Set)):
+    tree = parse_cache.parse(source)
+    exports = _dunder_all_collections(tree)
+    for coll in ast.walk(tree):
+        if not isinstance(coll, (ast.Tuple, ast.List, ast.Set)) or id(coll) in exports:
             continue
         strings = [e.value for e in coll.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)]
         if len(strings) >= 3 and sum(_is_nounish(x, nouns) for x in strings) >= max(3, 0.6 * len(strings)):
@@ -475,30 +486,30 @@ def declares_key_name_vocabulary(source: str) -> bool:
     return False
 
 
-#: Modules OUTSIDE the canonical one that still declare a key-name vocabulary.
-#: Measured at #17336/#17337, and deliberately NOT fixed there: most are not
-#: redaction at all (env-var allow-lists, HTTP header deny-lists, permission
-#: seeds), and each needs its own judgement about policy. This set may only
-#: SHRINK -- a new private vocabulary fails the test below instead of joining it.
-_VOCABULARY_BASELINE: Set[str] = {
-    "autobot-backend/api/http_client_mcp.py",
-    "autobot-backend/api/log_forwarding.py",
-    "autobot-backend/autobot_memory_graph/secrets.py",
-    "autobot-backend/code_analysis/src/api_consistency_analyzer.py",
-    "autobot-backend/code_analysis/src/env_analyzer.py",
-    "autobot-backend/config/async_ops.py",
-    "autobot-backend/judges/security_risk_judge.py",
-    "autobot-backend/knowledge/search_quality.py",
-    "autobot-backend/llc/adapters/claude_code_subscription_adapter.py",
-    "autobot-backend/llc/api/costs.py",
-    "autobot-backend/llc/services/template.py",
-    "autobot-backend/llm_shared/run_credential_loader.py",
-    "autobot-backend/middleware/idempotency_middleware.py",
-    "autobot-backend/security/enterprise/threat_detection/types.py",
-    "autobot-backend/services/audit_logger.py",
-    "autobot-backend/services/provider_key_vault.py",
-    "autobot_shared/field_encryption.py",
-    "autobot_shared/security/ssrf_guard.py",
+#: Modules OUTSIDE the canonical one that still declare a key-name-shaped list, each with its verdict (#18169).
+#: The first measurement (#17336/#17337) found 18; #18169 read every one. ``template.py`` derives from the
+#: canonical matcher now and left. Two more are redaction forks DEFERRED because an open PR holds the file;
+#: ``run_credential_loader.py`` was an ``__all__`` list (rule above); the other 14 are a different concept (not "mask a secret before it is logged, stored or shown"). Entries
+#: may only be REMOVED: a new private vocabulary fails the test below instead of joining this table.
+_VOCABULARY_BASELINE: Dict[str, str] = {
+    # -- redaction forks, deferred: an open PR holds the file ---------------------------------------
+    "autobot-backend/config/async_ops.py": "DEFERRED fork (mask before Redis cache): open PR 22423 holds the file",
+    "autobot-backend/services/audit_logger.py": "DEFERRED fork (drop keys from audit details): open PR 22385",
+    # -- a different concept ------------------------------------------------------------------------
+    "autobot-backend/api/http_client_mcp.py": "request headers the MCP client refuses to SEND (exact deny-list)",
+    "autobot-backend/api/log_forwarding.py": "UI schema of the optional fields per destination type",
+    "autobot-backend/autobot_memory_graph/secrets.py": "enum of valid secret_type values for a graph entity",
+    "autobot-backend/code_analysis/src/api_consistency_analyzer.py": "auth keywords read off route decorators",
+    "autobot-backend/code_analysis/src/env_analyzer.py": "classifies hardcoded values found in analysed code",
+    "autobot-backend/judges/security_risk_judge.py": "risk keywords in a file path the agent wants to touch",
+    "autobot-backend/knowledge/search_quality.py": "query-expansion synonyms and topic keywords",
+    "autobot-backend/llc/adapters/claude_code_subscription_adapter.py": "env vars STRIPPED to force subscription mode",
+    "autobot-backend/llc/api/costs.py": "provider usage field names (token COUNTS, not credentials)",
+    "autobot-backend/middleware/idempotency_middleware.py": "headers hashed to namespace an idempotency key",
+    "autobot-backend/security/enterprise/threat_detection/types.py": "resource keywords that raise a threat score",
+    "autobot-backend/services/provider_key_vault.py": "env var names of provider keys to read from the vault",
+    "autobot_shared/field_encryption.py": "closed set of SSO fields encrypted at rest (decrypt must be symmetric)",
+    "autobot_shared/security/ssrf_guard.py": "exact headers dropped on a cross-origin redirect (a pattern would over-strip)",
 }
 
 
@@ -524,7 +535,7 @@ def test_no_new_private_key_name_vocabulary() -> None:
         for rel in _SOURCES
         if rel not in CANONICAL_HOMES and declares_key_name_vocabulary((REPO_ROOT / rel).read_text(encoding="utf-8"))
     }
-    new = sorted(found - _VOCABULARY_BASELINE)
+    new = sorted(found - _VOCABULARY_BASELINE.keys())
     assert not new, (
         f"{new} declare their own credential key-name vocabulary. Derive from "
         "autobot_shared.secret_redaction (is_credential_field + MatchPolicy) "
@@ -567,6 +578,12 @@ _PLANTED_UNRELATED_LIST = """
 _PHASES = ("plan", "build", "review", "ship")
 """
 
+_PLANTED_EXPORT_LIST = """
+__all__ = ["load_user_provider_credentials", "inject_user_credentials", "inject_runtime_credentials"]
+"""
+
+_PLANTED_EXPORT_LIST_PLUS_REAL_ONE = _PLANTED_EXPORT_LIST + _PLANTED_PRIVATE_VOCABULARY
+
 
 @pytest.mark.parametrize(
     "label,source,expected",
@@ -574,6 +591,8 @@ _PHASES = ("plan", "build", "review", "ship")
         ("private key-name vocabulary behind an innocuous predicate", _PLANTED_PRIVATE_VOCABULARY, True),
         ("derives from the canonical matcher", _PLANTED_DERIVES_FROM_CANONICAL, False),
         ("unrelated string list", _PLANTED_UNRELATED_LIST, False),
+        ("an __all__ export list is not key names (#18169)", _PLANTED_EXPORT_LIST, False),
+        ("an __all__ list does not hide a real vocabulary beside it", _PLANTED_EXPORT_LIST_PLUS_REAL_ONE, True),
     ],
 )
 def test_vocabulary_rule_fires_on_a_private_list_not_on_a_caller(label: str, source: str, expected: bool) -> None:
@@ -589,3 +608,8 @@ def test_vocabulary_rule_fires_on_a_private_list_not_on_a_caller(label: str, sou
 )
 def test_matcher_rule_fires_on_a_second_definition_not_on_a_caller(label: str, source: str, expected: bool) -> None:
     assert defines_matcher_entry_point(source) is expected, label
+
+
+def test_every_baseline_entry_states_its_verdict() -> None:
+    """A baseline entry without a reason is an exemption nobody read (#18169)."""
+    assert all(len(reason.split()) >= 4 for reason in _VOCABULARY_BASELINE.values())

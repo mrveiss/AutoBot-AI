@@ -62,7 +62,10 @@ AUTHORIZATION_TERMS: Tuple[str, ...] = ("auth", "authorization", "bearer")
 
 # Stems that only make sense as a substring (``private_key``, ``privatekey``);
 # as a suffix they would mask ``is_private`` style names PRECISE keeps readable.
-BROAD_ONLY_STEMS: Tuple[str, ...] = ("private",)
+# ``jwt``, ``cookie`` and ``pwd`` are the nouns the retired private lists in the audit
+# logger and the config cache filter carried that the shared vocabulary lacked (#18169):
+# a session cookie or bearer JWT is a credential, and no module may keep a list of its own.
+BROAD_ONLY_STEMS: Tuple[str, ...] = ("private", "jwt", "cookie", "pwd")
 
 #: Every noun BROAD matches.  Deduplicated, order-stable.
 BROAD_FRAGMENTS: Tuple[str, ...] = tuple(dict.fromkeys(CREDENTIAL_SUFFIXES + AUTHORIZATION_TERMS + BROAD_ONLY_STEMS))
