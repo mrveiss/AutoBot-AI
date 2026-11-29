@@ -265,6 +265,15 @@ class TestDeleteProviderApiKey:
         await _llm_sec.delete_provider_api_key("openai", {})
         assert slm.audit == []
 
+    @pytest.mark.asyncio
+    async def test_a_delete_with_an_unusable_root_key_still_removes_the_entry(self, slm, monkeypatch):
+        """#22630: a delete needs no key; skipping it would leave the entry to resurrect once the key returns."""
+        await _store(slm, _NAME, "sk-gone")
+        monkeypatch.delenv("AUTOBOT_SECRETS_ROOT_KEY")
+        await _llm_sec.delete_provider_api_key("openai", {}, actor="admin-2")
+        assert slm.names() == []
+        assert [(e["actor"], e["operation"]) for e in slm.audit] == [("admin-1", "set"), ("admin-2", "delete")]
+
 
 # ---------------------------------------------------------------------------
 # GET -> PUT round-trip (#17826)

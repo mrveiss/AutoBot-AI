@@ -16,11 +16,13 @@ import sys
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import test_slm_vault_double as _slm_double  # noqa: E402  (#22630: the real SLM vault module over in-memory rows)
 from _real_audit_actions import load_real_audit_actions  # noqa: E402
 
 # ---------------------------------------------------------------------------
@@ -229,3 +231,42 @@ def test_last_success_at_propagated():
 
     status = sso._derive_health_status(5, 1, last_success_at, window_start)
     assert status == "warning"
+
+
+class TestSsoSaveVaultRefusal:
+    """#22630: an SSO save the SLM vault refuses is a 503 naming the root key, not a generic 400."""
+
+    @pytest.fixture()
+    def sso_api(self, monkeypatch):
+        import fastapi
+
+        module = _load_sso_module()
+        double = _slm_double.install(monkeypatch)
+        for name, value in (
+            ("slm_vault", double.module),
+            ("HTTPException", fastapi.HTTPException),
+            ("status", fastapi.status),
+            ("fixed_refusal", lambda status_code: fastapi.HTTPException(status_code)),
+        ):
+            monkeypatch.setattr(module, name, value)
+        return module, double.module
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("operation", ["create_provider", "update_provider"])
+    async def test_an_unusable_root_key_is_a_503_with_the_root_key_detail(self, sso_api, monkeypatch, operation):
+        module, vault = sso_api
+        service = MagicMock()
+        refused = vault.SlmVaultUnavailable("the SLM vault root key is not configured")
+        service.create_provider = service.update_provider = AsyncMock(side_effect=refused)
+        monkeypatch.setattr(module, "SSOService", MagicMock(return_value=service))
+        call = (
+            module.create_provider(MagicMock(), None, {}, MagicMock())
+            if operation == "create_provider"
+            else module.update_provider(uuid.uuid4(), MagicMock(), None, {}, MagicMock())
+        )
+
+        with pytest.raises(module.HTTPException) as caught:
+            await call
+
+        assert caught.value.status_code == 503
+        assert caught.value.detail == vault.ROOT_KEY_UNUSABLE_DETAIL and "root key" in caught.value.detail

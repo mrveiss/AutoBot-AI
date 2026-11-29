@@ -335,6 +335,20 @@ class TestSSOSecretsManagerIntegration:
         assert [e["operation"] for e in slm.audit] == ["set", "delete"]
 
     @pytest.mark.asyncio
+    async def test_delete_secrets_with_an_unusable_root_key_still_removes_the_entry(
+        self, async_session, provider_id, oauth_config, slm, monkeypatch
+    ):
+        """#22630: a delete needs no key; skipping it would leave the entry to resurrect once the key returns."""
+        manager = SSOSecretsManager(async_session)
+        await manager.store_secrets(provider_id, oauth_config)
+        monkeypatch.delenv("AUTOBOT_SECRETS_ROOT_KEY")
+
+        await manager.delete_secrets(provider_id)
+
+        assert slm.names() == []
+        assert [e["operation"] for e in slm.audit] == ["set", "delete"]
+
+    @pytest.mark.asyncio
     async def test_has_plaintext_secrets_detects_plaintext(self, oauth_config):
         """Test detection of plaintext secrets in config."""
         manager = SSOSecretsManager(AsyncMock())

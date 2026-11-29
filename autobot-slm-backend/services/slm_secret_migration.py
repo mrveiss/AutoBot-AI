@@ -68,25 +68,17 @@ async def _copy_all(db: AsyncSession, keys: list[str], actor: str) -> tuple[list
     return copied, skipped
 
 
-async def _commit_or_conflict(db: AsyncSession) -> None:
-    """Commit the copies; a same-key race (another run won) is a 409, never an applied report."""
-    try:
-        await db.commit()
-    except IntegrityError as exc:
-        await db.rollback()
-        raise ApprovalRefused(409, "a key in this set was added to the vault by another run") from exc
-
-
 async def _apply_claimed(
     db: AsyncSession, keys: list[str], approval_id: uuid.UUID, actor: str, subject: dict[str, str]
 ) -> tuple[list[str], list[str]]:
     """Copy and commit after the claim; any failure is reported ``apply_failed`` and surfaces as a refusal."""
     try:
         copied, skipped = await _copy_all(db, keys, actor)
-        await _commit_or_conflict(db)
-    except ApprovalRefused as refusal:
+        await db.commit()
+    except IntegrityError as exc:  # set_secret flushes, so a same-key race can surface in the copy or the commit
+        await db.rollback()
         await report(SLM_SECRET_MIGRATE.name, approval_id, subject, False, "conflict")
-        raise refusal
+        raise ApprovalRefused(409, "a key in this set was added to the vault by another run") from exc
     except Exception as exc:
         await db.rollback()
         await report(SLM_SECRET_MIGRATE.name, approval_id, subject, False, type(exc).__name__)

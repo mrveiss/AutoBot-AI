@@ -71,7 +71,11 @@ _REALIGN_AUDIT = {
 def _key_list(keys: list[str]) -> str:
     listed = sorted(set(keys))
     shown = ", ".join(listed[:_LISTED_KEYS])
-    return shown if len(listed) <= _LISTED_KEYS else f"{shown} and {len(listed) - _LISTED_KEYS} more"
+    return (
+        shown
+        if len(listed) <= _LISTED_KEYS
+        else f"{shown} and {len(listed) - _LISTED_KEYS} more (full list in the approval context)"
+    )
 
 
 def proposal_text(action: SlmApprovalAction, node_id: str, keys: list[str] | None = None) -> tuple[str, str]:

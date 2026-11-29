@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 from test_slm_vault_double import ROOT_KEY_ENV, install  # noqa: E402
 
 _TYPE_SYSTEM = "system-secret"
+_TYPE_SSO = "sso-credential"
 
 KEY, FIRST, SECOND = "hf_token", "first-value-0123", "second-value-4567"  # pragma: allowlist secret
 
@@ -52,6 +53,31 @@ def test_a_rotated_key_is_resolved_on_the_next_read(vault):
     assert vault.rows[KEY].sealed_value != sealed_before
     assert _run(vault.module.get_secret(None, KEY)) == SECOND
     assert vault.names() == [KEY]
+
+
+def test_a_rotation_keeps_the_entrys_stored_type(vault):
+    _run(vault.module.set_secret(None, KEY, FIRST, secret_type=_TYPE_SSO, actor="admin-1"))
+    _run(vault.module.set_secret(None, KEY, SECOND, secret_type=_TYPE_SYSTEM, actor="admin-1"))
+    assert vault.rows[KEY].secret_type == _TYPE_SSO
+
+
+def test_a_rewrap_moves_the_dek_to_a_new_root_key_and_the_value_opens_under_it(vault, monkeypatch):
+    import base64
+    import os
+
+    _run(vault.module.set_secret(None, KEY, FIRST, secret_type=_TYPE_SYSTEM, actor="admin-1"))
+    before = dict(vault.rows[KEY].wrapped_dek)
+    new_root = base64.urlsafe_b64encode(os.urandom(32)).decode()
+
+    assert _run(vault.module.rewrap_secret(None, KEY, new_root, actor="admin-2")) is True
+    assert _run(vault.module.rewrap_secret(None, "absent", new_root)) is False
+
+    assert vault.rows[KEY].wrapped_dek != before
+    assert (vault.audit[-1]["actor"], vault.audit[-1]["operation"]) == ("admin-2", "rewrap")
+    monkeypatch.setenv(ROOT_KEY_ENV, new_root)
+    assert _run(vault.module.get_secret(None, KEY)) == FIRST
+    with pytest.raises(vault.module.SlmVaultError):
+        _run(vault.module.rewrap_secret(None, KEY, "not-32-bytes"))
 
 
 def test_set_rotate_and_delete_each_audit_one_entry_without_the_value(vault):

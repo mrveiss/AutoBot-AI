@@ -31,6 +31,7 @@ import uuid
 from typing import Any
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.slm_credential_actions import MIGRATION_MAX_KEYS
 
 logger = get_logger(__name__)
 
@@ -78,6 +79,11 @@ async def _run(db_url: str, approval_id: uuid.UUID | None, key_prefix: str | Non
             logger.info("Found %d legacy secrets eligible for the SLM vault", len(keys))
             if not keys:
                 return {"keys": 0}
+            if len(keys) > MIGRATION_MAX_KEYS:
+                raise RuntimeError(
+                    f"{len(keys)} eligible keys exceed the {MIGRATION_MAX_KEYS} one approval covers; "
+                    "narrow the run with --key-prefix (one approved batch per prefix)"
+                )
             if approval_id is None:
                 return {"keys": len(keys), "proposal": await propose_migration(keys)}
             return {"keys": len(keys), **await apply_migration(session, keys, approval_id, CLI_ACTOR)}
@@ -107,8 +113,9 @@ def main(argv: list[str] | None = None, *, key_prefix: str | None = None) -> Non
     parser = argparse.ArgumentParser(description="Propose or apply the approved move of legacy secrets")
     parser.add_argument("db_url", nargs="?", default=None, help="database URL (default: the SLM's own)")
     parser.add_argument("--approval-id", type=uuid.UUID, default=None, help="the human-approved proposal to apply")
+    parser.add_argument("--key-prefix", default=key_prefix, help="only the keys starting with this prefix")
     args = parser.parse_args(argv)
-    result = migrate(args.db_url or _default_db_url(), approval_id=args.approval_id, key_prefix=key_prefix)
+    result = migrate(args.db_url or _default_db_url(), approval_id=args.approval_id, key_prefix=args.key_prefix)
     logger.info("Migration result: %s", result)
 
 

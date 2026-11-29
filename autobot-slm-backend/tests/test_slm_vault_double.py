@@ -121,6 +121,7 @@ def install(monkeypatch) -> Double:
     double = holder[0] = Double(module)
     _patch_rows(monkeypatch, double)
     monkeypatch.setitem(sys.modules, "services.slm_vault", module)
-    package = sys.modules.setdefault("services", types.ModuleType("services"))
+    package = sys.modules.get("services") or types.ModuleType("services")
+    monkeypatch.setitem(sys.modules, "services", package)
     monkeypatch.setattr(package, "slm_vault", module, raising=False)
     return double

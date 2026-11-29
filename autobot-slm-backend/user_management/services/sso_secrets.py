@@ -107,32 +107,36 @@ class SSOSecretsManager:
         loses any ``{field}_vault_id`` an earlier version stored. Idempotent: an existing entry of that
         name is rotated in place.
         """
-        from services import slm_vault
-
         sanitized = config.copy()
         for field in SENSITIVE_FIELDS:
-            value = config.get(field)
-            if not value:
-                continue
-            name = _vault_name(provider_id, field)
-            try:
-                operation = await slm_vault.set_secret(
-                    None,
-                    name,
-                    value,
-                    secret_type=_SECRET_TYPE,
-                    actor=actor or slm_vault.SERVICE_ACTOR,
-                    category="sso",
-                    description=f"SSO {field} for provider {provider_id}",
-                )
-            except slm_vault.SlmVaultError as exc:
-                logger.error("slm-vault: failed to store SSO secret field=%s: %s", field, type(exc).__name__)
-                raise
-            logger.info("slm-vault: %s SSO secret field=%s provider=%s", operation, field, provider_id)
-            sanitized[f"{field}_ref"] = name
-            sanitized.pop(field, None)
-            sanitized.pop(_vault_id_config_key(field), None)
+            if config.get(field):
+                await self._store_field(provider_id, field, config[field], actor, sanitized)
         return sanitized
+
+    async def _store_field(
+        self, provider_id: uuid.UUID, field: str, value: str, actor: str | None, sanitized: dict
+    ) -> None:
+        """Seal one field in the SLM vault and swap its plaintext in *sanitized* for the vault name."""
+        from services import slm_vault
+
+        name = _vault_name(provider_id, field)
+        try:
+            operation = await slm_vault.set_secret(
+                None,
+                name,
+                value,
+                secret_type=_SECRET_TYPE,
+                actor=actor or slm_vault.SERVICE_ACTOR,
+                category="sso",
+                description=f"SSO {field} for provider {provider_id}",
+            )
+        except slm_vault.SlmVaultError as exc:
+            logger.error("slm-vault: failed to store SSO secret field=%s: %s", field, type(exc).__name__)
+            raise
+        logger.info("slm-vault: %s SSO secret field=%s provider=%s", operation, field, provider_id)
+        sanitized[f"{field}_ref"] = name
+        sanitized.pop(field, None)
+        sanitized.pop(_vault_id_config_key(field), None)
 
     async def retrieve_secret(self, provider_id: uuid.UUID, field: str) -> str | None:
         """Return the plaintext secret, resolved on every call: the SLM vault first, then the legacy reads."""
@@ -175,12 +179,10 @@ class SSOSecretsManager:
         return None
 
     async def _delete_slm_entries(self, provider_id: uuid.UUID, actor: str | None) -> None:
-        """Remove the provider's entries from the SLM vault (each audited), when the vault is configured."""
+        """Remove the provider's entries from the SLM vault (each audited)."""
         from services import slm_vault
 
-        if not slm_vault.root_key_usable():
-            return
-        for field in SENSITIVE_FIELDS:
+        for field in SENSITIVE_FIELDS:  # a delete needs no key, so an unusable root key must not leave an entry
             await slm_vault.delete_secret(None, _vault_name(provider_id, field), actor=actor or slm_vault.SERVICE_ACTOR)
 
     async def delete_secrets(self, provider_id: uuid.UUID, *, actor: str | None = None) -> None:

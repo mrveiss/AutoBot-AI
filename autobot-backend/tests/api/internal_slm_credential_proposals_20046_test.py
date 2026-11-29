@@ -155,7 +155,9 @@ def test_a_migration_proposal_must_name_its_keys_and_match_their_digest(world, b
     world.service.create_approval.assert_not_awaited()
 
 
-def test_the_slm_claims_the_secret_migration_approval_through_the_real_gate(world) -> None:
+def test_the_real_gate_admits_the_slm_key_to_the_migration_claim_route_and_hands_the_claim_to_the_stubbed_service(
+    world,
+) -> None:
     response = world.client.post(CLAIM, json=_MIGRATION, headers=KEY_HEADERS)
     assert response.status_code == 200 and response.json()["node_id"] == batch_id(_KEYS)
     world.claim.assert_awaited_once()

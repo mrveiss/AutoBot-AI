@@ -29,6 +29,8 @@ test replaces to run the real envelope without a database.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import logging
 import uuid
 from contextlib import asynccontextmanager
@@ -46,6 +48,7 @@ from autobot_shared.secrets_envelope import (
     derive_vault_key,
     load_root_key,
     open_secret,
+    rewrap_dek,
     seal,
     wrap_dek,
 )
@@ -63,8 +66,10 @@ SERVICE_ACTOR = "slm-backend"
 AUDIT_ACTION = "config.update"  # AuditAction.CONFIG_UPDATE; the SLM cannot import the backend's taxonomy
 AUDIT_RESOURCE_TYPE = "slm_secret"
 #: The audit phase of every entry: written before the caller commits, so it records intent, not completion.
+#: ``rollback_audit.OUTCOMES`` has no neutral outcome, so an intent row says ``success`` although the caller's
+#: commit may still fail; ``phase`` is what tells a reader it is intent (the finished row is a tracked follow-up).
 PHASE_INTENT = "intent"
-OP_SET, OP_ROTATE, OP_DELETE, OP_MIGRATE = "set", "rotate", "delete", "migrate"
+OP_SET, OP_ROTATE, OP_DELETE, OP_MIGRATE, OP_REWRAP = "set", "rotate", "delete", "migrate", "rewrap"
 
 
 class SlmVaultError(VaultClientError):
@@ -73,6 +78,16 @@ class SlmVaultError(VaultClientError):
 
 class SlmVaultUnavailable(SlmVaultError):
     """The vault's root key is not usable, so nothing can be sealed or opened."""
+
+
+ROOT_KEY_UNUSABLE_DETAIL = (
+    "The SLM secrets vault root key is not set or not usable; set it in the SLM's environment and retry"
+)
+
+
+def refusal_detail(exc: SlmVaultError) -> str:
+    """What an API tells an admin about a vault refusal: an unusable root key is named, never its value."""
+    return ROOT_KEY_UNUSABLE_DETAIL if isinstance(exc, SlmVaultUnavailable) else "The SLM secrets vault is unavailable"
 
 
 def root_key_usable() -> bool:
@@ -202,7 +217,8 @@ async def set_secret(
 ) -> str:
     """Store *value* under *name*: a create, or a rotation when the name exists. Returns the operation audited.
 
-    *operation* overrides the audited verb (an approved migration audits ``migrate``).
+    *operation* overrides the audited verb (an approved migration audits ``migrate``). *secret_type* labels a
+    new entry; a rotation keeps the type the entry already has.
     """
     async with _scoped(db) as session:
         row = await _find(session, name)
@@ -210,7 +226,6 @@ async def set_secret(
         if row is None:
             row = SlmVaultSecret(secret_id=str(uuid.uuid4()), name=name, secret_type=secret_type)
             _add(session, row)
-        row.secret_type = secret_type
         row.category = category or row.category or "system"
         row.description = description if description is not None else row.description
         _seal_into(row, value)
@@ -228,6 +243,42 @@ async def delete_secret(db: AsyncSession | None, name: str, *, actor: str = SERV
         await _remove(session, row)
         await session.flush()
         await _audit(name, OP_DELETE, actor)
+        return True
+
+
+def _new_kek(new_root_key_b64: str) -> bytes:
+    """The vault KEK a new root key (url-safe base64 of 32 bytes) would derive; ``SlmVaultError`` when malformed."""
+    try:
+        text = new_root_key_b64.rstrip("=")
+        root = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+    except (binascii.Error, ValueError) as exc:
+        raise SlmVaultError("the new root key is not url-safe base64") from exc
+    if len(root) != 32:
+        raise SlmVaultError("the new root key must decode to 32 bytes")
+    return derive_vault_key(root, VAULT.to_str())
+
+
+async def rewrap_secret(
+    db: AsyncSession | None, name: str, new_root_key_b64: str, *, actor: str = SERVICE_ACTOR
+) -> bool:
+    """Re-wrap *name*'s DEK from the current KEK to the one a new root key derives; the sealed value is untouched.
+
+    ``False`` when the vault holds no such entry. The entry opens again only once the process runs with the
+    new root key, so the operator rewraps every entry, then switches the key. Audited (``rewrap``).
+    """
+    new_kek = _new_kek(new_root_key_b64)
+    async with _scoped(db) as session:
+        row = await _find(session, name)
+        if row is None:
+            return False
+        try:
+            row.wrapped_dek = rewrap_dek(
+                WrappedDek.from_dict(row.wrapped_dek), _kek(), new_kek, secret_id=row.secret_id
+            ).to_dict()
+        except DecryptionError as exc:
+            raise SlmVaultError("a vault entry cannot be re-wrapped (wrong key or tampered row)") from exc
+        await session.flush()
+        await _audit(name, OP_REWRAP, actor)
         return True
 
 

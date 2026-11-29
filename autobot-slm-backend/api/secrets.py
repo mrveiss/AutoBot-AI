@@ -115,20 +115,13 @@ async def _entry_for(db: AsyncSession, key: str) -> _Entry | None:
     return None if legacy is None else _entry_of(legacy, key)
 
 
-ROOT_KEY_UNUSABLE_DETAIL = (
-    "The SLM secrets vault root key is not set or not usable; set it in the SLM's environment and retry"
-)
+ROOT_KEY_UNUSABLE_DETAIL = slm_vault.ROOT_KEY_UNUSABLE_DETAIL
 
 
 def _vault_failure(exc: Exception) -> HTTPException:
     """A 503 for a vault refusal; an unusable root key is named so an admin knows what to fix (never its value)."""
     logger.error("System secrets: the SLM vault refused the operation (%s)", type(exc).__name__)
-    detail = (
-        ROOT_KEY_UNUSABLE_DETAIL
-        if isinstance(exc, slm_vault.SlmVaultUnavailable)
-        else "The SLM secrets vault is unavailable"
-    )
-    return HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=detail)
+    return HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=slm_vault.refusal_detail(exc))
 
 
 def _actor_of(user: dict) -> str:

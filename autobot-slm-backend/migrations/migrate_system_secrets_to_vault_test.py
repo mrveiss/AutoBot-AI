@@ -206,6 +206,17 @@ class TestMigrateSystemSecretsToVault:
         result = env.sso.migrate(env.db_url, approval_id=APPROVAL)
         assert result["copied"] == [SSO_KEY] and env.vault.names() == [SSO_KEY]
 
+    def test_more_keys_than_one_approval_covers_aborts_with_a_clear_message_and_proposes_nothing(
+        self, monkeypatch, migration_env
+    ):
+        env = migration_env
+        monkeypatch.setattr(env.mig, "MIGRATION_MAX_KEYS", len(ELIGIBLE) - 1)
+
+        with pytest.raises(RuntimeError, match="--key-prefix"):
+            env.mig.migrate(env.db_url)
+
+        env.client.post_to_queue.assert_not_awaited()
+
     def test_require_env_aborts_without_encryption_key(self, monkeypatch, migration_env):
         env = migration_env
         monkeypatch.delenv("SLM_ENCRYPTION_KEY", raising=False)

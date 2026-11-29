@@ -11,7 +11,9 @@ so real module code executes without the MagicMock collision.
 
 from __future__ import annotations
 
+import base64
 import importlib.util
+import os
 import sys
 import types
 import uuid
@@ -301,7 +303,8 @@ def _make_session_with_provider(provider):
 
 class TestRotateKEK:
     @pytest.mark.asyncio
-    async def test_rotate_kek_calls_vault_rewrap_and_returns_result(self):
+    async def test_rotate_kek_calls_vault_rewrap_and_returns_result(self, monkeypatch):
+        _slm_double.install(monkeypatch)
         pid = uuid.uuid4()
         vault_id = uuid.uuid4()
 
@@ -313,10 +316,7 @@ class TestRotateKEK:
         rewrap_ret = {"id": str(vault_id), "version": 2, "name": "test"}
         _uvc_stub.vault_rewrap_kek = AsyncMock(return_value=rewrap_ret)
 
-        with (
-            patch.object(_sso_rotation_mod, "_update_provider_config", new=AsyncMock()),
-            patch.object(_sso_rotation_mod, "_write_audit", new=AsyncMock()),
-        ):
+        with _rotation_stubs():
             result = await _sso_rotation_mod.rotate_kek(
                 session,
                 provider_id=pid,
@@ -330,26 +330,52 @@ class TestRotateKEK:
         assert "rotated_at" in result
 
     @pytest.mark.asyncio
-    async def test_rotate_kek_raises_when_no_vault_id_in_config(self):
+    async def test_rotate_kek_raises_when_no_vault_id_in_config(self, monkeypatch):
+        _slm_double.install(monkeypatch)
         pid = uuid.uuid4()
         provider = _mock_provider(pid, {})  # no vault_id
         _sso_model_stub.SSOProvider = MagicMock()
         session = _make_session_with_provider(provider)
 
-        with pytest.raises(_sso_rotation_mod.SSORotationError, match="vault_id"):
+        with _rotation_stubs(), pytest.raises(_sso_rotation_mod.SSORotationError, match="vault_id"):
             await _sso_rotation_mod.rotate_kek(
                 session, provider_id=pid, field="client_secret", new_root_key_b64="dGVzdA=="
             )
 
     @pytest.mark.asyncio
-    async def test_rotate_kek_raises_when_provider_not_found(self):
+    async def test_rotate_kek_raises_when_provider_not_found(self, monkeypatch):
+        _slm_double.install(monkeypatch)
         _sso_model_stub.SSOProvider = MagicMock()
         session = _make_session_with_provider(None)
 
-        with pytest.raises(_sso_rotation_mod.SSORotationError, match="not found"):
+        with _rotation_stubs(), pytest.raises(_sso_rotation_mod.SSORotationError, match="not found"):
             await _sso_rotation_mod.rotate_kek(
                 session, provider_id=uuid.uuid4(), field="client_secret", new_root_key_b64="dGVzdA=="
             )
+
+    @pytest.mark.asyncio
+    async def test_rotate_kek_rewraps_an_slm_vault_entry_without_a_vault_id(self, monkeypatch):
+        """#22630: a field saved after the SLM vault holds no ``_vault_id``; its DEK is re-wrapped in the SLM vault."""
+        slm = _slm_double.install(monkeypatch)
+        pid = uuid.uuid4()
+        name = f"sso:provider:{pid}:client_secret"
+        await slm.module.set_secret(None, name, "kept-secret", secret_type=_TYPE_SSO, actor="admin")
+        before = dict(slm.rows[name].wrapped_dek)
+        new_root = base64.urlsafe_b64encode(os.urandom(32)).decode()
+        _uvc_stub.vault_rewrap_kek = AsyncMock()
+        session = _make_session_with_provider(_mock_provider(pid, {}))
+
+        with _rotation_stubs():
+            result = await _sso_rotation_mod.rotate_kek(
+                session, provider_id=pid, field="client_secret", new_root_key_b64=new_root, actor_id="admin-2"
+            )
+
+        assert result["action"] == "rotate_kek" and result["vault_name"] == name
+        _uvc_stub.vault_rewrap_kek.assert_not_awaited()
+        assert slm.rows[name].wrapped_dek != before
+        assert [(e["actor"], e["operation"]) for e in slm.audit] == [("admin", "set"), ("admin-2", "rewrap")]
+        monkeypatch.setenv("AUTOBOT_SECRETS_ROOT_KEY", new_root)  # the operator then switches the key
+        assert await slm.module.get_secret(None, name) == "kept-secret"
 
 
 # ---------------------------------------------------------------------------

@@ -199,19 +199,32 @@ async def rotate_kek(
     The sealed plaintext is unchanged (key-hygiene rotation only).
     Returns metadata from the vault response.
     """
+    from services import slm_vault
+    from user_management.services.sso_secrets import _vault_name
     from user_management.services.vault_client import VaultClientError, vault_rewrap_kek
 
-    vault_id = await _backend_vault_id(session, provider_id, field)
+    name = _vault_name(provider_id, field)
     try:
+        if await slm_vault.rewrap_secret(None, name, new_root_key_b64, actor=actor_id or slm_vault.SERVICE_ACTOR):
+            return await _finish_rewrap(session, provider_id, field, actor_id, {"vault_name": name})
+        # Not in the SLM vault: an entry saved by an earlier version, held under an id in the main backend.
+        vault_id = await _backend_vault_id(session, provider_id, field)
         meta = await vault_rewrap_kek(vault_id, new_root_key_b64)
-    except VaultClientError as exc:
+    except (VaultClientError, slm_vault.SlmVaultError) as exc:
         raise SSORotationError(f"KEK rotation failed for provider {provider_id} field {field}: {exc}") from exc
+    return await _finish_rewrap(session, provider_id, field, actor_id, {"vault_id": str(vault_id), **meta})
+
+
+async def _finish_rewrap(
+    session: AsyncSession, provider_id: uuid.UUID, field: str, actor_id: str | None, located: dict[str, Any]
+) -> dict[str, Any]:
+    """Timestamp and audit a completed rewrap; *located* says where the entry is held."""
     now_iso = utc_timestamp()
     await _update_provider_config(session, provider_id, {_rotated_at_key(field): now_iso})
-    details = {"field": field, "vault_id": str(vault_id), "rotated_at": now_iso}
+    details = {"field": field, "rotated_at": now_iso, **{k: v for k, v in located.items() if k.startswith("vault_")}}
     await _write_audit(session, provider_id=provider_id, action="rotate_kek", actor_id=actor_id, details=details)
-    logger.info("SSO KEK rotation complete: provider=%s field=%s vault_id=%s", provider_id, field, vault_id)
-    return {"vault_id": str(vault_id), "rotated_at": now_iso, "action": "rotate_kek", **meta}
+    logger.info("SSO KEK rotation complete: provider=%s field=%s", provider_id, field)
+    return {"rotated_at": now_iso, "action": "rotate_kek", **located}
 
 
 async def rotate_value(

@@ -130,6 +130,16 @@ def test_a_same_key_race_at_commit_is_a_409_and_is_never_reported_applied(env):
     assert [call.args[3] for call in env.client.report.await_args_list] == [False]
 
 
+def test_a_same_key_race_at_flush_is_a_409_and_is_never_reported_applied(env):
+    env.session.flush.side_effect = IntegrityError("insert", {}, Exception("duplicate key"))
+    with pytest.raises(_Refused) as refused:
+        _apply(env)
+    assert refused.value.status_code == 409
+    env.session.rollback.assert_awaited()
+    env.session.commit.assert_not_awaited()
+    assert [call.args[3] for call in env.client.report.await_args_list] == [False]
+
+
 def test_a_copy_that_fails_after_the_claim_is_reported_failed_and_needs_a_new_approval(env):
     env.session.commit.side_effect = RuntimeError("db down")
     with pytest.raises(_Refused) as refused:
