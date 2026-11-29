@@ -23,7 +23,7 @@ from typing import Optional
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from autobot_shared.env_utils import env_int
+from autobot_shared.env_utils import env_int, env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.path_validator import validate_path
 from llc.models.attachment import LLCWorkItemAttachment
@@ -38,6 +38,9 @@ logger = get_logger(__name__)
 # Configurable max upload size (bytes). Default 20 MB.
 _DEFAULT_MAX_BYTES = 20 * 1024 * 1024
 LLC_ATTACHMENT_MAX_BYTES = env_int("LLC_ATTACHMENT_MAX_BYTES", _DEFAULT_MAX_BYTES)
+
+# Work-item ids per ``IN (...)`` when recording removals; well under the 32,767 bind-parameter limit (#22587).
+LLC_ATTACHMENT_REMOVAL_ID_BATCH = env_int_clamped("LLC_ATTACHMENT_REMOVAL_ID_BATCH", 10_000, min_v=1, max_v=30_000)
 
 # Text-extractable suffix set (lowercase).
 _TEXT_SUFFIXES = {".txt", ".md", ".py", ".ts", ".js", ".json", ".yaml", ".yml", ".toml", ".csv"}
@@ -390,20 +393,31 @@ class AttachmentService:
         root = _resolve_storage_root()
         if not work_item_ids:
             return root, []
+        root_id = outbox.storage_root_id(root)
+        entry_ids: list[uuid.UUID] = []
+        for start in range(0, len(work_item_ids), LLC_ATTACHMENT_REMOVAL_ID_BATCH):
+            batch = work_item_ids[start : start + LLC_ATTACHMENT_REMOVAL_ID_BATCH]
+            entry_ids.extend(await self._enqueue_batch(session, root, root_id, company_id, batch))
+        return root, entry_ids
+
+    @staticmethod
+    async def _enqueue_batch(
+        session: AsyncSession, root: Path, root_id: str, company_id: str, work_item_ids: list[uuid.UUID]
+    ) -> list[uuid.UUID]:
+        """Enqueue the removals for one batch of work-item ids; returns the new outbox entry ids (#22587)."""
         result = await session.execute(
             sa.select(LLCWorkItemAttachment).where(
                 LLCWorkItemAttachment.work_item_id.in_(work_item_ids),
                 LLCWorkItemAttachment.company_id == uuid.UUID(str(company_id)),
             )
         )
-        root_id = outbox.storage_root_id(root)
         entry_ids: list[uuid.UUID] = []
         for row in result.scalars().all():
             staged = files.staging_path(root, str(row.id))
             has_staged = await asyncio.to_thread(staged.exists)
             entries = outbox.enqueue_removal(session, row, root_id, staged if has_staged else None)
             entry_ids.extend(entry.id for entry in entries)
-        return root, entry_ids
+        return entry_ids
 
     async def delete_work_item(self, session: AsyncSession, item) -> None:
         """Delete a work item with its attachments' removals in ONE transaction (#20160).

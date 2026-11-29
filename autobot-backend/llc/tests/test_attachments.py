@@ -244,3 +244,34 @@ def test_storage_path_structure(tmp_path: Path):
     assert path.suffix == ".md"
     assert _COMPANY in str(path)
     assert _WORK_ITEM in str(path)
+
+
+@pytest.mark.asyncio
+async def test_record_removals_chunks_a_list_longer_than_one_batch(tmp_path: Path):
+    """#22587: more ids than one batch are queried in chunks and every removal is recorded."""
+    ids = [uuid.uuid4() for _ in range(5)]
+    rows = [MagicMock(id=uuid.uuid4()) for _ in ids]
+    session = AsyncMock()
+    results = []
+    for row in rows[:2]:
+        result = MagicMock()
+        result.scalars.return_value.all.return_value = [row]
+        results.append(result)
+    last = MagicMock()
+    last.scalars.return_value.all.return_value = rows[2:]
+    session.execute = AsyncMock(side_effect=[results[0], results[1], last])
+    entries = {row.id: [MagicMock(id=uuid.uuid4())] for row in rows}
+
+    def _enqueue(_session, row, _root_id, _staged):
+        return entries[row.id]
+
+    with (
+        patch("llc.services.attachment_service.LLC_ATTACHMENT_REMOVAL_ID_BATCH", 2),
+        patch("llc.services.attachment_service._resolve_storage_root", return_value=tmp_path),
+        patch("llc.services.attachment_service.outbox.enqueue_removal", side_effect=_enqueue),
+    ):
+        root, entry_ids = await AttachmentService().record_removals_for_work_items(session, _COMPANY, ids)
+
+    assert root == tmp_path
+    assert session.execute.await_count == 3  # 5 ids at 2 per batch: 2 + 2 + 1
+    assert entry_ids == [e.id for row in rows for e in entries[row.id]]

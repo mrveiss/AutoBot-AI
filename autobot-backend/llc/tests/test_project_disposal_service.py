@@ -10,13 +10,21 @@ hook registers a package stub whose __path__ points at the real directory, so
 no module-level sys.modules surgery, so nothing leaks into sibling analytics suites.
 """
 
+import asyncio
 import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from sqlalchemy.orm import Session
 
+from llc.services.after_commit import after_commit_tasks
 from llc.services.project_disposal import commit_and_drain, dispose
+
+
+async def _settle_after_commit() -> None:
+    """Await the after-commit tasks ``defer_until_commit`` started (#22587)."""
+    await asyncio.gather(*list(after_commit_tasks))
 
 
 def _project(code_source_id=None):
@@ -42,6 +50,7 @@ async def test_dispose_deletes_children_then_project_and_source():
         ) as del_src,
     ):
         await dispose(project, session)
+        await _settle_after_commit()
     del_src.assert_awaited_once_with("src-1")
     # Exactly three bulk-delete statements: work-items, sprints, then project.
     # 3 deletes + the 2 id SELECTs added by #13920
@@ -65,6 +74,7 @@ async def test_dispose_keeps_shared_source():
         patch("api.codebase_analytics.source_service.delete_source_and_cleanup", AsyncMock()) as del_src,
     ):
         await dispose(project, session)
+        await _settle_after_commit()
     del_src.assert_not_awaited()
 
 
@@ -81,6 +91,7 @@ async def test_dispose_no_source_is_noop_on_source():
     session.execute = AsyncMock(return_value=_result)
     with patch("api.codebase_analytics.source_service.delete_source_and_cleanup", AsyncMock()) as del_src:
         await dispose(project, session)
+        await _settle_after_commit()
     del_src.assert_not_awaited()
 
 
@@ -126,3 +137,70 @@ async def test_commit_and_drain_drains_only_after_a_successful_commit():
         with pytest.raises(RuntimeError):
             await commit_and_drain(session, [("root", ["e1"])])
         svc_cls.return_value.drain_after_work_item_delete.assert_not_awaited()
+
+
+def _real_session_failing_commit(fail: bool):
+    """A session whose ``sync_session`` is a real SQLAlchemy ``Session``, so the after-commit hooks apply.
+
+    With *fail* its commit raises before it completes, as a database error at COMMIT would."""
+    from sqlalchemy import event  # noqa: PLC0415
+
+    sync = Session()
+    if fail:
+
+        def _boom(_session):
+            raise RuntimeError("commit failed")
+
+        event.listen(sync, "before_commit", _boom)
+    result = MagicMock()
+    result.scalars.return_value.all.return_value = []
+
+    async def _commit():
+        sync.commit()
+
+    return SimpleNamespace(
+        sync_session=sync, execute=AsyncMock(return_value=result), commit=AsyncMock(side_effect=_commit)
+    )
+
+
+@pytest.mark.asyncio
+async def test_failed_commit_leaves_kb_collections_and_source_in_place():
+    """#22587: the external drops are deferred to after the commit; a failed commit never runs them."""
+    project = _project(code_source_id="src-1")
+    session = _real_session_failing_commit(fail=True)
+    source = SimpleNamespace(id="src-1", shared_with=[])
+    with (
+        patch("api.codebase_analytics.source_storage.get_source", AsyncMock(return_value=source)),
+        patch("api.codebase_analytics.source_service.delete_source_and_cleanup", AsyncMock()) as del_src,
+        patch("llc.kb.collections.KbCollectionManager.drop_collection", AsyncMock()) as drop,
+    ):
+        removals = await dispose(project, session)
+        # Disposing alone removes nothing external: that waits for the commit.
+        await _settle_after_commit()
+        del_src.assert_not_awaited()
+        drop.assert_not_awaited()
+        with pytest.raises(RuntimeError):
+            await commit_and_drain(session, [removals])
+        await _settle_after_commit()
+    del_src.assert_not_awaited()
+    drop.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_successful_commit_then_drops_kb_collections_and_source():
+    """#22587: the same deferred drops do run once the commit succeeds."""
+    project = _project(code_source_id="src-1")
+    session = _real_session_failing_commit(fail=False)
+    source = SimpleNamespace(id="src-1", shared_with=[])
+    with (
+        patch("api.codebase_analytics.source_storage.get_source", AsyncMock(return_value=source)),
+        patch("api.codebase_analytics.source_service.delete_source_and_cleanup", AsyncMock()) as del_src,
+        patch("llc.kb.collections.KbCollectionManager.drop_collection", AsyncMock()) as drop,
+        patch("llc.services.project_disposal.AttachmentService"),
+    ):
+        removals = await dispose(project, session)
+        del_src.assert_not_awaited()
+        await commit_and_drain(session, [removals])
+        await _settle_after_commit()
+    del_src.assert_awaited_once_with("src-1")
+    drop.assert_awaited_once()
