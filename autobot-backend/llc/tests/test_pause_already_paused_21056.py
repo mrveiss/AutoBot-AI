@@ -32,8 +32,9 @@ class _AgentSession(FakeAsyncSession):
     previous status through ``RETURNING``, as Postgres does; no row matches -> ``fetchone()`` is None.
     """
 
-    def __init__(self, status="available"):
+    def __init__(self, status="available", resume_after_first_pause=False):
         super().__init__()
+        self.resume_after_first_pause = resume_after_first_pause
         self.agent = {"status": status, "pre_pause_status": None, "pause_reason": None, "id": uuid.uuid4()}
         self.updates = []
         self.selects = 0
@@ -48,7 +49,11 @@ class _AgentSession(FakeAsyncSession):
             return SimpleNamespace(fetchone=lambda: row)
         if sql.startswith("UPDATE agent_org_nodes"):
             self.updates.append(params)
-            return SimpleNamespace(fetchone=lambda: self._apply(sql, params))
+            row = self._apply(sql, params)
+            if self.resume_after_first_pause and len(self.updates) == 1:
+                # #21238: a resume commits between the failed conditional UPDATE and the re-read
+                self.agent.update(status="available", pause_reason=None, pre_pause_status=None)
+            return SimpleNamespace(fetchone=lambda: row)
         return FakeResult([])
 
     def _apply(self, sql, p):
@@ -253,24 +258,9 @@ async def test_pause_sprint_counts_only_the_agents_it_paused(redis):
     assert sprint_rows[0]["after"]["agents_skipped"] == ["ag-2"]
 
 
-class _ResumeRaceSession(_AgentSession):
-    """The first pause UPDATE matches no row (the agent was paused); a resume then commits before the re-read."""
-
-    def __init__(self):
-        super().__init__("paused")
-        self.raced = False
-
-    async def execute(self, statement, params=None, **kw):
-        result = await super().execute(statement, params)
-        if not self.raced and "pause_reason = :reason" in str(statement):
-            self.raced = True
-            self.agent.update(status="available", pause_reason=None, pre_pause_status=None)
-        return result
-
-
 async def test_resume_racing_the_reread_retries_the_pause_instead_of_a_409(redis):
     """#21238: a pausable re-read retries the conditional UPDATE once; the agent ends paused."""
-    session, log = _ResumeRaceSession(), _log()
+    session, log = _AgentSession("paused", resume_after_first_pause=True), _log()
 
     result = await ControlsService(activity_log=log).pause_agent(session, "co", "ag", "user-1", reason="hold")
 
