@@ -16,6 +16,9 @@ import re
 
 from repo_tests._paths import repo_root
 
+# What this guard reads, declared for scoping (#22586): only the frontend trees.
+SUBJECTS = ("frontend",)
+
 ANALYTICS = "autobot-frontend/src/components/analytics/CodebaseAnalytics.vue"
 FETCHERS = "autobot-frontend/src/composables/analytics/useAnalyticsDataFetchers.ts"
 LOADERS = "autobot-frontend/src/composables/analytics/useDashboardLoaders.ts"

@@ -189,7 +189,8 @@ class TestAfterSuccessHook:
         args, kwargs = diary_write.call_args
         assert args[0] == "sentiment_analysis"
         assert args[1] == "sess-123"
-        assert args[2] == "SESSION:sess-123|ACTION:sentiment_analysis|OUTCOME:success|TOPIC:sentiment"
+        # No verified owner in the context, so the caller's session_id is never put in the entry text (#16968).
+        assert args[2] == "ACTION:sentiment_analysis|OUTCOME:success|TOPIC:sentiment"
         assert kwargs.get("topic") == "sentiment"
 
     @pytest.mark.asyncio
