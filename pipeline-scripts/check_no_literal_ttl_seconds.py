@@ -139,11 +139,7 @@ def count_ttl_call_sites(path: Path) -> int:
         if method_name in TTL_METHODS_INDEX_1 and len(node.args) >= 2:
             count += 1
         elif method_name in SET_TTL_KWARG_METHODS:
-            count += sum(
-                1
-                for kw in node.keywords
-                if kw.arg == CACHE_SET_TTL_KWARG or kw.arg in SET_TTL_KWARGS
-            )
+            count += sum(1 for kw in node.keywords if kw.arg == CACHE_SET_TTL_KWARG or kw.arg in SET_TTL_KWARGS)
             ex_index = SET_TTL_EX_POSITIONAL_INDEX.get(method_name)
             if ex_index is not None and len(node.args) > ex_index:
                 count += 1
@@ -185,11 +181,7 @@ def check_file(path: Path) -> list[str]:
             elif method_name in SET_TTL_KWARG_METHODS:
                 for kw in node.keywords:
                     # Cache.set(key, value, ttl=N) — this repo's own wrapper kwarg
-                    if (
-                        method_name == "set"
-                        and kw.arg == CACHE_SET_TTL_KWARG
-                        and _is_literal_number(kw.value)
-                    ):
+                    if method_name == "set" and kw.arg == CACHE_SET_TTL_KWARG and _is_literal_number(kw.value):
                         violations.append(
                             f"{path}:{node.lineno}: literal ttl={_ttl_repr(kw.value)} "
                             f"in .set() — use a named constant from "
@@ -207,11 +199,7 @@ def check_file(path: Path) -> list[str]:
                 # redis-py native `ex` passed positionally: set(key, value, 3600)
                 # / getex(key, 3600) is the same TTL literal as ex=3600.
                 ex_index = SET_TTL_EX_POSITIONAL_INDEX.get(method_name)
-                if (
-                    ex_index is not None
-                    and len(node.args) > ex_index
-                    and _is_literal_number(node.args[ex_index])
-                ):
+                if ex_index is not None and len(node.args) > ex_index and _is_literal_number(node.args[ex_index]):
                     violations.append(
                         f"{path}:{node.lineno}: literal TTL "
                         f"{_ttl_repr(node.args[ex_index])} in .{func.attr}() "
@@ -238,10 +226,10 @@ def main(argv: list[str]) -> int:
         all_violations.extend(check_file(path))
 
     if all_violations:
-        print("no-literal-ttl-seconds: literal TTL values found (use named constants):\n")
+        print("no-literal-ttl-seconds: literal TTL values found (use named constants):\n")  # noqa: print
         for v in all_violations:
-            print(f"  {v}")
-        print(
+            print(f"  {v}")  # noqa: print
+        print(  # noqa: print
             "\nFix: replace the literal with the appropriate constant from "
             "autobot_shared.ssot_constants:\n"
             "  from autobot_shared.ssot_constants import TTL_1_HOUR\n"

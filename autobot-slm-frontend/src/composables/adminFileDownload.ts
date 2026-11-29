@@ -11,7 +11,7 @@
  * bytes as a Blob from the response to the saved file; the kit's `saveBlob` does the save.
  */
 
-import { HttpError, saveBlob } from '@autobot/ui'
+import { HttpError, httpErrorFrom, saveBlob } from '@autobot/ui'
 import { createAutobotBackendClient } from '@/composables/useAutobotApi'
 
 const client = createAutobotBackendClient()
@@ -20,7 +20,8 @@ const client = createAutobotBackendClient()
 export async function downloadAdminFile(path: string, filename: string): Promise<void> {
   const response = await client.rawRequest('/files/raw', { method: 'GET', params: { path } })
   if (!response.ok) {
-    throw new HttpError(response.status, response.statusText || undefined)
+    // The kit's shared reader: the backend's JSON `detail`, else statusText for a non-JSON or empty body (#21141).
+    throw await httpErrorFrom(response)
   }
   saveBlob(await response.blob(), filename)
 }

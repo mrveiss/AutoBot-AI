@@ -31,7 +31,7 @@ REGISTRY_GLOB = "env_registry*.py"
 #: AUTOBOT_* aliases the census extracts from ssot*.py (re-measured after the merge); pinned with no margin.
 MIN_ALIASES_EXTRACTED = 458  # live 458 with AUTOBOT_SSH_PORT (#22391)
 #: Source files read (re-measured after the merge); pinned with no margin by the reach-floor gate.
-MIN_FILES_READ = 57  # live 57 on this head (#22391)
+MIN_FILES_READ = 57  # live 57 on main 2026-11-29 (#22517)
 
 
 def _sources(root: Path, pattern: str) -> list[Path]:

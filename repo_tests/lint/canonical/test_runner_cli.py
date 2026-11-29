@@ -6,7 +6,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
 from repo_tests._paths import repo_root
 
 REPO_ROOT = repo_root()

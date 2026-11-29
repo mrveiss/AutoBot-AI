@@ -13,6 +13,8 @@ The epoch is a random token, not a counter, so an eviction of the key under ``al
 revalidate an old entry (see ``autobot_shared.membership_epoch.new_epoch_token``).
 """
 
+import hashlib
+
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.membership_epoch import (  # noqa: F401 -- the scoped membership counter lives beside this one
     MembershipEpochBumpError,
@@ -79,3 +81,36 @@ async def read_acl_epoch() -> str | None:
     except Exception as exc:
         logger.warning("KB access-control epoch unreadable; RAG caches are skipped: %s", exc)
         return None
+
+
+async def trusted_acl_epoch() -> str | None:
+    """The epoch a cache may be keyed on, or ``None`` when no cache may be read or written (#20958, #18073).
+
+    ``None`` means the epoch is unreadable, or a KB write's epoch bump failed in this process and has not
+    yet succeeded -- an entry cannot then be shown to predate a revocation. The one gate shared by every
+    ACL-epoch-keyed cache (``services.rag_visibility.cache_scope``, the essential story). The check is
+    per-process: another worker whose bump failed keeps serving the previous epoch until its TTL.
+    """
+    from knowledge.retrieval_invalidation import invalidation_pending  # it imports this module
+
+    if await invalidation_pending():
+        return None
+    return await read_acl_epoch()
+
+
+def principal_scope_key(principal, epoch: str) -> str:
+    """The cache partition of *principal* at ACL *epoch*: one key for every cache tier (#16664, #18073).
+
+    Two principals share a partition only when user, org, groups and authentication all match -- every
+    field the visibility rule reads; the epoch makes a revocation orphan every earlier partition.
+    ``SYSTEM_SCOPE`` has its own readable key, and a root read never shares a partition with a scoped one.
+    """
+    from knowledge.search_filters import SYSTEM_SCOPE  # search_filters must not be imported at module load here
+
+    if principal is SYSTEM_SCOPE:
+        return f"system|{epoch}"
+    raw = f"{principal.user_id}|{principal.company_id or ''}|{','.join(sorted(principal.group_ids))}|{epoch}"
+    raw += f"|auth={int(bool(principal.is_authenticated))}"
+    if principal.is_superadmin:  # a root read never shares a partition with a scoped one (#19860)
+        raw += "|root"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]

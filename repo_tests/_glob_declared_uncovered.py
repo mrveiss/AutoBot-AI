@@ -245,14 +245,6 @@ GLOB_DECLARED_UNCOVERED: dict[str, tuple[set[str], str]] = {
         },
         "CI metadata tree; covering it runs twelve shards on almost every pull request (#15900)",
     ),
-    ".github/workflows/*.yml": (
-        {
-            "repo_tests/comment_line_number_citations_test.py",
-            "repo_tests/python_version_declaration_drift_test.py",
-            "repo_tests/workflow_rc_capture_test.py",
-        },
-        "CI metadata tree; covering it runs twelve shards on almost every pull request (#15900)",
-    ),
     # `autobot-frontend/src/*.{js,ts,vue}` and `autobot-frontend/src/i18n/locales/*.json`
     # DRAINED (#17885), the same way #17174 drained the SLM locales below: the
     # frontend file-size ratchet needs `autobot-frontend/src/**` in
@@ -317,6 +309,27 @@ GLOB_RUN_BY_A_DEDICATED_WORKFLOW: dict[str, tuple[set[str], str, str]] = {
         "the guard reads only workflow YAML and repo_tests imports; actionlint.yml fires on every "
         "workflow change, and covering `.github/workflows/**` in the python filter would run the "
         "twelve-shard suite on each one (#21713; #22195 adds the pipefail-grep guard over run blocks)",
+    ),
+    # #20825: the dispatch guards read every workflow and satellite filter through `_pr_dispatch`, which holds the
+    # only literal of each glob; actionlint.yml fires on both trees and runs the guards that read them.
+    ".github/workflows/*.yml": (
+        {
+            "repo_tests/_pr_dispatch.py",
+            "repo_tests/comment_line_number_citations_test.py",
+            "repo_tests/python_version_declaration_drift_test.py",
+            "repo_tests/workflow_rc_capture_test.py",
+        },
+        ".github/workflows/actionlint.yml",
+        "the dispatch-only guards and the three workflow-tree guards read only workflow YAML and repo files; "
+        "actionlint.yml fires on every workflow change, "
+        "and covering `.github/workflows/**` in the python filter would run the twelve-shard suite on each one "
+        "(#20825)",
+    ),
+    ".github/filters/*.yml": (
+        {"repo_tests/_pr_dispatch.py"},
+        ".github/workflows/actionlint.yml",
+        "the dispatch contract guard reads only the satellite filter files; actionlint.yml fires on them, "
+        "and covering `.github/filters/**` in the python filter would run the twelve-shard suite on each edit (#20825)",
     ),
     "scripts/*.sh": (
         {"repo_tests/test_pr_issue_validation_14241.py"},
