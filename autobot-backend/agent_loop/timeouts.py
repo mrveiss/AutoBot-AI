@@ -67,14 +67,20 @@ class _IterationScope:
         self._remaining: float | None = None
         self.closed = False
 
-    def pause(self) -> None:
+    def pause(self) -> bool:
+        """Count a human wait; False when the scope already exited (a late child wait has nothing to pause)."""
+        if self.closed:
+            return False
         if self._waiting == 0:
             when = self._scope.when()
             self._remaining = None if when is None else max(when - asyncio.get_running_loop().time(), 0.0)
             self._scope.reschedule(None)
         self._waiting += 1
+        return True
 
-    def resume(self) -> None:
+    def resume(self, counted: bool = True) -> None:
+        if not counted:  # pause() skipped this wait, so there is nothing to decrement
+            return
         self._waiting -= 1
         if self.closed:  # the scope already exited; a late child wait has no deadline left to restore
             return
@@ -97,11 +103,11 @@ def pauses_iteration_budget(fn: Callable[..., Awaitable[T]]) -> Callable[..., Aw
         scope = _iteration_scope.get()
         if scope is None:
             return await fn(*args, **kwargs)
-        scope.pause()
+        counted = scope.pause()
         try:
             return await fn(*args, **kwargs)
         finally:
-            scope.resume()
+            scope.resume(counted)
 
     return wrapper
 

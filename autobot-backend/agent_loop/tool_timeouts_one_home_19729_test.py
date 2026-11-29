@@ -253,6 +253,33 @@ async def test_a_human_wait_outliving_its_iteration_scope_resumes_without_error(
     assert await child == "answered"
 
 
+@pytest.mark.asyncio
+async def test_a_human_wait_starting_after_its_iteration_scope_closed_completes_without_error() -> None:
+    """An orphaned child can START a human wait after the scope exited; pause must not reschedule it."""
+    import asyncio
+
+    from agent_loop import timeouts
+
+    release = asyncio.Event()
+
+    @timeouts.pauses_iteration_budget
+    async def late_wait() -> str:
+        await release.wait()
+        return "answered"
+
+    async def iteration() -> asyncio.Task:
+        async def orphan() -> str:
+            await asyncio.sleep(0.05)  # starts its wait only after the iteration scope has exited
+            return await late_wait()
+
+        return asyncio.ensure_future(orphan())
+
+    child = await timeouts.bounded_iteration(iteration(), _tiny_config(iteration_timeout_ms=1000))
+    await asyncio.sleep(0.1)
+    release.set()
+    assert await child == "answered"
+
+
 def test_the_approval_gate_and_ask_human_both_pause_the_iteration_budget() -> None:
     from agent_loop.loop import AgentLoop
 
