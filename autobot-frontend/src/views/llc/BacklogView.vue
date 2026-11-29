@@ -311,13 +311,18 @@ function openBulkAssign() {
 function onBulkAssigned() {
   selectedIds.value = new Set()
   showBulkAssign.value = false
-  fetchBacklog()
+  refreshList()
+}
+
+// A refresh whose outcome decides the "created, but the list did not refresh" warning (#21792).
+async function refreshList() {
+  createdRefreshFailed.value = !(await fetchBacklog())
 }
 
 // Server-side filter, so a change is a refetch rather than a recompute.
 watch(projectFilterId, () => {
   selectedIds.value = new Set()
-  fetchBacklog()
+  refreshList()
 })
 
 // Another company has other projects, sprints and items: nothing chosen for the last one may carry over (#20930).

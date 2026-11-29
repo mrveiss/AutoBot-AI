@@ -99,4 +99,15 @@ describe('useBacklogItems fetch failure', () => {
     expect(await fetchBacklog()).toBe(false)
     expect(items.value).toEqual([])
   })
+
+  it('clears the rows when a failed request is for another project than the one loaded (#21792)', async () => {
+    get.mockReset().mockResolvedValueOnce({ items: [row('a')] }).mockRejectedValueOnce(new Error('down'))
+    const project = ref('')
+    const { items, fetchBacklog } = useBacklogItems(ref('co1'), project)
+    await fetchBacklog()
+
+    project.value = 'proj-b'
+    expect(await fetchBacklog()).toBe(false)
+    expect(items.value).toEqual([])
+  })
 })

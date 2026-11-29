@@ -190,4 +190,26 @@ describe('BacklogView project filter (#17680)', () => {
     await flushPromises()
     expect(wrapper.text()).not.toContain(en.llc.backlog.createdRefreshFailed)
   })
+
+  it('clears the created-but-not-refreshed warning on a later successful refresh by filter or bulk assign (#21792)', async () => {
+    const wrapper = await mountView()
+    const vm = wrapper.vm as unknown as BacklogVm & { onBulkAssigned(): void }
+    const failBacklog = () =>
+      get.mockImplementation((url?: string) =>
+        url?.includes('/backlog') ? Promise.reject(new Error('down')) : routeGet(url),
+      )
+    for (const refresh of [
+      () => { vm.projectFilterId = 'proj-1' },
+      () => vm.onBulkAssigned(),
+    ]) {
+      failBacklog()
+      wrapper.findComponent({ name: 'BacklogCreateModal' }).vm.$emit('created', { id: 'wi-new' })
+      await flushPromises()
+      expect(wrapper.text()).toContain(en.llc.backlog.createdRefreshFailed)
+      get.mockImplementation(routeGet)
+      refresh()
+      await flushPromises()
+      expect(wrapper.text()).not.toContain(en.llc.backlog.createdRefreshFailed)
+    }
+  })
 })
