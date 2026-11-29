@@ -69,6 +69,9 @@ def test_package_reexports_the_public_surface():
 _REPO = pathlib.Path(__file__).resolve().parents[2]
 _SHARED = _REPO / "autobot_shared" / "user_management"
 _SERVICES = ("autobot-backend", "autobot-slm-backend")
+# Instrument floor: each service currently has 15 modules with a shared counterpart
+# (30 total). Below this the guard is scanning nothing and would pass vacuously.
+_MIN_SCANNED_PER_SERVICE = 15
 
 
 def _shared_counterpart(rel: pathlib.Path) -> pathlib.Path:
@@ -101,19 +104,34 @@ def fork_violations(rel: pathlib.Path, source: str, shared_source: str) -> list:
     ]
 
 
+def _services_with_counterpart(svc: str) -> list:
+    """Service modules under ``svc`` that have a shared counterpart to compare."""
+    root = _REPO / svc / "user_management"
+    return [
+        p
+        for p in sorted(root.rglob("*.py"))
+        if p.name not in ("__init__.py", "conftest.py")
+        and not p.name.endswith("_test.py")
+        and _shared_counterpart(p.relative_to(root)).is_file()
+    ]
+
+
 def _service_fork_violations() -> list:
     found = []
     for svc in _SERVICES:
         root = _REPO / svc / "user_management"
-        for path in sorted(root.rglob("*.py")):
+        for path in _services_with_counterpart(svc):
             rel = path.relative_to(root)
-            shared = _shared_counterpart(rel)
-            if path.name in ("__init__.py", "conftest.py") or path.name.endswith("_test.py"):
-                continue
-            if shared.is_file():
-                src = path.read_text(encoding="utf-8")
-                found += [f"{svc}/{v}" for v in fork_violations(rel, src, shared.read_text(encoding="utf-8"))]
+            shared = _shared_counterpart(rel).read_text(encoding="utf-8")
+            found += [f"{svc}/{v}" for v in fork_violations(rel, path.read_text(encoding="utf-8"), shared)]
     return found
+
+
+@pytest.mark.parametrize("svc", _SERVICES)
+def test_fork_guard_scan_is_not_vacuous(svc):
+    """A missing or empty user_management dir would make rglob scan nothing and pass."""
+    seen = len(_services_with_counterpart(svc))
+    assert seen >= _MIN_SCANNED_PER_SERVICE, f"{svc}: scanned {seen}, floor {_MIN_SCANNED_PER_SERVICE}"
 
 
 def test_service_user_management_does_not_fork_shared_modules():
