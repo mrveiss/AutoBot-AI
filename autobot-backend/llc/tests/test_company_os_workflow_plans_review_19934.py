@@ -75,9 +75,11 @@ async def test_revision_zero_is_a_404_not_the_latest(ctx):
     assert (await admin.get(f"{PREFIX}/intake/revisions/0")).status_code == 404
 
 
-async def _move_one_number_to_s1(admin):
+async def _move_one_number_to_s1(admin, breakdown=BREAKDOWN, policies=None):
     await admin.put(f"{PREFIX}/intake/one-number", json=ONE)
-    assert (await admin.put(f"{PREFIX}/intake/steps/s2/breakdown", json=BREAKDOWN)).status_code == 200
+    assert (await admin.put(f"{PREFIX}/intake/steps/s2/breakdown", json=breakdown)).status_code == 200
+    if policies:
+        assert (await admin.put(f"{PREFIX}/intake/approval-policies", json=policies)).status_code == 200
     return await admin.put(f"{PREFIX}/intake/one-number", json={**ONE, "step_key": "s1"})
 
 
@@ -89,7 +91,19 @@ async def test_moving_the_one_number_removes_the_old_steps_sub_steps(ctx):
     assert moved.status_code == 200
     body = (await admin.get(f"{PREFIX}/intake")).json()
     assert body["one_number"]["step_key"] == "s1" and body["sub_steps"] == []
-    assert all(c["sub_step_key"] is None for c in body["edge_cases"])
+
+
+async def test_a_move_clears_the_edge_case_and_policy_pointing_at_a_removed_sub_step(ctx):
+    """#19995 AC2: what pointed at a removed sub-step keeps its place but loses the pointer."""
+    admin, _, _ = ctx
+    await _measure(admin)
+    case = dict(BREAKDOWN["edge_cases"][0], sub_step_key="p1")
+    policies = {"policies": [{"key": "gate-1", "sub_step_keys": ["p2"]}]}
+    moved = await _move_one_number_to_s1(admin, {**BREAKDOWN, "edge_cases": [case]}, policies)
+    assert moved.status_code == 200
+    body = (await admin.get(f"{PREFIX}/intake")).json()
+    assert [(c["key"], c["sub_step_key"]) for c in body["edge_cases"]] == [("e1", None)]
+    assert [p["sub_step_keys"] for p in body["approval_policies"]] == [[]]
 
 
 async def test_edge_case_keys_are_unique_across_steps(ctx):

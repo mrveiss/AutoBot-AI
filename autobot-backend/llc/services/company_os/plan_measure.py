@@ -20,6 +20,7 @@ from llc.services.authz import NotAuthorisedError, membership_role, require_comp
 from llc.services.goal import GoalService
 
 from .errors import CompanyOsConflict, CompanyOsNotFound
+from .plan_map import trim_policies_to_sub_steps
 from .plan_types import (
     CompanyWorkflowPlan,
     Direction,
@@ -124,11 +125,8 @@ def _drop_moved_breakdown(plan: CompanyWorkflowPlan, new_step_key: str) -> None:
         c.model_copy(update={"sub_step_key": None}) if c.sub_step_key and c.sub_step_key not in kept else c
         for c in plan.edge_cases
     ]
-    plan.approval_policies = [
-        p.model_copy(update={"sub_step_keys": [k for k in p.sub_step_keys if k in kept]})
-        for p in plan.approval_policies
-    ]
-    plan.by_hand_acknowledged_at = None  # an acknowledgement covers the breakdown it was given for
+    trim_policies_to_sub_steps(plan)
+    # The By Hand acknowledgement covers the breakdown it was given for; save_plan(clears_approval=True) clears it.
 
 
 async def set_one_number(
