@@ -191,7 +191,7 @@ interface RoutineRun {
   created_at: string
 }
 
-// #20507: the list rows carry can_run / title / adapter_type, which the picker marks and disambiguates by.
+// #20507/#22580: `id` is re-keyed to `org_node_id` on load (the assignee keyspace): option value, :key, labels agree.
 type Agent = LabelledAgent
 
 const routines = ref<Routine[]>([])
@@ -260,7 +260,8 @@ async function loadRoutines() {
 async function loadAgents() {
   if (!props.companyId) return
   try {
-    agents.value = await api.get<Agent[]>(`/api/llc/agents?company_id=${props.companyId}`)
+    const rows = await api.get<(Agent & { org_node_id: string })[]>(`/api/llc/agents?company_id=${props.companyId}`)
+    agents.value = rows.map((a) => ({ ...a, id: a.org_node_id }))
   } catch (err) {
     logger.error('Failed to load agents', err)
   }
@@ -303,8 +304,7 @@ function buildPayload() {
   const payload: Record<string, unknown> = {
     name: f.name,
     description: f.description || null,
-    // Exactly ONE of cron_schedule / schedule_spec (the server refuses both):
-    // a cron spec is today's payload, calendar/once go as schedule_spec alone.
+    // Exactly ONE of cron_schedule / schedule_spec (the server refuses both); cron is today's payload.
     ...schedulePayload(f.schedule),
     assignee_agent_id: f.assignee_agent_id || null,
     produces: f.produces,
