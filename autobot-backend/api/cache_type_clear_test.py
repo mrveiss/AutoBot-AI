@@ -93,3 +93,100 @@ def test_the_route_requires_an_admin_and_an_authenticated_user():
     route = next(r for r in cache_management.router.routes if r.path == "/clear/{cache_type}")
     deps = {d.call for d in route.dependant.dependencies}
     assert {check_admin_permission, get_current_user} <= deps
+
+
+def test_a_failed_l2_clear_is_a_503_and_an_audited_failure_never_a_success(monkeypatch):
+    class _Cache:
+        async def clear_all(self):
+            raise ConnectionError("redis down")
+
+    monkeypatch.setattr("llm_shared.cache.get_llm_cache", lambda: _Cache())
+    with pytest.raises(HTTPException) as raised:
+        _clear("llm")
+    assert raised.value.status_code == 503
+    assert (_AUDITED[-1]["result"], _AUDITED[-1]["resource"]) == ("failure", "backend-cache:llm")
+
+
+def _llm_cache_with_redis(monkeypatch, client):
+    from llm_shared import cache as llm_cache
+
+    async def get_client(database):
+        return client
+
+    monkeypatch.setattr(llm_cache, "get_async_redis_client", get_client)
+    return llm_cache.LLMResponseCache(memory_cache_max_size=2, redis_ttl=1)
+
+
+def test_clear_l2_raises_when_redis_fails_and_when_it_is_unavailable(monkeypatch):
+    class _Broken:
+        def scan_iter(self, match):
+            raise ConnectionError("redis down")
+
+    with pytest.raises(ConnectionError):
+        asyncio.run(_llm_cache_with_redis(monkeypatch, _Broken()).clear_l2())
+    with pytest.raises(RuntimeError):
+        asyncio.run(_llm_cache_with_redis(monkeypatch, None).clear_l2())
+
+
+def test_clear_l2_returns_the_deleted_count_and_zero_for_an_empty_cache(monkeypatch):
+    class _Redis:
+        def __init__(self, keys):
+            self.keys = keys
+
+        async def scan_iter(self, match):
+            for key in self.keys:
+                yield key
+
+        async def delete(self, *keys):
+            return len(keys)
+
+    assert asyncio.run(_llm_cache_with_redis(monkeypatch, _Redis(["a", "b"])).clear_l2()) == 2
+    assert asyncio.run(_llm_cache_with_redis(monkeypatch, _Redis([])).clear_l2()) == 0
+
+
+def test_the_config_clear_states_that_it_covers_the_serving_process_only():
+    message = _clear("config")["message"]
+    assert "serving API process only" in message and "#22488" in message
+    assert cache_type_clear.clear_message("llm") == "Cleared llm cache"
+
+
+def test_stats_report_the_real_llm_cache_state(monkeypatch):
+    class _Cache:
+        def get_stats(self):
+            return {"size": 4, "max_size": 100, "hit_rate": 0.5}
+
+    monkeypatch.setattr("llm_shared.cache.get_llm_cache", lambda: _Cache())
+    assert cache_type_clear.llm_cache_status() == {"active": True, "l1_size": 4, "l1_max_size": 100, "hit_rate": 0.5}
+
+    def broken():
+        raise RuntimeError("no cache")
+
+    monkeypatch.setattr("llm_shared.cache.get_llm_cache", broken)
+    assert cache_type_clear.llm_cache_status() == {"active": False}
+
+
+def _warmup(monkeypatch, outcomes):
+    async def warm(data_type, force_refresh=False):
+        return outcomes[data_type]
+
+    monkeypatch.setattr(cache_management, "_warm_data_type", warm)
+    return asyncio.run(cache_management.warmup_caches())
+
+
+def test_warmup_reports_what_was_really_warmed_and_never_simulates(monkeypatch):
+    ok = {"templates": True, "system_status": False, "project_status": True}
+    response = _warmup(monkeypatch, ok)
+    assert response["status"] == "partial"
+    assert {w["cache_type"]: w["status"] for w in response["warmed_caches"]} == {
+        "templates": "warmed",
+        "system_status": "failed",
+        "project_status": "warmed",
+    }
+    assert "simulated" not in str(response)
+    assert _warmup(monkeypatch, dict.fromkeys(ok, True))["status"] == "success"
+
+
+def test_warmup_where_nothing_warmed_is_a_503(monkeypatch):
+    with pytest.raises(HTTPException) as raised:
+        _warmup(monkeypatch, {"templates": False, "system_status": False, "project_status": False})
+    assert raised.value.status_code == 503

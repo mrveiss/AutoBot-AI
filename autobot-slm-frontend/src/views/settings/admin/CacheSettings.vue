@@ -161,10 +161,14 @@ async function warmupCaches(): Promise<void> {
   error.value = null
 
   try {
-    await api.warmupCache()
-    success.value = t('settings.admin.cacheSettings.warmupCompleted')
+    const result = await api.warmupCache()
+    if (result.status === 'success') {
+      success.value = t('settings.admin.cacheSettings.warmupCompleted')
+      setTimeout(() => { success.value = null }, 3000)
+    } else {
+      error.value = result.message
+    }
     await fetchCacheStats()
-    setTimeout(() => { success.value = null }, 3000)
   } catch (e) {
     error.value = e instanceof Error ? e.message : t('settings.admin.cacheSettings.failedToWarmUpCaches')
   } finally {

@@ -653,8 +653,8 @@ export function useAutobotApi() {
     return client.post<{ cleared: Record<string, number> }>(`/cache/clear/${encodeURIComponent(cacheType)}`)
   }
 
-  async function warmupCache(): Promise<{ status: string }> {
-    const response = await client.post<{ status: string }>('/cache/warmup')
+  async function warmupCache(): Promise<{ status: string; message: string }> {
+    const response = await client.post<{ status: string; message: string }>('/cache/warmup')
     return response
   }
 

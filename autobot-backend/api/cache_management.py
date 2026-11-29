@@ -20,7 +20,7 @@ from api.cache_redis_databases import (
     redis_databases,
     save_config,
 )
-from api.cache_type_clear import clear_type_and_audit
+from api.cache_type_clear import clear_message, clear_type_and_audit, llm_cache_status
 from api.schemas_system import (
     CacheClearAllResponse,
     CacheClearTypeResponse,
@@ -73,12 +73,14 @@ def _process_data_type_stats_results(data_types: List[str], stats_results: list)
 )
 async def get_cache_stats():
     """Get comprehensive cache statistics from all Redis databases."""
+    llm_cache = llm_cache_status()
     stats = {
         "redis_databases": {},
         "total_redis_keys": 0,
         "backend_caches": {
             "config_cache_active": True,
-            "llm_cache_active": False,
+            "llm_cache_active": llm_cache["active"],
+            "llm_cache": llm_cache,
         },
     }
 
@@ -149,7 +151,7 @@ async def clear_cache_type(
     cleared = await clear_type_and_audit(cache_type, current_user.get("username", "unknown"))
     return {
         "status": "success",
-        "message": f"Cleared {cache_type} cache",
+        "message": clear_message(cache_type),
         "cache_type": cache_type,
         "cleared": cleared,
     }
@@ -204,6 +206,9 @@ async def get_cache_config():
     return {"status": "success", "config": default_config, "source": "default"}
 
 
+_WARMUP_TYPES = ("templates", "system_status", "project_status")
+
+
 @router.post("/warmup", response_model=CacheWarmupResponse)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -211,19 +216,20 @@ async def get_cache_config():
     error_code_prefix="CACHE_MANAGEMENT",
 )
 async def warmup_caches():
-    """Warm up commonly used caches."""
-    logger.info("Cache warmup requested")
-    warmed_caches = [
-        {
-            "cache_type": "settings",
-            "status": "simulated",
-            "message": "Settings cache warmup simulated",
-        }
-    ]
+    """Warm the caches that have a real warming strategy (the ones ``POST /cache/warm`` warms).
+
+    Each entry reports whether that cache was actually populated; nothing is simulated (#19801).
+    """
+    outcomes = await asyncio.gather(*[_warm_data_type(dt) for dt in _WARMUP_TYPES])
+    warmed = [{"cache_type": dt, "status": "warmed" if ok else "failed"} for dt, ok in zip(_WARMUP_TYPES, outcomes)]
+    failed = [w["cache_type"] for w in warmed if w["status"] == "failed"]
+    if len(failed) == len(warmed):
+        raise HTTPException(status_code=503, detail=f"Cache warmup failed for: {', '.join(failed)}")
+    status = "partial" if failed else "success"
     return {
-        "status": "success",
-        "message": "Cache warmup completed",
-        "warmed_caches": warmed_caches,
+        "status": status,
+        "message": f"Warmed {len(warmed) - len(failed)} of {len(warmed)} caches",
+        "warmed_caches": warmed,
     }
 
 

@@ -41751,7 +41751,7 @@ export interface paths {
         put?: never;
         /**
          * Clear Cache Type
-         * @description Clear specific backend cache type.
+         * @description Clear one backend cache type through its canonical cache; the response says what was cleared (#19801).
          */
         post: operations["clear_cache_type_api_cache_clear__cache_type__post"];
         delete?: never;
@@ -41795,7 +41795,9 @@ export interface paths {
         put?: never;
         /**
          * Warmup Caches
-         * @description Warm up commonly used caches.
+         * @description Warm the caches that have a real warming strategy (the ones ``POST /cache/warm`` warms).
+         *
+         *     Each entry reports whether that cache was actually populated; nothing is simulated (#19801).
          */
         post: operations["warmup_caches_api_cache_warmup_post"];
         delete?: never;

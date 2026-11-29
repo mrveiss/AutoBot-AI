@@ -34,7 +34,13 @@ async def _clear_llm() -> Dict[str, int]:
     """Clear the LLM response cache, both the in-process L1 and the Redis L2 entries."""
     from llm_shared.cache import get_llm_cache
 
-    return await get_llm_cache().clear_all()
+    try:
+        return await get_llm_cache().clear_all()
+    except Exception as exc:
+        logger.error("LLM cache clear failed: %s", exc)
+        raise HTTPException(
+            status_code=503, detail="LLM cache was not fully cleared: the Redis L2 clear failed"
+        ) from exc
 
 
 async def _clear_config() -> Dict[str, int]:
@@ -51,6 +57,28 @@ _CLEARERS: Dict[str, Callable[[], Awaitable[Dict[str, int]]]] = {
     "llm": _clear_llm,
     "config": _clear_config,
 }
+
+
+_SCOPE_NOTES = {
+    "config": " (serving API process only; other backend processes keep their cached config, see #22488)",
+}
+
+
+def clear_message(cache_type: str) -> str:
+    """Response text for a completed clear, stating the scope where it is narrower than the name suggests."""
+    return f"Cleared {cache_type} cache{_SCOPE_NOTES.get(cache_type, '')}"
+
+
+def llm_cache_status() -> Dict[str, object]:
+    """Real state of the LLM response cache for ``GET /cache/stats``: whether it is usable and its L1 occupancy."""
+    from llm_shared.cache import get_llm_cache
+
+    try:
+        stats = get_llm_cache().get_stats()
+    except Exception as exc:
+        logger.warning("LLM cache status unavailable: %s", exc)
+        return {"active": False}
+    return {"active": True, "l1_size": stats["size"], "l1_max_size": stats["max_size"], "hit_rate": stats["hit_rate"]}
 
 
 def clearable_cache_types() -> list:
