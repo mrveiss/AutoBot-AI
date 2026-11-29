@@ -274,9 +274,29 @@ class TestTaskIdAndDrainScope:
             hung.append(asyncio.ensure_future(asyncio.sleep(60)))
             raise RuntimeError("original")
 
-        with patch.object(analytics_tasks, "WORKER_LOOP_SHUTDOWN_TIMEOUT", 0.05):
+        with patch.object(analytics_tasks, "ANALYTICS_DRAIN_TIMEOUT", 0.05):
             with caplog.at_level("WARNING"):
                 with pytest.raises(RuntimeError, match="original"):
                     await asyncio.wait_for(analytics_tasks._drain_after(work()), timeout=5)
         assert hung[0].cancelled()
-        assert any("timed out" in r.getMessage() and "original" in r.getMessage() for r in caplog.records)
+        msgs = [r.getMessage() for r in caplog.records if "timed out" in r.getMessage()]
+        assert any("RuntimeError('original')" in m for m in msgs)
+
+    @pytest.mark.asyncio
+    async def test_drain_timeout_on_success_logs_no_error_in_flight(self, caplog):
+        import asyncio
+
+        from tasks import analytics_tasks
+
+        hung = []
+
+        async def work():
+            hung.append(asyncio.ensure_future(asyncio.sleep(60)))
+            return "ok"
+
+        with patch.object(analytics_tasks, "ANALYTICS_DRAIN_TIMEOUT", 0.05):
+            with caplog.at_level("WARNING"):
+                assert await asyncio.wait_for(analytics_tasks._drain_after(work()), timeout=5) == "ok"
+        assert hung[0].cancelled()
+        msgs = [r.getMessage() for r in caplog.records if "timed out" in r.getMessage()]
+        assert msgs and all("no error in flight" in m and "original error" not in m for m in msgs)
