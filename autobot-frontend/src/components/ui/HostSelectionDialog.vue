@@ -192,7 +192,6 @@ import { useFocusTrap, useFocusRestore, useInitialFocus, useBodyScrollLock, Base
 
 const logger = createLogger('HostSelectionDialog');
 const { t } = useI18n();
-
 // Types
 interface InfrastructureHost {
   id: string;

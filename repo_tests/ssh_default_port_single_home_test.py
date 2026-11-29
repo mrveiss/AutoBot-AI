@@ -69,8 +69,8 @@ def _scanned(root: Path) -> list[str]:
 REACH = declare(
     "ssh-default-port-single-home-scan",
     discover=_scanned,
-    growth=2000,
     skips=0,
+    roots=("autobot-backend", "autobot-slm-backend", "autobot_shared", "autobot-frontend/src"),
     what="tracked source files scanned for a literal SSH-port fallback (#22391)",
 )
 
