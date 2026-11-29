@@ -253,7 +253,7 @@ onMounted(async () => {
               <div class="w-full border-t border-autobot-border-strong"></div>
             </div>
             <div class="relative flex justify-center text-sm">
-              <span class="px-3 bg-autobot-bg-primary text-autobot-text-tertiary">{{ $t('loginView.orContinueWith') }}</span>
+              <span class="px-3 bg-autobot-bg-secondary text-autobot-text-tertiary">{{ $t('loginView.orContinueWith') }}</span>
             </div>
           </div>
 
