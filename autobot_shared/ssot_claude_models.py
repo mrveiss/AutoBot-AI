@@ -64,6 +64,8 @@ LEGACY_CLAUDE_KEYS: dict[str, str] = {
     "claude-sonnet-4": CLAUDE_SONNET,
     "claude-haiku-4": CLAUDE_HAIKU,
     "claude-opus-4-cross": f"{CLAUDE_OPUS}-cross",
+    # A stored Fable 5.1 keeps its context window, thinking and params under the current Fable (#22309).
+    "claude-fable-5-1": CLAUDE_FABLE,
 }
 
 #: Substring -> price-row model for the earlier generations, ahead of the current-tier rows in the cost tracker's
@@ -158,7 +160,13 @@ def current_claude_model(value: str | None) -> str | None:
     legacy = legacy_claude_model(resolved)
     if legacy is not None:
         return legacy
-    match = _LEGACY_ID_RE.match(_normalise_claude_id(resolved))
+    bare = _normalise_claude_id(resolved)
+    legacy = legacy_claude_model(
+        bare
+    )  # dated / cloud spellings of a legacy name (``global.anthropic.claude-fable-5-1``)
+    if legacy is not None:
+        return legacy
+    match = _LEGACY_ID_RE.match(bare)
     if match:
         return CLAUDE_TIER_MODELS[match.group("tier_a") or match.group("tier_b")]
     return resolved
