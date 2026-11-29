@@ -293,3 +293,27 @@ async def test_gate_failure_loads_nothing_then_retries_without_a_restart(store, 
     await eventually(lambda: manager.get_load_report()["completed"], deadline=6.0)
     assert "gate_old_a" in PluginRegistry().get_all_plugins(), "loaded once the database answered"
     await manager.shutdown()
+
+
+def _ship(base, shipped):
+    (base / "core-plugins.manifest.json").write_text(json.dumps(shipped), encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_a_stray_under_the_core_root_is_not_bundled(store, audit, plugin_root, monkeypatch):
+    """#21962: only a directory the shipped list names is enabled by default under the core root."""
+    base, names = plugin_root
+    core = base / "core-plugins"
+    core.mkdir()
+    monkeypatch.syspath_prepend(str(core))
+    _add_plugin(core, names, "gate_shipped")
+    _add_plugin(core, names, "gate_stray")
+    _ship(base, ["gate_shipped"])
+    await store.touch_start()
+    await store.write_baseline([], None)  # an installed base: no first-start grandfathering of the stray
+    manager = PluginManager([core], enable_gate=peg.DatabaseEnableGate(store, core_roots=[core]))
+    await manager.startup()
+    assert await store.enabled_names() == {"gate_shipped"}
+    assert manager.get_gated_plugins() == ["gate_stray"]
+    assert "gate_stray" not in sys.modules
+    await manager.shutdown()
