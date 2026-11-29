@@ -74,7 +74,7 @@ jobs:
       - name: "Copy tests run against real clusters, none skipped (#22266)"
         run: |
           test "$(id -u)" != 0
-          expected="$(python -m pytest repo_tests/slm_postgres_copy_20639_test.py --collect-only -q -p no:cacheprovider \
+          expected="$(python -m pytest repo_tests/slm_postgres_copy_20639_test.py --collect-only -qq -p no:cacheprovider \
             | grep -c '::')"
           python -m pytest repo_tests/slm_postgres_copy_20639_test.py -rs -p no:cacheprovider \
             --junitxml="${RUNNER_TEMP}/slm-postgres-copy.xml"
