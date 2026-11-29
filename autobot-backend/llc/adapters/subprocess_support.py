@@ -368,30 +368,33 @@ def probe_pid(pid: int) -> AdapterRunStatus:
         return AdapterRunStatus(status=LLCRunStatus.FAILED, error=str(exc))
 
 
+def _warn_identity_mismatch(log_name: str, run_id: str, pid: int, expected: float, actual: float | None) -> None:
+    """Log the ONE warning for a run whose PID now carries a different identity stamp (#21069)."""
+    _logger.warning(
+        "%s: run_id %s settled FAILED: PID %d identity mismatch (expected=%r actual=%r); not signalling it",
+        log_name,
+        run_id,
+        pid,
+        expected,
+        actual,
+    )
+
+
 def probe_pid_identity(
     pid: int,
     expected_create_time: float | None,
     log_name: str = "probe_pid_identity",
     run_id: str = "",
 ) -> AdapterRunStatus:
-    """Like :func:`probe_pid`, but a PID reused by a different process reports FAILED.
+    """Like :func:`probe_pid`, but a PID reused by a different process reports FAILED (#21069).
 
-    *expected_create_time* is the run's own psutil-recorded start time
-    (PR#16284 review). A pid that is alive but under a DIFFERENT identity is
-    not this run — the run is over, but how it ended is unknown, so it is
-    FAILED with :data:`IDENTITY_MISMATCH_REASON` (#21069), never a success.
-    An adapter that can read the run's own output may settle it from a
-    recorded ``result`` event (see :func:`is_identity_mismatch`).
-    ``None`` (an old state file, predating this field) can't be verified
-    either way, so it falls back to the plain liveness probe.
+    A live pid under a DIFFERENT identity than *expected_create_time* is not this run; how it
+    ended is unknown, so FAILED with :data:`IDENTITY_MISMATCH_REASON` (see :func:`is_identity_mismatch`).
+    ``None`` (an old state file) can't be verified, so it falls back to the plain probe.
 
-    Rule (#22555): never signal a process whose identity is unverified -- a
-    mismatch may be another process reusing the PID, so stop a process only
-    on a verified identity stamp. This probe only reports; signalling is
-    gated by :func:`_identity_verified` inside :func:`terminate_pid`. A
-    drifted-stamp process of ours cannot be told apart from PID reuse, which
-    is why a mismatch is never signalled. A mismatch logs ONE warning naming
-    *log_name*, *run_id*, the PID and both stamps.
+    Rule (#22555): never signal a process whose identity is unverified -- a drifted-stamp
+    process of ours cannot be told apart from PID reuse. This probe only reports; signalling is
+    gated by :func:`_identity_verified` in :func:`terminate_pid`. A mismatch logs ONE warning.
     """
     if expected_create_time is None:
         return probe_pid(pid)
@@ -403,14 +406,7 @@ def probe_pid_identity(
         _logger.warning("probe_pid_identity: could not verify PID %d, falling back to plain probe: %s", pid, exc)
         return probe_pid(pid)
     if actual != expected_create_time:
-        _logger.warning(
-            "%s: run_id %s settled FAILED: PID %d identity mismatch (expected=%r actual=%r); not signalling it",
-            log_name,
-            run_id,
-            pid,
-            expected_create_time,
-            actual,
-        )
+        _warn_identity_mismatch(log_name, run_id, pid, expected_create_time, actual)
         return AdapterRunStatus(status=LLCRunStatus.FAILED, exit_code=1, error=IDENTITY_MISMATCH_REASON)
     return AdapterRunStatus(status=LLCRunStatus.RUNNING)
 
@@ -517,19 +513,11 @@ async def terminate_pid(
 ) -> bool:
     """Send SIGTERM to *pid*'s process group, poll for exit, then SIGKILL (GH#13097).
 
-    Never signals without first confirming *pid* is still the process
-    recorded at spawn (PR#16284 review): *expected_create_time* must match
-    ``psutil.Process(pid).create_time()`` exactly, re-checked before the
-    eventual SIGKILL too. ``None`` (nothing recorded, e.g. an old state file)
-    can never be verified, so it always means probe only, no signal.
-    ``pid <= 1`` is refused outright regardless of identity.
-
-    Rule (#22555): never signal a process whose identity is unverified -- a
-    mismatch may be another process reusing the PID, so stop only on a
-    verified identity stamp (:func:`_identity_verified`, checked before
-    SIGTERM and again before SIGKILL). A drifted-stamp process of ours
-    cannot be told apart from PID reuse, which is why a mismatch is never
-    signalled.
+    Rule (#22555): never signal a process whose identity is unverified -- a drifted-stamp
+    process of ours cannot be told apart from PID reuse. *expected_create_time* must match
+    ``psutil.Process(pid).create_time()`` exactly (:func:`_identity_verified`), checked before
+    SIGTERM and again before SIGKILL (PR#16284 review). ``None`` (nothing recorded) can never
+    be verified, so it means no signal. ``pid <= 1`` is refused regardless of identity.
 
     Kills the whole group only when *pid* leads it — see
     :func:`_process_group_id`. Returns ``True`` when no signal was sent (the

@@ -411,13 +411,8 @@ class ClaudeCodeAdapter(SubprocessLifecycleAdapter):
         if base.status != LLCRunStatus.COMPLETED:
             return base
 
-        state = self._load_state(
-            self._state_path(
-                agent_config.get("adapter_config", {}).get("output_dir", _DEFAULT_OUTPUT_DIR),
-                run_id,
-            ),
-            agent_config.get("adapter_config", {}).get("output_dir", _DEFAULT_OUTPUT_DIR),
-        )
+        output_dir = agent_config.get("adapter_config", {}).get("output_dir", _DEFAULT_OUTPUT_DIR)
+        state = self._load_state(self._state_path(output_dir, run_id), output_dir)
         output_file: Optional[str] = state.get("output_file") if state else None
         if not output_file:
             return base
