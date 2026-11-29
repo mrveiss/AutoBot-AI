@@ -27,6 +27,7 @@ from knowledge.fact_aggregate import invalidate_fact_rows
 logger = get_logger(__name__)
 
 #: ``kb:stats`` field counting vector deletes that failed (a stale-vector risk an operator can read).
+FACT_NOT_FOUND = "Fact not found"  # delete_fact message when the fact is absent; callers compare against this
 VECTOR_DELETE_FAILURES_STAT = "vector_delete_failures"
 
 _VECTOR_FAILED = "Vector delete failed; the fact was not deleted and can be retried"
@@ -85,7 +86,7 @@ class FactDeleteMixin:
         try:
             current = await self._read_fact_for_write(fact_id)
             if current is None:
-                return {"status": "error", "message": "Fact not found"}
+                return {"status": "error", "message": FACT_NOT_FOUND}
             if (failed := await self._vector_delete_or_none(fact_id)) is not None:
                 return failed  # nothing changed: no invalidation
         except Exception as e:
@@ -98,7 +99,7 @@ class FactDeleteMixin:
         decoded, metadata = current
         try:
             if not await self._delete_row_and_projections(fact_id, decoded.get("content", ""), metadata):
-                return {"status": "error", "message": "Fact not found"}
+                return {"status": "error", "message": FACT_NOT_FOUND}
             if not skip_bm25_refresh:
                 self._schedule_bm25_refresh()
             logger.info("Deleted fact %s", fact_id)

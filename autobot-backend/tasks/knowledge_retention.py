@@ -20,6 +20,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config as ssot_config
 from autobot_shared.worker_loop import run_in_worker_loop
 from celery_app import celery_app
+from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_stream import is_fact_key, is_retention_exempt, retention_exemption_rules
 from services.audit.audit import AuditCategory
 from tasks.retention_audit import emit_deletion_audit
@@ -78,7 +79,7 @@ async def _delete_expired_fact(kb, fact_id: str, age_days: int, retention_days: 
         )
         logger.debug("Deleted KB fact %s (age=%dd)", fact_id, age_days)
         return "deleted"
-    if result.get("message") == "Fact not found":
+    if result.get("message") == FACT_NOT_FOUND:
         return "skipped"
     logger.warning("KB retention could not delete fact %s: %s", fact_id, result.get("message"))
     return "error"
