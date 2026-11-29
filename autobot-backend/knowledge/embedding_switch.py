@@ -9,7 +9,8 @@
   claim lapses -- a new start, or a cancel, recovers from it. The state hash itself has NO TTL: it is
   the last-run record and stays until the next start replaces it. Every write after the start is
   owner-conditional (``_SET_IF_OWNER_LUA``), so a hash that vanished (eviction, flush) is never
-  recreated ownerless -- it stays absent and reads ``idle`` (#20023). Each attempt writes a NEW collection
+  recreated ownerless -- it stays absent and reads ``idle`` while no claim is held, ``orphaned`` while one is
+  (#20023, #21017). Each attempt writes a NEW collection
   (``<base>__<model>__<attempt>``), so switching A→B→A never reopens an abandoned A collection.
 - **Build:** every fact from the system of record (``fact_store.iter_facts``, PostgreSQL) is
   re-embedded with the TARGET model into the new collection, stamped with its provenance. Search and
@@ -65,6 +66,8 @@ SWITCH_REPLAY_ROUNDS = env_int_clamped("AUTOBOT_EMBEDDING_SWITCH_REPLAY_ROUNDS",
 _FAILED_IDS_SHOWN = 50
 #: While building, and while settling after cutover, every write is noted for replay.
 _ACTIVE = ("building", "settling")
+#: The claim is held but the state record is gone: possibly still running, never idle (#21017).
+ORPHANED = "orphaned"
 #: Set the cancel flag only while the build is still before cutover; 0 once it is settling or done.
 _CANCEL_IF_BUILDING_LUA = """
 if redis.call('HGET', KEYS[1], 'state') == 'building' then
@@ -136,15 +139,20 @@ async def _redis():
 
 
 async def switch_status() -> Dict[str, Any]:
-    """The current or last switch; an active one whose heartbeat lock expired reads ``stale``."""
+    """The current or last switch; an active one whose heartbeat lock expired reads ``stale``.
+
+    A claim held with no state record at all reads ``orphaned`` (#21017), never ``idle``: a build
+    may still be running, so a caller must not start a second one or assume nothing is running.
+    """
     client = await _redis()
     status: Dict[str, Any] = dict((await client.hgetall(STATE_KEY)) or {}) if client is not None else {}
     for key in ("done", "total", "failed", "previous_vectors"):
         if key in status:
             status[key] = int(status[key])
     status["failed_ids"] = json.loads(status.get("failed_ids", "[]"))
+    recorded = "state" in status
     status.setdefault("state", "idle")
-    if status["state"] not in _ACTIVE or client is None:
+    if client is None or (recorded and status["state"] not in _ACTIVE):
         return status
     try:
         holder = await lock.holder()
@@ -153,9 +161,12 @@ async def switch_status() -> Dict[str, Any]:
         logger.warning("embedding switch status: the claim registry is not available: %s", exc)
         status["lock_unknown"] = True
         return status
-    if holder is None:
+    if holder is None and recorded:
         status["state"] = "stale"
         status["reason"] = "the build stopped heartbeating; its worker is presumed gone"
+    elif holder is not None and not recorded:
+        status["state"] = ORPHANED
+        status["reason"] = "a switch claim is held but its state record is missing; it clears when the claim lapses"
     return status
 
 
@@ -213,7 +224,7 @@ async def start_switch(kb, model: str, actor: str = "unknown") -> Dict[str, Any]
 
 
 async def request_switch_cancel(actor: str = "unknown") -> str:
-    """Cancel a running build at its next batch, or force-close a stale one; ``none`` when idle."""
+    """Cancel a running build at its next batch, or force-close a stale one; ``none`` when idle, ``orphaned`` (nothing changed) when the claim has no record."""
     status = await switch_status()
     if status["state"] == "stale":
         # the stale record's owner, so a run that started since the read is neither overwritten nor unclaimed
@@ -225,6 +236,8 @@ async def request_switch_cancel(actor: str = "unknown") -> str:
         )
         _audit(actor, "switch_force_close", status.get("model"), status.get("collection"))
         return "force_closed"
+    if status["state"] == ORPHANED:
+        return ORPHANED  # the claim is another owner's: it lapses on its TTL or its run ends; never cleared here
     if status["state"] not in _ACTIVE:
         return "none"
     if not await (await _redis()).eval(_CANCEL_IF_BUILDING_LUA, 1, STATE_KEY):
