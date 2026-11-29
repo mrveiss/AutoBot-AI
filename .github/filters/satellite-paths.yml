@@ -288,6 +288,10 @@ stylelint-tokens:
   - 'autobot-slm-frontend/.stylelintrc.json'
   - 'libs/autobot-ui/.stylelintrc.json'
   - '.github/workflows/stylelint-tokens.yml'
+  # A stylelint or postcss bump changes what the whole-tree gate accepts (#17567).
+  - 'autobot-frontend/package.json'
+  - 'autobot-slm-frontend/package.json'
+  - 'libs/autobot-ui/package.json'
 test-durations:
   - '.github/workflows/test-durations.yml'
   - '.github/actions/setup-python-suite/action.yml'
