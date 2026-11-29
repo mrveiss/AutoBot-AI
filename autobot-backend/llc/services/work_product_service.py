@@ -10,8 +10,9 @@ from typing import List, Optional, Sequence
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..models.enums import WorkProductType
+from ..models.enums import ActivityEventType, WorkProductType
 from ..models.work_product import LLCWorkProduct
+from .actor import audit, resolve_actor
 from .base import LLCServiceBase
 
 
@@ -30,7 +31,10 @@ class WorkProductService(LLCServiceBase):
         storage_path: Optional[str] = None,
         url: Optional[str] = None,
         heartbeat_run_id: Optional[str] = None,
+        actor_user_id: Optional[str] = None,
+        actor_agent_id: Optional[str] = None,
     ) -> LLCWorkProduct:
+        """Create a work product and audit it under its actor (none: the system's act, #20101)."""
         product = LLCWorkProduct(
             id=uuid.uuid4(),
             company_id=uuid.UUID(company_id),
@@ -44,6 +48,19 @@ class WorkProductService(LLCServiceBase):
         )
         session.add(product)
         await session.flush()
+        actor = resolve_actor(actor_agent_id, actor_user_id)
+        await audit(
+            self.activity_log,
+            session,
+            company_id=company_id,
+            actor_type=actor.type,
+            actor_id=actor.id,
+            event_type=ActivityEventType.WORK_PRODUCT_CREATED,
+            entity_type="llc_work_product",
+            entity_id=str(product.id),
+            after={"work_item_id": work_item_id, "type": type.value, "title": title},
+            metadata=actor.metadata(),
+        )
         return product
 
     async def list_by_work_item(

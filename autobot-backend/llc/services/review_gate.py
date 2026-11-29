@@ -16,8 +16,9 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..models.enums import WorkItemType
+from ..models.enums import ActivityEventType, WorkItemType
 from ..models.review_gate import LLCReviewGatePolicy
+from .actor import audit, resolve_actor
 from .authz import GRANTING_ROLES, membership_role
 from .base import LLCServiceBase
 
@@ -45,6 +46,30 @@ class ReviewGatePolicyConflictError(Exception):
 class ReviewGatePolicyService(LLCServiceBase):
     """CRUD + query service for llc_review_gate_policies."""
 
+    async def _audit(
+        self,
+        session: AsyncSession,
+        policy: LLCReviewGatePolicy,
+        event: ActivityEventType,
+        actor_user_id: Optional[str],
+        actor_agent_id: Optional[str],
+        after: dict,
+    ) -> None:
+        """Audit a policy change in the caller's transaction (#20101)."""
+        actor = resolve_actor(actor_agent_id, actor_user_id)
+        await audit(
+            self.activity_log,
+            session,
+            company_id=str(policy.company_id),
+            actor_type=actor.type,
+            actor_id=actor.id,
+            event_type=event,
+            entity_type="llc_review_gate_policy",
+            entity_id=str(policy.id),
+            after={"item_type": policy.item_type.value, **after},
+            metadata=actor.metadata(),
+        )
+
     async def create_policy(
         self,
         session: AsyncSession,
@@ -54,6 +79,8 @@ class ReviewGatePolicyService(LLCServiceBase):
         requires_human_review: bool = False,
         reviewer_role: Optional[str] = None,
         requires_cross_vendor_review: bool = False,
+        actor_user_id: Optional[str] = None,
+        actor_agent_id: Optional[str] = None,
     ) -> LLCReviewGatePolicy:
         """Create a review gate policy. Raises ReviewGatePolicyConflictError on duplicate."""
         policy = LLCReviewGatePolicy(
@@ -72,6 +99,9 @@ class ReviewGatePolicyService(LLCServiceBase):
             raise ReviewGatePolicyConflictError(
                 f"Policy already exists for company {company_id} / item_type {item_type.value}"
             )
+        after = {"requires_human_review": requires_human_review, "reviewer_role": reviewer_role}
+        event = ActivityEventType.REVIEW_GATE_POLICY_CREATED
+        await self._audit(session, policy, event, actor_user_id, actor_agent_id, after)
         return policy
 
     async def get_policy(
@@ -119,6 +149,8 @@ class ReviewGatePolicyService(LLCServiceBase):
         requires_human_review: Optional[bool] = None,
         reviewer_role: Optional[str] = None,
         requires_cross_vendor_review: Optional[bool] = None,
+        actor_user_id: Optional[str] = None,
+        actor_agent_id: Optional[str] = None,
     ) -> LLCReviewGatePolicy:
         """Update mutable fields. Raises ReviewGatePolicyNotFoundError if missing."""
         policy = await self.get_policy_by_id(session, policy_id)
@@ -131,14 +163,25 @@ class ReviewGatePolicyService(LLCServiceBase):
         if requires_cross_vendor_review is not None:
             policy.requires_cross_vendor_review = requires_cross_vendor_review
         await session.flush()
+        after = {
+            "requires_human_review": policy.requires_human_review,
+            "reviewer_role": policy.reviewer_role,
+            "requires_cross_vendor_review": policy.requires_cross_vendor_review,
+        }
+        event = ActivityEventType.REVIEW_GATE_POLICY_UPDATED
+        await self._audit(session, policy, event, actor_user_id, actor_agent_id, after)
         return policy
 
     async def delete_policy(
         self,
         session: AsyncSession,
         policy_id: str,
+        *,
+        actor_user_id: Optional[str] = None,
+        actor_agent_id: Optional[str] = None,
     ) -> bool:
         """Delete a policy. Returns True if deleted, False if not found."""
+        policy = await self.get_policy_by_id(session, policy_id)
         result = await session.execute(
             delete(LLCReviewGatePolicy)
             .where(LLCReviewGatePolicy.id == uuid.UUID(policy_id))
@@ -146,12 +189,18 @@ class ReviewGatePolicyService(LLCServiceBase):
         )
         deleted = result.scalar_one_or_none()
         await session.flush()
+        if deleted is not None and policy is not None:
+            event = ActivityEventType.REVIEW_GATE_POLICY_DELETED
+            await self._audit(session, policy, event, actor_user_id, actor_agent_id, {})
         return deleted is not None
 
     async def seed_defaults(
         self,
         session: AsyncSession,
         company_id: str,
+        *,
+        actor_user_id: Optional[str] = None,
+        actor_agent_id: Optional[str] = None,
     ) -> list[LLCReviewGatePolicy]:
         """Install default review gate policies for a new company.
 
@@ -179,6 +228,11 @@ class ReviewGatePolicyService(LLCServiceBase):
             created.append(policy)
         if created:
             await session.flush()
+        for policy in created:
+            after = {"requires_human_review": policy.requires_human_review, "seeded": True}
+            await self._audit(
+                session, policy, ActivityEventType.REVIEW_GATE_POLICY_CREATED, actor_user_id, actor_agent_id, after
+            )
         return created
 
     async def requires_review(

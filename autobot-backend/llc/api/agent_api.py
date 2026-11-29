@@ -320,6 +320,7 @@ async def upload_work_product(body: WorkProduct, request: Request) -> Dict[str, 
                 storage_path=body.storage_path,
                 url=body.url,
                 heartbeat_run_id=body.heartbeat_run_id,
+                actor_agent_id=agent_id,
             )
     return {"artifact_id": str(product.id), "recorded": True}
 

@@ -14,6 +14,11 @@ import pytest
 from llc.services.api_key import ApiKeyService, _hash_key
 
 
+def _quiet_log() -> MagicMock:
+    """An activity log that accepts every row: these tests drive a mocked session, not the audit table (#20101)."""
+    return MagicMock(record=AsyncMock())
+
+
 def _make_key_record(revoked: bool = False) -> MagicMock:
     record = MagicMock()
     record.id = uuid.uuid4()
@@ -39,7 +44,7 @@ def _make_session(scalar=None) -> AsyncMock:
 @pytest.mark.asyncio
 async def test_issue_key_returns_plaintext() -> None:
     session = _make_session()
-    svc = ApiKeyService()
+    svc = ApiKeyService(activity_log=_quiet_log())
     record, plaintext = await svc.issue_key(session, "agent-001", "co-001", "mykey")
     assert plaintext.startswith("llc_")
     assert len(plaintext) > 10
@@ -48,7 +53,7 @@ async def test_issue_key_returns_plaintext() -> None:
 @pytest.mark.asyncio
 async def test_issue_key_stores_hash() -> None:
     session = _make_session()
-    svc = ApiKeyService()
+    svc = ApiKeyService(activity_log=_quiet_log())
     record, plaintext = await svc.issue_key(session, "agent-001", "co-001", "mykey")
     session.add.assert_called_once()
     added = session.add.call_args[0][0]
@@ -58,7 +63,7 @@ async def test_issue_key_stores_hash() -> None:
 @pytest.mark.asyncio
 async def test_revoke_key_not_found_raises() -> None:
     session = _make_session(scalar=None)
-    svc = ApiKeyService()
+    svc = ApiKeyService(activity_log=_quiet_log())
     with pytest.raises(KeyError):
         await svc.revoke_key(session, "agent-001", uuid.uuid4())
 
@@ -67,7 +72,7 @@ async def test_revoke_key_not_found_raises() -> None:
 async def test_validate_key_valid() -> None:
     record = _make_key_record()
     session = _make_session(scalar=record)
-    svc = ApiKeyService()
+    svc = ApiKeyService(activity_log=_quiet_log())
     result = await svc.validate_key(session, "llc_sometoken")
     assert result is record
 
@@ -75,7 +80,7 @@ async def test_validate_key_valid() -> None:
 @pytest.mark.asyncio
 async def test_validate_key_revoked_returns_none() -> None:
     session = _make_session(scalar=None)  # DB returns None for revoked key
-    svc = ApiKeyService()
+    svc = ApiKeyService(activity_log=_quiet_log())
     result = await svc.validate_key(session, "llc_sometoken")
     assert result is None
 
@@ -94,7 +99,7 @@ def test_hash_key_different_for_different_keys() -> None:
 async def test_issue_key_sets_expires_at() -> None:
     # GH#9623: ephemeral run-scoped keys carry a TTL backstop.
     session = _make_session()
-    svc = ApiKeyService()
+    svc = ApiKeyService(activity_log=_quiet_log())
     exp = datetime(2030, 1, 1, tzinfo=timezone.utc)
     await svc.issue_key(session, "agent-001", "co-001", "ephemeral", expires_at=exp)
     added = session.add.call_args[0][0]
@@ -105,7 +110,7 @@ async def test_issue_key_sets_expires_at() -> None:
 async def test_issue_key_defaults_no_expiry() -> None:
     # GH#9623: long-lived keys still default to no expiry (NULL).
     session = _make_session()
-    svc = ApiKeyService()
+    svc = ApiKeyService(activity_log=_quiet_log())
     await svc.issue_key(session, "agent-001", "co-001", "longlived")
     added = session.add.call_args[0][0]
     assert added.expires_at is None

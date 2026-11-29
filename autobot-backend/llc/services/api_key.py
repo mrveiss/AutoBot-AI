@@ -15,7 +15,9 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from llc.models.api_key import LLCApiKey
+from llc.models.enums import ActivityEventType
 
+from .actor import audit, resolve_actor
 from .base import LLCServiceBase
 
 logger = logging.getLogger(__name__)
@@ -37,11 +39,15 @@ class ApiKeyService(LLCServiceBase):
         company_id: str,
         name: str,
         expires_at: Optional[datetime] = None,
+        *,
+        actor_user_id: Optional[str] = None,
+        actor_agent_id: Optional[str] = None,
     ) -> Tuple[LLCApiKey, str]:
         """Create a new API key. Returns (record, plaintext). Plaintext shown once.
 
         ``expires_at`` (optional) sets a TTL backstop — after it passes the key
         is rejected by :meth:`validate_key` even if never explicitly revoked.
+        The issue is audited under the acting user or agent (none: the system's act, #20101).
         """
         raw = _KEY_PREFIX + secrets.token_urlsafe(48)
         record = LLCApiKey(
@@ -54,9 +60,37 @@ class ApiKeyService(LLCServiceBase):
             created_at=datetime.now(timezone.utc),
         )
         session.add(record)
+        await self._audit(
+            session, record, ActivityEventType.API_KEY_ISSUED, actor_user_id, actor_agent_id, after={"name": name}
+        )
         await session.commit()
         await session.refresh(record)
         return record, raw
+
+    async def _audit(
+        self,
+        session: AsyncSession,
+        record: LLCApiKey,
+        event: ActivityEventType,
+        actor_user_id: Optional[str],
+        actor_agent_id: Optional[str],
+        *,
+        after: dict,
+    ) -> None:
+        """Audit an issue or revoke in the caller's transaction; the key itself is never recorded."""
+        actor = resolve_actor(actor_agent_id, actor_user_id)
+        await audit(
+            self.activity_log,
+            session,
+            company_id=record.company_id,
+            actor_type=actor.type,
+            actor_id=actor.id,
+            event_type=event,
+            entity_type="llc_api_key",
+            entity_id=str(record.id),
+            after={**after, "agent_id": record.agent_id},
+            metadata=actor.metadata(),
+        )
 
     async def revoke_key(
         self,
@@ -65,6 +99,8 @@ class ApiKeyService(LLCServiceBase):
         key_id: uuid.UUID,
         *,
         company_id: Optional[str] = None,
+        actor_user_id: Optional[str] = None,
+        actor_agent_id: Optional[str] = None,
     ) -> None:
         """Revoke a key (sets revoked_at). Raises KeyError if not found or not owned.
 
@@ -85,6 +121,14 @@ class ApiKeyService(LLCServiceBase):
         if record is None:
             raise KeyError(f"API key {key_id} not found for agent {agent_id}")
         record.revoked_at = datetime.now(timezone.utc)
+        await self._audit(
+            session,
+            record,
+            ActivityEventType.API_KEY_REVOKED,
+            actor_user_id,
+            actor_agent_id,
+            after={"revoked_at": record.revoked_at.isoformat()},
+        )
         await session.commit()
 
     async def validate_key(
