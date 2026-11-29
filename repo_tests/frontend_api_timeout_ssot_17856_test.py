@@ -24,6 +24,9 @@ import re
 import pytest
 from repo_tests._paths import repo_root
 
+# What this guard reads, declared for scoping (#22586): only the frontend trees.
+SUBJECTS = ("frontend",)
+
 _ROOT = repo_root()
 _SSOT_TS = _ROOT / "autobot-frontend" / "src" / "config" / "ssot-config.ts"
 _APP_CONFIG = _ROOT / "autobot-frontend" / "src" / "config" / "AppConfig.js"

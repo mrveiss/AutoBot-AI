@@ -80,7 +80,8 @@ def base_commit(root: Path) -> str:
             # its base. A complete, plausible, wrong answer, so refuse instead of reading it.
             raise BaseUnavailable(
                 f"a workflow_dispatch run has no merge ref, so HEAD^1 is not the base. {BASE_SHA_ENV} must name the "
-                "pull request's merge base (ci.yml passes inputs.base_sha); refusing rather than reporting 'nothing rose'."
+                "pull request's merge base (ci.yml passes inputs.base_sha); "
+                "refusing rather than reporting 'nothing rose'."
             )
         out = _git(root, "rev-parse", "--verify", "--quiet", "HEAD^1")
         if out.returncode != 0:
