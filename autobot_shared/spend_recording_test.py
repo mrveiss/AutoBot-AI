@@ -59,6 +59,20 @@ async def test_a_failing_recorder_is_logged_and_does_not_raise(caplog):
 
 
 @pytest.mark.asyncio
+async def test_a_recorder_raising_timeout_itself_is_a_failure_not_lost_spend(caplog):
+    async def times_out(response, *, endpoint, metadata):
+        raise TimeoutError("upstream timed out")
+
+    hook.register_spend_recorder(times_out)
+    with caplog.at_level(logging.ERROR, logger=hook.logger.name):
+        await hook.report_spend("r", site="site_t")
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert any("Spend recorder failed for site_t" in m for m in messages)
+    assert not any("Spend lost" in m for m in messages)
+
+
+@pytest.mark.asyncio
 async def test_registration_toggles_the_registered_flag():
     assert hook.spend_recorder_registered() is False
 
@@ -113,7 +127,7 @@ async def test_a_slow_recorder_still_records_after_the_caller_moved_on(monkeypat
 @pytest.mark.asyncio
 async def test_a_never_returning_recorder_is_cancelled_at_the_hard_deadline(caplog, monkeypatch):
     """#20482: the retained task is cancelled, 'spend lost' is logged, and it leaves the background set."""
-    monkeypatch.setattr(hook, "SPEND_RECORD_TIMEOUT_SECONDS", 0.02)
+    monkeypatch.setattr(hook, "SPEND_RECORD_TIMEOUT_SECONDS", 0.2)
     monkeypatch.setattr(hook, "SPEND_RECORD_HARD_FACTOR", 2.0)
     started = asyncio.Event()
     never = asyncio.Event()

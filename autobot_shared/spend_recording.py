@@ -102,13 +102,16 @@ async def _record(recorder: SpendRecorder, response: Any, site: str, metadata: D
     """Run the recorder under a hard deadline; a failure or expiry is logged, never raised."""
     hard_deadline = SPEND_RECORD_TIMEOUT_SECONDS * SPEND_RECORD_HARD_FACTOR
     try:
-        async with asyncio.timeout(hard_deadline):
+        async with asyncio.timeout(hard_deadline) as deadline:
             await recorder(response, endpoint=site, metadata=metadata)
     except TimeoutError:
-        logger.error(
-            "Spend lost for %s: the recorder did not finish within %.1fs and was cancelled (#20482)",
-            site,
-            hard_deadline,
-        )
+        if deadline.expired():
+            logger.error(
+                "Spend lost for %s: the recorder did not finish within %.1fs and was cancelled (#20482)",
+                site,
+                hard_deadline,
+            )
+        else:
+            logger.exception("Spend recorder failed for %s; the call's result is returned unrecorded", site)
     except Exception:
         logger.exception("Spend recorder failed for %s; the call's result is returned unrecorded", site)
