@@ -18,7 +18,12 @@
 
     <div v-if="errorKey" class="text-error" role="alert">{{ $t(errorKey) }}</div>
     <p class="sr-only" role="status" aria-live="polite" data-test="restore-status">{{ statusMessage }}</p>
-    <p v-if="reloadFailed" class="text-autobot-text-secondary" data-test="restore-reload-failed">{{ statusMessage }}</p>
+    <div v-if="reloadFailed" class="flex items-center gap-3">
+      <p class="text-autobot-text-secondary m-0" data-test="restore-reload-failed">{{ statusMessage }}</p>
+      <button type="button" class="px-3 py-1" data-test="reload-history" :disabled="loading" @click="reloadHistory">
+        {{ $t('workflow.versions.reloadHistory') }}
+      </button>
+    </div>
     <LoadingSpinner v-if="loading" size="sm" :label="$t('workflow.versions.loading')" />
     <EmptyState
       v-else-if="workflowId && !errorKey && !reloadFailed && versions.length === 0"
@@ -161,6 +166,12 @@ async function announceRestore(id: string, created: number): Promise<void> {
   reset()
   reloadFailed.value = true
   statusMessage.value = t('workflow.versions.restoredReloadFailed', { version: created })
+}
+
+async function reloadHistory(): Promise<void> {
+  if (!(await loadVersions(workflowId.value))) return
+  reloadFailed.value = false
+  statusMessage.value = ''
 }
 
 async function restore(version: number): Promise<void> {

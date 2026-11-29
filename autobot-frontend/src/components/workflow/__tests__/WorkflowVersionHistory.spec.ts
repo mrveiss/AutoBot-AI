@@ -128,6 +128,38 @@ describe('WorkflowVersionHistory', () => {
     expect(w.text()).not.toContain(en.workflow.versions.errors.generic)
   })
 
+  async function restoreWithFailedReload() {
+    mockCall.mockResolvedValue(LIST)
+    confirm.mockResolvedValue(true)
+    const w = await mountPanel()
+    mockCall
+      .mockResolvedValueOnce({ new_version: 3, restored_from: 2 })
+      .mockRejectedValueOnce(new HttpError(500, '', null))
+    await w.findAll('button').find((b) => b.text() === 'Restore')!.trigger('click')
+    await flushPromises()
+    return w
+  }
+
+  it('reloads the history from the retry button after a failed refresh', async () => {
+    const w = await restoreWithFailedReload()
+    mockCall.mockResolvedValueOnce(LIST)
+    await w.find('[data-test="reload-history"]').trigger('click')
+    await flushPromises()
+    expect(w.findAll('li[data-test="version-row"]')).toHaveLength(2)
+    expect(w.find('[data-test="restore-reload-failed"]').exists()).toBe(false)
+    expect(w.find('[data-test="reload-history"]').exists()).toBe(false)
+  })
+
+  it('keeps the reload-failed message when the retry fails too', async () => {
+    const w = await restoreWithFailedReload()
+    mockCall.mockRejectedValueOnce(new HttpError(500, '', null))
+    await w.find('[data-test="reload-history"]').trigger('click')
+    await flushPromises()
+    const msg = en.workflow.versions.restoredReloadFailed.replace('{version}', '3')
+    expect(w.find('[data-test="restore-reload-failed"]').text()).toBe(msg)
+    expect(w.find('[data-test="reload-history"]').exists()).toBe(true)
+  })
+
   it('announces a successful restore in a polite live region', async () => {
     mockCall.mockResolvedValue(LIST)
     confirm.mockResolvedValue(true)
