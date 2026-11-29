@@ -194,7 +194,7 @@ async def _create_and_commit(
     A failure in any step is rolled back by the route, so no committed-but-unreported row.
     KB collections appear on their first write, so creating a company makes none (#19725).
     """
-    org = await svc.create(body)
+    org = await svc.create(body, actor_user_id=user_id)
     await membership_svc.add_member(svc.session, str(org.id), user_id, MembershipRole.OWNER)
     read = _to_read(org)
     await svc.session.commit()

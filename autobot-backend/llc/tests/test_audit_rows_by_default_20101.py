@@ -15,6 +15,7 @@ proves the configuration that does not occur (#15931).
 from __future__ import annotations
 
 import uuid
+from decimal import Decimal
 from typing import AsyncIterator
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -25,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from llc.models.activity import LLCActivityLog
 from llc.models.api_key import LLCApiKey
+from llc.models.company import CompanyCreate
 from llc.models.enums import RoutineProduces, WorkItemRelationType, WorkItemType, WorkProductType
 from llc.models.goal import GoalLevel
 from llc.models.label import LLCLabel
@@ -33,6 +35,8 @@ from llc.models.secret import LLCSecret
 from llc.services.actor import ActivityRecordError
 from llc.services.api_key import ApiKeyService
 from llc.services.backlog import BacklogService
+from llc.services.budget import BudgetService, limit_snapshot
+from llc.services.company import CompanyService
 from llc.services.goal import GoalService
 from llc.services.handoff import HandoffService
 from llc.services.label_service import LLCLabelService
@@ -411,3 +415,60 @@ async def test_reordering_the_backlog_writes_a_row_naming_the_user(session):  # 
     row = await _only(session, "backlog.reordered")
     assert (result["updated"], row.entity_type, str(row.actor_user_id)) == (1, "llc_backlog", USER)
     assert row.after_state["ordered_ids"] == [str(item.id)]
+
+
+async def test_creating_a_company_writes_a_row_naming_the_user(session):  # noqa: ANN001
+    org = await CompanyService(session).create(CompanyCreate(name="Acme", slug="acme"), actor_user_id=USER)
+    await session.commit()
+    (row,) = [r for r in await _rows(session) if r.action == "company.created"]
+    assert (row.entity_id, row.actor_type, str(row.actor_user_id), str(row.company_id)) == (
+        org.id,
+        "user",
+        USER,
+        str(org.id),
+    )
+
+
+async def test_a_failed_audit_write_fails_the_company_create(session):  # noqa: ANN001
+    service = CompanyService(session)
+    service.activity_log.record = AsyncMock(side_effect=RuntimeError("audit store down"))
+    with pytest.raises(ActivityRecordError, match="audit store down"):
+        await service.create(CompanyCreate(name="Acme", slug="acme"), actor_user_id=USER)
+    await session.rollback()
+    assert (await session.execute(sa.text("SELECT count(*) FROM organizations"))).scalar_one() == 0
+
+
+async def test_provisioning_a_budget_writes_a_row_naming_the_user(session):  # noqa: ANN001
+    company = str(uuid.uuid4())
+    row, created = await BudgetService().provision_budget(session, "agent-a", company, actor_user_id=USER)
+    await session.commit()
+    (log,) = [r for r in await _rows(session) if r.action == "budget.provisioned"]
+    assert created and (log.entity_id, log.actor_type, str(log.actor_user_id)) == (row.id, "user", USER)
+
+
+async def test_a_budget_provisioned_by_the_hire_path_is_the_systems_act(session):  # noqa: ANN001
+    await BudgetService().provision_budget(session, "agent-a", str(uuid.uuid4()))
+    await session.commit()
+    (log,) = [r for r in await _rows(session) if r.action == "budget.provisioned"]
+    assert (log.actor_type, log.actor_user_id) == ("system", None)
+
+
+async def test_changing_a_budget_limit_writes_a_row_with_before_and_after(session):  # noqa: ANN001
+    company = str(uuid.uuid4())
+    service = BudgetService()
+    row, _ = await service.provision_budget(session, "agent-a", company, Decimal("10"))
+    before = limit_snapshot(row)
+    row.budget_limit = Decimal("25")
+    await service.audit_limit_update(session, row, before, USER)
+    await session.commit()
+    (log,) = [r for r in await _rows(session) if r.action == "budget.limit_updated"]
+    assert str(log.actor_user_id) == USER
+    assert Decimal(log.before_state["budget_limit"]) == Decimal("10")
+    assert Decimal(log.after_state["budget_limit"]) == Decimal("25")
+
+
+async def test_a_failed_audit_write_fails_the_budget_provision(session):  # noqa: ANN001
+    service = BudgetService()
+    service.activity_log.record = AsyncMock(side_effect=RuntimeError("audit store down"))
+    with pytest.raises(ActivityRecordError, match="audit store down"):
+        await service.provision_budget(session, "agent-a", str(uuid.uuid4()), actor_user_id=USER)

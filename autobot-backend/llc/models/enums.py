@@ -501,6 +501,8 @@ class ActivityEventType(str, Enum):
     REVIEW_GATE_POLICY_DELETED = "review_gate_policy.deleted"
     WORK_PRODUCT_CREATED = "work_product.created"
     BACKLOG_REORDERED = "backlog.reordered"
+    BUDGET_PROVISIONED = "budget.provisioned"
+    BUDGET_LIMIT_UPDATED = "budget.limit_updated"
 
 
 class WorkflowStatus(str, Enum):
