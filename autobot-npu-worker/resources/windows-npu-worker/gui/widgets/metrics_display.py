@@ -4,20 +4,21 @@
 Metrics Display - Performance Metrics Visualization
 """
 
+from collections import deque
+from datetime import datetime
+
+from PySide6.QtCore import Slot
+from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
-    QWidget,
-    QVBoxLayout,
-    QHBoxLayout,
     QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
     QLabel,
     QTableWidget,
     QTableWidgetItem,
-    QHeaderView,
+    QVBoxLayout,
+    QWidget,
 )
-from PySide6.QtCore import Slot
-from PySide6.QtGui import QFont
-from collections import deque
-from datetime import datetime
 
 
 class MetricsDisplay(QWidget):

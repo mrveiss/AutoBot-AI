@@ -26,16 +26,10 @@ import pathlib
 import subprocess
 
 from repo_tests._paths import repo_root
+
 from tools.lint._scan_helpers import tracked_paths
 
-_HOOK = (
-    repo_root()
-    / "autobot-infrastructure"
-    / "shared"
-    / "scripts"
-    / "hooks"
-    / "pre-commit-no-print-console"
-)
+_HOOK = repo_root() / "autobot-infrastructure" / "shared" / "scripts" / "hooks" / "pre-commit-no-print-console"
 
 _LIBRARY = '"""No entry point."""\n\n\ndef emit(msg):\n    print(msg)\n'
 _CLI = '"""An entry point."""\n\n\ndef main():\n    print("verdict")\n\n\nif __name__ == "__main__":\n    main()\n'
@@ -80,9 +74,9 @@ def test_a_cli_entry_point_under_scripts_may_print():
     """stdout IS a CLI tool's interface; a logger would make the tool unusable."""
     with _with_probe("_probe_16008_cli.py", _CLI):
         result = _run_hook("scripts/_probe_16008_cli.py")
-        assert "VIOLATION" not in result.stdout, (
-            f"a standalone CLI entry point was flagged for printing:\n{result.stdout}"
-        )
+        assert (
+            "VIOLATION" not in result.stdout
+        ), f"a standalone CLI entry point was flagged for printing:\n{result.stdout}"
 
 
 def test_the_exemption_names_the_files_it_declined_to_scan():
@@ -140,9 +134,7 @@ def test_every_printing_script_is_an_entry_point_and_no_library_module_prints():
         f"only {len(scripts)} non-test scripts found -- the enumeration is broken "
         "and every assertion below is vacuous"
     )
-    entry_points = {
-        path for path in scripts if "\nif __name__ == \"__main__\":" in path.read_text(encoding="utf-8")
-    }
+    entry_points = {path for path in scripts if '\nif __name__ == "__main__":' in path.read_text(encoding="utf-8")}
     printing = {path for path in scripts if "print(" in path.read_text(encoding="utf-8")}
     assert printing, "no script prints -- the population under test is empty"
     assert printing <= entry_points, (

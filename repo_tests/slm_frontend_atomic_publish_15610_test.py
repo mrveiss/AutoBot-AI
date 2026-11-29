@@ -196,7 +196,6 @@ def _nginx_files() -> list[Path]:
     ``git ls-files`` reads an index and never descends at all.
     """
 
-
     return sorted({_REPO_ROOT / name for name in tracked_paths(_REPO_ROOT, "*.conf", "*.conf.j2")})
 
 
