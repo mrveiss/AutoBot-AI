@@ -9,15 +9,14 @@ from __future__ import annotations
 import json
 import re
 import string
-from pathlib import Path
 from datetime import datetime, timezone
+from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
 
 from llc.services.company_os import plan_convert, plan_gate
-from llc.services.company_os.plan_gate import BLOCKER_TEXT, blocker
-from llc.services.company_os.plan_gate import derive_handoffs, evaluate_plan_gate
+from llc.services.company_os.plan_gate import BLOCKER_TEXT, blocker, derive_handoffs, evaluate_plan_gate
 from llc.services.company_os.plan_types import (
     CompanyWorkflowPlan,
     Direction,
