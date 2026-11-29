@@ -32,18 +32,31 @@ logger = get_logger(__name__)
 _OP: contextvars.ContextVar[object | None] = contextvars.ContextVar("analytics_op", default=None)
 
 
+def _own_pending(token: object) -> list:
+    """The unfinished tasks spawned under *token*, excluding the caller."""
+    current = asyncio.current_task()
+    return [t for t in asyncio.all_tasks() if t is not current and not t.done() and t.get_context().get(_OP) is token]
+
+
 async def _drain_after(coro):
-    """Await *coro*, then drain the fire-and-forget tasks it spawned (GH#8434), and only those."""
+    """Await *coro*, then settle the fire-and-forget tasks it spawned (GH#8434), and only those.
+
+    The drain also runs when *coro* raises (#21082): a task-owned history write must finish before the
+    failure is reported, or a retry starts while the first attempt's write is still in flight and adds
+    a second snapshot. A cancelled run cancels its own tasks and waits for them to unwind instead.
+    """
     token = object()
     _OP.set(token)
-    result = await coro
-    current = asyncio.current_task()
-    pending = [
-        t for t in asyncio.all_tasks() if t is not current and not t.done() and t.get_context().get(_OP) is token
-    ]
-    if pending:
-        await asyncio.gather(*pending, return_exceptions=True)
-    return result
+    try:
+        return await coro
+    except asyncio.CancelledError:
+        for t in _own_pending(token):
+            t.cancel()
+        raise
+    finally:
+        pending = _own_pending(token)
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
 
 
 # #20887: Celery keeps the running task's request in thread-local storage, and the

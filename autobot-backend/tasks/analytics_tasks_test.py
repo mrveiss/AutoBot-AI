@@ -205,3 +205,36 @@ class TestTaskIdAndDrainScope:
         finally:
             release.set()
             await foreign
+
+    @pytest.mark.asyncio
+    async def test_drain_settles_own_tasks_before_a_failure_propagates(self):
+        """#21082: a write started by a failing run is finished before the error is raised, so a retry cannot double it."""
+        import asyncio
+
+        from tasks.analytics_tasks import _drain_after
+
+        writes = []
+
+        async def history_write():
+            await asyncio.sleep(0.05)
+            writes.append("snapshot")
+
+        async def work():
+            asyncio.ensure_future(history_write())
+            raise RuntimeError("boom")
+
+        with pytest.raises(RuntimeError):
+            await _drain_after(work())
+        assert writes == ["snapshot"]  # settled before the failure surfaced
+        await _drain_after(_noop_with_write(writes))  # the retry adds its own, no leftover from attempt one
+        assert writes == ["snapshot", "snapshot"]
+
+
+async def _noop_with_write(writes):
+    import asyncio
+
+    async def w():
+        await asyncio.sleep(0)
+        writes.append("snapshot")
+
+    asyncio.ensure_future(w())
