@@ -188,7 +188,7 @@ async def test_case_pair_lookup_with_no_exact_match_refuses_and_logs(pair_sessio
     await _seed_pair(pair_session_factory, "Bob", "bob")
     async with pair_session_factory() as session:
         with caplog.at_level("WARNING"):
-            assert await UserService(session).get_user_by_username("BOB") is None
+            assert await UserService(session).get_user_by_username_for_auth("BOB") is None
     assert "case-variant accounts" in caplog.text
 
 
@@ -205,4 +205,23 @@ async def test_create_against_a_case_pair_raises_duplicate_not_multiple_results(
     async with pair_session_factory() as session:
         with pytest.raises(DuplicateUserError) as raised:
             await UserService(session).create_user(email="new@example.test", username="BOB")
+    assert raised.value.field == "username"
+
+
+@pytest.mark.asyncio
+async def test_non_auth_lookup_of_an_ambiguous_pair_fails_closed(pair_session_factory):  # noqa: ANN001
+    await _seed_pair(pair_session_factory, "Bob", "bob")
+    async with pair_session_factory() as session:
+        with pytest.raises(DuplicateUserError) as raised:
+            await UserService(session).get_user_by_username("BOB")
+    assert raised.value.field == "username"
+
+
+@pytest.mark.asyncio
+async def test_rename_into_an_ambiguous_pair_is_refused(pair_session_factory):  # noqa: ANN001
+    await _seed_pair(pair_session_factory, "Bob", "bob", "dave")
+    dave_id = uuid.uuid5(uuid.NAMESPACE_DNS, "dave.case-pair.test")
+    async with pair_session_factory() as session:
+        with pytest.raises(DuplicateUserError) as raised:
+            await UserService(session).update_user(dave_id, username="BOB")
     assert raised.value.field == "username"

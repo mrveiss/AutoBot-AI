@@ -63,7 +63,7 @@ class UserAccessMixin(UserServiceBase):
         """Find the login subject by email first, then by username."""
         user = await self.get_user_by_email(username_or_email)
         if not user:
-            user = await self.get_user_by_username(username_or_email)
+            user = await self.get_user_by_username_for_auth(username_or_email)
         return user
 
     async def _validate_user_can_login(self, user: UserCore, password: str, ip_address: str | None) -> bool:
