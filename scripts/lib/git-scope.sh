@@ -68,6 +68,20 @@ git_scope_have_commit() {
     git cat-file -e "${1}^{commit}" 2>/dev/null
 }
 
+# Deepen a shallow clone until <base> and <head> share a merge base, so the three-dot ranges the callers
+# use compute. A depth-1 fetch of the base alone leaves it unconnected to the shallow head ("no merge base").
+# Fatal when the history cannot be joined: an unconnected range must never degrade into "no changes" (#20825).
+git_scope_connect_history() {
+    local head_sha base="$2" step
+    head_sha=$(git rev-parse --verify --quiet "${1}^{commit}") || return 1
+    for step in 100 400 1600; do
+        git merge-base "$base" "$head_sha" >/dev/null 2>&1 && return 0
+        git fetch --no-tags --deepen="$step" origin "$head_sha" "$base" >/dev/null 2>&1 || true
+    done
+    git merge-base "$base" "$head_sha" >/dev/null 2>&1 && return 0
+    git_scope_die "'${base}' and '${head_sha}' share no merge base after deepening the clone; refusing to report an unconnected scope (#20825)." || return 1
+}
+
 # Resolve the base ref for "what did this change set touch?".
 #
 # Args: $1 head ref (default: $GITHUB_SHA, else HEAD)
@@ -93,6 +107,7 @@ git_scope_resolve_base() {
         git_scope_have_commit "$event_base" \
             || git_scope_die "a workflow_dispatch run needs its pull request's merge base and '${event_base}' does not resolve; refusing to guess from HEAD^1 (#20825)." \
             || return 1
+        git_scope_connect_history "$head" "$event_base" || return 1
         printf '%s\n' "$event_base"
         return 0
     fi

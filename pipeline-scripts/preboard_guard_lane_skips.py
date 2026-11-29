@@ -190,6 +190,12 @@ _BY_DESIGN = (
         "the sweep runs in CI; set",
         "the per-module sweep runs in its own workflow, one interpreter per module",
     ),
+    _by_design(
+        "repo_tests/slm_postgres_copy_20639_test.py",
+        "needs the Postgres 16 binaries and a non-root user",
+        "needs the Postgres 16 binaries and a non-root user",
+        "no workflow installs the Postgres 16 server binaries, so the suite's runner skips it identically (#20639)",
+    ),
     *(
         _by_design(
             "repo_tests/request_schema_fields_are_read_15966_test.py",
@@ -201,7 +207,7 @@ _BY_DESIGN = (
     ),
 )
 
-#: The lane's reviewed skips, grouped by class above. 1 + 5 + 16 entries (22).
+#: The lane's reviewed skips, grouped by class above. 1 + 5 + 17 entries (23).
 SKIP_ALLOWLIST: tuple[AllowedSkip, ...] = (*_COVERED, *_SILENT_GUARDS, *_BY_DESIGN)
 
 
