@@ -9,14 +9,21 @@ in one place for every write route: the auth-code flow (``store_oauth``) and the
 Secrets-page bridge (``store_refreshable_oauth``, #22234). No I/O happens here.
 """
 
+import dataclasses
 from datetime import timedelta
 from urllib.parse import urlparse
 
+from autobot_shared.auth.connector_auth import OAuthRefreshAuth
 from autobot_shared.security.ssrf_guard import SSRFError, pinned_connector, resolve_safe_ip
 from autobot_shared.time_utils import now_utc
 
-# Fields an OAuthRefreshAuth bundle must carry to be refreshable (#22234).
-REFRESHABLE_REQUIRED_FIELDS = ("client_id", "client_secret", "refresh_token", "token_url")
+# Fields an OAuthRefreshAuth bundle must carry to be refreshable (#22234): derived from
+# the auth dataclass (its fields without a default), not re-listed here (#17337).
+REFRESHABLE_REQUIRED_FIELDS = tuple(
+    f.name
+    for f in dataclasses.fields(OAuthRefreshAuth)
+    if f.default is dataclasses.MISSING and f.default_factory is dataclasses.MISSING
+)
 
 
 async def require_public_https_url(url: str) -> None:

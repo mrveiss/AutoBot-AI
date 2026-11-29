@@ -353,7 +353,7 @@ class TestCreateSecretEndpointRoutesToTheBridge:
         from api.secrets import create_secret
 
         store = MagicMock()
-        store.store = AsyncMock(return_value=("secret-789", {}))
+        store.store_bridged = AsyncMock(return_value="secret-789")
         request = _connector_secret_request()
         http_request = MagicMock()
         http_request.client.host = "127.0.0.1"
