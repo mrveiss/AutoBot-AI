@@ -20,7 +20,7 @@ from autobot_shared.env_utils import env_float
 from autobot_shared.ssot_config import config
 from knowledge.fact_stream import _eligible
 from knowledge.ownership import KnowledgeOwnership
-from knowledge.search_filters import kb_principal
+from knowledge.search_filters import _authenticated_principal, kb_principal
 from memory.essential_story import (
     EssentialStoryGenerator,
     _compute_facts_fingerprint,
@@ -300,3 +300,53 @@ async def test_generate_keys_the_cache_by_principal():
         await gen.generate("default", principal=ALICE)
         await gen.generate("default", principal=bob)
     assert seen == [es._principal_key(ALICE), es._principal_key(bob)] and seen[0] != seen[1]
+
+
+@pytest.mark.asyncio
+async def test_high_access_lower_quality_fact_survives_many_higher_quality_low_access_facts(monkeypatch):
+    """#18073 AC5: X (q=0.50, access=1000=M, true 0.80) beats 250 Y (q=0.52, access=1) the loose pool bound evicted."""
+    monkeypatch.setattr(es, "_REINFORCE_WEIGHT", 0.3)
+    monkeypatch.setattr(es, "_REINFORCE_ENABLED", True)
+    facts = [_shared(f"y{i:03d}", 0.52) for i in range(250)] + [_shared("x", 0.50)]
+    for f in facts:
+        f["metadata"]["access_count"] = 1000 if f["fact_id"] == "x" else 1
+    bob = kb_principal({"user_id": "bob"})
+    with patch("knowledge._composed.get_knowledge_base", AsyncMock(return_value=_patch_kb(facts))):
+        selected = await EssentialStoryGenerator()._fetch_top_facts(100000, principal=bob)
+    assert selected[0]["fact_id"] == "x"
+
+
+@pytest.mark.asyncio
+async def test_id_less_facts_do_not_collapse_into_one_entry_or_crash():
+    nameless = [_shared("", 0.4), _shared("", 0.4), _shared("kept", 0.5)]
+    bob = kb_principal({"user_id": "bob"})
+    with patch("knowledge._composed.get_knowledge_base", AsyncMock(return_value=_patch_kb(nameless))):
+        selected = await EssentialStoryGenerator()._fetch_top_facts(1000, principal=bob)
+    assert [f["fact_id"] for f in selected] == ["kept"]
+
+
+@pytest.mark.asyncio
+async def test_superadmin_root_read_is_audited_once_per_generation_not_per_page():
+    """#19860: 120 facts span 3 pages; the private ones are bypassed extras, audited in ONE entry."""
+    facts = [_fact(f"p{i:03d}", 0.5) for i in range(120)]
+    root = _authenticated_principal("root", None, [], True)
+    audit = AsyncMock(return_value=True)
+    with (
+        patch("knowledge._composed.get_knowledge_base", AsyncMock(return_value=_patch_kb(facts))),
+        patch("knowledge.root_read.audit_admin_read", audit),
+    ):
+        selected = await EssentialStoryGenerator()._fetch_top_facts(100000, principal=root)
+    assert len(selected) == 120
+    assert audit.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_generate_serves_a_fresh_story_without_scanning_the_store():
+    gen = EssentialStoryGenerator()
+    scan = AsyncMock(side_effect=AssertionError("hot path must not scan"))
+    with (
+        patch.object(EssentialStoryGenerator, "_get_story", AsyncMock(return_value="## Essential Context\n[x] y")),
+        patch.object(gen, "_fetch_top_facts", scan),
+    ):
+        assert await gen.generate("default", principal=ALICE) == "## Essential Context\n[x] y"
+    scan.assert_not_awaited()
