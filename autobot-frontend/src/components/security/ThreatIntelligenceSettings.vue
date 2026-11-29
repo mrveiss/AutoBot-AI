@@ -23,7 +23,9 @@
           <h3>{{ t(provider.titleKey) }}</h3>
           <BaseBadge
             :variant="isConfigured(provider.id) ? 'success' : 'error'"
-            :label="isConfigured(provider.id) ? t('security.threatSettings.configured') : t('security.threatSettings.notConfigured')"
+            :label="isConfigured(provider.id)
+              ? t('security.threatSettings.configured')
+              : t('security.threatSettings.notConfigured')"
           />
         </div>
         <a :href="provider.keyUrl" target="_blank" rel="noopener noreferrer" class="external-link">
@@ -41,11 +43,19 @@
         <div v-if="isConfigured(provider.id)" class="service-stats">
           <div v-if="limitsOf(provider.id)?.requests_per_minute" class="stat">
             <span class="stat-label">{{ t('security.threatSettings.rateLimit') }}</span>
-            <span class="stat-value">{{ t('security.threatSettings.reqPerMin', { count: limitsOf(provider.id)?.requests_per_minute }) }}</span>
+            <span class="stat-value">{{
+              t('security.threatSettings.reqPerMin', {
+                count: limitsOf(provider.id)?.requests_per_minute,
+              })
+            }}</span>
           </div>
           <div class="stat">
             <span class="stat-label">{{ t('security.threatSettings.remaining') }}</span>
-            <span class="stat-value">{{ t('security.threatSettings.requestsCount', { count: limitsOf(provider.id)?.remaining_requests ?? 0 }) }}</span>
+            <span class="stat-value">{{
+              t('security.threatSettings.requestsCount', {
+                count: limitsOf(provider.id)?.remaining_requests ?? 0,
+              })
+            }}</span>
           </div>
           <div v-for="period in quotaPeriods(provider.id)" :key="period.id" class="stat">
             <span class="stat-label">{{ t(period.labelKey) }}</span>
