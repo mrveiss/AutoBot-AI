@@ -26,6 +26,7 @@ import aiofiles
 from agents.npu_code_search_agent import get_npu_code_search
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.single_flight import SingleFlight
 from autobot_shared.singleton_factory import lazy_singleton
 
 logger = get_logger(__name__)
@@ -97,11 +98,8 @@ class DevelopmentSpeedupAgent:
     def __init__(self):
         """Initialize the development speedup agent"""
         self.logger = get_logger(f"{__name__}.{self.__class__.__name__}")
-
-        # NPU code search agent (lazy initialization)
+        # NPU code search agent (lazy initialization) and Redis
         self.npu_code_search = get_npu_code_search()
-
-        # Redis setup
         self.redis_client = get_redis_client(async_client=False)
 
         # Cache prefixes
@@ -113,8 +111,8 @@ class DevelopmentSpeedupAgent:
         self.duplicate_threshold = 0.85  # Similarity threshold for duplicates
         self.min_duplicate_lines = 5  # Minimum lines for duplicate detection
         self.complexity_threshold = 10  # Cyclomatic complexity threshold
-
         self.cache_ttl = 7200  # 2 hours cache
+        self._index_flights = SingleFlight()  # one index run per scope, shared by concurrent callers (#20402)
 
     def _build_analysis_report(self, root_path: str, results: List[Any]) -> Dict[str, Any]:
         """Build analysis report from task results (Issue #398: extracted)."""
@@ -143,7 +141,9 @@ class DevelopmentSpeedupAgent:
     async def _search_root(self, root_path: str, *args: Any, **kwargs: Any) -> List[Any]:
         """Search the index of ``root_path`` alone, indexing it first; this tool has no code source (#20402)."""
         scope = "root-" + hashlib.md5(root_path.encode(), usedforsecurity=False).hexdigest()[:16]
-        await self.npu_code_search.index_codebase(root_path, force_reindex=False, source_id=scope)
+        await self._index_flights.run(
+            scope, lambda: self.npu_code_search.index_codebase(root_path, force_reindex=False, source_id=scope)
+        )
         return await self.npu_code_search.search_code(*args, source_id=scope, **kwargs)
 
     async def analyze_codebase_comprehensive(self, root_path: str) -> Dict[str, Any]:

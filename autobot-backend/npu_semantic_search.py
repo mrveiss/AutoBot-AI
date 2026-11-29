@@ -1314,9 +1314,7 @@ class NPUSemanticSearch:
         where_filter = self._build_code_search_filter(language, element_type, source_id)
 
         try:
-            collection = self.collections["code"]
-
-            search_results = collection.query(
+            search_results = self.collections["code"].query(
                 query_embeddings=[query_embedding.tolist()],
                 n_results=max_results,
                 where=where_filter,

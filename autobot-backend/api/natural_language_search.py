@@ -1064,14 +1064,13 @@ async def natural_language_search(request: NLSearchRequest, source_id: SourceIdQ
             results_with_explanations.append(SearchResultWithExplanation(**result_dict))
 
         suggestions = _suggestion_generator.generate_suggestions(parsed, search_results)
-        search_time = (time.time() - start_time) * 1000
 
         return NLSearchResponse(
             query=_build_parsed_query_response(parsed),
             results=results_with_explanations,
             suggestions=_convert_suggestions_to_dicts(suggestions),
             total_results=len(results_with_explanations),
-            search_time_ms=search_time,
+            search_time_ms=(time.time() - start_time) * 1000,
         )
 
     except Exception as e:

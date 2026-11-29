@@ -60,7 +60,66 @@ SUCCESSFUL_INDEX_STATUSES = {"success", "already_indexed"}
 _VALID_SEARCH_TYPES = frozenset({"semantic", "exact", "regex", "element"})
 
 
+_SUPPORTED_LANGUAGES = (
+    "python",
+    "javascript",
+    "typescript",
+    "java",
+    "cpp",
+    "c",
+    "csharp",
+    "ruby",
+    "go",
+    "rust",
+    "php",
+    "swift",
+    "kotlin",
+    "scala",
+    "bash",
+    "yaml",
+    "json",
+    "html",
+    "css",
+    "sql",
+    "markdown",
+)
+
+
 _get_code_search_agent = lazy_singleton(get_npu_code_search)
+
+
+def _index_response(result: dict) -> JSONResponse:
+    """Map an index run's result to its HTTP response."""
+    if result["status"] == "success":
+        content = {
+            "message": "Codebase indexed successfully",
+            "indexed_files": result["indexed_files"],
+            "execution_time": result["execution_time"],
+            "skipped_files": result.get("skipped_files", 0),
+            "errors": result.get("errors", []),
+        }
+        return JSONResponse(status_code=200, content=content)
+    if result["status"] == "already_indexed":
+        content = {
+            "message": "Codebase already indexed",
+            "index_key": result["index_key"],
+            "note": "Use force_reindex=true to re-index",
+        }
+        return JSONResponse(status_code=200, content=content)
+    content = {"error": "Indexing failed", "details": result.get("error", "Unknown error")}
+    return JSONResponse(status_code=500, content=content)
+
+
+def _serialize_search_result(result) -> dict:
+    """One search hit as its JSON-serialisable response shape."""
+    return {
+        "file_path": result.file_path,
+        "content": result.content,
+        "line_number": result.line_number,
+        "confidence": result.confidence,
+        "context_lines": result.context_lines,
+        "metadata": result.metadata,
+    }
 
 
 @router.post("/index", response_model=DataResponse[CodeSearchIndexResultResponse])
@@ -84,34 +143,7 @@ async def index_codebase(
 
         result = await index_project(request.root_path, request.force_reindex, source_id=request.source_id)
 
-        if result["status"] == "success":
-            return JSONResponse(
-                status_code=200,
-                content={
-                    "message": "Codebase indexed successfully",
-                    "indexed_files": result["indexed_files"],
-                    "execution_time": result["execution_time"],
-                    "skipped_files": result.get("skipped_files", 0),
-                    "errors": result.get("errors", []),
-                },
-            )
-        elif result["status"] == "already_indexed":
-            return JSONResponse(
-                status_code=200,
-                content={
-                    "message": "Codebase already indexed",
-                    "index_key": result["index_key"],
-                    "note": "Use force_reindex=true to re-index",
-                },
-            )
-        else:
-            return JSONResponse(
-                status_code=500,
-                content={
-                    "error": "Indexing failed",
-                    "details": result.get("error", "Unknown error"),
-                },
-            )
+        return _index_response(result)
 
     except Exception as e:
         logger.error("Indexing endpoint error: %s", e)
@@ -154,18 +186,7 @@ async def search_code(request: CodeSearchRequest, user=Depends(get_current_user)
         stats = _get_code_search_agent().get_search_stats()
 
         # Convert results to serializable format
-        serialized_results = []
-        for result in results:
-            serialized_results.append(
-                {
-                    "file_path": result.file_path,
-                    "content": result.content,
-                    "line_number": result.line_number,
-                    "confidence": result.confidence,
-                    "context_lines": result.context_lines,
-                    "metadata": result.metadata,
-                }
-            )
+        serialized_results = [_serialize_search_result(result) for result in results]
 
         return JSONResponse(
             status_code=200,
@@ -242,29 +263,7 @@ async def get_search_status(source_id: SourceIdQuery, user=Depends(get_current_u
                     "npu_acceleration": status.get("npu_available", False),
                     "redis_indexing": True,
                     "supported_search_types": ["semantic", "exact", "regex", "element"],
-                    "supported_languages": [
-                        "python",
-                        "javascript",
-                        "typescript",
-                        "java",
-                        "cpp",
-                        "c",
-                        "csharp",
-                        "ruby",
-                        "go",
-                        "rust",
-                        "php",
-                        "swift",
-                        "kotlin",
-                        "scala",
-                        "bash",
-                        "yaml",
-                        "json",
-                        "html",
-                        "css",
-                        "sql",
-                        "markdown",
-                    ],
+                    "supported_languages": list(_SUPPORTED_LANGUAGES),
                 },
             },
         )
@@ -633,6 +632,19 @@ async def find_code_duplicates(request: CodeAnalyticsRequest, user=Depends(get_c
         raise HTTPException(status_code=500, detail="Duplicate detection failed")
 
 
+def _statistics_recommendations(index_status: dict) -> List[str]:
+    """Performance recommendations for an index of this size and language mix."""
+    recommendations = []
+    total_files = index_status.get("total_files_indexed", 0)
+    if total_files > 1000:
+        recommendations.append("Large codebase detected - NPU acceleration recommended")
+    if total_files > 5000:
+        recommendations.append("Very large codebase - consider incremental indexing")
+    if len(index_status.get("languages", {})) > 5:
+        recommendations.append("Multi-language codebase - use language filters for targeted searches")
+    return recommendations
+
+
 @router.get("/analytics/stats", response_model=DataResponse[CodeSearchStatsResultResponse])
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -673,19 +685,8 @@ async def get_codebase_statistics(source_id: SourceIdQuery, user=Depends(get_cur
                 "cache_efficiency": "Redis-powered indexing active",
                 "supported_languages": index_status.get("languages", {}),
             },
-            "recommendations": [],
+            "recommendations": _statistics_recommendations(index_status),
         }
-
-        # Add performance recommendations
-        total_files = index_status.get("total_files_indexed", 0)
-        if total_files > 1000:
-            stats["recommendations"].append("Large codebase detected - NPU acceleration recommended")
-        if total_files > 5000:
-            stats["recommendations"].append("Very large codebase - consider incremental indexing")
-
-        language_dist = index_status.get("languages", {})
-        if len(language_dist) > 5:
-            stats["recommendations"].append("Multi-language codebase - use language filters for targeted searches")
 
         return JSONResponse(status_code=200, content=stats)
 
@@ -723,14 +724,9 @@ async def get_refactor_suggestions(request: CodeAnalyticsRequest, user=Depends(g
         # Get duplicate analysis (for future integration)
         await find_code_duplicates(request, user)
 
-        # Issue #665: Use module-level constant for suggestions
-        suggestions = list(REFACTOR_SUGGESTIONS)
-
-        # Issue #665: Use helper to build response
-        return JSONResponse(
-            status_code=200,
-            content=build_refactor_response(request.root_path, suggestions),
-        )
+        # Issue #665: module-level suggestions constant + response helper
+        content = build_refactor_response(request.root_path, list(REFACTOR_SUGGESTIONS))
+        return JSONResponse(status_code=200, content=content)
 
     except Exception as e:
         logger.error("Refactor suggestions error: %s", e)
