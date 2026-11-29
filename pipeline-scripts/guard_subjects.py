@@ -165,7 +165,7 @@ def _import_bindings(n: ast.AST) -> tuple[set[str], set[str], set[str]]:
 
 
 def _other_bindings(n: ast.AST) -> set[str]:
-    """Names a non-import node binds: assignment/loop/with targets, def and class names, arguments."""
+    """Names a non-import node binds: assignment/loop/with targets, def and class names, arguments, match captures."""
     if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del)):
         return {n.id}
     if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -174,6 +174,10 @@ def _other_bindings(n: ast.AST) -> set[str]:
         return {n.arg}
     if isinstance(n, ast.ExceptHandler) and n.name:
         return {n.name}
+    if isinstance(n, (ast.MatchAs, ast.MatchStar)) and n.name:
+        return {n.name}
+    if isinstance(n, ast.MatchMapping) and n.rest:
+        return {n.rest}
     return set()
 
 
