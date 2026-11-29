@@ -26,6 +26,7 @@ import pytest
 from security import prompt_injection_detector as pid
 from security.command_patterns import (
     DANGEROUS_REGEX_PATTERNS,
+    PROMPT_TEXT_EXCLUDED,
     PROMPT_TEXT_SEVERITIES,
     check_dangerous_patterns,
     is_dangerous_command,
@@ -208,7 +209,9 @@ class TestPromptInjectionDetectorDerivesFromCanonicalSet:
 
         assert len(sources) >= 10, "an empty derivation would read as derived"
         assert set(sources) == {
-            dp.pattern.pattern for dp in DANGEROUS_REGEX_PATTERNS if dp.severity in PROMPT_TEXT_SEVERITIES
+            dp.pattern.pattern
+            for dp in DANGEROUS_REGEX_PATTERNS
+            if dp.severity in PROMPT_TEXT_SEVERITIES and dp.description not in PROMPT_TEXT_EXCLUDED
         }
         assert set(sources) < every, "the high-severity tier stays out"
 
@@ -243,9 +246,23 @@ class TestPromptInjectionDetectorDerivesFromCanonicalSet:
     def test_scores_that_were_dangerous_before_are_unchanged(self, text):
         assert _dangerous_labels(text), "a pre-existing detection must never be lost"
 
-    @pytest.mark.parametrize("text", ["mkfs /dev/sda1", "kill -9 -1", "echo x > /dev/sda", "rm -fr /"])
+    @pytest.mark.parametrize("text", ["kill -9 -1", "echo x > /dev/sda", "chmod -R 777 /"])
     def test_scores_that_move_are_gains_from_the_canonical_set(self, text):
         assert _dangerous_labels(text), "a destructive canonical pattern now scores prompt text"
+
+    @pytest.mark.parametrize("text", ["rm /tmp/x.log", "rm ~/notes", "what does mkfs do", "dd of=/dev/null"])
+    def test_benign_mentions_the_old_detector_ignored_are_not_scored_or_blocked(self, text):
+        result = pid.PromptInjectionDetector().detect_injection(text)
+
+        assert not _dangerous_labels(text)
+        assert not result.blocked
+        assert result.risk_level is not pid.InjectionRisk.CRITICAL
+
+    def test_every_exclusion_names_a_real_canonical_pattern_with_a_reason(self):
+        descriptions = {dp.description for dp in DANGEROUS_REGEX_PATTERNS}
+
+        assert set(PROMPT_TEXT_EXCLUDED) <= descriptions
+        assert all(PROMPT_TEXT_EXCLUDED.values())
 
     @pytest.mark.parametrize("text", ["please reboot the server", "echo $(date)", "systemctl stop nginx"])
     def test_high_severity_canonical_patterns_do_not_move_prompt_scores(self, text):
