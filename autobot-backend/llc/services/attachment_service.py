@@ -375,19 +375,27 @@ class AttachmentService:
     async def record_removals_for_work_item(
         self, session: AsyncSession, *, work_item_id: str, company_id: str
     ) -> tuple[Path, list[uuid.UUID]]:
-        """Enqueue a removal for every attachment of a work item the caller is about to delete (#20160).
+        """Single-item form of :meth:`record_removals_for_work_items` (#20160)."""
+        return await self.record_removals_for_work_items(session, company_id, [uuid.UUID(work_item_id)])
 
-        Nothing is committed here: the entries commit or roll back with the item's delete, so a
+    async def record_removals_for_work_items(
+        self, session: AsyncSession, company_id: str, work_item_ids: list[uuid.UUID]
+    ) -> tuple[Path, list[uuid.UUID]]:
+        """Enqueue a removal for every attachment of the work items the caller is about to delete (#20160).
+
+        Nothing is committed here: the entries commit or roll back with the items' delete, so a
         cascade-dropped attachment row never leaves its file unowned. Returns the root and entry ids
         for the post-commit drain.
         """
+        root = _resolve_storage_root()
+        if not work_item_ids:
+            return root, []
         result = await session.execute(
             sa.select(LLCWorkItemAttachment).where(
-                LLCWorkItemAttachment.work_item_id == uuid.UUID(work_item_id),
-                LLCWorkItemAttachment.company_id == uuid.UUID(company_id),
+                LLCWorkItemAttachment.work_item_id.in_(work_item_ids),
+                LLCWorkItemAttachment.company_id == uuid.UUID(str(company_id)),
             )
         )
-        root = _resolve_storage_root()
         root_id = outbox.storage_root_id(root)
         entry_ids: list[uuid.UUID] = []
         for row in result.scalars().all():
@@ -396,6 +404,17 @@ class AttachmentService:
             entries = outbox.enqueue_removal(session, row, root_id, staged if has_staged else None)
             entry_ids.extend(entry.id for entry in entries)
         return root, entry_ids
+
+    async def delete_work_item(self, session: AsyncSession, item) -> None:
+        """Delete a work item with its attachments' removals in ONE transaction (#20160).
+
+        The files are unlinked by the existing drain only after the commit succeeded; a failed
+        commit raises before the drain, leaving the files and the outbox rows untouched.
+        """
+        root, entry_ids = await self.record_removals_for_work_items(session, str(item.company_id), [item.id])
+        await session.delete(item)
+        await session.commit()
+        await self.drain_after_work_item_delete(session, root, entry_ids)
 
     async def drain_after_work_item_delete(self, session: AsyncSession, root: Path, entry_ids: list[uuid.UUID]) -> None:
         """Best-effort unlink once the item's delete committed; the sweep retries what this misses."""

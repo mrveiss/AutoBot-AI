@@ -12,20 +12,26 @@ them at their source modules:
 """
 
 import logging
+import uuid
+from pathlib import Path
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from llc.models.sprint import LLCProject, LLCSprint
 from llc.models.work_item import LLCWorkItem
+from llc.services.attachment_service import AttachmentService
 
 logger = logging.getLogger(__name__)
 
 
-async def dispose(project: LLCProject, session: AsyncSession) -> None:
+async def dispose(project: LLCProject, session: AsyncSession) -> tuple[Path, list[uuid.UUID]]:
     """Delete the project's work-items, sprints, the project row, and — when the
     linked CodeSource is not shared with other users — that source's clone + index.
-    Idempotent; caller owns the surrounding transaction/commit."""
+    Idempotent; caller owns the surrounding transaction/commit.
+
+    Returns ``(root, entry_ids)``: the attachment-file removals recorded in this transaction (#20160).
+    The caller commits through ``commit_and_drain``."""
     project_id = project.id
     code_source_id = project.code_source_id
 
@@ -39,6 +45,9 @@ async def dispose(project: LLCProject, session: AsyncSession) -> None:
         (await session.execute(select(LLCSprint.id).where(LLCSprint.project_id == project_id))).scalars().all()
     )
 
+    root, entry_ids = await AttachmentService().record_removals_for_work_items(
+        session, str(project.company_id), list(child_work_items)
+    )
     await session.execute(delete(LLCWorkItem).where(LLCWorkItem.project_id == project_id))
     await session.execute(delete(LLCSprint).where(LLCSprint.project_id == project_id))
     await session.execute(delete(LLCProject).where(LLCProject.id == project_id))
@@ -48,6 +57,16 @@ async def dispose(project: LLCProject, session: AsyncSession) -> None:
     if code_source_id:
         await _dispose_source(code_source_id)
     logger.info("Disposed project %s (source=%s)", project_id, code_source_id)
+    return root, entry_ids
+
+
+async def commit_and_drain(session: AsyncSession, removals: list[tuple[Path, list[uuid.UUID]]]) -> None:
+    """Commit the disposal, then unlink the attachment files it recorded (#20160).
+
+    A failed commit raises before any unlink; the outbox rows roll back with it."""
+    await session.commit()
+    for root, entry_ids in removals:
+        await AttachmentService().drain_after_work_item_delete(session, root, entry_ids)
 
 
 async def _drop_kb_collections(project_id, work_item_ids, sprint_ids) -> None:

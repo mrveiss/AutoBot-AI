@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from llc.services.project_disposal import dispose
+from llc.services.project_disposal import commit_and_drain, dispose
 
 
 def _project(code_source_id=None):
@@ -82,3 +82,47 @@ async def test_dispose_no_source_is_noop_on_source():
     with patch("api.codebase_analytics.source_service.delete_source_and_cleanup", AsyncMock()) as del_src:
         await dispose(project, session)
     del_src.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_dispose_records_one_removal_per_attachment_of_every_disposed_item():
+    """#20160: the bulk delete cascades the attachment rows, so their file removals are recorded first."""
+    project = _project()
+    item_ids = [uuid.uuid4(), uuid.uuid4()]
+    session = AsyncMock()
+    _result = MagicMock()
+    _result.scalars.return_value.all.return_value = []
+    session.execute = AsyncMock(return_value=_result)
+    handle = ("root", ["e1", "e2", "e3"])
+    with (
+        patch("llc.services.project_disposal.select"),
+        patch("llc.services.project_disposal.AttachmentService") as svc_cls,
+    ):
+        _result.scalars.return_value.all.side_effect = [item_ids, []]
+        svc_cls.return_value.record_removals_for_work_items = AsyncMock(return_value=handle)
+        out = await dispose(project, session)
+    svc_cls.return_value.record_removals_for_work_items.assert_awaited_once_with(
+        session, str(project.company_id), item_ids
+    )
+    assert out == handle
+
+
+@pytest.mark.asyncio
+async def test_commit_and_drain_drains_only_after_a_successful_commit():
+    """#20160: the files are unlinked after the commit; a failed commit drains nothing."""
+    order: list[str] = []
+    session = AsyncMock()
+    session.commit = AsyncMock(side_effect=lambda: order.append("commit"))
+
+    async def drain(*_args):
+        order.append("drain")
+
+    with patch("llc.services.project_disposal.AttachmentService") as svc_cls:
+        svc_cls.return_value.drain_after_work_item_delete = AsyncMock(side_effect=drain)
+        await commit_and_drain(session, [("root", ["e1"])])
+        assert order == ["commit", "drain"]
+        session.commit = AsyncMock(side_effect=RuntimeError("commit failed"))
+        svc_cls.return_value.drain_after_work_item_delete.reset_mock()
+        with pytest.raises(RuntimeError):
+            await commit_and_drain(session, [("root", ["e1"])])
+        svc_cls.return_value.drain_after_work_item_delete.assert_not_awaited()

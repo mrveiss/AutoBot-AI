@@ -6,7 +6,7 @@
 
 import hashlib
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -176,3 +176,47 @@ async def test_deleting_an_item_deletes_it_commits_once_and_unlinks_the_files(ro
     await AttachmentService().delete_work_item(session, item)
     assert dropped[0] is item and session.commits >= 2  # the item's commit, then the drain's
     assert not Path(row.storage_path).exists()
+
+
+@pytest.mark.asyncio
+async def test_the_item_delete_commits_exactly_once_before_the_drain(root):
+    """#20160: the drain sees exactly one commit; the removals and the item delete share it."""
+    from types import SimpleNamespace
+
+    row = await _uploaded(root)
+    item = SimpleNamespace(id=row.work_item_id, company_id=row.company_id)
+    session = FakeAsyncSession(results=[FakeResult([row])])
+    seen: list[int] = []
+
+    async def record_delete(_instance):
+        return None
+
+    async def spy(_session, _root, entry_ids):
+        seen.append(session.commits)
+
+    session.delete = record_delete
+    with patch.object(AttachmentService, "_drain_after_delete", new=AsyncMock(side_effect=spy)):
+        await AttachmentService().delete_work_item(session, item)
+    assert seen == [1]
+    assert [o for o in session.added if isinstance(o, LLCAttachmentFileDeletion)]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_item_commit_does_not_drain_or_unlink(root):
+    """#20160: a commit that raises leaves the files for the outbox; the drain never runs."""
+    from types import SimpleNamespace
+
+    row = await _uploaded(root)
+    item = SimpleNamespace(id=row.work_item_id, company_id=row.company_id)
+    session = FakeAsyncSession(results=[FakeResult([row])], commit_error=RuntimeError("commit failed"))
+
+    async def record_delete(_instance):
+        return None
+
+    session.delete = record_delete
+    service = AttachmentService()
+    with patch.object(AttachmentService, "_drain_after_delete") as drain:
+        with pytest.raises(RuntimeError, match="commit failed"):
+            await service.delete_work_item(session, item)
+    drain.assert_not_called()
+    assert Path(row.storage_path).exists()
