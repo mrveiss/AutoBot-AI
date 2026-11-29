@@ -41,6 +41,8 @@ import {
   type FactByKeyBody,
 } from './knowledgeFactMapping'
 
+import { fetchCategoryDocuments, fetchSearchSuggestions } from './knowledgeServedRoutes'
+
 // Re-export types for convenience
 export type { KnowledgeDocument, SearchResult }
 
@@ -454,12 +456,9 @@ export class KnowledgeRepository extends ApiRepository {
     return Array.isArray(list) ? list : []
   }
 
-  /**
-   * Get documents by category
-   */
+  /** Get documents by category NAME: path route -> id -> facts route (#22613, see knowledgeServedRoutes). */
   async getDocumentsByCategory(category: string): Promise<KnowledgeDocument[]> {
-    const response = await this.get<KnowledgeDocument[]>(`${getApiBase()}/knowledge_base/categories/${encodeURIComponent(category)}/documents`)
-    return response.data
+    return fetchCategoryDocuments(<T>(url: string) => this.get<T>(url), category)
   }
 
   /**
@@ -527,17 +526,9 @@ export class KnowledgeRepository extends ApiRepository {
     return results.map(result => toSearchResult(result, result.score || 0))
   }
 
-  /**
-   * Get search suggestions based on query prefix
-   */
+  /** Get search suggestions: titles from POST /suggestions/context (#22613, see knowledgeServedRoutes). */
   async getSearchSuggestions(query: string, limit: number = 8): Promise<string[]> {
-    try {
-      const response = await this.get<string[]>(`${getApiBase()}/knowledge_base/suggestions?query=${encodeURIComponent(query)}&limit=${limit}`)
-      return response.data || []
-    } catch {
-      // Return empty array if suggestions endpoint not available
-      return []
-    }
+    return fetchSearchSuggestions(<T>(url: string, body: unknown) => this.post<T>(url, body), query, limit)
   }
 
   /**
