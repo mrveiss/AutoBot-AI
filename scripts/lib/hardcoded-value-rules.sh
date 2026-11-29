@@ -840,3 +840,37 @@ hv_pruned_baseline() {
     done
     return 0
 }
+
+# Rewrite BASELINE ($1) to stdout, applying the surviving counts in KEPT ($2,
+# `<count>|<key>` lines, as hv_pruned_baseline prints them). #18054.
+#
+# LINE-PRESERVING, not regenerated: the old prune rebuilt the body from the keys
+# alone, so every comment between entries -- including recorded `# reviewed:`
+# reasons -- vanished and the entries were re-sorted. Here every line is copied
+# in its original order; only an entry line is ever touched, and only by
+# lowering its count or dropping it. Nothing the prune did not decide about can
+# be lost, and a second run over its own output changes nothing.
+#
+# COMMENT OWNERSHIP follows the format's own convention (see the baseline
+# header): a justification is the contiguous run of `#` lines DIRECTLY above
+# its entry, no blank line between. That run belongs to the entry and goes with
+# it when the entry is dropped. Kept always: the leading block before the first
+# entry (the header, even where it touches the first entry), blank-separated
+# comment blocks, and any trailing comments.
+hv_rewrite_baseline_pruned() {
+    awk -v kfile="${2:?kept-counts file required}" '
+        function flush(  i) { for (i = 1; i <= n; i++) print buf[i]; n = 0 }
+        FILENAME == kfile { c = index($0, "|"); kept[substr($0, c + 1)] = substr($0, 1, c - 1); next }
+        /^[[:space:]]*(#|$)/ { if (seen) buf[++n] = $0; else print; next }
+        {
+            seen = 1
+            key = substr($0, index($0, "|") + 1)
+            if (key in kept) { flush(); print kept[key] "|" key; next }
+            own = n
+            while (own > 0 && buf[own] ~ /^[[:space:]]*#/) own--
+            for (i = 1; i <= own; i++) print buf[i]
+            n = 0
+        }
+        END { flush() }
+    ' "$2" "${1:?baseline path required}"
+}
