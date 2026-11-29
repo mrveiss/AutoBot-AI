@@ -3336,6 +3336,7 @@
       "cancel": "Cancel switch",
       "confirmTitle": "Switch embedding model?",
       "confirmMessage": "This re-embeds the whole knowledge base with {model}. It is heavy and replaces the vector store when it completes.",
+      "pollFailed": "The switch status could not be refreshed. Retrying automatically.",
       "lockUnknown": "The switch claim could not be read, so an active state may be a build that has stopped.",
       "orphanedHint": "A switch claim is held with no matching record. It clears when the claim lapses; the lifetime is set by {setting}.",
       "states": {

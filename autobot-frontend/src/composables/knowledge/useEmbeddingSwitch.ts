@@ -12,7 +12,8 @@
  * embedding model", the orphaned 409) are surfaced verbatim in `error`.
  */
 
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch, type Ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import apiClient from '@/utils/ApiClient'
 import { useBackoffPoller } from '@/composables/useBackoffPoller'
 import { extractApiErrorMessage } from '@/utils/errorExtract'
@@ -28,13 +29,59 @@ export const RUNNING_SWITCH_STATES = ['building', 'settling'] as const
 
 const POLL_INTERVAL_MS = 3000
 
-export function useEmbeddingSwitch() {
-  const status = ref<EmbeddingSwitchData | null>(null)
-  const models = ref<EmbeddingModelOption[]>([])
-  const activeModel = ref('')
-  const error = ref('')
-  const busy = ref(false)
+type StatusRef = Ref<EmbeddingSwitchData | null>
 
+async function fetchStatus(status: StatusRef): Promise<void> {
+  const res = await apiClient.call('get', '/api/embeddings/switch/status')
+  status.value = res.data ?? null
+}
+
+async function fetchModels(models: Ref<EmbeddingModelOption[]>, activeModel: Ref<string>): Promise<void> {
+  const res = await apiClient.call('get', '/api/embeddings/models')
+  models.value = res.data?.models ?? []
+  activeModel.value = res.data?.active ?? ''
+}
+
+async function guarded(busy: Ref<boolean>, error: Ref<string>, action: () => Promise<void>): Promise<void> {
+  busy.value = true
+  error.value = ''
+  try {
+    await action()
+  } catch (err) {
+    error.value = extractApiErrorMessage(err, '')
+  } finally {
+    busy.value = false
+  }
+}
+
+function createActions(status: StatusRef, busy: Ref<boolean>, error: Ref<string>) {
+  const startSwitch = (model: string) =>
+    guarded(busy, error, async () => {
+      const res = await apiClient.call('post', '/api/embeddings/switch', { body: { model } })
+      status.value = res.data ?? null
+    })
+  const cancelSwitch = () =>
+    guarded(busy, error, async () => {
+      const res = await apiClient.call('delete', '/api/embeddings/switch')
+      status.value = res.data ?? null
+    })
+  return { startSwitch, cancelSwitch }
+}
+
+/** Poll the status; a failure sets `pollError` and is rethrown so the poller still backs off. */
+function createPollFn(status: StatusRef, pollError: Ref<string>, failureMessage: string) {
+  return async (): Promise<void> => {
+    try {
+      await fetchStatus(status)
+      pollError.value = ''
+    } catch (err) {
+      pollError.value = failureMessage
+      throw err
+    }
+  }
+}
+
+function createDerived(status: StatusRef) {
   const state = computed(() => status.value?.state ?? 'idle')
   const isActive = computed(() => (ACTIVE_SWITCH_STATES as readonly string[]).includes(state.value))
   const isRunning = computed(() => (RUNNING_SWITCH_STATES as readonly string[]).includes(state.value))
@@ -42,47 +89,22 @@ export function useEmbeddingSwitch() {
     const total = status.value?.total ?? 0
     return total > 0 ? Math.round(((status.value?.done ?? 0) / total) * 100) : 0
   })
+  return { state, isActive, isRunning, percent }
+}
 
-  async function refreshStatus(): Promise<void> {
-    const res = await apiClient.call('get', '/api/embeddings/switch/status')
-    status.value = res.data ?? null
-  }
-
-  async function loadModels(): Promise<void> {
-    const res = await apiClient.call('get', '/api/embeddings/models')
-    models.value = res.data?.models ?? []
-    activeModel.value = res.data?.active ?? ''
-  }
-
-  async function guarded(action: () => Promise<void>): Promise<void> {
-    busy.value = true
-    error.value = ''
-    try {
-      await action()
-    } catch (err) {
-      error.value = extractApiErrorMessage(err, '')
-    } finally {
-      busy.value = false
-    }
-  }
-
-  const startSwitch = (model: string) =>
-    guarded(async () => {
-      const res = await apiClient.call('post', '/api/embeddings/switch', { body: { model } })
-      status.value = res.data ?? null
-    })
-
-  const cancelSwitch = () =>
-    guarded(async () => {
-      const res = await apiClient.call('delete', '/api/embeddings/switch')
-      status.value = res.data ?? null
-    })
-
-  const poller = useBackoffPoller({ fn: refreshStatus, baseInterval: POLL_INTERVAL_MS })
-  watch(isActive, (active) => (active ? poller.start() : poller.stop()))
-
-  const load = () => guarded(async () => void (await Promise.all([refreshStatus(), loadModels()])))
+export function useEmbeddingSwitch() {
+  const { t } = useI18n()
+  const status: StatusRef = ref(null)
+  const models = ref<EmbeddingModelOption[]>([])
+  const activeModel = ref('')
+  const error = ref('')
+  const pollError = ref('')
+  const busy = ref(false)
+  const derived = createDerived(status)
+  const poll = createPollFn(status, pollError, t('knowledge.embeddingSwitch.pollFailed'))
+  const poller = useBackoffPoller({ fn: poll, baseInterval: POLL_INTERVAL_MS })
+  watch(derived.isActive, (active) => (active ? poller.start() : poller.stop()))
+  const load = () => guarded(busy, error, async () => void (await Promise.all([fetchStatus(status), fetchModels(models, activeModel)])))
   onMounted(load)
-
-  return { status, models, activeModel, error, busy, state, isActive, isRunning, percent, startSwitch, cancelSwitch, load }
+  return { status, models, activeModel, error, pollError, busy, ...derived, ...createActions(status, busy, error), load }
 }

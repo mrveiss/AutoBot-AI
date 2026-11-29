@@ -12,6 +12,7 @@
     <p>{{ $t('knowledge.embeddingSwitch.description') }}</p>
 
     <BaseAlert v-if="error" variant="error" :message="error" data-testid="switch-error" />
+    <BaseAlert v-if="pollError" variant="warning" :message="pollError" data-testid="switch-poll-error" />
     <BaseAlert
       v-if="status?.lock_unknown"
       variant="warning"
@@ -75,7 +76,7 @@ const KNOWN_STATES = [
 
 const { t } = useI18n()
 const { confirm } = useConfirmDialog()
-const { status, models, activeModel, error, busy, state, isActive, isRunning, percent, startSwitch, cancelSwitch, load } =
+const { status, models, activeModel, error, pollError, busy, state, isActive, isRunning, percent, startSwitch, cancelSwitch, load } =
   useEmbeddingSwitch()
 
 const selectedModel = ref('')

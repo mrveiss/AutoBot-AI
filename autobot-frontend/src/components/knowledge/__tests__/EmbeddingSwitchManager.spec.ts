@@ -142,4 +142,16 @@ describe('EmbeddingSwitchManager', () => {
     await flushPromises()
     expect(mocks.call).toHaveBeenCalledWith('delete', '/api/embeddings/switch')
   })
+
+  it('shows a status-poll failure and clears it on the next successful poll', async () => {
+    const wrapper = await mountView(status('building'))
+    const poll = mocks.poller.mock.calls[0][0].fn as () => Promise<void>
+    mocks.call.mockRejectedValueOnce(new Error('network down'))
+    await expect(poll()).rejects.toThrow('network down')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="switch-poll-error"]').text()).toContain('knowledge.embeddingSwitch.pollFailed')
+    await poll()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="switch-poll-error"]').exists()).toBe(false)
+  })
 })
