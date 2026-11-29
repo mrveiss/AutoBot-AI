@@ -41,12 +41,9 @@ HELD = {
     "autobot-backend/intelligence/intelligent_agent.py::_get_llm_analysis": "file at its 848-line ceiling; split first",
     "autobot-backend/intelligence/streaming_executor.py::_provide_completion_commentary": "held by open PR #22390",
     "autobot-backend/intelligence/streaming_executor.py::_provide_progress_commentary": "held by open PR #22390",
-    "autobot-backend/services/autoresearch/routes.py::_default_benchmark": _NEXT,
-    "autobot-backend/services/autoresearch/routes.py::register_optimization_target": _NEXT,
     "autobot-backend/skills/builtin/skill_router.py::_llm_rerank": _SKILL,
     "autobot-backend/skills/builtin/skill_researcher.py::_query_sources": _NEXT,
     "autobot-backend/skills/builtin/skill_researcher.py::_synthesize": _NEXT,
-    "autobot-backend/skills/generator.py::generate": _NEXT,
 }
 
 

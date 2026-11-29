@@ -20,6 +20,7 @@ from auth_middleware import check_admin_permission
 from autobot_shared.logging_manager import get_logger
 from constants.error_constants import ERR_EXPERIMENT_NOT_FOUND, ERR_SESSION_NOT_FOUND
 from constants.ttl_constants import TTL_24_HOURS
+from llm_shared.response_failure import response_failed
 
 from .config import AutoResearchConfig
 from .knowledge_synthesizer import KnowledgeSynthesizer
@@ -530,13 +531,9 @@ async def register_optimization_target(
 
         llm = get_llm_service()
         try:
-            response = await llm.chat(
-                messages=[
-                    {"role": "user", "content": prompt},
-                ],
-                temperature=0.7,
-                max_tokens=1024,
-            )
+            response = await llm.chat(messages=[{"role": "user", "content": prompt}], temperature=0.7, max_tokens=1024)
+            if response_failed(response, what="register_optimization_target default benchmark"):
+                return prompt
             return response.content
         except Exception as exc:
             logger.warning(

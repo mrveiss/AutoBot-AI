@@ -13,6 +13,7 @@ from typing import Any, Dict
 
 from autobot_shared.frontmatter import parse_frontmatter_mapping
 from autobot_shared.logging_manager import get_logger
+from llm_shared.response_failure import response_failed
 
 logger = get_logger(__name__)
 
@@ -68,6 +69,8 @@ class SkillGenerator:
             ],
             temperature=0.2,
         )
+        if response_failed(response, what="SkillGenerator.generate"):
+            raise ValueError(f"LLM call failed: {response.error}")
         try:
             result = json.loads(response.content)
         except json.JSONDecodeError as e:
