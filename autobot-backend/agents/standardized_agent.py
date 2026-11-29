@@ -22,6 +22,7 @@ from typing import Any, Callable, Dict, List
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.prompt_rules import LEDGER_VS_EXECUTOR_RULE
 from memory.manager import MemoryManager
+from memory.session_binding import stamp_trusted_user
 from prompt_manager import get_language_instruction, resolve_language
 
 from .base_agent import AgentDeploymentMode, AgentRequest, BaseAgent, StandardizedAgentResponse
@@ -201,7 +202,7 @@ class StandardizedAgent(BaseAgent):
 
     async def _run_before_hook(self, request: AgentRequest) -> Dict[str, Any]:
         """Run the _before_process hook; a hook failure is logged and ignored."""
-        context = dict(request.context or {})
+        context = stamp_trusted_user(request.context, request.user_id)
         try:
             t0 = time.time()
             context = await self._before_process(context)
