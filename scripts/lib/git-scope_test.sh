@@ -185,6 +185,64 @@ GITHUB_EVENT_NAME=workflow_dispatch git_scope_resolve_base HEAD "$(printf 'f%.0s
 check "control: the same merge commit on any other event still resolves HEAD^1" "HEAD^1" \
   "$(GITHUB_EVENT_NAME=push git_scope_resolve_base HEAD "$PRE_MERGE_BASE_TIP")"
 
+echo "== git_scope_connect_history: a shallow clone is deepened until the base connects (#20825) =="
+# A depth-1 checkout of <remote>'s feature branch, built with init+fetch (what actions/checkout does) over file://.
+shallow_checkout() {
+    local dir="$1"
+    mkdir -p "$dir" && git -C "$dir" init --quiet -b feature \
+        && git -C "$dir" remote add origin "file://${REMOTE}" \
+        && git -C "$dir" fetch --quiet --no-tags --depth=1 origin feature 2>/dev/null \
+        && git -C "$dir" checkout --quiet FETCH_HEAD 2>/dev/null
+}
+# A "remote" with a base commit, a head 5 commits ahead, and an UNRELATED root on another branch.
+REMOTE="$TMP/remote"
+mkdir -p "$REMOTE" && (
+    cd "$REMOTE" || exit 1
+    git init --quiet -b main .
+    git config user.email t@t; git config user.name t
+    git config uploadpack.allowAnySHA1InWant true
+    echo b > base.txt; git add .; git commit --quiet -m "base"
+    git checkout --quiet -b feature
+    for i in 1 2 3 4 5; do echo "$i" > "f$i.txt"; git add .; git commit --quiet -m "feature $i"; done
+    git checkout --quiet --orphan unrelated
+    git rm -rf --quiet . >/dev/null 2>&1
+    echo u > u.txt; git add .; git commit --quiet -m "unrelated root"
+) || exit 1
+REMOTE_BASE=$(git -C "$REMOTE" rev-parse main)
+REMOTE_UNRELATED=$(git -C "$REMOTE" rev-parse unrelated)
+CONNECT_CLONE="$TMP/connect_clone"
+shallow_checkout "$CONNECT_CLONE"
+cd "$CONNECT_CLONE" || exit 1
+if git_scope_have_commit "$REMOTE_BASE"; then held=yes; else held=no; fi; check "control: the shallow clone does not hold the base" "no" "$held"
+git fetch --quiet --no-tags --depth=1 origin "$REMOTE_BASE" 2>/dev/null
+git merge-base "$REMOTE_BASE" HEAD >/dev/null 2>&1; check "control: a depth-1 base fetch leaves no merge base" "1" "$?"
+GITHUB_EVENT_NAME=workflow_dispatch git_scope_connect_history HEAD "$REMOTE_BASE" >/dev/null 2>&1
+check "deepening connects the base to the head, returns 0" "0" "$?"
+check "the resolved merge base is the remote base" "$REMOTE_BASE" "$(git merge-base "$REMOTE_BASE" HEAD)"
+
+# Fresh depth-1 checkout so resolve_base itself must fetch the base and connect.
+RESOLVE_CLONE="$TMP/resolve_clone"
+shallow_checkout "$RESOLVE_CLONE"
+cd "$RESOLVE_CLONE" || exit 1
+check "workflow_dispatch resolve_base fetches, connects and prints the event base" "$REMOTE_BASE" \
+  "$(GITHUB_EVENT_NAME=workflow_dispatch git_scope_resolve_base HEAD "$REMOTE_BASE" 2>/dev/null)"
+check "the connected range is a real scope, not empty" "5" \
+  "$(git_scope_diff_names_symmetric "$REMOTE_BASE" HEAD | wc -l | tr -d ' ')"
+
+echo "== git_scope_connect_history: an unconnectable base is fatal, never 'no changes' (#20825) =="
+FATAL_CLONE="$TMP/fatal_clone"
+shallow_checkout "$FATAL_CLONE"
+cd "$FATAL_CLONE" || exit 1
+git fetch --quiet --no-tags --depth=1 origin "$REMOTE_UNRELATED" 2>/dev/null
+fatal_out=$(GITHUB_EVENT_NAME=workflow_dispatch git_scope_connect_history HEAD "$REMOTE_UNRELATED" 2>&1 >/dev/null); fatal_rc=$?
+check "an unrelated root returns non-zero" "1" "$fatal_rc"
+case "$fatal_out" in *"share no merge base after deepening the clone"*) named=yes ;; *) named=no ;; esac
+check "the fatal names the unconnected history" "yes" "$named"
+case "$fatal_out" in *"0 files"*) zero=yes ;; *) zero=no ;; esac
+check "it never reports '0 files in scope'" "no" "$zero"
+GITHUB_EVENT_NAME=workflow_dispatch git_scope_resolve_base HEAD "$REMOTE_UNRELATED" >/dev/null 2>&1
+check "resolve_base on a dispatch with an unconnectable base is fatal" "1" "$?"
+
 echo
 echo "git-scope: ${pass} passed, ${fail} failed"
 [ "$fail" -eq 0 ] || exit 1
