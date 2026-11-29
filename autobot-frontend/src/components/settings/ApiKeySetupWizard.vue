@@ -62,7 +62,10 @@
         >
           <div class="key-header">
             <div class="key-status">
-              <Icon :name="key.configured ? 'check-circle' : 'times-circle'" :class="key.configured ? 'status-ok' : (namesFailed ? 'status-warning' : 'status-missing')" />
+              <Icon
+                :name="key.configured ? 'check-circle' : 'times-circle'"
+                :class="key.configured ? 'status-ok' : (namesFailed ? 'status-warning' : 'status-missing')"
+              />
               <span class="key-name">{{ key.envVar }}</span>
               <span class="key-badge" :class="key.required ? 'required' : 'optional'">
                 {{ key.required ? t('settings.apiKeys.required') : t('settings.apiKeys.optional') }}
