@@ -129,9 +129,8 @@ async def create_or_update_credential(
     """Create or update a user's provider credential.
 
     The credential is stored encrypted with USER scope, accessible only by
-    the owner. If a credential for the provider already exists, it is updated.
-    One audit event per write, through the canonical emitter: the credential's name, the
-    actor and the operation, never the value (#22627).
+    the owner; an existing credential for the provider is updated. One audit event per write
+    through the canonical emitter: name, actor and operation, never the value (#22627).
     """
     secret_name = f"provider_credential_{request.provider_name}"
     final_secret, created = await _upsert_credential(db, user_id, request, secret_name)

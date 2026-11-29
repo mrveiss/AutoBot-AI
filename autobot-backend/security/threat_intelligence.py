@@ -161,7 +161,7 @@ class VirusTotalClient:
         """
         return {"success": False, "error": error_msg, "score": score}
 
-    async def _handle_url_response(self, response: aiohttp.ClientResponse, url: str) -> Dict[str, Any]:
+    async def _handle_url_response(self, response: aiohttp.ClientResponse, url: str, api_key: str) -> Dict[str, Any]:
         """
         Handle the HTTP response from VirusTotal URL check.
 
@@ -171,7 +171,7 @@ class VirusTotalClient:
             data = await response.json()
             return self._parse_url_response(data)
         elif response.status == 404:
-            return await self._submit_url_for_analysis(url)
+            return await self._submit_url_for_analysis(url, api_key)
         elif response.status == 429:
             return self._build_error_response("VirusTotal rate limit exceeded")
         else:
@@ -187,7 +187,7 @@ class VirusTotalClient:
         Returns:
             Dict with reputation data or error information
         """
-        if not self.is_configured:
+        if not (api_key := self._api_key):  # read once per request (#22614)
             return self._build_error_response("VirusTotal API key not configured")
 
         try:
@@ -196,14 +196,14 @@ class VirusTotalClient:
 
             url_id = self._get_url_id(url)
             endpoint = f"{self.BASE_URL}/urls/{url_id}"
-            headers = {"x-apikey": self._api_key, "Accept": "application/json"}
+            headers = {"x-apikey": api_key, "Accept": "application/json"}
 
             async with await self._http_client.get(
                 endpoint,
                 headers=headers,
                 timeout=aiohttp.ClientTimeout(total=self._timeout),
             ) as response:
-                return await self._handle_url_response(response, url)
+                return await self._handle_url_response(response, url, api_key)
 
         except asyncio.TimeoutError:
             logger.warning("VirusTotal API timeout for URL: %s", url)
@@ -212,7 +212,7 @@ class VirusTotalClient:
             logger.error("VirusTotal API error: %s", e)
             return self._build_error_response("Threat intelligence request failed")
 
-    async def _submit_url_for_analysis(self, url: str) -> Dict[str, Any]:
+    async def _submit_url_for_analysis(self, url: str, api_key: str) -> Dict[str, Any]:
         """Submit URL for analysis if not found in VirusTotal database."""
         try:
             if blocked := await acquire_provider_slot(self._rate_limiter, self._rl_key, VIRUSTOTAL, self._rate_limit):
@@ -220,7 +220,7 @@ class VirusTotalClient:
 
             endpoint = f"{self.BASE_URL}/urls"
             headers = {
-                "x-apikey": self._api_key,
+                "x-apikey": api_key,
                 "Accept": "application/json",
                 "Content-Type": "application/x-www-form-urlencoded",
             }
@@ -363,7 +363,7 @@ class URLVoidClient:
         Returns:
             Dict with reputation data or error information
         """
-        if not self.is_configured:
+        if not (api_key := self._api_key):  # read once per request (#22614)
             return {
                 "success": False,
                 "error": "URLVoid API key not configured",
@@ -375,7 +375,7 @@ class URLVoidClient:
         try:
             if blocked := await acquire_provider_slot(self._rate_limiter, self._rl_key, "urlvoid", self._rate_limit):
                 return blocked
-            endpoint = f"{self.BASE_URL}/{self._api_key}/host/{domain}/"
+            endpoint = f"{self.BASE_URL}/{api_key}/host/{domain}/"
 
             async with await self._http_client.get(
                 endpoint,
