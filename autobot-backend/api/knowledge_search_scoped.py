@@ -18,12 +18,12 @@ from api.schemas_knowledge import (
 from auth_middleware import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from knowledge.root_read import AdminReadLedger, admin_read_audit
 from knowledge.search_filters import (
     augment_search_request_with_permissions,
     extract_user_context_from_request,
     filter_search_results_by_permission,
 )
-from knowledge.root_read import admin_read_audit
 from knowledge_factory import get_or_create_knowledge_base
 from user_management.models.user import User
 
@@ -61,7 +61,12 @@ async def _resolve_search_context(request: Request, current_user: User, query: s
 
 
 async def _execute_permission_filtered_search(
-    kb, search_request: ScopedSearchRequest, user_id, user_org_id, user_group_ids, is_admin: bool = False
+    kb,
+    search_request: ScopedSearchRequest,
+    user_id,
+    user_org_id,
+    user_group_ids,
+    is_admin: bool | AdminReadLedger = False,
 ):
     """Helper for scoped_search. Ref: #1088.
 
@@ -93,7 +98,7 @@ async def _build_scoped_search_response(
     user_org_id,
     user_group_ids,
     ownership_manager,
-    is_admin: bool = False,
+    is_admin: bool | AdminReadLedger = False,
 ) -> dict:
     """Helper for scoped_search. Ref: #1088.
 
@@ -124,11 +129,13 @@ async def _build_scoped_search_response(
     }
 
 
-async def _scoped_search_results(search_request, request: Request, current_user, is_admin: bool) -> dict:
+async def _scoped_search_results(
+    search_request, request: Request, current_user, is_admin: bool | AdminReadLedger
+) -> dict:
     """Permission-filtered search shared by /scoped and /rag/scoped (#16662).
 
-    *is_admin* is always the caller's decision, never derived here: /scoped passes the caller's
-    role, /rag/scoped passes False.
+    *is_admin* is always the caller's decision, never derived here: /scoped passes the admin read
+    ledger (or False for a non-admin), /rag/scoped passes False.
     """
     kb, user_id, user_org_id, user_group_ids = await _resolve_search_context(
         request, current_user, search_request.query

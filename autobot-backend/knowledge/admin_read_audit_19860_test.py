@@ -329,14 +329,23 @@ async def test_the_scoped_search_route_audits_an_admin_read_and_503s_on_a_failin
         store.assert_not_awaited()
 
 
+_MCP_ADMIN_READS = {
+    "search": lambda mcp: mcp.mcp_search_knowledge_base(mcp.KnowledgeSearchRequest(query="q", top_k=5), ADMIN),
+    "vector": lambda mcp: mcp.mcp_vector_similarity_search({"query": "q", "threshold": 0.0}, ADMIN),
+    "resource_doc": lambda mcp: mcp.read_kb_resource({"uri": "kb://doc/x"}, ADMIN),
+    "resource_chunk": lambda mcp: mcp.read_kb_resource({"uri": "kb://chunk/x"}, ADMIN),
+}
+
+
 @pytest.mark.asyncio
-async def test_a_knowledge_mcp_admin_read_whose_audit_fails_is_a_503_not_an_error_dict():
-    """#20384: the MCP search tool re-raises the audit refusal instead of returning `success: False`."""
+@pytest.mark.parametrize("tool", sorted(_MCP_ADMIN_READS))
+async def test_a_knowledge_mcp_admin_read_whose_audit_fails_is_a_503_not_an_error_dict(tool):
+    """#20384: every audited MCP read re-raises the audit refusal instead of returning `success: False`."""
     from api import knowledge_mcp as mcp
 
-    body = mcp.KnowledgeSearchRequest(query="q", top_k=5)
     kb = _kb([PRIVATE_OF_B, OWN])
+    kb.vector_store = object()  # the vector tool only searches when a store is attached
     with patch.object(mcp, "get_knowledge_base", return_value=kb):
         with _Audit(AsyncMock(side_effect=RuntimeError("db down"))), pytest.raises(HTTPException) as refused:
-            await mcp.mcp_search_knowledge_base(body, ADMIN)
+            await _MCP_ADMIN_READS[tool](mcp)
         assert refused.value.status_code == 503
