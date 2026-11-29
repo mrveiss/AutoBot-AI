@@ -11,6 +11,10 @@ resolves somewhere else later is judged on what it resolves to now.
 
 Used by the LangSmith client, whose constructor accepts a ``session``. The client mounts its own
 retry adapter on the session afterwards; that replaces transport adapters, not ``send``.
+
+Known gap: langsmith also builds a separate httpx sub-client (from the session's config) for its
+v2 openapi APIs. That path does not go through ``Session.send``, so this class does not cover it.
+The observer only calls ``create_run``/``update_run``, which use the session; a test keeps it so.
 """
 
 from __future__ import annotations
