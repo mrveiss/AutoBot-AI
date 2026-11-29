@@ -333,6 +333,33 @@ jobs:
           set -euo pipefail
           echo "satellites=$(jq -cn --argjson a "${MATCHED}" --argjson b "${MATCHED_IGNORE}" '$a + $b | unique')" >> "$GITHUB_OUTPUT"
 
+      # #22586 (phase 1 of #22584): REPORT ONLY. Which `repo_tests` modules a subject-scoped run would skip for this
+      # pull request's changed paths. It selects, skips and gates nothing, and no job reads its result; a failure of
+      # either step is advisory. A run without a pull request (no base) reports "everything runs".
+      - uses: actions/setup-python@v7
+        continue-on-error: true
+        with:
+          python-version-file: '.python-version'
+
+      - name: Report the guard subjects a scoped run would skip
+        id: guard_subjects
+        continue-on-error: true
+        env:
+          BASE_SHA: ${{ steps.pr.outputs.base-sha }}
+          HEAD_SHA: ${{ steps.pr.outputs.head-sha }}
+          LABELS: ${{ steps.pr.outputs.labels }}
+        run: |
+          python pipeline-scripts/guard_subjects_report.py \
+            --base "${BASE_SHA}" --head "${HEAD_SHA}" --labels "${LABELS}" \
+            --json-out "${RUNNER_TEMP}/guard-subjects-plan.json" --summary-out "${GITHUB_STEP_SUMMARY}"
+
+      - uses: actions/upload-artifact@v7.0.2
+        continue-on-error: true
+        with:
+          name: guard-subjects-plan
+          path: ${{ runner.temp }}/guard-subjects-plan.json
+          if-no-files-found: ignore
+
   # #20825: the path-filtered advisory workflows have no `pull_request` trigger any more. `changes` evaluated their
   # path sets (.github/filters/satellite-paths*.yml) against this run's merge base; this job dispatches each one
   # that matched, with the same three pins. A dispatch by GITHUB_TOKEN is allowed because `workflow_dispatch` is

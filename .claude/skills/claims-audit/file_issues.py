@@ -26,15 +26,15 @@ def load_inventory(inventory_path: Path) -> Dict:
     if not inventory_path.exists():
         raise FileNotFoundError(f"Inventory not found: {inventory_path}")
 
-    with open(inventory_path, encoding='utf-8') as f:
+    with open(inventory_path, encoding="utf-8") as f:
         return json.load(f)
 
 
 def save_inventory(inventory: Dict, inventory_path: Path) -> None:
     """Save updated inventory to JSON file."""
-    with open(inventory_path, 'w', encoding='utf-8') as f:
+    with open(inventory_path, "w", encoding="utf-8") as f:
         json.dump(inventory, f, indent=2, ensure_ascii=False)
-        f.write('\n')  # trailing newline
+        f.write("\n")  # trailing newline
 
 
 def check_duplicate_issue(capability: str, claim: str) -> Optional[str]:
@@ -48,42 +48,52 @@ def check_duplicate_issue(capability: str, claim: str) -> Optional[str]:
 
     try:
         result = subprocess.run(
-            ['gh', 'issue', 'list', '--repo', 'mrveiss/AutoBot-AI',
-             '--search', search_query, '--json', 'url,title', '--limit', '5'],
+            [
+                "gh",
+                "issue",
+                "list",
+                "--repo",
+                "mrveiss/AutoBot-AI",
+                "--search",
+                search_query,
+                "--json",
+                "url,title",
+                "--limit",
+                "5",
+            ],
             capture_output=True,
             text=True,
-            check=True
+            check=True,
         )
 
         issues = json.loads(result.stdout)
 
         # Look for exact match in title
         for issue in issues:
-            if capability.lower() in issue['title'].lower():
-                return issue['url']
+            if capability.lower() in issue["title"].lower():
+                return issue["url"]
 
         return None
     except (subprocess.CalledProcessError, Exception) as e:
-        print(f"Warning: Failed to search for duplicates: {e}", file=sys.stderr)
+        print(f"Warning: Failed to search for duplicates: {e}", file=sys.stderr)  # noqa: print
         return None
 
 
 def create_issue_body(claim_data: Dict) -> str:
     """Generate the issue body for a broken claim."""
-    capability = claim_data['capability']
-    claim_text = claim_data['claim']
-    source = claim_data['source']
-    notes = claim_data.get('notes', 'No additional notes.')
-    evidence = claim_data.get('evidence', [])
+    capability = claim_data["capability"]
+    source = claim_data["source"]
+    notes = claim_data.get("notes", "No additional notes.")
+    evidence = claim_data.get("evidence", [])
 
     # Build evidence section
     evidence_lines = []
     if evidence:
         evidence_lines.append("**Evidence found:**")
         for ev in evidence:
-            kind = ev.get('kind', 'unknown')
-            file_path = ev.get('file', 'unknown')
-            line = ev.get('line')
+            kind = ev.get("kind", "unknown")
+            file_path = ev.get("file", "unknown")
+            line = ev.get("line")
             if line:
                 evidence_lines.append(f"- {kind}: `{file_path}:{line}`")
             else:
@@ -108,7 +118,9 @@ def create_issue_body(claim_data: Dict) -> str:
 
 ## Impact
 
-Users following the documentation will expect this capability to work, but it is currently broken or unreachable. This creates a gap between documented and actual functionality.
+Users following the documentation will expect this capability to work, but it is \
+currently broken or unreachable. This creates a gap between \
+documented and actual functionality.
 
 ## Suggested Fix
 
@@ -137,49 +149,57 @@ def file_issue(claim_data: Dict, dry_run: bool = False) -> Optional[str]:
 
     Returns the issue URL if created, None if skipped or failed.
     """
-    capability = claim_data['capability']
-    claim_text = claim_data['claim']
+    capability = claim_data["capability"]
+    claim_text = claim_data["claim"]
 
     # Check for duplicates first
     existing_url = check_duplicate_issue(capability, claim_text)
     if existing_url:
-        print(f"  ⏭️  Skipped (duplicate found): {existing_url}")
+        print(f"  ⏭️  Skipped (duplicate found): {existing_url}")  # noqa: print
         return existing_url
 
     # Generate issue title
     # Format: "discovery(docs): <claim text> not verified"
-    title_claim = claim_text[:80] + '...' if len(claim_text) > 80 else claim_text
+    title_claim = claim_text[:80] + "..." if len(claim_text) > 80 else claim_text
     title = f"discovery(docs): {title_claim} not verified"
 
     # Generate issue body
     body = create_issue_body(claim_data)
 
     if dry_run:
-        print(f"  [DRY RUN] Would file issue:")
-        print(f"    Title: {title}")
-        print(f"    Labels: tech-debt, docs")
-        print(f"    Body preview: {body[:200]}...")
+        print("  [DRY RUN] Would file issue:")  # noqa: print
+        print(f"    Title: {title}")  # noqa: print
+        print("    Labels: tech-debt, docs")  # noqa: print
+        print(f"    Body preview: {body[:200]}...")  # noqa: print
         return None
 
     # File the issue using gh CLI
     try:
         result = subprocess.run(
-            ['gh', 'issue', 'create',
-             '--repo', 'mrveiss/AutoBot-AI',
-             '--title', title,
-             '--label', 'tech-debt,docs',
-             '--body', body],
+            [
+                "gh",
+                "issue",
+                "create",
+                "--repo",
+                "mrveiss/AutoBot-AI",
+                "--title",
+                title,
+                "--label",
+                "tech-debt,docs",
+                "--body",
+                body,
+            ],
             capture_output=True,
             text=True,
-            check=True
+            check=True,
         )
 
         issue_url = result.stdout.strip()
-        print(f"  ✅ Filed: {issue_url}")
+        print(f"  ✅ Filed: {issue_url}")  # noqa: print
         return issue_url
 
     except subprocess.CalledProcessError as e:
-        print(f"  ❌ Failed to file issue: {e.stderr}", file=sys.stderr)
+        print(f"  ❌ Failed to file issue: {e.stderr}", file=sys.stderr)  # noqa: print
         return None
 
 
@@ -189,85 +209,80 @@ def process_broken_claims(inventory: Dict, dry_run: bool = False) -> List[Dict]:
 
     Returns a list of filed issues with metadata.
     """
-    claims = inventory.get('claims', [])
+    claims = inventory.get("claims", [])
     filed_issues = []
 
     for claim in claims:
-        if claim.get('status') != 'broken':
+        if claim.get("status") != "broken":
             continue
 
         # Skip if already has a discovery issue
-        if claim.get('discovery_issue'):
-            print(f"  ⏭️  Skipped (already filed): {claim['capability']}")
+        if claim.get("discovery_issue"):
+            print(f"  ⏭️  Skipped (already filed): {claim['capability']}")  # noqa: print
             continue
 
-        print(f"📝 Processing: {claim['capability']}")
+        print(f"📝 Processing: {claim['capability']}")  # noqa: print
 
         issue_url = file_issue(claim, dry_run=dry_run)
 
         if issue_url:
             # Update the claim with the discovery issue URL
-            claim['discovery_issue'] = issue_url
-            filed_issues.append({
-                'capability': claim['capability'],
-                'url': issue_url
-            })
+            claim["discovery_issue"] = issue_url
+            filed_issues.append({"capability": claim["capability"], "url": issue_url})
 
     return filed_issues
 
 
 def main():
     parser = argparse.ArgumentParser(
-        description='File discovery issues for broken claims',
+        description="File discovery issues for broken claims",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=__doc__
+        epilog=__doc__,
     )
     parser.add_argument(
-        '--inventory-path',
+        "--inventory-path",
         type=Path,
-        default=Path('docs/verification-inventory.json'),
-        help='Path to verification inventory JSON file'
+        default=Path("docs/verification-inventory.json"),
+        help="Path to verification inventory JSON file",
     )
-    parser.add_argument(
-        '--dry-run',
-        action='store_true',
-        help='Print what would be filed without creating issues'
-    )
+    parser.add_argument("--dry-run", action="store_true", help="Print what would be filed without creating issues")
 
     args = parser.parse_args()
 
     # Load inventory
-    print(f"📂 Loading inventory from {args.inventory_path}")
+    print(f"📂 Loading inventory from {args.inventory_path}")  # noqa: print
     try:
         inventory = load_inventory(args.inventory_path)
     except FileNotFoundError as e:
-        print(f"❌ Error: {e}", file=sys.stderr)
+        print(f"❌ Error: {e}", file=sys.stderr)  # noqa: print
         return 1
 
     # Process broken claims
-    print(f"\n🔍 Processing broken claims...")
+    print("\n🔍 Processing broken claims...")  # noqa: print
     filed_issues = process_broken_claims(inventory, dry_run=args.dry_run)
 
     # Save updated inventory (unless dry run)
     if not args.dry_run and filed_issues:
-        print(f"\n💾 Updating inventory...")
+        print("\n💾 Updating inventory...")  # noqa: print
         save_inventory(inventory, args.inventory_path)
-        print(f"  ✅ Saved to {args.inventory_path}")
+        print(f"  ✅ Saved to {args.inventory_path}")  # noqa: print
 
     # Print summary
-    print(f"\n{'=' * 60}")
-    print(f"Summary:")
-    print(f"  Total broken claims: {len([c for c in inventory['claims'] if c.get('status') == 'broken'])}")
-    print(f"  Issues filed this run: {len(filed_issues)}")
+    print(f"\n{'=' * 60}")  # noqa: print
+    print("Summary:")  # noqa: print
+    print(
+        f"  Total broken claims: {len([c for c in inventory['claims'] if c.get('status') == 'broken'])}"
+    )  # noqa: print
+    print(f"  Issues filed this run: {len(filed_issues)}")  # noqa: print
 
     if filed_issues:
-        print(f"\nFiled issues:")
+        print("\nFiled issues:")  # noqa: print
         for issue in filed_issues:
-            print(f"  - {issue['capability']}")
-            print(f"    → {issue['url']}")
+            print(f"  - {issue['capability']}")  # noqa: print
+            print(f"    → {issue['url']}")  # noqa: print
 
     return 0
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     sys.exit(main())
