@@ -22,13 +22,10 @@ BACKEND = Path(__file__).resolve().parents[1]
 HOME = BACKEND / "testkit" / "approval_chain.py"
 REGISTRIES = frozenset({"_REGISTRY", "_PROPOSERS"})
 NOTIFY = "_notify"
-#: Not yet migrated: an open PR edits the file, and one file goes in one PR. It may only shrink. The two #22385
-#: files hand-roll the setup inside test bodies, so the stale check asks for the ``_notify`` patch, not the fixture.
+#: Not yet migrated: an open PR edits the file, and one file goes in one PR. It may only shrink.
 DEFERRED = frozenset(
     {
         "services/kb_wipe_gate_21048_test.py",  # #22411
-        "api/admin_orphan_storage_test.py",  # #22385
-        "services/oauth_bundle_strip_test.py",  # #22385
     }
 )
 
@@ -86,9 +83,9 @@ def test_no_module_redefines_the_approval_chain_fixture() -> None:
     assert not offenders, f"define the fixture only in testkit/approval_chain.py: {offenders}"
 
 
-def test_a_deferred_module_still_hand_rolls_the_gate_setup() -> None:
-    stale = [d for d in DEFERRED if NOTIFY not in _names_touched(ast.parse((BACKEND / d).read_text(encoding="utf-8")))]
-    assert not stale, f"migrated: drop from DEFERRED: {stale}"
+def test_a_deferred_module_still_carries_its_copy() -> None:
+    stale = [d for d in DEFERRED if not redefinitions((BACKEND / d).read_text(encoding="utf-8"))]
+    assert not stale, f"no longer carries a fixture copy, drop the migrated entry from DEFERRED: {stale}"
 
 
 _COPY = """
