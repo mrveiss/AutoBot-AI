@@ -34,8 +34,10 @@ and the probe reported them with the same sentence
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional, Protocol, Sequence, Tuple
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Protocol, Sequence, Set, Tuple
 
 # Deliberately narrower than the watchdog's ``UNSTARTED_RUN_STATUSES``. A run
 # holding a concurrency group while a newer one waits is ``queued`` or
@@ -95,16 +97,77 @@ def run_is_same_repo(run: Dict[str, Any], repository: str) -> bool:
     return str(head_repository.get("full_name") or "") == repository
 
 
-def concurrency_group_key(run: Dict[str, Any]) -> Tuple[Any, Any, Any]:
-    """The identity a concurrency group actually has (#13439).
+# Events whose ``github.ref`` is ``refs/pull/<n>/merge`` (or the base ref, for
+# ``pull_request_target``) rather than the head branch.
+PULL_REQUEST_EVENTS = frozenset({"pull_request", "pull_request_target"})
 
-    Grouped by ``(workflow_id, head_branch, event)``, **not** by workflow and
-    branch alone. The group expression is ``${{ github.workflow }}-${{ github.ref }}``
-    and ``github.ref`` differs between a ``push`` run (``refs/heads/...``) and a
-    ``pull_request`` run (``refs/pull/N/merge``) on the same branch. Grouping
-    across that boundary would treat a PR run as superseding a push run and
-    cancel work that is not superseded at all.
+# A workflow-level ``concurrency:`` key, at column 0. Job-level concurrency is
+# indented, and is deliberately not matched: it holds a job, not the run, so a
+# queued predecessor *run* is not blocked by it and is never "superseded".
+WORKFLOW_CONCURRENCY_RE = re.compile(r"^concurrency\s*:", re.MULTILINE)
+WORKFLOW_SUFFIXES = frozenset({".yml", ".yaml"})
+
+
+def declares_workflow_concurrency(text: str) -> bool:
+    """True when the workflow declares a top-level ``concurrency:`` group (#18036)."""
+    return WORKFLOW_CONCURRENCY_RE.search(text) is not None
+
+
+def concurrency_workflow_paths(workflow_dir: str) -> Optional[Set[str]]:
+    """Repo-relative paths of workflows declaring a workflow-level ``concurrency:``.
+
+    Without one, two queued runs on a branch are both real work: neither holds a
+    group, so neither supersedes the other (#18036). ``None`` means the directory
+    could not be read, and the caller then does not filter; an unreadable file
+    is kept for the same reason, since the absence cannot be shown.
     """
+    try:
+        files = sorted(p for p in Path(workflow_dir).iterdir() if p.suffix in WORKFLOW_SUFFIXES)
+    except OSError:
+        return None
+    paths: Set[str] = set()
+    for path in files:
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            paths.add(path.as_posix())
+            continue
+        if declares_workflow_concurrency(text):
+            paths.add(path.as_posix())
+    return paths
+
+
+def run_has_concurrency_group(run: Dict[str, Any], concurrency_paths: Optional[Set[str]]) -> bool:
+    """False only when the run's workflow is known to declare no ``concurrency:``."""
+    path = str(run.get("path") or "")
+    return concurrency_paths is None or not path or path in concurrency_paths
+
+
+def _pull_request_number(run: Dict[str, Any]) -> Optional[int]:
+    for pull in run.get("pull_requests") or []:
+        if pull.get("number"):
+            return pull["number"]
+    return None
+
+
+def concurrency_group_key(run: Dict[str, Any]) -> Tuple[Any, Any, Any]:
+    """The identity a concurrency group actually has (#13439, #18036).
+
+    The group expression is ``${{ github.workflow }}-${{ github.ref }}``. For a
+    ``push`` run ``github.ref`` is ``refs/heads/<branch>``, so the key is
+    ``(workflow_id, branch, event)``. For a ``pull_request`` run it is
+    ``refs/pull/<n>/merge``: the key is ``(workflow_id, "refs/pull/<n>/merge",
+    event)``, reconstructed from the run's pull-request number. Two different
+    pull requests can share one head branch, and keying them on the branch would
+    report the older one's ordinary queued run as a superseded predecessor. The
+    same pull request re-pushed keeps its number, so its runs still group.
+
+    A pull_request run with no pull-request number (the API omits it for some
+    runs) falls back to the branch: nothing better is known.
+    """
+    number = _pull_request_number(run)
+    if run.get("event") in PULL_REQUEST_EVENTS and number is not None:
+        return (run.get("workflow_id"), f"refs/pull/{number}/merge", run.get("event"))
     return (run.get("workflow_id"), run.get("head_branch"), run.get("event"))
 
 
@@ -119,6 +182,7 @@ def superseded_stuck_runs(
     repository: str,
     grace_minutes: int,
     budget: int,
+    concurrency_paths: Optional[Set[str]] = None,
 ) -> List[Dict[str, Any]]:
     """Runs safe to force-cancel because a newer run holds their group (#13439).
 
@@ -132,7 +196,9 @@ def superseded_stuck_runs(
       mistaken for a stuck one;
     * its head repository is *repository* — the same fork restriction the
       approval sweep uses, and for the same reason: never act on a run built
-      from contributor-supplied code.
+      from contributor-supplied code;
+    * its workflow declares a workflow-level ``concurrency:`` — see
+      :func:`concurrency_workflow_paths`; ``None`` disables this filter.
 
     The result is truncated to *budget* oldest-first, so one sweep cannot cancel
     the world if the grouping logic is ever wrong.
@@ -142,7 +208,7 @@ def superseded_stuck_runs(
     """
     groups: Dict[Tuple[Any, Any, Any], List[Dict[str, Any]]] = {}
     for run in runs:
-        if not run_is_same_repo(run, repository):
+        if not run_is_same_repo(run, repository) or not run_has_concurrency_group(run, concurrency_paths):
             continue
         groups.setdefault(concurrency_group_key(run), []).append(run)
 
@@ -211,7 +277,7 @@ def superseded_report_lines(
     selectors = (
         f"statuses {'/'.join(SUPERSESSION_POPULATION_STATUSES)}, "
         f"grace >={grace_minutes}m, heads in {repository} only, "
-        f"group=(workflow, branch, event)"
+        f"group=(workflow, ref [PR number for pull_request], event), workflows with concurrency: only"
     )
     lines = [
         f"Supersession scan: {len(superseded)} stuck predecessor(s) "

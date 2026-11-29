@@ -154,6 +154,7 @@ from ci_run_supersession import (  # noqa: E402
     DEFAULT_SUPERSEDED_REPORTED,
     age_minutes,
     collect_supersession_population,
+    concurrency_workflow_paths,
     run_is_same_repo,
     superseded_report_lines,
     superseded_stuck_runs,
@@ -1076,30 +1077,29 @@ def report_superseded_stuck_runs(
 ) -> List[Dict[str, Any]]:
     """Run the #13439 supersession selection and print its verdict.
 
-    :func:`superseded_stuck_runs`'s production call site. It had no caller at
-    all until now, so the one fault it can name — a queued predecessor holding
-    a concurrency group ``cancel-in-progress`` will never reap — was invisible
-    to the probe whose whole job is "work is queued and nothing is moving".
-
+    :func:`superseded_stuck_runs`'s production call site: a queued predecessor
+    holding a concurrency group ``cancel-in-progress`` will never reap.
     Reports, never cancels: ``ci_run_supersession.__doc__`` holds the three
     reasons, the first being that this check's only workflow has ``actions:
     read``, so a force-cancel POST could not succeed anyway.
     """
     population = collect_supersession_population(api, queued)
+    grace = config.get("grace_minutes", DEFAULT_GRACE_MINUTES)
     # Budget bounds CANCELLING, not printing: capping selection hid 21/21 (#18036).
     superseded = superseded_stuck_runs(
         population,
         now,
         api.repository,
-        config.get("grace_minutes", DEFAULT_GRACE_MINUTES),
+        grace,
         len(population),
+        concurrency_workflow_paths(config.get("workflow_dir", DEFAULT_WORKFLOW_DIR)),
     )
     for line in superseded_report_lines(
         superseded,
         len(population),
         api.repository,
         now,
-        config.get("grace_minutes", DEFAULT_GRACE_MINUTES),
+        grace,
         lambda run: _run_url(api.repository, run),
         reported_cap=config.get("max_superseded_reported", DEFAULT_SUPERSEDED_REPORTED),
     ):
