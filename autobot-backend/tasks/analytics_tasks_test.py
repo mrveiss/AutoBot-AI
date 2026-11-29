@@ -207,34 +207,76 @@ class TestTaskIdAndDrainScope:
             await foreign
 
     @pytest.mark.asyncio
-    async def test_drain_settles_own_tasks_before_a_failure_propagates(self):
-        """#21082: a write started by a failing run is finished before the error is raised, so a retry cannot double it."""
+    async def test_failed_run_settles_its_write_before_retry_adds_its_own(self):
+        """#21082: the failed run's snapshot write finishes before the error surfaces; the retry adds exactly one."""
         import asyncio
 
         from tasks.analytics_tasks import _drain_after
 
-        writes = []
+        snapshots = []  # stands in for the ZADD recorder, one entry per run
 
-        async def history_write():
-            await asyncio.sleep(0.05)
-            writes.append("snapshot")
+        def run_that_writes(run_id, fail):
+            async def snapshot_write():
+                await asyncio.sleep(0.05)
+                snapshots.append(run_id)
 
-        async def work():
-            asyncio.ensure_future(history_write())
-            raise RuntimeError("boom")
+            async def work():
+                asyncio.ensure_future(snapshot_write())
+                if fail:
+                    raise RuntimeError("boom")
+                return "ok"
+
+            return work()
 
         with pytest.raises(RuntimeError):
-            await _drain_after(work())
-        assert writes == ["snapshot"]  # settled before the failure surfaced
-        await _drain_after(_noop_with_write(writes))  # the retry adds its own, no leftover from attempt one
-        assert writes == ["snapshot", "snapshot"]
+            await _drain_after(run_that_writes("first", fail=True))
+        assert snapshots == ["first"]  # settled before the failure surfaced
+        assert await _drain_after(run_that_writes("retry", fail=False)) == "ok"
+        assert snapshots == ["first", "retry"]  # exactly one write per run
 
+    @pytest.mark.asyncio
+    async def test_cancelled_run_cancels_only_its_own_tasks(self):
+        import asyncio
 
-async def _noop_with_write(writes):
-    import asyncio
+        from tasks.analytics_tasks import _drain_after
 
-    async def w():
-        await asyncio.sleep(0)
-        writes.append("snapshot")
+        release = asyncio.Event()
+        foreign = asyncio.ensure_future(release.wait())  # different (absent) _OP token
+        own = []
+        started = asyncio.Event()
 
-    asyncio.ensure_future(w())
+        async def work():
+            own.append(asyncio.ensure_future(asyncio.sleep(60)))  # the run's mid-write task
+            started.set()
+            await asyncio.sleep(60)
+
+        runner = asyncio.ensure_future(_drain_after(work()))
+        try:
+            await started.wait()
+            runner.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await runner
+            assert own[0].cancelled()
+            assert not foreign.done()
+        finally:
+            release.set()
+            await foreign
+
+    @pytest.mark.asyncio
+    async def test_drain_is_bounded_and_keeps_the_original_error(self, caplog):
+        import asyncio
+
+        from tasks import analytics_tasks
+
+        hung = []
+
+        async def work():
+            hung.append(asyncio.ensure_future(asyncio.sleep(60)))
+            raise RuntimeError("original")
+
+        with patch.object(analytics_tasks, "WORKER_LOOP_SHUTDOWN_TIMEOUT", 0.05):
+            with caplog.at_level("WARNING"):
+                with pytest.raises(RuntimeError, match="original"):
+                    await asyncio.wait_for(analytics_tasks._drain_after(work()), timeout=5)
+        assert hung[0].cancelled()
+        assert any("timed out" in r.getMessage() and "original" in r.getMessage() for r in caplog.records)

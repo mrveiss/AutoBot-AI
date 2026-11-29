@@ -16,11 +16,12 @@ Async workers are wrapped via ``_run_async`` (the persistent worker loop, #20887
 import asyncio
 import contextvars
 import functools
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.worker_loop import run_in_worker_loop
+from autobot_shared.worker_loop import WORKER_LOOP_SHUTDOWN_TIMEOUT, run_in_worker_loop
 from celery_app import celery_app
 from tasks.pattern_checkpoint import checkpoint_options, load_path_checkpoint, save_path_checkpoint
 
@@ -36,6 +37,27 @@ def _own_pending(token: object) -> list:
     """The unfinished tasks spawned under *token*, excluding the caller."""
     current = asyncio.current_task()
     return [t for t in asyncio.all_tasks() if t is not current and not t.done() and t.get_context().get(_OP) is token]
+
+
+async def _settle(token: object) -> None:
+    """Wait for *token*'s tasks, bounded by ``WORKER_LOOP_SHUTDOWN_TIMEOUT``.
+
+    A hung task must not hold the failure path open or replace the in-flight exception: on timeout the
+    stragglers are cancelled by ``wait_for`` and a WARNING names the exception being propagated.
+    """
+    pending = _own_pending(token)
+    if not pending:
+        return
+    try:
+        await asyncio.wait_for(asyncio.gather(*pending, return_exceptions=True), WORKER_LOOP_SHUTDOWN_TIMEOUT)
+    except asyncio.TimeoutError:
+        original = sys.exc_info()[1]
+        logger.warning(
+            "analytics drain timed out after %ss with %d task(s) still running; original error: %r",
+            WORKER_LOOP_SHUTDOWN_TIMEOUT,
+            len(pending),
+            original,
+        )
 
 
 async def _drain_after(coro):
@@ -54,9 +76,7 @@ async def _drain_after(coro):
             t.cancel()
         raise
     finally:
-        pending = _own_pending(token)
-        if pending:
-            await asyncio.gather(*pending, return_exceptions=True)
+        await _settle(token)
 
 
 # #20887: Celery keeps the running task's request in thread-local storage, and the
