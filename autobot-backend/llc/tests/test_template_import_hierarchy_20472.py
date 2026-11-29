@@ -17,6 +17,7 @@ import pytest_asyncio
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from autobot_shared.tool_catalogue import valid_approval_categories
 from llc.models.enums import MembershipRole
 from llc.models.enums import WorkItemType as T
 from llc.models.membership import LLCCompanyMembership
@@ -348,3 +349,33 @@ async def test_an_assignee_user_who_is_not_a_member_and_an_agent_not_landed_are_
     assert sorted(s["reason"] for s in skipped_items) == ["assignee_agent_not_imported", "assignee_user_not_member"]
     row = (await _rows(session))["Mine"]
     assert row.assignee_user_id is None and row.assignee_agent_id is None
+
+
+async def test_an_omitted_project_child_is_created_in_its_landed_parents_project(session) -> None:
+    """#21356: the first-project fallback would put it in p1 and the hierarchy rule would reject it."""
+    template = {
+        "projects": [{"id": "p1", "name": "First"}, {"id": "p2", "name": "Second"}],
+        "work_items": [
+            _item("epic", "Epic", "epic", project="p2"),
+            _item("feat", "Feature", "feature", parent="epic", project=None),
+        ],
+    }
+    created, _, skipped_items = await _run(session, template)
+    rows = await _rows(session)
+    assert skipped_items == [] and len(created["work_items"]) == 2
+    assert rows["Feature"].project_id == rows["Epic"].project_id
+
+
+async def test_requires_approval_before_survives_import_and_unknown_categories_are_rejected(session) -> None:
+    """#21356: valid categories are kept; an unknown one is dropped and reported, the item is still created."""
+    valid = sorted(valid_approval_categories())[0]
+    gated = {**_item("a", "Gated", "epic"), "requires_approval_before": [valid, "not-a-category"]}
+    clean = {**_item("b", "Clean", "epic"), "requires_approval_before": [valid]}
+    template = {"projects": [{"id": "p1", "name": "P"}], "work_items": [gated, clean]}
+    _, _, skipped_items = await _run(session, template)
+    rows = await _rows(session)
+    assert rows["Gated"].requires_approval_before == [valid]
+    assert rows["Clean"].requires_approval_before == [valid]
+    assert [(s["title"], s["reason"], s["field"]) for s in skipped_items] == [
+        ("Gated", "approval_category_unknown", "requires_approval_before")
+    ]

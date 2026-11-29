@@ -21,6 +21,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from llc.models.enums import WorkItemStatus
 from llc.models.membership import LLCCompanyMembership
 from llc.models.sprint import LLCProject
+from llc.services.company_os.errors import CompanyOsError
+from llc.services.work_item_approval_categories import validated_approval_categories
 from llc.services.work_item_hierarchy import HierarchyViolation
 from llc.services.work_item_own_task import STATUS_TIMES
 
@@ -36,6 +38,7 @@ REASON_STATUS_INVALID = "status_invalid"
 REASON_ASSIGNEE_AGENT_NOT_IMPORTED = "assignee_agent_not_imported"
 REASON_ASSIGNEE_USER_NOT_MEMBER = "assignee_user_not_member"
 REASON_TIMESTAMP_INVALID = "timestamp_invalid"
+REASON_APPROVAL_CATEGORY_UNKNOWN = "approval_category_unknown"
 
 KIND_SNAPSHOT = "snapshot"  # ``PortabilityService.export_snapshot``: the whole company
 KIND_LIBRARY = "library"  # a library or built-in template: every item is part of it
@@ -56,6 +59,7 @@ _REASON_TEXT = {
     REASON_ASSIGNEE_AGENT_NOT_IMPORTED: "its assignee agent was not imported",
     REASON_ASSIGNEE_USER_NOT_MEMBER: "its assignee is not a member of the target company",
     REASON_TIMESTAMP_INVALID: "its lifecycle timestamp is not a date and time",
+    REASON_APPROVAL_CATEGORY_UNKNOWN: "an approval category it requires is not a known category",
 }
 
 # Import-time lookups for the values a work item carries besides its own columns (#21345):
@@ -110,11 +114,24 @@ def _moment_of(value: Any, _restore: RestoreMap) -> Tuple[Optional[datetime], Op
     return (moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)), None
 
 
+def _approval_of(value: Any, _restore: RestoreMap) -> Tuple[Optional[List[str]], Optional[str]]:
+    """(known categories, reason): unknown ones are rejected by the service's own validator, the rest kept."""
+    asked = value if isinstance(value, list) else [value]
+    known = []
+    for category in asked:
+        try:
+            known.extend(validated_approval_categories([category]))
+        except CompanyOsError:
+            continue
+    return (known or None), (None if len(known) == len(asked) else REASON_APPROVAL_CATEGORY_UNKNOWN)
+
+
 _RESTORED_FIELDS = (
     ("status", _status_of),
     *((name, _moment_of) for name in STATUS_TIMES),
     ("assignee_agent_id", _agent_of),
     ("assignee_user_id", _user_of),
+    ("requires_approval_before", _approval_of),
 )
 
 
@@ -126,11 +143,12 @@ def restorable(item: Dict[str, Any], restore: RestoreMap) -> Tuple[Dict[str, Any
             clean.pop(field, None)
             continue
         value, reason = resolve(item[field], restore)
-        if reason:
+        if value is None:
             clean.pop(field)
-            dropped.append((field, reason))
         else:
             clean[field] = value
+        if reason:
+            dropped.append((field, reason))
     return clean, dropped
 
 
@@ -150,13 +168,13 @@ def _skip(report: Dict[str, Any], item: Dict[str, Any], reason: str, detail: str
     report["warnings"].append(f"Work item {title!r} skipped: {_REASON_TEXT[reason]}{detail}")
 
 
-def _project_for(item: Dict[str, Any], project_ids: Dict[str, str]) -> tuple:
-    """(project id, reason): the project it names, else the first one; never an unrelated one."""
+def _project_for(item: Dict[str, Any], project_ids: Dict[str, str], parent_project: Optional[str] = None) -> tuple:
+    """(project id, reason): the project it names, else its landed parent's, else the first one."""
     named = item.get("project_id")
     if named:
         found = project_ids.get(str(named))
         return found, (None if found else REASON_PROJECT_NOT_IMPORTED)
-    fallback = next(iter(project_ids.values()), None)
+    fallback = parent_project or next(iter(project_ids.values()), None)
     return fallback, (None if fallback else REASON_NO_PROJECT)
 
 
@@ -175,7 +193,8 @@ def _parent_state(item: Dict[str, Any], source_ids: set, landed: Dict[str, str],
 
 async def _create_one(item, parent_new, ctx) -> bool:
     landed, report = ctx["landed"], ctx["report"]
-    project_id, reason = _project_for(item, ctx["project_ids"])
+    parent_project = ctx["landed_projects"].get(parent_new) if parent_new else None
+    project_id, reason = _project_for(item, ctx["project_ids"], parent_project)
     if reason:
         _skip(report, item, reason)
         return False
@@ -186,6 +205,7 @@ async def _create_one(item, parent_new, ctx) -> bool:
         _skip(report, item, REASON_HIERARCHY, f" ({exc})")
         return False
     report["created"].append(str(new_id))
+    ctx["landed_projects"][str(new_id)] = project_id
     for field, field_reason in dropped:
         _skip_field(report, item, field, field_reason)
     if item.get("id"):
@@ -232,6 +252,7 @@ async def import_work_items(
     source_ids = {str(i["id"]) for i in items if i.get("id")}
     ctx = {
         "landed": {},
+        "landed_projects": {},  # new work item id -> the project it was created in
         "failed": set(),
         "report": report,
         "company_id": company_id,
@@ -302,6 +323,7 @@ async def create_work_item(
         assignee_agent_id=item.get("assignee_agent_id"),
         assignee_user_id=item.get("assignee_user_id"),
         labels=item.get("labels", []),
+        requires_approval_before=item.get("requires_approval_before"),
         project_id=project_id,
         parent_id=parent_id,
         wake_agents=False,
