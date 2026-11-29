@@ -39,6 +39,7 @@ from autobot_shared.ssot_config import CLAIM_VERIFICATION_ENABLED
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
 from knowledge.search_filters import filter_for_user_id
 from knowledge_factory import get_or_create_knowledge_base
+from llm_shared.response_failure import response_failed
 from llm_shared.types import LLMType
 from services.ai_stack_client import get_ai_stack_client
 from services.causal_inference_engine import CausalInferenceEngine
@@ -273,6 +274,9 @@ Format as JSON array of objects with fields: claim_text, subject, predicate, obj
                 max_tokens=1024,
                 structured_output=True,  # #10599 §3.4: prevent silent JSON drops
             )
+
+            if response_failed(response_obj, what="claim extraction"):
+                return []
 
             # Parse JSON response — structured_output=True asks the provider for
             # valid JSON; the fence-stripping fallback in _extract_json_object

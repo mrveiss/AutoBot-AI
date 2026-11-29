@@ -12,7 +12,10 @@ Scope (declared, not implied): every non-test ``*.py`` under ``autobot-backend/`
 ``autobot_shared/``. The detector is per function: a function that calls ``.chat(`` or
 ``.chat_completion(`` AND reads an attribute named ``content`` AND neither calls ``response_failed``
 nor reads ``.error`` is flagged. A caller that reads content in a different function than the one
-that made the call is NOT seen -- that is the detector's blind spot, stated here.
+that made the call is NOT seen -- that is the detector's blind spot, stated here. A second blind
+spot: a response passed to a helper that reads ``.content`` for the caller, or read via ``getattr`` /
+a dict, is not seen, and a non-chat ``.generate`` that returns an ``LLMResponse`` is not matched.
+``logger.error(...)`` is a log call, not a check: ``.error`` counts only as a read, never as a call.
 ``knowledge/pipeline/cognifiers/`` is excluded: it is fixed by its own PR (#22596).
 
 ``HELD`` is the ratchet: each entry is a caller still unchecked, with the reason it is not fixed
@@ -32,6 +35,8 @@ _SKILL = "skills may not import llm_shared; helper needs an autobot_shared home"
 
 #: Callers still reading content unchecked. Value = why. Keys are `path-from-repo-root::function`.
 HELD = {
+    "autobot-backend/agents/librarian_assistant.py::_create_research_summary": "held by open PR #22460",
+    "autobot-backend/agents/librarian_assistant.py::assess_content_quality": "held by open PR #22460",
     "autobot-backend/api/codebase_analytics/analyzers.py::detect_hardcodes_and_debt_with_llm": "held by open PR #22462",
     "autobot-backend/intelligence/intelligent_agent.py::_get_llm_analysis": "file at its 848-line ceiling; split first",
     "autobot-backend/intelligence/streaming_executor.py::_provide_completion_commentary": "held by open PR #22390",
@@ -45,6 +50,11 @@ HELD = {
 }
 
 
+def _is_error_read(node: ast.AST, called: set[int]) -> bool:
+    """True for an ``.error`` attribute READ -- not the method of a ``logger.error(...)`` style call."""
+    return isinstance(node, ast.Attribute) and node.attr == "error" and id(node) not in called
+
+
 def _unchecked(source: str) -> list[str]:
     """Names of functions in ``source`` that call chat, read ``.content`` and never check an error."""
     flagged = []
@@ -56,7 +66,8 @@ def _unchecked(source: str) -> list[str]:
             isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in _CALLS for n in nodes
         )
         reads_content = any(isinstance(n, ast.Attribute) and n.attr == "content" for n in nodes)
-        checks = any(isinstance(n, ast.Attribute) and n.attr == "error" for n in nodes) or any(
+        called = {id(n.func) for n in nodes if isinstance(n, ast.Call)}
+        checks = any(_is_error_read(n, called) for n in nodes) or any(
             isinstance(n, ast.Name) and n.id == "response_failed" for n in nodes
         )
         if calls_chat and reads_content and not checks:
@@ -92,6 +103,17 @@ _VIA_HELPER = (
     "    return r.content\n"
 )
 _VIA_ERROR = "async def f(llm):\n    r = await llm.chat([])\n    if r.error:\n        return ''\n    return r.content\n"
+
+
+_LOG_ONLY = (
+    "async def f(llm):\n    r = await llm.chat([])\n    logger.error('x')\n    self.logger.error('y')\n"
+    "    return r.content\n"
+)
+
+
+def test_logger_error_is_not_a_check() -> None:
+    """Negative control: a log call named ``error`` must not satisfy the detector."""
+    assert _unchecked(_LOG_ONLY) == ["f"]
 
 
 def test_planted_unchecked_caller_is_flagged() -> None:
