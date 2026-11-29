@@ -66,12 +66,13 @@ class TimingConstants:
 
 
 from deployment_registry import (  # noqa: E402
-    ServiceStatus,
     DeploymentMode,
     ServiceHealth,
+    ServiceStatus,
     get_deployment_registry,
 )
 
+from autobot_shared.script_output import print_step  # noqa: E402 - follows the sys.path setup
 
 # Port env aliases + defaults mirror autobot_shared/ssot_config.py;
 # health paths mirror autobot_shared/ssot_constants.py.
@@ -108,17 +109,8 @@ class AutoBotDeployer:
         print(f"  {title}")  # noqa: print  # canonical: ignore py-print-smoke
         print("=" * width)  # noqa: print  # canonical: ignore py-print-smoke
 
-    def print_step(self, step: str, status: str = "info"):
-        """Print deployment step with status."""
-        status_symbols = {
-            "info": "📋",
-            "success": "✅",
-            "warning": "⚠️",
-            "error": "❌",
-            "running": "🔄",
-        }
-        symbol = status_symbols.get(status, "📋")
-        print(f"{symbol} {step}")  # noqa: print  # canonical: ignore py-print-smoke
+    # One print_step, shared (#22560): autobot_shared/script_output.py
+    print_step = staticmethod(print_step)
 
     def _floor_python(self) -> str:
         """The floor interpreter, from `.python-version` via the shared shell helper (#20932).

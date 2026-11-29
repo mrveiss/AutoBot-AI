@@ -52,6 +52,7 @@ from deployment_registry import (  # noqa: E402
     get_deployment_registry,
 )
 
+from autobot_shared.script_output import print_step  # noqa: E402 - follows the sys.path setup
 
 # Port env aliases + defaults mirror autobot_shared/ssot_config.py.
 
@@ -105,17 +106,8 @@ class BackupManager:
         print(f"  {title}")  # noqa: print  # canonical: ignore py-print-smoke
         print("=" * width)  # noqa: print  # canonical: ignore py-print-smoke
 
-    def print_step(self, step: str, status: str = "info"):
-        """Print step with status."""
-        status_symbols = {
-            "info": "📋",
-            "success": "✅",
-            "warning": "⚠️",
-            "error": "❌",
-            "running": "🔄",
-        }
-        symbol = status_symbols.get(status, "📋")
-        print(f"{symbol} {step}")  # noqa: print  # canonical: ignore py-print-smoke
+    # One print_step, shared (#22560): autobot_shared/script_output.py
+    print_step = staticmethod(print_step)
 
     def generate_backup_id(self) -> str:
         """Generate unique backup ID."""
