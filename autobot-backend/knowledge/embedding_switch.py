@@ -186,6 +186,12 @@ async def _set_state_if_owner(owner: str, **fields: Any) -> bool:
     return bool(await client.eval(_SET_IF_OWNER_LUA, 1, STATE_KEY, owner, *args))
 
 
+def _registry_refusal(exc: Exception) -> SwitchRefused:
+    """Log the claim-registry failure in full; the refusal itself carries no internals."""
+    logger.warning("embedding switch start: the claim registry is not available", exc_info=exc)
+    return SwitchRefused("the claim registry is not available")
+
+
 async def start_switch(kb, model: str, actor: str = "unknown") -> Dict[str, Any]:
     """Start a background rebuild for *model*; refuses rather than queueing a second one."""
     if not is_embedding_model_id(model):
@@ -202,8 +208,7 @@ async def start_switch(kb, model: str, actor: str = "unknown") -> Dict[str, Any]
     try:
         acquired = await lock.acquire(owner, int(SWITCH_STALE_S))
     except ClaimUnavailable as exc:
-        logger.warning("embedding switch start: the claim registry is not available", exc_info=exc)
-        raise SwitchRefused("the claim registry is not available") from exc
+        raise _registry_refusal(exc) from exc
     if not acquired:
         raise SwitchRefused("a switch is already running")
     run = _Run(owner, model, collection, time.monotonic())
@@ -439,6 +444,12 @@ def _settle_seconds() -> float:
     return EMBEDDING_OVERRIDE_CACHE_S + SPACE_CHECK_INTERVAL_S + SWITCH_SETTLE_MARGIN_S
 
 
+async def _cutover_failed(run: _Run, exc: Exception) -> None:
+    """The override record was not written, so nothing switched: log in full, record a generic reason."""
+    logger.exception("embedding switch to %s: the cutover did not happen", run.model)
+    await _finish(run, "failed", reason=f"cutover did not happen ({type(exc).__name__}); see the server log")
+
+
 async def _cut_over(kb, store, run: _Run) -> None:
     """Write the record once; whatever fails after that is a warning, never an undone switch."""
     from knowledge.embedding_space_binding import rebind
@@ -455,8 +466,7 @@ async def _cut_over(kb, store, run: _Run) -> None:
         # settling from here: a cancel request is refused (too_late)
         space = await asyncio.to_thread(set_embedding_model_override, run.model, run.collection)
     except Exception as exc:  # noqa: BLE001 - the record was not written: nothing switched
-        logger.exception("embedding switch to %s: the cutover did not happen", run.model)
-        await _finish(run, "failed", reason=f"cutover did not happen ({type(exc).__name__}); see the server log")
+        await _cutover_failed(run, exc)
         return
     try:
         await rebind(kb, space)
