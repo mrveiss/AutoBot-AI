@@ -82,11 +82,13 @@ export async function collectAllEntries(
   const byId = new Map<string, KnowledgeEntry>()
   let cursor = '0'
   let hasMore = true
+  let stalled = false
   for (let page = 0; page < ENTRIES_MAX_PAGES && hasMore; page++) {
     const data = await fetchPage({ limit: ENTRIES_PAGE_SIZE, cursor })
     for (const entry of data.entries ?? []) byId.set(entry.id, entry)
     hasMore = Boolean(data.has_more && data.next_cursor && data.next_cursor !== cursor)
+    stalled = Boolean(data.has_more) && !hasMore // server claims more but gave no new cursor
     cursor = data.next_cursor
   }
-  return { entries: [...byId.values()], truncated: hasMore }
+  return { entries: [...byId.values()], truncated: hasMore || stalled }
 }

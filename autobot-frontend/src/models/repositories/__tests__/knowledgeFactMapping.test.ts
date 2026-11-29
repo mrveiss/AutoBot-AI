@@ -140,7 +140,7 @@ describe('collectAllEntries', () => {
     expect(await collectAllEntries(fetchPage)).toEqual({ entries: [], truncated: false })
   })
 
-  it('stops without truncation when the server repeats the cursor it was given', async () => {
+  it('stops and reports truncated when the server repeats the cursor it was given', async () => {
     const fetchPage = vi
       .fn()
       .mockResolvedValueOnce(page(['a'], 'c1', true))
@@ -148,14 +148,24 @@ describe('collectAllEntries', () => {
     const result = await collectAllEntries(fetchPage)
     expect(fetchPage).toHaveBeenCalledTimes(2)
     expect(result.entries.map((e) => e.id)).toEqual(['a', 'b'])
+    expect(result.truncated).toBe(true)
+  })
+
+  it('is not truncated when the server repeats the cursor but has_more is false', async () => {
+    const fetchPage = vi
+      .fn()
+      .mockResolvedValueOnce(page(['a'], 'c1', true))
+      .mockResolvedValueOnce(page(['b'], 'c1', false))
+    const result = await collectAllEntries(fetchPage)
+    expect(fetchPage).toHaveBeenCalledTimes(2)
     expect(result.truncated).toBe(false)
   })
 
-  it('stops when has_more is true but next_cursor is empty', async () => {
+  it('stops and reports truncated when has_more is true but next_cursor is empty', async () => {
     const fetchPage = vi.fn().mockResolvedValue(page(['a'], '', true))
     const result = await collectAllEntries(fetchPage)
     expect(fetchPage).toHaveBeenCalledTimes(1)
-    expect(result.truncated).toBe(false)
+    expect(result.truncated).toBe(true)
   })
 
   it('propagates a rejecting fetcher instead of returning a partial list', async () => {
