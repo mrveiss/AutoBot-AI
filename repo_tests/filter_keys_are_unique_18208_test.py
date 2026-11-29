@@ -81,6 +81,12 @@ def step_output_problem(steps: list, filters: dict, step_id: str, key: str) -> s
         if key not in filters[loaded]:
             return f"steps.{step_id}.outputs.{key}: {loaded} has no key {key!r}; the output would be '' forever"
         return None
+    local = str(step.get("uses", ""))
+    if local.startswith("./.github/actions/"):  # #20825: a local composite action; its action.yml declares the outputs
+        declared = yaml.safe_load((ROOT / local[2:] / "action.yml").read_text(encoding="utf-8")).get("outputs", {})
+        if key not in declared:
+            return f"steps.{step_id}.outputs.{key}: {local} declares no output {key!r}; the output would be '' forever"
+        return None
     script = str(step.get("run", ""))
     if not script:
         return f"output reads steps.{step_id}, which is neither a paths-filter step nor a `run:` step"
@@ -93,12 +99,13 @@ def test_every_step_output_ci_reads_exists_in_the_filter_file_that_step_loads():
     job = _changes_job()
     filters = _filters()
     text = yaml.safe_dump(job["outputs"])
-    refs = set(re.findall(r"steps\.(\w+)\.outputs\.(\w+)", text))
+    refs = set(re.findall(r"steps\.(\w+)\.outputs\.([\w-]+)", text))
     assert refs, "the `changes` outputs read no step output at all: the scan is vacuous"
     problems = [step_output_problem(job["steps"], filters, sid, key) for sid, key in sorted(refs)]
     assert not any(problems), [p for p in problems if p]
     assert any(DORNY in str(s.get("uses", "")) for s in job["steps"] if s.get("id") in {r[0] for r in refs})
     assert any("run" in s for s in job["steps"] if s.get("id") in {r[0] for r in refs}), "no run-step output read"
+    assert any(str(s.get("uses", "")).startswith("./") for s in job["steps"] if s.get("id") in {r[0] for r in refs})
 
 
 _RUN_STEP = {"id": "hold", "run": 'held=false\necho "held=${held}" >> "$GITHUB_OUTPUT"\n'}

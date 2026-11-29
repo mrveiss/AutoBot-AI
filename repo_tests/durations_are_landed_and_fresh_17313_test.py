@@ -102,11 +102,11 @@ def test_the_suite_job_never_holds_a_write_token() -> None:
     transitive import in that run.
     """
     jobs = _workflow()["jobs"]
-    measure_perms = jobs["store-durations"].get("permissions")
-    assert measure_perms in (
-        None,
-        {"contents": "read"},
-    ), f"the suite-running job declares {measure_perms!r}; it must not hold write scope"
+    measure_perms = jobs["store-durations"].get("permissions") or {}
+    # Read scopes are fine (the job reads pull-request facts and pulls the CI image); any write scope is not (#20825).
+    writes = {scope: level for scope, level in measure_perms.items() if level == "write"}
+    assert not writes, f"the suite-running job declares write scope {writes!r}; it must not hold any"
+    assert jobs["store-durations"].get("permissions") is None or measure_perms.get("contents") == "read"
     assert jobs["land"]["permissions"]["contents"] == "write", "the landing job needs write scope to land anything"
 
 

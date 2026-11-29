@@ -28,7 +28,6 @@ def _session_for_chain(*parent_pairs: tuple[uuid.UUID, uuid.UUID | None]) -> Asy
     Each tuple is (org_id, parent_org_id).  The session returns the matching
     parent for each execute() call in order.
     """
-    lookup = {org_id: parent for org_id, parent in parent_pairs}
 
     async def _execute(stmt):
         # Extract the WHERE id == X clause to find which org is being queried.
