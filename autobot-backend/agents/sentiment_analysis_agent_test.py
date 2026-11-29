@@ -8,11 +8,14 @@ The ``session_id`` in a request's ``context`` is caller-supplied (a peer, on the
 the agent reads and writes working memory only for a session the request's verified user owns.
 """
 
-from unittest.mock import AsyncMock
+import asyncio
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from agents.base_agent_types import AgentRequest
 from agents.sentiment_analysis_agent import SentimentAnalysisAgent
+from agents.standardized_agent import ActionHandler
 from memory import session_binding
 from memory.session_binding import stamp_trusted_user
 
@@ -92,6 +95,72 @@ async def test_unreadable_owner_fails_closed(monkeypatch):
             raise RuntimeError("unreadable")
 
     monkeypatch.setattr(session_binding, "_chat_history_manager", lambda: _Broken())
+    agent, wm = _agent()
+    await agent._before_process(_ctx(OWN))
+    wm.get.assert_not_awaited()
+
+
+def _driven_agent():
+    """An agent whose process_request runs for real with a stubbed handler (the hooks are the unit under test)."""
+    agent, wm = _agent()
+    agent.logger = MagicMock()
+    agent.agent_type = "sentiment_analysis"
+    agent._request_count = agent._error_count = 0
+    agent._total_processing_time = 0.0
+    agent._last_request_time = agent._last_error = None
+    agent._async_stats_lock = asyncio.Lock()
+    agent.handle_analyze_sentiment = AsyncMock(return_value={"status": "success", "response": "negative"})
+    agent._action_handlers = {
+        "analyze_sentiment": ActionHandler(handler_method="handle_analyze_sentiment", required_params=["text"])
+    }
+    return agent, wm
+
+
+def _request(session_id, user_id, context_user=None):
+    context = {"session_id": session_id, **({"_verified_user_id": context_user} if context_user else {})}
+    return AgentRequest(
+        request_id="r1",
+        agent_type="sentiment_analysis",
+        action="analyze_sentiment",
+        payload={"text": "hi"},
+        context=context,
+        user_id=user_id,
+    )
+
+
+@pytest.mark.asyncio
+async def test_process_request_context_user_without_request_user_is_refused():
+    agent, wm = _driven_agent()
+    response = await agent.process_request(_request(OTHER, None, context_user="bob"))
+    assert response.status == "success"
+    wm.get.assert_not_awaited()
+    wm.store.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_process_request_owner_user_id_reads_and_writes():
+    agent, wm = _driven_agent()
+    response = await agent.process_request(_request(OWN, "alice"))
+    assert response.status == "success"
+    wm.get.assert_awaited_once_with(OWN, "sentiment_history")
+    wm.store.assert_awaited_once_with(OWN, "sentiment_history", "negative")
+
+
+@pytest.mark.asyncio
+async def test_diary_label_uses_only_an_owned_session():
+    agent, _ = _agent()
+    agent.AGENT_ID = "sentiment_analysis"
+    result = {"status": "success"}
+    await agent._after_success(result, _ctx(OWN), OWN)
+    await agent._after_success(result, _ctx(OTHER), OTHER)
+    entries = [call.args[2] for call in agent._memory_manager.agent_diary.write.await_args_list]
+    assert entries[0].startswith(f"SESSION:{OWN}|")
+    assert OTHER not in entries[1] and "SESSION:" not in entries[1]
+
+
+@pytest.mark.asyncio
+async def test_missing_chat_history_manager_fails_closed(monkeypatch):
+    monkeypatch.setattr(session_binding, "_chat_history_manager", lambda: None)
     agent, wm = _agent()
     await agent._before_process(_ctx(OWN))
     wm.get.assert_not_awaited()

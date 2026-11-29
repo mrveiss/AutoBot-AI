@@ -17,7 +17,7 @@ should import from this module directly.
 
 import json
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Dict, List
@@ -141,25 +141,21 @@ def create_agent_request(
     )
 
 
+#: Fields only a trusted local producer sets (#16968, #16950). They never cross the wire in either
+#: direction: serialization omits them and deserialization drops them, so a payload cannot assert a user.
+PRODUCER_ONLY_FIELDS = frozenset({"user_id", "originator", "chain"})
+
+
 def serialize_agent_request(request: AgentRequest) -> str:
-    """Serialize agent request for transmission"""
-    return json.dumps(
-        {
-            "request_id": request.request_id,
-            "agent_type": request.agent_type,
-            "action": request.action,
-            "payload": request.payload,
-            "context": request.context,
-            "priority": request.priority,
-            "timeout": request.timeout,
-            "metadata": request.metadata,
-        }
-    )
+    """Serialize agent request for transmission (producer-only fields are omitted)."""
+    return json.dumps({f.name: getattr(request, f.name) for f in fields(request) if f.name not in PRODUCER_ONLY_FIELDS})
 
 
 def deserialize_agent_request(data: str) -> AgentRequest:
-    """Deserialize agent request from transmission"""
+    """Deserialize agent request from transmission; producer-only fields in the payload are dropped."""
     parsed = json.loads(data)
+    for name in PRODUCER_ONLY_FIELDS:
+        parsed.pop(name, None)
     return AgentRequest(**parsed)
 
 

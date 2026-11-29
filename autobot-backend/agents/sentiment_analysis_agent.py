@@ -87,7 +87,9 @@ class SentimentAnalysisAgent(BaseModalityAgent):
 
     async def _after_success(self, result: Dict[str, Any], context: Dict[str, Any], session_id: str) -> Dict[str, Any]:
         """Persist a diary entry recording the sentiment-analysis outcome."""
-        diary_entry = f"SESSION:{session_id}|ACTION:sentiment_analysis" f"|OUTCOME:{result['status']}|TOPIC:sentiment"
+        owned = await owned_session_id(context)
+        label = f"SESSION:{owned}|" if owned else ""
+        diary_entry = f"{label}ACTION:sentiment_analysis|OUTCOME:{result['status']}|TOPIC:sentiment"
         await self.memory_manager.agent_diary.write(self.AGENT_ID, session_id, diary_entry, topic="sentiment")
         return result
 
