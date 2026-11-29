@@ -4307,6 +4307,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat-company-proposals/propose": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Propose Assignments
+         * @description Raise a proposal for each unassigned legacy CEO chat; counts say what was found and what was filed.
+         */
+        post: operations["propose_assignments_api_chat_company_proposals_propose_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/prompts/": {
         parameters: {
             query?: never;
@@ -30486,6 +30506,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/capability-audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Capability Audit
+         * @description Return the manifest audit report: agent count, error/warning counts and findings.
+         */
+        get: operations["get_capability_audit_api_capability_audit_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/integrations/cloud/providers": {
         parameters: {
             query?: never;
@@ -39002,6 +39042,26 @@ export interface paths {
         get: operations["get_workflow_audit_log_api_workflows__workflow_id__audit_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflow-permissions/subject-remap-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Propose rewriting username-keyed workflow grants to user ids
+         * @description PROPOSE the rewrite -- a request, not a rewrite. Rows that cannot be mapped are reported and left alone.
+         */
+        post: operations["propose_grant_subject_remap_api_workflow_permissions_subject_remap_requests_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -49657,7 +49717,7 @@ export interface paths {
         post?: never;
         /**
          * Unshare Workflow
-         * @description Revoke a workflow share.
+         * @description Revoke a workflow share: only the share's stored owner, or an admin (#22181).
          */
         delete: operations["unshare_workflow_api_workflow_export_share__share_id__delete"];
         options?: never;
@@ -60947,6 +61007,8 @@ export interface components {
             status: string;
             /** Requested By Agent */
             requested_by_agent?: string | null;
+            /** Requested By Name */
+            requested_by_name?: string | null;
             /** Decided By User */
             decided_by_user?: string | null;
             /** Workflow Id */
@@ -80051,6 +80113,24 @@ export interface components {
              * @description owner | editor | runner | viewer
              */
             role: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * GrantRemapProposalResponse
+         * @description The approval a proposal created, and what it leaves out.
+         */
+        GrantRemapProposalResponse: {
+            /** Approval Id */
+            approval_id: string;
+            /** Status */
+            status: string;
+            /** Action */
+            action: string;
+            /** Mapped */
+            mapped: number;
+            /** Unmapped */
+            unmapped: components["schemas"]["UnmappedGrant"][];
         } & {
             [key: string]: unknown;
         };
@@ -106088,6 +106168,18 @@ export interface components {
          * @enum {string}
          */
         Unit: "per_week" | "minutes" | "hours" | "days" | "percent" | "count" | "currency";
+        /**
+         * UnmappedGrant
+         * @description A grant row whose subject names no active user; left untouched.
+         */
+        UnmappedGrant: {
+            /** Workflow Id */
+            workflow_id: string;
+            /** Subject */
+            subject: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** UnsubscribeRequest */
         UnsubscribeRequest: {
             /** Endpoint */
@@ -116481,6 +116573,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    propose_assignments_api_chat_company_proposals_propose_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };
@@ -149885,6 +149999,28 @@ export interface operations {
             };
         };
     };
+    get_capability_audit_api_capability_audit_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
     list_providers_api_integrations_cloud_providers_get: {
         parameters: {
             query?: never;
@@ -162085,6 +162221,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    propose_grant_subject_remap_api_workflow_permissions_subject_remap_requests_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GrantRemapProposalResponse"];
                 };
             };
         };
