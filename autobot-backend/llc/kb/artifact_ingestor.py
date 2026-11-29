@@ -26,7 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from utils.file_types import TEXT_FILE_EXTENSIONS
 
 from ..models.work_product import LLCWorkProduct
-from ..storage_root import llc_local_storage_root, tenant_confined_path
+from ..storage_root import company_confined_path, llc_local_storage_root
 from .collections import KbCollectionManager, kb_chroma_client, project_collection
 from .write_guard import assert_not_writing_to_ancestor_kb
 
@@ -51,11 +51,11 @@ def _is_text_path(path: str) -> bool:
 
 
 def _contained_storage_path(raw: str, product_id: object, company_id: object) -> Optional[str]:
-    """*raw* resolved inside the product's own tenant tree, or None if it escapes (#17302, #17416).
+    """*raw* resolved inside the product's own company tree, or None if it escapes (#17302, #17416).
 
     Scoped to `<root>/<company_id>/`, not the shared root: another company's
     attachments are inside the root too. A stored row that is in-root but not
-    in-tenant is refused and logged, never ingested.
+    in-company-tree is refused and logged, never ingested.
 
     `storage_path` is a free-form string on the agent request model
     (`llc/api/agent_api.py`), stored unvalidated and opened later. Nothing in
@@ -74,10 +74,10 @@ def _contained_storage_path(raw: str, product_id: object, company_id: object) ->
     and "this is ours" must not produce the same outcome.
     """
     try:
-        return str(tenant_confined_path(raw, company_id, llc_local_storage_root()))
+        return str(company_confined_path(raw, company_id, llc_local_storage_root()))
     except (ValueError, OSError) as exc:
         logger.warning(
-            "ArtifactIngestor: refusing storage_path outside the product's tenant tree " "for product %s: %s (#17302)",
+            "ArtifactIngestor: refusing storage_path outside the product's company tree " "for product %s: %s (#17302)",
             product_id,
             exc,
         )

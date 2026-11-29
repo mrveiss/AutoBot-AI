@@ -250,9 +250,9 @@ def test_the_read_failure_log_literal_still_exists() -> None:
 async def test_another_companys_file_in_the_shared_root_is_never_opened(
     llc_root: pathlib.Path, opened: List[str]
 ) -> None:
-    """#17416: in-root but not in the product's own tenant tree. Both trees exist on disk."""
-    theirs = _plant(llc_root / str(uuid.uuid4()) / "item" / "secret.txt", "other tenant\n")
-    _plant(llc_root / _COMPANY / "item" / "mine.txt", "own tenant\n")
+    """#17416: in-root but not in the product's own company tree. Both trees exist on disk."""
+    theirs = _plant(llc_root / str(uuid.uuid4()) / "item" / "secret.txt", "other company\n")
+    _plant(llc_root / _COMPANY / "item" / "mine.txt", "own company\n")
 
     assert await ArtifactIngestor()._resolve_text(_Product(str(theirs))) is None
     assert str(theirs) not in opened, "the other company's file was opened before being refused"

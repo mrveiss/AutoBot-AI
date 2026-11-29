@@ -229,58 +229,58 @@ def _plant_file(path, data: bytes = b"x"):
     return path
 
 
-def test_a_nested_path_inside_the_tenant_tree_is_accepted(tmp_path):
-    from llc.storage_root import tenant_confined_path
+def test_a_nested_path_inside_the_company_tree_is_accepted(tmp_path):
+    from llc.storage_root import company_confined_path
 
     target = _plant_file(tmp_path / _COMPANY / _WORK_ITEM / "a" / "b.txt")
 
-    assert tenant_confined_path(str(target), _COMPANY, tmp_path) == target.resolve()
+    assert company_confined_path(str(target), _COMPANY, tmp_path) == target.resolve()
 
 
-def test_a_dotdot_traversal_out_of_the_tenant_tree_is_refused(tmp_path):
-    from llc.storage_root import tenant_confined_path
+def test_a_dotdot_traversal_out_of_the_company_tree_is_refused(tmp_path):
+    from llc.storage_root import company_confined_path
 
     _plant_file(tmp_path / "elsewhere" / "secret.txt")
     raw = str(tmp_path / _COMPANY / ".." / "elsewhere" / "secret.txt")
 
     with pytest.raises(ValueError):
-        tenant_confined_path(raw, _COMPANY, tmp_path)
+        company_confined_path(raw, _COMPANY, tmp_path)
 
 
 def test_an_absolute_path_outside_the_root_is_refused(tmp_path):
-    from llc.storage_root import tenant_confined_path
+    from llc.storage_root import company_confined_path
 
     outside = _plant_file(tmp_path.parent / f"outside-{uuid.uuid4()}.txt")
 
     with pytest.raises(ValueError):
-        tenant_confined_path(str(outside), _COMPANY, tmp_path / "root")
+        company_confined_path(str(outside), _COMPANY, tmp_path / "root")
 
 
 def test_another_companys_file_in_the_same_root_is_refused(tmp_path):
-    """The #17416 defect: in the shared root, not in the caller's tenant tree."""
-    from llc.storage_root import tenant_confined_path
+    """The #17416 defect: in the shared root, not in the caller's company tree."""
+    from llc.storage_root import company_confined_path
 
     theirs = _plant_file(tmp_path / str(uuid.uuid4()) / _WORK_ITEM / f"{_ATTACHMENT}.txt")
     mine = _plant_file(tmp_path / _COMPANY / _WORK_ITEM / f"{_ATTACHMENT}.txt")
 
     with pytest.raises(ValueError):
-        tenant_confined_path(str(theirs), _COMPANY, tmp_path)
-    assert tenant_confined_path(str(mine), _COMPANY, tmp_path) == mine.resolve()
+        company_confined_path(str(theirs), _COMPANY, tmp_path)
+    assert company_confined_path(str(mine), _COMPANY, tmp_path) == mine.resolve()
 
 
-def test_a_sibling_directory_sharing_the_tenant_prefix_is_refused(tmp_path):
-    """`<root>/<cid>-evil/f` starts with the tenant path as a string but is not inside it."""
-    from llc.storage_root import tenant_confined_path
+def test_a_sibling_directory_sharing_the_company_prefix_is_refused(tmp_path):
+    """`<root>/<cid>-evil/f` starts with the company path as a string but is not inside it."""
+    from llc.storage_root import company_confined_path
 
     evil = _plant_file(tmp_path / f"{_COMPANY}-evil" / "f")
 
     assert evil.exists()
     with pytest.raises(ValueError):
-        tenant_confined_path(str(evil), _COMPANY, tmp_path)
+        company_confined_path(str(evil), _COMPANY, tmp_path)
 
 
-def test_a_symlink_out_of_the_tenant_tree_is_refused(tmp_path):
-    from llc.storage_root import tenant_confined_path
+def test_a_symlink_out_of_the_company_tree_is_refused(tmp_path):
+    from llc.storage_root import company_confined_path
 
     secret = _plant_file(tmp_path / "elsewhere" / "secret.txt")
     link = tmp_path / _COMPANY / _WORK_ITEM / "link.txt"
@@ -288,17 +288,17 @@ def test_a_symlink_out_of_the_tenant_tree_is_refused(tmp_path):
     link.symlink_to(secret)
 
     with pytest.raises(ValueError):
-        tenant_confined_path(str(link), _COMPANY, tmp_path)
+        company_confined_path(str(link), _COMPANY, tmp_path)
 
 
-def test_the_tenant_directory_itself_and_a_non_uuid_company_are_refused(tmp_path):
-    from llc.storage_root import tenant_confined_path
+def test_the_company_directory_itself_and_a_non_uuid_company_are_refused(tmp_path):
+    from llc.storage_root import company_confined_path
 
     (tmp_path / _COMPANY).mkdir()
     with pytest.raises(ValueError):
-        tenant_confined_path(str(tmp_path / _COMPANY), _COMPANY, tmp_path)
+        company_confined_path(str(tmp_path / _COMPANY), _COMPANY, tmp_path)
     with pytest.raises(ValueError):
-        tenant_confined_path(str(tmp_path / _COMPANY / "f"), "../x", tmp_path)
+        company_confined_path(str(tmp_path / _COMPANY / "f"), "../x", tmp_path)
 
 
 def _row(path: str, company_id: str = _COMPANY):
@@ -314,7 +314,7 @@ def _row(path: str, company_id: str = _COMPANY):
 
 
 @pytest.mark.asyncio
-async def test_download_refuses_a_stored_path_outside_the_tenant_tree_without_reading_it(tmp_path):
+async def test_download_refuses_a_stored_path_outside_the_company_tree_without_reading_it(tmp_path):
     from llc.services import attachment_service as svc_mod
 
     theirs = _plant_file(tmp_path / str(uuid.uuid4()) / _WORK_ITEM / "a.txt", b"theirs")
@@ -328,7 +328,7 @@ async def test_download_refuses_a_stored_path_outside_the_tenant_tree_without_re
 
 
 @pytest.mark.asyncio
-async def test_download_still_serves_a_path_inside_its_own_tenant_tree(tmp_path):
+async def test_download_still_serves_a_path_inside_its_own_company_tree(tmp_path):
     from llc.services import attachment_service as svc_mod
 
     mine = _plant_file(tmp_path / _COMPANY / _WORK_ITEM / "a.txt", b"mine")

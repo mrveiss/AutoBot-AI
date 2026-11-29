@@ -197,7 +197,7 @@ async def test_get_text_returns_extracted():
 @pytest.mark.asyncio
 async def test_delete_removes_file(tmp_path: Path):
     svc = AttachmentService()
-    # #17416: the outbox only unlinks inside the row's own tenant tree, the layout `_storage_path` writes.
+    # #17416: the outbox only unlinks inside the row's own company tree, the layout `_storage_path` writes.
     fake_file = tmp_path / _COMPANY / _WORK_ITEM / "test.txt"
     await asyncio.to_thread(fake_file.parent.mkdir, parents=True)
     # to_thread, not a bare write_text: #7444's guard covers test files too, and

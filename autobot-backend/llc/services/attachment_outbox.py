@@ -43,7 +43,7 @@ from llc.storage_root import (
     LLC_ATTACHMENT_REMOVAL_MAX_ATTEMPTS,
     LLC_ATTACHMENT_REMOVAL_RETRY_SECONDS,
     LLC_ATTACHMENT_ROOT_ID_OVERRIDE,
-    tenant_confined_path,
+    company_confined_path,
 )
 
 logger = get_logger(__name__)
@@ -74,7 +74,7 @@ def removal_target(root: Path, storage_path: str, attachment_id: uuid.UUID, comp
         return target
     if target == resolved_root or target.is_relative_to(staging_dir(root)):
         raise ValueError(f"outbox path is not an attachment file: {target}")
-    return tenant_confined_path(storage_path, company_id, root)
+    return company_confined_path(storage_path, company_id, root)
 
 
 def enqueue_removal(

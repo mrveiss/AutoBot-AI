@@ -49,24 +49,24 @@ def llc_local_storage_root() -> Path:
     return Path.home() / ".autobot" / "llc" / "attachments"
 
 
-def tenant_confined_path(raw: str, company_id: object, root: Path) -> Path:
+def company_confined_path(raw: str, company_id: object, root: Path) -> Path:
     """*raw* resolved strictly inside ``<root>/<company_id>/``, else ValueError (#17416).
 
     A stored `storage_path` is turned into a filesystem path only through this
     function. Containment to the shared root is not enough: every company's files
     live under it, so a path into another company's tree passes a root-only check.
     `validate_path` realpaths both sides (so `..` and symlink escapes resolve before
-    the check); the tenant directory itself is refused because it is not a file.
+    the check); the company directory itself is refused because it is not a file.
     Absolute stored paths are legitimate (the writer stores the absolute path), so
-    they are accepted only when they resolve inside the tenant directory.
+    they are accepted only when they resolve inside the company directory.
 
     Raises:
-        ValueError: *company_id* is not a UUID, or the path is outside the tenant tree.
+        ValueError: *company_id* is not a UUID, or the path is outside the company tree.
     """
-    tenant_dir = root.resolve() / str(uuid.UUID(str(company_id)))
-    target = validate_path(raw, allowed_roots=(str(tenant_dir),))
-    if target == tenant_dir.resolve():
-        raise ValueError("storage path is the tenant directory, not a file")
+    company_dir = root.resolve() / str(uuid.UUID(str(company_id)))
+    target = validate_path(raw, allowed_roots=(str(company_dir),))
+    if target == company_dir.resolve():
+        raise ValueError("storage path is the company directory, not a file")
     return target
 
 

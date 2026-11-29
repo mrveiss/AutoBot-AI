@@ -29,7 +29,7 @@ from autobot_shared.security.path_validator import validate_path
 from llc.models.attachment import LLCWorkItemAttachment
 from llc.services import attachment_files as files
 from llc.services import attachment_outbox as outbox
-from llc.storage_root import LLC_ATTACHMENT_STAGING_MAX_AGE_SECONDS, llc_local_storage_root, tenant_confined_path
+from llc.storage_root import LLC_ATTACHMENT_STAGING_MAX_AGE_SECONDS, company_confined_path, llc_local_storage_root
 
 from ..exceptions import PublicMessageMixin
 
@@ -333,10 +333,10 @@ class AttachmentService:
         )
         staged = files.staging_path(_resolve_storage_root(), str(row.id))
         try:
-            path = tenant_confined_path(row.storage_path, row.company_id, _resolve_storage_root())
+            path = company_confined_path(row.storage_path, row.company_id, _resolve_storage_root())
         except ValueError as exc:
-            # A row whose stored path leaves its tenant tree is refused at use time, never read (#17416).
-            logger.warning("refusing attachment %s: stored path is outside its tenant tree (%s)", row.id, exc)
+            # A row whose stored path leaves its company tree is refused at use time, never read (#17416).
+            logger.warning("refusing attachment %s: stored path is outside its company tree (%s)", row.id, exc)
             raise AttachmentNotFound(f"Attachment file unavailable: {row.id}") from exc
         content = await asyncio.to_thread(_read_local, path, staged)
         return row, content
