@@ -14,6 +14,7 @@ import { BaseAlert, BaseButton, createDateFormatter } from '@autobot/ui'
 
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute } from 'vue-router'
 import {
   useSecretsApi,
   type SecretResponse,
@@ -22,6 +23,7 @@ import {
 
 const api = useSecretsApi()
 const { t } = useI18n()
+const route = useRoute()
 
 const loading = ref(false)
 const error = ref<string | null>(null)
@@ -201,8 +203,22 @@ function categoryLabel(value: string): string {
   return categories.find((c) => c.value === value)?.label || value
 }
 
-onMounted(() => {
-  fetchSecrets()
+// #22630: other SLM pages link here with ?key=<name>. An existing key opens its
+// edit row; a missing one opens the add form with the name filled in.
+function openRequestedKey(): void {
+  const requested = route.query.key
+  if (typeof requested !== 'string' || !requested || !secretsLoaded.value) return
+  if (secrets.value.some((s) => s.key === requested)) {
+    startEdit(requested)
+    return
+  }
+  newSecret.value = { ...newSecret.value, key: requested }
+  showAddForm.value = true
+}
+
+onMounted(async () => {
+  await fetchSecrets()
+  openRequestedKey()
   fetchDependentRolesMapping()
 })
 </script>

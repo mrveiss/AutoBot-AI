@@ -2614,6 +2614,12 @@
     "disablePolicy": "Disable policy: {name}",
     "enablePolicy": "Enable policy: {name}"
   },
+  "secretsHomeLink": {
+    "configured": "Configured.",
+    "manage": "Manage on the Secrets page",
+    "notConfigured": "Not configured.",
+    "setAfterSave": "Save the provider first, then set this credential on the Secrets page."
+  },
   "settings": {
     "aPISettings": {
       "aPIEndpoints": "API Endpoints",
