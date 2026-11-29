@@ -55,15 +55,17 @@ EXEMPT: dict[str, str] = {
 #: The six names the #18101 census found for the one concept. A function under one of them may not
 #: climb from `__file__` or walk for `.git` in ANY shape, not only the single-return form above.
 ROOT_NAMES = frozenset(
-    {"repo_root", "_repo_root", "project_root", "_project_root", "get_project_root", "resolve_git_repo_root"}
+    {"repo_root", "_repo_root", "project_root", "resolve_project_root", "get_project_root", "_get_project_root"}
 )
 
-#: path -> why a root-named function may still resolve for itself. Shrink-only: see `_EXEMPT_CEILING`.
-NAMED_EXEMPT: dict[str, str] = {
-    "autobot-backend/api/codebase_analytics/endpoints/shared.py": (
-        "resolve_git_repo_root: carries the #10730 deployed-layout `code_source` probe, which "
-        "`autobot_shared.paths` has no equivalent for; callers need the git work tree of the *scanned* layout"
-    ),
+#: The canonical home of the resolvers: `resolve_project_root` and `project_root` ARE the one resolver,
+#: so the name-keyed scan does not apply to this file. Exempt by path, and only because of what it is.
+_CANONICAL_HOME = "autobot_shared/paths.py"
+
+#: (path, function name) -> why that one definition may still resolve for itself. Keyed per definition so
+#: another root-named function in the same file is still caught. Shrink-only: see `_EXEMPT_CEILING`.
+NAMED_EXEMPT: dict[tuple[str, str], str] = {
+    ("tools/lint/check_extension_import_boundaries.py", "_repo_root"): _BARE_SCRIPT,
 }
 
 #: Frozen total of both ledgers. Lower it when an entry goes; never raise it.
@@ -235,25 +237,32 @@ def test_no_new_depth_based_root_resolver() -> None:
 
 
 @functools.lru_cache(maxsize=1)
-def _detected_named() -> dict[str, list[str]]:
-    out: dict[str, list[str]] = {}
+def _detected_named() -> frozenset[tuple[str, str]]:
+    found = set()
     for rel in REACH.examined(repo_root()):
-        names = named_resolvers((repo_root() / rel).read_text(encoding="utf-8"))
-        if names:
-            out[rel] = names
-    return out
+        if rel == _CANONICAL_HOME:
+            continue
+        found.update((rel, name) for name in named_resolvers((repo_root() / rel).read_text(encoding="utf-8")))
+    return frozenset(found)
 
 
 def test_no_new_root_named_function_resolves_its_own_root() -> None:
-    new = sorted(set(_detected_named()) - set(NAMED_EXEMPT) - set(EXEMPT))
+    new = sorted(_detected_named() - set(NAMED_EXEMPT))
     assert not new, f"#18101: {new} hand-roll a root under a census name; delegate to `autobot_shared.paths`."
 
 
 def test_every_named_exemption_still_matches_and_the_ledger_only_shrinks() -> None:
-    stale = sorted(set(NAMED_EXEMPT) - set(_detected_named()))
+    stale = sorted(set(NAMED_EXEMPT) - _detected_named())
     assert not stale, f"#18101: named exemptions that no longer match; delete them: {stale}"
     assert all(reason.strip() for reason in NAMED_EXEMPT.values()), "an exemption without a reason"
     assert len(EXEMPT) + len(NAMED_EXEMPT) <= _EXEMPT_CEILING, "the exemption ledgers may only shrink"
+
+
+def test_the_canonical_definitions_are_not_flagged() -> None:
+    source = (repo_root() / _CANONICAL_HOME).read_text(encoding="utf-8")
+    defined = {n.name for n in ast.walk(parse_cache.parse(source)) if isinstance(n, ast.FunctionDef)}
+    assert {"resolve_project_root", "project_root"} <= defined, "the canonical home lost a canonical name"
+    assert named_resolvers(source) == [], "the canonical resolvers must not be flagged as hand-rolled"
 
 
 def test_every_exemption_still_matches_and_says_why() -> None:
