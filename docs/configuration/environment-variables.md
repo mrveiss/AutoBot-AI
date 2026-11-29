@@ -46,6 +46,7 @@ When the primary model hits a rate limit (429) or quota cap, AutoBot automatical
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `AUTOBOT_FALLBACK_CHAIN_<MODEL>` | _(none)_ | Comma-separated fallback models for `<MODEL>`. Use `provider:model` format to specify provider (e.g. `anthropic:sonnet,openai:gpt-4o-mini`). Model suffix uses uppercase with underscores (hyphens are auto-converted). |
+| `AUTOBOT_FALLBACK_CHAINS` | _(none)_ | JSON object `{"<model>": "<fallback spec>"}` for a primary model whose name has a `.` or `:` (e.g. `{"llama3.1:8b": "ollama:llama3.2:3b"}`); same spec format as `AUTOBOT_FALLBACK_CHAIN_<MODEL>`, which cannot spell such names. |
 
 **Examples:**
 
