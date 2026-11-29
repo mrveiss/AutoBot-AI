@@ -243,13 +243,22 @@ async def test_router_event_reaches_only_its_company_22564(monkeypatch):
 
     monkeypatch.setattr(lem_mod, "get_channel_event_stream", lambda: _CountingStream())
     live = lem_mod.LiveEventManager()
-    events = em_mod.EventManager()
+    # The real singleton: catches a global publish whatever the import style.
+    events = em_mod.get_event_manager()
+    previous_hook = events._persistence_hook
     broadcast, persisted = AsyncMock(), AsyncMock()
     events.register_websocket_broadcast(broadcast)
     events.register_persistence_hook(persisted)
     monkeypatch.setattr(pub_mod, "get_live_event_manager", lambda: live)
-    monkeypatch.setattr(em_mod, "get_event_manager", lambda: events, raising=False)
+    try:
+        await _publish_and_assert_scoped(live, broadcast, persisted)
+    finally:
+        events.unregister_websocket_broadcast(broadcast)
+        events.register_persistence_hook(previous_hook)
 
+
+async def _publish_and_assert_scoped(live, broadcast, persisted) -> None:
+    """Publish for company A; only A's client gets it and the global manager sees nothing."""
     ws_a, ws_b = _FakeWS(), _FakeWS()
     await live.subscribe(ws_a, "company:A")
     await live.subscribe(ws_b, "company:B")
