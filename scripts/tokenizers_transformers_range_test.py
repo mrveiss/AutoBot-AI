@@ -169,8 +169,7 @@ def test_every_file_declaring_tokenizers_is_covered():
     declaring = {
         str(p.relative_to(_REPO_ROOT))
         for p in sorted(candidates)
-        if _outside_excluded_dirs(p)
-        and _TOKENIZERS_LINE.search(p.read_text(encoding="utf-8", errors="replace"))
+        if _outside_excluded_dirs(p) and _TOKENIZERS_LINE.search(p.read_text(encoding="utf-8", errors="replace"))
     }
     # No subtraction any more (#14562). The windows npu-worker resource file was
     # excluded here for being "an old, independent stack nothing deploys" — a
