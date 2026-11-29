@@ -9,7 +9,12 @@ import { createI18n } from 'vue-i18n'
 import { HttpError } from '@autobot/ui'
 import en from '@/i18n/locales/en.json'
 
-const { mockCall, confirm } = vi.hoisted(() => ({ mockCall: vi.fn(), confirm: vi.fn() }))
+const { mockCall, confirm, user } = vi.hoisted(() => ({
+  mockCall: vi.fn(),
+  confirm: vi.fn(),
+  user: { isAdmin: true },
+}))
+vi.mock('@/stores/useUserStore', () => ({ useUserStore: () => user }))
 vi.mock('@/utils/ApiClient', () => ({ default: { call: mockCall } }))
 vi.mock('@/utils/debugUtils', () => ({
   createLogger: () => ({ debug: vi.fn(), error: vi.fn(), warn: vi.fn(), info: vi.fn() }),
@@ -21,6 +26,7 @@ import WorkflowVersionHistory from '../WorkflowVersionHistory.vue'
 const i18n = createI18n({ legacy: false, locale: 'en', fallbackLocale: 'en', messages: { en } })
 const LIST = {
   total: 2,
+  restorable: true,
   versions: [
     { workflow_id: 'wf1', version: 2, created_at: '2026-01-02T00:00:00Z', notes: 'restored from version 1' },
     { workflow_id: 'wf1', version: 1, created_at: '2026-01-01T00:00:00Z', notes: '' },
@@ -41,6 +47,7 @@ describe('WorkflowVersionHistory', () => {
   beforeEach(() => {
     mockCall.mockReset()
     confirm.mockReset()
+    user.isAdmin = true
   })
 
   it('lists the versions of the chosen workflow', async () => {
@@ -94,12 +101,41 @@ describe('WorkflowVersionHistory', () => {
 
   it('shows the translated message for a 409 on a running workflow', async () => {
     mockCall.mockResolvedValueOnce(LIST).mockRejectedValueOnce(
-      HttpError.withDetail(409, 'Conflict', 'workflow wf1 run is running; a restore needs an unstarted workflow'),
+      new HttpError(409, 'Conflict', { detail: { code: 'WORKFLOW_RESTORE_RUNNING', message: 'any text' } }),
     )
     confirm.mockResolvedValue(true)
     const w = await mountPanel()
     await w.findAll('button').find((b) => b.text() === 'Restore')!.trigger('click')
     await flushPromises()
     expect(w.find('[role="alert"]').text()).toBe(en.workflow.versions.errors.running)
+  })
+
+  it('announces a successful restore in a polite live region', async () => {
+    mockCall.mockResolvedValue(LIST)
+    confirm.mockResolvedValue(true)
+    const w = await mountPanel()
+    mockCall.mockResolvedValueOnce({ new_version: 3, restored_from: 2 }).mockResolvedValue(LIST)
+    await w.findAll('button').find((b) => b.text() === 'Restore')!.trigger('click')
+    await flushPromises()
+    const live = w.find('[data-test="restore-status"]')
+    expect(live.attributes('aria-live')).toBe('polite')
+    expect(live.text()).toBe('Restored as version 3.')
+  })
+
+  it('disables Restore with a hint once the workflow has run', async () => {
+    mockCall.mockResolvedValue({ ...LIST, restorable: false })
+    const w = await mountPanel()
+    const buttons = w.findAll('button').filter((b) => b.text() === 'Restore')
+    expect(buttons).toHaveLength(2)
+    expect(buttons.every((b) => b.attributes('disabled') !== undefined)).toBe(true)
+    expect(w.find('[data-test="restore-hint"]').text()).toBe(en.workflow.versions.restoreBlocked)
+  })
+
+  it('hides Restore from a user without command permission', async () => {
+    user.isAdmin = false
+    mockCall.mockResolvedValue(LIST)
+    const w = await mountPanel()
+    expect(w.findAll('button').some((b) => b.text() === 'Restore')).toBe(false)
+    expect(w.findAll('.vh-row')).toHaveLength(2)
   })
 })

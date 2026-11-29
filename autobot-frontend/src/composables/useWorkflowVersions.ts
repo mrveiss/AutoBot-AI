@@ -22,17 +22,25 @@ export type WorkflowVersionDiff = components['schemas']['WorkflowVersionDiffResp
 export const VERSION_PAGE_SIZE = 50
 
 const ERR = 'workflow.versions.errors.'
-/** The backend refuses a restore with a 409 whose detail names the run state. */
-const RUN_ACTIVE_DETAIL = /started a run|run is (running|in_progress|paused|waiting)/i
+/** The stable `detail.code` values of the restore 409 (backend: `RESTORE_RUNNING_CODE` / `RESTORE_FINISHED_CODE`). */
+export const RESTORE_RUNNING_CODE = 'WORKFLOW_RESTORE_RUNNING'
+export const RESTORE_FINISHED_CODE = 'WORKFLOW_RESTORE_FINISHED'
 
-/** Map a failed call to a translatable key: known status/detail codes first, then a generic one. */
+function refusalCode(err: { details: Record<string, unknown> | null }): string | undefined {
+  const detail = err.details?.detail as { code?: unknown } | string | null | undefined
+  return typeof detail === 'object' && detail !== null && typeof detail.code === 'string' ? detail.code : undefined
+}
+
+/** Map a failed call to a translatable key: known status / `detail.code` first, then a generic one. */
 export function versionErrorKey(err: unknown): string {
   if (!isHttpError(err)) return `${ERR}generic`
   if (err.status === 403) return `${ERR}forbidden`
   if (err.status === 404) return `${ERR}notFound`
   if (err.status === 503) return `${ERR}unavailable`
   if (err.status === 409) {
-    return RUN_ACTIVE_DETAIL.test(err.detail ?? '') ? `${ERR}running` : `${ERR}finished`
+    const code = refusalCode(err)
+    if (code === RESTORE_RUNNING_CODE) return `${ERR}running`
+    return code === RESTORE_FINISHED_CODE ? `${ERR}finished` : `${ERR}generic`
   }
   return `${ERR}generic`
 }
@@ -40,6 +48,7 @@ export function versionErrorKey(err: unknown): string {
 export function useWorkflowVersions() {
   const versions = ref<WorkflowVersionSummary[]>([])
   const total = ref(0)
+  const restorable = ref(true)
   const diff = ref<WorkflowVersionDiff | null>(null)
   const loading = ref(false)
   const busy = ref(false)
@@ -69,10 +78,12 @@ export function useWorkflowVersions() {
     if (!res) {
       versions.value = []
       total.value = 0
+      restorable.value = true
       return false
     }
     versions.value = res.versions
     total.value = res.total
+    restorable.value = res.restorable
     return true
   }
 
@@ -105,5 +116,5 @@ export function useWorkflowVersions() {
     errorKey.value = null
   }
 
-  return { versions, total, diff, loading, busy, errorKey, loadVersions, loadDiff, restoreVersion, reset }
+  return { versions, total, restorable, diff, loading, busy, errorKey, loadVersions, loadDiff, restoreVersion, reset }
 }

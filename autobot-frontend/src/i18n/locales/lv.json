@@ -4270,6 +4270,9 @@
       "removed": "Removed steps",
       "modified": "Modified steps",
       "changedFields": "Changed fields",
+      "restored": "Restored as version {version}.",
+      "restoreBlocked": "Only a workflow that has not run can be restored.",
+      "stepFieldsChanged": "changed: {fields}",
       "errors": {
         "running": "This workflow is running, so it cannot be restored.",
         "finished": "This workflow has already run, so it cannot be restored.",

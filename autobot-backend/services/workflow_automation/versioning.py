@@ -47,8 +47,16 @@ _STEP_FIELDS = (
 )
 
 
+RESTORE_RUNNING_CODE = "WORKFLOW_RESTORE_RUNNING"
+RESTORE_FINISHED_CODE = "WORKFLOW_RESTORE_FINISHED"
+
+
 class RestoreRefused(Exception):
-    """The workflow's run state does not allow a restore (the route answers 409)."""
+    """The workflow's run state does not allow a restore (the route answers 409 with ``code``)."""
+
+    def __init__(self, message: str, code: str) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class InvalidSnapshot(ValueError):
@@ -124,11 +132,14 @@ async def restore_definition(workflow: ActiveWorkflow, data: Dict[str, Any], fro
     """Apply snapshot *data* to *workflow* and record it as a new version; returns that version.
 
     Order matters: the new version is written before the live workflow changes, so a failed
-    history write leaves the workflow exactly as it was.
+    history write leaves the workflow exactly as it was. A version written before the post-write
+    re-check fails stays in the append-only history; it is just never applied to the workflow.
     """
     state = run_state(workflow)
     if state != "not_started":
-        raise RestoreRefused(f"workflow {workflow.workflow_id} run is {state}; a restore needs an unstarted workflow")
+        code = RESTORE_FINISHED_CODE if state == "finished" else RESTORE_RUNNING_CODE
+        message = f"workflow {workflow.workflow_id} run is {state}; a restore needs an unstarted workflow"
+        raise RestoreRefused(message, code)
     candidate = _candidate(workflow, data)
     new_version = await WorkflowVersionStore().save_version(
         workflow.workflow_id, definition_snapshot(candidate), notes=f"restored from version {from_version}"
@@ -136,7 +147,7 @@ async def restore_definition(workflow: ActiveWorkflow, data: Dict[str, Any], fro
     if new_version is None:
         raise VersionStoreUnavailable("version history is unavailable")
     if run_state(workflow) != "not_started":  # a run started while the history write was in flight
-        raise RestoreRefused(f"workflow {workflow.workflow_id} started a run during the restore")
+        raise RestoreRefused(f"workflow {workflow.workflow_id} started a run during the restore", RESTORE_RUNNING_CODE)
     for field in ("name", "description", "automation_mode", "steps", "current_step_index", "notification_config"):
         setattr(workflow, field, getattr(candidate, field))
     await save_notification_config(workflow.workflow_id, workflow.notification_config)

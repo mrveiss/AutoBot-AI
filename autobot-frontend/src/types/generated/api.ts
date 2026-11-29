@@ -32983,7 +32983,8 @@ export interface paths {
          * Restore Workflow Version
          * @description Make a past version the workflow's definition again, as a new version.
          *
-         *     409 while a run is in progress (or finished): the step list is never swapped under a run.
+         *     409 while a run is in progress (or finished): the step list is never swapped under a run. The
+         *     body is ``{"detail": {"code", "message"}}`` (``WORKFLOW_RESTORE_RUNNING`` / ``..._FINISHED``).
          */
         post: operations["restore_workflow_version_api_workflow_automation_workflow_versions__workflow_id__restore__version__post"];
         delete?: never;
@@ -109935,6 +109936,27 @@ export interface components {
             [key: string]: unknown;
         };
         /**
+         * WorkflowRestoreRefusal
+         * @description The coded ``detail`` of a refused restore: ``WORKFLOW_RESTORE_RUNNING`` or ``..._FINISHED``.
+         */
+        WorkflowRestoreRefusal: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * WorkflowRestoreRefusedResponse
+         * @description The 409 body of ``POST /workflow_versions/{id}/restore/{version}``.
+         */
+        WorkflowRestoreRefusedResponse: {
+            detail: components["schemas"]["WorkflowRestoreRefusal"];
+        } & {
+            [key: string]: unknown;
+        };
+        /**
          * WorkflowSecretCreateRequest
          * @description Request body for creating a workflow secret. Issue #2303: owner_id derived from auth.
          */
@@ -110273,6 +110295,8 @@ export interface components {
             total: number;
             /** Versions */
             versions: components["schemas"]["WorkflowVersionSummary"][];
+            /** Restorable */
+            restorable: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -153780,7 +153804,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                    "application/json": components["schemas"]["WorkflowRestoreRefusedResponse"];
                 };
             };
             /** @description Unprocessable Content */

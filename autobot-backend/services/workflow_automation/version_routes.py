@@ -20,7 +20,13 @@ from services.workflow_versioning import WorkflowVersionStore
 
 from . import response_models as rm
 from .command_step import require_command_permission
-from .versioning import InvalidSnapshot, RestoreRefused, VersionStoreUnavailable, restore_definition
+from .versioning import (
+    InvalidSnapshot,
+    RestoreRefused,
+    VersionStoreUnavailable,
+    restore_definition,
+    run_state,
+)
 from .workflow_ownership import find_workflow
 
 logger = get_logger(__name__)
@@ -51,13 +57,14 @@ async def list_workflow_versions(
     current_user: dict = Depends(get_current_user),
 ):
     """Versions of a workflow, newest first, without their payloads."""
-    _workflow(workflow_id, current_user)
+    workflow = _workflow(workflow_id, current_user)
     versions: List[Dict[str, Any]] = await WorkflowVersionStore().list_versions(workflow_id)
     return {
         "success": True,
         "workflow_id": workflow_id,
         "total": len(versions),
         "versions": versions[offset : offset + limit],
+        "restorable": run_state(workflow) == "not_started",
     }
 
 
@@ -92,9 +99,12 @@ async def restore_workflow_version(
 ):
     """Make a past version the workflow's definition again, as a new version.
 
-    409 while a run is in progress (or finished): the step list is never swapped under a run.
+    409 while a run is in progress (or finished): the step list is never swapped under a run. The
+    body is ``{"detail": {"code", "message"}}`` (``WORKFLOW_RESTORE_RUNNING`` / ``..._FINISHED``).
     """
-    require_command_permission(current_user)  # the snapshot carries shell commands, as create does (#19807)
+    # By design (#19807) the command-permission check precedes the owner lookup: a non-admin gets 403
+    # whether or not the workflow exists, so the route does not reveal which workflow ids are real.
+    require_command_permission(current_user)  # the snapshot carries shell commands, as create does
     workflow = _workflow(workflow_id, current_user)
     snapshot = await WorkflowVersionStore().get_version(workflow_id, version)
     if snapshot is None:
@@ -102,7 +112,7 @@ async def restore_workflow_version(
     try:
         new_version = await restore_definition(workflow, snapshot.data, version)
     except RestoreRefused as exc:
-        raise HTTPException(status_code=409, detail=str(exc))
+        raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)})
     except InvalidSnapshot as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     except VersionStoreUnavailable as exc:

@@ -20,7 +20,7 @@ describe('useWorkflowVersions', () => {
   beforeEach(() => mockCall.mockReset())
 
   it('lists versions newest first through the typed route', async () => {
-    mockCall.mockResolvedValue({ versions: [{ version: 2 }, { version: 1 }], total: 2 })
+    mockCall.mockResolvedValue({ versions: [{ version: 2 }, { version: 1 }], total: 2, restorable: false })
     const v = useWorkflowVersions()
     expect(await v.loadVersions('wf1')).toBe(true)
     expect(mockCall).toHaveBeenCalledWith('get', BASE, {
@@ -29,6 +29,7 @@ describe('useWorkflowVersions', () => {
     })
     expect(v.versions.value.map((x) => x.version)).toEqual([2, 1])
     expect(v.total.value).toBe(2)
+    expect(v.restorable.value).toBe(false)
   })
 
   it('a failed list is an error, never an empty list read as success', async () => {
@@ -59,15 +60,12 @@ describe('useWorkflowVersions', () => {
   })
 
   it('maps the refusal statuses to translated keys', () => {
-    const withDetail = (status: number, detail: string) => HttpError.withDetail(status, '', detail)
-    expect(versionErrorKey(withDetail(409, 'workflow w run is running; a restore needs an unstarted workflow'))).toBe(
-      'workflow.versions.errors.running',
-    )
-    expect(versionErrorKey(withDetail(409, 'workflow w started a run during the restore'))).toBe(
-      'workflow.versions.errors.running',
-    )
-    expect(versionErrorKey(withDetail(409, 'workflow w run is completed; a restore needs an unstarted workflow'))).toBe(
-      'workflow.versions.errors.finished',
+    const coded = (code: string) => new HttpError(409, '', { detail: { code, message: 'any text' } })
+    expect(versionErrorKey(coded('WORKFLOW_RESTORE_RUNNING'))).toBe('workflow.versions.errors.running')
+    expect(versionErrorKey(coded('WORKFLOW_RESTORE_FINISHED'))).toBe('workflow.versions.errors.finished')
+    // The English text is never parsed: an uncoded 409 is generic, whatever it says.
+    expect(versionErrorKey(HttpError.withDetail(409, '', 'workflow w run is running'))).toBe(
+      'workflow.versions.errors.generic',
     )
     expect(versionErrorKey(new HttpError(403))).toBe('workflow.versions.errors.forbidden')
     expect(versionErrorKey(new Error('boom'))).toBe('workflow.versions.errors.generic')

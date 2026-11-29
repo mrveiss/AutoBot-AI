@@ -239,7 +239,8 @@ async def test_restore_during_a_run_is_refused_with_409_and_changes_nothing(monk
     workflow.started_at = datetime.now(timezone.utc)  # running: started, not completed
     response = client.post("/workflow_versions/wf-1/restore/1")
     assert response.status_code == 409
-    assert "running" in response.json()["detail"]
+    assert response.json()["detail"]["code"] == "WORKFLOW_RESTORE_RUNNING"
+    assert "running" in response.json()["detail"]["message"]
     assert workflow.name == "deploy v2"
     assert sorted(_MemoryStore.records["wf-1"]) == [1, 2]  # no version written
 
@@ -260,7 +261,8 @@ async def test_restore_after_the_run_finished_is_refused_too(monkeypatch):
     workflow.started_at = workflow.completed_at = datetime.now(timezone.utc)
     response = client.post("/workflow_versions/wf-1/restore/1")
     assert response.status_code == 409
-    assert "finished" in response.json()["detail"]
+    assert response.json()["detail"]["code"] == "WORKFLOW_RESTORE_FINISHED"
+    assert "finished" in response.json()["detail"]["message"]
 
 
 @pytest.mark.asyncio
@@ -279,3 +281,45 @@ async def test_a_malformed_snapshot_is_422_and_changes_nothing(monkeypatch):
     _MemoryStore.records["wf-1"][1].data = {"name": "x", "steps": [{"description": "no id"}]}
     assert client.post("/workflow_versions/wf-1/restore/1").status_code == 422
     assert workflow.name == "deploy v2"
+
+
+@pytest.mark.asyncio
+async def test_a_paused_run_is_refused_with_the_running_code(monkeypatch):
+    client, workflow = _client(monkeypatch, OWNER)
+    await _two_versions(workflow)
+    workflow.started_at = datetime.now(timezone.utc)
+    workflow.is_paused = True
+    assert client.post("/workflow_versions/wf-1/restore/1").json()["detail"]["code"] == "WORKFLOW_RESTORE_RUNNING"
+
+
+@pytest.mark.asyncio
+async def test_the_list_says_whether_a_restore_is_possible(monkeypatch):
+    client, workflow = _client(monkeypatch, OWNER)
+    await _two_versions(workflow)
+    assert client.get("/workflow_versions/wf-1").json()["restorable"] is True
+    workflow.started_at = datetime.now(timezone.utc)
+    assert client.get("/workflow_versions/wf-1").json()["restorable"] is False
+
+
+def _old_creation_snapshot(workflow, **changes) -> dict:
+    """What creation saved before #20711: the full ``to_status_dict`` (run progress, no step_type/config)."""
+    return {**workflow.to_status_dict(), **changes}
+
+
+@pytest.mark.asyncio
+async def test_an_old_format_snapshot_restores_with_defaults_and_diffs_without_run_noise(monkeypatch):
+    client, workflow = _client(monkeypatch, OWNER)
+    old = _old_creation_snapshot(workflow)
+    _MemoryStore.records["wf-1"] = {1: WorkflowVersion("wf-1", 1, old, "2026-01-01T00:00:00+00:00", "")}
+    workflow.name = "renamed"
+    await record_version(workflow, "edited")  # version 2, new format
+    diff = client.get("/workflow_versions/wf-1/diff", params={"from_version": 1, "to_version": 2}).json()
+    assert set(diff["changed_fields"]) <= {"name", "automation_mode", "notification_config"}
+    assert diff["changed_fields"]["name"] == {"from": "deploy", "to": "renamed"}
+    assert not {"workflow_id", "session_id", "is_paused", "started_at", "created_at"} & set(diff["changed_fields"])
+    assert client.post("/workflow_versions/wf-1/restore/1").status_code == 200
+    assert workflow.name == "deploy"
+    assert [s.command for s in workflow.steps] == ["echo hi", "echo two"]
+    assert all(s.step_type == "command_execution" and s.step_config is None for s in workflow.steps)
+    noise = {"status", "started_at", "completed_at", "risk_tier"}
+    assert not any(noise & set(m["changed_fields"]) for m in diff["modified"])
