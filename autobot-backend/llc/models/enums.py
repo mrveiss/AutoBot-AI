@@ -427,7 +427,8 @@ class ActivityEventType(str, Enum):
     AGENT_STATUS_CHANGED = "agent.status_changed"
     AGENT_OFFBOARDED = "agent.offboarded"
 
-    # Human membership (#19987): a membership audit filters on these, not on entity_type
+    # Human membership (#19987): a membership audit filters on these, not on entity_type.
+    # Rows logged before #19987 keep agent.assigned/agent.unassigned: history queries must include both families.
     MEMBERSHIP_ADDED = "membership.added"
     MEMBERSHIP_ROLE_CHANGED = "membership.role_changed"
     MEMBERSHIP_REMOVED = "membership.removed"
