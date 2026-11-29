@@ -268,7 +268,7 @@ REACH_CLAUDE_IDS = declare(
     discover=_claude_scan_files,
     what="files scanned for a pinned Claude model id",
     roots=_SCAN_ROOTS,
-    floor=6190,  # mid-window: population 6390, window (5990, 6390)
+    floor=6354,  # mid-window: population 6554, window (6154, 6554)
     growth=400,
 )
 
