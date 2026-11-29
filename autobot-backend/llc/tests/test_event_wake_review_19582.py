@@ -27,7 +27,7 @@ from llc.models.heartbeat_run import LLCHeartbeatRun
 from llc.models.work_item import LLCWorkItem
 from llc.scheduler import stalled_run_sweep
 from llc.scheduler.heartbeat_scheduler import LLCHeartbeatScheduler
-from llc.scheduler.run_status import RunSuperseded, mark_running
+from llc.scheduler.run_status import NO_ORG_NODE_REASON, SUPERSEDED_REASON, RunSuperseded, mark_running
 from llc.tests import test_event_wakes_19582 as base
 from llc.tests.test_event_wakes_19582 import _COMPANY, _agent, _assign, _item, _runs, _update_assignee
 from models.agent_org import AgentOrgNode
@@ -92,6 +92,8 @@ async def test_only_a_live_running_run_supersedes_a_new_run(
         with pytest.raises(RunSuperseded):
             await mark_running(factory, new)
         expected = LLCRunStatus.SKIPPED.value
+        async with factory() as session:
+            assert (await session.get(LLCHeartbeatRun, new)).error == SUPERSEDED_REASON
     else:
         assert await mark_running(factory, new) == 0
         expected = LLCRunStatus.RUNNING.value
@@ -107,7 +109,8 @@ async def test_an_agent_with_no_org_node_row_is_refused_the_claim(factory, caplo
         await mark_running(factory, run_id)
     assert "ghost-agent" in caplog.text and str(run_id) in caplog.text
     async with factory() as session:
-        assert (await session.get(LLCHeartbeatRun, run_id)).status == LLCRunStatus.SKIPPED.value
+        row = await session.get(LLCHeartbeatRun, run_id)
+    assert row.status == LLCRunStatus.SKIPPED.value and row.error == NO_ORG_NODE_REASON
 
 
 # -- MEDIUM 1 + 2: a wake that cannot start never fails the user's write ------------------
