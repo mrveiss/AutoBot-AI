@@ -116,7 +116,8 @@ class APIAbuseAnalyzer(ThreatAnalyzer):
         agent_id = event.details.get("agent_id")
         if not agent_id:
             return True
-        return context.count_recent_actions(event.user_id, event.action, 1, agent_id) > limit
+        company_id = event.details.get("company_id")
+        return context.count_recent_actions(event.user_id, event.action, 1, agent_id, company_id) > limit
 
     async def analyze(self, event: SecurityEvent, context: AnalysisContext) -> ThreatEvent | None:
         """

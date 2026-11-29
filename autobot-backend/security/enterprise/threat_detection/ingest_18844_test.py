@@ -264,8 +264,8 @@ def _two_agent_threat(flooder: str, other: str = "agent-8"):
     from security.enterprise.threat_detection.models import EventHistory
 
     now = utc_timestamp()
-    rows = [{"timestamp": now, "user_id": "alice", "action": "agent_action", "details": {"agent_id": flooder}}] * 40
-    rows += [{"timestamp": now, "user_id": "alice", "action": "agent_action", "details": {"agent_id": other}}] * 5
+    rows = [{"timestamp": now, "user_id": "alice", "action": "agent_action", "details": {"agent_id": flooder, "company_id": COMPANY}}] * 40
+    rows += [{"timestamp": now, "user_id": "alice", "action": "agent_action", "details": {"agent_id": other, "company_id": COMPANY}}] * 5
     ctx = type("Ctx", (), {"config": {"thresholds": {"agent_action_rate_limit_per_minute": 30}}})()
     history = EventHistory(events=deque(rows))
     ctx.count_recent_actions = history.count_recent_actions
@@ -283,6 +283,22 @@ def _two_agent_threat(flooder: str, other: str = "agent-8"):
         return asyncio.run(APIAbuseAnalyzer.__new__(APIAbuseAnalyzer).analyze(event, ctx))
 
     return threat_for
+
+
+def test_the_same_agent_id_in_two_companies_is_not_pooled() -> None:
+    from collections import deque
+
+    from autobot_shared.time_utils import utc_timestamp
+    from security.enterprise.threat_detection.models import EventHistory
+
+    now = utc_timestamp()
+    base = {"timestamp": now, "user_id": "alice", "action": "agent_action"}
+    rows = [{**base, "details": {"agent_id": AGENT, "company_id": COMPANY}}] * 4
+    rows += [{**base, "details": {"agent_id": AGENT, "company_id": "other-company"}}] * 3
+    history = EventHistory(events=deque(rows))
+    assert history.count_recent_actions("alice", "agent_action", 1, AGENT, COMPANY) == 4
+    assert history.count_recent_actions("alice", "agent_action", 1, AGENT, "other-company") == 3
+    assert history.count_recent_actions("alice", "agent_action", 1, AGENT) == 7
 
 
 def test_only_the_agent_whose_own_actions_crossed_the_limit_is_paused() -> None:

@@ -60,16 +60,19 @@ async def run_action(action: str, handler: Any, args: Any) -> bool:
     return True
 
 
+def _log_unattributed_pause(event_id: str, company_id: Any) -> None:
+    """Say why a ``pause_agent`` threat was alert-only: the event names no company, or no agent."""
+    logger.warning(
+        "pause_agent not applied for threat %s: the event names no %s", event_id, "agent" if company_id else "company"
+    )
+
+
 async def pause_flooding_agent(threat: Any) -> None:
     """Pause the agent the threat's audit event names; with no company or agent on it, alert only (and say why)."""
     attribution = threat.raw_event.get("details") or {}
     company_id, agent_id = attribution.get("company_id"), attribution.get("agent_id")
     if not (company_id and agent_id):
-        logger.warning(
-            "pause_agent not applied for threat %s: the event names no %s",
-            threat.event_id,
-            "company" if not company_id else "agent",
-        )
+        _log_unattributed_pause(threat.event_id, company_id)
         return
     # Imported here: the engine is built inside the audit write path; the company-controls graph is heavy.
     from llc.services.controls_service import AgentNotFoundError, ControlsService
