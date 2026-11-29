@@ -24,8 +24,12 @@ from typing import List, Optional
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared.env_utils import env_int_clamped
+from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import delete_if_value
+
 from ..kb.sprint_summarizer import SprintKbSummarizer
-from ..models.activity import ActorType
+from ..models.activity import ActorType, LLCActivityLog
 from ..models.enums import ActivityEventType, ApprovalStatus, ApprovalType, SprintStatus, WorkItemStatus
 from ..models.sprint import LLCSprint
 from ..models.work_item import LLCWorkItem
@@ -44,7 +48,26 @@ _INCOMPLETE_STATUSES = frozenset(
     ]
 )
 
+# #20209: the per-sprint claim that keeps the hourly re-run and a still-running first summary from overlapping.
+# It outlives the slowest expected summary (an LLM call) and still expires on its own if the holder dies.
+SUMMARY_CLAIM_TTL_SECONDS = env_int_clamped("AUTOBOT_LLC_SPRINT_SUMMARY_CLAIM_TTL_SECONDS", 1800, min_v=60, max_v=86400)
+_SUMMARY_CLAIM_KEY = "llc:sprint:summary:claim:{sprint_id}"
+
 _SYSTEM_AGENT_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
+
+
+def _closed_at_expr():
+    """When the sprint closed: its SPRINT_COMPLETED activity time, else ``updated_at`` (#20209)."""
+    completed = (
+        select(func.max(LLCActivityLog.occurred_at))
+        .where(
+            LLCActivityLog.entity_type == "sprint",
+            LLCActivityLog.entity_id == LLCSprint.id,
+            LLCActivityLog.action == ActivityEventType.SPRINT_COMPLETED.value,
+        )
+        .scalar_subquery()
+    )
+    return func.coalesce(completed, LLCSprint.updated_at)
 
 
 class SprintAutoCloseService(LLCServiceBase):
@@ -274,8 +297,23 @@ class SprintAutoCloseService(LLCServiceBase):
 
         The close is the authority; the KB is derived from it. A failure here is logged and leaves the sprint
         closed with its KB collection intact (#20209), so ``rerun_unsummarized_closed_sprints`` picks it up,
-        rather than undoing a decision that is already committed. Returns whether the summary completed.
+        rather than undoing a decision that is already committed. Only one run per sprint holds the claim at a
+        time; a run that cannot claim returns False. Returns whether the summary completed.
         """
+        redis = await get_async_redis_client()
+        key = _SUMMARY_CLAIM_KEY.format(sprint_id=sprint_id)
+        token = str(uuid.uuid4())
+        if redis is not None and not await redis.set(key, token, nx=True, ex=SUMMARY_CLAIM_TTL_SECONDS):
+            logger.info("Sprint %s summary already running; skipping this run", sprint_id)
+            return False
+        try:
+            return await self._summarize_in_own_transaction(sprint_id)
+        finally:
+            if redis is not None:
+                await delete_if_value(redis, key, token)
+
+    async def _summarize_in_own_transaction(self, sprint_id: uuid.UUID) -> bool:
+        """Run the summary in a fresh session; log and return False on failure."""
         from user_management.database import get_async_session_factory  # noqa: PLC0415
 
         try:
@@ -292,21 +330,7 @@ class SprintAutoCloseService(LLCServiceBase):
 
         Safe to repeat: the merge upserts by document id, and a sprint whose summary lands leaves the scan.
         """
-        from user_management.database import get_async_session_factory  # noqa: PLC0415
-
-        since = datetime.now(timezone.utc) - timedelta(days=lookback_days)
-        async with get_async_session_factory()() as session:
-            result = await session.execute(
-                select(LLCSprint.id)
-                .where(
-                    LLCSprint.status == SprintStatus.CLOSED.value,
-                    LLCSprint.kb_summary.is_(None),
-                    LLCSprint.updated_at >= since,
-                )
-                .order_by(LLCSprint.updated_at)
-                .limit(batch_size)
-            )
-            candidates = list(result.scalars().all())
+        candidates = await self._unsummarized_closed_sprints(lookback_days, batch_size)
         rerun = failed = 0
         for sprint_id in candidates:
             if not await self._summarizer.has_unarchived_collection(sprint_id):
@@ -316,6 +340,23 @@ class SprintAutoCloseService(LLCServiceBase):
                 failed += 1
         logger.info("Closed-sprint summary re-run: %d re-run, %d still failing", rerun, failed)
         return {"rerun": rerun, "failed": failed}
+
+    async def _unsummarized_closed_sprints(self, lookback_days: int, batch_size: int) -> List[uuid.UUID]:
+        """Closed sprints with no summary inside the window; warn for those past it that still hold a collection."""
+        from user_management.database import get_async_session_factory  # noqa: PLC0415
+
+        since = datetime.now(timezone.utc) - timedelta(days=lookback_days)
+        closed_at = _closed_at_expr()
+        base = select(LLCSprint.id).where(LLCSprint.status == SprintStatus.CLOSED.value, LLCSprint.kb_summary.is_(None))
+        async with get_async_session_factory()() as session:
+            inside = await session.execute(base.where(closed_at >= since).order_by(closed_at).limit(batch_size))
+            outside = await session.execute(base.where(closed_at < since).order_by(closed_at.desc()).limit(batch_size))
+            candidates = list(inside.scalars().all())
+            past_window = list(outside.scalars().all())
+        for sprint_id in past_window:
+            if await self._summarizer.has_unarchived_collection(sprint_id):
+                logger.warning("Closed sprint %s is past the summary re-run window with no summary", sprint_id)
+        return candidates
 
     # ------------------------------------------------------------------
     # Internal helpers
