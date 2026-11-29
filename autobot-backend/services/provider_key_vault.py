@@ -391,11 +391,11 @@ async def capture_provider_key(
             plaintext=plaintext.encode("utf-8"),
             created_by=created_by,
         )
-    _refresh_hydrated_key(name, plaintext)
+    refresh_hydrated_key(name, plaintext)
     return True
 
 
-def _refresh_hydrated_key(name: str, plaintext: str) -> None:
+def refresh_hydrated_key(name: str, plaintext: str) -> None:
     """Keep the process cache in step with a successful vault write (never logs the value).
 
     The vault wins at resolution (#18094), so a captured value takes effect at

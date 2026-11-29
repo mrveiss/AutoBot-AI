@@ -9,13 +9,20 @@ VirusTotal daily and monthly quota exhaustion (no outbound call, surfaced on the
 result), and a vault key applying without a restart.
 """
 
+import uuid
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
+from api import secrets as secrets_module
+from api import secrets_system_vault
 from autobot_shared.ssot_config import MiscConfig
 from security import threat_intel_quota as quota
 from security.threat_intelligence import ThreatIntelligenceService, URLVoidClient, VirusTotalClient
+from services import provider_key_vault
 
 _REDIS = "security.threat_intel_quota.get_async_redis_client"
 _LIMITS = {quota.VIRUSTOTAL: {"day": 2, "month": 3}}
@@ -131,3 +138,96 @@ class TestKeyResolvesWithoutRestart:
     def test_explicit_key_wins(self):
         with patch("security.threat_intel_quota.resolve_provider_key", return_value="vault-key"):
             assert URLVoidClient(api_key="given")._api_key == "given"  # pragma: allowlist secret
+
+
+_ADMIN = uuid.uuid4()
+_PROVIDER_KEYS = [("VIRUSTOTAL_API_KEY", VirusTotalClient), ("URLVOID_API_KEY", URLVoidClient)]
+
+
+class _NamedVault:
+    """In-memory SYSTEM vault keyed by id; records names and values separately so tests assert by name."""
+
+    def __init__(self) -> None:
+        self.rows: dict[uuid.UUID, dict] = {}
+
+    def _row(self, sid):
+        r = self.rows[sid]
+        return SimpleNamespace(id=sid, name=r["name"], type="api_key", owner_vault="system", version=r["version"])
+
+    async def create(self, session, *, user_id, permissions, owner_vault, name, secret_type, plaintext):
+        sid = uuid.uuid4()
+        self.rows[sid] = {"name": name, "value": plaintext, "version": 1}
+        return SimpleNamespace(already_existed=False, **vars(self._row(sid)))
+
+    async def rotate(self, session, *, user_id, permissions, secret_id, new_plaintext):
+        self.rows[secret_id].update(value=new_plaintext, version=self.rows[secret_id]["version"] + 1)
+        return self._row(secret_id)
+
+
+@pytest.fixture
+def secrets_api(monkeypatch):
+    """The real /api/secrets router over an in-memory vault; the audit emitter is a recorder."""
+    vault = _NamedVault()
+
+    async def _one_session():
+        yield MagicMock(commit=AsyncMock(), execute=AsyncMock(), rollback=AsyncMock())
+
+    audit = AsyncMock()
+    monkeypatch.setattr(secrets_module, "audit_secret_op", audit)
+    monkeypatch.setattr(secrets_module, "audit_record", MagicMock())
+    monkeypatch.setattr(secrets_module, "check_rate_limit", AsyncMock())
+    monkeypatch.setattr(secrets_module, "secrets_manager", MagicMock(update_secret=MagicMock(return_value=None)))
+    user = {"user_id": str(_ADMIN)}
+    monkeypatch.setattr(
+        secrets_module, "get_auth_middleware", lambda: SimpleNamespace(get_user_from_request=lambda _r: user)
+    )
+    monkeypatch.setattr(secrets_system_vault, "_coordinator_or_none", lambda: vault)
+    monkeypatch.setattr(secrets_system_vault, "_principal", AsyncMock(return_value=(_ADMIN, set())))
+    monkeypatch.setattr(secrets_system_vault, "_is_system_secret", AsyncMock(side_effect=lambda s, i: i in vault.rows))
+    monkeypatch.setattr("llc.deps.get_session", _one_session)
+    monkeypatch.setattr("api.envelope_secrets.get_coordinator", lambda: vault)
+    app = FastAPI()
+    app.include_router(secrets_module.router, prefix="/api/secrets")
+    app.dependency_overrides[secrets_module.check_admin_permission] = lambda: True
+    with (
+        patch.dict(provider_key_vault._hydrated_keys, {}, clear=True),
+        patch.object(provider_key_vault, "_vault_state", provider_key_vault.VAULT_REACHABLE),
+    ):
+        yield TestClient(app, raise_server_exceptions=False), vault, audit
+
+
+class TestRotationReachesTheClients:
+    """Store through the /secrets route, rotate, and the clients read the rotated value (#22614)."""
+
+    @pytest.mark.parametrize("name, client_cls", _PROVIDER_KEYS)
+    def test_stored_then_rotated_key_is_what_the_client_resolves(self, secrets_api, name, client_cls):
+        api, vault, _audit = secrets_api
+        client = client_cls()
+        assert client.is_configured is False
+
+        created = api.post(
+            "/api/secrets/", json={"name": name, "type": "api_key", "value": "first-v", "visibility": "system"}
+        )
+        assert created.status_code == 201
+        assert [r["name"] for r in vault.rows.values()] == [name]  # landed in the vault, asserted by name
+        assert client._api_key == "first-v"  # pragma: allowlist secret
+
+        rotated = api.put(f"/api/secrets/{created.json()['secret']['id']}", json={"value": "second-v"})
+        assert rotated.status_code == 200
+        assert client._api_key == "second-v"  # pragma: allowlist secret
+
+    def test_audit_events_name_the_key_and_never_carry_the_value(self, secrets_api):
+        api, _vault, audit = secrets_api
+        created = api.post(
+            "/api/secrets/",
+            json={"name": "VIRUSTOTAL_API_KEY", "type": "api_key", "value": "first-v", "visibility": "system"},
+        )
+        api.put(f"/api/secrets/{created.json()['secret']['id']}", json={"value": "second-v"})
+
+        calls = audit.await_args_list
+        ops = [(c.args[0], c.kwargs.get("name"), c.kwargs.get("phase")) for c in calls]
+        assert ("CREATE", "VIRUSTOTAL_API_KEY", None) in ops
+        assert ("UPDATE", "VIRUSTOTAL_API_KEY", "completed") in ops
+        assert not any(
+            v in repr(c) for c in calls for v in ("first-v", "second-v")
+        )  # neither value appears in any audit call
