@@ -254,7 +254,7 @@ class FallbackChainManager:
         Provider can be specified with provider:model format:
           AUTOBOT_FALLBACK_CHAIN_OPUS=anthropic:sonnet,openai:gpt-4o
 
-        A model name an env var name cannot spell (``llama3.1:8b``) goes in the JSON object
+        A model name an env var name cannot spell (a ``.`` or ``:``) goes in the JSON object
         ``AUTOBOT_FALLBACK_CHAINS`` instead, keyed by the name verbatim (#20273).
 
         A Claude tier alias (opus / sonnet / haiku / fable), as the primary key or a fallback,
