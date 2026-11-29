@@ -34,14 +34,18 @@ _STAGE_FNS = (
     "stage_cached",
     "stage_begin",
     "stage_exit",
+    "stage_budget",
     "stage_track",
+    "machine_slot_clock",
+    "stage_wait_one",
     "stage_wait_all",
     "stage_record",
     "stage_cache_usable",
 )
 _STUBS = (
     "RED=; CLR=; EXIT_CODE=0; ALLOW_UNRUNNABLE=0; ALLOW_TIMEOUT=0; STAGE_CLEAN=1\n"
-    "STAGE_PIDS=(); STAGE_LOGS=(); STAGE_NAMES=(); STAGE_KEYS=()\n"
+    "STAGE_PIDS=(); STAGE_LOGS=(); STAGE_NAMES=(); STAGE_KEYS=(); STAGE_STARTS=(); MAX_BUDGET=60\n"
+    'log() { echo "LOG $*" >&2; }\n'
     "machine_slot_wait() { :; }\n"
     'ok() { echo "OK $*" >&2; }; fail() { echo "FAIL $*" >&2; }; warn() { echo "WARN $*" >&2; }\n'
 )
@@ -111,6 +115,13 @@ class TestParallelStages:
         lines = _run(_repo(tmp_path), _PASS, _FAIL).stderr.splitlines()
         assert lines[lines.index("A1") + 1] == "A2"
         assert lines[lines.index("B1") + 1] == "B2"
+
+    def test_a_slow_stage_prints_a_heartbeat_naming_it_and_its_budget(self, tmp_path: Path) -> None:
+        """#17641: a stage that outlives AUTOBOT_PREPUSH_HEARTBEAT is announced, not silent."""
+        slow = _stage("S", 'stage_budget 77; sleep 3; ok "S"')
+        done = _run(_repo(tmp_path), slow, AUTOBOT_PREPUSH_HEARTBEAT="1")
+        assert "exit=0" in done.stdout, done.stderr
+        assert "LOG S: still running after" in done.stderr and "stage budget 77s" in done.stderr, done.stderr
 
     def test_a_stage_failure_survives_an_earlier_parent_failure_reset(self, tmp_path: Path) -> None:
         # The subshell resets EXIT_CODE; the parent's own earlier failure must still stand.
@@ -336,10 +347,12 @@ def _guards(
             f"REPO_ROOT={repo}; PYTEST_PYTHON={python}; MAX_BUDGET=60; local_sha={head}",
             f"FAST_GUARD_LIST={_GUARD_LIST_REL}",
             "pytest_xdist_args() { :; }; failure_excerpt() { printf '%s\\n' \"$1\" | tail -5; }",
-            'timeout() { shift; if [[ "$*" == *repin* ]] && grep -q TimeoutError scripts/repin_reach_floors.py; '
+            'timeout() { shift 3; if [[ "$*" == *repin* ]] && grep -q TimeoutError scripts/repin_reach_floors.py; '
             'then return 124; fi; "$@"; }',
             _fn("did_not_run"),
             _fn("could_not_run"),
+            _fn("machine_slot_clock"),
+            _fn("stage_budget"),
             _fn("fast_guard_tests"),
             _fn("remote_guard_pytest"),
             _fn("run_fast_guards"),
