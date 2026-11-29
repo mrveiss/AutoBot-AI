@@ -1,0 +1,57 @@
+# The SLM's database copy runs against real Postgres 16 clusters (#22266). The python-suite shards and
+# the pre-board guard lane both skip repo_tests/slm_postgres_copy_20639_test.py (no Postgres 16
+# binaries), so this job is the only place the copy of existing SLM data is exercised.
+---
+name: slm-postgres-copy
+
+on:
+  pull_request:
+    # ready_for_review: the job skips drafts, and marking one ready fires only this event (#20705).
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'docker/postgres/**'
+      - 'repo_tests/slm_postgres_copy_20639_test.py'
+      - '.github/workflows/slm-postgres-copy.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'docker/postgres/**'
+      - 'repo_tests/slm_postgres_copy_20639_test.py'
+      - '.github/workflows/slm-postgres-copy.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  slm-postgres-copy:
+    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-python-suite
+      - name: "Install the Postgres 16 binaries"
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-16
+          test -x /usr/lib/postgresql/16/bin/initdb
+      # The runner user is not root, which the test's fixture also requires.
+      - name: "Copy tests run against real clusters, none skipped (#22266)"
+        run: |
+          test "$(id -u)" != 0
+          python -m pytest repo_tests/slm_postgres_copy_20639_test.py -rs -p no:cacheprovider \
+            --junitxml="${RUNNER_TEMP}/slm-postgres-copy.xml"
+          python - "${RUNNER_TEMP}/slm-postgres-copy.xml" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          suite = ET.parse(sys.argv[1]).getroot()
+          suite = suite if suite.tag == "testsuite" else suite[0]
+          tests, skipped = int(suite.get("tests")), int(suite.get("skipped"))
+          print(f"tests={tests} skipped={skipped}")
+          if tests != 10 or skipped:
+              raise SystemExit("expected all 10 tests to execute with none skipped")
+          PY
