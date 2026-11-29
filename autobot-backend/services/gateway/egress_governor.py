@@ -49,7 +49,7 @@ it:
   address — is reduced before it reaches :meth:`EgressGovernor.evaluate`
   (``whatsapp_integration._mask_phone``,
   ``notification_service._send_webhook``'s ``urlparse(url).hostname``,
-  ``notification_service._mask_email``,
+  ``egress_governor.mask_email``,
   ``integration_communication.send_webhook_message``'s
   ``urlparse(webhook_url).hostname`` for Teams). Recording it whole would
   hand PII or a credential to anyone who can read the audit trail or the
@@ -82,6 +82,7 @@ it:
 from __future__ import annotations
 
 import os
+from email.utils import getaddresses
 from typing import Awaitable, Callable, Dict
 
 from autobot_shared.env_utils import truthy
@@ -111,13 +112,16 @@ def mask_email(email: str) -> str:
     local part is redacted; the domain is kept, since "which mailbox" plus "which
     domain" is enough for an operator to locate the blocked send without a
     plaintext address sitting in every audit row (#14573).
+
+    ``"Name <a@b>"`` display forms and comma-separated lists are parsed first; a list
+    masks its first address and appends ``+N`` for the N others.
     """
-    if not email or "@" not in email:
+    addresses = [addr for _, addr in getaddresses([email or ""]) if "@" in addr]
+    if not addresses:
         return "<none>"
-    local, _, domain = email.rpartition("@")
-    if not local:
-        return f"***@{domain}"
-    return f"{local[0]}***@{domain}"
+    local, _, domain = addresses[0].rpartition("@")
+    masked = f"{local[0]}***@{domain}" if local else f"***@{domain}"
+    return f"{masked}+{len(addresses) - 1}" if len(addresses) > 1 else masked
 
 
 def _resolve_require_approval() -> bool:
