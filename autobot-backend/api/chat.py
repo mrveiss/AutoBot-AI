@@ -25,7 +25,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from api.chat_citations import retrieve_citations
-from api.chat_response_metadata import reply_metadata_of, thinking_metadata_of
+from api.chat_response_metadata import ai_stack_reply_metadata, reply_metadata_of, thinking_metadata_of
 from api.chat_sessions import delete_session as _canonical_delete_session
 from api.chat_sessions import list_user_sessions, log_request_context, resolve_company_scope
 from api.chat_sessions import router as sessions_router
@@ -834,7 +834,7 @@ async def process_chat_message(
     )
 
     # Add overflow warning to metadata if triggered
-    metadata = ai_response.get("metadata", {})
+    metadata = dict(ai_response.get("metadata") or {})
     if overflow_status.get("warning_triggered"):
         metadata["context_warning"] = _context_warning(overflow_status)
 
@@ -1994,14 +1994,7 @@ async def _generate_ai_stack_chat_response(
         return {
             "content": ai_stack_response.get("response", ai_stack_response.get("content", "")),
             "role": "assistant",
-            "metadata": {
-                "source": "ai_stack",
-                "agent_used": ai_stack_response.get("agent", "chat"),
-                "confidence": ai_stack_response.get("confidence", 0.8),
-                "reasoning": (
-                    ai_stack_response.get("reasoning") if preferences and preferences.include_reasoning else None
-                ),
-            },
+            "metadata": ai_stack_reply_metadata(ai_stack_response, bool(preferences and preferences.include_reasoning)),
         }
 
     except AIStackError as e:

@@ -199,3 +199,40 @@ async def test_stored_reply_has_no_usage_key_when_the_provider_reports_none(entr
     metadata = await _stored_metadata_via(entry, {})
     assert metadata["model"] == "llama-test"
     assert "usage" not in metadata
+    assert "usage" not in await _stored_metadata_via(entry, None)
+
+
+# ---------------------------------------------------------------------------
+# AI-stack route stores model and usage too (#22123)
+# ---------------------------------------------------------------------------
+
+
+async def _ai_stack_reply(ai_stack_response: dict) -> dict:
+    client = AsyncMock()
+    client.chat_message = AsyncMock(return_value=ai_stack_response)
+    message = ChatMessage(content="hi", session_id="s1")
+    with (
+        patch("api.chat.get_ai_stack_client", new=AsyncMock(return_value=client)),
+        patch("api.chat._get_ai_stack_message_limit", return_value=10),
+    ):
+        return await chat._generate_ai_stack_chat_response(message, [], None, AsyncMock(), None)
+
+
+@pytest.mark.asyncio
+async def test_ai_stack_reply_keeps_source_and_stores_reported_model_and_usage():
+    usage = {"prompt_tokens": 4, "completion_tokens": 2, "total_tokens": 6}
+    reply = await _ai_stack_reply({"response": "ok", "agent": "chat", "model": "stack-model", "usage": usage})
+    metadata = reply["metadata"]
+    assert metadata["source"] == "ai_stack"
+    assert metadata["model"] == "stack-model"
+    assert metadata["message_type"] == "llm_response"
+    assert metadata["usage"] == usage
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reported", [{}, {"usage": None}, {"usage": {}}], ids=["absent", "none", "empty"])
+async def test_ai_stack_reply_has_no_usage_key_when_none_is_reported(reported):
+    metadata = (await _ai_stack_reply({"response": "ok", **reported}))["metadata"]
+    assert metadata["source"] == "ai_stack"
+    assert metadata["model"] == "unknown"
+    assert "usage" not in metadata
