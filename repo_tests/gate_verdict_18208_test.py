@@ -16,6 +16,7 @@ import re
 
 import pytest
 import yaml
+from ci_run_supersession import WORKFLOW_SUFFIXES
 from repo_tests._gate_verdict_driver import BASE, SCRIPT
 from repo_tests._gate_verdict_driver import run_verdict as _run
 from repo_tests._gate_verdict_driver import run_verdict_env
@@ -74,7 +75,11 @@ def test_an_unadmitted_pull_request_fails_whatever_the_other_inputs_say():
     import itertools
 
     for changes, applies, work_ok, draft, held in itertools.product(
-        ("success", "skipped", "failure", "cancelled"), ("true", "false"), ("true", "false"), ("true", "false"), ("true", "false")
+        ("success", "skipped", "failure", "cancelled"),
+        ("true", "false"),
+        ("true", "false"),
+        ("true", "false"),
+        ("true", "false"),
     ):
         rc, out = _run(
             GATE_ADMITTED="false",
@@ -132,7 +137,6 @@ def test_a_missing_input_is_an_error_not_a_pass(missing):
 
 # --- ci.yml wiring of the gates (review of #19621) ---------------------------------------------
 _WORKFLOWS = repo_root() / ".github" / "workflows"
-_WORKFLOW_SUFFIXES = {".yml", ".yaml"}
 
 
 def _ci_job(name):
@@ -167,7 +171,7 @@ def test_types_gate_applies_and_fails_on_either_types_job():
 
 
 def _workflow_files(directory):
-    return [p for p in sorted(directory.iterdir()) if p.suffix in _WORKFLOW_SUFFIXES]
+    return [p for p in sorted(directory.iterdir()) if p.suffix in WORKFLOW_SUFFIXES]
 
 
 def _inherits(text):
