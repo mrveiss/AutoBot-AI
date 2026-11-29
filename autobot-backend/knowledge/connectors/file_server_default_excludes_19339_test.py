@@ -86,3 +86,67 @@ def test_default_discovery_matches_suffix_case_insensitively_but_explicit_patter
     )
     assert _scanned_rel(FileServerConnector(default), tmp_path) == {"guide.RST", "README.MD"}
     assert _scanned_rel(_connector(tmp_path, include_patterns=["*.rst"]), tmp_path) == set()
+
+
+def _saved(base: Path, *, top: dict | None = None, **config) -> FileServerConnector:
+    """A connector whose patterns arrive the way the API stores them: top-level and/or in ``config`` (#22442)."""
+    cfg = ConnectorConfig(
+        connector_id="fs-22442",
+        connector_type="file_server",
+        name="fs",
+        config={"base_path": str(base), **config},
+        **(top or {}),
+    )
+    return FileServerConnector(cfg)
+
+
+def test_top_level_saved_patterns_are_applied(tree: Path) -> None:
+    got = _scanned_rel(_saved(tree, top={"include_patterns": ["keep.*"]}), tree)
+    assert got == {"keep.py"}
+
+
+def test_top_level_wins_over_config_patterns(tree: Path) -> None:
+    connector = _saved(tree, top={"include_patterns": ["keep.*"]}, include_patterns=["pkg/*"])
+    assert _scanned_rel(connector, tree) == {"keep.py"}
+
+
+def test_config_patterns_are_still_honoured_when_top_level_is_empty(tree: Path) -> None:
+    connector = _saved(tree, top={"include_patterns": []}, include_patterns=["pkg/*"])
+    assert _scanned_rel(connector, tree) == {"pkg/app.py"}
+
+
+@pytest.mark.parametrize("unset", [[], None, ["", "  "], [" "]])
+def test_an_empty_or_blank_list_means_the_defaults(tmp_path: Path, unset) -> None:
+    (tmp_path / "guide.rst").write_text("x\n", encoding="utf-8")
+    (tmp_path / "image.png").write_text("x\n", encoding="utf-8")
+    connector = _saved(tmp_path, include_patterns=unset, exclude_patterns=unset)
+    assert _scanned_rel(connector, tmp_path) == {"guide.rst"}
+    top_only = _saved(tmp_path, top={"include_patterns": [] if unset is None else unset})
+    assert _scanned_rel(top_only, tmp_path) == {"guide.rst"}
+
+
+def test_a_blank_entry_next_to_a_real_pattern_is_dropped(tree: Path) -> None:
+    got = _scanned_rel(_saved(tree, include_patterns=["", "keep.*", "  "]), tree)
+    assert got == {"keep.py"}
+
+
+@pytest.mark.parametrize("everything", ["**", "*"])
+def test_a_double_star_pattern_includes_every_file(tmp_path: Path, everything: str) -> None:
+    for rel in ("a.png", "deep/er/b.bin", "c.md"):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("x\n", encoding="utf-8")
+    got = _scanned_rel(_saved(tmp_path, include_patterns=[everything]), tmp_path)
+    assert got == {"a.png", "deep/er/b.bin", "c.md"}
+
+
+def test_an_empty_effective_exclude_list_keeps_the_default_excludes(tree: Path) -> None:
+    """The defaults key off the normalised list, not the key's presence: `[]` no longer drops them."""
+    defaults = {"keep.py", "pkg/app.py"}
+    assert _scanned_rel(_saved(tree, exclude_patterns=[]), tree) == defaults
+    assert _scanned_rel(_saved(tree, exclude_patterns=[" "]), tree) == defaults
+    assert _scanned_rel(_saved(tree, top={"exclude_patterns": []}), tree) == defaults
+
+
+def test_a_saved_top_level_exclude_list_replaces_the_defaults(tree: Path) -> None:
+    got = _scanned_rel(_saved(tree, top={"exclude_patterns": ["pkg/*"]}), tree)
+    assert "node_modules/dep.js" in got and "web/app.min.js" in got and "pkg/app.py" not in got

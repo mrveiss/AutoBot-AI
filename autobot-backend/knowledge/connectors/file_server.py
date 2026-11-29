@@ -44,6 +44,19 @@ def _is_supported_suffix(path: Path) -> bool:
     return path.suffix.lower() in _SUPPORTED_EXTENSIONS
 
 
+def _effective_patterns(config: ConnectorConfig, key: str) -> Optional[List[str]]:
+    """The saved glob list for *key*, or None for "use the defaults" (#22442).
+
+    The connector's own top-level list wins, then ``config.config[key]``. A list that is absent,
+    ``None``, empty or only blank strings counts as unset, so an empty GUI field means the defaults.
+    """
+    for raw in (getattr(config, key, None), config.config.get(key)):
+        patterns = [p.strip() for p in raw or [] if isinstance(p, str) and p.strip()]
+        if patterns:
+            return patterns
+    return None
+
+
 # Extensions we recognise but skip with an explicit warning
 _SKIP_EXTENSIONS = {".pdf", ".docx", ".doc", ".xls", ".xlsx", ".pptx"}
 
@@ -54,10 +67,10 @@ class FileServerConnector(AbstractConnector):
 
     Config keys (all under ``config.config``):
         base_path (str): Absolute path to the root directory.
-        include_patterns (list[str]): Glob patterns to include.
-            Defaults to all supported text files.
+        include_patterns (list[str]): Glob patterns to include; ``**`` or ``*`` means every file.
+            Empty or absent means all supported text files (the connector's top-level list wins).
         exclude_patterns (list[str]): Glob patterns to exclude.
-            Defaults to ["**/node_modules/**", "**/.git/**"].
+            Empty or absent means the default excludes (skip dirs, minified bundles).
         max_file_size_mb (int): Skip files larger than this. Default 10.
     """
 
@@ -84,14 +97,15 @@ class FileServerConnector(AbstractConnector):
         super().__init__(config)
         cfg = config.config
         self._base_path = Path(cfg.get("base_path", ""))
-        # No include_patterns: default discovery uses the reader's own suffix rule (#19339, #19915).
-        # Operator-supplied patterns keep case-sensitive fnmatch semantics.
-        self._include_patterns: Optional[List[str]] = cfg.get("include_patterns")
+        # No effective include list: default discovery uses the reader's own suffix rule (#19339, #19915).
+        # Operator-supplied patterns keep case-sensitive fnmatch semantics; `**` or `*` includes everything.
+        self._include_patterns: Optional[List[str]] = _effective_patterns(config, "include_patterns")
         # Default excludes: the canonical skip dirs (as whole path components, so a
-        # root-level `node_modules/` is caught too) and minified bundles. An explicit
-        # `exclude_patterns` replaces both: the operator then owns the list (#19339).
-        self._exclude_patterns: List[str] = cfg.get("exclude_patterns", ["*.min.*"])
-        self._skip_dirs = frozenset() if "exclude_patterns" in cfg else SKIP_DIRS
+        # root-level `node_modules/` is caught too) and minified bundles. An effective non-empty
+        # exclude list replaces both: the operator then owns the list (#19339, #22442).
+        exclude = _effective_patterns(config, "exclude_patterns")
+        self._exclude_patterns: List[str] = exclude if exclude is not None else ["*.min.*"]
+        self._skip_dirs = frozenset() if exclude is not None else SKIP_DIRS
         self._max_size_bytes: int = int(cfg.get("max_file_size_mb", 10)) * 1024 * 1024
 
     # ------------------------------------------------------------------
@@ -159,8 +173,6 @@ class FileServerConnector(AbstractConnector):
         """Return True if rel_path is included: by suffix rule by default, else by fnmatch patterns."""
         if self._include_patterns is None:
             return _is_supported_suffix(Path(rel_path))
-        if not self._include_patterns:
-            return True
         return any(fnmatch.fnmatch(rel_path, pat) for pat in self._include_patterns)
 
     def _matches_exclude(self, rel_path: str) -> bool:
