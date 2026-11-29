@@ -26,6 +26,14 @@ from llc.services.attachment_service import AttachmentService
 logger = logging.getLogger(__name__)
 
 
+async def _child_ids(session: AsyncSession, project_id: uuid.UUID) -> tuple[list, list]:
+    """Return ``(work_item_ids, sprint_ids)`` of the project's children."""
+    wi = await session.execute(select(LLCWorkItem.id).where(LLCWorkItem.project_id == project_id))
+    sp = await session.execute(select(LLCSprint.id).where(LLCSprint.project_id == project_id))
+    work_items, sprints = wi.scalars().all(), sp.scalars().all()
+    return list(work_items), list(sprints)
+
+
 async def dispose(project: LLCProject, session: AsyncSession) -> tuple[Path, list[uuid.UUID]]:
     """Delete the project's work-items, sprints, the project row, and — when the
     linked CodeSource is not shared with other users — that source's clone + index.
@@ -40,12 +48,7 @@ async def dispose(project: LLCProject, session: AsyncSession) -> tuple[Path, lis
     # #13920: collect the child ids BEFORE the bulk deletes — afterwards there is
     # nothing left to derive the collection names from, and the collections would
     # be stranded with no entity to trace them back to.
-    child_work_items = (
-        (await session.execute(select(LLCWorkItem.id).where(LLCWorkItem.project_id == project_id))).scalars().all()
-    )
-    child_sprints = (
-        (await session.execute(select(LLCSprint.id).where(LLCSprint.project_id == project_id))).scalars().all()
-    )
+    child_work_items, child_sprints = await _child_ids(session, project_id)
 
     root, entry_ids = await AttachmentService().record_removals_for_work_items(
         session, str(project.company_id), list(child_work_items)
