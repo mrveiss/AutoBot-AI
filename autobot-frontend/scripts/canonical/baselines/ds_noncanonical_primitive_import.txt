@@ -28,7 +28,6 @@ autobot-frontend/src/components/desktop/PopoutChromiumBrowser.vue
 autobot-frontend/src/components/knowledge/DeduplicationManager.vue
 autobot-frontend/src/components/knowledge/DocumentChangeFeed.vue
 autobot-frontend/src/components/knowledge/FailedVectorizationsManager.vue
-autobot-frontend/src/components/knowledge/KnowledgeEntries.vue
 autobot-frontend/src/components/knowledge/KnowledgeSearchResults.vue
 autobot-frontend/src/components/knowledge/KnowledgeSystemDocs.vue
 autobot-frontend/src/components/knowledge/KnowledgeVerificationQueue.vue
