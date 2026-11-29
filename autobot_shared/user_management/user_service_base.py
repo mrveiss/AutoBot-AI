@@ -31,10 +31,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from autobot_shared.auth.jwt_core import hash_password, verify_password
+from autobot_shared.logging_manager import get_logger
 from autobot_shared.user_management.audit_rows import audit_row
 from autobot_shared.user_management.base_service import BaseService, TenantContext
 from autobot_shared.user_management.models.role import UserRole
 from autobot_shared.user_management.models.user import UserCore
+
+logger = get_logger(__name__)
 
 
 class UserServiceBase(BaseService):
@@ -139,13 +142,27 @@ class UserServiceBase(BaseService):
         return result.scalar_one_or_none()
 
     async def get_user_by_username(self, username: str) -> UserCore | None:
-        """Get a user by username, case-insensitive.
+        """Get a user by username: exact-case match preferred, else the one case-insensitive match.
 
-        Not tenant-filtered: login looks users up before a tenant is known.
+        Not tenant-filtered: login looks users up before a tenant is known. Uniqueness is case-sensitive
+        in the database, so legacy rows such as ``Bob`` and ``bob`` can coexist (#22425). With several
+        case-insensitive matches only a row equal to *username* byte for byte is returned; otherwise None
+        and a warning, never an arbitrary pick -- that would let one account authenticate as the other.
+        Rows are never rewritten here; an operator resolves them through the approval queue.
         """
         query = self._user_with_roles().where(func.lower(self.user_model.username) == username.lower())
-        result = await self.session.execute(query)
-        return result.scalar_one_or_none()
+        matches = list((await self.session.execute(query)).scalars().all())
+        if len(matches) <= 1:
+            return matches[0] if matches else None
+        exact = [u for u in matches if u.username == username]
+        if len(exact) == 1:
+            return exact[0]
+        logger.warning(
+            "Refusing username lookup: %d case-variant accounts match %r and none matches exactly (#22425)",
+            len(matches),
+            username,
+        )
+        return None
 
     async def _find_by_email_or_username(self, email: str, username: str) -> UserCore | None:
         """Find any user (deleted included) holding this email or username."""
@@ -158,7 +175,7 @@ class UserServiceBase(BaseService):
                 )
             )
         )
-        return result.scalar_one_or_none()
+        return result.scalars().first()  # any match is a duplicate; legacy case-variant pairs may be 2+
 
     async def _audit_log(
         self,

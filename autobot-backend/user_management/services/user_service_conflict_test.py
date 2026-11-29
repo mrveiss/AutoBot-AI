@@ -25,7 +25,7 @@ from sqlalchemy import func, select
 from autobot_shared.user_management.user_service_conflict import insert_user_or_raise_duplicate
 from autobot_shared.user_management.user_service_errors import DuplicateUserError
 from tests.helpers._sqlite_test_engine import real_savepoint_session_factory
-from user_management.models import User
+from user_management.models import Role, User, UserRole
 from user_management.services.user_service import UserService
 
 # Deterministic ids. uuid5 rather than an all-digit literal: SQLite stores a UUID as 32 hex characters, and a
@@ -148,3 +148,61 @@ async def test_create_user_race_after_precheck_returns_409_naming_username(sessi
             with pytest.raises(DuplicateUserError) as exc_info:
                 await UserService(session).create_user(email="different@example.com", username="racer")
             assert exc_info.value.field == "username"
+
+
+# --- Case-variant legacy rows must not 500 login (#22425) -----------------------------------------------------
+
+
+@pytest_asyncio.fixture
+async def pair_session_factory() -> AsyncIterator:
+    """The lookup eager-loads roles, so these tests need the role tables as well."""
+    async for factory in real_savepoint_session_factory([User.__table__, Role.__table__, UserRole.__table__]):
+        yield factory
+
+
+def _raw_user(user_id: uuid.UUID, *, username: str) -> User:
+    """A row stored with the username's case untouched, as legacy routes could write it."""
+    user = _user(user_id, email=f"{username}-{user_id.hex[:6]}@example.test", username=username)
+    user.username = username
+    return user
+
+
+async def _seed_pair(session_factory, *names: str) -> None:  # noqa: ANN001
+    async with session_factory() as session:
+        for name in names:
+            session.add(_raw_user(uuid.uuid5(uuid.NAMESPACE_DNS, f"{name}.case-pair.test"), username=name))
+        await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_case_pair_lookup_returns_the_exact_case_row_not_a_500(pair_session_factory):  # noqa: ANN001
+    await _seed_pair(pair_session_factory, "Bob", "bob")
+    async with pair_session_factory() as session:
+        service = UserService(session)
+        assert (await service.get_user_by_username("Bob")).username == "Bob"
+        assert (await service.get_user_by_username("bob")).username == "bob"
+
+
+@pytest.mark.asyncio
+async def test_case_pair_lookup_with_no_exact_match_refuses_and_logs(pair_session_factory, caplog):  # noqa: ANN001
+    await _seed_pair(pair_session_factory, "Bob", "bob")
+    async with pair_session_factory() as session:
+        with caplog.at_level("WARNING"):
+            assert await UserService(session).get_user_by_username("BOB") is None
+    assert "case-variant accounts" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_single_row_lookup_stays_case_insensitive(pair_session_factory):  # noqa: ANN001
+    await _seed_pair(pair_session_factory, "carol")
+    async with pair_session_factory() as session:
+        assert (await UserService(session).get_user_by_username("CAROL")).username == "carol"
+
+
+@pytest.mark.asyncio
+async def test_create_against_a_case_pair_raises_duplicate_not_multiple_results(pair_session_factory):  # noqa: ANN001
+    await _seed_pair(pair_session_factory, "Bob", "bob")
+    async with pair_session_factory() as session:
+        with pytest.raises(DuplicateUserError) as raised:
+            await UserService(session).create_user(email="new@example.test", username="BOB")
+    assert raised.value.field == "username"
