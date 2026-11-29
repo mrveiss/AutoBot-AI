@@ -106,10 +106,6 @@ def test_only_recoverable_categories_are_failover_eligible():
     assert [c for c in C if c.holds_until_reset] == [C.BILLING]
 
 
-def test_only_a_throttle_is_exempt_from_the_breaker():
-    assert [c for c in C if not c.counts_against_breaker] == [C.RATE_LIMIT]
-
-
 @pytest.mark.parametrize(
     "body",
     [

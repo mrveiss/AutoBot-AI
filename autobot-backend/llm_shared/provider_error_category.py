@@ -20,10 +20,6 @@ The existing special cases are *mapped onto* it, not copied:
   plain skip window, not ``NEEDS_REAUTH``: that state is the credential machine's, set from a
   known-dead token, and a text-derived 401 must not park a provider until someone clears it.
 
-* breaker     -- the completion breaker's "rate limits are exempt" special case
-  (``BaseProvider._guarded_completion``) reads ``counts_against_breaker`` here instead of
-  re-testing the rate-limit patterns itself (#20380); a plan-limit 429 is BILLING and counts.
-
 Named ``ProviderErrorCategory`` because ``utils.error_boundaries`` already owns
 an ``ErrorCategory`` for application errors, which is a different question.
 The failover decision (#19753) is the first consumer; unifying breaker +
@@ -67,11 +63,6 @@ class ProviderErrorCategory(str, Enum):
     def holds_until_reset(self) -> bool:
         """True when the failed model stays unusable until a quota resets, not just for a skip window."""
         return self is ProviderErrorCategory.BILLING
-
-    @property
-    def counts_against_breaker(self) -> bool:
-        """True when this failure says the provider is down; a throttle proves it is up (GH#8502)."""
-        return self is not ProviderErrorCategory.RATE_LIMIT
 
 
 @dataclass(frozen=True)

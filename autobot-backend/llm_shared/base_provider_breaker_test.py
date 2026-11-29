@@ -110,19 +110,6 @@ class TestGuardedCompletion:
         assert response.error is None
         assert provider.impl_calls == threshold + 2
 
-    async def test_plan_limit_429_counts_against_breaker(self):
-        """A 429 naming a plan limit is BILLING, not a throttle: the provider is unusable, so it trips (#20380)."""
-        threshold = CircuitBreakerDefaults.LLM_FAILURE_THRESHOLD
-        billing = _err("cbtest-billing", "HTTP 429: you exceeded your current quota, check your plan limit")
-        provider = _ScriptedProvider("cbtest-billing", [billing] * threshold + [_ok("cbtest-billing")])
-
-        for _ in range(threshold):
-            await provider._guarded_completion(_request())
-
-        blocked = await provider._guarded_completion(_request())
-        assert "circuit breaker open" in blocked.error
-        assert provider.impl_calls == threshold
-
     async def test_success_resets_failure_count(self):
         threshold = CircuitBreakerDefaults.LLM_FAILURE_THRESHOLD
         script = [_err("cbtest-reset")] * (threshold - 1) + [_ok("cbtest-reset")] + [_err("cbtest-reset")]

@@ -34,9 +34,8 @@ from .models import LLMRequest, LLMResponse, LLMSettings
 from .observability import registry as obs_registry
 from .provider_auth import ProviderAuthError, ProviderAuthStrategy, StaticApiKeyAuth, TokenExpiredError
 from .provider_degradation import DegradationCause, get_degradation_store
-from .provider_error_category import failure_from_response
 from .quota_headroom import get_quota_headroom_store
-from .rate_limit_backoff import get_backoff_handler, raise_if_rate_limited
+from .rate_limit_backoff import extract_rate_limit_info, get_backoff_handler, raise_if_rate_limited
 from .rate_limit_headers import has_header_mapping, parse_rate_limit_headers
 from .structured_output import StructuredOutputMode, effective_mode, note_structured_output
 from .token_budget import get_token_budget_gate
@@ -347,8 +346,8 @@ class BaseProvider(ABC):
 
         async def _run() -> LLMResponse:
             response = await self._chat_completion_impl(request)
-            failure = failure_from_response(response)
-            if failure is not None and failure.category.counts_against_breaker:
+            is_rate_limited, _ = extract_rate_limit_info(response)
+            if response.error and not is_rate_limited:
                 raise _CompletionErrorSignal(response)
             return response
 
