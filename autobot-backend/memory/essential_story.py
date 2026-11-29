@@ -10,6 +10,7 @@ has persistent top-memories without requiring a RAG retrieval round-trip.
 """
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import math
@@ -24,7 +25,9 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.token_count import estimate_fast
 from constants.threshold_constants import CategoryDefaults
 from constants.ttl_constants import TTL_5_MINUTES
+from knowledge.acl_epoch import read_acl_epoch
 from knowledge.fact_stream import get_facts_page
+from knowledge.retrieval_invalidation import invalidation_pending
 from knowledge.search_filters import (
     SYSTEM_SCOPE,
     KbPrincipal,
@@ -40,10 +43,6 @@ _YAML_PATH = Path(__file__).parent.parent / "config" / "context_windows.yaml"
 # Fallback budget when model is unknown or YAML is unavailable
 _DEFAULT_BUDGET = 600
 
-# Redis cache key template — fingerprint makes any fact change invalidate the cache
-# The principal partition keeps one user's rendered block from ever being served to another (#18073).
-_CACHE_KEY = "autobot:essential_story:{model_name}:{principal_key}:{fingerprint}"
-
 # #18073: the scan walks the whole store one SCAN page at a time. Pass 1 keeps only a slim
 # (id, quality, access, last_accessed) tuple per eligible fact, so the ranking is exact (the usage
 # boost needs the busiest fact over the WHOLE scan); pass 2 re-reads just the top ``_CANDIDATE_POOL_SIZE``
@@ -51,10 +50,20 @@ _CACHE_KEY = "autobot:essential_story:{model_name}:{principal_key}:{fingerprint}
 _SCAN_PAGE_SIZE: int = env_int_clamped("AUTOBOT_ESSENTIAL_STORY_SCAN_PAGE_SIZE", 200, min_v=1)
 _CANDIDATE_POOL_SIZE: int = env_int_clamped("AUTOBOT_ESSENTIAL_STORY_CANDIDATE_POOL_SIZE", 200, min_v=1)
 
-# The scan is off the hot path: the rendered story is cached per (model, principal) for this long, so one
-# principal triggers at most one store scan per TTL. The store-side index that removes the scan is #22593.
+# The scan is off the hot path: the rendered story is cached per (model, principal, KB ACL epoch) for this long,
+# so one principal triggers at most one store scan per TTL. The epoch (``knowledge/acl_epoch.py``, the same token
+# the RAG tiers key on) is replaced by every revocation -- private, unshare, delete, quarantine -- so a story that
+# shows a fact somebody may no longer read is orphaned at once, not at TTL expiry. The store-side index that
+# removes the scan is #22593.
 _STORY_CACHE_TTL: int = env_int_clamped("AUTOBOT_ESSENTIAL_STORY_CACHE_TTL_SECONDS", TTL_5_MINUTES, min_v=1)
-_STORY_CACHE_KEY = "autobot:essential_story:story:{model_name}:{principal_key}"
+_STORY_CACHE_KEY = "autobot:essential_story:story:{model_name}:{principal_key}:{acl_epoch}"
+
+# Rebuilds in flight, by cache key: concurrent misses of one (model, principal, epoch) share ONE rebuild
+# (the shielded in-flight task pattern of ``knowledge/fact_aggregate.fact_rows``).
+_INFLIGHT: Dict[str, "asyncio.Future[str]"] = {}
+
+# The missing-ownership_manager condition is logged once per process, not once per turn.
+_missing_manager_logged = False
 
 # A2 (#12553): usage-aware reinforcement. The always-loaded facts are ranked by
 # an effective score that boosts a fact's static ``quality_score`` by how often
@@ -147,31 +156,23 @@ def _effective_score(fact: Dict[str, Any], now: datetime, max_access: int = 0) -
     return _slim_score(_slim(fact), now, max_access)
 
 
-def _compute_facts_fingerprint(facts: list) -> str:
-    """Return a SHA-256 hex digest of the ranked fact (id, content, category) list.
-
-    Order-**sensitive** (A2 #12553): the input is the already-ranked selection,
-    so its order is part of the rendered output — a re-rank that changes the
-    surfaced order must invalidate the cache. Any add, edit, delete, or reorder
-    changes the digest; an identical ranked selection yields an identical digest.
-    """
-    h = hashlib.sha256()
-    for f in facts:
-        triple = (
-            str(f.get("fact_id", "") or f.get("id", "")),
-            str(f.get("content", "")),
-            str((f.get("metadata") or {}).get("category", "")),
-        )
-        h.update(("\x1f".join(triple) + "\x1e").encode("utf-8"))
-    return h.hexdigest()
-
-
 def _principal_key(principal: KbPrincipal) -> str:
     """Stable cache partition of a principal: every field the visibility decision reads (#18073)."""
     if principal is SYSTEM_SCOPE:
         return "system"
     parts = [principal.user_id, principal.company_id or "", sorted(principal.group_ids), bool(principal.is_superadmin)]
     return hashlib.sha256(json.dumps(parts).encode("utf-8")).hexdigest()[:32]
+
+
+async def _trusted_epoch() -> str | None:
+    """The KB ACL epoch to key the story cache on, or ``None`` when it cannot be trusted (#18073).
+
+    ``None`` -- the epoch is unreadable, or a revocation's bump failed and is pending -- means the cache is
+    neither read nor written, exactly as ``services/rag_visibility.cache_scope`` does for the RAG tiers.
+    """
+    if await invalidation_pending():
+        return None
+    return await read_acl_epoch()
 
 
 async def _eligible_page(page: List[Dict[str, Any]], principal: KbPrincipal, kb: Any) -> List[Dict[str, Any]]:
@@ -218,8 +219,11 @@ async def _read_bodies(kb: Any, principal: KbPrincipal, ids: List[str]) -> List[
     """The facts for *ids*, in the order of *ids* (pass 2); re-filtered, so a fact that turned private is dropped."""
     wanted = set(ids)
     found: Dict[str, Dict[str, Any]] = {}
-    async for eligible in _scan_pages(kb, principal):
-        found.update({_fact_id(f): f for f in eligible if _fact_id(f) in wanted})
+    async with contextlib.aclosing(_scan_pages(kb, principal)) as pages:
+        async for eligible in pages:
+            found.update({_fact_id(f): f for f in eligible if _fact_id(f) in wanted})
+            if len(found) == len(wanted):
+                break  # every candidate body is in hand: the rest of the second scan is wasted
     return [found[i] for i in ids if i in found]
 
 
@@ -236,6 +240,26 @@ def _select_within_budget(ranked: List[Dict[str, Any]], max_tokens: int, count_t
     return selected
 
 
+def _log_missing_manager_once() -> None:
+    """Warn, once per process, that the KB has no ownership_manager so every story is empty."""
+    global _missing_manager_logged
+    if not _missing_manager_logged:
+        _missing_manager_logged = True
+        logger.warning("essential_story: the knowledge base has no ownership_manager; stories are empty")
+
+
+async def _record_access(kb: Any, selected: List[Dict[str, Any]]) -> None:
+    """A1 (#12552): reinforce the facts surfaced to the model; never blocks or fails story generation.
+
+    Fires once per (model, principal, epoch) rebuild, not once per turn -- the cached story is served without it.
+    """
+    try:
+        surfaced_ids = [f.get("fact_id") or f.get("id") for f in selected]
+        await kb.record_fact_access([fid for fid in surfaced_ids if fid])
+    except Exception:
+        logger.debug("essential_story: record_fact_access skipped", exc_info=True)
+
+
 class EssentialStoryGenerator:
     """Generate a compact always-loaded memory summary for LLM system prompts."""
 
@@ -245,29 +269,49 @@ class EssentialStoryGenerator:
         ``principal`` (#16665) is who the story is for: only facts that principal may read are
         used. A missing principal yields an empty story, never an unscoped one.
 
+        The story is cached under ``(model, principal, KB ACL epoch)``: a revocation replaces the epoch, so
+        the next turn rebuilds. With no trustworthy epoch the cache is bypassed, read and write alike.
+
         Never raises; returns empty string on any error so callers are
         unaffected when the knowledge base is unavailable.
         """
         try:
             model = model_name or "default"
             partition = _principal_key(require_kb_principal(principal))
-            fresh = await self._get_story(model, partition)
+            epoch = await _trusted_epoch()
+            if epoch is None:
+                return await self._build(model, principal)
+            key = _STORY_CACHE_KEY.format(model_name=model, principal_key=partition, acl_epoch=epoch)
+            fresh = await self._get_story(key)
             if fresh is not None:
-                return fresh  # within the TTL: no store scan on the chat hot path
-            facts = await self._fetch_top_facts(await self._get_token_budget(model), principal)
-            fingerprint = _compute_facts_fingerprint(facts)
-            story = await self._get_cached(model, partition, fingerprint)
-            if story is None:
-                story = await self._format_output(facts)
-                await self._set_cached(model, partition, fingerprint, story)
-            await self._set_story(model, partition, story)
-            return story
+                return fresh  # within the TTL and the epoch: no store scan on the chat hot path
+            return await self._single_flight(key, model, principal)
         except Exception:
             logger.warning(
                 "EssentialStoryGenerator.generate failed — returning empty string",
                 exc_info=True,
             )
             return ""
+
+    async def _build(self, model: str, principal: KbPrincipal | None) -> str:
+        """Scan the store as *principal* and render the story for *model* (uncached)."""
+        facts = await self._fetch_top_facts(await self._get_token_budget(model), principal)
+        return await self._format_output(facts)
+
+    async def _rebuild(self, key: str, model: str, principal: KbPrincipal | None) -> str:
+        """One cache-miss rebuild: build, then cache under *key*."""
+        story = await self._build(model, principal)
+        await self._set_story(key, story)
+        return story
+
+    async def _single_flight(self, key: str, model: str, principal: KbPrincipal | None) -> str:
+        """Run the rebuild for *key* once however many callers miss together (a cancelled caller is shielded)."""
+        task = _INFLIGHT.get(key)
+        if task is None:
+            task = asyncio.ensure_future(self._rebuild(key, model, principal))
+            _INFLIGHT[key] = task
+            task.add_done_callback(lambda t: _INFLIGHT.pop(key, None) if _INFLIGHT.get(key) is t else None)
+        return await asyncio.shield(task)
 
     async def _get_token_budget(self, model_name: str) -> int:
         """Read essential_story_tokens from context_windows.yaml for model."""
@@ -315,24 +359,18 @@ class EssentialStoryGenerator:
         principal = require_kb_principal(principal)  # before any read: None raises, caught by generate()
 
         kb = await get_knowledge_base()
+        if getattr(kb, "ownership_manager", None) is None:
+            _log_missing_manager_once()  # no visibility decision is possible: an empty story, no wasted scan
+            return []
         # #18073: rank the whole eligible set (was: the first 200 scanned, ranked after the cut, #3808).
-        # A2 (#12553): the usage-aware effective score, ties broken by fact_id so the order-sensitive
-        # fingerprint cache never thrashes on equal scores.
+        # A2 (#12553): the usage-aware effective score, ties broken by fact_id so equal scores never flip.
         now = datetime.now(tz=timezone.utc)
         bodies = await _read_bodies(kb, principal, await _rank_ids(kb, principal, now))
         selected = _select_within_budget(bodies, max_tokens, self._estimate_tokens)
         if getattr(principal, "is_superadmin", False):
             # #19860: one audited root read per generation, over what is actually surfaced.
             selected = await filter_for_principal(selected, principal, getattr(kb, "ownership_manager", None))
-
-        # A1 (#12552): reinforce the facts we actually surface to the model.
-        # Fire-and-forget — never blocks or fails story generation.
-        try:
-            surfaced_ids = [f.get("fact_id") or f.get("id") for f in selected]
-            await kb.record_fact_access([fid for fid in surfaced_ids if fid])
-        except Exception:
-            logger.debug("essential_story: record_fact_access skipped", exc_info=True)
-
+        await _record_access(kb, selected)
         return selected
 
     async def _format_output(self, facts: List[Dict[str, Any]]) -> str:
@@ -350,38 +388,12 @@ class EssentialStoryGenerator:
             return ""
         return "\n".join(lines)
 
-    async def _get_story(self, model_name: str, principal_key: str) -> str | None:
-        """The rendered story cached for (model, principal) within ``_STORY_CACHE_TTL``, else None."""
+    async def _get_story(self, key: str) -> str | None:
+        """The rendered story cached under *key* (model, principal, epoch), else None."""
         try:
             from autobot_shared.redis_client import get_redis_client
 
             redis = await get_redis_client(database="knowledge")
-            value = await redis.get(_STORY_CACHE_KEY.format(model_name=model_name, principal_key=principal_key))
-            if value is None:
-                return None
-            return value.decode("utf-8") if isinstance(value, bytes) else value
-        except Exception:
-            logger.debug("Essential story TTL cache get failed", exc_info=True)
-            return None
-
-    async def _set_story(self, model_name: str, principal_key: str, story: str) -> None:
-        """Cache the rendered story for (model, principal) for ``_STORY_CACHE_TTL`` seconds."""
-        try:
-            from autobot_shared.redis_client import get_redis_client
-
-            redis = await get_redis_client(database="knowledge")
-            key = _STORY_CACHE_KEY.format(model_name=model_name, principal_key=principal_key)
-            await redis.setex(key, _STORY_CACHE_TTL, story)
-        except Exception:
-            logger.debug("Essential story TTL cache set failed", exc_info=True)
-
-    async def _get_cached(self, model_name: str, principal_key: str, fingerprint: str) -> str | None:
-        """Return cached story string from Redis, or None on miss/error."""
-        try:
-            from autobot_shared.redis_client import get_redis_client
-
-            redis = await get_redis_client(database="knowledge")
-            key = _CACHE_KEY.format(model_name=model_name, principal_key=principal_key, fingerprint=fingerprint)
             value = await redis.get(key)
             if value is None:
                 return None
@@ -390,13 +402,12 @@ class EssentialStoryGenerator:
             logger.debug("Essential story cache get failed", exc_info=True)
             return None
 
-    async def _set_cached(self, model_name: str, principal_key: str, fingerprint: str, story: str) -> None:
-        """Write story to Redis cache with the ``_STORY_CACHE_TTL`` TTL."""
+    async def _set_story(self, key: str, story: str) -> None:
+        """Cache the rendered story under *key* for ``_STORY_CACHE_TTL`` seconds."""
         try:
             from autobot_shared.redis_client import get_redis_client
 
             redis = await get_redis_client(database="knowledge")
-            key = _CACHE_KEY.format(model_name=model_name, principal_key=principal_key, fingerprint=fingerprint)
             await redis.setex(key, _STORY_CACHE_TTL, story)
         except Exception:
             logger.debug("Essential story cache set failed", exc_info=True)

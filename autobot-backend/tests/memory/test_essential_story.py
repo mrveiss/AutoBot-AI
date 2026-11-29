@@ -352,9 +352,10 @@ class TestGenerate:
     @pytest.mark.asyncio
     async def test_returns_empty_string_on_kb_error(self):
         gen = EssentialStoryGenerator()
-        # Patch _get_cached to return None (miss) then _fetch_top_facts raises
+        # Patch _get_story to return None (miss) then _fetch_top_facts raises
         with (
-            patch.object(gen, "_get_cached", AsyncMock(return_value=None)),
+            patch.object(_es_mod, "_trusted_epoch", AsyncMock(return_value="e1")),
+            patch.object(gen, "_get_story", AsyncMock(return_value=None)),
             patch.object(gen, "_fetch_top_facts", AsyncMock(side_effect=RuntimeError("KB unavailable"))),
         ):
             result = await gen.generate(model_name="test-model", principal=ALICE)
@@ -362,19 +363,15 @@ class TestGenerate:
 
     @pytest.mark.asyncio
     async def test_cache_hit_skips_regeneration(self, tmp_path):
-        # GH#9296: the cache key embeds a fingerprint of the fetched facts, so
-        # a cache hit still fetches facts (to compute the fingerprint) but
-        # skips formatting and never rewrites the cache.
-        yaml_file = tmp_path / "cw.yaml"
-        await asyncio.to_thread(yaml_file.write_text, _YAML_CONTENT, encoding="utf-8")
-
+        # The cache key embeds the KB ACL epoch, so a hit within the epoch needs no fetch, no format and
+        # no rewrite (the old fingerprint layer fetched facts on every hit just to compute its key).
         gen = EssentialStoryGenerator()
         cached_story = "## Essential Context\n[x] cached"
 
         with (
-            patch.object(_es_mod, "_YAML_PATH", yaml_file),
-            patch.object(gen, "_fetch_top_facts", AsyncMock(return_value=_make_facts(2))),
-            patch.object(gen, "_get_cached", AsyncMock(return_value=cached_story)),
+            patch.object(_es_mod, "_trusted_epoch", AsyncMock(return_value="e1")),
+            patch.object(gen, "_fetch_top_facts", AsyncMock(side_effect=AssertionError("no fetch on a hit"))),
+            patch.object(gen, "_get_story", AsyncMock(return_value=cached_story)),
             patch.object(
                 gen,
                 "_format_output",
@@ -382,7 +379,7 @@ class TestGenerate:
             ),
             patch.object(
                 gen,
-                "_set_cached",
+                "_set_story",
                 AsyncMock(side_effect=AssertionError("cache should not be rewritten on cache hit")),
             ),
         ):
@@ -396,19 +393,20 @@ class TestGenerate:
         await asyncio.to_thread(yaml_file.write_text, _YAML_CONTENT, encoding="utf-8")
 
         facts = _make_facts(2, quality_step=0.5)
-        set_cached_mock = AsyncMock()
+        set_story_mock = AsyncMock()
 
         gen = EssentialStoryGenerator()
         with (
             patch.object(_es_mod, "_YAML_PATH", yaml_file),
-            patch.object(gen, "_get_cached", AsyncMock(return_value=None)),
+            patch.object(_es_mod, "_trusted_epoch", AsyncMock(return_value="e1")),
+            patch.object(gen, "_get_story", AsyncMock(return_value=None)),
             patch.object(gen, "_fetch_top_facts", AsyncMock(return_value=facts)),
-            patch.object(gen, "_set_cached", set_cached_mock),
+            patch.object(gen, "_set_story", set_story_mock),
         ):
             result = await gen.generate(model_name="big-model", principal=ALICE)
 
         assert "## Essential Context" in result
-        set_cached_mock.assert_called_once()
+        set_story_mock.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_generate_never_raises(self):

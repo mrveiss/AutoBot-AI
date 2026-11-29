@@ -3,13 +3,14 @@
 """Tests for A2 (#12553) — usage-aware effective-score reinforcement ranking.
 
 Covers the effective-score formula, the recency factor, the now-order-sensitive
-fingerprint, and the end-to-end ranking in ``_fetch_top_facts`` — including the
+rendered-story order, and the end-to-end ranking in ``_fetch_top_facts`` — including the
 invariant that reinforcement disabled / weight 0 reproduces the pre-A2 pure
 ``quality_score`` ordering.
 """
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -23,7 +24,6 @@ from knowledge.ownership import KnowledgeOwnership
 from knowledge.search_filters import _authenticated_principal, kb_principal
 from memory.essential_story import (
     EssentialStoryGenerator,
-    _compute_facts_fingerprint,
     _effective_score,
     _recency_factor,
 )
@@ -119,17 +119,21 @@ def test_recency_factor_decays_with_age(monkeypatch):
     assert _recency_factor(old, NOW) == pytest.approx(0.5, abs=0.01)
 
 
-# ---- fingerprint order sensitivity ----------------------------------------
+# ---- rendered-story order sensitivity (was the fingerprint layer, folded into the one epoch-keyed cache) ----
 
 
-def test_fingerprint_is_order_sensitive():
+@pytest.mark.asyncio
+async def test_rendered_story_is_order_sensitive():
     a, b = _fact("a", 0.9), _fact("b", 0.8)
-    assert _compute_facts_fingerprint([a, b]) != _compute_facts_fingerprint([b, a])
+    gen = EssentialStoryGenerator()
+    assert await gen._format_output([a, b]) != await gen._format_output([b, a])
 
 
-def test_fingerprint_stable_for_same_order():
+@pytest.mark.asyncio
+async def test_rendered_story_stable_for_same_order():
     a, b = _fact("a", 0.9), _fact("b", 0.8)
-    assert _compute_facts_fingerprint([a, b]) == _compute_facts_fingerprint([a, b])
+    gen = EssentialStoryGenerator()
+    assert await gen._format_output([a, b]) == await gen._format_output([a, b])
 
 
 # ---- end-to-end ranking in _fetch_top_facts --------------------------------
@@ -192,7 +196,7 @@ async def test_fetch_top_facts_weight_zero_matches_quality_order(monkeypatch):
 async def test_fetch_top_facts_ties_are_deterministic(monkeypatch):
     # Equal quality + equal access: order must be stable (by fact_id), not
     # dependent on the (non-deterministic) get_all_facts scan order — otherwise
-    # the order-sensitive fingerprint would thrash the cache.
+    # the rendered (order-sensitive) story would flip between rebuilds.
     monkeypatch.setattr(es, "_REINFORCE_WEIGHT", 0.3)
     order_a = [_fact("b", 0.5, access=1), _fact("a", 0.5, access=1), _fact("c", 0.5, access=1)]
     order_b = list(reversed(order_a))
@@ -280,26 +284,119 @@ def test_principal_key_separates_users_groups_and_the_superadmin():
     bob = kb_principal({"user_id": "bob"})
     keys = {es._principal_key(p) for p in (ALICE, bob, es.SYSTEM_SCOPE)}
     assert len(keys) == 3
-    assert "{principal_key}" in es._CACHE_KEY
+    assert "{principal_key}" in es._STORY_CACHE_KEY and "{acl_epoch}" in es._STORY_CACHE_KEY
+
+
+@pytest.fixture
+def story_cache():
+    """The ONE cache layer, patched: get misses, set is recorded; the epoch is trusted and settable."""
+    state = {"epoch": "e1"}
+    get = AsyncMock(return_value=None)
+    put = AsyncMock()
+
+    async def _epoch():
+        return state["epoch"]
+
+    with (
+        patch.object(es, "_trusted_epoch", _epoch),
+        patch.object(EssentialStoryGenerator, "_get_story", get),
+        patch.object(EssentialStoryGenerator, "_set_story", put),
+    ):
+        yield state, get, put
 
 
 @pytest.mark.asyncio
-async def test_generate_keys_the_cache_by_principal():
+async def test_generate_keys_the_cache_by_principal(story_cache):
+    _, get, put = story_cache
     bob = kb_principal({"user_id": "bob"})
-    seen = []
-
-    async def _miss(self, model, partition, fingerprint):
-        seen.append(partition)
-
     gen = EssentialStoryGenerator()
-    with (
-        patch.object(EssentialStoryGenerator, "_get_cached", _miss),
-        patch.object(EssentialStoryGenerator, "_set_cached", AsyncMock()),
-        patch.object(gen, "_fetch_top_facts", AsyncMock(return_value=[_fact("x", 0.5)])),
-    ):
+    with patch.object(gen, "_fetch_top_facts", AsyncMock(return_value=[_fact("x", 0.5)])):
         await gen.generate("default", principal=ALICE)
         await gen.generate("default", principal=bob)
-    assert seen == [es._principal_key(ALICE), es._principal_key(bob)] and seen[0] != seen[1]
+    keys = [c.args[0] for c in get.await_args_list]
+    assert keys[0] == es._STORY_CACHE_KEY.format(
+        model_name="default", principal_key=es._principal_key(ALICE), acl_epoch="e1"
+    )
+    assert es._principal_key(bob) in keys[1] and keys[0] != keys[1]
+    assert [c.args[0] for c in put.await_args_list] == keys
+
+
+@pytest.mark.asyncio
+async def test_bumping_the_acl_epoch_makes_the_next_generate_miss(story_cache):
+    state, get, put = story_cache
+    stored = {}
+    get.side_effect = lambda key: stored.get(key)
+    put.side_effect = lambda key, story: stored.__setitem__(key, story)
+    gen = EssentialStoryGenerator()
+    fetch = AsyncMock(return_value=[_fact("x", 0.5)])
+    with patch.object(gen, "_fetch_top_facts", fetch):
+        await gen.generate("default", principal=ALICE)
+        await gen.generate("default", principal=ALICE)
+        assert fetch.await_count == 1  # same epoch: served from the cache
+        state["epoch"] = "e2"  # a fact was made private / deleted / quarantined
+        await gen.generate("default", principal=ALICE)
+    assert fetch.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_an_untrusted_epoch_bypasses_the_cache_read_and_write(story_cache):
+    state, get, put = story_cache
+    state["epoch"] = None
+    gen = EssentialStoryGenerator()
+    with patch.object(gen, "_fetch_top_facts", AsyncMock(return_value=[_fact("x", 0.5)])):
+        story = await gen.generate("default", principal=ALICE)
+    assert "content-x" in story
+    get.assert_not_awaited()
+    put.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_misses_for_one_principal_rebuild_once(story_cache):
+    gen = EssentialStoryGenerator()
+    gate = asyncio.Event()
+
+    async def _slow(*_a, **_k):
+        await gate.wait()
+        return [_fact("x", 0.5)]
+
+    fetch = AsyncMock(side_effect=_slow)
+    with patch.object(gen, "_fetch_top_facts", fetch):
+        calls = [asyncio.ensure_future(gen.generate("default", principal=ALICE)) for _ in range(3)]
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        gate.set()
+        results = await asyncio.gather(*calls)
+    assert fetch.await_count == 1 and len(set(results)) == 1 and not es._INFLIGHT
+
+
+@pytest.mark.asyncio
+async def test_a_kb_without_an_ownership_manager_yields_an_empty_story_without_a_scan(monkeypatch):
+    monkeypatch.setattr(es, "_missing_manager_logged", False)
+    kb = MagicMock()
+    kb.ownership_manager = None
+    scan = AsyncMock(side_effect=AssertionError("no scan without a visibility decision"))
+    with (
+        patch("knowledge._composed.get_knowledge_base", AsyncMock(return_value=kb)),
+        patch.object(es, "get_facts_page", scan),
+    ):
+        assert await EssentialStoryGenerator()._fetch_top_facts(max_tokens=1000, principal=ALICE) == []
+        assert await EssentialStoryGenerator()._fetch_top_facts(max_tokens=1000, principal=ALICE) == []
+    assert es._missing_manager_logged is True
+
+
+@pytest.mark.asyncio
+async def test_read_bodies_stops_scanning_once_every_wanted_id_is_found():
+    pages = [[_fact("a", 0.5)], [_fact("b", 0.4)], [_fact("c", 0.3)]]
+    served = []
+
+    async def _page(_kb, cursor=0, count=100, collection=None):
+        served.append(cursor)
+        return (cursor + 1 if cursor + 1 < len(pages) else 0), pages[cursor]
+
+    kb = _patch_kb([])
+    with patch.object(es, "get_facts_page", _page):
+        bodies = await es._read_bodies(kb, ALICE, ["a"])
+    assert [b["fact_id"] for b in bodies] == ["a"] and served == [0]
 
 
 @pytest.mark.asyncio
@@ -345,6 +442,7 @@ async def test_generate_serves_a_fresh_story_without_scanning_the_store():
     gen = EssentialStoryGenerator()
     scan = AsyncMock(side_effect=AssertionError("hot path must not scan"))
     with (
+        patch.object(es, "_trusted_epoch", AsyncMock(return_value="e1")),
         patch.object(EssentialStoryGenerator, "_get_story", AsyncMock(return_value="## Essential Context\n[x] y")),
         patch.object(gen, "_fetch_top_facts", scan),
     ):
