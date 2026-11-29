@@ -29,6 +29,7 @@ from tools.lint._comment_syntax import (
     code_lines,
     code_text,
     markers_for,
+    strip_html_and_block_comments,
     strip_html_comments,
     strip_trailing_comment,
     unterminated_construct,
@@ -533,5 +534,30 @@ def test_the_html_comment_helpers_are_built_on_the_one_shared_pattern() -> None:
     from tools.lint import _comment_syntax as cs
 
     assert HTML_COMMENT_PATTERN in cs._HTML_SCRIPT_OR_COMMENT.pattern
-    assert HTML_COMMENT_PATTERN in cs._HTML_OR_BLOCK_COMMENT.pattern
     assert strip_html_comments("a<!-- x\ny -->b") == "a\nb"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        '<template><input placeholder="/logs/*"><div class="X"></div></template><style>/* x */</style>',
+        "<script setup>const g = import.meta.glob('./*.vue'); const c = 'X'; /* x */</script>",
+    ],
+)
+def test_a_slash_star_in_a_string_or_attribute_blanks_nothing_in_the_html_and_block_pass(source: str) -> None:
+    """#22557: the one-pass stripper reads strings through the shared lexer, so `/*` in a string is data."""
+    text = strip_html_and_block_comments(source)
+    assert "X" in text and "/* x */" not in text and len(text) == len(source), text
+
+
+def test_the_html_and_block_pass_still_lets_the_first_opener_win() -> None:
+    text = strip_html_and_block_comments("/* <!-- */ live /* --> */ a<!-- gone -->b")
+    assert "live" in text and "gone" not in text and text.endswith("ab"), text
+
+
+def test_a_double_slash_in_a_vue_style_is_css_data_and_a_script_comment_is_still_cut() -> None:
+    """#22557: CSS has no `//` comment, so `url(//cdn/x)` must not hide the `@apply` after it."""
+    source = "<template><p>t</p></template>\n<style>\n.a { background: url(//cdn/x); @apply X; }\n</style>\n"
+    assert "@apply X;" in code_text(source, name="x.vue")
+    script = "<template><p>t</p></template>\n<script>\nconst a = 1 // cut_me\n</script>\n"
+    assert "cut_me" not in code_text(script, name="x.vue", strip_trailing=True)
