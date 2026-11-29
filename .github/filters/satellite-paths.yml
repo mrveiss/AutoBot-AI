@@ -266,6 +266,11 @@ slm-migration-gate:
   - 'autobot-slm-backend/models/database.py'
   - 'autobot-slm-backend/user_management/models/**'
   - '.github/workflows/slm-migration-gate.yml'
+slm-postgres-copy:
+  - 'docker/postgres/**'
+  - 'docker-compose.yml'
+  - 'repo_tests/slm_postgres_copy_20639_test.py'
+  - '.github/workflows/slm-postgres-copy.yml'
 ssot-coverage:
   - '**/*.py'
   - '**/*.ts'
