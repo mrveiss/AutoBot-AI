@@ -192,6 +192,46 @@ describe('useAutobotApi endpoints moved off raw fetch (#13079)', () => {
     })
   })
 
+  describe('served-route repoints (#22613)', () => {
+    it.each([
+      ['enableMCPBridge', 'enable'],
+      ['disableMCPBridge', 'disable'],
+      ['reloadMCPBridge', 'reload'],
+    ] as const)('%s POSTs /mcp/bridges/{name}/%s with no body', async (method, action) => {
+      await useAutobotApi()[method]('browser bridge')
+
+      const call = lastCall(backendClient.post)
+      expect(call[0]).toBe(`/mcp/bridges/browser%20bridge/${action}`)
+      expect(call[1]).toBeUndefined()
+    })
+
+    it('getAgent GETs /agent_config/agents/{agent_id}', async () => {
+      await useAutobotApi().getAgent('orchestrator')
+
+      expect(lastCall(backendClient.get)[0]).toBe('/agent_config/agents/orchestrator')
+    })
+
+    it('getHardwareInfo GETs gpu, npu and system and returns the three parts', async () => {
+      backendClient.get.mockImplementation(async (path: string) => ({ from: path }))
+
+      const info = await useAutobotApi().getHardwareInfo()
+
+      const paths = backendClient.get.mock.calls.map((c: unknown[]) => c[0])
+      expect(paths).toEqual(
+        expect.arrayContaining([
+          '/monitoring/hardware/gpu',
+          '/monitoring/hardware/npu',
+          '/monitoring/hardware/system',
+        ]),
+      )
+      expect(info).toEqual({
+        gpu: { from: '/monitoring/hardware/gpu' },
+        npu: { from: '/monitoring/hardware/npu' },
+        system: { from: '/monitoring/hardware/system' },
+      })
+    })
+  })
+
   describe('health probe', () => {
     it('reports a 2xx backend as reachable', async () => {
       backendClient.rawRequest.mockResolvedValue({ ok: true, status: 200 })

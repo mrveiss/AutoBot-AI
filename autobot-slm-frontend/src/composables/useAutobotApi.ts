@@ -28,8 +28,8 @@ export { toNPUWorker }
 export type { NPUWorker, NPUWorkerDefinition, NPUWorkerTestResult }
 import { httpErrorFrom, type AuditQueryResponse } from '@autobot/ui'
 import type * as LF from '@/composables/autobotAdminModels'
-import type { AgentConfigSummary, MCPServer, PermissionRule } from '@/composables/autobotAdminModels'
-export type { AgentConfigSummary, MCPServer, PermissionRule }
+import type { AgentConfigDetail, AgentConfigSummary, MCPServer, PermissionRule } from '@/composables/autobotAdminModels'
+export type { AgentConfigDetail, AgentConfigSummary, MCPServer, PermissionRule }
 export type { LogForwardingDestination } from '@/composables/autobotAdminModels'
 import type { BudgetPoliciesList, LLMFallbackStatus } from '@/composables/autobotAdminModels'
 export type { BudgetPoliciesList, BudgetPolicy, LLMActiveFallback, LLMFallbackChain, LLMFallbackStatus } from '@/composables/autobotAdminModels'
@@ -74,14 +74,6 @@ export interface FileItem {
   size?: number
   modified?: string
   permissions?: string
-}
-
-export interface Agent {
-  id: string
-  name: string
-  type: string
-  status: 'active' | 'inactive'
-  config: Record<string, unknown>
 }
 
 // GH#8996: admin cross-user view of all active shared chat links
@@ -867,20 +859,19 @@ export function useAutobotApi() {
     return response
   }
 
-  // start/stop/restart: no route serves these (#18736 decides).
-  async function startMCPServer(id: string): Promise<{ status: string }> {
-    const response = await client.post<{ status: string }>(`/mcp/servers/${id}/start`)
-    return response
+  // Bridge lifecycle: POST /api/mcp/bridges/{name}/enable|disable|reload (api/mcp_registry.py).
+  // The path parameter is the bridge `name`, not an external-server id; no request body.
+  // Enable is what "start" meant (owner ruling on #22613); there is no start/stop/restart route.
+  async function enableMCPBridge(name: string): Promise<LF.MCPBridgeActionResult> {
+    return client.post<LF.MCPBridgeActionResult>(`/mcp/bridges/${encodeURIComponent(name)}/enable`)
   }
 
-  async function stopMCPServer(id: string): Promise<{ status: string }> {
-    const response = await client.post<{ status: string }>(`/mcp/servers/${id}/stop`)
-    return response
+  async function disableMCPBridge(name: string): Promise<LF.MCPBridgeActionResult> {
+    return client.post<LF.MCPBridgeActionResult>(`/mcp/bridges/${encodeURIComponent(name)}/disable`)
   }
 
-  async function restartMCPServer(id: string): Promise<{ status: string }> {
-    const response = await client.post<{ status: string }>(`/mcp/servers/${id}/restart`)
-    return response
+  async function reloadMCPBridge(name: string): Promise<LF.MCPBridgeActionResult> {
+    return client.post<LF.MCPBridgeActionResult>(`/mcp/bridges/${encodeURIComponent(name)}/reload`)
   }
 
   async function getMCPBridges(): Promise<Record<string, unknown>[]> {
@@ -912,8 +903,9 @@ export function useAutobotApi() {
     return response.agents
   }
 
-  async function getAgent(id: string): Promise<Agent> {
-    const response = await client.get<Agent>(`/agents/${id}`)
+  // GET /api/agent_config/agents/{agent_id}: same id space as getAgents (#22613).
+  async function getAgent(id: string): Promise<AgentConfigDetail> {
+    const response = await client.get<AgentConfigDetail>(`/agent_config/agents/${encodeURIComponent(id)}`)
     return response
   }
 
@@ -1083,10 +1075,15 @@ export function useAutobotApi() {
     return response
   }
 
-  // No combined hardware route: /monitoring/hardware/{gpu,npu,system} are separate (#18736 decides).
-  async function getHardwareInfo(): Promise<Record<string, unknown>> {
-    const response = await client.get<Record<string, unknown>>('/monitoring/hardware')
-    return response
+  // No combined hardware route: the three served ones (monitoring.py, admin-gated GETs) are read
+  // together and returned as the three parts (#22613).
+  async function getHardwareInfo(): Promise<LF.HardwareInfo> {
+    const [gpu, npu, system] = await Promise.all([
+      client.get<LF.HardwareSection>('/monitoring/hardware/gpu'),
+      client.get<LF.HardwareSection>('/monitoring/hardware/npu'),
+      client.get<LF.HardwareSection>('/monitoring/hardware/system'),
+    ])
+    return { gpu, npu, system }
   }
 
   async function getSystemHealth(): Promise<SystemHealthReport> {
@@ -1759,9 +1756,9 @@ export function useAutobotApi() {
     getMCPBridges,
     getMCPServers,
     getMCPServer,
-    startMCPServer,
-    stopMCPServer,
-    restartMCPServer,
+    enableMCPBridge,
+    disableMCPBridge,
+    reloadMCPBridge,
     getMCPTools,
     getMCPHealth,
     getMCPStats,
