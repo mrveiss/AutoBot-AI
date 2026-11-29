@@ -100,7 +100,7 @@
                 </div>
                 <div class="host-details">
                   <span class="host-connection">
-                    <Icon name="user" size="xs" /> <router-link v-if="!host.username" to="/secrets" class="host-username-missing">{{ t('ui.hostSelection.usernameMissing') }}</router-link><template v-else>{{ host.username }}@{{ host.host }}:{{ host.ssh_port || 22 }}</template>
+                    <Icon name="user" size="xs" /> <router-link v-if="!host.username" to="/secrets" class="host-username-missing">{{ t('ui.hostSelection.usernameMissing') }}</router-link><template v-else>{{ host.username }}@{{ host.host }}:{{ host.ssh_port || DEFAULT_SSH_PORT }}</template>
                   </span>
                   <span v-if="host.capabilities?.includes('vnc')" class="host-capability">
                     <Icon name="desktop" size="xs" /> VNC
@@ -179,6 +179,7 @@
 </template>
 
 <script setup lang="ts">
+import { DEFAULT_SSH_PORT } from '@/constants/network';
 import { ref, onMounted, onUnmounted, watch, useId, toRef } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { secretsApiClient } from '@/utils/SecretsApiClient';
@@ -313,7 +314,7 @@ const loadHosts = async () => {
         id: s.id,
         name: s.name,
         host: s.metadata?.host || '',
-        ssh_port: s.metadata?.ssh_port || 22,
+        ssh_port: s.metadata?.ssh_port || DEFAULT_SSH_PORT,
         username: s.metadata?.username || '',
         auth_type: s.metadata?.auth_type || 'password',
         capabilities: s.metadata?.capabilities || [],
@@ -328,7 +329,7 @@ const loadHosts = async () => {
       id: h.id,
       name: h.name,
       host: h.host,
-      ssh_port: h.ssh_port || 22,
+      ssh_port: h.ssh_port || DEFAULT_SSH_PORT,
       username: h.username || '',
       auth_type: h.auth_type || 'password',
       capabilities: h.capabilities || [],

@@ -28,6 +28,7 @@
  * loadHosts and loadTerminalHosts (Issue #6089).
  */
 
+import { DEFAULT_SSH_PORT } from '@/constants/network';
 import { ref, computed, readonly } from 'vue';
 import { createLogger } from '@/utils/debugUtils';
 import { useFetchEndpoint } from '@/composables/api/useFetchEndpoint';
@@ -89,7 +90,7 @@ const _hostsEndpoint = useFetchEndpoint<HostsApiRaw, InfrastructureHost[]>({
       id: h.id as string,
       name: h.name as string,
       host: h.host as string,
-      ssh_port: (h.ssh_port as number) || 22,
+      ssh_port: (h.ssh_port as number) || DEFAULT_SSH_PORT,
       username: (h.username as string) || '',
       auth_type: (h.auth_type as 'ssh_key' | 'password') || 'password',
       capabilities: (h.capabilities as string[]) || [],
@@ -122,7 +123,7 @@ const _terminalHostsEndpoint = useFetchEndpoint<HostsApiRaw, HostConfig[]>({
       id: h.id as string,
       name: h.name as string,
       ip: h.host as string,
-      port: (h.ssh_port as number) || 22,
+      port: (h.ssh_port as number) || DEFAULT_SSH_PORT,
       description:
         (h.description as string) ||
         `${(h.os as string) || 'Host'} - ${((h.capabilities as string[])?.join(', ')) || 'SSH'}`,

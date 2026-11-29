@@ -755,6 +755,7 @@
 import type { IconName } from '@/components/ui/Icon.vue'
 import type { SecretType } from '@/types/secretKind'
 import Icon from '@/components/ui/Icon.vue'
+import { DEFAULT_SSH_PORT } from '@/constants/network';
 import { ref, reactive, computed, onMounted, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { secretsApiClient } from '@/utils/SecretsApiClient';
@@ -951,7 +952,7 @@ const secretForm = reactive({
   owner_id: '',
   // Infrastructure host specific fields
   host: '',
-  ssh_port: 22,
+  ssh_port: DEFAULT_SSH_PORT,
   vnc_port: null as number | null,
   username: 'root',
   auth_type: 'ssh_key' as 'ssh_key' | 'password',
@@ -1299,7 +1300,7 @@ const viewSecret = async (secret: Secret) => {
       const meta = secret.metadata || {};
       viewingSecret.value = {
         ...secret,
-        value: `${meta.username || 'root'}@${meta.host || 'unknown'}:${meta.ssh_port || 22}`,
+        value: `${meta.username || 'root'}@${meta.host || 'unknown'}:${meta.ssh_port || DEFAULT_SSH_PORT}`,
         _isInfraHost: true
       };
       showSecretValue.value = false;
@@ -1334,7 +1335,7 @@ const editSecret = (secret: Secret | null) => {
   if (secret.type === 'infrastructure_host' && secret.metadata) {
     const meta = secret.metadata;
     secretForm.host = meta.host || '';
-    secretForm.ssh_port = meta.ssh_port || 22;
+    secretForm.ssh_port = meta.ssh_port || DEFAULT_SSH_PORT;
     secretForm.vnc_port = meta.vnc_port || null;
     secretForm.username = meta.username || 'root';
     secretForm.auth_type = meta.auth_type || 'password';
@@ -1485,7 +1486,7 @@ const resetForm = () => {
     owner_id: '',
     // Infrastructure host specific fields
     host: '',
-    ssh_port: 22,
+    ssh_port: DEFAULT_SSH_PORT,
     vnc_port: null,
     username: 'root',
     auth_type: 'ssh_key',
