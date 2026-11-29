@@ -11,8 +11,6 @@ has persistent top-memories without requiring a RAG retrieval round-trip.
 
 import asyncio
 import contextlib
-import hashlib
-import json
 import math
 from datetime import datetime, timezone
 from pathlib import Path
@@ -25,11 +23,10 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.token_count import estimate_fast
 from constants.threshold_constants import CategoryDefaults
 from constants.ttl_constants import TTL_5_MINUTES
-from knowledge.acl_epoch import read_acl_epoch
+from knowledge.acl_epoch import principal_scope_key
+from knowledge.acl_epoch import trusted_acl_epoch as _trusted_epoch
 from knowledge.fact_stream import get_facts_page
-from knowledge.retrieval_invalidation import invalidation_pending
 from knowledge.search_filters import (
-    SYSTEM_SCOPE,
     KbPrincipal,
     filter_for_principal,
     filter_search_results_by_permission,
@@ -50,13 +47,13 @@ _DEFAULT_BUDGET = 600
 _SCAN_PAGE_SIZE: int = env_int_clamped("AUTOBOT_ESSENTIAL_STORY_SCAN_PAGE_SIZE", 200, min_v=1)
 _CANDIDATE_POOL_SIZE: int = env_int_clamped("AUTOBOT_ESSENTIAL_STORY_CANDIDATE_POOL_SIZE", 200, min_v=1)
 
-# The scan is off the hot path: the rendered story is cached per (model, principal, KB ACL epoch) for this long,
+# The scan is off the hot path: the rendered story is cached per (model, principal scope, KB ACL epoch) for this long,
 # so one principal triggers at most one store scan per TTL. The epoch (``knowledge/acl_epoch.py``, the same token
 # the RAG tiers key on) is replaced by every revocation -- private, unshare, delete, quarantine -- so a story that
 # shows a fact somebody may no longer read is orphaned at once, not at TTL expiry. The store-side index that
-# removes the scan is #22593.
+# removes the scan is #22593. A superadmin never uses the cache (#19860): every root read is audited, as before it.
 _STORY_CACHE_TTL: int = env_int_clamped("AUTOBOT_ESSENTIAL_STORY_CACHE_TTL_SECONDS", TTL_5_MINUTES, min_v=1)
-_STORY_CACHE_KEY = "autobot:essential_story:story:{model_name}:{principal_key}:{acl_epoch}"
+_STORY_CACHE_KEY = "autobot:essential_story:story:{model_name}:{scope}"
 
 # Rebuilds in flight, by cache key: concurrent misses of one (model, principal, epoch) share ONE rebuild
 # (the shielded in-flight task pattern of ``knowledge/fact_aggregate.fact_rows``).
@@ -156,25 +153,6 @@ def _effective_score(fact: Dict[str, Any], now: datetime, max_access: int = 0) -
     return _slim_score(_slim(fact), now, max_access)
 
 
-def _principal_key(principal: KbPrincipal) -> str:
-    """Stable cache partition of a principal: every field the visibility decision reads (#18073)."""
-    if principal is SYSTEM_SCOPE:
-        return "system"
-    parts = [principal.user_id, principal.company_id or "", sorted(principal.group_ids), bool(principal.is_superadmin)]
-    return hashlib.sha256(json.dumps(parts).encode("utf-8")).hexdigest()[:32]
-
-
-async def _trusted_epoch() -> str | None:
-    """The KB ACL epoch to key the story cache on, or ``None`` when it cannot be trusted (#18073).
-
-    ``None`` -- the epoch is unreadable, or a revocation's bump failed and is pending -- means the cache is
-    neither read nor written, exactly as ``services/rag_visibility.cache_scope`` does for the RAG tiers.
-    """
-    if await invalidation_pending():
-        return None
-    return await read_acl_epoch()
-
-
 async def _eligible_page(page: List[Dict[str, Any]], principal: KbPrincipal, kb: Any) -> List[Dict[str, Any]]:
     """The facts of *page* that *principal* may rank, filtered BEFORE any ranking (#18073).
 
@@ -260,6 +238,18 @@ async def _record_access(kb: Any, selected: List[Dict[str, Any]]) -> None:
         logger.debug("essential_story: record_fact_access skipped", exc_info=True)
 
 
+def _retire(key: str, task: "asyncio.Future[str]") -> None:
+    """Done-callback of a rebuild: drop it from ``_INFLIGHT`` and observe its outcome.
+
+    Every waiter sees a failure through ``shield``; retrieving ``task.exception()`` here keeps the loop from
+    logging "exception was never retrieved" when the only waiter was cancelled.
+    """
+    if _INFLIGHT.get(key) is task:
+        del _INFLIGHT[key]
+    if not task.cancelled():
+        task.exception()
+
+
 class EssentialStoryGenerator:
     """Generate a compact always-loaded memory summary for LLM system prompts."""
 
@@ -269,19 +259,21 @@ class EssentialStoryGenerator:
         ``principal`` (#16665) is who the story is for: only facts that principal may read are
         used. A missing principal yields an empty story, never an unscoped one.
 
-        The story is cached under ``(model, principal, KB ACL epoch)``: a revocation replaces the epoch, so
-        the next turn rebuilds. With no trustworthy epoch the cache is bypassed, read and write alike.
+        The story is cached under ``(model, principal scope, KB ACL epoch)``: a revocation replaces the epoch,
+        so the next turn rebuilds. With no trustworthy epoch -- or for a superadmin, whose root read must be
+        audited every time (#19860) -- the cache is bypassed, read and write alike.
 
         Never raises; returns empty string on any error so callers are
         unaffected when the knowledge base is unavailable.
         """
         try:
             model = model_name or "default"
-            partition = _principal_key(require_kb_principal(principal))
-            epoch = await _trusted_epoch()
+            principal = require_kb_principal(principal)
+            # #19860: a superadmin's root read is audited per generation; a cache hit would skip it.
+            epoch = None if getattr(principal, "is_superadmin", False) else await _trusted_epoch()
             if epoch is None:
                 return await self._build(model, principal)
-            key = _STORY_CACHE_KEY.format(model_name=model, principal_key=partition, acl_epoch=epoch)
+            key = _STORY_CACHE_KEY.format(model_name=model, scope=principal_scope_key(principal, epoch))
             fresh = await self._get_story(key)
             if fresh is not None:
                 return fresh  # within the TTL and the epoch: no store scan on the chat hot path
@@ -310,7 +302,7 @@ class EssentialStoryGenerator:
         if task is None:
             task = asyncio.ensure_future(self._rebuild(key, model, principal))
             _INFLIGHT[key] = task
-            task.add_done_callback(lambda t: _INFLIGHT.pop(key, None) if _INFLIGHT.get(key) is t else None)
+            task.add_done_callback(lambda t: _retire(key, t))
         return await asyncio.shield(task)
 
     async def _get_token_budget(self, model_name: str) -> int:

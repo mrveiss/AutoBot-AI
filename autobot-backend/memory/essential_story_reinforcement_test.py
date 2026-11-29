@@ -18,10 +18,12 @@ import pytest
 
 import memory.essential_story as es
 from autobot_shared.env_utils import env_float
+from autobot_shared.scoping import Principal
 from autobot_shared.ssot_config import config
+from knowledge.acl_epoch import principal_scope_key
 from knowledge.fact_stream import _eligible
 from knowledge.ownership import KnowledgeOwnership
-from knowledge.search_filters import _authenticated_principal, kb_principal
+from knowledge.search_filters import SYSTEM_SCOPE, _authenticated_principal, kb_principal
 from memory.essential_story import (
     EssentialStoryGenerator,
     _effective_score,
@@ -280,11 +282,14 @@ async def test_top_eligible_fact_is_selected_with_more_than_200_facts():
     assert all(f["fact_id"] != "a-private" for f in selected)
 
 
-def test_principal_key_separates_users_groups_and_the_superadmin():
+def test_the_story_scope_separates_users_groups_authentication_and_the_superadmin():
     bob = kb_principal({"user_id": "bob"})
-    keys = {es._principal_key(p) for p in (ALICE, bob, es.SYSTEM_SCOPE)}
-    assert len(keys) == 3
-    assert "{principal_key}" in es._STORY_CACHE_KEY and "{acl_epoch}" in es._STORY_CACHE_KEY
+    anon = Principal("alice", None, frozenset(), is_authenticated=False)
+    root = _authenticated_principal("alice", None, [], True)
+    scopes = {principal_scope_key(p, "e1") for p in (ALICE, bob, SYSTEM_SCOPE, anon, root)}
+    assert len(scopes) == 5
+    assert principal_scope_key(ALICE, "e1") != principal_scope_key(ALICE, "e2")
+    assert "{scope}" in es._STORY_CACHE_KEY
 
 
 @pytest.fixture
@@ -314,10 +319,8 @@ async def test_generate_keys_the_cache_by_principal(story_cache):
         await gen.generate("default", principal=ALICE)
         await gen.generate("default", principal=bob)
     keys = [c.args[0] for c in get.await_args_list]
-    assert keys[0] == es._STORY_CACHE_KEY.format(
-        model_name="default", principal_key=es._principal_key(ALICE), acl_epoch="e1"
-    )
-    assert es._principal_key(bob) in keys[1] and keys[0] != keys[1]
+    assert keys[0] == es._STORY_CACHE_KEY.format(model_name="default", scope=principal_scope_key(ALICE, "e1"))
+    assert principal_scope_key(bob, "e1") in keys[1] and keys[0] != keys[1]
     assert [c.args[0] for c in put.await_args_list] == keys
 
 
@@ -435,6 +438,39 @@ async def test_superadmin_root_read_is_audited_once_per_generation_not_per_page(
         selected = await EssentialStoryGenerator()._fetch_top_facts(100000, principal=root)
     assert len(selected) == 120
     assert audit.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_a_superadmin_never_touches_the_story_cache_and_audits_every_generation(story_cache):
+    """#19860: two consecutive superadmin generates each audit the root read; no cache read, no cache write."""
+    _, get, put = story_cache
+    facts = [_fact("p1", 0.5)]
+    root = _authenticated_principal("root", None, [], True)
+    audit = AsyncMock(return_value=True)
+    gen = EssentialStoryGenerator()
+    with (
+        patch("knowledge._composed.get_knowledge_base", AsyncMock(return_value=_patch_kb(facts))),
+        patch("knowledge.root_read.audit_admin_read", audit),
+    ):
+        first = await gen.generate("default", principal=root)
+        second = await gen.generate("default", principal=root)
+    assert "content-p1" in first and first == second
+    assert audit.await_count == 2
+    get.assert_not_awaited()
+    put.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_rebuild_failure_is_observed_by_the_done_callback():
+    """No unobserved task exception is left behind when the only waiter was cancelled."""
+    gen = EssentialStoryGenerator()
+    boom = AsyncMock(side_effect=RuntimeError("scan failed"))
+    with patch.object(gen, "_rebuild", boom):
+        task = asyncio.ensure_future(gen._single_flight("k", "default", ALICE))
+        with pytest.raises(RuntimeError):
+            await task
+        await asyncio.sleep(0)
+    assert not es._INFLIGHT
 
 
 @pytest.mark.asyncio

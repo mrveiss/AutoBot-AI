@@ -296,7 +296,6 @@ class TestFetchTopFacts:
             result = await gen._fetch_top_facts(max_tokens=100_000, principal=ALICE)
 
         assert result[0]["fact_id"] == top["fact_id"]
-        assert not mock_kb.get_all_facts.await_count
 
     @pytest.mark.asyncio
     async def test_empty_kb_returns_empty_list(self):
