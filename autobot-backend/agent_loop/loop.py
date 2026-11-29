@@ -28,7 +28,7 @@ from agent_loop.belief_state import BeliefStateUpdater
 from agent_loop.pre_action_verifier import PreActionVerifier, VerifierResult, VerifierVerdict
 from agent_loop.slack_hook import get_slack_hook
 from agent_loop.think_tool import ThinkTool
-from agent_loop.timeouts import bounded_iteration, bounded_task, bounded_tool
+from agent_loop.timeouts import bounded_iteration, bounded_task, dispatch_tool_result, pauses_iteration_budget
 from agent_loop.tool_output_spill import bind_task as _bind_spill_task
 from agent_loop.tool_output_spill import spill_results_async as _spill_results_async
 from agent_loop.types import (
@@ -320,7 +320,7 @@ class AgentLoop:
         results: list[IterationResult] = []
 
         while self._should_continue():
-            iteration_result = await bounded_iteration(self._run_iteration(), self.config)
+            iteration_result = await self._run_iteration()
             results.append(iteration_result)
 
             # GH#11175: persist progress so a crash/restart can resume_run().
@@ -451,18 +451,7 @@ class AgentLoop:
             raise
 
         except Exception as e:
-            self._state = LoopState.FAILED
-            logger.error("AgentLoop: Task %s failed: %s", task_id, e)
-            # Issue #4308: notify Slack on task failure
-            duration = time.monotonic() - _task_start
-            await slack.post_task_completion(
-                task_id=task_id,
-                task_title=task_description[:80],
-                agent_name="AgentLoop",
-                summary=f"Task failed: {e}",
-                status="failed",
-                duration_seconds=duration,
-            )
+            await self._fail_task(task_id, task_description, _task_start, e)
             raise
 
         finally:
@@ -475,6 +464,15 @@ class AgentLoop:
             # (success/failure/cancel). A hard process crash skips finally, so its
             # checkpoint survives for resume_run() — which is the intended behaviour.
             await self._clear_run_checkpoint(task_id)
+
+    async def _fail_task(self, task_id: str, task_description: str, started: float, error: Exception) -> None:
+        """Mark the run FAILED and notify Slack: the one failure path of run_task and resume_run."""
+        self._state = LoopState.FAILED
+        logger.error("AgentLoop: Task %s failed: %s", task_id, error)
+        # Issue #4308: notify Slack on task failure
+        await get_slack_hook().post_task_completion(
+            task_id, task_description[:80], "AgentLoop", f"Task failed: {error}", "failed", time.monotonic() - started
+        )
 
     async def resume_run(self, task_id: str) -> dict[str, Any]:
         """Resume a crashed/restarted run from its last persisted checkpoint (GH#11175).
@@ -498,12 +496,16 @@ class AgentLoop:
             self._iteration_count,
         )
 
+        started = time.monotonic()
         try:
-            results = await bounded_task(self._execute_main_loop(), self.config)
-            result = await self._finalize_task(results)
-            await self._clear_run_checkpoint(task_id)
-            return result
+            return await self._finalize_task(await bounded_task(self._execute_main_loop(), self.config))
+        except Exception as e:
+            await self._fail_task(task_id, self._current_context.description, started, e)
+            raise
         finally:
+            # Same terminal-path rule as run_task: success, failure (incl. a total-budget timeout)
+            # and cancel all drop the checkpoint; only a hard crash keeps it for resume_run().
+            await self._clear_run_checkpoint(task_id)
             # #13865: same release as `run_task`. Without it a resumed run left
             # its binding live, so the next run in this asyncio context
             # inherited it and could read the resumed run's artifacts — the hole
@@ -769,7 +771,7 @@ class AgentLoop:
 
         with step_span(self._iteration_count, task_id=task_id):
             try:
-                result = await self._execute_iteration_phases(result)
+                result = await bounded_iteration(self._execute_iteration_phases(result), self.config)
             except Exception as e:
                 result.error = str(e)
                 result.should_continue = await self._handle_iteration_error(e)
@@ -973,12 +975,7 @@ class AgentLoop:
         results = {}
         for tool in tools:
             tool_name = tool.get("tool_name", "unknown")
-            try:
-                result = await bounded_tool(self._dispatch_tool(tool), self.config, tool_name)
-                results[tool_name] = result
-            except Exception as e:
-                logger.error("Tool %s execution failed: %s", tool_name, e)
-                results[tool_name] = {"error": "Tool execution failed"}
+            results[tool_name] = await dispatch_tool_result(self._dispatch_tool(tool), self.config, tool_name)
 
         return results
 
@@ -1077,6 +1074,7 @@ class AgentLoop:
         # Placeholder - actual implementation would wait for user MESSAGE event
         return ""
 
+    @pauses_iteration_budget
     async def ask_human(
         self,
         question: str,
@@ -1752,6 +1750,7 @@ Duration: {self._current_context.get_duration_ms():.0f}ms{belief_summary}
             result.evidence_label(),
         )
 
+    @pauses_iteration_budget
     async def _request_approval(
         self,
         tool: dict[str, Any],

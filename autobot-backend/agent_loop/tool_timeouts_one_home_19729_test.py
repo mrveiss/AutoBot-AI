@@ -154,7 +154,7 @@ async def test_a_call_inside_its_budget_returns_its_value() -> None:
 
 
 @pytest.mark.asyncio
-async def test_sequential_loop_turns_a_tool_timeout_into_an_error_result() -> None:
+async def test_sequential_loop_reports_the_tool_timeout_cause_like_the_parallel_path() -> None:
     """The loop's sequential path catches the timeout and records a failed tool result."""
     from unittest.mock import MagicMock, patch
 
@@ -174,7 +174,8 @@ async def test_sequential_loop_turns_a_tool_timeout_into_an_error_result() -> No
         for name, value in gates.items():
             stack.enter_context(patch.object(AgentLoop, name, return_value=value))
         out = await loop._execute_tools([{"tool_name": "slow"}])
-    assert out == {"slow": {"error": "Tool execution failed"}}
+    assert out == {"slow": {"error": tool_timeouts.tool_timeout_message("slow", 20)}}
+    assert out["slow"]["error"] == "Tool slow timed out after 20ms"
 
 
 def test_total_budget_default_is_env_backed_and_not_a_literal() -> None:
@@ -183,3 +184,96 @@ def test_total_budget_default_is_env_backed_and_not_a_literal() -> None:
     assert tool_timeouts.TOTAL_TASK_TIMEOUT_MS == AgentLoopConfig().total_task_timeout_ms
     source = (Path(__file__).resolve().parents[1] / "agent_loop/types.py").read_text(encoding="utf-8")
     assert "total_task_timeout_ms: int = 600000" not in source
+
+
+# --- #17469 review fixes: human waits, error path, outer cancel ---
+
+
+@pytest.mark.asyncio
+async def test_a_human_wait_longer_than_the_iteration_budget_does_not_time_out_the_iteration() -> None:
+    """The approval (up to approval_timeout_seconds) outlasts the raw iteration budget; the iteration survives."""
+    import asyncio
+
+    from agent_loop import timeouts
+
+    @timeouts.pauses_iteration_budget
+    async def approval() -> bool:
+        await asyncio.sleep(0.25)
+        return True
+
+    async def iteration() -> str:
+        assert await approval()
+        return "done"
+
+    cfg = _tiny_config(iteration_timeout_ms=100)
+    assert cfg.iteration_timeout_ms / 1000 < 0.25 < cfg.approval_timeout_seconds
+    assert await timeouts.bounded_iteration(iteration(), cfg) == "done"
+
+
+@pytest.mark.asyncio
+async def test_the_iteration_clock_restarts_with_the_time_left_after_a_human_wait() -> None:
+    import asyncio
+
+    from agent_loop import timeouts
+
+    @timeouts.pauses_iteration_budget
+    async def approval() -> None:
+        await asyncio.sleep(0.15)
+
+    async def iteration() -> None:
+        await approval()
+        await asyncio.sleep(30)
+
+    with pytest.raises(timeouts.AgentLoopTimeout) as exc:
+        await timeouts.bounded_iteration(iteration(), _tiny_config(iteration_timeout_ms=50))
+    assert exc.value.budget == "iteration"
+
+
+def test_the_approval_gate_and_ask_human_both_pause_the_iteration_budget() -> None:
+    from agent_loop.loop import AgentLoop
+
+    assert hasattr(AgentLoop._request_approval, "__wrapped__")
+    assert hasattr(AgentLoop.ask_human, "__wrapped__")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("runner", ["bounded_iteration", "bounded_task", "bounded_tool"])
+async def test_an_outer_cancel_stays_cancelled_error_and_is_not_a_timeout(runner: str) -> None:
+    import asyncio
+
+    from agent_loop import timeouts
+
+    args = ("t",) if runner == "bounded_tool" else ()
+    task = asyncio.ensure_future(getattr(timeouts, runner)(_hang(), _tiny_config(), *args))
+    await asyncio.sleep(0.01)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+@pytest.mark.asyncio
+async def test_an_iteration_timeout_takes_the_iteration_error_path() -> None:
+    """The timeout is recorded like any iteration error instead of killing the task."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    from agent_loop import timeouts
+    from agent_loop.loop import AgentLoop
+
+    loop = AgentLoop(event_stream=MagicMock(), config=_tiny_config(iteration_timeout_ms=20))
+    loop._current_context = MagicMock()
+    loop._execute_iteration_phases = lambda result: _hang()
+    loop._handle_iteration_error = AsyncMock(return_value=True)
+    result = await loop._run_iteration()
+    (error,) = loop._handle_iteration_error.await_args.args
+    assert isinstance(error, timeouts.AgentLoopTimeout) and error.budget == "iteration"
+    assert result.should_continue is True and "iteration budget" in result.error
+    loop._current_context.add_error.assert_called_once_with(result.error)
+
+
+def test_an_iteration_timeout_is_a_retryable_not_fatal_error() -> None:
+    from agent_loop.timeouts import AgentLoopTimeout
+    from autobot_shared.error_boundaries import CRITICAL_ERROR_TYPES, ErrorSeverity, classify_error
+
+    err = AgentLoopTimeout("iteration", 20)
+    assert not isinstance(err, CRITICAL_ERROR_TYPES)
+    assert classify_error(err) is ErrorSeverity.LOW

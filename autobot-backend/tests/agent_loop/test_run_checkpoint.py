@@ -154,3 +154,30 @@ async def test_run_task_clears_checkpoint_on_failure():
         with pytest.raises(RuntimeError):
             await loop.run_task("do it", task_id="task-x")
     loop._clear_run_checkpoint.assert_awaited_with("task-x")
+
+
+@pytest.mark.asyncio
+async def test_resume_run_marks_failed_and_drops_the_checkpoint_on_a_total_budget_timeout():
+    """#17469: a resumed run that outlives total_task_timeout_ms ends FAILED, like run_task."""
+    import asyncio
+
+    from agent_loop.timeouts import AgentLoopTimeout
+    from agent_loop.types import LoopState
+
+    loop = _loop()
+    loop.config.total_task_timeout_ms = 20
+
+    async def hang():
+        await asyncio.sleep(30)
+
+    slack = MagicMock()
+    slack.post_task_completion = AsyncMock()
+    loop._execute_main_loop = hang
+    loop._clear_run_checkpoint = AsyncMock()
+    with patch.object(AgentLoop, "load_run_snapshot", AsyncMock(return_value=_ctx().to_snapshot())):
+        with patch.object(_loop_module, "get_slack_hook", return_value=slack):
+            with pytest.raises(AgentLoopTimeout):
+                await loop.resume_run("task-abc")
+    assert loop._state == LoopState.FAILED
+    slack.post_task_completion.assert_awaited_once()
+    loop._clear_run_checkpoint.assert_awaited_once_with("task-abc")
