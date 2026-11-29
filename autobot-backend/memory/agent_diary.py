@@ -16,6 +16,7 @@ from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from knowledge.search_filters import filter_for_user_id
+from knowledge.where_combine import and_where
 from knowledge.write_scope import internal_write_scope
 
 logger = get_logger(__name__)
@@ -159,7 +160,7 @@ class AgentDiaryService:
         """
         try:
             kb = await _get_kb()
-            filters = {"source": agent_name, "category": self.CATEGORY}
+            filters = and_where({"source": agent_name}, {"category": self.CATEGORY})  # one key per clause
             results = await kb.search(query=query, top_k=n, filters=filters)
             results = await filter_for_user_id(results, kb, user_id)  # #16665
             return results[:n]
