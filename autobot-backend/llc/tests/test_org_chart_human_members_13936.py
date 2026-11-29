@@ -37,7 +37,7 @@ from user_management.models.user import User
 
 
 async def _seed_human(
-    session_factory,  # noqa: ANN001
+    session_factory,  # noqa: ANN001, F811
     company_id: uuid.UUID,
     *,
     display_name: str | None = "Ada Lovelace",
@@ -77,7 +77,7 @@ def _flatten(nodes: list[dict]) -> list[dict]:
 
 
 @pytest.mark.asyncio
-async def test_human_member_appears_in_org_chart_flagged_human(client, session_factory):  # noqa: ANN001
+async def test_human_member_appears_in_org_chart_flagged_human(client, session_factory):  # noqa: ANN001, F811
     """The reproduction: a company member must appear, with is_human True.
 
     This is the assertion that fails against the pre-fix hardcoded
@@ -105,7 +105,7 @@ async def test_human_member_appears_in_org_chart_flagged_human(client, session_f
 
 
 @pytest.mark.asyncio
-async def test_agent_node_is_never_flagged_human(client, session_factory):  # noqa: ANN001
+async def test_agent_node_is_never_flagged_human(client, session_factory):  # noqa: ANN001, F811
     """The case that must stay caught: agents keep is_human False.
 
     Guards against a fix that satisfies the predicate by flipping the flag on.
@@ -123,7 +123,7 @@ async def test_agent_node_is_never_flagged_human(client, session_factory):  # no
 
 
 @pytest.mark.asyncio
-async def test_people_and_agents_coexist(client, session_factory):  # noqa: ANN001
+async def test_people_and_agents_coexist(client, session_factory):  # noqa: ANN001, F811
     """Adding people must not displace the agent forest."""
     company_id = uuid.uuid4()
     await _seed_org_node(session_factory, company_id, name="worker-1")
@@ -139,7 +139,7 @@ async def test_people_and_agents_coexist(client, session_factory):  # noqa: ANN0
 
 
 @pytest.mark.asyncio
-async def test_people_of_another_company_never_leak(client, session_factory):  # noqa: ANN001
+async def test_people_of_another_company_never_leak(client, session_factory):  # noqa: ANN001, F811
     """Row-level company scoping on the membership query.
 
     The route-level tenant gate is covered in ``test_llc_org_chart``; this pins
@@ -160,7 +160,7 @@ async def test_people_of_another_company_never_leak(client, session_factory):  #
 
 
 @pytest.mark.asyncio
-async def test_work_items_of_another_company_never_inflate_counts(client, session_factory):  # noqa: ANN001
+async def test_work_items_of_another_company_never_inflate_counts(client, session_factory):  # noqa: ANN001, F811
     """Row-level company scoping on the assigned-count query.
 
     Same shape as above for the second new query: the same person may hold
@@ -201,7 +201,7 @@ async def test_work_items_of_another_company_never_inflate_counts(client, sessio
 
 
 @pytest.mark.asyncio
-async def test_human_falls_back_to_username_when_display_name_missing(client, session_factory):  # noqa: ANN001
+async def test_human_falls_back_to_username_when_display_name_missing(client, session_factory):  # noqa: ANN001, F811
     """A person must never render as a bare UUID."""
     company_id = uuid.uuid4()
     await _seed_human(session_factory, company_id, display_name=None, username="anon")
@@ -211,7 +211,7 @@ async def test_human_falls_back_to_username_when_display_name_missing(client, se
 
 
 @pytest.mark.asyncio
-async def test_human_assigned_item_count_excludes_terminal_items(client, session_factory):  # noqa: ANN001
+async def test_human_assigned_item_count_excludes_terminal_items(client, session_factory):  # noqa: ANN001, F811
     """assigned_item_count mirrors the agent rule: non-terminal items only."""
     company_id = uuid.uuid4()
     user_id = await _seed_human(session_factory, company_id)
