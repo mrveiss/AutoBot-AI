@@ -530,3 +530,27 @@ def test_no_bg_autobot_bg_card_in_slm_source() -> None:
     assert any(p.suffix == ".vue" for p in files) and any(p.suffix == ".css" for p in files)
     found = [str(p.relative_to(_ROOT)) for p in files if _retired_card_uses(_read(p), p.name)]
     assert not found, f"bg-autobot-bg-card is retired; use bg-autobot-bg-secondary (the one card surface): {found}"
+
+
+# The user frontend's remaining `bg-autobot-bg-card` uses (#22547): the files an open chat-panel PR still holds.
+# Shrink-only: convert a file, then delete it from this set; never add one.
+_USER_CARD_HELD = frozenset(
+    {
+        "autobot-frontend/src/components/chat/ChatFilePanel.vue",
+        "autobot-frontend/src/components/chat/FilePreviewPane.vue",
+        "autobot-frontend/src/components/chat/VoiceConversationPanel.vue",
+        "autobot-frontend/src/components/file-browser/FileBrowser.vue",
+        "autobot-frontend/src/components/file-browser/FileListTable.vue",
+        "autobot-frontend/src/components/file-browser/FilePreview.vue",
+        "autobot-frontend/src/components/file-browser/FileTreeView.vue",
+    }
+)
+
+
+def test_no_bg_autobot_bg_card_in_user_frontend_outside_the_held_files() -> None:
+    src = _ROOT / "autobot-frontend" / "src"
+    files = [p for p in src.rglob("*") if p.suffix in (".vue", ".ts", ".css") and "node_modules" not in p.parts]
+    assert any(p.suffix == ".vue" for p in files) and any(p.suffix == ".css" for p in files)
+    found = {str(p.relative_to(_ROOT)) for p in files if _retired_card_uses(_read(p), p.name)}
+    assert not found - _USER_CARD_HELD, f"bg-autobot-bg-card is retired; use bg-autobot-bg-elevated or -input: {sorted(found - _USER_CARD_HELD)}"
+    assert not _USER_CARD_HELD - found, f"converted; remove from _USER_CARD_HELD: {sorted(_USER_CARD_HELD - found)}"

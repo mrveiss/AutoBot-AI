@@ -121,7 +121,7 @@ export const Tokens: Story = {
         <!-- Typography scale -->
         <section>
           <h2 class="text-2xl font-semibold mb-4">Typography Scale</h2>
-          <div class="space-y-3 border border-autobot-border rounded-lg p-6 bg-autobot-bg-card">
+          <div class="space-y-3 border border-autobot-border rounded-lg p-6 bg-autobot-bg-elevated">
             <div v-for="t in typography" :key="t.label" class="flex items-baseline gap-6">
               <code class="text-xs text-autobot-text-muted w-20 shrink-0">{{ t.label }}</code>
               <span :class="t.cls" class="text-autobot-text-primary">{{ t.sample }}</span>
@@ -132,7 +132,7 @@ export const Tokens: Story = {
         <!-- Font weights -->
         <section>
           <h2 class="text-2xl font-semibold mb-4">Font Weights</h2>
-          <div class="space-y-2 border border-autobot-border rounded-lg p-6 bg-autobot-bg-card">
+          <div class="space-y-2 border border-autobot-border rounded-lg p-6 bg-autobot-bg-elevated">
             <div v-for="w in fontWeights" :key="w.label" class="flex items-baseline gap-6">
               <code class="text-xs text-autobot-text-muted w-32 shrink-0">{{ w.label }}</code>
               <span :class="[w.cls, 'text-lg', 'text-autobot-text-primary']">The quick brown fox</span>
@@ -147,7 +147,7 @@ export const Tokens: Story = {
             <div
               v-for="s in spacings"
               :key="s.label"
-              class="border border-autobot-border rounded-lg p-4 bg-autobot-bg-card"
+              class="border border-autobot-border rounded-lg p-4 bg-autobot-bg-elevated"
             >
               <code class="block text-xs text-autobot-text-secondary mb-2">{{ s.label }} ({{ s.size }})</code>
               <div class="bg-autobot-bg-tertiary inline-block">
@@ -173,7 +173,7 @@ export const Tokens: Story = {
           <h2 class="text-2xl font-semibold mb-4">Shadows</h2>
           <div class="grid grid-cols-2 md:grid-cols-3 gap-6 p-6 bg-autobot-bg-tertiary rounded-lg">
             <div v-for="sh in shadows" :key="sh.label" class="flex flex-col items-center gap-3">
-              <div :class="['w-32 h-20 bg-autobot-bg-card rounded-md', sh.cls]"></div>
+              <div :class="['w-32 h-20 bg-autobot-bg-elevated rounded-md', sh.cls]"></div>
               <code class="text-xs text-autobot-text-secondary">{{ sh.label }}</code>
             </div>
           </div>

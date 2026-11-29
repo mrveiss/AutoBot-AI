@@ -59,7 +59,7 @@ onMounted(() => {
 
     <div
       v-if="showDropdown"
-      class="absolute right-0 top-full mt-1 w-80 max-h-96 overflow-y-auto rounded-lg border border-autobot-border bg-autobot-bg-card shadow-lg z-[var(--z-dropdown)]"
+      class="absolute right-0 top-full mt-1 w-80 max-h-96 overflow-y-auto rounded-lg border border-autobot-border bg-autobot-bg-elevated shadow-lg z-[var(--z-dropdown)]"
       role="dialog"
       :aria-label="t('collaboration.invitations.bellTitle')"
     >

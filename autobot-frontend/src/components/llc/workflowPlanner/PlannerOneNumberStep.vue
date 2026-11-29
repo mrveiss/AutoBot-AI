@@ -81,7 +81,7 @@ function save() {
       </label>
       <div class="mt-3 flex flex-wrap items-end gap-3">
         <BaseInput v-model="title" size="sm" :label="t('llc.workflowPlanner.oneNumber.title')" />
-        <select v-model="returnKind" class="rounded-md border border-autobot-border bg-autobot-bg-card px-2 py-1.5 text-sm text-autobot-text-primary" :aria-label="t('llc.workflowPlanner.oneNumber.returnKind')">
+        <select v-model="returnKind" class="rounded-md border border-autobot-border bg-autobot-bg-input px-2 py-1.5 text-sm text-autobot-text-primary" :aria-label="t('llc.workflowPlanner.oneNumber.returnKind')">
           <option v-for="k in RETURN_KINDS" :key="k" :value="k">{{ t(`llc.workflowPlanner.returnKind.${k}`) }}</option>
         </select>
         <BaseButton size="sm" variant="outline" :disabled="busy" data-testid="one-number-rank" @click="rankForReturn">
