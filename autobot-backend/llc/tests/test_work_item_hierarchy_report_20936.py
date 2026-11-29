@@ -81,25 +81,25 @@ async def test_the_report_stops_at_the_limit_and_says_so(session):
     assert len(codes) == 5 and truncated is False
 
 
-def test_the_limit_default_is_500_in_an_isolated_import(monkeypatch):
-    """The default is read from a fresh copy of the module with the env var unset (#21790)."""
+def _isolated_wih():
+    """A fresh copy of the module, so import-time env reads can be observed (#21790)."""
     import importlib.util
 
-    monkeypatch.delenv("AUTOBOT_LLC_HIERARCHY_VIOLATIONS_LIMIT", raising=False)
     spec = importlib.util.spec_from_file_location("llc.services._wih_isolated_21790", wih.__file__)
     isolated = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(isolated)
-    assert isolated.HIERARCHY_VIOLATIONS_LIMIT == 500
+    return isolated
+
+
+def test_the_limit_default_is_500_in_an_isolated_import(monkeypatch):
+    """The default is read from a fresh copy of the module with the env var unset (#21790)."""
+    monkeypatch.delenv("AUTOBOT_LLC_HIERARCHY_VIOLATIONS_LIMIT", raising=False)
+    assert _isolated_wih().HIERARCHY_VIOLATIONS_LIMIT == 500
 
 
 def test_the_limit_is_env_backed(monkeypatch):
-    import importlib.util
-
     monkeypatch.setenv("AUTOBOT_LLC_HIERARCHY_VIOLATIONS_LIMIT", "7")
-    spec = importlib.util.spec_from_file_location("llc.services._wih_isolated_21790", wih.__file__)
-    isolated = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(isolated)
-    assert isolated.HIERARCHY_VIOLATIONS_LIMIT == 7
+    assert _isolated_wih().HIERARCHY_VIOLATIONS_LIMIT == 7
 
 
 # --- cycle shapes, PostgreSQL rendering, and the filter/label contract (#20936 review) ---------------
@@ -209,7 +209,7 @@ async def test_every_row_the_filter_matches_gets_the_right_code(session, row, pa
     if in_cycle:
         item.parent_id = item.id
         await session.flush()
-    rows, _ = await wih.find_hierarchy_violations(session, COMPANY)
+    rows, _ = await wih.find_hierarchy_violations(session, COMPANY, limit=EXPLICIT_LIMIT)
     assert {r["identifier"]: r["code"] for r in rows}[item.identifier] == code
     assert wih._row_violation(item, seeded[0] if parent is not None else None, in_cycle)[0] == code
 
@@ -217,4 +217,5 @@ async def test_every_row_the_filter_matches_gets_the_right_code(session, row, pa
 def test_the_report_statement_disables_relationship_loading():
     """#21790: only scalar columns are read, so no relationship may load (``lazyload("*")``)."""
     options = wih.violations_statement(uuid.uuid4(), 10)._with_options
-    assert any("lazyload" in str(getattr(o, "strategy", o)).lower() or "lazy" in repr(o).lower() for o in options)
+    assert options
+    assert any(getattr(o, "strategy", None) == (("lazy", "select"),) for o in options)
