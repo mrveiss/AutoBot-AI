@@ -65,6 +65,7 @@ class _IterationScope:
         self._scope = scope
         self._waiting = 0
         self._remaining: float | None = None
+        self.closed = False
 
     def pause(self) -> None:
         if self._waiting == 0:
@@ -75,6 +76,8 @@ class _IterationScope:
 
     def resume(self) -> None:
         self._waiting -= 1
+        if self.closed:  # the scope already exited; a late child wait has no deadline left to restore
+            return
         if self._waiting == 0 and self._remaining is not None:
             self._scope.reschedule(asyncio.get_running_loop().time() + self._remaining)
 
@@ -111,10 +114,13 @@ async def _bounded(aw: Awaitable[T], budget: str, limit_ms: int, detail: str = "
     """
     try:
         async with asyncio.timeout(limit_ms / 1000) as scope:
-            token = _iteration_scope.set(_IterationScope(scope)) if pausable else None
+            iteration = _IterationScope(scope) if pausable else None
+            token = _iteration_scope.set(iteration) if iteration else None
             try:
                 return await aw
             finally:
+                if iteration is not None:
+                    iteration.closed = True
                 if token is not None:
                     _iteration_scope.reset(token)
     except TimeoutError as exc:

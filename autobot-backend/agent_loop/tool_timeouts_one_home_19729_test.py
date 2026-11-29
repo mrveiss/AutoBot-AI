@@ -229,6 +229,30 @@ async def test_the_iteration_clock_restarts_with_the_time_left_after_a_human_wai
     assert exc.value.budget == "iteration"
 
 
+@pytest.mark.asyncio
+async def test_a_human_wait_outliving_its_iteration_scope_resumes_without_error() -> None:
+    """A child task awaiting ask_human can outlive the iteration; its resume must not touch the closed scope."""
+    import asyncio
+
+    from agent_loop import timeouts
+
+    release = asyncio.Event()
+
+    @timeouts.pauses_iteration_budget
+    async def late_wait() -> str:
+        await release.wait()
+        return "answered"
+
+    async def iteration() -> asyncio.Task:
+        task = asyncio.ensure_future(late_wait())
+        await asyncio.sleep(0)  # the child enters its pause while the scope is still open
+        return task
+
+    child = await timeouts.bounded_iteration(iteration(), _tiny_config(iteration_timeout_ms=1000))
+    release.set()
+    assert await child == "answered"
+
+
 def test_the_approval_gate_and_ask_human_both_pause_the_iteration_budget() -> None:
     from agent_loop.loop import AgentLoop
 

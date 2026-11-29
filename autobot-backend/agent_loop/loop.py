@@ -18,6 +18,7 @@ and Think Tool into a cohesive execution system.
 """
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import time
@@ -421,48 +422,54 @@ class AgentLoop:
 
         _task_start = time.monotonic()
 
+        async with self._run_teardown(task_id, task_description, _task_start):
+            try:
+                # Issue #620: Use helper for plan creation
+                await self._create_task_plan(task_description, initial_context)
+
+                results = await bounded_task(self._execute_main_loop(), self.config)
+
+                # Issue #620: Use helper for task finalization
+                result = await self._finalize_task(results)
+
+                # Issue #4308: notify Slack on successful task completion
+                duration = time.monotonic() - _task_start
+                await slack.post_task_completion(
+                    task_id=task_id,
+                    task_title=task_description[:80],
+                    agent_name="AgentLoop",
+                    summary=(
+                        f"Completed {result.get('iterations', 0)} iteration(s), "
+                        f"{result.get('tools_executed', 0)} tool(s) executed."
+                    ),
+                    status="completed",
+                    duration_seconds=duration,
+                )
+                return result
+
+            except asyncio.CancelledError:
+                self._state = LoopState.CANCELLED
+                logger.warning("AgentLoop: Task %s cancelled", task_id)
+                raise
+
+            finally:
+                self._current_phase = LoopPhase.STANDBY
+
+    @contextlib.asynccontextmanager
+    async def _run_teardown(self, task_id: str, task_description: str, started: float):
+        """Terminal handling shared by run_task and resume_run: FAILED on error, then release the run.
+
+        The checkpoint (GH#11175) is cleared on every terminal path (success, failure, cancel); a hard
+        crash skips this, so its checkpoint survives for resume_run(). The spill binding (#13865) is
+        dropped too, so the next run in this asyncio context cannot read this run's artifacts.
+        """
         try:
-            # Issue #620: Use helper for plan creation
-            await self._create_task_plan(task_description, initial_context)
-
-            results = await bounded_task(self._execute_main_loop(), self.config)
-
-            # Issue #620: Use helper for task finalization
-            result = await self._finalize_task(results)
-
-            # Issue #4308: notify Slack on successful task completion
-            duration = time.monotonic() - _task_start
-            await slack.post_task_completion(
-                task_id=task_id,
-                task_title=task_description[:80],
-                agent_name="AgentLoop",
-                summary=(
-                    f"Completed {result.get('iterations', 0)} iteration(s), "
-                    f"{result.get('tools_executed', 0)} tool(s) executed."
-                ),
-                status="completed",
-                duration_seconds=duration,
-            )
-            return result
-
-        except asyncio.CancelledError:
-            self._state = LoopState.CANCELLED
-            logger.warning("AgentLoop: Task %s cancelled", task_id)
-            raise
-
+            yield
         except Exception as e:
-            await self._fail_task(task_id, task_description, _task_start, e)
+            await self._fail_task(task_id, task_description, started, e)
             raise
-
         finally:
-            self._current_phase = LoopPhase.STANDBY
-            # #13865: drop the spill run binding on every terminal path. Without
-            # this, a second run awaited in the same asyncio task inherits the
-            # previous run's binding and can read its artifacts.
             _bind_spill_task(None)
-            # GH#11175: clear the resume checkpoint on any terminal path
-            # (success/failure/cancel). A hard process crash skips finally, so its
-            # checkpoint survives for resume_run() — which is the intended behaviour.
             await self._clear_run_checkpoint(task_id)
 
     async def _fail_task(self, task_id: str, task_description: str, started: float, error: Exception) -> None:
@@ -496,21 +503,8 @@ class AgentLoop:
             self._iteration_count,
         )
 
-        started = time.monotonic()
-        try:
+        async with self._run_teardown(task_id, self._current_context.description, time.monotonic()):
             return await self._finalize_task(await bounded_task(self._execute_main_loop(), self.config))
-        except Exception as e:
-            await self._fail_task(task_id, self._current_context.description, started, e)
-            raise
-        finally:
-            # Same terminal-path rule as run_task: success, failure (incl. a total-budget timeout)
-            # and cancel all drop the checkpoint; only a hard crash keeps it for resume_run().
-            await self._clear_run_checkpoint(task_id)
-            # #13865: same release as `run_task`. Without it a resumed run left
-            # its binding live, so the next run in this asyncio context
-            # inherited it and could read the resumed run's artifacts — the hole
-            # the run_task fix closes, reopened on the resume path.
-            _bind_spill_task(None)
 
     async def cancel(self) -> None:
         """Cancel the current task."""
