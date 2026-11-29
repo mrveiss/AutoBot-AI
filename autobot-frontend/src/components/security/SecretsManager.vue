@@ -765,7 +765,8 @@ import { createDateFormatter, DEFAULT_DATE_TIME_INTL, toDateTimeLocalValue } fro
 import { useDebounce } from '@/composables/useDebounce';
 import { useSessionActivityLogger } from '@/composables/useSessionActivityLogger';
 import { useVirtualList } from '@/composables/useVirtualList';
-import { useSecretsInfraApi, createVncCompanion, infraHostToSecret, snapshotVncCompanion, type InfraHostsResponse } from '@/composables/security/useSecretsInfraApi';
+import { useSecretsInfraApi } from '@/composables/security/useSecretsInfraApi';
+import { createVncCompanion, infraHostToSecret, snapshotVncCompanion, type InfraHostsResponse } from '@/composables/security/useSecretsInfraApi';
 import { useSecretWrites } from '@/composables/security/useSecretWrites';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue';

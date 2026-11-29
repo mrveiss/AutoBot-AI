@@ -5,8 +5,9 @@
 """The default SSH port has ONE home, ``DEFAULT_SSH_PORT`` in ``autobot_shared/ssot_ssh.py`` (#22391).
 
 Python reads it through ``effective_ssh_port(node.ssh_port)`` (or the constant for a signature
-default); ``autobot-frontend`` imports ``DEFAULT_SSH_PORT`` from ``@autobot/ui`` (``libs/autobot-ui/src/utils/sshPort.ts``). A literal
-fallback -- ``ssh_port or 22``, ``ssh_port=22``, ``ssh_port: int = 22``, ``.get("ssh_port", 22)``,
+default); ``autobot-frontend`` imports ``DEFAULT_SSH_PORT`` from ``@autobot/ui``
+(``libs/autobot-ui/src/utils/sshPort.ts``). A literal fallback --
+``ssh_port or 22``, ``ssh_port=22``, ``ssh_port: int = 22``, ``.get("ssh_port", 22)``,
 ``ssh_port || 22`` -- in non-test code is a second home and fails here.
 
 ``_DEFERRED`` lists the files still carrying the literal because an open PR owns them; each entry
