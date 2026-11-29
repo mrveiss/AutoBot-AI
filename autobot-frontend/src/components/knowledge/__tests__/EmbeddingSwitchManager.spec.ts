@@ -88,12 +88,12 @@ describe('EmbeddingSwitchManager', () => {
 
   it('explains an orphaned claim and names the TTL setting', async () => {
     const wrapper = await mountView(status('orphaned'))
-    expect(wrapper.get('.orphaned-hint').text()).toContain('AUTOBOT_EMBEDDING_SWITCH_STALE_SECONDS')
+    expect(wrapper.get('[data-testid="orphaned-hint"]').text()).toContain('AUTOBOT_EMBEDDING_SWITCH_STALE_SECONDS')
   })
 
   it('warns when the claim registry could not be read', async () => {
     const wrapper = await mountView(status('building', { lock_unknown: true }))
-    expect(wrapper.find('.switch-lock-unknown').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="switch-lock-unknown"]').exists()).toBe(true)
   })
 
   it('offers only models other than the active one', async () => {
@@ -131,7 +131,7 @@ describe('EmbeddingSwitchManager', () => {
     mocks.call.mockRejectedValueOnce(new Error('an embedding-model switch is already running'))
     await buttonByKey(wrapper, 'knowledge.embeddingSwitch.start')!.trigger('click')
     await flushPromises()
-    expect(wrapper.get('.switch-error').text()).toContain('an embedding-model switch is already running')
+    expect(wrapper.get('[data-testid="switch-error"]').text()).toContain('an embedding-model switch is already running')
   })
 
   it('hides cancel when idle and cancels while a switch is active', async () => {

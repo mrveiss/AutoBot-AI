@@ -1,6 +1,6 @@
 <template>
-  <div class="embedding-switch-manager">
-    <div class="manager-header">
+  <div class="flex flex-col gap-3">
+    <div class="flex items-center justify-between">
       <h3>
         <Icon name="database" />
         {{ $t('knowledge.embeddingSwitch.title') }}
@@ -9,37 +9,37 @@
         {{ $t('knowledge.embeddingSwitch.refresh') }}
       </BaseButton>
     </div>
-    <p class="description">{{ $t('knowledge.embeddingSwitch.description') }}</p>
+    <p>{{ $t('knowledge.embeddingSwitch.description') }}</p>
 
-    <BaseAlert v-if="error" variant="error" :message="error" class="switch-error" />
+    <BaseAlert v-if="error" variant="error" :message="error" data-testid="switch-error" />
     <BaseAlert
       v-if="status?.lock_unknown"
       variant="warning"
       :message="$t('knowledge.embeddingSwitch.lockUnknown')"
-      class="switch-lock-unknown"
+      data-testid="switch-lock-unknown"
     />
 
-    <div class="switch-status" data-testid="switch-status">
+    <div class="flex flex-wrap items-center gap-3" data-testid="switch-status">
       <BaseBadge>{{ $t(`knowledge.embeddingSwitch.states.${stateKey}`) }}</BaseBadge>
-      <span v-if="activeModel" class="model-line">
+      <span v-if="activeModel">
         {{ $t('knowledge.embeddingSwitch.currentModel', { model: activeModel }) }}
       </span>
-      <span v-if="status?.model" class="model-line">
+      <span v-if="status?.model">
         {{ $t('knowledge.embeddingSwitch.targetModel', { model: status.model }) }}
       </span>
-      <p v-if="state === 'orphaned'" class="orphaned-hint">
+      <p v-if="state === 'orphaned'" data-testid="orphaned-hint">
         {{ $t('knowledge.embeddingSwitch.orphanedHint', { setting: CLAIM_TTL_SETTING }) }}
       </p>
-      <p v-if="status?.reason" class="reason">{{ status.reason }}</p>
+      <p v-if="status?.reason">{{ status.reason }}</p>
       <template v-if="isActive && (status?.total ?? 0) > 0">
         <BaseProgress :value="percent" :label="$t('knowledge.embeddingSwitch.progressLabel')" />
-        <span class="progress-counts">
+        <span>
           {{ $t('knowledge.embeddingSwitch.progress', { done: status?.done, total: status?.total, failed: status?.failed }) }}
         </span>
       </template>
     </div>
 
-    <div class="switch-actions">
+    <div class="flex flex-wrap items-center gap-3">
       <template v-if="!isRunning">
         <BaseSelectMenu
           v-model="selectedModel"
@@ -93,34 +93,3 @@ async function confirmStart(): Promise<void> {
   if (ok) await startSwitch(model)
 }
 </script>
-
-<style scoped>
-.embedding-switch-manager {
-  background: var(--bg-primary);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-lg);
-  padding: var(--spacing-4);
-}
-.manager-header,
-.switch-actions,
-.switch-status {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--spacing-3);
-}
-.manager-header {
-  justify-content: space-between;
-}
-.description,
-.model-line,
-.progress-counts,
-.reason,
-.orphaned-hint {
-  color: var(--text-secondary);
-}
-.switch-actions,
-.switch-status {
-  margin-top: var(--spacing-3);
-}
-</style>
