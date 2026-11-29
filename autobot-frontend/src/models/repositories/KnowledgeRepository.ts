@@ -462,7 +462,7 @@ export class KnowledgeRepository extends ApiRepository {
    * category is passed as its full path; a path with no category yields [].
    */
   async getDocumentsByCategory(category: string): Promise<KnowledgeDocument[]> {
-    return fetchCategoryDocuments(<T>(url: string) => this.get<T>(url), category)
+    return fetchCategoryDocuments(category)
   }
 
   /**
@@ -532,7 +532,7 @@ export class KnowledgeRepository extends ApiRepository {
 
   /** Get search suggestions: titles from POST /suggestions/context (#22613, see knowledgeServedRoutes). */
   async getSearchSuggestions(query: string, limit: number = 8): Promise<string[]> {
-    return fetchSearchSuggestions(<T>(url: string, body: unknown) => this.post<T>(url, body), query, limit)
+    return fetchSearchSuggestions(query, limit)
   }
 
   /**

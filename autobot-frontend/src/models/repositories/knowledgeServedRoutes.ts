@@ -12,8 +12,10 @@
  * POST `/suggestions/context` (api/knowledge_suggestions.py `suggest_by_context`), whose ranked
  * document titles are the suggestions.
  */
-import { getApiBase } from '@/config/ssot-config'
+import { isHttpError } from '@autobot/ui'
 import type { KnowledgeDocument } from '@/stores/useKnowledgeStore'
+import type { components } from '@/types/generated/api'
+import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { ENTRIES_MAX_PAGES, factToDocument } from './knowledgeFactMapping'
 
@@ -37,8 +39,7 @@ interface CategoryFactsBody {
   has_more?: boolean
 }
 
-type GetJson = <T>(url: string) => Promise<{ data: T }>
-type PostJson = <T>(url: string, body: unknown) => Promise<{ data: T }>
+type ContextSuggestionsRequest = components['schemas']['ContextSuggestionsRequest']
 
 function parseFactMetadata(raw: unknown): Record<string, unknown> {
   if (typeof raw !== 'string') return raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
@@ -60,12 +61,15 @@ function categoryFactToDocument(fact: CategoryFactRow): KnowledgeDocument {
 }
 
 /** Follow the facts route's `has_more` / `offset` pagination, bounded by ENTRIES_MAX_PAGES. */
-async function getCategoryFacts(get: GetJson, factsUrl: string, category: string): Promise<CategoryFactRow[]> {
+async function getCategoryFacts(categoryId: string, category: string): Promise<CategoryFactRow[]> {
   const facts: CategoryFactRow[] = []
   let offset = 0
   for (let page = 0; page < ENTRIES_MAX_PAGES; page++) {
-    const { data } = await get<CategoryFactsBody>(`${factsUrl}?limit=${CATEGORY_FACTS_PAGE_SIZE}&offset=${offset}`)
-    const batch = data?.facts ?? []
+    const data = await apiClient.call('get', '/api/knowledge_base/categories/{category_id}/facts', {
+      path: { category_id: categoryId },
+      query: { limit: CATEGORY_FACTS_PAGE_SIZE, offset },
+    })
+    const batch = (data?.facts ?? []) as CategoryFactRow[]
     facts.push(...batch)
     if (!data?.has_more || batch.length === 0) return facts
     offset += batch.length
@@ -74,17 +78,20 @@ async function getCategoryFacts(get: GetJson, factsUrl: string, category: string
   return facts
 }
 
-/** True for the ApiRepository error of a 404 response (message `HTTP 404: ...`, see describeFailedResponse). */
+/** True for the client's HttpError of a 404 response (`status` is set from the response, see HttpError). */
 function isNotFound(error: unknown): boolean {
-  const status = (error as { status?: unknown } | null)?.status
-  return status === 404 || (error instanceof Error && /^HTTP 404\b/.test(error.message))
+  return isHttpError(error) && error.status === 404
 }
 
-/** Resolve a category-tree path to its id; the route answers 404 for a path with no category. */
-async function resolveCategoryId(get: GetJson, base: string, path: string): Promise<string | undefined> {
+/**
+ * Resolve a category-tree path to its id; the route answers 404 for a path with no category. The
+ * client encodes the whole path as one segment (`a/b` -> `a%2Fb`); the server decodes it back to `a/b`
+ * before routing, so the route's `{path:path}` converter still receives the nested path.
+ */
+async function resolveCategoryId(path: string): Promise<string | undefined> {
   try {
-    const found = await get<{ category?: { id?: string } | null }>(`${base}/path/${path}`)
-    return found.data?.category?.id || undefined
+    const found = await apiClient.call('get', '/api/knowledge_base/categories/path/{path}', { path: { path } })
+    return (found?.category as { id?: string } | null | undefined)?.id || undefined
   } catch (error) {
     if (isNotFound(error)) return undefined
     throw error
@@ -97,25 +104,22 @@ async function resolveCategoryId(get: GetJson, base: string, path: string): Prom
  * nested category is passed as its full path (`parent/child`). A path with no category (404) or an
  * empty result yields none; any other error propagates.
  */
-export async function fetchCategoryDocuments(get: GetJson, category: string): Promise<KnowledgeDocument[]> {
-  const base = `${getApiBase()}/knowledge_base/categories`
-  const path = category.split('/').map(encodeURIComponent).join('/')
-  const categoryId = await resolveCategoryId(get, base, path)
+export async function fetchCategoryDocuments(category: string): Promise<KnowledgeDocument[]> {
+  const categoryId = await resolveCategoryId(category)
   if (!categoryId) return []
-  const facts = await getCategoryFacts(get, `${base}/${encodeURIComponent(categoryId)}/facts`, category)
+  const facts = await getCategoryFacts(categoryId, category)
   return facts.map(categoryFactToDocument)
 }
 
 /** Unique titles of the documents relevant to `query`; the route rejects a context under the minimum length. */
-export async function fetchSearchSuggestions(post: PostJson, query: string, limit: number): Promise<string[]> {
+export async function fetchSearchSuggestions(query: string, limit: number): Promise<string[]> {
   const context = query.trim()
   if (context.length < SUGGESTION_MIN_QUERY_LENGTH) return []
   try {
-    const { data } = await post<{ suggestions?: Array<{ title?: unknown }> | null }>(
-      `${getApiBase()}/knowledge_base/suggestions/context`,
-      { context, limit: Math.min(Math.max(limit, 1), SUGGESTION_MAX_LIMIT) },
-    )
-    const titles = (data?.suggestions ?? []).map(item => item?.title)
+    // The route applies the schema defaults of the other request fields (recency, min score, snippet length).
+    const body = { context, limit: Math.min(Math.max(limit, 1), SUGGESTION_MAX_LIMIT) } as ContextSuggestionsRequest
+    const data = await apiClient.call('post', '/api/knowledge_base/suggestions/context', { body })
+    const titles = ((data?.suggestions ?? []) as Array<{ title?: unknown } | null>).map(item => item?.title)
     return [...new Set(titles.filter((t): t is string => typeof t === 'string' && t.length > 0))]
   } catch (error) {
     logger.debug('Search suggestions unavailable, showing none:', error)
