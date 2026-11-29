@@ -109,18 +109,8 @@ async def _build_agent_card_response(request: Request) -> dict:
         return {"error": "agent card unavailable"}
 
 
-def register_root_endpoints(app: FastAPI) -> None:
-    """
-    Register root-level API endpoints.
-
-    Adds health and version endpoints that frontend expects:
-    - GET /api/health        - Rich health check with per-service status
-    - GET /api/health/ai-stack - Dedicated AI Stack health endpoint
-    - GET /api/version       - Version information endpoint
-
-    Args:
-        app: FastAPI application instance
-    """
+def _register_health_routes(app: FastAPI) -> None:
+    """Register /api/health (GET and HEAD), /ai-stack and /circuit-breakers."""
 
     def _health_payload(state: Any) -> Dict[str, Any]:
         """Build the /api/health response body (shared by GET and HEAD)."""
@@ -149,7 +139,7 @@ def register_root_endpoints(app: FastAPI) -> None:
         """Health endpoint with per-service breakdown and capabilities."""
         return _health_payload(request.app.state)
 
-    @app.head("/api/health", operation_id="root_health_check_head", include_in_schema=False)
+    @app.head("/api/health", operation_id="root_health_check_head")
     @with_error_handling(category=ErrorCategory.SYSTEM)
     async def root_health_check_head(request: Request):
         """HEAD variant for liveness probes — FastAPI strips the body automatically."""
@@ -173,6 +163,10 @@ def register_root_endpoints(app: FastAPI) -> None:
             "open": open_count,
             "circuit_breakers": states,
         }
+
+
+def _register_diagnostic_routes(app: FastAPI) -> None:
+    """Register the feature-router load and Celery dead-letter diagnostics."""
 
     @app.get("/api/health/feature-routers")
     @with_error_handling(category=ErrorCategory.SYSTEM)
@@ -227,6 +221,10 @@ def register_root_endpoints(app: FastAPI) -> None:
             **status,
         }
 
+
+def _register_basic_routes(app: FastAPI) -> None:
+    """Register the liveness, version and A2A discovery endpoints."""
+
     @app.get("/api/hello")
     @with_error_handling(category=ErrorCategory.SYSTEM)
     async def root_hello():
@@ -265,6 +263,23 @@ def register_root_endpoints(app: FastAPI) -> None:
         """A2A canonical Agent Card discovery endpoint."""
         return await _build_agent_card_response(request)
 
+
+def register_root_endpoints(app: FastAPI) -> None:
+    """
+    Register root-level API endpoints.
+
+    Adds health and version endpoints that frontend expects:
+    - GET /api/health        - Rich health check with per-service status
+    - GET /api/health/ai-stack - Dedicated AI Stack health endpoint
+    - GET /api/version       - Version information endpoint
+
+    Args:
+        app: FastAPI application instance
+    """
+
+    _register_health_routes(app)
+    _register_diagnostic_routes(app)
+    _register_basic_routes(app)
     logger.info(
         "Root endpoints registered: /api/health, /api/health/ai-stack, "
         "/api/health/circuit-breakers, /api/health/celery-dead-letter, "

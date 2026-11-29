@@ -20,7 +20,11 @@ export interface paths {
         post?: never;
         delete?: never;
         options?: never;
-        head?: never;
+        /**
+         * Root Health Check Head
+         * @description HEAD variant for liveness probes — FastAPI strips the body automatically.
+         */
+        head: operations["root_health_check_head"];
         patch?: never;
         trace?: never;
     };
@@ -110270,6 +110274,26 @@ export interface components {
 export type $defs = Record<string, never>;
 export interface operations {
     root_health_check_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    root_health_check_head: {
         parameters: {
             query?: never;
             header?: never;
