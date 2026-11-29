@@ -108,9 +108,7 @@ async def test_npu_code_search():
     print("\n3. Testing search capabilities...")
     for i, test in enumerate(search_tests, 1):
         try:
-            results = await search_codebase(
-                query=test["query"], search_type=test["type"], max_results=5, source_id=TEST_SOURCE_ID
-            )
+            results = await search_codebase(test["query"], test["type"], max_results=5, source_id=TEST_SOURCE_ID)
 
             stats = get_npu_code_search().get_search_stats()
             print(f"   {i}. {test['name']}")

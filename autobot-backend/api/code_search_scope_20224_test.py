@@ -4,7 +4,6 @@
 # Author: mrveiss
 """#20224, #20402: the code-search analytics are limited to ONE source's index and say which."""
 
-import asyncio
 import json
 from unittest.mock import AsyncMock, patch
 
@@ -167,28 +166,3 @@ async def test_dev_speedup_status_resolves_the_search_agent_without_import_error
         response = await dev.get_development_speedup_status("src-a", {"u": 1})
     assert response.status_code == 200
     agent.get_index_status.assert_awaited_once_with("src-a")
-
-
-@pytest.mark.asyncio
-async def test_concurrent_dev_speedup_searches_of_one_scope_index_once() -> None:
-    """#20402: five parallel analyses of one root share ONE index run; another root stays independent."""
-    from agents.development_speedup_agent import DevelopmentSpeedupAgent
-    from autobot_shared.single_flight import SingleFlight
-
-    agent = DevelopmentSpeedupAgent.__new__(DevelopmentSpeedupAgent)
-    agent._index_flights = SingleFlight()
-    agent.npu_code_search = AsyncMock()
-
-    async def slow_index(*_a, **_k):
-        await asyncio.sleep(0.01)
-        return {"status": "success"}
-
-    agent.npu_code_search.index_codebase.side_effect = slow_index
-    agent.npu_code_search.search_code.return_value = []
-
-    await asyncio.gather(*(agent._search_root("/project", "q") for _ in range(5)))
-    assert agent.npu_code_search.index_codebase.await_count == 1
-
-    await agent._search_root("/other", "q")
-    assert agent.npu_code_search.index_codebase.await_count == 2
-    assert len(agent._index_flights) == 0

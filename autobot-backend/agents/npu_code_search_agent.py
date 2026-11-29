@@ -185,16 +185,14 @@ class NPUCodeSearchAgent(StandardizedAgent):
         # Redis setup
         self.redis_client = get_redis_client(async_client=False)
         self.redis_async_client = None  # Lazy init (#2725)
-
         # Worker node for NPU capabilities
         self.worker_node = WorkerNode()
         self.npu_search_engine = None  # NPU Semantic Search Engine (Issue #68)
-
         # Search configuration
         self.index_prefix = "autobot:code:index:"
         self.search_cache_prefix = "autobot:search:cache:"
         self.cache_ttl = TTL_1_HOUR
-
+        self._index_locks: dict[str, asyncio.Lock] = {}  # one per source id (#20402)
         # NPU optimization
         self.npu_available = False
         self.openvino_core = None
@@ -349,6 +347,10 @@ class NPUCodeSearchAgent(StandardizedAgent):
         """The key prefix of ONE source's index: roots of two sources never share a key (#20402)."""
         return source_scoped_prefix(self.index_prefix, source_id)
 
+    def _index_lock(self, scope: str) -> asyncio.Lock:
+        """The lock serialising index runs of one source (#20402)."""
+        return self._index_locks.setdefault(scope, asyncio.Lock())
+
     def _get_index_key(self, root_path: str, source_id: str | None) -> str:
         """Generate the source's index key for a root path (Issue #398: extracted)."""
         return f"{self._scope(source_id)}meta:{hashlib.md5(root_path.encode(), usedforsecurity=False).hexdigest()}"
@@ -386,7 +388,7 @@ class NPUCodeSearchAgent(StandardizedAgent):
     ) -> Dict[str, Any]:
         """Index a codebase under ``source_id``'s keys (Issue #398, #20402); runs of one source are serialised."""
         scope = self._scope(source_id)  # refuse an unscoped index before touching anything
-        async with self.__dict__.setdefault("_index_locks", {}).setdefault(scope, asyncio.Lock()):
+        async with self._index_lock(scope):
             return await self._index_codebase_locked(root_path, force_reindex, source_id)
 
     async def _index_tree(self, root_path: str, errors: list, source_id: str | None) -> tuple:

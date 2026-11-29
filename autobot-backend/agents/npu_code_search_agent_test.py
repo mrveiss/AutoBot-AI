@@ -13,6 +13,7 @@ Covers:
 - get_index_status exposes NPU utilisation fields
 """
 
+import asyncio
 import re
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -47,6 +48,7 @@ def _make_agent(npu_available: bool = True) -> NPUCodeSearchAgent:
             agent.index_prefix = "autobot:code:index:"
             agent.search_cache_prefix = "autobot:search:cache:"
             agent.cache_ttl = 3600
+            agent._index_locks = {}
             agent.stats = SearchStats(0, 0.0, False, False, 0)
             agent.supported_extensions = NPUCodeSearchAgent._get_supported_extensions()
             agent.language_patterns = NPUCodeSearchAgent._get_language_patterns()
@@ -368,3 +370,29 @@ async def test_get_index_status_scopes_its_key_patterns_to_one_source():
     assert not any("source_id:*" in p for p in patterns)
     with pytest.raises(TypeError):
         await agent.get_index_status()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_index_runs_of_one_source_walk_the_tree_once(tmp_path):
+    """#20402: parallel REAL index_codebase calls of one source walk once; the rest see already_indexed."""
+    agent = _make_agent()
+    agent.redis_client = _FakeRedis()
+    roots = _two_roots(tmp_path)
+    walks = []
+    real_walk = agent._index_tree
+
+    async def counting_walk(root_path, errors, source_id):
+        walks.append((root_path, source_id))
+        await asyncio.sleep(0.01)
+        return await real_walk(root_path, errors, source_id)
+
+    agent._index_tree = counting_walk
+    agent._generate_and_store_embeddings = AsyncMock(return_value=0)
+    identity = lambda path, allowed_roots=None: path  # noqa: E731 - tmp_path is outside the project roots
+    with patch("agents.npu_code_search_agent.validate_path", identity):
+        same = await asyncio.gather(*(agent.index_codebase(roots["a"], source_id="src-a") for _ in range(5)))
+        other = await agent.index_codebase(roots["b"], source_id="src-b")
+
+    assert sorted(r["status"] for r in same) == ["already_indexed"] * 4 + ["success"]
+    assert walks == [(roots["a"], "src-a"), (roots["b"], "src-b")]
+    assert other["status"] == "success"
