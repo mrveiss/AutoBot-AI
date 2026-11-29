@@ -31,7 +31,7 @@ import asyncio
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 try:
     from croniter import croniter as _croniter_cls
@@ -291,14 +291,7 @@ class LLCHeartbeatScheduler:
         logger.info("Heartbeat agent=%s re-queued in %.0fs (%s)", agent_id, retry_ts - time.time(), why)
 
     async def _handle_due_agent(self, agent_id: str, redis: Any) -> None:
-        """Create (or resume) a run record, dispatch adapter, advance sorted-set score.
-
-        Rate-limit retry path: if a ``rate_limited`` run exists for this agent,
-        resume it (reset to QUEUED) and dispatch with the preserved
-        ``context_snapshot`` rather than creating a fresh run.  This ensures
-        the agent picks up the same checked-out work item it was working on
-        when the rate limit was hit.
-        """
+        """Create or resume a run (a ``rate_limited`` one keeps its context_snapshot), dispatch, reschedule."""
         factory = get_async_session_factory()
         async with factory() as session:
             agent = await self._get_agent_config(session, agent_id)
@@ -326,7 +319,9 @@ class LLCHeartbeatScheduler:
         # The adapter task is running: a failed reschedule must not requeue and run the agent again (#20117).
         await reschedule_after_start("Heartbeat agent", self._reschedule, agent_id, cron_expr, redis, run_id=run.id)
 
-    async def _wake_gate(self, session: AsyncSession, agent_id: str, agent: Dict[str, Any], cron_expr: str, redis: Any):
+    async def _wake_gate(
+        self, session: AsyncSession, agent_id: str, agent: Dict[str, Any], cron_expr: str, redis: Any
+    ) -> Tuple[bool, Optional[Any]]:
         """Dispatch gates; returns ``(handled, rate_limited_run)``, handled meaning the wake ended here."""
         reason = await dispatch_block_reason(session, agent_id, agent.get("company_id"), agent.get("status"))
         if reason is not None:
@@ -348,7 +343,7 @@ class LLCHeartbeatScheduler:
 
     async def _resume_or_create_run(
         self, session: AsyncSession, agent: Dict[str, Any], agent_id: str, rate_limited_run: Any, redis: Any
-    ):
+    ) -> Optional[Tuple[Any, Dict[str, Any]]]:
         """Resume the rate-limited run or create a fresh one; ``(run, context)``, or None when requeued."""
         if rate_limited_run is not None:
             run = rate_limited_run
