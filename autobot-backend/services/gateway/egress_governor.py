@@ -116,7 +116,9 @@ def mask_email(email: str) -> str:
     ``"Name <a@b>"`` display forms and comma-separated lists are parsed first; a list
     masks its first address and appends ``+N`` for the N others.
     """
-    addresses = [addr for _, addr in getaddresses([email or ""]) if "@" in addr]
+    # strict=False keeps the lenient pre-3.13.x parse (e.g. "@example.com" still yields an address) on the
+    # pinned 3.14 interpreter, so the masked output does not depend on the strict-parsing patch level.
+    addresses = [addr for _, addr in getaddresses([email or ""], strict=False) if "@" in addr]
     if not addresses:
         return "<none>"
     local, _, domain = addresses[0].rpartition("@")

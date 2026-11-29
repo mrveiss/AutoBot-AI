@@ -401,10 +401,10 @@ class Microsoft365Integration(BaseIntegration):
         """Send a message to a Teams channel, after the egress governance gate (#22470)."""
         safe_team_id = _validate_graph_id(params["team_id"], "team_id")
         safe_channel_id = _validate_graph_id(params["channel_id"], "channel_id")
-        url = f"{self.graph_url}/teams/{safe_team_id}/channels/{safe_channel_id}/messages"
         denied = await self._gate_send(_teams_egress_channel(safe_team_id, safe_channel_id), "Microsoft 365 Teams send")
         if denied is not None:
             return denied
+        url = f"{self.graph_url}/teams/{safe_team_id}/channels/{safe_channel_id}/messages"
 
         message_data = {
             "body": {

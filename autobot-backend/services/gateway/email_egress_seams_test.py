@@ -2,13 +2,20 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Email and Teams Graph sends cross the egress governor (#21867, #22470, extends the #14270 seam tests).
+"""Email and Teams Graph sends cross the egress governor (#21867, #22470; extends the #14270 seam tests).
 
 ``live_egress_seams_test`` is at the file-size ceiling, so the email seams live in this
 sibling. Behaviour tests drive the producer with the governor denying and assert nothing
 reaches the mail transport; the guard fails when any backend module reaches an email-send
-endpoint (Graph ``sendMail``, Gmail ``messages().send``, SMTP ``sendmail`` /
-``send_message``) or a Teams Graph chat/channel message post from a function with no governor verdict ahead of the send.
+endpoint (Graph ``sendMail``, Gmail ``messages().send``, SMTP ``sendmail`` / ``send_message``)
+or a Teams Graph chat/channel message post from a function with no governor verdict ahead of
+the send.
+
+Helper resolution: a bare-name call counts only for a same-module function, or a name
+``from``-imported from a module that defines it; ``self.x`` / ``cls.x`` only for a method of
+the same class. A helper counts only if its governor call is unconditional (not under an
+``if`` / ``try`` / loop). Known limit: a helper that only delegates to another helper is not
+followed, and a send function's own direct governor call may sit anywhere ahead of the send.
 """
 
 import ast
@@ -27,6 +34,17 @@ _GOVERNOR_CALLS = {"gate", "evaluate"}
 _SMTP_MODULES = {"smtplib", "aiosmtplib"}
 _GRAPH_MESSAGES = re.compile(r"/teams/[^/]*/channels/[^/]*/messages\b|(?<!/api)/chats/[^/]*/messages\b")
 _GRAPH_MESSAGE_ACTION = re.compile(r"/messages/[^/]*/(send|reply|replyAll|forward)\b")
+_CONDITIONAL_STMTS = (
+    ast.If,
+    ast.Try,
+    ast.For,
+    ast.AsyncFor,
+    ast.While,
+    ast.Match,
+    ast.FunctionDef,
+    ast.AsyncFunctionDef,
+    ast.ClassDef,
+)
 _GMAIL_SENDERS = {"messages", "drafts"}
 _SEND_MARKERS = ("sendMail", "messages()", "drafts()", "sendmail", "smtplib", "aiosmtplib", "/messages", "/send")
 
@@ -98,22 +116,50 @@ class TestGmailSeam:
         svc._service.users().messages().send.assert_called_once()
 
 
-def _calls_governor(node: ast.AST, governed_helpers: set[str]) -> list[int]:
-    """Line numbers of governor calls, or of calls to a helper that makes one."""
-    lines = []
-    for sub in ast.walk(node):
-        if not (isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute | ast.Name)):
-            continue
-        name = sub.func.attr if isinstance(sub.func, ast.Attribute) else sub.func.id
-        via_governor = (
-            isinstance(sub.func, ast.Attribute)
-            and name in _GOVERNOR_CALLS
-            and isinstance(sub.func.value, ast.Name)
-            and sub.func.value.id == "egress_governor"
-        )
-        if via_governor or name in governed_helpers:
-            lines.append(sub.lineno)
-    return lines
+def _is_governor_call(sub: ast.AST) -> bool:
+    """Whether *sub* is ``egress_governor.gate(...)`` / ``egress_governor.evaluate(...)``."""
+    f = getattr(sub, "func", None)
+    return (
+        isinstance(sub, ast.Call)
+        and isinstance(f, ast.Attribute)
+        and f.attr in _GOVERNOR_CALLS
+        and isinstance(f.value, ast.Name)
+        and f.value.id == "egress_governor"
+    )
+
+
+def _is_helper_call(sub: ast.AST, names: set[str], methods: set[str]) -> bool:
+    """Whether *sub* calls a governed bare-name function, or ``self.`` / ``cls.`` a governed method."""
+    f = getattr(sub, "func", None)
+    if not isinstance(sub, ast.Call):
+        return False
+    if isinstance(f, ast.Name):
+        return f.id in names
+    return (
+        isinstance(f, ast.Attribute)
+        and isinstance(f.value, ast.Name)
+        and f.value.id in {"self", "cls"}
+        and f.attr in methods
+    )
+
+
+def _calls_governor(node: ast.AST, names: set[str] = frozenset(), methods: set[str] = frozenset()) -> list[int]:
+    """Line numbers of governor calls, or of calls to a governed helper."""
+    return [s.lineno for s in ast.walk(node) if _is_governor_call(s) or _is_helper_call(s, names, methods)]
+
+
+def _unconditional_nodes(body: list[ast.stmt]):
+    """Nodes that run on every call of a function body: not under if/try/loops/match or in a nested def."""
+    for stmt in body:
+        if isinstance(stmt, ast.With | ast.AsyncWith):
+            yield from _unconditional_nodes(stmt.body)
+        elif not isinstance(stmt, _CONDITIONAL_STMTS):
+            yield from ast.walk(stmt)
+
+
+def _is_governed_def(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """Whether *func* makes a governor call on every run (so calling it yields a verdict)."""
+    return any(_is_governor_call(n) for n in _unconditional_nodes(func.body))
 
 
 def _uses_smtp(node: ast.AST) -> bool:
@@ -122,7 +168,7 @@ def _uses_smtp(node: ast.AST) -> bool:
 
 
 def _fstring_text(node: ast.JoinedStr, consts: dict[str, str]) -> str:
-    """The f-string with each interpolation replaced by ``x`` (or its module constant), so a URL template is matchable."""
+    """The f-string with each interpolation as ``x`` (or its module constant), so a URL template is matchable."""
     parts = []
     for v in node.values:
         if isinstance(v, ast.Constant):
@@ -145,7 +191,7 @@ def _module_str_constants(tree: ast.Module) -> dict[str, str]:
 
 
 def _is_send_url(text: str, posts: bool) -> bool:
-    """Whether a URL string is Graph ``sendMail``, a message ``send``/``reply``/``forward``, or a Teams messages post."""
+    """Whether a URL is Graph ``sendMail``, a message ``send``/``reply``/``forward``, or a Teams messages post."""
     return "/sendMail" in text or bool(_GRAPH_MESSAGE_ACTION.search(text)) or (posts and _is_graph_message_post(text))
 
 
@@ -193,37 +239,52 @@ def _send_lines(node: ast.AST, consts: dict[str, str] | None = None) -> list[int
     ]
 
 
-def _imported_names(tree: ast.Module) -> set[str]:
-    """Names bound by ``from x import name [as alias]`` anywhere in the module."""
-    return {(a.asname or a.name) for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names}
-
-
 def governed_helper_names(source: str) -> set[str]:
-    """Names of functions in *source* that make a governor call (the helpers other modules may import)."""
-    tree = ast.parse(source)
-    return {
-        f.name
-        for f in ast.walk(tree)
-        if isinstance(f, ast.FunctionDef | ast.AsyncFunctionDef) and _calls_governor(f, set())
-    }
+    """Module-level functions in *source* with an unconditional governor call (what other modules may import)."""
+    funcs = (n for n in ast.parse(source).body if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef))
+    return {f.name for f in funcs if _is_governed_def(f)}
 
 
-def ungoverned_email_sends(source: str, imported_helpers: frozenset[str] = frozenset()) -> list[str]:
+def _imported_governed(tree: ast.Module, package: str, governed: dict[str, set[str]]) -> set[str]:
+    """Local names bound by ``from <module> import name`` where <module> defines *name* as a governed helper."""
+    found = set()
+    for node in (n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)):
+        parts = package.split(".")[: len(package.split(".")) - node.level + 1] if node.level else []
+        module = ".".join(p for p in [*parts, node.module or ""] if p)
+        found |= {a.asname or a.name for a in node.names if a.name in governed.get(module, ())}
+    return found
+
+
+def _class_methods(tree: ast.Module) -> dict[ast.AST, ast.ClassDef | None]:
+    """Each function node in *tree* mapped to its directly enclosing class (None when not a method)."""
+    owner = {n: None for n in ast.walk(tree) if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)}
+    for cls in (n for n in ast.walk(tree) if isinstance(n, ast.ClassDef)):
+        owner.update({m: cls for m in cls.body if m in owner})
+    return owner
+
+
+def ungoverned_email_sends(source: str, governed: dict[str, set[str]] | None = None, package: str = "") -> list[str]:
     """Functions in *source* that send email with no governor verdict ahead of the send.
 
-    ``imported_helpers`` are governed helpers defined in other modules; one counts only if *source* imports it.
+    ``governed`` maps a dotted module to its governed helper names; ``package`` is the dotted package
+    of *source* (to resolve relative imports). An imported helper counts only if its defining module is in ``governed``.
     """
     tree = ast.parse(source)
-    consts = _module_str_constants(tree)
-    funcs = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)]
-    helpers = {f.name for f in funcs if _calls_governor(f, set())} | (imported_helpers & _imported_names(tree))
+    consts, owner = _module_str_constants(tree), _class_methods(tree)
+    local = {f.name for f, c in owner.items() if c is None and _is_governed_def(f)}
+    names = local | _imported_governed(tree, package, governed or {})
     offenders = []
-    for func in funcs:
-        sends = _send_lines(func, consts)
-        gates = _calls_governor(func, helpers)
+    for func, cls in owner.items():
+        methods = {m.name for m in cls.body if m in owner and _is_governed_def(m)} if cls else set()
+        sends, gates = _send_lines(func, consts), _calls_governor(func, names, methods)
         if sends and not (gates and min(gates) < min(sends)):
             offenders.append(f"{func.name}:{min(sends)}")
     return offenders
+
+
+def _dotted(rel: str) -> str:
+    """The dotted module path of a backend-relative file path (``a/b/__init__.py`` is ``a.b``)."""
+    return rel.removesuffix(".py").removesuffix("/__init__").replace("/", ".")
 
 
 class TestEmailSendGuard:
@@ -284,10 +345,31 @@ class TestEmailSendGuard:
         )
         imported = "from m import gate_it\nasync def f(c):\n    await gate_it()\n    await c.post('/me/sendMail')\n"
         assert ungoverned_email_sends(via_self) == []
-        assert ungoverned_email_sends(imported, frozenset({"gate_it"})) == []
+        assert ungoverned_email_sends(imported, {"m": {"gate_it"}}) == []
         assert ungoverned_email_sends(imported) == ["f:4"]  # an unknown helper is not a verdict
         unimported = "async def f(c):\n    await gate_it()\n    await c.post('/me/sendMail')\n"
-        assert ungoverned_email_sends(unimported, frozenset({"gate_it"})) == ["f:3"]
+        assert ungoverned_email_sends(unimported, {"m": {"gate_it"}}) == ["f:3"]
+
+    def test_a_same_named_helper_from_a_module_that_does_not_gate_is_flagged(self):
+        src = "from other import gate_it\nasync def f(c):\n    await gate_it()\n    await c.post('/me/sendMail')\n"
+        assert ungoverned_email_sends(src, {"m": {"gate_it"}, "other": set()}) == ["f:4"]
+        assert ungoverned_email_sends(src, {"pkg.other": {"gate_it"}}) == ["f:4"]  # right name, wrong module
+        relative = src.replace("from other", "from .other")
+        assert ungoverned_email_sends(relative, {"pkg.other": {"gate_it"}}, package="pkg") == []
+
+    def test_a_governed_name_on_a_non_self_object_is_flagged(self):
+        src = (
+            "class S:\n    async def g(self):\n        return await egress_governor.gate(platform='x')\n"
+            "    async def f(self, other, c):\n        await other.g()\n        await c.post('/me/sendMail')\n"
+        )
+        assert ungoverned_email_sends(src) == ["f:6"]
+
+    def test_a_helper_with_only_a_conditional_governor_call_is_not_governed(self):
+        src = (
+            "async def g(x):\n    if x:\n        await egress_governor.gate(platform='x')\n"
+            "async def f(c):\n    await g(0)\n    await c.post('/me/sendMail')\n"
+        )
+        assert ungoverned_email_sends(src) == ["f:6"]
 
     def test_every_backend_email_send_has_a_governor_verdict(self):
         sources = {}
@@ -296,11 +378,12 @@ class TestEmailSendGuard:
             if path.name.endswith("_test.py") or rel.startswith(("tests/", "code_analysis/")) or "venv" in rel:
                 continue
             sources[rel] = path.read_text(encoding="utf-8")
-        helpers = frozenset(
-            name for text in sources.values() if "egress_governor" in text for name in governed_helper_names(text)
-        )
+        governed = {
+            _dotted(rel): governed_helper_names(text) for rel, text in sources.items() if "egress_governor" in text
+        }
         offenders = []
         for rel, text in sources.items():
             if any(m in text for m in _SEND_MARKERS):
-                offenders += [f"{rel}:{o}" for o in ungoverned_email_sends(text, helpers)]
+                package = _dotted(rel) if rel.endswith("__init__.py") else _dotted(rel).rpartition(".")[0]
+                offenders += [f"{rel}:{o}" for o in ungoverned_email_sends(text, governed, package)]
         assert not offenders, f"email send without an egress governor verdict ahead of it: {offenders}"
