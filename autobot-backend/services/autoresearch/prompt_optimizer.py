@@ -270,6 +270,7 @@ class PromptOptimizer(AsyncRedisClientMixin):
                         parent_id=parent_id,
                         round_num=round_num,
                         session=session,
+                        current_prompt=current_best_prompt,
                     )
 
                 session.rounds_completed = round_num
@@ -297,9 +298,12 @@ class PromptOptimizer(AsyncRedisClientMixin):
         parent_id: str | None,
         round_num: int,
         session: OptimizationSession,
+        current_prompt: str,
     ) -> tuple:
         """Add round variants to archive, mark failures, select next parent.
 
+        With no valid parent (every variant failed) the round's base prompt and
+        parent are kept; a failed variant's prompt is never promoted (#22649).
         Returns (new_best_prompt, new_parent_id).
         """
         for v in round_variants:
@@ -332,7 +336,7 @@ class PromptOptimizer(AsyncRedisClientMixin):
                 chosen.score,
             )
             return chosen.variant.prompt_text, chosen.variant_id
-        return best_in_round.prompt_text, best_in_round.id
+        return current_prompt, parent_id
 
     async def _run_round(
         self,
