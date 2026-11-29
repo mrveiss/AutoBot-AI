@@ -22,8 +22,9 @@ WORKFLOWS = REPO_ROOT / ".github" / "workflows"
 ACTIONS = REPO_ROOT / ".github" / "actions"
 FILTERS = REPO_ROOT / ".github" / "filters"
 
-#: The two repo-relative globs the dispatch guards sweep. Declared HERE, as full paths, so the #15900 sweep sees a read of
-#: `.github/` rather than a root-relative `*.yml`; the record is GLOB_RUN_BY_A_DEDICATED_WORKFLOW (actionlint.yml runs the guards).
+#: The two repo-relative globs the dispatch guards sweep. Declared HERE, as full paths, so the #15900 sweep sees a
+#: read of `.github/` rather than a root-relative `*.yml`; the record is GLOB_RUN_BY_A_DEDICATED_WORKFLOW
+#: (actionlint.yml runs the guards).
 WORKFLOW_GLOB = ".github/workflows/*.yml"
 FILTER_GLOB = ".github/filters/*.yml"
 
@@ -89,7 +90,7 @@ def trigger_violations(doc: Dict[Any, Any]) -> List[str]:
     if push is not False:
         config = push or {}
         if config.get("tags"):
-            return found                              # a tag push is no pull request's branch
+            return found  # a tag push is no pull request's branch
         branches = config.get("branches")
         if not branches:
             found.append("`push` without `branches:` fires for every branch, pull request branches included")
