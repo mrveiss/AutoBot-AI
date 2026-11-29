@@ -397,7 +397,7 @@ export default class ServiceDiscovery {
 
         // eslint-disable-next-line no-restricted-syntax -- reachability probe of candidate hosts, not the backend
         const response = await fetch(testUrl, {
-          method: 'GET',
+          method: 'HEAD',
           signal: controller.signal,
           mode: 'cors'
         });
@@ -426,7 +426,7 @@ export default class ServiceDiscovery {
 
       // eslint-disable-next-line no-restricted-syntax -- reachability probe of candidate hosts, not the backend
       const response = await fetch(`${url}${testEndpoint}`, {
-        method: 'GET',
+        method: 'HEAD',
         signal: controller.signal,
         mode: 'cors'
       });
