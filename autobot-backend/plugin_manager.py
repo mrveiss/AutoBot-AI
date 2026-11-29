@@ -148,6 +148,13 @@ class CapabilityAuditEntry(BaseModel):
     metadata: str
 
 
+class CapabilityAuditLogResponse(BaseModel):
+    """GET /plugins/audit response: the entries plus how many were returned (#18809)."""
+
+    entries: List[CapabilityAuditEntry]
+    total: int
+
+
 @router.post(
     "/plugins/install/upload",
     status_code=status.HTTP_201_CREATED,
@@ -390,12 +397,12 @@ async def disable_plugin(
     return {"status": "success", "message": plugin_decision_message(plugin_name, False, loaded)}
 
 
-@router.get("/plugins/audit")
+@router.get("/plugins/audit", response_model=CapabilityAuditLogResponse)
 @with_error_handling(error_code_prefix="PLUGIN_AUDIT_GET")
 async def get_capability_audit_log(
     limit: int = 100,
     admin_check: bool = Depends(check_admin_permission),
-) -> Dict[str, List[CapabilityAuditEntry]]:
+) -> CapabilityAuditLogResponse:
     """
     Fetch capability audit log from Redis.
 
@@ -438,7 +445,7 @@ async def get_capability_audit_log(
             )
         )
 
-    return {"entries": audit_entries, "total": len(audit_entries)}
+    return CapabilityAuditLogResponse(entries=audit_entries, total=len(audit_entries))
 
 
 @router.get("/plugins/{plugin_name}")
