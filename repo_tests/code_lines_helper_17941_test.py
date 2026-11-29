@@ -555,6 +555,12 @@ def test_the_html_and_block_pass_still_lets_the_first_opener_win() -> None:
     assert "live" in text and "gone" not in text and text.endswith("ab"), text
 
 
+@pytest.mark.parametrize("source", ["Don't <!-- gone --> it's", "a `b\n<!-- gone -->\nc` d", "it's /* gone */ x's"])
+def test_a_quote_in_plain_markup_text_is_not_a_string_in_the_html_and_block_pass(source: str) -> None:
+    """#22557: only a tag or a script/style body reads quotes as strings; an apostrophe or backtick in prose is text."""
+    assert "gone" not in strip_html_and_block_comments(source)
+
+
 def test_a_double_slash_in_a_vue_style_is_css_data_and_a_script_comment_is_still_cut() -> None:
     """#22557: CSS has no `//` comment, so `url(//cdn/x)` must not hide the `@apply` after it."""
     source = "<template><p>t</p></template>\n<style>\n.a { background: url(//cdn/x); @apply X; }\n</style>\n"
