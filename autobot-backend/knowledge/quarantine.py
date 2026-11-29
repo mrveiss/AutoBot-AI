@@ -31,6 +31,9 @@ The same filter carries the store-side half of the serving predicate
 (#18820): ``knowledge.serving.SERVING_TRUST_WHERE`` is AND-ed in, so every
 call site that already excludes quarantined facts also excludes rejected ones, and
 ``SUPERSEDED_WHERE`` likewise withholds facts whose removal awaits approval (#22384).
+Opt-out asymmetry for superseded facts: ``get_all_facts(include_quarantined=True)`` and
+backup/export still see them; ``KB.search(include_quarantined=True)`` does not (only
+``include_unservable=True`` does).
 ``KB.search`` applies ``knowledge.serving.is_servable`` to every result whatever the
 ``where`` (a reader that must see withheld facts passes ``include_unservable=True``).
 """

@@ -79,7 +79,15 @@ VALIDITY_START_FIELD = "valid_from"
 SUPERSEDED_FIELD = "superseded_pending"
 
 #: Store-side half of the superseded check; a fact with no flag at all (every older fact) still passes.
+#: The clause matches a real bool, so a Chroma writer must store a bool -- use ``mark_superseded``.
+#:
+#: Opt-out asymmetry (exact): ``get_all_facts(include_quarantined=True)`` and backup/export see
+#: superseded facts; ``KB.search(include_quarantined=True)`` does NOT -- only ``include_unservable=True`` does.
 SUPERSEDED_WHERE: dict = {SUPERSEDED_FIELD: {"$ne": True}}
+
+#: Store kinds the superseded mark is written to; the flag's type differs between them.
+STORE_CHROMA = "chroma"
+STORE_REDIS = "redis"
 
 _METADATA_FIELDS = ("metadata", "metadata_json")
 _FALSE_STRINGS = frozenset({"false", "0"})
@@ -158,6 +166,25 @@ def _trust_status(fact_like: Any) -> ServingVerdict | None:
     if state in WITHHELD_TRUST_STATES:
         return ServingVerdict.WITHHELD
     return None
+
+
+def _superseded_mark(value: bool, store: str) -> dict:
+    """The ``{SUPERSEDED_FIELD: ...}`` fragment in *store*'s type: bool for Chroma, ``"True"``/``"False"`` for Redis."""
+    if store == STORE_CHROMA:
+        return {SUPERSEDED_FIELD: value}
+    if store == STORE_REDIS:
+        return {SUPERSEDED_FIELD: str(value)}
+    raise ValueError(f"unknown store {store!r}; expected {STORE_CHROMA!r} or {STORE_REDIS!r}")
+
+
+def mark_superseded(store: str) -> dict:
+    """The metadata fragment that withholds a fact awaiting removal approval (#22384), typed for *store*."""
+    return _superseded_mark(True, store)
+
+
+def clear_superseded(store: str) -> dict:
+    """The metadata fragment that serves the fact again (#22384), typed for *store*."""
+    return _superseded_mark(False, store)
 
 
 def is_superseded(fact_like: Any) -> bool:

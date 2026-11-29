@@ -94,7 +94,10 @@ async def _read_batch(redis: Any, keys: List[Any]) -> List[Any]:
 
 
 def _eligible(keys: List[Any], rows: List[Any], process: FactProcessor, collection, keep_held: bool):
-    """The facts of one batch that pass the collection filter and (unless *keep_held*) quarantine and supersession."""
+    """The facts of one batch that pass the collection filter.
+
+    Unless *keep_held*, they must also pass quarantine and supersession.
+    """
     for key, row in zip(keys, rows):
         fact = process(key, row, collection)
         if fact and (keep_held or (not_quarantined(fact) and not_superseded(fact))):
