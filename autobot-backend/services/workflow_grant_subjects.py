@@ -64,9 +64,7 @@ async def usernames_to_ids(session: "AsyncSession", usernames: set[str]) -> dict
         return {}
     # An active, not-deleted account, as chat_session_owner_action.active_user_id selects one (keyword form).
     query = (
-        select(User.username, User.id)
-        .where(User.username.in_(usernames))
-        .filter_by(is_active=True, deleted_at=None)
+        select(User.username, User.id).where(User.username.in_(usernames)).filter_by(is_active=True, deleted_at=None)
     )
     seen: dict[str, list[str]] = {}
     for name, found in (await session.execute(query)).all():
