@@ -34,6 +34,7 @@ from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import now_utc, utc_timestamp
+from services.chat_budget_gate import record_hourly_spend
 from services.llm_cost_tracker import get_cost_tracker
 
 logger = get_logger(__name__)
@@ -209,6 +210,7 @@ async def record_usage_event(
         latency_ms=body.latency_ms,
         success=body.success,
     )
+    await record_hourly_spend(record)  # the hour window an hourly budget policy reads (#20586)
     return {
         "recorded": True,
         "cost_usd": record.cost_usd,
