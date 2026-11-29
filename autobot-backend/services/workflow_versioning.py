@@ -306,8 +306,9 @@ class WorkflowVersionStore:
             v2: Second (newer) version number.
 
         Returns:
-            Dict with keys ``added``, ``removed``, ``modified`` when both
-            versions exist; None when either version is missing.
+            Dict with keys ``added``, ``removed``, ``modified`` (steps) and
+            ``changed_fields`` (every other top-level field, {key: {from, to}})
+            when both versions exist; None when either version is missing.
         """
         wv1 = await self.get_version(workflow_id, v1)
         wv2 = await self.get_version(workflow_id, v2)
@@ -321,7 +322,9 @@ class WorkflowVersionStore:
             )
             return None
 
-        return _diff_step_lists(wv1.data.get("steps", []), wv2.data.get("steps", []))
+        diff = _diff_step_lists(wv1.data.get("steps", []), wv2.data.get("steps", []))
+        diff["changed_fields"] = _changed_fields(_without_steps(wv1.data), _without_steps(wv2.data))
+        return diff
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -388,6 +391,11 @@ def _diff_step_lists(
             modified.append({"step_id": sid, "changed_fields": changed})
 
     return {"added": added, "removed": removed, "modified": modified}
+
+
+def _without_steps(data: Dict[str, Any]) -> Dict[str, Any]:
+    """The top-level fields of a version payload other than its step list (#20711)."""
+    return {k: v for k, v in data.items() if k != "steps"}
 
 
 def _changed_fields(
