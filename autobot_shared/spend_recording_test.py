@@ -10,6 +10,7 @@ import logging
 import pytest
 
 from autobot_shared import spend_recording as hook
+from autobot_shared.async_compat import pending_background_tasks
 
 
 @pytest.fixture(autouse=True)
@@ -78,11 +79,12 @@ async def test_a_hung_recorder_cannot_hold_the_caller_past_the_bound(caplog, mon
         await release.wait()
 
     hook.register_spend_recorder(hung)
-    with caplog.at_level(logging.WARNING, logger=hook.logger.name):
-        await asyncio.wait_for(hook.report_spend("r", site="site_a"), timeout=2)
-    assert any("still running" in r.getMessage() for r in caplog.records)
-    release.set()
-    await asyncio.sleep(0)
+    try:
+        with caplog.at_level(logging.WARNING, logger=hook.logger.name):
+            await asyncio.wait_for(hook.report_spend("r", site="site_a"), timeout=2)
+        assert any("still running" in r.getMessage() for r in caplog.records)
+    finally:
+        release.set()
 
 
 @pytest.mark.asyncio
@@ -90,13 +92,43 @@ async def test_a_slow_recorder_still_records_after_the_caller_moved_on(monkeypat
     """#20482: the bound ends the wait, not the recording."""
     monkeypatch.setattr(hook, "SPEND_RECORD_TIMEOUT_SECONDS", 0.05)
     recorded = []
+    release = asyncio.Event()
+    done = asyncio.Event()
 
     async def slow(response, *, endpoint, metadata):
-        await asyncio.sleep(0.2)
+        await release.wait()
         recorded.append(response)
+        done.set()
 
     hook.register_spend_recorder(slow)
-    await hook.report_spend("resp", site="site_a")
-    assert recorded == []
-    await asyncio.sleep(0.4)
+    try:
+        await hook.report_spend("resp", site="site_a")
+        assert recorded == []
+    finally:
+        release.set()
+    await asyncio.wait_for(done.wait(), 2)
     assert recorded == ["resp"]
+
+
+@pytest.mark.asyncio
+async def test_a_never_returning_recorder_is_cancelled_at_the_hard_deadline(caplog, monkeypatch):
+    """#20482: the retained task is cancelled, 'spend lost' is logged, and it leaves the background set."""
+    monkeypatch.setattr(hook, "SPEND_RECORD_TIMEOUT_SECONDS", 0.02)
+    monkeypatch.setattr(hook, "SPEND_RECORD_HARD_FACTOR", 2.0)
+    started = asyncio.Event()
+    never = asyncio.Event()
+
+    async def hung(response, *, endpoint, metadata):
+        started.set()
+        await never.wait()
+
+    hook.register_spend_recorder(hung)
+    with caplog.at_level(logging.ERROR, logger=hook.logger.name):
+        await asyncio.wait_for(hook.report_spend("r", site="site_h"), timeout=2)
+        await asyncio.wait_for(started.wait(), 2)
+        tasks = [t for t in pending_background_tasks() if t.get_name() == "spend-record-site_h"]
+        assert len(tasks) == 1
+        await asyncio.wait(tasks, timeout=2)
+    assert tasks[0].done() and not tasks[0].cancelled()
+    assert any("Spend lost for site_h" in r.getMessage() for r in caplog.records)
+    assert not [t for t in pending_background_tasks() if t.get_name() == "spend-record-site_h"]

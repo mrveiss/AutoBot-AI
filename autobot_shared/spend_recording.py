@@ -25,7 +25,8 @@ at error level, never swallowed.
 **A hung recorder never holds the caller (#20482).** The recording runs as a retained background task
 (``fire_and_forget``) and the caller waits for it at most ``SPEND_RECORD_TIMEOUT_SECONDS`` (the same registered bound
 the stream path uses). Past it the overrun is logged and the caller proceeds; the task keeps running, so a merely slow
-recorder still records and a failing one is logged with its traceback.
+recorder still records and a failing one is logged with its traceback. A recorder that never returns is cancelled at
+``SPEND_RECORD_HARD_FACTOR`` times the bound and logged at error level as lost spend, so no task is retained forever.
 """
 
 from __future__ import annotations
@@ -43,6 +44,10 @@ logger = get_logger(__name__)
 
 #: Seconds a caller waits for its spend to be recorded; the recording itself is not cancelled past it.
 SPEND_RECORD_TIMEOUT_SECONDS: float = env_registered("AUTOBOT_LLM_SPEND_RECORD_TIMEOUT_SECONDS")
+
+#: The recorder is cancelled at this multiple of the caller bound, so a recorder that never returns cannot leave a
+#: retained task per call forever (``fire_and_forget`` has no cap). A fixed multiplier, not a tunable.
+SPEND_RECORD_HARD_FACTOR: float = 6.0
 
 #: ``hook(response, *, endpoint, metadata)`` -- records one finished call's usage.
 SpendRecorder = Callable[..., Awaitable[None]]
@@ -94,8 +99,16 @@ async def report_spend(response: Any, *, site: str, metadata: Dict[str, Any] | N
 
 
 async def _record(recorder: SpendRecorder, response: Any, site: str, metadata: Dict[str, Any] | None) -> None:
-    """Run the recorder; a failure is logged with its traceback, never raised."""
+    """Run the recorder under a hard deadline; a failure or expiry is logged, never raised."""
+    hard_deadline = SPEND_RECORD_TIMEOUT_SECONDS * SPEND_RECORD_HARD_FACTOR
     try:
-        await recorder(response, endpoint=site, metadata=metadata)
+        async with asyncio.timeout(hard_deadline):
+            await recorder(response, endpoint=site, metadata=metadata)
+    except TimeoutError:
+        logger.error(
+            "Spend lost for %s: the recorder did not finish within %.1fs and was cancelled (#20482)",
+            site,
+            hard_deadline,
+        )
     except Exception:
         logger.exception("Spend recorder failed for %s; the call's result is returned unrecorded", site)
