@@ -76,7 +76,7 @@ _autoclose_svc = SprintAutoCloseService(approval_service=_approval_svc)
 
 
 class PortfolioCreate(BaseModel):
-    company_id: uuid.UUID
+    # No company_id: the tenant comes from the route/parent (#18846).
     name: str
     description: Optional[str] = None
 
@@ -102,7 +102,7 @@ class PortfolioResponse(BaseModel):
 
 
 class ProgramCreate(BaseModel):
-    company_id: uuid.UUID
+    # No company_id: the tenant comes from the route/parent (#18846).
     portfolio_id: Optional[uuid.UUID] = None
     name: str
     description: Optional[str] = None
@@ -140,7 +140,7 @@ class CodeSourceSummary(BaseModel):
 
 
 class ProjectCreate(BaseModel):
-    company_id: uuid.UUID
+    # No company_id: the tenant comes from the route/parent (#18846).
     program_id: Optional[uuid.UUID] = None
     goal_id: Optional[uuid.UUID] = None
     name: str
@@ -193,7 +193,7 @@ class ProjectResponse(BaseModel):
 
 
 class SprintCreate(BaseModel):
-    company_id: uuid.UUID
+    # No company_id: the tenant comes from the route/parent (#18846).
     name: str
     goal_description: Optional[str] = None
     start_date: Optional[date] = None
