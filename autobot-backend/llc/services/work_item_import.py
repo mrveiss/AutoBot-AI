@@ -243,6 +243,20 @@ async def _create_pass(pending, source_ids, ctx) -> List[Dict[str, Any]]:
     return waiting
 
 
+def _import_context(company_id, project_ids, create_item, restore: Optional[RestoreMap]) -> Dict[str, Any]:
+    """The mutable state one :func:`import_work_items` run threads through its passes."""
+    return {
+        "landed": {},
+        "landed_projects": {},  # new work item id -> the project it was created in
+        "failed": set(),
+        "report": {"created": [], "skipped_items": [], "skipped_titles": [], "warnings": []},
+        "company_id": company_id,
+        "project_ids": project_ids,
+        "create": create_item,
+        "restore": restore or {"agents": {}, "users": set()},
+    }
+
+
 async def import_work_items(
     items: List[Dict[str, Any]],
     company_id: uuid.UUID,
@@ -259,18 +273,9 @@ async def import_work_items(
 
     Returns ``{"created": [ids], "skipped_items": [{title, source_id, reason}], "skipped_titles", "warnings"}``.
     """
-    report = {"created": [], "skipped_items": [], "skipped_titles": [], "warnings": []}
     source_ids = {str(i["id"]) for i in items if i.get("id")}
-    ctx = {
-        "landed": {},
-        "landed_projects": {},  # new work item id -> the project it was created in
-        "failed": set(),
-        "report": report,
-        "company_id": company_id,
-        "project_ids": project_ids,
-        "create": create_item,
-        "restore": restore or {"agents": {}, "users": set()},
-    }
+    ctx = _import_context(company_id, project_ids, create_item, restore)
+    report = ctx["report"]
     pending = list(items)
     while pending:
         remaining = await _create_pass(pending, source_ids, ctx)
@@ -308,6 +313,30 @@ async def create_project(session: AsyncSession, project: Dict[str, Any], company
     return new_id
 
 
+def _work_item_kwargs(
+    item: Dict[str, Any], company_id: uuid.UUID, project_id: Optional[str], parent_id: Optional[str]
+) -> Dict[str, Any]:
+    """The ``WorkItemService.create`` keyword arguments for one exported item."""
+    from llc.models.enums import WorkItemPriority, WorkItemType  # noqa: PLC0415
+
+    return {
+        "company_id": str(company_id),
+        "type": WorkItemType(item.get("type") or DEFAULT_TYPE),
+        "title": item.get("title", ""),
+        "description": item.get("description"),
+        "priority": WorkItemPriority(item.get("priority", "medium")),
+        "status": WorkItemStatus(item["status"]) if item.get("status") else None,
+        "status_times": {n: item[n] for n in STATUS_TIMES if item.get(n)},
+        "assignee_agent_id": item.get("assignee_agent_id"),
+        "assignee_user_id": item.get("assignee_user_id"),
+        "labels": item.get("labels", []),
+        "requires_approval_before": item.get("requires_approval_before"),
+        "project_id": project_id,
+        "parent_id": parent_id,
+        "wake_agents": False,
+    }
+
+
 async def create_work_item(
     session: AsyncSession,
     item: Dict[str, Any],
@@ -319,26 +348,10 @@ async def create_work_item(
 
     No agent is woken: an import records existing work, it does not hand anyone a new assignment.
     """
-    from llc.models.enums import WorkItemPriority, WorkItemType  # noqa: PLC0415
     from llc.services.accessors import get_work_item_service  # noqa: PLC0415
 
-    created = await get_work_item_service().create(
-        session,
-        company_id=str(company_id),
-        type=WorkItemType(item.get("type") or DEFAULT_TYPE),
-        title=item.get("title", ""),
-        description=item.get("description"),
-        priority=WorkItemPriority(item.get("priority", "medium")),
-        status=WorkItemStatus(item["status"]) if item.get("status") else None,
-        status_times={n: item[n] for n in STATUS_TIMES if item.get(n)},
-        assignee_agent_id=item.get("assignee_agent_id"),
-        assignee_user_id=item.get("assignee_user_id"),
-        labels=item.get("labels", []),
-        requires_approval_before=item.get("requires_approval_before"),
-        project_id=project_id,
-        parent_id=parent_id,
-        wake_agents=False,
-    )
+    service = get_work_item_service()
+    created = await service.create(session, **_work_item_kwargs(item, company_id, project_id, parent_id))
     return created.id
 
 
