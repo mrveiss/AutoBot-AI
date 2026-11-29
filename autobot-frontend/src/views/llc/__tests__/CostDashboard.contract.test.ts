@@ -245,4 +245,38 @@ describe('CostDashboard against the real cost-events payload (#13617)', () => {
     expect(wrapper.find('[data-testid="cost-no-dated-events"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="cost-date-from"]').exists()).toBe(true)
   })
+
+  // #21312: a stored token limit of 0 BLOCKS the agent (token_limit_blocks, #20930).
+  const ZERO_ROW = { ...BUDGET_ROW, budget_mode: 'tokens', token_limit: 0, tokens_spent: 5 }
+
+  function respondZeroLimit(): void {
+    get.mockImplementation((url: string) =>
+      Promise.resolve(url.includes('/cost-events') ? [] : url.includes('/budget') ? [ZERO_ROW] : []),
+    )
+  }
+
+  it('shows a full gauge for a stored zero token limit (#21312)', async () => {
+    respondZeroLimit()
+    const wrapper = await mountDashboard()
+
+    expect(wrapper.find('.gauge-label').text()).toContain('100%')
+    expect(wrapper.find('.gauge-fill').classes()).toContain('gauge-over')
+  })
+
+  it('loads a stored zero into the settings form with the legacy-zero hint (#21312)', async () => {
+    respondZeroLimit()
+    const wrapper = mount(CostDashboard, {
+      global: {
+        plugins: [i18n],
+        stubs: { BaseModal: { template: '<div><slot /></div>' }, BaseButton: true, Icon: true },
+      },
+    })
+    await flushPromises()
+    await wrapper.find('.btn-settings').trigger('click')
+    await wrapper.findAll('button').find((b) => b.text().includes(en.llc.cost.tokenLimit))?.trigger('click')
+
+    const input = wrapper.find('input[type="number"]')
+    expect((input.element as HTMLInputElement).value).toBe('0')
+    expect(wrapper.text()).toContain(en.llc.cost.tokenLimitZeroHint)
+  })
 })
