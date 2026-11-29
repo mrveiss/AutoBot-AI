@@ -174,3 +174,14 @@ async def _mark_failed(factory: Any, run_id: UUID, exc: Exception) -> None:
             await session.commit()
     except Exception:
         logger.exception("Could not write FAILED status for run %s", run_id)
+
+
+async def requeue_run_for_resume(session: AsyncSession, run: LLCHeartbeatRun) -> dict:
+    """Reset a rate-limited run to QUEUED and return its preserved context snapshot."""
+    context = run.context_snapshot or {}
+    await session.execute(
+        update(LLCHeartbeatRun)
+        .where(LLCHeartbeatRun.id == run.id)
+        .values(status=LLCRunStatus.QUEUED.value, retry_after=None)
+    )
+    return context
