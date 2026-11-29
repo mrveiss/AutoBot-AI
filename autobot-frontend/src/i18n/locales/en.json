@@ -4731,6 +4731,35 @@
     }
   },
   "workflow": {
+    "versions": {
+      "title": "Version History",
+      "selectWorkflow": "Workflow",
+      "chooseWorkflow": "-- Select a workflow --",
+      "loading": "Loading versions...",
+      "empty": "No versions saved for this workflow yet.",
+      "versionLabel": "Version {version}",
+      "pick": "Select version {version} to compare",
+      "noNotes": "No notes",
+      "restore": "Restore",
+      "restoreTitle": "Restore version",
+      "restoreConfirm": "Restore version {version}? The current definition is kept in history and a new version is added.",
+      "compare": "Compare selected",
+      "pickTwo": "Select two versions to compare.",
+      "diffTitle": "Changes from version {from} to version {to}",
+      "noChanges": "No differences between these versions.",
+      "added": "Added steps",
+      "removed": "Removed steps",
+      "modified": "Modified steps",
+      "changedFields": "Changed fields",
+      "errors": {
+        "running": "This workflow is running, so it cannot be restored.",
+        "finished": "This workflow has already run, so it cannot be restored.",
+        "forbidden": "Only an administrator can restore a version.",
+        "notFound": "That workflow or version no longer exists.",
+        "unavailable": "Version history is temporarily unavailable.",
+        "generic": "The version request failed. Try again."
+      }
+    },
     "title": "Workflows",
     "create": "Create Workflow",
     "edit": "Edit Workflow",

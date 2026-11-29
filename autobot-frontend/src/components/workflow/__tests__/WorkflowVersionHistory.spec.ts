@@ -1,0 +1,105 @@
+// Copyright 2025-2026 mrveiss
+// SPDX-License-Identifier: Apache-2.0
+// AutoBot - AI-Powered Automation Platform
+// Author: mrveiss
+/** #20711: the version panel lists versions, diffs two and restores behind a confirmation. */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createI18n } from 'vue-i18n'
+import { HttpError } from '@autobot/ui'
+import en from '@/i18n/locales/en.json'
+
+const { mockCall, confirm } = vi.hoisted(() => ({ mockCall: vi.fn(), confirm: vi.fn() }))
+vi.mock('@/utils/ApiClient', () => ({ default: { call: mockCall } }))
+vi.mock('@/utils/debugUtils', () => ({
+  createLogger: () => ({ debug: vi.fn(), error: vi.fn(), warn: vi.fn(), info: vi.fn() }),
+}))
+vi.mock('@/composables/useConfirmDialog', () => ({ useConfirmDialog: () => ({ confirm }) }))
+
+import WorkflowVersionHistory from '../WorkflowVersionHistory.vue'
+
+const i18n = createI18n({ legacy: false, locale: 'en', fallbackLocale: 'en', messages: { en } })
+const LIST = {
+  total: 2,
+  versions: [
+    { workflow_id: 'wf1', version: 2, created_at: '2026-01-02T00:00:00Z', notes: 'restored from version 1' },
+    { workflow_id: 'wf1', version: 1, created_at: '2026-01-01T00:00:00Z', notes: '' },
+  ],
+}
+
+async function mountPanel() {
+  const w = mount(WorkflowVersionHistory, {
+    props: { workflows: [{ workflow_id: 'wf1', name: 'Deploy' }] },
+    global: { plugins: [i18n] },
+  })
+  await w.find('select').setValue('wf1')
+  await flushPromises()
+  return w
+}
+
+describe('WorkflowVersionHistory', () => {
+  beforeEach(() => {
+    mockCall.mockReset()
+    confirm.mockReset()
+  })
+
+  it('lists the versions of the chosen workflow', async () => {
+    mockCall.mockResolvedValue(LIST)
+    const w = await mountPanel()
+    expect(w.findAll('.vh-row')).toHaveLength(2)
+    expect(w.text()).toContain('Version 2')
+    expect(w.text()).toContain('restored from version 1')
+  })
+
+  it('diffs the two picked versions, older first', async () => {
+    mockCall.mockResolvedValueOnce(LIST).mockResolvedValueOnce({
+      from_version: 1,
+      to_version: 2,
+      added: [{ description: 'new step' }],
+      removed: [],
+      modified: [],
+      changed_fields: { name: { from: 'a', to: 'b' } },
+    })
+    const w = await mountPanel()
+    const boxes = w.findAll('input[type="checkbox"]')
+    await boxes[0].setValue(true)
+    await boxes[1].setValue(true)
+    await w.findAll('button').find((b) => b.text() === 'Compare selected')!.trigger('click')
+    await flushPromises()
+    expect(mockCall).toHaveBeenLastCalledWith(
+      'get',
+      '/api/workflow-automation/workflow_versions/{workflow_id}/diff',
+      { path: { workflow_id: 'wf1' }, query: { from_version: 1, to_version: 2 } },
+    )
+    expect(w.find('[data-test="added"]').text()).toContain('new step')
+    expect(w.find('[data-test="changed-fields"]').text()).toContain('name')
+  })
+
+  it('restores only after confirmation and reloads the list', async () => {
+    mockCall.mockResolvedValue(LIST)
+    confirm.mockResolvedValue(false)
+    const w = await mountPanel()
+    const restore = () => w.findAll('button').find((b) => b.text() === 'Restore')!.trigger('click')
+    await restore()
+    await flushPromises()
+    expect(mockCall).toHaveBeenCalledTimes(1)
+
+    confirm.mockResolvedValue(true)
+    mockCall.mockResolvedValueOnce({ new_version: 3, restored_from: 2 }).mockResolvedValue(LIST)
+    await restore()
+    await flushPromises()
+    expect(mockCall.mock.calls[1][0]).toBe('post')
+    expect(w.emitted('restored')?.[0]).toEqual([{ workflowId: 'wf1', version: 3 }])
+  })
+
+  it('shows the translated message for a 409 on a running workflow', async () => {
+    mockCall.mockResolvedValueOnce(LIST).mockRejectedValueOnce(
+      HttpError.withDetail(409, 'Conflict', 'workflow wf1 run is running; a restore needs an unstarted workflow'),
+    )
+    confirm.mockResolvedValue(true)
+    const w = await mountPanel()
+    await w.findAll('button').find((b) => b.text() === 'Restore')!.trigger('click')
+    await flushPromises()
+    expect(w.find('[role="alert"]').text()).toBe(en.workflow.versions.errors.running)
+  })
+})

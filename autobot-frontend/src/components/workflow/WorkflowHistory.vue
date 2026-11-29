@@ -64,6 +64,9 @@
       <span>{{ $t('workflow.history.pageOf', { current: currentPage, total: totalPages }) }}</span>
       <button :disabled="currentPage === totalPages" @click="currentPage++" :aria-label="$t('common.next')"><Icon name="chevron-right" /></button>
     </div>
+
+    <!-- Issue #20711: saved versions of any listed workflow -->
+    <WorkflowVersionHistory :workflows="versionPickerWorkflows" />
   </div>
 </template>
 
@@ -75,6 +78,7 @@ import { ref, computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { formatDuration, createDateFormatter } from '@/utils/formatHelpers';
 import type { ActiveWorkflow } from '@/composables/useWorkflowBuilder';
+import WorkflowVersionHistory from '@/components/workflow/WorkflowVersionHistory.vue';
 
 const props = defineProps<{
   workflows: ActiveWorkflow[];
@@ -103,6 +107,15 @@ const allHistoryWorkflows = computed(() => {
     if (wf.completed_at || wf.is_cancelled) {
       map.set(wf.workflow_id, wf);
     }
+  }
+  return [...map.values()];
+});
+
+/** Every known workflow (active and persisted, unstarted ones included), for the version panel. */
+const versionPickerWorkflows = computed(() => {
+  const map = new Map<string, ActiveWorkflow>();
+  for (const wf of [...(props.completedWorkflows ?? []), ...props.workflows]) {
+    map.set(wf.workflow_id, wf);
   }
   return [...map.values()];
 });
