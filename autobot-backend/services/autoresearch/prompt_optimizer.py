@@ -31,6 +31,7 @@ from typing import Any, Callable, Coroutine, Dict, List
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_mixin import AsyncRedisClientMixin
 from constants.ttl_constants import TTL_7_DAYS
+from llm_shared.response_failure import response_failed
 
 from .archive import Archive
 from .config import AutoResearchConfig
@@ -470,6 +471,8 @@ class PromptOptimizer(AsyncRedisClientMixin):
                 temperature=0.9,
                 max_tokens=2000,
             )
+            if response_failed(response, what="PromptOptimizer mutation"):
+                return [base_prompt]
             variants = json.loads(response.content)
             if isinstance(variants, list):
                 return [str(v) for v in variants[:n]]

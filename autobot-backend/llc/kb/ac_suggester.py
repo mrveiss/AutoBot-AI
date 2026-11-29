@@ -19,6 +19,8 @@ import logging
 import os
 from typing import Any, Dict, List, Optional
 
+from llm_shared.response_failure import response_failed
+
 from .collections import company_collection, kb_chroma_client, project_collection
 
 logger = logging.getLogger(__name__)
@@ -193,6 +195,8 @@ class AcSuggester:
                 ],
                 llm_type=LLMType.RAG,
             )
+            if response_failed(response, what="AcSuggester"):
+                return []
             return _parse_bullet_list((response.content or "").strip())
         except Exception:
             logger.exception("LLM call failed in AcSuggester — returning empty suggestions")

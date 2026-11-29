@@ -23,6 +23,7 @@ from enum import Enum
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from llm_shared.response_failure import response_failed
 from llm_shared.types import LLMType
 
 logger = get_logger(__name__)
@@ -342,6 +343,8 @@ async def _llm_evaluate(
             timeout=timeout,
         )
         elapsed = (time.monotonic() - start) * 1000
+        if response_failed(response, what="Context sufficiency check"):
+            return None
         return _parse_llm_verdict(response.content, elapsed)
 
     except asyncio.TimeoutError:
