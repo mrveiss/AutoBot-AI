@@ -322,13 +322,17 @@ class CommandExecutor:
             self._closing.discard(session_id)
             self._exec_locks.pop(session_id, None)
 
-    async def _acquire_exec_lock(self, session: AgentTerminalSession) -> asyncio.Lock | None:
-        """Take the session's lock, waiting at most one command timeout; None when it stayed busy (#20249)."""
+    def _session_closed(self, session_id: str, lock: asyncio.Lock) -> bool:
+        """True once close forgot this lock (the forget can run before a queued waiter wakes) (#20249)."""
+        return session_id in self._closing or self._exec_locks.get(session_id) is not lock
+
+    async def _acquire_exec_lock(self, session: AgentTerminalSession, wait: float) -> asyncio.Lock | None:
+        """Take the session's lock, waiting at most ``wait`` seconds; None when it stayed busy (#20249)."""
         lock = self._exec_lock(session.session_id)
         if lock.locked():
             logger.info("waiting for session lock: %s", session.session_id)
         try:
-            await asyncio.wait_for(lock.acquire(), AGENT_COMMAND_TIMEOUT_S)
+            await asyncio.wait_for(lock.acquire(), wait)
         except asyncio.TimeoutError:
             return None
         return lock
@@ -343,9 +347,12 @@ class CommandExecutor:
         (the #16947 busy signal, the #17273 cancel target) is set only once the lock is held, so it always names the
         running command, never a waiter. The lock is per process: a PTY is owned by one process.
         """
-        lock = await self._acquire_exec_lock(session)
+        lock = await self._acquire_exec_lock(session, max(AGENT_COMMAND_TIMEOUT_S, timeout or 0))
         if lock is None:
             return self._build_pty_error_result("session busy: another command is running")
+        if self._session_closed(session.session_id, lock):
+            lock.release()
+            return self._build_pty_error_result("session closed: the command was not run")
         task = asyncio.ensure_future(self._execute_in_pty_locked(session, command, timeout))
         session.running_command_task = task
         try:
