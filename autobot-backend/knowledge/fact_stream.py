@@ -29,16 +29,18 @@ FACT_SCAN_BATCH_SIZE: int = env_int("AUTOBOT_FACT_SCAN_BATCH_SIZE", 200)
 FactProcessor = Callable[[Any, Any, "str | None"], "Dict[str, Any] | None"]
 
 
-def retention_exemption_rules() -> "tuple[str, str]":
-    """``(memory category, connector source_type)`` the retention exemption keys on.
+def retention_exemption_rules() -> str:
+    """The Claude-memory ``category`` the retention exemption keys on.
 
     The importer module is imported lazily (it pulls the PII pipeline). If that import fails the error is logged at
     WARNING once per process and RE-RAISED: silently treating "memory" as "not memory" would let retention delete
     Claude-memory facts the owner wants kept, so the retention task aborts its run on this error instead.
+    The connectors-package import returns nothing (connector facts are classified by ``document_origin``) but
+    still gates loading: if it fails the rules count as unloadable.
     """
     try:
         from knowledge.claude_memory_importer import CATEGORY
-        from knowledge.connectors.base import CONNECTOR_SOURCE_TYPE
+        import knowledge.connectors.base  # noqa: F401  (load gate only)
     except ImportError:
         log_once(
             logger,
@@ -49,7 +51,7 @@ def retention_exemption_rules() -> "tuple[str, str]":
         )
         raise
     reset_log_once(logger, _EXEMPTION_LOG_KEY)  # a later outage logs again
-    return CATEGORY, CONNECTOR_SOURCE_TYPE
+    return CATEGORY
 
 
 def is_retention_exempt(raw_metadata: Any) -> bool:
@@ -58,14 +60,14 @@ def is_retention_exempt(raw_metadata: Any) -> bool:
     Claude-memory facts and connector-synced facts are exempt. Read from ``metadata``, not the id: ids come from
     several builders (``claude_code_memory:<owner>:<slug>``, ``<type>:<connector>:file:<id>``, ``ext:``/``stream:``
     and a connector's own source ids), but every connector write goes through ``_ingest_content``, which stamps
-    ``source_type`` (``CONNECTOR_SOURCE_TYPE``), and the importer stamps ``category`` (``CATEGORY``). That covers
+    its connector origin (read via ``document_origin``), and the importer stamps ``category`` (``CATEGORY``). That covers
     ``ext:`` and ``stream:`` facts too, since the external adapter ingests through the same path. One predicate for
     the retention task and the admin count, so the count excludes exactly what retention keeps.
 
     Fail-safe direction: if the rules cannot be loaded (:func:`retention_exemption_rules`) this raises
     ``ImportError`` rather than answering "not exempt" -- an unloadable memory rule must never become a deletion.
     """
-    category, _connector_source_type = retention_exemption_rules()
+    category = retention_exemption_rules()
 
     if isinstance(raw_metadata, (bytes, str)):
         try:
