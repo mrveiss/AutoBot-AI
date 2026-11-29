@@ -20,7 +20,7 @@ from pathlib import Path
 
 import guard_subjects as gs
 
-from autobot_shared.logging_manager import get_logger
+from autobot_shared.logging_manager import get_logger, setup_logging
 from autobot_shared.paths import scrubbed_git_env
 
 logger = get_logger(__name__)
@@ -121,6 +121,7 @@ def guard_plan_summary(plan: dict) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    setup_logging()  # script startup: file logging on (#20894)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", default=".")
     parser.add_argument("--base", default="")
