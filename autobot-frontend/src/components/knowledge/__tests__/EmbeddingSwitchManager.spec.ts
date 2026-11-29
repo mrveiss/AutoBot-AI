@@ -154,4 +154,17 @@ describe('EmbeddingSwitchManager', () => {
     await flushPromises()
     expect(wrapper.find('[data-testid="switch-poll-error"]').exists()).toBe(false)
   })
+
+  it('drops the poll warning when a cancel takes the switch terminal', async () => {
+    const wrapper = await mountView(status('building'))
+    const poll = mocks.poller.mock.calls[0][0].fn as () => Promise<void>
+    mocks.call.mockRejectedValueOnce(new Error('network down'))
+    await expect(poll()).rejects.toThrow('network down')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="switch-poll-error"]').exists()).toBe(true)
+    route(status('cancelled'))
+    await buttonByKey(wrapper, 'knowledge.embeddingSwitch.cancel')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="switch-poll-error"]').exists()).toBe(false)
+  })
 })
