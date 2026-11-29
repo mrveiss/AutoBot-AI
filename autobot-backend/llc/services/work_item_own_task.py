@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any, Dict, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -117,6 +117,19 @@ def stamp_status(item: LLCWorkItem, new_status: WorkItemStatus, now: datetime, *
         item.checkout_locked_at = None
     elif new_status == WorkItemStatus.CANCELLED:
         item.cancelled_at = now
+
+
+STATUS_TIMES = ("started_at", "completed_at", "cancelled_at")
+
+
+def restore_status(
+    item: LLCWorkItem, status: WorkItemStatus, now: datetime, exported: Optional[Dict[str, datetime]] = None
+) -> None:
+    """Record a restored (imported) item at *status*: stamped as a move would, then the exported times win (#21345)."""
+    stamp_status(item, status, now)
+    for name in STATUS_TIMES:
+        if exported and exported.get(name) is not None:
+            setattr(item, name, exported[name])
 
 
 def other_checkout_holder(item: LLCWorkItem, agent_id: str) -> Optional[str]:

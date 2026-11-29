@@ -12,6 +12,7 @@ cannot be created is reported with a reason code rather than dropped.
 """
 
 import uuid
+from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Set, Tuple
 
 import sqlalchemy as sa
@@ -21,6 +22,7 @@ from llc.models.enums import WorkItemStatus
 from llc.models.membership import LLCCompanyMembership
 from llc.models.sprint import LLCProject
 from llc.services.work_item_hierarchy import HierarchyViolation
+from llc.services.work_item_own_task import STATUS_TIMES
 
 # Reason codes in ``skipped_work_items``; the UI maps each to a translated message.
 REASON_NO_PROJECT = "no_project"
@@ -33,6 +35,7 @@ REASON_HIERARCHY = "hierarchy_violation"
 REASON_STATUS_INVALID = "status_invalid"
 REASON_ASSIGNEE_AGENT_NOT_IMPORTED = "assignee_agent_not_imported"
 REASON_ASSIGNEE_USER_NOT_MEMBER = "assignee_user_not_member"
+REASON_TIMESTAMP_INVALID = "timestamp_invalid"
 
 KIND_SNAPSHOT = "snapshot"  # ``PortabilityService.export_snapshot``: the whole company
 KIND_LIBRARY = "library"  # a library or built-in template: every item is part of it
@@ -52,6 +55,7 @@ _REASON_TEXT = {
     REASON_STATUS_INVALID: "its status is not a work item status",
     REASON_ASSIGNEE_AGENT_NOT_IMPORTED: "its assignee agent was not imported",
     REASON_ASSIGNEE_USER_NOT_MEMBER: "its assignee is not a member of the target company",
+    REASON_TIMESTAMP_INVALID: "its lifecycle timestamp is not a date and time",
 }
 
 # Import-time lookups for the values a work item carries besides its own columns (#21345):
@@ -97,8 +101,18 @@ def _user_of(value: Any, restore: RestoreMap) -> Tuple[Optional[str], Optional[s
     return (str(value), None) if str(value) in restore["users"] else (None, REASON_ASSIGNEE_USER_NOT_MEMBER)
 
 
+def _moment_of(value: Any, _restore: RestoreMap) -> Tuple[Optional[datetime], Optional[str]]:
+    """(aware datetime, reason): an exported ISO timestamp; one without an offset is read as UTC."""
+    try:
+        moment = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None, REASON_TIMESTAMP_INVALID
+    return (moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)), None
+
+
 _RESTORED_FIELDS = (
     ("status", _status_of),
+    *((name, _moment_of) for name in STATUS_TIMES),
     ("assignee_agent_id", _agent_of),
     ("assignee_user_id", _user_of),
 )
@@ -284,6 +298,7 @@ async def create_work_item(
         description=item.get("description"),
         priority=WorkItemPriority(item.get("priority", "medium")),
         status=WorkItemStatus(item["status"]) if item.get("status") else None,
+        status_times={n: item[n] for n in STATUS_TIMES if item.get(n)},
         assignee_agent_id=item.get("assignee_agent_id"),
         assignee_user_id=item.get("assignee_user_id"),
         labels=item.get("labels", []),

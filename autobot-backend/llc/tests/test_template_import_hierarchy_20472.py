@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import AsyncIterator
 
@@ -16,12 +17,20 @@ import pytest_asyncio
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from llc.models.enums import WorkItemType as T
+from llc.models.enums import MembershipRole, WorkItemType as T
+from llc.models.membership import LLCCompanyMembership
 from llc.models.sprint import LLCProject
 from llc.models.work_item import LLCWorkItem
 from llc.services.work_item_hierarchy import ALLOWED_PARENT_TYPES
-from llc.services.work_item_import import KIND_LIBRARY, import_template_work, import_work_items, select_items
+from llc.services.work_item_import import (
+    KIND_LIBRARY,
+    build_restore_map,
+    import_template_work,
+    import_work_items,
+    select_items,
+)
 from llc.tests import _e2e_harness as harness
+from models.agent_org import AgentOrgNode
 
 pytestmark = pytest.mark.asyncio
 
@@ -237,7 +246,8 @@ async def test_a_snapshot_item_without_status_or_assignees_imports_as_before() -
 
 
 async def test_a_restored_status_lands_on_the_row(session) -> None:
-    template = {"projects": [{"id": "p1", "name": "P"}], "work_items": [{**_item("a", "Done", "epic"), "status": "done"}]}
+    done = {**_item("a", "Done", "epic"), "status": "done"}
+    template = {"projects": [{"id": "p1", "name": "P"}], "work_items": [done]}
     _, _, skipped_items = await _run(session, template)
     assert skipped_items == [] and (await _rows(session))["Done"].status == "done"
 
@@ -247,3 +257,93 @@ async def test_an_item_naming_a_project_in_a_template_without_projects_lands_in_
     created, _, skipped_items = await _run(session, template)
     assert skipped_items == [] and len(created["projects"]) == 1 and len(created["work_items"]) == 1
     assert (await _rows(session))["Named"].project_id == uuid.UUID(created["projects"][0])
+
+
+_EXPORTED = "2026-03-04T05:06:07+00:00"
+_EXPORTED_AT = datetime(2026, 3, 4, 5, 6, 7, tzinfo=timezone.utc)
+
+
+def _stamped(row, name):  # noqa: ANN001, ANN202
+    """The column as an aware UTC datetime (SQLite hands it back naive)."""
+    value = getattr(row, name)
+    return value if value is None or value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+async def _import_one(session, status, **times) -> LLCWorkItem:  # noqa: ANN003
+    item = {**_item("a", "Item", "epic"), "status": status, **times}
+    await _run(session, {"projects": [{"id": "p1", "name": "P"}], "work_items": [item]})
+    return (await _rows(session))["Item"]
+
+
+@pytest.mark.parametrize(
+    ("status", "name"), [("done", "completed_at"), ("in_progress", "started_at"), ("cancelled", "cancelled_at")]
+)
+async def test_a_restored_status_keeps_its_exported_timestamp(session, status, name) -> None:
+    row = await _import_one(session, status, **{name: _EXPORTED})
+    assert _stamped(row, name) == _EXPORTED_AT
+
+
+@pytest.mark.parametrize(
+    ("status", "name"), [("done", "completed_at"), ("in_progress", "started_at"), ("cancelled", "cancelled_at")]
+)
+async def test_a_restored_status_without_an_exported_timestamp_is_stamped_at_import(session, status, name) -> None:
+    before = datetime.now(timezone.utc)
+    row = await _import_one(session, status)
+    stamp = _stamped(row, name)
+    assert stamp is not None and before <= stamp <= datetime.now(timezone.utc)
+    others = {"completed_at", "started_at", "cancelled_at"} - {name}
+    assert all(getattr(row, other) is None for other in others)
+
+
+async def test_an_unparseable_exported_timestamp_is_reported_and_the_item_is_stamped_instead(session) -> None:
+    template = {
+        "projects": [{"id": "p1", "name": "P"}],
+        "work_items": [{**_item("a", "Item", "epic"), "status": "done", "completed_at": "yesterday"}],
+    }
+    _, _, skipped_items = await _run(session, template)
+    assert [(s["field"], s["reason"]) for s in skipped_items] == [("completed_at", "timestamp_invalid")]
+    assert _stamped((await _rows(session))["Item"], "completed_at") is not None
+
+
+async def test_build_restore_map_maps_agent_nodes_and_keeps_only_member_users(session) -> None:
+    company, member, outsider = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    node = uuid.uuid4()
+    session.add(AgentOrgNode(id=node, agent_id="landed-slug", name="A", company_id=company))
+    session.add(
+        LLCCompanyMembership(
+            id=uuid.uuid4(),
+            company_id=company,
+            user_id=member,
+            role=MembershipRole.MEMBER,
+            created_at=datetime.now(timezone.utc),
+        )
+    )
+    await session.flush()
+    template = {
+        "export_kind": KIND_LIBRARY,
+        "agents": [{"agent_id": "src", "node_id": "old-node"}, {"agent_id": "skipped", "node_id": "other-node"}],
+        "work_items": [{"assignee_user_id": str(member)}, {"assignee_user_id": str(outsider)}],
+    }
+    restore = await build_restore_map(session, template, company, {"src": "landed-slug"})
+    assert restore == {"agents": {"old-node": str(node)}, "users": {str(member)}}
+
+
+async def test_an_assignee_user_who_is_not_a_member_and_an_agent_not_landed_are_skipped_in_the_db(session) -> None:
+    company, outsider = uuid.uuid4(), uuid.uuid4()
+    session.add(AgentOrgNode(id=uuid.uuid4(), agent_id="landed-slug", name="A", company_id=company))
+    await session.flush()
+    template = {
+        "export_kind": KIND_LIBRARY,
+        "projects": [{"id": "p1", "name": "P"}],
+        "agents": [{"agent_id": "src", "node_id": "old-node"}],
+        "work_items": [
+            {**_item("a", "Mine", "epic"), "assignee_user_id": str(outsider), "assignee_agent_id": str(uuid.uuid4())}
+        ],
+    }
+    created = {"projects": [], "work_items": []}
+    skipped_items = await import_template_work(
+        session, template, company, created, {"work_items": []}, [], landed_agents={"src": "landed-slug"}
+    )
+    assert sorted(s["reason"] for s in skipped_items) == ["assignee_agent_not_imported", "assignee_user_not_member"]
+    row = (await _rows(session))["Mine"]
+    assert row.assignee_user_id is None and row.assignee_agent_id is None

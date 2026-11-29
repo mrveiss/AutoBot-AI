@@ -19,6 +19,7 @@ from llc.models.routine import LLCRoutine
 from llc.models.secret import LLCSecret
 from llc.models.sprint import LLCPortfolio, LLCProject, LLCSprint
 from llc.models.work_item import LLCWorkItem
+from llc.services.work_item_own_task import STATUS_TIMES
 from llc.services.portability_ceo import CEO_EXPORT_KEY, exported_ceo_agent_id
 from llc.services.portability_export_names import export_masks
 
@@ -58,6 +59,7 @@ def _work_item_dict(item: LLCWorkItem) -> Dict[str, Any]:
         "assignee_agent_id": str(item.assignee_agent_id) if item.assignee_agent_id else None,
         "assignee_user_id": str(item.assignee_user_id) if item.assignee_user_id else None,
         "created_at": item.created_at.isoformat() if item.created_at else None,
+        **{n: getattr(item, n).isoformat() if getattr(item, n) else None for n in STATUS_TIMES},
     }
 
 

@@ -75,6 +75,7 @@ from .work_item_own_task import (
     refuse_past_reviewer,
     refuse_release,
     release_checkout,
+    restore_status,
     stamp_agent_checkout,
     stamp_and_release,
 )
@@ -221,8 +222,9 @@ class WorkItemService(LLCServiceBase):
         requires_approval_before: Optional[List[str]] = None,
         wake_agents: bool = True,
         status: Optional[WorkItemStatus] = None,
+        status_times: Optional[Dict[str, datetime]] = None,
     ) -> LLCWorkItem:
-        """``status`` is for a restore (an import records an item as it was); None keeps the column default."""
+        """``status`` (+ its exported ``status_times``) is for a restore: an import records an item as it was."""
         project_id, parent = await validate_create(session, self.get, company_id, type, parent_id, project_id)
         # GH#6469: inherit goal_id from parent when not explicitly provided
         resolved_goal_id: Optional[uuid.UUID] = uuid.UUID(goal_id) if goal_id else None
@@ -258,8 +260,9 @@ class WorkItemService(LLCServiceBase):
             created_by_user_id=uuid.UUID(created_by_user_id) if created_by_user_id else None,
             labels=labels or [],
             requires_approval_before=_validated_approval_categories(requires_approval_before),
-            **({"status": status} if status else {}),
         )
+        if status:
+            restore_status(item, status, datetime.now(timezone.utc), status_times)
         session.add(item)
         if wake_agents:  # an import passes False (#20472): it records work, it assigns none
             await wake_for_item_changes(session, item)  # #19582: before the flush clears the history
