@@ -45,8 +45,7 @@ STEP_NAME = "Dump diagnostics for unhealthy containers on failure"
 # banlist -- there is no such lint here, but keeping the mock data-driven
 # (service list + status/health come from env, not literals in this file)
 # avoids coupling the test to any future ban on repeating infra names.
-_DOCKER_MOCK = textwrap.dedent(
-    """\
+_DOCKER_MOCK = textwrap.dedent("""\
     #!/usr/bin/env bash
     if [ "$1" = "compose" ]; then
       shift
@@ -99,8 +98,7 @@ _DOCKER_MOCK = textwrap.dedent(
       exit 0
     fi
     exit 0
-    """
-)
+    """)
 
 
 def _postmortem_script() -> str:
@@ -111,8 +109,7 @@ def _postmortem_script() -> str:
         if step.get("name") == STEP_NAME:
             return step["run"]
     raise AssertionError(
-        f"no step named {STEP_NAME!r} in {WORKFLOW} -- it was renamed or removed, "
-        "update STEP_NAME to match"
+        f"no step named {STEP_NAME!r} in {WORKFLOW} -- it was renamed or removed, " "update STEP_NAME to match"
     )
 
 
@@ -185,8 +182,7 @@ def test_names_the_actual_failing_container_not_slm(bash, postmortem_script, moc
     # the pre-fix script too (it never emitted `::group::` markers at all),
     # so pin the exact count: exactly one group, for autobot-backend only.
     assert out.count("::group::") == 1, (
-        f"expected exactly one diagnostics group (autobot-backend), got "
-        f"{out.count('::group::')}:\n{out}"
+        f"expected exactly one diagnostics group (autobot-backend), got " f"{out.count('::group::')}:\n{out}"
     )
     assert "::group::autobot-slm diagnostics" not in out, (
         "post-mortem dumped the healthy autobot-slm instead of (or as well as) "
@@ -218,8 +214,7 @@ def test_names_every_unhealthy_container_when_several_fail(bash, postmortem_scri
     # Exactly the two unhealthy ones -- not the healthy autobot-slm, and not
     # a count that would also match a "dump everything" fallback.
     assert out.count("::group::") == 2, (
-        f"expected exactly two diagnostics groups (backend, frontend), got "
-        f"{out.count('::group::')}:\n{out}"
+        f"expected exactly two diagnostics groups (backend, frontend), got " f"{out.count('::group::')}:\n{out}"
     )
     assert "::group::autobot-slm diagnostics" not in out
 

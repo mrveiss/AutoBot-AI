@@ -61,14 +61,20 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from github_api import TRUSTED_ASSOCIATIONS, build_api  # noqa: E402
+from github_api import build_api  # noqa: E402
 from issue_api import IssueApiError, IssueClient, ensure_label, list_issues, load_upsert  # noqa: E402
-
-from autobot_shared.html_comments import HTML_COMMENT_FLAGS, HTML_COMMENT_PATTERN  # noqa: E402
+from landing_evidence import (  # noqa: E402, F401  -- re-exported: the public surface stays on landing_notes
+    EVIDENCE_LABEL,
+    has_evidence_label,
+    has_evidence_table,
+    is_bot,
+    is_trusted_evidence,
+    should_clear_label,
+    strip_code_and_comments,
+)
 
 logger = logging.getLogger(__name__)
 
-EVIDENCE_LABEL = "needs-ac-evidence"
 EVIDENCE_LABEL_COLOR = "d93f0b"
 EVIDENCE_LABEL_DESCRIPTION = "Closed by a merge keyword; awaits an AC evidence table comment (#19520)"
 TRAIN_PREFIX = "train-"
@@ -96,13 +102,7 @@ _REFS_RE = re.compile(
     r"(?<![\w-])refs?:?\s+((?:[\w.-]+/[\w.-]+)?#\d+(?:(?:\s*,\s*|\s+)(?:and\s+)?(?:[\w.-]+/[\w.-]+)?#\d+)*)", re.I
 )
 _TARGET_RE = re.compile(_TARGET)
-_CODE_AND_COMMENTS_RE = re.compile(HTML_COMMENT_PATTERN + r"|```.*?```|~~~.*?~~~|`[^`\n]*`", HTML_COMMENT_FLAGS)
 _TABLE_MEMBER_RE = re.compile(r"^\s*\|\s*#(\d+)\s*\|", re.M)
-
-
-def strip_code_and_comments(body: str) -> str:
-    """Remove HTML comments and code: GitHub links no keyword inside them."""
-    return _CODE_AND_COMMENTS_RE.sub(" ", body or "")
 
 
 def _same_repo(qualifier: Optional[str], repo: str) -> bool:
@@ -224,58 +224,6 @@ def has_note(comments: Iterable[Dict[str, Any]], marker: str) -> bool:
 
 def needs_evidence_label(issue: Dict[str, Any], closing: bool) -> bool:
     return closing and issue.get("state") == "closed"
-
-
-def is_bot(user: Optional[Dict[str, Any]]) -> bool:
-    user = user or {}
-    return user.get("type") == "Bot" or str(user.get("login", "")).endswith("[bot]")
-
-
-_AC_HEADER_RE = re.compile(r"^(?:acs?|ac\s*#|acceptance\s+criteri(?:on|a))$", re.I)
-_EVIDENCE_HEADER_RE = re.compile(r"^evidence\b", re.I)
-_DELIMITER_CELL_RE = re.compile(r"^:?-{3,}:?$")
-
-
-def _cells(line: str) -> Optional[List[str]]:
-    stripped = line.strip()
-    if not stripped.startswith("|"):
-        return None
-    return [cell.strip() for cell in stripped.strip("|").split("|")]
-
-
-def _is_evidence_header(cells: List[str]) -> bool:
-    return any(_AC_HEADER_RE.match(c) for c in cells) and any(_EVIDENCE_HEADER_RE.match(c) for c in cells)
-
-
-def has_evidence_table(body: str) -> bool:
-    """A header with an AC cell and an Evidence cell, a delimiter row, and one body row."""
-    lines = strip_code_and_comments(body).splitlines()
-    for index in range(len(lines) - 2):
-        header, delimiter, row = (_cells(line) for line in lines[index : index + 3])
-        if header is None or delimiter is None or row is None:
-            continue
-        if all(_DELIMITER_CELL_RE.match(c) for c in delimiter) and _is_evidence_header(header):
-            return True
-    return False
-
-
-def has_evidence_label(issue: Dict[str, Any]) -> bool:
-    return EVIDENCE_LABEL in {label.get("name") for label in issue.get("labels") or []}
-
-
-def is_trusted_evidence(comment: Dict[str, Any]) -> bool:
-    """An AC evidence table from a non-bot OWNER/MEMBER/COLLABORATOR; anyone else is ignored."""
-    if is_bot(comment.get("user")) or comment.get("author_association") not in TRUSTED_ASSOCIATIONS:
-        return False
-    return has_evidence_table(comment.get("body") or "")
-
-
-def should_clear_label(event: Dict[str, Any]) -> bool:
-    """Re-checks the workflow's ``if:``: the script never trusts the gate alone."""
-    issue, comment = event.get("issue") or {}, event.get("comment") or {}
-    if issue.get("pull_request") or not has_evidence_label(issue):
-        return False
-    return is_trusted_evidence(comment)
 
 
 # ---- the thin API layer ---------------------------------------------------------------------
@@ -547,8 +495,9 @@ def landings_for_push(client: LandingClient, before: str, after: str, branch: st
     """
     shas = [after]
     if before.strip("0"):
-        compare = client.call("GET", f"/repos/{client.repo}/compare/{before}...{after}")
-        shas = [c["sha"] for c in compare["commits"]] or [after]
+        shas = [
+            c["sha"] for c in client.call("GET", f"/repos/{client.repo}/compare/{before}...{after}")["commits"]
+        ] or [after]
     found: Dict[int, Landing] = {}
     for sha in shas:
         for pr in client.try_get(f"/repos/{client.repo}/commits/{sha}/pulls") or []:
