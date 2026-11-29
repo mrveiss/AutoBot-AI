@@ -83,6 +83,7 @@ from autobot_shared import (  # noqa: E402,F401
     env_registry_rag,
     env_registry_rate_limit,
     env_registry_security,
+    env_registry_self_model,
     env_registry_slm,
     env_registry_slm_client,
     env_registry_slm_health,
@@ -92,6 +93,7 @@ from autobot_shared import (  # noqa: E402,F401
     env_registry_tls,
     env_registry_transcriber,
     env_registry_vnc,
+    env_registry_voice,
     env_registry_worker_loop,
 )
 
@@ -330,8 +332,8 @@ register_env_var(
     EnvVarSpec(
         name="AUTOBOT_OTEL_SERVICE_VERSION",
         type=str,
-        default="1.5.0",
-        description="Service version tag attached to all OTel spans.",
+        default="",
+        description="Service version tag attached to all OTel spans; unset omits `service.version` (#17821).",
         component="otel",
     )
 )
@@ -342,8 +344,8 @@ register_env_var(
     EnvVarSpec(
         name="AUTOBOT_PROMETHEUS_URL",
         type=str,
-        default="http://10.0.0.4:9090",
-        description="Base URL of the Prometheus metrics server.",
+        default="",
+        description="Base URL of the Prometheus metrics server (unset: the SSOT monitoring node).",
         component="monitoring",
     )
 )
@@ -436,62 +438,7 @@ register_env_var(
 )
 
 # --- tls, network: env_registry_tls.py (#18765; one line to make room for the mesh sibling import) ---
-# --- voice / speech-to-text -------------------------------------------------
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_STT_SILENCE_RMS_THRESHOLD",
-        type=float,
-        default=0.005,
-        description=(
-            "Audio RMS below which the waveform is treated as silence, so any STT "
-            "transcript over it is a hallucination rather than a user turn (#13104)."
-        ),
-        component="voice",
-        range=(0.0, 1.0),
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_STT_NO_SPEECH_PROB_THRESHOLD",
-        type=float,
-        default=0.8,
-        description=(
-            "Decoder no-speech probability at or above which an STT transcript is "
-            "discarded as a silence hallucination (#13104)."
-        ),
-        component="voice",
-        range=(0.0, 1.0),
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_MULTIMODAL_VOICE_CONFIDENCE_THRESHOLD",
-        type=float,
-        default=0.7,
-        description=(
-            "Fallback confidence threshold for VoiceProcessor when the multimodal.voice "
-            "config section omits it (#13207)."
-        ),
-        component="voice",
-        range=(0.0, 1.0),
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_MULTIMODAL_VOICE_PROCESSING_TIMEOUT",
-        type=int,
-        default=30,
-        description=(
-            "Fallback processing timeout in seconds for VoiceProcessor when the "
-            "multimodal.voice config section omits it (#13207)."
-        ),
-        component="voice",
-    )
-)
+# --- voice / speech-to-text: env_registry_voice.py (#22280) ---
 
 # --- provider OAuth / device-code flow (#14223) ------------------------------
 
@@ -1037,8 +984,8 @@ register_env_var(
     EnvVarSpec(
         name="AUTOBOT_BACKEND_URL",
         type=str,
-        default="http://10.255.255.254:8001",
-        description="Full base URL of the AutoBot backend service (overrides HOST+PORT).",
+        default="",
+        description="Full base URL of the AutoBot backend service (overrides HOST+PORT; unset: built from those two).",
         component="backend",
     )
 )

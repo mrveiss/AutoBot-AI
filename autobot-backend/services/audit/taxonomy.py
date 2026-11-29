@@ -111,6 +111,9 @@ class AuditAction(str, Enum):
     CONFIG_UPDATE = "config.update"  # #18716: was config.change; the writers and the dashboard say update
     ADMIN_ACTION = "admin.action"
     VERIFIER_DEGRADED = "verifier.degraded"  # #21844: an action ran with no verifier reading
+    CHAT_INVALID_TOOL_CALLS_ABORT = (
+        "chat.invalid_tool_calls_abort"  # #22249: a turn stopped after repeated invalid tool calls
+    )
     RUN_JWT_MINT = "run_jwt.mint"
     RUN_JWT_REVOKE = "run_jwt.revoke"
     RUN_JWT_REFRESH = "run_jwt.refresh"
@@ -166,6 +169,10 @@ class AuditAction(str, Enum):
     CONVERSATION_FILE_CLEANUP = "conversation_file.cleanup"
     CONVERSATION_FILE_CLEANUP_RESET = "conversation_file.cleanup_reset"
     CODE_SOURCE_RUN_RECORD_CLEANUP = "code_source.run_record_cleanup"  # #21417: approved run-record removal
+    WORKFLOW_GRANT_REMAP_PROPOSED = (
+        "workflow.grant_remap_proposed"  # #22180: username-keyed grants proposed for a rewrite
+    )
+    WORKFLOW_GRANT_REMAP = "workflow.grant_remap"  # #22180: approved rewrite of grant subjects to user ids
     SECRET_DUPLICATE_CLEANUP = (
         "secret.duplicate_cleanup"  # nosec B105  # pragma: allowlist secret -- an action name (#17850)
     )
