@@ -29,6 +29,9 @@ from repo_tests._paths import repo_root
 
 from tools.lint._comment_syntax import code_lines, strip_block_comments
 
+# What this guard reads, declared for scoping (#22586): only the frontend trees.
+SUBJECTS = ("frontend",)
+
 _FRONTEND = repo_root() / "autobot-frontend" / "src"
 _SRC_GLOBS = ("**/*.ts", "**/*.vue", "**/*.css")
 

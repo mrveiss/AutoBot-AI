@@ -18,6 +18,9 @@ import re
 
 from repo_tests._paths import repo_root
 
+# What this guard reads, declared for scoping (#22586): only the frontend trees.
+SUBJECTS = ("frontend",)
+
 _ROOT = repo_root()
 
 #: Both locale trees in the repo: the SLM dashboard (one file today) and the main frontend

@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Report which ``repo_tests`` modules a subject-scoped run would skip (#22586, phase 1 of #22584).
+
+REPORT ONLY: it prints a job summary and writes a JSON artifact; it selects, skips and gates nothing.
+A non-pull-request run (no base), a ``ci:full`` label and any unclaimed changed path all report
+"everything runs", which is what the full suite does today.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess  # nosec B404  # git, argv list, no shell
+import sys
+from pathlib import Path
+
+import guard_subjects as gs
+
+from autobot_shared.logging_manager import get_logger
+from autobot_shared.paths import scrubbed_git_env
+
+logger = get_logger(__name__)
+
+DURATIONS_FILE = ".test_durations"
+FULL_LABEL = "ci:full"
+TEST_GLOBS = ("test_*.py", "*_test.py")
+GUARD_DIR = "repo_tests"
+SKIP_LIST_LIMIT = 50
+
+
+def changed_paths(root: Path, base: str, head: str) -> list[str]:
+    """Files the head changes against the merge base (three-dot); empty without a base."""
+    if not base or not head:
+        return []
+    out = subprocess.run(  # nosec B603 B607  # git, argv list
+        ["git", "-C", str(root), "diff", "--name-only", f"{base}...{head}"],
+        capture_output=True,
+        text=True,
+        check=True,
+        env=scrubbed_git_env(),
+    ).stdout
+    return [line for line in out.splitlines() if line]
+
+
+def guard_modules(root: Path) -> list[str]:
+    """Repo-relative paths of every ``repo_tests`` test module."""
+    found = {p for pattern in TEST_GLOBS for p in (root / GUARD_DIR).rglob(pattern)}
+    return sorted(p.relative_to(root).as_posix() for p in found)
+
+
+def declarations(root: Path, modules: list[str]) -> tuple[dict[str, tuple[str, ...]], dict[str, list[str]]]:
+    """``(accepted, rejected)``: accepted declarations by module, and the problems of each rejected one."""
+    accepted: dict[str, tuple[str, ...]] = {}
+    rejected: dict[str, list[str]] = {}
+    for module in modules:
+        source = (root / module).read_text(encoding="utf-8")
+        try:
+            declared = gs.parse_subjects(source)
+            problems = gs.declaration_problems(root, source)
+        except (gs.SubjectError, SyntaxError) as exc:
+            declared, problems = None, [str(exc)]
+        if problems:
+            rejected[module] = problems
+        elif declared is not None:
+            accepted[module] = declared
+    return accepted, rejected
+
+
+def seconds_by_module(root: Path) -> dict[str, float]:
+    """Recorded seconds per test file, from the durations file; empty when it is absent."""
+    path = root / DURATIONS_FILE
+    if not path.is_file():
+        return {}
+    totals: dict[str, float] = {}
+    for node_id, seconds in json.loads(path.read_text(encoding="utf-8")).items():
+        file = node_id.split("::", 1)[0]
+        totals[file] = totals.get(file, 0.0) + float(seconds)
+    return totals
+
+
+def build_plan(root: Path, base: str, head: str, labels: str) -> dict:
+    """The plan for one run: what is selected, and which declared modules a scoped run would leave out."""
+    changed = changed_paths(root, base, head)
+    selected, everything = gs.resolve(changed)
+    forced = FULL_LABEL in labels
+    modules = guard_modules(root)
+    accepted, rejected = declarations(root, modules)
+    would_skip = (
+        [] if (everything or forced) else sorted(m for m, s in accepted.items() if not gs.module_runs(s, selected))
+    )
+    seconds = seconds_by_module(root)
+    return {
+        "everything": everything or forced,
+        "forced_by_label": forced,
+        "changed_paths": len(changed),
+        "selected_subjects": sorted(selected),
+        "guard_modules": len(modules),
+        "declared_modules": len(accepted),
+        "rejected_declarations": rejected,
+        "would_skip": would_skip,
+        "would_skip_seconds": round(sum(seconds.get(m, 0.0) for m in would_skip), 1),
+        "total_guard_seconds": round(sum(seconds.get(m, 0.0) for m in modules), 1),
+        "skips_nothing": True,
+    }
+
+
+def summary(plan: dict) -> str:
+    """The job summary: one table of the plan and the modules a scoped run would skip."""
+    scope = "everything runs" if plan["everything"] else "scoped to " + ", ".join(plan["selected_subjects"])
+    lines = [
+        "### Guard subjects (report only, nothing is skipped)",
+        "",
+        "| fact | value |",
+        "|---|---|",
+        f"| plan | {scope} |",
+        f"| changed paths | {plan['changed_paths']} |",
+        f"| repo_tests modules / declaring a subject | {plan['guard_modules']} / {plan['declared_modules']} |",
+        f"| modules a scoped run would skip | {len(plan['would_skip'])} |",
+        f"| their recorded seconds / all repo_tests | {plan['would_skip_seconds']} / {plan['total_guard_seconds']} |",
+        f"| rejected declarations | {len(plan['rejected_declarations'])} |",
+        "",
+    ]
+    lines += [f"- `{m}`" for m in plan["would_skip"][:SKIP_LIST_LIMIT]]
+    return "\n".join(lines) + "\n"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", default=".")
+    parser.add_argument("--base", default="")
+    parser.add_argument("--head", default="")
+    parser.add_argument("--labels", default="")
+    parser.add_argument("--json-out", required=True)
+    parser.add_argument("--summary-out", default="")
+    args = parser.parse_args(argv)
+    plan = build_plan(Path(args.root).resolve(), args.base, args.head, args.labels)
+    Path(args.json_out).write_text(json.dumps(plan, indent=2, sort_keys=True), encoding="utf-8")
+    text = summary(plan)
+    if args.summary_out:
+        with open(args.summary_out, "a", encoding="utf-8") as handle:
+            handle.write(text)
+    sys.stdout.write(text)
+    logger.info("guard subjects report: %d would skip", len(plan["would_skip"]))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,240 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Guard subjects: which component a ``repo_tests`` module reads, declared by the module (#22586, #22584).
+
+A ``repo_tests`` module may declare ``SUBJECTS = ("frontend",)`` at module level. The declaration is read
+statically (AST), never imported. No declaration means *global*: the module is selected by every plan.
+
+A declaration is only as good as the module's own words, so it is accepted only when:
+
+* the module's string literals, and those of every ``repo_tests`` helper it imports (transitively), name
+  no subject tree other than the declared ones, and name every declared one (an unambiguous read);
+* neither the module nor those helpers walk the repository from its root (``rglob``, ``os.walk``,
+  ``git ls-files``, a root-level ``iterdir``): a walker reads every component by construction.
+
+KNOWN LIMIT: a path reached only through a helper outside ``repo_tests`` (``tools``, ``autobot_shared``)
+is not seen by the literal check; a tag is reviewed against that when it is added.
+
+The resolver maps changed paths to selected subjects. A path no subject root claims selects every
+subject (fail closed), as does an empty change list. This phase only REPORTS what a scoped run would skip.
+"""
+
+from __future__ import annotations
+
+import ast
+import fnmatch
+import re
+import sys
+from pathlib import Path, PurePosixPath
+
+for _entry in (str(Path(__file__).resolve().parent.parent), str(Path(__file__).resolve().parent)):
+    if _entry not in sys.path:
+        sys.path.insert(0, _entry)
+
+from preboard_guard_lane import OWN_TEST_ROOTS, SLM_ROOT  # noqa: E402
+
+#: The subjects a module may declare. Each maps to the roots whose change selects it. The backend and SLM
+#: roots are ``preboard_guard_lane``'s, so there is one copy of those lists.
+SUBJECT_ROOTS: dict[str, tuple[str, ...]] = {
+    "backend": tuple(OWN_TEST_ROOTS),
+    "slm": (SLM_ROOT,),
+    "frontend": ("autobot-frontend/src", "autobot-slm-frontend/src", "libs/autobot-ui"),
+}
+
+#: A literal naming one of these trees is a read of that subject.
+SUBJECT_NAMES: dict[str, re.Pattern[str]] = {
+    "backend": re.compile(r"autobot-backend|autobot-tts-worker|plugins/core-plugins"),
+    "slm": re.compile(r"autobot-slm-backend"),
+    "frontend": re.compile(r"autobot-frontend|autobot-slm-frontend|autobot-ui"),
+}
+
+#: Inside a subject root, a file of this name configures the build or the deployment rather than the
+#: component's code, so it is not claimed: its change selects everything.
+EVERYTHING_NAMES = ("requirements*.txt", "pyproject.toml", "Dockerfile*", "package.json", "package-lock.json")
+EVERYTHING_SEGMENTS = ("ansible",)
+
+#: A call of one of these attribute names walks a tree, whatever its root.
+_WALK_ATTRS = frozenset({"rglob", "walk"})
+_WALK_LITERALS = ("ls-files", "ls-tree")
+_ROOT_NAME = re.compile(r"root", re.IGNORECASE)
+_HELPER_PREFIX = "repo_tests"
+
+
+class SubjectError(ValueError):
+    """A ``SUBJECTS`` declaration that is malformed."""
+
+
+def _declared_nodes(tree: ast.Module) -> list[ast.expr]:
+    found: list[ast.expr] = []
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "SUBJECTS" for t in node.targets):
+            found.append(node.value)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id == "SUBJECTS":
+            if node.value is not None:
+                found.append(node.value)
+    return found
+
+
+def parse_subjects(source: str) -> tuple[str, ...] | None:
+    """The module's declared subjects, or None when it declares none (global). Raises ``SubjectError``."""
+    found = _declared_nodes(ast.parse(source))
+    if not found:
+        return None
+    if len(found) > 1:
+        raise SubjectError("SUBJECTS is declared more than once")
+    node = found[0]
+    if not isinstance(node, (ast.Tuple, ast.List)) or not node.elts:
+        raise SubjectError("SUBJECTS must be a non-empty tuple or list literal")
+    names = [e.value for e in node.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)]
+    if len(names) != len(node.elts) or len(set(names)) != len(names):
+        raise SubjectError("SUBJECTS must hold distinct string literals")
+    unknown = sorted(set(names) - set(SUBJECT_ROOTS))
+    if unknown:
+        raise SubjectError(f"unknown subject(s) {unknown}; known: {sorted(SUBJECT_ROOTS)}")
+    return tuple(names)
+
+
+def _docstring_ids(tree: ast.AST) -> set[int]:
+    ids: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.body:
+            first = node.body[0]
+            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant):
+                ids.add(id(first.value))
+    return ids
+
+
+def string_literals(tree: ast.AST) -> list[str]:
+    """Every string constant that is not a docstring (f-string text parts included)."""
+    skip = _docstring_ids(tree)
+    return [
+        n.value
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in skip
+    ]
+
+
+def named_subjects(source: str) -> frozenset[str]:
+    """The subjects whose trees the module's literals name."""
+    literals = string_literals(ast.parse(source))
+    return frozenset(s for s, pat in SUBJECT_NAMES.items() if any(pat.search(t) for t in literals))
+
+
+def _is_root_receiver(node: ast.expr) -> bool:
+    if isinstance(node, ast.Name):
+        return bool(_ROOT_NAME.search(node.id))
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+        return bool(_ROOT_NAME.search(node.func.id))
+    return False
+
+
+def _walks(node: ast.AST) -> bool:
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        attr = node.func.attr
+        if attr in _WALK_ATTRS:
+            return True
+        if attr == "iterdir" and _is_root_receiver(node.func.value):
+            return True
+        if attr == "glob" and node.args and isinstance(node.args[0], ast.Constant):
+            return "**" in str(node.args[0].value)
+    return isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in _WALK_LITERALS
+
+
+def walks_repo(source: str) -> bool:
+    """True when the module walks a tree from a root: it reads every component, so it cannot be scoped."""
+    tree = ast.parse(source)
+    skip = _docstring_ids(tree)
+    return any(_walks(n) for n in ast.walk(tree) if id(n) not in skip)
+
+
+def helper_modules(source: str) -> frozenset[str]:
+    """Dotted ``repo_tests`` modules the source imports (``repo_tests.x`` and ``from repo_tests import x``)."""
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            if node.module == _HELPER_PREFIX:
+                found.update(f"{_HELPER_PREFIX}.{a.name}" for a in node.names)
+            elif node.module.startswith(_HELPER_PREFIX + "."):
+                found.add(node.module)
+        elif isinstance(node, ast.Import):
+            found.update(a.name for a in node.names if a.name.startswith(_HELPER_PREFIX + "."))
+    return frozenset(found)
+
+
+def _helper_path(root: Path, dotted: str) -> Path | None:
+    candidate = root.joinpath(*dotted.split(".")).with_suffix(".py")
+    return candidate if candidate.is_file() else None
+
+
+def helper_closure(root: Path, source: str) -> dict[str, str]:
+    """``{dotted name: source}`` of every ``repo_tests`` helper the source reaches, transitively."""
+    seen: dict[str, str] = {}
+    queue = sorted(helper_modules(source))
+    while queue:
+        name = queue.pop()
+        path = _helper_path(root, name)
+        if name in seen or path is None:
+            continue
+        seen[name] = path.read_text(encoding="utf-8")
+        queue.extend(sorted(helper_modules(seen[name])))
+    return seen
+
+
+def declaration_problems(root: Path, source: str) -> list[str]:
+    """Why the module's declaration is not acceptable; empty when it is (or when it declares none)."""
+    declared = parse_subjects(source)
+    if declared is None:
+        return []
+    problems: list[str] = []
+    if walks_repo(source):
+        problems.append("the module walks the repository from a root")
+    named = set(named_subjects(source))
+    for name, text in helper_closure(root, source).items():
+        if walks_repo(text):
+            problems.append(f"helper {name} walks the repository from a root")
+        named |= named_subjects(text)
+    extra, missing = sorted(named - set(declared)), sorted(set(declared) - named)
+    if extra:
+        problems.append(f"names subject(s) {extra} it does not declare")
+    if missing:
+        problems.append(f"declares {missing} but never names that tree")
+    return problems
+
+
+def _claims(path: str, root: str) -> bool:
+    return path == root or path.startswith(root + "/")
+
+
+def _configures_build(path: str) -> bool:
+    pure = PurePosixPath(path)
+    if any(part in EVERYTHING_SEGMENTS for part in pure.parts):
+        return True
+    return any(fnmatch.fnmatch(pure.name, pat) for pat in EVERYTHING_NAMES)
+
+
+def subjects_for_path(path: str) -> frozenset[str]:
+    """The subjects a changed path selects; empty when no subject claims it (the caller fails closed)."""
+    if _configures_build(path):
+        return frozenset()
+    return frozenset(s for s, roots in SUBJECT_ROOTS.items() if any(_claims(path, r) for r in roots))
+
+
+def resolve(changed: list[str]) -> tuple[frozenset[str], bool]:
+    """``(selected subjects, everything)``. Any unclaimed path, or no path at all, selects every subject."""
+    everything = frozenset(SUBJECT_ROOTS)
+    if not changed:
+        return everything, True
+    selected: set[str] = set()
+    for path in changed:
+        claimed = subjects_for_path(path)
+        if not claimed:
+            return everything, True
+        selected |= claimed
+    return frozenset(selected), False
+
+
+def module_runs(declared: tuple[str, ...] | None, selected: frozenset[str]) -> bool:
+    """A global module always runs; a declared one runs when any of its subjects is selected."""
+    return declared is None or bool(set(declared) & selected)

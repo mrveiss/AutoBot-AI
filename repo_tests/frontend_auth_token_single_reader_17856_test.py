@@ -26,6 +26,9 @@ from repo_tests._paths import repo_root
 from autobot_shared.testfile_names import is_test_filename
 from tools.lint._comment_syntax import code_lines
 
+# What this guard reads, declared for scoping (#22586): only the frontend trees.
+SUBJECTS = ("frontend",)
+
 _ROOT = repo_root()
 _MAIN_SRC = _ROOT / "autobot-frontend" / "src"
 _SLM_SRC = _ROOT / "autobot-slm-frontend" / "src"
