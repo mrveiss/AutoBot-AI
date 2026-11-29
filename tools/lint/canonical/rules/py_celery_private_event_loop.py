@@ -187,9 +187,9 @@ def _children(node: ast.AST, seen: dict[str, str], inherited: dict[str, str]) ->
         return [(h, seen, inherited) for h in head] + [(s, cls, inherited) for s in node.body]
     if isinstance(node, ast.Lambda):
         shadow = _param_names(node.args)
-        keep = {k: v for k, v in seen.items() if k not in shadow}
+        # The body is its own function scope: it never sees a class body's names (only ``inherited``).
         kept = {k: v for k, v in inherited.items() if k not in shadow}
-        return [(node.args, seen, inherited), (node.body, keep, kept)]
+        return [(node.args, seen, inherited), (node.body, kept, kept)]
     return [(c, seen, inherited) for c in ast.iter_child_nodes(node)]
 
 
@@ -228,6 +228,7 @@ def _is_task_decorator(name: str) -> bool:
     if not any(name == d or name.endswith("." + d) for d in _TASK_DECORATORS):
         return False
     parts = name.split(".")
+    # ``startswith("app.")`` deliberately accepts the project's own ``app`` module.
     return len(parts) == 1 or name.startswith("app.") or bool(set(parts[:-1]) & set(_TASK_ORIGINS))
 
 

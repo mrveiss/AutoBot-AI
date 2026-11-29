@@ -295,6 +295,24 @@ def test_lambda_parameter_shadows_an_import_alias():
     assert found == [(3, "asyncio.run")]
 
 
+def test_lambda_in_a_class_does_not_see_the_class_level_import():
+    src = "import asyncio as aio\nclass K:\n    import json as aio\n    f = lambda: aio.run(1)\n    g = aio.dumps(2)\n"
+    found = [(c.lineno, n) for c, n in rule.private_loop_calls(parse_cache.parse(src))]
+    assert found == [(4, "asyncio.run")]
+
+
+def test_lambda_default_in_a_class_resolves_against_the_class_scope():
+    src = "import json as aio\nclass K:\n    import asyncio as aio\n    f = lambda x=aio.run(1): x\n"
+    found = [(c.lineno, n) for c, n in rule.private_loop_calls(parse_cache.parse(src))]
+    assert found == [(4, "asyncio.run")]
+
+
+def test_module_level_lambda_still_sees_the_module_import():
+    src = "import asyncio as aio\nf = lambda: aio.run(1)\n"
+    found = [(c.lineno, n) for c, n in rule.private_loop_calls(parse_cache.parse(src))]
+    assert found == [(2, "asyncio.run")]
+
+
 def test_nested_function_inherits_enclosing_imports():
     src = (
         "def outer():\n    import asyncio as aio\n    from celery import shared_task as task\n\n"

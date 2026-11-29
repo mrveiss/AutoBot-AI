@@ -501,7 +501,7 @@ def test_abandoned_disposer_is_retained_until_it_finishes(monkeypatch):
             except asyncio.CancelledError:
                 continue
 
-    _patch_disposers(monkeypatch, {"a": stubborn})
+    monkeypatch.setattr(worker_loop, "_ABANDONED_DISPOSERS", set())
 
     async def run():
         try:
