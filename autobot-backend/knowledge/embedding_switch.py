@@ -202,7 +202,8 @@ async def start_switch(kb, model: str, actor: str = "unknown") -> Dict[str, Any]
     try:
         acquired = await lock.acquire(owner, int(SWITCH_STALE_S))
     except ClaimUnavailable as exc:
-        raise SwitchRefused(f"the claim registry is not available: {exc}") from exc
+        logger.warning("embedding switch start: the claim registry is not available", exc_info=exc)
+        raise SwitchRefused("the claim registry is not available") from exc
     if not acquired:
         raise SwitchRefused("a switch is already running")
     run = _Run(owner, model, collection, time.monotonic())
@@ -295,7 +296,7 @@ async def run_switch(kb, run: _Run) -> None:
             return
     except Exception as exc:  # noqa: BLE001 - recorded, not raised: nobody awaits a background job
         logger.exception("embedding switch to %s failed", run.model)
-        await _finish(run, "failed", reason=f"{type(exc).__name__}: {exc}")
+        await _finish(run, "failed", reason=f"the build failed ({type(exc).__name__}); see the server log")
         return
     await _cut_over(kb, store, run)
 
@@ -454,7 +455,8 @@ async def _cut_over(kb, store, run: _Run) -> None:
         # settling from here: a cancel request is refused (too_late)
         space = await asyncio.to_thread(set_embedding_model_override, run.model, run.collection)
     except Exception as exc:  # noqa: BLE001 - the record was not written: nothing switched
-        await _finish(run, "failed", reason=f"cutover did not happen: {type(exc).__name__}: {exc}")
+        logger.exception("embedding switch to %s: the cutover did not happen", run.model)
+        await _finish(run, "failed", reason=f"cutover did not happen ({type(exc).__name__}); see the server log")
         return
     try:
         await rebind(kb, space)
@@ -475,6 +477,6 @@ async def _cut_over(kb, store, run: _Run) -> None:
             await _finish(run, "completed", reason=f"{held} facts re-embedded with {run.model}")
     except Exception as exc:  # noqa: BLE001 - the switch happened; say what did not
         logger.exception("embedding switch to %s: a post-cutover step failed", run.model)
-        reason = f"switched to {run.model}; after cutover: {type(exc).__name__}: {exc}"
+        reason = f"switched to {run.model}; after cutover: {type(exc).__name__}; see the server log"
         await _finish(run, "completed_with_warnings", reason=reason)
     logger.warning("Embedding model switched to %s in %s (#19379)", run.model, run.collection)
