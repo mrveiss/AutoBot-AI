@@ -16,9 +16,8 @@ DB-backed path, reviewed through the grant-change report
 
 import uuid
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 
-from autobot_shared.after_commit import defer_until_commit
 from autobot_shared.auth.permissions import Role as PlatformRole
 from autobot_shared.auth.permissions import role_value
 from autobot_shared.time_utils import now_utc
@@ -27,7 +26,6 @@ from autobot_shared.user_management.login_eligibility import login_refusal
 from autobot_shared.user_management.models.audit import AuditResourceType, IdentityAuditAction
 from autobot_shared.user_management.models.role import Role, UserRole
 from autobot_shared.user_management.models.user import UserCore
-from autobot_shared.user_management.password_epoch import DEACTIVATION_EPOCH_LEAD_SECONDS, PasswordEpochMark
 from autobot_shared.user_management.role_permission_query import user_grant_rows_query
 from autobot_shared.user_management.user_service_base import UserServiceBase
 
@@ -134,33 +132,6 @@ class UserAccessMixin(UserServiceBase):
         )
         return result.scalar_one_or_none()
 
-    async def queue_role_change_revocation(
-        self, user_id: uuid.UUID, lead_seconds: int = DEACTIVATION_EPOCH_LEAD_SECONDS
-    ) -> None:
-        """Queue the post-commit epoch write that voids the user's earlier tokens after a DEMOTION (#20346).
-
-        Called only when the user's privilege went down (a role they held was revoked, or a replace landed on
-        a lower one); a grant queues nothing, so the new role reaches the user at their next login. The same
-        marker a password change or deactivation writes refuses every token minted before the change.
-        *lead_seconds* 1 also voids the second the change happened in; a login that mints its own token
-        after the commit passes 0, as a password change does, so that token (``iat >= epoch``) is kept.
-        Equal marks queue once per transaction. The session must come from ``async_session_scope``.
-        """
-        user = await self.get_user(user_id)
-        if user is None:
-            return
-        mark = PasswordEpochMark(user.username, lead_seconds, self.epoch_in_redis)
-        defer_until_commit(self.session, mark, scope=True)
-
-    async def highest_role_priority(self, user_id: uuid.UUID, role_ids: list[uuid.UUID]) -> int | None:
-        """The highest ``priority`` among *role_ids* that the user holds, or None when they hold none (#20346)."""
-        result = await self.session.execute(
-            select(func.max(Role.priority))
-            .join(UserRole, UserRole.role_id == Role.id)
-            .where(UserRole.user_id == user_id, Role.id.in_(role_ids))
-        )
-        return result.scalar_one_or_none()
-
     async def assign_role(
         self,
         user_id: uuid.UUID,
@@ -183,10 +154,8 @@ class UserAccessMixin(UserServiceBase):
         )
         return True
 
-    async def revoke_role(
-        self, user_id: uuid.UUID, role_id: uuid.UUID, *, epoch_lead_seconds: int = DEACTIVATION_EPOCH_LEAD_SECONDS
-    ) -> bool:
-        """Revoke a role from a user, voiding their earlier tokens; False if it was not assigned (#20346)."""
+    async def revoke_role(self, user_id: uuid.UUID, role_id: uuid.UUID) -> bool:
+        """Revoke a role from a user; False if it was not assigned."""
         user_role = await self._find_user_role(user_id, role_id)
         if not user_role:
             return False
@@ -196,7 +165,6 @@ class UserAccessMixin(UserServiceBase):
         await self._audit_log(
             IdentityAuditAction.ROLE_REVOKED, AuditResourceType.USER, user_id, {"role_id": str(role_id)}
         )
-        await self.queue_role_change_revocation(user_id, epoch_lead_seconds)
         return True
 
     async def _assign_roles(self, user_id: uuid.UUID, role_ids: list[uuid.UUID]) -> None:

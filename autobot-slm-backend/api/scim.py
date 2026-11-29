@@ -455,7 +455,7 @@ async def scim_create_group(request: Request, db: AsyncSession = Depends(_get_sl
         )
 
     await _sync_group_members(role, members, db)
-    await _commit_scim(db)
+    await db.commit()
     return JSONResponse(
         status_code=201,
         content=_group_scim(str(role.id), display_name, members, _base_url(request)),
@@ -504,7 +504,7 @@ async def scim_replace_group(group_id: str, request: Request, db: AsyncSession =
     role = await _get_group_or_404(group_id, db)
     members: list[dict] = body.get("members", [])
     await _sync_group_members(role, members, db)
-    await _commit_scim(db)
+    await db.commit()
     return JSONResponse(content=_group_scim(str(role.id), role.name, members, _base_url(request)))
 
 
@@ -524,7 +524,7 @@ async def scim_patch_group(group_id: str, request: Request, db: AsyncSession = D
         elif op_type == "remove" and isinstance(members_val, list):
             for m in members_val:
                 await _revoke_role_from_member(m, role, user_svc)
-    await _commit_scim(db)
+    await db.commit()
     members = await _role_members_scim(role, db)
     return JSONResponse(content=_group_scim(str(role.id), role.name, members, _base_url(request)))
 

@@ -20,7 +20,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.security import create_audit_log
 from api.sso_deps import get_audit_db
-from autobot_shared.db_session import POST_COMMIT_CALLBACKS, commit_and_run_post_commit
 from autobot_shared.http_refusal import fixed_refusal
 from autobot_shared.proxy_utils import get_client_ip
 from autobot_shared.rate_limiter import RateLimiter
@@ -164,18 +163,6 @@ async def _audit_sso_login(audit_db: AsyncSession, user, provider_id: str, ip_ad
         await audit_db.commit()
     except Exception as audit_err:
         logger.warning("SSO audit write failed: %s", audit_err)
-
-
-async def _settle_role_sync(db: AsyncSession) -> None:
-    """Commit the login's group->role sync and run its token revocation BEFORE this login mints its token (#20346).
-
-    A demotion queues an epoch mark that is written after the commit. Written with lead 0 here, ahead of the
-    mint, its epoch is at most the new token's ``iat``, so tokens minted before this login are refused and the
-    one about to be minted is not. A failure propagates: no token is minted while the revocation is unconfirmed.
-    """
-    queued = db.info.get(POST_COMMIT_CALLBACKS)  # the list ``async_session_scope`` seeds
-    if isinstance(queued, list) and queued:
-        await commit_and_run_post_commit(db)
 
 
 async def _redirect_with_session_code(user) -> RedirectResponse:
@@ -324,7 +311,6 @@ async def oauth_callback(
         callback_url = _build_callback_url(request)
         user, resolved_provider_id = await sso_service.complete_oauth_login(code, state, callback_url)
         provider_id_str = str(resolved_provider_id)
-        await _settle_role_sync(db)
         await _audit_sso_login(audit_db, user, provider_id_str, client_ip)
 
         return await _redirect_with_session_code(user)
@@ -385,7 +371,6 @@ async def ldap_login(
             login_data.username,
             login_data.password,
         )
-        await _settle_role_sync(db)
         await _audit_sso_login(audit_db, user, provider_id_str)
 
         # #18322: the token is built from the provisioned User record itself. A stand-in
@@ -532,7 +517,6 @@ async def saml_callback(
         provider_id, _ = await sso_service._validate_oauth_state(RelayState)
         provider_id_str = str(provider_id)
         user, _ = await sso_service.complete_saml_login(provider_id, SAMLResponse)
-        await _settle_role_sync(db)
 
         try:
             await create_audit_log(
