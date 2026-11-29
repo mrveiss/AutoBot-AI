@@ -188,3 +188,34 @@ def test_the_pin_was_not_raised_against_the_base() -> None:
     base = base_table(repo_root(), ("repo_tests/kit_export_shadow_ratchet_14908_test.py",), "PINS")
     if base:
         assert PINS["kit_export_shadows"] <= base["kit_export_shadows"], "PINS rose against the base (#14908)"
+
+
+# Kit primitives an app must never define a second copy of (#18225). Not a baseline: the
+# allowed count is zero. ``.vue`` files are invisible to the ``.ts`` scan above, and a
+# ``useToast`` declaration is already a kit-name hit there, so the components are named here.
+_KIT_VUE_PRIMITIVES = ("SkipLink.vue", "BaseAlert.vue")
+
+
+def app_vue_shadows(root: Path, names: tuple[str, ...] = _KIT_VUE_PRIMITIVES) -> list[str]:
+    found: list[str] = []
+    for rel in _APPS:
+        src = root / rel
+        if src.is_dir():
+            found += [p.relative_to(root).as_posix() for p in sorted(src.rglob("*.vue")) if p.name in names]
+    return found
+
+
+def test_the_vue_shadow_detector_finds_a_second_copy(tmp_path: Path) -> None:
+    copy = tmp_path / _APPS[1] / "components" / "common" / "SkipLink.vue"
+    copy.parent.mkdir(parents=True)
+    copy.write_text("<template></template>\n", encoding="utf-8")
+    assert app_vue_shadows(tmp_path) == [f"{_APPS[1]}/components/common/SkipLink.vue"]
+
+
+def test_no_app_defines_its_own_skiplink_or_basealert() -> None:
+    root = repo_root()
+    assert (root / _KIT_INDEX).is_file(), "the kit index has moved"
+    exported = kit_export_names((root / _KIT_INDEX).read_text(encoding="utf-8"), (root / _KIT_INDEX).parent)
+    stale = [n[:-4] for n in _KIT_VUE_PRIMITIVES if n[:-4] not in exported]
+    assert not stale, f"the kit no longer exports {stale}; this guard is stale"
+    assert app_vue_shadows(root) == [], "an app re-defines a kit component (#18225): import it from @autobot/ui"
