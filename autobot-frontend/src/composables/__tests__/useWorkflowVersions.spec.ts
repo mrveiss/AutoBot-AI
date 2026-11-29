@@ -59,6 +59,21 @@ describe('useWorkflowVersions', () => {
     })
   })
 
+  it('stops offering restore after a coded 409 refusal, but not after a generic failure', async () => {
+    mockCall.mockResolvedValueOnce({ versions: [], total: 0, restorable: true })
+    const v = useWorkflowVersions()
+    await v.loadVersions('wf1')
+    mockCall.mockRejectedValueOnce(new HttpError(500, '', null))
+    expect(await v.restoreVersion('wf1', 2)).toBeNull()
+    expect(v.restorable.value).toBe(true)
+    for (const code of ['WORKFLOW_RESTORE_RUNNING', 'WORKFLOW_RESTORE_FINISHED']) {
+      v.restorable.value = true
+      mockCall.mockRejectedValueOnce(new HttpError(409, '', { detail: { code, message: 'any text' } }))
+      expect(await v.restoreVersion('wf1', 2)).toBeNull()
+      expect(v.restorable.value).toBe(false)
+    }
+  })
+
   it('maps the refusal statuses to translated keys', () => {
     const coded = (code: string) => new HttpError(409, '', { detail: { code, message: 'any text' } })
     expect(versionErrorKey(coded('WORKFLOW_RESTORE_RUNNING'))).toBe('workflow.versions.errors.running')

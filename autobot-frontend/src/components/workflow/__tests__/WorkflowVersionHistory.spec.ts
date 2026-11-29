@@ -108,6 +108,21 @@ describe('WorkflowVersionHistory', () => {
     await w.findAll('button').find((b) => b.text() === 'Restore')!.trigger('click')
     await flushPromises()
     expect(w.find('[role="alert"]').text()).toBe(en.workflow.versions.errors.running)
+    expect(w.find('[data-test="restore-hint"]').text()).toBe(en.workflow.versions.restoreBlocked)
+    expect(w.findAll('button').find((b) => b.text() === 'Restore')!.attributes('disabled')).toBeDefined()
+  })
+
+  it('does not announce a restore while the follow-up reload failed', async () => {
+    mockCall.mockResolvedValue(LIST)
+    confirm.mockResolvedValue(true)
+    const w = await mountPanel()
+    mockCall
+      .mockResolvedValueOnce({ new_version: 3, restored_from: 2 })
+      .mockRejectedValueOnce(new HttpError(500, '', null))
+    await w.findAll('button').find((b) => b.text() === 'Restore')!.trigger('click')
+    await flushPromises()
+    expect(w.find('[data-test="restore-status"]').text()).toBe('')
+    expect(w.find('[role="alert"]').text()).toBe(en.workflow.versions.errors.generic)
   })
 
   it('announces a successful restore in a polite live region', async () => {

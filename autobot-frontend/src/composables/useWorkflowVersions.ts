@@ -106,7 +106,10 @@ export function useWorkflowVersions() {
         path: { workflow_id: workflowId, version },
       }),
     )
-    return res ? res.new_version : null
+    if (res) return res.new_version
+    // A coded 409 is the backend saying the workflow can no longer be restored: stop offering it.
+    if (errorKey.value === `${ERR}running` || errorKey.value === `${ERR}finished`) restorable.value = false
+    return null
   }
 
   function reset(): void {

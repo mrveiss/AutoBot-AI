@@ -160,8 +160,8 @@ async function restore(version: number): Promise<void> {
   const created = await restoreVersion(id, version)
   if (created === null) return
   emit('restored', { workflowId: id, version: created })
-  await loadVersions(id)
-  statusMessage.value = t('workflow.versions.restored', { version: created })
+  // Announce only once the reload confirmed the list; on a failed reload the alert shows the error instead.
+  if (await loadVersions(id)) statusMessage.value = t('workflow.versions.restored', { version: created })
   await nextTick()
   selectEl.value?.focus() // the restored row is gone from under the button; keep focus in the panel
 }
