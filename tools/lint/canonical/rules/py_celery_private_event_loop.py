@@ -70,6 +70,9 @@ BANNED_DOTTED = frozenset(
 )
 BANNED_ATTR = "run_until_complete"
 _TASK_DECORATORS = ("shared_task", "celery_app.task", "app.task")
+# Resolved import origins a task decorator may come from: the celery package, or the project's
+# celery app module (``autobot-backend/celery_app.py``).
+_TASK_ORIGINS = ("celery", "celery_app")
 _WAIVER = re.compile(r"#\s*canonical:\s*ignore\s+py-celery-private-event-loop\b")
 
 
@@ -216,8 +219,16 @@ def resolve(node: ast.AST, table: dict[str, str]) -> str | None:
 
 
 def _is_task_decorator(name: str) -> bool:
-    """Match whole dotted components, so ``webapp.task`` is not mistaken for ``app.task``."""
-    return any(name == d or name.endswith("." + d) for d in _TASK_DECORATORS)
+    """Match whole dotted components, so ``webapp.task`` is not mistaken for ``app.task``.
+
+    ``name`` is import-resolved, so a decorator whose origin is neither celery nor the project's
+    celery app (``from unrelated import shared_task as task``) is rejected. A name that is
+    still a bare, unimported identifier (a local ``app`` / ``celery_app`` variable) is kept.
+    """
+    if not any(name == d or name.endswith("." + d) for d in _TASK_DECORATORS):
+        return False
+    parts = name.split(".")
+    return len(parts) == 1 or name.startswith("app.") or bool(set(parts[:-1]) & set(_TASK_ORIGINS))
 
 
 def task_functions(tree: ast.AST) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:

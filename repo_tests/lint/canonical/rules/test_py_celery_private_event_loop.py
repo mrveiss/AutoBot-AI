@@ -305,6 +305,22 @@ def test_nested_function_inherits_enclosing_imports():
     assert [name for _, name in rule.private_loop_calls(tree)] == ["asyncio.run"]
 
 
+def test_shared_task_from_an_unrelated_origin_is_not_a_task():
+    src = "from unrelated import shared_task as task\n\n@task\ndef f():\n    pass\n"
+    assert not rule.is_task_module(parse_cache.parse(src))
+    src = "import unrelated as u\n\n@u.shared_task\ndef f():\n    pass\n"
+    assert not rule.is_task_module(parse_cache.parse(src))
+
+
+def test_project_celery_app_and_bare_names_are_still_tasks():
+    for src in (
+        "from celery_app import celery_app\n\n@celery_app.task\ndef f():\n    pass\n",
+        "@shared_task\ndef f():\n    pass\n",
+        "@app.task(bind=True)\ndef f(self):\n    pass\n",
+    ):
+        assert rule.is_task_module(parse_cache.parse(src)), src
+
+
 def test_decorator_match_is_on_whole_components_not_a_suffix():
     src = "import webapp as router\n\n@router.task\ndef f():\n    pass\n"
     assert not rule.is_task_module(parse_cache.parse(src))
