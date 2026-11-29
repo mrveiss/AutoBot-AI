@@ -12,6 +12,7 @@ after the consumer was gone -- not the absence of an exception.
 """
 
 import asyncio
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -32,6 +33,11 @@ class _FakeGraph:
         self.llm_cancelled = False
         self.llm_finished = False
         self.tool_dispatches = 0
+        self.checkpoint: dict = {}  # the state the graph last checkpointed (#22018)
+        self.finished = False  # True once persist_conversation has run: no node left to run
+
+    async def aget_state(self, _config):
+        return SimpleNamespace(values=self.checkpoint, next=() if self.finished else ("generate_response",))
 
     async def ainvoke(self, _input, config):
         config["configurable"]["stream_callback"]({"type": "response", "content": "partial"})
@@ -63,6 +69,7 @@ def drop_checkpoint(monkeypatch):
 
 def _manager(monkeypatch, fake: _FakeGraph) -> ChatWorkflowManager:
     mgr = ChatWorkflowManager()
+    mgr._persist_workflow_messages = AsyncMock()  # the transcript write is asserted on, never sent to Redis
     monkeypatch.setattr(graph_module, "get_compiled_graph", AsyncMock(return_value=fake))
     return mgr
 
@@ -325,3 +332,92 @@ def test_a_good_timeout_value_is_honoured(monkeypatch):
     finally:
         monkeypatch.delenv("AUTOBOT_CHAT_TURN_TIMEOUT_SECONDS")
         importlib.reload(turn_control)
+
+
+# --- #22018: a turn that ends unfinished stores the steps it ran and says it did not finish ---------------------
+
+_RAN = {
+    "workflow_messages": [
+        {"type": "command_output", "content": "touch ran", "metadata": {"iteration": 1}},
+        {"type": "execution_summary", "content": "exit 0", "metadata": {"iteration": 1}},
+    ],
+    "execution_history": [{"command": "touch /tmp/x", "return_code": 0, "status": "success", "approved": True}],
+    "turn_id": "t-1",
+}
+
+
+def _stored(mgr: ChatWorkflowManager) -> list:
+    mgr._persist_workflow_messages.assert_awaited_once()
+    return mgr._persist_workflow_messages.await_args.args[1]
+
+
+@pytest.mark.asyncio
+async def test_a_disconnect_after_a_command_ran_stores_the_approval_the_result_and_the_ending(
+    monkeypatch, drop_checkpoint
+):
+    """#22018: disconnect after the command ran -- approval, command output and a plain "did not finish" are stored."""
+    fake = _FakeGraph()
+    fake.checkpoint = _RAN
+    mgr = _manager(monkeypatch, fake)
+
+    await _first_chunk_then_close(mgr, "s-22018-d", fake)
+
+    stored = _stored(mgr)
+    assert mgr._persist_workflow_messages.await_args.args[2] == [], "no completed answer is claimed"
+    assert stored[0].content == "Approved and run: touch /tmp/x (exit code 0)"
+    assert [m.content for m in stored[1:3]] == ["touch ran", "exit 0"]
+    assert stored[-1].type == "error" and stored[-1].content.startswith("This turn did not finish")
+    assert stored[-1].metadata["reason"] == turn_control.REASON_DISCONNECT
+    drop_checkpoint.assert_awaited_once_with("s-22018-d")  # stored BEFORE the checkpoint it was read from went
+
+
+@pytest.mark.asyncio
+async def test_a_client_cancel_stores_the_same_record_and_is_still_cancelled(monkeypatch, drop_checkpoint):
+    fake = _FakeGraph()
+    fake.checkpoint = _RAN
+    mgr = _manager(monkeypatch, fake)
+    stream = mgr._process_via_graph("s-22018-c", "hi", {})
+    await stream.__anext__()
+    await asyncio.wait_for(fake.llm_started.wait(), 2)
+
+    await turn_control.cancel_turn("s-22018-c")
+    rest = [m async for m in stream]
+
+    assert [m.type for m in rest] == ["cancelled"] and fake.llm_cancelled is True
+    assert _stored(mgr)[-1].metadata["reason"] == turn_control.REASON_CLIENT_CANCEL
+
+
+@pytest.mark.asyncio
+async def test_a_timed_out_turn_stores_its_steps_and_says_it_ran_out_of_time(monkeypatch, drop_checkpoint):
+    fake = _FakeGraph()
+    fake.checkpoint = _RAN
+    mgr = _manager(monkeypatch, fake)
+    monkeypatch.setattr(turn_control, "CHAT_TURN_TIMEOUT_SECONDS", 0.05)
+
+    [m async for m in mgr._process_via_graph("s-22018-t", "hi", {})]
+
+    stored = _stored(mgr)
+    assert stored[-1].metadata["reason"] == turn_control.REASON_TIMEOUT and "ran out of time" in stored[-1].content
+
+
+@pytest.mark.asyncio
+async def test_a_turn_whose_graph_already_persisted_stores_nothing_twice(monkeypatch, drop_checkpoint):
+    fake = _FakeGraph()
+    fake.checkpoint, fake.finished = _RAN, True
+    mgr = _manager(monkeypatch, fake)
+
+    await _first_chunk_then_close(mgr, "s-22018-f", fake)
+
+    mgr._persist_workflow_messages.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_failing_transcript_write_never_blocks_the_teardown(monkeypatch, drop_checkpoint):
+    fake = _FakeGraph()
+    mgr = _manager(monkeypatch, fake)
+    mgr._persist_workflow_messages.side_effect = RuntimeError("redis down")
+
+    await _first_chunk_then_close(mgr, "s-22018-x", fake)
+
+    drop_checkpoint.assert_awaited_once_with("s-22018-x")
+    assert not turn_control.has_active_turn("s-22018-x")
