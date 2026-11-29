@@ -77,20 +77,11 @@ const FROZEN: FrozenEntry[] = [
   { file: 'models/repositories/SystemRepository.ts', method: 'get', path: '/api/system/backup/list', home: 'PR #22624' },
   { file: 'models/repositories/SystemRepository.ts', method: 'post', path: '/api/system/backup/restore/{p}', home: 'PR #22624' },
   { file: 'models/repositories/SystemRepository.ts', method: 'delete', path: '/api/system/backup/{p}', home: 'PR #22624' },
-  // Unresolved dynamic-family calls: the verb or bridge is a variable, so no single route
-  // matches. Candidates for typed per-verb calls (#22613).
-  { file: 'components/llc/StuckFileCleanupPanel.vue', method: 'post', path: '/api/approval-gates/{p}/{p}', home: '#22613' },
-  { file: 'stores/useApprovalGatesStore.ts', method: 'post', path: '/api/approval-gates/{p}/{p}', home: '#22613' },
-  { file: 'composables/llc/useCompanyStatusApi.ts', method: 'post', path: '/api/llc/companies/{p}/{p}', home: '#22613' },
-  { file: 'views/AdminUsersView.vue', method: 'post', path: '/api/user-management/users/{p}/{p}', home: '#22613' },
-  { file: 'components/knowledge/McpResourceBrowser.vue', method: 'get', path: '/api/{p}/mcp/resources', home: '#22613' },
-  { file: 'components/knowledge/McpResourceBrowser.vue', method: 'post', path: '/api/{p}/mcp/resources/read', home: '#22613' },
-  { file: 'composables/chat/useMcpPrompts.ts', method: 'get', path: '/api/{p}/mcp/prompts', home: '#22613' },
-  { file: 'composables/chat/useMcpPrompts.ts', method: 'post', path: '/api/{p}/mcp/prompts/get', home: '#22613' },
 ]
 
-/** Call sites whose path cannot be resolved statically (variable or helper-built paths). */
-const UNRESOLVED_COUNT = 178
+/** Call sites whose path cannot be resolved statically (variable or helper-built paths),
+ * plus dynamic-family calls (a verb, action or bridge held in a variable: `{p}` over literal siblings). */
+const UNRESOLVED_COUNT = 186
 
 function only(modules: Record<string, string>, what: string): string {
   const text = Object.values(modules)[0]

@@ -97,3 +97,24 @@ export function matchCall(table: RouteTable, method: string, path: string): Matc
   const allowed = [...new Set(candidates.flatMap((entry) => [...entry.methods]))].sort()
   return { ok: false, reason: 'wrong-method', nearest: candidates[0].key, allowed }
 }
+
+/** Routes the call would match if its `i`-th segment (a `{p}`) were ignored. */
+function siblingsAt(table: RouteTable, call: string[], i: number): RouteEntry[] {
+  return (table.get(call.length) ?? []).filter((entry) =>
+    call.every((segment, j) => j === i || (segment === PLACEHOLDER ? isParam(entry.segments[j]) : segment === entry.segments[j] || isParam(entry.segments[j]))),
+  )
+}
+
+/**
+ * A dynamic-family call: a `{p}` stands where the table holds two or more literal siblings
+ * and no parameter (a verb, action or bridge held in a variable). No single route can be
+ * named for it, so the guard counts it UNRESOLVED instead of failing or freezing it.
+ */
+export function isDynamicFamily(table: RouteTable, path: string): boolean {
+  const call = splitPath(path)
+  return call.some((segment, i) => {
+    if (segment !== PLACEHOLDER) return false
+    const siblings = siblingsAt(table, call, i)
+    return siblings.length > 0 && siblings.every((entry) => !isParam(entry.segments[i])) && new Set(siblings.map((entry) => entry.segments[i])).size >= 2
+  })
+}

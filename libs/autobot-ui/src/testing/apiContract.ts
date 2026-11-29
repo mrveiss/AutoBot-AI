@@ -14,7 +14,7 @@
  */
 
 import { extractCalls } from './apiContractExtract'
-import { matchCall, parseRouteTable, type RouteTable } from './apiContractRoutes'
+import { isDynamicFamily, matchCall, parseRouteTable, type RouteTable } from './apiContractRoutes'
 import type { CallSite, FrozenEntry, Parsers, TableName, UnresolvedSite } from './apiContractTypes'
 
 export { parseRouteTable } from './apiContractRoutes'
@@ -24,9 +24,9 @@ export type { FrozenEntry, Parsers } from './apiContractTypes'
 /** Decide which generated `api.ts` a call is served by. */
 export type TableRouting = (call: CallSite, fileText: string) => TableName
 
-/** SLM-client calls from the main app go to the SLM table; everything else to the main one. */
+/** Calls on an SLM client, or built on the SLM base (`getSlmApiBase()`, `.slmUrl`), go to the SLM table; the rest (even `/api/slm/...` paths) to the main one. */
 export const mainAppRouting: TableRouting = (call) =>
-  /slm/i.test(call.receiver) || /slm/i.test(call.argText) ? 'slm' : 'main'
+  /slm/i.test(call.receiver) || /getSlmApiBase|\.slmUrl/.test(call.argText) ? 'slm' : 'main'
 
 const BACKEND_CLIENT = /createAutobotBackendClient|getBackendUrl/
 
@@ -94,7 +94,9 @@ function collect(input: ContractInput, tables: Record<TableName, RouteTable>): O
       checked += 1
       const table = input.routing(call, text)
       const result = matchCall(tables[table], call.method, call.path)
-      if (!result.ok) findings.push({ ...call, table, reason: result.reason, nearest: result.nearest, allowed: result.allowed })
+      if (!result.ok && result.reason === 'no-route' && isDynamicFamily(tables[table], call.path)) {
+        unresolved.push({ file: call.file, line: call.line, text: `${call.method.toUpperCase()} ${call.path} (dynamic family)` })
+      } else if (!result.ok) findings.push({ ...call, table, reason: result.reason, nearest: result.nearest, allowed: result.allowed })
     }
   }
   return { checked, findings, unresolved }

@@ -12,7 +12,8 @@
  */
 
 import { extractCalls } from './apiContractExtract'
-import { matchCall, parseRouteTable } from './apiContractRoutes'
+import { mainAppRouting } from './apiContract'
+import { isDynamicFamily, matchCall, parseRouteTable } from './apiContractRoutes'
 import type { Parsers } from './apiContractTypes'
 
 function route(path: string, methods: string[]): string {
@@ -28,9 +29,15 @@ export const SAMPLE_API_TS = [
   route('/api/widgets', ['get', 'post']),
   route('/api/widgets/{widget_id}', ['get', 'delete']),
   route('/api/things/status', ['get']),
+  route('/api/slm/deployments', ['get']),
+  route('/api/verbs/{verb_id}/approve', ['post']),
+  route('/api/verbs/{verb_id}/reject', ['post']),
   '}',
   'export type webhooks = Record<string, never>;',
 ].join('\n')
+
+/** The SLM table of the fixture: it holds no `/api/slm/deployments`. */
+export const SAMPLE_SLM_API_TS = ['export interface paths {', route('/api/nodes', ['get']), '}'].join('\n')
 
 export interface PlantedSample {
   name: string
@@ -55,18 +62,24 @@ export const PLANTED_SAMPLES: PlantedSample[] = [
   { name: 'fetch method option is read', file: 'a.ts', source: "fetch('/api/widgets', { method: 'POST' })", expect: 'ok' },
   { name: 'a call inside a .vue script block is found', file: 'A.vue', source: "<template><div /></template>\n<script setup lang=\"ts\">\napi.get('/api/gadgets')\n</script>", expect: 'no-route' },
   { name: 'a path in a comment is not a call', file: 'a.ts', source: "// api.get('/api/gadgets')\n/** api.get('/api/gadgets') */", expect: 'ok' },
+  { name: 'a main-app call to /api/slm/deployments is checked against the MAIN table', file: 'a.ts', source: "api.get('/api/slm/deployments')", expect: 'ok' },
+  { name: 'an SLM-client call is checked against the SLM table', file: 'a.ts', source: "slmClient.get('/api/slm/deployments')", expect: 'no-route' },
+  { name: 'a {p} over two literal siblings (verb variable) is counted as unresolved', file: 'a.ts', source: 'api.post(`/api/verbs/${id}/${verb}`, {})', expect: 'unresolved' },
   { name: 'a variable path is counted as unresolved', file: 'a.ts', source: 'api.get(somePath)', expect: 'unresolved' },
   { name: 'a glued span is counted as unresolved', file: 'a.ts', source: 'api.get(`/api/widgets${suffix}`)', expect: 'unresolved' },
 ]
 
-/** What the guard says about one planted sample. */
+/** What the guard says about one planted sample (main-app routing, as the main spec uses). */
 export function outcomeOf(parsers: Parsers, sample: PlantedSample): PlantedSample['expect'] {
-  const table = parseRouteTable(SAMPLE_API_TS)
+  const tables = { main: parseRouteTable(SAMPLE_API_TS), slm: parseRouteTable(SAMPLE_SLM_API_TS) }
   const { calls, unresolved } = extractCalls(parsers, sample.file, sample.source)
   if (unresolved.length > 0) return 'unresolved'
   for (const call of calls) {
+    const table = tables[mainAppRouting(call, sample.source)]
     const result = matchCall(table, call.method, call.path)
-    if (!result.ok) return result.reason
+    if (result.ok) continue
+    if (result.reason === 'no-route' && isDynamicFamily(table, call.path)) return 'unresolved'
+    return result.reason
   }
   return 'ok'
 }

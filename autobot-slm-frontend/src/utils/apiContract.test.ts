@@ -67,14 +67,11 @@ const FROZEN: FrozenEntry[] = [
   { file: 'composables/useAutobotApi.ts', method: 'post', path: '/api/mcp/servers/{p}/restart', home: 'PR #22487' },
   { file: 'composables/useAutobotApi.ts', method: 'get', path: '/api/agents/{p}', home: 'PR #22487' },
   { file: 'composables/useAutobotApi.ts', method: 'get', path: '/api/monitoring/hardware', home: 'PR #22487' },
-  // Unresolved dynamic-family calls: the action is a variable, so no single route matches.
-  // Candidates for typed per-verb calls (#22613).
-  { file: 'composables/useAutobotApi.ts', method: 'post', path: '/api/advanced-control/takeover/sessions/{p}/{p}', home: '#22613' },
-  { file: 'views/ToolsView.vue', method: 'post', path: '/api/nodes/{p}/services/{p}/{p}', home: '#22613' },
 ]
 
-/** Call sites whose path cannot be resolved statically (variable or helper-built paths). */
-const UNRESOLVED_COUNT = 32
+/** Call sites whose path cannot be resolved statically (variable or helper-built paths),
+ * plus dynamic-family calls (a verb, action or bridge held in a variable: `{p}` over literal siblings). */
+const UNRESOLVED_COUNT = 34
 
 function only(modules: Record<string, string>, what: string): string {
   const text = Object.values(modules)[0]
