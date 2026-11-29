@@ -21,6 +21,7 @@ import sys
 import types
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
 
@@ -40,22 +41,36 @@ def _stub_get_current_user(request: Request) -> dict:
     return {"username": "test-admin", "role": "admin"}
 
 
+# Installed through MonkeyPatch so the module-scoped fixture below can undo them (#18181).
+_STUBS = pytest.MonkeyPatch()
+_API_ONBOARDING_WAS_LOADED = "api.onboarding" in sys.modules
+
 if "auth_middleware" not in sys.modules:
     _auth_stub = types.ModuleType("auth_middleware")
     _auth_stub.check_admin_permission = _stub_check_admin_permission
     _auth_stub.get_current_user = _stub_get_current_user
     _auth_stub.get_auth_middleware = MagicMock()
     _auth_stub.raise_auth_error = MagicMock(side_effect=HTTPException(status_code=401))
-    sys.modules["auth_middleware"] = _auth_stub
+    _STUBS.setitem(sys.modules, "auth_middleware", _auth_stub)
 
 # Stub onboarding.doctor to avoid psutil import at test-collection time.
 if "onboarding.doctor" not in sys.modules:
     _doctor_stub = types.ModuleType("onboarding.doctor")
     _doctor_stub.run_doctor = AsyncMock(return_value={"status": "ok"})
-    sys.modules["onboarding.doctor"] = _doctor_stub
+    _STUBS.setitem(sys.modules, "onboarding.doctor", _doctor_stub)
 
 # ── import the real onboarding router (fix applied — has auth deps) ───────────
 from api.onboarding import router as _onboarding_router  # noqa: E402
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _restore_sys_modules_after_module():
+    """Undo the stubs once this module's tests finish, so later tests import the real ones (#18181)."""
+    yield
+    _STUBS.undo()
+    if not _API_ONBOARDING_WAS_LOADED:
+        sys.modules.pop("api.onboarding", None)
+
 
 # ── test helpers ──────────────────────────────────────────────────────────────
 
