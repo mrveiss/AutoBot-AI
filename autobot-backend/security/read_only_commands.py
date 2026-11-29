@@ -169,10 +169,16 @@ def _names_a_secret(arg: str, cwd: Optional[str] = None) -> bool:
 
 
 def _args_are_clean(args: List[str], cwd: Optional[str]) -> bool:
-    """Whether no argument is unbounded or secret; text the filesystem cannot take counts as not clean."""
+    """Whether no argument is unbounded or secret.
+
+    Fails closed on a NUL byte (``os.path.realpath`` raises ``ValueError``). Non-strict ``realpath`` never raises
+    ``OSError``: a loop or an unstatable path comes back unresolved, which is acceptable because the same-uid
+    shell cannot read it either. A relative path that climbs out of *cwd* is judged on its full resolved path, so
+    a parent directory with a secret-like name can over-hold (fail-safe).
+    """
     try:
         return not any(_arg_reads_unbounded(arg, cwd) or _names_a_secret(arg, cwd) for arg in args)
-    except (ValueError, OSError):
+    except ValueError:
         return False
 
 

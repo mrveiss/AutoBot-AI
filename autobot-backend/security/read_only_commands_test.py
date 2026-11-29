@@ -215,3 +215,13 @@ def test_an_ordinary_file_and_link_still_read(tmp_path):
     (tmp_path / "b.txt").symlink_to(tmp_path / "a.txt")
     assert is_read_only_command("cat b.txt | wc -l", str(tmp_path))
     assert is_read_only_command("ls", str(tmp_path))
+
+
+def test_an_absolute_link_into_proc_is_held(tmp_path):
+    (tmp_path / "mtab").symlink_to("/proc/self/mounts")
+    assert not is_read_only_command("cat mtab", str(tmp_path))
+    assert not is_read_only_command(f"cat {tmp_path}/mtab")
+
+
+def test_a_nul_byte_in_a_path_argument_is_held():
+    assert not is_read_only_command("cat '/tmp/a\x00b'")
