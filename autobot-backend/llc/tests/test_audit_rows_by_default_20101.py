@@ -32,6 +32,7 @@ from llc.models.routine import LLCRoutine, LLCRoutineRun
 from llc.models.secret import LLCSecret
 from llc.services.actor import ActivityRecordError
 from llc.services.api_key import ApiKeyService
+from llc.services.backlog import BacklogService
 from llc.services.goal import GoalService
 from llc.services.handoff import HandoffService
 from llc.services.label_service import LLCLabelService
@@ -392,3 +393,21 @@ async def test_creating_a_work_product_writes_a_row_naming_the_agent(session):  
         "agent",
         AGENT,
     )
+
+
+async def test_assigning_backlog_items_to_a_sprint_writes_a_row_naming_the_user(session):  # noqa: ANN001
+    company, sprint = str(uuid.uuid4()), str(uuid.uuid4())
+    item = await _item(session, company, "t")
+    updated = await BacklogService().bulk_assign_sprint(session, company, [str(item.id)], sprint, actor_user_id=USER)
+    row = await _only(session, "sprint.item_added")
+    assert (updated, row.entity_id, str(row.actor_user_id)) == (1, uuid.UUID(sprint), USER)
+    assert row.after_state["work_item_ids"] == [str(item.id)]
+
+
+async def test_reordering_the_backlog_writes_a_row_naming_the_user(session):  # noqa: ANN001
+    company = str(uuid.uuid4())
+    item = await _item(session, company, "t")
+    result = await BacklogService().bulk_reorder(session, company, [str(item.id)], actor_user_id=USER)
+    row = await _only(session, "backlog.reordered")
+    assert (result["updated"], row.entity_type, str(row.actor_user_id)) == (1, "llc_backlog", USER)
+    assert row.after_state["ordered_ids"] == [str(item.id)]

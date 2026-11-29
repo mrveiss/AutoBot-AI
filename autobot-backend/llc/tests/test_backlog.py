@@ -77,7 +77,7 @@ def _make_item(
 
 @pytest.fixture
 def service():
-    return BacklogService()
+    return BacklogService(activity_log=MagicMock(record=AsyncMock()))
 
 
 @pytest.fixture

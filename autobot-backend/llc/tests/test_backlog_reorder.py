@@ -17,6 +17,8 @@ from llc.services.backlog import BacklogService
 from llc.tests import _e2e_harness as harness  # noqa: F401
 from testkit.canonical_gate import unauthenticated_canonical_gate
 
+_QUIET_LOG = MagicMock(record=AsyncMock())  # these tests drive a mocked session or a table-less database (#20101)
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -43,7 +45,7 @@ def _make_session(owned_ids=None, rowcount=1):
 class TestBulkReorderService:
     @pytest.fixture
     def svc(self):
-        return BacklogService()
+        return BacklogService(activity_log=_QUIET_LOG)
 
     async def test_empty_list_returns_zero(self, svc):
         session = _make_session()
@@ -376,7 +378,7 @@ async def _seed_backlog_item(
 async def test_reorder_then_list_reflects_new_order(backlog_session_factory):  # noqa: ANN001
     """H3: after bulk_reorder, list_backlog returns items in the new position order."""
     company_id = uuid.uuid4()
-    svc = BacklogService()
+    svc = BacklogService(activity_log=_QUIET_LOG)
 
     # Seed three items all with the same priority so without backlog_position
     # the natural sort would be by created_at (which is seeded in order a→b→c).

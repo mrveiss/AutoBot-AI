@@ -18,8 +18,9 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..models.enums import WorkItemStatus, WorkItemType
+from ..models.enums import ActivityEventType, WorkItemStatus, WorkItemType
 from ..models.work_item import LLCWorkItem
+from .actor import audit, resolve_actor
 from .base import LLCServiceBase
 from .work_item_queue import backlog_order
 
@@ -34,6 +35,33 @@ logger = logging.getLogger(__name__)
 
 class BacklogService(LLCServiceBase):
     """Backlog-specific queries: filtered list, pagination, bulk sprint assign."""
+
+    async def _audit(
+        self,
+        session: AsyncSession,
+        company_id: str,
+        event: ActivityEventType,
+        entity: tuple[str, str],
+        actor: tuple[Optional[str], Optional[str]],
+        after: Dict[str, object],
+    ) -> None:
+        """One summary row per bulk operation, in the caller's transaction (#20101).
+
+        ``entity`` is ``(entity_type, entity_id)``; ``actor`` is ``(user_id, agent_id)``.
+        """
+        who = resolve_actor(agent_id=actor[1], user_id=actor[0])
+        await audit(
+            self.activity_log,
+            session,
+            company_id=company_id,
+            actor_type=who.type,
+            actor_id=who.id,
+            event_type=event,
+            entity_type=entity[0],
+            entity_id=entity[1],
+            after=after,
+            metadata=who.metadata(),
+        )
 
     async def list_backlog(
         self,
@@ -85,6 +113,9 @@ class BacklogService(LLCServiceBase):
         company_id: str,
         work_item_ids: List[str],
         sprint_id: str,
+        *,
+        actor_user_id: Optional[str] = None,
+        actor_agent_id: Optional[str] = None,
     ) -> int:
         """Assign all given work items to a sprint in one UPDATE.
 
@@ -107,6 +138,10 @@ class BacklogService(LLCServiceBase):
         result = await session.execute(stmt)
         await session.flush()
         updated = result.rowcount
+        if updated:
+            after = {"work_item_ids": [str(i) for i in parsed_ids], "updated": updated}
+            event, entity = ActivityEventType.SPRINT_ITEM_ADDED, ("llc_sprint", sprint_id)
+            await self._audit(session, company_id, event, entity, (actor_user_id, actor_agent_id), after)
         logger.info(
             "bulk_assign_sprint: %d/%d items assigned to sprint %s for company %s",
             updated,
@@ -121,6 +156,9 @@ class BacklogService(LLCServiceBase):
         session: AsyncSession,
         company_id: str,
         ordered_ids: List[str],
+        *,
+        actor_user_id: Optional[str] = None,
+        actor_agent_id: Optional[str] = None,
     ) -> Dict[str, int]:
         """Assign ``backlog_position`` 0..n-1 to items in the given order.
 
@@ -179,6 +217,9 @@ class BacklogService(LLCServiceBase):
 
         if updated:
             await session.flush()
+            after = {"ordered_ids": [str(i) for i in deduped_ids if i in owned_ids], "unknown_count": unknown_count}
+            event, entity = ActivityEventType.BACKLOG_REORDERED, ("llc_backlog", company_id)
+            await self._audit(session, company_id, event, entity, (actor_user_id, actor_agent_id), after)
 
         logger.info(
             "bulk_reorder: %d items repositioned for company %s",
