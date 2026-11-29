@@ -112,7 +112,7 @@ describe('WorkflowVersionHistory', () => {
     expect(w.findAll('button').find((b) => b.text() === 'Restore')!.attributes('disabled')).toBeDefined()
   })
 
-  it('does not announce a restore while the follow-up reload failed', async () => {
+  it('says the restore succeeded when only the follow-up reload failed', async () => {
     mockCall.mockResolvedValue(LIST)
     confirm.mockResolvedValue(true)
     const w = await mountPanel()
@@ -121,8 +121,11 @@ describe('WorkflowVersionHistory', () => {
       .mockRejectedValueOnce(new HttpError(500, '', null))
     await w.findAll('button').find((b) => b.text() === 'Restore')!.trigger('click')
     await flushPromises()
-    expect(w.find('[data-test="restore-status"]').text()).toBe('')
-    expect(w.find('[role="alert"]').text()).toBe(en.workflow.versions.errors.generic)
+    const msg = en.workflow.versions.restoredReloadFailed.replace('{version}', '3')
+    expect(w.find('[data-test="restore-status"]').text()).toBe(msg)
+    expect(w.find('[data-test="restore-reload-failed"]').text()).toBe(msg)
+    expect(w.find('[role="alert"]').exists()).toBe(false)
+    expect(w.text()).not.toContain(en.workflow.versions.errors.generic)
   })
 
   it('announces a successful restore in a polite live region', async () => {

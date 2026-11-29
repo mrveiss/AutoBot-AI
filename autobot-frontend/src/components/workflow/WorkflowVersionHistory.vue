@@ -18,9 +18,10 @@
 
     <div v-if="errorKey" class="text-error" role="alert">{{ $t(errorKey) }}</div>
     <p class="sr-only" role="status" aria-live="polite" data-test="restore-status">{{ statusMessage }}</p>
+    <p v-if="reloadFailed" class="text-autobot-text-secondary" data-test="restore-reload-failed">{{ statusMessage }}</p>
     <LoadingSpinner v-if="loading" size="sm" :label="$t('workflow.versions.loading')" />
     <EmptyState
-      v-else-if="workflowId && !errorKey && versions.length === 0"
+      v-else-if="workflowId && !errorKey && !reloadFailed && versions.length === 0"
       compact
       :description="$t('workflow.versions.empty')"
     />
@@ -108,6 +109,7 @@ const { versions, restorable, diff, loading, busy, errorKey, loadVersions, loadD
 const canRestore = computed(() => userStore.isAdmin)
 const workflowId = ref('')
 const statusMessage = ref('')
+const reloadFailed = ref(false)
 const selectEl = ref<HTMLSelectElement | null>(null)
 const picked = ref<number[]>([])
 
@@ -134,6 +136,7 @@ async function selectWorkflow(id: string): Promise<void> {
   workflowId.value = id
   picked.value = []
   statusMessage.value = ''
+  reloadFailed.value = false
   reset()
   if (id) await loadVersions(id)
 }
@@ -149,6 +152,17 @@ async function compare(): Promise<void> {
   await loadDiff(workflowId.value, from, to)
 }
 
+// The restore itself succeeded; if only the history refresh failed, say so instead of the generic request error.
+async function announceRestore(id: string, created: number): Promise<void> {
+  if (await loadVersions(id)) {
+    statusMessage.value = t('workflow.versions.restored', { version: created })
+    return
+  }
+  reset()
+  reloadFailed.value = true
+  statusMessage.value = t('workflow.versions.restoredReloadFailed', { version: created })
+}
+
 async function restore(version: number): Promise<void> {
   const ok = await confirm({
     title: t('workflow.versions.restoreTitle'),
@@ -157,11 +171,11 @@ async function restore(version: number): Promise<void> {
   if (!ok) return
   const id = workflowId.value
   statusMessage.value = ''
+  reloadFailed.value = false
   const created = await restoreVersion(id, version)
   if (created === null) return
   emit('restored', { workflowId: id, version: created })
-  // Announce only once the reload confirmed the list; on a failed reload the alert shows the error instead.
-  if (await loadVersions(id)) statusMessage.value = t('workflow.versions.restored', { version: created })
+  await announceRestore(id, created)
   await nextTick()
   selectEl.value?.focus() // the restored row is gone from under the button; keep focus in the panel
 }
