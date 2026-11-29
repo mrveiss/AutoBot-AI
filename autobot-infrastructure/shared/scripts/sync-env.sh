@@ -7,8 +7,11 @@
 # sync-env.sh - Environment File Synchronization Script
 # ======================================================
 #
-# Generates frontend .env file from master .env file.
+# Generates the frontend .env files from the master .env file.
 # Maps AUTOBOT_* variables to VITE_* variables for Vite compatibility.
+# Each VITE_* key lands only in the app that reads it (#18566): keys read by
+# the main app alone go to autobot-frontend/.env, keys read by both apps go to
+# both .env files. repo_tests/sync_env_targets_read_test.py guards the routing.
 #
 # Usage:
 #   ./scripts/sync-env.sh           # Sync from master .env
@@ -29,8 +32,21 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 
 MASTER_ENV="$PROJECT_ROOT/.env"
-FRONTEND_ENV="$PROJECT_ROOT/autobot-slm-frontend/.env"
-FRONTEND_DIR="$PROJECT_ROOT/autobot-slm-frontend"
+MAIN_DIR="$PROJECT_ROOT/autobot-frontend"
+SLM_DIR="$PROJECT_ROOT/autobot-slm-frontend"
+MAIN_ENV="$MAIN_DIR/.env"
+SLM_ENV="$SLM_DIR/.env"
+FRONTEND_DIRS=("$MAIN_DIR" "$SLM_DIR")
+FRONTEND_ENVS=("$MAIN_ENV" "$SLM_ENV")
+
+# VITE_* keys only the main app (autobot-frontend) reads; the SLM console never
+# does. Every other mapped key is read by both apps. Keep in step with the
+# mappings below -- the guard fails if a key is routed to an app that ignores it.
+MAIN_ONLY_KEYS=(
+    VITE_AI_STACK_PORT VITE_API_RETRY_ATTEMPTS VITE_API_RETRY_DELAY
+    VITE_API_TIMEOUT VITE_BROWSER_PORT VITE_DEBUG VITE_DEPLOYMENT_MODE
+    VITE_ENABLE_DEBUG VITE_NPU_WORKER_PORT VITE_OLLAMA_HOST VITE_WEBSOCKET_TIMEOUT
+)
 
 # Colors for output
 RED='\033[0;31m'
@@ -69,37 +85,138 @@ check_master_env() {
     fi
 }
 
-# Check if frontend directory exists
+# Check that both frontend directories exist
 check_frontend_dir() {
-    if [[ ! -d "$FRONTEND_DIR" ]]; then
-        log_error "Frontend directory not found at: $FRONTEND_DIR"
-        exit 1
-    fi
+    local dir
+    for dir in "${FRONTEND_DIRS[@]}"; do
+        if [[ ! -d "$dir" ]]; then
+            log_error "Frontend directory not found at: $dir"
+            exit 1
+        fi
+    done
 }
 
-# =============================================================================
-# Main Sync Function
-# =============================================================================
+# True when the given file path is older than the master .env (or missing)
+is_stale() {
+    [[ ! -f "$1" ]] || [[ "$MASTER_ENV" -nt "$1" ]]
+}
 
-sync_env() {
-    local force="${1:-false}"
+# True when $1 (a VITE_* key) is in MAIN_ONLY_KEYS
+is_main_only() {
+    local k
+    for k in "${MAIN_ONLY_KEYS[@]}"; do
+        [[ "$k" == "$1" ]] && return 0
+    done
+    return 1
+}
 
-    check_master_env
-    check_frontend_dir
+# True when the app directory $1 reads key $2 in src/ or vite.config.*
+app_reads() {
+    grep -rqw --include='*' -e "$2" "$1/src" "$1"/vite.config.* 2> /dev/null
+}
 
-    # Check if sync is needed (unless force mode)
-    if [[ "$force" != "true" ]] && [[ -f "$FRONTEND_ENV" ]]; then
-        if [[ "$MASTER_ENV" -ot "$FRONTEND_ENV" ]]; then
-            log_info "Frontend .env is up to date (newer than master .env)"
-            log_info "Use --force to regenerate anyway"
-            return 0
-        fi
+# Append one VITE_* line to the .env of every app that reads the key.
+# $1 = key, $2 = full KEY=value line, $3 = "mapped" (static routing) or
+# "passthrough" (the key is read from the app sources).
+emit_line() {
+    local key="$1" line="$2" mode="$3"
+    if [[ "$mode" == "mapped" ]]; then
+        echo "$line" >> "$MAIN_ENV"
+        is_main_only "$key" || echo "$line" >> "$SLM_ENV"
+        return
     fi
+    app_reads "$MAIN_DIR" "$key" && echo "$line" >> "$MAIN_ENV"
+    app_reads "$SLM_DIR" "$key" && echo "$line" >> "$SLM_ENV"
+    return 0
+}
 
-    log_info "Generating frontend .env from master .env..."
+# Map one master-.env key/value to its VITE_* line on stdout (nothing if unmapped)
+map_key() {
+    local key="$1" value="$2"
+    case "$key" in
+        # Host mappings
+        AUTOBOT_BACKEND_HOST)
+            echo "VITE_BACKEND_HOST=$value"
+            ;;
+        AUTOBOT_FRONTEND_HOST)
+            echo "VITE_FRONTEND_HOST=$value"
+            ;;
+        AUTOBOT_REDIS_HOST)
+            echo "VITE_REDIS_HOST=$value"
+            ;;
+        AUTOBOT_OLLAMA_HOST)
+            echo "VITE_OLLAMA_HOST=$value"
+            ;;
+        AUTOBOT_AI_STACK_HOST)
+            echo "VITE_AI_STACK_HOST=$value"
+            ;;
+        AUTOBOT_NPU_WORKER_HOST)
+            echo "VITE_NPU_WORKER_HOST=$value"
+            ;;
+        AUTOBOT_BROWSER_SERVICE_HOST)
+            echo "VITE_BROWSER_HOST=$value"
+            ;;
 
-    # Create the frontend .env file
-    cat > "$FRONTEND_ENV" << 'HEADER'
+        # Port mappings
+        AUTOBOT_BACKEND_PORT)
+            echo "VITE_BACKEND_PORT=$value"
+            ;;
+        AUTOBOT_FRONTEND_PORT)
+            echo "VITE_FRONTEND_PORT=$value"
+            ;;
+        AUTOBOT_REDIS_PORT)
+            echo "VITE_REDIS_PORT=$value"
+            ;;
+        AUTOBOT_OLLAMA_PORT)
+            echo "VITE_OLLAMA_PORT=$value"
+            ;;
+        AUTOBOT_AI_STACK_PORT)
+            echo "VITE_AI_STACK_PORT=$value"
+            ;;
+        AUTOBOT_NPU_WORKER_PORT)
+            echo "VITE_NPU_WORKER_PORT=$value"
+            ;;
+        AUTOBOT_BROWSER_SERVICE_PORT)
+            echo "VITE_BROWSER_PORT=$value"
+            ;;
+        AUTOBOT_VNC_PORT)
+            echo "VITE_DESKTOP_VNC_PORT=$value"
+            ;;
+
+        # Timeout mappings
+        AUTOBOT_API_TIMEOUT)
+            echo "VITE_API_TIMEOUT=$value"
+            ;;
+        AUTOBOT_API_RETRY_ATTEMPTS)
+            echo "VITE_API_RETRY_ATTEMPTS=$value"
+            ;;
+        AUTOBOT_API_RETRY_DELAY)
+            echo "VITE_API_RETRY_DELAY=$value"
+            ;;
+        AUTOBOT_WEBSOCKET_TIMEOUT)
+            echo "VITE_WEBSOCKET_TIMEOUT=$value"
+            ;;
+
+        # Deployment settings
+        AUTOBOT_DEPLOYMENT_MODE)
+            echo "VITE_DEPLOYMENT_MODE=$value"
+            ;;
+        AUTOBOT_DEBUG)
+            echo "VITE_DEBUG=$value"
+            ;;
+        AUTOBOT_DEBUG_MODE)
+            echo "VITE_ENABLE_DEBUG=$value"
+            ;;
+
+        # Variables that already have VITE_ prefix - pass through
+        VITE_*)
+            echo "$key=$value"
+            ;;
+    esac
+}
+
+write_header() {
+    cat > "$1" << 'HEADER'
 # AUTO-GENERATED from master .env - DO NOT EDIT DIRECTLY
 # ========================================================
 # Run: ./scripts/sync-env.sh to regenerate from master .env
@@ -113,133 +230,50 @@ sync_env() {
 # Author: mrveiss
 
 HEADER
+    echo "# Generated: $(date '+%Y-%m-%d %H:%M:%S')" >> "$1"
+    echo "" >> "$1"
+}
 
-    # Add generation timestamp
-    echo "# Generated: $(date '+%Y-%m-%d %H:%M:%S')" >> "$FRONTEND_ENV"
-    echo "" >> "$FRONTEND_ENV"
+# =============================================================================
+# Main Sync Function
+# =============================================================================
 
-    # Process the master .env file
-    local count=0
+sync_env() {
+    local force="${1:-false}"
 
+    check_master_env
+    check_frontend_dir
+
+    # Skip when every target is newer than the master .env (unless force mode)
+    if [[ "$force" != "true" ]] && ! is_stale "$MAIN_ENV" && ! is_stale "$SLM_ENV"; then
+        log_info "Frontend .env files are up to date (newer than master .env)"
+        log_info "Use --force to regenerate anyway"
+        return 0
+    fi
+
+    log_info "Generating frontend .env files from master .env..."
+    write_header "$MAIN_ENV"
+    write_header "$SLM_ENV"
+
+    local count=0 key value line mode
     while IFS= read -r line || [[ -n "$line" ]]; do
         # Skip empty lines and comments
         [[ -z "$line" ]] && continue
         [[ "$line" =~ ^[[:space:]]*# ]] && continue
-
-        # Extract key and value
-        if [[ "$line" =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]]; then
-            local key="${BASH_REMATCH[1]}"
-            local value="${BASH_REMATCH[2]}"
-
-            # Map AUTOBOT_* to VITE_*
-            case "$key" in
-                # Host mappings
-                AUTOBOT_BACKEND_HOST)
-                    echo "VITE_BACKEND_HOST=$value" >> "$FRONTEND_ENV"
-                    count=$((count + 1))
-                    ;;
-                AUTOBOT_FRONTEND_HOST)
-                    echo "VITE_FRONTEND_HOST=$value" >> "$FRONTEND_ENV"
-                    count=$((count + 1))
-                    ;;
-                AUTOBOT_REDIS_HOST)
-                    echo "VITE_REDIS_HOST=$value" >> "$FRONTEND_ENV"
-                    count=$((count + 1))
-                    ;;
-                AUTOBOT_OLLAMA_HOST)
-                    echo "VITE_OLLAMA_HOST=$value" >> "$FRONTEND_ENV"
-                    count=$((count + 1))
-                    ;;
-                AUTOBOT_AI_STACK_HOST)
-                    echo "VITE_AI_STACK_HOST=$value" >> "$FRONTEND_ENV"
-                    count=$((count + 1))
-                    ;;
-                AUTOBOT_NPU_WORKER_HOST)
-                    echo "VITE_NPU_WORKER_HOST=$value" >> "$FRONTEND_ENV"
-                    count=$((count + 1))
-                    ;;
-                AUTOBOT_BROWSER_SERVICE_HOST)
-                    echo "VITE_BROWSER_HOST=$value" >> "$FRONTEND_ENV"
-                    count=$((count + 1))
-                    ;;
-
-                # Port mappings
-                AUTOBOT_BACKEND_PORT)
-                    echo "VITE_BACKEND_PORT=$value" >> "$FRONTEND_ENV"
-                    count=$((count + 1))
-                    ;;
-                AUTOBOT_FRONTEND_PORT)
-                    echo "VITE_FRONTEND_PORT=$value" >> "$FRONTEND_ENV"
-                    count=$((count + 1))
-                    ;;
-                AUTOBOT_REDIS_PORT)
-                    echo "VITE_REDIS_PORT=$value" >> "$FRONTEND_ENV"
-                    count=$((count + 1))
-                    ;;
-                AUTOBOT_OLLAMA_PORT)
-                    echo "VITE_OLLAMA_PORT=$value" >> "$FRONTEND_ENV"
-                    count=$((count + 1))
-                    ;;
-                AUTOBOT_AI_STACK_PORT)
-                    echo "VITE_AI_STACK_PORT=$value" >> "$FRONTEND_ENV"
-                    count=$((count + 1))
-                    ;;
-                AUTOBOT_NPU_WORKER_PORT)
-                    echo "VITE_NPU_WORKER_PORT=$value" >> "$FRONTEND_ENV"
-                    count=$((count + 1))
-                    ;;
-                AUTOBOT_BROWSER_SERVICE_PORT)
-                    echo "VITE_BROWSER_PORT=$value" >> "$FRONTEND_ENV"
-                    count=$((count + 1))
-                    ;;
-                AUTOBOT_VNC_PORT)
-                    echo "VITE_DESKTOP_VNC_PORT=$value" >> "$FRONTEND_ENV"
-                    count=$((count + 1))
-                    ;;
-
-                # Timeout mappings
-                AUTOBOT_API_TIMEOUT)
-                    echo "VITE_API_TIMEOUT=$value" >> "$FRONTEND_ENV"
-                    count=$((count + 1))
-                    ;;
-                AUTOBOT_API_RETRY_ATTEMPTS)
-                    echo "VITE_API_RETRY_ATTEMPTS=$value" >> "$FRONTEND_ENV"
-                    count=$((count + 1))
-                    ;;
-                AUTOBOT_API_RETRY_DELAY)
-                    echo "VITE_API_RETRY_DELAY=$value" >> "$FRONTEND_ENV"
-                    count=$((count + 1))
-                    ;;
-                AUTOBOT_WEBSOCKET_TIMEOUT)
-                    echo "VITE_WEBSOCKET_TIMEOUT=$value" >> "$FRONTEND_ENV"
-                    count=$((count + 1))
-                    ;;
-
-                # Deployment settings
-                AUTOBOT_DEPLOYMENT_MODE)
-                    echo "VITE_DEPLOYMENT_MODE=$value" >> "$FRONTEND_ENV"
-                    count=$((count + 1))
-                    ;;
-                AUTOBOT_DEBUG)
-                    echo "VITE_DEBUG=$value" >> "$FRONTEND_ENV"
-                    count=$((count + 1))
-                    ;;
-                AUTOBOT_DEBUG_MODE)
-                    echo "VITE_ENABLE_DEBUG=$value" >> "$FRONTEND_ENV"
-                    count=$((count + 1))
-                    ;;
-
-                # Variables that already have VITE_ prefix - pass through
-                VITE_*)
-                    echo "$key=$value" >> "$FRONTEND_ENV"
-                    count=$((count + 1))
-                    ;;
-            esac
-        fi
+        [[ "$line" =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]] || continue
+        key="${BASH_REMATCH[1]}"
+        value="${BASH_REMATCH[2]}"
+        mode="mapped"
+        [[ "$key" == VITE_* ]] && mode="passthrough"
+        line="$(map_key "$key" "$value")"
+        [[ -z "$line" ]] && continue
+        emit_line "${line%%=*}" "$line" "$mode"
+        count=$((count + 1))
     done < "$MASTER_ENV"
 
-    log_success "Frontend .env synchronized: $count variables mapped"
-    log_info "Output: $FRONTEND_ENV"
+    log_success "Frontend .env files synchronized: $count variables mapped"
+    log_info "Output: $MAIN_ENV"
+    log_info "Output: $SLM_ENV"
 }
 
 # =============================================================================
@@ -249,20 +283,22 @@ HEADER
 check_sync() {
     check_master_env
 
-    if [[ ! -f "$FRONTEND_ENV" ]]; then
-        log_warning "Frontend .env does not exist"
-        log_info "Run: ./scripts/sync-env.sh to generate"
-        exit 1
-    fi
+    local env
+    for env in "${FRONTEND_ENVS[@]}"; do
+        if [[ ! -f "$env" ]]; then
+            log_warning "Frontend .env does not exist: $env"
+            log_info "Run: ./scripts/sync-env.sh to generate"
+            exit 1
+        fi
+        if [[ "$MASTER_ENV" -nt "$env" ]]; then
+            log_warning "Frontend .env is out of date: $env"
+            log_info "Master .env is newer than frontend .env"
+            log_info "Run: ./scripts/sync-env.sh to regenerate"
+            exit 1
+        fi
+    done
 
-    if [[ "$MASTER_ENV" -nt "$FRONTEND_ENV" ]]; then
-        log_warning "Frontend .env is out of date"
-        log_info "Master .env is newer than frontend .env"
-        log_info "Run: ./scripts/sync-env.sh to regenerate"
-        exit 1
-    fi
-
-    log_success "Frontend .env is up to date"
+    log_success "Frontend .env files are up to date"
 }
 
 # =============================================================================
@@ -285,8 +321,9 @@ case "${1:-}" in
         echo "  --force  Force sync even if up to date"
         echo "  --help   Show this help message"
         echo ""
-        echo "This script generates autobot-slm-frontend/.env from the master .env file,"
-        echo "mapping AUTOBOT_* variables to VITE_* for Vite compatibility."
+        echo "This script generates autobot-frontend/.env and autobot-slm-frontend/.env from the master"
+        echo ".env file, mapping AUTOBOT_* variables to VITE_* for Vite compatibility,"
+        echo "each key written only to the app that reads it."
         ;;
     *)
         sync_env false
