@@ -70,7 +70,6 @@ REACH = declare(
     "ssh-default-port-single-home-scan",
     discover=_scanned,
     skips=0,
-    roots=("autobot-backend", "autobot-slm-backend", "autobot_shared", "autobot-frontend/src"),
     what="tracked source files scanned for a literal SSH-port fallback (#22391)",
 )
 
