@@ -262,3 +262,13 @@ class TestJsonChainsForUnspellableNames:
             assert manager.get_chain("env-model") is not None
             assert manager.get_chain("m") is None
         assert logger.error.call_count == 3
+
+    def test_keys_that_collapse_to_one_name_warn_and_the_later_wins(self, monkeypatch):
+        logger = MagicMock()
+        monkeypatch.setattr(fallback_chain_module, "logger", logger)
+        monkeypatch.setenv("AUTOBOT_FALLBACK_CHAINS", '{"GPT-4.1": "first", "gpt-4.1": "second"}')
+
+        chain = FallbackChainManager().get_chain("gpt-4.1")
+        assert chain is not None and chain.fallback_models == ["second"]
+        logger.warning.assert_called_once()
+        assert "gpt-4.1" in logger.warning.call_args.args

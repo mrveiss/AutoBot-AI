@@ -66,7 +66,24 @@ def _json_chain_specs() -> Dict[str, str]:
     if not isinstance(parsed, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in parsed.items()):
         logger.error('%s must be a JSON object of {"model": "fallback,spec"} strings, ignored', ENV_CHAINS_JSON)
         return {}
+    _warn_collapsed_names(parsed)
     return parsed
+
+
+def _warn_collapsed_names(parsed: Dict[str, str]) -> None:
+    """Warn for each lower-cased name that two or more keys of *parsed* share; the later key wins."""
+    seen: Dict[str, str] = {}
+    for key in parsed:
+        lowered = key.lower()
+        if lowered in seen:
+            logger.warning(
+                "%s: keys %r and %r are the same model name (%r); the later one wins",
+                ENV_CHAINS_JSON,
+                seen[lowered],
+                key,
+                lowered,
+            )
+        seen[lowered] = key
 
 
 def _canonical_model(name: str, env_key: str, provider: Optional[str] = None) -> str:
