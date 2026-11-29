@@ -359,7 +359,12 @@ def test_the_count_cannot_silently_cap_at_the_gh_default() -> None:
     """
     block = _gate_run_block()
     health = _BRANCH_HEALTH.read_text(encoding="utf-8")
-    for name, text in (("pr-queue-gate.yml", block), ("branch-health-report.yml", health)):
+    script = _SCRIPT.read_text(encoding="utf-8")
+    for name, text in (
+        ("pr-queue-gate.yml", block),
+        ("branch-health-report.yml", health),
+        ("pr-queue-open-list.sh", script),
+    ):
         count_lines = [c for c in _joined_commands(text) if "search/issues" in c]
         assert count_lines, f"{name}: no search/issues count"
         assert all(_COUNT_QUERY in c and ".total_count" in c for c in count_lines), name
