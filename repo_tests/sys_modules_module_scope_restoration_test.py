@@ -87,10 +87,8 @@ _THIS_FILE = "repo_tests/sys_modules_module_scope_restoration_test.py"
 
 #: Files with a module-scope `sys.modules` write and no restoration anywhere in
 #: them. Frozen so a NEW one fails. Shrinks only, and a shrink must be recorded.
-#: Six entries were added in #18181 because the DETECTOR widened (module-scope
-#: `X.setitem(sys.modules, ..)`, `sys.modules.update(..)`, `patch.dict(sys.modules, ..)`), not because
-#: the tree grew. They are unaudited: `sys.modules.update(..)` is both a write and a restore, so some
-#: may already restore. The audit belongs to the class issue #18893.
+#: Never grows (`test_the_grandfathered_list_never_grows`), including when the detector widens:
+#: `sys.modules.update(..)` is both a write and a restore, so it is judged by `_RESTORES`, not flagged.
 GRANDFATHERED = frozenset(
     {
         "autobot-backend/chat_workflow/cot_events_test.py",
@@ -104,20 +102,14 @@ GRANDFATHERED = frozenset(
         "autobot-backend/services/knowledge/test_contradiction_detector.py",
         "autobot-backend/services/knowledge/test_doc_indexer.py",
         "autobot-backend/services/knowledge/test_doc_indexer_dim_mismatch.py",
-        "autobot-backend/services/npu_worker_embedding_failures_test.py",
         "autobot-backend/tests/agents/test_json_formatter_agent.py",
         "autobot-backend/tests/agents/test_memory_hooks.py",
         "autobot-backend/tests/llm_interface_pkg/test_provider_metadata.py",
         "autobot-backend/tests/test_system_health_registry.py",
         "autobot-backend/tests/test_tool_schema_correction.py",
-        "autobot-slm-backend/api/code_source_test.py",
         "autobot-slm-backend/services/jwks_verifier_test.py",
-        "autobot-slm-backend/services/node_ssh_password_20046_test.py",
         "autobot-slm-backend/services/reconciler_check_node_health_test.py",
-        "autobot-slm-backend/services/self_model_store_test.py",
         "autobot-slm-backend/tests/api/conftest.py",
-        "autobot-slm-backend/tests/services/test_auth_revocation_store_18663.py",
-        "autobot-slm-backend/tests/services/test_deactivated_user_token_20443.py",
         "autobot-slm-backend/tests/services/test_deploy_artifacts_lockstep.py",
         "autobot-slm-backend/tests/services/test_llm_secrets.py",
         "autobot-slm-backend/tests/services/test_oidc_token_cache.py",
@@ -181,15 +173,15 @@ def module_scope_sys_modules_writes(tree: ast.Module) -> list[int]:
     return found
 
 
-def module_scope_sys_modules_call_writes(tree: ast.Module) -> list[int]:
-    """Line numbers of a module-scope CALL that writes `sys.modules` and is never undone by itself (#18181).
+def _module_scope_call_writes(tree: ast.Module) -> list[tuple[int, bool]]:
+    """(line, is_update) of each module-scope bare CALL that writes `sys.modules` (#18181).
 
     The Assign matcher cannot see these: `pytest.MonkeyPatch().setitem(sys.modules, ..)` hid two
     onboarding files from this guard. Only a bare statement counts. A `with patch.dict(..)` restores
     on exit, still inside the import, so it never outlives the module. `patch.dict(..).start()` has
     no such exit and is flagged.
     """
-    found: list[int] = []
+    found: list[tuple[int, bool]] = []
     for stmt in _module_scope_statements(tree.body):
         if not (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)):
             continue
@@ -198,25 +190,13 @@ def module_scope_sys_modules_call_writes(tree: ast.Module) -> list[int]:
         if started and isinstance(call.func.value, ast.Call):
             call = call.func.value
         if _writes_sys_modules(call):
-            found.append(stmt.lineno)
+            found.append((stmt.lineno, call.func.attr == "update"))
     return found
 
 
-def uses_stubset(tree: ast.Module) -> bool:
-    """True when the file constructs a `StubSet`, read from the AST, never from its text.
-
-    A comment or docstring that says "StubSet" must not pass. The StubSet owns its keys and gives
-    them back through `detach()` / `restore()` (rule 5 in `testkit/module_stubs.py`), so a file
-    that writes through it has its restoration in the one place the guard can trust.
-    """
-    return any(
-        isinstance(node, ast.Call)
-        and (
-            (isinstance(node.func, ast.Name) and node.func.id == "StubSet")
-            or (isinstance(node.func, ast.Attribute) and node.func.attr == "StubSet")
-        )
-        for node in ast.walk(tree)
-    )
+def module_scope_sys_modules_call_writes(tree: ast.Module) -> list[int]:
+    """Line numbers of every module-scope call-shaped write, `update` included."""
+    return [line for line, _ in _module_scope_call_writes(tree)]
 
 
 def _tracked_python() -> list[Path]:
@@ -226,16 +206,19 @@ def _tracked_python() -> list[Path]:
 
 
 def _leaks(tree: ast.Module, source: str) -> bool:
-    """A module-scope write nothing undoes. A StubSet owns its keys; the call shapes get no text fallback.
+    """A module-scope write nothing undoes. Judged per write, never per file.
 
-    `_RESTORES` is a text match, so an incidental `sys.modules.pop` satisfies it. That legacy
-    fallback is kept for the Assign shape only; a call-shaped write is accepted solely through StubSet.
+    `setitem(sys.modules, ..)` and `patch.dict(..).start()` are strict: no text fallback, and a
+    `StubSet` elsewhere in the file excuses nothing (a StubSet writes through its own methods, so a
+    raw write beside one is still raw). The Assign and `sys.modules.update(..)` shapes keep the
+    legacy `_RESTORES` text fallback, because `update` is also the restore idiom.
     """
-    assigns = module_scope_sys_modules_writes(tree)
-    calls = module_scope_sys_modules_call_writes(tree)
-    if not (assigns or calls) or uses_stubset(tree):
+    writes = _module_scope_call_writes(tree)
+    if any(not is_update for _, is_update in writes):
+        return True
+    if not (writes or module_scope_sys_modules_writes(tree)):
         return False
-    return bool(calls) or not _RESTORES.search(source)
+    return not _RESTORES.search(source)
 
 
 @functools.lru_cache(maxsize=1)
@@ -270,17 +253,18 @@ def test_the_detector_sees_a_write_inside_a_module_level_try() -> None:
 
 _BAD_CALL_SHAPES = {
     "setitem": "import sys\nimport pytest\n_P = pytest.MonkeyPatch()\n_P.setitem(sys.modules, 'x', object())\n",
-    "update": "import sys\nsys.modules.update({'x': object()})\n",
     "patch.dict": "import sys\nfrom unittest.mock import patch\npatch.dict(sys.modules, {'x': 1}).start()\n",
 }
+_UPDATE = "import sys\nsys.modules.update({'x': object()})\n"
 
 
 def test_the_detector_sees_each_module_scope_call_shape() -> None:
-    """Known bad, one control per shape: the Assign matcher alone hid two onboarding files (#18181)."""
+    """Known bad, one control per strict shape: the Assign matcher alone hid two onboarding files (#18181)."""
     for shape, src in _BAD_CALL_SHAPES.items():
         tree = parse_cache.parse(src)
         assert module_scope_sys_modules_call_writes(tree), f"detector misses the {shape} shape"
         assert _leaks(tree, src), f"a bare {shape} write must count as a leak"
+    assert module_scope_sys_modules_call_writes(parse_cache.parse(_UPDATE)), "detector misses the update shape"
 
 
 def test_a_with_block_patch_dict_and_a_function_scope_call_are_not_flagged() -> None:
@@ -291,19 +275,23 @@ def test_a_with_block_patch_dict_and_a_function_scope_call_are_not_flagged() -> 
         assert not module_scope_sys_modules_call_writes(parse_cache.parse(src))
 
 
-def test_a_stubset_is_accepted_and_the_word_alone_is_not() -> None:
-    """Good control: a write beside a real `StubSet()` passes. A comment or an import of the name does not."""
-    good = "from testkit.module_stubs import StubSet\n_S = StubSet()\n_S.install_package('x', 'p')\n"
-    assert not _leaks(parse_cache.parse(good), good)
-    paired = _BAD_CALL_SHAPES["update"] + "_S = StubSet()\n"
-    assert not _leaks(parse_cache.parse(paired), paired)
-    text_only = _BAD_CALL_SHAPES["update"] + "# uses StubSet\nfrom testkit.module_stubs import StubSet\n"
-    assert _leaks(parse_cache.parse(text_only), text_only)
+def test_update_is_judged_by_the_restore_fallback_not_flagged_as_a_write() -> None:
+    """`sys.modules.update(..)` is the restore idiom (#18181): the fallback text contains it, so it never leaks."""
+    assert not _leaks(parse_cache.parse(_UPDATE), _UPDATE)
+
+
+def test_a_stubset_elsewhere_does_not_excuse_a_raw_write() -> None:
+    """A file with a StubSet call AND a raw module-scope write is flagged: the exemption is per write."""
+    for raw in (_BAD_CALL_SHAPES["setitem"], _BAD_CALL_SHAPES["patch.dict"], "import sys\nsys.modules['x'] = 1\n"):
+        src = raw + "from testkit.module_stubs import StubSet\n_S = StubSet()\n"
+        assert _leaks(parse_cache.parse(src), src), f"a StubSet call excused a raw write: {raw!r}"
+    only_stubset = "from testkit.module_stubs import StubSet\n_S = StubSet()\n_S.install_package('x', 'p')\n"
+    assert not _leaks(parse_cache.parse(only_stubset), only_stubset)
 
 
 def test_an_incidental_pop_does_not_excuse_a_call_shaped_write() -> None:
-    """`_RESTORES` is text. It still excuses the old Assign shape, but never a call-shaped write."""
-    src = _BAD_CALL_SHAPES["update"] + "def unrelated():\n    sys.modules.pop('y', None)\n"
+    """`_RESTORES` is text. It still excuses the old Assign shape, but never a strict call-shaped write."""
+    src = _BAD_CALL_SHAPES["setitem"] + "def unrelated():\n    sys.modules.pop('y', None)\n"
     assert _RESTORES.search(src) and _leaks(parse_cache.parse(src), src)
 
 
