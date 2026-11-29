@@ -23,9 +23,10 @@ from __future__ import annotations
 
 import itertools
 import re
+from pathlib import Path
 
 from repo_tests._paths import repo_root
-from tools.lint._comment_syntax import code_text, strip_block_comments, strip_html_and_block_comments
+from tools.lint._comment_syntax import code_text, strip_block_comments, strip_html_comments
 
 _ROOT = repo_root()
 _DOC = _ROOT / "docs" / "developer" / "DESIGN_SYSTEM.md"
@@ -442,11 +443,19 @@ _RETIRED_CARD_UTILITY = re.compile(r"(?<![\w-])bg-autobot-bg-card(?![\w-])")
 
 
 def _retired_card_uses(text: str, name: str = "sample.vue") -> list[str]:
-    """Uses of the retired utility in code: HTML comments go first (one pass with ``/* */``, so a ``/*`` inside
-    one cannot hide a later class), then ``//`` comments, whole-line and trailing, by the file's own syntax."""
-    if name.endswith((".vue", ".html")):
-        text = strip_html_and_block_comments(text)
-    return _RETIRED_CARD_UTILITY.findall(code_text(text, name=name, strip_trailing=True))
+    """Uses of the retired utility in code, the comments removed by the file's own syntax: a ``.vue`` loses its HTML
+    comments (script-aware) and then reads per region (template verbatim, script and style lexed); ``.html`` only
+    has HTML comments; ``.css`` only ``/* */`` (no ``//`` or ``#`` comments); the rest go through the lexer."""
+    suffix = Path(name).suffix
+    if suffix == ".html":
+        code = strip_html_comments(text)
+    elif suffix == ".css":
+        code = strip_block_comments(text)
+    elif suffix == ".vue":
+        code = code_text(strip_html_comments(text), name=name, strip_trailing=True)
+    else:
+        code = code_text(text, name=name, strip_trailing=True)
+    return _RETIRED_CARD_UTILITY.findall(code)
 
 
 def test_the_retired_card_detector_flags_every_spelling_and_ignores_the_mapping() -> None:
@@ -458,6 +467,20 @@ def test_the_retired_card_detector_flags_every_spelling_and_ignores_the_mapping(
     ):
         assert _retired_card_uses(sample), sample
     assert _retired_card_uses("const c = 'bg-autobot-bg-card' // x", "a.ts")
+    # a ``/*`` in an attribute or a glob string is data, not a comment opener
+    assert _retired_card_uses(
+        '<template><input placeholder="/logs/*"><div class="bg-autobot-bg-card"></div></template>\n<style>/* x */</style>',
+        "a.vue",
+    )
+    assert _retired_card_uses(
+        "<script setup>const g = import.meta.glob('./*.vue'); const c = 'bg-autobot-bg-card'; /* x */</script>",
+        "b.vue",
+    )
+    # CSS has no ``#`` comments: a hex colour or an id selector is code
+    assert _retired_card_uses(".card { background: #fff; @apply bg-autobot-bg-card; }", "c.css")
+    assert _retired_card_uses("#panel { @apply bg-autobot-bg-card; }", "d.css")
+    assert _retired_card_uses('<div style="color:#fff" class="bg-autobot-bg-card">', "index.html")
+    assert not _retired_card_uses("/* bg-autobot-bg-card was retired */", "e.css")
     assert not _retired_card_uses("// bg-autobot-bg-card was retired", "a.ts")
     assert not _retired_card_uses("<!-- bg-autobot-bg-card was retired -->")
     assert not _retired_card_uses("--color-autobot-bg-card: var(--bg-card);")
