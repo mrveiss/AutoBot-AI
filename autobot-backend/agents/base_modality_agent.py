@@ -32,6 +32,7 @@ from autobot_shared.ssot_config import (
 )
 from constants.threshold_constants import LLMDefaults
 from llm_shared.models import LLMResponse
+from memory.session_binding import owned_session_id
 from services.llm_service import get_llm_service
 
 from .base_agent import AgentDeploymentMode
@@ -97,7 +98,8 @@ class BaseModalityAgent(StandardizedAgent):
         label = self.AGENT_ID.replace("_", " ").title()
         try:
             self._LOGGER.info("%s Agent processing: %s...", label, request_text[:50])
-            session_id = (context or {}).get("session_id") or str(uuid.uuid4())
+            # #22603: a context-named session is used only if the verified user owns it
+            session_id = await owned_session_id(context) or str(uuid.uuid4())
             llm_response = await self.llm_interface.chat_optimized(
                 agent_type=self.AGENT_ID,
                 user_message=request_text,
