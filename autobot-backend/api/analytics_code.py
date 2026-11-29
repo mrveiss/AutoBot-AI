@@ -15,6 +15,12 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends
 
 from api.analytics_code_cache import SOURCE_SCOPED, cached_source_count, get_cached_analysis, run_source_analysis
+from api.analytics_code_quality import (
+    MAINTAINABILITY_SCORES,
+    apply_analysis_to_assessment,
+    quality_recommendations,
+    security_problem_filter,
+)
 from api.codebase_analytics.endpoints.shared import resolve_scan_root
 from api.schemas_analytics import (
     AnalyticsCodeCommunicationChainsResponse,
@@ -83,6 +89,29 @@ async def index_codebase(
     }
 
 
+async def _add_tool_details(status: dict, tools_available: dict) -> None:
+    """Add path details of the available analysis tools to ``status``."""
+    # Issue #358 - avoid blocking (reuse exists checks from the caller)
+    if tools_available["code_analysis_suite"]:
+        # Issue #358 - use lambda to defer glob execution to thread
+        scripts_available = await asyncio.to_thread(
+            lambda: list(analytics_controller.code_analysis_path.glob("scripts/*.py"))
+        )
+        status["code_analysis_suite"] = {
+            "path": str(analytics_controller.code_analysis_path),
+            "scripts_available": scripts_available,
+        }
+
+    if tools_available["code_index_mcp"]:
+        # Issue #358 - avoid blocking
+        config_path = analytics_controller.code_index_path / "pyproject.toml"
+        config_available = await asyncio.to_thread(config_path.exists)
+        status["code_index_mcp"] = {
+            "path": str(analytics_controller.code_index_path),
+            "config_available": config_available,
+        }
+
+
 @router.get("/code/status", response_model=AnalyticsCodeStatusResponse)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -109,26 +138,7 @@ async def get_code_analysis_status(
         "supported_analysis_types": ["full", "incremental", "communication_chains"],
     }
 
-    # Add tool details if available
-    # Issue #358 - avoid blocking (reuse exists checks from above)
-    if tools_available["code_analysis_suite"]:
-        # Issue #358 - use lambda to defer glob execution to thread
-        scripts_available = await asyncio.to_thread(
-            lambda: list(analytics_controller.code_analysis_path.glob("scripts/*.py"))
-        )
-        status["code_analysis_suite"] = {
-            "path": str(analytics_controller.code_analysis_path),
-            "scripts_available": scripts_available,
-        }
-
-    if tools_available["code_index_mcp"]:
-        # Issue #358 - avoid blocking
-        config_path = analytics_controller.code_index_path / "pyproject.toml"
-        config_available = await asyncio.to_thread(config_path.exists)
-        status["code_index_mcp"] = {
-            "path": str(analytics_controller.code_index_path),
-            "config_available": config_available,
-        }
+    await _add_tool_details(status, tools_available)
 
     return status
 
@@ -165,38 +175,7 @@ async def get_code_quality_assessment(
 
     # If we have cached analysis, use it
     if cached_analysis and "code_analysis" in cached_analysis:
-        code_data = cached_analysis["code_analysis"]
-
-        # Calculate quality metrics based on analysis
-        complexity = code_data.get("complexity", 5)
-        quality_assessment["complexity"] = max(0, (10 - complexity) * 10)
-
-        quality_assessment["testability"] = code_data.get("test_coverage", 70)
-        quality_assessment["documentation"] = code_data.get("doc_coverage", 65)
-
-        # Calculate maintainability
-        maintainability = code_data.get("maintainability", "good")
-        maintainability_scores = {
-            "excellent": 95,
-            "good": 80,
-            "fair": 65,
-            "poor": 40,
-        }
-        quality_assessment["maintainability"] = maintainability_scores.get(maintainability, 80)
-
-        # Overall score is average of all factors
-        quality_assessment["overall_score"] = round(
-            (
-                quality_assessment["maintainability"]
-                + quality_assessment["testability"]
-                + quality_assessment["documentation"]
-                + quality_assessment["complexity"]
-                + quality_assessment["security"]
-                + quality_assessment["performance"]
-            )
-            / 6,
-            1,
-        )
+        apply_analysis_to_assessment(quality_assessment, cached_analysis["code_analysis"])
 
     return quality_assessment
 
@@ -244,24 +223,7 @@ async def get_code_quality_metrics(
             "documentation_coverage": code_data.get("doc_coverage", 0),
         }
 
-        # Generate recommendations
-        if code_data.get("complexity", 0) > 7:
-            quality_metrics["recommendations"].append(
-                {
-                    "type": "complexity",
-                    "message": ("High complexity detected. Consider refactoring complex functions."),
-                    "priority": "medium",
-                }
-            )
-
-        if code_data.get("test_coverage", 0) < 70:
-            quality_metrics["recommendations"].append(
-                {
-                    "type": "testing",
-                    "message": "Low test coverage. Consider adding more unit tests.",
-                    "priority": "high",
-                }
-            )
+        quality_metrics["recommendations"].extend(quality_recommendations(code_data))
 
     return quality_metrics
 
@@ -304,7 +266,11 @@ def _build_chain_insights(static_endpoints: list, runtime_patterns: dict) -> lis
     return insights
 
 
-@router.get("/code/communication-chains", response_model=AnalyticsCodeCommunicationChainsResponse, dependencies=SOURCE_SCOPED)
+@router.get(
+    "/code/communication-chains",
+    response_model=AnalyticsCodeCommunicationChainsResponse,
+    dependencies=SOURCE_SCOPED,
+)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="get_communication_chains",
@@ -482,13 +448,7 @@ def _calculate_security_score(cached_analysis: dict, source_id: str) -> float:
             return 0.0  # No data available
 
         security_results = code_collection.get(
-            where={
-                "$and": [
-                    {"type": "problem"},
-                    {"source_id": source_id},
-                    {"problem_type": {"$in": ["security", "hardcode", "vulnerability"]}},
-                ]
-            },
+            where=security_problem_filter(source_id),
             include=["metadatas"],
         )
         security_issue_count = len(security_results.get("metadatas", []))
@@ -542,18 +502,22 @@ def _calculate_quality_factors(cached_analysis: dict, source_id: str) -> dict:
 
     # Maintainability (convert to numeric)
     maintainability = code_data.get("maintainability", "poor")
-    maintainability_scores = {
-        "excellent": 95,
-        "good": 80,
-        "fair": 65,
-        "poor": 40,
-    }
-    quality_factors["maintainability"] = maintainability_scores.get(maintainability, 40)
+    quality_factors["maintainability"] = MAINTAINABILITY_SCORES.get(maintainability, 40)
 
     # Security score
     quality_factors["security"] = _calculate_security_score(cached_analysis, source_id)
 
     return quality_factors
+
+
+async def _cached_or_fresh_analysis(source_id: str) -> dict:
+    """The source's cached analysis, else a scan of THIS source's checkout cached under it only (#22363)."""
+    # A source with no checkout is a 404, as the debt routes answer (#22198).
+    root = await resolve_scan_root(require_source_id(source_id, "quality-score request"))
+    cached_analysis = get_cached_analysis(analytics_state, source_id)
+    if not cached_analysis:
+        cached_analysis = await run_source_analysis(analytics_controller, source_id, root, "full")
+    return cached_analysis
 
 
 @router.get(
@@ -576,13 +540,7 @@ async def get_code_quality_score(
     Issue #665: Refactored with extracted helper functions.
     Issue #744: Requires admin authentication.
     """
-    # A source with no checkout is a 404, as the debt routes answer (#22198).
-    root = await resolve_scan_root(require_source_id(source_id, "quality-score request"))
-    cached_analysis = get_cached_analysis(analytics_state, source_id)
-
-    if not cached_analysis:
-        # Scan THIS source's checkout; the result is cached under this source only (#22363).
-        cached_analysis = await run_source_analysis(analytics_controller, source_id, root, "full")
+    cached_analysis = await _cached_or_fresh_analysis(source_id)
 
     # Calculate quality factors (Issue #665: uses helper)
     quality_factors = _calculate_quality_factors(cached_analysis, source_id)

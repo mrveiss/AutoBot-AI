@@ -27,10 +27,7 @@ from fastapi import (
 )
 
 from api.analytics_code_cache import cached_source_count
-from api.analytics_controller import (
-    analytics_controller,
-    analytics_state,
-)
+from api.analytics_controller import analytics_controller, analytics_state
 
 # Import controller class (extracted from this file - Issue #212)
 from api.codebase_analytics.task_routes import add_clear_stuck_route

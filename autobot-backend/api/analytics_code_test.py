@@ -45,12 +45,23 @@ def test_an_unresolvable_source_is_a_404_for_the_quality_score():
 
     from api.codebase_analytics.endpoints.shared import UnresolvedSourceError
 
-    with patch.object(
-        mod, "resolve_scan_root", new=AsyncMock(side_effect=UnresolvedSourceError("src-x"))
-    ):
+    with patch.object(mod, "resolve_scan_root", new=AsyncMock(side_effect=UnresolvedSourceError("src-x"))):
         with pytest.raises(UnresolvedSourceError) as exc:
             asyncio.run(mod.get_code_quality_score(source_id="src-x", admin_check=True))
     assert exc.value.status_code == 404
+
+
+def _recording_controller(state, scanned):
+    """A controller that records each scan and caches it under the scanned source only."""
+
+    class Controller:
+        async def perform_code_analysis(self, request, source_id):
+            scanned.append((source_id, request.target_path))
+            result = {"timestamp": f"t-{source_id}", "codebase_metrics": {"total_files": len(scanned)}}
+            state["code_analysis_cache"][source_id] = result
+            return result
+
+    return Controller()
 
 
 def test_one_sources_analysis_is_never_served_for_another(tmp_path):
@@ -61,13 +72,6 @@ def test_one_sources_analysis_is_never_served_for_another(tmp_path):
     roots = {"src-a": tmp_path / "a", "src-b": tmp_path / "b"}
     scanned = []
 
-    class Controller:
-        async def perform_code_analysis(self, request, source_id):
-            scanned.append((source_id, request.target_path))
-            result = {"timestamp": f"t-{source_id}", "codebase_metrics": {"total_files": len(scanned)}}
-            state["code_analysis_cache"][source_id] = result
-            return result
-
     async def root_of(source_id):
         return roots[source_id]
 
@@ -76,12 +80,10 @@ def test_one_sources_analysis_is_never_served_for_another(tmp_path):
 
     with (
         patch.object(mod, "analytics_state", state),
-        patch.object(mod, "analytics_controller", Controller()),
+        patch.object(mod, "analytics_controller", _recording_controller(state, scanned)),
         patch.object(mod, "resolve_scan_root", new=AsyncMock(side_effect=root_of)),
     ):
-        first = asyncio.run(score("src-a"))
-        second = asyncio.run(score("src-b"))
-        again = asyncio.run(score("src-a"))
+        first, second, again = (asyncio.run(score(s)) for s in ("src-a", "src-b", "src-a"))
     assert first["last_analysis"] == "t-src-a" and second["last_analysis"] == "t-src-b"
     assert scanned == [("src-a", str(roots["src-a"])), ("src-b", str(roots["src-b"]))]  # A reused, B scanned itself
     assert again["last_analysis"] == "t-src-a"
@@ -104,7 +106,10 @@ def test_status_reports_a_cached_source_count_without_ids_or_content():
     assert status["cache_status"]["cached_source_count"] == 2
     assert "src-a" not in str(status) and "src-b" not in str(status)
     assert status["cache_status"]["has_cached_results"] is True
-    with patch.object(analytics_mod, "analytics_state", state), patch.object(analytics_mod, "analytics_controller", controller):
+    with (
+        patch.object(analytics_mod, "analytics_state", state),
+        patch.object(analytics_mod, "analytics_controller", controller),
+    ):
         brief = asyncio.run(analytics_mod._get_code_analysis_status())
     assert brief["cached_source_count"] == 2 and "secret" not in str(brief)
     assert "src-a" not in str(brief) and "src-b" not in str(brief)

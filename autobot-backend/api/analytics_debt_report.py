@@ -4,6 +4,7 @@
 # Author: mrveiss
 """Markdown rendering of a technical-debt report (split from analytics_debt.py, #398)."""
 
+
 def _build_debt_executive_summary(debt_data: dict) -> str:
     """Build executive summary section of report (Issue #398: extracted)."""
     summary = debt_data.get("summary", {})
@@ -22,10 +23,8 @@ def _build_debt_executive_summary(debt_data: dict) -> str:
 """
 
 
-def _build_debt_tables(debt_data: dict) -> str:
-    """Build severity, category, files, and ROI tables (Issue #398: extracted)."""
-    summary = debt_data.get("summary", {})
-
+def _build_breakdown_tables(summary: dict) -> str:
+    """Build the severity and category tables (Issue #398: extracted)."""
     # Severity section
     severity_rows = [f"| {sev.capitalize()} | {count} |" for sev, count in summary.get("by_severity", {}).items()]
     result = "\n## Debt by Severity\n\n| Severity | Count |\n|----------|-------|\n" + "\n".join(severity_rows) + "\n"
@@ -36,12 +35,17 @@ def _build_debt_tables(debt_data: dict) -> str:
     ]
     result += "\n## Debt by Category\n\n| Category | Count |\n|----------|-------|\n" + "\n".join(category_rows) + "\n"
 
+    return result
+
+
+def _build_priority_tables(debt_data: dict) -> str:
+    """Build the top-files and ROI tables (Issue #398: extracted)."""
     # Top files section
     file_rows = [
         f"| {f.get('file', 'unknown')[-50:]} | {f.get('hours', 0):.1f} | ${f.get('cost_usd', 0):.2f} |"
         for f in debt_data.get("top_files", [])[:10]
     ]
-    result += (
+    result = (
         "\n## Top Files by Debt\n\n| File | Hours | Cost |\n|------|-------|------|\n" + "\n".join(file_rows) + "\n"
     )
 
@@ -60,6 +64,11 @@ def _build_debt_tables(debt_data: dict) -> str:
     )
 
     return result
+
+
+def _build_debt_tables(debt_data: dict) -> str:
+    """Build severity, category, files, and ROI tables (Issue #398: extracted)."""
+    return _build_breakdown_tables(debt_data.get("summary", {})) + _build_priority_tables(debt_data)
 
 
 def _build_debt_recommendations() -> str:

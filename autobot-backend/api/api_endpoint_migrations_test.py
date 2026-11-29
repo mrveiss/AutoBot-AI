@@ -6073,7 +6073,10 @@ class TestBatch39AnalyticsMigrations:
 
         # Check key business logic is preserved
         assert "root = await resolve_scan_root(" in source
-        assert 'results = await run_source_analysis(analytics_controller, source_id, root, "communication_chains")' in source
+        assert (
+            'results = await run_source_analysis(analytics_controller, source_id, root, "communication_chains")'
+            in source
+        )
         assert 'if results.get("status") == "success":' in source
         assert "runtime_patterns = analytics_controller.api_frequencies" in source
         assert 'static_patterns = results.get("communication_chains"' in source
@@ -6124,12 +6127,14 @@ class TestBatch39AnalyticsMigrations:
         from api import analytics_code
 
         source = inspect.getsource(analytics_code.get_code_quality_score)
+        scan_source = inspect.getsource(analytics_code._cached_or_fresh_analysis)
 
         # Check key business logic is preserved
-        assert "cached_analysis = get_cached_analysis(analytics_state, source_id)" in source
-        assert "if not cached_analysis:" in source
-        assert "root = await resolve_scan_root(" in source
-        assert 'await run_source_analysis(analytics_controller, source_id, root, "full")' in source
+        assert "cached_analysis = await _cached_or_fresh_analysis(source_id)" in source
+        assert "cached_analysis = get_cached_analysis(analytics_state, source_id)" in scan_source
+        assert "if not cached_analysis:" in scan_source
+        assert "root = await resolve_scan_root(" in scan_source
+        assert 'await run_source_analysis(analytics_controller, source_id, root, "full")' in scan_source
         assert "quality_factors = _calculate_quality_factors(cached_analysis, source_id)" in source
         assert "overall_score = sum(quality_factors.values()) / len(quality_factors)" in source
         assert '"overall_score": round(overall_score, 1)' in source
@@ -7096,8 +7101,9 @@ class TestBatch46AnalyticsMigrations(unittest.TestCase):
         import inspect
 
         from api.analytics import get_code_analysis_status
+        from api.analytics_code import _add_tool_details
 
-        source = inspect.getsource(get_code_analysis_status)
+        source = inspect.getsource(get_code_analysis_status) + inspect.getsource(_add_tool_details)
         # Key business logic should be present
         self.assertIn("tools_available", source)
         self.assertIn("code_analysis_suite", source)
