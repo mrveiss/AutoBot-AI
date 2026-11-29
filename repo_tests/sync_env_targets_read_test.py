@@ -105,11 +105,78 @@ def test_main_only_keys_are_not_read_by_the_slm_app():
     assert not wrongly, f"MAIN_ONLY_KEYS the SLM app reads (it would stop getting them): {wrongly}"
 
 
+def _function_body(text: str, name: str) -> str:
+    """Source of shell function ``name`` (from its header to the closing brace at column 0)."""
+    match = re.search(rf"^{name}\(\) \{{\n(.*?)^\}}", text, re.DOTALL | re.MULTILINE)
+    assert match, f"{name}() not found in sync-env.sh"
+    return match.group(1)
+
+
+_WRITE_TO_ENV = re.compile(
+    r"(?<!>)>\s*[\"']?\$\{?(MAIN_ENV|SLM_ENV|env|target|FRONTEND_ENVS)\b|\btee\b[^\n|;]*\$\{?(MAIN_ENV|SLM_ENV|env|target)\b"
+)
+
+
 def test_script_writes_a_managed_block_never_truncating_env_files():
     """#18566: autobot-frontend/.env is hand-edited; only the marker block may be rewritten."""
     text = _SCRIPT.read_text(encoding="utf-8")
     assert "# >>> sync-env managed block" in text and "# <<< sync-env managed block" in text
     assert not re.search(r"\bcat\s*>", text), "bare `cat >` truncates the whole .env"
-    assert not re.search(r">\s*\"\$(MAIN_ENV|SLM_ENV|env|target)\"", text.replace(">>", "")), "direct env write"
+    assert not _WRITE_TO_ENV.search(text.replace(">>", "")), "direct env write"
     assert "mktemp" in text and re.search(r"\bmv\b", text), "the env file must be replaced atomically"
-    assert "has_block" in text, "--check must read the managed block"
+    assert "block_range" in _function_body(text, "check_sync"), "--check must validate the managed block"
+
+
+def test_write_redirect_regex_catches_every_form():
+    """Control: the direct-write detector flags quoted, braced, unquoted and tee forms."""
+    for bad in (
+        'x > "$MAIN_ENV"',
+        'x > "${SLM_ENV}"',
+        "x > $env",
+        "x > ${target}",
+        'x | tee "$MAIN_ENV"',
+        "x | tee ${env}",
+    ):
+        assert _WRITE_TO_ENV.search(bad), bad
+    assert not _WRITE_TO_ENV.search('x > "$INSTALL_TMP"')
+
+
+def test_script_refuses_malformed_marker_states():
+    """A malformed block is refused (exit 1, no write): splice, validate_targets and --check all use block_range."""
+    text = _SCRIPT.read_text(encoding="utf-8")
+    body = _function_body(text, "block_range")
+    assert "Malformed" in body and "return 1" in body and "-eq 1" in body, "block_range lost its refusal"
+    assert "|| return 1" in _function_body(text, "splice_block") and "block_range" in _function_body(
+        text, "splice_block"
+    )
+    assert "block_range" in _function_body(text, "validate_targets")
+    assert "validate_targets ||" in _function_body(text, "sync_env")
+    assert "\\r" in _function_body(text, "marker_lines"), "markers must tolerate CRLF"
+
+
+def test_script_installs_atomically_and_fails_closed():
+    text = _SCRIPT.read_text(encoding="utf-8")
+    install = _function_body(text, "install_block")
+    assert "readlink -f" in install and "mv -f" in install and "rm -f" in install
+    assert "chmod --reference" in _function_body(text, "copy_attrs") and "|| return 1" in _function_body(
+        text, "copy_attrs"
+    )
+    assert "trap cleanup EXIT" in text and "INT TERM HUP" in text
+
+
+def _script_read_roots(text: str) -> tuple[set[str], str]:
+    """Suffixes of the script's READ_INCLUDES and its KIT_SRC path."""
+    includes = re.search(r"READ_INCLUDES=\((.*?)\)", text, re.DOTALL)
+    kit = re.search(r'KIT_SRC="\$PROJECT_ROOT/([^"]+)"', text)
+    assert includes and kit, "script lost READ_INCLUDES or KIT_SRC"
+    return {"." + m for m in re.findall(r"--include='\*\.(\w+)'", includes.group(1))}, kit.group(1)
+
+
+def test_script_and_guard_read_the_same_sources():
+    """app_reads (pass-through routing) scans src/, the kit and vite.config.* with the guard's suffixes."""
+    text = _SCRIPT.read_text(encoding="utf-8")
+    suffixes, kit = _script_read_roots(text)
+    assert suffixes == _SOURCE_SUFFIXES and kit == _KIT_SRC, (suffixes ^ _SOURCE_SUFFIXES, kit)
+    reads = _function_body(text, "app_reads")
+    assert '"$1/src"' in reads and '"$KIT_SRC"' in reads and "vite.config.*" in reads
+    assert "app_reads" in _function_body(text, "emit_line"), "pass-through keys must route via app_reads"

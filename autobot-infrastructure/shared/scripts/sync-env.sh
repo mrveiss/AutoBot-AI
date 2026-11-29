@@ -56,6 +56,15 @@ BLOCK_BEGIN="# >>> sync-env managed block"
 BLOCK_END="# <<< sync-env managed block"
 MAIN_BLOCK=""
 SLM_BLOCK=""
+INSTALL_TMP=""
+
+# Sources an app "reads" a VITE_* key from: its src/ and vite.config.* plus the
+# shared kit both apps import. Keep the suffixes in step with the guard.
+KIT_SRC="$PROJECT_ROOT/libs/autobot-ui/src"
+READ_INCLUDES=(
+    --include='*.ts' --include='*.tsx' --include='*.js' --include='*.jsx'
+    --include='*.vue' --include='*.mjs' --include='*.cjs' --include='*.mts'
+)
 
 # Colors for output
 RED='\033[0;31m'
@@ -81,7 +90,7 @@ log_warning() {
 }
 
 log_error() {
-    echo -e "${RED}[ERROR]${NC} $1"
+    echo -e "${RED}[ERROR]${NC} $1" >&2
 }
 
 # Check if master .env exists
@@ -119,9 +128,10 @@ is_main_only() {
     return 1
 }
 
-# True when the app directory $1 reads key $2 in src/ or vite.config.*
+# True when the app directory $1 reads key $2 in its src/, the shared kit or vite.config.*
 app_reads() {
-    grep -rqw --include='*' -e "$2" "$1/src" "$1"/vite.config.* 2> /dev/null
+    grep -rqw "${READ_INCLUDES[@]}" -e "$2" "$1/src" "$KIT_SRC" 2> /dev/null \
+        || grep -qw -e "$2" "$1"/vite.config.* 2> /dev/null
 }
 
 # Append one VITE_* line to the block of every app that reads the key.
@@ -232,57 +242,112 @@ map_key() {
     esac
 }
 
-# Emit the managed block (markers, notice, generated lines from $1) on stdout
+# Emit the managed block (markers, notice, generated lines from $1) on stdout;
+# fails if any step fails so a partial block is never installed.
 emit_block() {
-    echo "$BLOCK_BEGIN"
-    echo "# AUTO-GENERATED from master .env - DO NOT EDIT BETWEEN THE MARKERS"
-    echo "# Run: ./scripts/sync-env.sh to regenerate from master .env"
-    echo "# Lines outside this block are never touched."
-    echo "# Issue: #601 - SSOT Configuration System"
-    echo "# Generated: $(date '+%Y-%m-%d %H:%M:%S')"
-    cat "$1"
-    echo "$BLOCK_END"
+    echo "$BLOCK_BEGIN" \
+        && echo "# AUTO-GENERATED from master .env - DO NOT EDIT BETWEEN THE MARKERS" \
+        && echo "# Run: ./scripts/sync-env.sh to regenerate from master .env" \
+        && echo "# Lines outside this block are never touched." \
+        && echo "# Issue: #601 - SSOT Configuration System" \
+        && echo "# Generated: $(date '+%Y-%m-%d %H:%M:%S')" \
+        && cat "$1" \
+        && echo "$BLOCK_END"
+}
+
+# Line numbers (one per line) where marker $2 appears in file $1, tolerating CRLF
+marker_lines() {
+    sed 's/\r$//' "$1" | grep -nFx -e "$2" | cut -d: -f1
+}
+
+# Validate the managed block of env file $1. Prints "BEGIN END" line numbers
+# when there is exactly one begin marker followed by exactly one end marker,
+# prints nothing when there are neither, and returns 1 (logging the file) in
+# any other state, so a malformed file is never rewritten.
+block_range() {
+    local -a begins ends
+    mapfile -t begins < <(marker_lines "$1" "$BLOCK_BEGIN")
+    mapfile -t ends < <(marker_lines "$1" "$BLOCK_END")
+    if [[ ${#begins[@]} -eq 0 && ${#ends[@]} -eq 0 ]]; then
+        return 0
+    fi
+    if [[ ${#begins[@]} -eq 1 && ${#ends[@]} -eq 1 && ${ends[0]} -gt ${begins[0]} ]]; then
+        echo "${begins[0]} ${ends[0]}"
+        return 0
+    fi
+    log_error "Malformed sync-env managed block in $1 (${#begins[@]} begin, ${#ends[@]} end markers, or wrong order); fix or remove the markers by hand. Nothing was written."
+    return 1
+}
+
+# Print target $1 then the new block from $2 (a newline is added only if the
+# last user line lacks one).
+append_block() {
+    cat "$1" || return 1
+    if [[ -s "$1" && -n "$(tail -c1 "$1")" ]]; then
+        echo || return 1
+    fi
+    emit_block "$2"
 }
 
 # Print the target file with the managed block replaced by the block in $2
 # (appended when the file has none). Everything outside the markers is copied
-# byte-for-byte.
+# byte-for-byte. Returns non-zero when the state is malformed or any step fails.
 splice_block() {
-    local target="$1" blockfile="$2" begin end
+    local target="$1" blockfile="$2" range begin end
     if [[ ! -f "$target" ]]; then
         emit_block "$blockfile"
         return
     fi
-    begin="$(grep -n -m1 -Fx -e "$BLOCK_BEGIN" "$target" | cut -d: -f1)"
-    end="$(grep -n -m1 -Fx -e "$BLOCK_END" "$target" | cut -d: -f1)"
-    if [[ -n "$begin" && -n "$end" && "$end" -gt "$begin" ]]; then
-        head -n $((begin - 1)) "$target"
-        emit_block "$blockfile"
-        tail -n +$((end + 1)) "$target"
-        return
-    fi
-    cat "$target"
-    # Keep the last user line intact: add a newline only if it lacks one
-    [[ ! -s "$target" || -z "$(tail -c1 "$target")" ]] || echo
-    emit_block "$blockfile"
+    range="$(block_range "$target")" || return 1
+    [[ -n "$range" ]] || { append_block "$target" "$blockfile"; return; }
+    read -r begin end <<< "$range"
+    head -n $((begin - 1)) "$target" \
+        && emit_block "$blockfile" \
+        && tail -n +$((end + 1)) "$target"
+}
+
+# Give temp file $2 the mode (must succeed) and owner/group (best effort, root only) of $1
+copy_attrs() {
+    [[ -f "$1" ]] || return 0
+    chmod --reference="$1" "$2" || return 1
+    [[ "$(id -u)" -ne 0 ]] || chown --reference="$1" "$2" 2> /dev/null || true
 }
 
 # Atomically install the managed block from $2 into env file $1: build the new
-# file in a temp file in the same directory, then mv it into place.
+# file in a temp file next to the real file (symlinks are resolved so a
+# symlinked .env stays a symlink), then mv it into place.
 install_block() {
-    local target="$1" blockfile="$2" tmp
-    tmp="$(mktemp "$(dirname "$target")/.env.sync.XXXXXX")" || return 1
-    if ! splice_block "$target" "$blockfile" > "$tmp"; then
-        rm -f "$tmp"
-        return 1
+    local target blockfile="$2"
+    target="$(readlink -f -- "$1")" || return 1
+    INSTALL_TMP="$(mktemp "$(dirname "$target")/.env.sync.XXXXXX")" || return 1
+    if splice_block "$target" "$blockfile" > "$INSTALL_TMP" \
+        && copy_attrs "$target" "$INSTALL_TMP" \
+        && mv -f "$INSTALL_TMP" "$target"; then
+        INSTALL_TMP=""
+        return 0
     fi
-    [[ ! -f "$target" ]] || chmod --reference="$target" "$tmp"
-    mv "$tmp" "$target"
+    rm -f "$INSTALL_TMP"
+    INSTALL_TMP=""
+    return 1
 }
 
-# True when env file $1 contains a complete managed block
+# True when env file $1 contains a complete, well-formed managed block
 has_block() {
-    grep -qFx -e "$BLOCK_BEGIN" "$1" && grep -qFx -e "$BLOCK_END" "$1"
+    [[ -n "$(block_range "$1" 2> /dev/null)" ]]
+}
+
+# Remove temp files on exit; INT/TERM/HUP route through exit so this runs
+cleanup() {
+    rm -f "$MAIN_BLOCK" "$SLM_BLOCK"
+    [[ -z "$INSTALL_TMP" ]] || rm -f "$INSTALL_TMP"
+}
+
+# Fail before writing anything when any existing target has a malformed block
+validate_targets() {
+    local env
+    for env in "${FRONTEND_ENVS[@]}"; do
+        [[ ! -f "$env" ]] || block_range "$env" > /dev/null || return 1
+    done
 }
 
 # =============================================================================
@@ -302,10 +367,12 @@ sync_env() {
         return 0
     fi
 
+    validate_targets || exit 1
     log_info "Generating frontend .env files from master .env..."
+    trap cleanup EXIT
+    trap 'exit 1' INT TERM HUP
     MAIN_BLOCK="$(mktemp)" || exit 1
     SLM_BLOCK="$(mktemp)" || exit 1
-    trap 'rm -f "$MAIN_BLOCK" "$SLM_BLOCK"' EXIT
 
     local count=0 key value line mode
     while IFS= read -r line || [[ -n "$line" ]]; do
@@ -344,7 +411,9 @@ check_sync() {
             log_info "Run: ./scripts/sync-env.sh to generate"
             exit 1
         fi
-        if ! has_block "$env"; then
+        local range
+        range="$(block_range "$env")" || exit 1
+        if [[ -z "$range" ]]; then
             log_warning "Frontend .env has no sync-env managed block: $env"
             log_info "Run: ./scripts/sync-env.sh to generate"
             exit 1
