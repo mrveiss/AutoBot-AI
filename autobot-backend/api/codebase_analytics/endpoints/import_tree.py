@@ -23,6 +23,7 @@ from api.source_scope import (
     source_scoped_prefix,
 )
 from auth_middleware import get_current_user
+from autobot_shared.code_graph import import_from_targets, module_path_from_rel_path
 from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from tasks.analytics_tasks import run_import_tree_analysis
@@ -146,10 +147,12 @@ def _extract_imports_from_ast(
             file_imports[rel_path].append(import_info)
             _add_imported_by_relation(file_imported_by, target_file, rel_path, alias.name)
 
-    elif isinstance(node, ast.ImportFrom) and node.module:
-        import_info, target_file = _process_import_node(node.module, module_to_file)
-        file_imports[rel_path].append(import_info)
-        _add_imported_by_relation(file_imported_by, target_file, rel_path, node.module)
+    elif isinstance(node, ast.ImportFrom):
+        # Level-aware (#17583): a relative import resolves against this file's own package.
+        for target in import_from_targets(node, module_path_from_rel_path(rel_path)):
+            import_info, target_file = _process_import_node(target, module_to_file)
+            file_imports[rel_path].append(import_info)
+            _add_imported_by_relation(file_imported_by, target_file, rel_path, target)
 
 
 def _deduplicate_imports(imports: List[Dict]) -> List[Dict]:

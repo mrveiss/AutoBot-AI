@@ -12,6 +12,8 @@ Extracted from ArchitecturalPatternAnalyzer as part of Issue #394.
 import ast
 from typing import Dict, List
 
+from autobot_shared.code_graph import import_from_targets
+
 # Module-level tuple for function/class types
 _FUNC_OR_CLASS_TYPES = (ast.FunctionDef, ast.ClassDef)
 
@@ -27,12 +29,18 @@ class ComponentDependencyAnalyzer:
         >>> deps = analyzer.extract_class_dependencies(class_node, content)
     """
 
-    def extract_module_dependencies(self, tree: ast.AST) -> List[str]:
+    def extract_module_dependencies(self, tree: ast.AST, module_path: str | None = None) -> List[str]:
         """
         Extract module-level dependencies from imports.
 
+        Relative imports resolve against ``module_path`` (the importing file's
+        dotted path, ``pkg.mod`` or ``pkg.__init__``) so ``from .x import y``
+        never collides with an unrelated top-level ``x`` (#17583). Without a
+        ``module_path`` a relative import is skipped rather than guessed.
+
         Args:
             tree: AST module tree
+            module_path: Dotted path of the module being analysed
 
         Returns:
             List of module dependency names
@@ -41,8 +49,8 @@ class ComponentDependencyAnalyzer:
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 dependencies.extend([alias.name for alias in node.names])
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                dependencies.append(node.module)
+            elif isinstance(node, ast.ImportFrom):
+                dependencies.extend(import_from_targets(node, module_path))
         return dependencies
 
     def extract_public_interfaces(self, tree: ast.AST) -> List[str]:
