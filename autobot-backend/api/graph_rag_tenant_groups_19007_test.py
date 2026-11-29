@@ -31,6 +31,7 @@ from knowledge import tenant_groups  # noqa: E402
 from knowledge.ownership import KnowledgeOwnership  # noqa: E402
 from knowledge.search_filters import filter_for_principal, kb_principal_from_tenant  # noqa: E402
 
+_REACH_AUDIT_TIMEOUT_SECONDS = 2.0
 ORG = uuid.UUID("11111111-1111-1111-1111-111111111111")
 TEAM_T = uuid.UUID("77777777-7777-7777-7777-777777777777")
 USER_A = uuid.UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
@@ -169,14 +170,23 @@ async def test_concurrent_root_reads_waiting_on_the_audit_do_not_exhaust_the_ses
             current_user={"role": "superadmin", "auth_method": "jwt"},
         )
 
+    async def all_waiting():
+        while service.waiting < readers:
+            await asyncio.sleep(0)
+
     with patch("api.graph_rag.kb_principal_from_tenant", new=AsyncMock(return_value=principal)):
         tasks = [asyncio.create_task(read()) for _ in range(readers)]
-        for _ in range(100):
-            if service.waiting == readers:
-                break
-            await asyncio.sleep(0)
-        waiting, held = service.waiting, pool.in_use
-        gate.set()
-        responses = await asyncio.gather(*tasks)
-    assert waiting == readers and held == 0
+        try:
+            try:
+                await asyncio.wait_for(all_waiting(), timeout=_REACH_AUDIT_TIMEOUT_SECONDS)
+            except asyncio.TimeoutError:
+                pass  # the assert below reports how many readers got there
+            assert service.waiting == readers and pool.in_use == 0
+            gate.set()
+            responses = await asyncio.wait_for(asyncio.gather(*tasks), timeout=_REACH_AUDIT_TIMEOUT_SECONDS)
+        finally:
+            gate.set()
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
     assert all(r.status_code == 200 for r in responses)
