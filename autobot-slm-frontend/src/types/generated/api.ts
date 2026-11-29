@@ -5545,7 +5545,7 @@ export interface paths {
         };
         /**
          * Personality List Profiles
-         * @description List personality profiles.
+         * @description Forward the profile-listing request to the main backend personality service.
          */
         get: operations["personality_list_profiles_api_personality_profiles_get"];
         put?: never;

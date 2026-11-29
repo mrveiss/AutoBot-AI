@@ -68,7 +68,7 @@ async def _forward(request: Request, current_user: dict, upstream: str) -> Respo
 # schema with its real method and a unique operationId (#22613). They precede the catch-all below.
 @router.get("/profiles")
 async def personality_list_profiles(request: Request, current_user: CurrentUser) -> Response:
-    """List personality profiles."""
+    """Forward the profile-listing request to the main backend personality service."""
     return await _forward(request, current_user, "personality/profiles")
 
 

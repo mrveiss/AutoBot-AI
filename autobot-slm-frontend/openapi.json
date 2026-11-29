@@ -33243,7 +33243,7 @@
     },
     "/api/personality/profiles": {
       "get": {
-        "description": "List personality profiles.",
+        "description": "Forward the profile-listing request to the main backend personality service.",
         "operationId": "personality_list_profiles_api_personality_profiles_get",
         "responses": {
           "200": {
