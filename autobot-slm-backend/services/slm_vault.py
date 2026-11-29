@@ -66,7 +66,7 @@ class SlmVaultUnavailable(SlmVaultError):
     """The vault's root key is not usable, so nothing can be sealed or opened."""
 
 
-def is_configured() -> bool:
+def root_key_usable() -> bool:
     """Whether the vault's root key is usable in this process."""
     try:
         load_root_key()

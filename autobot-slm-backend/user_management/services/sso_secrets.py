@@ -138,7 +138,7 @@ class SSOSecretsManager:
         """Return the plaintext secret, resolved on every call: the SLM vault first, then the legacy reads."""
         from services import slm_vault
 
-        if slm_vault.is_configured():
+        if slm_vault.root_key_usable():
             value = await slm_vault.get_secret(None, _vault_name(provider_id, field))
             if value is not None:
                 return value
@@ -197,7 +197,7 @@ class SSOSecretsManager:
         """Remove the provider's entries from the SLM vault (each audited), when the vault is configured."""
         from services import slm_vault
 
-        if not slm_vault.is_configured():
+        if not slm_vault.root_key_usable():
             return
         for field in SENSITIVE_FIELDS:
             await slm_vault.delete_secret(None, _vault_name(provider_id, field), actor=actor or slm_vault.SERVICE_ACTOR)

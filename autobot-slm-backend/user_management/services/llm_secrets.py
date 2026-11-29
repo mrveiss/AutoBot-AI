@@ -96,7 +96,7 @@ async def retrieve_provider_api_key(provider_name: str, provider_dict: dict[str,
     """
     from services import slm_vault
 
-    if slm_vault.is_configured():
+    if slm_vault.root_key_usable():
         value = await slm_vault.get_secret(None, _vault_name(provider_name))
         if value is not None:
             return value
@@ -131,7 +131,7 @@ async def delete_provider_api_key(
     """
     from services import slm_vault
 
-    if not slm_vault.is_configured():
+    if not slm_vault.root_key_usable():
         return
     removed = await slm_vault.delete_secret(None, _vault_name(provider_name), actor=actor or slm_vault.SERVICE_ACTOR)
     if removed:

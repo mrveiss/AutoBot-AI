@@ -77,7 +77,7 @@ def test_a_write_the_audit_cannot_record_is_refused(vault):
 
 def test_without_a_root_key_nothing_is_sealed(vault, monkeypatch):
     monkeypatch.delenv(ROOT_KEY_ENV)
-    assert vault.module.is_configured() is False
+    assert vault.module.root_key_usable() is False
     with pytest.raises(vault.module.SlmVaultUnavailable):
         _run(vault.module.set_secret(None, KEY, FIRST, secret_type=_TYPE_SYSTEM, actor="admin-1"))
 

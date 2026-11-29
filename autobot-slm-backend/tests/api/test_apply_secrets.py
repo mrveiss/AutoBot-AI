@@ -310,19 +310,6 @@ _ADMIN_2 = {"sub": "admin-2"}
 _KEY = "ollama_token"  # pragma: allowlist secret -- a key NAME
 
 
-class _RouteDb:
-    """A session that only has to commit, roll back and delete; the vault double holds the rows."""
-
-    async def commit(self) -> None:
-        return None
-
-    async def rollback(self) -> None:
-        return None
-
-    async def delete(self, _row) -> None:
-        return None
-
-
 @pytest.fixture()
 def vault_routes(monkeypatch):
     """The real vault module over in-memory rows, wired into the loaded routes, with the real resolver."""
@@ -343,7 +330,7 @@ def vault_routes(monkeypatch):
 
 def test_a_key_set_through_the_create_route_is_in_the_slm_vault_by_name(vault_routes):
     data = _secrets_mod.SecretCreate(key=_KEY, value="first-value-0123")
-    response = _run(_secrets_mod.create_secret(data, _RouteDb(), _ADMIN))
+    response = _run(_secrets_mod.create_secret(data, FakeAsyncSession(), _ADMIN))
 
     assert response.key == _KEY
     assert vault_routes.names() == [_KEY]
@@ -352,7 +339,7 @@ def test_a_key_set_through_the_create_route_is_in_the_slm_vault_by_name(vault_ro
 
 
 def test_a_rotation_through_the_update_route_is_what_the_consumer_resolves(vault_routes):
-    db = _RouteDb()
+    db = FakeAsyncSession()
     _run(_secrets_mod.create_secret(_secrets_mod.SecretCreate(key=_KEY, value="first-value-0123"), db, _ADMIN))
     _run(_secrets_mod.update_secret(_KEY, _secrets_mod.SecretUpdate(value="second-value-4567"), db, _ADMIN_2))
 
@@ -363,7 +350,7 @@ def test_a_rotation_through_the_update_route_is_what_the_consumer_resolves(vault
 
 
 def test_each_route_write_audits_the_key_name_the_actor_and_the_operation_not_the_value(vault_routes):
-    db = _RouteDb()
+    db = FakeAsyncSession()
     _run(_secrets_mod.create_secret(_secrets_mod.SecretCreate(key=_KEY, value="first-value-0123"), db, _ADMIN))
     _run(_secrets_mod.update_secret(_KEY, _secrets_mod.SecretUpdate(value="second-value-4567"), db, _ADMIN_2))
     _run(_secrets_mod.delete_secret(_KEY, db, _ADMIN))
@@ -379,5 +366,9 @@ def test_a_write_the_vault_cannot_audit_is_a_503_and_never_a_silent_success(vaul
 
     vault_routes.audit_fails = True
     with pytest.raises(HTTPException) as refused:
-        _run(_secrets_mod.create_secret(_secrets_mod.SecretCreate(key=_KEY, value="v-0123456789"), _RouteDb(), _ADMIN))
+        _run(
+            _secrets_mod.create_secret(
+                _secrets_mod.SecretCreate(key=_KEY, value="v-0123456789"), FakeAsyncSession(), _ADMIN
+            )
+        )
     assert refused.value.status_code == 503

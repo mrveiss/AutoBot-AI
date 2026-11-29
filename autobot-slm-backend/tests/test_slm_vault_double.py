@@ -26,6 +26,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
+from testkit.fake_async_session import FakeAsyncSession
+
 _BACKEND = Path(__file__).resolve().parents[1]
 ROOT_KEY_ENV = "AUTOBOT_SECRETS_ROOT_KEY"  # pragma: allowlist secret -- the env var's name
 
@@ -37,11 +39,6 @@ class Row(SimpleNamespace):
         now = datetime.now(timezone.utc)
         defaults = {"id": None, "category": None, "description": None, "created_at": now, "updated_at": now}
         super().__init__(**{**defaults, **kwargs})
-
-
-class _Session:
-    async def flush(self) -> None:
-        return None
 
 
 class AuditFailure(Exception):
@@ -109,7 +106,7 @@ def _patch_rows(monkeypatch, double: Double) -> None:
 
     @asynccontextmanager
     async def scoped(db):
-        yield db or _Session()
+        yield db or FakeAsyncSession()
 
     for name, fn in (("_find", find), ("_list", list_), ("_add", add), ("_remove", remove), ("_scoped", scoped)):
         monkeypatch.setattr(module, name, fn)

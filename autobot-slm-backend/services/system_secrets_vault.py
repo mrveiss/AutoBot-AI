@@ -131,7 +131,7 @@ async def _slm_vault_get(session: AsyncSession, key: str) -> str | None:
         return None  # the auth-bootstrap key stays in system_secrets
     from services import slm_vault
 
-    if not slm_vault.is_configured():
+    if not slm_vault.root_key_usable():
         return None
     return await slm_vault.get_secret(session, key)
 
@@ -222,7 +222,7 @@ async def mirror_secret_to_vault(key: str, plaintext: str, *, actor: str | None 
         return False
     from services import slm_vault
 
-    if not slm_vault.is_configured():
+    if not slm_vault.root_key_usable():
         return False
     try:
         await slm_vault.set_secret(
@@ -246,7 +246,7 @@ async def migrate_key_to_vault(session: AsyncSession, key: str, *, actor: str | 
         return False
     from services import slm_vault
 
-    if not slm_vault.is_configured() or await slm_vault.has_secret(session, key):
+    if not slm_vault.root_key_usable() or await slm_vault.has_secret(session, key):
         return False
     plaintext = await _legacy_get(session, key)
     if plaintext is None:

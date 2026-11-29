@@ -97,7 +97,7 @@ async def apply_migration(db: AsyncSession, key: str, approval_id: uuid.UUID, ac
     Raises ``MigrationRefused``. The caller commits. A copy that fails after the claim is reported as
     ``apply_failed`` and needs a new approval: a spent approval is never reused.
     """
-    if not slm_vault.is_configured():
+    if not slm_vault.root_key_usable():
         raise MigrationRefused(503, "the SLM vault is not configured")
     if await slm_vault.has_secret(db, key):
         raise MigrationRefused(409, "the key is already in the SLM vault")
