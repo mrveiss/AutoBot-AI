@@ -366,3 +366,26 @@ async def test_a_held_for_approval_command_takes_no_lock(monkeypatch):
     assert (await run_line)["status"] == "success"
     assert (await approved)["status"] == "success"
     assert not executor._exec_lock(session.session_id).locked()
+
+
+@pytest.mark.asyncio
+async def test_an_interactive_command_runs_with_stdin_detached_so_the_marker_is_never_its_input(run):
+    """#17076: a stdin reader would take the typed-ahead marker line as input; it gets /dev/null, and the result says so."""
+    detached = "{ sudo apt update\n} </dev/null"
+    shell = FakeShell(results={detached: ("done", 0)})
+
+    result, _, _ = await run(shell, "sudo apt update")
+
+    typed = shell.writes[0]
+    assert typed.startswith(detached + "\n"), typed
+    assert result == {"status": "success", "stdout": "done", "stderr": "", "return_code": 0, "stdin_detached": True}
+
+
+@pytest.mark.asyncio
+async def test_a_command_that_reads_no_stdin_is_typed_as_is(run):
+    shell = FakeShell(results={"ls": ("a", 0)})
+
+    result, _, _ = await run(shell, "ls")
+
+    assert shell.writes[0].startswith("ls\n")
+    assert "stdin_detached" not in result

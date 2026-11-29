@@ -31,6 +31,7 @@ from services.pty_command import (  # noqa: F401
     TIMED_OUT_RETURN_CODE,
     TRUNCATED_NOTE,
     await_exit_code,
+    detach_stdin,
     effective_exit_code,
     new_marker,
     output_since,
@@ -39,6 +40,7 @@ from services.pty_command import (  # noqa: F401
 from type_defs.common import Metadata
 
 from .models import AgentTerminalSession
+from .utils import is_interactive_command
 
 logger = get_logger(__name__)
 
@@ -377,6 +379,17 @@ class CommandExecutor:
         Returns:
             Dict with status, stdout, stderr, return_code
         """
+        if not is_interactive_command(command)[0]:
+            return await self._run_typed(session, command, command, timeout)
+        # #17076: a stdin reader would take the typed-ahead marker line as its input; the result says it ran detached
+        logger.info("[PTY_EXEC] Interactive command: running with stdin detached")
+        result = await self._run_typed(session, command, detach_stdin(command), timeout)
+        return {**result, "stdin_detached": True}
+
+    async def _run_typed(
+        self, session: AgentTerminalSession, command: str, typed: str, timeout: float | None
+    ) -> Metadata:
+        """Type *typed* (the command, possibly wrapped) into the PTY and read its exit code and output."""
         timeout = AGENT_COMMAND_TIMEOUT_S if timeout is None else timeout
         logger.info("[PTY_EXEC] Executing in PTY: %s", command)
 
@@ -387,7 +400,7 @@ class CommandExecutor:
             logger.error("Error preparing PTY: %s", e)
             pty = None
         start = pty.transcript_position() if pty else 0
-        if pty is None or not pty.write_input(typed_input(command, marker)):
+        if pty is None or not pty.write_input(typed_input(typed, marker)):
             return self._build_pty_error_result("Failed to write command to PTY")
 
         try:
@@ -398,7 +411,7 @@ class CommandExecutor:
             # The shell outlives this task: without Ctrl+C the command it was waiting on runs on (#17273).
             self._send_sigint_to_pty(session)
             raise
-        output = output_since(pty, start, command, marker)
+        output = output_since(pty, start, typed, marker)
         if timed_out:
             return self._build_pty_timeout_result(output, timeout)
         if return_code is None:
