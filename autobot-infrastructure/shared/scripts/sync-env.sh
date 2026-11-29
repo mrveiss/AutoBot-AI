@@ -279,7 +279,9 @@ block_range() {
         echo "${begins[0]} ${ends[0]}"
         return 0
     fi
-    log_error "Malformed sync-env managed block in $1 (${#begins[@]} begin, ${#ends[@]} end markers, or wrong order); fix or remove the markers by hand. Nothing was written."
+    local counts="${#begins[@]} begin, ${#ends[@]} end markers, or wrong order"
+    local hint="fix or remove the markers by hand. Nothing was written."
+    log_error "Malformed sync-env managed block in $1 (${counts}); ${hint}"
     return 1
 }
 
