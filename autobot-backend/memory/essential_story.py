@@ -18,11 +18,12 @@ from typing import Any, Dict, List
 
 import yaml
 
-from autobot_shared.env_utils import env_flag, env_float
+from autobot_shared.env_utils import env_flag, env_float, env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.token_count import estimate_fast
 from constants.threshold_constants import CategoryDefaults
-from knowledge.search_filters import KbPrincipal, filter_for_principal, require_kb_principal
+from knowledge.fact_stream import get_facts_page
+from knowledge.search_filters import SYSTEM_SCOPE, KbPrincipal, filter_for_principal, require_kb_principal
 
 logger = get_logger(__name__)
 
@@ -32,7 +33,13 @@ _YAML_PATH = Path(__file__).parent.parent / "config" / "context_windows.yaml"
 _DEFAULT_BUDGET = 600
 
 # Redis cache key template — fingerprint makes any fact change invalidate the cache
-_CACHE_KEY = "autobot:essential_story:{model_name}:{fingerprint}"
+# The principal partition keeps one user's rendered block from ever being served to another (#18073).
+_CACHE_KEY = "autobot:essential_story:{model_name}:{principal_key}:{fingerprint}"
+
+# #18073: the scan walks the whole store one SCAN page at a time and keeps only a bounded candidate pool, so
+# memory is O(pool), never O(store), and ranking sees every eligible fact instead of a pre-cut sample.
+_SCAN_PAGE_SIZE: int = env_int("AUTOBOT_ESSENTIAL_STORY_SCAN_PAGE_SIZE", 200)
+_CANDIDATE_POOL_SIZE: int = env_int("AUTOBOT_ESSENTIAL_STORY_CANDIDATE_POOL_SIZE", 200)
 
 # A2 (#12553): usage-aware reinforcement. The always-loaded facts are ranked by
 # an effective score that boosts a fact's static ``quality_score`` by how often
@@ -128,6 +135,65 @@ def _compute_facts_fingerprint(facts: list) -> str:
     return h.hexdigest()
 
 
+def _principal_key(principal: KbPrincipal) -> str:
+    """Stable cache partition of a principal: every field the visibility decision reads (#18073)."""
+    if principal is SYSTEM_SCOPE:
+        return "system"
+    parts = (
+        principal.user_id,
+        principal.company_id or "",
+        ",".join(sorted(principal.group_ids)),
+        "super" if principal.is_superadmin else "",
+    )
+    return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()[:32]
+
+
+def _pool_bound(fact: Dict[str, Any], now: datetime) -> float:
+    """Upper bound of ``_effective_score`` for any candidate set (usage boost at its maximum of 1).
+
+    Lets the scan keep a bounded pool without knowing the busiest fact's ``access_count`` in advance.
+    """
+    return _effective_score(fact, now, _fact_access_count(fact))
+
+
+def _merge_pool(pool: List[Dict[str, Any]], page: List[Dict[str, Any]], now: datetime) -> List[Dict[str, Any]]:
+    """The best ``_CANDIDATE_POOL_SIZE`` of *pool* + *page*, one entry per fact id, ties broken by id."""
+    merged = {_fact_id(f): f for f in pool}
+    merged.update({_fact_id(f): f for f in page})
+    ranked = sorted(merged.values(), key=lambda f: (-_pool_bound(f, now), _fact_id(f)))
+    return ranked[:_CANDIDATE_POOL_SIZE]
+
+
+async def _scan_eligible_pool(kb: Any, principal: KbPrincipal, now: datetime) -> List[Dict[str, Any]]:
+    """Candidates over the WHOLE store that *principal* may read; quarantine and visibility per page (#18073).
+
+    ``get_facts_page`` drops research-quarantined facts store-side; ``filter_for_principal`` is the one
+    visibility filter shared with RAG and chat grounding (#16664). Filtering precedes the pool cut, so an
+    ineligible fact can never displace an eligible one.
+    """
+    pool: List[Dict[str, Any]] = []
+    cursor = 0
+    while True:
+        cursor, page = await get_facts_page(kb, cursor, _SCAN_PAGE_SIZE)
+        eligible = await filter_for_principal(page, principal, getattr(kb, "ownership_manager", None))
+        pool = _merge_pool(pool, eligible, now)
+        if cursor == 0:
+            return pool
+
+
+def _select_within_budget(ranked: List[Dict[str, Any]], max_tokens: int, count_tokens) -> List[Dict[str, Any]]:
+    """Leading facts of *ranked* whose summed token estimate fits *max_tokens*."""
+    selected: List[Dict[str, Any]] = []
+    used_tokens = 0
+    for fact in ranked:
+        tokens = count_tokens(fact.get("content", ""))
+        if used_tokens + tokens > max_tokens:
+            break
+        selected.append(fact)
+        used_tokens += tokens
+    return selected
+
+
 class EssentialStoryGenerator:
     """Generate a compact always-loaded memory summary for LLM system prompts."""
 
@@ -144,11 +210,12 @@ class EssentialStoryGenerator:
             budget = await self._get_token_budget(model_name or "default")
             facts = await self._fetch_top_facts(budget, principal)
             fingerprint = _compute_facts_fingerprint(facts)
-            cached = await self._get_cached(model_name or "default", fingerprint)
+            partition = _principal_key(require_kb_principal(principal))
+            cached = await self._get_cached(model_name or "default", partition, fingerprint)
             if cached is not None:
                 return cached
             story = await self._format_output(facts)
-            await self._set_cached(model_name or "default", fingerprint, story)
+            await self._set_cached(model_name or "default", partition, fingerprint, story)
             return story
         except Exception:
             logger.warning(
@@ -203,36 +270,14 @@ class EssentialStoryGenerator:
         principal = require_kb_principal(principal)  # before any read: None raises, caught by generate()
 
         kb = await get_knowledge_base()
-        # Issue #3808: limit the Redis scan to 200 facts so we never do a full
-        # O(n) scan.  200 provides enough headroom to find the top-quality facts
-        # for any model's token budget (max 800 tokens) after sorting.
-        all_facts = await kb.get_all_facts(limit=200)
-        all_facts = await filter_for_principal(all_facts, principal, getattr(kb, "ownership_manager", None))
-
-        # A2 (#12553): rank by the usage-aware effective score so frequently- and
-        # recently-recalled facts rise. Collapses to raw quality_score when
-        # reinforcement is disabled / weight 0. A fact_id secondary key makes
-        # equal-score ties deterministic (no dependence on Redis SCAN order),
-        # so the order-sensitive fingerprint cache never thrashes on ties.
+        # #18073: rank the whole eligible set (was: the first 200 scanned, ranked after the cut, #3808).
+        # A2 (#12553): the usage-aware effective score, ties broken by fact_id so the order-sensitive
+        # fingerprint cache never thrashes on equal scores.
         now = datetime.now(tz=timezone.utc)
-        max_access = max(
-            (_fact_access_count(f) for f in all_facts),
-            default=0,
-        )
-        sorted_facts = sorted(
-            all_facts,
-            key=lambda f: (-_effective_score(f, now, max_access), _fact_id(f)),
-        )
-
-        selected: List[Dict[str, Any]] = []
-        used_tokens = 0
-        for fact in sorted_facts:
-            content = fact.get("content", "")
-            tokens = self._estimate_tokens(content)
-            if used_tokens + tokens > max_tokens:
-                break
-            selected.append(fact)
-            used_tokens += tokens
+        pool = await _scan_eligible_pool(kb, principal, now)
+        max_access = max((_fact_access_count(f) for f in pool), default=0)
+        ranked = sorted(pool, key=lambda f: (-_effective_score(f, now, max_access), _fact_id(f)))
+        selected = _select_within_budget(ranked, max_tokens, self._estimate_tokens)
 
         # A1 (#12552): reinforce the facts we actually surface to the model.
         # Fire-and-forget — never blocks or fails story generation.
@@ -259,13 +304,13 @@ class EssentialStoryGenerator:
             return ""
         return "\n".join(lines)
 
-    async def _get_cached(self, model_name: str, fingerprint: str) -> str | None:
+    async def _get_cached(self, model_name: str, principal_key: str, fingerprint: str) -> str | None:
         """Return cached story string from Redis, or None on miss/error."""
         try:
             from autobot_shared.redis_client import get_redis_client
 
             redis = await get_redis_client(database="knowledge")
-            key = _CACHE_KEY.format(model_name=model_name, fingerprint=fingerprint)
+            key = _CACHE_KEY.format(model_name=model_name, principal_key=principal_key, fingerprint=fingerprint)
             value = await redis.get(key)
             if value is None:
                 return None
@@ -274,14 +319,14 @@ class EssentialStoryGenerator:
             logger.debug("Essential story cache get failed", exc_info=True)
             return None
 
-    async def _set_cached(self, model_name: str, fingerprint: str, story: str) -> None:
+    async def _set_cached(self, model_name: str, principal_key: str, fingerprint: str, story: str) -> None:
         """Write story to Redis cache with TTL_5_MINUTES TTL."""
         try:
             from autobot_shared.redis_client import get_redis_client
             from constants.ttl_constants import TTL_5_MINUTES
 
             redis = await get_redis_client(database="knowledge")
-            key = _CACHE_KEY.format(model_name=model_name, fingerprint=fingerprint)
+            key = _CACHE_KEY.format(model_name=model_name, principal_key=principal_key, fingerprint=fingerprint)
             await redis.setex(key, TTL_5_MINUTES, story)
         except Exception:
             logger.debug("Essential story cache set failed", exc_info=True)

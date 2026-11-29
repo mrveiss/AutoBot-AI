@@ -17,6 +17,8 @@ import pytest
 
 import memory.essential_story as es
 from autobot_shared.env_utils import env_float
+from autobot_shared.ssot_config import config
+from knowledge.fact_stream import _eligible
 from knowledge.ownership import KnowledgeOwnership
 from knowledge.search_filters import kb_principal
 from memory.essential_story import (
@@ -133,9 +135,24 @@ def test_fingerprint_stable_for_same_order():
 # ---- end-to-end ranking in _fetch_top_facts --------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _serve_pages():
+    """Serve ``kb.facts`` through the real quarantine predicate in pages of 50 (cursor 0 = done), as ``get_facts_page``."""
+
+    async def _page(kb, cursor=0, count=100, collection=None):
+        rows = kb.facts[cursor : cursor + 50]
+        end = cursor + 50
+        return (end if end < len(kb.facts) else 0), list(
+            _eligible(list(range(len(rows))), rows, lambda k, r, c: r, None, False)
+        )
+
+    with patch.object(es, "get_facts_page", _page):
+        yield
+
+
 def _patch_kb(facts):
     kb = MagicMock()
-    kb.get_all_facts = AsyncMock(return_value=facts)
+    kb.facts = facts
     kb.record_fact_access = AsyncMock()
     kb.ownership_manager = KnowledgeOwnership(None)  # #16665: the real visibility decision
     return kb
@@ -220,3 +237,66 @@ async def test_essential_story_without_a_principal_is_empty_not_unscoped():
         story = await EssentialStoryGenerator().generate("default")
 
     assert story == ""
+
+
+# ---- #18073: principal-scoped scan, whole-set ranking, principal-keyed cache -----------------
+
+
+def _shared(fid, quality, **meta):
+    fact = _fact(fid, quality, content=f"shared-{fid}")
+    fact["metadata"].update(owner_id="admin", visibility="system", **meta)
+    return fact
+
+
+@pytest.mark.asyncio
+async def test_private_and_quarantined_facts_never_reach_another_users_block():
+    """#18073: A's PRIVATE fact and a quarantined fact are absent from B's and a plain admin's block."""
+    quarantined = _shared("held", 0.99, collection=config.research_quarantine_collection)
+    facts = [_fact("a-private", 0.95), quarantined, _shared("ok", 0.5)]
+    bob = kb_principal({"user_id": "bob"})
+    admin = kb_principal({"user_id": "root", "role": "admin"})
+    with patch("knowledge._composed.get_knowledge_base", AsyncMock(return_value=_patch_kb(facts))):
+        for who in (bob, admin, ALICE):
+            ids = [f["fact_id"] for f in await EssentialStoryGenerator()._fetch_top_facts(1000, principal=who)]
+            assert "held" not in ids
+            assert ("a-private" in ids) == (who is ALICE)
+            assert "ok" in ids
+
+
+@pytest.mark.asyncio
+async def test_top_eligible_fact_is_selected_with_more_than_200_facts():
+    """#18073: 450 facts over 9 pages; the best eligible fact sits on the last page, a better PRIVATE one on the first."""
+    facts = [_fact("a-private", 5.0)]
+    facts += [_shared(f"s{i:03d}", 0.1 + i / 1000) for i in range(449)]
+    facts[-1] = _shared("best", 2.0)
+    bob = kb_principal({"user_id": "bob"})
+    with patch("knowledge._composed.get_knowledge_base", AsyncMock(return_value=_patch_kb(facts))):
+        selected = await EssentialStoryGenerator()._fetch_top_facts(1000, principal=bob)
+    assert selected[0]["fact_id"] == "best"
+    assert all(f["fact_id"] != "a-private" for f in selected)
+
+
+def test_principal_key_separates_users_groups_and_the_superadmin():
+    bob = kb_principal({"user_id": "bob"})
+    keys = {es._principal_key(p) for p in (ALICE, bob, es.SYSTEM_SCOPE)}
+    assert len(keys) == 3
+    assert "{principal_key}" in es._CACHE_KEY
+
+
+@pytest.mark.asyncio
+async def test_generate_keys_the_cache_by_principal():
+    bob = kb_principal({"user_id": "bob"})
+    seen = []
+
+    async def _miss(self, model, partition, fingerprint):
+        seen.append(partition)
+
+    gen = EssentialStoryGenerator()
+    with (
+        patch.object(EssentialStoryGenerator, "_get_cached", _miss),
+        patch.object(EssentialStoryGenerator, "_set_cached", AsyncMock()),
+        patch.object(gen, "_fetch_top_facts", AsyncMock(return_value=[_fact("x", 0.5)])),
+    ):
+        await gen.generate("default", principal=ALICE)
+        await gen.generate("default", principal=bob)
+    assert seen == [es._principal_key(ALICE), es._principal_key(bob)] and seen[0] != seen[1]
