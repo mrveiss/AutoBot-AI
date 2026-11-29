@@ -180,6 +180,7 @@ REQUIRED_ABSENT_PATHS: dict[str, tuple[tuple[str, ...], str]] = {
     "ci.yml": (("push", "merge_group", "workflow_dispatch"), _CI_ABSENCE_REASON),
 }
 
+
 def _load_yaml(path: Path) -> dict:
     """Parse *path*, or die. A file that will not parse is not a pass."""
     if not path.is_file():
