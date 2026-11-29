@@ -153,6 +153,9 @@ async def test_a_command_finishing_at_the_deadline_reports_its_exit_code_not_a_t
 # --- One command at a time per session, whichever path started it (#20249) ---
 
 
+HELD = 3600.0  # a command that returns only when the test releases it
+
+
 def _session(session_id="s-1", pty="pty-1"):
     return AgentTerminalSession(
         session_id=session_id, agent_id="agent-1", agent_role=AgentRole.CHAT_AGENT, pty_session_id=pty
@@ -171,19 +174,32 @@ def _typed(shell, command):
     return any(command in w for w in shell.writes)
 
 
+async def _settle():
+    """Yield to the event loop so anything runnable has run; ordering, not wall-clock time."""
+    for _ in range(50):
+        await asyncio.sleep(0)
+
+
+def _release(shell, command):
+    """Let a held ``finishes_after`` command return now; the test, not the clock, decides when."""
+    shell.pending = (time.monotonic(), command)
+
+
 @pytest.mark.asyncio
 async def test_two_commands_in_one_session_never_overlap(monkeypatch):
     """#20249: a second command waits for the first; the lock is held for the execution only."""
-    shell = FakeShell(finishes_after=("sleep 5", 0.3), results={"sleep 5": ("a", 0), "echo b": ("b", 0)})
+    shell = FakeShell(finishes_after=("sleep 5", HELD), results={"sleep 5": ("a", 0), "echo b": ("b", 0)})
     monkeypatch.setattr(simple_pty_module, "simple_pty_manager", FakeManager(shell))
     executor, session = CommandExecutor(), _session()
 
     first = asyncio.ensure_future(executor.execute_in_pty(session, "sleep 5"))
     await _until(lambda: _typed(shell, "sleep 5"))
     second = asyncio.ensure_future(executor.execute_in_pty(session, "echo b"))
-    await asyncio.sleep(0.1)
+    await _settle()
     assert not _typed(shell, "echo b"), "the second command must wait for the first to finish"
+    assert executor._exec_lock(session.session_id).locked()
 
+    _release(shell, "sleep 5")
     assert (await first)["status"] == "success"
     assert (await second)["status"] == "success"
     assert not executor._exec_lock(session.session_id).locked()
@@ -203,7 +219,7 @@ async def test_the_handle_names_the_running_command_and_cancel_stops_it_not_the_
     await _until(lambda: _typed(shell, "sleep 999"))
     handle = session.running_command_task
     waiter = asyncio.ensure_future(executor.execute_in_pty(session, "echo next"))
-    await asyncio.sleep(0.05)
+    await _settle()
     assert session.running_command_task is handle and session.has_running_task()
 
     assert await session.cancel_running_task() is True
@@ -317,7 +333,7 @@ async def test_a_command_waiting_when_its_session_closes_does_not_run(monkeypatc
     holder = asyncio.ensure_future(executor.execute_in_pty(session, "sleep 999", timeout=30.0))
     await _until(lambda: _typed(shell, "sleep 999"))
     waiter = asyncio.ensure_future(executor.execute_in_pty(session, "echo late"))
-    await asyncio.sleep(0.05)
+    await _settle()
 
     assert await service.close_session("s-1") is True
     with pytest.raises(asyncio.CancelledError):
@@ -332,7 +348,7 @@ async def test_a_command_waiting_when_its_session_closes_does_not_run(monkeypatc
 @pytest.mark.asyncio
 async def test_a_held_for_approval_command_takes_no_lock(monkeypatch):
     """#20249: a pending approval holds nothing; the approved command waits only for the one running."""
-    shell = FakeShell(finishes_after=("sleep 5", 0.3), results={"sleep 5": ("a", 0), "echo held": ("h", 0)})
+    shell = FakeShell(finishes_after=("sleep 5", HELD), results={"sleep 5": ("a", 0), "echo held": ("h", 0)})
     monkeypatch.setattr(simple_pty_module, "simple_pty_manager", FakeManager(shell))
     executor, session = CommandExecutor(), _session()
     session.pending_approval = {"command_id": "c-1", "command": "echo held"}  # waiting; nothing is executing
@@ -342,9 +358,11 @@ async def test_a_held_for_approval_command_takes_no_lock(monkeypatch):
     await _until(lambda: _typed(shell, "sleep 5"))
     assert executor._exec_lock(session.session_id).locked()  # the run-line command holds it; the approval does not
     approved = asyncio.ensure_future(executor.execute_in_pty(session, "echo held"))
-    await asyncio.sleep(0.1)
+    await _settle()
     assert not _typed(shell, "echo held"), "the approved command must wait for the running one"
+    assert executor._exec_lock(session.session_id).locked()
 
+    _release(shell, "sleep 5")
     assert (await run_line)["status"] == "success"
     assert (await approved)["status"] == "success"
     assert not executor._exec_lock(session.session_id).locked()
