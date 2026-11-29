@@ -260,8 +260,7 @@ class EssentialStoryGenerator:
         used. A missing principal yields an empty story, never an unscoped one.
 
         The story is cached under ``(model, principal scope, KB ACL epoch)``: a revocation replaces the epoch,
-        so the next turn rebuilds. With no trustworthy epoch -- or for a superadmin, whose root read must be
-        audited every time (#19860) -- the cache is bypassed, read and write alike.
+        so the next turn rebuilds. ``_cache_key`` says when the cache is bypassed, read and write alike.
 
         Never raises; returns empty string on any error so callers are
         unaffected when the knowledge base is unavailable.
@@ -269,11 +268,9 @@ class EssentialStoryGenerator:
         try:
             model = model_name or "default"
             principal = require_kb_principal(principal)
-            # #19860: a superadmin's root read is audited per generation; a cache hit would skip it.
-            epoch = None if getattr(principal, "is_superadmin", False) else await _trusted_epoch()
-            if epoch is None:
+            key = await self._cache_key(model, principal)
+            if key is None:
                 return await self._build(model, principal)
-            key = _STORY_CACHE_KEY.format(model_name=model, scope=principal_scope_key(principal, epoch))
             fresh = await self._get_story(key)
             if fresh is not None:
                 return fresh  # within the TTL and the epoch: no store scan on the chat hot path
@@ -284,6 +281,17 @@ class EssentialStoryGenerator:
                 exc_info=True,
             )
             return ""
+
+    async def _cache_key(self, model: str, principal: KbPrincipal) -> str | None:
+        """The cache key for *principal*'s story, or None when the cache must be bypassed (read and write alike).
+
+        A superadmin's root read is audited per generation and a cache hit would skip it (#19860); with no
+        trustworthy epoch there is nothing safe to key on.
+        """
+        epoch = None if getattr(principal, "is_superadmin", False) else await _trusted_epoch()
+        if epoch is None:
+            return None
+        return _STORY_CACHE_KEY.format(model_name=model, scope=principal_scope_key(principal, epoch))
 
     async def _build(self, model: str, principal: KbPrincipal | None) -> str:
         """Scan the store as *principal* and render the story for *model* (uncached)."""

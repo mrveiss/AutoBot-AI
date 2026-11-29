@@ -197,7 +197,7 @@ async def test_fetch_top_facts_weight_zero_matches_quality_order(monkeypatch):
 @pytest.mark.asyncio
 async def test_fetch_top_facts_ties_are_deterministic(monkeypatch):
     # Equal quality + equal access: order must be stable (by fact_id), not
-    # dependent on the (non-deterministic) get_all_facts scan order — otherwise
+    # dependent on the (non-deterministic) get_facts_page page-walk order — otherwise
     # the rendered (order-sensitive) story would flip between rebuilds.
     monkeypatch.setattr(es, "_REINFORCE_WEIGHT", 0.3)
     order_a = [_fact("b", 0.5, access=1), _fact("a", 0.5, access=1), _fact("c", 0.5, access=1)]
