@@ -53,8 +53,8 @@ class ApprovalChain:
     def capture_audit(self, *targets: str) -> None:
         """Bind each dotted ``module.audit_log`` target to the recorder (an audit writer that always succeeds)."""
 
-        async def _audit_log(operation: str, **kwargs: Any) -> bool:
-            self.audited.append((operation, kwargs))
+        async def _audit_log(operation: str, result: str = "success", **kwargs: Any) -> bool:
+            self.audited.append((operation, {"result": result, **kwargs}))
             return True
 
         for target in targets:
