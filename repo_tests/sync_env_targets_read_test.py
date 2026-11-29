@@ -117,7 +117,8 @@ _WRITE_TO_ENV = re.compile(
     rf"(?<!>)>\|?\s*[\"']?{_ENV_PATH}"
     rf"|\btee\b[^\n|;]*{_ENV_PATH}"
     rf"|\bcp\b[^\n|;]*[\"']?{_ENV_PATH}[\"']?\s*(?:$|[;&|])"
-    r"|\bsed\s+(?:-[A-Za-z]*i|--in-place)"
+    r"|\bsed\s+(?:-[A-Za-z]*i|--in-place)",
+    re.MULTILINE,
 )
 
 
@@ -153,6 +154,7 @@ def test_write_redirect_regex_catches_every_form():
     assert not _WRITE_TO_ENV.search('x > "$tmp"')
     assert not _WRITE_TO_ENV.search('cp "$MAIN_ENV" "$tmp"'), "cp FROM an env file is a read"
     assert not _WRITE_TO_ENV.search("sed -n 1p x")
+    assert _WRITE_TO_ENV.search('cp x "$MAIN_ENV"\nnext line'), "cp ending at a newline is a write"
 
 
 def test_script_refuses_malformed_marker_states():
@@ -194,7 +196,8 @@ def test_install_builds_both_targets_before_moving_either():
 
 def test_new_env_file_gets_the_named_mode_not_mktemp_0600():
     text = _SCRIPT.read_text(encoding="utf-8")
-    assert re.search(r'^NEW_ENV_MODE="\$\{SYNC_ENV_NEW_MODE:-0\d{3}\}"$', text, re.MULTILINE)
+    assert re.search(r"^NEW_ENV_MODE=0\d{3}$", text, re.MULTILINE)
+    assert "SYNC_ENV_NEW_MODE" not in text, "no env-var override of the new-file mode"
     attrs = _function_body(text, "copy_attrs")
     assert 'chmod "$NEW_ENV_MODE"' in attrs and attrs.index("NEW_ENV_MODE") < attrs.index("--reference")
 

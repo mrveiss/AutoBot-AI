@@ -60,7 +60,7 @@ STAGED_MAIN=""
 STAGED_SLM=""
 WRITTEN_COUNT=0
 # Mode given to a .env that did not exist before (mktemp would leave it 0600)
-NEW_ENV_MODE="${SYNC_ENV_NEW_MODE:-0644}"
+NEW_ENV_MODE=0644
 
 # Sources an app "reads" a VITE_* key from: its src/ and vite.config.* plus the
 # shared kit both apps import. Keep the suffixes in step with the guard.
@@ -340,7 +340,10 @@ install_staged() {
     mv -f "$2" "$target"
 }
 
-# Build both targets first, then move both: a failed build leaves neither touched
+# Build both targets first, then move both: a failed build leaves neither touched.
+# A failure at the move step can leave the first target updated; a rerun repairs
+# it because the block replace is idempotent. STAGED_* needs no clearing after
+# mv: cleanup then removes a nonexistent random temp path, never the live .env.
 install_blocks() {
     if stage_block "$MAIN_ENV" "$MAIN_BLOCK" STAGED_MAIN \
         && stage_block "$SLM_ENV" "$SLM_BLOCK" STAGED_SLM \
