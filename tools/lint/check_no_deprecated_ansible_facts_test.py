@@ -15,8 +15,8 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_no_deprecated_ansible_facts import (  # noqa: E402
-    REPO_ROOT,
     _BARE_EXPR_KEYS,
+    REPO_ROOT,
     _iter_scalar_nodes,
     find_violations,
 )

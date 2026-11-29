@@ -42,9 +42,7 @@ from repo_tests._paths import repo_root
 
 yaml = pytest.importorskip("yaml")
 
-_CERT_TASKS = (
-    repo_root() / "autobot-slm-backend" / "ansible" / "_shared" / "tasks" / "generate_self_signed_cert.yml"
-)
+_CERT_TASKS = repo_root() / "autobot-slm-backend" / "ansible" / "_shared" / "tasks" / "generate_self_signed_cert.yml"
 
 
 def _tasks() -> list[dict]:
@@ -65,8 +63,7 @@ def test_every_task_declares_become() -> None:
         "these tasks in generate_self_signed_cert.yml do not set `become: true`, so they run with "
         "whatever privilege the caller happens to supply -- which is exactly how the fleet update "
         "broke (#16020): a per-task `become` in update-all-nodes.yml is NOT inherited through "
-        "include_tasks, and openssl could not write into root-owned /etc/autobot/certs:\n  "
-        + "\n  ".join(missing)
+        "include_tasks, and openssl could not write into root-owned /etc/autobot/certs:\n  " + "\n  ".join(missing)
     )
 
 
