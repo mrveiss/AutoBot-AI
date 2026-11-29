@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy.exc import IntegrityError
 
 from autobot_shared.user_management.user_service_errors import DuplicateUserError, UserNotFoundError
 
@@ -63,6 +64,7 @@ async def test_a_duplicate_is_a_409_naming_the_field_not_the_value(module, route
         await _patch(module, route)
     assert refused.value.status_code == 409
     assert refused.value.detail == "A user with this email already exists"
+    assert "taken@example.com" not in refused.value.detail
 
 
 @pytest.mark.asyncio
@@ -70,4 +72,12 @@ async def test_a_duplicate_is_a_409_naming_the_field_not_the_value(module, route
 async def test_any_other_failure_is_not_converted_to_a_404(module, route, service_name, monkeypatch):
     monkeypatch.setattr(module, service_name, _service(RuntimeError("db down")))
     with pytest.raises(RuntimeError):  # unhandled: the app answers 500
+        await _patch(module, route)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("module", "route", "service_name"), _ROUTES)
+async def test_an_integrity_error_propagates_not_a_409(module, route, service_name, monkeypatch):
+    monkeypatch.setattr(module, service_name, _service(IntegrityError("stmt", {}, Exception("dup"))))
+    with pytest.raises(IntegrityError):
         await _patch(module, route)
