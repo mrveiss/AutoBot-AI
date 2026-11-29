@@ -1,0 +1,99 @@
+// Copyright 2025-2026 mrveiss
+// SPDX-License-Identifier: Apache-2.0
+// AutoBot - AI-Powered Automation Platform
+// Author: mrveiss
+
+/**
+ * The route table of a generated `api.ts` and the strict call matcher (#22613).
+ *
+ * `paths` in the generated file is machine-written in one fixed shape: a `"<route>": {`
+ * line followed by one `<method>: operations[...]` line per served method (an unserved
+ * method is `<method>?: never`). The table is read line by line from that interface.
+ */
+
+import { PLACEHOLDER } from './apiContractResolve'
+
+const PATHS_START = 'export interface paths {'
+const ROUTE_LINE = /^ {4}"(\/[^"]*)": \{$/
+const METHOD_LINE = /^ {8}(get|put|post|delete|options|head|patch|trace): /
+
+export interface RouteEntry {
+  key: string
+  segments: string[]
+  methods: Set<string>
+}
+
+/** Route entries bucketed by segment count. */
+export type RouteTable = Map<number, RouteEntry[]>
+
+export type MatchResult =
+  | { ok: true }
+  | { ok: false; reason: 'no-route' | 'wrong-method'; nearest: string; allowed: string[] }
+
+function isParam(segment: string): boolean {
+  return segment.startsWith('{') && segment.endsWith('}')
+}
+
+function splitPath(path: string): string[] {
+  return path.split('/').filter((segment) => segment !== '')
+}
+
+/** Read the route table out of the text of a generated `api.ts`. */
+export function parseRouteTable(apiTs: string): RouteTable {
+  const start = apiTs.indexOf(PATHS_START)
+  if (start < 0) throw new Error('api.ts has no `export interface paths` block; regenerate it with `npm run gen:types`')
+  const byKey = new Map<string, RouteEntry>()
+  let current: RouteEntry | null = null
+  for (const line of apiTs.slice(start + PATHS_START.length).split('\n')) {
+    if (line === '}') break
+    const route = ROUTE_LINE.exec(line)
+    if (route) {
+      const key = route[1].replace(/\/+$/, '') || '/'
+      current = byKey.get(key) ?? { key, segments: splitPath(key), methods: new Set<string>() }
+      byKey.set(key, current)
+      continue
+    }
+    const method = METHOD_LINE.exec(line)
+    if (method && current) current.methods.add(method[1])
+  }
+  if (byKey.size === 0) throw new Error('api.ts `paths` block holds no routes; regenerate it with `npm run gen:types`')
+  const table: RouteTable = new Map()
+  for (const entry of byKey.values()) table.set(entry.segments.length, [...(table.get(entry.segments.length) ?? []), entry])
+  return table
+}
+
+/** Strict segment match: a call `{p}` meets only a route parameter, never a literal segment. */
+function segmentsMatch(call: string[], route: string[]): boolean {
+  return call.every((segment, i) => (segment === PLACEHOLDER ? isParam(route[i]) : segment === route[i] || isParam(route[i])))
+}
+
+function commonPrefix(a: string[], b: string[]): number {
+  let n = 0
+  while (n < a.length && n < b.length && (a[n] === b[n] || isParam(b[n]))) n += 1
+  return n
+}
+
+function nearestRoute(table: RouteTable, call: string[]): string {
+  let best = ''
+  let bestScore = -1
+  for (const entries of table.values()) {
+    for (const entry of entries) {
+      const score = commonPrefix(call, entry.segments) * 2 + (entry.segments.length === call.length ? 1 : 0)
+      if (score > bestScore) {
+        best = entry.key
+        bestScore = score
+      }
+    }
+  }
+  return best
+}
+
+/** Check one call (`method` lowercase, or `any` for path-only) against a route table. */
+export function matchCall(table: RouteTable, method: string, path: string): MatchResult {
+  const call = splitPath(path)
+  const candidates = (table.get(call.length) ?? []).filter((entry) => segmentsMatch(call, entry.segments))
+  if (candidates.length === 0) return { ok: false, reason: 'no-route', nearest: nearestRoute(table, call), allowed: [] }
+  if (method === 'any' || candidates.some((entry) => entry.methods.has(method))) return { ok: true }
+  const allowed = [...new Set(candidates.flatMap((entry) => [...entry.methods]))].sort()
+  return { ok: false, reason: 'wrong-method', nearest: candidates[0].key, allowed }
+}

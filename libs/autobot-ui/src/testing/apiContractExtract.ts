@@ -1,0 +1,168 @@
+// Copyright 2025-2026 mrveiss
+// SPDX-License-Identifier: Apache-2.0
+// AutoBot - AI-Powered Automation Platform
+// Author: mrveiss
+
+/**
+ * Extract every HTTP call (path and method) from a frontend source file (#22613).
+ *
+ * Source files are parsed with the TypeScript compiler API; a `.vue` file is parsed with
+ * the SFC parser and each `<script>` block is walked, so comments and strings are never
+ * mistaken for calls. Template expressions are not scanned.
+ */
+
+import { API_ROOT, PLACEHOLDER, collectConsts, resolveString, type ResolveCtx } from './apiContractResolve'
+import type { CallSite, Extraction, Parsers, SfcBlock, TsNode } from './apiContractTypes'
+
+const VERBS = new Set(['get', 'post', 'put', 'patch', 'delete'])
+const OPTION_METHOD_CALLS = new Set(['rawRequest', 'request'])
+const FETCH_NAMES = new Set(['fetch', 'fetchWithAuth'])
+const FETCH_HOSTS = new Set(['window', 'globalThis'])
+/** Receiver names that are HTTP clients; an unresolvable path on one is counted, not skipped. */
+const API_RECEIVER = /^(this|api|http|apiService|[A-Za-z]*[Cc]lient|use(Api|AutobotApi|SlmApi)\w*)$/
+/** A method it cannot read statically is checked on path only. */
+export const ANY_METHOD = 'any'
+
+interface Located {
+  method: string
+  pathArg: TsNode | undefined
+  kind: CallSite['kind']
+}
+
+/** Name of the object a call is made on (`this.apiClient.get` -> `apiClient`). */
+export function receiverName(ts: Parsers['ts'], node: TsNode | undefined): string {
+  const k = ts.SyntaxKind
+  if (!node) return ''
+  if (node.kind === k.Identifier) return node.text ?? ''
+  if (node.kind === k.ThisKeyword) return 'this'
+  if (node.kind === k.PropertyAccessExpression) return node.name?.text ?? ''
+  if (node.kind === k.CallExpression) return receiverName(ts, node.expression)
+  return ''
+}
+
+function optionsMethod(ctx: ResolveCtx, options: TsNode | undefined): string {
+  const k = ctx.ts.SyntaxKind
+  if (!options) return 'get'
+  if (options.kind !== k.ObjectLiteralExpression) return ANY_METHOD
+  let spread = false
+  for (const prop of options.properties ?? []) {
+    if (prop.kind === k.SpreadAssignment) spread = true
+    if (prop.kind === k.ShorthandPropertyAssignment && prop.name?.text === 'method') return ANY_METHOD
+    if (prop.kind !== k.PropertyAssignment || prop.name?.text !== 'method') continue
+    const value = prop.initializer ? resolveString(ctx, prop.initializer) : null
+    return value !== null && !value.includes(PLACEHOLDER) ? value.toLowerCase() : ANY_METHOD
+  }
+  return spread ? ANY_METHOD : 'get'
+}
+
+function literalMethod(ctx: ResolveCtx, node: TsNode | undefined): string | null {
+  const value = node ? resolveString(ctx, node) : null
+  const method = value === null ? '' : value.toLowerCase()
+  return VERBS.has(method) ? method : null
+}
+
+function locateClientCall(ctx: ResolveCtx, call: TsNode, name: string): Located | null {
+  const args = call.arguments ?? []
+  if (VERBS.has(name)) return { method: name, pathArg: args[0], kind: 'client' }
+  if (name === 'getContract') return { method: 'get', pathArg: args[0], kind: 'client' }
+  if (OPTION_METHOD_CALLS.has(name)) return { method: optionsMethod(ctx, args[1]), pathArg: args[0], kind: 'client' }
+  if (name !== 'call') return null
+  const method = literalMethod(ctx, args[0])
+  return { method: method ?? ANY_METHOD, pathArg: method === null ? undefined : args[1], kind: 'client' }
+}
+
+/** Is this call an HTTP call, and if so which argument is its path and what is its method? */
+function locate(ctx: ResolveCtx, call: TsNode): Located | null {
+  const k = ctx.ts.SyntaxKind
+  const callee = call.expression
+  if (!callee) return null
+  const args = call.arguments ?? []
+  if (callee.kind === k.Identifier && callee.text && FETCH_NAMES.has(callee.text)) {
+    return { method: optionsMethod(ctx, args[1]), pathArg: args[0], kind: 'fetch' }
+  }
+  if (callee.kind !== k.PropertyAccessExpression || !callee.name?.text) return null
+  const name = callee.name.text
+  if (name === 'fetch' && FETCH_HOSTS.has(receiverName(ctx.ts, callee.expression))) {
+    return { method: optionsMethod(ctx, args[1]), pathArg: args[0], kind: 'fetch' }
+  }
+  return locateClientCall(ctx, call, name)
+}
+
+/** Unknown host/base placeholders in front of `/api` (e.g. `${config.url}/api/x`) are dropped. */
+const LEADING_HOST_PLACEHOLDER = new RegExp(`^(?:${escapeRe(PLACEHOLDER)})+(?=${escapeRe(API_ROOT)}(?:/|$))`)
+
+type Normalised = { path: string } | { unresolved: true } | null
+
+/** Turn a resolved URL string into an API path, `unresolved`, or `null` (not an API path). */
+export function normalisePath(raw: string, kind: CallSite['kind']): Normalised {
+  let s = raw.split(/[?#]/)[0]
+  s = s.replace(/^(?:https?|wss?):\/\/[^/]*/, '')
+  s = s.replace(LEADING_HOST_PLACEHOLDER, '')
+  s = s.replace(/\{[^{}/]*\}/g, PLACEHOLDER)
+  if (!s.startsWith('/')) return s.includes(PLACEHOLDER) ? { unresolved: true } : null
+  const segments = s.split('/').filter((seg) => seg !== '').map((seg) => (/^:\w+$/.test(seg) ? PLACEHOLDER : seg))
+  if (segments.some((seg) => seg !== PLACEHOLDER && seg.includes(PLACEHOLDER))) return { unresolved: true }
+  const rooted = `/${segments.join('/')}`
+  const isApi = rooted === API_ROOT || rooted.startsWith(`${API_ROOT}/`)
+  if (kind === 'fetch') return isApi ? { path: rooted } : null
+  return { path: isApi ? rooted : `${API_ROOT}${rooted === '/' ? '' : rooted}` }
+}
+
+function escapeRe(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
+}
+
+interface Scan {
+  parsers: Parsers
+  sf: TsNode
+  ctx: ResolveCtx
+  out: Extraction
+  file: string
+  offset: number
+}
+
+function record(scan: Scan, call: TsNode, found: Located): void {
+  const { parsers, sf, ctx, out, file } = scan
+  const receiver = found.kind === 'fetch' ? '' : receiverName(parsers.ts, call.expression?.expression)
+  const line = scan.offset + parsers.ts.getLineAndCharacterOfPosition(sf, call.getStart(sf)).line + 1
+  const raw = found.pathArg ? resolveString(ctx, found.pathArg) : null
+  const norm = raw === null ? null : normalisePath(raw, found.kind)
+  if (norm !== null && 'path' in norm) {
+    const argText = found.pathArg ? found.pathArg.getText(sf) : ''
+    out.calls.push({ file, line, method: found.method, path: norm.path, receiver, argText, kind: found.kind })
+    return
+  }
+  const unresolved = raw === null || norm !== null
+  if (unresolved && (found.kind === 'fetch' || API_RECEIVER.test(receiver))) {
+    out.unresolved.push({ file, line, text: call.getText(sf).slice(0, 80) })
+  }
+}
+
+function scanBlock(parsers: Parsers, file: string, content: string, offset: number, out: Extraction): void {
+  const { ts } = parsers
+  const sf = ts.createSourceFile(file, content, ts.ScriptTarget.ESNext, true, ts.ScriptKind.TS)
+  const scan: Scan = { parsers, sf, ctx: { ts, ...collectConsts(ts, sf) }, out, file, offset }
+  const visit = (node: TsNode): void => {
+    if (node.kind === ts.SyntaxKind.CallExpression) {
+      const found = locate(scan.ctx, node)
+      if (found) record(scan, node, found)
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+}
+
+function scriptBlocks(parsers: Parsers, file: string, text: string): { content: string; offset: number }[] {
+  if (!file.endsWith('.vue')) return [{ content: text, offset: 0 }]
+  const { descriptor } = parsers.parseSfc(text, { filename: file })
+  return [descriptor.script, descriptor.scriptSetup]
+    .filter((block): block is SfcBlock => block !== null)
+    .map((block) => ({ content: block.content, offset: block.loc.start.line - 1 }))
+}
+
+/** Extract the HTTP calls of one source file. `file` is relative to the app's `src/`. */
+export function extractCalls(parsers: Parsers, file: string, text: string): Extraction {
+  const out: Extraction = { calls: [], unresolved: [] }
+  for (const block of scriptBlocks(parsers, file, text)) scanBlock(parsers, file, block.content, block.offset, out)
+  return out
+}
