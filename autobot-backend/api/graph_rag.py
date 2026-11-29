@@ -167,6 +167,20 @@ def _determine_overall_status(components: Dict[str, str]) -> str:
     return "unhealthy"
 
 
+async def _principal_then_release(tenant: TenantContext, session: AsyncSession, is_superadmin: bool):
+    """Resolve the KB principal, then hand the pooled connection back before any slow work (#22482).
+
+    The request-scoped session is only needed for the team-membership lookup. A superadmin root read
+    then waits on its durable audit insert (bounded by ``AUDIT_DURABLE_TIMEOUT_SECONDS``); closing the
+    session here keeps that wait from holding a pooled connection. The dependency's own commit and
+    close at response time are no-ops on the closed session.
+    """
+    try:
+        return await kb_principal_from_tenant(tenant, session, is_superadmin=is_superadmin)
+    finally:
+        await session.close()
+
+
 @router.post("/search", response_model=GraphRAGSearchResponse)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -189,7 +203,7 @@ async def graph_rag_search(
     request_id = generate_request_id()
     owner = _owner_scope(tenant)  # outside the try: a 403 must not become a 500 (#18825)
     # #16664, #19007: what the caller may read; #19860: the superadmin from the verified role claim only
-    principal = await kb_principal_from_tenant(tenant, session, is_superadmin=is_superadmin_user(current_user))
+    principal = await _principal_then_release(tenant, session, is_superadmin_user(current_user))
 
     try:
         logger.info(

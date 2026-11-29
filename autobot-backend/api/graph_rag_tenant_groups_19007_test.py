@@ -13,6 +13,7 @@ route built. A failed membership lookup reads with no groups, and is logged and 
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import uuid
@@ -24,6 +25,7 @@ import pytest
 pytest.importorskip("fastapi")
 
 from api.graph_rag import graph_rag_search  # noqa: E402
+from autobot_shared.scoping import Principal  # noqa: E402
 from autobot_shared.user_management.base_service import TenantContext  # noqa: E402
 from knowledge import tenant_groups  # noqa: E402
 from knowledge.ownership import KnowledgeOwnership  # noqa: E402
@@ -68,7 +70,7 @@ async def _search_as(user_id: uuid.UUID) -> list:
             ),
             service=service,
             tenant=TenantContext(org_id=ORG, user_id=user_id),
-            session=MagicMock(),
+            session=AsyncMock(),
             current_user={"role": "user"},
         )
     assert response.status_code == 200 and json.loads(response.body)["success"] is True
@@ -112,3 +114,69 @@ async def test_a_tenant_with_no_user_is_refused_before_any_lookup():
     with patch(_GET_USER_TEAMS, teams), pytest.raises(ValueError):
         await kb_principal_from_tenant(TenantContext(), MagicMock())
     teams.assert_not_awaited()
+
+
+class _PoolSession:
+    """A pooled connection: held from checkout until ``close`` (the real session returns it there)."""
+
+    def __init__(self, pool) -> None:
+        self._pool, self._held = pool, True
+
+    async def close(self) -> None:
+        if self._held:
+            self._held = False
+            self._pool.slots.release()
+            self._pool.in_use -= 1
+
+
+class _Pool:
+    def __init__(self, size: int) -> None:
+        self.slots, self.in_use = asyncio.Semaphore(size), 0
+
+    async def checkout(self) -> _PoolSession:
+        await self.slots.acquire()
+        self.in_use += 1
+        return _PoolSession(self)
+
+
+class _SlowAuditService:
+    """Stands in for a superadmin root read parked on its durable audit insert (#22482)."""
+
+    def __init__(self, gate: asyncio.Event) -> None:
+        self.gate, self.waiting = gate, 0
+
+    async def graph_aware_search(self, **_kwargs):
+        self.waiting += 1
+        await self.gate.wait()
+        return [], SimpleNamespace(total_time=0.0, to_response_dict=dict)
+
+
+@pytest.mark.asyncio
+async def test_concurrent_root_reads_waiting_on_the_audit_do_not_exhaust_the_session_pool():
+    """#22482: more root reads than pooled sessions all reach the audit wait with no session held."""
+    pool, gate, readers = _Pool(2), asyncio.Event(), 6
+    service = _SlowAuditService(gate)
+    principal = Principal("A", None, frozenset(), True, True)
+
+    async def read():
+        return await graph_rag_search(
+            search_request=SimpleNamespace(
+                query="q", start_entity=None, max_depth=1, max_results=5, enable_reranking=False, timeout=None
+            ),
+            service=service,
+            tenant=TenantContext(org_id=ORG, user_id=USER_A),
+            session=await pool.checkout(),
+            current_user={"role": "superadmin", "auth_method": "jwt"},
+        )
+
+    with patch("api.graph_rag.kb_principal_from_tenant", new=AsyncMock(return_value=principal)):
+        tasks = [asyncio.create_task(read()) for _ in range(readers)]
+        for _ in range(100):
+            if service.waiting == readers:
+                break
+            await asyncio.sleep(0)
+        waiting, held = service.waiting, pool.in_use
+        gate.set()
+        responses = await asyncio.gather(*tasks)
+    assert waiting == readers and held == 0
+    assert all(r.status_code == 200 for r in responses)
