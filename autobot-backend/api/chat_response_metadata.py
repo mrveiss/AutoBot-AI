@@ -7,6 +7,7 @@
 from typing import Any
 
 from api.schemas_chat import ThinkingMetadata
+from chat_workflow.reply_persistence import model_or_unknown
 
 
 def thinking_metadata_of(llm_response: Any) -> ThinkingMetadata | None:
@@ -18,3 +19,16 @@ def thinking_metadata_of(llm_response: Any) -> ThinkingMetadata | None:
     if thinking_tokens and thinking_tokens > 0:
         return ThinkingMetadata(used=True, tokens_used=thinking_tokens)
     return ThinkingMetadata(used=False, tokens_used=None)
+
+
+def reply_metadata_of(llm_response: Any) -> dict:
+    """The stored metadata of an assistant reply (#22123): its message type, model and token usage.
+
+    The one builder behind ``/chat`` and ``/chat/stream`` (the latter falls back to the former), so both store the
+    shape the workflow route stores. ``usage`` is the provider's own report; when it gave none the key is absent,
+    never zero.
+    """
+    metadata = {"message_type": "llm_response", "model": model_or_unknown(getattr(llm_response, "model", None))}
+    if usage := getattr(llm_response, "usage", None):
+        metadata["usage"] = dict(usage)
+    return metadata

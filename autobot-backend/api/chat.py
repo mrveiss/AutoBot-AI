@@ -25,6 +25,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from api.chat_citations import retrieve_citations
+from api.chat_response_metadata import reply_metadata_of, thinking_metadata_of
 from api.chat_sessions import delete_session as _canonical_delete_session
 from api.chat_sessions import list_user_sessions, log_request_context, resolve_company_scope
 from api.chat_sessions import router as sessions_router
@@ -635,7 +636,7 @@ async def _generate_ai_response(
                 "content": "I encountered an error processing your message. Please try again.",
                 "role": "assistant",
             }, None
-        return {"content": response.content, "role": "assistant"}, response
+        return {"content": response.content, "role": "assistant", "metadata": reply_metadata_of(response)}, response
     except Exception as e:
         logger.error("LLM generation failed: %s", e)
         return {
@@ -845,8 +846,6 @@ async def process_chat_message(
     # (ChatMessageContent.vue reads message.metadata.citations).
     if citations:
         metadata = {**(metadata or {}), "citations": [c.model_dump() for c in citations]}
-
-    from api.chat_response_metadata import thinking_metadata_of
 
     thinking_metadata = thinking_metadata_of(llm_response)  # MVA-3090
 
