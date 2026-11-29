@@ -74,7 +74,11 @@ def test_an_unadmitted_pull_request_fails_whatever_the_other_inputs_say():
     import itertools
 
     for changes, applies, work_ok, draft, held in itertools.product(
-        ("success", "skipped", "failure", "cancelled"), ("true", "false"), ("true", "false"), ("true", "false"), ("true", "false")
+        ("success", "skipped", "failure", "cancelled"),
+        ("true", "false"),
+        ("true", "false"),
+        ("true", "false"),
+        ("true", "false"),
     ):
         rc, out = _run(
             GATE_ADMITTED="false",
