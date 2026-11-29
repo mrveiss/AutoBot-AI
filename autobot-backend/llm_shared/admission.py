@@ -16,15 +16,21 @@ from __future__ import annotations
 import asyncio
 import heapq
 import itertools
-import os
 from contextlib import asynccontextmanager
 from enum import IntEnum
 from typing import AsyncIterator, List, Tuple
 
+from autobot_shared.env_utils import env_float_clamped, env_int_clamped
+
 # Slots held back from non-interactive calls (never more than limit - 1).
-BACKGROUND_RESERVED_SLOTS: int = int(os.environ.get("LLM_BACKGROUND_RESERVED_SLOTS", "1"))
-# How long a background call may wait for admission before giving up; 0 or less = unbounded.
-BACKGROUND_ADMISSION_TIMEOUT_S: float = float(os.environ.get("LLM_BACKGROUND_ADMISSION_TIMEOUT_S", "300"))
+BACKGROUND_RESERVED_SLOTS: int = env_int_clamped("LLM_BACKGROUND_RESERVED_SLOTS", 1, 0, 64)
+# Seconds a background call may wait for admission (1-86400); NaN or non-positive falls back to the default.
+BACKGROUND_ADMISSION_TIMEOUT_S: float = env_float_clamped(
+    "LLM_BACKGROUND_ADMISSION_TIMEOUT_S", 300.0, 1.0, 86400.0, positive_finite=True
+)
+# ``LLMResponse.metadata`` key marking an error response as an admission timeout: the provider never saw the
+# call, so it is neither a provider failure (breaker) nor a reason to fail over to another provider.
+ADMISSION_TIMEOUT_KEY = "admission_timeout"
 
 
 class AdmissionPriority(IntEnum):
@@ -54,6 +60,11 @@ class AdmissionGate:
     def available(self) -> int:
         """Free slots, ignoring the reservation."""
         return self.limit - self._in_flight
+
+    @property
+    def waiting(self) -> int:
+        """Callers queued for a slot and still wanting one."""
+        return sum(1 for _, _, fut in self._waiters if not fut.done())
 
     def _admissible(self, priority: int) -> bool:
         cap = self.limit if priority <= AdmissionPriority.INTERACTIVE else self.limit - self.reserved
@@ -108,4 +119,4 @@ class AdmissionGate:
             self.release()
 
 
-__all__ = ["AdmissionGate", "AdmissionTimeout", "AdmissionPriority"]
+__all__ = ["ADMISSION_TIMEOUT_KEY", "AdmissionGate", "AdmissionTimeout", "AdmissionPriority"]

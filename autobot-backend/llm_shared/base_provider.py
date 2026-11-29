@@ -28,7 +28,7 @@ from autobot_shared.coordination.run_progress import record_progress
 from autobot_shared.logging_manager import get_logger
 from constants import CircuitBreakerDefaults
 
-from .admission import AdmissionGate
+from .admission import ADMISSION_TIMEOUT_KEY, AdmissionGate, AdmissionTimeout
 from .cross_worker_rate_limiter import get_llm_rate_limiter
 from .models import LLMRequest, LLMResponse, LLMSettings
 from .observability import registry as obs_registry
@@ -215,9 +215,30 @@ class BaseProvider(ABC):
                     raise_if_rate_limited(response)
                     self._notify_response(response, latency_ms)
                     return response
+        except AdmissionTimeout as exc:
+            return self._admission_timeout_response(request, exc, entered)
         except (Exception, asyncio.CancelledError) as exc:
             self._notify_error(exc, request)
             raise
+
+    def _admission_timeout_response(self, request: LLMRequest, exc: AdmissionTimeout, entered: float) -> LLMResponse:
+        """Error response for a call that never got a slot (#21917).
+
+        Returned, not raised, per the ``chat_completion`` contract. The call never reached the provider, so the
+        breaker is untouched (admission precedes ``_guarded_completion``), it is not a provider error and the
+        error counters are not bumped; ``failure_from_response`` reads the metadata marker and never fails over.
+        """
+        response = LLMResponse(
+            content="",
+            model=request.model_name or "",
+            provider=self.provider_name,
+            processing_time=time.monotonic() - entered,
+            request_id=request.request_id,
+            error=f"admission timeout: {exc}",
+            metadata={ADMISSION_TIMEOUT_KEY: True},
+        )
+        self._notify_response(response, response.processing_time * 1000)  # the one terminal event
+        return response
 
     def applied_structured_output_mode(self, request: LLMRequest) -> StructuredOutputMode:
         """Return the structured-output mode this provider applies to *request* (#17305).
