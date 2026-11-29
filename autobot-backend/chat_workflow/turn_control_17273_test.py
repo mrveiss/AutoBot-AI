@@ -421,8 +421,8 @@ async def test_a_turn_whose_graph_already_persisted_stores_nothing_twice(monkeyp
 async def test_a_checkpoint_left_by_the_previous_turn_is_not_stored_again(monkeypatch, drop_checkpoint):
     """F2: cancelled before ``initialize`` reset the state, the checkpoint is still the finished turn's."""
     fake = _FakeGraph()
-    fake.before, fake.before_finished = _RAN, True
-    fake.checkpoint = _RAN  # the new turn never got to replace it
+    fake.before, fake.before_finished = {**_RAN, "turn_id": "t-0"}, True
+    fake.checkpoint = {**_RAN, "turn_id": "t-0"}  # the new turn never got to replace it
     mgr = _manager(monkeypatch, fake)
 
     await _first_chunk_then_close(mgr, "s-22018-p", fake)
@@ -456,6 +456,14 @@ async def test_an_approved_step_that_never_started_is_not_said_to_have_run(monke
 
     approval = _stored(mgr)[0]
     assert approval.content == "Approved, did not run: rm -r /tmp/y" and approval.type == "system"
+
+
+def test_an_executed_step_with_no_exit_code_or_status_is_not_said_to_be_none(monkeypatch):
+    from chat_workflow import unfinished_turn
+
+    monkeypatch.setattr(unfinished_turn, "did_execute", lambda step: True)
+    assert unfinished_turn._approval_line({"command": "touch z"}) == "Approved and run: touch z (completed)"
+    assert unfinished_turn._approval_line({"command": "touch z", "status": "executed"}).endswith("(executed)")
 
 
 @pytest.mark.asyncio

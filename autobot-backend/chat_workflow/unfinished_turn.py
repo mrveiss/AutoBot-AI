@@ -45,7 +45,7 @@ def _approval_line(step: Dict[str, Any]) -> str:
     if not did_execute(step):
         return f"Approved, did not run: {what}"
     code = step.get("return_code")
-    ended = f"exit code {code}" if code is not None else str(step.get("status"))
+    ended = f"exit code {code}" if code is not None else str(step.get("status") or "completed")
     return f"Approved and run: {what} ({ended})"
 
 
