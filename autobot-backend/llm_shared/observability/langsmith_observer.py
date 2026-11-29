@@ -15,6 +15,7 @@ import uuid
 
 from autobot_shared.logging_manager import get_logger
 
+from .guarded_session import GuardedTracingSession
 from .tracing_config import LangSmithTracingConfig
 from .tracing_policy import trace_ident, trace_messages, trace_text
 
@@ -30,7 +31,7 @@ class LangSmithObserver:
         except ImportError as exc:
             raise RuntimeError("langsmith package not installed — run: pip install langsmith>=0.1.0") from exc
 
-        self._client = langsmith.Client(api_url=config.api_url, api_key=config.api_key)
+        self._client = langsmith.Client(api_url=config.api_url, api_key=config.api_key, session=GuardedTracingSession())
         self._project = config.project
         self._pending: dict[str, str] = {}
 
