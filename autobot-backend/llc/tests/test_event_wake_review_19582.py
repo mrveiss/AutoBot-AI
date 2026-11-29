@@ -22,7 +22,7 @@ from unittest.mock import patch
 
 import pytest
 
-from llc.models.enums import LLCRunStatus
+from llc.models.enums import LLCRunStatus, WorkItemStatus
 from llc.models.heartbeat_run import LLCHeartbeatRun
 from llc.models.work_item import LLCWorkItem
 from llc.scheduler import stalled_run_sweep
@@ -111,6 +111,23 @@ async def test_an_agent_with_no_org_node_row_is_refused_the_claim(factory, caplo
     async with factory() as session:
         row = await session.get(LLCHeartbeatRun, run_id)
     assert row.status == LLCRunStatus.SKIPPED.value and row.error == NO_ORG_NODE_REASON
+
+
+async def test_a_superseded_run_releases_the_checkouts_it_was_stamped_with(factory) -> None:  # noqa: ANN001
+    """#21476: a SKIPPED run is never swept, so the item it holds must go back to the queue with it."""
+    node = await _agent(factory)
+    await _old_run(factory, node, LLCRunStatus.RUNNING.value, _FRESH)
+    queued = await _queued_run(factory, node)
+    item_id = await _item(factory, assignee=str(node.id))
+    async with factory() as session:
+        item = await session.get(LLCWorkItem, item_id)
+        item.status, item.checkout_run_id = WorkItemStatus.IN_PROGRESS, str(queued)
+        await session.commit()
+    with pytest.raises(RunSuperseded):
+        await mark_running(factory, queued)
+    async with factory() as session:
+        item = await session.get(LLCWorkItem, item_id)
+    assert item.checkout_run_id is None and item.status == WorkItemStatus.READY
 
 
 # -- MEDIUM 1 + 2: a wake that cannot start never fails the user's write ------------------

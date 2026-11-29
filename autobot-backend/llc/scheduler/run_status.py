@@ -19,6 +19,7 @@ from models.agent_org import AgentOrgNode
 
 from ..models.enums import LLCRunStatus
 from ..models.heartbeat_run import LLCHeartbeatRun
+from ..services.run_checkouts import ReleaseWhy, drop_released_fences, release_checkouts_for_run
 from .run_liveness import run_age_anchor, stall_cutoff
 
 logger = get_logger(__name__)
@@ -29,6 +30,9 @@ ACTIVE_RUN_STATUSES = (LLCRunStatus.QUEUED.value, LLCRunStatus.RUNNING.value)
 
 #: Written to a run that lost the claim to another RUNNING run of the same agent.
 SUPERSEDED_REASON = "superseded: the agent already has a RUNNING run (#19582)"
+
+#: Why and by whom a superseded run's checkouts are released: the system, returning the items to the queue.
+_SUPERSEDED_RELEASE = ReleaseWhy(reason=LLCRunStatus.SKIPPED.value, source="run_superseded")
 
 #: Written to a run refused because its agent has no ``agent_org_nodes`` row to lock (#19642).
 NO_ORG_NODE_REASON = "the agent has no org-node row; the run was not claimed"
@@ -134,14 +138,20 @@ async def claim_running(session: AsyncSession, run_id: UUID, agent_id: str) -> b
 
 
 async def _mark_superseded(session: AsyncSession, run_id: UUID, reason: str) -> None:
-    """Close out a run that lost the claim as SKIPPED, with *reason* on the row."""
-    await session.execute(
-        update(LLCHeartbeatRun)
-        .where(LLCHeartbeatRun.id == run_id)
-        .values(status=LLCRunStatus.SKIPPED.value, finished_at=datetime.now(tz=timezone.utc), error=reason)
-    )
+    """Close out a run that lost the claim as SKIPPED, with *reason* on the row.
+
+    A claim may already have stamped this run on work items (``live_run_id`` falls back to a QUEUED run), and a
+    SKIPPED run is never swept, so its checkouts are released here through the one shared release, in the same
+    transaction as the status write; the fences are dropped after the commit (#21476).
+    """
+    run = await session.get(LLCHeartbeatRun, run_id)
+    run.status = LLCRunStatus.SKIPPED.value
+    run.finished_at = datetime.now(tz=timezone.utc)
+    run.error = reason
+    released = await release_checkouts_for_run(session, run, _SUPERSEDED_RELEASE)
     await session.commit()
-    logger.info("Run %s not started: %s", run_id, reason)
+    await drop_released_fences(released)
+    logger.info("Run %s not started: %s (released %d checkout(s))", run_id, reason, len(released))
 
 
 async def mark_running(factory: Any, run_id: UUID) -> Optional[int]:
