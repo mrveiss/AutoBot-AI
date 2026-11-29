@@ -22,6 +22,7 @@ from security.enterprise.threat_detection.ingest import audit_event_to_engine_ev
 from security.enterprise.threat_detection.models import SecurityEvent
 from services import ai_line_enforcement as enforcement
 from services.ai_line_enforcement import LineVerdict, Outcome
+from testkit.fake_async_session import FakeAsyncSession
 
 
 @pytest.mark.parametrize("stored", ["ai_line.run", "ai_line.hold", "ai_line.refuse"])
@@ -210,19 +211,6 @@ def _bare_engine(auto_pause: bool | None):
     return engine
 
 
-class _FakeSession:
-    commits = 0
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *_exc):
-        return False
-
-    async def commit(self):
-        _FakeSession.commits += 1
-
-
 def _respond(engine, threat):
     """Run the response actions with the pause control and the alert both observed."""
     from llc.services.controls_service import ControlsService
@@ -231,7 +219,7 @@ def _respond(engine, threat):
     alert = AsyncMock()
     with (
         patch.object(ControlsService, "auto_pause_agent", pause),
-        patch("user_management.database.get_async_session_factory", lambda: _FakeSession),
+        patch("user_management.database.get_async_session_factory", lambda: FakeAsyncSession),
         patch.object(type(engine), "_send_security_alert", alert),
     ):
         asyncio.run(engine._execute_response_actions(threat))
