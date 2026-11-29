@@ -56,7 +56,11 @@ BLOCK_BEGIN="# >>> sync-env managed block"
 BLOCK_END="# <<< sync-env managed block"
 MAIN_BLOCK=""
 SLM_BLOCK=""
-INSTALL_TMP=""
+STAGED_MAIN=""
+STAGED_SLM=""
+WRITTEN_COUNT=0
+# Mode given to a .env that did not exist before (mktemp would leave it 0600)
+NEW_ENV_MODE="${SYNC_ENV_NEW_MODE:-0644}"
 
 # Sources an app "reads" a VITE_* key from: its src/ and vite.config.* plus the
 # shared kit both apps import. Keep the suffixes in step with the guard.
@@ -306,28 +310,45 @@ splice_block() {
         && tail -n +$((end + 1)) "$target"
 }
 
-# Give temp file $2 the mode (must succeed) and owner/group (best effort, root only) of $1
+# Give temp file $2 the mode (must succeed) and owner/group (best effort, root
+# only) of $1; a target that does not exist yet gets NEW_ENV_MODE.
 copy_attrs() {
-    [[ -f "$1" ]] || return 0
+    if [[ ! -f "$1" ]]; then
+        chmod "$NEW_ENV_MODE" "$2"
+        return
+    fi
     chmod --reference="$1" "$2" || return 1
     [[ "$(id -u)" -ne 0 ]] || chown --reference="$1" "$2" 2> /dev/null || true
 }
 
-# Atomically install the managed block from $2 into env file $1: build the new
-# file in a temp file next to the real file (symlinks are resolved so a
-# symlinked .env stays a symlink), then mv it into place.
-install_block() {
-    local target blockfile="$2"
+# Phase 1: build the new content of env file $1 (managed block from $2) in a
+# temp file next to the real file (symlinks are resolved so a symlinked .env
+# stays a symlink). The temp path is stored in the global named $3 at once so
+# cleanup can remove it. The env file itself is not touched.
+stage_block() {
+    local target blockfile="$2" tmp
     target="$(readlink -f -- "$1")" || return 1
-    INSTALL_TMP="$(mktemp "$(dirname "$target")/.env.sync.XXXXXX")" || return 1
-    if splice_block "$target" "$blockfile" > "$INSTALL_TMP" \
-        && copy_attrs "$target" "$INSTALL_TMP" \
-        && mv -f "$INSTALL_TMP" "$target"; then
-        INSTALL_TMP=""
+    tmp="$(mktemp "$(dirname "$target")/.env.sync.XXXXXX")" || return 1
+    printf -v "$3" '%s' "$tmp"
+    splice_block "$target" "$blockfile" > "$tmp" && copy_attrs "$target" "$tmp"
+}
+
+# Phase 2: atomically move staged temp file $2 over env file $1
+install_staged() {
+    local target
+    target="$(readlink -f -- "$1")" || return 1
+    mv -f "$2" "$target"
+}
+
+# Build both targets first, then move both: a failed build leaves neither touched
+install_blocks() {
+    if stage_block "$MAIN_ENV" "$MAIN_BLOCK" STAGED_MAIN \
+        && stage_block "$SLM_ENV" "$SLM_BLOCK" STAGED_SLM \
+        && install_staged "$MAIN_ENV" "$STAGED_MAIN" \
+        && install_staged "$SLM_ENV" "$STAGED_SLM"; then
         return 0
     fi
-    rm -f "$INSTALL_TMP"
-    INSTALL_TMP=""
+    rm -f "$STAGED_MAIN" "$STAGED_SLM"
     return 1
 }
 
@@ -339,7 +360,8 @@ has_block() {
 # Remove temp files on exit; INT/TERM/HUP route through exit so this runs
 cleanup() {
     rm -f "$MAIN_BLOCK" "$SLM_BLOCK"
-    [[ -z "$INSTALL_TMP" ]] || rm -f "$INSTALL_TMP"
+    [[ -z "$STAGED_MAIN" ]] || rm -f "$STAGED_MAIN"
+    [[ -z "$STAGED_SLM" ]] || rm -f "$STAGED_SLM"
 }
 
 # Fail before writing anything when any existing target has a malformed block
@@ -353,6 +375,27 @@ validate_targets() {
 # =============================================================================
 # Main Sync Function
 # =============================================================================
+
+# Read the master .env and write the mapped lines into the two block files;
+# sets WRITTEN_COUNT to the number of variables written (no subshell, so
+# warnings reach the terminal and the counter survives).
+generate_blocks() {
+    local count=0 key value line mode
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        # Skip empty lines and comments
+        [[ -z "$line" ]] && continue
+        [[ "$line" =~ ^[[:space:]]*# ]] && continue
+        [[ "$line" =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]] || continue
+        key="${BASH_REMATCH[1]}"
+        value="${BASH_REMATCH[2]}"
+        mode="mapped"
+        [[ "$key" == VITE_* ]] && mode="passthrough"
+        line="$(map_key "$key" "$value")"
+        [[ -z "$line" ]] && continue
+        emit_line "${line%%=*}" "$line" "$mode" && count=$((count + 1))
+    done < "$MASTER_ENV"
+    WRITTEN_COUNT="$count"
+}
 
 sync_env() {
     local force="${1:-false}"
@@ -374,25 +417,10 @@ sync_env() {
     MAIN_BLOCK="$(mktemp)" || exit 1
     SLM_BLOCK="$(mktemp)" || exit 1
 
-    local count=0 key value line mode
-    while IFS= read -r line || [[ -n "$line" ]]; do
-        # Skip empty lines and comments
-        [[ -z "$line" ]] && continue
-        [[ "$line" =~ ^[[:space:]]*# ]] && continue
-        [[ "$line" =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]] || continue
-        key="${BASH_REMATCH[1]}"
-        value="${BASH_REMATCH[2]}"
-        mode="mapped"
-        [[ "$key" == VITE_* ]] && mode="passthrough"
-        line="$(map_key "$key" "$value")"
-        [[ -z "$line" ]] && continue
-        emit_line "${line%%=*}" "$line" "$mode" && count=$((count + 1))
-    done < "$MASTER_ENV"
+    generate_blocks
+    install_blocks || { log_error "Failed to update $MAIN_ENV / $SLM_ENV"; exit 1; }
 
-    install_block "$MAIN_ENV" "$MAIN_BLOCK" || { log_error "Failed to update $MAIN_ENV"; exit 1; }
-    install_block "$SLM_ENV" "$SLM_BLOCK" || { log_error "Failed to update $SLM_ENV"; exit 1; }
-
-    log_success "Frontend .env files synchronized: $count variables written"
+    log_success "Frontend .env files synchronized: $WRITTEN_COUNT variables written"
     log_info "Output: $MAIN_ENV"
     log_info "Output: $SLM_ENV"
 }

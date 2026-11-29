@@ -112,8 +112,12 @@ def _function_body(text: str, name: str) -> str:
     return match.group(1)
 
 
+_ENV_PATH = r"\$\{?(MAIN_ENV|SLM_ENV|env|target|1|FRONTEND_ENVS)\b"
 _WRITE_TO_ENV = re.compile(
-    r"(?<!>)>\s*[\"']?\$\{?(MAIN_ENV|SLM_ENV|env|target|FRONTEND_ENVS)\b|\btee\b[^\n|;]*\$\{?(MAIN_ENV|SLM_ENV|env|target)\b"
+    rf"(?<!>)>\|?\s*[\"']?{_ENV_PATH}"
+    rf"|\btee\b[^\n|;]*{_ENV_PATH}"
+    rf"|\bcp\b[^\n|;]*[\"']?{_ENV_PATH}[\"']?\s*(?:$|[;&|])"
+    r"|\bsed\s+(?:-[A-Za-z]*i|--in-place)"
 )
 
 
@@ -136,9 +140,19 @@ def test_write_redirect_regex_catches_every_form():
         "x > ${target}",
         'x | tee "$MAIN_ENV"',
         "x | tee ${env}",
+        'x > "$1"',
+        'x >| "$MAIN_ENV"',
+        'x >|"$1"',
+        'cp "$tmp" "$MAIN_ENV"',
+        "cp $tmp $target",
+        "sed -i 's/a/b/' x",
+        "sed -ni p x",
+        "sed --in-place p x",
     ):
         assert _WRITE_TO_ENV.search(bad), bad
-    assert not _WRITE_TO_ENV.search('x > "$INSTALL_TMP"')
+    assert not _WRITE_TO_ENV.search('x > "$tmp"')
+    assert not _WRITE_TO_ENV.search('cp "$MAIN_ENV" "$tmp"'), "cp FROM an env file is a read"
+    assert not _WRITE_TO_ENV.search("sed -n 1p x")
 
 
 def test_script_refuses_malformed_marker_states():
@@ -156,12 +170,41 @@ def test_script_refuses_malformed_marker_states():
 
 def test_script_installs_atomically_and_fails_closed():
     text = _SCRIPT.read_text(encoding="utf-8")
-    install = _function_body(text, "install_block")
-    assert "readlink -f" in install and "mv -f" in install and "rm -f" in install
+    stage, install = _function_body(text, "stage_block"), _function_body(text, "install_staged")
+    assert "readlink -f" in stage and "mktemp" in stage and "readlink -f" in install and "mv -f" in install
+    for body in (stage, install, _function_body(text, "install_blocks")):
+        assert not _WRITE_TO_ENV.search(body.replace(">>", "")), "writes through $1 / env path directly"
+    assert '> "$tmp"' in stage and "mv -f" not in stage, "phase 1 only writes the temp file"
     assert "chmod --reference" in _function_body(text, "copy_attrs") and "|| return 1" in _function_body(
         text, "copy_attrs"
     )
     assert "trap cleanup EXIT" in text and "INT TERM HUP" in text
+
+
+def test_install_builds_both_targets_before_moving_either():
+    """A late failure must not leave one target updated: every stage_block precedes every install_staged."""
+    body = _function_body(_SCRIPT.read_text(encoding="utf-8"), "install_blocks")
+    stages = [m.start() for m in re.finditer(r"\bstage_block\b", body)]
+    moves = [m.start() for m in re.finditer(r"\binstall_staged\b", body)]
+    assert len(stages) == 2 and len(moves) == 2 and max(stages) < min(moves), body
+    assert 'rm -f "$STAGED_MAIN" "$STAGED_SLM"' in body and "return 1" in body
+    cleanup = _function_body(_SCRIPT.read_text(encoding="utf-8"), "cleanup")
+    assert "STAGED_MAIN" in cleanup and "STAGED_SLM" in cleanup, "cleanup must remove both staged files"
+
+
+def test_new_env_file_gets_the_named_mode_not_mktemp_0600():
+    text = _SCRIPT.read_text(encoding="utf-8")
+    assert re.search(r'^NEW_ENV_MODE="\$\{SYNC_ENV_NEW_MODE:-0\d{3}\}"$', text, re.MULTILINE)
+    attrs = _function_body(text, "copy_attrs")
+    assert 'chmod "$NEW_ENV_MODE"' in attrs and attrs.index("NEW_ENV_MODE") < attrs.index("--reference")
+
+
+def test_every_shell_function_is_at_most_30_lines():
+    """map_key's pre-existing case table is the only exemption."""
+    text = _SCRIPT.read_text(encoding="utf-8")
+    spans = re.finditer(r"^(\w+)\(\) \{\n.*?^\}", text, re.DOTALL | re.MULTILINE)
+    long = {m.group(1): m.group(0).count("\n") + 1 for m in spans if m.group(0).count("\n") + 1 > 30}
+    assert set(long) <= {"map_key"}, long
 
 
 def _script_read_roots(text: str) -> tuple[set[str], str]:
@@ -179,4 +222,5 @@ def test_script_and_guard_read_the_same_sources():
     assert suffixes == _SOURCE_SUFFIXES and kit == _KIT_SRC, (suffixes ^ _SOURCE_SUFFIXES, kit)
     reads = _function_body(text, "app_reads")
     assert '"$1/src"' in reads and '"$KIT_SRC"' in reads and "vite.config.*" in reads
+    assert '"${READ_INCLUDES[@]}"' in reads, "app_reads must scan with the declared READ_INCLUDES"
     assert "app_reads" in _function_body(text, "emit_line"), "pass-through keys must route via app_reads"
