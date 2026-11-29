@@ -16,6 +16,10 @@ once. Each action differs only in what it changes and how it is applied:
   key; the updater proposes, claims and reports with the backend's CURRENT key, and applies the
   change itself at the node's next update.
 
+- ``SLM_SECRET_MIGRATE`` (#22630): the SLM proposes moving one legacy ``system_secrets`` row into its own
+  vault (the proposal names the key, never a value); once a human approved, the SLM claims it and does
+  the copy itself when an admin runs the migration.
+
 Both services read the route paths and the action names from here, so the two ends cannot drift.
 """
 
@@ -59,8 +63,14 @@ INTERNAL_KEY_REALIGN = SlmApprovalAction(
     proposer_prefix="slm-update",
     reuse_approved=True,  # the node's next update claims it
 )
+SLM_SECRET_MIGRATE = SlmApprovalAction(
+    name="slm_secret_vault_migrate",
+    credential_kind="slm_system_secret",  # nosec B106  # pragma: allowlist secret -- a kind label, not a secret
+    proposer_prefix="slm-vault",
+    reuse_approved=True,  # the SLM claims it when an admin runs the migration, after the decision
+)
 #: Every action, by its approval ``context["action"]`` name.
-ACTIONS = {action.name: action for action in (SSH_PASSWORD_DELETE, INTERNAL_KEY_REALIGN)}
+ACTIONS = {action.name: action for action in (SSH_PASSWORD_DELETE, INTERNAL_KEY_REALIGN, SLM_SECRET_MIGRATE)}
 
 #: The backend path a proposal is POSTed to (internal key only).
 PROPOSAL_PATH = "/api/internal/slm/credential-proposals"

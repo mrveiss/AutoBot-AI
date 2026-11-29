@@ -294,7 +294,6 @@ stay empty, or this entry needs replacing with the migration.
 
 **Reason:** (1) `models/database.py` must stay path-loadable without a package path
 (`database.py:35`, `:215`; the migration gate;
-`migrations/migrate_system_secrets_to_vault_test.py:87`;
 `tests/services/test_security_posture_auditor.py:28-50`), and the bare name
 `status_enums` there resolves to the SLM's own `autobot-slm-backend/status_enums.py`
 (`database.py:41`; `conftest.py:399-405`), so `autobot_shared.status_enums` cannot be

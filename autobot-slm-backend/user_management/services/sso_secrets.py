@@ -2,30 +2,24 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""SSO secrets management via the unified-secrets System vault (#10153).
+"""SSO secrets management in the SLM's own vault (#10153, #22630).
 
-The SLM Manager is a *client* of the autobot-backend unified-secrets API.
-Secrets are stored in the **System vault** via HMAC-authenticated HTTP calls
-(``vault_client``), replacing the previous SLM-local ``SystemSecret``
-table as the canonical store.
+Secrets live in the SLM vault (``services.slm_vault``), sealed with the shared envelope. Writes go to
+that vault and nowhere else; a save the vault cannot take fails (a ``VaultClientError`` subclass)
+instead of landing in the legacy ``SystemSecret`` table.
 
-Backward-compatible read path
-------------------------------
-During rollout (before migration runs) the vault may not yet hold a secret.
-``retrieve_secret`` falls back to the legacy ``SystemSecret`` table when the
-vault lookup returns ``VaultSecretNotFound``.  Once ``migrate_to_vault``
-has been run the fallback never fires.
+Read path
+---------
+Every read resolves the secret on use, so a rotation takes effect with no restart. The SLM vault is
+read first. Only until a field is re-entered or migrated does the read fall back to what an earlier
+version stored: a copy in the main backend's System vault (``vault_client``), then the legacy
+``SystemSecret`` row.
 
 Secret naming in the vault
 ---------------------------
-Each SSO provider field maps to a vault secret whose ``name`` is the canonical
-key used by the legacy store:
+Each SSO provider field maps to a secret whose ``name`` is the canonical key used by the legacy store:
 
     ``sso:provider:{provider_id}:{field}``
-
-The vault ``secret_id`` (UUID) is stashed in the provider's sanitized config as
-``{field}_vault_id`` so that subsequent reads and rotations can address the
-secret directly without an expensive list-then-filter round-trip.
 
 Never log secret values.  Never expose them in exception messages.
 """
@@ -34,7 +28,6 @@ from __future__ import annotations
 
 import logging
 import uuid
-from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -93,45 +86,11 @@ async def _legacy_retrieve(
         return None
 
 
-async def _legacy_store(session: AsyncSession, provider_id: uuid.UUID, config: dict) -> dict:
-    """Write sensitive fields to the legacy SystemSecret table (rollout window).
-
-    Used when the unified vault is not yet configured so existing deployments
-    keep working unchanged until ``SLM_SERVICE_KEY`` is provisioned.
-    """
-    from models.database import SystemSecret
-    from services.encryption import encrypt_data
-
-    sanitized = config.copy()
-    for field in SENSITIVE_FIELDS:
-        value = config.get(field)
-        if not value:
-            continue
-        key = _vault_name(provider_id, field)
-        result = await session.execute(select(SystemSecret).where(SystemSecret.key == key))
-        existing = result.scalar_one_or_none()
-        if existing is not None:
-            existing.encrypted_value = encrypt_data(value)
-        else:
-            session.add(
-                SystemSecret(
-                    key=key,
-                    encrypted_value=encrypt_data(value),
-                    category="sso",
-                    description=f"SSO {field} for provider {provider_id}",
-                )
-            )
-        sanitized[f"{field}_ref"] = key
-        sanitized.pop(field, None)
-    return sanitized
-
-
 class SSOSecretsManager:
-    """Manage SSO provider secrets via the unified-secrets System vault.
+    """Manage SSO provider secrets in the SLM's own vault.
 
     Constructed with an ``AsyncSession`` for the legacy fallback read path only.
-    The primary store is the unified vault (HTTP); the session is never used
-    for vault writes.
+    The primary store is the SLM vault; the session is never used for vault writes.
     """
 
     def __init__(self, session: AsyncSession) -> None:
@@ -141,25 +100,14 @@ class SSOSecretsManager:
     # Public interface (same surface as before — sso_service.py unchanged)
     # ------------------------------------------------------------------
 
-    async def store_secrets(self, provider_id: uuid.UUID, config: dict) -> dict:
-        """Extract sensitive fields from config, write to vault, return sanitized config.
+    async def store_secrets(self, provider_id: uuid.UUID, config: dict, *, actor: str | None = None) -> dict:
+        """Extract sensitive fields from config, seal them in the SLM vault, return the sanitized config.
 
-        Sanitized config gains ``{field}_vault_id`` (UUID str) and
-        ``{field}_ref`` (vault name) in place of the plaintext value.
-        Idempotent: updates the vault secret when ``{field}_vault_id`` is
-        already present in config (or when a vault entry with that name exists).
+        The sanitized config gains ``{field}_ref`` (the vault name) in place of the plaintext value, and
+        loses any ``{field}_vault_id`` an earlier version stored. Idempotent: an existing entry of that
+        name is rotated in place.
         """
-        from user_management.services.vault_client import (
-            VaultClientError,
-            is_configured,
-            vault_create,
-            vault_rotate,
-        )
-
-        # Rollout fallback: until the vault service key is provisioned, behave
-        # exactly as before and write to the legacy SystemSecret store.
-        if not is_configured():
-            return await _legacy_store(self._session, provider_id, config)
+        from services import slm_vault
 
         sanitized = config.copy()
         for field in SENSITIVE_FIELDS:
@@ -167,33 +115,37 @@ class SSOSecretsManager:
             if not value:
                 continue
             name = _vault_name(provider_id, field)
-            existing_vault_id_str = config.get(_vault_id_config_key(field))
             try:
-                if existing_vault_id_str:
-                    existing_id = uuid.UUID(existing_vault_id_str)
-                    await vault_rotate(existing_id, value)
-                    logger.info("unified-vault: updated SSO secret field=%s provider=%s", field, provider_id)
-                else:
-                    meta = await vault_create(name, _SECRET_TYPE, value)
-                    existing_vault_id_str = str(meta["id"])
-                    logger.info("unified-vault: created SSO secret field=%s provider=%s", field, provider_id)
-            except VaultClientError as exc:
-                # Vault unavailable — keep plaintext out of config, propagate.
-                logger.error("unified-vault: failed to store SSO secret field=%s: %s", field, type(exc).__name__)
+                operation = await slm_vault.set_secret(
+                    None,
+                    name,
+                    value,
+                    secret_type=_SECRET_TYPE,
+                    actor=actor or slm_vault.SERVICE_ACTOR,
+                    category="sso",
+                    description=f"SSO {field} for provider {provider_id}",
+                )
+            except slm_vault.SlmVaultError as exc:
+                logger.error("slm-vault: failed to store SSO secret field=%s: %s", field, type(exc).__name__)
                 raise
-
-            sanitized[_vault_id_config_key(field)] = existing_vault_id_str
+            logger.info("slm-vault: %s SSO secret field=%s provider=%s", operation, field, provider_id)
             sanitized[f"{field}_ref"] = name
             sanitized.pop(field, None)
-
+            sanitized.pop(_vault_id_config_key(field), None)
         return sanitized
 
     async def retrieve_secret(self, provider_id: uuid.UUID, field: str) -> str | None:
-        """Retrieve and return the plaintext secret value.
+        """Return the plaintext secret, resolved on every call: the SLM vault first, then the legacy reads."""
+        from services import slm_vault
 
-        Primary: unified vault (via vault UUID cached in provider config).
-        Fallback: legacy SystemSecret table (migration window only).
-        """
+        if slm_vault.is_configured():
+            value = await slm_vault.get_secret(None, _vault_name(provider_id, field))
+            if value is not None:
+                return value
+        return await self._retrieve_legacy(provider_id, field)
+
+    async def _retrieve_legacy(self, provider_id: uuid.UUID, field: str) -> str | None:
+        """Read what an earlier version stored: a main-backend System vault copy, then the SystemSecret row."""
         from user_management.services.vault_client import (
             VaultClientError,
             VaultSecretNotFound,
@@ -241,8 +193,19 @@ class SSOSecretsManager:
         # Legacy fallback (migration window only).
         return await _legacy_retrieve(self._session, provider_id, field)
 
-    async def delete_secrets(self, provider_id: uuid.UUID) -> None:
-        """Delete all vault secrets for an SSO provider."""
+    async def _delete_slm_entries(self, provider_id: uuid.UUID, actor: str | None) -> None:
+        """Remove the provider's entries from the SLM vault (each audited), when the vault is configured."""
+        from services import slm_vault
+
+        if not slm_vault.is_configured():
+            return
+        for field in SENSITIVE_FIELDS:
+            await slm_vault.delete_secret(None, _vault_name(provider_id, field), actor=actor or slm_vault.SERVICE_ACTOR)
+
+    async def delete_secrets(self, provider_id: uuid.UUID, *, actor: str | None = None) -> None:
+        """Delete all vault secrets for an SSO provider: the SLM vault's, and any earlier copies."""
+        await self._delete_slm_entries(provider_id, actor)
+
         from user_management.services.vault_client import (
             VaultClientError,
             VaultSecretNotFound,
@@ -285,87 +248,6 @@ class SSOSecretsManager:
 
     # ------------------------------------------------------------------
     # One-shot vault migration helper (called from migration script)
-    # ------------------------------------------------------------------
-
-    async def migrate_to_vault(self, provider_id: uuid.UUID, config: dict[str, Any]) -> dict[str, Any]:
-        """Copy existing SystemSecret entries into the vault (idempotent).
-
-        Called by the migration script for each SSO provider.  Returns the
-        updated config (with vault IDs) so the caller can persist it.
-        """
-        from models.database import SystemSecret
-        from services.encryption import decrypt_data
-        from user_management.services.vault_client import (
-            VaultClientError,
-            vault_create,
-        )
-
-        updated = config.copy()
-        for field in SENSITIVE_FIELDS:
-            vault_id_key = _vault_id_config_key(field)
-            if updated.get(vault_id_key):
-                logger.info("migrate_to_vault: skip field=%s provider=%s (already migrated)", field, provider_id)
-                continue
-
-            # Read from legacy store.
-            key = _vault_name(provider_id, field)
-            row = await self._session.execute(select(SystemSecret).where(SystemSecret.key == key))
-            secret_row = row.scalar_one_or_none()
-            if secret_row is None:
-                continue
-
-            try:
-                plaintext = decrypt_data(secret_row.encrypted_value)
-            except Exception as exc:
-                logger.error(
-                    "migrate_to_vault: decrypt failed field=%s provider=%s: %s",
-                    field,
-                    provider_id,
-                    type(exc).__name__,
-                )
-                continue
-
-            # Idempotency vs the vault itself (not just config): if a prior run
-            # created the entry but died before persisting {field}_vault_id, adopt
-            # the existing vault secret instead of creating an orphan duplicate.
-            existing_vault_id = await self._find_vault_id_by_name(provider_id, field)
-            if existing_vault_id is not None:
-                updated[vault_id_key] = str(existing_vault_id)
-                updated[f"{field}_ref"] = key
-                updated.pop(field, None)
-                logger.info(
-                    "migrate_to_vault: adopted existing vault entry field=%s provider=%s vault_id=%s",
-                    field,
-                    provider_id,
-                    existing_vault_id,
-                )
-                continue
-
-            try:
-                meta = await vault_create(key, _SECRET_TYPE, plaintext)
-            except VaultClientError as exc:
-                logger.error(
-                    "migrate_to_vault: vault_create failed field=%s provider=%s: %s",
-                    field,
-                    provider_id,
-                    type(exc).__name__,
-                )
-                raise
-
-            updated[vault_id_key] = str(meta["id"])
-            updated[f"{field}_ref"] = key
-            updated.pop(field, None)
-            logger.info(
-                "migrate_to_vault: migrated field=%s provider=%s vault_id=%s",
-                field,
-                provider_id,
-                meta["id"],
-            )
-
-        return updated
-
-    # ------------------------------------------------------------------
-    # Internal helpers
     # ------------------------------------------------------------------
 
     async def _resolve_vault_id(self, provider_id: uuid.UUID, field: str) -> uuid.UUID | None:

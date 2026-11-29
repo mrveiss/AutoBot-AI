@@ -14,7 +14,12 @@ import uuid
 from typing import TYPE_CHECKING
 
 from autobot_shared.secret_redaction import redact_text
-from autobot_shared.slm_credential_actions import INTERNAL_KEY_REALIGN, SSH_PASSWORD_DELETE, SlmApprovalAction
+from autobot_shared.slm_credential_actions import (
+    INTERNAL_KEY_REALIGN,
+    SLM_SECRET_MIGRATE,
+    SSH_PASSWORD_DELETE,
+    SlmApprovalAction,
+)
 from services.audit.taxonomy import AuditAction
 from services.audit_logger import audit_log
 
@@ -40,7 +45,14 @@ _SSH_DESCRIPTION = (
     "needed. Approving deletes the stored password for good; rejecting keeps it."
 )
 
+_MIGRATE_DESCRIPTION = (
+    "The SLM holds the secret named {node} in its legacy store. Approving lets an SLM admin move it into "
+    "the SLM's own vault: the copy is made when the admin runs the migration, the legacy row is kept, and "
+    "no value passes through the backend. Rejecting leaves the secret where it is (#22630)."
+)
+
 _TEXTS = {
+    SLM_SECRET_MIGRATE.name: ("Move the SLM secret {node} into the SLM vault", _MIGRATE_DESCRIPTION),
     SSH_PASSWORD_DELETE.name: ("Delete the stored SSH password of node {node}", _SSH_DESCRIPTION),
     INTERNAL_KEY_REALIGN.name: ("Re-align node {node}'s backend internal API key to the SLM's", _REALIGN_DESCRIPTION),
 }

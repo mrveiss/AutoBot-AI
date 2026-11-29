@@ -12,7 +12,9 @@ from pydantic import BaseModel, Field
 NODE_ID_PATTERN = r"^([A-Za-z0-9_-][A-Za-z0-9._-]*|\.[A-Za-z0-9_-][A-Za-z0-9._-]*|\.\.[A-Za-z0-9._-]+)$"
 
 #: The actions a proposal may name; autobot_shared.slm_credential_actions.ACTIONS holds their specs.
-CredentialActionName = Literal["slm_node_ssh_password_delete", "slm_backend_internal_key_realign"]
+CredentialActionName = Literal[
+    "slm_node_ssh_password_delete", "slm_backend_internal_key_realign", "slm_secret_vault_migrate"
+]
 _NODE_ID = Field(min_length=1, max_length=64, pattern=NODE_ID_PATTERN)
 
 

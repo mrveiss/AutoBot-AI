@@ -1,0 +1,223 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""The SLM's own secrets vault (#22630, owner decision 2026-11-29).
+
+The SLM is standalone and installed first, so the credentials it manages live in a vault it owns:
+the ``slm_vault_secrets`` table, sealed with the same ``autobot_shared.secrets_envelope`` the main
+backend's vault uses (value under its own DEK, DEK under a KEK derived from the root key). The KEK
+belongs to its own vault id (``service:slm-backend``), so it differs from the backend's System
+vault. The main backend never stores an SLM secret and is never asked to.
+
+Every consumer resolves a credential through :func:`get_secret` on each use. Nothing is cached, so a
+rotation takes effect on the next read with no restart.
+
+Every set, rotate and delete writes ONE audit entry, through the SLM's one ``audit_logs`` writer,
+carrying the key name, the actor and the operation, never a value. The entry is written after the row
+is flushed and before the caller commits; if it cannot be stored nothing is committed (fail closed).
+Audit action: ``AuditAction.CONFIG_UPDATE`` (``config.update``), resource type ``slm_secret``.
+
+Rows are reached through ``_find`` / ``_list`` / ``_add`` / ``_remove`` only, which is the one seam a
+test replaces to run the real envelope without a database.
+"""
+
+from __future__ import annotations
+
+import uuid
+from contextlib import asynccontextmanager
+from typing import AsyncIterator
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from autobot_shared.logging_manager import get_logger
+from autobot_shared.secrets_envelope import (
+    DecryptionError,
+    SealedSecret,
+    WrappedDek,
+    derive_vault_key,
+    load_root_key,
+    open_secret,
+    seal,
+    wrap_dek,
+)
+from autobot_shared.secrets_vault import VaultKind, VaultRef
+from models.slm_vault_secret import SlmVaultSecret
+from services.rollback_audit import SUCCESS, AuditRowUnavailable, record_audit_step
+from user_management.services.vault_client import VaultClientError
+
+logger = get_logger(__name__)
+
+#: The SLM vault's identity. It is part of the KEK derivation, so it is a constant, never configuration.
+VAULT = VaultRef(VaultKind.SERVICE, "slm-backend")
+#: The actor recorded for a write no signed-in person made (a service consumer).
+SERVICE_ACTOR = "slm-backend"
+AUDIT_ACTION = "config.update"  # AuditAction.CONFIG_UPDATE; the SLM cannot import the backend's taxonomy
+AUDIT_RESOURCE_TYPE = "slm_secret"
+OP_SET, OP_ROTATE, OP_DELETE, OP_MIGRATE = "set", "rotate", "delete", "migrate"
+
+
+class SlmVaultError(VaultClientError):
+    """The SLM vault could not do what was asked (a subclass, so existing 503 handlers still catch it)."""
+
+
+class SlmVaultUnavailable(SlmVaultError):
+    """The vault's root key is not usable, so nothing can be sealed or opened."""
+
+
+def is_configured() -> bool:
+    """Whether the vault's root key is usable in this process."""
+    try:
+        load_root_key()
+    except RuntimeError:
+        return False
+    return True
+
+
+def _kek() -> bytes:
+    try:
+        return derive_vault_key(load_root_key(), VAULT.to_str())
+    except RuntimeError as exc:
+        raise SlmVaultUnavailable("the SLM vault root key is not configured") from exc
+
+
+@asynccontextmanager
+async def _scoped(db: AsyncSession | None) -> AsyncIterator[AsyncSession]:
+    """The caller's session (it commits), or a short one of our own that commits on exit."""
+    if db is not None:
+        yield db
+        return
+    from services.database import db_service
+
+    async with db_service.session() as session:
+        yield session
+
+
+async def _find(db: AsyncSession, name: str) -> SlmVaultSecret | None:
+    return (await db.execute(select(SlmVaultSecret).where(SlmVaultSecret.name == name))).scalar_one_or_none()
+
+
+async def _list(db: AsyncSession) -> list[SlmVaultSecret]:
+    return list((await db.execute(select(SlmVaultSecret).order_by(SlmVaultSecret.name))).scalars().all())
+
+
+def _add(db: AsyncSession, row: SlmVaultSecret) -> None:
+    db.add(row)
+
+
+async def _remove(db: AsyncSession, row: SlmVaultSecret) -> None:
+    await db.delete(row)
+
+
+def _seal_into(row: SlmVaultSecret, value: str) -> None:
+    """Seal *value* into *row* under a fresh DEK, so every rotation re-keys the payload."""
+    sealed, dek = seal(value.encode("utf-8"), secret_id=row.secret_id)
+    row.sealed_value = sealed.to_dict()
+    row.wrapped_dek = wrap_dek(dek, _kek(), VAULT.to_str(), secret_id=row.secret_id).to_dict()
+
+
+def _open(row: SlmVaultSecret) -> str:
+    try:
+        sealed = SealedSecret.from_dict(row.sealed_value)
+        wrapped = WrappedDek.from_dict(row.wrapped_dek)
+        return open_secret(sealed, wrapped, _kek(), secret_id=row.secret_id).decode("utf-8")
+    except DecryptionError as exc:
+        raise SlmVaultError("a vault entry cannot be opened (wrong key or tampered row)") from exc
+
+
+async def _audit(name: str, operation: str, actor: str) -> None:
+    """One entry: the key name, the actor and the operation. Never a value. Raises when it cannot be stored."""
+    try:
+        await record_audit_step(
+            action=AUDIT_ACTION,
+            resource_type=AUDIT_RESOURCE_TYPE,
+            resource=name,
+            actor=actor,
+            outcome=SUCCESS,
+            phase=operation,
+            operation=operation,
+        )
+    except AuditRowUnavailable as exc:
+        raise SlmVaultError("the audit entry could not be stored, so the vault was not changed") from exc
+
+
+async def get_secret(db: AsyncSession | None, name: str) -> str | None:
+    """The plaintext of *name*, or ``None`` when the vault holds none. Read on every use, never cached."""
+    async with _scoped(db) as session:
+        row = await _find(session, name)
+        return None if row is None else _open(row)
+
+
+async def has_secret(db: AsyncSession | None, name: str) -> bool:
+    """Whether the vault holds *name* (a metadata read; the value is not opened)."""
+    async with _scoped(db) as session:
+        return await _find(session, name) is not None
+
+
+async def list_secrets(db: AsyncSession | None) -> list[SlmVaultSecret]:
+    """Every entry's metadata row (name, type, category, timestamps); sealed columns stay sealed."""
+    async with _scoped(db) as session:
+        return await _list(session)
+
+
+async def set_secret(
+    db: AsyncSession | None,
+    name: str,
+    value: str,
+    *,
+    secret_type: str,
+    actor: str = SERVICE_ACTOR,
+    category: str | None = None,
+    description: str | None = None,
+    operation: str | None = None,
+) -> str:
+    """Store *value* under *name*: a create, or a rotation when the name exists. Returns the operation audited.
+
+    *operation* overrides the audited verb (an approved migration audits ``migrate``).
+    """
+    async with _scoped(db) as session:
+        row = await _find(session, name)
+        verb = OP_SET if row is None else OP_ROTATE
+        if row is None:
+            row = SlmVaultSecret(secret_id=str(uuid.uuid4()), name=name, secret_type=secret_type)
+            _add(session, row)
+        row.secret_type = secret_type
+        row.category = category or row.category or "system"
+        row.description = description if description is not None else row.description
+        _seal_into(row, value)
+        await session.flush()
+        await _audit(name, operation or verb, actor)
+        return operation or verb
+
+
+async def delete_secret(db: AsyncSession | None, name: str, *, actor: str = SERVICE_ACTOR) -> bool:
+    """Remove *name*; ``False`` when it was not there (nothing is audited then)."""
+    async with _scoped(db) as session:
+        row = await _find(session, name)
+        if row is None:
+            return False
+        await _remove(session, row)
+        await session.flush()
+        await _audit(name, OP_DELETE, actor)
+        return True
+
+
+async def update_metadata(
+    db: AsyncSession | None, name: str, *, category: str | None, description: str | None
+) -> SlmVaultSecret | None:
+    """Edit an entry's category and description; the sealed value is untouched, so nothing is audited."""
+    async with _scoped(db) as session:
+        row = await _find(session, name)
+        if row is None:
+            return None
+        row.category = category or row.category
+        row.description = description if description is not None else row.description
+        await session.flush()
+        return row
+
+
+async def get_entry(db: AsyncSession | None, name: str) -> SlmVaultSecret | None:
+    """The entry's metadata row for *name*, or ``None``."""
+    async with _scoped(db) as session:
+        return await _find(session, name)

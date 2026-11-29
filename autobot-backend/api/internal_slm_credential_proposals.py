@@ -41,6 +41,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.slm_credential_actions import (
     ACTIONS,
     INTERNAL_KEY_REALIGN,
+    SLM_SECRET_MIGRATE,
     SPLIT_DEPLOYMENT_MESSAGE,
     SSH_PASSWORD_DELETE,
     SlmApprovalAction,
@@ -64,6 +65,7 @@ from services.slm_credential_texts import (
     record_realign_step,
 )
 from services.slm_internal_key_realign_action import register_internal_key_realign_action
+from services.slm_secret_migrate_action import register_secret_migrate_action
 from services.slm_ssh_password_action import register_ssh_password_action
 
 logger = get_logger(__name__)
@@ -81,6 +83,9 @@ router = APIRouter(prefix="/internal/slm", dependencies=[Depends(require_interna
 # Registered at this router's import time so the executors exist before any approve().
 register_ssh_password_action()
 register_internal_key_realign_action()
+register_secret_migrate_action()
+#: Every action this router proposes is held here by name, which is what the #17315 proposer guard reads.
+PROPOSED_ACTIONS = (SSH_PASSWORD_DELETE, INTERNAL_KEY_REALIGN, SLM_SECRET_MIGRATE)
 
 
 async def _open_approval(service: ApprovalGateService, action: SlmApprovalAction, node_id: str) -> Approval | None:

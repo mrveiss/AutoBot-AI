@@ -1,0 +1,97 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""The SLM's own vault: sealed storage by key name, rotation resolved on use, audit without values (#22630).
+
+Runs the real ``services/slm_vault.py`` and its real envelope over in-memory rows
+(``tests/test_slm_vault_double.py``): a value is checked by the KEY NAME it is stored under and by what the
+sealed row holds, never by printing it, and the audit entries are read back for the key name, the actor and
+the operation.
+"""
+
+import asyncio
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
+from test_slm_vault_double import ROOT_KEY_ENV, install  # noqa: E402
+
+_TYPE_SYSTEM = "system-secret"
+
+KEY, FIRST, SECOND = "hf_token", "first-value-0123", "second-value-4567"  # pragma: allowlist secret
+
+
+@pytest.fixture()
+def vault(monkeypatch):
+    return install(monkeypatch)
+
+
+def _run(coro):
+    return asyncio.run(coro)
+
+
+def test_a_key_set_is_in_the_vault_by_name_and_sealed(vault):
+    _run(
+        vault.module.set_secret(None, KEY, FIRST, secret_type=_TYPE_SYSTEM, actor="admin-1")
+    )  # pragma: allowlist secret
+    assert vault.names() == [KEY]
+    stored = json.dumps([vault.rows[KEY].sealed_value, vault.rows[KEY].wrapped_dek])
+    assert FIRST not in stored
+    assert _run(vault.module.get_secret(None, KEY)) == FIRST
+
+
+def test_a_rotated_key_is_resolved_on_the_next_read(vault):
+    _run(vault.module.set_secret(None, KEY, FIRST, secret_type=_TYPE_SYSTEM, actor="admin-1"))
+    sealed_before = dict(vault.rows[KEY].sealed_value)
+    operation = _run(vault.module.set_secret(None, KEY, SECOND, secret_type=_TYPE_SYSTEM, actor="admin-1"))
+    assert operation == "rotate"
+    assert vault.rows[KEY].sealed_value != sealed_before
+    assert _run(vault.module.get_secret(None, KEY)) == SECOND
+    assert vault.names() == [KEY]
+
+
+def test_set_rotate_and_delete_each_audit_one_entry_without_the_value(vault):
+    _run(vault.module.set_secret(None, KEY, FIRST, secret_type=_TYPE_SYSTEM, actor="admin-1"))
+    _run(vault.module.set_secret(None, KEY, SECOND, secret_type=_TYPE_SYSTEM, actor="admin-2"))
+    assert _run(vault.module.delete_secret(None, KEY, actor="admin-3")) is True
+    events = [(e["resource"], e["actor"], e["operation"]) for e in vault.audit]
+    assert events == [(KEY, "admin-1", "set"), (KEY, "admin-2", "rotate"), (KEY, "admin-3", "delete")]
+    assert FIRST not in repr(vault.audit) and SECOND not in repr(vault.audit)
+    assert vault.names() == []
+
+
+def test_deleting_an_absent_key_audits_nothing(vault):
+    assert _run(vault.module.delete_secret(None, KEY, actor="admin-1")) is False
+    assert vault.audit == []
+
+
+def test_a_write_the_audit_cannot_record_is_refused(vault):
+    vault.audit_fails = True
+    with pytest.raises(vault.module.SlmVaultError):
+        _run(vault.module.set_secret(None, KEY, FIRST, secret_type=_TYPE_SYSTEM, actor="admin-1"))
+
+
+def test_without_a_root_key_nothing_is_sealed(vault, monkeypatch):
+    monkeypatch.delenv(ROOT_KEY_ENV)
+    assert vault.module.is_configured() is False
+    with pytest.raises(vault.module.SlmVaultUnavailable):
+        _run(vault.module.set_secret(None, KEY, FIRST, secret_type=_TYPE_SYSTEM, actor="admin-1"))
+
+
+def test_a_row_moved_onto_another_secret_does_not_open(vault):
+    _run(vault.module.set_secret(None, "one", FIRST, secret_type=_TYPE_SYSTEM, actor="a"))
+    _run(vault.module.set_secret(None, "two", SECOND, secret_type=_TYPE_SYSTEM, actor="a"))
+    vault.rows["two"].sealed_value = vault.rows["one"].sealed_value
+    vault.rows["two"].wrapped_dek = vault.rows["one"].wrapped_dek
+    with pytest.raises(vault.module.SlmVaultError):
+        _run(vault.module.get_secret(None, "two"))
+
+
+def test_the_vault_error_is_a_vault_client_error_so_existing_503_handlers_catch_it(vault):
+    from user_management.services.vault_client import VaultClientError
+
+    assert issubclass(vault.module.SlmVaultError, VaultClientError)

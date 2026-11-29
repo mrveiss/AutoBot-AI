@@ -22,7 +22,7 @@ from fastapi.testclient import TestClient
 
 import auth_service_opt_in
 from autobot_shared import node_proxy
-from autobot_shared.slm_credential_actions import PROPOSAL_PATH, SSH_PASSWORD_DELETE, claim_path
+from autobot_shared.slm_credential_actions import PROPOSAL_PATH, SLM_SECRET_MIGRATE, SSH_PASSWORD_DELETE, claim_path
 from testkit.fake_async_session import FakeAsyncSession
 
 KEY = "k" * 40  # pragma: allowlist secret
@@ -112,3 +112,28 @@ def test_propose_is_refused_with_a_clear_message_when_slm_and_backend_are_split(
         response = world.client.post(PROPOSE, json=NODE, headers=KEY_HEADERS)
     assert response.status_code == 409 and response.json()["detail"] == SPLIT_DEPLOYMENT_MESSAGE
     world.service.create_approval.assert_not_awaited()
+
+
+def test_the_slm_proposes_moving_a_secret_into_its_vault_naming_the_key_and_never_a_value(world) -> None:
+    """#22630: the proposal reaches the approval queue as a pending, human-decided approval."""
+    body = {"action": SLM_SECRET_MIGRATE.name, "node_id": "hf_token"}  # pragma: allowlist secret -- a key name
+
+    response = world.client.post(PROPOSE, json=body, headers=KEY_HEADERS)
+
+    assert response.status_code == 201 and response.json()["created"] is True
+    created = world.service.create_approval.await_args.kwargs
+    assert created["context"] == {
+        "action": SLM_SECRET_MIGRATE.name,
+        "node_id": "hf_token",
+        "credential_kind": "slm_system_secret",
+    }
+    assert created["requested_by_agent"] == "slm-vault:hf_token"
+    assert "hf_token" in created["title"]
+
+
+def test_the_slm_claims_the_secret_migration_approval_through_the_real_gate(world) -> None:
+    response = world.client.post(
+        CLAIM, json={"action": SLM_SECRET_MIGRATE.name, "node_id": "hf_token"}, headers=KEY_HEADERS
+    )
+    assert response.status_code == 200 and response.json()["node_id"] == "hf_token"
+    world.claim.assert_awaited_once()

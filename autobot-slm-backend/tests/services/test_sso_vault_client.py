@@ -25,6 +25,10 @@ from autobot_shared.time_utils import utc_timestamp
 
 # Directory of the autobot-slm-backend package root
 _BACKEND = Path(__file__).parent.parent.parent
+sys.path.insert(0, str(_BACKEND / "tests"))
+import test_slm_vault_double as _slm_double  # noqa: E402  (#22630: the SLM vault over in-memory rows)
+
+_TYPE_SSO = "sso-credential"
 
 
 def _load_module(rel_path: str, mod_name: str):
@@ -353,46 +357,46 @@ class TestRotateKEK:
 
 
 class TestRotateValue:
+    """#22630: a value rotation re-seals the entry in the SLM's own vault, addressed by its canonical name."""
+
     @pytest.mark.asyncio
-    async def test_rotate_value_calls_vault_rotate_and_returns_result(self):
+    async def test_rotate_value_reseals_the_slm_vault_entry_and_returns_result(self, monkeypatch):
+        slm = _slm_double.install(monkeypatch)
         pid = uuid.uuid4()
-        vault_id = uuid.uuid4()
-
-        provider = _mock_provider(pid, {"client_secret_vault_id": str(vault_id)})
+        name = f"sso:provider:{pid}:client_secret"
+        await slm.module.set_secret(
+            None, name, "old-secret", secret_type=_TYPE_SSO, actor="admin"
+        )  # pragma: allowlist secret
         _sso_model_stub.SSOProvider = MagicMock()
-        session = _make_session_with_provider(provider)
-
-        rotate_ret = {"id": str(vault_id), "version": 3, "name": "test"}
-        _uvc_stub.vault_rotate = AsyncMock(return_value=rotate_ret)
+        session = _make_session_with_provider(_mock_provider(pid, {}))
 
         with (
             patch.object(_sso_rotation_mod, "_update_provider_config", new=AsyncMock()),
             patch.object(_sso_rotation_mod, "_write_audit", new=AsyncMock()),
+            patch.dict(
+                sys.modules,
+                {
+                    "user_management.services.sso_secrets": types.SimpleNamespace(
+                        _SECRET_TYPE=_TYPE_SSO, _vault_name=lambda p, f: f"sso:provider:{p}:{f}"
+                    )
+                },
+            ),
         ):
             result = await _sso_rotation_mod.rotate_value(
-                session,
-                provider_id=pid,
-                field="client_secret",
-                new_value="new-super-secret",
-                actor_id="admin",
+                session, provider_id=pid, field="client_secret", new_value="new-super-secret", actor_id="admin-2"
             )
 
-        assert result["action"] == "rotate_value"
-        assert result["vault_id"] == str(vault_id)
+        assert result["action"] == "rotate_value" and result["operation"] == "rotate"
+        assert result["vault_id"] == slm.rows[name].secret_id
         assert "rotated_at" in result
+        assert slm.names() == [name]
+        assert await slm.module.get_secret(None, name) == "new-super-secret"  # the consumer resolves the rotated value
+        assert [(e["actor"], e["operation"]) for e in slm.audit] == [("admin", "set"), ("admin-2", "rotate")]
+        assert "new-super-secret" not in repr(slm.audit)
 
     @pytest.mark.asyncio
-    async def test_rotate_value_raises_when_no_vault_id_in_config(self):
-        pid = uuid.uuid4()
-        provider = _mock_provider(pid, {})
-        _sso_model_stub.SSOProvider = MagicMock()
-        session = _make_session_with_provider(provider)
-
-        with pytest.raises(_sso_rotation_mod.SSORotationError, match="vault_id"):
-            await _sso_rotation_mod.rotate_value(session, provider_id=pid, field="client_secret", new_value="something")
-
-    @pytest.mark.asyncio
-    async def test_rotate_value_raises_when_provider_not_found(self):
+    async def test_rotate_value_raises_when_provider_not_found(self, monkeypatch):
+        _slm_double.install(monkeypatch)
         _sso_model_stub.SSOProvider = MagicMock()
         session = _make_session_with_provider(None)
 

@@ -4,6 +4,15 @@
 # Author: mrveiss
 """HTTP client for the autobot-backend envelope-secrets System vault (#10153, #10492).
 
+Legacy READ client since #22630. The SLM's own vault is ``services.slm_vault``; every SLM secret is
+written there and nowhere else, and the main backend never holds one. This client remains only so a
+value an earlier version left in the backend's System vault stays readable until it is migrated through
+a human-approved proposal (``services.slm_secret_migration``), and for the backend-bound calls that
+still name it (``sso_rotation.rotate_kek``). Its credentials below are bootstrap keys: they are read
+from the environment once at import, are not secrets any vault can hold (the vault they would unlock is
+the one they authenticate to), and are not rotated through a vault. Rotating one means changing the
+environment and restarting the SLM, as for every other bootstrap key.
+
 The SLM Manager is a *client* of the envelope-secrets API.  Auth priority:
 
 1. ``AUTOBOT_INTERNAL_API_KEY`` (Option A — #10492): the shared internal-API key
@@ -50,7 +59,9 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 _INTERNAL_API_KEY: str = node_proxy.internal_api_key()  # primary auth (#10492 Option A)
 _SERVICE_ID: str = os.getenv("SLM_SERVICE_ID", "slm-backend")
-_SERVICE_KEY: str = os.getenv("SLM_SERVICE_KEY", "")  # HMAC fallback
+_SERVICE_KEY: str = os.getenv(
+    "SLM_SERVICE_KEY", ""
+)  # HMAC fallback; a bootstrap key (see module docstring), never vaulted
 _BACKEND_BASE_URL: str = os.getenv("SLM_AUTHORITY_BASE_URL", _get_ssot_backend_url()).rstrip("/")
 _SYSTEM_VAULT_PATH = "/api/v2/secrets/system"
 _REQUEST_TIMEOUT_SECONDS: float = env_float("SLM_VAULT_CLIENT_TIMEOUT", 10)
