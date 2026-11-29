@@ -133,28 +133,48 @@ class UserServiceBase(BaseService):
         result = await self.session.execute(query)
         return result.scalar_one_or_none()
 
-    async def get_user_by_email(self, email: str) -> UserCore | None:
-        """Get a user by email, case-insensitive.
-
-        Not tenant-filtered: login looks users up before a tenant is known.
-        """
-        query = self._user_with_roles().where(func.lower(self.user_model.email) == email.lower())
-        result = await self.session.execute(query)
-        return result.scalar_one_or_none()
-
-    async def _resolve_username(self, username: str) -> tuple[UserCore | None, int]:
-        """The row for *username*, plus how many case-insensitive matches there were.
+    async def _resolve_ci(self, field: str, value: str) -> tuple[UserCore | None, int]:
+        """The row whose *field* (``username`` or ``email``) equals *value*, plus the case-insensitive match count.
 
         Uniqueness is case-sensitive in the database, so legacy rows such as ``Bob`` and ``bob`` can
-        coexist (#22425). With several matches only a row equal to *username* byte for byte is returned;
+        coexist (#22425, #22504). With several matches only a row equal to *value* byte for byte is returned;
         with none exact the row is None and the count is above one. Never an arbitrary pick.
         """
-        query = self._user_with_roles().where(func.lower(self.user_model.username) == username.lower())
+        column = getattr(self.user_model, field)
+        query = self._user_with_roles().where(func.lower(column) == value.lower())
         matches = list((await self.session.execute(query)).scalars().all())
         if len(matches) <= 1:
             return (matches[0] if matches else None), len(matches)
-        exact = [u for u in matches if u.username == username]
+        exact = [u for u in matches if getattr(u, field) == value]
         return (exact[0] if len(exact) == 1 else None), len(matches)
+
+    async def _get_by_field(self, field: str, value: str) -> UserCore | None:
+        """Case-insensitive lookup that raises ``DuplicateUserError(field=...)`` on an ambiguous pair."""
+        user, count = await self._resolve_ci(field, value)
+        if user is None and count > 1:
+            raise DuplicateUserError(f"{field.capitalize()} '{value}' matches several accounts", field=field)
+        return user
+
+    async def _get_by_field_for_auth(self, field: str, value: str) -> UserCore | None:
+        """Auth lookup: an ambiguous pair with no exact match logs a warning and returns None, never a pick."""
+        user, count = await self._resolve_ci(field, value)
+        if user is None and count > 1:
+            logger.warning(
+                "Refusing login: %d case-variant %s accounts match %r, none exactly (#22425)", count, field, value
+            )
+        return user
+
+    async def get_user_by_email(self, email: str) -> UserCore | None:
+        """Get a user by email, case-insensitive; raises ``DuplicateUserError(field="email")`` on an ambiguous pair.
+
+        Not tenant-filtered: login looks users up before a tenant is known; login uses
+        ``get_user_by_email_for_auth``.
+        """
+        return await self._get_by_field("email", email)
+
+    async def get_user_by_email_for_auth(self, email: str) -> UserCore | None:
+        """Login lookup by email: an ambiguous case-variant pair is a normal auth failure (None plus a warning)."""
+        return await self._get_by_field_for_auth("email", email)
 
     async def get_user_by_username(self, username: str) -> UserCore | None:
         """Get a user by username, case-insensitive; fails closed on an ambiguous case-variant pair.
@@ -163,10 +183,7 @@ class UserServiceBase(BaseService):
         none matches exactly, so duplicate checks (rename) refuse rather than read "absent" (#22425).
         Login uses ``get_user_by_username_for_auth``.
         """
-        user, count = await self._resolve_username(username)
-        if user is None and count > 1:
-            raise DuplicateUserError(f"Username '{username}' matches several accounts", field="username")
-        return user
+        return await self._get_by_field("username", username)
 
     async def get_user_by_username_for_auth(self, username: str) -> UserCore | None:
         """Login lookup: an ambiguous case-variant pair with no exact match is a normal auth failure.
@@ -174,10 +191,7 @@ class UserServiceBase(BaseService):
         Logs a warning and returns None, never picking one row (that would let one account authenticate
         as the other). Rows are never rewritten; an operator resolves them via the approval queue.
         """
-        user, count = await self._resolve_username(username)
-        if user is None and count > 1:
-            logger.warning("Refusing login: %d case-variant accounts match %r, none exactly (#22425)", count, username)
-        return user
+        return await self._get_by_field_for_auth("username", username)
 
     async def _find_by_email_or_username(self, email: str, username: str) -> UserCore | None:
         """Find any user (deleted included) holding this email or username."""

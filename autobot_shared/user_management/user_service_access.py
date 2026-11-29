@@ -61,7 +61,7 @@ class UserAccessMixin(UserServiceBase):
 
     async def _lookup_user_for_auth(self, username_or_email: str) -> UserCore | None:
         """Find the login subject by email first, then by username."""
-        user = await self.get_user_by_email(username_or_email)
+        user = await self.get_user_by_email_for_auth(username_or_email)
         if not user:
             user = await self.get_user_by_username_for_auth(username_or_email)
         return user
