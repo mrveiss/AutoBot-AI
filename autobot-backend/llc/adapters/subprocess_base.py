@@ -37,6 +37,8 @@ from .base import AdapterRunStatus, get_adapter
 from .heartbeat_prompt import build_heartbeat_prompt
 from .subprocess_support import (
     check_output_stall,
+    is_identity_mismatch,
+    log_identity_mismatch,
     probe_pid,
     probe_pid_identity,
     terminate_pid,
@@ -400,6 +402,8 @@ class SubprocessLifecycleAdapter:
         # signalling whatever unrelated process now holds that PID.
         liveness = probe_pid_identity(pid, create_time)
         if liveness.status is not LLCRunStatus.RUNNING:
+            if is_identity_mismatch(liveness):
+                log_identity_mismatch(self._LOG_NAME, pid, run_id)  # #22555: never signalled
             return liveness
 
         if time.time() - started_at > timeout_sec:

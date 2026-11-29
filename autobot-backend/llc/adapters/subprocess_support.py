@@ -379,6 +379,11 @@ def probe_pid_identity(pid: int, expected_create_time: float | None) -> AdapterR
     recorded ``result`` event (see :func:`is_identity_mismatch`).
     ``None`` (an old state file, predating this field) can't be verified
     either way, so it falls back to the plain liveness probe.
+
+    Rule (#22555): never signal a process whose identity is unverified -- a
+    mismatch may be another process reusing the PID, so stop a process only
+    on a verified identity stamp. This probe only reports; signalling is
+    gated by :func:`_identity_verified` inside :func:`terminate_pid`.
     """
     if expected_create_time is None:
         return probe_pid(pid)
@@ -398,6 +403,16 @@ def probe_pid_identity(pid: int, expected_create_time: float | None) -> AdapterR
         )
         return AdapterRunStatus(status=LLCRunStatus.FAILED, exit_code=1, error=IDENTITY_MISMATCH_REASON)
     return AdapterRunStatus(status=LLCRunStatus.RUNNING)
+
+
+def log_identity_mismatch(log_name: str, pid: int, run_id: str) -> None:
+    """WARN that run *run_id* settled FAILED on a PID identity mismatch; nothing is signalled (#22555)."""
+    _logger.warning(
+        "%s: run_id %s settled FAILED: PID %d identity mismatch; not signalling it (may be another process)",
+        log_name,
+        run_id,
+        pid,
+    )
 
 
 def is_identity_mismatch(status: AdapterRunStatus) -> bool:
@@ -509,6 +524,11 @@ async def terminate_pid(
     can never be verified, so it always means probe only, no signal.
     ``pid <= 1`` is refused outright regardless of identity.
 
+    Rule (#22555): never signal a process whose identity is unverified -- a
+    mismatch may be another process reusing the PID, so stop only on a
+    verified identity stamp (:func:`_identity_verified`, checked before
+    SIGTERM and again before SIGKILL).
+
     Kills the whole group only when *pid* leads it — see
     :func:`_process_group_id`. Returns ``True`` when no signal was sent (the
     process was already gone, unverifiable, or refused), ``False`` if it was
@@ -558,6 +578,7 @@ __all__ = [
     "inject_agent_credentials",
     "probe_pid",
     "IDENTITY_MISMATCH_REASON",
+    "log_identity_mismatch",
     "is_identity_mismatch",
     "probe_pid_identity",
     "check_output_stall",
