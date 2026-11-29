@@ -47,9 +47,7 @@ class VerificationResult:
             "evidence_content": self.evidence_content,
             "method": self.method,
             "notes": self.notes,
-            "last_verified": (
-                self.last_verified.isoformat() if self.last_verified else None
-            ),
+            "last_verified": (self.last_verified.isoformat() if self.last_verified else None),
         }
 
 
@@ -74,7 +72,6 @@ class BaseVerifier(ABC):
         Returns:
             VerificationResult with status, confidence, and evidence
         """
-        pass
 
     @abstractmethod
     def can_verify(self, claim: dict) -> bool:
@@ -86,4 +83,3 @@ class BaseVerifier(ABC):
         Returns:
             True if this verifier can verify the claim
         """
-        pass

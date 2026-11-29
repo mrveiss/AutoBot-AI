@@ -42,9 +42,7 @@ class TestVerifier(BaseVerifier):
     def can_verify(self, claim: dict) -> bool:
         """Check if claim mentions testing."""
         text = claim.get("text", "").lower()
-        return any(
-            re.search(pattern, text, re.IGNORECASE) for pattern in self.TEST_PATTERNS
-        )
+        return any(re.search(pattern, text, re.IGNORECASE) for pattern in self.TEST_PATTERNS)
 
     def verify(self, claim: dict) -> VerificationResult:
         """Verify test claim by searching for test files/functions."""

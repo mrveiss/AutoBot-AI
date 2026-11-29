@@ -98,9 +98,9 @@ def test_the_python_package_keeps_its_underscore():
 
 def test_the_cert_expiry_check_can_read_the_field_it_reads():
     """``ManifestTLS.cert`` was never declared, so this raised every cycle."""
-    assert "cert_path = manifest.tls.cert" in RECONCILER.read_text(encoding="utf-8"), (
-        "FIX THE SWEEP: the cert-expiry read this guard anchors to has moved"
-    )
+    assert "cert_path = manifest.tls.cert" in RECONCILER.read_text(
+        encoding="utf-8"
+    ), "FIX THE SWEEP: the cert-expiry read this guard anchors to has moved"
     tls = _model().ManifestTLS(auto_rotate=True)
     assert tls.cert is None, "an undeclared cert must read as absent, not raise"
     assert _model().ManifestTLS(cert="/etc/ssl/x.pem").cert == "/etc/ssl/x.pem"
