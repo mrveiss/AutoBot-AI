@@ -589,21 +589,19 @@ def has_sensitive_redirect(command: str) -> bool:
     return any(path in command for path in SENSITIVE_REDIRECT_PATHS)
 
 
-# =============================================================================
-# LEGACY COMPATIBILITY - Tuple format for step_executor_agent.py
-# =============================================================================
-# The step_executor_agent uses List[Tuple[re.Pattern, str]] format
-
-
+# LEGACY COMPATIBILITY - tuple format for step_executor_agent.py: List[Tuple[re.Pattern, str]]
 def get_dangerous_patterns_as_tuples() -> List[Tuple[re.Pattern, str]]:
-    """
-    Get dangerous patterns in the legacy tuple format.
-
-    Returns:
-        List of (compiled_pattern, description) tuples
-    """
+    """Legacy format: a list of (compiled_pattern, description) tuples."""
     return [(dp.pattern, dp.description) for dp in DANGEROUS_REGEX_PATTERNS]
 
 
 # Legacy alias. #14042: a derived view of the tuple above, not a second definition, so it cannot drift.
 DANGEROUS_PATTERNS = get_dangerous_patterns_as_tuples()
+
+# #15459: severities whose patterns also apply when scoring prompt text that may quote a command.
+PROMPT_TEXT_SEVERITIES: FrozenSet[str] = frozenset({"critical", "forbidden"})
+
+
+def prompt_text_pattern_sources() -> Tuple[str, ...]:
+    """Regex sources of the destructive-severity canonical patterns (derived, never copied; #15459)."""
+    return tuple(dp.pattern.pattern for dp in DANGEROUS_REGEX_PATTERNS if dp.severity in PROMPT_TEXT_SEVERITIES)
