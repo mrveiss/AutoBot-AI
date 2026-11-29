@@ -18,7 +18,7 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException
 
 from api.knowledge_mcp_llm import _get_chat_ollama
-from api.knowledge_mcp_vector_ops import _VECTOR_OPERATIONS, _vector_op_info  # noqa: F401  (re-exported)
+from api.knowledge_mcp_vector_ops import _VECTOR_OPERATIONS
 from api.schemas_code import (
     SubscribeResourceRequest,
     UnsubscribeResourceRequest,
