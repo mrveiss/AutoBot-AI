@@ -60,13 +60,18 @@ class TildeProvider(SpeechProvider):
         from services.provider_key_vault import VaultKeyUnavailableError, resolve_provider_key
 
         try:
-            key = resolve_provider_key("TILDE_API_KEY", self._explicit_key or os.getenv("TILDE_API_KEY", ""))
+            key = self._explicit_key or resolve_provider_key("TILDE_API_KEY", os.getenv("TILDE_API_KEY", ""))
         except VaultKeyUnavailableError as exc:
             self._refusal = str(exc)
             logger.error("Tilde provider unavailable: %s", exc)
             return None
         self._refusal = ""
         return key or None
+
+    @api_key.setter
+    def api_key(self, value: Optional[str]) -> None:
+        """Set the explicit key; ``None`` means no explicit key, so the vault and env still resolve."""
+        self._explicit_key = value
 
     async def transcribe(self, audio_path: str, language: Optional[str] = None) -> List[TranscriptSegment]:
         """Transcribe audio using Tilde ASR.

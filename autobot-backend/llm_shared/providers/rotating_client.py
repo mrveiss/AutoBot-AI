@@ -11,12 +11,10 @@ builds a new client the first time the resolved key differs.
 
 from __future__ import annotations
 
-import asyncio
 import inspect
 from typing import Any
 
-#: Strong refs so a scheduled close is not garbage-collected before it runs.
-_closing: set = set()
+from autobot_shared.async_compat import fire_and_forget
 
 
 def retire_client(client: Any) -> None:
@@ -27,9 +25,10 @@ def retire_client(client: Any) -> None:
     try:
         result = close()
         if inspect.isawaitable(result):
-            task = asyncio.ensure_future(result)
-            _closing.add(task)
-            task.add_done_callback(lambda t: (_closing.discard(t), t.cancelled() or t.exception()))
+            try:
+                fire_and_forget(result, name="retire-client")
+            except RuntimeError:  # no running loop: drop the coroutine without a "never awaited" warning
+                result.close()
     except Exception:  # nosec B110  # best-effort: the old client is already unreferenced
         return
 

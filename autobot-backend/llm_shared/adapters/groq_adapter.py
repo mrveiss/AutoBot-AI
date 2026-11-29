@@ -61,8 +61,9 @@ class GroqAdapter(AdapterBase):
         diagnostics: List[DiagnosticMessage] = []
         start = time.time()
 
+        explicit = self.config.settings.get("api_key")
         api_key = resolve_llm_api_key(
-            self.config.settings, lambda: resolve_provider_key("GROQ_API_KEY", config.groq_api_key)
+            {"api_key": explicit}, lambda: resolve_provider_key("GROQ_API_KEY", config.groq_api_key)
         )
         if not api_key:
             diagnostics.append(

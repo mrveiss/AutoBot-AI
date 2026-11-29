@@ -5,15 +5,6 @@
 """A credential attribute that re-resolves from the vault on every read (#22628).
 
 A consumer that reads a key once keeps serving the old value after a rotation in ``/secrets``.
-:class:`LazyProviderKey` reads through ``resolve_provider_key`` each time, so the vault's current
-value wins. A value assigned to the attribute (a constructor argument, a settings entry) is only
-the fallback behind the vault, matching ``resolve_provider_key``'s order (#18094): the vault is the
-single home. Rotation is per process: ``_hydrated_keys`` is refreshed in the process that wrote.
-"""
-
-"""A credential attribute that re-resolves from the vault on every read (#22628).
-
-A consumer that reads a key once keeps serving the old value after a rotation in ``/secrets``.
 :class:`VaultBoundKey` reads through ``resolve_provider_key`` each time, so the vault's current
 value wins over config-derived fallbacks (#18094).
 
