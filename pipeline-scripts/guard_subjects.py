@@ -144,11 +144,26 @@ def _is_git_grep(node: ast.AST) -> bool:
     return False
 
 
-def _walks(node: ast.AST) -> bool:
+def _ast_aliases(tree: ast.AST) -> tuple[frozenset[str], frozenset[str]]:
+    """Names bound to the ``ast`` module, and names bound to ``ast.walk``, by this module's imports."""
+    modules, walkers = {"ast"}, set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import):
+            modules.update(a.asname or a.name for a in n.names if a.name == "ast")
+        elif isinstance(n, ast.ImportFrom) and n.module == "ast" and not n.level:
+            walkers.update(a.asname or a.name for a in n.names if a.name == "walk")
+    return frozenset(modules), frozenset(walkers)
+
+
+def _walks(node: ast.AST, ast_names: tuple[frozenset[str], frozenset[str]] = (frozenset({"ast"}), frozenset())) -> bool:
+    """``ast.walk`` (by any alias) walks syntax, not a filesystem; any other ``walk`` fails closed."""
+    modules, walkers = ast_names
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-        return node.func.id in _WALK_ATTRS
+        return node.func.id in _WALK_ATTRS and node.func.id not in walkers
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
         attr = node.func.attr
+        if attr == "walk" and isinstance(node.func.value, ast.Name) and node.func.value.id in modules:
+            return False
         if attr in _WALK_ATTRS:
             return True
         if attr == "iterdir" and _is_root_receiver(node.func.value):
@@ -164,7 +179,8 @@ def walks_repo(source: str) -> bool:
     """True when the module walks a tree from a root: it reads every component, so it cannot be scoped."""
     tree = ast.parse(source)
     skip = docstring_node_ids(tree)
-    return any(_walks(n) for n in ast.walk(tree) if id(n) not in skip)
+    names = _ast_aliases(tree)
+    return any(_walks(n, names) for n in ast.walk(tree) if id(n) not in skip)
 
 
 def helper_modules(source: str) -> frozenset[str]:
