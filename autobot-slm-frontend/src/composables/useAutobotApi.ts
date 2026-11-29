@@ -649,9 +649,10 @@ export function useAutobotApi() {
     return response
   }
 
-  async function clearCache(cacheType?: string): Promise<{ cleared: number }> {
-    const params = cacheType ? `?type=${cacheType}` : ''
-    const response = await client.post<{ cleared: number }>(`/cache/clear${params}`)
+  async function clearCache(cacheType: string): Promise<{ cleared: Record<string, number> }> {
+    const response = await client.post<{ cleared: Record<string, number> }>(
+      `/cache/clear/${encodeURIComponent(cacheType)}`,
+    )
     return response
   }
 

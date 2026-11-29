@@ -20,6 +20,7 @@ from api.cache_redis_databases import (
     redis_databases,
     save_config,
 )
+from api.cache_type_clear import clear_type_and_audit
 from api.schemas_system import (
     CacheClearAllResponse,
     CacheClearTypeResponse,
@@ -139,27 +140,19 @@ async def clear_redis_cache(
     operation="clear_cache_type",
     error_code_prefix="CACHE_MANAGEMENT",
 )
-async def clear_cache_type(cache_type: str):
-    """Clear specific backend cache type."""
-    if cache_type == "llm":
-        logger.info("LLM cache clearing requested - not implemented yet")
-        return {
-            "status": "success",
-            "message": "LLM cache clearing not implemented yet",
-            "cache_type": cache_type,
-        }
-    elif cache_type == "knowledge":
-        logger.info("Knowledge base cache clearing requested")
-        return {
-            "status": "success",
-            "message": "Knowledge base cache cleared",
-            "cache_type": cache_type,
-        }
-    else:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Unknown cache type '{cache_type}'. Available: llm, knowledge",
-        )
+async def clear_cache_type(
+    cache_type: str,
+    admin_check: bool = Depends(check_admin_permission),
+    current_user: dict = Depends(get_current_user),
+):
+    """Clear one backend cache type through its canonical cache; the response says what was cleared (#19801)."""
+    cleared = await clear_type_and_audit(cache_type, current_user.get("username", "unknown"))
+    return {
+        "status": "success",
+        "message": f"Cleared {cache_type} cache",
+        "cache_type": cache_type,
+        "cleared": cleared,
+    }
 
 
 @router.post("/config", response_model=CacheConfigResponse)

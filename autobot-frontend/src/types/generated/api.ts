@@ -64569,6 +64569,10 @@ export interface components {
             message: string;
             /** Cache Type */
             cache_type: string;
+            /** Cleared */
+            cleared: {
+                [key: string]: number;
+            };
         } & {
             [key: string]: unknown;
         };

@@ -179,6 +179,12 @@ describe('useAutobotApi endpoints moved off raw fetch (#13079)', () => {
       expect(lastCall(backendClient.post).slice(0, 2)).toEqual(['/settings/rbac/initialize', body])
     })
 
+    it.each(['knowledge', 'llm', 'config'])('POSTs /cache/clear/%s, the route the backend serves (#19801)', async (type) => {
+      await useAutobotApi().clearCache(type)
+
+      expect(lastCall(backendClient.post)[0]).toBe(`/cache/clear/${type}`)
+    })
+
     it('POSTs /cache/redis/clear/{database}', async () => {
       await useAutobotApi().clearRedisDatabase('sessions')
 

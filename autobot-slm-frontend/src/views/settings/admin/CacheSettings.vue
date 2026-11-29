@@ -117,7 +117,7 @@ async function saveCacheConfig(): Promise<void> {
   }
 }
 
-async function clearCache(type: string = 'all'): Promise<void> {
+async function clearCache(type: string): Promise<void> {
   if (!confirm(t('settings.admin.cacheSettings.confirmClearCache', { type }))) return
 
   clearing.value = true

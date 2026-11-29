@@ -1706,6 +1706,7 @@ class CacheClearTypeResponse(BaseModel):
     status: str
     message: str
     cache_type: str
+    cleared: dict[str, int]
 
 
 class CacheConfigResponse(BaseModel):
