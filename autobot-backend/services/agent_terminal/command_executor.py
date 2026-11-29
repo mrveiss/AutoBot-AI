@@ -57,6 +57,8 @@ class CommandExecutor:
             chat_history_manager: ChatHistoryManager instance for cancellation notices
         """
         self.chat_history_manager = chat_history_manager
+        # session id -> the lock serializing command execution in that session's PTY (#20249)
+        self._exec_locks: dict[str, asyncio.Lock] = {}
 
     def _send_sigint_to_pty(self, session: AgentTerminalSession) -> bool:
         """
@@ -302,7 +304,28 @@ class CommandExecutor:
             "return_code": TIMED_OUT_RETURN_CODE,
         }
 
+    def _exec_lock(self, session_id: str) -> asyncio.Lock:
+        """The session's execution lock, created on first use (no await between lookup and insert, so one per id)."""
+        return self._exec_locks.setdefault(session_id, asyncio.Lock())
+
+    def release_exec_lock(self, session_id: str) -> None:
+        """Forget a closed session's execution lock so the map does not grow with every session (#20249)."""
+        self._exec_locks.pop(session_id, None)
+
     async def execute_in_pty(
+        self, session: AgentTerminalSession, command: str, timeout: float | None = None
+    ) -> Metadata:
+        """Execute in the session's PTY, one command at a time per session (#20249).
+
+        Every execution path (run-line, auto-approved, approved-after-hold) arrives here. A command held for
+        approval has not reached this point, so a pending approval never holds the lock; the approved command
+        takes it when it runs. ``async with`` releases it on cancellation. The lock is per process: a PTY is
+        owned by one process (``simple_pty_manager``), so it covers every writer of that PTY.
+        """
+        async with self._exec_lock(session.session_id):
+            return await self._execute_in_pty_locked(session, command, timeout)
+
+    async def _execute_in_pty_locked(
         self, session: AgentTerminalSession, command: str, timeout: float | None = None
     ) -> Metadata:
         """

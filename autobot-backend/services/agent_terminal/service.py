@@ -127,6 +127,7 @@ class AgentTerminalService(InterpretationOwnershipMixin):
     async def close_session(self, session_id: str) -> bool:
         """Close an agent terminal session."""
         await self.approval_handler.cleanup_approval_lock(session_id)
+        self.command_executor.release_exec_lock(session_id)
         return await self.session_manager.close_session(session_id)
 
     async def get_session_info(self, session_id: str) -> Metadata | None:
