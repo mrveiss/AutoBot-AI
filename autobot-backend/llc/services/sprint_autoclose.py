@@ -18,8 +18,8 @@ Rollover behaviour (GH#8224 configurable):
 
 import logging
 import uuid
-from enum import Enum
 from datetime import date, datetime, timedelta, timezone
+from enum import Enum
 from typing import List, Optional
 
 from sqlalchemy import func, select, update
@@ -55,7 +55,6 @@ _INCOMPLETE_STATUSES = frozenset(
 # Raise it with any longer LLM timeout; it still expires on its own if the holder dies.
 SUMMARY_CLAIM_TTL_SECONDS = env_int_clamped("AUTOBOT_LLC_SPRINT_SUMMARY_CLAIM_TTL_SECONDS", 1800, min_v=60, max_v=86400)
 _SUMMARY_CLAIM_KEY = "llc:sprint:summary:claim:{sprint_id}"
-
 
 
 class SummaryOutcome(str, Enum):

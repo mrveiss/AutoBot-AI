@@ -323,7 +323,7 @@ def _factory_returning(session: AsyncMock) -> MagicMock:
 
 
 @pytest.mark.asyncio
-async def test_failed_summary_returns_false_and_leaves_sprint_closed() -> None:
+async def test_failed_summary_returns_failed_and_leaves_sprint_closed() -> None:
     summarizer = MagicMock(summarize_and_merge=AsyncMock(side_effect=RuntimeError("chroma down")))
     svc = SprintAutoCloseService(summarizer=summarizer)
     session = _make_session()
