@@ -62,4 +62,22 @@ describe('ApiKeySetupWizard secrets link (#22630)', () => {
     expect(wrapper.find('.status-ok').exists()).toBe(true)
     expect(rawRequest).not.toHaveBeenCalled()
   })
+
+  it('shows Unknown, not Missing, when the names fail to load', async () => {
+    get.mockRejectedValue(new Error('down'))
+    const wrapper = await openKeysStep()
+    expect(wrapper.find('.status-missing').exists()).toBe(false)
+    const done = () => wrapper.findAll('button').find((b) => b.text().includes('Next'))
+    await done()!.trigger('click')
+    expect(wrapper.text()).toContain('Unknown')
+    expect(wrapper.text()).not.toContain('Missing')
+  })
+
+  it('Done emits saved and closes the modal', async () => {
+    const wrapper = await openKeysStep()
+    await wrapper.findAll('button').find((b) => b.text().includes('Next'))!.trigger('click')
+    await wrapper.findAll('button').find((b) => b.text().includes('Done'))!.trigger('click')
+    expect(wrapper.emitted('saved')).toHaveLength(1)
+    expect(wrapper.emitted('update:modelValue')).toEqual([[false]])
+  })
 })

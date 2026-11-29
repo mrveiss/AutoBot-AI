@@ -3081,7 +3081,6 @@
         "lastSuccessValue0": "Last success: {value0}",
         "lastSyncValue0": "Last sync: {value0}",
         "ldapLdapCompanyCom389": "ldap://ldap.company.com:389",
-        "leaveBlankToKeepCurrent": "(leave blank to keep current)",
         "manageSingleSignOnProvidersFor": "Manage single sign-on providers for user authentication",
         "mapIdPClaimsToAutoBotUser": "Map IdP claims to AutoBot user fields",
         "name": "name",

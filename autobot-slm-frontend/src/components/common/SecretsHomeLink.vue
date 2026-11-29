@@ -10,6 +10,7 @@
  * the owning record does not exist yet (the key is only known after save).
  */
 import { ref, watch } from 'vue'
+import { BaseBadge, BaseFormField } from '@autobot/ui'
 import { useSecretsApi } from '@/composables/useSecretsApi'
 
 const props = defineProps<{ label: string; secretKey: string | null }>()
@@ -33,18 +34,21 @@ watch(() => props.secretKey, refresh, { immediate: true })
 
 <template>
   <div data-testid="secrets-home-link">
-    <label class="block text-sm font-medium text-autobot-text-secondary mb-1">{{ label }}</label>
-    <p v-if="!secretKey" class="text-sm text-autobot-text-tertiary">
-      {{ $t('secretsHomeLink.setAfterSave') }}
-    </p>
-    <p v-else class="text-sm text-autobot-text-secondary">
-      {{ configured ? $t('secretsHomeLink.configured') : $t('secretsHomeLink.notConfigured') }}
-      <router-link
-        :to="{ name: 'settings-admin-secrets', query: { key: secretKey } }"
-        class="text-autobot-primary hover:underline"
-      >
-        {{ $t('secretsHomeLink.manage') }}
-      </router-link>
-    </p>
+    <BaseFormField :label="label">
+      <p v-if="!secretKey" class="text-sm text-autobot-text-tertiary">
+        {{ $t('secretsHomeLink.setAfterSave') }}
+      </p>
+      <p v-else class="text-sm text-autobot-text-secondary">
+        <BaseBadge :variant="configured ? 'success' : 'warning'" size="sm" tone="subtle">
+          {{ configured ? $t('secretsHomeLink.configured') : $t('secretsHomeLink.notConfigured') }}
+        </BaseBadge>
+        <router-link
+          :to="{ name: 'settings-admin-secrets', query: { key: secretKey } }"
+          class="text-autobot-primary hover:underline"
+        >
+          {{ $t('secretsHomeLink.manage') }}
+        </router-link>
+      </p>
+    </BaseFormField>
   </div>
 </template>

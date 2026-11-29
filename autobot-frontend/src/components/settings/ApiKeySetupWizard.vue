@@ -47,7 +47,10 @@
     <!-- Step 2: API Key Status & Configuration -->
     <div v-if="currentStep === 2" class="step-content">
       <p class="step-description">{{ t('settings.apiKeys.configureKeysDescription') }}</p>
-      <div v-if="requiredKeys.length === 0" class="empty-state">
+      <p v-if="namesLoading" class="step-description" data-testid="names-loading">
+        {{ t('settings.apiKeys.loadingStatus') }}
+      </p>
+      <div v-else-if="requiredKeys.length === 0" class="empty-state">
         <Icon name="check-circle" />
         <p>{{ t('settings.apiKeys.noKeysRequired') }}</p>
       </div>
@@ -59,7 +62,7 @@
         >
           <div class="key-header">
             <div class="key-status">
-              <Icon :name="key.configured ? 'check-circle' : 'times-circle'" :class="key.configured ? 'status-ok' : 'status-missing'" />
+              <Icon :name="key.configured ? 'check-circle' : 'times-circle'" :class="key.configured ? 'status-ok' : (namesFailed ? 'status-warning' : 'status-missing')" />
               <span class="key-name">{{ key.envVar }}</span>
               <span class="key-badge" :class="key.required ? 'required' : 'optional'">
                 {{ key.required ? t('settings.apiKeys.required') : t('settings.apiKeys.optional') }}
@@ -151,6 +154,8 @@ const emit = defineEmits<{
 const currentStep = ref(1)
 const totalSteps = 3
 const configuredNames = ref<Set<string>>(new Set())
+const namesLoading = ref(false)
+const namesFailed = ref(false)
 const selectedRoles = ref<string[]>([])
 
 interface KeyEntry {
@@ -234,6 +239,7 @@ function prevStep(): void {
 }
 
 function keyStatus(key: KeyEntry): string {
+  if (namesFailed.value && !key.configured) return 'unknown'
   if (key.configured) return 'ready'
   return key.required ? 'missing' : 'skipped'
 }
@@ -241,6 +247,7 @@ function keyStatus(key: KeyEntry): string {
 function keyStatusLabel(key: KeyEntry): string {
   const status = keyStatus(key)
   if (status === 'ready') return t('settings.apiKeys.statusReady')
+  if (status === 'unknown') return t('settings.apiKeys.statusUnknown')
   if (status === 'missing') return t('settings.apiKeys.statusMissing')
   return t('settings.apiKeys.statusSkipped')
 }
@@ -248,12 +255,17 @@ function keyStatusLabel(key: KeyEntry): string {
 // #22630: /secrets is the single credential home; the wizard only reads
 // which names are already configured (names, never values).
 async function loadConfiguredNames(): Promise<void> {
+  namesLoading.value = true
+  namesFailed.value = false
   try {
     const data = await apiClient.get<{ secrets?: { name?: string }[] }>('/api/secrets/')
     const names = (data?.secrets ?? []).map((s) => s.name).filter((n): n is string => !!n)
     configuredNames.value = new Set(names)
   } catch (err) {
     logger.error('Failed to load configured secret names:', err)
+    namesFailed.value = true
+  } finally {
+    namesLoading.value = false
   }
 }
 

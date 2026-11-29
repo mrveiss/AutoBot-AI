@@ -12,7 +12,7 @@ import { BaseAlert, BaseButton, createDateFormatter } from '@autobot/ui'
  * Values are stored encrypted at rest and never displayed.
  */
 
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import {
@@ -207,7 +207,12 @@ function categoryLabel(value: string): string {
 // edit row; a missing one opens the add form with the name filled in.
 function openRequestedKey(): void {
   const requested = route.query.key
-  if (typeof requested !== 'string' || !requested || !secretsLoaded.value) return
+  if (typeof requested !== 'string' || !requested) return
+  if (!secretsLoaded.value) {
+    // The list failed to load: keep its message visible rather than skip silently.
+    error.value = error.value || t('settings.admin.secretsSettings.failedToLoadSecrets')
+    return
+  }
   if (secrets.value.some((s) => s.key === requested)) {
     startEdit(requested)
     return
@@ -221,6 +226,12 @@ onMounted(async () => {
   openRequestedKey()
   fetchDependentRolesMapping()
 })
+
+// A later ?key= change (same page, new link) is honoured too.
+watch(
+  () => route.query.key,
+  () => openRequestedKey()
+)
 </script>
 
 <template>
