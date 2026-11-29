@@ -4,6 +4,7 @@
 # Author: mrveiss
 """The legacy heartbeat scheduler refuses a Company OS agent the dispatch gate refuses (#19971, #19240)."""
 
+import sys
 import uuid
 from unittest.mock import AsyncMock, MagicMock
 
@@ -67,3 +68,29 @@ async def test_agent_with_no_company_node_is_not_judged_by_the_gate():
     await scheduler._run_once("legacy-only", WakeupTrigger.INTERVAL)
     scheduler._start_run.assert_awaited_once()
 
+
+@pytest.mark.asyncio
+async def test_node_with_unloadable_gate_starts_no_run(monkeypatch):
+    monkeypatch.setitem(sys.modules, "llc.scheduler.dispatch_gate", None)
+    scheduler = _scheduler(FakeAsyncSession(), node=(COMPANY, LLCAgentStatus.AVAILABLE.value))
+    await scheduler._run_once("company-agent", WakeupTrigger.INTERVAL)
+    scheduler._start_run.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_gate_raising_fails_closed(monkeypatch):
+    monkeypatch.setattr(dispatch_gate, "dispatch_block_reason", AsyncMock(side_effect=RuntimeError("gate down")))
+    scheduler = _scheduler(FakeAsyncSession(), node=(COMPANY, LLCAgentStatus.AVAILABLE.value))
+    with pytest.raises(RuntimeError, match="gate down"):
+        await scheduler._run_once("company-agent", WakeupTrigger.INTERVAL)
+    scheduler._start_run.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_node_query_raising_fails_closed():
+    session = FakeAsyncSession()
+    session.execute = AsyncMock(side_effect=RuntimeError("db down"))
+    scheduler = _scheduler(session, node=None)
+    with pytest.raises(RuntimeError, match="db down"):
+        await scheduler._run_once("company-agent", WakeupTrigger.INTERVAL)
+    scheduler._start_run.assert_not_awaited()
