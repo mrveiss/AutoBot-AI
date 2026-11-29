@@ -219,13 +219,13 @@ def budget_refusal_key(company_id: Any, node_id: Any, remaining: Any) -> str:
     """The Redis key marking one exhaustion episode of one agent.
 
     The budget's remaining amount is part of the key, so a changed amount (the limit was raised and spent
-    again) is a new episode and a new key, while one atomic ``SET NX`` decides the single winner of each.
+    again) is a new episode and a new key, while the mark is set only once the row is committed (#21304).
     """
     return f"llc:budget_refusal:{company_id}:{node_id}:{remaining}"
 
 
-async def _already_recorded(key: str) -> bool:
-    """True when this episode's refusal is on record; otherwise mark it recorded, atomically (one winner).
+async def _is_recorded(key: str) -> bool:
+    """True when this episode's refusal is already on record. Read-only: the mark is set by :func:`_mark_recorded`.
 
     Fails OPEN: a dedup store that is down or errors means "not recorded yet", so the record is still
     written, only without de-duplication. Losing the record is worse than a duplicate.
@@ -235,10 +235,24 @@ async def _already_recorded(key: str) -> bool:
         if redis is None:
             logger.warning("Redis unavailable: budget refusal written without de-duplication")
             return False
-        return not await redis.set(key, "1", nx=True, ex=BUDGET_REFUSAL_DEDUP_TTL_SECONDS)
+        return bool(await redis.exists(key))
     except Exception:
         logger.exception("Budget refusal de-duplication failed: writing the record without it")
         return False
+
+
+async def _mark_recorded(key: str) -> None:
+    """Mark the episode recorded, only AFTER its row is committed (#21304).
+
+    A crash between the commit and this mark leaves at worst a duplicate on the next wake; marking first
+    would lose the record for the whole TTL. Best-effort: a failed mark is logged, never raised.
+    """
+    try:
+        redis = await get_async_redis_client()
+        if redis is not None:
+            await redis.set(key, "1", ex=BUDGET_REFUSAL_DEDUP_TTL_SECONDS)
+    except Exception:
+        logger.exception("Could not mark the budget refusal %s as recorded", key)
 
 
 async def _resolve_node(session: Any, company_id: Any, agent_ref: Any) -> Any:
@@ -256,31 +270,47 @@ async def _resolve_node(session: Any, company_id: Any, agent_ref: Any) -> Any:
 
 
 async def _write_refusal(session: Any, company_id: Any, node_id: Any, slug: str, remaining: Any) -> None:
-    """Append the ``budget.dispatch_refused`` row and commit it, which publishes the live event."""
-    await audit(
-        _activity_log,
-        session,
-        company_id=str(company_id),
-        actor_type=ActorType.SYSTEM,
-        actor_id=None,
-        event_type=ActivityEventType.BUDGET_DISPATCH_REFUSED,
-        entity_type="agent",
-        entity_id=str(node_id),
-        after={"remaining": str(remaining)},
-        metadata={"agent_id": slug, "reason": BUDGET_EXHAUSTED},
-    )
-    await session.commit()
+    """Append the ``budget.dispatch_refused`` row and commit it, which publishes the live event.
+
+    The append runs in a savepoint, so a failed append undoes only its own changes and leaves the caller's
+    pending work alone; a failed commit leaves the transaction unusable, so only that one is rolled back.
+    """
+    async with session.begin_nested():
+        await audit(
+            _activity_log,
+            session,
+            company_id=str(company_id),
+            actor_type=ActorType.SYSTEM,
+            actor_id=None,
+            event_type=ActivityEventType.BUDGET_DISPATCH_REFUSED,
+            entity_type="agent",
+            entity_id=str(node_id),
+            after={"remaining": str(remaining)},
+            metadata={"agent_id": slug, "reason": BUDGET_EXHAUSTED},
+        )
+    try:
+        await session.commit()
+    except Exception:
+        await _rollback_after_failed_commit(session)
+        raise
+
+
+async def _rollback_after_failed_commit(session: Any) -> None:
+    try:
+        await session.rollback()
+    except Exception:
+        logger.exception("Could not roll back the session after a failed budget refusal commit")
 
 
 async def record_budget_refusal(session: Any, company_id: Any, agent_ref: Any, reason: Optional[str]) -> bool:
     """Write the company-scoped ``budget.dispatch_refused`` row once per episode; True when written.
 
-    Never raises: a failed record must not stop the wake being rescheduled. The failure is logged
-    with its traceback, the session is rolled back and the dedup mark dropped, so the next wake tries again.
+    Never raises: a failed record must not stop the wake being rescheduled. The failure is logged with its
+    traceback. The caller's session is touched only by the write itself (see :func:`_write_refusal`), and
+    the dedup mark is set only after the commit, so a failure at any point leaves the next wake to record.
     """
     if reason != BUDGET_EXHAUSTED or not agent_ref or as_uuid(company_id) is None:
         return False
-    key = None
     try:
         node = await _resolve_node(session, company_id, agent_ref)
         if node is None:
@@ -288,30 +318,14 @@ async def record_budget_refusal(session: Any, company_id: Any, agent_ref: Any, r
         node_id, slug = node[0], str(node[1])
         remaining, _, _ = await get_budget_service().check_budget(session, slug, str(company_id))
         key = budget_refusal_key(company_id, node_id, remaining)
-        if await _already_recorded(key):
+        if await _is_recorded(key):
             return False
         await _write_refusal(session, company_id, node_id, slug, remaining)
+        await _mark_recorded(key)
         return True
     except Exception:
         logger.exception("Could not record the budget refusal of agent %s", agent_ref)
-        await _abandon(session, key)
         return False
-
-
-async def _abandon(session: Any, key: Optional[str]) -> None:
-    """After a failed record: roll the session back and drop the dedup mark so the next wake records it."""
-    try:
-        await session.rollback()
-    except Exception:
-        logger.exception("Could not roll back the session after a failed budget refusal record")
-    if key is None:
-        return
-    try:
-        redis = await get_async_redis_client()
-        if redis is not None:
-            await redis.delete(key)
-    except Exception:
-        logger.exception("Could not clear the budget refusal mark %s", key)
 
 
 async def note_refused_wake(session: AsyncSession, company_id: Any, agent_ref: Any, reason: str) -> None:
@@ -329,7 +343,7 @@ async def note_refused_wake(session: AsyncSession, company_id: Any, agent_ref: A
     * ``assigned agent was not found ...``: a routine's own configuration fault, not the refusal of a known agent.
 
     De-duplication is one record per exhaustion episode, not per wake. A short Redis key per agent and
-    remaining amount, set with one atomic ``SET NX EX``, marks the episode. A later refusal is written
+    remaining amount, set with ``SET EX`` after the row is committed (so a crash duplicates, never loses), marks the episode. A later refusal is written
     only when the amount differs (the limit was raised and spent again, so a new key) or the key
     expired (``AUTOBOT_LLC_BUDGET_REFUSAL_DEDUP_TTL_SECONDS``, default one day, so a long episode is
     restated daily). No schema change, and a budget that stays exhausted writes nothing further.
