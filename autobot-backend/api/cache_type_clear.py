@@ -59,8 +59,9 @@ _CLEARERS: Dict[str, Callable[[], Awaitable[Dict[str, int]]]] = {
 }
 
 
+# Per-process scope of the config clear is tracked in #22488; the issue number stays out of the API text.
 _SCOPE_NOTES = {
-    "config": " (serving API process only; other backend processes keep their cached config, see #22488)",
+    "config": " (serving API process only; other backend processes keep their cached config)",
 }
 
 

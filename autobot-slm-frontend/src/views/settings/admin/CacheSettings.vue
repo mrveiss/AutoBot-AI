@@ -166,11 +166,16 @@ async function warmupCaches(): Promise<void> {
       success.value = t('settings.admin.cacheSettings.warmupCompleted')
       setTimeout(() => { success.value = null }, 3000)
     } else {
-      error.value = result.message
+      const warmed = result.warmed_caches ?? []
+      error.value = t('settings.admin.cacheSettings.warmupPartial', {
+        warmed: warmed.filter((w) => w.status === 'warmed').length,
+        total: warmed.length,
+      })
     }
     await fetchCacheStats()
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : t('settings.admin.cacheSettings.failedToWarmUpCaches')
+  } catch {
+    // 503 (nothing warmed) carries backend English in its detail; show the localized text instead.
+    error.value = t('settings.admin.cacheSettings.failedToWarmUpCaches')
   } finally {
     clearing.value = false
   }

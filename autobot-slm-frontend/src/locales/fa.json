@@ -2677,6 +2677,7 @@
         "cacheCleared": "{type} cache cleared successfully",
         "redisDatabaseCleared": "Redis {database} database cleared successfully",
         "warmupCompleted": "Cache warmup completed successfully",
+        "warmupPartial": "Cache warmup partially completed: {warmed} of {total} caches warmed",
         "failedToSaveCacheConfiguration": "Failed to save cache configuration",
         "failedToClearCache": "Failed to clear cache",
         "failedToWarmUpCaches": "Failed to warm up caches",

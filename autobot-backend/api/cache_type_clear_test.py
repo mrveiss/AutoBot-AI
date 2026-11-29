@@ -146,7 +146,7 @@ def test_clear_l2_returns_the_deleted_count_and_zero_for_an_empty_cache(monkeypa
 
 def test_the_config_clear_states_that_it_covers_the_serving_process_only():
     message = _clear("config")["message"]
-    assert "serving API process only" in message and "#22488" in message
+    assert "serving API process only" in message and "#" not in message
     assert cache_type_clear.clear_message("llm") == "Cleared llm cache"
 
 
