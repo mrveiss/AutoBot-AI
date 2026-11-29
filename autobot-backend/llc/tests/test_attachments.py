@@ -197,7 +197,9 @@ async def test_get_text_returns_extracted():
 @pytest.mark.asyncio
 async def test_delete_removes_file(tmp_path: Path):
     svc = AttachmentService()
-    fake_file = tmp_path / "test.txt"
+    # #17416: the outbox only unlinks inside the row's own tenant tree, the layout `_storage_path` writes.
+    fake_file = tmp_path / _COMPANY / _WORK_ITEM / "test.txt"
+    await asyncio.to_thread(fake_file.parent.mkdir, parents=True)
     # to_thread, not a bare write_text: #7444's guard covers test files too, and
     # it surfaced here only because #17300 touched this module. Fixed rather than
     # exempted -- the rule is cheaper to keep uniform than to argue about.

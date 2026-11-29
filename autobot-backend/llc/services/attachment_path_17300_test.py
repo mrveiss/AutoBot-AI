@@ -268,6 +268,17 @@ def test_another_companys_file_in_the_same_root_is_refused(tmp_path):
     assert tenant_confined_path(str(mine), _COMPANY, tmp_path) == mine.resolve()
 
 
+def test_a_sibling_directory_sharing_the_tenant_prefix_is_refused(tmp_path):
+    """`<root>/<cid>-evil/f` starts with the tenant path as a string but is not inside it."""
+    from llc.storage_root import tenant_confined_path
+
+    evil = _plant_file(tmp_path / f"{_COMPANY}-evil" / "f")
+
+    assert evil.exists()
+    with pytest.raises(ValueError):
+        tenant_confined_path(str(evil), _COMPANY, tmp_path)
+
+
 def test_a_symlink_out_of_the_tenant_tree_is_refused(tmp_path):
     from llc.storage_root import tenant_confined_path
 
