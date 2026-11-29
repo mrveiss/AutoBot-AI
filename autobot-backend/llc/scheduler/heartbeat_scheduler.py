@@ -72,7 +72,8 @@ from .run_context import enrich_run_context
 from .run_key import ADAPTER_MAX_WAIT_SECONDS
 from .run_key import issue_run_key as _issue_run_key
 from .run_key import revoke_run_key as _revoke_run_key
-from .run_status import RunSuperseded, latest_run_in, mark_running, requeue_run_for_resume
+from .run_resume import requeue_run_for_resume
+from .run_status import RunSuperseded, latest_run_in, mark_running
 from .run_workspace import acquire_run_workspace, release_run_workspace, release_workspace_best_effort
 from .schedule_members import agent_due_members, drop_unschedulable_member, reschedule_after_start
 from .usage_billing import agent_company_and_model, budget_session_scope, ingest_run_cost
@@ -314,7 +315,6 @@ class LLCHeartbeatScheduler:
             if prepared is None:
                 return
             run, context = prepared
-
             # #16818: the run leases its workspace, or defers rather than sharing it.
             if not await acquire_run_workspace(session, agent, agent_id, run.id, context):
                 await self._requeue(redis, agent_id, why="workspace lease unavailable")
