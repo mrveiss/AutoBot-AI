@@ -1,0 +1,96 @@
+# AutoBot - AI-Powered Automation Platform
+# Copyright (c) 2025 mrveiss
+# Author: mrveiss
+"""Scan-time bug prediction scoped to the scanned source's own repository (#22133).
+
+One ``BugPredictor`` per source checkout, never one per process: the predictor for source A
+is not reused for source B. The root is the scan root, accepted only when
+``analytics_shared.git_root_of`` accepts it (a repository of its own, never an ancestor's), so a
+checkout without its own ``.git`` yields no findings and a WARNING naming the reason.
+
+Cache: an LRU of ``AUTOBOT_BUG_PREDICTOR_CACHE_SIZE`` roots (a scan fans out over many files of
+one root, so per-file construction would re-read git history each time; a per-process singleton
+is the bug). Lookups and construction hold one lock, since scans analyse files from threads.
+A rejected root is cached too, so one scan logs its WARNING once rather than once per file.
+"""
+
+import os
+import threading
+from collections import OrderedDict
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
+
+from autobot_shared.logging_manager import get_logger
+
+logger = get_logger(__name__)
+
+BUG_PREDICTOR_CACHE_SIZE = max(1, int(os.getenv("AUTOBOT_BUG_PREDICTOR_CACHE_SIZE", "8")))
+HIGH_RISK_THRESHOLD = 70
+CRITICAL_RISK_THRESHOLD = 85
+
+_cache: "OrderedDict[str, Any]" = OrderedDict()
+_cache_lock = threading.Lock()
+
+
+def _build_predictor(scan_root: Path, factory: Callable[[str], Any]) -> Optional[Any]:
+    """The predictor for `scan_root`, or None (with a WARNING) when the root is not accepted."""
+    from api.analytics_shared import NOT_A_GIT_REPOSITORY, git_root_of
+
+    try:
+        repo = git_root_of(scan_root)
+    except OSError as e:
+        logger.warning("Bug prediction skipped for source root %s: %s", scan_root, e)
+        return None
+    if repo is None:
+        logger.warning("Bug prediction skipped for source root %s: %s", scan_root, NOT_A_GIT_REPOSITORY)
+        return None
+    try:
+        return factory(str(repo))
+    except (ValueError, OSError) as e:
+        logger.warning("Bug prediction skipped for source root %s: predictor failed: %s", scan_root, e)
+        return None
+
+
+def predictor_for_root(scan_root: Path, factory: Callable[[str], Any]) -> Optional[Any]:
+    """Cached per-root predictor; None when the root's checkout is rejected."""
+    key = str(scan_root)
+    with _cache_lock:
+        if key in _cache:
+            _cache.move_to_end(key)
+            return _cache[key]
+        predictor = _build_predictor(scan_root, factory)
+        _cache[key] = predictor
+        while len(_cache) > BUG_PREDICTOR_CACHE_SIZE:
+            _cache.popitem(last=False)
+        return predictor
+
+
+def _problem_from(risk_assessment: Any) -> Optional[Dict]:
+    """The scan finding for a high-risk assessment, else None."""
+    risk = risk_assessment.overall_risk
+    if risk < HIGH_RISK_THRESHOLD:
+        return None
+    recommendations = risk_assessment.recommendations
+    return {
+        "type": "bug_prediction_high_risk",
+        "severity": "high" if risk >= CRITICAL_RISK_THRESHOLD else "medium",
+        "line": 1,
+        "description": (f"High bug risk score: {risk:.0f}/100. Risk level: {risk_assessment.risk_level.value}"),
+        "suggestion": "; ".join(recommendations[:3]) if recommendations else "Review code complexity",
+    }
+
+
+def run_bug_prediction(file_path: str, scan_root: Optional[Path], factory: Callable[[str], Any]) -> List[Dict]:
+    """Bug-prediction findings for `file_path` from its own source's repository, else none."""
+    if scan_root is None:
+        logger.warning("Bug prediction skipped for %s: the scan carries no source root", file_path)
+        return []
+    predictor = predictor_for_root(scan_root, factory)
+    if predictor is None:
+        return []
+    try:
+        problem = _problem_from(predictor.analyze_file(file_path))
+    except Exception as e:
+        logger.warning("Bug prediction failed for %s under source root %s: %s", file_path, scan_root, e)
+        return []
+    return [problem] if problem else []
