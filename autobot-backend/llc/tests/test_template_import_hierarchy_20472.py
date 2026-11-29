@@ -182,3 +182,68 @@ async def test_select_items_reads_a_missing_or_unknown_kind_as_a_template_export
     if kind:
         template["export_kind"] = kind
     assert [i["title"] for i in select_items(template)] == expected
+
+
+# --- restoring status and assignees, and the no-project fallback (#21345) -------------------------------------
+
+
+def _restore(agents=None, users=()) -> dict:
+    return {"agents": agents or {}, "users": set(users)}
+
+
+async def _recorded(items, restore, project_ids=None) -> tuple[list, dict]:
+    seen = []
+
+    async def _make(item, _company, _project, _parent):  # noqa: ANN001, ANN202
+        seen.append(item)
+        return uuid.uuid4()
+
+    report = await import_work_items(items, uuid.uuid4(), project_ids or {"p1": "proj"}, _make, restore)
+    return seen, report
+
+
+async def test_status_and_assignees_are_carried_and_the_agent_is_remapped() -> None:
+    user = str(uuid.uuid4())
+    item = {**_item("a", "Task", "epic"), "status": "in_progress", "assignee_agent_id": "old-node"}
+    other = {**_item("b", "Mine", "epic"), "assignee_user_id": user}
+    seen, report = await _recorded([item, other], _restore({"old-node": "new-node"}, [user]))
+    assert [(i["status"], i["assignee_agent_id"]) for i in seen[:1]] == [("in_progress", "new-node")]
+    assert seen[1]["assignee_user_id"] == user
+    assert len(report["created"]) == 2 and report["skipped_items"] == []
+
+
+async def test_a_value_that_cannot_be_restored_is_reported_with_its_reason_and_the_item_is_still_created() -> None:
+    item = {
+        **_item("a", "Task", "epic"),
+        "status": "archived",
+        "assignee_agent_id": "gone",
+        "assignee_user_id": str(uuid.uuid4()),
+    }
+    seen, report = await _recorded([item], _restore())
+    assert len(report["created"]) == 1 and report["skipped_titles"] == []
+    assert not {"status", "assignee_agent_id", "assignee_user_id"} & set(seen[0])
+    assert [(s["field"], s["reason"]) for s in report["skipped_items"]] == [
+        ("status", "status_invalid"),
+        ("assignee_agent_id", "assignee_agent_not_imported"),
+        ("assignee_user_id", "assignee_user_not_member"),
+    ]
+    assert len(report["warnings"]) == 3
+
+
+async def test_a_snapshot_item_without_status_or_assignees_imports_as_before() -> None:
+    seen, report = await _recorded([_item("a", "Plain", "epic")], None)
+    assert seen[0].get("status") is None and not seen[0].get("assignee_agent_id")
+    assert len(report["created"]) == 1 and report["skipped_items"] == []
+
+
+async def test_a_restored_status_lands_on_the_row(session) -> None:
+    template = {"projects": [{"id": "p1", "name": "P"}], "work_items": [{**_item("a", "Done", "epic"), "status": "done"}]}
+    _, _, skipped_items = await _run(session, template)
+    assert skipped_items == [] and (await _rows(session))["Done"].status == "done"
+
+
+async def test_an_item_naming_a_project_in_a_template_without_projects_lands_in_the_fallback(session) -> None:
+    template = {"work_items": [_item("e", "Named", "epic", project="source-project")]}
+    created, _, skipped_items = await _run(session, template)
+    assert skipped_items == [] and len(created["projects"]) == 1 and len(created["work_items"]) == 1
+    assert (await _rows(session))["Named"].project_id == uuid.UUID(created["projects"][0])

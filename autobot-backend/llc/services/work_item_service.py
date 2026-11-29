@@ -220,7 +220,9 @@ class WorkItemService(LLCServiceBase):
         labels: Optional[List[str]] = None,
         requires_approval_before: Optional[List[str]] = None,
         wake_agents: bool = True,
+        status: Optional[WorkItemStatus] = None,
     ) -> LLCWorkItem:
+        """``status`` is for a restore (an import records an item as it was); None keeps the column default."""
         project_id, parent = await validate_create(session, self.get, company_id, type, parent_id, project_id)
         # GH#6469: inherit goal_id from parent when not explicitly provided
         resolved_goal_id: Optional[uuid.UUID] = uuid.UUID(goal_id) if goal_id else None
@@ -256,6 +258,7 @@ class WorkItemService(LLCServiceBase):
             created_by_user_id=uuid.UUID(created_by_user_id) if created_by_user_id else None,
             labels=labels or [],
             requires_approval_before=_validated_approval_categories(requires_approval_before),
+            **({"status": status} if status else {}),
         )
         session.add(item)
         if wake_agents:  # an import passes False (#20472): it records work, it assigns none

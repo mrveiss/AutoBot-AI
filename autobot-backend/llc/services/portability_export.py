@@ -110,7 +110,7 @@ class PortabilityExportMixin:
         """Export agents from agent_org_nodes with adapter_config secrets scrubbed."""
         result = await self.session.execute(
             text("""
-                SELECT agent_id, name, adapter_type, adapter_config,
+                SELECT id AS node_id, agent_id, name, adapter_type, adapter_config,
                        context_mode, heartbeat_cron, heartbeat_enabled,
                        llc_agent_status, created_at
                 FROM agent_org_nodes
@@ -123,6 +123,7 @@ class PortabilityExportMixin:
         for row in result.mappings():
             d = dict(row)
             d["agent_id"] = str(d["agent_id"]) if d.get("agent_id") else None
+            d["node_id"] = str(d["node_id"])  # what a work item's assignee_agent_id names (#21345)
             if d.get("created_at"):
                 d["created_at"] = d["created_at"].isoformat()
             if d.get("adapter_config"):
