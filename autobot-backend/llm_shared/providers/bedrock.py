@@ -25,6 +25,7 @@ from typing import Any, AsyncIterator, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.redaction import redact_provider_error
+from autobot_shared.ssot_claude_models import CLAUDE_BEDROCK_IDS
 from autobot_shared.ssot_constants import ANTHROPIC_CLAUDE3_HAIKU, ANTHROPIC_CLAUDE3_OPUS, ANTHROPIC_CLAUDE3_SONNET
 from autobot_shared.ssot_hosted_models import BEDROCK_CLAUDE_SONNET4, BEDROCK_CLAUDE_SONNET4_ID, hosted_default_model
 from llm_shared.models import LLMRequest, LLMResponse, ToolCall
@@ -46,6 +47,7 @@ logger = get_logger(__name__)
 # Model families supported by Bedrock
 BEDROCK_MODELS = {
     # Claude models (Anthropic via Bedrock)
+    **CLAUDE_BEDROCK_IDS,  # #22309: the current family, declared once in ssot_claude_models
     BEDROCK_CLAUDE_SONNET4: BEDROCK_CLAUDE_SONNET4_ID,  # #15501: the default
     "claude-3-5-sonnet": "anthropic.claude-3-5-sonnet-20241022-v2:0",
     "claude-3-5-haiku": "anthropic.claude-3-5-haiku-20241022-v1:0",

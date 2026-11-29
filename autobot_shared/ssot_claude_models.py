@@ -31,7 +31,7 @@ from autobot_shared.ssot_constants import (
 CLAUDE_OPUS = "claude-opus-5-5"
 CLAUDE_SONNET = "claude-sonnet-5-5"
 CLAUDE_HAIKU = "claude-haiku-5-5"
-CLAUDE_FABLE = "claude-fable-5-1"
+CLAUDE_FABLE = "claude-fable-5-2"
 
 #: Tier alias -> pinned ID. Order is capability order, highest first.
 CLAUDE_TIER_MODELS: dict[str, str] = {
@@ -42,6 +42,19 @@ CLAUDE_TIER_MODELS: dict[str, str] = {
 }
 
 CLAUDE_MODEL_IDS: tuple[str, ...] = tuple(CLAUDE_TIER_MODELS.values())
+
+#: Cloud spellings of the current IDs (#22309), from the provider model list
+#: https://platform.claude.com/docs/en/about-claude/models/overview ("Latest models"). Vertex takes the
+#: API ID unchanged (the page shows no ``@date`` suffix); Bedrock takes the "Amazon Bedrock ID" row, and
+#: Fable is published under the ``global.`` inference profile. The providers and the Vertex price table read
+#: these, never a literal of their own.
+CLAUDE_VERTEX_IDS: dict[str, str] = {model: model for model in CLAUDE_MODEL_IDS}
+CLAUDE_BEDROCK_IDS: dict[str, str] = {
+    CLAUDE_FABLE: f"global.anthropic.{CLAUDE_FABLE}",
+    CLAUDE_OPUS: f"anthropic.{CLAUDE_OPUS}",
+    CLAUDE_SONNET: f"anthropic.{CLAUDE_SONNET}",
+    CLAUDE_HAIKU: f"anthropic.{CLAUDE_HAIKU}",
+}
 
 #: Short chain names that earlier releases keyed fallback chains on (``AUTOBOT_FALLBACK_CHAIN_CLAUDE_OPUS_4``
 #: and friends) -> the pinned ID that replaces each. An update must not drop an operator's configured chain,

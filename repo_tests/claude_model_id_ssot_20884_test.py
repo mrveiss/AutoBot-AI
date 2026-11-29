@@ -15,9 +15,11 @@ from repo_tests._paths import repo_root
 
 from autobot_shared.model_pricing import MODEL_PRICING_PER_1M_TOKENS
 from autobot_shared.ssot_claude_models import (
+    CLAUDE_BEDROCK_IDS,
     CLAUDE_CONTEXT_WINDOW,
     CLAUDE_MODEL_IDS,
     CLAUDE_TIER_MODELS,
+    CLAUDE_VERTEX_IDS,
     resolve_claude_model,
     resolve_claude_models,
 )
@@ -29,7 +31,7 @@ def _yaml(rel: str) -> dict:
 
 
 def test_the_four_current_ids_are_the_ssot():
-    assert CLAUDE_MODEL_IDS == ("claude-fable-5-1", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5")
+    assert CLAUDE_MODEL_IDS == ("claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5")
 
 
 def test_context_windows_yaml_covers_every_current_id():
@@ -143,3 +145,21 @@ def test_every_budget_tokens_sender_goes_through_the_one_predicate():
         text = (root / rel).read_text(encoding="utf-8")
         assert '"enabled"' not in text or "requires_adaptive_thinking" in text, rel
     assert '"enabled"' not in (root / "chat_workflow/reasoning_kwargs.py").read_text(encoding="utf-8")
+
+
+def test_cloud_spellings_are_declared_once_and_reused_22309():
+    """#22309: Vertex and Bedrock carry the current family from the SSOT, with no 4.x/3.x spelling left in the lists."""
+    from llm_shared.pricing.vertexai_source import _BASELINE as vertex_prices
+    from llm_shared.providers.bedrock import BEDROCK_MODELS
+    from llm_shared.providers.vertexai import VERTEX_MODELS
+
+    assert set(CLAUDE_BEDROCK_IDS) == set(CLAUDE_VERTEX_IDS) == set(CLAUDE_MODEL_IDS)
+    for model in CLAUDE_MODEL_IDS:
+        assert BEDROCK_MODELS[model] == CLAUDE_BEDROCK_IDS[model]
+        assert CLAUDE_VERTEX_IDS[model] in VERTEX_MODELS
+    priced = {row[0]: row[1:] for row in vertex_prices}
+    for model, vertex_id in CLAUDE_VERTEX_IDS.items():
+        price = MODEL_PRICING_PER_1M_TOKENS[model]
+        assert priced[vertex_id] == (price["input"], price["output"]), model
+    stale = [m for m in VERTEX_MODELS if m.startswith("claude-") and m not in CLAUDE_VERTEX_IDS.values()]
+    assert stale == [], f"Vertex lists a Claude ID that is not in the SSOT: {stale}"
