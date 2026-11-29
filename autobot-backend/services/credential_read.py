@@ -78,8 +78,9 @@ async def read_imported_credential_in_session(session, secret_id: str, owner_id:
 async def load_imported_credential(secret_id: str, owner_id: str) -> dict | None:
     """Acquire a session and read an imported credential from the envelope store.
 
-    Returns ``None`` to fall back to SQLite when the envelope store is not configured
-    (root key unset) on this deployment. See :func:`read_imported_credential_in_session`.
+    Returns ``None`` to fall back to the legacy store when the envelope store is not configured
+    (root key unset) or cannot be reached (#22629: the vault read is on by default).
+    See :func:`read_imported_credential_in_session`.
     """
     from autobot_shared.secrets_envelope import load_root_key
     from user_management.database import get_async_session_factory
@@ -89,9 +90,13 @@ async def load_imported_credential(secret_id: str, owner_id: str) -> dict | None
     except RuntimeError:
         return None  # envelope store not configured on this deployment
 
-    factory = get_async_session_factory()
-    async with factory() as session:
-        return await read_imported_credential_in_session(session, secret_id, owner_id, root_key)
+    try:
+        factory = get_async_session_factory()
+        async with factory() as session:
+            return await read_imported_credential_in_session(session, secret_id, owner_id, root_key)
+    except Exception as exc:  # the vault read is on by default (#22629): an unreachable store falls back, logged
+        logger.warning("Vault read unavailable (%s) -- falling back to the legacy store", type(exc).__name__)
+        return None
 
 
 def _active_secret_ids_newest_first(db_path: str, name: str) -> list[str]:

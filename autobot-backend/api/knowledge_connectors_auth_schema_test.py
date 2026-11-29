@@ -31,6 +31,8 @@ from fastapi import BackgroundTasks
 _TEST_USER = {"user_id": "admin-1"}
 
 import knowledge.connectors.confluence  # noqa: F401 — register confluence
+import knowledge.connectors.database  # noqa: F401 — register database (#22629)
+import knowledge.connectors.gitlab  # noqa: F401 — register gitlab and gitea (#22629)
 import knowledge.connectors.jira  # noqa: F401 — register jira
 import knowledge.connectors.slack  # noqa: F401 — register slack
 from api import knowledge_connectors as mod
@@ -247,3 +249,153 @@ async def test_create_jira_schema_valid_credentials_authenticate():
         assert "password" not in result["config"]
     finally:
         ConnectorRegistry.remove_instance(cfg.connector_id)
+
+
+# ---------------------------------------------------------------------------
+# #22629: the Git and database forms, the update route, and what the API serves back
+# ---------------------------------------------------------------------------
+
+
+class _JsonResponse(_FakeAsyncResponse):
+    content_type = "application/json"
+
+
+class _GitHttpClient(_FakeHttpClient):
+    def tracked_request(self, method, url, headers=None, **kwargs):
+        self._capture["headers"] = headers
+        return _JsonResponse(200, {})
+
+
+_GIT_CASES = [
+    ("gitlab", "gitlab_url", "https://gl.example.org", "knowledge.connectors.gitlab.get_http_client", "PRIVATE-TOKEN"),
+    ("gitea", "gitea_url", "https://gt.example.org", "knowledge.connectors.gitlab.get_http_client", "Authorization"),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind,url_key,url,target,header", _GIT_CASES)
+async def test_git_form_key_is_accepted_stored_by_name_and_authenticates(kind, url_key, url, target, header):
+    """The form sends the auth schema's ``key``: no 422, the credential is in the store, the connector uses it."""
+    capture: dict = {}
+    req = CreateConnectorRequest(connector_type=kind, name="Guard", config={url_key: url, "key": _FAKE_API_CREDENTIAL})
+    try:
+        result, cfg = await _create_via_api(req, target, _GitHttpClient(capture, {}))
+        assert _FAKE_API_CREDENTIAL in capture["headers"][header]
+        assert cfg.secret_id and cfg.auth_type == "ApiKeyAuth"
+        assert "key" not in cfg.config and "key" not in result["config"]
+    finally:
+        ConnectorRegistry.remove_instance(cfg.connector_id)
+
+
+@pytest.mark.parametrize("kind,url_key,url", [("gitlab", "gitlab_url", "https://gl.example.org")])
+def test_git_form_with_the_old_token_field_is_refused_by_the_schema(kind, url_key, url):
+    from fastapi import HTTPException
+
+    req = CreateConnectorRequest(connector_type=kind, name="Guard", config={url_key: url, "token": "x"})
+    with pytest.raises(HTTPException) as caught:
+        mod.validated_connector_auth(req)
+    assert caught.value.status_code == 422 and "key" in caught.value.detail
+
+
+@pytest.mark.asyncio
+async def test_database_connection_string_goes_to_the_store_not_to_redis():
+    from knowledge.connectors.database import DatabaseConnector
+
+    conn = "postgresql://user:db-pass@host/db"  # pragma: allowlist secret
+    req = CreateConnectorRequest(
+        connector_type="database", name="Guard DB", config={"connection_string": conn, "query": "SELECT 1"}
+    )
+
+    async def _ok(self):
+        return True
+
+    with patch.object(DatabaseConnector, "test_connection", _ok):
+        result, cfg = await _create_via_api(req, "knowledge.connectors.database.now_utc", None)
+    ConnectorRegistry.remove_instance(cfg.connector_id)
+    assert cfg.secret_id and cfg.auth_type == "ConnectionStringAuth"
+    assert "connection_string" not in cfg.config and "connection_string" not in result["config"]
+
+
+def _record(**overrides):
+    from types import SimpleNamespace
+
+    base = dict(connector_id="c1", connector_type="gitlab", owner_id="u1", secret_id=None, auth_type=None, config={})
+    return SimpleNamespace(**{**base, **overrides})
+
+
+class _RecordingStore:
+    def __init__(self):
+        self.calls: list = []
+
+    async def rotate(self, secret_id, creds, owner_id):
+        self.calls.append(("rotate", secret_id, sorted(creds)))
+
+    async def store(self, connector_id, owner_id, auth_cls, config):
+        self.calls.append(("store", connector_id, sorted(config)))
+        return "new-secret", {}
+
+
+def _update(config):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(config=config)
+
+
+@pytest.mark.asyncio
+async def test_update_rotates_a_new_key_and_never_writes_it_to_the_config():
+    from api import _connector_auth_validation as cav
+
+    store, cfg, req = _RecordingStore(), _record(secret_id="s1", auth_type="ApiKeyAuth"), _update({"key": "v", "x": 1})
+    with patch.object(cav, "get_credential_store", return_value=store):
+        await cav.apply_credential_update(cfg, req)
+    assert store.calls == [("rotate", "s1", ["key"])] and req.config == {"x": 1}
+
+
+@pytest.mark.asyncio
+async def test_update_with_a_blank_key_keeps_the_stored_credential():
+    from api import _connector_auth_validation as cav
+
+    store, cfg, req = _RecordingStore(), _record(secret_id="s1", auth_type="ApiKeyAuth"), _update({"key": "", "x": 1})
+    with patch.object(cav, "get_credential_store", return_value=store):
+        await cav.apply_credential_update(cfg, req)
+    assert store.calls == [] and req.config == {"x": 1}
+
+
+@pytest.mark.asyncio
+async def test_update_creates_the_store_entry_for_a_record_that_had_none():
+    from api import _connector_auth_validation as cav
+
+    store, cfg, req = _RecordingStore(), _record(config={"key": "old-clear"}), _update({"key": "v"})
+    with patch.object(cav, "get_credential_store", return_value=store):
+        await cav.apply_credential_update(cfg, req)
+    assert store.calls == [("store", "c1", ["key"])] and cfg.secret_id == "new-secret" and req.config == {}
+
+
+@pytest.mark.asyncio
+async def test_update_without_a_new_key_never_loses_a_legacy_clear_text_copy():
+    from api import _connector_auth_validation as cav
+
+    store, cfg, req = _RecordingStore(), _record(config={"key": "legacy-clear"}), _update({"x": 1})
+    with patch.object(cav, "get_credential_store", return_value=store):
+        await cav.apply_credential_update(cfg, req)
+    assert store.calls == [] and req.config == {"x": 1, "key": "legacy-clear"}
+
+
+def test_the_served_config_never_carries_a_credential_even_a_legacy_copy():
+    from api import _connector_auth_validation as cav
+
+    cfg = _record(config={"key": "legacy-clear", "gitlab_url": "https://gl.example.org"})
+    assert cav.served_config(cfg) == {"gitlab_url": "https://gl.example.org"}
+    assert mod._cfg_to_dict(_full_record(cfg))["config"] == {"gitlab_url": "https://gl.example.org"}
+
+
+def _full_record(cfg):
+    from datetime import datetime, timezone
+
+    return ConnectorConfig(
+        connector_id=cfg.connector_id,
+        connector_type=cfg.connector_type,
+        name="n",
+        config=cfg.config,
+        created_at=datetime.now(timezone.utc),
+    )

@@ -3765,6 +3765,7 @@
         "typeForgejoDesc": "Index issues, pull requests, and files from Forgejo",
         "gitToken": "Personal Access Token",
         "gitTokenHint": "Token with read access to repositories and issues.",
+        "credentialKeepHint": "Leave blank to keep the stored credential",
         "gitlabUrl": "GitLab URL",
         "gitlabProjectIds": "Project IDs (optional)",
         "gitlabProjectIdsHint": "Comma-separated project IDs or paths. Leave blank to sync all accessible projects.",
