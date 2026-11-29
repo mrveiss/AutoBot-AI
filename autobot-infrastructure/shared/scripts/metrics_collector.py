@@ -155,9 +155,9 @@ class MetricsCollector:
         logger.info(f"   Storage Directory: {self.storage_dir}")
         logger.info(f"   Retention: {retention_days} days")
 
-    # Standalone copies of ScriptFormatter.print_header/print_step
-    # (autobot-backend/utils/script_utils.py) — this script must not
-    # import backend modules (#11761).
+    # Local copy of ScriptFormatter.print_header (autobot-backend/utils/script_utils.py);
+    # print_step is the shared autobot_shared.script_output one (#22560). This script
+    # must not import backend modules (#11761); autobot_shared is not one.
     def print_header(self, title: str, width: int = 60):
         """Print formatted header."""
         print(f"\n{'=' * width}")  # noqa: print  # canonical: ignore py-print-smoke

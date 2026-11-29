@@ -1,6 +1,6 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-"""Pins the one print_step output and that script_utils reuses it (#22560)."""
+"""Pins the one print_step output (#22560)."""
 
 import pytest
 

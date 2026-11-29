@@ -58,8 +58,9 @@ from autobot_shared.script_output import print_step  # noqa: E402 - follows the 
 
 # Standalone copy of the secret-kind vocabulary (#13846).
 # Canonical enum: autobot_shared/status_enums.py::SecretType.
-# Deliberately NOT converged and NOT imported: this script is run standalone on
-# infrastructure hosts and never imports application packages — the same reason
+# Deliberately NOT converged and NOT imported: this script runs from the repo tree
+# on infrastructure hosts (it imports autobot_shared) and never imports backend
+# modules — the same reason
 # ChatSecretScope below is duplicated (#11759). WEBHOOK_URL and CUSTOM are
 # infra-only kinds with no backend producer; CUSTOM is this layer's spelling of
 # the canonical OTHER. Keep in step by hand when the canonical enum changes.
@@ -115,9 +116,9 @@ class SecretsManager:
         logger.info("   Secrets Directory: [configured]")
         logger.info("   Indexed Secrets: %s", len(self.secrets_index))
 
-    # Standalone copies of ScriptFormatter.print_header/print_step
-    # (autobot-backend/utils/script_utils.py) — this script must not
-    # import backend modules (#11759).
+    # Local copy of ScriptFormatter.print_header (autobot-backend/utils/script_utils.py);
+    # print_step is the shared autobot_shared.script_output one (#22560). This script
+    # must not import backend modules (#11759); autobot_shared is not one.
     def print_header(self, title: str, width: int = 60):
         """Print formatted header."""
         print(f"\n{'=' * width}")  # noqa: print  # canonical: ignore py-print-smoke
