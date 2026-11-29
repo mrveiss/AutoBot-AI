@@ -106,6 +106,10 @@ class AdapterBase(ABC):
         self.config = config or AdapterConfig(adapter_type=adapter_type)
         self._session_codec: SessionCodec | None = None
 
+    def _explicit_key(self):
+        """Explicitly configured API key, if any."""
+        return self.config.settings.get("api_key")
+
     @abstractmethod
     async def execute(self, request: LLMRequest) -> LLMResponse:
         """Execute an LLM call with full context."""
