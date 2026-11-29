@@ -35,4 +35,4 @@ class VaultBoundIntegrationConfig(IntegrationConfig):
         env_var = super().__getattribute__("extra").get(_TOKEN_ENV_KEY)
         if not env_var:
             return value
-        return resolve_vault_bound(env_var, "", value or "") or None
+        return resolve_vault_bound(env_var, "", value or "", explicit_wins=False) or None

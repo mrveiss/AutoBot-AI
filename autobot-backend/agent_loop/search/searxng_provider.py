@@ -27,7 +27,7 @@ from agent_loop.search.base import (
     WebSearchProvider,
 )
 from autobot_shared.http_client import get_http_client
-from services.vault_bound_key import LazyProviderKey
+from services.vault_bound_key import VaultBoundKey
 
 logger = logging.getLogger(__name__)
 
@@ -48,9 +48,9 @@ class SearXNGSearchProvider(WebSearchProvider):
     provider_name = "searxng"
 
     # Re-resolved from the vault on every read, so a /secrets rotation applies at once (#22628).
-    basic_auth_user = LazyProviderKey("SEARXNG_BASIC_AUTH_USER", "searxng_basic_auth_user")
-    basic_auth_pass = LazyProviderKey("SEARXNG_BASIC_AUTH_PASS", "searxng_basic_auth_pass")
-    token = LazyProviderKey("SEARXNG_TOKEN", "searxng_token")
+    basic_auth_user = VaultBoundKey("SEARXNG_BASIC_AUTH_USER", "searxng_basic_auth_user", explicit_wins=False)
+    basic_auth_pass = VaultBoundKey("SEARXNG_BASIC_AUTH_PASS", "searxng_basic_auth_pass", explicit_wins=False)
+    token = VaultBoundKey("SEARXNG_TOKEN", "searxng_token", explicit_wins=False)
 
     def __init__(self, settings: Optional[Dict[str, Any]] = None) -> None:
         """Init from settings: ``instance_url`` (required), optional auth."""

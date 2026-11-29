@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from autobot_shared.ssot_config import config
 from llm_shared.types import ProviderType
-from services.provider_key_vault import resolve_provider_key
+from services.vault_bound_key import resolve_llm_api_key
 
 from .openai_compatible import OpenAICompatibleProvider
 from .rotating_client import KeyRotatingClientMixin
@@ -58,16 +58,18 @@ class NousPortalProvider(KeyRotatingClientMixin, OpenAICompatibleProvider):
     missing_key_error = "Nous API key not found. Set HF_TOKEN or provide api_key in settings."
 
     def _resolve_api_key(self) -> str | None:
-        """Vault first on every call (#22628): NOUS_API_KEY, HF_TOKEN, HUGGINGFACE_API_TOKEN, then settings.
+        """Explicit ``api_key``, then vault NOUS_API_KEY, HF_TOKEN, HUGGINGFACE_API_TOKEN, on every call (#22628).
 
-        The order matches the registration order (NOUS_API_KEY > HF_TOKEN > HUGGINGFACE_API_TOKEN, #15268).
+        The vault order matches the registration order (#15268). A caller ``base_url`` or run-scoped
+        credentials close the vault fallback, so the system key is never sent to their endpoint.
         """
-        return (
-            resolve_provider_key("NOUS_API_KEY", config.nous_api_key)
+        from services.provider_key_vault import resolve_provider_key
+
+        return resolve_llm_api_key(
+            self.settings,
+            lambda: resolve_provider_key("NOUS_API_KEY", config.nous_api_key)
             or resolve_provider_key("HF_TOKEN", config.hf_token)
-            or resolve_provider_key("HUGGINGFACE_API_TOKEN", config.huggingface_api_token)
-            or self._get_setting("api_key")
-            or None
+            or resolve_provider_key("HUGGINGFACE_API_TOKEN", config.huggingface_api_token),
         )
 
     def _resolve_base_url(self) -> str:

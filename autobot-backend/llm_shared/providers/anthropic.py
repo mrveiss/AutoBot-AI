@@ -101,6 +101,7 @@ from llm_shared.models import LLMRequest, LLMResponse, ToolCall
 from llm_shared.structured_output import StructuredOutputMode, apply_anthropic_output_config
 from llm_shared.types import ProviderType
 from services.provider_key_vault import resolve_provider_key
+from services.vault_bound_key import resolve_llm_api_key
 
 from ..base_provider import BaseProvider
 from .anthropic_format import split_system_and_chat
@@ -117,6 +118,7 @@ from .anthropic_request import (  # noqa: F401
 )
 from .cache_utils import sorted_for_cache
 from .message_formatting import anthropic_tool_schemas
+from .rotating_client import retire_client
 
 logger = get_logger(__name__)
 
@@ -268,12 +270,9 @@ class AnthropicProvider(BaseProvider):
         self._oauth_client = None  # #19241: base client for signed-in tokens
 
     def _resolve_api_key(self) -> str | None:
-        """Vault first, resolved on every call so a /secrets rotation applies without a restart (#22628).
-
-        An explicit ``api_key`` in settings is only the fallback behind the vault, never ahead of it.
-        """
-        return (
-            resolve_provider_key("ANTHROPIC_API_KEY", self._get_setting("api_key") or config.anthropic_api_key) or None
+        """Explicit ``api_key`` first, else the vault resolved on every call so a rotation applies (#22628)."""
+        return resolve_llm_api_key(
+            self.settings, lambda: resolve_provider_key("ANTHROPIC_API_KEY", config.anthropic_api_key)
         )
 
     def _ensure_client(self):
@@ -285,6 +284,7 @@ class AnthropicProvider(BaseProvider):
             raise ValueError(
                 "Anthropic API key not configured. " "Set ANTHROPIC_API_KEY or provide api_key in provider settings."
             )
+        retire_client(self._client)
         self._client_key = api_key
         self._client = self._new_client(api_key=api_key)
         return self._client

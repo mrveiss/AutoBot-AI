@@ -125,9 +125,9 @@ def _register_api_key_providers(registry: "ProviderRegistry", fallback: List[str
     def _mistral():  # Issue #10549
         return resolve_provider_key("MISTRAL_API_KEY", config.mistral_api_key)
 
-    def _mistral_provider(k: str):
-        base_url, model = config.mistral_api_base_url or None, hosted_default_model("mistral")
-        return MistralProvider(settings={"api_key": k, "base_url": base_url, "default_model": model})
+    def _mistral_provider(_k: str):
+        # no api_key/base_url: the provider reads the vault on use and the base URL from config (#22628)
+        return MistralProvider(settings={"default_model": hosted_default_model("mistral")})
 
     _register_keyed(
         registry, fallback, "OPENAI_API_KEY", _openai, lambda k: OpenAIProvider(settings={"api_key": k}), "openai"
@@ -137,10 +137,10 @@ def _register_api_key_providers(registry: "ProviderRegistry", fallback: List[str
         fallback,
         "ANTHROPIC_API_KEY",
         _anthropic,
-        lambda k: AnthropicProvider(settings={"api_key": k}),
+        lambda _k: AnthropicProvider(settings={}),
         "anthropic",
     )
-    _register_keyed(registry, fallback, "GROQ_API_KEY", _groq, lambda k: GroqProvider(settings={"api_key": k}))
+    _register_keyed(registry, fallback, "GROQ_API_KEY", _groq, lambda _k: GroqProvider(settings={}))
     _register_keyed(registry, fallback, "MISTRAL_API_KEY", _mistral, _mistral_provider)
     return _register_huggingface(registry, fallback)
 
@@ -191,8 +191,8 @@ def _register_openai_compatible(registry: "ProviderRegistry", fallback: List[str
         logger.debug("CUSTOM_OPENAI_BASE_URL not set — custom OpenAI provider not registered")
 
     # OpenRouter — Issue #4341; construction errors stay debug-logged as before.
-    def _openrouter(key: str):
-        return OpenRouterProvider(settings={"api_key": key, "default_model": hosted_default_model("openrouter")})
+    def _openrouter(_key: str):  # no api_key: the provider reads the vault on use (#22628)
+        return OpenRouterProvider(settings={"default_model": hosted_default_model("openrouter")})
 
     def _openrouter_key():
         return resolve_provider_key("OPENROUTER_API_KEY", config.openrouter_api_key)
@@ -216,7 +216,6 @@ def _register_hosted_inference(registry: "ProviderRegistry", fallback: List[str]
         try:
             nous_provider = NousPortalProvider(
                 settings={
-                    "api_key": nous_key,
                     "default_model": config.misc.nous_default_model or NOUS_HERMES2_MIXTRAL_DPO,
                 }
             )

@@ -78,16 +78,17 @@ class TildeProvider(SpeechProvider):
         Returns:
             List of transcript segments
         """
-        if not self.api_key and self._refusal:
+        api_key = self.api_key  # read once: a mid-call rotation must not split one request across keys
+        if not api_key and self._refusal:
             raise ProviderUnavailable(f"Tilde: {self._refusal}")
-        if not self.api_key:
+        if not api_key:
             raise ProviderUnavailable("Tilde: TILDE_API_KEY not configured")
         if not os.path.exists(audio_path):
             raise ProviderFailed("Tilde: audio file not found")
         with failures_as_provider_failed(self.provider_name):
             with open(audio_path, "rb") as f:
                 audio_data = f.read()
-            segments = await self._call_tilde_api(audio_data, audio_path)
+            segments = await self._call_tilde_api(audio_data, audio_path, api_key)
         logger.info("Tilde transcription completed: %d segments", len(segments))
         return segments
 
@@ -95,12 +96,13 @@ class TildeProvider(SpeechProvider):
         """Tilde can run only with an API key."""
         return bool(self.api_key)
 
-    async def _call_tilde_api(self, audio_data: bytes, audio_path: str) -> List[TranscriptSegment]:
+    async def _call_tilde_api(self, audio_data: bytes, audio_path: str, api_key: str) -> List[TranscriptSegment]:
         """Call Tilde ASR API.
 
         Args:
             audio_data: Audio file bytes
             audio_path: Original file path (for filename)
+            api_key: The key read once for this transcription
 
         Returns:
             List of transcript segments
@@ -113,7 +115,7 @@ class TildeProvider(SpeechProvider):
         form.add_field("segments", "true")
 
         headers = {
-            "Authorization": f"Bearer {self.api_key}",
+            "Authorization": f"Bearer {api_key}",
         }
 
         timeout = aiohttp.ClientTimeout(total=300)  # 5 minute timeout

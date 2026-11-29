@@ -24,7 +24,7 @@ from agent_loop.search.base import (
     WebSearchProvider,
 )
 from autobot_shared.http_client import get_http_client
-from services.vault_bound_key import LazyProviderKey
+from services.vault_bound_key import VaultBoundKey
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +39,7 @@ class BraveSearchProvider(WebSearchProvider):
     provider_name = "brave"
 
     # Re-resolved from the vault on every read, so a /secrets rotation applies at once (#22628).
-    api_key = LazyProviderKey("BRAVE_SEARCH_API_KEY", "brave_search_api_key")
+    api_key = VaultBoundKey("BRAVE_SEARCH_API_KEY", "brave_search_api_key", explicit_wins=False)
 
     def __init__(self, settings: Optional[Dict[str, Any]] = None) -> None:
         """Init from settings: ``api_key`` (required, from secrets/config)."""

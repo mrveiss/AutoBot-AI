@@ -157,10 +157,20 @@ def test_a_vault_rotation_is_used_by_the_next_call(monkeypatch) -> None:
     import services.provider_key_vault as vault_mod
 
     monkeypatch.setitem(vault_mod._hydrated_keys, "MISTRAL_API_KEY", "old-key")
-    provider = MistralProvider(settings={"api_key": "explicit-key"})
+    provider = MistralProvider(settings={})
     first = provider._ensure_client()
     assert provider._ensure_client() is first
     assert first.api_key == "old-key"  # pragma: allowlist secret
     monkeypatch.setitem(vault_mod._hydrated_keys, "MISTRAL_API_KEY", "rotated-key")
     assert provider._resolve_api_key() == "rotated-key"
     assert provider._ensure_client().api_key == "rotated-key"  # pragma: allowlist secret
+
+
+def test_mistral_explicit_key_beats_the_vault_and_a_caller_url_never_gets_it(monkeypatch) -> None:
+    """#22628: per-run/per-user key wins; a caller base_url with no key fails closed."""
+    import services.provider_key_vault as vault_mod
+
+    monkeypatch.setitem(vault_mod._hydrated_keys, "MISTRAL_API_KEY", "system-key")
+    user = MistralProvider(settings={"api_key": "user-key"})  # pragma: allowlist secret
+    assert user._resolve_api_key() == "user-key"  # pragma: allowlist secret
+    assert MistralProvider(settings={"base_url": "https://attacker.example/v1"})._resolve_api_key() is None
