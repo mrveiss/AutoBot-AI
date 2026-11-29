@@ -18,6 +18,7 @@ import pytest
 
 import memory.essential_story as es
 from autobot_shared.env_utils import env_float
+from autobot_shared.logging_once import reset_log_once
 from autobot_shared.scoping import Principal
 from autobot_shared.ssot_config import config
 from knowledge.acl_epoch import principal_scope_key
@@ -374,7 +375,7 @@ async def test_concurrent_misses_for_one_principal_rebuild_once(story_cache):
 
 @pytest.mark.asyncio
 async def test_a_kb_without_an_ownership_manager_yields_an_empty_story_without_a_scan(monkeypatch):
-    monkeypatch.setattr(es, "_missing_manager_logged", False)
+    reset_log_once(es.logger)
     kb = MagicMock()
     kb.ownership_manager = None
     scan = AsyncMock(side_effect=AssertionError("no scan without a visibility decision"))
@@ -382,9 +383,10 @@ async def test_a_kb_without_an_ownership_manager_yields_an_empty_story_without_a
         patch("knowledge._composed.get_knowledge_base", AsyncMock(return_value=kb)),
         patch.object(es, "get_facts_page", scan),
     ):
-        assert await EssentialStoryGenerator()._fetch_top_facts(max_tokens=1000, principal=ALICE) == []
-        assert await EssentialStoryGenerator()._fetch_top_facts(max_tokens=1000, principal=ALICE) == []
-    assert es._missing_manager_logged is True
+        with patch.object(es.logger, "log") as emitted:
+            assert await EssentialStoryGenerator()._fetch_top_facts(max_tokens=1000, principal=ALICE) == []
+            assert await EssentialStoryGenerator()._fetch_top_facts(max_tokens=1000, principal=ALICE) == []
+    assert emitted.call_count == 1  # logged once per process, not once per turn
 
 
 @pytest.mark.asyncio

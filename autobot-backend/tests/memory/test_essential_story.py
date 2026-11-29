@@ -285,7 +285,9 @@ class TestFetchTopFacts:
     @pytest.mark.asyncio
     async def test_scan_covers_every_page_not_a_pre_cut_sample(self):
         """#18073 (was #3808): ranking sees all 250 facts across 5 pages, not the first 200 scanned."""
-        facts = list(reversed(_make_facts(250, quality_step=0.001)))  # the best fact is on the LAST page
+        facts = list(
+            reversed(_make_facts(250, quality_step=0.01))
+        )  # the best fact is on the LAST page; scores stay distinct after round(.., 2)
         top = max(facts, key=lambda f: f["metadata"]["quality_score"])
         mock_kb = AsyncMock()
         mock_kb.facts = facts

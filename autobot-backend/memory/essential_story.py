@@ -11,6 +11,7 @@ has persistent top-memories without requiring a RAG retrieval round-trip.
 
 import asyncio
 import contextlib
+import logging
 import math
 from datetime import datetime, timezone
 from pathlib import Path
@@ -20,6 +21,7 @@ import yaml
 
 from autobot_shared.env_utils import env_flag, env_float, env_int_clamped
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.logging_once import log_once
 from autobot_shared.token_count import estimate_fast
 from constants.threshold_constants import CategoryDefaults
 from constants.ttl_constants import TTL_5_MINUTES
@@ -29,7 +31,6 @@ from knowledge.fact_stream import get_facts_page
 from knowledge.search_filters import (
     KbPrincipal,
     filter_for_principal,
-    filter_search_results_by_permission,
     require_kb_principal,
 )
 
@@ -58,9 +59,6 @@ _STORY_CACHE_KEY = "autobot:essential_story:story:{model_name}:{scope}"
 # Rebuilds in flight, by cache key: concurrent misses of one (model, principal, epoch) share ONE rebuild
 # (the shielded in-flight task pattern of ``knowledge/fact_aggregate.fact_rows``).
 _INFLIGHT: Dict[str, "asyncio.Future[str]"] = {}
-
-# The missing-ownership_manager condition is logged once per process, not once per turn.
-_missing_manager_logged = False
 
 # A2 (#12553): usage-aware reinforcement. The always-loaded facts are ranked by
 # an effective score that boosts a fact's static ``quality_score`` by how often
@@ -153,28 +151,20 @@ def _effective_score(fact: Dict[str, Any], now: datetime, max_access: int = 0) -
     return _slim_score(_slim(fact), now, max_access)
 
 
-async def _eligible_page(page: List[Dict[str, Any]], principal: KbPrincipal, kb: Any) -> List[Dict[str, Any]]:
-    """The facts of *page* that *principal* may rank, filtered BEFORE any ranking (#18073).
+async def _scan_pages(kb: Any, principal: KbPrincipal):
+    """Yield every page of the store, reduced to the facts *principal* may rank (quarantine dropped store-side).
 
-    ``SYSTEM_SCOPE`` and ordinary principals go through :func:`filter_for_principal`, the one visibility
-    filter shared with RAG and chat grounding (#16664). A superadmin's root read (#19860, owner decision:
-    ``search_filters.filter_for_principal``) is audited ONCE over the final selection, not per page, so
-    here it is the same admin visibility, unaudited.
+    Everyone but a superadmin is filtered BEFORE any ranking through :func:`filter_for_principal`, the one
+    visibility filter shared with RAG and chat grounding (#16664). A superadmin's page is the root view (#19860,
+    owner decision): ranking over it needs no per-page audit, because ranking surfaces nothing; the facts that ARE
+    surfaced go through ``filter_for_principal`` (audited ``root_view``) ONCE per generation, in ``_fetch_top_facts``.
     """
     manager = getattr(kb, "ownership_manager", None)
-    if getattr(principal, "is_superadmin", False):
-        return await filter_search_results_by_permission(
-            page, principal.user_id, principal.company_id, [], ownership_manager=manager, is_admin=True
-        )
-    return await filter_for_principal(page, principal, manager)
-
-
-async def _scan_pages(kb: Any, principal: KbPrincipal):
-    """Yield every page of the store, reduced to the facts *principal* may rank (quarantine dropped store-side)."""
+    root = getattr(principal, "is_superadmin", False)
     cursor = 0
     while True:
         cursor, page = await get_facts_page(kb, cursor, _SCAN_PAGE_SIZE)
-        yield await _eligible_page(page, principal, kb)
+        yield page if root else await filter_for_principal(page, principal, manager)
         if cursor == 0:
             return
 
@@ -220,10 +210,12 @@ def _select_within_budget(ranked: List[Dict[str, Any]], max_tokens: int, count_t
 
 def _log_missing_manager_once() -> None:
     """Warn, once per process, that the KB has no ownership_manager so every story is empty."""
-    global _missing_manager_logged
-    if not _missing_manager_logged:
-        _missing_manager_logged = True
-        logger.warning("essential_story: the knowledge base has no ownership_manager; stories are empty")
+    log_once(
+        logger,
+        logging.WARNING,
+        "missing_ownership_manager",
+        "essential_story: the knowledge base has no ownership_manager; stories are empty",
+    )
 
 
 async def _record_access(kb: Any, selected: List[Dict[str, Any]]) -> None:
