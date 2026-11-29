@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""A repeated pause keeps the first pause (#21056).
+"""A repeated pause keeps the first pause (#21056); sprint pause counts and the resume race (#21238).
 
 The fake session applies the UPDATEs ``ControlsService`` issues to one in-memory agent row, so
 the sequence operator pause -> system pause -> resume is observable end to end.
@@ -227,3 +227,55 @@ async def test_auto_pause_of_a_terminated_agent_returns_false_and_writes_nothing
     log.record.assert_not_awaited()
     redis.set.assert_not_awaited()
     assert await svc.auto_pause_agent(_AgentSession("available"), "co", "ag", "quota") is True
+
+
+async def test_pause_sprint_counts_only_the_agents_it_paused(redis):
+    """#21238: one terminated agent in a sprint of three -> agents_paused == 2, in the result and the activity row."""
+    log = _log()
+    svc = ControlsService(activity_log=log)
+
+    async def pause(session, company_id, agent_id, *args, **kwargs):
+        if agent_id == "ag-2":
+            raise AgentNotPausableError(agent_id, "terminated")
+        return {"agent_id": agent_id}
+
+    with (
+        patch.object(svc, "_get_sprint", AsyncMock(return_value={"id": "sp"})),
+        patch.object(svc, "_agents_in_sprint", AsyncMock(return_value=["ag-1", "ag-2", "ag-3"])),
+        patch.object(svc, "pause_agent", AsyncMock(side_effect=pause)),
+    ):
+        result = await svc.pause_sprint(_AgentSession(), "co", "sp", "user-2")
+
+    assert result["agents_paused"] == 2
+    assert result["agents_skipped"] == ["ag-2"]
+    sprint_rows = [c.kwargs for c in log.record.await_args_list if c.kwargs["entity_type"] == "sprint"]
+    assert sprint_rows[0]["after"]["agents_paused"] == 2
+    assert sprint_rows[0]["after"]["agents_skipped"] == ["ag-2"]
+
+
+class _ResumeRaceSession(_AgentSession):
+    """The first pause UPDATE matches no row (the agent was paused); a resume then commits before the re-read."""
+
+    def __init__(self):
+        super().__init__("paused")
+        self.raced = False
+
+    async def execute(self, statement, params=None, **kw):
+        result = await super().execute(statement, params)
+        if not self.raced and "pause_reason = :reason" in str(statement):
+            self.raced = True
+            self.agent.update(status="available", pause_reason=None, pre_pause_status=None)
+        return result
+
+
+async def test_resume_racing_the_reread_retries_the_pause_instead_of_a_409(redis):
+    """#21238: a pausable re-read retries the conditional UPDATE once; the agent ends paused."""
+    session, log = _ResumeRaceSession(), _log()
+
+    result = await ControlsService(activity_log=log).pause_agent(session, "co", "ag", "user-1", reason="hold")
+
+    assert result["status"] == "paused" and "already_paused" not in result
+    assert session.agent["status"] == "paused" and session.agent["pre_pause_status"] == "available"
+    assert len(session.updates) == 2
+    assert log.record.await_args.kwargs["event_type"] == ActivityEventType.CONTROL_AGENT_PAUSED
+    redis.set.assert_awaited_once()
