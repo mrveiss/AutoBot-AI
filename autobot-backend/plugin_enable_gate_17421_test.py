@@ -317,3 +317,23 @@ async def test_a_stray_under_the_core_root_is_not_bundled(store, audit, plugin_r
     assert manager.get_gated_plugins() == ["gate_stray"]
     assert "gate_stray" not in sys.modules
     await manager.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_admit_reads_the_shipped_lists_once_not_per_plugin(store, audit, plugin_root, monkeypatch):
+    """#21962: the shipped lists are read once per admit, off the event loop, however many plugins."""
+    base, names = plugin_root
+    core = base / "core-plugins"
+    core.mkdir()
+    monkeypatch.syspath_prepend(str(core))
+    for name in ("gate_a", "gate_b", "gate_c"):
+        _add_plugin(core, names, name)
+    _ship(base, ["gate_a", "gate_b", "gate_c"])
+    reads = []
+    real = peg.shipped_names_by_root
+    monkeypatch.setattr(peg, "shipped_names_by_root", lambda roots: reads.append(1) or real(roots))
+    manager = PluginManager([core], enable_gate=peg.DatabaseEnableGate(store, core_roots=[core]))
+    await manager.startup()
+    assert await store.enabled_names() == {"gate_a", "gate_b", "gate_c"}
+    assert len(reads) == 1
+    await manager.shutdown()

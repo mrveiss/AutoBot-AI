@@ -68,11 +68,35 @@ def test_core_names_come_from_the_shipped_manifest_and_fail_closed(tmp_path) -> 
     (core / "shipped").mkdir(parents=True)
     (core / "stray").mkdir()
     assert plugin_paths.shipped_core_names(core) == frozenset()
-    assert not plugin_paths.is_shipped_core(core / "shipped", [core])
+    assert not plugin_paths.is_shipped_core(core / "shipped", plugin_paths.shipped_names_by_root([core]))
     (tmp_path / "plugins" / plugin_paths.CORE_MANIFEST_NAME).write_text('["shipped"]', encoding="utf-8")
-    assert plugin_paths.is_shipped_core(core / "shipped", [core])
-    assert not plugin_paths.is_shipped_core(core / "stray", [core])
-    assert not plugin_paths.is_shipped_core(tmp_path / "elsewhere", [core])
+    shipped = plugin_paths.shipped_names_by_root([core])
+    assert plugin_paths.is_shipped_core(core / "shipped", shipped)
+    assert not plugin_paths.is_shipped_core(core / "stray", shipped)
+    assert not plugin_paths.is_shipped_core(tmp_path / "elsewhere", shipped)
+
+
+def test_a_missing_manifest_warns_once_per_root_per_read(tmp_path, caplog) -> None:
+    """#21962: one warning per root however many plugins are checked, and the list is read once."""
+    core = tmp_path / "plugins" / "core-plugins"
+    core.mkdir(parents=True)
+    with caplog.at_level("WARNING", logger=plugin_paths.logger.name):
+        shipped = plugin_paths.shipped_names_by_root([core, core])
+        assert not any(plugin_paths.is_shipped_core(core / f"p{i}", shipped) for i in range(3))
+    assert len([r for r in caplog.records if "manifest" in r.getMessage()]) == 1
+
+
+def test_an_unreadable_checkout_core_dir_fails_closed(monkeypatch, caplog) -> None:
+    """#21962: an OSError listing the checkout core directory yields an empty set and a warning."""
+    root = plugin_paths.trusted_plugin_roots()[1]
+
+    def refuse(self):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(Path, "iterdir", refuse)
+    with caplog.at_level("WARNING", logger=plugin_paths.logger.name):
+        assert plugin_paths.shipped_core_names(root) == frozenset()
+    assert any("unreadable" in r.getMessage() for r in caplog.records)
 
 
 def test_the_checkout_core_root_is_its_own_list() -> None:

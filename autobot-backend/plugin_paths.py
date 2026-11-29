@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Mapping
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
@@ -65,24 +65,38 @@ def shipped_core_names(root: Path) -> frozenset[str]:
     """Plugin directory names that ship as core under *root* (#21962).
 
     This checkout's own ``plugins/core-plugins`` is the source the manifest is generated from, so its
-    directories are the list. Any other core root takes only what its shipped manifest names.
+    directories are the list. Any other core root takes only what its shipped manifest names. An
+    unreadable checkout directory fails closed with an empty set.
     """
-    if root.resolve() == (_CHECKOUT_PLUGINS / _CORE).resolve():
+    if root.resolve() != (_CHECKOUT_PLUGINS / _CORE).resolve():
+        return _manifest_names(root)
+    try:
         return frozenset(p.name for p in root.iterdir() if p.is_dir() and p.name != "__pycache__")
-    return _manifest_names(root)
+    except OSError as exc:
+        logger.warning("Core plugins directory %s is unreadable (%s): no plugin under it is bundled", root, exc)
+        return frozenset()
 
 
-def is_shipped_core(location: Path, roots: Iterable[Path]) -> bool:
-    """True when *location* (symlinks followed) is a directory shipped under one of the core *roots*.
+def shipped_names_by_root(roots: Iterable[Path]) -> dict[Path, frozenset[str]]:
+    """Read each core root's shipped list once, keyed by the resolved root (blocking I/O: call off the loop).
 
-    A directory under a core root that the manifest does not list is a stray, not bundled (#21962).
+    One read and at most one warning per root per call; the caller holds the result for one admit (#21962).
+    """
+    resolved = {root.resolve(): root for root in roots}
+    return {key: shipped_core_names(root) for key, root in resolved.items()}
+
+
+def is_shipped_core(location: Path, shipped: Mapping[Path, frozenset[str]]) -> bool:
+    """True when *location* (symlinks followed) is a directory *shipped* names under its core root.
+
+    A directory under a core root that the list does not name is a stray, not bundled (#21962).
     """
     resolved = location.resolve()
-    for root in roots:
+    for root, names in shipped.items():
         try:
-            top = resolved.relative_to(root.resolve()).parts[:1]
+            top = resolved.relative_to(root).parts[:1]
         except ValueError:
             continue
-        if top and top[0] in shipped_core_names(root):
+        if top and top[0] in names:
             return True
     return False

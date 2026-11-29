@@ -39,7 +39,7 @@ from plugin_enable_state import (
     clear_disabled_in_this_process,
     disabled_in_this_process,
 )
-from plugin_paths import is_shipped_core, plugin_search_dirs, trusted_plugin_roots
+from plugin_paths import is_shipped_core, plugin_search_dirs, shipped_names_by_root, trusted_plugin_roots
 from plugin_previous_start import previous_start
 from services.audit.taxonomy import AuditAction
 from services.provider_key_vault import plugin_credential_resolvers
@@ -153,7 +153,8 @@ class DatabaseEnableGate:
     async def admit(self, manifests: List[PluginManifest], locations: Mapping[str, Path]) -> List[PluginManifest]:
         clear_disabled_in_this_process()  # the table read below is the truth at boot start
         roots = self._core_roots if self._core_roots is not None else trusted_plugin_roots()
-        bundled = [m for m in manifests if m.name in locations and is_shipped_core(locations[m.name], roots)]
+        shipped = await asyncio.to_thread(shipped_names_by_root, roots)  # once per admit
+        bundled = [m for m in manifests if m.name in locations and is_shipped_core(locations[m.name], shipped)]
         log_strays(manifests, bundled, locations, roots)
         if not manifests:
             logger.warning(
