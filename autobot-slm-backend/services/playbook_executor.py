@@ -1001,12 +1001,8 @@ class PlaybookExecutor:
         }
 
     async def _kill_process_group(self, process: asyncio.subprocess.Process) -> None:
-        """SIGTERM then SIGKILL the whole process group of a timed-out run (#14524).
-
-        One implementation, autobot_shared.subprocess_reap.kill_and_reap (#19475, #20924); the grace is read from this
-        module at call time so the timeout tests can shorten it.
-        """
-        await kill_and_reap(
+        """SIGTERM then SIGKILL the whole process group of a timed-out run via kill_and_reap (#14524, #20924)."""
+        await kill_and_reap(  # the grace is read at call time so tests can shorten it
             process, process_group=True, terminate_first=True, bounded=True, grace=PLAYBOOK_KILL_GRACE_S
         )
 

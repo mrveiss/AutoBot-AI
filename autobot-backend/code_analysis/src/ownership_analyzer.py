@@ -724,10 +724,7 @@ class OwnershipAnalyzer:
                         area=do.directory_path,
                         gap_type="ownership_concentration",
                         risk_level="high",
-                        description=(
-                            f"{do.primary_owner} owns {do.ownership_percentage}% of "
-                            f"{do.directory_path} ({do.total_lines} lines)"
-                        ),
+                        description=f"{do.primary_owner} owns {do.ownership_percentage}% of {do.directory_path} ({do.total_lines} lines)",
                         recommendation="Distribute ownership by having others contribute or review code",
                         affected_lines=do.total_lines,
                     )

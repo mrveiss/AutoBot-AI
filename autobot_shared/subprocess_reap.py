@@ -96,3 +96,19 @@ async def kill_and_reap(
     await _reap(process, bounded, grace)
     if terminate_first and process_group and not await wait_for_process_group_death(process.pid, grace):
         logger.error("Process group %d survived SIGKILL after %.1fs grace (#14524)", process.pid, grace)
+
+
+async def kill_reap_and_drain(process: asyncio.subprocess.Process) -> None:
+    """Kill a timed-out child and reap it without hanging on a descendant that holds its pipes (#20924).
+
+    The pipes are drained while the kill is reaped: a descendant blocked writing to an unread pipe
+    would otherwise keep ``wait()`` pending. Both waits are bounded, so the caller always returns.
+    """
+    drain = asyncio.ensure_future(process.communicate())
+    try:
+        await kill_and_reap(process, bounded=True)
+        await asyncio.wait({drain}, timeout=GRACE_SECONDS)
+    finally:
+        drain.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await drain

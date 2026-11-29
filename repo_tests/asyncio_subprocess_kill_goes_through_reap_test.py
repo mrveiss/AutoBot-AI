@@ -62,43 +62,235 @@ _CANON = "the canonical implementation itself"
 #: Calls checked against their code and found not to be an asyncio timeout kill: (file, function, line, count, why).
 #: The count is exact, so a new identical call in the same function is a new hit, not a covered one.
 _ALLOWED_ROWS = (
-    ("autobot-backend/agents/interactive_terminal_agent.py", "InteractiveTerminalAgent.handle_send_signal", "await self.send_signal(signal_type)", 1, _OWN_METHOD),
-    ("autobot-backend/agents/interactive_terminal_agent.py", "InteractiveTerminalAgent.send_signal", "self.process.kill()", 1, _USER_SIGNAL),
-    ("autobot-backend/agents/interactive_terminal_agent.py", "InteractiveTerminalAgent.send_signal", "self.process.send_signal(signal_num)", 1, _USER_SIGNAL),
-    ("autobot-backend/agents/system_command_agent.py", "SystemCommandAgent.send_signal_to_session", "await terminal.send_signal(signal_type)", 1, _OWN_METHOD),
-    ("autobot-backend/api/terminal.py", "send_terminal_signal", "success = await session_manager.send_signal(session_id, signal_map[signal_name])", 1, _USER_SIGNAL),
-    ("autobot-backend/api/terminal_handlers.py", "TerminalWebSocket._send_signal_to_pty", "success = self.pty_process.send_signal(sig)", 1, _PTY),
-    ("autobot-backend/api/terminal_handlers.py", "TerminalManager.send_signal", "success = terminal.pty_process.send_signal(sig)", 1, _PTY),
-    ("autobot-backend/desktop_streaming_manager.py", "_terminate_process_safely", "process.terminate()", 1, _SYNC + " (the module also holds an asyncio child: it must not be added here)"),
+    (
+        "autobot-backend/agents/interactive_terminal_agent.py",
+        "InteractiveTerminalAgent.handle_send_signal",
+        "await self.send_signal(signal_type)",
+        1,
+        _OWN_METHOD,
+    ),
+    (
+        "autobot-backend/agents/interactive_terminal_agent.py",
+        "InteractiveTerminalAgent.send_signal",
+        "self.process.kill()",
+        1,
+        _USER_SIGNAL,
+    ),
+    (
+        "autobot-backend/agents/interactive_terminal_agent.py",
+        "InteractiveTerminalAgent.send_signal",
+        "self.process.send_signal(signal_num)",
+        1,
+        _USER_SIGNAL,
+    ),
+    (
+        "autobot-backend/agents/system_command_agent.py",
+        "SystemCommandAgent.send_signal_to_session",
+        "await terminal.send_signal(signal_type)",
+        1,
+        _OWN_METHOD,
+    ),
+    (
+        "autobot-backend/api/terminal.py",
+        "send_terminal_signal",
+        "success = await session_manager.send_signal(session_id, signal_map[signal_name])",
+        1,
+        _USER_SIGNAL,
+    ),
+    (
+        "autobot-backend/api/terminal_handlers.py",
+        "TerminalWebSocket._send_signal_to_pty",
+        "success = self.pty_process.send_signal(sig)",
+        1,
+        _PTY,
+    ),
+    (
+        "autobot-backend/api/terminal_handlers.py",
+        "TerminalManager.send_signal",
+        "success = terminal.pty_process.send_signal(sig)",
+        1,
+        _PTY,
+    ),
+    (
+        "autobot-backend/desktop_streaming_manager.py",
+        "_terminate_process_safely",
+        "process.terminate()",
+        1,
+        _SYNC + " (the module also holds an asyncio child: it must not be added here)",
+    ),
     ("autobot-backend/desktop_streaming_manager.py", "_terminate_process_safely", "process.kill()", 1, _SYNC),
-    ("autobot-backend/gui_controller.py", "GUIController.stop_virtual_display", "self.xvfb_process.terminate()", 1, _SYNC),
-    ("autobot-backend/intelligence/streaming_executor.py", "StreamingCommandExecutor.kill_all_processes", "process_info.process.terminate()", 1, "synchronous shutdown sweep; no await available"),
-    ("autobot-backend/llc/adapters/subprocess_support.py", "probe_pid", "os.kill(pid, 0)", 1, "signal 0 existence probe, nothing is sent"),
-    ("autobot-backend/llc/adapters/subprocess_support.py", "terminate_pid", "os.kill(pid, 0)", 1, "signal 0 existence probe, nothing is sent"),
-    ("autobot-backend/llc/adapters/subprocess_support.py", "_signal_target", "os.killpg(pgid, sig)", 1, "signals a detached adapter by recorded pid, not an awaited child"),
-    ("autobot-backend/llc/adapters/subprocess_support.py", "_signal_target", "os.kill(pid, sig)", 1, "signals a detached adapter by recorded pid, not an awaited child"),
-    ("autobot-backend/secure_sandbox_executor.py", "SecureSandboxExecutor._execute_container_with_timeout", "container.kill()", 1, _DOCKER),
-    ("autobot-backend/services/autoresearch/runner.py", "ExperimentRunner.cancel", "self._current_process.kill()", 1, "user cancel(); the running experiment owns the reap"),
-    ("autobot-backend/services/docker_task_workspace.py", "TaskWorkspaceManager._stop_container_sync", "container.kill()", 1, _DOCKER),
-    ("autobot-backend/services/execution/docker_backend.py", "DockerBackend._execute_cold", "container.kill()", 1, _DOCKER),
+    (
+        "autobot-backend/gui_controller.py",
+        "GUIController.stop_virtual_display",
+        "self.xvfb_process.terminate()",
+        1,
+        _SYNC,
+    ),
+    (
+        "autobot-backend/intelligence/streaming_executor.py",
+        "StreamingCommandExecutor.kill_all_processes",
+        "process_info.process.terminate()",
+        1,
+        "synchronous shutdown sweep; no await available",
+    ),
+    (
+        "autobot-backend/llc/adapters/subprocess_support.py",
+        "probe_pid",
+        "os.kill(pid, 0)",
+        1,
+        "signal 0 existence probe, nothing is sent",
+    ),
+    (
+        "autobot-backend/llc/adapters/subprocess_support.py",
+        "terminate_pid",
+        "os.kill(pid, 0)",
+        1,
+        "signal 0 existence probe, nothing is sent",
+    ),
+    (
+        "autobot-backend/llc/adapters/subprocess_support.py",
+        "_signal_target",
+        "os.killpg(pgid, sig)",
+        1,
+        "signals a detached adapter by recorded pid, not an awaited child",
+    ),
+    (
+        "autobot-backend/llc/adapters/subprocess_support.py",
+        "_signal_target",
+        "os.kill(pid, sig)",
+        1,
+        "signals a detached adapter by recorded pid, not an awaited child",
+    ),
+    (
+        "autobot-backend/secure_sandbox_executor.py",
+        "SecureSandboxExecutor._execute_container_with_timeout",
+        "container.kill()",
+        1,
+        _DOCKER,
+    ),
+    (
+        "autobot-backend/services/autoresearch/runner.py",
+        "ExperimentRunner.cancel",
+        "self._current_process.kill()",
+        1,
+        "user cancel(); the running experiment owns the reap",
+    ),
+    (
+        "autobot-backend/services/docker_task_workspace.py",
+        "TaskWorkspaceManager._stop_container_sync",
+        "container.kill()",
+        1,
+        _DOCKER,
+    ),
+    (
+        "autobot-backend/services/execution/docker_backend.py",
+        "DockerBackend._execute_cold",
+        "container.kill()",
+        1,
+        _DOCKER,
+    ),
     ("autobot-backend/services/execution/docker_backend.py", "DockerBackend.cleanup", "container.kill()", 1, _DOCKER),
-    ("autobot-backend/services/execution/modal_backend.py", "ModalBackend._run_in_sandbox", "sandbox.terminate()", 1, "a remote sandbox handle, not a local subprocess"),
-    ("autobot-backend/services/process_adapter_service.py", "ProcessAdapterService.signal_process", "proc.send_signal(sig_val)", 1, _USER_SIGNAL),
-    ("autobot-backend/services/simple_pty.py", "SimplePTY.resize", "os.killpg(os.getpgid(self.process.pid), signal.SIGWINCH)", 1, "SIGWINCH window-size notice, not a stop"),
-    ("autobot-backend/services/simple_pty.py", "SimplePTY.send_signal", "os.killpg(os.getpgid(self.process.pid), sig)", 1, _USER_SIGNAL),
+    (
+        "autobot-backend/services/execution/modal_backend.py",
+        "ModalBackend._run_in_sandbox",
+        "sandbox.terminate()",
+        1,
+        "a remote sandbox handle, not a local subprocess",
+    ),
+    (
+        "autobot-backend/services/process_adapter_service.py",
+        "ProcessAdapterService.signal_process",
+        "proc.send_signal(sig_val)",
+        1,
+        _USER_SIGNAL,
+    ),
+    (
+        "autobot-backend/services/simple_pty.py",
+        "SimplePTY.resize",
+        "os.killpg(os.getpgid(self.process.pid), signal.SIGWINCH)",
+        1,
+        "SIGWINCH window-size notice, not a stop",
+    ),
+    (
+        "autobot-backend/services/simple_pty.py",
+        "SimplePTY.send_signal",
+        "os.killpg(os.getpgid(self.process.pid), sig)",
+        1,
+        _USER_SIGNAL,
+    ),
     ("autobot-backend/services/simple_pty.py", "SimplePTY.cleanup", "self.process.terminate()", 1, _PTY),
     ("autobot-backend/services/simple_pty.py", "SimplePTY.cleanup", "self.process.kill()", 1, _PTY),
-    ("autobot-backend/system_integration.py", "SystemIntegration.terminate_process", "process.terminate()", 1, "psutil.Process, not an asyncio child"),
-    ("autobot-infrastructure/shared/scripts/comprehensive_log_aggregator.py", "ComprehensiveLogAggregator._monitor_journalctl", "proc.terminate()", 1, _AGG),
-    ("autobot-infrastructure/shared/scripts/comprehensive_log_aggregator.py", "ComprehensiveLogAggregator.tail_log_file", "proc.terminate()", 1, _AGG),
-    ("autobot-infrastructure/shared/scripts/comprehensive_log_aggregator.py", "ComprehensiveLogAggregator.stream_system_logs.monitor_system", "proc.terminate()", 1, _AGG),
-    ("autobot-npu-worker/resources/windows-npu-worker/gui/controllers/worker_controller.py", "WorkerController.stop_worker", "self.worker_process.terminate()", 1, "subprocess.Popen in a Windows GUI thread"),
-    ("autobot-npu-worker/resources/windows-npu-worker/gui/controllers/worker_controller.py", "WorkerController.stop_worker", "self.worker_process.kill()", 1, "subprocess.Popen in a Windows GUI thread"),
-    ("autobot-npu-worker/resources/windows-npu-worker/gui/widgets/benchmark_widget.py", "BenchmarkWidget.stop_benchmark", "self._benchmark_worker.terminate()", 1, "a Qt worker thread, not a subprocess"),
-    ("autobot_shared/process_group.py", "process_group_is_dead", "os.killpg(pgid, 0)", 1, "signal 0 existence probe, nothing is sent"),
-    ("autobot_shared/process_group.py", "stop_process_group", "os.killpg(process.pid, sig)", 1, "the synchronous Popen group stop (#19496)"),
+    (
+        "autobot-backend/system_integration.py",
+        "SystemIntegration.terminate_process",
+        "process.terminate()",
+        1,
+        "psutil.Process, not an asyncio child",
+    ),
+    (
+        "autobot-infrastructure/shared/scripts/comprehensive_log_aggregator.py",
+        "ComprehensiveLogAggregator._monitor_journalctl",
+        "proc.terminate()",
+        1,
+        _AGG,
+    ),
+    (
+        "autobot-infrastructure/shared/scripts/comprehensive_log_aggregator.py",
+        "ComprehensiveLogAggregator.tail_log_file",
+        "proc.terminate()",
+        1,
+        _AGG,
+    ),
+    (
+        "autobot-infrastructure/shared/scripts/comprehensive_log_aggregator.py",
+        "ComprehensiveLogAggregator.stream_system_logs.monitor_system",
+        "proc.terminate()",
+        1,
+        _AGG,
+    ),
+    (
+        "autobot-npu-worker/resources/windows-npu-worker/gui/controllers/worker_controller.py",
+        "WorkerController.stop_worker",
+        "self.worker_process.terminate()",
+        1,
+        "subprocess.Popen in a Windows GUI thread",
+    ),
+    (
+        "autobot-npu-worker/resources/windows-npu-worker/gui/controllers/worker_controller.py",
+        "WorkerController.stop_worker",
+        "self.worker_process.kill()",
+        1,
+        "subprocess.Popen in a Windows GUI thread",
+    ),
+    (
+        "autobot-npu-worker/resources/windows-npu-worker/gui/widgets/benchmark_widget.py",
+        "BenchmarkWidget.stop_benchmark",
+        "self._benchmark_worker.terminate()",
+        1,
+        "a Qt worker thread, not a subprocess",
+    ),
+    (
+        "autobot_shared/process_group.py",
+        "process_group_is_dead",
+        "os.killpg(pgid, 0)",
+        1,
+        "signal 0 existence probe, nothing is sent",
+    ),
+    (
+        "autobot_shared/process_group.py",
+        "stop_process_group",
+        "os.killpg(process.pid, sig)",
+        1,
+        "the synchronous Popen group stop (#19496)",
+    ),
     ("autobot_shared/subprocess_reap.py", "_signal", "os.killpg(process.pid, sig)", 1, _CANON),
-    ("autobot_shared/subprocess_reap.py", "_signal", "process.terminate() if sig == signal.SIGTERM else process.kill()", 2, _CANON),
+    (
+        "autobot_shared/subprocess_reap.py",
+        "_signal",
+        "process.terminate() if sig == signal.SIGTERM else process.kill()",
+        2,
+        _CANON,
+    ),
 )  # fmt: skip
 
 _PENDING: dict[Key, int] = {(f, q, t): n for f, q, t, n in _PENDING_ROWS}
@@ -108,9 +300,18 @@ _ALLOWED: dict[Key, int] = {(f, q, t): n for f, q, t, n, _why in _ALLOWED_ROWS}
 #: Naming them keeps the comparison exact rather than a subset check.
 _PROSE_ONLY: frozenset[tuple[str, str]] = frozenset(
     {
-        ("autobot-backend/llc/adapters/subprocess_support.py", "Uses ``os.kill(pid, 0)`` (signal 0 — existence check, no delivery):"),
-        ("autobot-slm-backend/services/playbook_executor.py", "Review on #14524 (round 2): a lone ``proc.kill()`` only reaches"),
-        ("autobot-slm-backend/services/playbook_executor.py", "than _run_git's original bare ``proc.kill()``: an orphan, not just a"),
+        (
+            "autobot-backend/llc/adapters/subprocess_support.py",
+            "Uses ``os.kill(pid, 0)`` (signal 0 — existence check, no delivery):",
+        ),
+        (
+            "autobot-slm-backend/services/playbook_executor.py",
+            "Review on #14524 (round 2): a lone ``proc.kill()`` only reaches",
+        ),
+        (
+            "autobot-slm-backend/services/playbook_executor.py",
+            "than _run_git's original bare ``proc.kill()``: an orphan, not just a",
+        ),
     }
 )  # fmt: skip
 
@@ -248,7 +449,10 @@ def test_the_two_derivations_agree():
 
 def test_the_detector_sees_a_hand_rolled_timeout_kill():
     """Control: the shape this guard exists for is found, and the helper call is not."""
-    handler = "async def f(proc):\n    try:\n        await proc.communicate()\n    except TimeoutError:\n        proc.kill()\n"
+    handler = (
+        "async def f(proc):\n    try:\n        await proc.communicate()\n"
+        "    except TimeoutError:\n        proc.kill()\n"
+    )
     assert signalling_calls(handler) == [("f", "proc.kill()")]
     assert text_lines(handler) == ["proc.kill()"]
     assert signalling_calls("class C:\n    def m(self):\n        self._proc.terminate()\n") == [
@@ -267,7 +471,8 @@ def test_the_detector_sees_a_differently_named_receiver():
     """Control: the receiver name does not matter, nor does a subscript, a helper parameter or os.kill."""
     source = (
         "async def _stop(p):\n    p.kill()\n"
-        "def g(procs, pid):\n    procs[0].terminate()\n    child.send_signal(15)\n    os.killpg(pid, 9)\n    os.kill(pid, 9)\n"
+        "def g(procs, pid):\n    procs[0].terminate()\n    child.send_signal(15)\n"
+        "    os.killpg(pid, 9)\n    os.kill(pid, 9)\n"
     )
     assert [line for _, line in signalling_calls(source)] == [
         "p.kill()",

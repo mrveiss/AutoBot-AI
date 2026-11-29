@@ -383,6 +383,16 @@ class ClaudeCodeBackend(ExecutionBackend):
         cmd.append(task.code)  # prompt is the task code/description (positional only)
         return cmd
 
+    def _build_cli_env(self, task: ExecutionTask) -> dict[str, str]:
+        """Build the CLI environment: allowlisted task vars over the trusted parent env, credential pinned last."""
+        # Security: task-supplied env_vars are semi-untrusted. Start from the
+        # trusted parent env, then contribute ONLY allowlisted AUTOBOT_* task
+        # vars (hijack/credential vars rejected). Pin the credential last so it
+        # always wins over anything a task could set.
+        env = safe_task_env(os.environ, task.env_vars)
+        env["ANTHROPIC_API_KEY"] = self._resolve_api_key() or ""
+        return env
+
     async def _run_cli_with_config(
         self,
         task: ExecutionTask,
@@ -391,13 +401,7 @@ class ClaudeCodeBackend(ExecutionBackend):
     ) -> tuple[str, str, bool]:
         """Spawn and stream from the Claude CLI subprocess."""
         cmd = self._build_cli_command(task, cli, mcp_cfg_path)
-
-        # Security: task-supplied env_vars are semi-untrusted. Start from the
-        # trusted parent env, then contribute ONLY allowlisted AUTOBOT_* task
-        # vars (hijack/credential vars rejected). Pin the credential last so it
-        # always wins over anything a task could set.
-        env = safe_task_env(os.environ, task.env_vars)
-        env["ANTHROPIC_API_KEY"] = self._resolve_api_key() or ""
+        env = self._build_cli_env(task)
 
         try:
             proc = await asyncio.create_subprocess_exec(

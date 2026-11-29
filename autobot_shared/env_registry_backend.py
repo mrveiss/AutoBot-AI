@@ -438,19 +438,6 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
-        name="AUTOBOT_MCP_ISOLATED_STOP_GRACE_S",
-        type=float,
-        default=3.0,
-        description=(
-            "Seconds an isolated MCP bridge worker gets to exit after SIGTERM before SIGKILL, "
-            "and the bound on reaping a killed worker (services/mcp_isolated_runtime.py, #20924)."
-        ),
-        component="backend",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
         name="AUTOBOT_PLAYBOOK_KILL_GRACE_S",
         type=float,
         default=5.0,
