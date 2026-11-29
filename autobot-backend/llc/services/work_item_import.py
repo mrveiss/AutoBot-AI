@@ -115,15 +115,17 @@ def _moment_of(value: Any, _restore: RestoreMap) -> Tuple[Optional[datetime], Op
 
 
 def _approval_of(value: Any, _restore: RestoreMap) -> Tuple[Optional[List[str]], Optional[str]]:
-    """(known categories, reason): unknown ones are rejected by the service's own validator, the rest kept."""
+    """(categories, reason): fail closed, so one unknown category (or a non-string one) rejects them all.
+
+    Keeping only the valid ones would create the item with a weaker gate than its author wrote, or none.
+    """
     asked = value if isinstance(value, list) else [value]
-    known = []
-    for category in asked:
-        try:
-            known.extend(validated_approval_categories([category]))
-        except CompanyOsError:
-            continue
-    return (known or None), (None if len(known) == len(asked) else REASON_APPROVAL_CATEGORY_UNKNOWN)
+    if not all(isinstance(category, str) for category in asked):
+        return None, REASON_APPROVAL_CATEGORY_UNKNOWN
+    try:
+        return validated_approval_categories(asked), None
+    except CompanyOsError:
+        return None, REASON_APPROVAL_CATEGORY_UNKNOWN
 
 
 _RESTORED_FIELDS = (
@@ -199,6 +201,9 @@ async def _create_one(item, parent_new, ctx) -> bool:
         _skip(report, item, reason)
         return False
     clean, dropped = restorable(item, ctx["restore"])
+    if any(reason == REASON_APPROVAL_CATEGORY_UNKNOWN for _, reason in dropped):
+        _skip(report, item, REASON_APPROVAL_CATEGORY_UNKNOWN)  # fail closed: never create it with a weaker gate
+        return False
     try:
         new_id = await ctx["create"](clean, ctx["company_id"], project_id, parent_new)
     except HierarchyViolation as exc:

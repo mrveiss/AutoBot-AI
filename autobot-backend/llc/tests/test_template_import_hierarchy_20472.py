@@ -366,16 +366,38 @@ async def test_an_omitted_project_child_is_created_in_its_landed_parents_project
     assert rows["Feature"].project_id == rows["Epic"].project_id
 
 
-async def test_requires_approval_before_survives_import_and_unknown_categories_are_rejected(session) -> None:
-    """#21356: valid categories are kept; an unknown one is dropped and reported, the item is still created."""
+async def test_requires_approval_before_valid_categories_survive_import(session) -> None:
+    """#21356: a hand-authored item's valid categories are stored on the created row."""
+    valid = sorted(valid_approval_categories())[0]
+    gated = {**_item("a", "Gated", "epic"), "requires_approval_before": [valid]}
+    _, _, skipped_items = await _run(session, {"projects": [{"id": "p1", "name": "P"}], "work_items": [gated]})
+    assert skipped_items == []
+    assert (await _rows(session))["Gated"].requires_approval_before == [valid]
+
+
+async def test_an_item_with_an_unknown_approval_category_is_skipped_with_its_children(session) -> None:
+    """#21356: fail closed. One unknown category skips the whole item (never created with a weaker gate)."""
     valid = sorted(valid_approval_categories())[0]
     gated = {**_item("a", "Gated", "epic"), "requires_approval_before": [valid, "not-a-category"]}
-    clean = {**_item("b", "Clean", "epic"), "requires_approval_before": [valid]}
-    template = {"projects": [{"id": "p1", "name": "P"}], "work_items": [gated, clean]}
-    _, _, skipped_items = await _run(session, template)
-    rows = await _rows(session)
-    assert rows["Gated"].requires_approval_before == [valid]
-    assert rows["Clean"].requires_approval_before == [valid]
-    assert [(s["title"], s["reason"], s["field"]) for s in skipped_items] == [
-        ("Gated", "approval_category_unknown", "requires_approval_before")
-    ]
+    only_unknown = {**_item("c", "OnlyUnknown", "epic"), "requires_approval_before": ["not-a-category"]}
+    child = _item("b", "Child", "feature", parent="a")
+    template = {"projects": [{"id": "p1", "name": "P"}], "work_items": [gated, only_unknown, child]}
+    _, skipped, skipped_items = await _run(session, template)
+    assert await _rows(session) == {}
+    assert {(s["title"], s["reason"]) for s in skipped_items} == {
+        ("Gated", "approval_category_unknown"),
+        ("OnlyUnknown", "approval_category_unknown"),
+        ("Child", "parent_not_imported"),
+    }
+    assert sorted(skipped["work_items"]) == ["Child", "Gated", "OnlyUnknown"]
+
+
+@pytest.mark.parametrize("bad", [{"x": 1}, ["nested"], None, 7])
+async def test_a_non_string_approval_category_is_rejected_without_raising(session, bad) -> None:
+    """#21356: a hand-authored non-string category is an unknown one, never a TypeError that aborts the import."""
+    valid = sorted(valid_approval_categories())[0]
+    odd = {**_item("a", "Odd", "epic"), "requires_approval_before": [valid, bad]}
+    clean = _item("b", "Clean", "epic")
+    _, _, skipped_items = await _run(session, {"projects": [{"id": "p1", "name": "P"}], "work_items": [odd, clean]})
+    assert set(await _rows(session)) == {"Clean"}
+    assert [(s["title"], s["reason"]) for s in skipped_items] == [("Odd", "approval_category_unknown")]
