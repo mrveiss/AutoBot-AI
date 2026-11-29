@@ -191,7 +191,8 @@ async function setEgress(next: boolean): Promise<void> {
   clearMessages()
   try {
     const result = await api.updateSettings({ third_party_fast_paths_enabled: next })
-    syncForm(result.settings)
+    // Not syncForm: that would overwrite the admin's unsaved edits. The switch reads saved.
+    saved.value = result.settings
     report(result, t(next ? `${NS}.thirdPartyOnMessage` : `${NS}.thirdPartyOffMessage`))
   } catch (e) {
     error.value = autobotApiErrorMessage(e, t(`${NS}.thirdPartyFailed`))
