@@ -419,13 +419,13 @@ class LLCHeartbeatScheduler:
     async def _record_idle_wake(self, agent_id: str, redis: Any) -> None:
         """Leave evidence that a wake happened and found nothing (#17726).
 
-        The AC is *distinguishable from a wake that never happened*: with no
-        run row, silence means both. A counter and a timestamp per agent are
-        the cheapest pair that separates them --
-        ``last_idle_wake_at`` answers "is it alive" and the count answers "how
-        much of its cadence finds nothing" (a wrong cadence). Not an INFO line per wake (1,440 a day per agent
-        at a one-minute cron): only the first idle wake in the TTL window
-        (``hincrby`` returns 1) logs INFO (#20122, #19190); the rest DEBUG.
+        The AC is *distinguishable from a wake that never happened*: with no run row, silence means both. A counter
+        and a timestamp per agent are the cheapest pair that separates them -- ``last_idle_wake_at`` answers "is it
+        alive" and the count answers "how much of its cadence finds nothing" (a wrong cadence). Not an INFO line
+        per wake (1,440 a day per agent at a one-minute cron): INFO on the first idle wake of a streak (``hincrby``
+        returns 1, the key had lapsed), DEBUG for the rest (#20122). The TTL slides (``expire`` is re-applied every
+        wake), so a continuously idle agent logs INFO once per streak; a fixed window would expire its record
+        mid-streak (#19190).
 
         Never raises: a bookkeeping failure must not skip the schedule advance.
         """

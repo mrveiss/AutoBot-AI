@@ -111,18 +111,36 @@ def _scheduler_modules() -> list[Path]:
     return [p for p in sorted(_SCHEDULER_DIR.glob("*.py")) if "test" not in p.name]
 
 
+def _logging_aliases(tree: ast.AST) -> set[str]:
+    """Names bound to the stdlib ``logging`` module: ``import logging`` / ``import logging as <alias>``."""
+    return {
+        (a.asname or a.name)
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Import)
+        for a in n.names
+        if a.name == "logging"
+    }
+
+
+def _imports_logger_name(node: ast.ImportFrom) -> bool:
+    """True for ``from logging import getLogger`` and ``from logging import *``."""
+    return any(a.name in ("getLogger", "*") for a in node.names)
+
+
 def _bare_stdlib_logger_lines(source: str) -> list[int]:
-    """Lines using the stdlib ``getLogger``: ``logging.getLogger(..)`` or ``from logging import getLogger``."""
+    """Lines using the stdlib ``getLogger``: ``<alias>.getLogger(..)``, ``from logging import getLogger`` / ``*``."""
+    tree = ast.parse(source)
+    aliases = _logging_aliases(tree) | {"logging"}
     bare = []
-    for n in ast.walk(ast.parse(source)):
-        if isinstance(n, ast.ImportFrom) and n.module == "logging" and any(a.name == "getLogger" for a in n.names):
+    for n in ast.walk(tree):
+        if isinstance(n, ast.ImportFrom) and n.module == "logging" and _imports_logger_name(n):
             bare.append(n.lineno)
         elif (
             isinstance(n, ast.Call)
             and isinstance(n.func, ast.Attribute)
             and n.func.attr == "getLogger"
             and isinstance(n.func.value, ast.Name)
-            and n.func.value.id == "logging"
+            and n.func.value.id in aliases
         ):
             bare.append(n.lineno)
     return bare
@@ -134,6 +152,8 @@ def _bare_stdlib_logger_lines(source: str) -> list[int]:
         "from logging import getLogger\nlogger = getLogger(__name__)\n",
         "from logging import getLogger as gl\n",
         "import logging\nlogger = logging.getLogger(__name__)\n",
+        "import logging as lg\nlogger = lg.getLogger(__name__)\n",
+        "from logging import *\n",
     ],
 )
 def test_the_bare_logger_guard_flags_every_stdlib_getlogger_form(source: str):
