@@ -104,10 +104,10 @@ def test_every_implementation_reads_the_same_canonical_variable():
 def test_the_deprecated_alias_still_works_everywhere_for_one_release():
     """AUTOBOT_VNC_USER must keep working as a fallback (#14314) — a host
     that only set it must not silently start using the 'autobot' default."""
-    assert _DEPRECATED_ALIAS in _role_env_priority(), (
-        f"{_ROLE_DEFAULTS.relative_to(_REPO_ROOT)} dropped the {_DEPRECATED_ALIAS} deprecated alias"
-    )
+    assert (
+        _DEPRECATED_ALIAS in _role_env_priority()
+    ), f"{_ROLE_DEFAULTS.relative_to(_REPO_ROOT)} dropped the {_DEPRECATED_ALIAS} deprecated alias"
     for script in _SCRIPTS:
-        assert _DEPRECATED_ALIAS in _script_env_priority(script), (
-            f"{script.relative_to(_REPO_ROOT)} dropped the {_DEPRECATED_ALIAS} deprecated alias"
-        )
+        assert _DEPRECATED_ALIAS in _script_env_priority(
+            script
+        ), f"{script.relative_to(_REPO_ROOT)} dropped the {_DEPRECATED_ALIAS} deprecated alias"

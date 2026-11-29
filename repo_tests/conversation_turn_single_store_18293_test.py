@@ -42,6 +42,7 @@ import re
 from pathlib import Path
 
 import pytest
+from repo_tests._docstring_restatement import docstring_node_ids
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
@@ -99,19 +100,10 @@ REACH = declare(
 )
 
 
-def _docstring_ids(tree: ast.AST) -> set[int]:
-    owners = (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
-    return {
-        id(node.body[0].value)
-        for node in ast.walk(tree)
-        if isinstance(node, owners) and node.body and isinstance(node.body[0], ast.Expr)
-    }
-
-
 def path_literals(source: str) -> list[int]:
     """Lines of string constants naming the location as a path component (docstrings excluded)."""
     tree = parse_cache.parse(source)
-    skip = _docstring_ids(tree)
+    skip = docstring_node_ids(tree)
     return [
         node.lineno
         for node in ast.walk(tree)
