@@ -113,7 +113,7 @@ function formatChecked(value: string | undefined): string {
 </script>
 
 <template>
-  <div class="bg-white rounded-lg shadow-xs border border-autobot-border">
+  <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border">
     <div class="flex items-center justify-between px-4 py-3 border-b border-autobot-border">
       <div>
         <h3 class="text-base font-semibold text-autobot-text-primary">{{ $t('fullTreeDriftPanel.title') }}</h3>
@@ -156,8 +156,8 @@ function formatChecked(value: string | undefined): string {
           :class="[
             'px-3 py-1 rounded-full text-xs font-medium border',
             verdictFilter === option
-              ? 'bg-primary-600 text-white border-primary-600'
-              : 'bg-white text-autobot-text-secondary border-autobot-border-strong',
+              ? 'bg-autobot-primary text-autobot-text-on-primary border-autobot-primary'
+              : 'bg-autobot-bg-secondary text-autobot-text-secondary border-autobot-border-strong',
           ]"
         >
           {{ $t(`fullTreeDriftPanel.filter.${option}`) }}
