@@ -43,7 +43,7 @@ def _write_gh_stub(directory: Path, *, count_rc: int = 0, list_rc: int = 0, comm
     """Put a fake `gh` on PATH that mimics the three calls the gate makes.
 
     The gate calls `gh pr list` TWICE and they must be controllable
-    separately. The first asks jq for `length` to get the count; the second
+    separately. The first is the `gh api` search total, the exact count; the second
     (inside `pr-queue-open-list.sh`) fetches the list itself and only happens
     on the runaway branch. A single failure switch for both made the count
     fail first, which sent the gate down the quiet path — so the case meant to
@@ -61,8 +61,8 @@ def _write_gh_stub(directory: Path, *, count_rc: int = 0, list_rc: int = 0, comm
         '  echo "unknown arguments; please quote all values that have spaces" >&2\n'
         "  exit 1; }; done\n"
         'for a in "$@"; do [ "$a" = "comment" ] && exit %d; done\n'
-        # `--jq length` identifies the count call and nothing else.
-        'for a in "$@"; do [ "$a" = "length" ] && {\n'
+        # `gh api` identifies the count call (search total) and nothing else.
+        'for a in "$@"; do [ "$a" = "api" ] && {\n'
         "  if [ %d -ne 0 ]; then echo 'stub: gh count failed' >&2; exit %d; fi\n"
         "  echo %d; exit 0; }; done\n"
         "if [ %d -ne 0 ]; then echo 'stub: gh list failed' >&2; exit %d; fi\n"
@@ -253,7 +253,9 @@ def test_the_job_declares_the_scopes_its_steps_need() -> None:
             "`contents: read`; declaring any permission drops every unlisted "
             "scope to `none`"
         )
-    assert permissions.get("pull-requests") == "read", "the gate only lists open pull requests (it posts no comment since #20825)"
+    assert (
+        permissions.get("pull-requests") == "read"
+    ), "the gate only lists open pull requests (it posts no comment since #20825)"
 
 
 def test_the_runaway_notice_never_tells_a_reader_to_merge_directly() -> None:
@@ -262,3 +264,21 @@ def test_the_runaway_notice_never_tells_a_reader_to_merge_directly() -> None:
     assert "past the runaway threshold" in text, "the notice moved -- re-point this guard"
     assert "--squash" not in text
     assert not re.search(r"gh pr merge\b", text)
+
+
+def test_the_count_cannot_silently_cap_at_the_gh_default() -> None:
+    """#22625: `gh pr list` returns 30 rows unless `--limit` is given.
+
+    Counting its rows made the runaway notice read 29 with ~150 open PRs. The
+    count must come from the search total, and any `gh pr list` in the gate or
+    the open-list script must carry an explicit `--limit`.
+    """
+    block = _gate_run_block()
+    assert "search/issues" in block and ".total_count" in block
+    assert not re.search(r"gh pr list[^\n]*length", block), "counting rows of gh pr list caps at 30"
+    for text in (block, _SCRIPT.read_text(encoding="utf-8")):
+        for line in text.splitlines():
+            if line.lstrip().startswith("#") or "gh pr list" not in line:
+                continue
+            assert "--limit" in line or line.rstrip().endswith("\\"), f"uncapped gh pr list: {line}"
+    assert "--limit" in _SCRIPT.read_text(encoding="utf-8")

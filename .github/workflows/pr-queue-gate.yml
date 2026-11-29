@@ -67,7 +67,11 @@ jobs:
           # Count the open PRs. #14718: if the count
           # itself fails there is no runaway to report, and a warn-only gate
           # must not turn that into a red check — fall back to the quiet path.
-          TOTAL=$(gh pr list --repo "$REPO" --state open --json number --jq 'length') \
+          #
+          # The search API total is exact in one call. `gh pr list` returns at
+          # most 30 rows unless given `--limit`, so counting its rows made the
+          # notice read "29 open PRs" while about 150 were open (#22625).
+          TOTAL=$(gh api "search/issues?q=repo:${REPO}+is:pr+is:open&per_page=1" --jq .total_count) \
             || { echo "Could not count open PRs — continuing, this gate never blocks."; TOTAL=0; }
           EXISTING="$TOTAL"
 

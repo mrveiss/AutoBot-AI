@@ -42,9 +42,13 @@ case "$SKIP" in
         ;;
 esac
 
+# `gh pr list` returns 30 rows unless told otherwise (#22625); the list is the
+# whole open queue, so ask for far more than can be open at once.
+OPEN_LIST_LIMIT=1000
+
 # `--argjson` binds $skip as a NUMBER so the `!=` compares like with like;
 # `.number` from `gh` is numeric, and a string bound with --arg would never
 # match, silently leaving the current PR in its own "currently open" list.
-gh pr list --repo "$REPO" --state open --json number,title \
+gh pr list --repo "$REPO" --state open --limit "$OPEN_LIST_LIMIT" --json number,title \
     | jq -r --argjson skip "$SKIP" \
         '[.[] | select(.number != $skip) | "- #\(.number) \(.title)"] | join("\n")'
