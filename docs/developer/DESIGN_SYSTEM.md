@@ -50,10 +50,9 @@ All base tokens are defined once, in `src/assets/css/design-tokens.css`; per-the
 | Token | Use for |
 |---|---|
 | `var(--bg-primary)` | Main page background |
-| `var(--bg-secondary)` | Secondary panels, sidebars |
+| `var(--bg-secondary)` | The one card / panel surface (`bg-autobot-bg-secondary`); sidebars |
 | `var(--bg-tertiary)` | Nested surfaces, hover states |
 | `var(--bg-elevated)` | Modals, dropdowns, elevated cards |
-| `var(--bg-card)` | Card / panel backgrounds |
 | `var(--bg-input)` | Input field backgrounds |
 
 ### Color — Text

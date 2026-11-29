@@ -433,3 +433,31 @@ def test_no_state_variant_resolves_to_its_base() -> None:
         f"{len(found)} class lists give a state the same utility as its base, so the state shows no change: "
         f"{found[:20]}. Use the -hover step of the base, or a hover tint token (--ok-bg-hover, --color-*-bg-hover)."
     )
+
+
+# #22369: the card surface has one name in the SLM. `bg-autobot-bg-card` is retired; the
+# `--color-autobot-bg-card` theme mapping stays only for the user-frontend contract (#14775) and
+# does not match, because the utility must not be preceded by `-` or a word character.
+_RETIRED_CARD_UTILITY = re.compile(r"(?<![\w-])bg-autobot-bg-card(?![\w-])")
+
+
+def _retired_card_uses(text: str) -> list[str]:
+    return _RETIRED_CARD_UTILITY.findall(strip_block_comments(text))
+
+
+def test_the_retired_card_detector_flags_every_spelling_and_ignores_the_mapping() -> None:
+    for sample in (
+        '<div class="bg-autobot-bg-card p-4">',
+        """<div :class="['x', 'hover:bg-autobot-bg-card']">""",
+        ".card { @apply bg-autobot-bg-card; }",
+    ):
+        assert _retired_card_uses(sample), sample
+    assert not _retired_card_uses("--color-autobot-bg-card: var(--bg-card);")
+    assert not _retired_card_uses("/* bg-autobot-bg-card was retired */")
+
+
+def test_no_bg_autobot_bg_card_in_slm_source() -> None:
+    files = _slm_files(".vue", ".ts", ".css")
+    assert any(p.suffix == ".vue" for p in files) and any(p.suffix == ".css" for p in files)
+    found = [str(p.relative_to(_SLM_SRC)) for p in files if _retired_card_uses(_read(p))]
+    assert not found, f"bg-autobot-bg-card is retired; use bg-autobot-bg-secondary (the one card surface): {found}"
