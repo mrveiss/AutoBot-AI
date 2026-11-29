@@ -39048,6 +39048,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflow-permissions/subject-remap-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Propose rewriting username-keyed workflow grants to user ids
+         * @description PROPOSE the rewrite -- a request, not a rewrite. Rows that cannot be mapped are reported and left alone.
+         */
+        post: operations["propose_grant_subject_remap_api_workflow_permissions_subject_remap_requests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/personality/profiles": {
         parameters: {
             query?: never;
@@ -49697,7 +49717,7 @@ export interface paths {
         post?: never;
         /**
          * Unshare Workflow
-         * @description Revoke a workflow share.
+         * @description Revoke a workflow share: only the share's stored owner, or an admin (#22181).
          */
         delete: operations["unshare_workflow_api_workflow_export_share__share_id__delete"];
         options?: never;
@@ -80081,6 +80101,24 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /**
+         * GrantRemapProposalResponse
+         * @description The approval a proposal created, and what it leaves out.
+         */
+        GrantRemapProposalResponse: {
+            /** Approval Id */
+            approval_id: string;
+            /** Status */
+            status: string;
+            /** Action */
+            action: string;
+            /** Mapped */
+            mapped: number;
+            /** Unmapped */
+            unmapped: components["schemas"]["UnmappedGrant"][];
+        } & {
+            [key: string]: unknown;
+        };
         /** GrantResponse */
         GrantResponse: {
             /**
@@ -106115,6 +106153,18 @@ export interface components {
          * @enum {string}
          */
         Unit: "per_week" | "minutes" | "hours" | "days" | "percent" | "count" | "currency";
+        /**
+         * UnmappedGrant
+         * @description A grant row whose subject names no active user; left untouched.
+         */
+        UnmappedGrant: {
+            /** Workflow Id */
+            workflow_id: string;
+            /** Subject */
+            subject: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** UnsubscribeRequest */
         UnsubscribeRequest: {
             /** Endpoint */
@@ -162156,6 +162206,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    propose_grant_subject_remap_api_workflow_permissions_subject_remap_requests_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GrantRemapProposalResponse"];
                 };
             };
         };
