@@ -32,6 +32,7 @@ from autobot_shared.plugin_sdk.lifecycle import enable_attributed
 from autobot_shared.plugin_sdk.loader import validate_plugin_config
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
+from plugin_capability_audit_models import CapabilityAuditEntry, CapabilityAuditLogResponse
 from plugin_enable_state import decide_plugin_enabled, plugin_decision_message, require_enabled
 from plugin_install import install_from_git, install_from_zip
 from plugin_paths import plugin_search_dirs, trusted_plugin_roots
@@ -132,27 +133,6 @@ class ApproveCapabilitiesRequest(BaseModel):
         ...,
         description="List of capability strings to approve (e.g. ['kb:read', 'llm:call'])",
     )
-
-
-class CapabilityAuditEntry(BaseModel):
-    """Single capability audit log entry.
-
-    Issue #9049.
-    """
-
-    timestamp: str
-    plugin_name: str
-    capability: str
-    granted: bool
-    operation: str
-    metadata: str
-
-
-class CapabilityAuditLogResponse(BaseModel):
-    """GET /plugins/audit response: the entries plus how many were returned (#18809)."""
-
-    entries: List[CapabilityAuditEntry]
-    total: int
 
 
 @router.post(
