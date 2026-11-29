@@ -602,8 +602,7 @@ async def mcp_summarize_knowledge_topic(
             "source_count": len(results),
         }
 
-    except Exception as e:
-        # safe fallback (#20384): scoped_reader never bypasses or audits, so nothing leaks
+    except Exception as e:  # safe fallback (#20384): scoped, never audited, no leak
         logger.error("Error summarizing topic: %s", e)
         return {"success": False, "error": "Internal server error", "summary": ""}
 
@@ -718,8 +717,7 @@ async def mcp_langchain_qa_chain(
             "sources": [r.get("source", "unknown") for r in search_results],
         }
 
-    except Exception as e:
-        # safe fallback (#20384): scoped_reader never bypasses or audits, so nothing leaks
+    except Exception as e:  # safe fallback (#20384): scoped, never audited, no leak
         logger.error("Error in LangChain QA chain: %s", e)
         return {"success": False, "error": "Internal server error", "answer": ""}
 

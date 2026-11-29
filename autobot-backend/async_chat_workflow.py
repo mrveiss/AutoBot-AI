@@ -253,8 +253,7 @@ class AsyncChatWorkflow:
                 return KnowledgeStatus.MISSING, []
             results = [map_kb_result_to_dict(r) for r in raw]  # Issue #10740
             return KnowledgeStatus.FOUND, results
-        except Exception as exc:
-            # safe fallback (#20384): a bare user id is the scoped view, never audited; MISSING leaks nothing
+        except Exception as exc:  # safe fallback (#20384): scoped view, never audited, no leak
             logger.error("Knowledge base search failed: %s", exc)
             return KnowledgeStatus.MISSING, []
 
