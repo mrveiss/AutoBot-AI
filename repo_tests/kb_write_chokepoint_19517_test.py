@@ -286,6 +286,7 @@ def test_a_caller_scoped_module_enters_the_write_scope():
 
 def test_the_open_gaps_may_only_shrink():
     gaps = sorted(p for p, (kind, _) in WRITE_PATHS.items() if kind == OPEN_GAP)
+    assert len(WRITE_PATHS) >= 40, "the classification table is the examined set: a near-empty one proves nothing"
     assert not gaps, f"{gaps}: OPEN_GAP is closed (#20183). Give the new write a principal and a scope instead."
 
 
