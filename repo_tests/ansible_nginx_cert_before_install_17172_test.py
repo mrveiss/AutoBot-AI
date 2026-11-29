@@ -37,9 +37,7 @@ from repo_tests._paths import repo_root
 
 yaml = pytest.importorskip("yaml")
 
-_ROLE_TASKS = (
-    repo_root() / "autobot-slm-backend" / "ansible" / "roles" / "nginx" / "tasks" / "main.yml"
-)
+_ROLE_TASKS = repo_root() / "autobot-slm-backend" / "ansible" / "roles" / "nginx" / "tasks" / "main.yml"
 _CERT_INCLUDE = "_shared/tasks/ensure_node_tls_cert.yml"
 
 

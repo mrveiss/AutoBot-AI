@@ -20,6 +20,9 @@ import re
 import pytest
 from repo_tests._paths import repo_root
 
+# What this guard reads, declared for scoping (#22586): only the frontend trees.
+SUBJECTS = ("frontend",)
+
 _FRONTEND = repo_root() / "autobot-frontend" / "src" / "composables"
 _FILE_BROWSER = _FRONTEND / "file-browser" / "useFileBrowser.ts"
 _CONVERSATION = _FRONTEND / "useConversationFiles.ts"

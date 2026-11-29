@@ -85,6 +85,44 @@ env_registry.register_env_var(
 
 env_registry.register_env_var(
     env_registry.EnvVarSpec(
+        name="AUTOBOT_ESSENTIAL_STORY_SCAN_PAGE_SIZE",
+        type=int,
+        default=200,
+        description=(
+            "Facts read per store SCAN page while ranking the always-loaded story; min 1 (memory/essential_story.py)."
+        ),
+        component="memory",
+    )
+)
+
+env_registry.register_env_var(
+    env_registry.EnvVarSpec(
+        name="AUTOBOT_ESSENTIAL_STORY_CANDIDATE_POOL_SIZE",
+        type=int,
+        default=200,
+        description=(
+            "Top-ranked facts whose bodies are re-read for the token-budget cut of the "
+            "always-loaded story; min 1 (memory/essential_story.py)."
+        ),
+        component="memory",
+    )
+)
+
+env_registry.register_env_var(
+    env_registry.EnvVarSpec(
+        name="AUTOBOT_ESSENTIAL_STORY_CACHE_TTL_SECONDS",
+        type=int,
+        default=300,
+        description=(
+            "Seconds a rendered always-loaded story is cached per model and principal, so one "
+            "principal triggers at most one store scan per TTL; min 1 (memory/essential_story.py)."
+        ),
+        component="memory",
+    )
+)
+
+env_registry.register_env_var(
+    env_registry.EnvVarSpec(
         name="AUTOBOT_ESSENTIAL_STORY_REINFORCE",
         type=bool,
         default=True,

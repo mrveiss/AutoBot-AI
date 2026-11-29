@@ -80,9 +80,9 @@ def _text(result: subprocess.CompletedProcess[str]) -> str:
 def test_a_timeout_fails_the_push():
     """The regression: a timeout used to leave EXIT_CODE at 0 and the push proceeded."""
     result = _run()
-    assert result.returncode != 0, (
-        f"a timed-out check exited {result.returncode} -- the push was permitted:\n{_text(result)}"
-    )
+    assert (
+        result.returncode != 0
+    ), f"a timed-out check exited {result.returncode} -- the push was permitted:\n{_text(result)}"
     assert "EXIT_CODE=1" in _text(result)
 
 
