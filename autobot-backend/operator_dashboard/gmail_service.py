@@ -21,6 +21,7 @@ from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
 from autobot_shared.logging_manager import get_logger
+from services.gateway.egress_governor import EGRESS_PLATFORM_GMAIL, egress_governor, mask_email
 
 logger = get_logger(__name__)
 
@@ -103,7 +104,21 @@ class GmailService:
             self._service = build("gmail", "v1", credentials=self._credentials)
         return self._service
 
-    def send_reply(
+    async def _gate_send(self, to: str) -> Dict[str, Any] | None:
+        """Egress governance gate for one Gmail send (#14270, #21867).
+
+        Returns ``None`` when the send may proceed, else the denial payload; nothing is sent
+        and the caller returns it, so a held email is visible rather than silently dropped.
+        """
+        masked_to = mask_email(to)
+        verdict = await egress_governor.gate(
+            platform=EGRESS_PLATFORM_GMAIL, channel_id=masked_to, subject=f"Gmail send to {masked_to}"
+        )
+        if verdict.allowed:
+            return None
+        return egress_governor.denial_payload(verdict)
+
+    async def send_reply(
         self,
         thread_id: str,
         to: str,
@@ -122,7 +137,8 @@ class GmailService:
             from_address: Sender address (default: "me" = authenticated user)
 
         Returns:
-            Dict containing sent message metadata:
+            Dict containing sent message metadata, or the egress denial payload
+            (``error == "egress_denied"``) when the governor held the send:
                 - id: Gmail message ID
                 - threadId: Gmail thread ID
                 - labelIds: Message labels
@@ -132,6 +148,9 @@ class GmailService:
             ValueError: If credentials invalid
             HttpError: If Gmail API request fails
         """
+        denied = await self._gate_send(to)
+        if denied is not None:
+            return denied
         try:
             service = self._get_service()
 
@@ -163,7 +182,7 @@ class GmailService:
             logger.error(f"Unexpected error sending email: {e}")
             raise
 
-    def send_message(
+    async def send_message(
         self,
         to: str,
         subject: str,
@@ -180,13 +199,16 @@ class GmailService:
             from_address: Sender address (default: "me" = authenticated user)
 
         Returns:
-            Dict containing sent message metadata
+            Dict containing sent message metadata, or the egress denial payload when held
 
         Raises:
             FileNotFoundError: If Gmail token not found
             ValueError: If credentials invalid
             HttpError: If Gmail API request fails
         """
+        denied = await self._gate_send(to)
+        if denied is not None:
+            return denied
         try:
             service = self._get_service()
 

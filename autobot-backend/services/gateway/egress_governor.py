@@ -94,6 +94,31 @@ logger = get_logger(__name__)
 #: Operation name every egress decision is recorded under.
 EGRESS_AUDIT_OPERATION = "gateway.egress"
 
+#: Platform names for the email seams (#21867); one definition for each producer.
+EGRESS_PLATFORM_MICROSOFT365 = "microsoft365"
+EGRESS_PLATFORM_GMAIL = "gmail"
+
+#: ``error`` value of :meth:`EgressGovernor.denial_payload`; callers map it to their own refusal.
+EGRESS_DENIED_ERROR = "egress_denied"
+
+
+def mask_email(email: str) -> str:
+    """Mask a recipient address for the egress audit record and log line.
+
+    An email address is directly usable outside this system on its own — more
+    identifying than the phone number the WhatsApp seam already masks via
+    ``whatsapp_integration._mask_phone`` (channel-identity rule, #14540). The
+    local part is redacted; the domain is kept, since "which mailbox" plus "which
+    domain" is enough for an operator to locate the blocked send without a
+    plaintext address sitting in every audit row (#14573).
+    """
+    if not email or "@" not in email:
+        return "<none>"
+    local, _, domain = email.rpartition("@")
+    if not local:
+        return f"***@{domain}"
+    return f"{local[0]}***@{domain}"
+
 
 def _resolve_require_approval() -> bool:
     """Whether outbound sends need approval, from the environment."""
@@ -217,7 +242,7 @@ class EgressGovernor:
     @staticmethod
     def denial_payload(verdict: EgressVerdict) -> dict[str, object]:
         """The one response body for a denied transport send; ``safe_reason``, never ``reason``."""
-        return {"ok": False, "error": "egress_denied", "reason": verdict.safe_reason}
+        return {"ok": False, "error": EGRESS_DENIED_ERROR, "reason": verdict.safe_reason}
 
 
 # Shared singleton, matching ingest_governor: holds only the per-platform

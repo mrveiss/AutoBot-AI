@@ -136,11 +136,10 @@ def test_send_email(admin, integration):
 
 
 def test_send_email_denied_by_egress_policy(admin, integration):
-    verdict = MagicMock(allowed=False)
-    with patch.object(m365.egress_governor, "gate", new=AsyncMock(return_value=verdict)):
-        resp = admin.post(f"{PREFIX}/messages", json={"to": ["a@example.invalid"], "subject": "s", "body": "b"})
-    assert resp.status_code == 403
-    integration.execute_action.assert_not_awaited()
+    """#21867: the integration gates the send; the route turns its denial into a 403."""
+    integration.execute_action.return_value = {"ok": False, "error": "egress_denied", "reason": "denied by approver"}
+    resp = admin.post(f"{PREFIX}/messages", json={"to": ["a@example.invalid"], "subject": "s", "body": "b"})
+    assert resp.status_code == 403 and "denied by approver" not in resp.text
 
 
 def test_health(admin, integration):

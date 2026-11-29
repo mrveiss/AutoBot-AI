@@ -34,11 +34,19 @@ from integrations.base import (
 )
 from integrations.microsoft365_actions import MICROSOFT365_ACTIONS
 from knowledge.connectors.egress import VENDOR_API_EGRESS
+from services.gateway.egress_governor import EGRESS_PLATFORM_MICROSOFT365, egress_governor, mask_email
 
 logger = get_logger(__name__)
 
 # Graph API resource IDs are base64url-ish tokens, never contain path separators
 _GRAPH_ID_PATTERN = re.compile(r"^[A-Za-z0-9_\-=+/.@]+$")
+
+
+def _egress_channel(params: Dict[str, Any]) -> str:
+    """Audit identifier for a mail send: first recipient masked, plus how many more (#14540, #21867)."""
+    recipients = [*params["to"], *params.get("cc", [])]
+    extra = f"+{len(recipients) - 1}" if len(recipients) > 1 else ""
+    return f"outlook:{mask_email(recipients[0] if recipients else '')}{extra}"
 
 
 def _validate_graph_id(value: str, name: str = "ID") -> str:
@@ -305,9 +313,27 @@ class Microsoft365Integration(BaseIntegration):
         return self._body_or_error(await self._make_graph_request("GET", url, params=query_params))
 
     async def _send_email(self, params: Dict[str, Any]) -> Dict[str, Any]:
-        """Send an email message."""
-        url = f"{self.graph_url}/me/sendMail"
+        """Send an email message, after the egress governance gate (#14270, #21867).
 
+        The gate lives here, not in the HTTP route, so every caller of the ``send_email``
+        action crosses it. A denial returns ``egress_governor.denial_payload`` (no send,
+        ``error == "egress_denied"``) instead of raising, so callers see a held message.
+        """
+        message_data = self._build_send_mail_payload(params)
+        verdict = await egress_governor.gate(
+            platform=EGRESS_PLATFORM_MICROSOFT365,
+            channel_id=_egress_channel(params),
+            subject="Microsoft 365 mail send",
+        )
+        if not verdict.allowed:
+            return egress_governor.denial_payload(verdict)
+        url = f"{self.graph_url}/me/sendMail"
+        result = await self._make_graph_request("POST", url, json_data=message_data)
+        return {"success": result.get("status_code") == 202}
+
+    @staticmethod
+    def _build_send_mail_payload(params: Dict[str, Any]) -> Dict[str, Any]:
+        """The Graph ``sendMail`` body for *params*."""
         message_data = {
             "message": {
                 "subject": params["subject"],
@@ -318,15 +344,11 @@ class Microsoft365Integration(BaseIntegration):
                 "toRecipients": [{"emailAddress": {"address": addr}} for addr in params["to"]],
             }
         }
-
         if "cc" in params:
             message_data["message"]["ccRecipients"] = [{"emailAddress": {"address": addr}} for addr in params["cc"]]
-
         if "attachments" in params:
             message_data["message"]["attachments"] = params["attachments"]
-
-        result = await self._make_graph_request("POST", url, json_data=message_data)
-        return {"success": result.get("status_code") == 202}
+        return message_data
 
     async def _search_messages(self, params: Dict[str, Any]) -> Dict[str, Any]:
         """Search messages with a query string."""
