@@ -53,7 +53,7 @@ describe('WorkflowVersionHistory', () => {
   it('lists the versions of the chosen workflow', async () => {
     mockCall.mockResolvedValue(LIST)
     const w = await mountPanel()
-    expect(w.findAll('.vh-row')).toHaveLength(2)
+    expect(w.findAll('li[data-test="version-row"]')).toHaveLength(2)
     expect(w.text()).toContain('Version 2')
     expect(w.text()).toContain('restored from version 1')
   })
@@ -136,6 +136,6 @@ describe('WorkflowVersionHistory', () => {
     mockCall.mockResolvedValue(LIST)
     const w = await mountPanel()
     expect(w.findAll('button').some((b) => b.text() === 'Restore')).toBe(false)
-    expect(w.findAll('.vh-row')).toHaveLength(2)
+    expect(w.findAll('li[data-test="version-row"]')).toHaveLength(2)
   })
 })
