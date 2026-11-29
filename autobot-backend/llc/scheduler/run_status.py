@@ -19,7 +19,7 @@ from models.agent_org import AgentOrgNode
 
 from ..models.enums import LLCRunStatus
 from ..models.heartbeat_run import LLCHeartbeatRun
-from .stalled_run_sweep import run_age_anchor, stall_cutoff
+from .run_liveness import run_age_anchor, stall_cutoff
 
 logger = get_logger(__name__)
 
@@ -90,7 +90,7 @@ def _claim_running(run_id: UUID) -> Any:
     )
 
 
-async def _lock_agent(session: AsyncSession, agent_id: str) -> None:
+async def _lock_agent(session: AsyncSession, agent_id: str) -> bool:
     """Row-lock the agent's ``agent_org_nodes`` row until this transaction ends.
 
     Serializes claims per agent (#19582 review). Without it, two claims for
@@ -99,15 +99,25 @@ async def _lock_agent(session: AsyncSession, agent_id: str) -> None:
     it, the second claim waits for the first to commit, and its UPDATE -- a new
     statement, so a new snapshot -- sees that RUNNING row. SQLite renders no
     ``FOR UPDATE``; it serializes writers on the database lock instead.
+
+    Returns whether a row was locked: ``False`` means the agent has none (#19642).
     """
-    await session.execute(
+    locked = await session.execute(
         select(AgentOrgNode.id).where(AgentOrgNode.agent_id == agent_id).order_by(AgentOrgNode.id).with_for_update()
     )
+    return locked.first() is not None
 
 
 async def claim_running(session: AsyncSession, run_id: UUID, agent_id: str) -> bool:
-    """Take the per-agent RUNNING claim for *run_id* in *session*; the caller commits."""
-    await _lock_agent(session, agent_id)
+    """Take the per-agent RUNNING claim for *run_id* in *session*; the caller commits.
+
+    ``False`` when the agent has no ``agent_org_nodes`` row (#19642): there is nothing
+    to serialize on, so the claim is refused rather than taken unserialized -- a run of
+    an agent that is not in the org does not start.
+    """
+    if not await _lock_agent(session, agent_id):
+        logger.warning("Run %s of agent %r not claimed: the agent has no org-node row to lock", run_id, agent_id)
+        return False
     claimed = await session.execute(_claim_running(run_id))
     return claimed.rowcount != 0
 
