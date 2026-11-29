@@ -25,7 +25,7 @@ import itertools
 import re
 
 from repo_tests._paths import repo_root
-from tools.lint._comment_syntax import strip_block_comments
+from tools.lint._comment_syntax import code_text, strip_block_comments, strip_html_and_block_comments
 
 _ROOT = repo_root()
 _DOC = _ROOT / "docs" / "developer" / "DESIGN_SYSTEM.md"
@@ -441,8 +441,12 @@ def test_no_state_variant_resolves_to_its_base() -> None:
 _RETIRED_CARD_UTILITY = re.compile(r"(?<![\w-])bg-autobot-bg-card(?![\w-])")
 
 
-def _retired_card_uses(text: str) -> list[str]:
-    return _RETIRED_CARD_UTILITY.findall(strip_block_comments(text))
+def _retired_card_uses(text: str, name: str = "sample.vue") -> list[str]:
+    """Uses of the retired utility in code: HTML comments go first (one pass with ``/* */``, so a ``/*`` inside
+    one cannot hide a later class), then ``//`` comments, whole-line and trailing, by the file's own syntax."""
+    if name.endswith((".vue", ".html")):
+        text = strip_html_and_block_comments(text)
+    return _RETIRED_CARD_UTILITY.findall(code_text(text, name=name, strip_trailing=True))
 
 
 def test_the_retired_card_detector_flags_every_spelling_and_ignores_the_mapping() -> None:
@@ -450,8 +454,12 @@ def test_the_retired_card_detector_flags_every_spelling_and_ignores_the_mapping(
         '<div class="bg-autobot-bg-card p-4">',
         """<div :class="['x', 'hover:bg-autobot-bg-card']">""",
         ".card { @apply bg-autobot-bg-card; }",
+        '<!-- /* -->\n<div class="bg-autobot-bg-card">\n<!-- */ -->',
     ):
         assert _retired_card_uses(sample), sample
+    assert _retired_card_uses("const c = 'bg-autobot-bg-card' // x", "a.ts")
+    assert not _retired_card_uses("// bg-autobot-bg-card was retired", "a.ts")
+    assert not _retired_card_uses("<!-- bg-autobot-bg-card was retired -->")
     assert not _retired_card_uses("--color-autobot-bg-card: var(--bg-card);")
     assert not _retired_card_uses("/* bg-autobot-bg-card was retired */")
 
@@ -459,5 +467,5 @@ def test_the_retired_card_detector_flags_every_spelling_and_ignores_the_mapping(
 def test_no_bg_autobot_bg_card_in_slm_source() -> None:
     files = _slm_files(".vue", ".ts", ".css") + [_SLM / "index.html"]
     assert any(p.suffix == ".vue" for p in files) and any(p.suffix == ".css" for p in files)
-    found = [str(p.relative_to(_ROOT)) for p in files if _retired_card_uses(_read(p))]
+    found = [str(p.relative_to(_ROOT)) for p in files if _retired_card_uses(_read(p), p.name)]
     assert not found, f"bg-autobot-bg-card is retired; use bg-autobot-bg-secondary (the one card surface): {found}"
