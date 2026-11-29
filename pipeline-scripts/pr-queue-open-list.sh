@@ -28,7 +28,9 @@
 #
 # The CALLER is responsible for making a failure here non-fatal. This script
 # reports honestly and does not swallow errors; the workflow decides that a
-# broken notice must never block a merge.
+# broken notice must never block a merge. One warn-only exception: the
+# truncation count (#22625) is advisory, so when it fails the script prints a
+# one-line note to stderr and still exits 0 with stdout unchanged.
 
 set -euo pipefail
 
@@ -56,9 +58,12 @@ printf '%s' "$LIST_JSON" \
 
 # `--limit` is still a cap. Say so loudly when the list is shorter than the
 # true open total (the exact search count); warn-only, a failed count is
-# silent because this notice must never block.
+# noted on stderr because this notice must never block.
 LISTED=$(printf '%s' "$LIST_JSON" | jq 'length')
-TOTAL=$(gh api "search/issues?q=repo:${REPO}+is:pr+is:open&per_page=1" --jq .total_count 2>/dev/null) || TOTAL=""
+TOTAL=$(gh api "search/issues?q=repo:${REPO}+is:pr+is:open&per_page=1" --jq .total_count 2>/dev/null) || {
+    echo "pr-queue-open-list.sh: note: open-PR total unavailable, truncation check skipped" >&2
+    TOTAL=""
+}
 case "$TOTAL" in
     '' | *[!0-9]*) ;;
     *)

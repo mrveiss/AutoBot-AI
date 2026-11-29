@@ -39,7 +39,9 @@ _WORKFLOW = _REPO_ROOT / ".github" / "workflows" / "pr-queue-gate.yml"
 _OPEN_PRS = [{"number": 100 + i, "title": f"pr number {100 + i}"} for i in range(30)]
 
 
-def _write_gh_stub(directory: Path, *, count_rc: int = 0, list_rc: int = 0, comment_rc: int = 0) -> None:
+def _write_gh_stub(
+    directory: Path, *, count_rc: int = 0, list_rc: int = 0, comment_rc: int = 0, total: str | None = None
+) -> None:
     """Put a fake `gh` on PATH that mimics the three calls the gate makes.
 
     The gate calls `gh pr list` TWICE and they must be controllable
@@ -64,9 +66,10 @@ def _write_gh_stub(directory: Path, *, count_rc: int = 0, list_rc: int = 0, comm
         # `gh api` identifies the count call (search total) and nothing else.
         'for a in "$@"; do [ "$a" = "api" ] && {\n'
         "  if [ %d -ne 0 ]; then echo 'stub: gh count failed' >&2; exit %d; fi\n"
-        "  echo %d; exit 0; }; done\n"
+        "  echo %s; exit 0; }; done\n"
         "if [ %d -ne 0 ]; then echo 'stub: gh list failed' >&2; exit %d; fi\n"
-        "echo '[%s]'\n" % (comment_rc, count_rc, count_rc, len(_OPEN_PRS), list_rc, list_rc, payload),
+        "echo '[%s]'\n"
+        % (comment_rc, count_rc, count_rc, total if total is not None else len(_OPEN_PRS), list_rc, list_rc, payload),
         encoding="utf-8",
     )
     stub.chmod(0o755)
@@ -131,6 +134,42 @@ def test_the_script_reports_a_gh_failure_rather_than_hiding_it(tmp_path: Path) -
         check=False,
     )
     assert result.returncode != 0, "a gh failure must not be swallowed here"
+
+
+def _run_list_script(tmp_path: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", str(_SCRIPT), "owner/repo", "105"],
+        capture_output=True,
+        text=True,
+        env=_env_with_stub(tmp_path),
+        cwd=_REPO_ROOT,
+        check=False,
+    )
+
+
+def test_a_truncated_list_says_so(tmp_path: Path) -> None:
+    """#22625: when the search total exceeds the listed rows, the list says it is short."""
+    _write_gh_stub(tmp_path, total=str(len(_OPEN_PRS) + 7))
+    result = _run_list_script(tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert f"list truncated: showing {len(_OPEN_PRS)} of {len(_OPEN_PRS) + 7}" in result.stdout
+
+
+def test_a_non_numeric_total_adds_no_truncation_line(tmp_path: Path) -> None:
+    """A `null` total (API oddity) must neither crash the script nor invent a warning."""
+    _write_gh_stub(tmp_path, total="null")
+    result = _run_list_script(tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert "list truncated" not in result.stdout
+
+
+def test_a_failed_count_is_noted_on_stderr_only(tmp_path: Path) -> None:
+    """The count is warn-only: exit 0, stdout unchanged, one note on stderr."""
+    _write_gh_stub(tmp_path, count_rc=1)
+    result = _run_list_script(tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert "list truncated" not in result.stdout
+    assert "truncation check skipped" in result.stderr
 
 
 def _gate_run_block() -> str:
@@ -272,21 +311,36 @@ _PRE_FIX_FIXTURE = "gh pr list --state open --json number,title \\\n  | jq lengt
 
 
 def _joined_commands(text: str) -> list[str]:
-    """Join backslash-continued shell lines into whole commands; drop comments."""
-    commands = []
-    for raw in text.replace("\\\n", " ").splitlines():
-        if not raw.lstrip().startswith("#"):
-            commands.append(raw)
-    return commands
+    """Join backslash-continued shell lines into whole commands.
+
+    Comment-only physical lines are dropped BEFORE joining (so a commented line
+    ending in `\\` cannot swallow the next real command) and trailing inline
+    `# ...` comments are stripped. Not quote-aware: a `#` preceded by whitespace
+    inside a quoted string is treated as a comment start.
+    """
+    lines = []
+    for raw in text.splitlines():
+        if raw.lstrip().startswith("#"):
+            continue
+        lines.append(re.sub(r"\s+#.*$", "", raw))
+    return "\n".join(lines).replace("\\\n", " ").splitlines()
 
 
 def _uncapped_pr_lists(text: str) -> list[str]:
-    """Every `gh pr list` command with no --head/--search that lacks --limit."""
-    return [
-        c
-        for c in _joined_commands(text)
-        if "gh pr list" in c and "--head" not in c and "--search" not in c and "--limit" not in c
-    ]
+    """Every `gh pr list` command without --limit (only --head queries are exempt)."""
+    return [c for c in _joined_commands(text) if "gh pr list" in c and "--head" not in c and "--limit" not in c]
+
+
+def test_a_commented_continuation_does_not_swallow_the_next_command() -> None:
+    """Self-check: `# note \\` must not glue the following real command onto a comment."""
+    text = "# see gh pr list --limit 5 \\\ngh pr list --state open\n"
+    assert _uncapped_pr_lists(text) == ["gh pr list --state open"]
+    assert _joined_commands("echo hi # gh pr list --state open\n") == ["echo hi"]
+
+
+def test_search_is_not_exempt_from_the_limit() -> None:
+    """`gh pr list --search` is capped at 30 too."""
+    assert _uncapped_pr_lists("gh pr list --search 'is:open'\n")
 
 
 def test_the_uncapped_check_rejects_the_pre_fix_continued_command() -> None:
@@ -313,3 +367,11 @@ def test_the_count_cannot_silently_cap_at_the_gh_default() -> None:
     for text in (block, _SCRIPT.read_text(encoding="utf-8"), health):
         assert not _uncapped_pr_lists(text), f"uncapped gh pr list: {_uncapped_pr_lists(text)}"
     assert "--limit" in " ".join(c for c in _joined_commands(_SCRIPT.read_text(encoding="utf-8")) if "gh pr list" in c)
+
+
+def test_branch_health_count_failure_reports_unknown_not_zero() -> None:
+    """A failed count must not read as "0 open PRs"; the step stays non-fatal."""
+    health = _BRANCH_HEALTH.read_text(encoding="utf-8")
+    count = [c for c in _joined_commands(health) if "search/issues" in c]
+    assert count and all('echo "0"' not in c and "|| echo" in c for c in count), count
+    assert "open_prs=0" not in health
