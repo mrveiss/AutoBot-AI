@@ -60,7 +60,7 @@ printf '%s' "$LIST_JSON" \
 # true open total (the exact search count); warn-only, a failed count is
 # noted on stderr because this notice must never block.
 LISTED=$(printf '%s' "$LIST_JSON" | jq 'length')
-TOTAL=$(gh api "search/issues?q=repo:${REPO}+is:pr+is:open&per_page=1" --jq .total_count 2>/dev/null) || {
+TOTAL=$(gh api "search/issues?q=repo:${REPO}+is:pr+is:open&per_page=1" --jq 'if .incomplete_results then error("incomplete search results") else .total_count end' 2>/dev/null) || {
     echo "pr-queue-open-list.sh: note: open-PR total unavailable, truncation check skipped" >&2
     TOTAL=""
 }

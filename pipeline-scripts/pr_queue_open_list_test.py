@@ -363,6 +363,7 @@ def test_the_count_cannot_silently_cap_at_the_gh_default() -> None:
         count_lines = [c for c in _joined_commands(text) if "search/issues" in c]
         assert count_lines, f"{name}: no search/issues count"
         assert all(_COUNT_QUERY in c and ".total_count" in c for c in count_lines), name
+        assert all("incomplete_results" in c for c in count_lines), f"{name}: partial search accepted as exact"
     assert not re.search(r"gh pr list[^\n]*length", block), "counting rows of gh pr list caps at 30"
     for text in (block, _SCRIPT.read_text(encoding="utf-8"), health):
         assert not _uncapped_pr_lists(text), f"uncapped gh pr list: {_uncapped_pr_lists(text)}"
