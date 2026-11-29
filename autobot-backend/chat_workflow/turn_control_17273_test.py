@@ -35,11 +35,17 @@ class _FakeGraph:
         self.tool_dispatches = 0
         self.checkpoint: dict = {}  # the state the graph last checkpointed (#22018)
         self.finished = False  # True once persist_conversation has run: no node left to run
+        self.before: dict = {}  # what the thread's checkpoint holds before this turn's graph starts (a past turn)
+        self.before_finished = False
+        self.started = False
 
     async def aget_state(self, _config):
+        if not self.started:
+            return SimpleNamespace(values=self.before, next=() if self.before_finished else ("initialize",))
         return SimpleNamespace(values=self.checkpoint, next=() if self.finished else ("generate_response",))
 
     async def ainvoke(self, _input, config):
+        self.started = True
         config["configurable"]["stream_callback"]({"type": "response", "content": "partial"})
         try:
             self.llm_started.set()
@@ -409,6 +415,58 @@ async def test_a_turn_whose_graph_already_persisted_stores_nothing_twice(monkeyp
     await _first_chunk_then_close(mgr, "s-22018-f", fake)
 
     mgr._persist_workflow_messages.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_checkpoint_left_by_the_previous_turn_is_not_stored_again(monkeypatch, drop_checkpoint):
+    """F2: cancelled before ``initialize`` reset the state, the checkpoint is still the finished turn's."""
+    fake = _FakeGraph()
+    fake.before, fake.before_finished = _RAN, True
+    fake.checkpoint = _RAN  # the new turn never got to replace it
+    mgr = _manager(monkeypatch, fake)
+
+    await _first_chunk_then_close(mgr, "s-22018-p", fake)
+
+    stored = _stored(mgr)
+    assert [m.type for m in stored] == ["error"] and stored[0].content.startswith("This turn did not finish")
+
+
+@pytest.mark.asyncio
+async def test_a_new_turn_that_replaced_the_checkpoint_stores_its_own_steps(monkeypatch, drop_checkpoint):
+    fake = _FakeGraph()
+    fake.before, fake.before_finished = {**_RAN, "turn_id": "t-0"}, True
+    fake.checkpoint = _RAN
+    mgr = _manager(monkeypatch, fake)
+
+    await _first_chunk_then_close(mgr, "s-22018-n", fake)
+
+    assert _stored(mgr)[0].content == "Approved and run: touch /tmp/x (exit code 0)"
+
+
+@pytest.mark.asyncio
+async def test_an_approved_step_that_never_started_is_not_said_to_have_run(monkeypatch, drop_checkpoint):
+    fake = _FakeGraph()
+    fake.checkpoint = {
+        **_RAN,
+        "execution_history": [{"command": "rm -r /tmp/y", "status": "approved", "approved": True}],
+    }
+    mgr = _manager(monkeypatch, fake)
+
+    await _first_chunk_then_close(mgr, "s-22018-a", fake)
+
+    approval = _stored(mgr)[0]
+    assert approval.content == "Approved, did not run: rm -r /tmp/y" and approval.type == "system"
+
+
+@pytest.mark.asyncio
+async def test_an_empty_finished_checkpoint_still_stores_the_closing_entry(monkeypatch, drop_checkpoint):
+    fake = _FakeGraph()
+    fake.checkpoint, fake.finished = {}, True  # no state at all is not "persist_conversation finished"
+    mgr = _manager(monkeypatch, fake)
+
+    await _first_chunk_then_close(mgr, "s-22018-e", fake)
+
+    assert [m.type for m in _stored(mgr)] == ["error"]
 
 
 @pytest.mark.asyncio

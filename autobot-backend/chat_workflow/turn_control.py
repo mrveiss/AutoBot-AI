@@ -221,17 +221,24 @@ async def stream_turn(
 
 def stream_graph_turn(manager, graph, session_id: str, graph_input: Any) -> AsyncGenerator[Any, None]:
     """A LangGraph run as a turn: *graph_input* is the initial state or a resume Command."""
+    from .unfinished_turn import previous_turn_id, record_unfinished_turn
+
+    new_turn = isinstance(graph_input, dict)
+    prior: Dict[str, str] = {}  # the turn id the thread carried before a NEW turn began (#22018)
 
     async def body(queue: asyncio.Queue) -> None:
+        if new_turn:
+            await previous_turn_id(graph, session_id, prior)
         config = {"configurable": {"thread_id": session_id, "manager": manager, "stream_callback": queue.put_nowait}}
         result = await graph.ainvoke(graph_input, config=config)
         # An interrupt (command approval needed) is the turn's last output.
         for intr in result.get("__interrupt__") or []:
             queue.put_nowait(intr.value)
 
-    from .unfinished_turn import record_unfinished_turn
+    def unfinished(reason: str) -> Awaitable[None]:
+        return record_unfinished_turn(manager, graph, session_id, reason, prior if new_turn else None)
 
-    return stream_turn(session_id, body, lambda reason: record_unfinished_turn(manager, graph, session_id, reason))
+    return stream_turn(session_id, body, unfinished)
 
 
 def stream_legacy_turn(manager, session_id: str, message: str, context: Any) -> AsyncGenerator[Any, None]:
