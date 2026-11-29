@@ -370,7 +370,7 @@ async def test_a_held_for_approval_command_takes_no_lock(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_an_interactive_command_runs_with_stdin_detached_so_the_marker_is_never_its_input(run):
-    """#17076: a stdin reader would take the typed-ahead marker line as input; it gets /dev/null, and the result says so."""
+    """#17076: a stdin reader would take the typed-ahead marker line as input; it gets /dev/null."""
     detached = "{ sudo apt update\n} </dev/null"
     shell = FakeShell(results={detached: ("done", 0)})
 
@@ -389,3 +389,26 @@ async def test_a_command_that_reads_no_stdin_is_typed_as_is(run):
 
     assert shell.writes[0].startswith("ls\n")
     assert "stdin_detached" not in result
+
+
+@pytest.mark.asyncio
+async def test_a_multi_line_stdin_detached_command_is_sliced_by_its_wrapped_echo(run, monkeypatch):
+    """#17076: the wrapper adds a line; slicing by the unwrapped count would leak '> } </dev/null' into stdout."""
+    command = "sudo tee /tmp/x <<EOF\nline\nEOF"
+    detached = "{ " + command + "\n} </dev/null"
+    shell = FakeShell(results={detached: ("first\r\nsecond", 0)})
+    echo_lengths = []
+    real = executor_module.output_since
+
+    def spy(pty, start, typed, marker):
+        echo_lengths.append(typed.count("\n") + 1)
+        return real(pty, start, typed, marker)
+
+    monkeypatch.setattr(executor_module, "output_since", spy)
+
+    result, _, _ = await run(shell, command)
+
+    assert shell.writes[0].startswith(detached + "\n"), shell.writes[0]
+    assert echo_lengths == [command.count("\n") + 2] == [4]
+    assert result["stdout"] == "first\nsecond"
+    assert result["stdin_detached"] is True
