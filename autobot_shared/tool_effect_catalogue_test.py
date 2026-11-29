@@ -82,6 +82,29 @@ def test_every_mutating_tool_is_reachable_through_a_declared_category():
         ), f"{tool} is mutating but no approval category names it"
 
 
+def test_desktop_actuation_is_mutating_and_gated_and_observation_is_a_read():
+    """#21920: the mouse/keyboard tools are sensitive and mutating; status/screenshot/observe are explicit reads."""
+    from autobot_shared.tool_catalogue import DESKTOP_ACTION_TOOLS, DESKTOP_READ_TOOLS
+
+    assert set(DESKTOP_ACTION_TOOLS) == {"desktop_mouse_click", "desktop_keyboard_type", "desktop_special_key"}
+    for tool in DESKTOP_ACTION_TOOLS:
+        assert tool in SENSITIVE_TOOLS and has_effect(tool, ToolEffect.MUTATING), tool
+    for tool in DESKTOP_READ_TOOLS:
+        assert has_effect(tool, ToolEffect.READ) and match_tool_name(tool, SENSITIVE_TOOLS) is None, tool
+
+
+def test_every_desktop_mcp_tool_is_classified():
+    """#21920: a tool added to api/vnc_mcp.py without a catalogue entry fails here, not silently ungated."""
+    import re
+
+    from autobot_shared.tool_catalogue import DESKTOP_ACTION_TOOLS, DESKTOP_READ_TOOLS
+
+    source = (Path(_BACKEND) / "api" / "vnc_mcp.py").read_text(encoding="utf-8")
+    declared = re.findall(r'^        "([a-z_]+)",\n        \(', source, re.M)
+    assert declared, "parsed no tool names from VNC_MCP_TOOL_DEFINITIONS"
+    assert set(declared) == set(DESKTOP_ACTION_TOOLS) | set(DESKTOP_READ_TOOLS)
+
+
 def test_no_read_or_poll_tool_is_approval_gated():
     for tool in tools_with(ToolEffect.READ | ToolEffect.POLL):
         assert match_tool_name(tool, SENSITIVE_TOOLS) is None, tool
