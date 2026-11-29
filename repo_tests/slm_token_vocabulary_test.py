@@ -457,7 +457,7 @@ def test_the_retired_card_detector_flags_every_spelling_and_ignores_the_mapping(
 
 
 def test_no_bg_autobot_bg_card_in_slm_source() -> None:
-    files = _slm_files(".vue", ".ts", ".css")
+    files = _slm_files(".vue", ".ts", ".css") + [_SLM / "index.html"]
     assert any(p.suffix == ".vue" for p in files) and any(p.suffix == ".css" for p in files)
-    found = [str(p.relative_to(_SLM_SRC)) for p in files if _retired_card_uses(_read(p))]
+    found = [str(p.relative_to(_ROOT)) for p in files if _retired_card_uses(_read(p))]
     assert not found, f"bg-autobot-bg-card is retired; use bg-autobot-bg-secondary (the one card surface): {found}"
