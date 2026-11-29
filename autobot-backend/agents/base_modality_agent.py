@@ -98,7 +98,6 @@ class BaseModalityAgent(StandardizedAgent):
         label = self.AGENT_ID.replace("_", " ").title()
         try:
             self._LOGGER.info("%s Agent processing: %s...", label, request_text[:50])
-            # #22603: a context-named session is used only if the verified user owns it
             session_id = await owned_session_id(context) or str(uuid.uuid4())
             llm_response = await self.llm_interface.chat_optimized(
                 agent_type=self.AGENT_ID,
