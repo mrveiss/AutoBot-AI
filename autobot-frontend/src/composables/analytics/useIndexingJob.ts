@@ -201,8 +201,8 @@ export function useIndexingJob(deps: UseIndexingJobDeps) {
     idlePolls = 0
     // A job tracked until now has ended and the slot holds another source's job: keeping its id
     // would leave Stop enabled, and the cancel route is not source-scoped.
+    pollSession.noteWait(currentJobId.value ?? deps.runState.run.value?.run_id ?? null, !!currentJobId.value) // the run before this request (a tracked job's run id is its task id)
     if (currentJobId.value) deps.progressPercent.value = 0
-    else pollSession.noteWait(deps.runState.run.value?.run_id ?? null) // the run before this request
     currentJobId.value = null
     jobPhases.value = jobBatches.value = jobStats.value = null
     deps.analyzing.value = true
