@@ -534,7 +534,7 @@ function openSettings(b: BudgetEntry) {
   settingsModal.error = settingsModal.notice = ''
   settingsForm.budget_mode = b.budget_mode
   settingsForm.budget_limit = parseFloat(b.budget_limit)
-  settingsForm.token_limit = b.token_limit
+  settingsForm.token_limit = b.token_limit ? b.token_limit : null
   settingsForm.alert_threshold_pct = Math.round(b.alert_threshold * 100)
   settingsModal.visible = true
 }

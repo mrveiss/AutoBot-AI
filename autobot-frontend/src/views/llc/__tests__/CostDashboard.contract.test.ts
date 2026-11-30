@@ -263,7 +263,7 @@ describe('CostDashboard against the real cost-events payload (#13617)', () => {
     expect(wrapper.find('.gauge-fill').classes()).toContain('gauge-over')
   })
 
-  it('loads a stored zero into the settings form with the legacy-zero hint (#21312)', async () => {
+  it('opens a stored zero empty (#20930) with the legacy-zero hint (#21312)', async () => {
     respondZeroLimit()
     const wrapper = mount(CostDashboard, {
       global: {
@@ -276,7 +276,7 @@ describe('CostDashboard against the real cost-events payload (#13617)', () => {
     await wrapper.findAll('button').find((b) => b.text().includes(en.llc.cost.tokenLimit))?.trigger('click')
 
     const input = wrapper.find('input[type="number"]')
-    expect((input.element as HTMLInputElement).value).toBe('0')
+    expect((input.element as HTMLInputElement).value).toBe('')
     expect(wrapper.text()).toContain(en.llc.cost.tokenLimitZeroHint)
   })
 })
