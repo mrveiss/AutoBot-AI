@@ -246,10 +246,16 @@ describe('a tracked job that left the task slot answers idle: its outcome is rea
     expect([deps.analyzing.value, deps.showKnowledgeBaseOptIn.value]).toEqual([false, false])
   })
 
-  it('a tracked job, then a second request queued that never runs: the tracked job is not announced again', async () => {
-    fetchWithAuth.mockResolvedValueOnce(respond(QUEUED)).mockResolvedValueOnce(respond(RUNNING)).mockResolvedValueOnce(respond(QUEUED))
+  it('a tracked job, then a second queued request that never runs: the tracked job is not re-announced', async () => {
+    fetchWithAuth
+      .mockResolvedValueOnce(respond(QUEUED))
+      .mockResolvedValueOnce(respond(RUNNING))
+      .mockResolvedValueOnce(respond(QUEUED))
     const known = { run: ref<CodebaseRunState | null>(record({ run_id: 'earlier' })), readFailed: ref(false) }
-    const { job, deps } = build(scoped, vi.fn(async () => { known.run.value = record({ run_id: 't9' }) }), undefined, known)
+    const start = vi.fn(async () => {
+      known.run.value = record({ run_id: 't9' })
+    })
+    const { job, deps } = build(scoped, start, undefined, known)
     await job.pollJobStatus() // queued: the run before the request is `earlier`
     await job.pollJobStatus() // t9 starts and is tracked
     await job.pollJobStatus() // a second request queues behind another source's job

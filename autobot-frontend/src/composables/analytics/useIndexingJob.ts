@@ -199,9 +199,9 @@ export function useIndexingJob(deps: UseIndexingJobDeps) {
   const _showQueued = (data: CurrentJobRaw) => {
     sawOwnJob = true
     idlePolls = 0
-    // A job tracked until now has ended and the slot holds another source's job: keeping its id
-    // would leave Stop enabled, and the cancel route is not source-scoped.
-    pollSession.noteWait(currentJobId.value ?? deps.runState.run.value?.run_id ?? null, !!currentJobId.value) // the run before this request (a tracked job's run id is its task id)
+    // A job tracked until now has ended and the slot holds another source's job: keeping its id would
+    // leave Stop enabled (the cancel route is not source-scoped). Wait on its run id (= task id), else the prior run's.
+    pollSession.noteWait(currentJobId.value ?? deps.runState.run.value?.run_id ?? null, !!currentJobId.value)
     if (currentJobId.value) deps.progressPercent.value = 0
     currentJobId.value = null
     jobPhases.value = jobBatches.value = jobStats.value = null
