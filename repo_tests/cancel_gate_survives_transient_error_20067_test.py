@@ -70,7 +70,9 @@ def test_contrast_no_cancelled_upstream_touches_nothing(tmp_path) -> None:
     assert result.returncode == 0 and not (tmp_path / "calls").exists()
 
 
-def _run_with_jobs(tmp_path, jobs: list[dict], annotation: str) -> subprocess.CompletedProcess:
+def _run_with_jobs(
+    tmp_path, jobs: list[dict], annotation: str, annotations_fail: bool = False
+) -> subprocess.CompletedProcess:
     """Run the step against a fake `gh` that serves a jobs listing and one check-run annotation (#17764)."""
     import json
 
@@ -83,7 +85,7 @@ def _run_with_jobs(tmp_path, jobs: list[dict], annotation: str) -> subprocess.Co
         f"""#!/bin/bash
 echo "$*" >> {tmp_path}/calls
 case "$*" in
-  *annotations*) echo '{annotation}' ;;
+  *annotations*) {'echo "gh: Server Error (HTTP 502)" >&2; exit 1' if annotations_fail else f"echo '{annotation}'"} ;;
   *"/jobs?"*) cat {tmp_path}/jobs.json ;;
 esac
 """,
@@ -124,3 +126,13 @@ def test_every_caller_of_the_cancel_action_may_read_check_annotations() -> None:
     assert len(callers) >= 9, "the scan no longer finds the gates that use the cancel action"
     for name, job in callers:
         assert (job.get("permissions") or {}).get("checks") == "read", f"{name} cannot read job timeout annotations"
+
+
+def test_a_failed_annotation_read_fails_the_gate_red_and_does_not_cancel_the_run(tmp_path) -> None:
+    """An unreadable annotation cannot tell a timeout from an outside cancel, so the gate must fail closed (#22542)."""
+    jobs = [{"id": 7, "name": "run-precommit / Pre-commit Configuration", "conclusion": "cancelled"}]
+    result = _run_with_jobs(tmp_path, jobs, "", annotations_fail=True)
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert "attempt 4 failed" in result.stderr
+    assert "force-cancel" not in (tmp_path / "calls").read_text(encoding="utf-8")
+    assert "did not stop this job" not in result.stdout

@@ -241,8 +241,7 @@ def test_the_nightly_coverage_skips_a_commit_a_push_run_already_covered():
 def test_main_and_merge_group_pre_commit_runs_cover_the_pushed_range_not_the_tree():
     gate = _doc("_gate-precommit.yml")
     step = next(s for s in gate["jobs"]["precommit-config"]["steps"] if s.get("name", "").startswith("Run pre-commit"))
-    assert "PUSH_BEFORE_SHA" in step["env"] and "--from-ref ${PUSH_BEFORE_SHA}" in step["run"]
-    assert "--all-files" in step["run"], "scheduled and manual runs keep the repo-wide sweep"
+    assert "PUSH_BEFORE_SHA" in step["env"] and "scripts/ci/precommit_scope.sh" in step["run"]
     assert gate["jobs"]["precommit-config"]["timeout-minutes"] == 30
 
 
