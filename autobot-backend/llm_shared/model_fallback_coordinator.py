@@ -142,6 +142,13 @@ class _FallbackRun:
         self.last_error: LLMResponse | None = None
         self.trail = _FallbackTrail()
 
+    @classmethod
+    def after_failure(cls, request: LLMRequest, failure: ProviderFailure) -> "_FallbackRun":
+        """A run for a call the caller already made and that failed with *failure* (#19753)."""
+        run = cls(request)
+        run.last_error = LLMResponse(content="", model=run.model, provider=run.provider or "", error=failure.message)
+        return run
+
     def switch_to(self, model: str, provider: Optional[str], operator_configured: bool = False) -> None:
         """Move the request onto the next model of the chain."""
         self.model, self.provider, self.operator_configured = model, provider, operator_configured
@@ -259,8 +266,7 @@ class ModelFallbackCoordinator:
         if acted or not failure.category.failover_eligible or max_attempts < 1:
             logger.info("failover: not attempted (acted=%s category=%s)", acted, failure.category.value)
             return None
-        run = _FallbackRun(request)
-        run.last_error = LLMResponse(content="", model=run.model, provider=run.provider or "", error=failure.message)
+        run = _FallbackRun.after_failure(request, failure)
         if not may_fail_over(failure):  # a caller's own credential: audited, not failed over (#22265)
             await self._audit_not_failed_over(run)
             return None

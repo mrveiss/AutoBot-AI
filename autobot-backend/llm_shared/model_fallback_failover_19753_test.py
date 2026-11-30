@@ -546,9 +546,7 @@ def _not_failed_over_categories() -> list:
     """Every failover-eligible category that ``may_fail_over`` refuses for a caller's own credential."""
     with llm_principal_scope("u1", "o1"):
         return [
-            c
-            for c in ProviderErrorCategory
-            if c.failover_eligible and not may_fail_over(ProviderFailure(c, "probe"))
+            c for c in ProviderErrorCategory if c.failover_eligible and not may_fail_over(ProviderFailure(c, "probe"))
         ]
 
 
@@ -559,7 +557,10 @@ async def test_both_entry_points_audit_a_callers_own_credential_identically(cate
     auth = ProviderFailure(category, "HTTP 401")
     events = []
     for run_path in ("execute_with_fallback", "fail_over"):
-        with _env(_chains("claude-opus-4", ["gpt-4o"], ["openai"])) as (store, emitted), llm_principal_scope("u1", "o1"):
+        with (
+            _env(_chains("claude-opus-4", ["gpt-4o"], ["openai"])) as (store, emitted),
+            llm_principal_scope("u1", "o1"),
+        ):
             coordinator, registry = ModelFallbackCoordinator(), _registry(_error("HTTP 401"), _ok("gpt-4o"))
             if run_path == "fail_over":
                 assert await coordinator.fail_over(_request(), registry, auth, acted=False) is None
