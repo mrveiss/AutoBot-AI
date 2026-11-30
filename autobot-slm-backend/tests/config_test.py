@@ -1,6 +1,6 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-"""A file- or env-sourced JWT secret is never copied into ``.slm_keys``; a generated key is (#19368).
+"""SLM config key persistence: a file- or env-sourced JWT secret is never copied into ``.slm_keys``; a generated key is (#19368).
 
 Runs in a SUBPROCESS: the root conftest stubs ``config`` in sys.modules, and the keys are resolved
 when ``config`` is imported.
