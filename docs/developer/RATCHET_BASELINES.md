@@ -625,11 +625,12 @@ folder cannot read as a clean 0.
   measured, a floor of zero or less, or a declaration the base does not have (a new guard) raises
   `BaseUnavailable`: a new guard pins `floor=` until it lands. Such a floor never goes stale and is
   never re-pinned. `PINNED_BY_DESIGN`
-  lists the 12 guards that keep a literal `floor=`, each with its own reason: 11 are the fixed-floor
-  guards #19676 names (comment 6624200387), of which 8 would compute a floor of zero or less and 3
-  (`chromadb-bind-launch-sites` 4-2, `chromadb-bind-host-override-candidates` 38-15,
-  `dpkg-ansible-registrations` 6-3) would compute a positive one and stay fixed because the issue names
-  them; the 12th, `browser-worker-one-manifest-21852`, is there only because its computed floor is 5 - 10 < 0.
+  lists the 9 guards that keep a literal `floor=`, each with its own reason: 8 are fixed-floor
+  guards #19676 names (comment 6624200387) whose growth >= population at the base, so the computed floor
+  is zero or less; the 9th, `browser-worker-one-manifest-21852`, is there because its computed floor is
+  5 - 10 < 0. Three other guards that comment names (`chromadb-bind-launch-sites` 4-2,
+  `chromadb-bind-host-override-candidates` 38-15, `dpkg-ansible-registrations` 6-3) do not meet that
+  premise and use computed floors.
   `scripts/repin_reach_floors.py` now UNPINs every
   literal floor the base can compute (it removes the `floor=` line), so a pin cannot go stale. A new
   guard pins `floor=` in its own PR until the next repin workflow run unpins it.

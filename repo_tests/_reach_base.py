@@ -74,22 +74,12 @@ _STALE_AFTER_S = int(os.environ.get("AUTOBOT_REACH_BASE_TTL_S", str(6 * 3600)))
 #: other declaration is measured at the base; a guard new in its PR pins until the next repin workflow run
 #: unpins it. Two sources, each entry says which:
 #:
-#: * "named in #19676": the issue's comment 6624200387 lists these 11 as the fixed-floor guards kept on
-#:   purpose, giving one reason for all ("growth >= population, so a computed floor would be zero or less").
-#:   That reason does not hold for every one, so each entry below states the population (N) and growth (G)
-#:   measured at base 47c98a335e (``git ls-tree`` plus the guard's own matcher, 2026-11-30) and the floor
-#:   ``N - skips - G`` they would compute, and the three that would compute a positive floor say so. They
-#:   stay pinned because the issue names them, not because the arithmetic forces it.
+#: * "named in #19676": the issue's comment 6624200387 lists fixed-floor guards kept on purpose because
+#:   "growth >= population, so a computed floor would be zero or less". Of its 11, the 8 below meet that
+#:   premise at base 47c98a335e (``git ls-tree`` plus the guard's own matcher, 2026-11-30); each entry states
+#:   its population (N) and growth (G). The other 3 did not (N-G positive) and compute their floor.
 #: * browser-worker is the one entry here for the arithmetic itself: its computed floor is below zero.
 PINNED_BY_DESIGN: dict[str, str] = {
-    "chromadb-bind-launch-sites": (
-        "named in #19676 (comment 6624200387); N=4 G=2: a computed floor would be 2 (positive), so the issue's "
-        "stated reason (growth >= population) does not hold; kept because the issue names it"
-    ),
-    "chromadb-bind-host-override-candidates": (
-        "named in #19676 (comment 6624200387); N=38 G=15: a computed floor would be 23 (positive), so the "
-        "issue's stated reason (growth >= population) does not hold; kept because the issue names it"
-    ),
     "chromadb-compose-services": (
         "named in #19676 (comment 6624200387); N=2 G=2: the computed floor is 0, as the issue states"
     ),
@@ -99,10 +89,6 @@ PINNED_BY_DESIGN: dict[str, str] = {
     "dpkg-list-call-sites": (
         "named in #19676 (comment 6624200387); N=3 G=3: the computed floor is 0, as the issue states "
         "(the guard's own comment says 4; at the base install.sh no longer has a `dpkg -l` line)"
-    ),
-    "dpkg-ansible-registrations": (
-        "named in #19676 (comment 6624200387); N=6 G=3: a computed floor would be 3 (positive), so the "
-        "issue's stated reason (growth >= population) does not hold; kept because the issue names it"
     ),
     "git-repo-root-call-site-files": (
         "named in #19676 (comment 6624200387); N=10 G=10: the computed floor is 0, as the issue states"
