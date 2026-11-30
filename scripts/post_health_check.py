@@ -5,10 +5,8 @@
 Post health check results to MVA-12 and file issues for anomalies
 """
 
-import subprocess
-import json
 import logging
-from pathlib import Path
+import subprocess
 from datetime import datetime
 
 from daily_health_check import HEALTH_REPORT_PATH
@@ -95,7 +93,10 @@ def main():
         for issue in issues:
             # File discovery issue for each anomaly
             title = f"discovery(health-check): {issue[:60]}"
-            body = f"Detected by daily health check:\n\n**Issue:** {issue}\n\n**Timestamp:** {datetime.now().isoformat()}\n\nPlease investigate and fix the underlying cause."
+            body = (
+                f"Detected by daily health check:\n\n**Issue:** {issue}\n\n"
+                f"**Timestamp:** {datetime.now().isoformat()}\n\nPlease investigate and fix the underlying cause."
+            )
             file_issue(title, body)
     else:
         logger.info("No critical issues detected")

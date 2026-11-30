@@ -83,7 +83,7 @@ jobs:
 
           # Fails closed unless admitted to a CI slot; folded into this step so the job runs one check (#15887).
           if [ "${PR_ADMITTED}" != 'true' ]; then
-            echo "::error title=not admitted::this pull request is not admitted to a CI slot (no land-next label)"
+            echo "::error title=not admitted::not admitted (land-next slot or main->release promotion)"
             exit 1
           fi
 
@@ -252,7 +252,7 @@ jobs:
         run: |
           # Fails closed unless admitted to a CI slot; folded into this step so the job runs one check (#15887).
           if [ "${PR_ADMITTED}" != 'true' ]; then
-            echo "::error title=not admitted::this pull request is not admitted to a CI slot (no land-next label)"
+            echo "::error title=not admitted::not admitted (land-next slot or main->release promotion)"
             exit 1
           fi
           PR_BODY="$(cat "${PR_BODY_FILE}")" python3 scripts/check_pr_issue_batching.py

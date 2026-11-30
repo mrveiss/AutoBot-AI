@@ -59,7 +59,9 @@ def test_the_reusable_caller_checks_out_no_computed_ref() -> None:
     doc = _doc(".github/workflows/auto-fix-generated-types.yml")
     assert "workflow_dispatch" not in doc["on"], "the reusable workflow has no trigger of its own"
     checkout, action = _steps(".github/workflows/auto-fix-generated-types.yml")
-    assert "ref" not in (checkout.get("with") or {}), "ci.yml is dispatch-triggered, so a computed ref is the shape CodeQL ejects"
+    assert "ref" not in (
+        checkout.get("with") or {}
+    ), "ci.yml is dispatch-triggered, so a computed ref is the shape CodeQL ejects"
     assert action["uses"] == _ACTION_USE
 
 
