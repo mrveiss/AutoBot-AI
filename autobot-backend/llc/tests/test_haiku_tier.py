@@ -152,7 +152,6 @@ class TestHireAgentNamedBindDict:
 
         body = mod.AgentHireRequest(agent_name="ABR CEO", org_role="manager", title="Chief Executive")
         company_id = uuid.uuid4()
-
         with (
             patch.object(mod, "registered_adapter_types", return_value=["claude_code"]),
             # #12681: hiring also checks the adapter can run; CI has no `claude` binary.
