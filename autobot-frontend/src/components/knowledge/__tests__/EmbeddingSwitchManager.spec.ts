@@ -18,7 +18,9 @@ const mocks = vi.hoisted(() => ({ call: vi.fn(), confirm: vi.fn(), poller: vi.fn
 
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('@/utils/ApiClient', () => ({ default: { call: mocks.call } }))
-vi.mock('@/composables/useConfirmDialog', () => ({ useConfirmDialog: () => ({ confirm: mocks.confirm }) }))
+vi.mock('@/composables/useConfirmDialog', () => ({
+  useConfirmDialog: () => ({ confirm: mocks.confirm }),
+}))
 vi.mock('@/composables/useBackoffPoller', () => ({ useBackoffPoller: mocks.poller }))
 
 import EmbeddingSwitchManager from '../EmbeddingSwitchManager.vue'
@@ -47,7 +49,12 @@ function route(switchStatus: unknown) {
 async function mountView(switchStatus: unknown) {
   route(switchStatus)
   const wrapper = mount(EmbeddingSwitchManager, {
-    global: { mocks: { $t: (key: string, params?: Record<string, unknown>) => `${key}${params ? JSON.stringify(params) : ''}` } },
+    global: {
+      mocks: {
+        $t: (key: string, params?: Record<string, unknown>) =>
+          `${key}${params ? JSON.stringify(params) : ''}`,
+      },
+    },
   })
   await flushPromises()
   return wrapper
@@ -70,16 +77,27 @@ describe('EmbeddingSwitchManager', () => {
     expect(mocks.call).toHaveBeenCalledWith('get', '/api/embeddings/models')
   })
 
-  it.each(['idle', 'building', 'settling', 'completed', 'completed_with_warnings', 'failed', 'cancelled', 'stale', 'orphaned'])(
-    'renders the %s state',
-    async (state) => {
-      const wrapper = await mountView(status(state))
-      expect(wrapper.get('[data-testid="switch-status"]').text()).toContain(`knowledge.embeddingSwitch.states.${state}`)
-    },
-  )
+  it.each([
+    'idle',
+    'building',
+    'settling',
+    'completed',
+    'completed_with_warnings',
+    'failed',
+    'cancelled',
+    'stale',
+    'orphaned',
+  ])('renders the %s state', async (state) => {
+    const wrapper = await mountView(status(state))
+    expect(wrapper.get('[data-testid="switch-status"]').text()).toContain(
+      `knowledge.embeddingSwitch.states.${state}`,
+    )
+  })
 
   it('shows current model, target model and progress while building', async () => {
-    const wrapper = await mountView(status('building', { model: 'model-b', done: 25, total: 100, failed: 1 }))
+    const wrapper = await mountView(
+      status('building', { model: 'model-b', done: 25, total: 100, failed: 1 }),
+    )
     const text = wrapper.get('[data-testid="switch-status"]').text()
     expect(text).toContain('"model":"model-a"')
     expect(text).toContain('"model":"model-b"')
@@ -88,7 +106,9 @@ describe('EmbeddingSwitchManager', () => {
 
   it('explains an orphaned claim and names the TTL setting', async () => {
     const wrapper = await mountView(status('orphaned'))
-    expect(wrapper.get('[data-testid="orphaned-hint"]').text()).toContain('AUTOBOT_EMBEDDING_SWITCH_STALE_SECONDS')
+    expect(wrapper.get('[data-testid="orphaned-hint"]').text()).toContain(
+      'AUTOBOT_EMBEDDING_SWITCH_STALE_SECONDS',
+    )
   })
 
   it('warns when the claim registry could not be read', async () => {
@@ -120,7 +140,9 @@ describe('EmbeddingSwitchManager', () => {
     mocks.confirm.mockResolvedValue(true)
     await buttonByKey(wrapper, 'knowledge.embeddingSwitch.start')!.trigger('click')
     await flushPromises()
-    expect(mocks.call).toHaveBeenCalledWith('post', '/api/embeddings/switch', { body: { model: 'model-b' } })
+    expect(mocks.call).toHaveBeenCalledWith('post', '/api/embeddings/switch', {
+      body: { model: 'model-b' },
+    })
   })
 
   it('shows a backend refusal verbatim', async () => {
@@ -131,7 +153,9 @@ describe('EmbeddingSwitchManager', () => {
     mocks.call.mockRejectedValueOnce(new Error('an embedding-model switch is already running'))
     await buttonByKey(wrapper, 'knowledge.embeddingSwitch.start')!.trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-testid="switch-error"]').text()).toContain('an embedding-model switch is already running')
+    expect(wrapper.get('[data-testid="switch-error"]').text()).toContain(
+      'an embedding-model switch is already running',
+    )
   })
 
   it('hides cancel when idle and cancels while a switch is active', async () => {
@@ -149,7 +173,9 @@ describe('EmbeddingSwitchManager', () => {
     mocks.call.mockRejectedValueOnce(new Error('network down'))
     await expect(poll()).rejects.toThrow('network down')
     await flushPromises()
-    expect(wrapper.get('[data-testid="switch-poll-error"]').text()).toContain('knowledge.embeddingSwitch.pollFailed')
+    expect(wrapper.get('[data-testid="switch-poll-error"]').text()).toContain(
+      'knowledge.embeddingSwitch.pollFailed',
+    )
     await poll()
     await flushPromises()
     expect(wrapper.find('[data-testid="switch-poll-error"]').exists()).toBe(false)

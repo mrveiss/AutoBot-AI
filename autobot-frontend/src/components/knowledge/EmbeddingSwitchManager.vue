@@ -12,7 +12,12 @@
     <p>{{ $t('knowledge.embeddingSwitch.description') }}</p>
 
     <BaseAlert v-if="error" variant="error" :message="error" data-testid="switch-error" />
-    <BaseAlert v-if="pollError" variant="warning" :message="pollError" data-testid="switch-poll-error" />
+    <BaseAlert
+      v-if="pollError"
+      variant="warning"
+      :message="pollError"
+      data-testid="switch-poll-error"
+    />
     <BaseAlert
       v-if="status?.lock_unknown"
       variant="warning"
@@ -35,7 +40,7 @@
       <template v-if="isActive && (status?.total ?? 0) > 0">
         <BaseProgress :value="percent" :label="$t('knowledge.embeddingSwitch.progressLabel')" />
         <span>
-          {{ $t('knowledge.embeddingSwitch.progress', { done: status?.done, total: status?.total, failed: status?.failed }) }}
+          {{ $t('knowledge.embeddingSwitch.progress', progressParams) }}
         </span>
       </template>
     </div>
@@ -49,11 +54,22 @@
           :placeholder="$t('knowledge.embeddingSwitch.modelPlaceholder')"
           :disabled="busy"
         />
-        <BaseButton variant="error" size="sm" :disabled="busy || !selectedModel" @click="confirmStart">
+        <BaseButton
+          variant="error"
+          size="sm"
+          :disabled="busy || !selectedModel"
+          @click="confirmStart"
+        >
           {{ $t('knowledge.embeddingSwitch.start') }}
         </BaseButton>
       </template>
-      <BaseButton v-if="isActive" variant="outline" size="sm" :disabled="busy" @click="cancelSwitch">
+      <BaseButton
+        v-if="isActive"
+        variant="outline"
+        size="sm"
+        :disabled="busy"
+        @click="cancelSwitch"
+      >
         {{ $t('knowledge.embeddingSwitch.cancel') }}
       </BaseButton>
     </div>
@@ -71,18 +87,47 @@ import { useEmbeddingSwitch } from '@/composables/knowledge/useEmbeddingSwitch'
 /** The environment setting that bounds how long a switch claim outlives its owner (backend SWITCH_STALE_S). */
 const CLAIM_TTL_SETTING = 'AUTOBOT_EMBEDDING_SWITCH_STALE_SECONDS'
 const KNOWN_STATES = [
-  'idle', 'building', 'settling', 'completed', 'completed_with_warnings', 'failed', 'cancelled', 'stale', 'orphaned',
+  'idle',
+  'building',
+  'settling',
+  'completed',
+  'completed_with_warnings',
+  'failed',
+  'cancelled',
+  'stale',
+  'orphaned',
 ]
 
 const { t } = useI18n()
 const { confirm } = useConfirmDialog()
-const { status, models, activeModel, error, pollError, busy, state, isActive, isRunning, percent, startSwitch, cancelSwitch, load } =
-  useEmbeddingSwitch()
+const {
+  status,
+  models,
+  activeModel,
+  error,
+  pollError,
+  busy,
+  state,
+  isActive,
+  isRunning,
+  percent,
+  startSwitch,
+  cancelSwitch,
+  load,
+} = useEmbeddingSwitch()
+
+const progressParams = computed(() => ({
+  done: status.value?.done,
+  total: status.value?.total,
+  failed: status.value?.failed,
+}))
 
 const selectedModel = ref('')
 const stateKey = computed(() => (KNOWN_STATES.includes(state.value) ? state.value : 'unknown'))
 const modelOptions = computed(() =>
-  models.value.filter((m) => !m.active).map((m) => ({ value: m.name, label: m.name, disabled: !m.available })),
+  models.value
+    .filter((m) => !m.active)
+    .map((m) => ({ value: m.name, label: m.name, disabled: !m.available })),
 )
 
 async function confirmStart(): Promise<void> {
