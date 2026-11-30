@@ -175,10 +175,8 @@ route:autobot-backend/api/development_speedup.py:GET /refactoring
 route:autobot-backend/api/development_speedup.py:GET /status
 route:autobot-backend/api/development_speedup.py:POST /analyze
 route:autobot-backend/api/elevation.py:GET /pending
-route:autobot-backend/api/embeddings.py:DELETE /switch
 route:autobot-backend/api/embeddings.py:GET /settings
 route:autobot-backend/api/embeddings.py:GET /status
-route:autobot-backend/api/embeddings.py:POST /switch
 route:autobot-backend/api/embeddings.py:PUT /settings
 route:autobot-backend/api/enterprise_features.py:GET /features
 route:autobot-backend/api/entity_extraction.py:POST /extract-batch
