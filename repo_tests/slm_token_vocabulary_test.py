@@ -489,7 +489,7 @@ def _retired_card_uses(text: str, name: str = "sample.vue") -> list[str]:
     return _RETIRED_CARD_UTILITY.findall(code)
 
 
-def test_the_retired_card_detector_flags_every_spelling_and_ignores_the_mapping() -> None:
+def test_the_retired_card_detector_flags_every_spelling() -> None:
     for sample in (
         '<div class="bg-autobot-bg-card p-4">',
         """<div :class="['x', 'hover:bg-autobot-bg-card']">""",
@@ -510,7 +510,7 @@ def test_the_retired_card_detector_flags_every_spelling_and_ignores_the_mapping(
     )
 
 
-def test_the_retired_card_detector_reads_css_and_style_bodies_as_css() -> None:
+def test_the_retired_card_detector_reads_css_and_style_bodies_as_css_and_ignores_the_mapping() -> None:
     # CSS has no ``#`` comments: a hex colour or an id selector is code
     assert _retired_card_uses(".card { background: #fff; @apply bg-autobot-bg-card; }", "c.css")
     assert _retired_card_uses("#panel { @apply bg-autobot-bg-card; }", "d.css")
