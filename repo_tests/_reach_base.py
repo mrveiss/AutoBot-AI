@@ -88,7 +88,7 @@ PINNED_BY_DESIGN: dict[str, str] = {
     ),
     "dpkg-list-call-sites": (
         "named in #19676 (comment 6624200387); N=3 G=3: the computed floor is 0, as the issue states "
-        "(the guard's own comment says 4; at the base install.sh no longer has a `dpkg -l` line)"
+        "(the guard's own comment says 4; at the base install.sh no longer has a dpkg list line)"
     ),
     "git-repo-root-call-site-files": (
         "named in #19676 (comment 6624200387); N=10 G=10: the computed floor is 0, as the issue states"

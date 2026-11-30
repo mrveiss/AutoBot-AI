@@ -270,7 +270,8 @@ def test_a_pin_the_base_can_compute_is_removed_not_re_pinned_19676() -> None:
 def test_an_expression_floor_or_a_shared_line_is_left_for_a_human_19676() -> None:
     _, status = repin.unpin_source(_SOURCE.replace("floor=100,", "floor=_FLOOR,"), "the-scan")
     assert status.startswith("floor is not a literal integer")
-    _, status = repin.unpin_source('X = declare("one", discover=_d, floor=5, what="x")\n', "one")
+    shared = 'X = declare(\n"one", discover=_d, floor=5, what="x")\n'
+    _, status = repin.unpin_source(shared, "one")
     assert status.startswith("floor= shares its line")
 
 
