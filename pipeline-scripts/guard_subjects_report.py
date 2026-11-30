@@ -5,7 +5,8 @@
 # Author: mrveiss
 """Report which ``repo_tests`` modules a subject-scoped run would skip (#22586, phase 1 of #22584).
 
-REPORT ONLY: it prints a job summary and writes a JSON artifact; it selects, skips and gates nothing.
+It prints a job summary and writes a JSON artifact. Its one gating output is ``frontend_only`` (#22584 phase 2):
+when true, ci.yml runs only the frontend-subject guards instead of the full Python suite.
 A non-pull-request run (no base), a ``ci:full`` label and any unclaimed changed path all report
 "everything runs", which is what the full suite does today.
 """
@@ -29,6 +30,7 @@ DURATIONS_FILE = ".test_durations"
 FULL_LABEL = "ci:full"
 SKIP_LIST_LIMIT = 50
 FRONTEND_SUBJECT = "frontend"
+FRONTEND_BASE = "main"
 
 
 def pr_changed_paths_for_subjects(root: Path, base: str, head: str) -> list[str]:
@@ -97,16 +99,15 @@ def guard_subject_plan(root: Path, base: str, head: str, labels: str) -> dict:
         "would_skip": would_skip,
         "would_skip_seconds": round(sum(seconds.get(m, 0.0) for m in would_skip), 1),
         "total_guard_seconds": round(sum(seconds.get(m, 0.0) for m in modules), 1),
-        "skips_nothing": True,
     }
 
 
-def is_frontend_only(plan: dict) -> bool:
-    """#22584 phase 2: True only for a pull request not forced by `ci:full` whose every changed path is a frontend path.
+def is_frontend_only(plan: dict, base_ref: str) -> bool:
+    """#22584 phase 2: True only for a pull request into main, not forced by `ci:full`, changing only frontend paths.
 
-    Fail closed: a forced (``ci:full``) run, an unclaimed path, no paths, or any other subject is False.
+    Fail closed: a forced (``ci:full``) run, an unclaimed path, no paths, another base or subject is False.
     """
-    return not plan["everything"] and plan["selected_subjects"] == [FRONTEND_SUBJECT]
+    return base_ref == FRONTEND_BASE and not plan["everything"] and plan["selected_subjects"] == [FRONTEND_SUBJECT]
 
 
 def modules_for_subject(root: Path, subject: str) -> list[str]:
@@ -120,17 +121,17 @@ def modules_for_subject(root: Path, subject: str) -> list[str]:
     return [m for m in modules if gs.module_runs(accepted.get(m), selected)]
 
 
-def write_frontend_only_output(path: str, plan: dict) -> None:
+def write_frontend_only_output(path: str, value: bool) -> None:
     """Append ``frontend_only=true|false`` to a ``GITHUB_OUTPUT`` file."""
     with open(path, "a", encoding="utf-8") as handle:
-        handle.write(f"frontend_only={'true' if is_frontend_only(plan) else 'false'}\n")
+        handle.write(f"frontend_only={'true' if value else 'false'}\n")
 
 
 def guard_plan_summary(plan: dict) -> str:
     """The job summary: one table of the plan and the modules a scoped run would skip."""
     scope = "everything runs" if plan["everything"] else "scoped to " + ", ".join(plan["selected_subjects"])
     lines = [
-        "### Guard subjects (report only, nothing is skipped)",
+        "### Guard subjects",
         "",
         "| fact | value |",
         "|---|---|",
@@ -153,6 +154,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base", default="")
     parser.add_argument("--head", default="")
     parser.add_argument("--labels", default="")
+    parser.add_argument("--base-ref", default="")
     parser.add_argument("--json-out", default="")
     parser.add_argument("--summary-out", default="")
     parser.add_argument("--github-output", default="", help="append frontend_only=true|false (#22584 phase 2)")
@@ -162,11 +164,11 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.write("\n".join(modules_for_subject(Path(args.root).resolve(), args.list_modules_for)) + "\n")
         return 0
     plan = guard_subject_plan(Path(args.root).resolve(), args.base, args.head, args.labels)
-    plan["frontend_only"] = is_frontend_only(plan)
+    plan["frontend_only"] = is_frontend_only(plan, args.base_ref)
     if args.json_out:
         Path(args.json_out).write_text(json.dumps(plan, indent=2, sort_keys=True), encoding="utf-8")
     if args.github_output:
-        write_frontend_only_output(args.github_output, plan)
+        write_frontend_only_output(args.github_output, plan["frontend_only"])
     text = guard_plan_summary(plan)
     if args.summary_out:
         with open(args.summary_out, "a", encoding="utf-8") as handle:

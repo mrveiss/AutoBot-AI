@@ -117,11 +117,8 @@ jobs:
       held: ${{ steps.hold.outputs.held }}
       # D8: python-suite on merge_group is parity -- it runs only when Python changed.
       run_python_suite: ${{ steps.gp.outputs.self == 'true' || steps.suite.outputs.python == 'true' }}
-      # #22584: every changed path is a frontend path (a PR into main, no `ci:full`): python-suite runs only the
-      # frontend-subject guards. Empty (the step failed, or not a PR) is false: the full suite runs.
-      frontend_only: >-
-        ${{ steps.pr.outputs.is-pr == 'true' && steps.pr.outputs.base-ref == 'main'
-        && steps.guard_subjects.outputs.frontend_only == 'true' }}
+      # #22584: only frontend paths changed (PR into main, no `ci:full`). Empty (step failed) means the full suite.
+      frontend_only: ${{ steps.guard_subjects.outputs.frontend_only }}
       run_frontend_tests: ${{ steps.gp.outputs.self == 'true' || steps.fe.outputs.frontend == 'true' }}
       run_code_quality: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.cq.outputs.backend == 'true' }}
       run_startup_smoke: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.bp.outputs.startup_smoke == 'true' }}
@@ -352,11 +349,12 @@ jobs:
           BASE_SHA: ${{ steps.pr.outputs.base-sha }}
           HEAD_SHA: ${{ steps.pr.outputs.head-sha }}
           LABELS: ${{ steps.pr.outputs.labels }}
+          BASE_REF: ${{ steps.pr.outputs.base-ref }}
         run: |
           python pipeline-scripts/guard_subjects_report.py \
             --base "${BASE_SHA}" --head "${HEAD_SHA}" --labels "${LABELS}" \
             --json-out "${RUNNER_TEMP}/guard-subjects-plan.json" --summary-out "${GITHUB_STEP_SUMMARY}" \
-            --github-output "${GITHUB_OUTPUT}"
+            --base-ref "${BASE_REF}" --github-output "${GITHUB_OUTPUT}"
 
       - uses: actions/upload-artifact@v7.0.2
         continue-on-error: true
@@ -460,34 +458,12 @@ jobs:
           | grep -vE '^repo_tests/reach_(declarations|roots_record|scope_claim)' \
           | xargs python -m pytest -q -p no:cacheprovider -m "not reach_floor" --tb=short -n auto
 
-  # #13316: the suite is split eight ways here (twelve until #19527); `python-suite` below reports the
-  # combined verdict. Measured per-step baseline of the single job this replaces:
-  # dependency install 162s, TEST EXECUTION 3055s, everything else ~14s — so
-  # 95% of the job was the pytest run and nothing but parallelising the tests
-  # themselves could matter.
-  #
-  # Sharding was chosen over running only the tests affected by a diff: every
-  # test still runs, so no regression can be silently missed. Impact analysis
-  # under-selects badly against this repo's conftest, which installs module
-  # stubs whose PEP 562 `__getattr__` returns a MagicMock for ANY attribute.
-  #
-  # This runs on ubuntu-latest, NOT the singleton [self-hosted, Linux, X64]
-  # pool (only no-commit-trailers, code-quality, frontend-test,
-  # verify-generated-types, auto-fix-generated-types and auto-update use that).
-  # Six concurrent shards therefore cost the self-hosted queue nothing — which
-  # is what makes a matrix safe here and was the original #10691 objection.
-  # #18102: fetch the CI system packages ONCE per run, not once per shard.
-  #
-  # The twelve shards each ran the same ~100MB apt fetch, so one run made the same
-  # download up to twelve times and a different shard drew the slow mirror every time --
-  # four reds on 2026-10-08 (shards 4, 1, 2, 6), each burning ~16 minutes and reporting
-  # red having run no tests. Exposure is now one fetch per run instead of twelve, and a
-  # provisioning failure is a single named job rather than a random 1-of-12 shard red.
-  #
-  # This job runs the setup action UNCHANGED rather than carrying its own copy of the apt
-  # retry logic -- a second copy of that is the kind of fork the repo is trying to retire.
-  # Running the whole action also warms the venv cache the shards read, so the redundant
-  # work is not wasted.
+  # #13316: the suite is split eight ways (#19527); `python-suite` below reports the combined verdict.
+  # Sharding, not impact analysis: every test still runs, and impact analysis under-selects against this repo's
+  # conftest stubs (PEP 562 `__getattr__` returns a MagicMock for ANY attribute). Shards run on ubuntu-latest,
+  # not the singleton self-hosted pool, so a matrix costs that queue nothing (the original #10691 objection).
+  # #18102: fetch the CI system packages ONCE per run, not once per shard (a slow mirror reddened random shards).
+  # This job runs the setup action UNCHANGED, not a second copy of its apt retry logic, and warms the venv cache.
   provision-packages:
     name: provision-packages
     needs: [changes, short-check]
@@ -1050,14 +1026,10 @@ jobs:
   # #22584: a frontend-only pull request runs only the frontend-subject Python guards, in place of the shards.
   run-python-frontend-guards:
     needs: [changes, short-check]
-    if: >-
-      ${{ needs.changes.outputs.run_python_suite == 'true' && needs.changes.outputs.ready == 'true'
-      && needs.changes.outputs.frontend_only == 'true' }}
+    if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.frontend_only == 'true' }}
     uses: ./.github/workflows/_python-frontend-guards.yml
-    with:
-      base_sha: ${{ needs.changes.outputs.base_sha }}
-    permissions:
-      contents: read
+    with: {base_sha: "${{ needs.changes.outputs.base_sha }}"}
+    permissions: {contents: read}
 
   # Gate: publishes the REQUIRED `python-suite` context (#10691). Its job id is kept so `deployment-check`
   # and `notify`, which gate on `needs.python-suite.result`, need no change.
@@ -1093,15 +1065,12 @@ jobs:
           context: python-suite
           changes-result: ${{ needs.changes.result }}
           applies: ${{ needs.changes.outputs.run_python_suite }}
-          # #22584: a frontend-only change is judged by its guards job INSTEAD of the shards, never by either alone.
-          work-ok: >-
-            ${{ needs.changes.outputs.frontend_only == 'true' && needs.run-python-frontend-guards.result == 'success'
-            || needs.changes.outputs.frontend_only != 'true' && needs.python-shard.result == 'success' }}
+          # #22584: shards and frontend guards are exclusive (their `if`s): either one's success is the verdict.
+          work-ok: ${{ needs.python-shard.result == 'success' || needs.run-python-frontend-guards.result == 'success' }}
           work-detail: >-
-            short-check=${{ needs.short-check.result }}
-            ${{ needs.python-shard.result == 'success' && 'All 8 python-suite shards passed.'
-            || format('python-shard={0} frontend-guards={1}',
-            needs.python-shard.result, needs.run-python-frontend-guards.result) }}
+            short-check=${{ needs.short-check.result }} python-shard=${{ needs.python-shard.result }}
+            frontend-guards=${{ needs.run-python-frontend-guards.result }}
+            ${{ needs.python-shard.result == 'success' && 'All 8 python-suite shards passed.' || '' }}
           event: ${{ needs.changes.outputs.is_pr == 'true' && 'pull_request' || github.event_name }}
           draft: ${{ needs.changes.outputs.draft == 'true' }}
           admitted: ${{ needs.changes.outputs.admitted == 'true' }}
