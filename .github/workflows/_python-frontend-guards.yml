@@ -52,6 +52,11 @@ jobs:
 
       - uses: ./.github/actions/setup-python-suite
 
+      - name: Enforce reach-floor staleness on merge trains and on main (#19282, #22110, #22147)
+        # The same rule the python shards enforce in ci.yml, from the same script, so a frontend-only train
+        # head loses no stale-floor failure: it fails on train-*, merge_group and main pushes, warns elsewhere.
+        run: python3 pipeline-scripts/reach_audit_scope.py
+
       - name: Run the frontend-subject and global guards, and the non-component test roots
         run: |
           mapfile -t GUARDS < <(python pipeline-scripts/guard_subjects_report.py --list-modules-for frontend)

@@ -39,22 +39,10 @@ _WORKFLOW = _REPO_ROOT / ".github" / "workflows" / "pr-queue-gate.yml"
 _OPEN_PRS = [{"number": 100 + i, "title": f"pr number {100 + i}"} for i in range(30)]
 
 
-def _write_gh_stub(
-    directory: Path, *, count_rc: int = 0, list_rc: int = 0, comment_rc: int = 0, total: str | None = None
-) -> None:
-    """Put a fake `gh` on PATH that mimics the three calls the gate makes.
-
-    The gate calls `gh pr list` TWICE and they must be controllable
-    separately. The first is the `gh api` search total, the exact count; the second
-    (inside `pr-queue-open-list.sh`) fetches the list itself and only happens
-    on the runaway branch. A single failure switch for both made the count
-    fail first, which sent the gate down the quiet path — so the case meant to
-    exercise the list fallback never reached it, and passed for the wrong
-    reason.
-    """
+def _gh_stub_script(count_rc: int, list_rc: int, comment_rc: int, total: str | None) -> str:
+    """The bash body of the fake `gh` (see `_write_gh_stub`)."""
     payload = "".join(f'{{"number": {p["number"]}, "title": "{p["title"]}"}},' for p in _OPEN_PRS).rstrip(",")
-    stub = directory / "gh"
-    stub.write_text(
+    return (
         "#!/bin/bash\n"
         # Real `gh pr list` has no --argjson; it takes the next token as the
         # value of --jq and then rejects the leftovers. Emulating that is what
@@ -69,9 +57,25 @@ def _write_gh_stub(
         "  echo %s; exit 0; }; done\n"
         "if [ %d -ne 0 ]; then echo 'stub: gh list failed' >&2; exit %d; fi\n"
         "echo '[%s]'\n"
-        % (comment_rc, count_rc, count_rc, total if total is not None else len(_OPEN_PRS), list_rc, list_rc, payload),
-        encoding="utf-8",
+        % (comment_rc, count_rc, count_rc, total if total is not None else len(_OPEN_PRS), list_rc, list_rc, payload)
     )
+
+
+def _write_gh_stub(
+    directory: Path, *, count_rc: int = 0, list_rc: int = 0, comment_rc: int = 0, total: str | None = None
+) -> None:
+    """Put a fake `gh` on PATH that mimics the three calls the gate makes.
+
+    The gate calls `gh pr list` TWICE and they must be controllable
+    separately. The first is the `gh api` search total, the exact count; the second
+    (inside `pr-queue-open-list.sh`) fetches the list itself and only happens
+    on the runaway branch. A single failure switch for both made the count
+    fail first, which sent the gate down the quiet path — so the case meant to
+    exercise the list fallback never reached it, and passed for the wrong
+    reason.
+    """
+    stub = directory / "gh"
+    stub.write_text(_gh_stub_script(count_rc, list_rc, comment_rc, total), encoding="utf-8")
     stub.chmod(0o755)
 
 

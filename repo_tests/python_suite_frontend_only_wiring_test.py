@@ -10,6 +10,9 @@ the shards and the frontend-guards job are exclusive (each `if`), and the gate's
 
 from __future__ import annotations
 
+from pathlib import Path
+
+import yaml
 from repo_tests._ci_shards import ci_document
 
 _GUARDS = "run-python-frontend-guards"
@@ -38,3 +41,12 @@ def test_frontend_only_is_the_report_steps_output_and_the_step_passes_the_base_r
     assert "steps.guard_subjects.outputs.frontend_only" in changes["outputs"]["frontend_only"]
     step = next(s for s in changes["steps"] if s.get("id") == "guard_subjects")
     assert "--base-ref" in step["run"] and "--github-output" in step["run"]
+
+
+def test_the_frontend_guards_enforce_reach_staleness_before_pytest():
+    path = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "_python-frontend-guards.yml"
+    steps = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["frontend-guards"]["steps"]
+    runs = [str(s.get("run", "")) for s in steps]
+    reach = next(i for i, r in enumerate(runs) if "pipeline-scripts/reach_audit_scope.py" in r)
+    pytest_step = next(i for i, r in enumerate(runs) if "python -m pytest" in r)
+    assert reach < pytest_step
