@@ -21,7 +21,8 @@
 #
 # The SLM reads SLM_ADMIN_PASSWORD_FILE through services/admin_seed_password.py:
 # it seeds a FRESH install only; an existing admin keeps its stored password (#19368).
-# SLM_JWT_SECRET_FILE is not read yet (#19368): the SLM uses its generated key.
+# SLM_JWT_SECRET_FILE is read by autobot-slm-backend/config.py and wins over SLM_SECRET_KEY and
+# the persisted key; unreadable or empty stops startup (#19368). A new key invalidates old tokens.
 # Note: Postgres credentials are inherited from the base compose so
 # SLM_DATABASE_URL remains consistent with the Postgres user password.
 #

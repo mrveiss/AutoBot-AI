@@ -73,6 +73,15 @@ _register(
     "slm",
 )
 _register(
+    "SLM_JWT_SECRET_FILE",
+    str,
+    "",
+    "Path to a file holding the SLM JWT signing secret (the hardened compose overlay's mounted "
+    "secret). When set it wins over SLM_SECRET_KEY and the persisted key; set but unreadable or "
+    "empty stops startup with an error. Tokens signed with a different key stop verifying (#19368).",
+    "slm",
+)
+_register(
     "SLM_ENCRYPTION_KEY",
     str,
     "",
