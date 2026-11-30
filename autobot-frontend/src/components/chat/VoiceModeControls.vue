@@ -59,5 +59,7 @@ const MODES: { value: ConversationMode; label: string }[] = [
   { value: 'realtime-webrtc', label: 'chat.voice.realtimeWebrtc' },
 ]
 const options = computed(() => MODES.map((m) => ({ value: m.value, label: t(m.label) })))
-const connectionText = computed(() => (props.connection?.connected ? t('chat.voice.connected') : t('chat.voice.disconnected')))
+const connectionText = computed(() =>
+  props.connection?.connected ? t('chat.voice.connected') : t('chat.voice.disconnected')
+)
 </script>

@@ -57,6 +57,7 @@ function onSelect(event: Event): void {
 function onDrop(event: DragEvent): void {
   isDragging.value = false
   if (props.loading) return
-  if (event.dataTransfer?.files && event.dataTransfer.files.length > 0) emit('files', Array.from(event.dataTransfer.files))
+  const dropped = event.dataTransfer?.files
+  if (dropped && dropped.length > 0) emit('files', Array.from(dropped))
 }
 </script>

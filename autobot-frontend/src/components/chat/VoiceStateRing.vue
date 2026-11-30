@@ -37,9 +37,15 @@ defineProps<{ state: ConversationState; icon: IconName; label: string }>()
   color: var(--voice-tone);
   transition: border-color var(--aui-transition), color var(--aui-transition);
 }
-.voice-state__ring--listening { --voice-tone: var(--aui-color-error); animation: voice-ring-glow 1.5s ease-in-out infinite alternate; }
+.voice-state__ring--listening {
+  --voice-tone: var(--aui-color-error);
+  animation: voice-ring-glow 1.5s ease-in-out infinite alternate;
+}
 .voice-state__ring--processing { --voice-tone: var(--aui-color-info); }
-.voice-state__ring--speaking { --voice-tone: var(--aui-color-success); animation: voice-ring-glow 1s ease-in-out infinite alternate; }
+.voice-state__ring--speaking {
+  --voice-tone: var(--aui-color-success);
+  animation: voice-ring-glow 1s ease-in-out infinite alternate;
+}
 .voice-state__ring--listening,
 .voice-state__ring--processing,
 .voice-state__ring--speaking {

@@ -120,7 +120,11 @@ const emit = defineEmits<{
 }>()
 
 const { t, locale } = useI18n()
-const formatTimeAgo = createRecencyFormatter({ justNow: () => t('common.justNow'), locale: () => locale.value, invalidText: '—' })
+const formatTimeAgo = createRecencyFormatter({
+  justNow: () => t('common.justNow'),
+  locale: () => locale.value,
+  invalidText: '—'
+})
 
 const moreLabel = computed(() => t('chat.filePanel.moreActions', { name: props.file.filename }))
 const menuOpen = ref(false)

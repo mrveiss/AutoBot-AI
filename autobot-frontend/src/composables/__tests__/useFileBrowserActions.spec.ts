@@ -33,12 +33,14 @@ vi.mock('vue-i18n', async (importOriginal) => ({
 
 import { useFileBrowserActions } from '../file-browser/useFileBrowserActions'
 
-const file = (over: Record<string, unknown> = {}) => ({ name: 'a.txt', path: '/a.txt', is_dir: false, ...over }) as never
+const file = (over: Record<string, unknown> = {}) =>
+  ({ name: 'a.txt', path: '/a.txt', is_dir: false, ...over }) as never
 
 describe('useFileBrowserActions (#22349)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    // the global vitest config (clearMocks/mockReset/restoreMocks) resets vi.fn implementations before each test, and an undefined result reads as a superseded preview
+    // the global vitest config (clearMocks/mockReset/restoreMocks) resets vi.fn implementations before
+    // each test, and an undefined result reads as a superseded preview
     browser.fetchPreview.mockResolvedValue(true)
     browser.files.value = []
   })
@@ -159,7 +161,15 @@ describe('useFileBrowserActions (#22349)', () => {
   })
 
   it('expand all and collapse all walk the whole tree', () => {
-    browser.directoryTree.value = [{ name: 'd', path: '/d', is_dir: true, expanded: false, children: [{ name: 'e', path: '/d/e', is_dir: true, expanded: false }] }]
+    browser.directoryTree.value = [
+      {
+        name: 'd',
+        path: '/d',
+        is_dir: true,
+        expanded: false,
+        children: [{ name: 'e', path: '/d/e', is_dir: true, expanded: false }]
+      }
+    ]
     const a = useFileBrowserActions({ chatContext: false })
     a.expandAll()
     expect(JSON.stringify(browser.directoryTree.value)).not.toContain('"expanded":false')

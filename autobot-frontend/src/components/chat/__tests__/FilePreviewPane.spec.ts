@@ -65,7 +65,9 @@ describe('FilePreviewPane (#22349)', () => {
     document.body.appendChild(trigger)
     trigger.focus()
     const show = ref(true)
-    const Host = defineComponent({ setup: () => () => (show.value ? h(FilePreviewPane, { preview: preview() }) : null) })
+    const Host = defineComponent({
+      setup: () => () => (show.value ? h(FilePreviewPane, { preview: preview() }) : null)
+    })
     const wrapper = mount(Host, { attachTo: document.body, global: { mocks: { $t: (k: string) => k } } })
     find('[role="dialog"]')!.focus()
     show.value = false

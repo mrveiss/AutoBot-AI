@@ -141,7 +141,8 @@ async function handleDelete(fileId: string, filename: string): Promise<void> {
 }
 
 async function handleBulkDelete(): Promise<void> {
-  if (await confirm({ title: t('common.confirm'), message: t('chat.filePanel.confirmBulkDelete', { count: selectedCount.value }) })) {
+  const message = t('chat.filePanel.confirmBulkDelete', { count: selectedCount.value })
+  if (await confirm({ title: t('common.confirm'), message })) {
     await deleteSelectedFiles()
   }
 }

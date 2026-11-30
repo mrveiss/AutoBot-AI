@@ -53,9 +53,12 @@ describe('ChatFilePanelUpload (#22349)', () => {
     expect(mountUpload({ loading: true }).get('[data-testid="upload-target"]').attributes('disabled')).toBeDefined()
   })
 
-  it.each([[0, false], [1, true], [50, true], [99, true], [100, false]])('progress %i renders the bar: %s', (progress, shown) => {
-    const wrapper = mountUpload({ progress })
-    expect(wrapper.find('[data-testid="upload-progress"]').exists()).toBe(shown)
-    expect(wrapper.find('[role="progressbar"]').exists()).toBe(shown)
-  })
+  it.each([[0, false], [1, true], [50, true], [99, true], [100, false]])(
+    'progress %i renders the bar: %s',
+    (progress, shown) => {
+      const wrapper = mountUpload({ progress })
+      expect(wrapper.find('[data-testid="upload-progress"]').exists()).toBe(shown)
+      expect(wrapper.find('[role="progressbar"]').exists()).toBe(shown)
+    }
+  )
 })

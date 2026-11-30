@@ -10,7 +10,7 @@
  * Extracted from FileBrowser.vue (#6075) to separate data-fetching from presentation.
  */
 
-import { ref } from 'vue'
+import { ref, type Ref } from 'vue'
 import { HttpError } from '@autobot/ui'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import apiClient from '@/utils/ApiClient'
@@ -83,6 +83,58 @@ export function latestToken() {
   return { next: () => ++current, isLatest: (id: number) => id === current, cancel: () => { current++ } }
 }
 
+type LatestToken = ReturnType<typeof latestToken>
+type PreviewResponse = { type?: string; url?: string; content?: string }
+
+async function loadFileList(
+  path: string,
+  files: Ref<FileBrowserItem[]>,
+  token: LatestToken,
+  showToast: (message: string, type: 'error') => void
+): Promise<void> {
+  const id = token.next()
+  try {
+    const data = await apiClient.get<{ files?: FileBrowserItem[] }>(
+      `${getApiBase()}/files/list?path=${encodeURIComponent(path)}`
+    )
+    if (token.isLatest(id)) files.value = data.files ?? []
+  } catch (error) {
+    // a superseded request fails silently and must not clear the newer list; only the latest is reported
+    if (!token.isLatest(id)) return
+    files.value = []
+    showToast(i18n.global.t('fileBrowser.browser.errorLoadingContents'), 'error')
+  }
+}
+
+async function loadPreview(
+  file: FileBrowserItem,
+  getFileType: (name: string) => string,
+  previewFile: Ref<FilePreviewData | null>,
+  token: LatestToken
+): Promise<boolean> {
+  const id = token.next()
+  let data: PreviewResponse
+  try {
+    data = await apiClient.get<PreviewResponse>(
+      `${getApiBase()}/files/preview?path=${encodeURIComponent(file.path)}`
+    )
+  } catch (error) {
+    // a superseded request fails silently; only the newest one is reported to the caller
+    if (!token.isLatest(id)) return false
+    throw error
+  }
+  if (!token.isLatest(id)) return false
+  previewFile.value = {
+    name: file.name,
+    type: data.type ?? '',
+    url: data.url,
+    content: data.content,
+    fileType: getFileType(file.name),
+    size: file.size
+  }
+  return true
+}
+
 export function useFileBrowser() {
   const { showToast } = useToast()
   const listToken = latestToken()
@@ -94,18 +146,7 @@ export function useFileBrowser() {
   // ---- GET /files/list ----
   const { execute: fetchFiles, loading: isLoadingFiles } = useAsyncHandler(
     async (path: string) => {
-      const id = listToken.next()
-      try {
-        const data = await apiClient.get<{ files?: FileBrowserItem[] }>(
-          `${getApiBase()}/files/list?path=${encodeURIComponent(path)}`
-        )
-        if (listToken.isLatest(id)) files.value = data.files ?? []
-      } catch (error) {
-        // a superseded request fails silently and must not clear the newer list; only the latest is reported
-        if (!listToken.isLatest(id)) return
-        files.value = []
-        showToast(i18n.global.t('fileBrowser.browser.errorLoadingContents'), 'error')
-      }
+      await loadFileList(path, files, listToken, showToast)
     },
     {
       logErrors: true,
@@ -149,27 +190,7 @@ export function useFileBrowser() {
   // ---- GET /files/preview ----
   const { execute: fetchPreview, loading: isLoadingPreview } = useAsyncHandler(
     async (file: FileBrowserItem, getFileType: (name: string) => string): Promise<boolean> => {
-      const id = previewToken.next()
-      let data: { type?: string; url?: string; content?: string }
-      try {
-        data = await apiClient.get<{ type?: string; url?: string; content?: string }>(
-          `${getApiBase()}/files/preview?path=${encodeURIComponent(file.path)}`
-        )
-      } catch (error) {
-        // a superseded request fails silently; only the newest one is reported to the caller
-        if (!previewToken.isLatest(id)) return false
-        throw error
-      }
-      if (!previewToken.isLatest(id)) return false
-      previewFile.value = {
-        name: file.name,
-        type: data.type ?? '',
-        url: data.url,
-        content: data.content,
-        fileType: getFileType(file.name),
-        size: file.size
-      }
-      return true
+      return loadPreview(file, getFileType, previewFile, previewToken)
     },
     {
       logErrors: true,

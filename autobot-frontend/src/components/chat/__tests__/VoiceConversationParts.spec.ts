@@ -16,15 +16,21 @@ import VoiceConversationNotices from '../VoiceConversationNotices.vue'
 import VoiceHandsFreeControls from '../VoiceHandsFreeControls.vue'
 import VoiceModeControls from '../VoiceModeControls.vue'
 
-const global = { mocks: { $t: (k: string, p?: unknown) => (p ? `${k}|${JSON.stringify(p)}` : k) }, stubs: { Icon: true } }
+const global = {
+  mocks: { $t: (k: string, p?: unknown) => (p ? `${k}|${JSON.stringify(p)}` : k) },
+  stubs: { Icon: true }
+}
 
 describe('VoiceStateRing (#22349)', () => {
-  it.each(['idle', 'listening', 'processing', 'speaking'] as const)('carries the %s state class on the ring and the label', (state) => {
-    const wrapper = mount(VoiceStateRing, { props: { state, icon: 'microphone', label: 'L' }, global })
-    expect(wrapper.get('[data-testid="voice-state-ring"]').classes()).toContain(`voice-state__ring--${state}`)
-    expect(wrapper.get('[data-testid="voice-state-label"]').classes()).toContain(`voice-state__label--${state}`)
-    expect(wrapper.get('[data-testid="voice-state-label"]').text()).toBe('L')
-  })
+  it.each(['idle', 'listening', 'processing', 'speaking'] as const)(
+    'carries the %s state class on the ring and the label',
+    (state) => {
+      const wrapper = mount(VoiceStateRing, { props: { state, icon: 'microphone', label: 'L' }, global })
+      expect(wrapper.get('[data-testid="voice-state-ring"]').classes()).toContain(`voice-state__ring--${state}`)
+      expect(wrapper.get('[data-testid="voice-state-label"]').classes()).toContain(`voice-state__label--${state}`)
+      expect(wrapper.get('[data-testid="voice-state-label"]').text()).toBe('L')
+    }
+  )
 })
 
 describe('VoiceMicButton (#22349)', () => {
@@ -53,13 +59,15 @@ describe('VoiceMicButton (#22349)', () => {
 
 describe('VoiceConversationNotices (#22349)', () => {
   it('renders the error as an alert, and nothing else when the context is secure', () => {
-    const wrapper = mount(VoiceConversationNotices, { props: { error: 'boom', showInsecureContext: false, origin: 'o' }, global })
+    const props = { error: 'boom', showInsecureContext: false, origin: 'o' }
+    const wrapper = mount(VoiceConversationNotices, { props, global })
     expect(wrapper.get('[data-testid="voice-error"]').attributes('role')).toBe('alert')
     expect(wrapper.find('[data-testid="voice-cert-warning"]').exists()).toBe(false)
   })
 
   it('renders the mic-blocked warning with the origin in the second step', () => {
-    const wrapper = mount(VoiceConversationNotices, { props: { error: null, showInsecureContext: true, origin: 'https://host' }, global })
+    const props = { error: null, showInsecureContext: true, origin: 'https://host' }
+    const wrapper = mount(VoiceConversationNotices, { props, global })
     expect(wrapper.find('[data-testid="voice-error"]').exists()).toBe(false)
     const warning = wrapper.get('[data-testid="voice-cert-warning"]')
     expect(warning.attributes('role')).toBe('status')

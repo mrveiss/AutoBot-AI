@@ -59,7 +59,12 @@ export function micIconFor(state: ConversationState, isAutoMode: boolean): IconN
 }
 
 /** The i18n key of the mic hint for a state; the caller translates it. */
-export function micHintFor(state: ConversationState, isAutoMode: boolean, isHandsFree: boolean, keys: VoiceHintKeys): string {
+export function micHintFor(
+  state: ConversationState,
+  isAutoMode: boolean,
+  isHandsFree: boolean,
+  keys: VoiceHintKeys
+): string {
   switch (state) {
     case 'listening': return isAutoMode ? keys.autoListening : SHARED_HINTS.tapToStop
     case 'processing': return isHandsFree ? SHARED_HINTS.transcribing : keys.processing
@@ -84,7 +89,9 @@ export function useVoiceConversationView(voice: VoiceConversation, hintKeys: Voi
   // The dot is shown for the two transports that have a connection to report.
   const connection: ComputedRef<VoiceConnection | null> = computed(() => {
     if (voice.mode.value === 'full-duplex') return { connected: !!voice.wsConnected?.value }
-    if (voice.mode.value === 'realtime-webrtc') return { connected: voice.realtimeConnectionState.value === 'connected' }
+    if (voice.mode.value === 'realtime-webrtc') {
+      return { connected: voice.realtimeConnectionState.value === 'connected' }
+    }
     return null
   })
 

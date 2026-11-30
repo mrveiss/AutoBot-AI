@@ -26,7 +26,9 @@ describe('FileTreeView (#22349)', () => {
   })
 
   it('shows nested children only while the folder is expanded', () => {
-    const nested = (expanded: boolean) => [{ name: 'src', path: '/src', is_dir: true, expanded, children: [{ name: 'lib', path: '/src/lib', is_dir: true }] }]
+    const nested = (expanded: boolean) => [
+      { name: 'src', path: '/src', is_dir: true, expanded, children: [{ name: 'lib', path: '/src/lib', is_dir: true }] }
+    ]
     expect(mountTree(nested(false)).findAll('[data-testid="tree-node"]')).toHaveLength(1)
     expect(mountTree(nested(true)).findAll('[data-testid="tree-node"]')).toHaveLength(2)
   })

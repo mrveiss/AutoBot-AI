@@ -15,7 +15,12 @@ function sortValue(file: FileBrowserItem, field: string, t: Translate): string |
 }
 
 /** Directories first, then the chosen field in the chosen order. */
-export function sortFileItems(files: FileBrowserItem[], field: string, order: SortOrder, t: Translate): FileBrowserItem[] {
+export function sortFileItems(
+  files: FileBrowserItem[],
+  field: string,
+  order: SortOrder,
+  t: Translate
+): FileBrowserItem[] {
   const sign = order === 'asc' ? 1 : -1
   return [...files].sort((a, b) => {
     if (a.is_dir && !b.is_dir) return -1

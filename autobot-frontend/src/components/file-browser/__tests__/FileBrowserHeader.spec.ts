@@ -9,13 +9,17 @@ import FileBrowserHeader from '../FileBrowserHeader.vue'
 
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
 const mountHeader = () =>
-  mount(FileBrowserHeader, { props: { viewMode: 'list', currentPath: '/docs' }, global: { plugins: [i18n], stubs: { Icon: true } } })
+  mount(FileBrowserHeader, {
+    props: { viewMode: 'list', currentPath: '/docs' },
+    global: { plugins: [i18n], stubs: { Icon: true } }
+  })
 
 describe('FileBrowserHeader (#22349)', () => {
   it('shows the title and an Upload file button with its accessible name', () => {
     const wrapper = mountHeader()
     expect(wrapper.find('h2').text()).toBe(en.fileBrowser.header.title)
-    expect(wrapper.get(`button[aria-label="${en.fileBrowser.header.uploadFile}"]`).text()).toContain(en.fileBrowser.header.uploadFile)
+    const label = en.fileBrowser.header.uploadFile
+    expect(wrapper.get(`button[aria-label="${label}"]`).text()).toContain(label)
   })
 
   it('Upload file and New folder emit', async () => {

@@ -39,7 +39,7 @@ describe('ChatFilePanelItem (#22349)', () => {
     expect(mountItem({ previewable: false }).find('[data-testid="action-preview"]').exists()).toBe(false)
   })
 
-  it('offers Preview and Edit in the More menu only when allowed; Download, Rename, Duplicate and Delete always', () => {
+  it('offers Preview and Edit in the More menu only when allowed; Download, Rename, Duplicate, Delete always', () => {
     const keys = (w: ReturnType<typeof mountItem>) => (menu(w).props('items') as { key: string }[]).map((i) => i.key)
     expect(keys(mountItem())).toEqual(['preview', 'edit', 'download', 'rename', 'duplicate', 'delete'])
     expect(keys(mountItem({ editable: false }))).toEqual(['preview', 'download', 'rename', 'duplicate', 'delete'])
@@ -55,7 +55,8 @@ describe('ChatFilePanelItem (#22349)', () => {
 
   it('shows the AI generated badge only for generated files', () => {
     expect(mountItem().find('[data-testid="ai-badge"]').exists()).toBe(false)
-    expect(mountItem({ file: { ...file, file_type: 'generated' } }).find('[data-testid="ai-badge"]').exists()).toBe(true)
+    const wrapper = mountItem({ file: { ...file, file_type: 'generated' } })
+    expect(wrapper.find('[data-testid="ai-badge"]').exists()).toBe(true)
   })
 
   it('emits preview, download and delete from the visible icon buttons', async () => {

@@ -80,9 +80,15 @@ const emit = defineEmits<{ click: [] }>()
   outline-offset: 2px;
 }
 .voice-mic__btn:disabled { cursor: not-allowed; opacity: 0.5; }
-.voice-mic__btn--listening { --voice-tone: var(--aui-color-error); animation: voice-mic-glow 1.5s ease-in-out infinite alternate; }
+.voice-mic__btn--listening {
+  --voice-tone: var(--aui-color-error);
+  animation: voice-mic-glow 1.5s ease-in-out infinite alternate;
+}
 .voice-mic__btn--processing { --voice-tone: var(--aui-color-info); }
-.voice-mic__btn--speaking { --voice-tone: var(--aui-color-success); animation: voice-mic-glow 1s ease-in-out infinite alternate; }
+.voice-mic__btn--speaking {
+  --voice-tone: var(--aui-color-success);
+  animation: voice-mic-glow 1s ease-in-out infinite alternate;
+}
 
 @keyframes voice-pulse {
   from { transform: scale(0.7); opacity: 0.8; }

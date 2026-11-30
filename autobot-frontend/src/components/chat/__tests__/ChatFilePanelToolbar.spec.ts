@@ -19,7 +19,10 @@ const base = {
 const mountToolbar = (props: Record<string, unknown> = {}) =>
   mount(ChatFilePanelToolbar, {
     props: { ...base, ...props },
-    global: { mocks: { $t: (k: string, ...rest: unknown[]) => (rest.length ? `${k}|${JSON.stringify(rest)}` : k) }, stubs: { Icon: true } },
+    global: {
+      mocks: { $t: (k: string, ...rest: unknown[]) => (rest.length ? `${k}|${JSON.stringify(rest)}` : k) },
+      stubs: { Icon: true }
+    },
   })
 
 describe('ChatFilePanelToolbar (#22349)', () => {
@@ -63,6 +66,7 @@ describe('ChatFilePanelToolbar (#22349)', () => {
   })
 
   it('offers Deselect once everything is selected', () => {
-    expect(mountToolbar({ selectedCount: 2, allSelected: true }).get('[data-testid="select-all"]').text()).toBe('chat.filePanel.deselect')
+    const wrapper = mountToolbar({ selectedCount: 2, allSelected: true })
+    expect(wrapper.get('[data-testid="select-all"]').text()).toBe('chat.filePanel.deselect')
   })
 })

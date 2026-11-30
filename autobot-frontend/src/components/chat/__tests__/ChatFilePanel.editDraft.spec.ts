@@ -1,6 +1,8 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
-// #21337 (edit is reached through the file card's More menu since #22349, so the card's `edit` is emitted directly): switching conversation closes an open edit dialog, so a save never sends the old draft to the new session.
+// #21337 (edit is reached through the file card's More menu since #22349, so the card's `edit` is
+// emitted directly): switching conversation closes an open edit dialog, so a save never sends the
+// old draft to the new session.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 

@@ -17,7 +17,9 @@ const actions = {
   downloadPreviewFile: vi.fn(), toggleNode: vi.fn(), expandAll: vi.fn(), collapseAll: vi.fn(),
 }
 const useActions = vi.fn(() => actions)
-vi.mock('@/composables/file-browser/useFileBrowserActions', () => ({ useFileBrowserActions: (o: unknown) => useActions(o) }))
+vi.mock('@/composables/file-browser/useFileBrowserActions', () => ({
+  useFileBrowserActions: (o: unknown) => useActions(o)
+}))
 
 import FileBrowser from '../FileBrowser.vue'
 
