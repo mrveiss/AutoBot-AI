@@ -23,6 +23,9 @@ from typing import Any, Dict, Optional
 # → `sub` (always present on a JWT principal).
 _CLAIM_ORDER = ("id", "user_id", "sub")
 
+#: Principals whose ``username`` is a stable ``run:<id>`` / ``device:<id>`` name minted after JWT validation.
+_NAMED_AUTH_METHODS = ("run_jwt", "device_jwt")
+
 #: Audit actor for a request that carried no authenticated principal (#22622). ``system`` means only work the
 #: system itself did, so an unauthenticated caller is never recorded as it.
 ANONYMOUS_ACTOR = "anonymous"
@@ -64,16 +67,24 @@ def resolve_audit_actor_id(current_user: Optional[Dict[str, Any]]) -> Optional[s
 
     A human principal resolves to its owner id (``resolve_principal_id``). An admitted service principal
     (``service: True``, minted by ``auth_service_opt_in.admit_service``) resolves to its stable
-    ``service:<caller>`` name, which is not a user id and so is never an owner scope. Anything else, including a
+    ``service:<caller>`` name, which is not a user id and so is never an owner scope; a run or device JWT resolves
+    to its own ``run:<id>`` / ``device:<id>`` name, never to the human it acts for (#22622). Anything else, including a
     bare ``username``, resolves to None: a mutable name is not an identity (#22222).
     """
-    human = resolve_principal_id(current_user)
-    if human or not current_user:
-        return human
+    if not current_user:
+        return None
     name = current_user.get("username")
-    if current_user.get("service") is True and isinstance(name, str) and name:
+    if _is_named_principal(current_user) and isinstance(name, str) and name:
         return name
-    return None
+    return resolve_principal_id(current_user)
+
+
+def _is_named_principal(current_user: Dict[str, Any]) -> bool:
+    """A principal minted by trusted code with a stable name: an admitted service, a run JWT or a device JWT.
+
+    A device JWT also carries its owner's ``user_id``, but it is the *device* that acted, so the name wins (#22622).
+    """
+    return current_user.get("service") is True or current_user.get("auth_method") in _NAMED_AUTH_METHODS
 
 
 def require_audit_actor_id(current_user: Optional[Dict[str, Any]]) -> str:

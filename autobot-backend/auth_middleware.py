@@ -37,7 +37,7 @@ from autobot_shared.time_utils import parse_utc_iso
 from autobot_shared.user_management.password_epoch import LOGIN_TOKEN_LIFETIME_SECONDS
 from autobot_shared.websocket_subprotocol import resolve_ws_token
 from config.manager import get_config_manager
-from middleware.audit_actor import record_principal, records_principal
+from middleware.audit_actor import records_principal, records_principal_sync
 from security_layer import SecurityLayer
 from utils.catalog_http_exceptions import raise_auth_error
 
@@ -720,6 +720,7 @@ class AuthenticationMiddleware:
             "auth_method": "device_jwt",
         }
 
+    @records_principal_sync
     def get_user_from_request(self, request: Request) -> Dict | None:
         """
         Extract and validate user from request using multiple authentication methods.
@@ -936,7 +937,6 @@ async def check_admin_permission(request: Request) -> bool:
         return True
 
     user_data = await resolve_human_user(request)  # #12924, #16411: a pre-password-change JWT is 401
-    record_principal(request, user_data)  # the audit actor (#22622)
     if not user_data:
         warn_if_key_without_session(request)
         raise_auth_error("AUTH_0002")
@@ -969,8 +969,7 @@ def require_device_jwt(min_scope: str = "read"):
     A revoked (unpaired) device fails extraction and receives 401.
 
     Use as:
-        Depends(require_device_jwt())         # read scope suffices
-        Depends(require_device_jwt("write"))  # mutating endpoints
+        Depends(require_device_jwt()) (read scope suffices) / Depends(require_device_jwt("write")) (mutating endpoints)
 
     Args:
         min_scope: Minimum required scope — one of
@@ -990,6 +989,7 @@ def require_device_jwt(min_scope: str = "read"):
     if min_scope not in VALID_SCOPES:
         raise ValueError(f"Invalid min_scope: {min_scope!r}. Valid: {sorted(VALID_SCOPES)}")
 
+    @records_principal  # the audit actor (#22622)
     async def _require_device_jwt(request: Request) -> Dict:
         user_data = await get_auth_middleware()._extract_user_from_device_jwt(request)
         if not user_data:

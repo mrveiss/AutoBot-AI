@@ -14,6 +14,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 import auth_middleware
+import auth_service_opt_in
 from middleware import audit_middleware
 from middleware.audit_actor import record_principal
 from testkit.canonical_gate import HUMAN_PRINCIPAL, NAME_ONLY_PRINCIPAL, SERVICE_PRINCIPAL
@@ -147,4 +148,55 @@ def test_get_current_user_records_the_principal_it_resolved(monkeypatch):
     monkeypatch.setattr(auth_middleware, "admit_opted_in_service", _admitted)
     request = SimpleNamespace(state=SimpleNamespace(), headers={})
     assert asyncio.run(auth_middleware.get_current_user(request)) == HUMAN_PRINCIPAL
+    assert audit_middleware._extract_user(request) == "u-123"
+
+
+def _device_request(monkeypatch, principal):
+    stub = SimpleNamespace(_extract_user_from_device_jwt=_async_value(principal))
+    monkeypatch.setattr(auth_middleware, "get_auth_middleware", lambda: stub)
+    return SimpleNamespace(state=SimpleNamespace(), headers={})
+
+
+def _async_value(value):
+    async def _value(*_args, **_kwargs):
+        return value
+
+    return _value
+
+
+def test_a_device_jwt_is_attributed_to_the_device_not_its_owner_or_anonymous(monkeypatch):
+    device = {
+        "username": "device:d-9",
+        "user_id": "u-123",
+        "role": "device",
+        "scope": "read",
+        "auth_method": "device_jwt",
+    }
+    request = _device_request(monkeypatch, device)
+    assert asyncio.run(auth_middleware.require_device_jwt()(request)) == device
+    assert audit_middleware._extract_user(request) == "device:d-9"
+
+
+def test_an_opted_in_service_key_is_attributed_to_the_service_not_anonymous(monkeypatch):
+    request = SimpleNamespace(state=SimpleNamespace(), headers={}, scope={})
+
+    async def _admit(req, caller):
+        return SERVICE_PRINCIPAL
+
+    monkeypatch.setattr(auth_service_opt_in, "opted_in_caller", lambda req: "ci-runner")
+    monkeypatch.setattr(auth_service_opt_in, "_key_presented", lambda req: True)
+    monkeypatch.setattr(auth_service_opt_in, "admit_service", _admit)
+    assert asyncio.run(auth_service_opt_in.admit_opted_in_service(request)) == SERVICE_PRINCIPAL
+    assert audit_middleware._extract_user(request) == "service:ci-runner"
+
+
+def test_a_run_jwt_is_attributed_to_the_run():
+    run = {"username": "run:r-1", "role": "run_jwt", "auth_method": "run_jwt"}
+    assert audit_middleware._extract_user(_request_with(run)) == "run:r-1"
+
+
+def test_a_human_resolved_directly_by_the_auth_middleware_is_the_actor():
+    stub = SimpleNamespace(enable_auth=False, _get_auth_disabled_user=lambda: HUMAN_PRINCIPAL)
+    request = SimpleNamespace(state=SimpleNamespace(), headers={})
+    assert auth_middleware.AuthMiddleware.get_user_from_request(stub, request) == HUMAN_PRINCIPAL
     assert audit_middleware._extract_user(request) == "u-123"

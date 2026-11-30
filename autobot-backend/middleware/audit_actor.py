@@ -36,7 +36,8 @@ _STATUS_REASONS = {
 
 def record_principal(request: Request, principal: Optional[Dict[str, Any]]) -> None:
     """Remember the principal the auth layer resolved, for the audit middleware to read after the route."""
-    setattr(request.state, _STATE_ATTR, principal)
+    if principal is not None:  # a later failed lookup must not erase the principal an earlier step admitted
+        setattr(request.state, _STATE_ATTR, principal)
 
 
 def records_principal(dependency: Callable[[Request], Awaitable[Dict[str, Any]]]):
@@ -45,6 +46,18 @@ def records_principal(dependency: Callable[[Request], Awaitable[Dict[str, Any]]]
     @functools.wraps(dependency)
     async def _recording(request: Request) -> Dict[str, Any]:
         principal = await dependency(request)
+        record_principal(request, principal)
+        return principal
+
+    return _recording
+
+
+def records_principal_sync(resolver: Callable[..., Optional[Dict[str, Any]]]):
+    """``records_principal`` for a sync ``(self, request)`` resolver, e.g. ``AuthMiddleware.get_user_from_request``."""
+
+    @functools.wraps(resolver)
+    def _recording(self, request: Request) -> Optional[Dict[str, Any]]:
+        principal = resolver(self, request)
         record_principal(request, principal)
         return principal
 
