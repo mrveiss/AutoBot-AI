@@ -203,11 +203,11 @@ def test_a_human_resolved_directly_by_the_auth_middleware_is_the_actor():
     assert audit_middleware._extract_user(request) == "u-123"
 
 
-def _revoked_app(monkeypatch) -> FastAPI:
+def _revoked_app(monkeypatch, failure: BaseException | None = None) -> FastAPI:
     import auth_revocation
 
     async def _revoked(_claims):
-        raise HTTPException(status_code=401, detail="Token revoked")
+        raise failure or HTTPException(status_code=401, detail="Token revoked")
 
     monkeypatch.setattr(auth_revocation, "reject_if_revoked_by_password_change", _revoked)
     user = {**HUMAN_PRINCIPAL, "auth_method": "jwt", "iat": 1}
@@ -229,3 +229,28 @@ def test_a_revoked_pre_password_change_token_is_anonymous_not_the_user(monkeypat
     call = _post(monkeypatch, "/api/t/revoked")
     assert call["user_id"] == "anonymous"
     assert call["details"]["error"] == "authentication_required"
+
+
+def test_a_gate_that_fails_with_any_error_still_leaves_the_actor_anonymous(monkeypatch):
+    """An injected epoch store can raise anything, and a client disconnect is a BaseException: restore on all (#22622)."""
+    monkeypatch.setattr(sys.modules[__name__], "_app", lambda: _revoked_app(monkeypatch, RuntimeError("store down")))
+    call = _post(monkeypatch, "/api/t/revoked")
+    assert call["user_id"] == "anonymous"
+
+
+def test_a_cancelled_gate_restores_the_recorded_principal(monkeypatch):
+    import auth_revocation
+
+    async def _cancelled(_claims):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(auth_revocation, "reject_if_revoked_by_password_change", _cancelled)
+    user = {**HUMAN_PRINCIPAL, "auth_method": "jwt", "iat": 1}
+    stub = SimpleNamespace(enable_auth=False, _get_auth_disabled_user=lambda: user)
+    stub.get_user_from_request = lambda request: auth_middleware.AuthMiddleware.get_user_from_request(stub, request)
+    request = SimpleNamespace(state=SimpleNamespace(), headers={})
+    try:
+        asyncio.run(auth_revocation.resolve_human_user_via(stub, request))
+    except asyncio.CancelledError:
+        pass
+    assert audit_middleware._extract_user(request) == "anonymous"

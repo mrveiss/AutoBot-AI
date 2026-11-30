@@ -51,6 +51,7 @@ _SERVICE = {"username": "service:slm-x", "role": "service", "service": True}
         ({"id": "a", "username": "u"}, "a"),
         ({"sub": "c", "username": "u"}, "c"),
         (_SERVICE, "service:slm-x"),
+        ({**_SERVICE, "user_id": "u-1"}, "u-1"),  # a human id wins over the service name (merge-base order)
         ({"username": "service:slm-x", "service": False}, None),
         ({"username": "admin"}, None),
         ({"service": True}, None),
@@ -64,6 +65,12 @@ def test_actor_is_the_id_or_the_admitted_service_name_never_a_username(user, exp
 
 def test_a_service_has_no_owner_scope_but_has_an_actor():
     assert resolve_principal_id(_SERVICE) is None
+    assert require_audit_actor_id(_SERVICE) == "service:slm-x"
+
+
+def test_require_audit_actor_id_gives_a_service_with_a_user_id_the_user_id():
+    """Merge-base precedence: ``resolve_principal_id`` first, the service name only when there is none."""
+    assert require_audit_actor_id({**_SERVICE, "user_id": "u-1"}) == "u-1"
     assert require_audit_actor_id(_SERVICE) == "service:slm-x"
 
 

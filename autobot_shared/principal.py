@@ -71,10 +71,13 @@ def _resolve_gating_actor_id(current_user: Optional[Dict[str, Any]]) -> Optional
     """
     if not current_user:
         return None
+    human = resolve_principal_id(current_user)
+    if human:
+        return human
     name = current_user.get("username")
     if current_user.get("service") is True and isinstance(name, str) and name:
         return name
-    return resolve_principal_id(current_user)
+    return None
 
 
 def resolve_audit_actor_id(current_user: Optional[Dict[str, Any]]) -> Optional[str]:

@@ -94,11 +94,14 @@ async def resolve_human_user_via(middleware, request: Request) -> Dict | None:
     """
     previous = recorded_principal(request)
     user_data = middleware.get_user_from_request(request)  # records the principal it resolved (#22622)
+    admitted = False
     try:
-        return await _gate_resolved_user(user_data)
-    except HTTPException:
-        restore_principal(request, previous)  # a principal the gate refused is not the actor: audited as anonymous
-        raise
+        user_data = await _gate_resolved_user(user_data)
+        admitted = True
+        return user_data
+    finally:
+        if not admitted:  # any refusal: HTTP, a store's own error, a cancelled request. Not the actor: anonymous
+            restore_principal(request, previous)
 
 
 async def _gate_resolved_user(user_data: Dict | None) -> Dict | None:
