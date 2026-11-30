@@ -286,7 +286,6 @@ async def get_user_audit_trail(
     """
     try:
         audit_logger = await get_audit_logger()
-
         end_time = datetime.now(tz=timezone.utc)
         start_time = end_time - timedelta(days=days)
 
