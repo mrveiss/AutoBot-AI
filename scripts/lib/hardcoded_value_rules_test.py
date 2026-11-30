@@ -67,7 +67,7 @@ FIXTURES: dict[str, tuple[str, str]] = {
     "ip": (f'REDIS_HOST = "{_FLEET_IP}"', "REDIS_HOST = config.vm.redis"),
     "port": ('URL = "http://svc:8001/api"', "URL = f'http://svc:{config.port.backend}/api'"),
     "model": ('MODEL = "qwen3.5:9b"', "MODEL = DEFAULT_LLM_MODEL"),
-    "path": ("BASE = \"/opt/autobot/data\"", "BASE = config.path.base_dir"),
+    "path": ('BASE = "/opt/autobot/data"', "BASE = config.path.base_dir"),
     "dsn": ('DB = "sqlite:///./app.db"', "DB = os.environ['AUTOBOT_DB_URL']"),
     "url": ('ENDPOINT = "https://svc.invalid/v1"', "ENDPOINT = config.backend_url"),
     "account": (f"User={_ACCOUNT}", 'User="${AUTOBOT_SERVICE_USER}"'),
@@ -138,8 +138,7 @@ def test_the_registry_and_the_fixtures_match_exactly() -> None:
 def test_each_former_detectors_unique_contribution_survived(detector: str) -> None:
     line, filename, why = ONLY_IN_DETECTOR[detector]
     assert _scan(line, filename), (
-        f"the merged rule set lost {detector}'s contribution — {why}. "
-        f"Nothing fired on {line!r} in {filename}."
+        f"the merged rule set lost {detector}'s contribution — {why}. " f"Nothing fired on {line!r} in {filename}."
     )
 
 
@@ -156,13 +155,21 @@ def test_yaml_and_shell_are_in_scope_and_markdown_is_not() -> None:
     script = f'source "{LIB}"\nfor f in "$@"; do hv_file_in_scope "$f" && echo "$f"; done\ntrue\n'
     result = subprocess.run(
         [
-            "bash", "-c", script, "_",
-            "autobot-infrastructure/deploy.yml", "autobot-infrastructure/setup.sh",
-            "autobot-backend/api.py", "autobot-frontend/src/App.vue",
-            "docs/README.md", "autobot-backend/api_test.py",
-            "autobot_shared/ssot_config.py", "autobot-frontend/src/types/generated/api.ts",
+            "bash",
+            "-c",
+            script,
+            "_",
+            "autobot-infrastructure/deploy.yml",
+            "autobot-infrastructure/setup.sh",
+            "autobot-backend/api.py",
+            "autobot-frontend/src/App.vue",
+            "docs/README.md",
+            "autobot-backend/api_test.py",
+            "autobot_shared/ssot_config.py",
+            "autobot-frontend/src/types/generated/api.ts",
         ],
-        capture_output=True, text=True,
+        capture_output=True,
+        text=True,
     )
     in_scope = set(result.stdout.split())
     assert in_scope == {

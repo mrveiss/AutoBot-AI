@@ -19,6 +19,9 @@ from pathlib import Path
 import pytest
 from repo_tests._paths import repo_root
 
+# What this guard reads, declared for scoping (#22586): only the frontend trees.
+SUBJECTS = ("frontend",)
+
 _SCRIPT = repo_root() / "autobot-frontend" / "scripts" / "check-locale-completeness.py"
 _LANGS = ["ar", "de", "es", "fa", "fr", "he", "lv", "pl", "pt", "ur"]
 _EN = {"a": "A", "group": {"b": "B", "new": "N"}}

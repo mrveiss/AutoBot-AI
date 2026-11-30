@@ -320,8 +320,10 @@ GLOB_RUN_BY_A_DEDICATED_WORKFLOW: dict[str, tuple[set[str], str, str]] = {
             "repo_tests/workflow_rc_capture_test.py",
         },
         ".github/workflows/actionlint.yml",
-        "the dispatch-only guards and the three workflow-tree guards read only workflow YAML and repo files; actionlint.yml fires on every workflow change, "
-        "and covering `.github/workflows/**` in the python filter would run the twelve-shard suite on each one (#20825)",
+        "the dispatch-only guards and the three workflow-tree guards read only workflow YAML and repo files; "
+        "actionlint.yml fires on every workflow change, "
+        "and covering `.github/workflows/**` in the python filter would run the twelve-shard suite on each one "
+        "(#20825)",
     ),
     ".github/filters/*.yml": (
         {"repo_tests/_pr_dispatch.py"},
