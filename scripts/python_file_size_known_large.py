@@ -37,7 +37,6 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/agents/man_page_knowledge_integrator.py": 696,
     "autobot-backend/agents/npu_code_search_agent.py": 1334,  # #16173: extracted helpers
     "autobot-backend/agents/overseer/step_executor_agent.py": 650,
-    "autobot-backend/agents/rag_agent.py": 602,
     "autobot-backend/agents/security_scanner_agent.py": 663,
     "autobot-backend/agents/system_command_agent.py": 903,
     "autobot-backend/agents/web_researcher.py": 1390,
