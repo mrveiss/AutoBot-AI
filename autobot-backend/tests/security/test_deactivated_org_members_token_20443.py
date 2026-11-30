@@ -101,9 +101,9 @@ async def test_a_members_token_is_refused_and_another_organisations_member_is_un
 
     from autobot_shared.membership_epoch import membership_epoch_key  # noqa: PLC0415
 
-    assert membership_epoch_key(ORG) in kb_epochs, (
-        "each way out bumps the knowledge-base epoch: the team lookup hides the organisation (#20443)"
-    )
+    assert (
+        membership_epoch_key(ORG) in kb_epochs
+    ), "each way out bumps the knowledge-base epoch: the team lookup hides the organisation (#20443)"
     await assert_refused(get_current_user, alice)
     await assert_refused(get_current_user, bob)
     assert (await get_current_user(carol))["username"] == "carol"

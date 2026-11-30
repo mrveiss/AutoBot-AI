@@ -250,9 +250,9 @@ async def test_the_team_lookup_asks_for_a_live_user_and_a_live_organisation():
 
     The same holds for a team of an inactive or deleted organisation.
     """
-    import user_management.models  # noqa: F401, PLC0415 -- registers User, Organization
     from sqlalchemy.dialects import postgresql
 
+    import user_management.models  # noqa: F401, PLC0415 -- registers User, Organization
     from autobot_shared.user_management.team_service import TeamService
 
     session = MagicMock()
@@ -303,9 +303,8 @@ async def team_rows():
 @pytest.mark.parametrize("tag, teams", [(t, 1 if t == "live" else 0) for t, _o, _u in _STANDINGS])
 async def test_the_team_lookup_returns_a_team_only_for_a_live_user_in_a_live_organisation(team_rows, tag, teams):
     """#20443: the real query over real rows; a team's org_id is NOT NULL, so no org-less team exists."""
-    from user_management.models import User  # noqa: PLC0415
-
     from autobot_shared.user_management.team_service import TeamService  # noqa: PLC0415
+    from user_management.models import User  # noqa: PLC0415
 
     user_id = (await team_rows.execute(select(User.id).where(User.username == tag))).scalar_one()
     found = await TeamService(team_rows, TenantContext(org_id=None)).get_user_teams(user_id)
