@@ -500,13 +500,17 @@ def test_the_retired_card_detector_flags_every_spelling_and_ignores_the_mapping(
     assert _retired_card_uses("const c = 'bg-autobot-bg-card' // x", "a.ts")
     # a ``/*`` in an attribute or a glob string is data, not a comment opener
     assert _retired_card_uses(
-        '<template><input placeholder="/logs/*"><div class="bg-autobot-bg-card"></div></template>\n<style>/* x */</style>',
+        '<template><input placeholder="/logs/*">'
+        '<div class="bg-autobot-bg-card"></div></template>\n<style>/* x */</style>',
         "a.vue",
     )
     assert _retired_card_uses(
         "<script setup>const g = import.meta.glob('./*.vue'); const c = 'bg-autobot-bg-card'; /* x */</script>",
         "b.vue",
     )
+
+
+def test_the_retired_card_detector_reads_css_and_style_bodies_as_css() -> None:
     # CSS has no ``#`` comments: a hex colour or an id selector is code
     assert _retired_card_uses(".card { background: #fff; @apply bg-autobot-bg-card; }", "c.css")
     assert _retired_card_uses("#panel { @apply bg-autobot-bg-card; }", "d.css")
