@@ -11,8 +11,9 @@ The fix shape is a block body that returns nothing: ``beforeEach(() => { get.moc
 
 The detector reads each hook call's first argument up to its closing paren (so a body may span lines and
 hold nested blocks) and flags an expression-bodied arrow whose body, outside any nested ``{...}``, calls a
-``.mock*(...)`` method, or a bare ``x.mockReset``/``mockClear``/``mockRestore`` reference. All four hooks are checked, although only the two ``before`` hooks treat
-the return value as teardown, so the form is uniform. Scope: every test or spec file under both
+``.mock*(...)`` method, or a bare ``x.mockReset``/``mockClear``/``mockRestore`` reference. All four hooks
+are checked, although only the two ``before`` hooks treat the return value as teardown, so the form is
+uniform. Scope: every test or spec file under both
 frontends' ``src``. The reach floor stops an empty glob from reading as a clean 0.
 
 The guard has no allowlist: a file that still has the shape fails it until fixed.
