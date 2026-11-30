@@ -54,6 +54,21 @@ def test_a_before_that_cannot_be_fetched_sweeps_everything(tmp_path) -> None:
     assert result.returncode == 0 and result.stdout.strip() == "--all-files", result.stderr
 
 
+def test_a_before_missing_locally_but_fetchable_from_the_remote_is_fetched_and_the_range_printed(tmp_path) -> None:
+    """The multi-commit push path: a shallow checkout lacks `before`, so the script must fetch it (#22542)."""
+    origin = tmp_path / "origin"
+    before = _repo(origin)
+    (origin / "a").write_text("c", encoding="utf-8")
+    git(origin, "commit", "-qam", "three")
+    git(origin, "config", "uploadpack.allowAnySHA1InWant", "true")
+    clone = tmp_path / "clone"
+    git(tmp_path, "clone", "-q", "--depth=1", f"file://{origin}", str(clone))
+    assert git(clone, "cat-file", "-e", f"{before}^{{commit}}", check=False).returncode != 0
+    result = _scope(clone, PUSH_BEFORE_SHA=before)
+    assert result.stdout.strip() == f"--from-ref {before} --to-ref HEAD", result.stderr
+    assert git(clone, "cat-file", "-e", f"{before}^{{commit}}", check=False).returncode == 0
+
+
 def test_a_merge_group_checks_the_range_from_its_base_sha(tmp_path) -> None:
     """The workflow feeds merge_group.base_sha through PUSH_BEFORE_SHA, so it takes the pushed-range branch."""
     base = _repo(tmp_path)

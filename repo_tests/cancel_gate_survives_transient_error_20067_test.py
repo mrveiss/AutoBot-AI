@@ -116,16 +116,34 @@ def test_a_job_cancelled_from_outside_still_cancels_the_run(tmp_path) -> None:
     assert "timed out" not in result.stdout
 
 
-def test_every_caller_of_the_cancel_action_may_read_check_annotations() -> None:
-    doc = yaml.safe_load((repo_root() / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
+def _callers_without_checks_read(doc: dict) -> tuple[list[str], list[str]]:
+    """(every job that calls the cancel action, those of them that cannot read check annotations)."""
     callers = [
         (name, job)
         for name, job in doc["jobs"].items()
         if any("cancel-run-on-cancelled-upstream" in str(s.get("uses", "")) for s in job.get("steps", []))
     ]
+    bad = [name for name, job in callers if (job.get("permissions") or {}).get("checks") != "read"]
+    return [name for name, _ in callers], bad
+
+
+def _synthetic_workflow(checks: str | None) -> dict:
+    perms = {"checks": checks} if checks else {}
+    step = {"uses": "./.github/actions/cancel-run-on-cancelled-upstream"}
+    return {"jobs": {"gate": {"permissions": perms, "steps": [step]}, "other": {"steps": [{"run": "true"}]}}}
+
+
+def test_the_permission_detector_fires_on_an_unpermitted_caller_and_not_on_a_permitted_one() -> None:
+    assert _callers_without_checks_read(_synthetic_workflow(None)) == (["gate"], ["gate"])
+    assert _callers_without_checks_read(_synthetic_workflow("write")) == (["gate"], ["gate"])
+    assert _callers_without_checks_read(_synthetic_workflow("read")) == (["gate"], [])
+
+
+def test_every_caller_of_the_cancel_action_may_read_check_annotations() -> None:
+    doc = yaml.safe_load((repo_root() / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
+    callers, bad = _callers_without_checks_read(doc)
     assert len(callers) >= 9, "the scan no longer finds the gates that use the cancel action"
-    for name, job in callers:
-        assert (job.get("permissions") or {}).get("checks") == "read", f"{name} cannot read job timeout annotations"
+    assert not bad, f"{bad} cannot read job timeout annotations"
 
 
 def test_a_failed_annotation_read_fails_the_gate_red_and_does_not_cancel_the_run(tmp_path) -> None:

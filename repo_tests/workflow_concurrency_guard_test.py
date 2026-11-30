@@ -221,15 +221,38 @@ STAGGERED = [
 ]
 
 
+MIN_CRON_GAP = 20
+
+
+def _cron_starts_too_close(starts: list[int]) -> bool:
+    """True when two starts (minutes of day) coincide or sit under MIN_CRON_GAP apart, midnight wrap included."""
+    ordered = sorted(starts)
+    gaps = [b - a for a, b in zip(ordered, ordered[1:])]
+    gaps.append(ordered[0] + 24 * 60 - ordered[-1])
+    return len(ordered) != len(set(ordered)) or min(gaps) < MIN_CRON_GAP
+
+
 def test_the_nightly_cron_burst_is_staggered():
     """No two of the heavy nightly workflows start in the same twenty minutes."""
     starts = []
     for name in STAGGERED:
         cron = _triggers(_doc(f"{name}.yml"))["schedule"][0]["cron"].split()
         starts.append(int(cron[1]) * 60 + int(cron[0]))
-    starts.sort()
-    gaps = [b - a for a, b in zip(starts, starts[1:])]
-    assert len(starts) == len(set(starts)) and min(gaps) >= 20, f"cron starts (minutes of day) too close: {starts}"
+    assert not _cron_starts_too_close(starts), f"cron starts (minutes of day) too close: {sorted(starts)}"
+
+
+@pytest.mark.parametrize(
+    "starts, too_close",
+    [
+        ([120, 135, 200], True),  # two starts 15 minutes apart
+        ([120, 120, 200], True),  # identical starts
+        ([23 * 60 + 55, 5], True),  # 23:55 -> 00:05 wraps around midnight in ten minutes
+        ([120, 140, 200], False),  # exactly twenty minutes is allowed
+        ([5, 23 * 60 + 45], False),  # wrap interval is exactly twenty minutes
+    ],
+)
+def test_the_cron_spacing_check_fires_on_a_violation_and_not_on_a_conforming_set(starts, too_close):
+    assert _cron_starts_too_close(starts) is too_close
 
 
 def test_the_nightly_coverage_skips_a_commit_a_push_run_already_covered():
@@ -252,10 +275,31 @@ def test_ci_fan_out_delegates_to_the_script_that_skips_satellites_already_dispat
     assert "already_dispatched" in script and "event=workflow_dispatch" in script
 
 
+SATELLITE_RUN_NAME = "format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha)"
+
+
+def _run_name_lacks_pr_and_head(run_name: str) -> bool:
+    """True unless the run-name is the `PR #<number> @ <head sha>` identity the fan-out lookup matches on."""
+    return SATELLITE_RUN_NAME not in str(run_name)
+
+
+@pytest.mark.parametrize(
+    "run_name, lacks",
+    [
+        ("${{ github.workflow }}", True),
+        ("${{ inputs.head_sha }}", True),  # head only: no PR number
+        ("${{ format('PR #{0}', inputs.pr_number) }}", True),  # PR only: no head
+        (f"${{{{ inputs.pr_number && {SATELLITE_RUN_NAME} || github.workflow }}}}", False),
+    ],
+)
+def test_the_satellite_run_name_check_fires_on_a_missing_field_and_not_on_the_full_identity(run_name, lacks):
+    assert _run_name_lacks_pr_and_head(run_name) is lacks
+
+
 def test_every_satellite_names_its_run_by_pull_request_and_head_so_the_fan_out_can_find_it():
     from repo_tests._pr_dispatch import satellite_keys
 
     keys = satellite_keys()
     assert len(keys) >= 20
-    missing = [k for k in sorted(keys) if "inputs.head_sha" not in str(_doc(f"{k}.yml").get("run-name", ""))]
+    missing = [k for k in sorted(keys) if _run_name_lacks_pr_and_head(_doc(f"{k}.yml").get("run-name", ""))]
     assert not missing, f"no PR/head run-name, so a re-run dispatches them again: {missing}"

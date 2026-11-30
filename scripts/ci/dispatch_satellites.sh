@@ -38,11 +38,28 @@ skip_reason() {
   fi
 }
 
-# Workflow paths that already have a queued, running or green dispatched run for this head.
+# Pages of dispatched runs read before concluding that none matches; a page holds 100 runs.
+LOOKUP_MAX_PAGES="${DISPATCH_LOOKUP_MAX_PAGES:-5}"
+
+# One page of dispatched runs on the dispatch ref, narrowed server-side; prints the matching workflow paths, then
+# the page's run count on the last line.
+dispatched_page() {
+  gh api "repos/${GITHUB_REPOSITORY}/actions/runs?event=workflow_dispatch&branch=${GITHUB_REF_NAME}&per_page=100&page=$1" \
+    --jq ".workflow_runs as \$runs | (\$runs[] | select(.display_title == \"PR #${PR_NUMBER} @ ${HEAD_SHA}\")
+      | select(.conclusion == null or .conclusion == \"success\") | .path), (\$runs | length)"
+}
+
+# Workflow paths that already have a queued, running or green dispatched run for this head. Newest runs come first,
+# so reading stops at the first short page or after LOOKUP_MAX_PAGES, whichever is sooner.
 already_dispatched() {
-  gh api "repos/${GITHUB_REPOSITORY}/actions/runs?event=workflow_dispatch&per_page=100" \
-    --jq ".workflow_runs[] | select(.display_title == \"PR #${PR_NUMBER} @ ${HEAD_SHA}\")
-      | select(.conclusion == null or .conclusion == \"success\") | .path" 2>/dev/null || true
+  local page=1 out count
+  while [ "${page}" -le "${LOOKUP_MAX_PAGES}" ]; do
+    out=$(dispatched_page "${page}" 2>/dev/null) || break
+    count=$(tail -n 1 <<<"${out}")
+    sed '$d' <<<"${out}"
+    [ "${count}" -ge 100 ] || break
+    page=$((page + 1))
+  done
 }
 
 main() {
