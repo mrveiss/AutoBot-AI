@@ -71,4 +71,20 @@ describe('FileBrowser (#22349)', () => {
     await wrapper.get(`button[aria-label="${en.fileBrowser.header.uploadFile}"]`).trigger('click')
     expect(click).toHaveBeenCalledTimes(1)
   })
+
+  it('each row action and the preview events pass the same argument as before the split', async () => {
+    const wrapper = mountBrowser()
+    const row = actions.sortedFiles.value[0]
+    await wrapper.get('[data-testid="row-preview"]').trigger('click')
+    await wrapper.get('[data-testid="row-rename"]').trigger('click')
+    await wrapper.get('[data-testid="row-delete"]').trigger('click')
+    expect(actions.viewFile).toHaveBeenCalledWith(row)
+    expect(actions.renameFile).toHaveBeenCalledWith(row)
+    expect(actions.deleteFile).toHaveBeenCalledWith(row)
+    const preview = wrapper.findComponent({ name: 'FilePreview' })
+    preview.vm.$emit('download', { name: 'a.txt', url: '/u/a.txt' })
+    preview.vm.$emit('close')
+    expect(actions.downloadPreviewFile).toHaveBeenCalledWith({ name: 'a.txt', url: '/u/a.txt' })
+    expect(actions.closePreview).toHaveBeenCalledTimes(1)
+  })
 })
