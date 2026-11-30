@@ -80,7 +80,7 @@ jobs:
       - name: Fail closed unless admitted to a CI slot
         if: ${{ steps.pr.outputs.is-pr == 'true' && steps.pr.outputs.admitted != 'true' }}
         run: |
-          echo "::error title=not admitted::this pull request is not admitted to a CI slot (no land-next label), so nothing behind this context ran"
+          echo "::error title=not admitted::not admitted (land-next slot or main->release promotion); nothing ran"
           exit 1
       - name: Check blocks-merge issues
         env:

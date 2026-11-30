@@ -2,7 +2,7 @@ name: actionlint
 
 on:
   push:
-    branches: [release, main]
+    branches: [ main ]
     # #21713: the promotion-base wiring guard below also reads its own file and the action it checks for.
     paths:
       - ".github/workflows/**"

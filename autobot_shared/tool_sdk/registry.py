@@ -129,6 +129,14 @@ class ToolSDKRegistry:
 
         return is_plugin_active(owner)
 
+    async def _dispatchable_class(self, name: str) -> Type[BaseTool] | None:
+        """The tool class when it may run now, else None; a plugin's tool first has its status refreshed (#21944)."""
+        if name in self._owners:
+            from autobot_shared.plugin_sdk.hooks import refresh_plugin_activity  # noqa: PLC0415
+
+            await refresh_plugin_activity()
+        return self._tools.get(name) if self._is_dispatchable(name) else None
+
     # ------------------------------------------------------------------
     # Lookup
     # ------------------------------------------------------------------
@@ -209,8 +217,8 @@ class ToolSDKRegistry:
             PermissionDeniedError: When caller_permission is insufficient.
         """
         # Step 1: look up
-        tool_class = self._tools.get(name)
-        if tool_class is None or not self._is_dispatchable(name):
+        tool_class = await self._dispatchable_class(name)
+        if tool_class is None:
             raise ToolNotFoundError(f"No tool registered with name '{name}'")
 
         required = tool_class.metadata.permission

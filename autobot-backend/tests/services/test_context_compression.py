@@ -289,7 +289,8 @@ class TestCompressionThresholdValidation:
         """Loading a YAML where compression_threshold > context_window_tokens must raise ValueError."""
         yaml_path = self._write_yaml(
             tmp_path,
-            "  tiny-model:\n    context_window_tokens: 4096\n    max_output_tokens: 2048\n    compression_threshold: 8192\n",
+            "  tiny-model:\n    context_window_tokens: 4096\n"
+            "    max_output_tokens: 2048\n    compression_threshold: 8192\n",
         )
         with pytest.raises(ValueError, match="compression_threshold"):
             ContextCompressionService(config_path=yaml_path)
@@ -298,7 +299,8 @@ class TestCompressionThresholdValidation:
         """compression_threshold == context_window_tokens must not raise."""
         yaml_path = self._write_yaml(
             tmp_path,
-            "  small-model:\n    context_window_tokens: 4096\n    max_output_tokens: 2048\n    compression_threshold: 4096\n",
+            "  small-model:\n    context_window_tokens: 4096\n"
+            "    max_output_tokens: 2048\n    compression_threshold: 4096\n",
         )
         svc = ContextCompressionService(config_path=yaml_path)
         assert svc._get_threshold("small-model") == 4096
@@ -307,7 +309,8 @@ class TestCompressionThresholdValidation:
         """compression_threshold < context_window_tokens must not raise."""
         yaml_path = self._write_yaml(
             tmp_path,
-            "  big-model:\n    context_window_tokens: 128000\n    max_output_tokens: 4096\n    compression_threshold: 32768\n",
+            "  big-model:\n    context_window_tokens: 128000\n"
+            "    max_output_tokens: 4096\n    compression_threshold: 32768\n",
         )
         svc = ContextCompressionService(config_path=yaml_path)
         assert svc._get_threshold("big-model") == 32768
