@@ -281,11 +281,11 @@ def base_line_counts(root: Path, rels: list[str], sha: str | None = None) -> dic
     return counts
 
 
+Allowances = dict[str, tuple[int, int, str, str]]  # path -> (max_lines, base_at_approval, reason, approver)
+
+
 def growth_over_base(
-    root: Path,
-    ceilings: dict[str, int],
-    sha: str | None = None,
-    allowances: dict[str, tuple[int, int, str, str]] | None = None,
+    root: Path, ceilings: dict[str, int], sha: str | None = None, allowances: Allowances | None = None
 ) -> dict[str, str]:
     """Files breaking ``lines(F@HEAD) <= min(ceiling[F], lines(F@base))``, ``{path: reason}`` (#19673).
 
@@ -314,7 +314,7 @@ def growth_over_base(
     return found
 
 
-def stale_allowances(root: Path, allowances: dict[str, tuple[int, int, str, str]], sha: str | None = None) -> list[str]:
+def stale_allowances(root: Path, allowances: Allowances, sha: str | None = None) -> list[str]:
     """Allowance paths the base has reached (``base >= max_lines``): harmless, delete the entry (single-use).
 
     Advisory, not part of ``growth_over_base``: a stale entry lets nothing grow (the cap is absolute),
