@@ -109,29 +109,30 @@ async def _build_agent_card_response(request: Request) -> dict:
         return {"error": "agent card unavailable"}
 
 
-def _register_health_routes(app: FastAPI) -> None:
-    """Register /api/health (GET and HEAD), /ai-stack and /circuit-breakers."""
+def _health_payload(state: Any) -> Dict[str, Any]:
+    """Build the /api/health response body (shared by GET and HEAD)."""
+    services = _build_services_status(state)
+    ai_stack_ready = services.get("ai_stack") == "connected"
+    ai_agents_ready = services.get("ai_stack_agents") == "ready"
+    npu_ready = bool(getattr(state, "npu_worker_ready", False))
+    return {
+        "status": "healthy",
+        "timestamp": datetime.now(tz=timezone.utc).isoformat(),
+        "service": "autobot-backend",
+        "services": services,
+        "ai_enhanced": ai_stack_ready,
+        # `_get_agent_count` only counts AI Stack agents, not the local
+        # backend agent registry. Renamed to make the semantic explicit so
+        # consumers don't conflate this with the (much larger) total in
+        # /api/agents/registry. (#6749 follow-up — Chrome-plugin TODO #8.)
+        "ai_stack_agent_count": _get_agent_count(state),
+        "capabilities": _build_capabilities(ai_stack_ready, ai_agents_ready, npu_ready),
+        "circuit_breakers": _get_circuit_breaker_states(),
+    }
 
-    def _health_payload(state: Any) -> Dict[str, Any]:
-        """Build the /api/health response body (shared by GET and HEAD)."""
-        services = _build_services_status(state)
-        ai_stack_ready = services.get("ai_stack") == "connected"
-        ai_agents_ready = services.get("ai_stack_agents") == "ready"
-        npu_ready = bool(getattr(state, "npu_worker_ready", False))
-        return {
-            "status": "healthy",
-            "timestamp": datetime.now(tz=timezone.utc).isoformat(),
-            "service": "autobot-backend",
-            "services": services,
-            "ai_enhanced": ai_stack_ready,
-            # `_get_agent_count` only counts AI Stack agents, not the local
-            # backend agent registry. Renamed to make the semantic explicit so
-            # consumers don't conflate this with the (much larger) total in
-            # /api/agents/registry. (#6749 follow-up — Chrome-plugin TODO #8.)
-            "ai_stack_agent_count": _get_agent_count(state),
-            "capabilities": _build_capabilities(ai_stack_ready, ai_agents_ready, npu_ready),
-            "circuit_breakers": _get_circuit_breaker_states(),
-        }
+
+def _register_health_get_head(app: FastAPI) -> None:
+    """Register /api/health (GET and HEAD)."""
 
     @app.get("/api/health", operation_id="root_health_check_get")
     @with_error_handling(category=ErrorCategory.SYSTEM)
@@ -145,11 +146,19 @@ def _register_health_routes(app: FastAPI) -> None:
         """HEAD variant for liveness probes — FastAPI strips the body automatically."""
         return _health_payload(request.app.state)
 
+
+def _register_ai_stack_health(app: FastAPI) -> None:
+    """Register /api/health/ai-stack."""
+
     @app.get("/api/health/ai-stack")
     @with_error_handling(category=ErrorCategory.SYSTEM)
     async def ai_stack_health(request: Request):
         """Dedicated AI Stack health endpoint."""
         return await _ai_stack_health_response(request.app.state)
+
+
+def _register_circuit_breaker_health(app: FastAPI) -> None:
+    """Register /api/health/circuit-breakers."""
 
     @app.get("/api/health/circuit-breakers")
     @with_error_handling(category=ErrorCategory.SYSTEM)
@@ -165,44 +174,48 @@ def _register_health_routes(app: FastAPI) -> None:
         }
 
 
-def _register_diagnostic_routes(app: FastAPI) -> None:
-    """Register the feature-router load and Celery dead-letter diagnostics."""
+def _feature_routers_payload() -> Dict[str, Any]:
+    """Build the /api/health/feature-routers body from the cross-worker registry."""
+    from initialization.router_registry.feature_routers import (
+        FEATURE_ROUTER_CONFIGS,
+        get_cross_worker_load_results,
+    )
+
+    cross = get_cross_worker_load_results()
+    aggregated = cross["aggregated"]
+    loaded_count = sum(1 for r in aggregated if r["loaded"])
+    expected = len(FEATURE_ROUTER_CONFIGS)
+    return {
+        "timestamp": datetime.now(tz=timezone.utc).isoformat(),
+        "expected": expected,
+        "loaded": loaded_count,
+        "failed": expected - loaded_count,
+        "all_loaded": loaded_count == expected,
+        "worker_count": cross["worker_count"],
+        "redis_available": cross["redis_available"],
+        "routers": aggregated,
+        "workers": cross["workers"],
+    }
+
+
+def _register_feature_router_health(app: FastAPI) -> None:
+    """Register /api/health/feature-routers."""
 
     @app.get("/api/health/feature-routers")
     @with_error_handling(category=ErrorCategory.SYSTEM)
     async def feature_routers_health():
         """Cross-worker feature-router load status (#6797, #6808).
 
-        Returns the structured load-results registry populated by
-        ``load_feature_routers()``. Until this endpoint existed, the
-        graceful-fallback pattern from #281 silently dropped failed routers
-        (boot succeeded with /api/* endpoints absent — see #6583, #6664-6667).
-
-        #6808: results are now aggregated across all uvicorn workers via Redis
-        so a poll is not subject to per-worker sampling variance. Divergent
-        worker states (one worker missing a router) are visible with
-        worker-PID provenance in the ``workers`` field.
+        Returns the load-results registry populated by ``load_feature_routers()``,
+        aggregated across all uvicorn workers via Redis (#6808) so divergent
+        worker states are visible with worker-PID provenance in ``workers``.
+        Failed routers are no longer silently dropped (#6583, #6664-6667).
         """
-        from initialization.router_registry.feature_routers import (
-            FEATURE_ROUTER_CONFIGS,
-            get_cross_worker_load_results,
-        )
+        return _feature_routers_payload()
 
-        cross = get_cross_worker_load_results()
-        aggregated = cross["aggregated"]
-        loaded_count = sum(1 for r in aggregated if r["loaded"])
-        expected = len(FEATURE_ROUTER_CONFIGS)
-        return {
-            "timestamp": datetime.now(tz=timezone.utc).isoformat(),
-            "expected": expected,
-            "loaded": loaded_count,
-            "failed": expected - loaded_count,
-            "all_loaded": loaded_count == expected,
-            "worker_count": cross["worker_count"],
-            "redis_available": cross["redis_available"],
-            "routers": aggregated,
-            "workers": cross["workers"],
-        }
+
+def _register_dead_letter_health(app: FastAPI) -> None:
+    """Register /api/health/celery-dead-letter."""
 
     @app.get("/api/health/celery-dead-letter")
     @with_error_handling(category=ErrorCategory.SYSTEM)
@@ -222,28 +235,28 @@ def _register_diagnostic_routes(app: FastAPI) -> None:
         }
 
 
-def _register_basic_routes(app: FastAPI) -> None:
-    """Register the liveness, version and A2A discovery endpoints."""
+def _register_hello_route(app: FastAPI) -> None:
+    """Register the dependency-free /api/hello liveness probe."""
 
     @app.get("/api/hello")
     @with_error_handling(category=ErrorCategory.SYSTEM)
     async def root_hello():
         """Dependency-free liveness probe (#13162).
 
-        The readiness helpers in the E2E suites and the operator diagnostic
-        scripts have always polled this path to decide whether the backend has
-        finished booting, but it was never registered on the real app — only on
-        the standalone minimal_backend_test fixture. Every one of those probes
-        therefore waited for a 200 that could not arrive.
-
-        Deliberately touches no Redis, database or config so that it answers
-        while the rest of startup is still in progress.
+        Readiness helpers in the E2E suites and operator scripts poll this path
+        to decide whether the backend has finished booting. Deliberately touches
+        no Redis, database or config so that it answers while startup is still
+        in progress.
         """
         return {
             "message": "AutoBot backend is running",
             "status": "ok",
             "timestamp": datetime.now(tz=timezone.utc).isoformat(),
         }
+
+
+def _register_version_route(app: FastAPI) -> None:
+    """Register /api/version."""
 
     @app.get("/api/version")
     @with_error_handling(category=ErrorCategory.SYSTEM)
@@ -254,6 +267,10 @@ def _register_basic_routes(app: FastAPI) -> None:
             "build": "dev",
             "timestamp": datetime.now(tz=timezone.utc).isoformat(),
         }
+
+
+def _register_agent_card_route(app: FastAPI) -> None:
+    """Register the A2A canonical discovery endpoint."""
 
     # Issue #961: A2A canonical discovery endpoint (spec §3.1)
     # Served at /.well-known/agent.json as required by the A2A protocol.
@@ -277,9 +294,14 @@ def register_root_endpoints(app: FastAPI) -> None:
         app: FastAPI application instance
     """
 
-    _register_health_routes(app)
-    _register_diagnostic_routes(app)
-    _register_basic_routes(app)
+    _register_health_get_head(app)
+    _register_ai_stack_health(app)
+    _register_circuit_breaker_health(app)
+    _register_feature_router_health(app)
+    _register_dead_letter_health(app)
+    _register_hello_route(app)
+    _register_version_route(app)
+    _register_agent_card_route(app)
     logger.info(
         "Root endpoints registered: /api/health, /api/health/ai-stack, "
         "/api/health/circuit-breakers, /api/health/celery-dead-letter, "

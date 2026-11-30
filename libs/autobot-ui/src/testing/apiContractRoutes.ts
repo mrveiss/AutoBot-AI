@@ -58,13 +58,17 @@ export function parseRouteTable(apiTs: string): RouteTable {
   }
   if (byKey.size === 0) throw new Error('api.ts `paths` block holds no routes; regenerate it with `npm run gen:types`')
   const table: RouteTable = new Map()
-  for (const entry of byKey.values()) table.set(entry.segments.length, [...(table.get(entry.segments.length) ?? []), entry])
+  for (const entry of byKey.values()) {
+    table.set(entry.segments.length, [...(table.get(entry.segments.length) ?? []), entry])
+  }
   return table
 }
 
 /** Strict segment match: a call `{p}` meets only a route parameter, never a literal segment. */
 function segmentsMatch(call: string[], route: string[]): boolean {
-  return call.every((segment, i) => (segment === PLACEHOLDER ? isParam(route[i]) : segment === route[i] || isParam(route[i])))
+  return call.every((segment, i) =>
+    segment === PLACEHOLDER ? isParam(route[i]) : segment === route[i] || isParam(route[i])
+  )
 }
 
 function commonPrefix(a: string[], b: string[]): number {
@@ -101,7 +105,13 @@ export function matchCall(table: RouteTable, method: string, path: string): Matc
 /** Routes the call would match if its `i`-th segment (a `{p}`) were ignored. */
 function siblingsAt(table: RouteTable, call: string[], i: number): RouteEntry[] {
   return (table.get(call.length) ?? []).filter((entry) =>
-    call.every((segment, j) => j === i || (segment === PLACEHOLDER ? isParam(entry.segments[j]) : segment === entry.segments[j] || isParam(entry.segments[j]))),
+    call.every(
+      (segment, j) =>
+        j === i ||
+        (segment === PLACEHOLDER
+          ? isParam(entry.segments[j])
+          : segment === entry.segments[j] || isParam(entry.segments[j]))
+    ),
   )
 }
 
@@ -115,6 +125,10 @@ export function isDynamicFamily(table: RouteTable, path: string): boolean {
   return call.some((segment, i) => {
     if (segment !== PLACEHOLDER) return false
     const siblings = siblingsAt(table, call, i)
-    return siblings.length > 0 && siblings.every((entry) => !isParam(entry.segments[i])) && new Set(siblings.map((entry) => entry.segments[i])).size >= 2
+    return (
+      siblings.length > 0 &&
+      siblings.every((entry) => !isParam(entry.segments[i])) &&
+      new Set(siblings.map((entry) => entry.segments[i])).size >= 2
+    )
   })
 }

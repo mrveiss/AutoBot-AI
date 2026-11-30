@@ -101,9 +101,13 @@ export function resolveString(ctx: ResolveCtx, node: TsNode, depth = 0): string 
   if (depth > MAX_DEPTH) return null
   if (node.kind === k.StringLiteral || node.kind === k.NoSubstitutionTemplateLiteral) return node.text ?? ''
   if (node.kind === k.TemplateExpression) return resolveTemplate(ctx, node, depth)
-  if (node.kind === k.BinaryExpression && node.operatorToken?.kind === k.PlusToken) return resolveConcat(ctx, node, depth)
+  if (node.kind === k.BinaryExpression && node.operatorToken?.kind === k.PlusToken) {
+    return resolveConcat(ctx, node, depth)
+  }
   if (node.kind === k.Identifier) return resolveIdentifier(ctx, node, depth)
   if (node.kind === k.CallExpression) return resolveBaseHelper(node, k)
-  if (node.expression && WRAPPER_KINDS.some((kind) => k[kind] === node.kind)) return resolveString(ctx, node.expression, depth + 1)
+  if (node.expression && WRAPPER_KINDS.some((kind) => k[kind] === node.kind)) {
+    return resolveString(ctx, node.expression, depth + 1)
+  }
   return null
 }

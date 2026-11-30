@@ -46,7 +46,11 @@ const sourceModules = import.meta.glob(
   ],
   { query: '?raw', import: 'default', eager: true },
 ) as Record<string, string>
-const mainApiTs = import.meta.glob('../types/generated/api.ts', { query: '?raw', import: 'default', eager: true }) as Record<string, string>
+const mainApiTs = import.meta.glob('../types/generated/api.ts', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+}) as Record<string, string>
 const slmApiTs = import.meta.glob('../../../autobot-slm-frontend/src/types/generated/api.ts', {
   query: '?raw',
   import: 'default',

@@ -24,7 +24,10 @@ export type { FrozenEntry, Parsers } from './apiContractTypes'
 /** Decide which generated `api.ts` a call is served by. */
 export type TableRouting = (call: CallSite, fileText: string) => TableName
 
-/** Calls on an SLM client, or built on the SLM base (`getSlmApiBase()`, `.slmUrl`), go to the SLM table; the rest (even `/api/slm/...` paths) to the main one. */
+/**
+ * Calls on an SLM client, or built on the SLM base (`getSlmApiBase()`, `.slmUrl`), go to the SLM table;
+ * the rest (even `/api/slm/...` paths) to the main one.
+ */
 export const mainAppRouting: TableRouting = (call) =>
   /slm/i.test(call.receiver) || /getSlmApiBase|\.slmUrl/.test(call.argText) ? 'slm' : 'main'
 
@@ -95,8 +98,14 @@ function collect(input: ContractInput, tables: Record<TableName, RouteTable>): O
       const table = input.routing(call, text)
       const result = matchCall(tables[table], call.method, call.path)
       if (!result.ok && result.reason === 'no-route' && isDynamicFamily(tables[table], call.path)) {
-        unresolved.push({ file: call.file, line: call.line, text: `${call.method.toUpperCase()} ${call.path} (dynamic family)` })
-      } else if (!result.ok) findings.push({ ...call, table, reason: result.reason, nearest: result.nearest, allowed: result.allowed })
+        unresolved.push({
+          file: call.file,
+          line: call.line,
+          text: `${call.method.toUpperCase()} ${call.path} (dynamic family)`,
+        })
+      } else if (!result.ok) {
+        findings.push({ ...call, table, reason: result.reason, nearest: result.nearest, allowed: result.allowed })
+      }
     }
   }
   return { checked, findings, unresolved }
@@ -108,7 +117,10 @@ function frozenFailures(input: ContractInput, findings: Finding[]): string[] {
   const failures: string[] = []
   for (const entry of input.frozen) {
     if (!seen.has(findingKey(entry))) {
-      failures.push(`stale frozen entry (${entry.home}): ${findingKey(entry)} no longer fails; delete it from the frozen list (the list only shrinks).`)
+      failures.push(
+        `stale frozen entry (${entry.home}): ${findingKey(entry)} no longer fails; ` +
+          'delete it from the frozen list (the list only shrinks).'
+      )
     }
   }
   for (const finding of findings) {

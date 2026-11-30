@@ -20,7 +20,8 @@ function route(path: string, methods: string[]): string {
   const lines = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'].map((m) =>
     methods.includes(m) ? `        ${m}: operations["op_${m}"];` : `        ${m}?: never;`,
   )
-  return [`    "${path}": {`, '        parameters: {', '            query?: never;', '        };', ...lines, '    };'].join('\n')
+  const head = [`    "${path}": {`, '        parameters: {', '            query?: never;', '        };']
+  return [...head, ...lines, '    };'].join('\n')
 }
 
 /** A tiny generated-api.ts fixture in the exact shape openapi-typescript writes. */
