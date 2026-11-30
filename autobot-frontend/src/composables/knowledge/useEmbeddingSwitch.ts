@@ -14,6 +14,7 @@
 
 import { computed, onMounted, ref, watch, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { httpErrorFrom } from '@autobot/ui'
 import apiClient from '@/utils/ApiClient'
 import { useBackoffPoller } from '@/composables/useBackoffPoller'
 import { extractApiErrorMessage } from '@/utils/errorExtract'
@@ -81,8 +82,11 @@ function createActions(
 ) {
   const startSwitch = (model: string) =>
     guarded(busy, error, async () => {
-      const res = await apiClient.call('post', '/api/embeddings/switch', { body: { model } })
-      applyStatus(status, pollError, res.data)
+      // The start replies 202, which the typed `call` does not read (JSON 200/201/204 only): callRaw + parse.
+      const res = await apiClient.callRaw('post', '/api/embeddings/switch', { body: { model } })
+      if (!res.ok) throw await httpErrorFrom(res)
+      const payload = (await res.json()) as { data?: EmbeddingSwitchData | null }
+      applyStatus(status, pollError, payload.data)
     })
   const cancelSwitch = () =>
     guarded(busy, error, async () => {

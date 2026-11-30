@@ -14,10 +14,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 
-const mocks = vi.hoisted(() => ({ call: vi.fn(), confirm: vi.fn(), poller: vi.fn() }))
+const mocks = vi.hoisted(() => ({ call: vi.fn(), callRaw: vi.fn(), confirm: vi.fn(), poller: vi.fn() }))
 
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
-vi.mock('@/utils/ApiClient', () => ({ default: { call: mocks.call } }))
+vi.mock('@/utils/ApiClient', () => ({ default: { call: mocks.call, callRaw: mocks.callRaw } }))
 vi.mock('@/composables/useConfirmDialog', () => ({
   useConfirmDialog: () => ({ confirm: mocks.confirm }),
 }))
@@ -44,6 +44,7 @@ function route(switchStatus: unknown) {
     if (path === '/api/embeddings/switch/status') return switchStatus
     return switchStatus
   })
+  mocks.callRaw.mockResolvedValue({ ok: true, json: async () => switchStatus })
 }
 
 async function mountView(switchStatus: unknown) {
@@ -66,6 +67,7 @@ const buttonByKey = (wrapper: ReturnType<typeof mount>, key: string) =>
 describe('EmbeddingSwitchManager', () => {
   beforeEach(() => {
     mocks.call.mockReset()
+    mocks.callRaw.mockReset()
     mocks.confirm.mockReset()
     mocks.poller.mockReset()
     mocks.poller.mockReturnValue({ start: vi.fn(), stop: vi.fn() })
@@ -130,7 +132,7 @@ describe('EmbeddingSwitchManager', () => {
     await buttonByKey(wrapper, 'knowledge.embeddingSwitch.start')!.trigger('click')
     await flushPromises()
     expect(mocks.confirm).toHaveBeenCalledTimes(1)
-    expect(mocks.call).not.toHaveBeenCalledWith('post', '/api/embeddings/switch', expect.anything())
+    expect(mocks.callRaw).not.toHaveBeenCalled()
   })
 
   it('starts the chosen model once confirmed', async () => {
@@ -140,7 +142,7 @@ describe('EmbeddingSwitchManager', () => {
     mocks.confirm.mockResolvedValue(true)
     await buttonByKey(wrapper, 'knowledge.embeddingSwitch.start')!.trigger('click')
     await flushPromises()
-    expect(mocks.call).toHaveBeenCalledWith('post', '/api/embeddings/switch', {
+    expect(mocks.callRaw).toHaveBeenCalledWith('post', '/api/embeddings/switch', {
       body: { model: 'model-b' },
     })
   })
@@ -150,7 +152,7 @@ describe('EmbeddingSwitchManager', () => {
     wrapper.getComponent(BaseSelectMenu).vm.$emit('update:modelValue', 'model-b')
     await flushPromises()
     mocks.confirm.mockResolvedValue(true)
-    mocks.call.mockRejectedValueOnce(new Error('an embedding-model switch is already running'))
+    mocks.callRaw.mockRejectedValueOnce(new Error('an embedding-model switch is already running'))
     await buttonByKey(wrapper, 'knowledge.embeddingSwitch.start')!.trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-testid="switch-error"]').text()).toContain(
