@@ -19,7 +19,7 @@ name: Phase Validation Integration
 
 on:
   push:
-    branches: [ release, main ]
+    branches: [ main ]
     # #12986: the backend-Python entries are the canonical `backend-python`
     # set from .github/filters/backend-python-paths.yml; GitHub cannot include a file in an event path filter,
     # so pipeline-scripts/check_workflow_path_filters.py enforces the match.

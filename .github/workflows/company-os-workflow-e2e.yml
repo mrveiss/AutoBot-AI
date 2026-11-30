@@ -26,7 +26,7 @@ name: Company OS Workflow E2E
 
 on:
   push:
-    branches: [ release, main ]
+    branches: [ main ]
     paths:
       - 'autobot-backend/llc/**'
       - 'autobot-backend/api/llc/**'
