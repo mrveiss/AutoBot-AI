@@ -87,4 +87,19 @@ describe('FileBrowser (#22349)', () => {
     expect(actions.downloadPreviewFile).toHaveBeenCalledWith({ name: 'a.txt', url: '/u/a.txt' })
     expect(actions.closePreview).toHaveBeenCalledTimes(1)
   })
+
+  it('new folder, upload, navigate and sort pass the same arguments as before the split', async () => {
+    const wrapper = mountBrowser()
+    await wrapper.get(`button[aria-label="${en.fileBrowser.header.newFolder}"]`).trigger('click')
+    expect(actions.createNewFolder).toHaveBeenCalledWith()
+    const picked = { length: 1 } as unknown as FileList
+    wrapper.findComponent({ name: 'FileUpload' }).vm.$emit('files-selected', picked)
+    expect(actions.uploadFiles).toHaveBeenCalledWith(picked)
+    wrapper.findComponent({ name: 'FileBrowserHeader' }).vm.$emit('navigate-to-path', '/docs')
+    wrapper.findComponent({ name: 'FileListTable' }).vm.$emit('navigate', '/docs/sub')
+    expect(actions.navigateToPath).toHaveBeenNthCalledWith(1, '/docs')
+    expect(actions.navigateToPath).toHaveBeenNthCalledWith(2, '/docs/sub')
+    wrapper.findComponent({ name: 'FileListTable' }).vm.$emit('sort', 'size')
+    expect(actions.sortBy).toHaveBeenCalledWith('size')
+  })
 })

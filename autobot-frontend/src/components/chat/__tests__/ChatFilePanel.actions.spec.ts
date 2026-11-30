@@ -5,12 +5,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 
-const fns = vi.hoisted(() => ({
+const { fns, rows } = vi.hoisted(() => ({ fns: {
   confirm: vi.fn(), previewFile: vi.fn(), downloadFile: vi.fn(), deleteFile: vi.fn(), renameFile: vi.fn(),
   copyFile: vi.fn(), getFileContent: vi.fn(), updateFileContent: vi.fn(), createFile: vi.fn(), setSort: vi.fn(),
   toggleFileSelection: vi.fn(), selectAllFiles: vi.fn(), deleteSelectedFiles: vi.fn(), uploadFiles: vi.fn(),
+},
+rows: [{ file_id: 'f1', filename: 'notes.txt', file_type: 'upload', mime_type: 'text/plain', size_bytes: 5 }],
 }))
-const rows = [{ file_id: 'f1', filename: 'notes.txt', file_type: 'upload', mime_type: 'text/plain', size_bytes: 5 }]
 
 vi.mock('@/composables/useConfirmDialog', () => ({ useConfirmDialog: () => ({ confirm: fns.confirm }) }))
 vi.mock('@/composables/useConversationFiles', async () => {
@@ -97,6 +98,7 @@ describe('ChatFilePanel file actions (#22349)', () => {
     ;(document.body.querySelector('[data-testid="editor-submit"]') as HTMLElement).click()
     await flushPromises()
     expect(fns.updateFileContent).toHaveBeenCalledWith('f1', 'new body')
+    expect(document.body.querySelector('textarea')).toBeNull()
     wrapper.unmount()
   })
 
@@ -124,6 +126,7 @@ describe('ChatFilePanel file actions (#22349)', () => {
     ;(document.body.querySelector('[data-testid="editor-submit"]') as HTMLElement).click()
     await flushPromises()
     expect(fns.createFile).toHaveBeenCalledWith('a.txt', '')
+    expect(document.body.querySelector('[data-testid="editor-name"]')).toBeNull()
     wrapper.unmount()
   })
 })
