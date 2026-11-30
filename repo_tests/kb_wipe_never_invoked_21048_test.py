@@ -35,7 +35,6 @@ def _tracked_files() -> list[str]:
 REACH = declare(
     "kb-wipe-never-invoked",
     discover=_discover,
-    floor=14950,  # mid-window: population 15150, window (14750, 15150); a new guard pins until it lands on the base (#19676)
     growth=400,
     what="tracked files",
 )

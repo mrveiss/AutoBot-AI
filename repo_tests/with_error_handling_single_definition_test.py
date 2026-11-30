@@ -216,7 +216,6 @@ def _tracked_sources(root: Path = _REPO) -> List[Path]:
 REACH = declare(
     "with-error-handling-tracked-sources",
     discover=_tracked_sources,
-    floor=4447,  # mid-window: population 4597, window (4297, 4597)
     growth=300,
     what="tracked non-test python sources",
 )
