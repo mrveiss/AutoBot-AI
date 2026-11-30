@@ -2,16 +2,78 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The audit middleware records the caller's canonical id as the actor, never the mutable username (#22338)."""
+"""The audit middleware records the authenticated principal's id as the actor (#22338) and, for a failed request,
+who and why (#22622): the actor is read after authentication, never from a client header, an unauthenticated
+caller is ``anonymous`` (never ``system``), and every non-2xx or raised outcome carries a reason."""
 
+import asyncio
 from types import SimpleNamespace
 
+import httpx
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
+
+import auth_middleware
 from middleware import audit_middleware
+from middleware.audit_actor import record_principal
 from testkit.canonical_gate import HUMAN_PRINCIPAL, NAME_ONLY_PRINCIPAL, SERVICE_PRINCIPAL
 
+_SPOOF = {"X-User-ID": "victim-1", "X-Username": "victim"}
 
-def _request_with(user):
-    return SimpleNamespace(state=SimpleNamespace(user=user), headers={})
+
+def _request_with(principal, headers=None):
+    return SimpleNamespace(state=SimpleNamespace(audit_principal=principal), headers=headers or {})
+
+
+async def _authenticate(request: Request):
+    record_principal(request, HUMAN_PRINCIPAL)
+
+
+def _app() -> FastAPI:
+    app = FastAPI()
+    app.add_middleware(audit_middleware.AuditMiddleware)
+
+    @app.post("/api/t/ok", dependencies=[Depends(_authenticate)])
+    async def ok():
+        return {"ok": True}
+
+    @app.post("/api/t/forbidden", dependencies=[Depends(_authenticate)])
+    async def forbidden():
+        raise HTTPException(status_code=403, detail="no")
+
+    @app.post("/api/t/anon")
+    async def anon():
+        raise HTTPException(status_code=401, detail="Authentication required")
+
+    @app.post("/api/t/timeout", dependencies=[Depends(_authenticate)])
+    async def timeout():
+        return JSONResponse({"detail": "upstream"}, status_code=504)
+
+    @app.post("/api/t/crash", dependencies=[Depends(_authenticate)])
+    async def crash():
+        raise RuntimeError("token=abc123")
+
+    return app
+
+
+def _post(monkeypatch, path, headers=None):
+    """Drive one POST through the real middleware and return the kwargs ``_log_audit`` received."""
+    calls = []
+
+    async def _record(self, **kwargs):
+        calls.append(kwargs)
+
+    monkeypatch.setattr(audit_middleware.AuditMiddleware, "_log_audit", _record)
+
+    async def _run():
+        transport = httpx.ASGITransport(app=_app(), raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+            await client.post(path, headers=headers or {})
+        await asyncio.sleep(0.05)
+
+    asyncio.run(_run())
+    assert len(calls) == 1
+    return calls[0]
 
 
 def test_the_actor_is_the_id_and_an_admitted_service_is_its_name():
@@ -21,9 +83,68 @@ def test_the_actor_is_the_id_and_an_admitted_service_is_its_name():
     assert middleware._get_user_from_request(_request_with(SERVICE_PRINCIPAL)) == "service:ci-runner"
 
 
-def test_an_identity_less_principal_has_no_actor():
-    """A bare username or empty principal resolves to None; the audit logger records that as ``system``."""
+def test_an_identity_less_principal_is_anonymous_not_system():
     middleware = object.__new__(audit_middleware.AuditMiddleware)
-    assert middleware._get_user_from_request(_request_with(NAME_ONLY_PRINCIPAL)) is None
-    assert middleware._get_user_from_request(_request_with({})) is None
-    assert audit_middleware._extract_user(_request_with(NAME_ONLY_PRINCIPAL)) is None
+    assert middleware._get_user_from_request(_request_with(NAME_ONLY_PRINCIPAL)) == "anonymous"
+    assert middleware._get_user_from_request(_request_with({})) == "anonymous"
+    assert audit_middleware._extract_user(_request_with(NAME_ONLY_PRINCIPAL)) == "anonymous"
+
+
+def test_the_authenticated_caller_is_the_actor_even_though_auth_runs_after_the_middleware_starts(monkeypatch):
+    call = _post(monkeypatch, "/api/t/ok")
+    assert call["user_id"] == "u-123"
+    assert call["result"] == "success"
+    assert call["details"]["error"] is None
+
+
+def test_a_spoofed_identity_header_is_ignored(monkeypatch):
+    call = _post(monkeypatch, "/api/t/ok", headers=_SPOOF)
+    assert call["user_id"] == "u-123"
+    anon = _post(monkeypatch, "/api/t/anon", headers=_SPOOF)
+    assert anon["user_id"] == "anonymous"
+
+
+def test_the_decorator_helper_ignores_identity_headers_too():
+    request = _request_with(None, headers=_SPOOF)
+    assert audit_middleware._extract_user(request) == "anonymous"
+
+
+def test_an_unauthenticated_401_is_anonymous_with_a_reason_and_the_credential_kind(monkeypatch):
+    call = _post(monkeypatch, "/api/t/anon", headers={"Authorization": "Bearer secret-token-value"})
+    assert call["user_id"] == "anonymous"
+    assert call["result"] == "denied"
+    assert call["details"]["error"] == "authentication_required"
+    assert call["details"]["credential_kind"] == "bearer"
+    assert "secret-token-value" not in repr(call)
+
+
+def test_a_returned_403_and_504_record_a_reason_and_keep_the_actor(monkeypatch):
+    forbidden = _post(monkeypatch, "/api/t/forbidden")
+    assert (forbidden["user_id"], forbidden["result"], forbidden["details"]["error"]) == (
+        "u-123",
+        "denied",
+        "forbidden",
+    )
+    timeout = _post(monkeypatch, "/api/t/timeout")
+    assert (timeout["user_id"], timeout["result"], timeout["details"]["error"]) == (
+        "u-123",
+        "failed",
+        "gateway_timeout",
+    )
+
+
+def test_a_raised_error_records_its_class_not_its_text(monkeypatch):
+    call = _post(monkeypatch, "/api/t/crash")
+    assert call["result"] == "error"
+    assert call["details"]["error"] == "RuntimeError"
+    assert "abc123" not in repr(call)
+
+
+def test_get_current_user_records_the_principal_it_resolved(monkeypatch):
+    async def _admitted(request):
+        return HUMAN_PRINCIPAL
+
+    monkeypatch.setattr(auth_middleware, "admit_opted_in_service", _admitted)
+    request = SimpleNamespace(state=SimpleNamespace(), headers={})
+    assert asyncio.run(auth_middleware.get_current_user(request)) == HUMAN_PRINCIPAL
+    assert audit_middleware._extract_user(request) == "u-123"

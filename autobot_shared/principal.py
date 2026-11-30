@@ -23,6 +23,10 @@ from typing import Any, Dict, Optional
 # → `sub` (always present on a JWT principal).
 _CLAIM_ORDER = ("id", "user_id", "sub")
 
+#: Audit actor for a request that carried no authenticated principal (#22622). ``system`` means only work the
+#: system itself did, so an unauthenticated caller is never recorded as it.
+ANONYMOUS_ACTOR = "anonymous"
+
 
 def resolve_principal_id(current_user: Optional[Dict[str, Any]]) -> Optional[str]:
     """Return the principal's owner id, or None when it has no user identity.
@@ -82,4 +86,10 @@ def require_audit_actor_id(current_user: Optional[Dict[str, Any]]) -> str:
     return actor
 
 
-__all__ = ["require_audit_actor_id", "require_principal_id", "resolve_audit_actor_id", "resolve_principal_id"]
+__all__ = [
+    "ANONYMOUS_ACTOR",
+    "require_audit_actor_id",
+    "require_principal_id",
+    "resolve_audit_actor_id",
+    "resolve_principal_id",
+]

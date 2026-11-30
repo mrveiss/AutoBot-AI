@@ -37,6 +37,7 @@ from autobot_shared.time_utils import parse_utc_iso
 from autobot_shared.user_management.password_epoch import LOGIN_TOKEN_LIFETIME_SECONDS
 from autobot_shared.websocket_subprotocol import resolve_ws_token
 from config.manager import get_config_manager
+from middleware.audit_actor import record_principal, records_principal
 from security_layer import SecurityLayer
 from utils.catalog_http_exceptions import raise_auth_error
 
@@ -864,25 +865,16 @@ async def resolve_human_user(request: Request) -> Dict | None:
     return await resolve_human_user_via(get_auth_middleware(), request)
 
 
+@records_principal
 async def get_current_user(request: Request) -> Dict:
     """
-    Dependency for FastAPI endpoints to get current authenticated user.
+    Dependency for FastAPI endpoints to get the current authenticated user, and record it for the audit actor (#22622).
 
-    #16333 (owner ruling b): the internal service key is not a user and not an admin. It is
-    admitted only on a route that names its caller with :func:`service_opt_in`, and then as a
-    non-admin service principal. The SLM frontend's proxied calls carry the admin's own token.
-
-    SEC-2 #6473: Also accepts a run-scoped JWT (``Bearer <run-jwt>``) so
-    MCP bridge workers and long-running tasks can authenticate without a
-    full user session.  Scope enforcement is left to individual endpoints.
-
-    GH#9493: Device JWTs authenticate ONLY on /api/devices/ endpoints
-    (path allow-list + read/write scope enforcement below), plus the
-    GET-only collection route /api/devices whose response is own-device
-    scoped (#11792). Device-only endpoints use the require_device_jwt()
-    dependency factory instead (#11736).
-
-    Raises HTTPException if authentication fails.
+    #16333: the internal service key is not a user or an admin; it is admitted only on a route that names its
+    caller with :func:`service_opt_in`, as a non-admin service principal. SEC-2 #6473: also accepts a run-scoped JWT
+    (scope enforcement is left to endpoints). GH#9493: device JWTs authenticate ONLY on /api/devices/ endpoints (path
+    allow-list + read/write scope below), plus the GET-only own-device collection route (#11792); device-only
+    endpoints use require_device_jwt() (#11736). Raises HTTPException if authentication fails.
     """
     if (service := await admit_opted_in_service(request)) is not None:
         return service
@@ -944,6 +936,7 @@ async def check_admin_permission(request: Request) -> bool:
         return True
 
     user_data = await resolve_human_user(request)  # #12924, #16411: a pre-password-change JWT is 401
+    record_principal(request, user_data)  # the audit actor (#22622)
     if not user_data:
         warn_if_key_without_session(request)
         raise_auth_error("AUTH_0002")
