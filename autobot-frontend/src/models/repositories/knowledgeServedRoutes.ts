@@ -65,11 +65,11 @@ async function getCategoryFacts(categoryId: string, category: string): Promise<C
   const facts: CategoryFactRow[] = []
   let offset = 0
   for (let page = 0; page < ENTRIES_MAX_PAGES; page++) {
-    const data = await apiClient.call('get', '/api/knowledge_base/categories/{category_id}/facts', {
+    const data = (await apiClient.call('get', '/api/knowledge_base/categories/{category_id}/facts', {
       path: { category_id: categoryId },
       query: { limit: CATEGORY_FACTS_PAGE_SIZE, offset },
-    })
-    const batch = (data?.facts ?? []) as CategoryFactRow[]
+    })) as CategoryFactsBody | undefined
+    const batch = data?.facts ?? []
     facts.push(...batch)
     if (!data?.has_more || batch.length === 0) return facts
     offset += batch.length

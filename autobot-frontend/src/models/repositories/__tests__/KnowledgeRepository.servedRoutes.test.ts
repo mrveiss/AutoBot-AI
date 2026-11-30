@@ -11,6 +11,10 @@
 import { HttpError } from '@autobot/ui'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+// The default export is a Proxy over `{}` with only a `get` trap, so `vi.spyOn(apiClient, 'call')` throws
+// "property call is not defined"; replace the module with a plain object (as ChatRepository.unassigned.test.ts does).
+vi.mock('@/utils/ApiClient', () => ({ default: { call: vi.fn() } }))
+
 import apiClient from '@/utils/ApiClient'
 
 import { KnowledgeRepository } from '../KnowledgeRepository'
@@ -30,7 +34,8 @@ describe('KnowledgeRepository.getDocumentsByCategory (#22613)', () => {
 
   beforeEach(() => {
     repo = new KnowledgeRepository()
-    callSpy = vi.spyOn(apiClient, 'call') as unknown as ReturnType<typeof vi.fn>
+    callSpy = vi.mocked(apiClient.call) as unknown as ReturnType<typeof vi.fn>
+    callSpy.mockReset()
   })
 
   it('resolves the name through /categories/path then reads /categories/{id}/facts and maps the rows', async () => {
@@ -119,7 +124,8 @@ describe('KnowledgeRepository.getSearchSuggestions (#22613)', () => {
 
   beforeEach(() => {
     repo = new KnowledgeRepository()
-    callSpy = vi.spyOn(apiClient, 'call') as unknown as ReturnType<typeof vi.fn>
+    callSpy = vi.mocked(apiClient.call) as unknown as ReturnType<typeof vi.fn>
+    callSpy.mockReset()
   })
 
   it('POSTs the query as context to /suggestions/context and returns unique titles', async () => {
