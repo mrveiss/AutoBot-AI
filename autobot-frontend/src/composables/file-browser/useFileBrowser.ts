@@ -98,7 +98,7 @@ async function loadFileList(
       `${getApiBase()}/files/list?path=${encodeURIComponent(path)}`
     )
     if (token.isLatest(id)) files.value = data.files ?? []
-  } catch (error) {
+  } catch {
     // a superseded request fails silently and must not clear the newer list; only the latest is reported
     if (!token.isLatest(id)) return
     files.value = []
