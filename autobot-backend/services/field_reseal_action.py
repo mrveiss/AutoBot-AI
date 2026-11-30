@@ -14,6 +14,7 @@ and is named in the outcome. The outcome records site names and counts, never a 
 
 from __future__ import annotations
 
+import binascii
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -44,6 +45,10 @@ PM_SITE = "company_pm_config"
 _CAS_SCRIPT = "if redis.call('GET', KEYS[1]) == ARGV[1] then redis.call('SET', KEYS[1], ARGV[2]) return 1 end return 0"
 
 
+#: What one corrupt or unreadable value can raise: it becomes one named failure, never an aborted batch.
+_UNREADABLE = (FieldDecryptionError, RuntimeError, binascii.Error, ValueError)
+
+
 @dataclass
 class SiteOutcome:
     """What happened to one site's values. ``failed`` holds names and ids, never values."""
@@ -71,7 +76,7 @@ async def _reseal_redis_site(redis: Any, site: FieldSite, previous: bytes) -> Si
     stored = _as_text(raw)
     try:
         fresh = reseal_tagged(stored, context=storage_context("redis", site.location), previous_root_key=previous)
-    except (FieldDecryptionError, RuntimeError) as exc:
+    except _UNREADABLE as exc:
         logger.error("Re-seal of %s failed: %s", site.name, type(exc).__name__)
         out.failed.append(site.name)
         return out
@@ -92,7 +97,7 @@ async def _reseal_pm_row(session: "AsyncSession", row: Any, previous: bytes, out
 
     try:
         fresh = reseal_field(row.external_pm_config, context=pm_config_context(row.id), previous_root_key=previous)
-    except (FieldDecryptionError, RuntimeError) as exc:
+    except _UNREADABLE as exc:
         logger.error("Re-seal of a company PM config failed: %s", type(exc).__name__)
         out.failed.append(f"organization {row.id}")
         return

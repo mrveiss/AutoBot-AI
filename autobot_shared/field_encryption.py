@@ -99,8 +99,8 @@ def reseal_field(ciphertext: str, *, context: str, previous_root_key: bytes) -> 
     try:
         open_field(ciphertext, context=context)
         return None
-    except DecryptionError:
-        pass  # sealed under another key: try the previous one below
+    except (DecryptionError, UnsupportedFormatError, binascii.Error, ValueError):
+        pass  # sealed under another key, or malformed: the previous-key open below decides
     try:
         plaintext = open_field(ciphertext, context=context, root_key=previous_root_key)
     except (DecryptionError, UnsupportedFormatError, binascii.Error, ValueError) as exc:

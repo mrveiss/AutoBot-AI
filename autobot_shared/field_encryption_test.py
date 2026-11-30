@@ -149,3 +149,9 @@ class TestResealAfterRootKeyRotation:
         fresh = reseal_tagged(stored, context="redis:k", previous_root_key=old)
         assert fresh.startswith("enc:fe1.") and open_tagged(fresh, context="redis:k") == "tok"
         assert reseal_tagged("plain", context="redis:k", previous_root_key=old) is None
+
+    def test_a_malformed_sealed_blob_is_one_named_failure_not_an_escape(self, monkeypatch):
+        _blob, old = self._seal_then_rotate(monkeypatch)
+        for bad in ("fe1.!!!not-base64!!!", "fe1.", "fe1.AAAA"):
+            with pytest.raises(FieldDecryptionError, match="redis:k"):
+                reseal_field(bad, context="redis:k", previous_root_key=old)

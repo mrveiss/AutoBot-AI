@@ -187,3 +187,18 @@ def test_the_action_is_server_only_and_admin_decided():
     action.register_field_reseal()
     assert approval_execution.is_server_only_action(action.ACTION)
     assert approval_execution.action_needs_elevated_approver(action.ACTION)
+
+
+@pytest.mark.asyncio
+async def test_one_malformed_value_is_one_named_failure_and_the_rest_are_resealed(rotation):
+    victim, healthy = redis_sites()[0], redis_sites()[1]
+    rotation.redis.data[victim.location] = "enc:fe1.!!!not-base64!!!"
+    session = _session(rotation.orgs)
+
+    await action.execute_field_reseal(_approval(), session)
+
+    assert rotation.redis.data[victim.location] == "enc:fe1.!!!not-base64!!!"
+    assert (
+        open_tagged(rotation.redis.data[healthy.location], context=storage_context("redis", healthy.location)) == _VALUE
+    )
+    assert victim.name in _outcome(session) and len(_written_blobs(session)) == 2
