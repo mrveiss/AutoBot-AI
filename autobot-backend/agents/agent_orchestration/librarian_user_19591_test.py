@@ -110,7 +110,8 @@ async def test_an_a2a_peer_is_not_a_local_user_so_the_librarian_gets_none():
     assert coordinator.process_request.await_args.kwargs.get("user_id") is None
 
 
-KB_METHODS = {"process_query", "search_knowledge", "answer_question"}
+#: ``get_context_for_question`` and ``quick_fact_lookup`` forward ``user_id``, so their callers are scanned too.
+KB_METHODS = {"process_query", "search_knowledge", "answer_question", "get_context_for_question", "quick_fact_lookup"}
 #: ``_register_specialized_handlers`` calls the data-analysis, translation, ... agents as
 #: ``g().process_query``: LLM-prompt agents with no KB read, so no user to name (checked in #19591).
 NON_KB_FUNCTIONS = {"_register_specialized_handlers"}
@@ -160,6 +161,8 @@ def _names_a_method(parent: ast.AST | None) -> bool:
 
 #: The only callees whose result may be passed as ``user_id=``: each derives the identity from verified
 #: input (#19815). Request/context data (``ctx["user_id"]``, ``request.user_id``) is the caller's to forge.
+#: ``caller_reader`` returns a ``KbReader`` (not a string); it is accepted by name because it 401s when the
+#: reader is unresolved. ``request_user_id`` reads the producer-only ``request.user_id`` (never ``metadata``).
 VERIFIED_USER_SOURCES = {"reading_user", "caller_reader", "request_user_id"}
 
 
