@@ -183,3 +183,80 @@ def test_reusable_gate_bodies_declare_no_workflow_level_concurrency():
 def test_the_concurrency_block_exists_once_in_ci():
     doc = yaml.safe_load((WORKFLOW_DIR / "ci.yml").read_text(encoding="utf-8"))
     assert doc["concurrency"]["cancel-in-progress"] == "${{ inputs.pr_number != '' }}"
+
+
+# --- #22542: dispatch-lane groups, push/schedule groups, cron stagger, fan-out fan-in ---------------------------
+
+
+def _doc(name: str) -> dict:
+    return yaml.safe_load((WORKFLOW_DIR / name).read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("name", ["dispatch-preboard-guards.yml", "dispatch-generated-types.yml"])
+def test_a_dispatch_lane_group_is_keyed_on_the_pull_request(name):
+    """Dispatches on one ref (main) for different pull requests must not share a group."""
+    doc = _doc(name)
+    assert "pr_number" in (_triggers(doc)["workflow_dispatch"].get("inputs") or {})
+    assert "inputs.pr_number" in doc["concurrency"]["group"]
+
+
+@pytest.mark.parametrize("name", ["coverage.yml", "autoresearch-image.yml", "visual-regression.yml"])
+def test_a_push_run_and_a_schedule_run_never_share_a_group(name):
+    group = _doc(name)["concurrency"]["group"]
+    assert "github.event_name" in group and "github.sha" in group
+    assert "github.ref " not in group and "github.ref}" not in group
+
+
+STAGGERED = [
+    "coverage",
+    "scheduled-security",
+    "branch-cleanup",
+    "company-os-workflow-e2e",
+    "scheduled-cold-cache-canary",
+    "scheduled-precommit",
+    "import-hermeticity-sweep",
+    "repin-reach-floors",
+    "scheduled-migration-gate",
+    "dependabot-close-stale",
+]
+
+
+def test_the_nightly_cron_burst_is_staggered():
+    """No two of the heavy nightly workflows start in the same twenty minutes."""
+    starts = []
+    for name in STAGGERED:
+        cron = _triggers(_doc(f"{name}.yml"))["schedule"][0]["cron"].split()
+        starts.append(int(cron[1]) * 60 + int(cron[0]))
+    starts.sort()
+    gaps = [b - a for a, b in zip(starts, starts[1:])]
+    assert len(starts) == len(set(starts)) and min(gaps) >= 20, f"cron starts (minutes of day) too close: {starts}"
+
+
+def test_the_nightly_coverage_skips_a_commit_a_push_run_already_covered():
+    doc = _doc("coverage.yml")
+    assert "already-covered" in doc["jobs"]["coverage-shard"]["needs"]
+    assert "skipped" in doc["jobs"]["coverage-report"]["if"]
+
+
+def test_main_and_merge_group_pre_commit_runs_cover_the_pushed_range_not_the_tree():
+    gate = _doc("_gate-precommit.yml")
+    step = next(s for s in gate["jobs"]["precommit-config"]["steps"] if s.get("name", "").startswith("Run pre-commit"))
+    assert "PUSH_BEFORE_SHA" in step["env"] and "--from-ref ${PUSH_BEFORE_SHA}" in step["run"]
+    assert "--all-files" in step["run"], "scheduled and manual runs keep the repo-wide sweep"
+    assert gate["jobs"]["precommit-config"]["timeout-minutes"] == 30
+
+
+def test_ci_fan_out_delegates_to_the_script_that_skips_satellites_already_dispatched():
+    steps = _doc("ci.yml")["jobs"]["fan-out"]["steps"]
+    assert any(s.get("run") == "scripts/ci/dispatch_satellites.sh" for s in steps)
+    script = (REPO_ROOT / "scripts" / "ci" / "dispatch_satellites.sh").read_text(encoding="utf-8")
+    assert "already_dispatched" in script and "event=workflow_dispatch" in script
+
+
+def test_every_satellite_names_its_run_by_pull_request_and_head_so_the_fan_out_can_find_it():
+    from repo_tests._pr_dispatch import satellite_keys
+
+    keys = satellite_keys()
+    assert len(keys) >= 20
+    missing = [k for k in sorted(keys) if "inputs.head_sha" not in str(_doc(f"{k}.yml").get("run-name", ""))]
+    assert not missing, f"no PR/head run-name, so a re-run dispatches them again: {missing}"

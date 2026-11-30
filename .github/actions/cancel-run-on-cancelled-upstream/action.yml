@@ -15,7 +15,8 @@
 # green, so merge stays blocked, and not red, so nobody root-causes a failure that never
 # happened. If the cancel does not take effect, the step fails, so the gate still fails closed.
 #
-# Usage (the job needs `permissions: actions: write` and a sparse checkout of .github/actions):
+# Usage (the job needs `permissions: actions: write` and `checks: read` (job timeout annotations), plus a
+# sparse checkout of .github/actions):
 #   - uses: ./.github/actions/cancel-run-on-cancelled-upstream
 #     with:
 #       results: ${{ needs.changes.result }} ${{ needs.verify-types-run.result }}
@@ -62,11 +63,18 @@ runs:
           *" cancelled "*) ;;
           *) echo "no upstream was cancelled; the gate reads its verdict as usual"; exit 0 ;;
         esac
-        # A job that exceeded its timeout-minutes can also read `cancelled` in needs.<job>.result,
-        # but the jobs API keeps it apart as `timed_out`. A hung upstream is a real defect: fail red.
-        timed_out=$(retry gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" --paginate \
-          --jq '.jobs[] | select(.conclusion == "timed_out") | .name')
-        if [ -n "$timed_out" ]; then
+        # A job that exceeded its timeout-minutes is a real defect: fail red, never cancel the run. The jobs
+        # API reports such a job as `cancelled` (a `timed_out` conclusion is not what GitHub emits), so the
+        # reliable signal is the check-run annotation "exceeded the maximum execution time" (#17764).
+        jobs_json=$(retry gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" --paginate)
+        timed_out=$(jq -r '.jobs[] | select(.conclusion == "timed_out") | .name' <<<"$jobs_json")
+        for id in $(jq -r '.jobs[] | select(.conclusion == "cancelled") | .id' <<<"$jobs_json"); do
+          note=$(retry gh api "repos/$REPO/check-runs/$id/annotations" --jq '.[].message' || true)
+          if grep -qi "exceeded the maximum execution time" <<<"$note"; then
+            timed_out="$timed_out $(jq -r --argjson id "$id" '.jobs[] | select(.id == $id) | .name' <<<"$jobs_json")"
+          fi
+        done
+        if [ -n "${timed_out// /}" ]; then
           echo "::error::upstream job(s) timed out, which is a failure, not a parked run: ${timed_out//$'\n'/, } (#17764)"
           exit 1
         fi

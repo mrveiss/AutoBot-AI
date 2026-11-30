@@ -36,6 +36,7 @@ on:
 permissions:
   contents: read
 
+run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || github.workflow }}"
 concurrency:
   group: wiki-from-docs-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || 'publish' }}
   # Publishes queue rather than cancel: a cancelled run could leave the wiki a commit behind.

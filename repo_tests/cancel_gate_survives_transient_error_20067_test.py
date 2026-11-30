@@ -68,3 +68,59 @@ def test_github_staying_down_still_fails_closed_without_cancelling(tmp_path) -> 
 def test_contrast_no_cancelled_upstream_touches_nothing(tmp_path) -> None:
     result = _run(tmp_path, gh_fails=0, results="success success")
     assert result.returncode == 0 and not (tmp_path / "calls").exists()
+
+
+def _run_with_jobs(tmp_path, jobs: list[dict], annotation: str) -> subprocess.CompletedProcess:
+    """Run the step against a fake `gh` that serves a jobs listing and one check-run annotation (#17764)."""
+    import json
+
+    script = yaml.safe_load(_ACTION.read_text(encoding="utf-8"))["runs"]["steps"][0]["run"]
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (tmp_path / "jobs.json").write_text(json.dumps({"jobs": jobs}), encoding="utf-8")
+    gh = bin_dir / "gh"
+    gh.write_text(
+        f"""#!/bin/bash
+echo "$*" >> {tmp_path}/calls
+case "$*" in
+  *annotations*) echo '{annotation}' ;;
+  *"/jobs?"*) cat {tmp_path}/jobs.json ;;
+esac
+""",
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
+    (bin_dir / "sleep").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    (bin_dir / "sleep").chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "RESULTS": "cancelled success"}
+    env.update({"WAIT_SECONDS": "0", "REPO": "o/r", "RUN_ID": "1"})
+    return subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, cwd=tmp_path, check=False)
+
+
+def test_a_job_that_hit_its_timeout_fails_the_gate_and_does_not_cancel_the_run(tmp_path) -> None:
+    """The jobs API reports a timed-out job as `cancelled`; its annotation is what tells it apart (#17764)."""
+    jobs = [{"id": 7, "name": "run-precommit / Pre-commit Configuration", "conclusion": "cancelled"}]
+    note = "The job running on runner X has exceeded the maximum execution time of 30 minutes."
+    result = _run_with_jobs(tmp_path, jobs, note)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "timed out" in result.stdout and "Pre-commit Configuration" in result.stdout
+    assert "force-cancel" not in (tmp_path / "calls").read_text(encoding="utf-8")
+
+
+def test_a_job_cancelled_from_outside_still_cancels_the_run(tmp_path) -> None:
+    jobs = [{"id": 7, "name": "python-shard", "conclusion": "cancelled"}]
+    result = _run_with_jobs(tmp_path, jobs, "The run was canceled by @someone.")
+    assert "force-cancel" in (tmp_path / "calls").read_text(encoding="utf-8"), result.stdout + result.stderr
+    assert "timed out" not in result.stdout
+
+
+def test_every_caller_of_the_cancel_action_may_read_check_annotations() -> None:
+    doc = yaml.safe_load((repo_root() / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
+    callers = [
+        (name, job)
+        for name, job in doc["jobs"].items()
+        if any("cancel-run-on-cancelled-upstream" in str(s.get("uses", "")) for s in job.get("steps", []))
+    ]
+    assert len(callers) >= 9, "the scan no longer finds the gates that use the cancel action"
+    for name, job in callers:
+        assert (job.get("permissions") or {}).get("checks") == "read", f"{name} cannot read job timeout annotations"

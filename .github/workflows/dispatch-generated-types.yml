@@ -14,10 +14,16 @@ name: Dispatch Generated Types Autofix
 
 on:
   workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request this dispatch is for; keys the concurrency group per PR (#22542)
+        required: false
+        default: ''
+        type: string
 
 # One run per dispatched branch; a newer dispatch on the same branch supersedes it.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.ref }}
   cancel-in-progress: true
 
 permissions:

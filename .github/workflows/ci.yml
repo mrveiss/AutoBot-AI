@@ -377,6 +377,10 @@ jobs:
       contents: read
       actions: write
     steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/ci
+          persist-credentials: false
       - name: Dispatch the satellites whose paths changed
         env:
           GH_TOKEN: ${{ github.token }}
@@ -386,32 +390,7 @@ jobs:
           BASE_SHA: ${{ needs.changes.outputs.base_sha }}
           BASE_REF: ${{ needs.changes.outputs.base_ref }}
           HEAD_REF: ${{ needs.changes.outputs.head_ref }}
-        run: |
-          set -euo pipefail
-          # The branch conditions their `pull_request` blocks carried (`branches:`), kept here, in one place.
-          main_only=" co-located-smoke hardened-smoke-test import-hermeticity-sweep train-content-gate "
-          main_or_release=" company-os-contract company-os-workflow-e2e slm-migration-gate ssot-coverage test-durations trajectory-eval "
-          release_only=" phase_validation "
-          failed=0
-          for key in $(jq -r '.[]' <<<"${SATELLITES}"); do
-            case "${main_only}" in *" ${key} "*) [ "${BASE_REF}" = "main" ] || { echo "skip ${key}: base is ${BASE_REF}"; continue; } ;; esac
-            case "${main_or_release}" in *" ${key} "*) case "${BASE_REF}" in main|release) ;; *) echo "skip ${key}: base is ${BASE_REF}"; continue ;; esac ;; esac
-            case "${release_only}" in *" ${key} "*) [ "${BASE_REF}" = "release" ] || { echo "skip ${key}: base is ${BASE_REF}"; continue; } ;; esac
-            case "${key}" in train-content-gate) case "${HEAD_REF}" in train-*) ;; *) echo "skip ${key}: not a train head"; continue ;; esac ;; esac
-            echo "dispatch ${key}.yml for #${PR_NUMBER} at ${HEAD_SHA}"
-            if ! gh workflow run "${key}.yml" --repo "${GITHUB_REPOSITORY}" --ref "${GITHUB_REF_NAME}" \
-              -f pr_number="${PR_NUMBER}" -f head_sha="${HEAD_SHA}" -f base_sha="${BASE_SHA}"; then
-              failed=1
-              failed_keys="${failed_keys:-} ${key}"
-            fi
-          done
-          # A failed dispatch reaches no gate (the satellites are advisory), so it is written where the coordinator
-          # reads it: one `satellite-dispatch-failed` line per run, with the pull request, head and workflows.
-          if [ "${failed}" -ne 0 ]; then
-            echo "satellite-dispatch-failed pr=#${PR_NUMBER} head=${HEAD_SHA} workflows=${failed_keys# }" | tee -a "${GITHUB_STEP_SUMMARY}"
-            echo "::error title=satellite-dispatch-failed::#${PR_NUMBER} at ${HEAD_SHA}:${failed_keys}"
-          fi
-          exit "${failed}"
+        run: scripts/ci/dispatch_satellites.sh
 
   # Short check (#20552): the fast guards, seconds to minutes, before anything expensive starts.
   # Every expensive job needs it, so a red here stops them, and each gate then fails on its own
@@ -1052,10 +1031,10 @@ jobs:
     name: python-suite
     needs: [changes, short-check, provision-packages, python-shard]
     if: ${{ always() }}
-    # actions: write lets the cancel step force-cancel this run when an upstream was cancelled (#17764).
     permissions:
       contents: read
-      actions: write
+      actions: write  # force-cancel a parked run (#17764)
+      checks: read    # job timeout annotations: a timeout fails the gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1230,10 +1209,10 @@ jobs:
     name: code-quality
     needs: [changes, short-check, run-code-quality]
     if: ${{ always() }}
-    # actions: write lets the cancel step force-cancel this run when an upstream was cancelled (#17764).
     permissions:
       contents: read
-      actions: write
+      actions: write  # force-cancel a parked run (#17764)
+      checks: read    # job timeout annotations: a timeout fails the gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1269,10 +1248,10 @@ jobs:
     name: startup-import-smoke
     needs: [changes, short-check, run-startup-import-smoke]
     if: ${{ always() }}
-    # actions: write lets the cancel step force-cancel this run when an upstream was cancelled (#17764).
     permissions:
       contents: read
-      actions: write
+      actions: write  # force-cancel a parked run (#17764)
+      checks: read    # job timeout annotations: a timeout fails the gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1309,10 +1288,10 @@ jobs:
     name: Unit & Integration Tests
     needs: [changes, short-check, run-frontend-test]
     if: ${{ always() }}
-    # actions: write lets the cancel step force-cancel this run when an upstream was cancelled (#17764).
     permissions:
       contents: read
-      actions: write
+      actions: write  # force-cancel a parked run (#17764)
+      checks: read    # job timeout annotations: a timeout fails the gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1349,10 +1328,10 @@ jobs:
     name: smoke-test
     needs: [changes, short-check, run-docker-smoke]
     if: ${{ always() }}
-    # actions: write lets the cancel step force-cancel this run when an upstream was cancelled (#17764).
     permissions:
       contents: read
-      actions: write
+      actions: write  # force-cancel a parked run (#17764)
+      checks: read    # job timeout annotations: a timeout fails the gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1388,10 +1367,10 @@ jobs:
     name: api-wiring
     needs: [changes, short-check, run-api-wiring]
     if: ${{ always() }}
-    # actions: write lets the cancel step force-cancel this run when an upstream was cancelled (#17764).
     permissions:
       contents: read
-      actions: write
+      actions: write  # force-cancel a parked run (#17764)
+      checks: read    # job timeout annotations: a timeout fails the gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1428,10 +1407,10 @@ jobs:
     name: migration-matrix
     needs: [changes, short-check, run-migration-gate]
     if: ${{ always() }}
-    # actions: write lets the cancel step force-cancel this run when an upstream was cancelled (#17764).
     permissions:
       contents: read
-      actions: write
+      actions: write  # force-cancel a parked run (#17764)
+      checks: read    # job timeout annotations: a timeout fails the gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1488,10 +1467,10 @@ jobs:
     name: verify-generated-types
     needs: [changes, short-check, run-generated-types]
     if: ${{ always() }}
-    # actions: write lets the cancel step force-cancel this run when an upstream was cancelled (#17764).
     permissions:
       contents: read
-      actions: write
+      actions: write  # force-cancel a parked run (#17764)
+      checks: read    # job timeout annotations: a timeout fails the gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1534,10 +1513,10 @@ jobs:
     name: verify-precommit-config
     needs: [changes, run-precommit]
     if: ${{ always() }}
-    # actions: write lets the cancel step force-cancel this run when an upstream was cancelled (#17764).
     permissions:
       contents: read
-      actions: write
+      actions: write  # force-cancel a parked run (#17764)
+      checks: read    # job timeout annotations: a timeout fails the gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

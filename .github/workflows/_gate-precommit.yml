@@ -164,6 +164,8 @@ jobs:
         env:
           IS_PULL_REQUEST: ${{ inputs.is_pr == 'true' }}
           BASE_SHA: ${{ inputs.base_sha }}
+          PUSH_BEFORE_SHA: >-
+            ${{ github.event_name == 'push' && github.event.before || github.event.merge_group.base_sha }}
         run: |
           # #14181: this used to swallow the result entirely with
           # `|| { echo "::warning::..."; exit 0; }`. The comment said the goal was
@@ -192,6 +194,13 @@ jobs:
           if [ "${IS_PULL_REQUEST}" = "true" ]; then
             git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "${BASE_SHA}"
             scope="--from-ref ${BASE_SHA} --to-ref HEAD"
+          elif [ -n "${PUSH_BEFORE_SHA//0/}" ] \
+            && { git cat-file -e "${PUSH_BEFORE_SHA}^{commit}" 2>/dev/null \
+              || git fetch --no-tags --depth=1 origin "${PUSH_BEFORE_SHA}"; }; then
+            # A push to main or a merge group checks the pushed range, not the tree: --all-files took
+            # over 30 minutes there and the timeout cancelled main's verdict. The nightly
+            # scheduled-precommit run keeps the repo-wide sweep.
+            scope="--from-ref ${PUSH_BEFORE_SHA} --to-ref HEAD"
           else
             scope="--all-files"
           fi
