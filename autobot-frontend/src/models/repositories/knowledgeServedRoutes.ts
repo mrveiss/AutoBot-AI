@@ -41,21 +41,37 @@ interface CategoryFactsBody {
 
 type ContextSuggestionsRequest = components['schemas']['ContextSuggestionsRequest']
 
-function parseFactMetadata(raw: unknown): Record<string, unknown> {
-  if (typeof raw !== 'string') return raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {}
-  } catch {
-    return {}
+/** A fact whose `metadata` string is not a JSON object; carries the fact id so the caller can act on it. */
+export class FactMetadataDecodeError extends Error {
+  constructor(
+    readonly factId: string,
+    options?: { cause?: unknown }
+  ) {
+    super(`Fact "${factId}" has malformed metadata (not a JSON object)`, options)
+    this.name = 'FactMetadataDecodeError'
   }
+}
+
+/** Absent metadata is `{}`; present-but-undecodable metadata throws, so the two stay distinguishable. */
+function parseFactMetadata(factId: string, raw: unknown): Record<string, unknown> {
+  if (raw === undefined || raw === null || raw === '') return {}
+  if (typeof raw === 'object') return raw as Record<string, unknown>
+  let parsed: unknown
+  try {
+    parsed = typeof raw === 'string' ? JSON.parse(raw) : undefined
+  } catch (cause) {
+    logger.warn(`Fact "${factId}" metadata is not valid JSON`)
+    throw new FactMetadataDecodeError(factId, { cause })
+  }
+  if (!parsed || typeof parsed !== 'object') throw new FactMetadataDecodeError(factId)
+  return parsed as Record<string, unknown>
 }
 
 function categoryFactToDocument(fact: CategoryFactRow): KnowledgeDocument {
   return factToDocument(fact.id, {
     key: `fact:${fact.id}`,
     content: fact.content ?? '',
-    metadata: parseFactMetadata(fact.metadata),
+    metadata: parseFactMetadata(fact.id, fact.metadata),
     created_at: fact.timestamp ?? '',
   })
 }
@@ -71,8 +87,10 @@ async function getCategoryFacts(categoryId: string, category: string): Promise<C
     })) as CategoryFactsBody | undefined
     const batch = data?.facts ?? []
     facts.push(...batch)
-    if (!data?.has_more || batch.length === 0) return facts
-    offset += batch.length
+    if (!data?.has_more) return facts
+    // The route filters quarantined facts after slicing the window, so a window can come back short
+    // or empty while has_more is true: follow has_more and step by the requested size, not the kept count.
+    offset += CATEGORY_FACTS_PAGE_SIZE
   }
   logger.warn(
     `Category "${category}" facts truncated: stopped after ${ENTRIES_MAX_PAGES} pages ` +
@@ -118,14 +136,10 @@ export async function fetchCategoryDocuments(category: string): Promise<Knowledg
 export async function fetchSearchSuggestions(query: string, limit: number): Promise<string[]> {
   const context = query.trim()
   if (context.length < SUGGESTION_MIN_QUERY_LENGTH) return []
-  try {
-    // The route applies the schema defaults of the other request fields (recency, min score, snippet length).
-    const body = { context, limit: Math.min(Math.max(limit, 1), SUGGESTION_MAX_LIMIT) } as ContextSuggestionsRequest
-    const data = await apiClient.call('post', '/api/knowledge_base/suggestions/context', { body })
-    const titles = ((data?.suggestions ?? []) as Array<{ title?: unknown } | null>).map(item => item?.title)
-    return [...new Set(titles.filter((t): t is string => typeof t === 'string' && t.length > 0))]
-  } catch (error) {
-    logger.debug('Search suggestions unavailable, showing none:', error)
-    return [] // suggestions are best-effort: an unavailable endpoint shows none
-  }
+  // A failed request propagates: it must stay distinguishable from a successful empty result.
+  // The route applies the schema defaults of the other request fields (recency, min score, snippet length).
+  const body = { context, limit: Math.min(Math.max(limit, 1), SUGGESTION_MAX_LIMIT) } as ContextSuggestionsRequest
+  const data = await apiClient.call('post', '/api/knowledge_base/suggestions/context', { body })
+  const titles = ((data?.suggestions ?? []) as Array<{ title?: unknown } | null>).map(item => item?.title)
+  return [...new Set(titles.filter((t): t is string => typeof t === 'string' && t.length > 0))]
 }

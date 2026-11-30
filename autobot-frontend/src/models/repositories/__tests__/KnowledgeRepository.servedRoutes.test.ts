@@ -19,6 +19,7 @@ import apiClient from '@/utils/ApiClient'
 
 import { KnowledgeRepository } from '../KnowledgeRepository'
 import { ENTRIES_MAX_PAGES } from '../knowledgeFactMapping'
+import { FactMetadataDecodeError } from '../knowledgeServedRoutes'
 
 const PATH_ROUTE = '/api/knowledge_base/categories/path/{path}'
 const FACTS_ROUTE = '/api/knowledge_base/categories/{category_id}/facts'
@@ -113,8 +114,38 @@ describe('KnowledgeRepository.getDocumentsByCategory (#22613)', () => {
     expect(callSpy.mock.calls[2]).toEqual([
       'get',
       FACTS_ROUTE,
-      { path: { category_id: 'c' }, query: { limit: 500, offset: 2 } }
+      { path: { category_id: 'c' }, query: { limit: 500, offset: 500 } }
     ])
+  })
+
+  it('keeps paging past an empty filtered window while has_more is true, stepping by the page size', async () => {
+    callSpy
+      .mockResolvedValueOnce({ category: { id: 'c' } })
+      .mockResolvedValueOnce({ facts: [{ id: 'a' }], has_more: true })
+      .mockResolvedValueOnce({ facts: [], has_more: true })
+      .mockResolvedValueOnce({ facts: [{ id: 'z' }], has_more: false })
+
+    const docs = await repo.getDocumentsByCategory('x')
+
+    expect(docs.map(d => d.id)).toEqual(['a', 'z'])
+    expect(callSpy.mock.calls.slice(1).map(c => c[2].query.offset)).toEqual([0, 500, 1000])
+  })
+
+  it('throws a FactMetadataDecodeError naming the fact when its metadata is malformed', async () => {
+    callSpy
+      .mockResolvedValueOnce({ category: { id: 'c' } })
+      .mockResolvedValueOnce({ facts: [{ id: 'ok' }, { id: 'bad', metadata: '{not json' }], has_more: false })
+
+    const failure = repo.getDocumentsByCategory('x')
+    await expect(failure).rejects.toBeInstanceOf(FactMetadataDecodeError)
+    await expect(failure).rejects.toMatchObject({ factId: 'bad' })
+  })
+
+  it('maps a fact with absent metadata to defaults', async () => {
+    callSpy
+      .mockResolvedValueOnce({ category: { id: 'c' } })
+      .mockResolvedValueOnce({ facts: [{ id: 'plain' }], has_more: false })
+    expect((await repo.getDocumentsByCategory('x'))[0]).toMatchObject({ id: 'plain', tags: [] })
   })
 })
 
@@ -153,8 +184,8 @@ describe('KnowledgeRepository.getSearchSuggestions (#22613)', () => {
     expect(callSpy).not.toHaveBeenCalled()
   })
 
-  it('returns an empty list when the request fails', async () => {
+  it('rejects when the request fails instead of returning an empty list', async () => {
     callSpy.mockRejectedValue(new Error('boom'))
-    expect(await repo.getSearchSuggestions('long enough query')).toEqual([])
+    await expect(repo.getSearchSuggestions('long enough query')).rejects.toThrow('boom')
   })
 })
