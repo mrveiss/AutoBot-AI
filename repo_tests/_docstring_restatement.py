@@ -26,6 +26,7 @@ separate, tracked-elsewhere question (#17165's own AC2).
 
 from __future__ import annotations
 
+import ast
 import re
 
 #: Grammatical connectives, articles and generic doc-verbs that carry no content
@@ -109,3 +110,19 @@ def is_restatement(symbol_name: str, docstring: str | None) -> bool:
         return False
     novel = _content_tokens(docstring) - _name_tokens(symbol_name)
     return not novel
+
+
+def docstring_node_ids(tree: ast.AST) -> set[int]:
+    """Object ids of every module/class/function docstring constant in *tree* (#22586).
+
+    The one answer to "which string constants are docstrings", so a literal scan can skip them.
+    """
+    holders = (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+    found: set[int] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, holders) or not node.body:
+            continue
+        first = node.body[0]
+        if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
+            found.add(id(first.value))
+    return found
