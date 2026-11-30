@@ -6,8 +6,8 @@
 
 Every fact a dispatched run reads about its pull request comes from this one lookup, so each refusal is pinned:
 a stale head ends the run CANCELLED (never failed); a closed pull request, a base equal to the head, a base that
-is not an ancestor of the head and a base that is not on the base branch all fail; ``admitted`` follows the label (or a release base)
-read live; the body goes to a file and never to an output line.
+is not an ancestor of the head and a base that is not on the base branch all fail; ``admitted`` follows the
+label (or a main->release promotion) read live; the body goes to a file and never to an output line.
 """
 
 from __future__ import annotations
@@ -42,6 +42,9 @@ if "/compare/" in path:
     if status is None:
         sys.exit(1)
     print(status)
+    sys.exit(0)
+if "/pulls/" not in path:
+    print("main")
     sys.exit(0)
 print(json.dumps(cfg["pull"]))
 """
@@ -129,13 +132,22 @@ def test_a_pull_request_without_land_next_is_not_admitted_and_a_draft_is_a_draft
     assert rc == 0 and o["admitted"] == "false" and o["draft"] == "true"
 
 
-def test_a_pull_request_into_release_is_admitted_without_land_next(tmp_path: Path) -> None:
-    rc, o, _, _ = run(
-        tmp_path,
-        pull=_pull(labels=[], base={"ref": "release"}),
-        compare={f"{BASE}...{HEAD}": "ahead", f"{BASE}...release": "ahead"},
-    )
+def _release_pull(head_ref: str) -> Dict[str, Any]:
+    head = {"sha": HEAD, "ref": head_ref, "repo": {"full_name": "o/r"}}
+    return _pull(labels=[], base={"ref": "release"}, head=head)
+
+
+RELEASE_COMPARE = {f"{BASE}...{HEAD}": "ahead", f"{BASE}...release": "ahead"}
+
+
+def test_a_promotion_from_the_default_branch_into_release_is_admitted_without_land_next(tmp_path: Path) -> None:
+    rc, o, _, _ = run(tmp_path, pull=_release_pull("main"), compare=RELEASE_COMPARE)
     assert rc == 0 and o["admitted"] == "true" and o["base-ref"] == "release"
+
+
+def test_a_non_default_head_into_release_without_land_next_is_not_admitted(tmp_path: Path) -> None:
+    rc, o, _, _ = run(tmp_path, pull=_release_pull("hotfix-1-x"), compare=RELEASE_COMPARE)
+    assert rc == 0 and o["admitted"] == "false" and o["base-ref"] == "release"
 
 
 def test_a_pull_request_into_main_without_land_next_is_not_admitted(tmp_path: Path) -> None:

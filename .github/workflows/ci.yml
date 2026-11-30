@@ -79,9 +79,9 @@ permissions:
 
 jobs:
   changes:
-    # A hand dispatch on a pull request that holds no slot is safe: `admitted` is read LIVE from the pull
-    # request (the label), every gate fails closed on it ("not admitted to a CI slot"), so no required
-    # context can report success for a branch the coordinator did not admit (#20825).
+    # A hand dispatch on a pull request that is not admitted (land-next slot, or a main->release
+    # promotion) is safe: `admitted` is read LIVE, every gate fails closed, so no required context can
+    # report success for a branch the coordinator did not admit (#20825).
     name: Detect changed paths
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -107,8 +107,8 @@ jobs:
       trusted: ${{ steps.pr.outputs.is-pr != 'true' || steps.pr.outputs.same-repo == 'true' || (github.ref == format('refs/heads/ci/pr-{0}', steps.pr.outputs.number) && github.sha == steps.pr.outputs.head-sha) }}
       # JSON list of the path-filtered advisory workflows whose paths changed; `fan-out` dispatches them.
       satellites: ${{ steps.sat.outputs.satellites }}
-      # ready: not a pull request, or the pull request carries `land-next` (the coordinator labels exactly the
-      # admitted ones) and is not held. Work behind a required gate is held back until then; the gate itself
+      # ready: not a pull request, or the pull request is admitted (land-next slot, or a main->release
+      # promotion) and is not held. Work behind a required gate is held back until then; the gate itself
       # fails with the reason.
       ready: ${{ steps.pr.outputs.is-pr != 'true' || (steps.pr.outputs.admitted == 'true' && steps.hold.outputs.held != 'true') }}
       # held (#21490, #21519): a dependabot pull request that is neither a `train-*` head nor labelled `ci:full`,
@@ -136,7 +136,7 @@ jobs:
       # verify-precommit-config is never filtered; only its repo-wide sweep is scoped.
       run_precommit_sweep: ${{ steps.docs.outputs.precommit_sweep == 'true' }}
       run_security: >-
-        ${{ (github.event_name == 'push' && contains(fromJSON('["release","main"]'), github.ref_name))
+        ${{ (github.event_name == 'push' && github.ref_name == 'main')
             || (steps.pr.outputs.is-pr == 'true'
                 && (steps.gp.outputs.self == 'true' || steps.gp.outputs.security_scope == 'true')) }}
       run_deps_scan: ${{ steps.gp.outputs.self == 'true' || steps.bp.outputs.deps == 'true' }}

@@ -71,7 +71,8 @@ jobs:
           # The search API total is exact in one call. `gh pr list` returns at
           # most 30 rows unless given `--limit`, so counting its rows made the
           # notice read "29 open PRs" while about 150 were open (#22625).
-          TOTAL=$(gh api "search/issues?q=repo:${REPO}+is:pr+is:open&per_page=1" --jq 'if .incomplete_results then error("incomplete search results") else .total_count end') \
+          TOTAL=$(gh api "search/issues?q=repo:${REPO}+is:pr+is:open&per_page=1" \
+            --jq 'if .incomplete_results then error("incomplete search results") else .total_count end') \
             || { echo "Could not count open PRs — continuing, this gate never blocks."; TOTAL=0; }
           EXISTING="$TOTAL"
 
