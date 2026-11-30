@@ -58,6 +58,9 @@ jobs:
           if ! command -v jq &>/dev/null; then
             sudo apt-get update -qq && sudo apt-get install -y -qq jq
           fi
+          # #22683: scripts/compile_changelog.py imports autobot_shared.frontmatter (import yaml).
+          # Pinned through the repo's shared constraints, not a version typed here.
+          python3 -m pip install -c constraints/shared.txt pyyaml
 
       # #13835: compute the range explicitly instead of letting git-cliff decide
       # what "unreleased" means. A promotion lands as a MERGE commit, and the
