@@ -119,8 +119,10 @@ function _generateCodeSmellsMd(cs: SectionDataMap['code-smells']): string {
   const smells = cs.smells ?? []
   if (smells.length > 0) {
     md += `## Findings\n\n| File | Severity | Type | Line | Description |\n|------|----------|------|------|-------------|\n`
+    const unknown = i18n.global.t('common.unknown')
     smells.forEach(sm => {
-      md += `| ${sm.file_path || i18n.global.t('common.unknown')} | ${sm.severity || 'low'} | ${sm.smell_type || i18n.global.t('common.unknown')} | ${sm.line_number ?? '-'} | ${sm.description || ''} |\n`
+      md += `| ${sm.file_path || unknown} | ${sm.severity || 'low'} | ${sm.smell_type || unknown} `
+      md += `| ${sm.line_number ?? '-'} | ${sm.description || ''} |\n`
     })
   }
   return md
@@ -130,10 +132,11 @@ function _generateProblemsMd(probs: SectionDataMap['problems']): string {
   let md = `## Total Problems: ${probs.length}\n\n`
   if (probs.length > 0) {
     md += `| File | Severity | Line | Message |\n|------|----------|------|----------|\n`
+    const unknown = i18n.global.t('common.unknown')
     probs.forEach(p => {
       const lineNum = p.line || p.line_number || '-'
       const msg = p.message || p.description || ''
-      md += `| ${p.file_path || i18n.global.t('common.unknown')} | ${p.severity || i18n.global.t('common.unknown')} | ${lineNum} | ${msg} |\n`
+      md += `| ${p.file_path || unknown} | ${p.severity || unknown} | ${lineNum} | ${msg} |\n`
     })
   }
   return md

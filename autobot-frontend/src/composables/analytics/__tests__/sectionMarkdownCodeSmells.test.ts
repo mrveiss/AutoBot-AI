@@ -29,7 +29,8 @@ describe('code smells markdown export (#21130)', () => {
   })
 
   it('uses the panel label for the default and all categories', () => {
-    expect(generateSectionMarkdown('code-smells', buildSmellsExport(smells, 'code'))).toContain('- **Files:** Production code')
+    const codeMd = generateSectionMarkdown('code-smells', buildSmellsExport(smells, 'code'))
+    expect(codeMd).toContain('- **Files:** Production code')
     expect(generateSectionMarkdown('code-smells', buildSmellsExport(smells, 'all'))).toContain('- **Files:** All files')
   })
 
