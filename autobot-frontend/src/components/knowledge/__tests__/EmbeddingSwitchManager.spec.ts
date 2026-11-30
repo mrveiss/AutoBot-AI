@@ -22,6 +22,11 @@ vi.mock('@/composables/useConfirmDialog', () => ({
   useConfirmDialog: () => ({ confirm: mocks.confirm }),
 }))
 vi.mock('@/composables/useBackoffPoller', () => ({ useBackoffPoller: mocks.poller }))
+// The real module pulls in @/i18n (createI18n), which the vue-i18n mock above does not provide.
+vi.mock('@/utils/errorExtract', () => ({
+  extractApiErrorMessage: (err: unknown, fallback: string) =>
+    err instanceof Error ? err.message : fallback,
+}))
 
 import EmbeddingSwitchManager from '../EmbeddingSwitchManager.vue'
 import { BaseSelectMenu } from '@autobot/ui'
