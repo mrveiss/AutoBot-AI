@@ -71,9 +71,24 @@ TREE_FORMAT = 2
 _STALE_AFTER_S = int(os.environ.get("AUTOBOT_REACH_BASE_TTL_S", str(6 * 3600)))
 
 #: Declarations that keep an explicit ``floor=`` because their population cannot be measured at
-#: the base, each with the reason. Empty: measured on all declarations, the base and live
-#: populations agree (see #20731).
-PINNED_BY_DESIGN: dict[str, str] = {}
+#: the base, each with the reason. Fixed-floor guards whose small population leaves a computed floor of zero or less
+#: (see #19676); every other declaration is measured at the base.
+PINNED_BY_DESIGN: dict[str, str] = dict.fromkeys(
+    (
+        "chromadb-bind-launch-sites",
+        "chromadb-bind-host-override-candidates",
+        "chromadb-compose-services",
+        "chromadb-compose-port-sites",
+        "dpkg-list-call-sites",
+        "dpkg-ansible-registrations",
+        "git-repo-root-call-site-files",
+        "gateway-adapter-package-scan",
+        "post-sync-branch-functions",
+        "slm-scripts-importing-services",
+        "windows-install-scripts-stage-constraints-19681",
+    ),
+    "a small fixed-floor guard kept on purpose: its population leaves a computed floor of zero or less",
+)
 
 _TREE: dict[str, Path] = {}
 #: Temp build dirs this process created and has not yet renamed into place; SIGTERM removes only these.
