@@ -8,6 +8,7 @@ import ast
 from pathlib import Path
 
 from agents.llm_response_content import extract_response_content
+from autobot_shared.testfile_names import is_test_filename
 
 _AGENTS_DIR = Path(__file__).parent
 _HOME = "llm_response_content.py"
@@ -47,7 +48,7 @@ def test_scan_flags_synthetic_duplicate_extractor():
 def test_extractor_has_one_home_under_agents():
     offenders = []
     for path in _AGENTS_DIR.rglob("*.py"):
-        if path.name == _HOME or path.name.endswith("_test.py"):
+        if path.name == _HOME or is_test_filename(path.name):
             continue
         offenders += _duplicate_extractors(path.read_text(encoding="utf-8"), path.name)
     assert offenders == [], f"second LLM response extractor body outside {_HOME}: {offenders}"
@@ -55,7 +56,7 @@ def test_extractor_has_one_home_under_agents():
 
 def test_extractor_named_copies_only_delegate():
     for path in _AGENTS_DIR.rglob("*.py"):
-        if path.name == _HOME or path.name.endswith("_test.py"):
+        if path.name == _HOME or is_test_filename(path.name):
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):

@@ -81,7 +81,9 @@ def _may_reach(authority: Authority, agent: str) -> bool:
     if agent in NEEDS_NO_CAPABILITY:
         return True
     required = REQUIRED_CAPABILITY.get(agent)
-    return required is not None and authority.has_capability(required.value)
+    if required is None:
+        return authority.capabilities is None  # unclassified: only an unconstrained (internal) authority
+    return authority.has_capability(required.value)
 
 
 def refused_agents(authority: Authority | None, agent_types: Iterable[str]) -> List[str]:
