@@ -225,12 +225,12 @@ def set_activity_refresher(refresher: ActivityRefresher | None) -> None:
 
 
 async def refresh_plugin_activity() -> None:
-    """Run the host's refresher, if any; a failing refresher keeps the statuses as they are (fail safe)."""
+    """Run the host's refresher, if any; a failing refresher keeps current statuses (fail static)."""
     if _activity_refresher is None:
         return
     try:
         await _activity_refresher()
-    except Exception as exc:  # noqa: BLE001 -- dispatch must not fail because the record could not be read
+    except Exception as exc:  # noqa: BLE001 -- keeps current statuses (fail static); dispatch never fails on a read
         logger.warning("Plugin activity refresh failed, keeping current statuses: %s", exc)
 
 

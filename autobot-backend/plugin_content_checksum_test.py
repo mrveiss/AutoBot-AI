@@ -6,7 +6,7 @@
 
 import pytest
 
-from plugin_content_checksum import ContentCheck, checksum_async, content_checksum, verify_content
+from plugin_content_checksum import ESCAPING_LINK, ContentCheck, checksum_async, content_checksum, verify_content
 
 
 @pytest.fixture
@@ -53,16 +53,58 @@ def test_files_that_are_not_code_do_not_count(plugin_dir):
     assert content_checksum(plugin_dir) == before
 
 
-def test_a_symlink_is_hashed_by_its_target_and_never_followed(plugin_dir, tmp_path):
+def test_an_importable_file_that_is_not_python_source_counts(plugin_dir):
+    before = content_checksum(plugin_dir)
+    (plugin_dir / "hidden.pyc").write_bytes(b"\x00one")
+    with_pyc = content_checksum(plugin_dir)
+    assert with_pyc != before
+    (plugin_dir / "hidden.pyc").write_bytes(b"\x00two")
+    assert content_checksum(plugin_dir) != with_pyc
+    (plugin_dir / "ext.cpython-312-x86_64-linux-gnu.so").write_bytes(b"ELF")
+    assert content_checksum(plugin_dir) != with_pyc
+
+
+def test_a_symlinked_file_inside_the_directory_hashes_its_target_content(plugin_dir):
+    (plugin_dir / "alias.py").symlink_to(plugin_dir / "main.py")
+    before = content_checksum(plugin_dir)
+    (plugin_dir / "main.py").write_text("X = 99\n", encoding="utf-8")
+    after = content_checksum(plugin_dir)
+    (plugin_dir / "main.py").write_text("X = 1\n", encoding="utf-8")
+    assert after != before
+    assert content_checksum(plugin_dir) == before
+
+
+def test_a_retargeted_link_inside_the_directory_is_a_change(plugin_dir):
+    (plugin_dir / "alias.py").symlink_to(plugin_dir / "main.py")
+    before = content_checksum(plugin_dir)
+    (plugin_dir / "alias.py").unlink()
+    (plugin_dir / "alias.py").symlink_to(plugin_dir / "pkg" / "util.py")
+    assert content_checksum(plugin_dir) != before
+
+
+def test_a_symlinked_directory_inside_is_descended(plugin_dir):
+    (plugin_dir / "linked").symlink_to(plugin_dir / "pkg", target_is_directory=True)
+    before = content_checksum(plugin_dir)
+    (plugin_dir / "pkg" / "util.py").write_text("Y = 99\n", encoding="utf-8")
+    assert content_checksum(plugin_dir) != before
+
+
+def test_a_link_loop_terminates(plugin_dir):
+    (plugin_dir / "pkg" / "back").symlink_to(plugin_dir, target_is_directory=True)
+    assert len(content_checksum(plugin_dir)) == 64
+
+
+def test_a_link_leaving_the_directory_has_no_checksum_to_vouch_with(plugin_dir, tmp_path):
     outside = tmp_path / "outside.py"
     outside.write_text("A = 1\n", encoding="utf-8")
     (plugin_dir / "link.py").symlink_to(outside)
-    before = content_checksum(plugin_dir)
-    outside.write_text("A = 2\n", encoding="utf-8")
-    assert content_checksum(plugin_dir) == before, "the target's content is not part of the directory"
-    (plugin_dir / "link.py").unlink()
-    (plugin_dir / "link.py").symlink_to(tmp_path / "elsewhere.py")
-    assert content_checksum(plugin_dir) != before, "a retargeted link is a change"
+    assert content_checksum(plugin_dir) == ESCAPING_LINK
+
+
+def test_a_directory_link_leaving_the_directory_is_refused_the_same_way(plugin_dir, tmp_path):
+    (tmp_path / "elsewhere").mkdir()
+    (plugin_dir / "pkg" / "out").symlink_to(tmp_path / "elsewhere", target_is_directory=True)
+    assert content_checksum(plugin_dir) == ESCAPING_LINK
 
 
 @pytest.mark.asyncio
@@ -77,3 +119,10 @@ async def test_verify_matches_unchanged_files_and_refuses_tampered_ones(plugin_d
 @pytest.mark.parametrize("recorded", [None, ""])
 async def test_a_missing_checksum_is_never_a_match(plugin_dir, recorded):
     assert await verify_content(plugin_dir, recorded) is ContentCheck.UNRECORDED
+
+
+@pytest.mark.asyncio
+async def test_an_escaping_link_is_a_mismatch_even_when_it_was_recorded(plugin_dir, tmp_path):
+    (plugin_dir / "link.py").symlink_to(tmp_path / "outside.py")
+    assert await verify_content(plugin_dir, ESCAPING_LINK) is ContentCheck.MISMATCH
+    assert await verify_content(plugin_dir, "0" * 64) is ContentCheck.MISMATCH

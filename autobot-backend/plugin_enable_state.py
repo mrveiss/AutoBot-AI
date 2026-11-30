@@ -41,6 +41,8 @@ logger = get_logger(__name__)
 
 SYSTEM_OF_RECORD = system_of_record("plugin_enable_state")
 
+#: Longest one read of the table may take on the dispatch path (#21944); a slower read counts as unreadable.
+PLUGIN_ENABLE_READ_TIMEOUT_S = env_float_clamped("AUTOBOT_PLUGIN_ENABLE_READ_TIMEOUT_S", 2.0, min_v=0.1, max_v=60.0)
 #: How long dispatch trusts its read of the table (#21944). Every worker converges on an admin's decision within
 #: this many seconds; the table stays the single source of truth, so there is no cross-worker channel.
 PLUGIN_ENABLE_CACHE_TTL_S = env_float_clamped("AUTOBOT_PLUGIN_ENABLE_CACHE_TTL_S", 5.0, min_v=0.0, max_v=300.0)
@@ -91,11 +93,17 @@ def _note_write() -> None:
 _refresher_installed: list["PluginEnableStore"] = []
 
 
-def _install_activity_refresher(store: "PluginEnableStore") -> None:
-    """Make *store* the table dispatch reads, once per process; later stores leave the first in place."""
+def install_activity_refresher(store: "PluginEnableStore") -> None:
+    """Make *store* the table dispatch reads, once per process (called at startup); a later call changes nothing."""
     if not _refresher_installed:
         _refresher_installed.append(store)
         set_activity_refresher(lambda: sync_plugin_status(store))
+
+
+def reset_activity_refresher() -> None:
+    """Forget the installed store and the SDK's refresher (tests)."""
+    _refresher_installed.clear()
+    set_activity_refresher(None)
 
 
 async def sync_plugin_status(store: "PluginEnableStore", plugins: Mapping[str, BasePlugin] | None = None) -> None:
@@ -153,8 +161,7 @@ class PluginEnableStore:
     def __init__(self, session_factory: Callable[[], Any] | None = None) -> None:
         self._session_factory = session_factory
         self._cached: tuple[float, int, dict[str, bool] | None] | None = None
-        if session_factory is None:
-            _install_activity_refresher(self)  # the production store keeps loaded plugins in step with the table
+        self._read_lock = asyncio.Lock()  # single flight: one read of the table refills the cache for all callers
 
     def _session(self) -> Any:
         return (self._session_factory or get_async_session_factory())()
@@ -178,23 +185,33 @@ class PluginEnableStore:
             )
             return {name: bool(enabled) for name, enabled in rows}
 
+    def _fresh(self) -> tuple[int, dict[str, bool] | None] | None:
+        cached = self._cached
+        if cached and cached[1] == _write_generation and time.monotonic() - cached[0] < PLUGIN_ENABLE_CACHE_TTL_S:
+            return cached[1], cached[2]
+        return None
+
     async def cached_decisions(self) -> tuple[int, dict[str, bool] | None]:
         """``(write generation, decisions)`` from a read at most ``PLUGIN_ENABLE_CACHE_TTL_S`` old (#21944).
 
         Dispatch reads the table through this, so a decision made on any worker reaches every worker within the
-        TTL. A failed read is remembered for the same TTL (one attempt per interval) and yields ``None``.
+        TTL. Concurrent callers share one read (single flight). A read that fails or exceeds
+        ``PLUGIN_ENABLE_READ_TIMEOUT_S`` is remembered for the same TTL and yields ``None``: statuses stay as they
+        are, so an unreadable or slow table delays a remote disable by up to the TTL per retry (fail static).
         """
-        now, cached = time.monotonic(), self._cached
-        if cached and cached[1] == _write_generation and now - cached[0] < PLUGIN_ENABLE_CACHE_TTL_S:
-            return cached[1], cached[2]
-        generation = _write_generation
-        try:
-            fresh: dict[str, bool] | None = await self.decisions()
-        except Exception as exc:  # noqa: BLE001 -- keep dispatching on the statuses we have
-            logger.warning("Plugin enable state unreadable, keeping current plugin statuses: %s", exc)
-            fresh = None
-        self._cached = (now, generation, fresh)
-        return generation, fresh
+        if (hit := self._fresh()) is not None:
+            return hit
+        async with self._read_lock:
+            if (hit := self._fresh()) is not None:
+                return hit
+            started, generation = time.monotonic(), _write_generation
+            try:
+                fresh: dict[str, bool] | None = await asyncio.wait_for(self.decisions(), PLUGIN_ENABLE_READ_TIMEOUT_S)
+            except Exception as exc:  # noqa: BLE001 -- includes the timeout; keep dispatching on current statuses
+                logger.warning("Plugin enable state unreadable, keeping current plugin statuses: %r", exc)
+                fresh = None
+            self._cached = (started, generation, fresh)
+            return generation, fresh
 
     async def content_sha256(self, plugin_name: str) -> str | None:
         """The checksum recorded when an admin enabled *plugin_name* (#21926), or None when none was recorded."""

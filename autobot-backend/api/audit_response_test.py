@@ -169,3 +169,30 @@ class TestActorIdsFilterMatchesBothRowKinds:
 
         clauses = store.where_clauses(AuditFilter(actor_ids=frozenset({"ada", _UID})))
         assert any("IN" in str(c) for c in clauses)
+
+
+class TestAUserDbBlipNeverFailsAnAuditRead:
+    """#22338: a connection or OS-level error from the user DB falls back to the raw value and the raw ids."""
+
+    def test_the_read_still_answers_with_the_typed_name_and_stored_ids(self):
+        for error in (OSError("net down"), ConnectionRefusedError("refused"), TimeoutError("slow")):
+
+            @contextlib.asynccontextmanager
+            async def _down(error=error):
+                raise error
+                yield
+
+            audit_logger = AsyncMock()
+            audit_logger.query = AsyncMock(
+                return_value=[SimpleNamespace(to_response_dict=lambda: {**_ROW, "user_id": _UID})]
+            )
+            with (
+                patch("api.audit.get_audit_logger", return_value=audit_logger),
+                patch("api.audit.db_session_context", _down),
+            ):
+                response = _make_client().get("/api/audit/logs?user_id=ada")
+
+            assert response.status_code == 200, error
+            assert audit_logger.query.await_args.kwargs["user_ids"] == ["ada"]
+            assert response.json()["entries"][0]["user_id"] == _UID
+            assert response.json()["entries"][0].get("user_name") is None

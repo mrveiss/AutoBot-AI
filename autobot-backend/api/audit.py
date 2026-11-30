@@ -89,6 +89,10 @@ def _build_query_dict(
     }
 
 
+#: A user-DB blip (driver, connection or OS level) must not turn an audit read into a 500.
+_USER_DB_ERRORS = (SQLAlchemyError, OSError)
+
+
 async def _actor_filter(user_id: str | None) -> list[str] | None:
     """The stored actor values a ``user_id`` filter matches (#22338).
 
@@ -103,7 +107,7 @@ async def _actor_filter(user_id: str | None) -> list[str] | None:
     try:
         async with db_session_context() as session:
             user = await UserService(session).get_user_by_username(user_id)
-    except SQLAlchemyError:
+    except _USER_DB_ERRORS:
         logger.warning("audit user filter could not be resolved as a username; using it as typed", exc_info=True)
         return [user_id]
     return [user_id, str(user.id)] if user else [user_id]
@@ -118,7 +122,7 @@ async def _entry_dicts(entries) -> list[dict]:
     try:
         async with db_session_context() as session:
             names = await actor_names(session, (r.get("user_id") or "" for r in rows))
-    except SQLAlchemyError:
+    except _USER_DB_ERRORS:
         logger.warning("audit actor names could not be resolved; showing the raw ids", exc_info=True)
         return rows
     return [{**r, "user_name": names.get(r.get("user_id") or "")} for r in rows]

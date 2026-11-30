@@ -234,6 +234,21 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_PLUGIN_ENABLE_READ_TIMEOUT_S",
+        type=float,
+        default=2.0,
+        description=(
+            "Longest seconds one read of the plugin enable table may take when dispatch refreshes plugin "
+            "statuses; a slower read is treated as an unreadable table and plugin statuses stay as they are "
+            "until the next retry (#21944)."
+        ),
+        component="backend",
+        range=(0.1, 60.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_PLUGIN_GATE_RETRY_INITIAL_S",
         type=int,
         default=5,

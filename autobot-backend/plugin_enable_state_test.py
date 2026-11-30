@@ -8,8 +8,11 @@ Two workers are two plugin registries (each with its own plugin instances) over 
 table (SQLite). The only fake is the audit sink, which models ``audit_log``: awaited, True when committed.
 """
 
+import ast
 import asyncio
 import contextlib
+import time
+from pathlib import Path
 
 import pytest
 import pytest_asyncio
@@ -93,7 +96,7 @@ def _env(monkeypatch):
     HookRegistry().register_hook(HOOK, lambda: "ran", NAME)
     yield
     HookRegistry().unregister_plugin(NAME)
-    set_activity_refresher(None)
+    pes.reset_activity_refresher()
 
 
 @contextlib.contextmanager
@@ -237,3 +240,60 @@ async def test_a_row_written_before_checksums_existed_reads_as_unrecorded(factor
     await store.put([(NAME, True, pes.SOURCE_GRANDFATHERED, pes.SYSTEM_ACTOR)])
     assert await store.content_sha256(NAME) is None
     assert await store.content_sha256("never_seen") is None
+
+
+@pytest.mark.asyncio
+async def test_concurrent_dispatches_share_one_read_of_the_table(factory, monkeypatch):
+    store = pes.PluginEnableStore(factory)
+    await store.put([(NAME, True, pes.SOURCE_ADMIN, "u")])
+    real, calls = store.decisions, []
+
+    async def counting():
+        calls.append(1)
+        await asyncio.sleep(0.05)
+        return await real()
+
+    monkeypatch.setattr(store, "decisions", counting)
+    results = await asyncio.gather(*(store.cached_decisions() for _ in range(25)))
+    assert len(calls) == 1, "single flight: one query for every concurrent caller"
+    assert {r[1][NAME] for r in results} == {True}
+
+
+@pytest.mark.asyncio
+async def test_a_hung_read_times_out_and_dispatch_keeps_the_current_statuses(factory, tools, monkeypatch):
+    store = pes.PluginEnableStore(factory)
+    monkeypatch.setattr(pes, "PLUGIN_ENABLE_READ_TIMEOUT_S", 0.1)
+
+    async def hung():
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(store, "decisions", hung)
+    registry = {NAME: _plugin(PluginStatus.ENABLED)}
+    started = time.monotonic()
+    with _as_worker(monkeypatch, registry, store):
+        assert await _dispatch(tools) == (["ran"], True)
+    assert time.monotonic() - started < 2.0, "dispatch waits at most the timeout, not the hung read"
+    assert registry[NAME].status == PluginStatus.ENABLED
+    assert (await store.cached_decisions())[1] is None
+
+
+@pytest.mark.asyncio
+async def test_install_is_explicit_once_and_resettable(factory):
+    first, second = pes.PluginEnableStore(factory), pes.PluginEnableStore(factory)
+    assert not pes._refresher_installed, "building a store installs nothing"
+    pes.install_activity_refresher(first)
+    pes.install_activity_refresher(second)
+    assert pes._refresher_installed == [first]
+    from autobot_shared.plugin_sdk import hooks
+
+    assert hooks._activity_refresher is not None
+    pes.reset_activity_refresher()
+    assert not pes._refresher_installed and hooks._activity_refresher is None
+
+
+def test_startup_installs_the_refresher():
+    source = (Path(__file__).parent / "initialization" / "lifespan.py").read_text(encoding="utf-8")
+    functions = (n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.AsyncFunctionDef))
+    startup = next(n for n in functions if n.name == "_init_plugin_manager")
+    called = {c.func.id for c in ast.walk(startup) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
+    assert "install_activity_refresher" in called
