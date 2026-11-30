@@ -41818,7 +41818,7 @@ export interface paths {
         put?: never;
         /**
          * Warmup Caches
-         * @description Warm the caches that have a real warming strategy (the ones ``POST /cache/warm`` warms).
+         * @description Admin-only: warm the caches that have a real strategy (the ones ``POST /cache/warm`` warms).
          *
          *     Each entry reports whether that cache was actually populated; nothing is simulated (#19801).
          */
