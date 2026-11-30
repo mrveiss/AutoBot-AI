@@ -418,7 +418,6 @@ def _build_llm_iteration_context(state: ChatState):
     # #18430: a person's yes covers exactly the calls request_approval bound it to; line 3 never is.
     decision = state.get("approval_decision") or {}
     ctx.approved_fingerprints = frozenset(decision.get("bound") or ()) if decision.get("approved") else frozenset()
-    ctx.consumed_grant = None  # #22283: a grant never outlives the dispatch that earned it
     ctx.consecutive_invalid_tool_calls = state.get("consecutive_invalid_tool_calls", 0)  # #20848
     return ctx
 

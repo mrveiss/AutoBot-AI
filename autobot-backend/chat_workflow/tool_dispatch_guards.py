@@ -319,16 +319,21 @@ def _params_anchor(tool_call: dict[str, Any]) -> Any:
     return next((raw for raw in found if raw), found[0] if found else None)
 
 
-def _holds_grant(tool_call: dict[str, Any], ctx: "LLMIterationContext | None") -> bool:
-    """Spend this call's grant (#22283); any other call passing through voids it, so it never outlives its call."""
+def _is_granted_repeat(tool_call: dict[str, Any], ctx: "LLMIterationContext | None") -> bool:
+    """Spend this call's grant (#22283); any other call passing through voids it, so it never outlives its call.
+
+    A call that is not the granted repeat starts clean: the model's call never carries the person-approved marker.
+    """
     from services.ai_line_enforcement import shown_call_fingerprint
 
     grant = getattr(ctx, "consumed_grant", None)
-    if grant is None:
-        return False
-    ctx.consumed_grant = None
-    shown = shown_call_fingerprint(tool_call.get("name", ""), _call_params(tool_call))
-    return grant[0] == shown and grant[1] is _params_anchor(tool_call)
+    if grant is not None:
+        ctx.consumed_grant = None
+        shown = shown_call_fingerprint(tool_call.get("name", ""), _call_params(tool_call))
+        if grant[0] == shown and grant[1] is _params_anchor(tool_call):
+            return True
+    tool_call.pop(COMMAND_APPROVED_KEY, None)  # a person's yes sets it later; the model's call never does
+    return False
 
 
 #: Set on a held ``execute_command`` call: the terminal queues it whatever its own rules say (#19951).
@@ -381,6 +386,12 @@ async def _grant_second_pass(tool_call: dict[str, Any], ctx: "LLMIterationContex
         ctx.consumed_grant = (shown_call_fingerprint(name, _call_params(tool_call)), anchor)
 
 
+async def _settle_run(tool_call: dict[str, Any], ctx: "LLMIterationContext | None", is_command: bool) -> None:
+    """A RUN verdict: consume the person's yes; a non-command call that used it earns its second pass (#22283)."""
+    if _carry_person_approval(tool_call, ctx, is_command) and not is_command:
+        await _grant_second_pass(tool_call, ctx)
+
+
 def is_held_message(message: Any) -> bool:
     """Whether *message* reports a call held for a person: the line's hold, or an MCP bridge's request."""
     metadata = getattr(message, "metadata", None) or {}
@@ -403,9 +414,8 @@ async def enforce_ai_line(
 
     tool_name = tool_call.get("name", "")
     is_command = tool_name == TERMINAL_TOOL
-    if _holds_grant(tool_call, ctx):
+    if _is_granted_repeat(tool_call, ctx):
         return None  # already run-approved by its first enforcement this dispatch; nothing more is consumed
-    tool_call.pop(COMMAND_APPROVED_KEY, None)  # a person's yes sets it below; the model's call never does
     context = getattr(ctx, "context", None) or {}
     verdict = await enforce_line(
         tool_name=tool_name,
@@ -422,8 +432,7 @@ async def enforce_ai_line(
         floor_waived=bool(getattr(ctx, "attachment_floor_waived", False)),  # #20195: the trail names the setting
     )
     if verdict.outcome is Outcome.RUN:
-        if _carry_person_approval(tool_call, ctx, is_command) and not is_command:
-            await _grant_second_pass(tool_call, ctx)
+        await _settle_run(tool_call, ctx, is_command)
         return None
     if is_command and verdict.outcome is Outcome.HOLD:
         # #19951: the terminal's queue is the hold that can run the command: its approval card, its execution,

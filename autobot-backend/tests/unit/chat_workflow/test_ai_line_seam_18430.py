@@ -289,7 +289,8 @@ async def test_an_approved_non_command_call_runs_once_and_its_repeat_is_held_222
     lines = {"crm:send": L2}
     send = {"name": "crm", "params": {"action": "send", "to": "a"}}
     ctx = _ctx(approved_fingerprints=frozenset({shown_call_fingerprint("crm", send["params"])}))
-    with patch("services.mcp_dispatch.get_mcp_dispatcher", return_value=MagicMock(has_tool=AsyncMock(return_value=False))):
+    dispatcher = MagicMock(has_tool=AsyncMock(return_value=False))
+    with patch("services.mcp_dispatch.get_mcp_dispatcher", return_value=dispatcher):
         first, _ = await arun_guard(dict(send), ctx, [], stored=lines)
         second, _ = await arun_guard(dict(send), ctx, [], stored=lines)
     assert first is None
@@ -312,10 +313,7 @@ async def _dispatch_mcp_call(handler, call, ctx, dispatcher, lines):
         patch(f"{hooks}.caller_identity", return_value={}),
         ai_line_world(stored=lines),
     ):
-        return [
-            m
-            async for m in handler._dispatch_tool_call(call, "s", "t", "http://x", "m", [], [], ctx=ctx)
-        ]
+        return [m async for m in handler._dispatch_tool_call(call, "s", "t", "http://x", "m", [], [], ctx=ctx)]
 
 
 def _mcp_world():
@@ -339,9 +337,7 @@ def _approved_mcp_ctx():
     from services.ai_line_enforcement import shown_call_fingerprint
 
     fingerprint = shown_call_fingerprint("crm", _mcp_call()["arguments"])
-    return _ctx(
-        approved_fingerprints=frozenset({fingerprint}), consecutive_invalid_tool_calls=0, agent_context=None
-    )
+    return _ctx(approved_fingerprints=frozenset({fingerprint}), consecutive_invalid_tool_calls=0, agent_context=None)
 
 
 @pytest.mark.asyncio

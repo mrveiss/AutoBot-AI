@@ -408,7 +408,7 @@ class LLMIterationContext:
     approved_fingerprints: frozenset = frozenset()
     # #22283: the one call whose fingerprint was just consumed, as (fingerprint, params object): the same call's
     # second enforcement on its way to run (an MCP-registry tool is enforced at the seam and again at dispatch)
-    # runs once without asking again. Server-side only; cleared with ``approved_fingerprints`` on every resume.
+    # runs once without asking again. Server-side only; a fresh context per resume starts with none.
     consumed_grant: Optional[tuple] = None
     # #19957: the categories this run declared, taken before an approved dispatch clears them from `context`, so a
     # delegate spawned in that dispatch inherits them (None: not captured; read `context` instead).
