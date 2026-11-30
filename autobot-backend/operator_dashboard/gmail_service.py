@@ -119,6 +119,15 @@ class GmailService:
             return None
         return egress_governor.denial_payload(verdict)
 
+    @staticmethod
+    def _encode_mime(to: str, subject: str, body: str, from_address: str) -> str:
+        """Build the plain-text MIME message and return it base64url-encoded."""
+        message = MIMEText(body)
+        message["to"] = to
+        message["from"] = from_address
+        message["subject"] = subject
+        return base64.urlsafe_b64encode(message.as_bytes()).decode()
+
     async def send_reply(
         self,
         thread_id: str,
@@ -155,14 +164,7 @@ class GmailService:
         try:
             service = self._get_service()
 
-            # Create MIME message
-            message = MIMEText(body)
-            message["to"] = to
-            message["from"] = from_address
-            message["subject"] = subject
-
-            # Encode as base64url
-            encoded_message = base64.urlsafe_b64encode(message.as_bytes()).decode()
+            encoded_message = self._encode_mime(to, subject, body, from_address)
 
             # Send via Gmail API
             send_request = {
@@ -213,14 +215,7 @@ class GmailService:
         try:
             service = self._get_service()
 
-            # Create MIME message
-            message = MIMEText(body)
-            message["to"] = to
-            message["from"] = from_address
-            message["subject"] = subject
-
-            # Encode as base64url
-            encoded_message = base64.urlsafe_b64encode(message.as_bytes()).decode()
+            encoded_message = self._encode_mime(to, subject, body, from_address)
 
             # Send via Gmail API
             result = await asyncio.to_thread(
