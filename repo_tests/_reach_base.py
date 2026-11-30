@@ -25,9 +25,9 @@ The base tree is one directory per base commit in a private per-user cache under
 dir, shared by every xdist worker and concurrent run: built once under a file lock from
 ``git archive`` into a temp dir and renamed into place, so it is never half-built and never a
 registered ``git worktree`` (#20875). SIGTERM removes this process's partial builds; trees for other
-commits are pruned after a TTL. A guard whose ``discover`` reads untracked
-or generated files cannot be measured at the base and keeps an explicit ``floor=``; it is listed
-in :data:`PINNED_BY_DESIGN`, which ``reach_base_floor_19676_test`` holds to pinned declarations.
+commits are pruned after a TTL. A guard whose population is so small that the computed floor would be
+zero or less, or that cannot be measured at the base, keeps an explicit ``floor=``; it is listed with its
+reason in :data:`PINNED_BY_DESIGN`, which ``reach_base_floor_19676_test`` holds to pinned declarations.
 """
 
 from __future__ import annotations
@@ -70,25 +70,24 @@ TREE_FORMAT = 2
 #: A tree for another commit (or a partial build) untouched for this long is pruned on the next use.
 _STALE_AFTER_S = int(os.environ.get("AUTOBOT_REACH_BASE_TTL_S", str(6 * 3600)))
 
-#: Declarations that keep an explicit ``floor=`` because their population cannot be measured at
-#: the base, each with the reason. Fixed-floor guards whose small population leaves a computed floor of zero or less
-#: (see #19676); every other declaration is measured at the base.
-PINNED_BY_DESIGN: dict[str, str] = dict.fromkeys(
-    (
-        "chromadb-bind-launch-sites",
-        "chromadb-bind-host-override-candidates",
-        "chromadb-compose-services",
-        "chromadb-compose-port-sites",
-        "dpkg-list-call-sites",
-        "dpkg-ansible-registrations",
-        "git-repo-root-call-site-files",
-        "gateway-adapter-package-scan",
-        "post-sync-branch-functions",
-        "slm-scripts-importing-services",
-        "windows-install-scripts-stage-constraints-19681",
-    ),
-    "a small fixed-floor guard kept on purpose: its population leaves a computed floor of zero or less",
-)
+#: Declarations that keep a literal ``floor=`` for good, each with its own reason: the population is so
+#: small that ``population - skips - growth`` would be zero or less, or it is not a count a base
+#: can fix (#19676). The repin script never unpins these. Every other declaration is measured at the
+#: base; a guard new in its PR pins until the next repin workflow run unpins it.
+PINNED_BY_DESIGN: dict[str, str] = {
+    "chromadb-bind-launch-sites": "floor 4 with growth 2: a handful of launch sites, no room for a computed floor",
+    "chromadb-bind-host-override-candidates": "fixed inventory of var files; floor 30 kept as authored",
+    "chromadb-compose-services": "floor 2 with growth 2: the computed floor is zero",
+    "chromadb-compose-port-sites": "floor 1 with growth 2: the computed floor is below zero",
+    "dpkg-list-call-sites": "floor 3 with growth 3: the computed floor is zero",
+    "dpkg-ansible-registrations": "floor 5 with growth 3: a few registrations, too few for a computed floor",
+    "git-repo-root-call-site-files": "single-digit shell call sites with growth 10: the computed floor is below zero",
+    "gateway-adapter-package-scan": "floor 13 with growth 30: the computed floor is below zero",
+    "post-sync-branch-functions": "floor 4 with growth 4: functions in one module, the computed floor is zero",
+    "slm-scripts-importing-services": "floor 1 with growth 20: the computed floor is below zero",
+    "windows-install-scripts-stage-constraints-19681": "floor 1 with growth 2: the computed floor is below zero",
+    "browser-worker-one-manifest-21852": "5 modules at the base, growth 10: computed floor below zero",
+}
 
 _TREE: dict[str, Path] = {}
 #: Temp build dirs this process created and has not yet renamed into place; SIGTERM removes only these.

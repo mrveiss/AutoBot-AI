@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import importlib.util
 
+import pytest
 from repo_tests._paths import repo_root
 
 from autobot_shared.isolated_git import git, make_repo
@@ -284,11 +285,41 @@ def test_unpin_keeps_a_pin_the_base_cannot_compute_19676(monkeypatch) -> None:
     reach = Reach(name="new-guard", discover=lambda _r: [], pinned_floor=9, what="x", growth=2)
     monkeypatch.setattr(_reach_base, "base_population", refuse)
     assert repin._unpin(reach) is None, "a guard new in this commit stays pinned until it lands"
-    monkeypatch.setattr(_reach_base, "base_population", lambda _reach: 3)
-    assert repin._unpin(reach) is None, "a computed floor of zero or less keeps the pin"
     monkeypatch.setitem(_reach_base.PINNED_BY_DESIGN, "new-guard", "fixed")
     monkeypatch.setattr(_reach_base, "base_population", lambda _reach: 50)
     assert repin._unpin(reach) is None, "a guard pinned by design keeps its pin"
+
+
+def test_unpin_keeps_a_pin_whose_computed_floor_is_zero_or_less_19676(monkeypatch, tmp_path) -> None:
+    """base 3 - skips 0 - growth 3 = 0: the source IS found and unpinnable, so only the <=0 check keeps it."""
+    from repo_tests import _reach_base
+    from repo_tests._reach import Reach
+
+    guard = tmp_path / "repo_tests" / "g_test.py"
+    guard.parent.mkdir()
+    text = "X = declare(\n    'new-guard',\n    what='x',\n    floor=9,\n    growth=3,\n)\n"
+    guard.write_text(text, encoding="utf-8")
+    reach = Reach(name="new-guard", discover=lambda _r: [], pinned_floor=9, what="x", growth=3)
+    found = []
+    monkeypatch.setattr(repin, "_ROOT", tmp_path)
+    monkeypatch.setattr(repin, "_source_file", lambda r: found.append(r.name) or guard)
+    monkeypatch.setattr(_reach_base, "base_population", lambda _reach: 3)
+    assert reach.skips == 0 and 3 - reach.skips - reach.growth == 0
+    assert repin._unpin(reach) is None, "a computed floor of zero keeps the pin"
+    assert found == ["new-guard"], "the source was found, so the pin was kept by the <=0 check alone"
+    assert guard.read_text(encoding="utf-8") == text
+    monkeypatch.setattr(_reach_base, "base_population", lambda _reach: 4)
+    assert repin._unpin(reach).startswith("UNPIN new-guard"), "one more at the base and the same file is unpinned"
+    assert "floor=" not in guard.read_text(encoding="utf-8")
+
+
+def test_check_without_unpin_leaves_pins_alone_19676(monkeypatch) -> None:
+    from repo_tests._reach import Reach
+
+    reach = Reach(name="pinned", discover=lambda _r: [], pinned_floor=9, what="x", growth=3)
+    monkeypatch.setattr(repin, "_unpin", lambda _r: pytest.fail("a check must not unpin"))
+    monkeypatch.setattr(Reach, "staleness", lambda _self, _root: None)
+    assert repin._stale_floors([reach], unpin=False) == []
 
 
 def test_unpin_names_the_line_and_removes_the_literal_19676(monkeypatch, tmp_path) -> None:

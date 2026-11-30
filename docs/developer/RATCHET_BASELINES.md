@@ -624,9 +624,11 @@ folder cannot read as a clean 0.
   it. The base is the one `_ratchet_base.base_commit` resolves. A base that cannot be read or
   measured, a floor of zero or less, or a declaration the base does not have (a new guard) raises
   `BaseUnavailable`: a new guard pins `floor=` until it lands. Such a floor never goes stale and is
-  never re-pinned. A guard whose `discover` reads untracked or generated files keeps an explicit
-  `floor=` and is listed with its reason in `_reach_base.PINNED_BY_DESIGN`. That mapping is empty
-  now; existing explicit pins are transitional and are retired in follow-up batches.
+  never re-pinned. `PINNED_BY_DESIGN`
+  lists the 12 fixed-floor guards whose computed floor would be zero or less (or meaningless), each
+  with its own reason; they keep a literal `floor=`. `scripts/repin_reach_floors.py` now UNPINs every
+  literal floor the base can compute (it removes the `floor=` line), so a pin cannot go stale. A new
+  guard pins `floor=` in its own PR until the next repin workflow run unpins it.
 
 ## Path-filter entries are declared in place, not in a table (#21205)
 
