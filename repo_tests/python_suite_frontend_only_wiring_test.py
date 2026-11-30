@@ -44,7 +44,8 @@ def test_frontend_only_is_the_report_steps_output_and_the_step_passes_the_base_r
 
 
 def test_the_frontend_guards_enforce_reach_staleness_before_pytest():
-    path = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "_python-frontend-guards.yml"
+    called = ci_document()["jobs"][_GUARDS]["uses"]  # the reusable workflow ci.yml calls, never a literal path
+    path = Path(__file__).resolve().parents[1] / called
     steps = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["frontend-guards"]["steps"]
     runs = [str(s.get("run", "")) for s in steps]
     reach = next(i for i, r in enumerate(runs) if "pipeline-scripts/reach_audit_scope.py" in r)
