@@ -44,7 +44,8 @@ LOOKUP_MAX_PAGES="${DISPATCH_LOOKUP_MAX_PAGES:-5}"
 # One page of dispatched runs on the dispatch ref, narrowed server-side; prints the matching workflow paths, then
 # the page's run count on the last line.
 dispatched_page() {
-  gh api "repos/${GITHUB_REPOSITORY}/actions/runs?event=workflow_dispatch&branch=${GITHUB_REF_NAME}&per_page=100&page=$1" \
+  local q="event=workflow_dispatch&branch=${GITHUB_REF_NAME}&per_page=100&page=$1"
+  gh api "repos/${GITHUB_REPOSITORY}/actions/runs?${q}" \
     --jq ".workflow_runs as \$runs | (\$runs[] | select(.display_title == \"PR #${PR_NUMBER} @ ${HEAD_SHA}\")
       | select(.conclusion == null or .conclusion == \"success\") | .path), (\$runs | length)"
 }
