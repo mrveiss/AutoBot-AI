@@ -314,11 +314,11 @@ def growth_over_base(
     return found
 
 
-def stale_allowances(root: Path, allowances: Allowances, sha: str | None = None) -> list[str]:
-    """Allowance paths the base has reached (``base >= max_lines``): harmless, delete the entry (single-use).
+def stale_allowances(allowances: Allowances, ceilings: dict[str, int]) -> list[str]:
+    """Allowance paths the ceiling alone now covers (``ceiling >= max_lines``): safe to delete (single-use).
 
-    Advisory, not part of ``growth_over_base``: a stale entry lets nothing grow (the cap is absolute),
-    and failing on it would turn main red on every push after the growth lands.
+    An entry whose ceiling is still below ``max_lines`` is NOT stale: deleting it would turn the
+    pre-commit and ``--audit-ceilings`` verdicts red, and a ceiling is never raised. It lives until the
+    file is split below its ceiling. Advisory, not part of ``growth_over_base``.
     """
-    base = base_line_counts(root, sorted(allowances), sha)
-    return [rel for rel in sorted(allowances) if (base[rel] or 0) >= allowances[rel][0]]
+    return [rel for rel in sorted(allowances) if ceilings.get(rel, 0) >= allowances[rel][0]]

@@ -134,7 +134,8 @@ register_env_var(
         default=22,
         description=(
             "Fallback SSH port for every node whose row names none (autobot_shared/ssot_ssh.py "
-            "effective_ssh_port, #22391). A node with its own port keeps it; unset, nodes without one use 22."
+            "effective_ssh_port, #22391). A node with its own port keeps it; unset, nodes without one use 22. "
+            "New rows from models/database, main, replication and setup_wizard still store 22 (#22391)."
         ),
         component="terminal",
         range=(1, 65535),

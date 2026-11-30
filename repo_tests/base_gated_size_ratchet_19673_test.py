@@ -195,8 +195,7 @@ def test_once_the_base_holds_the_cap_one_more_line_fails(repo):
     assert F in growth_over_base(root, {F: 700}, landed, _ALLOW)
 
 
-def test_an_allowance_is_stale_once_the_base_reaches_its_cap(repo):
-    root, base = repo
-    assert stale_allowances(root, _ALLOW, base) == []
-    _write(root, F, 701)
-    assert stale_allowances(root, _ALLOW, _commit(root, "landed")) == [F]
+def test_an_allowance_is_stale_only_when_the_ceiling_covers_it(repo):
+    """Ceiling 700 < cap 701: not removable (the verdict would go red); ceiling 701 covers it: stale."""
+    assert stale_allowances(_ALLOW, {F: 700}) == []
+    assert stale_allowances(_ALLOW, {F: 701}) == [F]

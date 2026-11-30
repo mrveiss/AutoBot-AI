@@ -120,3 +120,20 @@ def test_no_literal_ssh_port_default() -> None:
 def test_deferred_files_still_carry_the_literal() -> None:
     _, hit = _offenders(_REPO_ROOT)
     assert hit == _DEFERRED, f"fixed file(s) must leave _DEFERRED: {sorted(_DEFERRED - hit)}"
+
+
+def _first_int(pattern: str, text: str) -> int:
+    match = re.search(pattern, text, re.DOTALL)
+    assert match, f"pattern not found: {pattern}"
+    return int(match.group(1))
+
+
+def test_the_ts_and_registry_defaults_match_the_python_constant() -> None:
+    """The TypeScript constant and the env-registry default are read as TEXT and equal the Python home."""
+    from autobot_shared.ssot_ssh import DEFAULT_SSH_PORT  # noqa: PLC0415
+
+    root = repo_root()
+    ts = (root / "libs/autobot-ui/src/utils/sshPort.ts").read_text(encoding="utf-8")
+    registry = (root / "autobot_shared/env_registry_terminal.py").read_text(encoding="utf-8")
+    assert _first_int(r"export const DEFAULT_SSH_PORT\s*=\s*(\d+)", ts) == DEFAULT_SSH_PORT
+    assert _first_int(r'name="AUTOBOT_SSH_PORT".*?default=(\d+)', registry) == DEFAULT_SSH_PORT

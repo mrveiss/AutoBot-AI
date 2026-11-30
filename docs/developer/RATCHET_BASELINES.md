@@ -578,7 +578,7 @@ requires `now <= base`; it keeps no recorded number at all.
 
 A grandfathered file may not grow (the section above). The one exception is a reasoned,
 owner-approved allowance in `GROWTH_ALLOWANCE`, in `scripts/python_file_size_known_large.py` beside
-`KNOWN_LARGE`: `path: (lines, reason, approver and date)`. It exists for a change with no new logic,
+`KNOWN_LARGE`: `path: (max_lines, base_at_approval, reason, approver)`. It exists for a change with no new logic,
 such as one canonical import line that consolidates a second home into the SSOT.
 
 - **Shape:** `path: (max_lines, base_at_approval, reason, approver)`. `max_lines` is an ABSOLUTE cap
@@ -590,9 +590,13 @@ such as one canonical import line that consolidates a second home into the SSOT.
   `KNOWN_LARGE` ceilings are never raised, so `test_no_ceiling_may_exceed_its_baseline` is unaffected.
 - **Approval:** an entry needs the owner's approval, named and dated in the entry. An agent never
   adds one on its own.
-- **One-time, self-expiring:** delete the entry once it is stale (`base >= max_lines`). A stale entry
-  is harmless; `_ratchet_base.stale_allowances` lists them. It is advisory because failing on it would
-  turn main red on every push after the growth lands.
+- **Removal:** an entry may be deleted only when `KNOWN_LARGE[F] >= max_lines` (the ceiling alone covers
+  the file; `_ratchet_base.stale_allowances(allowances, ceilings)` lists these) or when the file has been
+  split below its ceiling. While the ceiling is below `max_lines`, deleting the entry turns the
+  pre-commit and `--audit-ceilings` verdicts red, and a ceiling is never raised, so the entry stays.
+  The check is advisory: failing on it would turn main red on every push after the growth lands.
+- **Shrink then regrow:** a file that later shrinks may regrow up to `max_lines`, never past it; that
+  is bounded at the approved +1 or +2 over `base_at_approval`.
 
 ## Local date and time formatters (#19905)
 
