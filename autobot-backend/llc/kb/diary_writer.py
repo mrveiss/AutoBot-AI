@@ -68,6 +68,19 @@ def _format_diary_entry(
     return "\n".join(lines)
 
 
+def _heartbeat_metadata(agent_id: str, run_id: str) -> Dict[str, Any]:
+    """The diary metadata every heartbeat fact carries."""
+    return {
+        "category": "AGENT_DIARY",
+        "source": agent_id,
+        "agent_name": agent_id,
+        "session_id": run_id,
+        "topic": "heartbeat",
+        "diary_timestamp": datetime.now(tz=timezone.utc).isoformat(),
+        "run_id": run_id,
+    }
+
+
 class AgentDiaryKbWriter:
     """Post-heartbeat hook that writes diary entries and patterns to KB.
 
@@ -210,13 +223,7 @@ class AgentDiaryKbWriter:
 
             kb = await get_knowledge_base()
             metadata: Dict[str, Any] = {
-                "category": "AGENT_DIARY",
-                "source": agent_id,
-                "agent_name": agent_id,
-                "session_id": run_id,
-                "topic": "heartbeat",
-                "diary_timestamp": datetime.now(tz=timezone.utc).isoformat(),
-                "run_id": run_id,
+                **_heartbeat_metadata(agent_id, run_id),
                 "work_item_id": work_item_id or "",
                 "date": datetime.now(tz=timezone.utc).date().isoformat(),
             }
@@ -271,17 +278,7 @@ class AgentDiaryKbWriter:
             with internal_write_scope():
                 await kb.store_fact(
                     content=pattern_entry,
-                    metadata={
-                        "category": "AGENT_DIARY",
-                        "source": agent_id,
-                        "agent_name": agent_id,
-                        "session_id": run_id,
-                        "topic": "heartbeat",
-                        "diary_timestamp": datetime.now(tz=timezone.utc).isoformat(),
-                        "run_id": run_id,
-                        "type": "pattern",
-                        "task_type": task_type,
-                    },
+                    metadata={**_heartbeat_metadata(agent_id, run_id), "type": "pattern", "task_type": task_type},
                 )
         except Exception:
             logger.warning("AgentDiaryKbWriter: pattern write failed for run_id=%s", run_id, exc_info=True)

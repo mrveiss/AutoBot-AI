@@ -51,6 +51,20 @@ class AgentDiaryService:
     # Write
     # ------------------------------------------------------------------
 
+    def _entry_metadata(self, agent_name: str, session_id: str, topic: str, user_id: str | None) -> Dict[str, Any]:
+        """The metadata of one diary entry; the writing session's user, when known, owns it privately."""
+        metadata: Dict[str, Any] = {
+            "category": self.CATEGORY,
+            "source": agent_name,
+            "agent_name": agent_name,
+            "session_id": session_id,
+            "topic": topic,
+            "diary_timestamp": datetime.now(tz=timezone.utc).isoformat(),
+        }
+        if user_id:
+            metadata.update(owner_id=str(user_id), visibility="private")
+        return metadata
+
     async def write(
         self,
         agent_name: str,
@@ -74,16 +88,7 @@ class AgentDiaryService:
         """
         try:
             kb = await _get_kb()
-            metadata: Dict[str, Any] = {
-                "category": self.CATEGORY,
-                "source": agent_name,
-                "agent_name": agent_name,
-                "session_id": session_id,
-                "topic": topic,
-                "diary_timestamp": datetime.now(tz=timezone.utc).isoformat(),
-            }
-            if user_id:
-                metadata.update(owner_id=str(user_id), visibility="private")
+            metadata = self._entry_metadata(agent_name, session_id, topic, user_id)
             with internal_write_scope():
                 result = await kb.store_fact(content=entry, metadata=metadata)
             fact_id: str = result.get("fact_id", "")

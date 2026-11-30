@@ -313,6 +313,19 @@ class EmbeddedKnowledgeClient:
     # Write Operations
     # =========================================================================
 
+    async def _write_document(
+        self, kb: "KnowledgeBase", content: str, source: str, metadata: Optional[dict[str, Any]]
+    ) -> str:
+        """Write one document as this client's principal; return its fact id, raise when it was not stored."""
+        from knowledge.write_scope import add_document_as
+
+        # The caller's metadata is theirs: the principal's ownership, never the payload's (#20183).
+        result = await add_document_as(kb, self._user, content=content, metadata=metadata or {}, source=source)
+        # ``duplicate`` is a stored fact (kb_ingest_result contract); ``partial`` is incomplete, so a failure.
+        if result.get("status") not in ("success", "duplicate"):
+            raise RuntimeError(result.get("message") or "Knowledge base write failed: %s" % result.get("status"))
+        return result.get("fact_id", "")
+
     async def add(
         self,
         content: str,
@@ -333,16 +346,7 @@ class EmbeddedKnowledgeClient:
         kb = await self._ensure_initialized()
 
         try:
-            from knowledge.write_scope import add_document_as
-
-            # The caller's metadata is theirs: the principal's ownership, never the payload's (#20183).
-            result = await add_document_as(
-                kb, self._user, content=content, metadata=metadata or {}, source=source
-            )
-            # ``duplicate`` is a stored fact (kb_ingest_result contract); ``partial`` is incomplete, so a failure.
-            if result.get("status") not in ("success", "duplicate"):
-                raise RuntimeError(result.get("message") or "Knowledge base write failed: %s" % result.get("status"))
-            doc_id = result.get("fact_id", "")
+            doc_id = await self._write_document(kb, content, source, metadata)
 
             logger.info("Added document %s from source '%s'", doc_id, source)
             return AddResult(

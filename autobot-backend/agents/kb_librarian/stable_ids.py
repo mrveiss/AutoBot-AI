@@ -97,6 +97,17 @@ def _checked(result: Any, what: str) -> Dict[str, Any]:
     return result
 
 
+def _stamped_metadata(metadata: Dict[str, Any], ref: Any, body: str, template_hash: str) -> Dict[str, Any]:
+    """``metadata`` tagged as system knowledge, with the stable link and the import and template hashes."""
+    return {
+        **metadata,
+        "source": SYSTEM_SOURCE,
+        LINK_FIELD: ref.stable_id,
+        IMPORT_HASH_FIELD: text_digest(body),
+        TEMPLATE_HASH_FIELD: template_hash,
+    }
+
+
 async def store_or_update_fact(
     knowledge_base: Any, content: str, metadata: Dict[str, Any], ref: Any = None, template_hash: str = ""
 ):
@@ -122,13 +133,7 @@ async def store_or_update_fact(
             f"linking {ref.fact_id}",
         )
     body = _stored_body(content, metadata)
-    metadata = {
-        **metadata,
-        "source": SYSTEM_SOURCE,
-        LINK_FIELD: ref.stable_id,
-        IMPORT_HASH_FIELD: text_digest(body),
-        TEMPLATE_HASH_FIELD: template_hash,
-    }
+    metadata = _stamped_metadata(metadata, ref, body, template_hash)
     if action == "refresh":
         return _checked(
             await knowledge_base.update_fact(ref.fact_id, content=body, metadata=metadata),

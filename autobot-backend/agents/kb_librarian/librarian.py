@@ -18,6 +18,7 @@ from agents.web_researcher import WebResearcher as WebResearchAssistant
 from autobot_shared.logging_manager import get_logger
 from events.bus import PersistStrategy, publish_event
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
+from knowledge.write_scope import internal_write_scope
 from knowledge_base import KnowledgeBase
 
 from .formatters import ToolInfoFormatter
@@ -26,7 +27,6 @@ from .processors import ResearchResultsProcessor, ResultProcessor, ToolInfoData
 from .stable_ids import SystemFactRef, store_or_update_fact, template_digest
 from .text_extraction import TextExtractor
 from .tool_document import _build_tool_document_content
-from knowledge.write_scope import internal_write_scope
 
 logger = get_logger(__name__)
 
@@ -34,6 +34,24 @@ logger = get_logger(__name__)
 def _was_skipped(result: Any) -> bool:
     """True when an idempotent import found nothing to write (see ``store_or_update_fact``)."""
     return isinstance(result, dict) and result.get("action") == "skipped"
+
+
+def _tool_research_summary(tool_type: str, tools: List[Dict[str, Any]]) -> str:
+    """The summary text stored for one tool-research run."""
+    tool_summaries = [f"""
+{i}. {tool['name']}
+   Purpose: {tool.get('purpose', 'N/A')}
+   Installation: {tool.get('installation', 'N/A')[:200]}...
+""" for i, tool in enumerate(tools, 1)]
+
+    return f"""
+Tool Research Results: {tool_type}
+Date: {datetime.now(tz=timezone.utc).isoformat()}
+
+Found {len(tools)} tools for {tool_type}:
+
+{"".join(tool_summaries)}
+"""
 
 
 _TOOL_CACHE_TTL = 3600  # 1 hour TTL for tool research results
@@ -312,20 +330,7 @@ class KBLibrarian:
         if not tools:
             return
 
-        tool_summaries = [f"""
-{i}. {tool['name']}
-   Purpose: {tool.get('purpose', 'N/A')}
-   Installation: {tool.get('installation', 'N/A')[:200]}...
-""" for i, tool in enumerate(tools, 1)]
-
-        summary_content = f"""
-Tool Research Results: {tool_type}
-Date: {datetime.now(tz=timezone.utc).isoformat()}
-
-Found {len(tools)} tools for {tool_type}:
-
-{"".join(tool_summaries)}
-"""
+        summary_content = _tool_research_summary(tool_type, tools)
 
         metadata = {
             "type": "tool_research_summary",
