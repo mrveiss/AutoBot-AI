@@ -6,7 +6,7 @@
 
 Every fact a dispatched run reads about its pull request comes from this one lookup, so each refusal is pinned:
 a stale head ends the run CANCELLED (never failed); a closed pull request, a base equal to the head, a base that
-is not an ancestor of the head and a base that is not on the base branch all fail; ``admitted`` follows the label
+is not an ancestor of the head and a base that is not on the base branch all fail; ``admitted`` follows the label (or a release base)
 read live; the body goes to a file and never to an output line.
 """
 
@@ -127,6 +127,20 @@ def test_no_pull_request_number_is_not_a_pull_request_run(tmp_path: Path) -> Non
 def test_a_pull_request_without_land_next_is_not_admitted_and_a_draft_is_a_draft(tmp_path: Path) -> None:
     rc, o, _, _ = run(tmp_path, pull=_pull(labels=[{"name": "ci:full"}], draft=True))
     assert rc == 0 and o["admitted"] == "false" and o["draft"] == "true"
+
+
+def test_a_pull_request_into_release_is_admitted_without_land_next(tmp_path: Path) -> None:
+    rc, o, _, _ = run(
+        tmp_path,
+        pull=_pull(labels=[], base={"ref": "release"}),
+        compare={f"{BASE}...{HEAD}": "ahead", f"{BASE}...release": "ahead"},
+    )
+    assert rc == 0 and o["admitted"] == "true" and o["base-ref"] == "release"
+
+
+def test_a_pull_request_into_main_without_land_next_is_not_admitted(tmp_path: Path) -> None:
+    rc, o, _, _ = run(tmp_path, pull=_pull(labels=[], base={"ref": "main"}))
+    assert rc == 0 and o["admitted"] == "false" and o["base-ref"] == "main"
 
 
 @pytest.mark.parametrize("env", [{"RUN_SHA": NEW}, {"HEAD_SHA": NEW}])

@@ -69,7 +69,10 @@ emit author "$(jq -r '.user.login' <<<"${pr}")"
 emit author-type "$(jq -r '.user.type' <<<"${pr}")"
 emit draft "$(jq -r '.draft == true' <<<"${pr}")"
 emit labels "$(jq -c '[.labels[].name]' <<<"${pr}")"
-emit admitted "$(jq -r '[.labels[].name] | index("land-next") != null' <<<"${pr}")"
+# Admitted = holds a CI slot (land-next) OR targets `release`: a promotion runs no CI and takes no slot, so its
+# metadata checks must not fail closed on a label it can never carry (#21519). Admission only lets the cheap
+# metadata gates pass; ci.yml still holds the release promotion's expensive work (see its hold step).
+emit admitted "$(jq -r '([.labels[].name] | index("land-next") != null) or (.base.ref == "release")' <<<"${pr}")"
 emit commits "$(jq -r '.commits' <<<"${pr}")"
 emit title "$(jq -r '.title' <<<"${pr}" | tr -d '\r\n')"
 emit body-file "${RUNNER_TEMP}/pr-body.md"
