@@ -7,6 +7,7 @@ who and why (#22622): the actor is read after authentication, never from a clien
 caller is ``anonymous`` (never ``system``), and every non-2xx or raised outcome carries a reason."""
 
 import asyncio
+import sys
 from types import SimpleNamespace
 
 import httpx
@@ -200,3 +201,31 @@ def test_a_human_resolved_directly_by_the_auth_middleware_is_the_actor():
     request = SimpleNamespace(state=SimpleNamespace(), headers={})
     assert auth_middleware.AuthMiddleware.get_user_from_request(stub, request) == HUMAN_PRINCIPAL
     assert audit_middleware._extract_user(request) == "u-123"
+
+
+def _revoked_app(monkeypatch) -> FastAPI:
+    import auth_revocation
+
+    async def _revoked(_claims):
+        raise HTTPException(status_code=401, detail="Token revoked")
+
+    monkeypatch.setattr(auth_revocation, "reject_if_revoked_by_password_change", _revoked)
+    user = {**HUMAN_PRINCIPAL, "auth_method": "jwt", "iat": 1}
+    stub = SimpleNamespace(enable_auth=False, _get_auth_disabled_user=lambda: user)
+    stub.get_user_from_request = lambda request: auth_middleware.AuthMiddleware.get_user_from_request(stub, request)
+    app = FastAPI()
+    app.add_middleware(audit_middleware.AuditMiddleware)
+
+    @app.post("/api/t/revoked")
+    async def revoked_route(request: Request):
+        await auth_revocation.resolve_human_user_via(stub, request)
+
+    return app
+
+
+def test_a_revoked_pre_password_change_token_is_anonymous_not_the_user(monkeypatch):
+    """The principal is recorded only once the password-epoch gate passes (#22622)."""
+    monkeypatch.setattr(sys.modules[__name__], "_app", lambda: _revoked_app(monkeypatch))
+    call = _post(monkeypatch, "/api/t/revoked")
+    assert call["user_id"] == "anonymous"
+    assert call["details"]["error"] == "authentication_required"

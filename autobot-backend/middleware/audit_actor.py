@@ -40,6 +40,20 @@ def record_principal(request: Request, principal: Optional[Dict[str, Any]]) -> N
         setattr(request.state, _STATE_ATTR, principal)
 
 
+def recorded_principal(request: Request) -> Optional[Dict[str, Any]]:
+    """The principal recorded on *request* so far, or None."""
+    return getattr(request.state, _STATE_ATTR, None)
+
+
+def restore_principal(request: Request, previous: Optional[Dict[str, Any]]) -> None:
+    """Put back the principal recorded before a resolver ran, dropping the one it recorded but a later gate refused."""
+    if previous is None:
+        if hasattr(request.state, _STATE_ATTR):
+            delattr(request.state, _STATE_ATTR)
+    else:
+        setattr(request.state, _STATE_ATTR, previous)
+
+
 def records_principal(dependency: Callable[[Request], Awaitable[Dict[str, Any]]]):
     """Wrap an auth dependency so the principal it resolves is recorded for the audit actor, behaviour unchanged."""
 

@@ -71,3 +71,28 @@ def test_require_audit_actor_id_refuses_a_username_only_caller():
     with pytest.raises(HTTPException) as refused:
         require_audit_actor_id({"username": "admin"})
     assert refused.value.status_code == 401
+
+
+_DEVICE = {"username": "device:d-9", "user_id": "u-123", "role": "device", "auth_method": "device_jwt"}
+_RUN = {"username": "run:r-1", "role": "run_jwt", "auth_method": "run_jwt"}
+
+
+def test_a_device_principal_is_the_device_not_its_owner():
+    assert resolve_audit_actor_id(_DEVICE) == "device:d-9"
+
+
+def test_a_run_principal_is_the_run():
+    assert resolve_audit_actor_id(_RUN) == "run:r-1"
+
+
+def test_a_human_with_a_stray_auth_method_is_unaffected():
+    human = {"user_id": "u-1", "username": "alice", "auth_method": "jwt"}
+    assert resolve_audit_actor_id(human) == "u-1"
+
+
+@pytest.mark.parametrize("principal", [_RUN, {k: v for k, v in _DEVICE.items() if k != "user_id"}])
+def test_require_audit_actor_id_still_refuses_run_and_device_principals(principal):
+    """The display mapping must never widen what the gating resolver admits."""
+    with pytest.raises(HTTPException) as refused:
+        require_audit_actor_id(principal)
+    assert refused.value.status_code == 401

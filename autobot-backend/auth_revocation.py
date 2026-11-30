@@ -27,6 +27,7 @@ from autobot_shared.user_management.password_epoch import (
     RevocationCheckUnavailable,
     is_token_revoked_by_password_change,
 )
+from middleware.audit_actor import recorded_principal, restore_principal
 
 logger = get_logger(__name__)
 
@@ -91,7 +92,17 @@ async def resolve_human_user_via(middleware, request: Request) -> Dict | None:
     A device JWT is a 403 (GH#9493); a pre-password-change JWT is 401 and an epoch store that cannot answer
     is 503. ``auth_middleware.resolve_human_user`` binds this to the singleton for existing callers.
     """
-    user_data = middleware.get_user_from_request(request)
+    previous = recorded_principal(request)
+    user_data = middleware.get_user_from_request(request)  # records the principal it resolved (#22622)
+    try:
+        return await _gate_resolved_user(user_data)
+    except HTTPException:
+        restore_principal(request, previous)  # a principal the gate refused is not the actor: audited as anonymous
+        raise
+
+
+async def _gate_resolved_user(user_data: Dict | None) -> Dict | None:
+    """The device 403 and the password-epoch 401/503 over a resolved user; *user_data* unchanged when it passes."""
     if not user_data:
         return None
     if user_data.get("auth_method") == "device_jwt":  # device JWTs: see get_current_user (GH#9493)

@@ -62,34 +62,42 @@ def require_principal_id(current_user: Optional[Dict[str, Any]]) -> str:
     return owner
 
 
-def resolve_audit_actor_id(current_user: Optional[Dict[str, Any]]) -> Optional[str]:
-    """The stable id to record as the *actor* of an audited action, or None when there is none.
+def _resolve_gating_actor_id(current_user: Optional[Dict[str, Any]]) -> Optional[str]:
+    """The shared core: a human principal's owner id, or an admitted service's stable ``service:<caller>`` name.
 
-    A human principal resolves to its owner id (``resolve_principal_id``). An admitted service principal
-    (``service: True``, minted by ``auth_service_opt_in.admit_service``) resolves to its stable
-    ``service:<caller>`` name, which is not a user id and so is never an owner scope; a run or device JWT resolves
-    to its own ``run:<id>`` / ``device:<id>`` name, never to the human it acts for (#22622). Anything else, including a
-    bare ``username``, resolves to None: a mutable name is not an identity (#22222).
+    An admitted service principal (``service: True``, minted by ``auth_service_opt_in.admit_service``) is not a
+    user id and so is never an owner scope. Anything else, including a bare ``username``, resolves to None: a
+    mutable name is not an identity (#22222). This is exactly what ``require_audit_actor_id`` admits.
     """
     if not current_user:
         return None
     name = current_user.get("username")
-    if _is_named_principal(current_user) and isinstance(name, str) and name:
+    if current_user.get("service") is True and isinstance(name, str) and name:
         return name
     return resolve_principal_id(current_user)
 
 
-def _is_named_principal(current_user: Dict[str, Any]) -> bool:
-    """A principal minted by trusted code with a stable name: an admitted service, a run JWT or a device JWT.
+def resolve_audit_actor_id(current_user: Optional[Dict[str, Any]]) -> Optional[str]:
+    """The stable id to record as the *actor* of an audited action, or None when there is none.
 
-    A device JWT also carries its owner's ``user_id``, but it is the *device* that acted, so the name wins (#22622).
+    The gating core (``_resolve_gating_actor_id``) plus a display-only extension: a run or device JWT resolves to
+    its own ``run:<id>`` / ``device:<id>`` name, never to the human it acts for (#22622). The extension never
+    widens what ``require_audit_actor_id`` admits.
     """
-    return current_user.get("service") is True or current_user.get("auth_method") in _NAMED_AUTH_METHODS
+    if not current_user:
+        return None
+    name = current_user.get("username")
+    if current_user.get("auth_method") in _NAMED_AUTH_METHODS and isinstance(name, str) and name:
+        return name
+    return _resolve_gating_actor_id(current_user)
 
 
 def require_audit_actor_id(current_user: Optional[Dict[str, Any]]) -> str:
-    """``resolve_audit_actor_id``, or a 401 when the caller is neither a human principal nor an admitted service."""
-    actor = resolve_audit_actor_id(current_user)
+    """The gating actor id, or a 401 when the caller is neither a human principal nor an admitted service.
+
+    Run and device principals are not admitted here, as before #22622; only the audit display names them.
+    """
+    actor = _resolve_gating_actor_id(current_user)
     if not actor:
         from fastapi import HTTPException  # lazy: keep this module import-free (see the module docstring)
 
