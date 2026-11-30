@@ -100,7 +100,6 @@ def _swept_paths(root: Path) -> list[str]:
 REACH = declare(
     "log-once-hand-rolled-sweep-21071",
     discover=_swept_paths,
-    floor=4214,  # mid-window: population 4364, window (4064, 4364)
     growth=300,
     what="tracked non-test Python files, swept for hand-rolled log-once state",
 )

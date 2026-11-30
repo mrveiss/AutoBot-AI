@@ -235,7 +235,6 @@ REACH = declare(
     "release-promotion-base-wiring-21713",
     discover=_jobs_in_scope,
     what="workflow jobs a pull request into release runs that run a base-reading guard",
-    floor=7,
 )
 
 

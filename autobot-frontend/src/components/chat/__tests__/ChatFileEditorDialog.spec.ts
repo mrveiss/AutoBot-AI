@@ -71,4 +71,31 @@ describe('ChatFileEditorDialog (#22349)', () => {
     expect(find('[role="dialog"]')).toBeNull()
     wrapper.unmount()
   })
+
+  describe('focus return', () => {
+    const closers: Record<string, () => void> = {
+      Escape: () => find('[role="dialog"]')!.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+      ),
+      Cancel: () => find('[data-testid="editor-cancel"]')!.click(),
+      Save: () => find('[data-testid="editor-submit"]')!.click(),
+    }
+    // The caller owns `open`: it closes the dialog on update:open and, for a save, once it has stored the draft.
+    it.each(['create', 'edit'] as const)('%s dialog returns focus to its opener on every close', async (mode) => {
+      for (const [name, close] of Object.entries(closers)) {
+        const trigger = document.createElement('button')
+        document.body.appendChild(trigger)
+        trigger.focus()
+        const wrapper = mountDialog({ open: false, mode, filename: 'n.txt', content: 'x' })
+        await wrapper.setProps({ open: true })
+        find('[role="dialog"]')?.focus()
+        if (mode === 'create') type(find('[data-testid="editor-name"] input'), 'a.txt')
+        await wrapper.vm.$nextTick()
+        close()
+        await wrapper.setProps({ open: false })
+        expect(document.activeElement, `${mode} ${name}`).toBe(trigger)
+        wrapper.unmount()
+      }
+    })
+  })
 })

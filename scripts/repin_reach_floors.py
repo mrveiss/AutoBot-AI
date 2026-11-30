@@ -14,6 +14,10 @@ Exit codes:
   1  stale floors remain (``--check``), or one could not be re-pinned automatically
   2  some guard failed to import, so its floor was NOT measured -- never reported as clean
 
+A literal floor the base can compute is removed instead of re-pinned (#19676): the guard is on the base now, so the
+floor is ``base population - skips - growth`` and has no constant to go stale again. Guards in
+``repo_tests._reach_base.PINNED_BY_DESIGN`` keep theirs.
+
 Only literal integer floors are rewritten. A floor written as an expression is reported, not
 touched, so a human decides what it should derive from. An existing comment on the floor line is
 kept, except the measurement of a ``# mid-window: ...`` comment, which is refreshed; a note after its first
@@ -130,6 +134,62 @@ def _repin(reach) -> str:
 _FLOOR_LINE = re.compile(r"^\s*floor=\d+,?\s*(#.*)?$")
 
 
+def unpin_source(source: str, name: str) -> tuple[str, str]:
+    """*source* with the literal ``floor=`` line of *name*'s ``declare(...)`` call removed (#19676)."""
+    node = _floor_node(source, name)
+    if not (isinstance(node, ast.Constant) and type(node.value) is int):
+        return source, "floor is not a literal integer -- unpin by hand"
+    lines = source.encode("utf-8").splitlines(keepends=True)
+    row = node.lineno - 1
+    if node.lineno != node.end_lineno or not _FLOOR_LINE.match(lines[row].decode("utf-8").rstrip("\r\n")):
+        return source, "floor= shares its line with other code -- unpin by hand"
+    del lines[row]
+    return b"".join(lines).decode("utf-8"), "unpinned"
+
+
+def _unpin(reach) -> str | None:
+    """Drop a literal floor the base can compute (#19676); None when the pin stays.
+
+    A pin is only ever there because the guard was new in its PR. Once the base declares it, the floor is
+    ``base population - skips - growth`` and the literal can only go stale, which is what turned main red.
+    A guard in ``PINNED_BY_DESIGN``, one the base cannot measure, or one whose computed floor would be zero
+    or less keeps its pin.
+    """
+    from repo_tests._ratchet_base import BaseUnavailable  # noqa: PLC0415 - _ROOT is on the path only from here
+    from repo_tests._reach_base import PINNED_BY_DESIGN, base_population  # noqa: PLC0415
+
+    if reach.name in PINNED_BY_DESIGN:
+        return None
+    try:
+        computed = base_population(reach) - reach.skips - reach.growth
+    except BaseUnavailable:
+        return None  # new in this commit: pinned until it lands
+    path = _source_file(reach)
+    if computed <= 0 or path is None:
+        return None
+    source = path.read_text(encoding="utf-8")
+    new, status = unpin_source(source, reach.name)
+    where = path.relative_to(_ROOT)
+    if status != "unpinned":
+        return f"SKIP  {reach.name}: {status} ({where})"
+    line = _floor_node(source, reach.name).lineno
+    path.write_text(new, encoding="utf-8")
+    return f"UNPIN {reach.name}: floor={reach.pinned_floor} removed, computed from the base in {where}:{line}"
+
+
+def _unpin_all(declarations: list) -> set[str]:
+    """Unpin every declaration whose floor the base can compute; print each result, return the names unpinned."""
+    results = {r.name: line for r in declarations if (line := _unpin(r))}
+    print("\n".join(results.values()))
+    return {name for name, line in results.items() if line.startswith("UNPIN")}
+
+
+def _stale_floors(declarations: list, *, unpin: bool) -> list:
+    """(declaration, why) for each stale floor; with *unpin*, the floors the base can compute are removed first."""
+    gone = _unpin_all(declarations) if unpin else set()
+    return [(r, why) for r in declarations if r.name not in gone and (why := r.staleness(_ROOT))]
+
+
 def only_floor_lines(diff: str) -> bool:
     """True when a unified diff changes nothing but ``floor=`` lines (#19673)."""
     changed = [line[1:] for line in diff.splitlines() if line[:1] in "+-" and line[:3] not in ("+++", "---")]
@@ -213,7 +273,7 @@ def main(argv: list[str] | None = None) -> int:
     declarations, failures = _declarations()
     if failures:
         _report_import_failures(failures)
-    stale = [(r, why) for r in declarations if (why := r.staleness(_ROOT))]
+    stale = _stale_floors(declarations, unpin=not args.check)
     if args.check:
         changed = _changed_files(args.changed_since) if args.changed_since else None
         mine = []
