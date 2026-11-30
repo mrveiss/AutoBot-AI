@@ -25,8 +25,9 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.status_enums import SecretType
 from autobot_shared.time_utils import now_utc, parse_utc_iso
+from knowledge.connectors.oauth_bundle import OAuthBundleMixin, pinned_token_connector, require_public_https_url
 from services.credential_read import load_imported_credential
-from services.credential_write import delete_credential_from_vault, mirror_credential_to_vault
+from services.credential_write import connector_secret_name, delete_credential_from_vault, mirror_credential_to_vault
 
 logger = get_logger(__name__)
 
@@ -132,7 +133,7 @@ def _configured_lock_ttl_ms() -> int:
     consequence rather than a performance one.
     """
     derived = _derived_lock_ttl_ms()
-    raw = os.getenv("AUTOBOT_OAUTH_REFRESH_LOCK_TTL_MS", "").strip()
+    raw = os.getenv("AUTOBOT_OAUTH_REFRESH_LOCK_TTL_MS", "").strip()  # ssot-config-exempt: unset -> derived TTL
     if not raw:
         return derived
     try:
@@ -181,6 +182,22 @@ def _refresh_poll_s() -> float:
     return env_float_clamped("AUTOBOT_OAUTH_REFRESH_POLL_S", 0.2, min_v=0.05)
 
 
+def refresh_lease(secret_id: str) -> LeaderLease:
+    """The per-credential refresh lease (#13627). Anything that rewrites a bundle takes THIS one.
+
+    A unique worker id per lease, NOT the default hostname-pid: two leases in one
+    process would otherwise share an identity and ``release()``'s "only delete if
+    it is still mine" guard would delete the other holder's key.
+    """
+    return LeaderLease(
+        key=_refresh_lock_key(secret_id),
+        database=_REFRESH_DB,
+        ttl_ms=_refresh_lock_ttl_ms(),
+        worker_id=uuid.uuid4().hex,
+        label="OAuth refresh",
+    )
+
+
 async def _release_quietly(lease: LeaderLease) -> None:
     """Release without letting cancellation or a Redis blip strand the lease (#13627).
 
@@ -192,7 +209,7 @@ async def _release_quietly(lease: LeaderLease) -> None:
         await asyncio.shield(lease.release())
 
 
-class ConnectorCredentialStore:
+class ConnectorCredentialStore(OAuthBundleMixin):
     """Bridges ConnectorConfig ↔ SecretsService for credential isolation (ADR-007).
 
     All methods are async-safe; the underlying SecretsService calls are
@@ -224,7 +241,7 @@ class ConnectorCredentialStore:
         creds = {k: v for k, v in config.items() if k in sensitive}
         sanitized = {k: v for k, v in config.items() if k not in sensitive}
 
-        name = f"connector:{connector_id}:auth"
+        name = connector_secret_name(connector_id)
         secret_type = _AUTH_TYPE_TO_SECRET_TYPE.get(auth_cls.__name__, "connector_api_key")
 
         value = json.dumps(creds, ensure_ascii=False)
@@ -307,6 +324,8 @@ class ConnectorCredentialStore:
 
         current_creds = json.loads(existing["value"])
         current_creds.update(new_credentials)
+        if "token_url" in new_credentials:  # #22234: a PUT must not redirect refreshes to an attacker URL
+            await require_public_https_url(current_creds["token_url"])
 
         auth_type_name = (existing.get("metadata") or {}).get("auth_type")
         if auth_type_name:
@@ -365,19 +384,42 @@ class ConnectorCredentialStore:
         owner_id: str,
         provider: str,
         token_response: dict,
-        client_id: str,
-        client_secret: str,
         token_url: str,
         scopes: list,
     ) -> str:
         """Persist a token set obtained via the OAuth auth-code flow.
 
-        Stores a self-contained credential bundle (access + refresh token,
-        client app creds, token endpoint) so :meth:`get_access_token` can
-        refresh later without re-reading provider config.  Returns the secret id.
+        Stores the user's credential bundle (access + refresh token, provider,
+        token endpoint).  The OAuth *application* credentials are operator-owned
+        and are NOT copied in: :meth:`get_access_token` resolves them from
+        provider config at refresh time (#13630).  Returns the secret id.
         """
-        creds = self._oauth_bundle(token_response, client_id, client_secret, token_url, scopes, provider)
-        name = f"connector:{connector_id}:auth"
+        creds = self._oauth_bundle(token_response, token_url, scopes, provider)
+        return await self._persist_oauth_bundle(
+            connector_id, owner_id, creds, {"provider": provider, "connector_id": connector_id}
+        )
+
+    async def store_refreshable_oauth(self, connector_id: str, owner_id: str, config: dict) -> str:
+        """Persist an ``OAuthRefreshAuth`` credential so it can refresh itself (#22234).
+
+        Same bundle shape and write path as :meth:`store_oauth`, plus the app
+        credentials :meth:`_resolve_app_credentials` falls back to. Raises
+        ValueError for a missing/empty required field, at create time.
+        """
+        metadata = {"auth_type": "OAuthRefreshAuth", "connector_id": connector_id}
+        bundle = self._refreshable_bundle(config)
+        await require_public_https_url(bundle["token_url"])
+        return await self._persist_oauth_bundle(connector_id, owner_id, bundle, metadata)
+
+    async def store_bridged(self, connector_id: str, owner_id: str, auth_cls: type, config: dict) -> str:
+        """Store a Secrets-page credential in the shape its auth type reads back (#22234)."""
+        if auth_cls.__name__ == "OAuthRefreshAuth":
+            return await self.store_refreshable_oauth(connector_id, owner_id, config)
+        return (await self.store(connector_id, owner_id, auth_cls, config))[0]
+
+    async def _persist_oauth_bundle(self, connector_id: str, owner_id: str, creds: dict, metadata: dict) -> str:
+        """Write one OAuth bundle as a ``connector_oauth_token`` secret; return its id."""
+        name = connector_secret_name(connector_id)
         value = json.dumps(creds, ensure_ascii=False)
         result = await asyncio.get_running_loop().run_in_executor(
             None,
@@ -387,7 +429,7 @@ class ConnectorCredentialStore:
                 value=value,
                 scope="user",
                 created_by=owner_id,
-                metadata={"provider": provider, "connector_id": connector_id},
+                metadata=metadata,
             ),
         )
         if _vault_write_enabled():
@@ -462,13 +504,7 @@ class ConnectorCredentialStore:
             # Take over if the holder died or its refresh failed — otherwise one
             # provider error costs every waiter the full wait and then reports a
             # misleading "timed out waiting for a concurrent refresh".
-            takeover = LeaderLease(
-                key=_refresh_lock_key(secret_id),
-                database=_REFRESH_DB,
-                ttl_ms=_refresh_lock_ttl_ms(),
-                worker_id=uuid.uuid4().hex,
-                label="OAuth refresh",
-            )
+            takeover = refresh_lease(secret_id)
             if await takeover.update_leadership():
                 try:
                     return await self._refresh_and_store(secret_id, owner_id, creds)
@@ -506,19 +542,7 @@ class ConnectorCredentialStore:
         # permanently and the user must re-authorize. Some providers treat reuse of
         # a rotated token as a breach signal and revoke the whole grant family
         # (OAuth 2.0 Security BCP 4.14.2), turning the race into a full disconnect.
-        lease = LeaderLease(
-            key=_refresh_lock_key(secret_id),
-            database=_REFRESH_DB,
-            ttl_ms=_refresh_lock_ttl_ms(),
-            # A unique id per lease, NOT the default hostname-pid. Two refreshes in
-            # one process would otherwise share an identity, and ``release()``'s
-            # "only delete if it is still mine" guard would happily delete the other
-            # holder's key — letting a third caller in while the second still
-            # refreshes. The scheduler never hit this because it holds one lease per
-            # process; this is the first multi-lease-per-process user.
-            worker_id=uuid.uuid4().hex,
-            label="OAuth refresh",
-        )
+        lease = refresh_lease(secret_id)
         if not await lease.update_leadership():
             # LeaderLease returns False both when another holder has the lease and
             # when Redis is simply unavailable, and the two need opposite handling.
@@ -558,7 +582,16 @@ class ConnectorCredentialStore:
         from knowledge.connectors import oauth_flow
 
         token_url, client_id, client_secret = self._resolve_app_credentials(creds)
-        token_response = await oauth_flow.refresh_access_token(token_url, client_id, client_secret, refresh_token)
+        provider = oauth_flow.find_provider(creds.get("provider"))
+        token_response = await oauth_flow.refresh_access_token(
+            token_url,
+            client_id,
+            client_secret,
+            refresh_token,
+            # #22234: every refresh is pinned to a public IP, whoever wrote the credential.
+            connector=await pinned_token_connector(token_url, provider),
+            provider=provider,
+        )
         creds["access_token"] = token_response["access_token"]
         # #13626: ``expires_in`` is RECOMMENDED, not REQUIRED, on a refresh
         # response (RFC 6749 §5.1) and several providers omit it. Writing None
@@ -613,32 +646,6 @@ class ConnectorCredentialStore:
     # Helpers
     # ------------------------------------------------------------------
 
-    @classmethod
-    def _oauth_bundle(
-        cls,
-        token_response: dict,
-        client_id: str,
-        client_secret: str,
-        token_url: str,
-        scopes: list,
-        provider: str,
-    ) -> dict:
-        """Build the stored OAuth credential bundle from a token response."""
-        return {
-            "provider": provider,
-            "access_token": token_response.get("access_token", ""),
-            "refresh_token": token_response.get("refresh_token", ""),
-            "access_token_expires_at": cls._expiry_iso(token_response.get("expires_in")),
-            # The lifetime, kept alongside the derived timestamp so a refresh
-            # response that omits ``expires_in`` can recompute one (#13626).
-            "access_token_lifetime_seconds": cls._lifetime_seconds(token_response.get("expires_in")),
-            "token_type": token_response.get("token_type", "Bearer"),
-            "scope": token_response.get("scope", " ".join(scopes)),
-            "client_id": client_id,
-            "client_secret": client_secret,
-            "token_url": token_url,
-        }
-
     @staticmethod
     def _require_owner(secret: dict, secret_id: str, owner_id: str) -> None:
         """Refuse to release a credential that is not provably *owner_id*'s (#13628).
@@ -667,70 +674,30 @@ class ConnectorCredentialStore:
     def _resolve_app_credentials(creds: dict) -> tuple[str, str, str]:
         """Return (token_url, client_id, client_secret) for a refresh (#13630).
 
-        Prefers the operator's *current* OAuth app config over the copy embedded in
-        this user's credential bundle. That copy is a snapshot taken when the user
-        connected, so rotating the app secret would otherwise strand every existing
-        connection — refresh keeps presenting the old secret and starts failing,
-        and no code path anywhere rewrites those stored copies.
-
-        Falls back to the stored copy when the provider is unknown or unconfigured,
-        so this needs no migration and cannot make a working credential worse: a
-        bundle whose provider was since removed from config keeps refreshing
-        exactly as it does today.
+        Resolved from operator provider config at use time, so a rotated app secret
+        takes effect on the next refresh. Pre-#13630 bundles still carry a snapshot
+        copy, used only when config yields nothing and logged at WARNING (no value).
+        Raises ValueError when neither source has the credentials.
         """
-        stored = (
-            creds.get("token_url", ""),
-            creds.get("client_id", ""),
-            creds.get("client_secret", ""),
-        )
-        provider_name = creds.get("provider")
-        if not provider_name:
-            return stored
-        try:
+        stored = (creds.get("token_url", ""), creds.get("client_id", ""), creds.get("client_secret", ""))
+        provider = resolved = None
+        if creds.get("provider"):
             from knowledge.connectors import oauth_flow
 
-            provider = oauth_flow.get_provider(provider_name)
-            client_id, client_secret = oauth_flow.resolve_client_credentials(provider)
-        except Exception:
-            # Unknown or unconfigured provider — the stored snapshot is all we have.
-            return stored
-        if (client_id, client_secret) != (stored[1], stored[2]):
-            logger.info(
-                "Refreshing with the operator's current OAuth app credentials; "
-                "the copy stored in this credential is stale (#13630)."
-            )
-        return (getattr(provider, "token_url", "") or stored[0], client_id, client_secret)
-
-    @staticmethod
-    def _lifetime_seconds(expires_in) -> int | None:
-        """Return *expires_in* as whole seconds, or None when not reported (#13626).
-
-        Kept separate from :meth:`_expiry_iso` so the stored lifetime survives a
-        refresh response that omits ``expires_in``. Parsing failures return None
-        for the same reason ``_expiry_iso`` does — an unusable value is treated
-        as "not reported" rather than guessed at.
-        """
-        if expires_in is None:
-            return None
-        try:
-            return int(expires_in)
-        except (TypeError, ValueError):
-            return None
-
-    @staticmethod
-    def _expiry_iso(expires_in) -> str | None:
-        """Return ISO expiry timestamp for *expires_in* seconds, or None.
-
-        Only a missing value (None) means non-expiring; ``expires_in == 0`` is a
-        real, immediate expiry.
-        """
-        if expires_in is None:
-            return None
-        try:
-            seconds = int(expires_in)
-        except (TypeError, ValueError):
-            return None
-        return (now_utc() + timedelta(seconds=seconds)).isoformat()
+            try:
+                provider = oauth_flow.get_provider(creds["provider"])
+                resolved = oauth_flow.resolve_client_credentials(provider)
+            except (KeyError, ValueError):
+                pass  # unknown or unconfigured: try the legacy copy
+        if resolved is not None:
+            return (getattr(provider, "token_url", "") or stored[0], resolved[0], resolved[1])
+        if not (stored[1] and stored[2]):
+            raise ValueError("OAuth app credentials are not configured for this credential's provider")
+        logger.warning(
+            "OAuth refresh used the app credentials copied into a legacy credential bundle because "
+            "provider config yields none; configure the provider's OAuth app (#13630)."
+        )
+        return stored
 
     @staticmethod
     def _access_token_expired(expires_at_iso: str | None) -> bool:

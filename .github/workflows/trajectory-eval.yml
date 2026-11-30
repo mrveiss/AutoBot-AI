@@ -17,6 +17,10 @@
 # log. The step stays green because the gap belongs to this repository's eval
 # setup rather than to the pull request being tested.
 #
+# The live mode (`python -m eval.run --live`, #20843) is NOT run here: it needs the stack and a local model, so
+# it is run on the host and its report attached to the PR it supports (docs/developer/EVAL_HARNESS.md). CI keeps
+# only the fake-model tests of that path.
+#
 # Promotion to a gate needs three things, not one: recorded runs so the
 # comparison has two sides (#16157), trigger paths that include the behaviour
 # being asserted rather than only this harness (#16158), and a corpus
@@ -28,24 +32,60 @@ name: Trajectory Eval (non-blocking)
 on:
   push:
     branches: [ release, main ]
-    paths: &paths
+    paths:
       - 'autobot-backend/eval/**'
       - 'autobot-backend/rlm/**'
       - 'autobot-backend/llc/**/replay*'
       - '.github/workflows/trajectory-eval.yml'
-  pull_request:
-    branches: [ release, main ]
-    paths: *paths
-
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request this run is for (set by ci.yml's fan-out; empty on a manual run)
+        required: false
+        default: ''
+        type: string
+      head_sha:
+        description: Head commit the coordinator read; the run cancels itself when the branch tip differs
+        required: false
+        default: ''
+        type: string
+      base_sha:
+        description: Merge base of the head with the pull request's base branch
+        required: false
+        default: ''
+        type: string
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.ref }}
+  cancel-in-progress: ${{ inputs.pr_number != '' }}
 
 permissions:
   contents: read
 
 jobs:
+  # #20825: a dispatched run validates its pins and ends CANCELLED when its head is stale. Parallel to the work on
+  # purpose: this workflow is advisory, and ci.yml's fan-out only passes values its own `changes` job validated.
+  pr-context:
+    name: pr-context
+    if: ${{ inputs.pr_number != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/actions
+          persist-credentials: false
+      - uses: ./.github/actions/pr-context
+        with:
+          pr-number: ${{ inputs.pr_number }}
+          head-sha: ${{ inputs.head_sha }}
+          base-sha: ${{ inputs.base_sha }}
+
   trajectory-eval:
+    # Held (dependabot / release promotion), draft and un-admitted pull requests never reach this job: ci.yml's `fan-out` dispatches only what its `changes` job marked ready (#20825).
     runs-on: ubuntu-latest
     # NON-BLOCKING: report drift without gating the merge (GH#10546).
     continue-on-error: true
@@ -61,12 +101,11 @@ jobs:
             requirements*.txt
             autobot-backend/requirements*.txt
 
+      - name: Install CI requirements
+        uses: ./.github/actions/install-ci-requirements
+
       - name: Install backend dependencies
         run: |
-          python -m pip install --upgrade pip setuptools wheel
-          # #11062: drop `|| true` so a genuine install crash surfaces (red step);
-          # the step's continue-on-error keeps the eval non-blocking regardless.
-          python -m pip install -r requirements-ci.txt --prefer-binary
           python -m pip install pytest pytest-asyncio --prefer-binary
 
       - name: Run harness unit tests
@@ -97,7 +136,7 @@ jobs:
 
       - name: Upload eval report
         if: always()
-        uses: actions/upload-artifact@v7.0.1
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: trajectory-eval-report
           path: |

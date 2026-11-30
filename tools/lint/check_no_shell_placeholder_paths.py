@@ -62,7 +62,18 @@ import pathlib
 import sys
 from dataclasses import dataclass
 
-# Plain stdlib logging, deliberately (#1082). This runs as a bare script inside a
+# #13842: sibling-directory insert, so this resolves whether the checker
+# runs as a script (`python3 tools/lint/<name>.py`, which CI does) or is
+# imported as a module. A `tools.lint.` path works only in the second
+# case and fails the first with ModuleNotFoundError.
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+# The repo root too, so the shared docstring helper resolves when run as a script (#22586).
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent.parent))
+
+from _scan_helpers import configure_logging  # noqa: E402
+from _scan_helpers import project_root as repo_root  # noqa: E402
+from repo_tests._docstring_restatement import docstring_node_ids  # noqa: E402
+
 # lint job, and `autobot_shared.logging_manager` would drag config loading into
 # that path. Same trade as `tools/lint/check_undefined_names.py`.
 logger = logging.getLogger(__name__)
@@ -148,37 +159,10 @@ EXEMPTIONS: tuple[Exemption, ...] = (
 )
 
 
-def repo_root() -> pathlib.Path:
-    """Repo root, derived from this file's location (``tools/lint/`` is two deep)."""
-    return pathlib.Path(__file__).resolve().parents[2]
-
-
 def discover_python_files(base: pathlib.Path | None = None) -> list[pathlib.Path]:
     """Every ``*.py`` in the repository that is not build output or a nested checkout."""
     base = base or repo_root()
     return sorted(p for p in base.rglob("*.py") if not (set(p.relative_to(base).parts) & SKIP_DIRS))
-
-
-def _docstring_constant_ids(tree: ast.AST) -> set[int]:
-    """Identify every ``Constant`` that is a module/class/function docstring.
-
-    Prose describing this defect is not the defect. Excluding docstrings
-    structurally rather than by allowlisting the files that hold them is what
-    keeps ``autobot_shared/paths.py`` -- whose whole docstring is about this bug --
-    out of the findings without an exemption entry that could go stale.
-    """
-    holders = (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
-    ids: set[int] = set()
-    for node in ast.walk(tree):
-        if not isinstance(node, holders):
-            continue
-        body = getattr(node, "body", None)
-        if not body:
-            continue
-        first = body[0]
-        if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
-            ids.add(id(first.value))
-    return ids
 
 
 def _joinedstr_sites(tree: ast.AST) -> list[tuple[int, str]]:
@@ -221,7 +205,7 @@ def placeholder_sites(path: pathlib.Path) -> list[tuple[int, str]]:
             that skips what it cannot read reports a clean zero for it.
     """
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    docstrings = _docstring_constant_ids(tree)
+    docstrings = docstring_node_ids(tree)
     found = set()
     for node in ast.walk(tree):
         if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
@@ -282,7 +266,9 @@ def _format_findings(findings: dict[str, list[tuple[int, str]]]) -> str:
     return "\n".join(lines)
 
 
-def check_paths(paths: list[pathlib.Path], base: pathlib.Path) -> tuple[dict[str, list[tuple[int, str]]], list[str]]:
+def scan_python_for_shell_placeholders(
+    paths: list[pathlib.Path], base: pathlib.Path
+) -> tuple[dict[str, list[tuple[int, str]]], list[str]]:
     """Scan *paths*, skipping exempt files. Returns (findings by path, parse problems)."""
     exempt = {e.path for e in EXEMPTIONS}
     findings: dict[str, list[tuple[int, str]]] = {}
@@ -318,7 +304,7 @@ def audit(base: pathlib.Path | None = None) -> tuple[int, list[str]]:
 
     problems.extend(exemption_problems(base))
 
-    findings, parse_problems = check_paths(files, base)
+    findings, parse_problems = scan_python_for_shell_placeholders(files, base)
     problems.extend(parse_problems)
     if findings:
         total = sum(len(v) for v in findings.values())
@@ -336,21 +322,8 @@ def audit(base: pathlib.Path | None = None) -> tuple[int, list[str]]:
     return len(files), problems
 
 
-def configure_logging() -> None:
-    """Attach a stderr handler so findings actually reach the developer.
-
-    Run as a bare script the module logger has no handler, and logging's
-    last-resort path drops anything below WARNING.
-    """
-    if not logger.handlers:
-        handler = logging.StreamHandler(sys.stderr)
-        handler.setFormatter(logging.Formatter("%(message)s"))
-        logger.addHandler(handler)
-    logger.setLevel(logging.INFO)
-
-
 def main(argv: list[str]) -> int:
-    configure_logging()
+    configure_logging(logger)
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
         "--audit",
@@ -366,7 +339,9 @@ def main(argv: list[str]) -> int:
         scope = f"{reached} Python file(s)"
     elif args.paths:
         selected = [pathlib.Path(p) if pathlib.Path(p).is_absolute() else base / p for p in args.paths]
-        findings, problems = check_paths([p for p in selected if p.suffix == ".py" and p.is_file()], base)
+        findings, problems = scan_python_for_shell_placeholders(
+            [p for p in selected if p.suffix == ".py" and p.is_file()], base
+        )
         if findings:
             problems.append(
                 "unexpanded shell placeholder(s) in the given files:\n"

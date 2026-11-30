@@ -10,18 +10,31 @@ store, retrieve, update, delete, and vectorization.
 """
 
 import asyncio
-import hashlib
 import json
 import os
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Dict, List
 
+from autobot_shared.content_digest import fact_dedup_key
+from autobot_shared.env_utils import env_float, env_int
+from autobot_shared.fact_key_families import FACT_ORIGIN_SESSION_PREFIX, reserved_fact_id_error
 from autobot_shared.logging_manager import get_logger
+from knowledge.category_quarantine import sync_fact_quarantine, unindex_deleted_fact
+from knowledge.embedding_space_binding import current_space
+from knowledge.fact_aggregate import invalidates_fact_rows
 from knowledge.fact_projection import FactProjectionMixin
+from knowledge.fact_redis_codec import (  # noqa: F401 -- names stay patchable here
+    _apply_usage_fields,
+    _decode_redis_hash,
+)
 from knowledge.fact_sharing import FactSharingMixin
-from knowledge.ingest_sanitize import redact_url_metadata_fields, sanitize_fact_content
+from knowledge.fact_stream import collect_facts, stream_facts
+from knowledge.ingest_sanitize import guard_update, sanitize_fact_content, sanitize_update_metadata
+from knowledge.long_fact_embedding import embed_in_windows, window_metadata, with_window_metadata
 from knowledge.ownership_index import index_ownership, ownership_changed, reindex_ownership
+from knowledge.quarantine import QuarantineAuditFailed, apply_quarantine, require_audit_actor, without_quarantine
+from knowledge.write_scope import guard_caller_metadata
 
 if TYPE_CHECKING:
     import aioredis
@@ -165,12 +178,13 @@ def get_npu_warmup_status() -> Dict[str, Any]:
     }
 
 
-async def _generate_embedding_with_npu_fallback(text: str, max_attempts: int = 1) -> List[float]:
+async def _generate_embedding_with_npu_fallback(
+    text: str, max_attempts: int = 1, model_name: str | None = None
+) -> List[float]:
     """Generate a single embedding via the canonical NPU-fallback path.
 
-    Issue #5105: Thin shim — delegates to
-    ``services.npu_client.generate_embedding_with_fallback`` which is the
-    single source of truth for NPU-first / Ollama-fallback embedding
+    Issue #5105: Thin shim — delegates to ``services.npu_client.generate_embedding_with_fallback``,
+    the single source of truth for NPU-first / Ollama-fallback embedding
     generation. Prometheus counter
     ``autobot_embedding_generated_total{backend, status}`` is emitted by
     the canonical helper.
@@ -190,7 +204,8 @@ async def _generate_embedding_with_npu_fallback(text: str, max_attempts: int = 1
     """
     from services.npu_client import generate_embedding_with_fallback
 
-    embedding = await generate_embedding_with_fallback(text, max_attempts=max_attempts)
+    # #19379: callers pass the model of the space the KB is bound to; None means the active model.
+    embedding = await generate_embedding_with_fallback(text, model_name=model_name, max_attempts=max_attempts)
     return embedding or []
 
 
@@ -266,44 +281,20 @@ _ACCESS_BUMP_LUA = (
 )
 
 
-def _env_int(name: str, default: int) -> int:
-    """Parse an int env var, never raising at import — bad values fall back."""
-    raw = os.environ.get(name)
-    if raw is None:
-        return default
-    try:
-        return int(raw)
-    except (TypeError, ValueError):
-        logger.warning("Invalid %s=%r — using default %s", name, raw, default)
-        return default
-
-
-def _env_float_safe(name: str, default: float) -> float:
-    raw = os.environ.get(name)
-    if raw is None:
-        return default
-    try:
-        val = float(raw)
-    except (TypeError, ValueError):
-        logger.warning("Invalid %s=%r — using default %s", name, raw, default)
-        return default
-    return val if val == val else default  # reject NaN
-
-
 # A3 (#12554): fact-lane consolidation thresholds. Conservative by design — see consolidate_facts for the full no-
 # data-loss reasoning. A fact is prunable only if it is UNPROTECTED, low-quality, never recalled since instrumentation
 # began (access_count == 0, A1 #12552), created AFTER the instrumentation epoch (so a 0 count is meaningful, not
 # "predates A1"), and aged past the floor.
-_FACTS_PRUNE_QUALITY_FLOOR: float = _env_float_safe("AUTOBOT_FACTS_PRUNE_QUALITY_FLOOR", 0.1)
-_FACTS_PRUNE_MAX_AGE_DAYS: int = _env_int("AUTOBOT_FACTS_PRUNE_MAX_AGE_DAYS", 180)
-_FACTS_PRUNE_SCAN_LIMIT: int = _env_int("AUTOBOT_FACTS_PRUNE_SCAN_LIMIT", 5000)
+_FACTS_PRUNE_QUALITY_FLOOR: float = env_float("AUTOBOT_FACTS_PRUNE_QUALITY_FLOOR", 0.1, reject_nan=True)
+_FACTS_PRUNE_MAX_AGE_DAYS: int = env_int("AUTOBOT_FACTS_PRUNE_MAX_AGE_DAYS", 180)
+_FACTS_PRUNE_SCAN_LIMIT: int = env_int("AUTOBOT_FACTS_PRUNE_SCAN_LIMIT", 5000)
 # Instrumentation epoch: ISO date A1 access-tracking began for THIS deployment.
 # Facts created before it have unknown recall history → never pruned. UNSET =
 # feature inert (no candidates) so an un-configured deploy can never mass-delete.
 _FACTS_PRUNE_EPOCH: str = os.environ.get("AUTOBOT_FACTS_PRUNE_EPOCH", "").strip()
 # Circuit breaker: if a single run would prune more than this many facts, refuse
 # and log loudly — a healthy decay pass sheds a trickle, not thousands.
-_FACTS_PRUNE_MAX_PER_RUN: int = _env_int("AUTOBOT_FACTS_PRUNE_MAX_PER_RUN", 100)
+_FACTS_PRUNE_MAX_PER_RUN: int = env_int("AUTOBOT_FACTS_PRUNE_MAX_PER_RUN", 100)
 
 
 def _fact_is_protected(metadata: Dict[str, Any]) -> bool:
@@ -334,50 +325,6 @@ def _parse_iso(value: Any) -> datetime | None:
     except (ValueError, TypeError):
         return None
     return ts.replace(tzinfo=timezone.utc) if ts.tzinfo is None else ts
-
-
-def _apply_usage_fields(decoded: Dict[str, Any], metadata: Dict[str, Any]) -> None:
-    """Surface authoritative usage counters from the Redis hash into metadata.
-
-    A1 (#12552): ``access_count`` / ``last_accessed`` live as top-level hash
-    fields (so ``HINCRBY`` stays atomic and the metadata JSON blob is never
-    rewritten on access). They are the single source of truth; on read we copy
-    them into the returned metadata dict, defaulting to 0 / "" when absent so
-    every fact — old or new — exposes the keys.
-    """
-    try:
-        metadata["access_count"] = int(decoded.get("access_count") or 0)
-    except (TypeError, ValueError):
-        metadata["access_count"] = 0
-    metadata["last_accessed"] = decoded.get("last_accessed") or ""
-
-
-def _decode_redis_hash(fact_data: Dict[bytes, bytes]) -> Dict[str, Any]:
-    """Decode Redis hash bytes to strings and parse metadata (Issue #315: extracted).
-
-    Args:
-        fact_data: Raw Redis hash data with bytes keys/values
-
-    Returns:
-        Decoded dict with parsed metadata
-    """
-    decoded = {}
-    for key, value in fact_data.items():
-        k = key.decode("utf-8") if isinstance(key, bytes) else key
-        v = value.decode("utf-8") if isinstance(value, bytes) else value
-        decoded[k] = v
-
-    # Parse metadata JSON if present
-    if "metadata" in decoded:
-        try:
-            raw = decoded["metadata"]
-            decoded["_parsed_metadata"] = raw if isinstance(raw, dict) else json.loads(raw)
-        except (json.JSONDecodeError, TypeError):
-            decoded["_parsed_metadata"] = {}
-    else:
-        decoded["_parsed_metadata"] = {}
-
-    return decoded
 
 
 # ===== PROVENANCE HELPERS (Issue #1252) =====
@@ -442,7 +389,7 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
         """Schedule a background BM25 corpus-stats recompute (#2033).
 
         Called after fact mutations so IDF values stay current.
-        Uses ``asyncio.create_task`` to avoid blocking the caller.
+        Doesn't block the caller, and writes in quick succession share one (#19726).
         Callers performing bulk mutations should skip per-item calls
         and invoke this once after the batch completes (#2079).
         """
@@ -450,8 +397,7 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
         if not hasattr(self, "_get_keyword_searcher"):
             return
         try:
-            searcher = self._get_keyword_searcher()
-            asyncio.create_task(searcher.recompute_corpus_stats())
+            self._get_keyword_searcher().request_refresh()
         except Exception as exc:
             logger.warning("BM25 stats refresh scheduling failed: %s", exc)
 
@@ -475,12 +421,14 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
         if not self.vector_store:
             return None
         try:
-            embedding = await _generate_embedding_with_npu_fallback(content)
-            chroma_collection = self.vector_store._collection
+            space = await current_space(self)  # #19379: one model and its store for this check
+            embedding = await embed_in_windows(_generate_embedding_with_npu_fallback, content, model_name=space.model)
+            chroma_collection = space.vector_store._collection
             results = await asyncio.to_thread(
                 chroma_collection.query,
                 query_embeddings=[embedding],
                 n_results=3,
+                where=without_quarantine(),  # a quarantined fact is not a duplicate, and its id is not returned
                 include=["metadatas", "distances"],
             )
             ids = (results.get("ids") or [[]])[0]
@@ -600,7 +548,7 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
 
         # Store content hash for deduplication
         hash_source = hash_content if hash_content is not None else content
-        content_hash = hashlib.sha256(hash_source.encode("utf-8")).hexdigest()[:16]
+        content_hash = fact_dedup_key(hash_source)
         await asyncio.to_thread(self.redis_client.set, "content_hash:%s" % content_hash, fact_id)
 
         # Store unique_key mapping if provided
@@ -689,7 +637,7 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
 
     async def _vectorize_fact_in_chromadb(
         self, fact_id: str, content: str, metadata: Dict[str, Any], max_attempts: int = 1
-    ) -> None:
+    ) -> bool:
         """
         Vectorize and store fact in ChromaDB vector store.
 
@@ -697,51 +645,54 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
         Issue #165: Uses NPU worker for hardware-accelerated embedding generation.
 
         Args:
-            fact_id: Fact identifier
-            content: Fact content text
-            metadata: Fact metadata dict
             max_attempts: Embedding attempts before giving up. Issue #12312: defaults
                 to 1 (fast-fail) for inline user-facing creates; the on-demand /
                 reconcile path (``vectorize_existing_fact``) passes a higher count.
         """
         if not self.vector_store:
-            return
+            return False
 
         # Import sanitization utility
         from knowledge.utils import sanitize_metadata_for_chromadb as _sanitize_metadata_for_chromadb
 
         # Sanitize metadata for ChromaDB
-        sanitized_metadata = _sanitize_metadata_for_chromadb(metadata)
+        sanitized_metadata = _sanitize_metadata_for_chromadb({**metadata, **window_metadata(content)})
 
-        # Issue #165: Generate embedding using NPU worker with fallback
-        # ChromaVectorStore.add() expects nodes with embeddings already set
-        embedding = await _generate_embedding_with_npu_fallback(content, max_attempts=max_attempts)
+        # Issue #165: NPU worker with fallback. #19379: the bound space's model, written to its store.
+        space = await current_space(self)
+        embedding = await embed_in_windows(
+            _generate_embedding_with_npu_fallback, content, max_attempts=max_attempts, model_name=space.model
+        )
 
         # Issue #12312: an empty embedding means generation failed upstream (backend blip, timeout). Do NOT
         # silently drop the vector and log success — record a queryable, retriable failure so the background
         # reconciler backfills it once the backend recovers.
         if not embedding:
             await self._record_failed_vectorization(fact_id, "embedding generation returned an empty result")
-            return
+            return False
 
-        # Issue #8391: Route through VectorWriteBuffer when available (LSM-style batching).
-        # Falls back to direct LlamaIndex add() when buffer is not yet started.
-        write_buffer = getattr(self, "_write_buffer", None)
-        if write_buffer is not None:
-            # Issue #12312: honour the write buffer's drop signal so the empty-embedding
-            # contract self-enforces even if the guard above ever moves.
-            if not await write_buffer.write(fact_id, embedding, content, sanitized_metadata):
-                await self._record_failed_vectorization(fact_id, "write buffer rejected the embedding")
-                return
-        else:
-            from llama_index.core import Document
-
-            doc = Document(text=content, doc_id=fact_id, metadata=sanitized_metadata)
-            doc.embedding = embedding
-            await asyncio.to_thread(self.vector_store.add, [doc])
-
+        if not await self._write_vector(space, fact_id, embedding, content, sanitized_metadata, ""):
+            return False
         await self._mark_vectorization_succeeded(fact_id)
         logger.info("Vectorized fact %s in ChromaDB", fact_id)
+        return True
+
+    async def _write_vector(self, space, fact_id, embedding, content, metadata, context: str) -> bool:
+        """Into *space*, buffered while its buffer runs (#8391, #8405); False + recorded when refused (#12312)."""
+        buffer = space.write_buffer
+        if buffer is not None and buffer.stopped is not True:
+            if await buffer.write(fact_id, embedding, content, metadata):
+                return True
+            if buffer.stopped is not True:
+                await self._record_failed_vectorization(fact_id, f"write buffer rejected the embedding{context}")
+                return False
+        # Stopped by a rebind mid-operation (#19379): the vector belongs to this snapshot's store.
+        from llama_index.core import Document
+
+        doc = Document(text=content, doc_id=fact_id, metadata=metadata)
+        doc.embedding = embedding
+        await asyncio.to_thread(space.vector_store.add, [doc])
+        return True
 
     def _prepare_fact_metadata(
         self, fact_id: str, metadata: Dict[str, Any] | None, content: str = ""
@@ -804,19 +755,17 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
         # original may carry a credential this call just redacted out.
         return {"status": "success", "fact_id": fact_id, "action": "created", "content": content}
 
+    @invalidates_fact_rows
     async def store_fact(self, content: str, metadata: Dict[str, Any] = None, fact_id: str = None) -> Dict[str, Any]:
         """Store a new fact in Redis and vectorize it (Issue #398: refactored)."""
         self.ensure_initialized()
-        # #13708 round 4: the dedup content-hash must key on what the caller SUBMITTED,
-        # not the redacted text -- redact_content masks every credential to the same
-        # fixed placeholder, so two DIFFERENT secrets ("token: A", "token: B") redact
-        # to identical text and would otherwise collide, silently dropping the second,
-        # genuinely different fact as a "duplicate" of the first (#17005's own risk,
-        # reintroduced from the write side once redaction moved ahead of this check).
-        # Storage and embedding still use the redacted `content` below -- only the
-        # dedup hash keys off the raw original, kept just long enough to pass through.
+        if error := reserved_fact_id_error(fact_id):  # #17530: the only rejected ids; other colon ids are valid
+            return error
+        # #13708: the dedup hash keys on what the caller SUBMITTED, not the redacted text (redaction masks every
+        # credential to one placeholder, so two different secrets would collide). Storage and embedding use the
+        # redacted `content`.
         raw_content = content
-        content, metadata = sanitize_fact_content(content, metadata)  # #16770: the KB write chokepoint
+        content, metadata = sanitize_fact_content(content, guard_caller_metadata(metadata))  # #16770
 
         if not content or not content.strip():
             return {"status": "error", "message": "Empty content, or nothing left after injection sanitizing"}
@@ -873,9 +822,11 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
             # transient embedding failures with backoff here where latency is hidden.
             from services.npu_client import EMBEDDING_MAX_ATTEMPTS
 
-            await self._vectorize_fact_in_chromadb(
+            # #20007: a failed embedding is recorded, not raised; reporting success would mark it done.
+            if not await self._vectorize_fact_in_chromadb(
                 fact_id, fact_info["content"], fact_info["metadata"], max_attempts=EMBEDDING_MAX_ATTEMPTS
-            )
+            ):
+                return {"status": "error", "message": "Fact could not be vectorized"}
 
             logger.info("Vectorized existing fact %s", fact_id)
             return {
@@ -998,7 +949,7 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
             return None
 
         # Extract fact_id from key
-        fact_id = key.split(":")[-1] if isinstance(key, str) else key.decode("utf-8").split(":")[-1]
+        fact_id = key.split(":", 1)[-1] if isinstance(key, str) else key.decode("utf-8").split(":", 1)[-1]
 
         # Decode data using helper
         decoded = _decode_redis_hash(fact_data)
@@ -1021,47 +972,36 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
         limit: int | None = None,
         offset: int = 0,
         collection: str | None = None,
+        include_quarantined: bool = False,
+        audit_actor: str | None = None,
     ) -> List[Dict[str, Any]]:
         """
         Retrieve facts from Redis with optional pagination and filtering.
+
+        Research-quarantined facts are excluded unless ``include_quarantined=True``, which needs
+        ``audit_actor`` and writes one audit entry (who, count, ids) -- #19163.
 
         Args:
             limit: Maximum number of facts to retrieve (None = all)
             offset: Number of facts to skip
             collection: Filter by collection name (None = all collections)
+            include_quarantined: The only way to receive quarantined facts (audited)
+            audit_actor: Who is reading, required with ``include_quarantined``
 
         Returns:
             List of fact dictionaries with content and metadata
         """
+        require_audit_actor(include_quarantined, audit_actor)
         self.ensure_initialized()
 
         try:
-            # Get all fact keys using async scanner
-            fact_keys = await self._scan_redis_keys_async("fact:*")
+            stream = stream_facts(self.redis(), self._process_fact_data, collection, include_quarantined)
+            facts = await collect_facts(stream, offset, limit)
 
-            if not fact_keys:
-                return []
+            return await apply_quarantine(facts, include_quarantined, audit_actor)
 
-            # Apply offset and limit
-            if offset > 0:
-                fact_keys = fact_keys[offset:]
-            if limit is not None:
-                fact_keys = fact_keys[:limit]
-
-            # Batch fetch facts
-            facts = []
-            pipeline = self.redis().pipeline()
-            for key in fact_keys:
-                pipeline.hgetall(key)
-            facts_data = await pipeline.execute()
-
-            for key, fact_data in zip(fact_keys, facts_data):
-                fact = self._process_fact_data(key, fact_data, collection)
-                if fact:
-                    facts.append(fact)
-
-            return facts
-
+        except QuarantineAuditFailed:
+            raise  # fail closed: an unaudited privileged read is refused, not turned into []
         except Exception as e:
             logger.error("Error retrieving all facts: %s", e)
             return []
@@ -1083,12 +1023,11 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
         """
         from knowledge.utils import sanitize_metadata_for_chromadb as _sanitize
 
-        sanitized_metadata = _sanitize(current_metadata)
+        sanitized_metadata = _sanitize(with_window_metadata(current_metadata, content))  # #20076
         sanitized_metadata["fact_id"] = fact_id
-        await asyncio.to_thread(self.vector_store.delete, fact_id)
-
-        # Issue #165: Generate embedding using NPU worker with fallback
-        embedding = await _generate_embedding_with_npu_fallback(content)
+        space = await current_space(self)  # #19379: one model and its store for the re-vectorize
+        await asyncio.to_thread(space.vector_store.delete, fact_id)
+        embedding = await embed_in_windows(_generate_embedding_with_npu_fallback, content, model_name=space.model)
 
         # Issue #12312: The stale vector was already deleted above; if embedding
         # generation failed the fact is now unvectorized. Record a queryable,
@@ -1099,19 +1038,8 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
             )
             return
 
-        # Issue #8405: Route through VectorWriteBuffer when available, like _vectorize_fact_in_chromadb.
-        write_buffer = getattr(self, "_write_buffer", None)
-        if write_buffer is not None:
-            # Issue #12312: honour the write buffer's drop signal (self-enforcing contract).
-            if not await write_buffer.write(fact_id, embedding, content, sanitized_metadata):
-                await self._record_failed_vectorization(fact_id, "write buffer rejected the embedding (re-vectorize)")
-                return
-        else:
-            from llama_index.core import Document
-
-            doc = Document(text=content, doc_id=fact_id, metadata=sanitized_metadata)
-            doc.embedding = embedding
-            await asyncio.to_thread(self.vector_store.add, [doc])
+        if not await self._write_vector(space, fact_id, embedding, content, sanitized_metadata, " (re-vectorize)"):
+            return
         await self._mark_vectorization_succeeded(fact_id)
         logger.info("Re-vectorized updated fact %s", fact_id)
 
@@ -1150,11 +1078,12 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
         design decision rather than a fix here.
         """
         if old_content:
-            old_hash = hashlib.sha256(old_content.encode("utf-8")).hexdigest()[:16]
+            old_hash = fact_dedup_key(old_content)
             await asyncio.to_thread(self.redis_client.delete, "content_hash:%s" % old_hash)
-        new_hash = hashlib.sha256(new_content.encode("utf-8")).hexdigest()[:16]
+        new_hash = fact_dedup_key(new_content)
         await asyncio.to_thread(self.redis_client.set, "content_hash:%s" % new_hash, fact_id)
 
+    @invalidates_fact_rows
     async def update_fact(self, fact_id: str, content: str = None, metadata: Dict[str, Any] = None) -> Dict[str, Any]:
         """Update an existing fact (Issue #398: refactored)."""
         self.ensure_initialized()
@@ -1165,8 +1094,7 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
             if current is None:
                 return {"status": "error", "message": "Fact not found"}
             decoded, current_metadata = current
-            previous = dict(current_metadata)  # #16663: the indexes the fact is filed under now
-
+            previous = await guard_update(self, fact_id, current_metadata)  # #16663 filed-under now; #19517
             # #13708 round 4 review (BLOCK 2): stays None for a metadata-only update, so
             # _durable_update_or_adopt/fact_store fall back to hashing the (unchanged)
             # stored content instead.
@@ -1188,10 +1116,9 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
                 # (deliberately, to keep the fact's own route -- see that call's comment),
                 # never against this caller's OWN metadata, so a URL-shaped field in it
                 # (e.g. a re-fetch updating "source") would merge in unredacted otherwise.
-                redact_url_metadata_fields(metadata)
+                metadata = sanitize_update_metadata(metadata)  # #19517: also drops caller-set ownership
                 current_metadata.update(metadata)
             current_metadata["updated_at"] = datetime.now(tz=timezone.utc).isoformat()
-
             # #15663: durable row first, then projection — an update that only reached Redis is one a restart undoes.
             if not await self._durable_update_or_adopt(
                 fact_id, decoded["content"], current_metadata, hash_content=raw_new_content
@@ -1206,6 +1133,7 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
                     "timestamp": decoded.get("timestamp", ""),
                 },
             )
+            await sync_fact_quarantine(self.redis(), fact_id)  # #21957, #21990: from the stored metadata
             if ownership_changed(previous, current_metadata) and getattr(self, "ownership_manager", None):
                 await reindex_ownership(self.ownership_manager, fact_id, previous, current_metadata)
 
@@ -1235,15 +1163,12 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
             metadata: Fact metadata for unique key cleanup
         """
         if content:
-            content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()[:16]
-            await asyncio.to_thread(self.redis_client.delete, "content_hash:%s" % content_hash)
+            await asyncio.to_thread(self.redis_client.delete, "content_hash:%s" % fact_dedup_key(content))
 
-        unique_key = metadata.get("unique_key")
-        if unique_key:
+        if unique_key := metadata.get("unique_key"):
             await asyncio.to_thread(self.redis_client.delete, "unique_key:man_page:%s" % unique_key)
 
-        await asyncio.to_thread(self.redis_client.delete, "fact:origin:session:%s" % fact_id)
-
+        await asyncio.to_thread(self.redis_client.delete, "%s%s" % (FACT_ORIGIN_SESSION_PREFIX, fact_id))
         # Issue #688: Clean up ownership indexes
         if getattr(self, "ownership_manager", None):  # #16685: None when not initialised -- skip, never crash
             await self.ownership_manager.cleanup_ownership_indexes(fact_id, metadata)
@@ -1260,6 +1185,7 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
             except Exception as e:
                 logger.warning("Could not delete vector for fact %s: %s", fact_id, e)
 
+    @invalidates_fact_rows
     async def delete_fact(self, fact_id: str, *, _skip_bm25_refresh: bool = False) -> dict:
         """Delete a fact from Redis and ChromaDB. Issue #620.
 
@@ -1282,10 +1208,9 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
 
             decoded, metadata = current
             content = decoded.get("content", "")
-
-            # #15663: the row is the fact, so removing it is what makes the
-            # delete real; the projections are cleaned up after.
-            if not await self._durable_delete(fact_id):
+            # #15663: the row is the fact, so removing it is what makes the delete real; projections after.
+            removed, category_id = await self._durable_delete(fact_id)  # #21984: the category held at the DEL
+            if not removed:
                 return {"status": "error", "message": "Fact not found"}
             await self._cleanup_fact_mappings(fact_id, content, metadata)
             await self._delete_fact_from_vector_store(fact_id)
@@ -1294,6 +1219,7 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
                 self._decrement_stat("total_facts"),
                 self._decrement_stat("total_vectors"),
             )
+            await unindex_deleted_fact(self.redis(), fact_id, category_id)  # #21984: last; logs, never fails the delete
 
             if not _skip_bm25_refresh:
                 self._schedule_bm25_refresh()
@@ -1344,7 +1270,7 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
             await asyncio.to_thread(self.redis_client.sadd, "session:facts:%s" % session_id, fact_id)
 
             # Store reverse lookup (fact -> session)
-            await asyncio.to_thread(self.redis_client.set, "fact:origin:session:%s" % fact_id, session_id)
+            await asyncio.to_thread(self.redis_client.set, "%s%s" % (FACT_ORIGIN_SESSION_PREFIX, fact_id), session_id)
 
             logger.debug(
                 "Tracked session-fact relationship: session=%s, fact=%s",
@@ -1395,7 +1321,7 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
             Session ID or None if not tracked
         """
         try:
-            session_id = await asyncio.to_thread(self.redis_client.get, "fact:origin:session:%s" % fact_id)
+            session_id = await asyncio.to_thread(self.redis_client.get, "%s%s" % (FACT_ORIGIN_SESSION_PREFIX, fact_id))
 
             if session_id:
                 return session_id.decode("utf-8") if isinstance(session_id, bytes) else session_id
@@ -1771,7 +1697,7 @@ class FactsMixin(FactProjectionMixin, FactSharingMixin):
 
             # Delete reverse lookup keys for each fact
             for fact_id in fact_ids:
-                await asyncio.to_thread(self.redis_client.delete, "fact:origin:session:%s" % fact_id)
+                await asyncio.to_thread(self.redis_client.delete, "%s%s" % (FACT_ORIGIN_SESSION_PREFIX, fact_id))
 
             logger.debug("Cleaned up tracking for session %s", session_id)
 

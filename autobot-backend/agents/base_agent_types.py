@@ -17,7 +17,7 @@ should import from this module directly.
 
 import json
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Dict, List
@@ -25,7 +25,7 @@ from typing import Any, Dict, List
 from autobot_shared.status_enums import AgentStatus  # #7504 consolidation
 
 
-class DeploymentMode(Enum):
+class AgentDeploymentMode(Enum):
     """Agent deployment modes"""
 
     LOCAL = "local"
@@ -53,10 +53,13 @@ class AgentRequest:
     # inbound message's header, so a peer's request is never taken for this agent's own.
     originator: str | None = None
     chain: List[str] = field(default_factory=list)
+    # #16968: the verified user this request runs for, set only by an authenticated producer and
+    # never read from ``context`` (caller-supplied). None means no session-keyed memory is touched.
+    user_id: str | None = None
 
 
 @dataclass
-class AgentResponse:
+class StandardizedAgentResponse:
     """Standardized agent response format"""
 
     request_id: str
@@ -86,7 +89,7 @@ class AgentHealth:
 
     agent_type: str
     status: AgentStatus
-    deployment_mode: DeploymentMode
+    deployment_mode: AgentDeploymentMode
     last_heartbeat: datetime
     response_time_ms: float
     success_rate: float
@@ -138,34 +141,30 @@ def create_agent_request(
     )
 
 
+#: Fields only a trusted local producer sets (#16968, #16950). They never cross the wire in either
+#: direction: serialization omits them and deserialization drops them, so a payload cannot assert a user.
+PRODUCER_ONLY_FIELDS = frozenset({"user_id", "originator", "chain"})
+
+
 def serialize_agent_request(request: AgentRequest) -> str:
-    """Serialize agent request for transmission"""
-    return json.dumps(
-        {
-            "request_id": request.request_id,
-            "agent_type": request.agent_type,
-            "action": request.action,
-            "payload": request.payload,
-            "context": request.context,
-            "priority": request.priority,
-            "timeout": request.timeout,
-            "metadata": request.metadata,
-        }
-    )
+    """Serialize agent request for transmission (producer-only fields are omitted)."""
+    return json.dumps({f.name: getattr(request, f.name) for f in fields(request) if f.name not in PRODUCER_ONLY_FIELDS})
 
 
 def deserialize_agent_request(data: str) -> AgentRequest:
-    """Deserialize agent request from transmission"""
+    """Deserialize agent request from transmission; producer-only fields in the payload are dropped."""
     parsed = json.loads(data)
+    for name in PRODUCER_ONLY_FIELDS:
+        parsed.pop(name, None)
     return AgentRequest(**parsed)
 
 
-def serialize_agent_response(response: AgentResponse) -> str:
+def serialize_agent_response(response: StandardizedAgentResponse) -> str:
     """Serialize agent response for transmission"""
     return json.dumps(response.to_dict())
 
 
-def deserialize_agent_response(data: str) -> AgentResponse:
+def deserialize_agent_response(data: str) -> StandardizedAgentResponse:
     """Deserialize agent response from transmission"""
     parsed = json.loads(data)
-    return AgentResponse(**parsed)
+    return StandardizedAgentResponse(**parsed)

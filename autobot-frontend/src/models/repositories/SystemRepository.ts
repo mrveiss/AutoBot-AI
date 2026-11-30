@@ -17,11 +17,11 @@ import { getApiBase } from '@/config/ssot-config'
  * `idle` (lazy singleton not yet used) — neither counts toward the
  * aggregate `HealthCheckResponse.status`, which stays `ok | degraded | down`.
  */
-export type HealthStatus = 'ok' | 'degraded' | 'down'
-export type ComponentHealthStatus = HealthStatus | 'not_applicable' | 'idle'
+export type SystemHealthStatus = 'ok' | 'degraded' | 'down'
+export type ComponentHealthStatus = SystemHealthStatus | 'not_applicable' | 'idle'
 
 export interface HealthCheckResponse {
-  status: HealthStatus
+  status: SystemHealthStatus
   timestamp?: string
   initialization?: {
     status: string
@@ -100,9 +100,9 @@ export interface CommandExecutionResponse {
 /**
  * A single log record from `/api/logs/recent` (#5207 audit). The backend
  * wraps these in `{entries, count, limit, source}`; `getLogs` unwraps to a
- * flat `LogEntry[]`. Extra provider-specific keys are permitted.
+ * flat `SystemLogEntry[]`. Extra provider-specific keys are permitted.
  */
-export interface LogEntry {
+export interface SystemLogEntry {
   timestamp?: string
   level?: string
   message?: string
@@ -121,18 +121,6 @@ export interface SecurityAssessment {
   id?: string
   status?: string
   timestamp?: string
-  [key: string]: unknown
-}
-
-/**
- * Metadata for a stored backup from `/api/system/backup/*` (aspirational —
- * these endpoints are not yet implemented on the backend, see #552).
- */
-export interface BackupInfo {
-  id?: string
-  name?: string
-  created_at?: string
-  size?: number
   [key: string]: unknown
 }
 
@@ -251,19 +239,6 @@ export class SystemRepository extends ApiRepository {
   }
 
   // System control
-  // Issue #552: These control endpoints don't exist in backend yet - keeping paths for future implementation
-  async restartBackend(): Promise<unknown> {
-    // Note: Backend doesn't have /api/system/restart - this is aspirational
-    const response = await this.post(`${getApiBase()}/system/restart`)
-    return response.data
-  }
-
-  async shutdownSystem(): Promise<unknown> {
-    // Note: Backend doesn't have /api/system/shutdown - this is aspirational
-    const response = await this.post(`${getApiBase()}/system/shutdown`)
-    return response.data
-  }
-
   async reloadConfiguration(): Promise<unknown> {
     // Issue #552: Backend uses /api/system/reload_config
     const response = await this.post(`${getApiBase()}/system/reload_config`)
@@ -290,7 +265,7 @@ export class SystemRepository extends ApiRepository {
 
   // Logs management
   // Issue #552: Backend uses /api/logs/* not /api/system/logs
-  async getLogs(level?: string, limit?: number): Promise<LogEntry[]> {
+  async getLogs(level?: string, limit?: number): Promise<SystemLogEntry[]> {
     const params = new URLSearchParams()
     if (level) params.append('level', level)
     if (limit) params.append('limit', limit.toString())
@@ -300,7 +275,7 @@ export class SystemRepository extends ApiRepository {
     // Previously cast the whole envelope to `any[]`, so `.map()`/`.filter()`
     // at call sites failed silently. (#5207 audit)
     const response = await this.get<{
-      entries?: LogEntry[]
+      entries?: SystemLogEntry[]
       count?: number
       limit?: number
       source?: string
@@ -329,30 +304,8 @@ export class SystemRepository extends ApiRepository {
   }
 
   async getResourceUsage(): Promise<unknown> {
-    // Issue #552: Backend uses /api/service-monitor/resources
-    const response = await this.get(`${getApiBase()}/service-monitor/resources`)
-    return response.data
-  }
-
-  // Backup and restore
-  // Issue #552: These backup endpoints don't exist in backend yet - keeping paths for future implementation
-  async createBackup(): Promise<unknown> {
-    const response = await this.post(`${getApiBase()}/system/backup/create`)
-    return response.data
-  }
-
-  async listBackups(): Promise<BackupInfo[]> {
-    const response = await this.get<BackupInfo[]>(`${getApiBase()}/system/backup/list`)
-    return (response.data ?? []) as BackupInfo[]
-  }
-
-  async restoreBackup(backupId: string): Promise<unknown> {
-    const response = await this.post(`${getApiBase()}/system/backup/restore/${backupId}`)
-    return response.data
-  }
-
-  async deleteBackup(backupId: string): Promise<unknown> {
-    const response = await this.delete(`${getApiBase()}/system/backup/${backupId}`)
+    // #18730: served by monitoring.py get_hardware_system_status (CPU, memory, disk)
+    const response = await this.get(`${getApiBase()}/monitoring/hardware/system`)
     return response.data
   }
 

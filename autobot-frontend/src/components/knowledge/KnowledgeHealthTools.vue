@@ -30,6 +30,11 @@
       <SystemKnowledgeManager />
     </div>
 
+    <!-- Embedding model switch (#22461): its start and cancel routes are admin-only -->
+    <div v-if="userStore.isAdmin" class="tools-section">
+      <EmbeddingSwitchManager />
+    </div>
+
     <!-- Failed Vectorizations Manager -->
     <div class="tools-section">
       <FailedVectorizationsManager />
@@ -100,6 +105,8 @@ import SessionOrphanManager from '@/components/knowledge/SessionOrphanManager.vu
 import CleanupStatistics from '@/components/knowledge/CleanupStatistics.vue'
 import BackupManager from '@/components/knowledge/BackupManager.vue'
 import SystemKnowledgeManager from '@/components/knowledge/SystemKnowledgeManager.vue'
+import EmbeddingSwitchManager from '@/components/knowledge/EmbeddingSwitchManager.vue'
+import { useUserStore } from '@/stores/useUserStore'
 import FailedVectorizationsManager from '@/components/knowledge/FailedVectorizationsManager.vue'
 import ManPageManager from '@/components/manpage/ManPageManager.vue'
 import { createLogger } from '@/utils/debugUtils'
@@ -116,6 +123,7 @@ const { t } = useI18n()
 const { confirm } = useConfirmDialog()
 const { message: noticeMessage, show: showNotice } = useTransientError()
 const store = useKnowledgeStore()
+const userStore = useUserStore()
 
 interface KnowledgeController {
   cleanupKnowledgeBase: () => Promise<void>
@@ -144,7 +152,7 @@ const isClearing = ref(false)
 interface ClearAllResponse {
   status?: string
   message?: string
-  items_removed?: number
+  approval_id?: string
 }
 
 const refreshStats = async () => {
@@ -201,9 +209,10 @@ const clearAllKnowledge = async () => {
   isClearing.value = true
   try {
     const response = await ApiClient.post<ClearAllResponse>(`${getApiBase()}/knowledge_base/clear_all`, {})
-    if (response.status === 'success') {
-      await store.refreshStats()
-      logger.info(`Cleared knowledge base: ${response.items_removed ?? 0} entries removed`)
+    // #21048: the route only proposes the wipe; nothing is removed until an admin approves it
+    if (response.approval_id) {
+      showNotice(t('knowledge.advanced.clearRequested'))
+      logger.info(`Knowledge wipe requested, awaiting approval ${response.approval_id}`)
     } else {
       throw new Error(response.message || 'Failed to clear knowledge base')
     }

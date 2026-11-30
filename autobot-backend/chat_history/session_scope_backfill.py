@@ -31,6 +31,16 @@ renamed, or moved.
 Not auto-run: nothing here executes on import, there is no scheduled or Celery
 hook, and the CLI defaults to a dry run. Writing requires ``--apply``.
 
+#21997 (owner decision): no chat is re-tagged automatically. Untagged chats, these legacy CEO chats included, are
+listed as Unassigned and a person assigns each to a company through ``POST /chat/sessions/{id}/company``, which
+leaves an audit record.
+
+#16905 (owner decision 2026-11-23): this module is the PROPOSER. :func:`plan_dry_run` is called only by
+``services/chat_company_proposals.py``, which files each ``taggable`` entry in the approval queue (#17038); a person
+approves it and ``services/chat_company_assignment_action.py`` writes it through the same audited assign path as
+the route. Nothing here writes on that path. The CLI's ``--apply`` is a manual operator tool that writes no audit
+record, so approving a proposal is the supported path.
+
 Usage::
 
     python -m chat_history.session_scope_backfill              # dry run, writes nothing
@@ -49,7 +59,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Set
 
-from autobot_shared.logging_manager import get_logger
+from autobot_shared.logging_manager import get_logger, setup_logging
+from utils.validators import validate_uuid
 
 logger = get_logger(__name__)
 
@@ -62,8 +73,6 @@ _AGENT_TITLE = re.compile(
     r"^(?P<role>[^\W\d_][\w .\-]*)\s+·\s+(?P<company_id>[0-9a-fA-F-]{8,})$",
     re.UNICODE,
 )
-
-_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 
 
 @dataclass
@@ -120,7 +129,12 @@ def classify(session: Dict[str, Any], known_company_ids: Set[str]) -> Candidate:
         return candidate
 
     parsed = match.group("company_id").lower()
-    if not _UUID.match(parsed):
+    # #18093: was a local `_UUID` identical to the canonical pattern but spelled with
+    # `re.I` instead of lowering first. The value is already lowered here, so the two
+    # agreed -- which is exactly how a copy survives until it quietly stops agreeing.
+    try:
+        validate_uuid(parsed)
+    except ValueError:
         candidate.reason = "the id in the title is not a company id"
         return candidate
     if parsed not in known_company_ids:
@@ -220,10 +234,12 @@ def _sessions_on_disk(chat_mgr) -> int:
     return len(list(directory.glob("*_chat.json")))
 
 
-async def _main(apply_changes: bool) -> None:
-    from chat_history import ChatHistoryManager
+async def plan_dry_run(chat_mgr) -> BackfillPlan:
+    """Scan every session and classify it. Writes nothing; the one read both the CLI and the proposer use (#16905).
 
-    chat_mgr = ChatHistoryManager()
+    Raises rather than report a clean scan of nothing: a listing that failed silently, or a company list that
+    could not be read, would otherwise look like "no legacy chats".
+    """
     sessions = await chat_mgr.list_sessions()
 
     on_disk = _sessions_on_disk(chat_mgr)
@@ -241,7 +257,14 @@ async def _main(apply_changes: bool) -> None:
             f"company: {exc}. Nothing was written."
         ) from exc
 
-    plan = build_plan(sessions, known)
+    return build_plan(sessions, known)
+
+
+async def _main(apply_changes: bool) -> None:
+    from chat_history import ChatHistoryManager
+
+    chat_mgr = ChatHistoryManager()
+    plan = await plan_dry_run(chat_mgr)
 
     # Reported through the logger, not print(), matching
     # `session_reply_backfill` and `workflow_redis_backfill` — the two existing
@@ -267,4 +290,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    setup_logging()  # script startup: file logging on (#20894)
     main()

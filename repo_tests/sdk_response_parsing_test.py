@@ -54,6 +54,7 @@ from knowledge.schemas.entries import KnowledgeEntry as BackendKnowledgeEntry
 from knowledge.schemas.ingestion import AddTextResponse
 from knowledge.schemas.operations import KnowledgeStatsResponse
 from knowledge.schemas.search import KnowledgeSearchResponse
+from tools.lint import _parse_cache as parse_cache
 
 _REPO = repo_root()
 _BACKEND = _REPO / "autobot-backend"
@@ -91,7 +92,7 @@ def _returned_dict_keys(source_file: Path, function: str) -> frozenset[str]:
     ``name = {...}`` followed by ``return name`` (``_build_message_dict``, which then
     adds two keys conditionally -- hence the subset assertion at that call site).
     """
-    tree = ast.parse(source_file.read_text(encoding="utf-8"))
+    tree = parse_cache.parse(source_file.read_text(encoding="utf-8"))
     for node in ast.walk(tree):
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or node.name != function:
             continue
@@ -287,7 +288,7 @@ def test_knowledge_search_returns_results_and_a_total():
 
 def test_knowledge_entries_returns_rows_and_the_next_cursor():
     body = KnowledgeEntriesResponse(
-        entries=[BackendKnowledgeEntry(key="k1", title="T", content="c", category="ops", type="fact")],
+        entries=[BackendKnowledgeEntry(id="k1", title="T", content="c", category="ops", type="fact")],
         next_cursor="512",
         count=1,
         has_more=True,
@@ -298,7 +299,7 @@ def test_knowledge_entries_returns_rows_and_the_next_cursor():
     assert result.count == 1
     assert result.next_cursor == "512", "without next_cursor on the model a caller cannot page at all"
     assert result.has_more is True
-    assert result.entries[0].key == "k1"
+    assert result.entries[0].id == "k1"
     assert result.entries[0].type == "fact"
 
 

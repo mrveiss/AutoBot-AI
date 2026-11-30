@@ -15,37 +15,27 @@ name: SSOT Coverage
 
 on:
   push:
-    branches: [ release, main, develop ]
-  pull_request:
-    branches: [ release, main, develop ]
-    # #13388: SAFE — "SSOT Configuration Compliance" is not a required context.
-    # pipeline-scripts/detect-hardcoded-values.sh scans with
-    # `grep -rn --include="*.py" --include="*.ts" --include="*.vue" --include="*.sh"
-    # --include="*.yml" --include="*.yaml"` and nothing else (#14316 added the last
-    # three — shell scripts and Ansible YAML are where hardcoded accounts and
-    # paths actually live), so a pull request touching none of those six
-    # extensions cannot change the violation count this workflow reports. The
-    # script itself and this file are included because either can change the
-    # verdict.
-    paths:
-      - '**/*.py'
-      - '**/*.ts'
-      - '**/*.vue'
-      - '**/*.sh'
-      - '**/*.yml'
-      - '**/*.yaml'
-      - 'pipeline-scripts/detect-hardcoded-values.sh'
-      # #14371: the rules moved into a shared library and the known backlog into
-      # a baseline. Either one changes the verdict this workflow reports, so
-      # either one must trigger it — an entry-point-only filter would let a rule
-      # change land without the check that judges it ever running.
-      - 'scripts/lib/hardcoded-value-rules.sh'
-      - 'pipeline-scripts/hardcoded_values_baseline.txt'
-      - '.github/workflows/ssot-coverage.yml'
-
+    branches: [ release, main ]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request this run is for (set by ci.yml's fan-out; empty on a manual run)
+        required: false
+        default: ''
+        type: string
+      head_sha:
+        description: Head commit the coordinator read; the run cancels itself when the branch tip differs
+        required: false
+        default: ''
+        type: string
+      base_sha:
+        description: Merge base of the head with the pull request's base branch
+        required: false
+        default: ''
+        type: string
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.ref }}
+  cancel-in-progress: ${{ inputs.pr_number != '' }}
 
 permissions:
   contents: read
@@ -53,7 +43,30 @@ permissions:
   pull-requests: write
 
 jobs:
+  # #20825: a dispatched run validates its pins and ends CANCELLED when its head is stale. Parallel to the work on
+  # purpose: this workflow is advisory, and ci.yml's fan-out only passes values its own `changes` job validated.
+  pr-context:
+    name: pr-context
+    if: ${{ inputs.pr_number != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/actions
+          persist-credentials: false
+      - uses: ./.github/actions/pr-context
+        with:
+          pr-number: ${{ inputs.pr_number }}
+          head-sha: ${{ inputs.head_sha }}
+          base-sha: ${{ inputs.base_sha }}
+
   ssot-coverage:
+    # Held (dependabot / release promotion), draft and un-admitted pull requests never reach this job: ci.yml's `fan-out` dispatches only what its `changes` job marked ready (#20825).
     name: SSOT Configuration Compliance
     runs-on: ubuntu-latest
 
@@ -127,7 +140,7 @@ jobs:
     - name: Fail if the hardcoded-value baseline GREW (#14371)
       shell: bash
       env:
-        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        BASE_SHA: ${{ inputs.base_sha }}
         HEAD_SHA: ${{ github.sha }}
       run: |
         set -euo pipefail
@@ -140,7 +153,7 @@ jobs:
         # nowhere.
         ./pipeline-scripts/check_baseline_no_growth.sh
 
-    - name: Comment on PR with SSOT status
+    - name: Build the SSOT status comment
       # #14153: this is a nicety on top of the analysis above, not the
       # analysis itself. On a fork PR, GITHUB_TOKEN is read-only — the
       # comment call fails with 403, and without continue-on-error that
@@ -148,7 +161,7 @@ jobs:
       # found zero violations. `Set job status` below is what should decide
       # pass/fail, based on the actual violation count, not on whether a
       # comment could be posted.
-      if: github.event_name == 'pull_request'
+      if: inputs.pr_number != ''
       continue-on-error: true
       uses: actions/github-script@v9
       with:
@@ -195,32 +208,19 @@ jobs:
             body += `📖 See [SSOT_CONFIG_GUIDE.md](docs/developer/SSOT_CONFIG_GUIDE.md) for documentation.\n`;
           }
 
-          // Find existing comment
-          const { data: comments } = await github.rest.issues.listComments({
-            owner: context.repo.owner,
-            repo: context.repo.repo,
-            issue_number: context.issue.number,
-          });
+          require('fs').writeFileSync(process.env.RUNNER_TEMP + '/ssot-comment.md', body, 'utf8');
 
-          const botComment = comments.find(comment =>
-            comment.user.type === 'Bot' && comment.body.includes('SSOT Configuration Compliance')
-          );
-
-          if (botComment) {
-            await github.rest.issues.updateComment({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              comment_id: botComment.id,
-              body: body
-            });
-          } else {
-            await github.rest.issues.createComment({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: context.issue.number,
-              body: body
-            });
-          }
+    - name: Post or update the SSOT status comment
+      # #12984: the one shared upsert. It reads every page of comments, so a PR
+      # with more than 30 comments no longer collects a new report per run.
+      # Same fork-hostile caveat as the step above: continue-on-error.
+      if: inputs.pr_number != ''
+      continue-on-error: true
+      uses: ./.github/actions/upsert-pr-comment
+      with:
+        marker: '<!-- ssot-coverage -->'
+        number: ${{ inputs.pr_number }}
+        body-file: ${{ runner.temp }}/ssot-comment.md
 
     - name: Set job status
       shell: bash

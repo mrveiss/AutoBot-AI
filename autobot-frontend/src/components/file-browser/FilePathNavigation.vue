@@ -1,29 +1,40 @@
+<!-- Copyright 2025-2026 mrveiss -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 <template>
   <div class="path-navigation">
-    <!-- Breadcrumb Navigation -->
-    <div class="breadcrumb">
-      <button @click="$emit('navigate-to-path', '/')" class="breadcrumb-item" type="button">
-        <Icon name="home" /> {{ $t('fileBrowser.pathNavigation.home') }}
-      </button>
-      <span v-for="(part, index) in pathParts" :key="index" class="breadcrumb-item">
-        <Icon name="chevron-right" class="breadcrumb-separator" />
-        <button @click="$emit('navigate-to-path', getPathUpTo(index))" class="clickable" type="button">
-          {{ part }}
-        </button>
-      </span>
-    </div>
+    <!-- Breadcrumb Navigation: the kit trail (#17563); the last part is the current folder -->
+    <Breadcrumb
+      class="breadcrumb"
+      :items="crumbs"
+      :label="$t('common.breadcrumb')"
+      @select="$emit('navigate-to-path', pathForCrumb($event))"
+    >
+      <template #item="{ item, index }">
+        <Icon v-if="index === 0" name="home" /> {{ item.label }}
+      </template>
+      <template #separator><Icon name="chevron-right" /></template>
+    </Breadcrumb>
 
     <!-- Path Input -->
     <div class="path-input">
-      <input
+      <BaseInput
         v-model="pathInput"
-        @keyup.enter="$emit('navigate-to-path', pathInput)"
-        :placeholder="$t('fileBrowser.pathNavigation.pathPlaceholder')"
+        size="sm"
         class="path-field"
+        :aria-label="$t('fileBrowser.pathNavigation.pathLabel')"
+        :placeholder="$t('fileBrowser.pathNavigation.pathPlaceholder')"
+        data-testid="path-input"
+        @keyup.enter="$emit('navigate-to-path', pathInput)"
       />
-      <button @click="$emit('navigate-to-path', pathInput)" class="path-go-btn">
+      <BaseButton
+        variant="primary"
+        size="sm"
+        :aria-label="$t('fileBrowser.header.goToPath')"
+        data-testid="path-go"
+        @click="$emit('navigate-to-path', pathInput)"
+      >
         <Icon name="arrow-right" />
-      </button>
+      </BaseButton>
     </div>
   </div>
 </template>
@@ -31,6 +42,8 @@
 <script setup lang="ts">
 import Icon from '@/components/ui/Icon.vue'
 import { ref, computed, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { BaseButton, BaseInput, Breadcrumb, type BreadcrumbItem } from '@autobot/ui'
 
 interface Props {
   currentPath: string
@@ -42,6 +55,7 @@ interface Emits {
 
 const props = defineProps<Props>()
 defineEmits<Emits>()
+const { t } = useI18n()
 
 // Local state for path input
 const pathInput = ref(props.currentPath)
@@ -56,64 +70,32 @@ const pathParts = computed(() => {
   return props.currentPath.split('/').filter(part => part)
 })
 
-// Methods
-const getPathUpTo = (index: number): string => {
-  const parts = pathParts.value.slice(0, index + 1)
-  return '/' + parts.join('/')
-}
+// Home, then one crumb per path part; every crumb but the current folder navigates
+const crumbs = computed<BreadcrumbItem[]>(() => [
+  { label: t('fileBrowser.pathNavigation.home'), selectable: true },
+  ...pathParts.value.map((part) => ({ label: part, selectable: true })),
+])
+
+// Crumb 0 is home; crumb n is the path through part n
+const pathForCrumb = (index: number): string => '/' + pathParts.value.slice(0, index).join('/')
 </script>
 
 <style scoped>
-@reference "../../assets/tailwind.css";
 .path-navigation {
-  @apply flex flex-wrap items-center gap-4 flex-1 min-w-0;
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--aui-space-4);
+  min-width: 0;
 }
-
 .breadcrumb {
-  @apply flex items-center flex-wrap gap-1 flex-1 min-w-0;
+  flex: 1;
+  min-width: 0;
 }
-
-.breadcrumb-item {
-  @apply flex items-center text-sm bg-none border-none cursor-pointer hover:underline p-0;
-  color: var(--text-link);
-  font: inherit;
-}
-
-.breadcrumb-item:hover {
-  color: var(--text-link-hover);
-}
-
-.breadcrumb-item .clickable {
-  @apply cursor-pointer hover:underline bg-none border-none p-0;
-  color: var(--text-link);
-  font: inherit;
-}
-
-.breadcrumb-item .clickable:hover {
-  color: var(--text-link-hover);
-}
-
-.breadcrumb-separator {
-  @apply text-autobot-text-muted mx-1;
-}
-
 .path-input {
-  @apply flex gap-2 flex-shrink-0;
-}
-
-.path-field {
-  @apply flex-1 px-3 py-2 border border-autobot-border rounded-md focus:outline-none focus:ring-2;
-  --tw-ring-color: var(--color-primary);
-}
-
-.path-go-btn {
-  @apply px-4 py-2 rounded-md focus:outline-none focus:ring-2;
-  background: var(--color-primary);
-  color: var(--text-inverse);
-  --tw-ring-color: var(--color-primary);
-}
-
-.path-go-btn:hover {
-  filter: brightness(1.1);
+  display: flex;
+  flex-shrink: 0;
+  gap: var(--aui-space-2);
 }
 </style>

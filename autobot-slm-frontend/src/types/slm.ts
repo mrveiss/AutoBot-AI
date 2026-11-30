@@ -52,7 +52,7 @@ export type NodeRole =
   | 'vnc'
   | 'docker'
 
-export type HealthStatus = 'healthy' | 'degraded' | 'unhealthy' | 'unknown'
+export type NodeHealthStatus = 'healthy' | 'degraded' | 'unhealthy' | 'unknown'
 
 export type AuthMethod = 'password' | 'key' | 'pki'
 
@@ -73,12 +73,10 @@ export type EventType =
   | 'rollback_completed'
   | 'manual_action'
 
-export type CertificateStatus = 'valid' | 'expiring_soon' | 'expired' | 'not_issued'
-
 export type UpdateSeverity = 'low' | 'medium' | 'high' | 'critical'
 
 export interface NodeHealth {
-  status: HealthStatus
+  status: NodeHealthStatus
   cpu_percent: number
   memory_percent: number
   disk_percent: number
@@ -274,17 +272,10 @@ export type RoleInfo = components['schemas']['RoleInfo'] & {
 export type RoleListResponse = { roles: RoleInfo[] } & components['schemas']['RoleListResponse']
 
 /**
- * PKI certificate status for a node
+ * PKI certificate status for a node: the API contract's `CertificateResponse`
+ * (`not_before` / `not_after`, `status` is a plain string), not a hand-typed shape.
  */
-export interface CertificateInfo {
-  issued_at: string | null
-  expires_at: string | null
-  fingerprint: string | null
-  status: CertificateStatus
-  issuer?: string
-  subject?: string
-  serial_number?: string
-}
+export type CertificateResponse = components['schemas']['CertificateResponse']
 
 /**
  * Result of SSH connection test
@@ -351,11 +342,11 @@ export interface Backup {
   node_id: string
   service_type: string
   backup_path: string | null
-  // #13307: the API field is `status` (models/schemas.py BackupResponse). This
-  // said `state`, so every read of it was undefined: the Status column rendered
-  // blank and `v-if="backup.state === 'completed'"` meant the Restore button
-  // never appeared at all. `backup_path` is nullable until the copy succeeds.
+  // #13307: the API field is `status` (models/schemas.py BackupResponse); `state` read undefined, so the
+  // Status column was blank and Restore never appeared. `backup_path` is nullable until the copy succeeds.
   status: 'pending' | 'in_progress' | 'completed' | 'failed'
+  // #19455: the API restores only these; restoring any other type over Redis destroyed its data.
+  restorable: boolean
   size_bytes: number
   started_at: string | null
   completed_at: string | null

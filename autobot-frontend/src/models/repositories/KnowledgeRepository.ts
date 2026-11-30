@@ -8,6 +8,7 @@
  *
  * @author mrveiss
  */
+import type { components } from '@/types/generated/api'
 import { ApiRepository } from './ApiRepository'
 import type { KnowledgeDocument, SearchResult } from '@/stores/useKnowledgeStore'
 import type {
@@ -29,6 +30,16 @@ import type {
   DetailedKnowledgeStats as ApiDetailedKnowledgeStats
 } from '@/types/api-contract'
 import { getApiBase } from '@/config/ssot-config'
+import apiClient from '@/utils/ApiClient'
+import {
+  DEFAULT_FACT_CATEGORY,
+  DEFAULT_FACT_TYPE,
+  collectAllEntries,
+  factByKeyUrl,
+  factToDocument,
+  type AllEntriesResult,
+  type FactByKeyBody,
+} from './knowledgeFactMapping'
 
 // Re-export types for convenience
 export type { KnowledgeDocument, SearchResult }
@@ -191,6 +202,27 @@ export interface BackendSearchResult {
   node_id: string
 }
 
+/** A backend search hit as a SearchResult; `metadata.factType` keeps the fact's raw type (#21037). */
+function toSearchResult(result: BackendSearchResult, score: number): SearchResult {
+  const meta = result.metadata
+  return {
+    document: {
+      id: meta?.fact_id || result.node_id,
+      title: meta?.title || 'Untitled',
+      content: result.content,
+      type: meta?.type || DEFAULT_FACT_TYPE,
+      category: meta?.category || DEFAULT_FACT_CATEGORY,
+      source: meta?.source || 'Unknown',
+      tags: [],
+      createdAt: new Date(),
+      updatedAt: meta?.stored_at ? new Date(meta.stored_at) : new Date(),
+      metadata: { factType: meta?.type },
+    } as KnowledgeDocument,
+    score,
+    highlights: [result.content?.substring(0, 200) + '...' || ''],
+  }
+}
+
 /**
  * KnowledgeRepository - Consolidated Knowledge Base API Repository
  *
@@ -218,21 +250,7 @@ export class KnowledgeRepository extends ApiRepository {
     // Backend returns { results: [...], total_results: N, ... }
     // Transform results to match expected SearchResult format
     const results = response.data.results || []
-    return results.map((result: BackendSearchResult) => ({
-      document: {
-        id: result.metadata?.fact_id || result.node_id,
-        title: result.metadata?.title || 'Untitled',
-        content: result.content,
-        type: result.metadata?.type || 'document',
-        category: result.metadata?.category || 'General',
-        source: result.metadata?.source || 'Unknown',
-        tags: [],
-        createdAt: new Date(),
-        updatedAt: result.metadata?.stored_at ? new Date(result.metadata.stored_at) : new Date()
-      } as KnowledgeDocument,
-      score: result.score,
-      highlights: [result.content?.substring(0, 200) + '...' || '']
-    }))
+    return results.map(result => toSearchResult(result, result.score))
   }
 
   // RAG-enhanced search — migrated from /rag_search to /search (#10666)
@@ -414,7 +432,8 @@ export class KnowledgeRepository extends ApiRepository {
         largest_fact_size: 0,
         smallest_fact_size: 0
       },
-      rag_available: data?.rag_available ?? false
+      rag_available: data?.rag_available ?? false,
+      degraded: data?.degraded ?? false
     }
   }
 
@@ -447,8 +466,7 @@ export class KnowledgeRepository extends ApiRepository {
    * Get document by ID
    */
   async getDocument(documentId: string): Promise<KnowledgeDocument> {
-    const response = await this.get<KnowledgeDocument>(`${getApiBase()}/knowledge_base/documents/${documentId}`)
-    return response.data
+    return factToDocument(documentId, (await this.get<FactByKeyBody>(factByKeyUrl(documentId))).data)
   }
 
   /**
@@ -491,16 +509,11 @@ export class KnowledgeRepository extends ApiRepository {
   }
 
   /**
-   * Bulk delete multiple documents
-   * Issue #552: Note - Backend uses collection-based bulk delete at
-   * POST /api/knowledge_base/collections/{collection_id}/bulk-delete
-   * This endpoint may need adjustment based on collection context
+   * Propose deleting exactly the selected documents, from every collection they are in (#21886, #21383);
+   * nothing is deleted until approved.
    */
-  async bulkDeleteDocuments(documentIds: string[], collectionId: string = 'default'): Promise<{ success: boolean; deleted_count: number }> {
-    const response = await this.post<{ success: boolean; deleted_count: number }>(`${getApiBase()}/knowledge_base/collections/${collectionId}/bulk-delete`, {
-      fact_ids: documentIds
-    })
-    return response.data
+  async bulkDeleteDocuments(documentIds: string[]): Promise<components['schemas']['KnowledgeSelectedFactsDeleteProposal']> {
+    return apiClient.call('post', '/api/knowledge_base/facts/delete-selected', { body: { fact_ids: documentIds } })
   }
 
   /**
@@ -511,21 +524,7 @@ export class KnowledgeRepository extends ApiRepository {
 
     // Transform results to match SearchResult format
     const results = ((response.data as { results?: BackendSearchResult[] }).results || response.data || []) as BackendSearchResult[]
-    return results.map((result: BackendSearchResult) => ({
-      document: {
-        id: result.metadata?.fact_id || result.node_id,
-        title: result.metadata?.title || 'Untitled',
-        content: result.content,
-        type: result.metadata?.type || 'document',
-        category: result.metadata?.category || 'General',
-        source: result.metadata?.source || 'Unknown',
-        tags: [],
-        createdAt: new Date(),
-        updatedAt: result.metadata?.stored_at ? new Date(result.metadata.stored_at) : new Date()
-      } as KnowledgeDocument,
-      score: result.score || 0,
-      highlights: [result.content?.substring(0, 200) + '...' || '']
-    }))
+    return results.map(result => toSearchResult(result, result.score || 0))
   }
 
   /**
@@ -855,41 +854,15 @@ export class KnowledgeRepository extends ApiRepository {
     return response.data?.history ?? []
   }
 
-
   /**
-   * Get all knowledge entries with optional collection filter
+   * Get all knowledge entries, following the server's cursor until it reports no more (#17530:
+   * the Manage list is a projection of the whole knowledge base, never of its first page).
    */
-  async getAllEntries(collection?: string): Promise<{
-    success: boolean
-    entries: Array<{
-      id: string
-      fact_id?: string
-      fact?: string
-      content?: string
-      metadata?: Record<string, unknown>
-      created_at?: string
-      updated_at?: string
-    }>
-    total: number
-  }> {
-    const url = collection
-      ? `${getApiBase()}/knowledge_base/entries?collection=${encodeURIComponent(collection)}`
-      : `${getApiBase()}/knowledge_base/entries`
-    const response = await this.get(url)
-
-    // Normalize response format
-    const data = response.data as {
-      entries?: Array<{
-        id: string; fact_id?: string; fact?: string; content?: string
-        metadata?: Record<string, unknown>; created_at?: string; updated_at?: string
-      }>
-      total?: number
-    }
-    return {
-      success: true,
-      entries: data.entries || [],
-      total: data.total || data.entries?.length || 0
-    }
+  async getAllEntries(): Promise<AllEntriesResult> {
+    const { entries, truncated } = await collectAllEntries((query) =>
+      apiClient.call('get', '/api/knowledge_base/entries', { query }),
+    )
+    return { success: true, entries, total: entries.length, truncated }
   }
 }
 

@@ -17,14 +17,34 @@ import json
 import uuid
 from typing import TYPE_CHECKING, Any, Dict, List
 
+from autobot_shared.fact_key_families import FACT_COLLECTIONS_PREFIX
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import now_utc
+from knowledge.fact_aggregate import invalidates_fact_rows
 
 if TYPE_CHECKING:
     import aioredis
     import redis
 
 logger = get_logger(__name__)
+
+
+NOT_FOUND = "not_found"  # stable marker of the not-found answer: callers match it, not the text (#21383)
+
+
+def _not_found(collection_id: str) -> Dict[str, Any]:
+    return {"success": False, "code": NOT_FOUND, "message": f"Collection not found: {collection_id}"}
+
+
+def _unapproved(approved: dict | None, collection: Dict[str, Any], found: int, deletes_facts: bool = True):
+    """The refusal of a delete that is not the approved one (#21383): another collection, or more facts; else None."""
+    if approved is None:
+        return None
+    if collection.get("created_at") != approved.get("created_at"):
+        return {"success": False, "message": "the collection changed since it was approved; nothing deleted"}
+    if deletes_facts and found > (approved.get("facts") or 0):
+        return {"success": False, "message": f"{found} facts exceed the approved count; nothing deleted"}
+    return None
 
 
 class CollectionsMixin:
@@ -132,10 +152,7 @@ class CollectionsMixin:
         try:
             data = await self._get_collection_data(collection_id)
             if not data:
-                return {
-                    "success": False,
-                    "message": f"Collection not found: {collection_id}",
-                }
+                return _not_found(collection_id)
 
             return {"success": True, "collection": data}
 
@@ -148,8 +165,7 @@ class CollectionsMixin:
         collection_ids = await self.redis().smembers("collection:all")
         collections = []
         for cid in collection_ids:
-            if isinstance(cid, bytes):
-                cid = cid.decode("utf-8")
+            cid = cid.decode("utf-8") if isinstance(cid, bytes) else cid
             data = await self._get_collection_data(cid)
             if data:
                 collections.append(data)
@@ -228,10 +244,7 @@ class CollectionsMixin:
         try:
             current = await self._get_collection_data(collection_id)
             if not current:
-                return {
-                    "success": False,
-                    "message": f"Collection not found: {collection_id}",
-                }
+                return _not_found(collection_id)
 
             updates = self._build_collection_updates(name, description, icon, color, metadata)
             await self.redis().hset(f"collection:{collection_id}", mapping=updates)
@@ -248,13 +261,13 @@ class CollectionsMixin:
             logger.error("Failed to update collection '%s': %s", collection_id, e)
             return {"success": False, "message": "Collection operation failed"}
 
+    @invalidates_fact_rows
     async def _remove_facts_from_deleted_collection(self, collection_id: str, fact_ids: set, delete_facts: bool) -> int:
         """Remove or delete facts when collection is deleted (Issue #398: extracted)."""
         facts_deleted = 0
         for fid in fact_ids:
-            if isinstance(fid, bytes):
-                fid = fid.decode("utf-8")
-            await self.redis().srem(f"fact:collections:{fid}", collection_id)
+            fid = fid.decode("utf-8") if isinstance(fid, bytes) else fid
+            await self.redis().srem(f"{FACT_COLLECTIONS_PREFIX}{fid}", collection_id)
             if delete_facts:
                 await self.redis().delete(f"fact:{fid}")
                 facts_deleted += 1
@@ -266,21 +279,22 @@ class CollectionsMixin:
         await self.redis().delete(f"collection:facts:{collection_id}")
         await self.redis().srem("collection:all", collection_id)
 
-    async def delete_collection(self, collection_id: str, delete_facts: bool = False) -> Dict[str, Any]:
-        """Delete a collection (Issue #398: refactored)."""
+    async def delete_collection(
+        self, collection_id: str, delete_facts: bool = False, approved: dict | None = None
+    ) -> Dict[str, Any]:
+        """Delete a collection (Issue #398); ``approved`` {facts, created_at} (#21383) refuses any other one."""
         if not self._aioredis_client:
             return {"success": False, "message": "Redis not available"}
 
         try:
             collection = await self._get_collection_data(collection_id)
             if not collection:
-                return {
-                    "success": False,
-                    "message": f"Collection not found: {collection_id}",
-                }
+                return _not_found(collection_id)
 
             fact_ids = await self.redis().smembers(f"collection:facts:{collection_id}")
             facts_count = len(fact_ids)
+            if refused := _unapproved(approved, collection, facts_count, delete_facts):
+                return refused
             facts_deleted = await self._remove_facts_from_deleted_collection(collection_id, fact_ids, delete_facts)
             await self._delete_collection_records(collection_id)
 
@@ -324,7 +338,7 @@ class CollectionsMixin:
                 continue
 
             await self.redis().sadd(f"collection:facts:{collection_id}", fid)
-            await self.redis().sadd(f"fact:collections:{fid}", collection_id)
+            await self.redis().sadd(f"{FACT_COLLECTIONS_PREFIX}{fid}", collection_id)
             added_count += 1
 
         return added_count, already_in_collection, not_found
@@ -343,10 +357,7 @@ class CollectionsMixin:
         try:
             collection = await self._get_collection_data(collection_id)
             if not collection:
-                return {
-                    "success": False,
-                    "message": f"Collection not found: {collection_id}",
-                }
+                return _not_found(collection_id)
 
             (
                 added_count,
@@ -388,7 +399,7 @@ class CollectionsMixin:
                 continue
 
             await self.redis().srem(f"collection:facts:{collection_id}", fid)
-            await self.redis().srem(f"fact:collections:{fid}", collection_id)
+            await self.redis().srem(f"{FACT_COLLECTIONS_PREFIX}{fid}", collection_id)
             removed_count += 1
 
         return removed_count, not_in_collection
@@ -401,10 +412,7 @@ class CollectionsMixin:
         try:
             collection = await self._get_collection_data(collection_id)
             if not collection:
-                return {
-                    "success": False,
-                    "message": f"Collection not found: {collection_id}",
-                }
+                return _not_found(collection_id)
 
             removed_count, not_in_collection = await self._process_facts_for_remove(collection_id, fact_ids)
             new_count = await self._update_collection_fact_count(collection_id)
@@ -460,10 +468,7 @@ class CollectionsMixin:
         try:
             collection = await self._get_collection_data(collection_id)
             if not collection:
-                return {
-                    "success": False,
-                    "message": f"Collection not found: {collection_id}",
-                }
+                return _not_found(collection_id)
 
             fact_ids = await self.redis().smembers(f"collection:facts:{collection_id}")
             total_count = len(fact_ids)
@@ -515,12 +520,11 @@ class CollectionsMixin:
                 return {"success": False, "message": f"Fact not found: {fact_id}"}
 
             # Get collection IDs
-            collection_ids = await self.redis().smembers(f"fact:collections:{fact_id}")
+            collection_ids = await self.redis().smembers(f"{FACT_COLLECTIONS_PREFIX}{fact_id}")
 
             collections = []
             for cid in collection_ids:
-                if isinstance(cid, bytes):
-                    cid = cid.decode("utf-8")
+                cid = cid.decode("utf-8") if isinstance(cid, bytes) else cid
                 data = await self._get_collection_data(cid)
                 if data:
                     collections.append(data)
@@ -590,10 +594,7 @@ class CollectionsMixin:
         try:
             collection = await self._get_collection_data(collection_id)
             if not collection:
-                return {
-                    "success": False,
-                    "message": f"Collection not found: {collection_id}",
-                }
+                return _not_found(collection_id)
 
             fact_ids = await self.redis().smembers(f"collection:facts:{collection_id}")
 
@@ -625,10 +626,7 @@ class CollectionsMixin:
         """Get preview of bulk delete operation (Issue #398: extracted)."""
         collection = await self._get_collection_data(collection_id)
         if not collection:
-            return {
-                "success": False,
-                "message": f"Collection not found: {collection_id}",
-            }
+            return _not_found(collection_id)
 
         fact_count = await self.redis().scard(f"collection:facts:{collection_id}")
         return {
@@ -639,20 +637,21 @@ class CollectionsMixin:
             "message": f"Set confirm=True to delete {fact_count} facts",
         }
 
+    @invalidates_fact_rows
     async def _delete_fact_completely(self, fid: str) -> None:
         """Delete a fact and remove from all collections (Issue #398: extracted)."""
-        if isinstance(fid, bytes):
-            fid = fid.decode("utf-8")
-        collections = await self.redis().smembers(f"fact:collections:{fid}")
+        fid = fid.decode("utf-8") if isinstance(fid, bytes) else fid
+        collections = await self.redis().smembers(f"{FACT_COLLECTIONS_PREFIX}{fid}")
         for cid in collections:
-            if isinstance(cid, bytes):
-                cid = cid.decode("utf-8")
+            cid = cid.decode("utf-8") if isinstance(cid, bytes) else cid
             await self.redis().srem(f"collection:facts:{cid}", fid)
         await self.redis().delete(f"fact:{fid}")
-        await self.redis().delete(f"fact:collections:{fid}")
+        await self.redis().delete(f"{FACT_COLLECTIONS_PREFIX}{fid}")
 
-    async def bulk_delete_collection_facts(self, collection_id: str, confirm: bool = False) -> Dict[str, Any]:
-        """Delete all facts in a collection (Issue #398: refactored)."""
+    async def bulk_delete_collection_facts(
+        self, collection_id: str, confirm: bool = False, approved: dict | None = None
+    ) -> Dict[str, Any]:
+        """Delete all facts in a collection (Issue #398); ``approved`` {facts, created_at} (#21383) refuses others."""
         if not self._aioredis_client:
             return {"success": False, "message": "Redis not available"}
 
@@ -662,12 +661,11 @@ class CollectionsMixin:
         try:
             collection = await self._get_collection_data(collection_id)
             if not collection:
-                return {
-                    "success": False,
-                    "message": f"Collection not found: {collection_id}",
-                }
+                return _not_found(collection_id)
 
             fact_ids = await self.redis().smembers(f"collection:facts:{collection_id}")
+            if refused := _unapproved(approved, collection, len(fact_ids)):
+                return refused
             deleted_count = 0
             for fid in fact_ids:
                 await self._delete_fact_completely(fid)

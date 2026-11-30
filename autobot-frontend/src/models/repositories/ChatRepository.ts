@@ -1,8 +1,15 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
 import { getBackendUrl, getApiBase } from '@/config/ssot-config'
+import { HttpError } from '@autobot/ui'
+import type { ChatListEntry } from './sessionDates'
+import { fetchChatList } from './sessionList'
+import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
+import { clearStoredAuth } from '@/utils/authToken'
+import { storedMessageText } from '@/utils/attachmentNotice'
+import { toSource, type StoredSource } from '@/utils/messageCitations'
 import type { ApiResponse } from '@/types/models'
 import type { ChatMessage } from '@/types/api'
 
@@ -106,25 +113,8 @@ export interface KBCleanupResult {
   cleanup_error?: string | null
 }
 
-/** Minimal session shape returned by the backend list endpoint */
-interface BackendSessionEntry {
-  id?: string
-  chatId?: string
-  title?: string
-  name?: string
-  createdAt?: string
-  createdTime?: string
-  updatedAt?: string
-  lastModified?: string
-}
-
-/** RAG source entry persisted at the top level of a backend message (Issue #4448). */
-interface BackendRagSource {
-  title?: string
-  path?: string
-  score?: number
-  chunk_id?: string
-}
+/** RAG or tool-step source persisted at the top level of a backend message (#4448, #21976). */
+type BackendRagSource = StoredSource
 
 /** Minimal message shape returned by the backend get-session endpoint */
 interface BackendMessageEntry {
@@ -180,7 +170,7 @@ export class ChatRepository {
         // Include attachments if provided
         const opts = options as SendMessageOptions
         if (opts.attachments && opts.attachments.length > 0) {
-          metadata.attachments = opts.attachments
+          metadata.attachments = opts.attachments.filter((id) => typeof id === 'string') // server ids only (#20195)
         }
 
         // Merge any explicit metadata
@@ -209,7 +199,7 @@ export class ChatRepository {
 
       if (!response.ok) {
         const errorText = await response.text()
-        throw new Error(`HTTP ${response.status}: ${errorText}`)
+        throw new HttpError(response.status, errorText)
       }
 
       // Check if response is SSE streaming
@@ -241,17 +231,14 @@ export class ChatRepository {
     onChunk?: (chunk: ChatStreamResponse) => void
   ): Promise<void> {
     try {
-      const response = await fetchWithAuth(
-        `${this.baseURL}${getApiBase()}/chat`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ message, chat_id: chatId, stream: true }),
-        }
-      )
+      // callRaw: typed contract key, base applied by the client (VITE_API_BASE_PATH). The stream body predates the
+      // generated ChatMessage schema (content/role/session_id), so it is passed as written.
+      const response = await apiClient.callRaw('post', '/api/chat', {
+        body: { message, chat_id: chatId, stream: true } as never,
+      })
 
       if (!response.ok) {
-        throw new Error(`HTTP ${response.status}: ${response.statusText}`)
+        throw new HttpError(response.status, response.statusText)
       }
       if (!response.body) {
         throw new Error('Streaming response has no readable body')
@@ -317,36 +304,17 @@ export class ChatRepository {
   }
 
   // Get chat sessions (alias for getChatList)
-  async getSessions(): Promise<ChatSession[]> {
+  async getSessions(): Promise<ChatListEntry[]> {
     return this.getChatList()
   }
 
   // Get list of all chat sessions (for compatibility with controller)
-  async getChatList(): Promise<ChatSession[]> {
+  async getChatList(companyId?: unknown): Promise<ChatListEntry[]> {
     try {
-      const response = await this.get<{
-        sessions?: BackendSessionEntry[]
-        data?: { sessions?: BackendSessionEntry[] }
-      }>(`${getApiBase()}/chat/sessions`)
-      // API response may be { sessions: [...] } or { data: { sessions: [...] } }
-      const sessions = response.data?.data?.sessions || response.data?.sessions || []
-
-      // Transform backend session format to frontend store format.
-      // NOTE: the mapped objects use the store's camelCase/Date shape
-      // (createdAt/updatedAt/isActive) rather than the declared `ChatSession`
-      // wire type — a pre-existing discrepancy that was masked while axios typed
-      // `.data` as `any` (#12363 Phase 2). Runtime shape is unchanged.
-      return sessions.map((session: BackendSessionEntry) => ({
-        id: session.id || session.chatId,
-        title: session.title || session.name || `Chat ${session.id?.slice(0, 8)}`,
-        messages: [], // Sessions list doesn't include messages - loaded separately
-        createdAt: new Date(session.createdAt || session.createdTime || Date.now()),
-        updatedAt: new Date(session.updatedAt || session.lastModified || Date.now()),
-        isActive: false // Will be set by store when session is selected
-      })) as unknown as ChatSession[]
+      return await fetchChatList(companyId)
     } catch (error: unknown) {
       logger.error('Failed to get chat list:', error)
-      return [] // Return empty array on error to prevent app crash
+      throw error // #16905: a failed list stays distinguishable from an empty one
     }
   }
 
@@ -382,26 +350,17 @@ export class ChatRepository {
         // Backend may save raw types like 'llm_response_chunk' which need mapping
         const rawType = msg.messageType || msg.type || 'message'
         const normalizedType = this.normalizeMessageType(rawType)
-
         const transformed = {
           id: msg.id || msg.metadata?.message_id || msg.rawData?.message_id || `${msg.sender}-${msg.timestamp}-${index}`,
           sender: this.normalizeSender(msg.sender),
-          content: msg.text || msg.content || '',
+          content: storedMessageText(msg),
           timestamp: new Date(msg.timestamp || new Date().toISOString()),
           type: normalizedType,
           // CRITICAL FIX: Backend saves approval metadata in rawData, not metadata
           // Check both rawData (old format) and metadata (new format) for backward compatibility
           metadata: msg.metadata || msg.rawData || {},
-          // Issue #4448: Map top-level sources for RAG citation display.
-          // Normalise to RagSource shape; treat missing array as empty.
-          sources: Array.isArray(msg.sources)
-            ? msg.sources.map((s) => ({
-                title: s.title ?? s.path ?? '',
-                path: s.path ?? '',
-                score: typeof s.score === 'number' ? s.score : 0,
-                chunk_id: s.chunk_id ?? '',
-              }))
-            : []
+          // #4448, #21976: one reading of stored sources (unified entries and legacy knowledge-base ones)
+          sources: Array.isArray(msg.sources) ? msg.sources.map((s) => toSource(s)) : []
         }
         logger.debug(`Message ${index + 1}: sender=${msg.sender} -> ${transformed.sender}, type=${rawType} -> ${normalizedType}, content length=${transformed.content.length}`)
         return transformed
@@ -437,7 +396,7 @@ export class ChatRepository {
     if (type.includes('utility')) return 'utility'
     if (type.includes('source')) return 'sources'
     if (type.includes('json')) return 'json'
-    if (type === 'command_approval_request') return 'command_approval_request'
+    if (type === 'command_approval_request' || type === 'human_question') return type // #21022: keep the stall card
     if (type === 'terminal_output' || type === 'terminal_command') return type
 
     // Default to 'message' for unrecognized types
@@ -537,8 +496,12 @@ export class ChatRepository {
   async getSessionFacts(sessionId: string): Promise<SessionFactsResponse> {
     try {
       // Issue #552: Fixed path - backend uses /api/chat-knowledge/chat/sessions/*
-      const response = await this.get<SessionFactsResponse>(`${getApiBase()}/chat-knowledge/chat/sessions/${sessionId}/facts`)
-      return (response.data || response) as SessionFactsResponse
+      const response = await apiClient.call(
+        'get',
+        '/api/chat-knowledge/chat/sessions/{session_id}/facts',
+        { path: { session_id: sessionId } },
+      )
+      return response as unknown as SessionFactsResponse
     } catch (error: unknown) {
       logger.error('Failed to get session facts:', error)
       throw error
@@ -556,11 +519,12 @@ export class ChatRepository {
   ): Promise<PreserveFactsResponse> {
     try {
       // Issue #552: Fixed path - backend uses /api/chat-knowledge/chat/sessions/*
-      const response = await this.post<PreserveFactsResponse>(`${getApiBase()}/chat-knowledge/chat/sessions/${sessionId}/facts/preserve`, {
-        fact_ids: factIds,
-        preserve
-      })
-      return (response.data || response) as PreserveFactsResponse
+      const response = await apiClient.call(
+        'post',
+        '/api/chat-knowledge/chat/sessions/{session_id}/facts/preserve',
+        { path: { session_id: sessionId }, body: { fact_ids: factIds, preserve } },
+      )
+      return response as unknown as PreserveFactsResponse
     } catch (error: unknown) {
       logger.error('Failed to preserve session facts:', error)
       throw error
@@ -611,9 +575,7 @@ export class ChatRepository {
         } catch {
           errorBody = await response.text().catch(() => undefined)
         }
-        const error = new Error(
-          `HTTP ${response.status}: ${response.statusText}`,
-        ) as Error & { response?: { status: number; data: unknown } }
+        const error: HttpError & { response?: { status: number; data: unknown } } = new HttpError(response.status, response.statusText)
         error.response = { status: response.status, data: errorBody }
         throw error
       }
@@ -647,8 +609,7 @@ export class ChatRepository {
       !window.location.pathname.includes('/login')
     ) {
       logger.warn('401 Unauthorized — clearing auth and redirecting to login')
-      localStorage.removeItem('autobot_auth')
-      localStorage.removeItem('autobot_user')
+      clearStoredAuth()
       const redirect = encodeURIComponent(window.location.pathname)
       window.location.href = `/login?redirect=${redirect}`
     }

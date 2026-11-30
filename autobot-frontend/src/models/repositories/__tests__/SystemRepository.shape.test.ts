@@ -17,7 +17,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { SystemRepository } from '../SystemRepository'
 
 vi.mock('@/config/ssot-config', () => ({
-  getApiBase: () => '/api'
+  getApiBase: () => '/api',
+  getBackendUrl: () => '',
 }))
 
 describe('SystemRepository shape handling (#5207 audit)', () => {
@@ -356,6 +357,20 @@ describe('SystemRepository shape handling (#5207 audit)', () => {
 
     it('updateConfigFile is not present on SystemRepository', () => {
       expect((repo as unknown as Record<string, unknown>).updateConfigFile).toBeUndefined()
+    })
+  })
+
+  // #22613 D2 — restart/shutdown/backup controls live only in the SLM admin panel.
+  describe('system control and backup methods removed — the SLM owns them (#22613)', () => {
+    it.each([
+      'restartBackend',
+      'shutdownSystem',
+      'createBackup',
+      'listBackups',
+      'restoreBackup',
+      'deleteBackup',
+    ])('%s is not present on SystemRepository', (name) => {
+      expect((repo as unknown as Record<string, unknown>)[name]).toBeUndefined()
     })
   })
 })

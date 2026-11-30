@@ -3,21 +3,144 @@ name: actionlint
 on:
   push:
     branches: [release, main]
-    paths: [".github/workflows/**"]
-  pull_request:
-    paths: [".github/workflows/**"]
-
+    # #21713: the promotion-base wiring guard below also reads its own file and the action it checks for.
+    paths:
+      - ".github/workflows/**"
+      - ".github/actions/release-promotion-base/**"  # #21713
+      - "repo_tests/release_promotion_base_wiring_21713_test.py"  # #21713
+      - "scripts/**"  # #22195: the pipefail guard reads every script
+      - "repo_tests/test_pr_issue_validation_14241.py"  # #22195
+      - ".github/filters/**"  # #20825
+      - "repo_tests/_pr_dispatch.py"  # #20825: the dispatch guards
+      - "repo_tests/pr_workflows_are_dispatch_only_test.py"
+      - "repo_tests/pr_event_fields_are_gone_test.py"
+      - "repo_tests/pr_dispatch_contract_test.py"
+      - "repo_tests/comment_line_number_citations_test.py"  # #20825: moved off the python-suite debt record
+      - "repo_tests/python_version_declaration_drift_test.py"  # #20825
+      - "repo_tests/workflow_rc_capture_test.py"  # #20825
 # Least privilege (#15331). Lints workflow files; no token writes.
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request this run is for (set by ci.yml's fan-out; empty on a manual run)
+        required: false
+        default: ''
+        type: string
+      head_sha:
+        description: Head commit the coordinator read; the run cancels itself when the branch tip differs
+        required: false
+        default: ''
+        type: string
+      base_sha:
+        description: Merge base of the head with the pull request's base branch
+        required: false
+        default: ''
+        type: string
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.ref }}
+  cancel-in-progress: ${{ inputs.pr_number != '' }}
 
 jobs:
+  # #20825: a dispatched run validates its pins and ends CANCELLED when its head is stale. Parallel to the work on
+  # purpose: this workflow is advisory, and ci.yml's fan-out only passes values its own `changes` job validated.
+  pr-context:
+    name: pr-context
+    if: ${{ inputs.pr_number != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/actions
+          persist-credentials: false
+      - uses: ./.github/actions/pr-context
+        with:
+          pr-number: ${{ inputs.pr_number }}
+          head-sha: ${{ inputs.head_sha }}
+          base-sha: ${{ inputs.base_sha }}
+
   lint:
+    # Held (dependabot / release promotion), draft and un-admitted pull requests never reach this job: ci.yml's `fan-out` dispatches only what its `changes` job marked ready (#20825).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: rhysd/actionlint@914e7df21a07ef503a81201c76d2b11c789d3fca  # v1.7.12
+
+  # #21713: every job a PR into release runs that runs a base-reading guard must take the #19466 base.
+  # The guard reads every workflow file, so it runs here, on every workflow change, rather than
+  # spending the python suite on each one (GLOB_RUN_BY_A_DEDICATED_WORKFLOW in
+  # repo_tests/_glob_declared_uncovered.py). It reads the ratchet base itself, so it takes the same two
+  # steps it requires of every other job.
+  promotion-base-wiring:
+    # Held (dependabot / release promotion), draft and un-admitted pull requests never reach this job: ci.yml's `fan-out` dispatches only what its `changes` job marked ready (#20825).
+    name: Base-reading jobs take the release-promotion base
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2  # #21713: the HEAD^1 fallback of repo_tests/_ratchet_base.py needs the parent
+
+      - uses: ./.github/actions/pr-context
+        id: pr
+        with:
+          pr-number: ${{ inputs.pr_number }}
+          head-sha: ${{ inputs.head_sha }}
+          base-sha: ${{ inputs.base_sha }}
+      - uses: ./.github/actions/release-promotion-base  # #21713
+        id: release-base
+        with:
+          is-pr: ${{ steps.pr.outputs.is-pr }}
+          base-ref: ${{ steps.pr.outputs.base-ref }}
+          head-sha: ${{ steps.pr.outputs.head-sha }}
+      - name: Ratchet base (#19283)  # #21713
+        env:
+          EVENT_BASE: ${{ steps.release-base.outputs.base-sha || inputs.base_sha || github.event.merge_group.base_sha || (github.event_name == 'push' && github.event.before) || '' }}
+        run: |
+          if [ -n "${EVENT_BASE//0/}" ]; then
+            git fetch --no-tags --depth=1 origin "$EVENT_BASE"
+            echo "AUTOBOT_RATCHET_BASE_SHA=${EVENT_BASE}" >> "$GITHUB_ENV"
+          fi
+
+      # #21713: the same interpreter action and packages docs-liquid-tags.yml uses for a repo_tests guard.
+      - uses: ./.github/actions/setup-python-ci
+        with:
+          extra-packages: pyyaml pytest pytest-asyncio
+
+      - name: Every base-reading job takes the release-promotion base
+        run: python3 -m pytest repo_tests/release_promotion_base_wiring_21713_test.py -q
+
+      # #22195: the pipefail-grep guard reads every workflow and script, so it runs here on a change to either
+      # (GLOB_RUN_BY_A_DEDICATED_WORKFLOW in repo_tests/_glob_declared_uncovered.py).
+      - name: No producer is piped into grep -q under pipefail
+        run: python3 -m pytest repo_tests/test_pr_issue_validation_14241.py -k pipes_a_producer_into_quiet_grep -q
+
+      # #20825: the dispatch-only guards read every workflow and satellite filter, so they run here on a change to
+      # either (GLOB_RUN_BY_A_DEDICATED_WORKFLOW in repo_tests/_glob_declared_uncovered.py). `_pr_dispatch.py` is their
+      # shared reader and the one file that declares the globs, so it is named with them.
+      - name: Pull requests are dispatch-only and the dispatch contract holds
+        run: >-
+          python3 -m pytest repo_tests/_pr_dispatch.py repo_tests/pr_workflows_are_dispatch_only_test.py
+          repo_tests/pr_event_fields_are_gone_test.py repo_tests/pr_dispatch_contract_test.py -q
+
+      # #20825: these three declared `.github/workflows/*.yml` as debt (the twelve-shard suite skipped them on a
+      # workflow-only change); they now run here, where that tree already fires. Each imports only pyyaml, pytest,
+      # pytest-asyncio and the stdlib-only autobot_shared / tools pieces installed above. The one exception,
+      # test_startup_validator_derives_the_floor_at_runtime, imports the backend's startup_validator (aiohttp, pydantic,
+      # config.*); it reads no workflow, so it stays in the python-suite shards, which carry those packages.
+      - name: Workflow-tree guards (comment citations, python version drift, rc capture)
+        run: >-
+          python3 -m pytest repo_tests/comment_line_number_citations_test.py
+          repo_tests/python_version_declaration_drift_test.py repo_tests/workflow_rc_capture_test.py -q
+          --deselect repo_tests/python_version_declaration_drift_test.py::test_startup_validator_derives_the_floor_at_runtime

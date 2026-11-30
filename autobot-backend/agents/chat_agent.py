@@ -24,10 +24,13 @@ from prompt_manager import get_language_instruction, resolve_language
 from services.llm_service import get_llm_service
 
 from .base_agent import AgentRequest
-from .payloads import AgentStatus, ChatPayload
+from .llm_response_content import extract_response_content
+from .payloads import AgentOutcome, ChatPayload
 from .standardized_agent import ActionHandler, StandardizedAgent
 
 logger = get_logger(__name__)
+
+_EXTRACT_ERROR_TEXT = "I had trouble generating a proper response. Please try again."
 
 
 class ChatAgent(StandardizedAgent):
@@ -102,7 +105,7 @@ class ChatAgent(StandardizedAgent):
         else:
             token_usage = getattr(response, "usage", {})
         return ChatPayload(
-            status=AgentStatus.SUCCESS,
+            status=AgentOutcome.SUCCESS,
             agent_type="chat",
             model_used=self.model_name,
             response=response_text,
@@ -219,63 +222,9 @@ For complex technical tasks, analysis, or system commands, you should "
 
         return messages
 
-    def _try_extract_message_content(self, response: Dict) -> str | None:
-        """Try to extract content from message dict (Issue #334 - extracted helper)."""
-        if "message" not in response:
-            return None
-        message = response["message"]
-        if not isinstance(message, dict):
-            return None
-        content = message.get("content")
-        return content.strip() if content else None
-
-    def _try_extract_choices_content(self, response: Dict) -> str | None:
-        """Try to extract content from choices list (Issue #334 - extracted helper)."""
-        if "choices" not in response:
-            return None
-        choices = response["choices"]
-        if not isinstance(choices, list) or not choices:
-            return None
-        choice = choices[0]
-        if "message" not in choice or "content" not in choice["message"]:
-            return None
-        return choice["message"]["content"].strip()
-
     def _extract_response_content(self, response: Any) -> str:
-        """Extract the actual text content from LLM response.
-
-        Issue #4501: handle LLMResponse objects via .content attribute.
-        """
-        try:
-            # LLMResponse dataclass — use .content attribute directly
-            if hasattr(response, "content") and not isinstance(response, dict):
-                content = getattr(response, "content", None)
-                if content and isinstance(content, str):
-                    return content.strip()
-
-            if isinstance(response, dict):
-                # Try message content first
-                content = self._try_extract_message_content(response)
-                if content:
-                    return content
-
-                # Try choices format
-                content = self._try_extract_choices_content(response)
-                if content:
-                    return content
-
-                # Check for direct content
-                if "content" in response:
-                    return response["content"].strip()
-
-            if isinstance(response, str):
-                return response.strip()
-
-            return str(response)
-
-        except Exception as e:
-            logger.error("Error extracting response content: %s", e)
-            return "I had trouble generating a proper response. Please try again."
+        """Extract the text content from an LLM response (one home: ``llm_response_content``)."""
+        return extract_response_content(response, error_text=_EXTRACT_ERROR_TEXT)
 
     def _get_chat_patterns(self) -> List[str]:
         """

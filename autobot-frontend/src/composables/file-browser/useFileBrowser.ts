@@ -10,11 +10,18 @@
  * Extracted from FileBrowser.vue (#6075) to separate data-fetching from presentation.
  */
 
-import { ref } from 'vue'
+import { ref, type Ref } from 'vue'
+import { HttpError } from '@autobot/ui'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import apiClient from '@/utils/ApiClient'
 import { getApiBase } from '@/config/ssot-config'
+import { useToast } from '@/composables/useToast'
 import { useAsyncHandler } from '@/composables/useErrorHandler'
+import { extractResponseErrorDetail } from '@/utils/errorExtract'
+import i18n from '@/i18n'
+import { createLogger } from '@/utils/debugUtils'
+
+const logger = createLogger('useFileBrowser')
 
 // ==================== Types ====================
 
@@ -45,7 +52,97 @@ export interface FileBrowserTreeNode {
 
 // ==================== Composable ====================
 
+/** Form fields of POST /files/upload; the contract test pins these against the route signature (#22015). */
+export const UPLOAD_FORM_FIELDS = { file: 'file', path: 'path', overwrite: 'overwrite' } as const
+
+export interface UploadOutcome {
+  uploaded: string[]
+  failed: Array<{ name: string; reason: string }>
+}
+
+/** Upload one file; null on success, else the reason it failed (the server's client-safe `detail`, or a hint). */
+async function uploadOne(file: File, path: string, overwrite: boolean): Promise<string | null> {
+  const formData = new FormData()
+  formData.append(UPLOAD_FORM_FIELDS.file, file)
+  formData.append(UPLOAD_FORM_FIELDS.path, path)
+  formData.append(UPLOAD_FORM_FIELDS.overwrite, String(overwrite))
+  try {
+    const response = await fetchWithAuth(`${getApiBase()}/files/upload`, { // fetchWithAuth retained: FormData body — exempt from Wave 5 (#6224)
+      method: 'POST',
+      body: formData,
+    })
+    if (response.ok) return null
+    // 409: the API's text says to send overwrite=true, which this UI cannot do.
+    if (response.status === 409) return i18n.global.t('fileBrowser.browser.uploadAlreadyExists')
+    return (await extractResponseErrorDetail(response)) || i18n.global.t('fileBrowser.browser.uploadFailedHint')
+  } catch {
+    return i18n.global.t('fileBrowser.browser.uploadFailedHint')
+  }
+}
+
+/** A request token: only the newest request may write its result; `cancel` makes every pending one stale. */
+export function latestToken() {
+  let current = 0
+  return { next: () => ++current, isLatest: (id: number) => id === current, cancel: () => { current++ } }
+}
+
+type LatestToken = ReturnType<typeof latestToken>
+type PreviewResponse = { type?: string; url?: string; content?: string }
+
+async function loadFileList(
+  path: string,
+  files: Ref<FileBrowserItem[]>,
+  token: LatestToken,
+  showToast: (message: string, type: 'error') => void
+): Promise<void> {
+  const id = token.next()
+  try {
+    const data = await apiClient.get<{ files?: FileBrowserItem[] }>(
+      `${getApiBase()}/files/list?path=${encodeURIComponent(path)}`
+    )
+    if (token.isLatest(id)) files.value = data.files ?? []
+  } catch (error) {
+    // a superseded request fails silently and must not clear the newer list; only the latest is reported
+    if (!token.isLatest(id)) return
+    logger.error('[useFileBrowser] failed to load file list', error)
+    files.value = []
+    showToast(i18n.global.t('fileBrowser.browser.errorLoadingContents'), 'error')
+  }
+}
+
+async function loadPreview(
+  file: FileBrowserItem,
+  getFileType: (name: string) => string,
+  previewFile: Ref<FilePreviewData | null>,
+  token: LatestToken
+): Promise<boolean> {
+  const id = token.next()
+  let data: PreviewResponse
+  try {
+    data = await apiClient.get<PreviewResponse>(
+      `${getApiBase()}/files/preview?path=${encodeURIComponent(file.path)}`
+    )
+  } catch (error) {
+    // a superseded request fails silently; only the newest one is reported to the caller
+    if (!token.isLatest(id)) return false
+    throw error
+  }
+  if (!token.isLatest(id)) return false
+  previewFile.value = {
+    name: file.name,
+    type: data.type ?? '',
+    url: data.url,
+    content: data.content,
+    fileType: getFileType(file.name),
+    size: file.size
+  }
+  return true
+}
+
 export function useFileBrowser() {
+  const { showToast } = useToast()
+  const listToken = latestToken()
+  const previewToken = latestToken()
   const files = ref<FileBrowserItem[]>([])
   const directoryTree = ref<FileBrowserTreeNode[]>([])
   const previewFile = ref<FilePreviewData | null>(null)
@@ -53,13 +150,9 @@ export function useFileBrowser() {
   // ---- GET /files/list ----
   const { execute: fetchFiles, loading: isLoadingFiles } = useAsyncHandler(
     async (path: string) => {
-      const data = await apiClient.get<{ files?: FileBrowserItem[] }>(
-        `${getApiBase()}/files/list?path=${encodeURIComponent(path)}`
-      )
-      files.value = data.files ?? []
+      await loadFileList(path, files, listToken, showToast)
     },
     {
-      onError: () => { files.value = [] },
       logErrors: true,
       errorPrefix: '[useFileBrowser]'
     }
@@ -79,16 +172,18 @@ export function useFileBrowser() {
   )
 
   // ---- POST /files/upload ----
+  // The route takes ONE file per request (form field `file`, plus `path` and `overwrite`), so a
+  // selection of N files is N requests. Each file is judged by the route's own validation; a refused
+  // file is reported with the server's reason and never stops the others (#22015).
   const { execute: uploadFiles, loading: isUploadingFiles } = useAsyncHandler(
-    async (fileList: FileList, path: string) => {
-      const formData = new FormData()
-      Array.from(fileList).forEach((file) => { formData.append('files', file) })
-      formData.append('path', path)
-      const response = await fetchWithAuth(`${getApiBase()}/files/upload`, { // fetchWithAuth retained: FormData body — exempt from Wave 5 (#6224)
-        method: 'POST',
-        body: formData,
-      })
-      if (!response.ok) throw new Error(`HTTP ${response.status}: ${response.statusText}`)
+    async (fileList: FileList, path: string, overwrite = false): Promise<UploadOutcome> => {
+      const outcome: UploadOutcome = { uploaded: [], failed: [] }
+      for (const file of Array.from(fileList)) {
+        const reason = await uploadOne(file, path, overwrite)
+        if (reason === null) outcome.uploaded.push(file.name)
+        else outcome.failed.push({ name: file.name, reason })
+      }
+      return outcome
     },
     {
       logErrors: true,
@@ -98,22 +193,13 @@ export function useFileBrowser() {
 
   // ---- GET /files/preview ----
   const { execute: fetchPreview, loading: isLoadingPreview } = useAsyncHandler(
-    async (file: FileBrowserItem, getFileType: (name: string) => string) => {
-      const data = await apiClient.get<{ type?: string; url?: string; content?: string }>(
-        `${getApiBase()}/files/preview?path=${encodeURIComponent(file.path)}`
-      )
-      previewFile.value = {
-        name: file.name,
-        type: data.type ?? '',
-        url: data.url,
-        content: data.content,
-        fileType: getFileType(file.name),
-        size: file.size
-      }
+    async (file: FileBrowserItem, getFileType: (name: string) => string): Promise<boolean> => {
+      return loadPreview(file, getFileType, previewFile, previewToken)
     },
     {
       logErrors: true,
-      errorPrefix: '[useFileBrowser]'
+      errorPrefix: '[useFileBrowser]',
+      throwOnError: true
     }
   )
 
@@ -124,7 +210,8 @@ export function useFileBrowser() {
     },
     {
       logErrors: true,
-      errorPrefix: '[useFileBrowser]'
+      errorPrefix: '[useFileBrowser]',
+      throwOnError: true
     }
   )
 
@@ -138,11 +225,12 @@ export function useFileBrowser() {
         method: 'POST',
         body: formData,
       })
-      if (!response.ok) throw new Error(`HTTP ${response.status}: ${response.statusText}`)
+      if (!response.ok) throw new HttpError(response.status, response.statusText)
     },
     {
       logErrors: true,
-      errorPrefix: '[useFileBrowser]'
+      errorPrefix: '[useFileBrowser]',
+      throwOnError: true
     }
   )
 
@@ -156,11 +244,12 @@ export function useFileBrowser() {
         method: 'POST',
         body: formData,
       })
-      if (!response.ok) throw new Error(`HTTP ${response.status}: ${response.statusText}`)
+      if (!response.ok) throw new HttpError(response.status, response.statusText)
     },
     {
       logErrors: true,
-      errorPrefix: '[useFileBrowser]'
+      errorPrefix: '[useFileBrowser]',
+      throwOnError: true
     }
   )
 
@@ -184,6 +273,7 @@ export function useFileBrowser() {
     fetchTree,
     uploadFiles,
     fetchPreview,
+    cancelPreview: previewToken.cancel,
     deleteFileOrFolder,
     renameFileOrFolder,
     createDirectory
