@@ -30,7 +30,7 @@ from autobot_shared.auth.jwt_core import (
 )
 from autobot_shared.auth.permissions import ADMIN_ROLES, is_admin_role, role_value
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.principal import resolve_principal_id  # noqa: F401  (re-exported, #13688)
+from autobot_shared.principal import resolve_audit_actor_id, resolve_principal_id  # noqa: F401  (re-exported, #13688)
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config as ssot_config
 from autobot_shared.time_utils import parse_utc_iso

@@ -186,11 +186,7 @@
             </div>
             <div class="detail-item">
               <label>{{ $t('audit.logTable.user') }}</label>
-              <span>{{ selectedEntry.user_name || selectedEntry.user_id || '-' }}</span>
-            </div>
-            <div v-if="selectedEntry.user_name && selectedEntry.user_id" class="detail-item">
-              <label>{{ $t('audit.logTable.userId') }}</label>
-              <span class="mono-id">{{ selectedEntry.user_id }}</span>
+              <span>{{ [selectedEntry.user_name, selectedEntry.user_id].filter(Boolean).join(' · ') || '-' }}</span>
             </div>
             <div class="detail-item">
               <label>{{ $t('audit.logTable.sessionId') }}</label>

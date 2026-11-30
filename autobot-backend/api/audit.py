@@ -281,9 +281,8 @@ async def get_user_audit_trail(
     """
     Get audit trail for a specific user
 
-    Requires admin permission. ``user_id`` is the user's id (the actor every audit row stores since #22338) or a
-    username, which matches that user's id and the rows written before then. Returns all audit entries for the
-    specified user within the requested time period.
+    Requires admin permission. Returns all audit entries for the specified
+    user within the requested time period; ``user_id`` is an id or a username (``_actor_filter``).
     """
     try:
         audit_logger = await get_audit_logger()
@@ -291,12 +290,8 @@ async def get_user_audit_trail(
         end_time = datetime.now(tz=timezone.utc)
         start_time = end_time - timedelta(days=days)
 
-        entries = await audit_logger.query(
-            start_time=start_time,
-            end_time=end_time,
-            user_ids=await _actor_filter(user_id),
-            limit=1000,
-        )
+        user_ids = await _actor_filter(user_id)
+        entries = await audit_logger.query(start_time=start_time, end_time=end_time, user_ids=user_ids, limit=1000)
 
         # Issue #372: Use model method to reduce feature envy
         entry_dicts = await _entry_dicts(entries)
