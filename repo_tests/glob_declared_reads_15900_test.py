@@ -298,7 +298,9 @@ def test_a_dedicated_workflow_entry_really_runs_that_guard() -> None:
             f"{glob}: {workflow} does not exist, so nothing runs " f"{sorted(recorded)} when that tree changes"
         )
         document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-        satellites = yaml.safe_load((REPO_ROOT / ".github/filters/satellite-paths.yml").read_text(encoding="utf-8")) or {}
+        satellites = (
+            yaml.safe_load((REPO_ROOT / ".github/filters/satellite-paths.yml").read_text(encoding="utf-8")) or {}
+        )
         paths = [str(entry) for entry in satellites.get(path.stem) or []]
         assert paths and paths != ["**"], (
             f"{glob}: {workflow} has no path filter in .github/filters/satellite-paths.yml. Without one it either "
