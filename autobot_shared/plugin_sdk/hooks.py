@@ -346,7 +346,6 @@ class HookRegistry:
         """
         if hook_name not in self._hooks:
             return []
-
         await refresh_plugin_activity()
         results = []
         for callback_info in self._hooks[hook_name]:
