@@ -206,10 +206,15 @@ def _register_feature_router_health(app: FastAPI) -> None:
     async def feature_routers_health():
         """Cross-worker feature-router load status (#6797, #6808).
 
-        Returns the load-results registry populated by ``load_feature_routers()``,
-        aggregated across all uvicorn workers via Redis (#6808) so divergent
-        worker states are visible with worker-PID provenance in ``workers``.
-        Failed routers are no longer silently dropped (#6583, #6664-6667).
+        Returns the structured load-results registry populated by
+        ``load_feature_routers()``. Until this endpoint existed, the
+        graceful-fallback pattern from #281 silently dropped failed routers
+        (boot succeeded with /api/* endpoints absent — see #6583, #6664-6667).
+
+        #6808: results are now aggregated across all uvicorn workers via Redis
+        so a poll is not subject to per-worker sampling variance. Divergent
+        worker states (one worker missing a router) are visible with
+        worker-PID provenance in the ``workers`` field.
         """
         return _feature_routers_payload()
 
@@ -243,10 +248,14 @@ def _register_hello_route(app: FastAPI) -> None:
     async def root_hello():
         """Dependency-free liveness probe (#13162).
 
-        Readiness helpers in the E2E suites and operator scripts poll this path
-        to decide whether the backend has finished booting. Deliberately touches
-        no Redis, database or config so that it answers while startup is still
-        in progress.
+        The readiness helpers in the E2E suites and the operator diagnostic
+        scripts have always polled this path to decide whether the backend has
+        finished booting, but it was never registered on the real app — only on
+        the standalone minimal_backend_test fixture. Every one of those probes
+        therefore waited for a 200 that could not arrive.
+
+        Deliberately touches no Redis, database or config so that it answers
+        while the rest of startup is still in progress.
         """
         return {
             "message": "AutoBot backend is running",
