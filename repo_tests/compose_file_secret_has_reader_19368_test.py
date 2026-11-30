@@ -39,8 +39,12 @@ def file_vars(compose: Mapping) -> set[str]:
 
 
 def readers(name: str, sources: Mapping[str, str]) -> list[str]:
-    """The paths in *sources* (path -> text) that name *name* as a whole identifier."""
-    pattern = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])")
+    """The paths in *sources* (path -> text) that READ *name*: a quoted literal or an env access.
+
+    A bare mention (a comment, a docstring sentence) is not a reader.
+    """
+    n = re.escape(name)
+    pattern = re.compile(rf"[\"']{n}[\"']|os\.environ\b[^\n]*(?<![A-Za-z0-9_]){n}(?![A-Za-z0-9_])|\$\{{?{n}\b")
     return [path for path, text in sources.items() if pattern.search(text)]
 
 
@@ -94,3 +98,8 @@ def test_control_list_form_and_a_reader_are_recognised():
 @pytest.mark.parametrize("text", ["XDB_PASSWORD_FILE", "DB_PASSWORD_FILE_PATH"])
 def test_control_a_longer_name_is_not_a_reader(text):
     assert readers("DB_PASSWORD_FILE", {"a.py": text}) == []
+
+
+def test_control_a_comment_mention_is_not_a_reader():
+    assert readers("DB_PASSWORD_FILE", {"a.py": "# DB_PASSWORD_FILE is read elsewhere\nx = 1"}) == []
+    assert readers("DB_PASSWORD_FILE", {"a.sh": 'cat "${DB_PASSWORD_FILE}"'}) == ["a.sh"]
