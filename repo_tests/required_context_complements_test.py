@@ -70,7 +70,7 @@ REQUIRED_CONTEXTS = frozenset(
 # context -> (the gate's job id in ci.yml, the work jobs it must `need`, draft-gated).
 # Rows are the whole of the gated set; the two governance checks are separate workflows.
 GATES = {
-    "python-suite": ("python-suite", ("python-shard",), True),
+    "python-suite": ("python-suite", ("python-shard", "run-python-frontend-guards"), True),
     "code-quality": ("code-quality", ("run-code-quality",), True),
     "startup-import-smoke": ("startup-import-smoke", ("run-startup-import-smoke",), True),
     "Unit & Integration Tests": ("unit-tests", ("run-frontend-test",), True),
