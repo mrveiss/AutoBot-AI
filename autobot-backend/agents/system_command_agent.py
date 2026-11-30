@@ -36,6 +36,7 @@ from security_layer import SecurityLayer
 from services.llm_service import get_llm_service
 
 from .base_agent import AgentRequest
+from .llm_response_content import extract_response_content
 from .payloads import AgentOutcome, CommandPayload
 from .standardized_agent import ActionHandler, StandardizedAgent
 
@@ -726,29 +727,8 @@ class SystemCommandAgent(StandardizedAgent):
         return text.strip()
 
     def _extract_response_content(self, response: Any) -> str:
-        """Extract text content from an LLM response object."""
-        try:
-            if hasattr(response, "content") and not isinstance(response, dict):
-                content = getattr(response, "content", None)
-                if content and isinstance(content, str):
-                    return content.strip()
-            if isinstance(response, dict):
-                if "message" in response and isinstance(response["message"], dict):
-                    c = response["message"].get("content")
-                    if c:
-                        return c.strip()
-                if "choices" in response and response["choices"]:
-                    c = response["choices"][0].get("message", {}).get("content")
-                    if c:
-                        return c.strip()
-                if "content" in response:
-                    return response["content"].strip()
-            if isinstance(response, str):
-                return response.strip()
-            return str(response)
-        except Exception as exc:
-            logger.error("Error extracting response content: %s", exc)
-            return "Error extracting command response"
+        """Extract text content from an LLM response (one home: ``llm_response_content``)."""
+        return extract_response_content(response, error_text="Error extracting command response")
 
     def _extract_and_validate_command(self, response: Any) -> Dict[str, Any]:
         """Parse LLM response into a structured command dict."""
