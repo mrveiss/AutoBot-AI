@@ -20,7 +20,7 @@ from api.cache_redis_databases import (
     redis_databases,
     save_config,
 )
-from api.cache_type_clear import clear_message, clear_type_and_audit, llm_cache_status
+from api.cache_type_clear import backend_caches_status, clear_message, clear_type_and_audit
 from api.schemas_system import (
     CacheClearAllResponse,
     CacheClearTypeResponse,
@@ -73,15 +73,10 @@ def _process_data_type_stats_results(data_types: List[str], stats_results: list)
 )
 async def get_cache_stats():
     """Get comprehensive cache statistics from all Redis databases."""
-    llm_cache = llm_cache_status()
     stats = {
         "redis_databases": {},
         "total_redis_keys": 0,
-        "backend_caches": {
-            "config_cache_active": True,
-            "llm_cache_active": llm_cache["active"],
-            "llm_cache": llm_cache,
-        },
+        "backend_caches": backend_caches_status(),
     }
 
     total_keys = 0

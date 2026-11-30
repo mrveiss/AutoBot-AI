@@ -2,9 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""
-System health, cache, NPU worker, wake-word, and feature-flag schemas.
-"""
+"""System health, cache, NPU worker, wake-word, and feature-flag schemas."""
 
 import re
 import uuid

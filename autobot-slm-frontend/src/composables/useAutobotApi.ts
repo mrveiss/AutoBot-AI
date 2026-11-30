@@ -67,6 +67,8 @@ export interface PromptTemplate {
   modified_at: string
 }
 
+type WarmupResult = { status: string; warmed_caches?: { cache_type: string; status: string }[] }
+
 export interface FileItem {
   name: string
   path: string
@@ -645,10 +647,8 @@ export function useAutobotApi() {
     return client.post<{ cleared: Record<string, number> }>(`/cache/clear/${encodeURIComponent(cacheType)}`)
   }
 
-  type WarmupResult = { status: string; warmed_caches?: { cache_type: string; status: string }[] }
   async function warmupCache(): Promise<WarmupResult> {
-    const response = await client.post<WarmupResult>('/cache/warmup')
-    return response
+    return client.post<WarmupResult>('/cache/warmup')
   }
 
   // =============================================================================
@@ -859,8 +859,7 @@ export function useAutobotApi() {
     return response
   }
 
-  // Bridge lifecycle: POST /api/mcp/bridges/{name}/enable|disable|reload (api/mcp_registry.py).
-  // The path parameter is the bridge `name`, not an external-server id; no request body.
+  // POST /api/mcp/bridges/{name}/enable|disable|reload (api/mcp_registry.py): `name` is the bridge name, no body.
   // Enable is what "start" meant (owner ruling on #22613); there is no start/stop/restart route.
   async function enableMCPBridge(name: string): Promise<LF.MCPBridgeActionResult> {
     return client.post<LF.MCPBridgeActionResult>(`/mcp/bridges/${encodeURIComponent(name)}/enable`)
@@ -905,8 +904,7 @@ export function useAutobotApi() {
 
   // GET /api/agent_config/agents/{agent_id}: same id space as getAgents (#22613).
   async function getAgent(id: string): Promise<AgentConfigDetail> {
-    const response = await client.get<AgentConfigDetail>(`/agent_config/agents/${encodeURIComponent(id)}`)
-    return response
+    return client.get<AgentConfigDetail>(`/agent_config/agents/${encodeURIComponent(id)}`)
   }
 
   async function pauseAgent(): Promise<Record<string, unknown>> {
@@ -1075,9 +1073,8 @@ export function useAutobotApi() {
     return response
   }
 
-  // No combined hardware route: the three served ones (monitoring.py, admin-gated GETs) are read
-  // together and returned as the three parts (#22613). Promise.all is all-or-nothing; a future
-  // caller that wants partial results may prefer allSettled.
+  // No combined hardware route: the three served ones (monitoring.py, admin-gated GETs) are read together
+  // and returned as parts (#22613). Promise.all is all-or-nothing; partial results would need allSettled.
   async function getHardwareInfo(): Promise<LF.HardwareInfo> {
     const [gpu, npu, system] = await Promise.all([
       client.get<LF.HardwareSection>('/monitoring/hardware/gpu'),

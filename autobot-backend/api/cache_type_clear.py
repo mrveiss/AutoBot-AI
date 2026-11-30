@@ -82,6 +82,12 @@ def llm_cache_status() -> Dict[str, object]:
     return {"active": True, "l1_size": stats["size"], "l1_max_size": stats["max_size"], "hit_rate": stats["hit_rate"]}
 
 
+def backend_caches_status() -> Dict[str, object]:
+    """The ``backend_caches`` block of ``GET /cache/stats``."""
+    llm_cache = llm_cache_status()
+    return {"config_cache_active": True, "llm_cache_active": llm_cache["active"], "llm_cache": llm_cache}
+
+
 def clearable_cache_types() -> list:
     """The cache types the per-type clear accepts."""
     return list(_CLEARERS)
