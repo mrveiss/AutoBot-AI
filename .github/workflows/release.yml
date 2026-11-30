@@ -58,6 +58,9 @@ jobs:
           if ! command -v jq &>/dev/null; then
             sudo apt-get update -qq && sudo apt-get install -y -qq jq
           fi
+          # #22683: scripts/compile_changelog.py imports autobot_shared.frontmatter (import yaml).
+          # Pinned through the repo's shared constraints, not a version typed here.
+          python3 -m pip install -c constraints/shared.txt pyyaml
 
       # #13835: compute the range explicitly instead of letting git-cliff decide
       # what "unreleased" means. A promotion lands as a MERGE commit, and the
@@ -96,6 +99,7 @@ jobs:
           config: cliff.toml
           args: --bumped-version ${{ steps.range.outputs.range }}
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPO: ${{ github.repository }}
 
       - name: Check if release needed
@@ -171,6 +175,7 @@ jobs:
           args: ${{ steps.check.outputs.notes_range != '' && format('{0} --strip header', steps.check.outputs.notes_range) || '--latest --strip header' }}
         env:
           OUTPUT: RELEASE_NOTES.md
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPO: ${{ github.repository }}
 
       - name: Compile changelog fragments + write per-version file (A+B)
@@ -192,6 +197,7 @@ jobs:
           args: --verbose
         env:
           OUTPUT: CHANGELOG.md
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPO: ${{ github.repository }}
 
       # #18666: classify the signing key BEFORE the tag is created and pushed. Once the tag is
