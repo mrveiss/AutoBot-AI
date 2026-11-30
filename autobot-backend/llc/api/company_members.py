@@ -99,7 +99,8 @@ async def add_member(
         return _to_member_read(membership)
     except (NotAuthorisedError, MemberAlreadyExistsError) as exc:
         await _refuse(session, exc)
-    except IntegrityError as exc:  # a superadmin passes without a membership, so no earlier read proved the company exists
+    except IntegrityError as exc:
+        # a superadmin passes without a membership, so no earlier read proved the company exists
         await _refuse_integrity(session, exc)
 
 
