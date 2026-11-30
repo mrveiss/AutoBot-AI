@@ -59,7 +59,7 @@ describe('KnowledgeRepository.getDocumentsByCategory (#22613)', () => {
     expect(docs[0].createdAt.toISOString()).toBe('2026-01-02T03:04:05.000Z')
   })
 
-  it('passes a nested category path whole as the path param (the client encodes it, the route decodes it)', async () => {
+  it('passes a nested category path whole as the path param (client encodes, route decodes)', async () => {
     callSpy.mockResolvedValueOnce({ status: 'success', category: null })
     await repo.getDocumentsByCategory('tech/c++ notes')
     expect(callSpy).toHaveBeenCalledWith('get', PATH_ROUTE, { path: { path: 'tech/c++ notes' } })

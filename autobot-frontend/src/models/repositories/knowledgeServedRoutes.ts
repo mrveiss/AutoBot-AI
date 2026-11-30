@@ -74,7 +74,10 @@ async function getCategoryFacts(categoryId: string, category: string): Promise<C
     if (!data?.has_more || batch.length === 0) return facts
     offset += batch.length
   }
-  logger.warn(`Category "${category}" facts truncated: stopped after ${ENTRIES_MAX_PAGES} pages while has_more was still true`)
+  logger.warn(
+    `Category "${category}" facts truncated: stopped after ${ENTRIES_MAX_PAGES} pages ` +
+      'while has_more was still true'
+  )
   return facts
 }
 
