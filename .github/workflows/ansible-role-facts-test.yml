@@ -22,7 +22,6 @@ on:
   push:
     branches:
       - main
-      - release
     paths:
       - 'autobot-slm-backend/ansible/ansible.cfg'
       # #15824: the ansible-core the guard runs is part of the guard.

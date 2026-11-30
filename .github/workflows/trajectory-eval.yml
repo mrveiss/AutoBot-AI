@@ -31,7 +31,7 @@ name: Trajectory Eval (non-blocking)
 
 on:
   push:
-    branches: [ release, main ]
+    branches: [ main ]
     paths:
       - 'autobot-backend/eval/**'
       - 'autobot-backend/rlm/**'

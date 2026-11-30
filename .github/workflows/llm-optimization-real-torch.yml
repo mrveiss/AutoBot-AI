@@ -10,7 +10,7 @@ name: llm-optimization-real-torch
 
 on:
   push:
-    branches: [release, main]
+    branches: [ main ]
     paths:
       - "autobot-backend/llm_shared/**"
       - "autobot_shared/__init__.py"

@@ -237,7 +237,7 @@ onUnmounted(() => {
     <!-- Overview Cards -->
     <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
       <!-- Total Tools Card -->
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6 border-l-4 border-l-autobot-primary">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6 border-l-4 border-l-autobot-primary">
         <div class="flex items-center justify-between">
           <div>
             <h3 class="text-sm font-medium text-autobot-text-tertiary uppercase">{{ $t('tools.admin.mCPTool.totalMCPTools') }}</h3>
@@ -251,7 +251,7 @@ onUnmounted(() => {
       </div>
 
       <!-- Healthy Bridges Card -->
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6 border-l-4 border-l-autobot-success">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6 border-l-4 border-l-autobot-success">
         <div class="flex items-center justify-between">
           <div>
             <h3 class="text-sm font-medium text-autobot-text-tertiary uppercase">{{ $t('tools.admin.mCPTool.healthyBridges') }}</h3>
@@ -269,7 +269,7 @@ onUnmounted(() => {
       </div>
 
       <!-- Last Updated Card -->
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6 border-l-4 border-l-autobot-border-strong">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6 border-l-4 border-l-autobot-border-strong">
         <div class="flex items-center justify-between">
           <div>
             <h3 class="text-sm font-medium text-autobot-text-tertiary uppercase">{{ $t('tools.admin.mCPTool.lastUpdated') }}</h3>
@@ -376,7 +376,7 @@ onUnmounted(() => {
         <div
           v-for="bridge in bridges"
           :key="bridge.name"
-          class="bg-white rounded-lg shadow-xs border border-autobot-border p-6 border-l-4"
+          class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6 border-l-4"
           :class="getBorderClass(bridge.status)"
         >
           <div class="flex items-start justify-between mb-4">
@@ -452,7 +452,7 @@ onUnmounted(() => {
           <div
             v-for="tool in filteredTools"
             :key="tool.name"
-            class="bg-white rounded-lg shadow-xs border border-autobot-border p-5 hover:shadow-md transition-shadow"
+            class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-5 hover:shadow-md transition-shadow"
           >
             <div class="flex items-start justify-between mb-3">
               <div class="flex-1">
@@ -501,7 +501,7 @@ onUnmounted(() => {
     <!-- Health Tab -->
     <div v-else-if="activeTab === 'health'">
       <!-- Overall Health Status -->
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6 mb-6">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6 mb-6">
         <div class="flex items-center justify-between">
           <div>
             <h3 class="text-lg font-bold text-autobot-text-primary">{{ $t('tools.admin.mCPTool.overallMCPSystemHealth') }}</h3>
@@ -518,7 +518,7 @@ onUnmounted(() => {
         <div
           v-for="check in healthData.checks"
           :key="check.bridge"
-          class="bg-white rounded-lg shadow-xs border border-autobot-border p-5"
+          class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-5"
         >
           <div class="flex items-start justify-between mb-3">
             <h4 class="text-base font-bold text-autobot-text-primary">{{ check.bridge }}</h4>

@@ -15,7 +15,7 @@ name: SSOT Coverage
 
 on:
   push:
-    branches: [ release, main ]
+    branches: [ main ]
   workflow_dispatch:
     inputs:
       pr_number:
