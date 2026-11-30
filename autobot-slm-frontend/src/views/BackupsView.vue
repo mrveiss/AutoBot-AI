@@ -179,7 +179,7 @@ function getNodeHostname(nodeId: string): string {
             <th class="px-6 py-3 text-left text-xs font-medium text-autobot-text-tertiary uppercase">{{ $t('backupsView.actions') }}</th>
           </tr>
         </thead>
-        <tbody class="bg-white divide-y divide-autobot-border">
+        <tbody class="bg-autobot-bg-secondary divide-y divide-autobot-border">
           <tr v-for="backup in backups" :key="backup.backup_id">
             <td class="px-6 py-4 whitespace-nowrap text-sm font-mono text-autobot-text-primary">
               {{ backup.backup_id.slice(0, 8) }}...

@@ -470,8 +470,6 @@ route:autobot-backend/api/knowledge_ai_stack.py:POST /search/rag	#10603
 route:autobot-backend/api/knowledge_audit.py:GET /fact/{fact_id}/access-log	#10603
 route:autobot-backend/api/knowledge_audit.py:GET /organization/audit-log	#10603
 route:autobot-backend/api/knowledge_boards.py:DELETE /boards/{board_id}	#10603
-route:autobot-backend/api/knowledge_categories.py:GET /categories/{category_id}/ancestors	#10603
-route:autobot-backend/api/knowledge_categories.py:GET /categories/{category_id}/children	#10603
 route:autobot-backend/api/knowledge_categories.py:POST /facts/{fact_id}/category	#10603
 route:autobot-backend/api/knowledge_chroma.py:GET /collections/{name}	#10603
 route:autobot-backend/api/knowledge_claude_memory.py:GET /import_claude_memory/status/{task_id}	#10603
@@ -545,7 +543,6 @@ route:autobot-backend/api/knowledge_source_liveness.py:GET 	#10603
 route:autobot-backend/api/knowledge_suggestions.py:POST /facts/{fact_id}/auto-apply	#10603
 route:autobot-backend/api/knowledge_suggestions.py:POST /suggestions/all	#10603
 route:autobot-backend/api/knowledge_suggestions.py:POST /suggestions/categories	#10603
-route:autobot-backend/api/knowledge_suggestions.py:POST /suggestions/context	#10603
 route:autobot-backend/api/knowledge_suggestions.py:POST /suggestions/tags	#10603
 route:autobot-backend/api/knowledge_sync_queue.py:POST /sync-queue/prune	#10603
 route:autobot-backend/api/knowledge_tags.py:DELETE /fact/{fact_id}/tags	#10603
