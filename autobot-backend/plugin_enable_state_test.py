@@ -11,6 +11,8 @@ table (SQLite). The only fake is the audit sink, which models ``audit_log``: awa
 import ast
 import asyncio
 import contextlib
+import importlib
+import sys
 import time
 from pathlib import Path
 
@@ -24,7 +26,7 @@ from autobot_shared.plugin_attribution import scope_for
 from autobot_shared.plugin_sdk import PluginLoader
 from autobot_shared.plugin_sdk.base import BasePlugin, PluginManifest, PluginRegistry, PluginStatus
 from autobot_shared.plugin_sdk.hooks import HookRegistry, set_activity_refresher
-from autobot_shared.tool_sdk.base import BaseTool, ToolMetadata, ToolPermission, ToolResult
+from autobot_shared.tool_sdk.base import ToolPermission
 from autobot_shared.tool_sdk.registry import ToolNotFoundError, ToolSDKRegistry
 from plugin_content_checksum import content_checksum
 from user_management.models.base import Base
@@ -48,12 +50,19 @@ class _Plugin(BasePlugin):
         pass
 
 
-class _Tool(BaseTool):
+#: The tool lives in a module so the test file defines no class of its own with ``execute`` (a fake-session shape).
+_TOOL_MODULE = "xworker_tool_module"
+_TOOL_SOURCE = """
+from autobot_shared.tool_sdk.base import BaseTool, ToolMetadata, ToolPermission, ToolResult
+
+
+class XWorkerTool(BaseTool):
     metadata = ToolMetadata(name="xworker_tool", description="fx", permission=ToolPermission.PUBLIC)
     input_schema = {"type": "object", "properties": {}, "required": []}
 
     async def execute(self, validated_input):
         return ToolResult(success=True, data="ran")
+"""
 
 
 def _plugin(status: PluginStatus) -> BasePlugin:
@@ -75,11 +84,15 @@ async def factory():
 
 
 @pytest.fixture
-def tools():
+def tools(tmp_path, monkeypatch):
+    (tmp_path / f"{_TOOL_MODULE}.py").write_text(_TOOL_SOURCE, encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    module = importlib.import_module(_TOOL_MODULE)
     registry = ToolSDKRegistry()
     with scope_for(NAME):
-        registry.register(_Tool)
-    return registry
+        registry.register(module.XWorkerTool)
+    yield registry
+    sys.modules.pop(_TOOL_MODULE, None)
 
 
 @pytest.fixture(autouse=True)
@@ -93,6 +106,7 @@ def _env(monkeypatch):
     monkeypatch.setattr(pes, "audit_log", audit)
     monkeypatch.setattr(pes, "PLUGIN_ENABLE_CACHE_TTL_S", TTL)
     pes.clear_disabled_in_this_process()
+    pes.reset_activity_refresher()
     HookRegistry().register_hook(HOOK, lambda: "ran", NAME)
     yield
     HookRegistry().unregister_plugin(NAME)
