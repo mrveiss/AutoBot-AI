@@ -19,6 +19,8 @@ import re
 import pytest
 import yaml
 from repo_tests._paths import repo_root
+
+from tools.lint import _parse_cache as parse_cache
 from tools.lint._comment_syntax import code_lines
 
 ROOT = repo_root()
@@ -91,7 +93,7 @@ def _is_output_write(call: ast.Call) -> bool:
 
 def _py_writes_key(source: str, key: str) -> bool:
     """Whether the module has a `.write(...)` / `print(file=...)` call with a `<key>=...` literal argument."""
-    calls = (n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Call) and _is_output_write(n))
+    calls = (n for n in ast.walk(parse_cache.parse(source)) if isinstance(n, ast.Call) and _is_output_write(n))
     return any(_starts_with_key(arg, key) for call in calls for arg in call.args)
 
 
