@@ -138,7 +138,7 @@ record_install() {  # record_install <key> <value>, once (#18653)
     mkdir -p "$(dirname "${INSTALL_RECORD}")"
     grep -qxF "$1=$2" "${INSTALL_RECORD}" 2>/dev/null || echo "$1=$2" >> "${INSTALL_RECORD}"
 }
-pkg_installed() { local s; s=$(dpkg-query -W -f='${Status}' "$1" 2>/dev/null) && grep -q 'ok installed' <<<"${s}"; }
+pkg_installed() { local st; st=$(dpkg-query -W -f='${Status}' "$1" 2>/dev/null) && grep -q 'ok installed' <<<"${st}"; }
 apt_install_recorded() {  # <desc> <pkg>...: install; record only packages absent BEFORE (#18727)
     local desc="$1" p new=(); shift
     for p in "$@"; do pkg_installed "${p}" || new+=("${p}"); done
@@ -219,11 +219,11 @@ detect_local_ip() {
     # garble any curl command that interpolates the result.
     # On reinstall, always clear the cache so the interface prompt re-runs
     # and the user can select the correct interface (#3194).
-    local cache_file="${IP_CACHE_FILE}" cached=""
+    local cache_file="${IP_CACHE_FILE}" cached="" ia
     [[ "${REINSTALL}" == true ]] && rm -f "${cache_file}"
     [[ -f "${cache_file}" ]] && cached="$(head -n1 "${cache_file}")"
     # #19239: reuse a cached address only while it is still assigned to an interface here.
-    if [[ $cached ]] && ad=$(ip -4 -o addr show | awk '{print $4}' | cut -d/ -f1) && grep -qxF "$cached" <<<"$ad"; then
+    if [[ $cached ]] && ia=$(ip -4 -o addr show | awk '{print $4}' | cut -d/ -f1) && grep -qxF "$cached" <<<"$ia"; then
         echo "${cached}"; return
     fi
 
