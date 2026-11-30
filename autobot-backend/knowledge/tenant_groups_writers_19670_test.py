@@ -246,7 +246,10 @@ async def test_a_soft_deleted_or_deactivated_organisation_drops_its_cached_teams
 
 @pytest.mark.asyncio
 async def test_the_team_lookup_asks_for_a_live_user_and_a_live_organisation():
-    """#20443: ``get_user_teams`` itself excludes an inactive or soft-deleted user, and an inactive or deleted organisation."""
+    """#20443: ``get_user_teams`` itself excludes an inactive or soft-deleted user.
+
+    The same holds for a team of an inactive or deleted organisation.
+    """
     import user_management.models  # noqa: F401, PLC0415 -- registers User, Organization
     from sqlalchemy.dialects import postgresql
 
@@ -299,7 +302,7 @@ async def team_rows():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("tag, teams", [(t, 1 if t == "live" else 0) for t, _o, _u in _STANDINGS])
 async def test_the_team_lookup_returns_a_team_only_for_a_live_user_in_a_live_organisation(team_rows, tag, teams):
-    """#20443: the real query over real rows; a team's org_id is NOT NULL (``TenantMixin``), so no org-less team exists."""
+    """#20443: the real query over real rows; a team's org_id is NOT NULL, so no org-less team exists."""
     from user_management.models import User  # noqa: PLC0415
 
     from autobot_shared.user_management.team_service import TeamService  # noqa: PLC0415

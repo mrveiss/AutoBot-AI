@@ -56,7 +56,8 @@ class _User(_Base):
     is_platform_admin: Mapped[bool] = mapped_column(Boolean, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     deleted_at: Mapped[object] = mapped_column(DateTime, nullable=True)
-    org_id: Mapped[object] = mapped_column(Uuid, nullable=True)  # the soft-delete and deactivation bump reads it (#20443)
+    # the soft-delete and deactivation bump reads it (#20443)
+    org_id: Mapped[object] = mapped_column(Uuid, nullable=True)
 
 
 #: A harness lock held by a failed session must fail the test, not hang it.

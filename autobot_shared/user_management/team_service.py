@@ -553,7 +553,10 @@ class TeamService(TeamMembershipRequestMixin, BaseService):
         return list(result.scalars().all())
 
     async def get_user_teams(self, user_id: uuid.UUID) -> List[Team]:
-        """Live teams *user_id* belongs to; none once the user or the team's organisation is deactivated or deleted (#20443)."""
+        """Live teams *user_id* belongs to.
+
+        None once the user or the team's organisation is inactive or deleted (#20443).
+        """
         query = (
             select(Team)
             .join(TeamMembership)

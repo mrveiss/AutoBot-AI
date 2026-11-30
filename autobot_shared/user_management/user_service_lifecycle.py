@@ -344,7 +344,6 @@ class UserLifecycleMixin(UserServiceBase):
             self._queue_team_cache_drop(user)
         await self.session.flush()
         details.update(self._revoke_tokens_after_commit(user.username))  # after the reassign and the delete
-
         await self._audit_log(IdentityAuditAction.USER_DELETED, AuditResourceType.USER, user_id, details)
         logger.info("Deleted user: %s (hard=%s, reassign_to=%s)", user_id, hard_delete, reassign_to)
         return True

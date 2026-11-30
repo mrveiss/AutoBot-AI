@@ -76,7 +76,9 @@ def _service() -> _SlmUserService:
     session = MagicMock(flush=AsyncMock())
     session.info = {POST_COMMIT_CALLBACKS: []}
     svc = _SlmUserService(session, TenantContext(is_platform_admin=True))
-    svc.get_user = AsyncMock(return_value=SimpleNamespace(username="alice", is_active=True, deleted_at=None, org_id=None))
+    svc.get_user = AsyncMock(
+        return_value=SimpleNamespace(username="alice", is_active=True, deleted_at=None, org_id=None)
+    )
     svc._audit_log = AsyncMock()
     svc._queue_team_cache_drop = MagicMock()  # the knowledge-base epoch is the backend's (#19670)
     return svc
@@ -132,7 +134,9 @@ async def test_a_backend_database_users_marker_goes_to_redis_not_the_slm_store(e
     session = MagicMock(flush=AsyncMock())
     session.info = {POST_COMMIT_CALLBACKS: []}
     service = _AutobotDbService(session, TenantContext(is_platform_admin=True))
-    service.get_user = AsyncMock(return_value=SimpleNamespace(username="alice", is_active=True, deleted_at=None, org_id=None))
+    service.get_user = AsyncMock(
+        return_value=SimpleNamespace(username="alice", is_active=True, deleted_at=None, org_id=None)
+    )
     service._audit_log = AsyncMock()
     service._queue_team_cache_drop = MagicMock()  # the knowledge-base epoch is the backend's (#19670)
 
