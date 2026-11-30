@@ -13,11 +13,13 @@ directory -- and every output the job publishes must be computed from a key that
 the file its dorny step loads, or a typo reads as `''` and the gate quietly never runs.
 """
 
+import ast
 import re
 
 import pytest
 import yaml
 from repo_tests._paths import repo_root
+from tools.lint._comment_syntax import code_lines
 
 ROOT = repo_root()
 FILTERS = ROOT / ".github" / "filters"
@@ -72,13 +74,35 @@ def _writes_output(script: str, key: str) -> bool:
     return bool(re.search(r"(?:^|[\s\"'])" + re.escape(key) + r"=[^\n]*>>\s*\"?\$GITHUB_OUTPUT", script))
 
 
+def _starts_with_key(node: ast.expr, key: str) -> bool:
+    """Whether *node* is a str literal, or an f-string whose literal head, that begins `<key>=`."""
+    if isinstance(node, ast.JoinedStr):
+        node = node.values[0] if node.values else node
+    return isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.startswith(f"{key}=")
+
+
+def _is_output_write(call: ast.Call) -> bool:
+    """`<handle>.write(...)`, or `print(..., file=<handle>)`: a write to a handle, not help text or a docstring."""
+    func = call.func
+    if isinstance(func, ast.Attribute):
+        return func.attr == "write"
+    return isinstance(func, ast.Name) and func.id == "print" and any(k.arg == "file" for k in call.keywords)
+
+
+def _py_writes_key(source: str, key: str) -> bool:
+    """Whether the module has a `.write(...)` / `print(file=...)` call with a `<key>=...` literal argument."""
+    calls = (n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Call) and _is_output_write(n))
+    return any(_starts_with_key(arg, key) for call in calls for arg in call.args)
+
+
 def _repo_script_writes_output(script: str, key: str) -> bool:
-    """#22584: the step runs a repo `python x.py --github-output "$GITHUB_OUTPUT"` and x.py writes `<key>=`."""
-    called = re.search(r"python\s+(\S+\.py)\b", script)
-    if not called or not re.search(r"--github-output\s+\"?\$\{?GITHUB_OUTPUT", script):
+    """#22584: the step runs a repo `python x.py --github-output "$GITHUB_OUTPUT"` and x.py really writes `<key>=`."""
+    code = "\n".join(line.text for line in code_lines(script, name="run.sh"))
+    called = re.search(r"python\s+(\S+\.py)\b", code)
+    if not called or not re.search(r"--github-output\s+\"?\$\{?GITHUB_OUTPUT", code):
         return False
     path = ROOT / called.group(1)
-    return path.is_file() and f"{key}=" in path.read_text(encoding="utf-8")
+    return path.is_file() and _py_writes_key(path.read_text(encoding="utf-8"), key)
 
 
 def step_output_problem(steps: list, filters: dict, step_id: str, key: str) -> str | None:
@@ -169,3 +193,31 @@ def test_the_gate_filter_files_name_no_removed_workflow(fname):
         for p in _flat(patterns):
             if p.startswith(".github/workflows/") and "*" not in p:
                 assert (ROOT / p).exists(), f"{fname}:{key} names {p}, which does not exist"
+
+
+_RUN_PY = 'python x.py --github-output "$GITHUB_OUTPUT"'
+
+
+def _script_with(tmp_path, monkeypatch, body: str) -> None:
+    (tmp_path / "x.py").write_text(body, encoding="utf-8")
+    monkeypatch.setitem(globals(), "ROOT", tmp_path)
+
+
+def test_help_text_or_docstring_naming_the_key_is_not_a_write(tmp_path, monkeypatch):
+    body = '"""Appends key=true."""\nparser.add_argument("--github-output", help="append key=true|false")\n# key=1\n'
+    _script_with(tmp_path, monkeypatch, body)
+    assert not _repo_script_writes_output(_RUN_PY, "key")
+
+
+def test_a_real_write_to_the_handle_counts(tmp_path, monkeypatch):
+    _script_with(tmp_path, monkeypatch, 'def f(fh, v):\n    fh.write(f"key={v}\\n")\n')
+    assert _repo_script_writes_output(_RUN_PY, "key")
+    assert not _repo_script_writes_output(_RUN_PY, "ke"), "a prefix of the key is not the key"
+    _script_with(tmp_path, monkeypatch, 'print("key=1", file=fh)\n')
+    assert _repo_script_writes_output(_RUN_PY, "key")
+
+
+def test_a_commented_out_python_call_does_not_count(tmp_path, monkeypatch):
+    _script_with(tmp_path, monkeypatch, 'fh.write(f"key={v}")\n')
+    assert not _repo_script_writes_output("# " + _RUN_PY, "key")
+    assert not _repo_script_writes_output('python x.py\n# --github-output "$GITHUB_OUTPUT"', "key")
