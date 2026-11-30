@@ -28,6 +28,7 @@ logger = get_logger(__name__)
 DURATIONS_FILE = ".test_durations"
 FULL_LABEL = "ci:full"
 SKIP_LIST_LIMIT = 50
+FRONTEND_SUBJECT = "frontend"
 
 
 def pr_changed_paths_for_subjects(root: Path, base: str, head: str) -> list[str]:
@@ -100,6 +101,31 @@ def guard_subject_plan(root: Path, base: str, head: str, labels: str) -> dict:
     }
 
 
+def is_frontend_only(plan: dict) -> bool:
+    """#22584 phase 2: True only for a pull request not forced by `ci:full` whose every changed path is a frontend path.
+
+    Fail closed: a forced (``ci:full``) run, an unclaimed path, no paths, or any other subject is False.
+    """
+    return not plan["everything"] and plan["selected_subjects"] == [FRONTEND_SUBJECT]
+
+
+def modules_for_subject(root: Path, subject: str) -> list[str]:
+    """The ``repo_tests`` modules a run scoped to ``subject`` still runs: untagged (global) and tagged for it.
+
+    A rejected declaration counts as untagged, so it runs (fail closed).
+    """
+    modules = sorted(p.relative_to(root).as_posix() for p in gs.guard_modules(root))
+    accepted, _rejected = declarations(root, modules)
+    selected = frozenset({subject})
+    return [m for m in modules if gs.module_runs(accepted.get(m), selected)]
+
+
+def write_frontend_only_output(path: str, plan: dict) -> None:
+    """Append ``frontend_only=true|false`` to a ``GITHUB_OUTPUT`` file."""
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(f"frontend_only={'true' if is_frontend_only(plan) else 'false'}\n")
+
+
 def guard_plan_summary(plan: dict) -> str:
     """The job summary: one table of the plan and the modules a scoped run would skip."""
     scope = "everything runs" if plan["everything"] else "scoped to " + ", ".join(plan["selected_subjects"])
@@ -127,11 +153,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base", default="")
     parser.add_argument("--head", default="")
     parser.add_argument("--labels", default="")
-    parser.add_argument("--json-out", required=True)
+    parser.add_argument("--json-out", default="")
     parser.add_argument("--summary-out", default="")
+    parser.add_argument("--github-output", default="", help="append frontend_only=true|false (#22584 phase 2)")
+    parser.add_argument("--list-modules-for", default="", help="print the repo_tests modules a run for a subject runs")
     args = parser.parse_args(argv)
+    if args.list_modules_for:
+        sys.stdout.write("\n".join(modules_for_subject(Path(args.root).resolve(), args.list_modules_for)) + "\n")
+        return 0
     plan = guard_subject_plan(Path(args.root).resolve(), args.base, args.head, args.labels)
-    Path(args.json_out).write_text(json.dumps(plan, indent=2, sort_keys=True), encoding="utf-8")
+    plan["frontend_only"] = is_frontend_only(plan)
+    if args.json_out:
+        Path(args.json_out).write_text(json.dumps(plan, indent=2, sort_keys=True), encoding="utf-8")
+    if args.github_output:
+        write_frontend_only_output(args.github_output, plan)
     text = guard_plan_summary(plan)
     if args.summary_out:
         with open(args.summary_out, "a", encoding="utf-8") as handle:
