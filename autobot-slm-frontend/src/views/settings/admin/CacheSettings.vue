@@ -62,13 +62,14 @@ const hitRate = computed(() => {
 
 // HTTP status -> specific localized cause; any other status keeps the generic message.
 const CACHE_ERROR_KEYS: Record<number, string> = {
-  400: 'errorUnsupportedType',
   403: 'errorForbidden',
   503: 'errorUnavailable',
 }
+// 400 means "unsupported cache type" only for POST /cache/clear/{cache_type}.
+const CLEAR_ERROR_KEYS: Record<number, string> = { ...CACHE_ERROR_KEYS, 400: 'errorUnsupportedType' }
 
-function cacheErrorMessage(e: unknown, fallbackKey: string): string {
-  const specific = isHttpError(e) ? CACHE_ERROR_KEYS[e.status] : undefined
+function cacheErrorMessage(e: unknown, fallbackKey: string, keys = CACHE_ERROR_KEYS): string {
+  const specific = isHttpError(e) ? keys[e.status] : undefined
   return t(`settings.admin.cacheSettings.${specific ?? fallbackKey}`)
 }
 
@@ -142,7 +143,7 @@ async function clearCache(type: string): Promise<void> {
     setTimeout(() => { success.value = null }, 3000)
   } catch (e) {
     // The backend detail is English; show the localized text instead.
-    error.value = cacheErrorMessage(e, 'failedToClearCache')
+    error.value = cacheErrorMessage(e, 'failedToClearCache', CLEAR_ERROR_KEYS)
   } finally {
     clearing.value = false
   }

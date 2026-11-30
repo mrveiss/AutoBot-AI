@@ -94,7 +94,6 @@ const ACTIONS: Action[] = [
 const STATUS_MESSAGES: Array<[number, string]> = [
   [403, c.errorForbidden],
   [503, c.errorUnavailable],
-  [400, c.errorUnsupportedType],
   [500, '<generic>'],
 ]
 
@@ -114,9 +113,13 @@ describe('CacheSettings errors name the cause (#19801)', () => {
     backendClient.get.mockResolvedValue({})
   })
 
-  it.each(ACTIONS)('%s maps 403/503/400 to specific messages, others stay generic', async (_n, run, generic) => {
+  it.each(ACTIONS)('%s maps 403/503 to specific messages, others stay generic', async (_n, run, generic) => {
     for (const [status, message] of STATUS_MESSAGES) {
       expect(await failWith(status, run)).toBe(message === '<generic>' ? generic : message)
     }
+  })
+
+  it.each(ACTIONS)('%s: 400 means unsupported type only for clear', async (name, run, generic) => {
+    expect(await failWith(400, run)).toBe(name === 'clear' ? c.errorUnsupportedType : generic)
   })
 })
