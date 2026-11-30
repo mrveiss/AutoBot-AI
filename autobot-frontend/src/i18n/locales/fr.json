@@ -8227,7 +8227,7 @@
       "monthlyTokenLimit": "Limite mensuelle de jetons",
       "tokenLimitPlaceholder": "p. ex. 1000000",
       "tokenLimitHint": "Recommandé : 1M–5M pour les forfaits d'abonnement, 100K pour l'offre gratuite",
-      "tokenLimitZeroHint": "This agent is blocked by a stored token limit of 0. Enter a limit of at least 1 to unblock it; an empty field does not clear it.",
+      "tokenLimitZeroHint": "This agent is blocked by a stored token limit of 0. Enter a limit of at least 1 that is also at least the tokens already spent to unblock it, because an agent stays blocked while its spend exceeds its limit; an empty field does not clear it.",
       "alertThreshold": "Seuil d'alerte : {pct}%",
       "cancel": "Annuler",
       "save": "Enregistrer",

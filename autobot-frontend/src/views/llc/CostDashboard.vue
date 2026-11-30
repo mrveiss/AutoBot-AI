@@ -126,7 +126,7 @@
             class="field-input"
             :placeholder="$t('llc.cost.tokenLimitPlaceholder')"
           />
-          <p class="field-hint">{{ $t(limitHintKey(settingsModal.budget?.token_limit)) }}</p>
+          <p class="field-hint">{{ $t(limitHintKey(settingsModal.budget)) }}</p>
         </div>
 
         <div class="field-group">

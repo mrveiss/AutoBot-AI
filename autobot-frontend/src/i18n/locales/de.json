@@ -8227,7 +8227,7 @@
       "monthlyTokenLimit": "Monatliches Token-Limit",
       "tokenLimitPlaceholder": "z. B. 1000000",
       "tokenLimitHint": "Empfohlen: 1 Mio.–5 Mio. für Abo-Tarife, 100 Tsd. für den kostenlosen Tarif",
-      "tokenLimitZeroHint": "This agent is blocked by a stored token limit of 0. Enter a limit of at least 1 to unblock it; an empty field does not clear it.",
+      "tokenLimitZeroHint": "This agent is blocked by a stored token limit of 0. Enter a limit of at least 1 that is also at least the tokens already spent to unblock it, because an agent stays blocked while its spend exceeds its limit; an empty field does not clear it.",
       "alertThreshold": "Warnschwelle: {pct}%",
       "cancel": "Abbrechen",
       "save": "Speichern",

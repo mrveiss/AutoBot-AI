@@ -278,5 +278,25 @@ describe('CostDashboard against the real cost-events payload (#13617)', () => {
     const input = wrapper.find('input[type="number"]')
     expect((input.element as HTMLInputElement).value).toBe('')
     expect(wrapper.text()).toContain(en.llc.cost.tokenLimitZeroHint)
+    expect(en.llc.cost.tokenLimitZeroHint).toContain('at least the tokens already spent')
+  })
+
+  it('shows no zero-limit hint for a saved dollar-mode budget (#21312)', async () => {
+    const dollarRow = { ...ZERO_ROW, budget_mode: 'dollars' }
+    get.mockImplementation((url: string) =>
+      Promise.resolve(url.includes('/cost-events') ? [] : url.includes('/budget') ? [dollarRow] : []),
+    )
+    const wrapper = mount(CostDashboard, {
+      global: {
+        plugins: [i18n],
+        stubs: { BaseModal: { template: '<div><slot /></div>' }, BaseButton: true, Icon: true },
+      },
+    })
+    await flushPromises()
+    await wrapper.find('.btn-settings').trigger('click')
+    await wrapper.findAll('button').find((b) => b.text().includes(en.llc.cost.tokenLimit))?.trigger('click')
+
+    expect(wrapper.text()).toContain(en.llc.cost.tokenLimitHint)
+    expect(wrapper.text()).not.toContain(en.llc.cost.tokenLimitZeroHint)
   })
 })
