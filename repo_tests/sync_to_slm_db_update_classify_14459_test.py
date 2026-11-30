@@ -90,7 +90,7 @@ def _remote_psql_cmd_array_body() -> str:
 
 def _classify(exit_code: int, output: str) -> str:
     result = subprocess.run(
-        ["bash", "-c", f"source {LIB}; classify_db_update_result \"$1\" \"$2\"", "_", str(exit_code), output],
+        ["bash", "-c", f'source {LIB}; classify_db_update_result "$1" "$2"', "_", str(exit_code), output],
         capture_output=True,
         text=True,
         timeout=30,
@@ -250,7 +250,14 @@ def test_live_psql_updates_a_matching_row(scratch_postgres):
     assert _classify(exit_code, output) == "updated"
 
     verify = subprocess.run(
-        [scratch_postgres.psql, *scratch_postgres.conn_args, "-t", "-A", "-c", f"SELECT code_version FROM nodes WHERE node_id = '{node_id}'"],
+        [
+            scratch_postgres.psql,
+            *scratch_postgres.conn_args,
+            "-t",
+            "-A",
+            "-c",
+            f"SELECT code_version FROM nodes WHERE node_id = '{node_id}'",
+        ],
         capture_output=True,
         text=True,
         check=True,
@@ -468,13 +475,13 @@ def test_node_id_is_validated_against_a_fixed_character_set():
     for invalid in (injection, command_injection, "", "a b", "'", '"', "$(id)", "a" * 65):
         assert not pattern.match(invalid), f"{invalid!r} must be rejected"
 
-    validate_pos = text.index("SLM_NODE_ID}\" =~ ")
+    validate_pos = text.index('SLM_NODE_ID}" =~ ')
     exit_pos = text.index("exit 1", validate_pos)
     assert exit_pos - validate_pos < 200, "validation failure must exit near where it's checked"
 
 
 def test_node_id_validation_runs_before_any_ssh_or_rsync_call():
     text = _sync_script_text()
-    validate_pos = text.index("SLM_NODE_ID}\" =~ ")
+    validate_pos = text.index('SLM_NODE_ID}" =~ ')
     first_rsync_pos = text.index("rsync_cmd \\")
     assert validate_pos < first_rsync_pos

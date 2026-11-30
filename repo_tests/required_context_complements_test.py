@@ -35,6 +35,7 @@ from pathlib import Path
 
 import pytest
 from repo_tests._paths import repo_root
+
 from tools.lint._comment_syntax import code_text
 
 yaml = pytest.importorskip("yaml", reason="PyYAML needed to parse the workflows")
@@ -192,7 +193,9 @@ def _verdict_step_violations(context: str, spec: dict, work: tuple, draft_gated:
     if "needs.changes.outputs.draft" not in str(with_.get("draft", "")):
         problems.append(f"G3 {context!r}: `draft` is not wired to the pull request looked up by `changes`")
     if "needs.changes.outputs.admitted" not in str(with_.get("admitted", "")):
-        problems.append(f"G3 {context!r}: `admitted` does not read the live land-next lookup of `changes` (fail closed, #20825)")
+        problems.append(
+            f"G3 {context!r}: `admitted` does not read the live land-next lookup of `changes` (fail closed, #20825)"
+        )
     if "noop" in with_:
         problems.append(f"G3 {context!r}: a `noop` input is back: no event may pass a gate without a verdict (#20825)")
     is_gated = str(with_.get("draft-gated", "true")).lower() != "false"
@@ -386,7 +389,9 @@ def test_the_work_callers_hold_back_until_the_pull_request_is_ready():
     )
     for context, (_, work, _) in GATES.items():
         for w in work:
-            assert "outputs.ready == 'true'" in str(jobs[w].get("if", "")), f"{w} (for {context}) is not held back until ready"
+            assert "outputs.ready == 'true'" in str(
+                jobs[w].get("if", "")
+            ), f"{w} (for {context}) is not held back until ready"
 
 
 def test_the_required_gates_fail_closed_on_an_unadmitted_pull_request():
@@ -477,7 +482,9 @@ def test_control_a_governance_workflow_that_can_pass_unadmitted_fails_the_checke
     assert any("no-commit-trailers.yml 'check-trailers'" in p for p in _unadmitted_violations(docs, _verdict_text()))
     docs = _fixture()
     docs["pr-blocking-findings.yml"]["jobs"]["blocking-findings"]["if"] = "${{ github.event_name == 'merge_group' }}"
-    assert any("pr-blocking-findings.yml" in p and "job-level" in p for p in _unadmitted_violations(docs, _verdict_text()))
+    assert any(
+        "pr-blocking-findings.yml" in p and "job-level" in p for p in _unadmitted_violations(docs, _verdict_text())
+    )
 
 
 def test_control_a_gate_that_ignores_admission_fails_the_checker():
@@ -497,4 +504,6 @@ def test_control_an_admission_check_removed_from_a_folded_or_dedicated_job_fails
                 step["run"] = str(step["run"]).replace("exit 1", "true")
                 broken += 1
         assert broken, f"{fname} {job_id!r}: no admission step found to break -- the control proves nothing"
-        assert any(f"{fname} {job_id!r}: no step fails closed" in p for p in _unadmitted_violations(docs, _verdict_text()))
+        assert any(
+            f"{fname} {job_id!r}: no step fails closed" in p for p in _unadmitted_violations(docs, _verdict_text())
+        )
