@@ -44,7 +44,7 @@ async def engine() -> AsyncIterator:
     """Only the two team tables — ``_e2e_harness``'s loop schema deliberately
     omits them, and this endpoint reads nothing else. Shadows the imported
     ``engine`` fixture, which ``session_factory`` then resolves to."""
-    eng = create_async_engine(_SQLITE_MEMORY_URL)
+    eng = create_async_engine(_SQLITE_MEMORY_URL)  # canonical: ignore py-adhoc-db-engine
     tables = [Team.__table__, TeamMembership.__table__]
     for table in tables:
         harness._scrub_pg_server_defaults(table)
@@ -56,7 +56,7 @@ async def engine() -> AsyncIterator:
 
 
 async def _seed_team(
-    session_factory,  # noqa: ANN001
+    session_factory,  # noqa: ANN001, F811
     company_id: uuid.UUID,
     name: str,
     member_ids: list[uuid.UUID],
@@ -85,7 +85,7 @@ async def _seed_team(
 
 
 @pytest.mark.asyncio
-async def test_company_teams_returns_named_team_with_its_members(client, session_factory):  # noqa: ANN001
+async def test_company_teams_returns_named_team_with_its_members(client, session_factory):  # noqa: ANN001, F811
     """The reproduction: the caller gets the team name and its member user ids."""
     company_id = uuid.uuid4()
     user_id = uuid.uuid4()
@@ -98,7 +98,7 @@ async def test_company_teams_returns_named_team_with_its_members(client, session
 
 
 @pytest.mark.asyncio
-async def test_company_with_no_team_returns_an_empty_list(client, session_factory):  # noqa: ANN001
+async def test_company_with_no_team_returns_an_empty_list(client, session_factory):  # noqa: ANN001, F811
     """No teams is reported as no teams — never as a fabricated default group."""
     resp = await client.get(f"/api/llc/companies/{uuid.uuid4()}/teams")
 
@@ -107,7 +107,7 @@ async def test_company_with_no_team_returns_an_empty_list(client, session_factor
 
 
 @pytest.mark.asyncio
-async def test_an_empty_team_is_still_listed(client, session_factory):  # noqa: ANN001
+async def test_an_empty_team_is_still_listed(client, session_factory):  # noqa: ANN001, F811
     """A team with no members is real data — dropping it would hide the team."""
     company_id = uuid.uuid4()
     await _seed_team(session_factory, company_id, "Legal", [])
@@ -119,7 +119,7 @@ async def test_an_empty_team_is_still_listed(client, session_factory):  # noqa: 
 
 
 @pytest.mark.asyncio
-async def test_another_companys_team_is_never_returned(client, session_factory):  # noqa: ANN001
+async def test_another_companys_team_is_never_returned(client, session_factory):  # noqa: ANN001, F811
     """The case that must stay caught: grouping must never cross companies."""
     mine = uuid.uuid4()
     theirs = uuid.uuid4()
@@ -132,7 +132,7 @@ async def test_another_companys_team_is_never_returned(client, session_factory):
 
 
 @pytest.mark.asyncio
-async def test_soft_deleted_team_is_excluded(client, session_factory):  # noqa: ANN001
+async def test_soft_deleted_team_is_excluded(client, session_factory):  # noqa: ANN001, F811
     """A deleted team must not reappear as a grouping."""
     company_id = uuid.uuid4()
     await _seed_team(session_factory, company_id, "Retired", [uuid.uuid4()], deleted=True)
@@ -144,7 +144,7 @@ async def test_soft_deleted_team_is_excluded(client, session_factory):  # noqa: 
 
 
 @pytest.mark.asyncio
-async def test_teams_are_denied_for_another_company(client, app, session_factory):  # noqa: ANN001
+async def test_teams_are_denied_for_another_company(client, app, session_factory):  # noqa: ANN001, F811
     """A non-admin caller scoped to one company cannot read another's teams.
 
     404 rather than 403 is the canonical ``assert_company_access`` behaviour
