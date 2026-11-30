@@ -247,10 +247,10 @@ describe('a tracked job that left the task slot answers idle: its outcome is rea
   })
 
   it('a tracked job, then a second queued request that never runs: the tracked job is not re-announced', async () => {
-    fetchWithAuth
-      .mockResolvedValueOnce(respond(QUEUED))
-      .mockResolvedValueOnce(respond(RUNNING))
-      .mockResolvedValueOnce(respond(QUEUED))
+    // A running poll also fetches problems and stats, which would eat queued answers: script /index/current only.
+    const answers = [QUEUED, RUNNING, QUEUED]
+    fetchWithAuth.mockImplementation(async (url: string) =>
+      respond(url.includes('/index/current') ? (answers.shift() ?? IDLE) : {}))
     const known = { run: ref<CodebaseRunState | null>(record({ run_id: 'earlier' })), readFailed: ref(false) }
     const start = vi.fn(async () => {
       known.run.value = record({ run_id: 't9' })
