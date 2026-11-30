@@ -19,6 +19,9 @@ import { useToast } from '@/composables/useToast'
 import { useAsyncHandler } from '@/composables/useErrorHandler'
 import { extractResponseErrorDetail } from '@/utils/errorExtract'
 import i18n from '@/i18n'
+import { createLogger } from '@/utils/debugUtils'
+
+const logger = createLogger('useFileBrowser')
 
 // ==================== Types ====================
 
@@ -98,9 +101,10 @@ async function loadFileList(
       `${getApiBase()}/files/list?path=${encodeURIComponent(path)}`
     )
     if (token.isLatest(id)) files.value = data.files ?? []
-  } catch {
+  } catch (error) {
     // a superseded request fails silently and must not clear the newer list; only the latest is reported
     if (!token.isLatest(id)) return
+    logger.error('[useFileBrowser] failed to load file list', error)
     files.value = []
     showToast(i18n.global.t('fileBrowser.browser.errorLoadingContents'), 'error')
   }
