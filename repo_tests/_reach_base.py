@@ -25,9 +25,9 @@ The base tree is one directory per base commit in a private per-user cache under
 dir, shared by every xdist worker and concurrent run: built once under a file lock from
 ``git archive`` into a temp dir and renamed into place, so it is never half-built and never a
 registered ``git worktree`` (#20875). SIGTERM removes this process's partial builds; trees for other
-commits are pruned after a TTL. A guard whose population is so small that the computed floor would be
-zero or less, or that cannot be measured at the base, keeps an explicit ``floor=``; it is listed with its
-reason in :data:`PINNED_BY_DESIGN`, which ``reach_base_floor_19676_test`` holds to pinned declarations.
+commits are pruned after a TTL. A guard #19676 keeps on a fixed floor by design, or whose computed floor
+would be zero or less, keeps an explicit ``floor=``; it is listed with its own reason in :data:`PINNED_BY_DESIGN`, which
+``reach_base_floor_19676_test`` holds to pinned declarations.
 """
 
 from __future__ import annotations
@@ -70,23 +70,58 @@ TREE_FORMAT = 2
 #: A tree for another commit (or a partial build) untouched for this long is pruned on the next use.
 _STALE_AFTER_S = int(os.environ.get("AUTOBOT_REACH_BASE_TTL_S", str(6 * 3600)))
 
-#: Declarations that keep a literal ``floor=`` for good, each with its own reason: the population is so
-#: small that ``population - skips - growth`` would be zero or less, or it is not a count a base
-#: can fix (#19676). The repin script never unpins these. Every other declaration is measured at the
-#: base; a guard new in its PR pins until the next repin workflow run unpins it.
+#: Declarations that keep a literal ``floor=`` for good (#19676); the repin script never unpins them. Every
+#: other declaration is measured at the base; a guard new in its PR pins until the next repin workflow run
+#: unpins it. Two sources, each entry says which:
+#:
+#: * "named in #19676": the issue's comment 6624200387 lists these 11 as the fixed-floor guards kept on
+#:   purpose, giving one reason for all ("growth >= population, so a computed floor would be zero or less").
+#:   That reason does not hold for every one, so each entry below states the population (N) and growth (G)
+#:   measured at base 47c98a335e (``git ls-tree`` plus the guard's own matcher, 2026-11-30) and the floor
+#:   ``N - skips - G`` they would compute, and the three that would compute a positive floor say so. They
+#:   stay pinned because the issue names them, not because the arithmetic forces it.
+#: * browser-worker is the one entry here for the arithmetic itself: its computed floor is below zero.
 PINNED_BY_DESIGN: dict[str, str] = {
-    "chromadb-bind-launch-sites": "floor 4 with growth 2: a handful of launch sites, no room for a computed floor",
-    "chromadb-bind-host-override-candidates": "fixed inventory of var files; floor 30 kept as authored",
-    "chromadb-compose-services": "floor 2 with growth 2: the computed floor is zero",
-    "chromadb-compose-port-sites": "floor 1 with growth 2: the computed floor is below zero",
-    "dpkg-list-call-sites": "floor 3 with growth 3: the computed floor is zero",
-    "dpkg-ansible-registrations": "floor 5 with growth 3: a few registrations, too few for a computed floor",
-    "git-repo-root-call-site-files": "single-digit shell call sites with growth 10: the computed floor is below zero",
-    "gateway-adapter-package-scan": "floor 13 with growth 30: the computed floor is below zero",
-    "post-sync-branch-functions": "floor 4 with growth 4: functions in one module, the computed floor is zero",
-    "slm-scripts-importing-services": "floor 1 with growth 20: the computed floor is below zero",
-    "windows-install-scripts-stage-constraints-19681": "floor 1 with growth 2: the computed floor is below zero",
-    "browser-worker-one-manifest-21852": "5 modules at the base, growth 10: computed floor below zero",
+    "chromadb-bind-launch-sites": (
+        "named in #19676 (comment 6624200387); N=4 G=2: a computed floor would be 2 (positive), so the issue's "
+        "stated reason (growth >= population) does not hold; kept because the issue names it"
+    ),
+    "chromadb-bind-host-override-candidates": (
+        "named in #19676 (comment 6624200387); N=38 G=15: a computed floor would be 23 (positive), so the "
+        "issue's stated reason (growth >= population) does not hold; kept because the issue names it"
+    ),
+    "chromadb-compose-services": (
+        "named in #19676 (comment 6624200387); N=2 G=2: the computed floor is 0, as the issue states"
+    ),
+    "chromadb-compose-port-sites": (
+        "named in #19676 (comment 6624200387); N=1 G=2: the computed floor is -1, as the issue states"
+    ),
+    "dpkg-list-call-sites": (
+        "named in #19676 (comment 6624200387); N=3 G=3: the computed floor is 0, as the issue states "
+        "(the guard's own comment says 4; at the base install.sh no longer has a `dpkg -l` line)"
+    ),
+    "dpkg-ansible-registrations": (
+        "named in #19676 (comment 6624200387); N=6 G=3: a computed floor would be 3 (positive), so the "
+        "issue's stated reason (growth >= population) does not hold; kept because the issue names it"
+    ),
+    "git-repo-root-call-site-files": (
+        "named in #19676 (comment 6624200387); N=10 G=10: the computed floor is 0, as the issue states"
+    ),
+    "gateway-adapter-package-scan": (
+        "named in #19676 (comment 6624200387); N=28 G=30: the computed floor is -2, as the issue states"
+    ),
+    "post-sync-branch-functions": (
+        "named in #19676 (comment 6624200387); N=4 G=4: the computed floor is 0, as the issue states"
+    ),
+    "slm-scripts-importing-services": (
+        "named in #19676 (comment 6624200387); N=1 G=20: the computed floor is -19, as the issue states"
+    ),
+    "windows-install-scripts-stage-constraints-19681": (
+        "named in #19676 (comment 6624200387); N=2 G=2: the computed floor is 0, as the issue states"
+    ),
+    "browser-worker-one-manifest-21852": (
+        "not named in #19676; pinned because its computed floor is below zero: N=5 G=10, 5 - 10 = -5"
+    ),
 }
 
 _TREE: dict[str, Path] = {}
