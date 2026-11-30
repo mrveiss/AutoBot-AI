@@ -30,6 +30,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tools.lint._comment_syntax import code_lines
+
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _SCRIPT = _REPO_ROOT / "pipeline-scripts" / "pr-queue-open-list.sh"
 _WORKFLOW = _REPO_ROOT / ".github" / "workflows" / "pr-queue-gate.yml"
@@ -315,19 +317,13 @@ _PRE_FIX_FIXTURE = "gh pr list --state open --json number,title \\\n  | jq lengt
 
 
 def _joined_commands(text: str) -> list[str]:
-    """Join backslash-continued shell lines into whole commands.
+    """Whole shell commands: comments dropped (quote-aware) and backslash continuations joined.
 
-    Comment-only physical lines are dropped BEFORE joining (so a commented line
-    ending in `\\` cannot swallow the next real command) and trailing inline
-    `# ...` comments are stripped. Not quote-aware: a `#` preceded by whitespace
-    inside a quoted string is treated as a comment start.
+    Delegates to the shared comment stripper (#17941), so a `#` inside a quoted string is not a comment
+    and a commented line ending in `\\` cannot swallow the next real command.
     """
-    lines = []
-    for raw in text.splitlines():
-        if raw.lstrip().startswith("#"):
-            continue
-        lines.append(re.sub(r"\s+#.*$", "", raw))
-    return "\n".join(lines).replace("\\\n", " ").splitlines()
+    lines = code_lines(text, name="step.sh", strip_trailing=True, join_continuations=True)
+    return [line.text.rstrip() for line in lines]
 
 
 def _uncapped_pr_lists(text: str) -> list[str]:

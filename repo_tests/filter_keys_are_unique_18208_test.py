@@ -67,6 +67,20 @@ def test_the_clashing_names_each_mean_one_set_now():
     assert not re.search(r"^\s+frontend:\s*$", ci_text, re.M), "ci.yml carries an inline `frontend` filter again"
 
 
+def _writes_output(script: str, key: str) -> bool:
+    """Whether the `run:` text itself appends `<key>=...` to `$GITHUB_OUTPUT`."""
+    return bool(re.search(r"(?:^|[\s\"'])" + re.escape(key) + r"=[^\n]*>>\s*\"?\$GITHUB_OUTPUT", script))
+
+
+def _repo_script_writes_output(script: str, key: str) -> bool:
+    """#22584: the step runs a repo `python x.py --github-output "$GITHUB_OUTPUT"` and x.py writes `<key>=`."""
+    called = re.search(r"python\s+(\S+\.py)\b", script)
+    if not called or not re.search(r"--github-output\s+\"?\$\{?GITHUB_OUTPUT", script):
+        return False
+    path = ROOT / called.group(1)
+    return path.is_file() and f"{key}=" in path.read_text(encoding="utf-8")
+
+
 def step_output_problem(steps: list, filters: dict, step_id: str, key: str) -> str | None:
     """Why `steps.<step_id>.outputs.<key>` can never carry a value, or None when its producer exists.
 
@@ -90,7 +104,7 @@ def step_output_problem(steps: list, filters: dict, step_id: str, key: str) -> s
     script = str(step.get("run", ""))
     if not script:
         return f"output reads steps.{step_id}, which is neither a paths-filter step nor a `run:` step"
-    if not re.search(r"(?:^|[\s\"'])" + re.escape(key) + r"=[^\n]*>>\s*\"?\$GITHUB_OUTPUT", script):
+    if not (_writes_output(script, key) or _repo_script_writes_output(script, key)):
         return f"steps.{step_id}.outputs.{key}: the script never writes `{key}=` to $GITHUB_OUTPUT; the output would be '' forever"
     return None
 

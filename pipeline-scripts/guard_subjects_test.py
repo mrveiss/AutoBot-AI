@@ -248,8 +248,13 @@ class TestFrontendOnly:
         return report.guard_subject_plan(tmp_path, "b", "h", labels)
 
     def test_all_frontend_paths_are_frontend_only(self, tmp_path, monkeypatch):
-        paths = ["autobot-frontend/src/a.vue", "autobot-slm-frontend/src/b.ts", "libs/autobot-ui/c.ts"]
+        paths = ["autobot-frontend/src/a.vue", "autobot-slm-frontend/src/b.ts", "autobot-frontend/src/c.ts"]
         assert report.is_frontend_only(self._plan(tmp_path, monkeypatch, paths), "main")
+
+    def test_a_kit_path_is_not_frontend_only_because_libs_is_also_a_backend_root(self, tmp_path, monkeypatch):
+        plan = self._plan(tmp_path, monkeypatch, ["autobot-frontend/src/a.vue", "libs/autobot-ui/c.ts"])
+        assert plan["selected_subjects"] == ["backend", "frontend"]
+        assert not report.is_frontend_only(plan, "main")
 
     def test_the_frontend_selection_keeps_frontend_and_untagged_guards(self, tmp_path):
         self._repo(tmp_path)
