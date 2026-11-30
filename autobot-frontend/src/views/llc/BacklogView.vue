@@ -297,10 +297,10 @@ function openCreateForm() {
 
 // Refetched, not prepended: the form can pick any project and the list is filtered by the server.
 // Also the Retry of a failed refresh: the form is already closed then. A refresh a newer request superseded
-// answers true (see useBacklogItems), so an earlier one can never set the warning over a newer outcome (#21032).
+// answers null (see useBacklogItems) and leaves the warning as the newer request set it (#21032).
 async function onItemCreated() {
   showCreateForm.value = false
-  createdRefreshFailed.value = !(await fetchBacklog())
+  await refreshList()
 }
 
 function openBulkAssign() {
@@ -316,7 +316,8 @@ function onBulkAssigned() {
 
 // A refresh whose outcome decides the "created, but the list did not refresh" warning (#21792).
 async function refreshList() {
-  createdRefreshFailed.value = !(await fetchBacklog())
+  const refreshed = await fetchBacklog()
+  if (refreshed !== null) createdRefreshFailed.value = !refreshed
 }
 
 // Server-side filter, so a change is a refetch rather than a recompute.

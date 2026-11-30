@@ -30,8 +30,8 @@ export function useBacklogItems(companyId: Readonly<Ref<string>>, projectFilterI
     return `/api/llc/backlog?${query.toString()}`
   }
 
-  /** True when the list was refreshed. A superseded request answers true: the newer one reports its own outcome. */
-  async function fetchBacklog(): Promise<boolean> {
+  /** True when refreshed, false when not, null when a newer request superseded this one (it reports its own). */
+  async function fetchBacklog(): Promise<boolean | null> {
     const seq = ++latest
     const company = companyId.value
     const project = projectFilterId.value
@@ -39,14 +39,14 @@ export function useBacklogItems(companyId: Readonly<Ref<string>>, projectFilterI
     loadFailed.value = false
     try {
       const result = await api.get<{ items: WorkItem[] }>(backlogUrl())
-      if (seq !== latest) return true
+      if (seq !== latest) return null
       items.value = result.items ?? []
       loadedFor = company
       loadedProject = project
       return true
     } catch (err) {
       logger.error('Failed to load backlog', err)
-      if (seq !== latest) return true
+      if (seq !== latest) return null
       loadFailed.value = true
       if (loadedFor !== company || loadedProject !== project) items.value = [] // never show other rows under a failure
       return false

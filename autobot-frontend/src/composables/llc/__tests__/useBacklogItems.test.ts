@@ -70,6 +70,31 @@ describe('useBacklogItems request ordering', () => {
   })
 })
 
+describe('useBacklogItems superseded outcome', () => {
+  it('answers null for a superseded success while the newer request failed first', async () => {
+    const older = deferred<{ items: unknown[] }>()
+    get.mockReset().mockReturnValueOnce(older.promise).mockRejectedValueOnce(new Error('down'))
+    const { loadFailed, fetchBacklog } = useBacklogItems(ref('co1'), ref(''))
+
+    const a = fetchBacklog()
+    expect(await fetchBacklog()).toBe(false) // the newer refresh fails first
+    older.resolve({ items: [row('stale')] })
+    expect(await a).toBeNull() // the caller must leave its warning as the newer failure set it
+    expect(loadFailed.value).toBe(true)
+  })
+
+  it('answers null for a superseded failure too', async () => {
+    const older = deferred<{ items: unknown[] }>()
+    get.mockReset().mockReturnValueOnce(older.promise).mockResolvedValueOnce({ items: [row('ok')] })
+    const { fetchBacklog } = useBacklogItems(ref('co1'), ref(''))
+
+    const a = fetchBacklog()
+    expect(await fetchBacklog()).toBe(true)
+    older.reject(new Error('down'))
+    expect(await a).toBeNull()
+  })
+})
+
 describe('useBacklogItems fetch failure', () => {
   it('reports a failure as its own state, answers false, and a retry clears it', async () => {
     get.mockReset().mockRejectedValueOnce(new Error('down')).mockResolvedValueOnce({ items: [row('a')] })
