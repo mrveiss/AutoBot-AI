@@ -213,11 +213,7 @@ SCRAPE_URL_SCHEMA: dict = {
             "type": "string",
             "enum": ["auto", "fast", "playwright"],
             "default": "auto",
-            "description": (
-                "Render mode: auto (local extraction, then browser render when the page needs JS), "
-                "fast (local extraction only), playwright (JS render). "
-                "A third-party reader runs first only when an admin has opted in."
-            ),
+            "description": "Render: auto (local, then browser if JS needed), fast (local only), playwright (JS).",
         },
         "preview": {
             "type": "boolean",
