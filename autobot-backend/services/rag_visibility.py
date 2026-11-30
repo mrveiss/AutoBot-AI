@@ -12,14 +12,12 @@ over ``RankedResult`` objects -- there is no second visibility model. The caches
 by :func:`cache_scope`, which also carries the ACL epoch so a revoked share orphans every entry.
 """
 
-import hashlib
 from typing import List
 
 from advanced_rag_optimizer import RankedResult
 from autobot_shared.logging_manager import get_llm_logger
-from knowledge.acl_epoch import read_acl_epoch
-from knowledge.retrieval_invalidation import invalidation_pending
-from knowledge.search_filters import SYSTEM_SCOPE, KbPrincipal, filter_for_principal, require_kb_principal
+from knowledge.acl_epoch import principal_scope_key, trusted_acl_epoch
+from knowledge.search_filters import KbPrincipal, filter_for_principal, require_kb_principal
 
 logger = get_llm_logger("rag_visibility")
 
@@ -32,18 +30,8 @@ VISIBILITY_OVERFETCH = 2
 RESULT_METADATA_KEY = "result_metadata"
 
 
-def scope_key(principal: KbPrincipal, epoch: str) -> str:
-    """The cache partition of *principal* at ACL *epoch*.
-
-    Two principals share a partition only when user, org and groups all match; the epoch makes a
-    revocation orphan every earlier partition. ``SYSTEM_SCOPE`` has its own readable key.
-    """
-    if principal is SYSTEM_SCOPE:
-        return f"system|{epoch}"
-    raw = f"{principal.user_id}|{principal.company_id or ''}|{','.join(sorted(principal.group_ids))}|{epoch}"
-    if principal.is_superadmin:  # a root read never shares a partition with a scoped one (#19860)
-        raw += "|root"
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
+#: The one partition function lives beside the epoch (``knowledge/acl_epoch.py``); kept under its RAG name.
+scope_key = principal_scope_key
 
 
 async def cache_scope(principal: KbPrincipal) -> str | None:
@@ -53,9 +41,7 @@ async def cache_scope(principal: KbPrincipal) -> str | None:
     entry cannot be shown to predate a revocation: the epoch is unreadable, or a KB write's epoch
     bump failed in this process and has not yet succeeded (#20958).
     """
-    if await invalidation_pending():
-        return None
-    epoch = await read_acl_epoch()
+    epoch = await trusted_acl_epoch()
     if epoch is None:
         return None
     return scope_key(require_kb_principal(principal), epoch)
