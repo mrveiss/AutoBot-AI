@@ -14,7 +14,14 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from repo_tests._ratchet_base import BASE_REF_ENV, BaseUnavailable, base_commit, base_line_counts, growth_over_base
+from repo_tests._ratchet_base import (
+    BASE_REF_ENV,
+    BaseUnavailable,
+    base_commit,
+    base_line_counts,
+    growth_over_base,
+    stale_allowances,
+)
 
 from autobot_shared.isolated_git import git, make_repo
 
@@ -157,3 +164,39 @@ def test_contrast_adjacent_table_edits_do_conflict(repo):
         _commit(root, f"lower {new}")
     merged = git(root, "merge-tree", base, "a", "b", check=False)
     assert "<<<<<<<" in merged.stdout, "the known-bad shape stopped conflicting; the control proves nothing"
+
+
+_ALLOW = {F: (1, "one canonical import (#22391)", "owner 2026-11-30")}
+
+
+def test_a_listed_file_may_grow_by_exactly_its_allowance(repo):
+    root, base = repo
+    _write(root, F, 701)
+    assert growth_over_base(root, {F: 700}, base, _ALLOW) == {}
+    _write(root, F, 702)
+    assert F in growth_over_base(root, {F: 700}, base, _ALLOW)
+
+
+def test_an_unlisted_file_still_fails_on_one_extra_line(repo):
+    root, base = repo
+    _write(root, F, 701)
+    _write(root, G, 651)
+    found = growth_over_base(root, {F: 700, G: 650}, base, _ALLOW)
+    assert list(found) == [G]
+
+
+def test_a_stale_allowance_is_reported_once_the_file_no_longer_grows(repo):
+    """Allowance listed, file not past the base: the entry is stale and must be deleted (single-use)."""
+    root, base = repo
+    assert stale_allowances(root, _ALLOW, base) == [F]
+    _write(root, F, 701)
+    assert stale_allowances(root, _ALLOW, base) == []
+
+
+def test_an_allowance_does_not_break_the_gate_once_the_growth_has_landed(repo):
+    """After the merge the base holds the growth: the gate stays green, so main is never reddened by it."""
+    root, _ = repo
+    _write(root, F, 701)
+    landed = _commit(root, "landed")
+    assert growth_over_base(root, {F: 700}, landed, _ALLOW) == {}
+    assert stale_allowances(root, _ALLOW, landed) == [F]

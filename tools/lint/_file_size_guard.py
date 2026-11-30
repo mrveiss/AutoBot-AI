@@ -78,6 +78,15 @@ def unmeasured(rel: str) -> str:
     )
 
 
+def _load_data_table(script_file: str, data_module: str, name: str, default: Any) -> Any:
+    """*name* from the data module beside *script_file*, loaded by path; *default* when absent."""
+    path = pathlib.Path(script_file).resolve().parent / data_module
+    spec = importlib.util.spec_from_file_location(f"_{path.stem}", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return getattr(module, name, default)
+
+
 def load_known_large(script_file: str, data_module: str) -> dict[str, int]:
     """Load ``KNOWN_LARGE`` from the data module beside *script_file*, by path.
 
@@ -85,11 +94,12 @@ def load_known_large(script_file: str, data_module: str) -> dict[str, int]:
     loaded through ``importlib.util`` (as the ratchet tests do) and not only
     when run directly.
     """
-    path = pathlib.Path(script_file).resolve().parent / data_module
-    spec = importlib.util.spec_from_file_location(f"_{path.stem}", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.KNOWN_LARGE
+    return _load_data_table(script_file, data_module, "KNOWN_LARGE", None)
+
+
+def load_growth_allowance(script_file: str, data_module: str) -> dict[str, tuple[int, str, str]]:
+    """``GROWTH_ALLOWANCE`` (path -> (lines, reason, approver)) from the data module; ``{}`` when it has none."""
+    return _load_data_table(script_file, data_module, "GROWTH_ALLOWANCE", {})
 
 
 def git_tracked(root: pathlib.Path, globs: tuple[str, ...], excluded: tuple[str, ...]) -> list[str]:
@@ -193,7 +203,8 @@ class FileSizeGuard:
         """Violation message for *rel* at *line_count* lines, or None if acceptable."""
         ceiling = self._get("KNOWN_LARGE").get(normalise(rel))
         if ceiling is not None:
-            return self._get("_grandfathered_verdict")(rel, line_count, ceiling)
+            allowed = self._ns.get("GROWTH_ALLOWANCE", {}).get(normalise(rel), (0,))[0]
+            return self._get("_grandfathered_verdict")(rel, line_count, ceiling + allowed)
         max_lines = self._get("MAX_LINES")
         if line_count > max_lines:
             return (

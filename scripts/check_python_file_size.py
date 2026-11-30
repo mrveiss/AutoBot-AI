@@ -80,6 +80,7 @@ from tools.lint._file_size_guard import (  # noqa: E402, F401  # names read via 
     FileSizeGuard,
     count_lines,
     git_tracked,
+    load_growth_allowance,
     load_known_large,
     normalise,
     unmeasured,
@@ -122,6 +123,8 @@ MIN_TRACKED_PY_FILES = 3000
 # place a ceiling is recorded (#19544): ``python_file_size_ratchet_test.py`` checks it
 # against the same table at the base commit, so no second copy is kept.
 KNOWN_LARGE: dict[str, int] = load_known_large(__file__, "python_file_size_known_large.py")
+#: One-time owner-approved growth over the ceiling and the merge base (RATCHET_BASELINES.md).
+GROWTH_ALLOWANCE = load_growth_allowance(__file__, "python_file_size_known_large.py")
 #: The file ``--repin-ceilings`` rewrites (#19673).
 KNOWN_LARGE_FILE = pathlib.Path(__file__).resolve().with_name("python_file_size_known_large.py")
 

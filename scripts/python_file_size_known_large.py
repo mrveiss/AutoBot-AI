@@ -494,3 +494,25 @@ ANNOTATED_AS_LIVE: dict[str, str] = {
     "autobot-backend/code_intelligence/testing_pattern_analyzer.py": "#14413",
     "autobot-slm-backend/services/reconciler_remediation_tracker_expiry_14465_test.py": "#14465/#14548",
 }
+
+
+#: One-time, owner-approved growth allowances over the merge-base gate (RATCHET_BASELINES.md,
+#: "One-time growth allowances"). ``path: (lines allowed over the ceiling and the base, reason,
+#: approver and date)``. SINGLE-USE: delete the entry in the PR after the growth lands on main.
+_SSOT_SSH = "one canonical autobot_shared.ssot_ssh import (SSOT consolidation, no new logic), #22391"
+_OWNER = "owner 2026-11-30"
+GROWTH_ALLOWANCE: dict[str, tuple[int, str, str]] = {
+    "autobot-slm-backend/api/code_sync.py": (1, _SSOT_SSH, _OWNER),
+    "autobot-slm-backend/api/monitoring.py": (1, _SSOT_SSH, _OWNER),
+    "autobot-slm-backend/api/nodes.py": (1, _SSOT_SSH, _OWNER),
+    "autobot-slm-backend/api/services.py": (1, _SSOT_SSH, _OWNER),
+    "autobot-slm-backend/api/setup_wizard.py": (1, _SSOT_SSH, _OWNER),
+    "autobot-slm-backend/api/stateful.py": (1, _SSOT_SSH, _OWNER),
+    "autobot-slm-backend/main.py": (1, _SSOT_SSH, _OWNER),
+    "autobot-slm-backend/models/database.py": (2, _SSOT_SSH, _OWNER),
+    "autobot-slm-backend/services/backup.py": (1, _SSOT_SSH, _OWNER),
+    "autobot-slm-backend/services/blue_green.py": (1, _SSOT_SSH, _OWNER),
+    "autobot-slm-backend/services/deployment.py": (1, _SSOT_SSH, _OWNER),
+    "autobot-slm-backend/services/inventory_builder.py": (1, _SSOT_SSH, _OWNER),
+    "autobot-slm-backend/services/replication.py": (1, _SSOT_SSH, _OWNER),
+}

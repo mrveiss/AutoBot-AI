@@ -574,6 +574,24 @@ requires `now <= base`; it keeps no recorded number at all.
   convenience, not a step anything depends on.
 - **Fail closed:** an unreadable base raises `BaseUnavailable`; it never reads as "nothing grew".
 
+## One-time growth allowances for the size ratchets (#22391)
+
+A grandfathered file may not grow (the section above). The one exception is a reasoned,
+owner-approved allowance in `GROWTH_ALLOWANCE`, in `scripts/python_file_size_known_large.py` beside
+`KNOWN_LARGE`: `path: (lines, reason, approver and date)`. It exists for a change with no new logic,
+such as one canonical import line that consolidates a second home into the SSOT.
+
+- **Effect:** the file's limit becomes `min(ceiling, lines(F@base)) + lines`
+  (`_ratchet_base.growth_over_base(..., allowances=...)`), and the pre-commit and `--audit-ceilings`
+  verdict reads `ceiling + lines`. Only listed files are lifted; an unlisted file still fails on +1.
+  `KNOWN_LARGE` ceilings are never raised, so `test_no_ceiling_may_exceed_its_baseline` is unaffected.
+- **Approval:** an entry needs the owner's approval, named and dated in the entry. An agent never
+  adds one on its own.
+- **One-time, self-expiring:** delete the entry in the PR after the growth lands on main. Once the
+  base holds the growth the entry lifts nothing; `_ratchet_base.stale_allowances` lists such entries
+  (head no larger than base). It is advisory because failing on it would turn main red on every
+  later push.
+
 ## Local date and time formatters (#19905)
 
 `repo_tests/frontend_local_date_formatter_ratchet_19905_test.py` pins the local declarations named
