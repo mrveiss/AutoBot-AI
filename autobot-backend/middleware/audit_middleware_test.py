@@ -232,7 +232,7 @@ def test_a_revoked_pre_password_change_token_is_anonymous_not_the_user(monkeypat
 
 
 def test_a_gate_that_fails_with_any_error_still_leaves_the_actor_anonymous(monkeypatch):
-    """An injected epoch store can raise anything, and a client disconnect is a BaseException: restore on all (#22622)."""
+    """An injected epoch store can raise anything, and a disconnect is a BaseException: restore on all (#22622)."""
     monkeypatch.setattr(sys.modules[__name__], "_app", lambda: _revoked_app(monkeypatch, RuntimeError("store down")))
     call = _post(monkeypatch, "/api/t/revoked")
     assert call["user_id"] == "anonymous"
