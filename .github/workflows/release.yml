@@ -99,6 +99,7 @@ jobs:
           config: cliff.toml
           args: --bumped-version ${{ steps.range.outputs.range }}
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPO: ${{ github.repository }}
 
       - name: Check if release needed
@@ -174,6 +175,7 @@ jobs:
           args: ${{ steps.check.outputs.notes_range != '' && format('{0} --strip header', steps.check.outputs.notes_range) || '--latest --strip header' }}
         env:
           OUTPUT: RELEASE_NOTES.md
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPO: ${{ github.repository }}
 
       - name: Compile changelog fragments + write per-version file (A+B)
@@ -195,6 +197,7 @@ jobs:
           args: --verbose
         env:
           OUTPUT: CHANGELOG.md
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPO: ${{ github.repository }}
 
       # #18666: classify the signing key BEFORE the tag is created and pushed. Once the tag is
