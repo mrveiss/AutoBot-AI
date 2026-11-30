@@ -2681,6 +2681,9 @@
         "failedToSaveCacheConfiguration": "Failed to save cache configuration",
         "failedToClearCache": "Failed to clear cache",
         "failedToWarmUpCaches": "Failed to warm up caches",
+        "errorForbidden": "You need administrator rights to manage caches",
+        "errorUnavailable": "The cache backend is unavailable; try again shortly",
+        "errorUnsupportedType": "That cache type is not supported",
         "confirmClearRedisDatabase": "Are you sure you want to clear the {database} Redis database?",
         "confirmClearCache": "Are you sure you want to clear the {type} cache?",
         "failedToClearRedisDatabase": "Failed to clear Redis database"

@@ -3,7 +3,7 @@
 // Author: mrveiss
 
 <script setup lang="ts">
-import { BaseAlert, BaseButton, BaseSwitch, formatBytes } from '@autobot/ui'
+import { BaseAlert, BaseButton, BaseSwitch, formatBytes, isHttpError } from '@autobot/ui'
 /**
  * CacheSettings - Cache Management Component
  *
@@ -60,6 +60,18 @@ const hitRate = computed(() => {
   return (cacheStats.value.hits / total) * 100
 })
 
+// HTTP status -> specific localized cause; any other status keeps the generic message.
+const CACHE_ERROR_KEYS: Record<number, string> = {
+  400: 'errorUnsupportedType',
+  403: 'errorForbidden',
+  503: 'errorUnavailable',
+}
+
+function cacheErrorMessage(e: unknown, fallbackKey: string): string {
+  const specific = isHttpError(e) ? CACHE_ERROR_KEYS[e.status] : undefined
+  return t(`settings.admin.cacheSettings.${specific ?? fallbackKey}`)
+}
+
 // Methods - API returns data directly, not wrapped in response (Issue #729)
 async function checkCacheApiAvailability(): Promise<void> {
   try {
@@ -110,8 +122,8 @@ async function saveCacheConfig(): Promise<void> {
     await api.updateCacheConfig(cacheConfig)
     success.value = t('settings.admin.cacheSettings.configurationSaved')
     setTimeout(() => { success.value = null }, 3000)
-  } catch {
-    error.value = t('settings.admin.cacheSettings.failedToSaveCacheConfiguration')
+  } catch (e) {
+    error.value = cacheErrorMessage(e, 'failedToSaveCacheConfiguration')
   } finally {
     saving.value = false
   }
@@ -128,9 +140,9 @@ async function clearCache(type: string): Promise<void> {
     success.value = t('settings.admin.cacheSettings.cacheCleared', { type: formatCacheType(type) })
     await fetchCacheStats()
     setTimeout(() => { success.value = null }, 3000)
-  } catch {
+  } catch (e) {
     // The backend detail is English; show the localized text instead.
-    error.value = t('settings.admin.cacheSettings.failedToClearCache')
+    error.value = cacheErrorMessage(e, 'failedToClearCache')
   } finally {
     clearing.value = false
   }
@@ -174,9 +186,9 @@ async function warmupCaches(): Promise<void> {
       })
     }
     await fetchCacheStats()
-  } catch {
+  } catch (e) {
     // 503 (nothing warmed) carries backend English in its detail; show the localized text instead.
-    error.value = t('settings.admin.cacheSettings.failedToWarmUpCaches')
+    error.value = cacheErrorMessage(e, 'failedToWarmUpCaches')
   } finally {
     clearing.value = false
   }
