@@ -14,7 +14,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 
-const mocks = vi.hoisted(() => ({ call: vi.fn(), callRaw: vi.fn(), confirm: vi.fn(), poller: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+  call: vi.fn(),
+  callRaw: vi.fn(),
+  confirm: vi.fn(),
+  poller: vi.fn(),
+}))
 
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('@/utils/ApiClient', () => ({ default: { call: mocks.call, callRaw: mocks.callRaw } }))
@@ -199,5 +204,34 @@ describe('EmbeddingSwitchManager', () => {
     await buttonByKey(wrapper, 'knowledge.embeddingSwitch.cancel')!.trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-testid="switch-poll-error"]').exists()).toBe(false)
+  })
+
+  it('drops a status GET still pending when the cancel resolves', async () => {
+    const wrapper = await mountView(status('building'))
+    const poll = mocks.poller.mock.calls[0][0].fn as () => Promise<void>
+    let release!: (v: unknown) => void
+    mocks.call.mockImplementationOnce(() => new Promise((resolve) => (release = resolve)))
+    const pending = poll()
+    mocks.call.mockResolvedValueOnce(status('cancelled'))
+    await buttonByKey(wrapper, 'knowledge.embeddingSwitch.cancel')!.trigger('click')
+    await flushPromises()
+    release(status('building'))
+    await pending
+    await flushPromises()
+    expect(wrapper.get('[data-testid="switch-status"]').text()).toContain(
+      'knowledge.embeddingSwitch.states.cancelled',
+    )
+  })
+
+  it('refetches the model list when the switch reaches a successful terminal state', async () => {
+    await mountView(status('building'))
+    const poll = mocks.poller.mock.calls[0][0].fn as () => Promise<void>
+    const modelCalls = () =>
+      mocks.call.mock.calls.filter(([, path]) => path === '/api/embeddings/models').length
+    expect(modelCalls()).toBe(1)
+    route(status('completed'))
+    await poll()
+    await flushPromises()
+    expect(modelCalls()).toBe(2)
   })
 })

@@ -28,11 +28,17 @@ export const ACTIVE_SWITCH_STATES = ['building', 'settling', 'stale', 'orphaned'
 /** States in which a build is running, so a second start is pointless; the backend refuses it with a 409. */
 export const RUNNING_SWITCH_STATES = ['building', 'settling'] as const
 
+/** States in which the switch has cut over to the new model, so the model list is now stale. */
+export const SUCCESS_SWITCH_STATES = ['completed', 'completed_with_warnings'] as const
+
 const POLL_INTERVAL_MS = 3000
 
 type StatusRef = Ref<EmbeddingSwitchData | null>
 
 type PollErrorRef = Ref<string>
+
+/** Bumped whenever a response or a stop supersedes any status GET still in flight. */
+type Generation = { value: number }
 
 /** The one place a fresh status lands: any successful fetch also clears the stale poll warning. */
 function applyStatus(
@@ -44,8 +50,15 @@ function applyStatus(
   pollError.value = ''
 }
 
-async function fetchStatus(status: StatusRef, pollError: PollErrorRef): Promise<void> {
+/** A GET that began before a newer response (cancel/start) or a stop is dropped, not applied. */
+async function fetchStatus(
+  status: StatusRef,
+  pollError: PollErrorRef,
+  gen: Generation,
+): Promise<void> {
+  const seen = gen.value
   const res = await apiClient.call('get', '/api/embeddings/switch/status')
+  if (gen.value !== seen) return
   applyStatus(status, pollError, res.data)
 }
 
@@ -79,6 +92,7 @@ function createActions(
   pollError: PollErrorRef,
   busy: Ref<boolean>,
   error: Ref<string>,
+  gen: Generation,
 ) {
   const startSwitch = (model: string) =>
     guarded(busy, error, async () => {
@@ -86,21 +100,28 @@ function createActions(
       const res = await apiClient.callRaw('post', '/api/embeddings/switch', { body: { model } })
       if (!res.ok) throw await httpErrorFrom(res)
       const payload = (await res.json()) as { data?: EmbeddingSwitchData | null }
+      gen.value++
       applyStatus(status, pollError, payload.data)
     })
   const cancelSwitch = () =>
     guarded(busy, error, async () => {
       const res = await apiClient.call('delete', '/api/embeddings/switch')
+      gen.value++
       applyStatus(status, pollError, res.data)
     })
   return { startSwitch, cancelSwitch }
 }
 
 /** Poll the status; a failure sets `pollError` and is rethrown so the poller still backs off. */
-function createPollFn(status: StatusRef, pollError: PollErrorRef, failureMessage: string) {
+function createPollFn(
+  status: StatusRef,
+  pollError: PollErrorRef,
+  gen: Generation,
+  failureMessage: string,
+) {
   return async (): Promise<void> => {
     try {
-      await fetchStatus(status, pollError)
+      await fetchStatus(status, pollError, gen)
     } catch (err) {
       pollError.value = failureMessage
       throw err
@@ -121,6 +142,26 @@ function createDerived(status: StatusRef) {
   return { state, isActive, isRunning, percent }
 }
 
+/** Poll while active; on stop drop in-flight GETs; on a successful cut-over refresh the model list. */
+function watchSwitch(
+  derived: ReturnType<typeof createDerived>,
+  poller: { start: () => void; stop: () => void },
+  pollError: PollErrorRef,
+  gen: Generation,
+  refreshModels: () => Promise<void>,
+) {
+  watch(derived.isActive, (active) => {
+    if (active) return poller.start()
+    gen.value++
+    poller.stop()
+    pollError.value = ''
+  })
+  watch(derived.state, (next, prev) => {
+    const wasActive = (ACTIVE_SWITCH_STATES as readonly string[]).includes(prev)
+    if (wasActive && (SUCCESS_SWITCH_STATES as readonly string[]).includes(next)) refreshModels()
+  })
+}
+
 export function useEmbeddingSwitch() {
   const { t } = useI18n()
   const status: StatusRef = ref(null)
@@ -130,18 +171,16 @@ export function useEmbeddingSwitch() {
   const pollError = ref('')
   const busy = ref(false)
   const derived = createDerived(status)
-  const poll = createPollFn(status, pollError, t('knowledge.embeddingSwitch.pollFailed'))
+  const gen: Generation = { value: 0 }
+  const poll = createPollFn(status, pollError, gen, t('knowledge.embeddingSwitch.pollFailed'))
   const poller = useBackoffPoller({ fn: poll, baseInterval: POLL_INTERVAL_MS })
-  watch(derived.isActive, (active) => {
-    if (active) return poller.start()
-    poller.stop()
-    pollError.value = ''
-  })
+  const refreshModels = () => guarded(busy, error, () => fetchModels(models, activeModel))
+  watchSwitch(derived, poller, pollError, gen, refreshModels)
   const load = () =>
     guarded(busy, error, async () => {
-      await Promise.all([fetchStatus(status, pollError), fetchModels(models, activeModel)])
+      await Promise.all([fetchStatus(status, pollError, gen), fetchModels(models, activeModel)])
     })
   onMounted(load)
-  const actions = createActions(status, pollError, busy, error)
+  const actions = createActions(status, pollError, busy, error, gen)
   return { status, models, activeModel, error, pollError, busy, ...derived, ...actions, load }
 }
