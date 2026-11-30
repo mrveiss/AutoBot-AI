@@ -49,6 +49,15 @@ _scim_mod = module_from_spec(_scim_spec)
 _PROVISIONING_MODULE = "user_management.services.scim_provisioning"
 
 
+def _exec_scim_module():
+    """Run the SCIM module, expose its provisioning module, and never leave that cached under the stubs (#22420)."""
+    try:
+        _scim_spec.loader.exec_module(_scim_mod)
+        _scim_mod._provisioning = sys.modules[_PROVISIONING_MODULE]
+    finally:
+        sys.modules.pop(_PROVISIONING_MODULE, None)
+
+
 def _load_scim_module():
     """Load the SCIM module with PRIVATE stubs, restoring sys.modules after.
 
@@ -101,10 +110,8 @@ def _load_scim_module():
     before = set(sys.modules)
     sys.modules.update(stubs)
     try:
-        _scim_spec.loader.exec_module(_scim_mod)
-        _scim_mod._provisioning = sys.modules[_PROVISIONING_MODULE]
+        _exec_scim_module()
     finally:
-        sys.modules.pop(_PROVISIONING_MODULE, None)  # first imported under the stubs: never leave it cached
         # Shared modules first imported under the stubs hold the stubbed ``fastapi`` (a mock HTTPException):
         # left cached, a later real user of them (the last-platform-admin guard, #21018) raises a mock.
         for key in [k for k in sys.modules if k not in before and k.startswith("autobot_shared.")]:

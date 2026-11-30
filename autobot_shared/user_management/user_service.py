@@ -50,6 +50,12 @@ def refuse_reserved_username(username: str) -> None:
         raise ReservedUsernameError(f"Username '{username.lower()}' is reserved")
 
 
+def refuse_reserved_rename(username: str | None, current: str) -> None:
+    """Refuse a rename to a reserved name; keeping the current name, or no new name, is never refused (#22420)."""
+    if username and username.lower() != current.lower():
+        refuse_reserved_username(username)
+
+
 class UserService(UserLifecycleMixin, UserAccessMixin):
     """User management: CRUD, authentication and roles, multi-tenant.
 
@@ -253,14 +259,12 @@ class UserService(UserLifecycleMixin, UserAccessMixin):
 
         Raises:
             UserNotFoundError: the user does not exist.
-            DuplicateUserError: the new email or username is taken.
-            ReservedUsernameError: the new username is reserved (#22420).
+            DuplicateUserError: the new email or username is taken; ReservedUsernameError: it is reserved (#22420).
         """
         user = await self.get_user(user_id)
         if not user:
             raise UserNotFoundError(f"User {user_id} not found")
-        if username and username.lower() != user.username.lower():
-            refuse_reserved_username(username)
+        refuse_reserved_rename(username, user.username)
         changes: dict[str, Any] = {}
         if email:
             await self._update_unique_field(user, user_id, "email", email, self.get_user_by_email, changes)
