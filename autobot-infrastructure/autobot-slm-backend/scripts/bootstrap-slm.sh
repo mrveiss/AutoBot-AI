@@ -261,8 +261,7 @@ preflight_checks() {
 
     # Test sudo access
     info "Testing sudo access..."
-    local sudo_whoami
-    if ! sudo_whoami=$(remote_exec_sudo "whoami" 2>/dev/null) || ! grep -q root <<<"${sudo_whoami}"; then
+    if ! grep -q root <<<"$(remote_exec_sudo "whoami" 2>/dev/null)"; then
         error "User ${SSH_USER} does not have sudo access"
         exit 1
     fi
