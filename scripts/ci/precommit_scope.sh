@@ -17,7 +17,7 @@ have_commit() {
 if [ "${IS_PULL_REQUEST:-}" = "true" ]; then
   have_commit "${BASE_SHA}"
   echo "--from-ref ${BASE_SHA} --to-ref HEAD"
-elif [ -n "${PUSH_BEFORE_SHA//0/}" ] && have_commit "${PUSH_BEFORE_SHA}"; then
+elif [ -n "${PUSH_BEFORE_SHA:-}" ] && [ -n "${PUSH_BEFORE_SHA//0/}" ] && have_commit "${PUSH_BEFORE_SHA}"; then
   echo "--from-ref ${PUSH_BEFORE_SHA} --to-ref HEAD"
 else
   echo "--all-files"

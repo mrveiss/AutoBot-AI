@@ -8,33 +8,26 @@ import subprocess
 
 from repo_tests._paths import repo_root
 
-from autobot_shared.paths import scrubbed_git_env
+from autobot_shared.isolated_git import git, isolated_git_env, make_repo
 
 _SCRIPT = repo_root() / "scripts" / "ci" / "precommit_scope.sh"
 _ZEROS = "0" * 40
 
 
-def _git(cwd, *args: str) -> str:
-    env = {**scrubbed_git_env(), "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t"}
-    env["GIT_COMMITTER_EMAIL"] = "t@t"
-    out = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, check=True)
-    return out.stdout.strip()
-
-
 def _repo(tmp_path) -> str:
-    """A repo with one commit; returns that commit's SHA. It has no remote, so nothing is fetchable."""
-    _git(tmp_path, "init", "-q")
+    """A repo with two commits; returns the first commit's SHA. It has no remote, so nothing is fetchable."""
+    make_repo(tmp_path)
     (tmp_path / "a").write_text("a", encoding="utf-8")
-    _git(tmp_path, "add", "a")
-    _git(tmp_path, "commit", "-q", "-m", "one")
-    sha = _git(tmp_path, "rev-parse", "HEAD")
+    git(tmp_path, "add", "a")
+    git(tmp_path, "commit", "-q", "-m", "one")
+    sha = git(tmp_path, "rev-parse", "HEAD").stdout.strip()
     (tmp_path / "a").write_text("b", encoding="utf-8")
-    _git(tmp_path, "commit", "-qam", "two")
+    git(tmp_path, "commit", "-qam", "two")
     return sha
 
 
 def _scope(tmp_path, **env: str) -> subprocess.CompletedProcess:
-    full = {k: v for k, v in scrubbed_git_env().items() if k not in ("IS_PULL_REQUEST", "BASE_SHA", "PUSH_BEFORE_SHA")}
+    full = {k: v for k, v in isolated_git_env().items() if k not in ("IS_PULL_REQUEST", "BASE_SHA", "PUSH_BEFORE_SHA")}
     full.update(env)
     return subprocess.run([str(_SCRIPT)], cwd=tmp_path, env=full, capture_output=True, text=True, check=False)
 
