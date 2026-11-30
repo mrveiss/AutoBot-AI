@@ -219,6 +219,21 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_PLUGIN_ENABLE_CACHE_TTL_S",
+        type=float,
+        default=5.0,
+        description=(
+            "Seconds a worker trusts its read of the plugin enable table before dispatching a plugin's hooks and "
+            "tools. An admin's enable or disable on any worker reaches every other worker within this time, "
+            "without a restart (#21944)."
+        ),
+        component="backend",
+        range=(0, 300),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_PLUGIN_GATE_RETRY_INITIAL_S",
         type=int,
         default=5,
