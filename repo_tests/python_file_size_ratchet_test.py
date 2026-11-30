@@ -315,10 +315,10 @@ def test_no_grandfathered_file_grows_past_the_base(hook):
 
 
 def test_every_growth_allowance_is_reasoned_and_small(hook):
-    """Each allowance names a grandfathered file, a 1-2 line growth, a reason and an approver (#22391)."""
-    for rel, (growth, reason, approver) in hook.GROWTH_ALLOWANCE.items():
+    """Each allowance names a grandfathered file, a cap 1-2 lines over its approval base, a reason and approver."""
+    for rel, (max_lines, approved_at, reason, approver) in hook.GROWTH_ALLOWANCE.items():
         assert rel in hook.KNOWN_LARGE, f"{rel}: an allowance for a file that is not grandfathered"
-        assert 1 <= growth <= 2 and reason.strip() and approver.strip(), f"{rel}: incomplete allowance"
+        assert 1 <= max_lines - approved_at <= 2 and reason.strip() and approver.strip(), f"{rel}: bad allowance"
 
 
 def test_growing_past_the_ceiling_fails(hook):

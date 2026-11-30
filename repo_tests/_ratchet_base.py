@@ -285,15 +285,16 @@ def growth_over_base(
     root: Path,
     ceilings: dict[str, int],
     sha: str | None = None,
-    allowances: dict[str, tuple[int, str, str]] | None = None,
+    allowances: dict[str, tuple[int, int, str, str]] | None = None,
 ) -> dict[str, str]:
     """Files breaking ``lines(F@HEAD) <= min(ceiling[F], lines(F@base))``, ``{path: reason}`` (#19673).
 
     The committed ceiling is a down-only upper bound; the base blob is the tight gate, so a PR that
     shrinks a grandfathered file needs no edit to the shared table. A file the base did not have is
     blocked outright (a new file never earns an exemption), and an unreadable head file is a finding,
-    not a skip. *root* is the checkout whose working tree is HEAD. *allowances* (path -> (lines, reason,
-    approver)) lifts the limit of a listed file by that many lines: ``min(ceiling, base) + allowance``.
+    not a skip. *root* is the checkout whose working tree is HEAD. *allowances* (path -> (max_lines,
+    base_at_approval, reason, approver)) is an ABSOLUTE cap for a listed file: the limit is
+    ``max(min(ceiling, base), max_lines)``, so once the base reaches ``max_lines`` nothing more may grow.
     """
     allowances = allowances or {}
     from tools.lint._file_size_guard import count_lines  # noqa: PLC0415 - keeps this module import-light
@@ -308,18 +309,16 @@ def growth_over_base(
             )
         elif head is None:
             found[rel] = "could not be read at HEAD, so it was never measured"
-        elif head > min(ceiling, then) + allowances.get(rel, (0,))[0]:
+        elif head > max(min(ceiling, then), allowances.get(rel, (0,))[0]):
             found[rel] = f"{head} lines at HEAD, over min(ceiling {ceiling}, base {then})"
     return found
 
 
-def stale_allowances(root: Path, allowances: dict[str, tuple[int, str, str]], sha: str | None = None) -> list[str]:
-    """Allowance paths whose file no longer grows past the base (HEAD <= base): delete the entry (single-use).
+def stale_allowances(root: Path, allowances: dict[str, tuple[int, int, str, str]], sha: str | None = None) -> list[str]:
+    """Allowance paths the base has reached (``base >= max_lines``): harmless, delete the entry (single-use).
 
-    Advisory, not part of ``growth_over_base``: after the growth lands every later run reads as stale,
-    and failing those would turn main red; an unlisted file still gets no lift either way.
+    Advisory, not part of ``growth_over_base``: a stale entry lets nothing grow (the cap is absolute),
+    and failing on it would turn main red on every push after the growth lands.
     """
     base = base_line_counts(root, sorted(allowances), sha)
-    from tools.lint._file_size_guard import count_lines  # noqa: PLC0415
-
-    return [rel for rel in sorted(allowances) if (count_lines(root / rel) or 0) <= (base[rel] or 0)]
+    return [rel for rel in sorted(allowances) if (base[rel] or 0) >= allowances[rel][0]]

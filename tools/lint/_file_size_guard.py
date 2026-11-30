@@ -97,8 +97,8 @@ def load_known_large(script_file: str, data_module: str) -> dict[str, int]:
     return _load_data_table(script_file, data_module, "KNOWN_LARGE", None)
 
 
-def load_growth_allowance(script_file: str, data_module: str) -> dict[str, tuple[int, str, str]]:
-    """``GROWTH_ALLOWANCE`` (path -> (lines, reason, approver)) from the data module; ``{}`` when it has none."""
+def load_growth_allowance(script_file: str, data_module: str) -> dict[str, tuple[int, int, str, str]]:
+    """``GROWTH_ALLOWANCE`` (path -> (max_lines, base_at_approval, reason, approver)); ``{}`` if none."""
     return _load_data_table(script_file, data_module, "GROWTH_ALLOWANCE", {})
 
 
@@ -203,8 +203,8 @@ class FileSizeGuard:
         """Violation message for *rel* at *line_count* lines, or None if acceptable."""
         ceiling = self._get("KNOWN_LARGE").get(normalise(rel))
         if ceiling is not None:
-            allowed = self._ns.get("GROWTH_ALLOWANCE", {}).get(normalise(rel), (0,))[0]
-            return self._get("_grandfathered_verdict")(rel, line_count, ceiling + allowed)
+            capped = self._ns.get("GROWTH_ALLOWANCE", {}).get(normalise(rel), (0,))[0]
+            return self._get("_grandfathered_verdict")(rel, line_count, max(ceiling, capped))
         max_lines = self._get("MAX_LINES")
         if line_count > max_lines:
             return (

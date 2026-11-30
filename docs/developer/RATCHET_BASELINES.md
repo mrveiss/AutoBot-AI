@@ -581,16 +581,18 @@ owner-approved allowance in `GROWTH_ALLOWANCE`, in `scripts/python_file_size_kno
 `KNOWN_LARGE`: `path: (lines, reason, approver and date)`. It exists for a change with no new logic,
 such as one canonical import line that consolidates a second home into the SSOT.
 
-- **Effect:** the file's limit becomes `min(ceiling, lines(F@base)) + lines`
+- **Shape:** `path: (max_lines, base_at_approval, reason, approver)`. `max_lines` is an ABSOLUTE cap
+  (`base_at_approval` plus the approved 1 or 2 lines), never a delta, so an entry cannot license growth
+  twice: after the growth lands the base equals `max_lines` and a further line fails.
+- **Effect:** the file's limit becomes `max(min(ceiling, lines(F@base)), max_lines)`
   (`_ratchet_base.growth_over_base(..., allowances=...)`), and the pre-commit and `--audit-ceilings`
-  verdict reads `ceiling + lines`. Only listed files are lifted; an unlisted file still fails on +1.
+  verdict reads `max(ceiling, max_lines)`. Only listed files are lifted; an unlisted file still fails on +1.
   `KNOWN_LARGE` ceilings are never raised, so `test_no_ceiling_may_exceed_its_baseline` is unaffected.
 - **Approval:** an entry needs the owner's approval, named and dated in the entry. An agent never
   adds one on its own.
-- **One-time, self-expiring:** delete the entry in the PR after the growth lands on main. Once the
-  base holds the growth the entry lifts nothing; `_ratchet_base.stale_allowances` lists such entries
-  (head no larger than base). It is advisory because failing on it would turn main red on every
-  later push.
+- **One-time, self-expiring:** delete the entry once it is stale (`base >= max_lines`). A stale entry
+  is harmless; `_ratchet_base.stale_allowances` lists them. It is advisory because failing on it would
+  turn main red on every push after the growth lands.
 
 ## Local date and time formatters (#19905)
 
