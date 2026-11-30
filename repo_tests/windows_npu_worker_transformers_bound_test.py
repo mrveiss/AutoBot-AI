@@ -23,9 +23,7 @@ import re
 from repo_tests._paths import repo_root
 
 _REPO_ROOT = repo_root()
-_REQUIREMENTS = (
-    _REPO_ROOT / "autobot-npu-worker" / "resources" / "windows-npu-worker" / "requirements.txt"
-)
+_REQUIREMENTS = _REPO_ROOT / "autobot-npu-worker" / "resources" / "windows-npu-worker" / "requirements.txt"
 
 _TRANSFORMERS_LINE = re.compile(r"^transformers\s*(?P<spec>[^#\n]*)", re.M)
 _HAS_UPPER_BOUND = re.compile(r"(<=|<|==)\s*\d")

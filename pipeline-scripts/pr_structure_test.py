@@ -69,9 +69,9 @@ def test_contrast_a_branch_merely_containing_train_is_still_checked() -> None:
 
 
 def _run(tmp_path: Path, pull: dict) -> subprocess.CompletedProcess:
-    event = tmp_path / "event.json"
-    event.write_text(json.dumps({"pull_request": pull}), encoding="utf-8")
-    env = {**os.environ, "GITHUB_EVENT_PATH": str(event), "GITHUB_TOKEN": "", "GITHUB_REPOSITORY": "o/r"}
+    event = tmp_path / "pull.json"  # #20825: the script reads the pull request pr-context fetched, not an event payload
+    event.write_text(json.dumps(pull), encoding="utf-8")
+    env = {**os.environ, "PR_PULL_PATH": str(event), "GITHUB_TOKEN": "", "GITHUB_REPOSITORY": "o/r"}
     return subprocess.run([sys.executable, str(_SCRIPT)], capture_output=True, text=True, check=False, env=env)
 
 
@@ -81,12 +81,14 @@ def test_the_script_fails_a_bad_pr_and_passes_a_good_one(tmp_path: Path) -> None
     assert _run(tmp_path, _pull()).returncode == 0
 
 
-def test_the_workflow_runs_on_every_event_that_changes_the_answer() -> None:
+def test_the_workflow_is_dispatched_with_the_pull_request_it_judges() -> None:
     path = Path(__file__).resolve().parents[1] / ".github/workflows/pr-structure.yml"
     document = yaml.safe_load(path.read_text(encoding="utf-8"))
-    types = document[True]["pull_request"]["types"]
-    assert {"opened", "labeled", "unlabeled", "milestoned", "demilestoned"} <= set(types)
-    assert document["permissions"] == {"contents": "read"}
+    # #20825: no pull_request trigger; the coordinator dispatches it at a head, and pr-context reads the live labels.
+    assert "pull_request" not in document[True]
+    assert {"pr_number", "head_sha", "base_sha"} <= set(document[True]["workflow_dispatch"]["inputs"])
+    # pr-context cancels a stale dispatch (actions: write) and reads the live labels (pull-requests: read).
+    assert document["permissions"] == {"contents": "read", "actions": "write", "pull-requests": "read"}
 
 
 def test_a_pin_lowering_head_opened_with_a_personal_token_is_not_asked() -> None:
@@ -104,13 +106,13 @@ def test_the_workflows_sparse_checkout_is_enough_to_run_the_script(tmp_path: Pat
     checkout = next(s for s in workflow["jobs"]["pr-structure"]["steps"] if "checkout" in s.get("uses", ""))
     for listed in checkout["with"]["sparse-checkout"].split():
         shutil.copytree(root / listed, tmp_path / listed, ignore=shutil.ignore_patterns("__pycache__"))
-    event = tmp_path / "event.json"
-    event.write_text(json.dumps({"pull_request": _pull()}), encoding="utf-8")
+    pull = tmp_path / "pr.json"
+    pull.write_text(json.dumps(_pull()), encoding="utf-8")
     done = subprocess.run(
         [sys.executable, "-S", str(tmp_path / "pipeline-scripts/pr_structure.py")],
         capture_output=True,
         text=True,
         check=False,
-        env={"GITHUB_EVENT_PATH": str(event)},
+        env={"PR_PULL_PATH": str(pull)},
     )
     assert done.returncode == 0, done.stderr

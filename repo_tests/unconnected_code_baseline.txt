@@ -359,7 +359,6 @@ route:autobot-backend/api/documents.py:PUT /documents/{doc_id}	#10603
 route:autobot-backend/api/elevation.py:DELETE /session/{session_token}	#10603
 route:autobot-backend/api/elevation.py:GET /status/{request_id}	#10603
 route:autobot-backend/api/elevation.py:POST /execute/{session_token}	#10603
-route:autobot-backend/api/embeddings.py:GET /switch/status	#10603
 route:autobot-backend/api/embeddings.py:POST /providers/{provider_name}/refresh-models	#10603
 route:autobot-backend/api/enterprise_features.py:POST /deployment/zero-downtime	#10603
 route:autobot-backend/api/enterprise_features.py:POST /features/bulk-enable	#10603
@@ -1028,10 +1027,8 @@ route:autobot-backend/api/development_speedup.py:GET /refactoring	#20973
 route:autobot-backend/api/development_speedup.py:GET /status	#20973
 route:autobot-backend/api/development_speedup.py:POST /analyze	#20973
 route:autobot-backend/api/elevation.py:GET /pending	#20971
-route:autobot-backend/api/embeddings.py:DELETE /switch	#20975
 route:autobot-backend/api/embeddings.py:GET /settings	#20975
 route:autobot-backend/api/embeddings.py:GET /status	#20975
-route:autobot-backend/api/embeddings.py:POST /switch	#20975
 route:autobot-backend/api/embeddings.py:PUT /settings	#20975
 route:autobot-backend/api/enterprise_features.py:GET /features	#20971
 route:autobot-backend/api/entity_extraction.py:POST /extract-batch	#20975
@@ -1446,7 +1443,6 @@ route:autobot-slm-backend/api/redis_service.py:GET /status	#21651
 frontend:autobot-frontend/src/components/chat/MCPPromptTemplatePicker.vue	#21629
 frontend:autobot-frontend/src/components/collaboration/index.ts	#21629
 frontend:autobot-frontend/src/components/examples/ThemingPatternExample.vue	#21629
-frontend:autobot-frontend/src/components/knowledge/modals/DocumentExportModal.vue	#21629
 frontend:autobot-frontend/src/components/manpage/index.ts	#21629
 frontend:autobot-frontend/src/components/transcriber/AiAnalysisPanel.vue	#21629
 frontend:autobot-frontend/src/components/transcriber/ExportMenu.vue	#21629
