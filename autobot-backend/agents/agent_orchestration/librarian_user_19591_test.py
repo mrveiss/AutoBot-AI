@@ -158,6 +158,63 @@ def _names_a_method(parent: ast.AST | None) -> bool:
     return False
 
 
+#: The only callees whose result may be passed as ``user_id=``: each derives the identity from verified
+#: input (#19815). Request/context data (``ctx["user_id"]``, ``request.user_id``) is the caller's to forge.
+VERIFIED_USER_SOURCES = {"reading_user", "caller_reader", "request_user_id"}
+
+
+def _enclosing_def(node: ast.AST, parents: dict) -> ast.AST | None:
+    while node in parents:
+        node = parents[node]
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            return node
+    return None
+
+
+def _params(func: ast.AST | None) -> set:
+    if func is None:
+        return set()
+    a = func.args
+    return {x.arg for x in a.posonlyargs + a.args + a.kwonlyargs}
+
+
+def _binds(target: ast.AST, name: str) -> bool:
+    return any(isinstance(t, ast.Name) and t.id == name for t in ast.walk(target))
+
+
+def _local_values(func: ast.AST | None, name: str) -> list | None:
+    """Every value assigned to local *name* in *func*; None if any binding is not a plain assignment."""
+    values = []
+    for n in ast.walk(func) if func else []:
+        if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in n.targets):
+            values.append(n.value)
+        elif isinstance(n, (ast.AugAssign, ast.AnnAssign, ast.NamedExpr, ast.For)) and _binds(n.target, name):
+            return None
+    return values
+
+
+def _verified(value: ast.AST, func: ast.AST | None, depth: int = 0) -> bool:
+    """True if *value* is None, a verified-identity helper's result, a parameter, or a local built only from those."""
+    if isinstance(value, ast.Constant):
+        return value.value is None
+    if isinstance(value, ast.Call):
+        return ast.unparse(value.func).split(".")[-1] in VERIFIED_USER_SOURCES
+    if not isinstance(value, ast.Name) or depth >= 3:
+        return False
+    found = _local_values(func, value.id)
+    if found is None:
+        return False
+    if not found:
+        return value.id in _params(func)  # forwarded: the caller's own call is scanned in turn
+    return all(_verified(v, func, depth + 1) for v in found)
+
+
+def _user_is_verified(call: ast.Call, parents: dict) -> bool:
+    """True if *call* passes ``user_id=`` and its value comes from a verified source (#19815)."""
+    values = [k.value for k in call.keywords if k.arg == "user_id"]
+    return len(values) == 1 and _verified(values[0], _enclosing_def(call, parents))
+
+
 def _scan(path: Path):
     """(calls, indirect) for *path*: KB-method calls as (line, has_user_id), and non-call references."""
     tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -169,7 +226,7 @@ def _scan(path: Path):
             if isinstance(parent, ast.Call) and parent.func is node:
                 if _enclosing_function(node, parents) in NON_KB_FUNCTIONS:
                     continue
-                calls.append((node.lineno, any(k.arg == "user_id" for k in parent.keywords)))
+                calls.append((node.lineno, _user_is_verified(parent, parents)))
             elif not isinstance(parent, ast.FunctionDef):
                 indirect.append(node.lineno)
         elif isinstance(node, ast.Constant) and node.value in KB_METHODS and _names_a_method(parents.get(node)):
@@ -201,7 +258,7 @@ def test_every_librarian_call_in_the_backend_names_its_user_with_no_skips():
             files.add(rel)
         bare += [f"{rel}:{line}" for line, ok in calls if not ok]
         indirect += [f"{rel}:{line}" for line in refs]
-    assert not bare, f"KB librarian call without user_id=: {bare}"
+    assert not bare, f"KB librarian call without a verified user_id=: {bare}"
     assert not indirect, f"KB librarian method reached indirectly (alias/getattr/partial): {indirect}"
     assert files == EXPECTED_FILES, f"call-site files changed: +{files - EXPECTED_FILES} -{EXPECTED_FILES - files}"
 
@@ -236,3 +293,36 @@ async def test_specialized_handlers_stamp_the_verified_user_not_a_caller_one():
     executor._register_specialized_handlers(handlers, "q", hostile, None)
     await handlers[AgentType.SUMMARIZATION]()
     assert TRUSTED_USER_KEY not in agent.process_query.await_args.args[1]
+
+
+def _scan_source(tmp_path: Path, source: str) -> list:
+    path = tmp_path / "site.py"
+    path.write_text(source, encoding="utf-8")
+    return [ok for _, ok in _scan(path)[0]]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'async def f(ctx, a):\n    return await a.process_query("q", user_id=ctx["user_id"])\n',
+        'async def f(request, a):\n    return await a.search_knowledge("q", user_id=request.user_id)\n',
+        'async def f(ctx, a):\n    u = ctx["user_id"]\n    return await a.answer_question("q", user_id=u)\n',
+        'async def f(a):\n    return await a.process_query("q")\n',
+        'async def f(a, u):\n    u = other()\n    return await a.process_query("q", user_id=u)\n',
+    ],
+)
+def test_a_user_id_from_request_or_context_data_is_flagged(tmp_path, source):
+    assert _scan_source(tmp_path, source) == [False]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'async def f(a, u):\n    return await a.process_query("q", user_id=reading_user(u))\n',
+        'async def f(a):\n    return await a.process_query("q", user_id=None)\n',
+        'async def f(a, user):\n    u = caller_reader(user)\n    return await a.process_query("q", user_id=u)\n',
+        'async def f(a, user_id):\n    return await a.process_query("q", user_id=user_id)\n',
+    ],
+)
+def test_a_verified_none_or_forwarded_user_id_is_accepted(tmp_path, source):
+    assert _scan_source(tmp_path, source) == [True]
