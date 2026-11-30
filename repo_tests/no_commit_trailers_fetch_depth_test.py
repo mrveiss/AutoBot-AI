@@ -48,12 +48,8 @@ def _fetch_depth_expr() -> str:
     """
     document = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     steps = document["jobs"]["check-trailers"]["steps"]
-    checkout = next(
-        (step for step in steps if step.get("name") == _CHECKOUT_STEP_NAME), None
-    )
-    assert checkout is not None, (
-        f"no {_CHECKOUT_STEP_NAME!r} step found -- this test cannot see what it checks"
-    )
+    checkout = next((step for step in steps if step.get("name") == _CHECKOUT_STEP_NAME), None)
+    assert checkout is not None, f"no {_CHECKOUT_STEP_NAME!r} step found -- this test cannot see what it checks"
     raw = checkout["with"]["fetch-depth"]
     return strip_expression_braces(raw)
 
@@ -68,10 +64,15 @@ def _merge_group_context() -> dict:
 
 
 def _pull_request_context(*, commits: int) -> dict:
-    """A `pull_request` event context carrying only the field the expression reads."""
-    return _github_context(
-        event_name="pull_request", event={"pull_request": {"commits": commits}}
-    )
+    """A dispatched pull request run: `pr-context` publishes the commit count the expression reads (#20825).
+
+    A real step output is a string; GitHub coerces it to a number in `>`, which the evaluator does not, so the
+    number is given directly.
+    """
+    return {
+        **_github_context(event_name="workflow_dispatch", event={}),
+        "steps": {"pr": {"outputs": {"commits": commits}}},
+    }
 
 
 def _push_context() -> dict:
@@ -88,15 +89,9 @@ def _push_context() -> dict:
 
 _FETCH_DEPTH_CASES = [
     pytest.param(_merge_group_context(), "0", id="merge_group"),
-    pytest.param(
-        _pull_request_context(commits=89), "100", id="pull_request-89-commits"
-    ),
-    pytest.param(
-        _pull_request_context(commits=90), "100", id="pull_request-90-commits-boundary"
-    ),
-    pytest.param(
-        _pull_request_context(commits=91), "0", id="pull_request-91-commits-boundary"
-    ),
+    pytest.param(_pull_request_context(commits=89), "100", id="pull_request-89-commits"),
+    pytest.param(_pull_request_context(commits=90), "100", id="pull_request-90-commits-boundary"),
+    pytest.param(_pull_request_context(commits=91), "0", id="pull_request-91-commits-boundary"),
     pytest.param(
         _pull_request_context(commits=682),
         "0",
@@ -109,9 +104,7 @@ _FETCH_DEPTH_CASES = [
 @pytest.mark.parametrize(("context", "expected"), _FETCH_DEPTH_CASES)
 def test_fetch_depth_matches_expected_value(context: dict, expected: str) -> None:
     result = evaluate(_fetch_depth_expr(), context)
-    assert result == expected, (
-        f"context={context!r}: fetch-depth evaluated to {result!r}, expected {expected!r}"
-    )
+    assert result == expected, f"context={context!r}: fetch-depth evaluated to {result!r}, expected {expected!r}"
 
 
 def test_mutated_operator_breaks_the_90_commit_boundary() -> None:
@@ -127,13 +120,9 @@ def test_mutated_operator_breaks_the_90_commit_boundary() -> None:
     """
     real = _fetch_depth_expr()
     mutant = real.replace("commits > 90", "commits >= 90", 1)
-    assert mutant != real, (
-        "mutation target 'commits > 90' not found in the live expression -- update this test"
-    )
+    assert mutant != real, "mutation target 'commits > 90' not found in the live expression -- update this test"
     boundary = _pull_request_context(commits=90)
-    assert evaluate(real, boundary) == "100", (
-        "sanity: the real expression at the boundary should be depth 100"
-    )
+    assert evaluate(real, boundary) == "100", "sanity: the real expression at the boundary should be depth 100"
     assert evaluate(mutant, boundary) == "0", (
         "a >= mutant silently drops a 90-commit PR to depth 0 -- undetected by "
         "anything except this comparison, since #16932's own CI never ran a "
@@ -142,7 +131,7 @@ def test_mutated_operator_breaks_the_90_commit_boundary() -> None:
 
 
 def test_mutated_field_name_breaks_the_91_commit_boundary() -> None:
-    """Negative control: MUTATION TARGET is the `pull_request.commits` field name.
+    """Negative control: MUTATION TARGET is the `steps.pr.outputs.commits` field name.
 
     A wrong field name (a typo, or a rename GitHub never ships) reads null from
     every real payload, and null compares false to anything -- so the PR-depth
@@ -152,14 +141,10 @@ def test_mutated_field_name_breaks_the_91_commit_boundary() -> None:
     correct value.
     """
     real = _fetch_depth_expr()
-    mutant = real.replace("pull_request.commits", "pull_request.changed_files", 1)
-    assert mutant != real, (
-        "mutation target 'pull_request.commits' not found in the live expression -- update this test"
-    )
+    mutant = real.replace("outputs.commits", "outputs.changed_files", 1)
+    assert mutant != real, "mutation target 'outputs.commits' not found in the live expression -- update this test"
     past_boundary = _pull_request_context(commits=91)
-    assert evaluate(real, past_boundary) == "0", (
-        "sanity: the real expression past the boundary should be depth 0"
-    )
+    assert evaluate(real, past_boundary) == "0", "sanity: the real expression past the boundary should be depth 0"
     assert evaluate(mutant, past_boundary) == "100", (
         "a wrong field name reads null and silently keeps depth 100 for a "
         "91-commit PR -- the exact truncation #16931 was filed for, and the "

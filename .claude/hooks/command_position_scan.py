@@ -46,6 +46,7 @@ quoting is tracked, ``$( ... )`` re-enters command context, heredoc bodies are
 data, newlines separate commands. Backticks, ``eval``, shell functions and
 aliases are NOT interpreted -- they surface as :data:`UNKNOWN_COMMAND`.
 """
+
 import sys
 from pathlib import Path
 

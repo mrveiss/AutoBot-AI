@@ -56,11 +56,14 @@ def _script() -> str:
 def _decide(tmp_path: Path, *, branch: str, body: str, is_fork: str = "false") -> tuple[int, str]:
     output = tmp_path / "github_output"
     output.touch()
+    body_file = tmp_path / "pr_body"  # #20825: the step reads the body from pr-context's file, not an env var
+    body_file.write_text(body, encoding="utf-8")
     result = subprocess.run(
         ["bash", "-c", _script()],
         env={
             "PATH": "/usr/bin:/bin",
-            "PR_BODY": body,
+            "PR_BODY_FILE": str(body_file),
+            "PR_ADMITTED": "true",
             "PR_BRANCH": branch,
             "PR_NUMBER": "1",
             "PR_TITLE": "test",

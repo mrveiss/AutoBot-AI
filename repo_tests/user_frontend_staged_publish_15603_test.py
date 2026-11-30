@@ -162,7 +162,12 @@ def _builds_user_frontend_inline(document: Any) -> list[str]:
             if "build:slm" in cmd:
                 continue
             names_generic_build = "vite build" in cmd or "npm run build" in cmd
-            names_frontend_tree = "autobot-frontend" in chdir or "autobot-frontend" in cmd or "autobot-vue" in chdir or "autobot-vue" in cmd
+            names_frontend_tree = (
+                "autobot-frontend" in chdir
+                or "autobot-frontend" in cmd
+                or "autobot-vue" in chdir
+                or "autobot-vue" in cmd
+            )
             if names_generic_build and names_frontend_tree:
                 found.append(cmd.strip())
     return found
@@ -197,7 +202,7 @@ def test_every_entry_point_delegates_to_the_shared_staged_publish(name: str) -> 
     assert _delegates_to_shared_build_for_user_frontend(entry_point), (
         f"{entry_point.relative_to(_REPO_ROOT)} does not stage the user frontend through "
         f"{_SHARED_BUILD.relative_to(_REPO_ROOT)} (an include_tasks call with "
-        "slm_frontend_publish_build_script: \"build\"). Building it any other way publishes a "
+        'slm_frontend_publish_build_script: "build"). Building it any other way publishes a '
         "failed build into the directory nginx is serving (#15430, #15462, #15603)."
     )
 
