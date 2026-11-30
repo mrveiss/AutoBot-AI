@@ -82,7 +82,9 @@ def _is_pull_request_triggered(document) -> bool:
     if isinstance(triggers, dict):
         # Since #20825 a pull request reaches a workflow by dispatch: a workflow that takes the `pr_number` pin is
         # one a pull request runs, exactly as `pull_request` once made it (the PR coordinator or ci.yml's fan-out).
-        pins = ((triggers.get("workflow_dispatch") or {}).get("inputs") or {}) if "workflow_dispatch" in triggers else {}
+        pins = (
+            ((triggers.get("workflow_dispatch") or {}).get("inputs") or {}) if "workflow_dispatch" in triggers else {}
+        )
         return "pull_request" in triggers or "pr_number" in pins
     if isinstance(triggers, list):
         return "pull_request" in triggers

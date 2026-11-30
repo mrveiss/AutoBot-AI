@@ -58,7 +58,7 @@ async def test_rolls_back_on_exception(mock_session, mock_session_factory):
         from skills.db import skills_session_context
 
         with pytest.raises(ValueError, match="boom"):
-            async with skills_session_context() as session:
+            async with skills_session_context():
                 raise ValueError("boom")
 
         mock_session.commit.assert_not_awaited()
