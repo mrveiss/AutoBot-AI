@@ -35,7 +35,7 @@ name: AutoBot CI/CD Pipeline
 
 on:
   push:
-    branches: [ release, main ]
+    branches: [ main ]
   merge_group:
     # #14054: every required context reports inside a merge queue. Inert until the
     # `merge_queue` ruleset rule is enabled -- this event does not exist before then.
