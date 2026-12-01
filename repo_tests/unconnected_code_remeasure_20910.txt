@@ -12,8 +12,6 @@ route:autobot-backend/api/admin_oauth_bundle_strip.py:GET /oauth-bundle-strip
 route:autobot-backend/api/admin_retention_policies.py:GET /retention-policies
 route:autobot-backend/api/admin_retention_policies.py:GET /retention-settings
 route:autobot-backend/api/admin_retention_policies.py:POST /retention-policies
-route:autobot-backend/api/agent_config.py:GET /agents/specialized
-route:autobot-backend/api/agent_config.py:GET /agents/usage
 route:autobot-backend/api/agent_terminal_host_selection.py:GET /host-selection
 route:autobot-backend/api/ai_stack_integration.py:GET /agents
 route:autobot-backend/api/ai_stack_integration.py:POST /chat
