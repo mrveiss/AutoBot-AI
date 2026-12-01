@@ -12,6 +12,7 @@ from typing import List, Set
 
 import pytest
 
+from autobot_shared.security.safe_open import ContainmentError
 from autobot_shared.testfile_names import is_test_filename
 
 _PKG = Path(__file__).resolve().parent
@@ -551,5 +552,5 @@ def test_leaf_swapped_for_an_outside_link_after_discovery_is_never_read(tmp_path
     assert [module.read_source_text(p) for p in found] == ["inside = 1\n"] * 2
     (root / "a.py").unlink()
     (root / "a.py").symlink_to(outside)
-    with pytest.raises(OSError):
+    with pytest.raises(ContainmentError):
         module.read_source_text(root / "a.py")
