@@ -68,6 +68,13 @@ export const PLANTED_SAMPLES: PlantedSample[] = [
   { name: 'a {p} over two literal siblings (verb variable) is counted as unresolved', file: 'a.ts', source: 'api.post(`/api/verbs/${id}/${verb}`, {})', expect: 'unresolved' },
   { name: 'a variable path is counted as unresolved', file: 'a.ts', source: 'api.get(somePath)', expect: 'unresolved' },
   { name: 'a glued span is counted as unresolved', file: 'a.ts', source: 'api.get(`/api/widgets${suffix}`)', expect: 'unresolved' },
+  { name: 'a later spread overrides an earlier method (final DELETE is not a POST)', file: 'a.ts', source: "fetch('/api/widgets/7', { method: 'POST', ...{ method: 'DELETE' } })", expect: 'ok' },
+  { name: 'a method after a spread stays statically known', file: 'a.ts', source: "fetch('/api/widgets', { ...opts, method: 'DELETE' })", expect: 'wrong-method' },
+  { name: 'a Map lookup is not an HTTP call', file: 'a.ts', source: "const cache = new Map()\ncache.get('/missing')", expect: 'ok' },
+  { name: 'an unknown method keeps its path: a missing route is detected', file: 'a.ts', source: "apiClient.call(method, '/api/gadgets')", expect: 'no-route' },
+  { name: 'an unknown method keeps its path: a valid route passes', file: 'a.ts', source: "apiClient.call(method, '/api/widgets')", expect: 'ok' },
+  { name: 'a destructured binding shadows the outer const', file: 'a.ts', source: "const PATH = '/api/gadgets'\nfunction load({ PATH }) { api.get(PATH) }", expect: 'unresolved' },
+  { name: 'an inherited property is not a base helper', file: 'a.ts', source: 'fetch(url.toString())', expect: 'unresolved' },
 ]
 
 /** What the guard says about one planted sample (main-app routing, as the main spec uses). */

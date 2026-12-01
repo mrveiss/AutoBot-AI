@@ -20,11 +20,11 @@ export const PLACEHOLDER = '{p}'
 export const API_ROOT = '/api'
 
 /** Base-URL helpers and what they resolve to; `getBackendUrl()` is the empty (same-origin) base. */
-const BASE_HELPERS: Record<string, string> = {
-  getApiBase: API_ROOT,
-  getSlmApiBase: API_ROOT,
-  getBackendUrl: '',
-}
+const BASE_HELPERS: ReadonlyMap<string, string> = new Map([
+  ['getApiBase', API_ROOT],
+  ['getSlmApiBase', API_ROOT],
+  ['getBackendUrl', ''],
+])
 
 const MAX_DEPTH = 6
 
@@ -36,6 +36,15 @@ export interface ResolveCtx {
   shadowed: Set<string>
 }
 
+/** Every name bound by a destructuring pattern (`{ a, b: [c] }`). */
+function addBindingNames(ts: TsApi, name: TsNode, into: Set<string>): void {
+  if (name.kind === ts.SyntaxKind.Identifier) {
+    if (name.text) into.add(name.text)
+    return
+  }
+  for (const element of name.elements ?? []) if (element.name) addBindingNames(ts, element.name, into)
+}
+
 /** Collect same-file consts and the names that make a const ambiguous. */
 export function collectConsts(ts: TsApi, sourceFile: TsNode): Pick<ResolveCtx, 'consts' | 'shadowed'> {
   const k = ts.SyntaxKind
@@ -43,6 +52,8 @@ export function collectConsts(ts: TsApi, sourceFile: TsNode): Pick<ResolveCtx, '
   const shadowed = new Set<string>()
   const visit = (node: TsNode): void => {
     const name = node.name
+    const declares = node.kind === k.Parameter || node.kind === k.VariableDeclaration
+    if (name && declares && name.kind !== k.Identifier) addBindingNames(ts, name, shadowed)
     if (name && name.kind === k.Identifier && name.text) {
       if (node.kind === k.Parameter) shadowed.add(name.text)
       if (node.kind === k.VariableDeclaration) {
@@ -84,7 +95,7 @@ function resolveBaseHelper(node: TsNode, kinds: Record<string, number>): string 
   const callee = node.expression
   if (!callee) return null
   const name = callee.kind === kinds.Identifier ? callee.text : callee.name?.text
-  return name !== undefined && name in BASE_HELPERS ? BASE_HELPERS[name] : null
+  return (name !== undefined ? BASE_HELPERS.get(name) : undefined) ?? null
 }
 
 const WRAPPER_KINDS = [

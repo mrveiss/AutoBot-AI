@@ -40,19 +40,29 @@ export function receiverName(ts: Parsers['ts'], node: TsNode | undefined): strin
   return ''
 }
 
-function optionsMethod(ctx: ResolveCtx, options: TsNode | undefined): string {
+/** The method an options object ends up with: a later spread or `method` overrides an earlier one. */
+function methodOfProps(ctx: ResolveCtx, props: readonly TsNode[], start: string): string {
   const k = ctx.ts.SyntaxKind
-  if (!options) return 'get'
-  if (options.kind !== k.ObjectLiteralExpression) return ANY_METHOD
-  let spread = false
-  for (const prop of options.properties ?? []) {
-    if (prop.kind === k.SpreadAssignment) spread = true
-    if (prop.kind === k.ShorthandPropertyAssignment && prop.name?.text === 'method') return ANY_METHOD
-    if (prop.kind !== k.PropertyAssignment || prop.name?.text !== 'method') continue
-    const value = prop.initializer ? resolveString(ctx, prop.initializer) : null
-    return value !== null && !value.includes(PLACEHOLDER) ? value.toLowerCase() : ANY_METHOD
+  let method = start
+  for (const prop of props) {
+    if (prop.kind === k.SpreadAssignment) {
+      const inner = prop.expression
+      const literal = inner?.kind === k.ObjectLiteralExpression
+      method = literal ? methodOfProps(ctx, inner?.properties ?? [], method) : ANY_METHOD
+    } else if (prop.kind === k.ShorthandPropertyAssignment && prop.name?.text === 'method') {
+      method = ANY_METHOD
+    } else if (prop.kind === k.PropertyAssignment && prop.name?.text === 'method') {
+      const value = prop.initializer ? resolveString(ctx, prop.initializer) : null
+      method = value !== null && !value.includes(PLACEHOLDER) ? value.toLowerCase() : ANY_METHOD
+    }
   }
-  return spread ? ANY_METHOD : 'get'
+  return method
+}
+
+function optionsMethod(ctx: ResolveCtx, options: TsNode | undefined): string {
+  if (!options) return 'get'
+  if (options.kind !== ctx.ts.SyntaxKind.ObjectLiteralExpression) return ANY_METHOD
+  return methodOfProps(ctx, options.properties ?? [], 'get')
 }
 
 function literalMethod(ctx: ResolveCtx, node: TsNode | undefined): string | null {
@@ -61,14 +71,29 @@ function literalMethod(ctx: ResolveCtx, node: TsNode | undefined): string | null
   return VERBS.has(method) ? method : null
 }
 
-function locateClientCall(ctx: ResolveCtx, call: TsNode, name: string): Located | null {
+function locateClientCall(ctx: ResolveCtx, call: TsNode, name: string, receiver: string): Located | null {
   const args = call.arguments ?? []
   if (VERBS.has(name)) return { method: name, pathArg: args[0], kind: 'client' }
   if (name === 'getContract') return { method: 'get', pathArg: args[0], kind: 'client' }
   if (OPTION_METHOD_CALLS.has(name)) return { method: optionsMethod(ctx, args[1]), pathArg: args[0], kind: 'client' }
   if (name !== 'call') return null
   const method = literalMethod(ctx, args[0])
-  return { method: method ?? ANY_METHOD, pathArg: method === null ? undefined : args[1], kind: 'client' }
+  // A method it cannot read keeps its literal path: checked on path only (a client receiver only).
+  const pathKnown = method !== null || API_RECEIVER.test(receiver)
+  return { method: method ?? ANY_METHOD, pathArg: pathKnown ? args[1] : undefined, kind: 'client' }
+}
+
+/** Built-ins whose `get`/`delete` are lookups, never HTTP verbs. */
+const NON_HTTP_CTORS = new Set(['Map', 'Set', 'WeakMap', 'WeakSet', 'URLSearchParams', 'FormData', 'Headers'])
+
+/** Is the receiver a same-file `const` bound to `new Map()` and the like? */
+function isCollectionReceiver(ctx: ResolveCtx, node: TsNode | undefined): boolean {
+  const k = ctx.ts.SyntaxKind
+  if (node?.kind !== k.Identifier || ctx.shadowed.has(node.text ?? '')) return false
+  const decls = ctx.consts.get(node.text ?? '')
+  const init = decls?.length === 1 ? decls[0] : undefined
+  const ctor = init?.kind === k.NewExpression ? init.expression : undefined
+  return ctor?.kind === k.Identifier && NON_HTTP_CTORS.has(ctor.text ?? '')
 }
 
 /** Is this call an HTTP call, and if so which argument is its path and what is its method? */
@@ -85,7 +110,8 @@ function locate(ctx: ResolveCtx, call: TsNode): Located | null {
   if (name === 'fetch' && FETCH_HOSTS.has(receiverName(ctx.ts, callee.expression))) {
     return { method: optionsMethod(ctx, args[1]), pathArg: args[0], kind: 'fetch' }
   }
-  return locateClientCall(ctx, call, name)
+  if (VERBS.has(name) && isCollectionReceiver(ctx, callee.expression)) return null
+  return locateClientCall(ctx, call, name, receiverName(ctx.ts, callee.expression))
 }
 
 /** Unknown host/base placeholders in front of `/api` (e.g. `${config.url}/api/x`) are dropped. */

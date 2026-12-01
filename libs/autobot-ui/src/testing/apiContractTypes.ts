@@ -27,6 +27,8 @@ export interface TsNode {
   templateSpans?: readonly TsNode[]
   literal?: TsNode
   properties?: readonly TsNode[]
+  /** Elements of an object/array binding pattern. */
+  elements?: readonly TsNode[]
   initializer?: TsNode
   getStart(sourceFile?: TsNode): number
   getText(sourceFile?: TsNode): string
