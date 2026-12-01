@@ -5,6 +5,8 @@
 """The per-type cache clear reaches each canonical cache and never reports a clear it did not do (#19801)."""
 
 import asyncio
+import importlib.util
+from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
@@ -112,8 +114,17 @@ def test_a_failed_l2_clear_is_a_503_and_an_audited_failure_never_a_success(monke
     assert (_AUDITED[-1]["result"], _AUDITED[-1]["resource"]) == ("failure", "backend-cache:llm")
 
 
+def _real_llm_cache_module():
+    """Load llm_shared/cache.py from disk: conftest stubs ``llm_shared.cache`` with a MagicMock class."""
+    path = Path(__file__).resolve().parent.parent / "llm_shared" / "cache.py"
+    spec = importlib.util.spec_from_file_location("llm_shared_cache_real_19801", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def _llm_cache_with_redis(monkeypatch, client):
-    from llm_shared import cache as llm_cache
+    llm_cache = _real_llm_cache_module()
 
     async def get_client(database):
         return client
