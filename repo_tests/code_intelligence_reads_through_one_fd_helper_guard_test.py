@@ -33,7 +33,9 @@ _WRITE_MODES = ("w", "a", "x", "+")
 # (module, qualified function) allowed a by-name read, each with why the path is not one ``discover_files`` produced.
 _NOT_DISCOVERED_READS: Dict[Tuple[str, str], str] = {
     ("python_files.py", "read_source_text"): "the helper's own fallback for a path no discovery covered",
-    ("log_pattern_miner.py", "LogPatternMiner.parse_file"): "reads log files named by the caller, not discovered source",
+    ("log_pattern_miner.py", "LogPatternMiner.parse_file"): (
+        "reads log files named by the caller, not discovered source"
+    ),
 }
 
 # Measured at this head: 97 non-test modules scanned, 26 ``read_source_text`` call sites.
