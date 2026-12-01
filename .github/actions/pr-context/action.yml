@@ -80,7 +80,9 @@ outputs:
     description: JSON array of the label names.
     value: ${{ steps.ctx.outputs.labels }}
   admitted:
-    description: "'true' when the pull request carries land-next (admitted to a CI slot), read live."
+    description: >-
+      'true' when the pull request carries land-next (admitted to a CI slot) or is a main->release
+      promotion (takes no slot, #21519), read live.
     value: ${{ steps.ctx.outputs.admitted }}
   commits:
     description: Number of commits in the pull request (what GitHub counts against the base branch).

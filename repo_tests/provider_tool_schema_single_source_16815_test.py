@@ -132,9 +132,6 @@ def _provider_population(root: Path) -> list[str]:
 REACH = declare(
     "provider-tool-schema-scan",
     discover=_provider_population,
-    # Mid-window, from REACH.window(): population 129 (126 under llm_shared + 3 named builders), growth 5 -> [124, 129], pin 127. A new guard has no
-    # base declaration, so the computed floor (repo_tests/_reach_base.py) cannot apply until it lands.
-    floor=127,
     what="non-test provider python source",
     roots=(_ROOT_DIR, *_EXTRA_FILES),
     growth=5,
