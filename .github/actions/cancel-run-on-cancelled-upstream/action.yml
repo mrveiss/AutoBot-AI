@@ -71,7 +71,8 @@ runs:
         for id in $(jq -r '.jobs[] | select(.conclusion == "cancelled") | .id' <<<"$jobs_json"); do
           # No `|| true`: an annotation read that keeps failing fails the gate red under `set -e`. Reading it as
           # "no timeout note" would turn a timed-out job into an outside cancel and force-cancel the run (#22542).
-          note=$(retry gh api "repos/$REPO/check-runs/$id/annotations" --jq '.[].message')
+          # --paginate: the endpoint returns 30 per page, so the timeout note can sit on a later page.
+          note=$(retry gh api "repos/$REPO/check-runs/$id/annotations?per_page=100" --paginate --jq '.[].message')
           if grep -qi "exceeded the maximum execution time" <<<"$note"; then
             timed_out="$timed_out $(jq -r --argjson id "$id" '.jobs[] | select(.id == $id) | .name' <<<"$jobs_json")"
           fi
