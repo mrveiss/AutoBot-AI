@@ -212,7 +212,7 @@ class TestReport:
         monkeypatch.setattr(report, "pr_changed_paths_for_subjects", lambda *_: ["autobot-backend/x.py"])
         plan = report.guard_subject_plan(tmp_path, "b", "h", "")
         assert plan["would_skip"] == ["repo_tests/fe_test.py"] and plan["would_skip_seconds"] == 2.5
-        assert plan["skips_nothing"] is True
+        assert plan["everything"] is False
 
     def test_the_full_label_skips_nothing(self, tmp_path, monkeypatch):
         self._repo(tmp_path)
@@ -231,3 +231,72 @@ class TestReport:
         names = [p.relative_to(tmp_path).as_posix() for p in gs.guard_modules(tmp_path)]
         assert names == ["repo_tests/sub/deep_test.py", "repo_tests/test_lead.py"]
         assert "repo_tests/sub/deep_test.py" in report.guard_subject_plan(tmp_path, "", "", "")["rejected_declarations"]
+
+
+class TestFrontendOnly:
+    """#22584 phase 2: a frontend-only pull request runs only the frontend-subject guards."""
+
+    def _repo(self, root: Path) -> None:
+        _write(root, "fe_test.py", 'SUBJECTS = ("frontend",)\nA = "autobot-frontend/src"\n')
+        _write(root, "be_test.py", 'SUBJECTS = ("backend",)\nA = "autobot-backend"\n')
+        _write(root, "plain_test.py", "x = 1\n")
+        _write(root, "bad_test.py", 'SUBJECTS = ("frontend",)\nA = "autobot-backend/x"\n')
+
+    def _plan(self, tmp_path, monkeypatch, paths, labels=""):
+        self._repo(tmp_path)
+        monkeypatch.setattr(report, "pr_changed_paths_for_subjects", lambda *_: paths)
+        return report.guard_subject_plan(tmp_path, "b", "h", labels)
+
+    def test_all_frontend_paths_are_frontend_only(self, tmp_path, monkeypatch):
+        paths = ["autobot-frontend/src/a.vue", "autobot-slm-frontend/src/b.ts", "autobot-frontend/src/c.ts"]
+        assert report.is_frontend_only(self._plan(tmp_path, monkeypatch, paths), "main")
+
+    def test_a_kit_path_is_not_frontend_only_because_libs_is_also_a_backend_root(self, tmp_path, monkeypatch):
+        plan = self._plan(tmp_path, monkeypatch, ["autobot-frontend/src/a.vue", "libs/autobot-ui/c.ts"])
+        assert plan["selected_subjects"] == ["backend", "frontend"]
+        assert not report.is_frontend_only(plan, "main")
+
+    def test_the_frontend_selection_keeps_frontend_and_untagged_guards(self, tmp_path):
+        self._repo(tmp_path)
+        assert report.modules_for_subject(tmp_path, "frontend") == [
+            "repo_tests/bad_test.py",  # a rejected declaration is untagged: it runs (fail closed)
+            "repo_tests/fe_test.py",
+            "repo_tests/plain_test.py",  # untagged = global: it always runs
+        ]
+
+    def test_a_backend_tagged_guard_is_left_out(self, tmp_path):
+        self._repo(tmp_path)
+        assert "repo_tests/be_test.py" not in report.modules_for_subject(tmp_path, "frontend")
+
+    @pytest.mark.parametrize(
+        "paths",
+        [
+            ["autobot-frontend/src/a.vue", "autobot-backend/x.py"],
+            ["autobot-backend/x.py"],
+            ["autobot-frontend/src/a.vue", ".github/workflows/ci.yml"],
+            ["autobot-frontend/package.json"],
+            ["autobot-frontend/vite.config.ts"],
+            [],
+        ],
+    )
+    def test_mixed_backend_unclaimed_or_empty_changes_run_the_full_suite(self, tmp_path, monkeypatch, paths):
+        assert not report.is_frontend_only(self._plan(tmp_path, monkeypatch, paths), "main")
+
+    def test_the_full_label_forces_the_full_suite(self, tmp_path, monkeypatch):
+        plan = self._plan(tmp_path, monkeypatch, ["autobot-frontend/src/a.vue"], labels="ci:full")
+        assert not report.is_frontend_only(plan, "main")
+
+    def test_a_run_without_a_base_is_never_frontend_only(self, tmp_path):
+        self._repo(tmp_path)
+        assert not report.is_frontend_only(report.guard_subject_plan(tmp_path, "", "", ""), "main")
+
+    @pytest.mark.parametrize("base_ref", ["release", ""])
+    def test_a_base_other_than_main_runs_the_full_suite(self, tmp_path, monkeypatch, base_ref):
+        plan = self._plan(tmp_path, monkeypatch, ["autobot-frontend/src/a.vue"])
+        assert not report.is_frontend_only(plan, base_ref)
+
+    def test_the_github_output_names_the_verdict(self, tmp_path, monkeypatch):
+        out = tmp_path / "out"
+        report.write_frontend_only_output(str(out), True)
+        report.write_frontend_only_output(str(out), False)
+        assert out.read_text(encoding="utf-8").splitlines() == ["frontend_only=true", "frontend_only=false"]

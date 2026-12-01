@@ -7,6 +7,7 @@ has ``verified`` / ``backup-code`` for ``auth.mfa``). A narrower response ``Lite
 turned one such row into a 500 for every query that returned it.
 """
 
+import contextlib
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -34,13 +35,26 @@ def _entry(outcome: str) -> AuditEntry:
     )
 
 
+@contextlib.asynccontextmanager
+async def _session():
+    """The user-DB session the name and username lookups open (#22338); nothing is stored in it."""
+    yield MagicMock()
+
+
 def _client(entries: list) -> TestClient:
     app = FastAPI()
     app.include_router(router, prefix="/api")
     app.dependency_overrides[check_admin_permission] = lambda: True
     audit_logger = MagicMock()
     audit_logger.query = AsyncMock(return_value=entries)
-    patcher = patch("api.audit.get_audit_logger", AsyncMock(return_value=audit_logger))
+    service = MagicMock(get_user_by_username=AsyncMock(return_value=None))
+    patcher = patch.multiple(
+        "api.audit",
+        get_audit_logger=AsyncMock(return_value=audit_logger),
+        db_session_context=_session,
+        UserService=MagicMock(return_value=service),
+        actor_names=AsyncMock(return_value={}),
+    )
     patcher.start()
     client = TestClient(app)
     client._patcher = patcher  # type: ignore[attr-defined]

@@ -101,7 +101,8 @@ def test_every_filter_key_is_unique_across_the_filter_directory() -> None:
 
 def test_fan_out_dispatches_only_workflows_that_exist_and_names_their_branches() -> None:
     ci = load(WORKFLOWS / "ci.yml")
-    script = "\n".join(s.get("run", "") for s in ci["jobs"]["fan-out"]["steps"])
+    assert "scripts/ci/dispatch_satellites.sh" in str(ci["jobs"]["fan-out"]["steps"])
+    script = (WORKFLOWS.parents[1] / "scripts/ci/dispatch_satellites.sh").read_text(encoding="utf-8")
     lists = {name: set(body.split()) for name, body in FANOUT_BASE_LISTS.findall(script)}
     assert set(lists) == {"main_only", "main_or_release", "release_only"}, lists
     named = set().union(*lists.values())
