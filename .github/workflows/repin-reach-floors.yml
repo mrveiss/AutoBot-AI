@@ -19,7 +19,7 @@ on:
     branches: [ main ]
   schedule:
     # Daily, off the top of the hour. GitHub dispatches `schedule` from the default branch only.
-    - cron: '17 4 * * *'
+    - cron: '20 4 * * *'
   workflow_dispatch:
 
 permissions:
