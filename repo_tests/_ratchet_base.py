@@ -281,14 +281,22 @@ def base_line_counts(root: Path, rels: list[str], sha: str | None = None) -> dic
     return counts
 
 
-def growth_over_base(root: Path, ceilings: dict[str, int], sha: str | None = None) -> dict[str, str]:
+Allowances = dict[str, tuple[int, int, str, str]]  # path -> (max_lines, base_at_approval, reason, approver)
+
+
+def growth_over_base(
+    root: Path, ceilings: dict[str, int], sha: str | None = None, allowances: Allowances | None = None
+) -> dict[str, str]:
     """Files breaking ``lines(F@HEAD) <= min(ceiling[F], lines(F@base))``, ``{path: reason}`` (#19673).
 
     The committed ceiling is a down-only upper bound; the base blob is the tight gate, so a PR that
     shrinks a grandfathered file needs no edit to the shared table. A file the base did not have is
     blocked outright (a new file never earns an exemption), and an unreadable head file is a finding,
-    not a skip. *root* is the checkout whose working tree is HEAD.
+    not a skip. *root* is the checkout whose working tree is HEAD. *allowances* (path -> (max_lines,
+    base_at_approval, reason, approver)) is an ABSOLUTE cap for a listed file: the limit is
+    ``max(min(ceiling, base), max_lines)``, so once the base reaches ``max_lines`` nothing more may grow.
     """
+    allowances = allowances or {}
     from tools.lint._file_size_guard import count_lines  # noqa: PLC0415 - keeps this module import-light
 
     base = base_line_counts(root, sorted(ceilings), sha)
@@ -301,6 +309,16 @@ def growth_over_base(root: Path, ceilings: dict[str, int], sha: str | None = Non
             )
         elif head is None:
             found[rel] = "could not be read at HEAD, so it was never measured"
-        elif head > min(ceiling, then):
+        elif head > max(min(ceiling, then), allowances.get(rel, (0,))[0]):
             found[rel] = f"{head} lines at HEAD, over min(ceiling {ceiling}, base {then})"
     return found
+
+
+def stale_allowances(allowances: Allowances, ceilings: dict[str, int]) -> list[str]:
+    """Allowance paths the ceiling alone now covers (``ceiling >= max_lines``): safe to delete (single-use).
+
+    An entry whose ceiling is still below ``max_lines`` is NOT stale: deleting it would turn the
+    pre-commit and ``--audit-ceilings`` verdicts red, and a ceiling is never raised. It lives until the
+    file is split below its ceiling. Advisory, not part of ``growth_over_base``.
+    """
+    return [rel for rel in sorted(allowances) if ceilings.get(rel, 0) >= allowances[rel][0]]

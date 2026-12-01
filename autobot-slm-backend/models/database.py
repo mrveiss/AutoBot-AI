@@ -27,6 +27,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import DeclarativeBase
 
+from autobot_shared.ssot_ssh import DEFAULT_SSH_PORT
+
 # Re-exported so ``models.database`` stays the historical import site for
 # these names -- 67 modules import them from here.
 #
@@ -65,7 +67,7 @@ class Node(Base):
 
     # SSH connectivity
     ssh_user = Column(String(64), default="autobot")
-    ssh_port = Column(Integer, default=22)
+    ssh_port = Column(Integer, default=DEFAULT_SSH_PORT)
     auth_method = Column(String(20), default="key")
 
     # Health metrics
