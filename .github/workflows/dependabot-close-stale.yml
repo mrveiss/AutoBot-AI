@@ -10,7 +10,7 @@ name: Close stale Dependabot PRs
 on:
   schedule:
     # Run daily at 04:00 UTC
-    - cron: '0 4 * * *'
+    - cron: '0 5 * * *'
   workflow_dispatch:
 
 concurrency:
