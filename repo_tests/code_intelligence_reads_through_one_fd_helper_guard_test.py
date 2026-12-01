@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Dict, List, Tuple
 
 from repo_tests._paths import repo_root
+from tools.lint import _parse_cache as parse_cache
 
 from autobot_shared.testfile_names import is_test_filename
 
@@ -77,7 +78,7 @@ def _scan() -> tuple[Dict[Tuple[str, str], List[int]], int]:
     reads: Dict[Tuple[str, str], List[int]] = {}
     helper_calls = 0
     for path in _modules():
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        tree = parse_cache.parse(path.read_text(encoding="utf-8"))
         rel = path.relative_to(_PKG).as_posix()
         for node, qualname in _walk(tree, ()):
             if _is_read_call(node):

@@ -57,13 +57,27 @@ def _walk_parents(root_fd: int, parts: Sequence[str]) -> int:
         raise
 
 
-def _link_target(root_fd: int, parts: Tuple[str, ...]) -> Tuple[str, ...]:
+def _root_relative(real_root: str, target: str) -> str | None:
+    """An absolute link *target* lexically below *real_root* as a root-relative path, else ``None``.
+
+    Only text is compared; the result is re-walked ``O_NOFOLLOW`` from the root fd, so a hop that
+    really leaves the root still fails there.
+    """
+    norm = posixpath.normpath(target)
+    base = real_root.rstrip("/")
+    return norm[len(base) + 1 :] if norm.startswith(base + "/") else None
+
+
+def _link_target(root_fd: int, parts: Tuple[str, ...], real_root: str) -> Tuple[str, ...]:
     """The root-relative parts a symlink at *parts* points to; ``ContainmentError`` if it leaves the root."""
     parent = _walk_parents(root_fd, parts[:-1])
     try:
         target = os.readlink(parts[-1], dir_fd=parent)
     finally:
         os.close(parent)
+    if target.startswith("/"):
+        target = _root_relative(real_root, target) or "/"
+        parts = parts[:1]
     joined = posixpath.normpath(posixpath.join(*parts[:-1], target)) if parts[:-1] else posixpath.normpath(target)
     if target.startswith("/") or joined == ".." or joined.startswith("../"):
         raise ContainmentError("symlink target is outside the root")
@@ -89,7 +103,7 @@ def open_under_root(root: str, parts: Sequence[str], follow_links: bool = True) 
             fd = _open_leaf(root_fd, current, follow_links)
             if fd is not None:
                 return fd, current
-            current = _link_target(root_fd, current)
+            current = _link_target(root_fd, current, os.path.realpath(root))
         raise ContainmentError("too many symlink hops")
     finally:
         os.close(root_fd)

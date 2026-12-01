@@ -54,3 +54,11 @@ def test_link_loop_is_bounded(tmp_path: Path):
     (tmp_path / "b").symlink_to("a")
     with pytest.raises(ContainmentError):
         open_under_root(str(tmp_path), ("a",))
+
+
+def test_absolute_leaf_link_inside_the_root_is_followed(tmp_path: Path):
+    root = tmp_path / "root"
+    (root / "d").mkdir(parents=True)
+    (root / "d" / "f.txt").write_text("x", encoding="utf-8")
+    (root / "l.txt").symlink_to(root / "d" / "f.txt")
+    assert read_text_under_root(str(root), ("l.txt",)) == "x"

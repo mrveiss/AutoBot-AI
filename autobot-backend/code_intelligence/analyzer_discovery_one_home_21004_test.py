@@ -551,5 +551,5 @@ def test_leaf_swapped_for_an_outside_link_after_discovery_is_never_read(tmp_path
     assert [module.read_source_text(p) for p in found] == ["inside = 1\n"] * 2
     (root / "a.py").unlink()
     (root / "a.py").symlink_to(outside)
-    with pytest.raises(ValueError):
+    with pytest.raises(OSError):
         module.read_source_text(root / "a.py")
