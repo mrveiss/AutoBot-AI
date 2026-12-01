@@ -293,3 +293,46 @@ def test_a_templates_warmup_with_a_failed_write_is_not_warmed(monkeypatch):
     assert asyncio.run(cache_management._warm_templates_cache()) is False
     results.update({"list:all": False, "detail:t1": True})
     assert asyncio.run(cache_management._warm_templates_cache()) is False
+
+
+def _shim_module(monkeypatch, name, **attrs):
+    import sys
+    import types
+
+    monkeypatch.setitem(sys.modules, name, types.SimpleNamespace(**attrs))
+
+
+def _record_writes(monkeypatch, outcomes):
+    calls = []
+
+    async def write(data_type, key, data, **kwargs):
+        calls.append(key)
+        return outcomes[len(calls) - 1]
+
+    monkeypatch.setattr(cache_management.advanced_cache, "set", write)
+    return calls
+
+
+def test_a_system_status_warmup_with_a_failed_write_is_not_warmed(monkeypatch):
+    async def status():
+        return {"status": "ok"}
+
+    tester = type("ConnectionTester", (), {})
+    tester.get_fast_health_status = staticmethod(status)
+    tester.get_comprehensive_health_status = staticmethod(status)
+    _shim_module(monkeypatch, "utils.connection_utils", ConnectionTester=tester)
+    calls = _record_writes(monkeypatch, [True, False])
+    assert asyncio.run(cache_management._warm_system_status_cache()) is False
+    assert len(calls) == 2
+    _record_writes(monkeypatch, [True, True])
+    assert asyncio.run(cache_management._warm_system_status_cache()) is True
+
+
+def test_a_project_status_warmup_attempts_both_writes_and_reports_a_failure(monkeypatch):
+    manager = type("Manager", (), {"get_project_status": lambda self, use_cache=True: {"ok": use_cache}})()
+    _shim_module(monkeypatch, "project_state_manager", get_project_state_manager=lambda: manager)
+    calls = _record_writes(monkeypatch, [True, False])
+    assert asyncio.run(cache_management._warm_project_status_cache()) is False
+    assert len(calls) == 2
+    _record_writes(monkeypatch, [True, True])
+    assert asyncio.run(cache_management._warm_project_status_cache()) is True
