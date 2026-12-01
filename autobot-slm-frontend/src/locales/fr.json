@@ -3380,7 +3380,7 @@
         "thirdPartyConfirmTitle": "Send URLs and queries to a third party?",
         "thirdPartyConfirmBody": "Every URL fetched and every search query will be sent to a third-party service for all users. The default is off.",
         "thirdPartyConfirmAction": "Turn on",
-        "thirdPartyCancel": "Cancel",
+        "thirdPartyCancel": "Annuler",
         "thirdPartyOnMessage": "Third-party fast paths are on.",
         "thirdPartyOffMessage": "Third-party fast paths are off.",
         "thirdPartyFailed": "Failed to change the third-party fast paths",

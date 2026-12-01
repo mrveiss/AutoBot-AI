@@ -15,6 +15,7 @@ it on in the web research settings. The two base URLs are the only place the des
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from autobot_shared.env_registry_web_research import THIRD_PARTY_URL_DEFAULTS
 from autobot_shared.paths import project_root
 
 
@@ -25,7 +26,13 @@ class ThirdPartyReachSettings(BaseSettings):
     third_party_fast_paths_enabled: bool = Field(default=False, alias="AUTOBOT_THIRD_PARTY_FAST_PATHS_ENABLED")
 
     # Third-party reader service: GET <base><page url> returns the page as markdown.
-    third_party_reader_base_url: str = Field(default="https://r.jina.ai/", alias="AUTOBOT_THIRD_PARTY_READER_BASE_URL")
+    third_party_reader_base_url: str = Field(
+        default=THIRD_PARTY_URL_DEFAULTS["AUTOBOT_THIRD_PARTY_READER_BASE_URL"],
+        alias="AUTOBOT_THIRD_PARTY_READER_BASE_URL",
+    )
 
     # Third-party search service: GET <base><url-encoded query> returns search results.
-    third_party_search_base_url: str = Field(default="https://s.jina.ai/", alias="AUTOBOT_THIRD_PARTY_SEARCH_BASE_URL")
+    third_party_search_base_url: str = Field(
+        default=THIRD_PARTY_URL_DEFAULTS["AUTOBOT_THIRD_PARTY_SEARCH_BASE_URL"],
+        alias="AUTOBOT_THIRD_PARTY_SEARCH_BASE_URL",
+    )
