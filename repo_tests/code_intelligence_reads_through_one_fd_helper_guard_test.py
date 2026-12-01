@@ -22,9 +22,9 @@ from pathlib import Path
 from typing import Dict, List, Tuple
 
 from repo_tests._paths import repo_root
-from tools.lint import _parse_cache as parse_cache
 
 from autobot_shared.testfile_names import is_test_filename
+from tools.lint import _parse_cache as parse_cache
 
 _PKG = repo_root() / "autobot-backend" / "code_intelligence"
 _HELPER = "read_source_text"
