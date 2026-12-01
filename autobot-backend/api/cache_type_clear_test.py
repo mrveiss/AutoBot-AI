@@ -206,3 +206,90 @@ def test_warmup_where_nothing_warmed_is_a_503(monkeypatch):
     with pytest.raises(HTTPException) as raised:
         _warmup(monkeypatch, {"templates": False, "system_status": False, "project_status": False})
     assert raised.value.status_code == 503
+
+
+def _stub_llm_clear(monkeypatch, calls):
+    class _Cache:
+        async def clear_all(self):
+            calls.append("clear")
+            return {"l1_cleared": 1, "l2_cleared": 1}
+
+    monkeypatch.setattr("llm_shared.cache.get_llm_cache", lambda: _Cache())
+
+
+def _audit_failing_on(monkeypatch, phase, calls):
+    async def audit(**entry):
+        calls.append(entry["details"]["phase"])
+        return entry["details"]["phase"] != phase
+
+    monkeypatch.setattr(cache_type_clear, "audit_log", audit)
+
+
+def test_the_clear_is_audited_durably_intent_first_then_outcome(monkeypatch):
+    calls = []
+    _stub_llm_clear(monkeypatch, calls)
+    _clear("llm")
+    assert [e["details"]["phase"] for e in _AUDITED] == ["intent", "completion"]
+    assert all(e["durable"] is True for e in _AUDITED)
+
+
+def test_an_uncommitted_intent_row_means_no_clear_and_a_503(monkeypatch):
+    calls = []
+    _stub_llm_clear(monkeypatch, calls)
+    _audit_failing_on(monkeypatch, "intent", calls)
+    with pytest.raises(HTTPException) as raised:
+        _clear("llm")
+    assert raised.value.status_code == 503
+    assert calls == ["intent"]
+
+
+def test_an_uncommitted_outcome_row_is_never_a_plain_success(monkeypatch):
+    calls = []
+    _stub_llm_clear(monkeypatch, calls)
+    _audit_failing_on(monkeypatch, "completion", calls)
+    with pytest.raises(HTTPException) as raised:
+        _clear("llm")
+    assert raised.value.status_code == 500
+    assert "WAS cleared" in raised.value.detail and "not recorded" in raised.value.detail
+    assert calls == ["intent", "clear", "completion"]
+
+
+def test_a_failed_clear_with_a_lost_failure_row_still_raises_the_clear_error(monkeypatch):
+    calls = []
+    _audit_failing_on(monkeypatch, "completion", calls)
+
+    async def invalidate(reason):
+        return False
+
+    monkeypatch.setattr("knowledge.retrieval_invalidation.invalidate_retrieval_caches", invalidate)
+    with pytest.raises(HTTPException) as raised:
+        _clear("knowledge")
+    assert raised.value.status_code == 503 and "Retrieval caches" in raised.value.detail
+
+
+def test_a_templates_warmup_with_a_failed_write_is_not_warmed(monkeypatch):
+    import sys
+    import types
+
+    class _Template:
+        id = "t1"
+
+        def to_summary_dict(self):
+            return {"id": "t1"}
+
+        def to_detail_dict(self):
+            return {"id": "t1", "steps": []}
+
+    manager = types.SimpleNamespace(list_templates=lambda: [_Template()], get_template=lambda _id: _Template())
+    monkeypatch.setitem(sys.modules, "workflow_templates", types.SimpleNamespace(workflow_template_manager=manager))
+    results = {"list:all": True, "detail:t1": True}
+
+    async def write(data_type, key, data, **kwargs):
+        return results[key]
+
+    monkeypatch.setattr(cache_management.advanced_cache, "set", write)
+    assert asyncio.run(cache_management._warm_templates_cache()) is True
+    results["detail:t1"] = False
+    assert asyncio.run(cache_management._warm_templates_cache()) is False
+    results.update({"list:all": False, "detail:t1": True})
+    assert asyncio.run(cache_management._warm_templates_cache()) is False

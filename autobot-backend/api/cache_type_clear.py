@@ -93,30 +93,50 @@ def clearable_cache_types() -> list:
     return list(_CLEARERS)
 
 
-async def _audit(cache_type: str, actor: str, result: str, details: dict) -> None:
-    """Record who cleared which cache type, on the facility the Redis cache clear uses (#17038)."""
-    await audit_log(
+async def _audit(cache_type: str, actor: str, result: str, details: dict) -> bool:
+    """Whether the entry for who cleared which cache type was COMMITTED, on the Redis clear's facility (#17038)."""
+    return await audit_log(
         operation=AuditAction.ADMIN_ACTION.value,
         result=result,
         user_id=actor,
         resource=f"backend-cache:{cache_type}",
         details={"action": "cache.clear", "requested": cache_type, **details},
+        durable=True,
     )
 
 
+async def _clear_and_record_outcome(cache_type: str, actor: str, clearer) -> Dict[str, int]:
+    """Run *clearer* after the intent row is committed, then commit how it ended; never report an unaudited success."""
+    try:
+        cleared = await clearer()
+    except Exception as exc:
+        if not await _audit(cache_type, actor, "failure", {"phase": "completion", "error": type(exc).__name__}):
+            logger.error("Cache %s clear failed and its failure outcome was not audited (actor %s)", cache_type, actor)
+        raise
+    if not await _audit(cache_type, actor, "success", {"phase": "completion", "cleared": cleared}):
+        logger.error("Cache %s was cleared by %s but the outcome audit row was not committed", cache_type, actor)
+        raise HTTPException(
+            status_code=500,
+            detail=f"The {cache_type} cache WAS cleared, but its audit outcome was not recorded",
+        )
+    return cleared
+
+
 async def clear_type_and_audit(cache_type: str, actor: str) -> Dict[str, int]:
-    """Clear *cache_type* via its canonical cache and audit it; unknown types are a 400 naming the valid ones."""
+    """Clear *cache_type* via its canonical cache, audited fail-closed; unknown types are a 400 naming valid ones.
+
+    The intent row is committed BEFORE the clear: if it cannot be, nothing is cleared (503). The outcome row is
+    committed after; if it cannot be, the response is a 500 saying the clear happened but was not audited (#17038).
+    """
     clearer = _CLEARERS.get(cache_type)
     if clearer is None:
         raise HTTPException(
             status_code=400,
             detail=f"Unknown cache type '{cache_type}'. Available: {', '.join(clearable_cache_types())}",
         )
-    try:
-        cleared = await clearer()
-    except Exception as exc:
-        await _audit(cache_type, actor, "failure", {"error": type(exc).__name__})
-        raise
-    await _audit(cache_type, actor, "success", {"cleared": cleared})
+    if not await _audit(cache_type, actor, "success", {"phase": "intent"}):
+        logger.error("Cache %s clear by %s refused: the intent audit row was not committed", cache_type, actor)
+        raise HTTPException(status_code=503, detail="The cache clear could not be audited, so it did not run")
+    cleared = await _clear_and_record_outcome(cache_type, actor, clearer)
     logger.info("Cache type %s cleared by %s: %s", cache_type, actor, cleared)
     return cleared

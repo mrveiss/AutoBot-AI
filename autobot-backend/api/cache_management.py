@@ -393,39 +393,24 @@ async def clear_all_cache(
 
 
 async def _warm_templates_cache() -> bool:
-    """Warm cache for workflow templates (Issue #372 - uses model methods)."""
+    """Warm cache for workflow templates (Issue #372); False when any write fails (#19801)."""
     from workflow_templates import workflow_template_manager
 
     templates = workflow_template_manager.list_templates()
-    # Issue #372: Use model method to reduce feature envy
     template_data = [t.to_summary_dict() for t in templates]
-
-    # Cache templates list
-    await advanced_cache.set(
-        "templates",
-        "list:all",
-        {"success": True, "templates": template_data, "total": len(template_data)},
-    )
-
-    # Issue #614: Fix N+1 pattern - batch cache individual template details
-    # First, collect all template details synchronously (CPU-bound)
-    cache_tasks = []
+    summary = {"success": True, "templates": template_data, "total": len(template_data)}
+    writes = [advanced_cache.set("templates", "list:all", summary)]
+    # Issue #614: batch the per-template detail writes instead of one await each
     for template in templates:
         template_detail = workflow_template_manager.get_template(template.id)
         if template_detail:
-            # Issue #372: Use model method to reduce feature envy
-            cache_tasks.append(
-                advanced_cache.set(
-                    "templates",
-                    f"detail:{template.id}",
-                    {"success": True, "template": template_detail.to_detail_dict()},
-                )
-            )
-
-    # Execute all cache writes in parallel
-    if cache_tasks:
-        await asyncio.gather(*cache_tasks, return_exceptions=True)
-
+            payload = {"success": True, "template": template_detail.to_detail_dict()}
+            writes.append(advanced_cache.set("templates", f"detail:{template.id}", payload))
+    results = await asyncio.gather(*writes, return_exceptions=True)
+    failed = sum(1 for r in results if r is not True)
+    if failed:
+        logger.error("Templates cache warmup: %s of %s writes failed", failed, len(results))
+        return False
     logger.info("Warmed cache for %s templates", len(templates))
     return True
 
@@ -440,13 +425,13 @@ async def _warm_system_status_cache() -> bool:
             ConnectionTester.get_fast_health_status(),
             ConnectionTester.get_comprehensive_health_status(),
         )
-
-        # Cache both results in parallel
-        await asyncio.gather(
+        written = await asyncio.gather(
             advanced_cache.set("health_checks", "health:fast", fast_status),
             advanced_cache.set("health_checks", "health:detailed", detailed_status),
         )
-
+        if not all(written):
+            logger.error("System status cache warmup: a cache write failed")
+            return False
         logger.info("Warmed cache for system health status")
         return True
     except Exception as e:
@@ -460,13 +445,12 @@ async def _warm_project_status_cache() -> bool:
 
     try:
         manager = get_project_state_manager()
-
-        fast_status = manager.get_project_status(use_cache=True)
-        await advanced_cache.set("project_status", "status:fast", fast_status)
-
-        detailed_status = manager.get_project_status(use_cache=False)
-        await advanced_cache.set("project_status", "status:detailed", detailed_status)
-
+        fast_ok = await advanced_cache.set("project_status", "status:fast", manager.get_project_status(use_cache=True))
+        detail = manager.get_project_status(use_cache=False)
+        detailed_ok = await advanced_cache.set("project_status", "status:detailed", detail)
+        if not (fast_ok and detailed_ok):
+            logger.error("Project status cache warmup: a cache write failed")
+            return False
         logger.info("Warmed cache for project status")
         return True
     except Exception as e:
