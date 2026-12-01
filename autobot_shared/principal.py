@@ -23,6 +23,13 @@ from typing import Any, Dict, Optional
 # → `sub` (always present on a JWT principal).
 _CLAIM_ORDER = ("id", "user_id", "sub")
 
+#: Principals whose ``username`` is a stable ``run:<id>`` / ``device:<id>`` name minted after JWT validation.
+_NAMED_AUTH_METHODS = ("run_jwt", "device_jwt")
+
+#: Audit actor for a request that carried no authenticated principal (#22622). ``system`` means only work the
+#: system itself did, so an unauthenticated caller is never recorded as it.
+ANONYMOUS_ACTOR = "anonymous"
+
 
 def resolve_principal_id(current_user: Optional[Dict[str, Any]]) -> Optional[str]:
     """Return the principal's owner id, or None when it has no user identity.
@@ -55,16 +62,17 @@ def require_principal_id(current_user: Optional[Dict[str, Any]]) -> str:
     return owner
 
 
-def resolve_audit_actor_id(current_user: Optional[Dict[str, Any]]) -> Optional[str]:
-    """The stable id to record as the *actor* of an audited action, or None when there is none.
+def _resolve_gating_actor_id(current_user: Optional[Dict[str, Any]]) -> Optional[str]:
+    """The shared core: a human principal's owner id, or an admitted service's stable ``service:<caller>`` name.
 
-    A human principal resolves to its owner id (``resolve_principal_id``). An admitted service principal
-    (``service: True``, minted by ``auth_service_opt_in.admit_service``) resolves to its stable
-    ``service:<caller>`` name, which is not a user id and so is never an owner scope. Anything else, including a
-    bare ``username``, resolves to None: a mutable name is not an identity (#22222).
+    An admitted service principal (``service: True``, minted by ``auth_service_opt_in.admit_service``) is not a
+    user id and so is never an owner scope. Anything else, including a bare ``username``, resolves to None: a
+    mutable name is not an identity (#22222). This is exactly what ``require_audit_actor_id`` admits.
     """
+    if not current_user:
+        return None
     human = resolve_principal_id(current_user)
-    if human or not current_user:
+    if human:
         return human
     name = current_user.get("username")
     if current_user.get("service") is True and isinstance(name, str) and name:
@@ -72,9 +80,27 @@ def resolve_audit_actor_id(current_user: Optional[Dict[str, Any]]) -> Optional[s
     return None
 
 
+def resolve_audit_actor_id(current_user: Optional[Dict[str, Any]]) -> Optional[str]:
+    """The stable id to record as the *actor* of an audited action, or None when there is none.
+
+    The gating core (``_resolve_gating_actor_id``) plus a display-only extension: a run or device JWT resolves to
+    its own ``run:<id>`` / ``device:<id>`` name, never to the human it acts for (#22622). The extension never
+    widens what ``require_audit_actor_id`` admits.
+    """
+    if not current_user:
+        return None
+    name = current_user.get("username")
+    if current_user.get("auth_method") in _NAMED_AUTH_METHODS and isinstance(name, str) and name:
+        return name
+    return _resolve_gating_actor_id(current_user)
+
+
 def require_audit_actor_id(current_user: Optional[Dict[str, Any]]) -> str:
-    """``resolve_audit_actor_id``, or a 401 when the caller is neither a human principal nor an admitted service."""
-    actor = resolve_audit_actor_id(current_user)
+    """The gating actor id, or a 401 when the caller is neither a human principal nor an admitted service.
+
+    Run and device principals are not admitted here, as before #22622; only the audit display names them.
+    """
+    actor = _resolve_gating_actor_id(current_user)
     if not actor:
         from fastapi import HTTPException  # lazy: keep this module import-free (see the module docstring)
 
@@ -82,4 +108,10 @@ def require_audit_actor_id(current_user: Optional[Dict[str, Any]]) -> str:
     return actor
 
 
-__all__ = ["require_audit_actor_id", "require_principal_id", "resolve_audit_actor_id", "resolve_principal_id"]
+__all__ = [
+    "ANONYMOUS_ACTOR",
+    "require_audit_actor_id",
+    "require_principal_id",
+    "resolve_audit_actor_id",
+    "resolve_principal_id",
+]

@@ -69,7 +69,17 @@ emit author "$(jq -r '.user.login' <<<"${pr}")"
 emit author-type "$(jq -r '.user.type' <<<"${pr}")"
 emit draft "$(jq -r '.draft == true' <<<"${pr}")"
 emit labels "$(jq -c '[.labels[].name]' <<<"${pr}")"
-emit admitted "$(jq -r '[.labels[].name] | index("land-next") != null' <<<"${pr}")"
+# Admitted = holds a CI slot (land-next) OR is a main->release promotion (head is this repo's default branch):
+# a promotion runs no CI and takes no slot, so its metadata checks must not fail closed on a label it can never
+# carry (#21519). A hotfix branch into release still needs a slot. Admission only lets the cheap metadata gates
+# pass; ci.yml still holds the release promotion's expensive work (see its hold step).
+admitted="$(jq -r '[.labels[].name] | index("land-next") != null' <<<"${pr}")"
+if [ "${admitted}" != "true" ] && [ "${base_ref}" = "release" ]; then
+  default_branch="$(gh api "repos/${REPO}" --jq '.default_branch' 2>/dev/null || echo "")"
+  admitted="$(jq -r --arg r "${REPO}" --arg d "${default_branch}" \
+    '$d != "" and .head.ref == $d and (.head.repo.full_name // "") == $r' <<<"${pr}")"
+fi
+emit admitted "${admitted}"
 emit commits "$(jq -r '.commits' <<<"${pr}")"
 emit title "$(jq -r '.title' <<<"${pr}" | tr -d '\r\n')"
 emit body-file "${RUNNER_TEMP}/pr-body.md"

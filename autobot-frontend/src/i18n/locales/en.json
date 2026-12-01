@@ -198,7 +198,7 @@
     "planning": "planning",
     "debug": "debug",
     "filePanel": {
-      "title": "Chat Files",
+      "title": "Chat files",
       "newFile": "New file",
       "gridView": "Grid view",
       "listView": "List view",
@@ -207,13 +207,13 @@
       "sort": "Sort",
       "nSelected": "{count} selected",
       "deselect": "Deselect",
-      "selectAll": "Select All",
+      "selectAll": "Select all",
       "dropFiles": "Drop files here",
       "clickOrDrag": "Click to browse or drag files here",
       "uploading": "Uploading...",
       "noFiles": "No files yet",
       "loadingFiles": "Loading files...",
-      "aiGenerated": "AI Generated",
+      "aiGenerated": "AI generated",
       "preview": "Preview",
       "previewEmpty": "This file is empty",
       "closePreview": "Close preview",
@@ -231,7 +231,17 @@
       "sortName": "Name",
       "sortDate": "Date",
       "sortSize": "Size",
-      "sortType": "Type"
+      "sortType": "Type",
+      "fileCount": "{count} file | {count} files",
+      "noMatches": "No files match your search",
+      "sortGroupLabel": "Sort files by",
+      "searchLabel": "Search files",
+      "selectFile": "Select {name}",
+      "previewFile": "Preview {name}",
+      "downloadFile": "Download {name}",
+      "deleteFile": "Delete {name}",
+      "moreActions": "More actions for {name}",
+      "editFileTitle": "Edit {name}"
     },
     "sidebar": {
       "expandSidebar": "Expand sidebar",
@@ -802,7 +812,10 @@
       "go": "Navigate"
     },
     "voice": {
-      "title": "Voice Chat",
+      "title": "Voice chat",
+      "inputLevel": "Input level",
+      "silenceValue": "{seconds} s",
+      "connectionLabel": "Connection: {status}",
       "conversationMode": "Conversation mode",
       "walkieTalkie": "Walkie-talkie",
       "handsFree": "Hands-free",
@@ -3339,6 +3352,36 @@
       "failedStatus": "Failed",
       "retry": "Retry",
       "tabPath": "Connection Path"
+    },
+    "embeddingSwitch": {
+      "title": "Embedding Model Switch",
+      "description": "Rebuild the knowledge base with another embedding model. Search keeps using the current model until the rebuild completes without failures.",
+      "refresh": "Refresh",
+      "currentModel": "Current model: {model}",
+      "targetModel": "Target model: {model}",
+      "progressLabel": "Embedding model switch progress",
+      "progress": "{done} of {total} embedded, {failed} failed",
+      "modelLabel": "Embedding model",
+      "modelPlaceholder": "Choose a model",
+      "start": "Switch model",
+      "cancel": "Cancel switch",
+      "confirmTitle": "Switch embedding model?",
+      "confirmMessage": "This re-embeds the whole knowledge base with {model}. It is heavy and replaces the vector store when it completes.",
+      "pollFailed": "The switch status could not be refreshed. Retrying automatically.",
+      "lockUnknown": "The switch claim could not be read, so an active state may be a build that has stopped.",
+      "orphanedHint": "A switch claim is held with no matching record. It clears when the claim lapses; the lifetime is set by {setting}.",
+      "states": {
+        "idle": "Idle",
+        "building": "Running",
+        "settling": "Finishing",
+        "completed": "Completed",
+        "completed_with_warnings": "Completed with warnings",
+        "failed": "Failed",
+        "cancelled": "Cancelled",
+        "stale": "Stale",
+        "orphaned": "Orphaned",
+        "unknown": "Unknown"
+      }
     },
     "failedVectorizations": {
       "title": "Failed Vectorizations",
@@ -8031,6 +8074,27 @@
   },
   "fileBrowser": {
     "zeroSize": "0 B",
+    "fileType": {
+      "txt": "Text",
+      "md": "Markdown",
+      "js": "JavaScript",
+      "ts": "TypeScript",
+      "html": "HTML",
+      "css": "CSS",
+      "vue": "Vue Component",
+      "json": "JSON",
+      "jpg": "JPEG Image",
+      "jpeg": "JPEG Image",
+      "png": "PNG Image",
+      "gif": "GIF Image",
+      "svg": "SVG Image",
+      "pdf": "PDF Document",
+      "zip": "ZIP Archive",
+      "tar": "TAR Archive",
+      "gz": "GZ Archive",
+      "unknown": "Unknown",
+      "extension": "{ext} File"
+    },
     "browser": {
       "contentsOf": "{path} Contents",
       "refresh": "Refresh",
@@ -8041,6 +8105,7 @@
       "renamePrompt": "Enter new name:",
       "createFolderPrompt": "Enter folder name:",
       "errorLoadingContents": "Error loading contents",
+      "errorLoadingPreview": "Error loading preview",
       "errorCreatingFolder": "Error creating folder",
       "errorDeletingFile": "Error deleting file",
       "errorRenamingFile": "Error renaming file",
@@ -8059,6 +8124,7 @@
       "goHome": "Go to home directory"
     },
     "fileList": {
+      "tableLabel": "Files in this folder",
       "name": "Name",
       "type": "Type",
       "size": "Size",
@@ -8079,6 +8145,7 @@
       "deleteItem": "Delete"
     },
     "pathNavigation": {
+      "pathLabel": "Folder path",
       "home": "Home",
       "pathPlaceholder": "Enter path..."
     },
@@ -8323,7 +8390,7 @@
       "failed": "Failed",
       "error": "Error",
       "attempted": "Attempted",
-      "userPlaceholder": "Filter by user...",
+      "userPlaceholder": "Filter by username or user ID...",
       "sessionPlaceholder": "Filter by session...",
       "vmPlaceholder": "Filter by VM...",
       "applyFilters": "Apply Filters",
@@ -9032,6 +9099,7 @@
       "monthlyTokenLimit": "Monthly Token Limit",
       "tokenLimitPlaceholder": "e.g. 1000000",
       "tokenLimitHint": "Recommended: 1M–5M for subscription plans, 100K for free tier",
+      "tokenLimitZeroHint": "This agent is blocked by a stored token limit of 0. Enter a limit of at least 1 that is also at least the tokens already spent to unblock it, because an agent stays blocked while its spend exceeds its limit; an empty field does not clear it.",
       "tokenLimitMin": "The token limit must be at least {min}. An empty field leaves the stored token limit unchanged; it does not remove it.",
       "alertThreshold": "Alert Threshold: {pct}%",
       "cancel": "Cancel",
