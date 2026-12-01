@@ -65,17 +65,11 @@ const FROZEN: FrozenEntry[] = [
   { file: 'composables/useAutobotApi.ts', method: 'get', path: '/api/voice/config', home: '#19802' },
   { file: 'composables/useAutobotApi.ts', method: 'put', path: '/api/voice/config', home: '#19802' },
   { file: 'composables/useAutobotApi.ts', method: 'post', path: '/api/npu-workers/{p}/restart', home: '#18725' },
-  // Fixed by an open PR: whichever lands second deletes these entries.
-  { file: 'composables/useAutobotApi.ts', method: 'post', path: '/api/mcp/servers/{p}/start', home: 'PR #22487' },
-  { file: 'composables/useAutobotApi.ts', method: 'post', path: '/api/mcp/servers/{p}/stop', home: 'PR #22487' },
-  { file: 'composables/useAutobotApi.ts', method: 'post', path: '/api/mcp/servers/{p}/restart', home: 'PR #22487' },
-  { file: 'composables/useAutobotApi.ts', method: 'get', path: '/api/agents/{p}', home: 'PR #22487' },
-  { file: 'composables/useAutobotApi.ts', method: 'get', path: '/api/monitoring/hardware', home: 'PR #22487' },
 ]
 
 /** Call sites whose path cannot be resolved statically (variable or helper-built paths),
  * plus dynamic-family calls (a verb, action or bridge held in a variable: `{p}` over literal siblings). */
-const UNRESOLVED_COUNT = 34
+const UNRESOLVED_COUNT = 33
 
 function only(modules: Record<string, string>, what: string): string {
   const text = Object.values(modules)[0]

@@ -72,15 +72,6 @@ const FROZEN: FrozenEntry[] = [
   { file: 'components/knowledge/KnowledgeResearchPanel.vue', method: 'post', path: '/api/knowledge/verification/approve', home: '#12419' },
   { file: 'composables/useBatchProcessing.ts', method: 'post', path: '/api/batch-jobs/{p}/cancel', home: '#18751' },
   { file: 'models/repositories/KnowledgeRepository.ts', method: 'get', path: '/api/knowledge_base/documents/{p}/similar', home: '#18751' },
-  // Fixed by an open PR: whichever lands second deletes these entries.
-  { file: 'models/repositories/KnowledgeRepository.ts', method: 'get', path: '/api/knowledge_base/categories/{p}/documents', home: 'PR #22657' },
-  { file: 'models/repositories/KnowledgeRepository.ts', method: 'get', path: '/api/knowledge_base/suggestions', home: 'PR #22657' },
-  { file: 'models/repositories/SystemRepository.ts', method: 'post', path: '/api/system/restart', home: 'PR #22624' },
-  { file: 'models/repositories/SystemRepository.ts', method: 'post', path: '/api/system/shutdown', home: 'PR #22624' },
-  { file: 'models/repositories/SystemRepository.ts', method: 'post', path: '/api/system/backup/create', home: 'PR #22624' },
-  { file: 'models/repositories/SystemRepository.ts', method: 'get', path: '/api/system/backup/list', home: 'PR #22624' },
-  { file: 'models/repositories/SystemRepository.ts', method: 'post', path: '/api/system/backup/restore/{p}', home: 'PR #22624' },
-  { file: 'models/repositories/SystemRepository.ts', method: 'delete', path: '/api/system/backup/{p}', home: 'PR #22624' },
 ]
 
 /** Call sites whose path cannot be resolved statically (variable or helper-built paths),
