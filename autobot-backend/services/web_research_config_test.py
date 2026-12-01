@@ -135,6 +135,13 @@ def test_every_field_the_old_put_wrote_to_agents_research_is_carried_over():
 
 def test_third_party_fast_paths_default_off_and_gate_follows_the_saved_choice(monkeypatch):
     """#21850: nothing leaves for a third party until a user opts in; an unreadable config stays off."""
+    from autobot_shared.ssot_third_party_reach import ThirdPartyReachSettings
+
+    for name in ("AUTOBOT_THIRD_PARTY_FAST_PATHS_ENABLED", "AUTOBOT_THIRD_PARTY_READER_BASE_URL"):
+        monkeypatch.delenv(name, raising=False)
+    # DEFAULTS was bound at import from the process environment; rebuild it from a clean SSOT instead.
+    ssot_default = ThirdPartyReachSettings(_env_file=None).third_party_fast_paths_enabled
+    monkeypatch.setitem(wrc.DEFAULTS, "third_party_fast_paths_enabled", ssot_default)
     assert wrc.DEFAULTS["third_party_fast_paths_enabled"] is False
     manager = FakeConfigManager()
     monkeypatch.setattr("config.config_manager", manager)

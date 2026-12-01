@@ -147,7 +147,12 @@ async function save(): Promise<void> {
   clearMessages()
   try {
     const result = await api.updateSettings(changes.value)
-    syncForm(result.settings)
+    // A save response can predate a concurrent gate toggle; keep the latest toggle's gate state.
+    syncForm({
+      ...result.settings,
+      third_party_fast_paths_enabled:
+        saved.value?.third_party_fast_paths_enabled ?? result.settings.third_party_fast_paths_enabled,
+    })
     report(result, t(`${NS}.saved`))
     await loadStatus()
   } catch (e) {

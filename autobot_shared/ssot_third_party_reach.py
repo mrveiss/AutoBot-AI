@@ -12,7 +12,7 @@ them. They are therefore opt-in: ``third_party_fast_paths_enabled`` defaults to 
 it on in the web research settings. The two base URLs are the only place the destinations are named.
 """
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from autobot_shared.env_registry_web_research import THIRD_PARTY_URL_DEFAULTS
@@ -36,3 +36,9 @@ class ThirdPartyReachSettings(BaseSettings):
         default=THIRD_PARTY_URL_DEFAULTS["AUTOBOT_THIRD_PARTY_SEARCH_BASE_URL"],
         alias="AUTOBOT_THIRD_PARTY_SEARCH_BASE_URL",
     )
+
+    @field_validator("third_party_reader_base_url", "third_party_search_base_url")
+    @classmethod
+    def _end_with_slash(cls, value: str) -> str:
+        """Consumers append the page URL or query to the base, so a base without ``/`` names another host."""
+        return value if value.endswith("/") else value + "/"

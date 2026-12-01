@@ -261,5 +261,28 @@ describe('WebResearchSettings (SLM, #19217)', () => {
       expect(wrapper.find('[data-test="third-party-switch"]').attributes('aria-checked')).toBe('true')
       wrapper.unmount()
     })
+
+    it('a save response that predates a toggle does not revert the gate', async () => {
+      let resolveSave: (v: unknown) => void = () => {}
+      api.updateSettings.mockImplementation((body: Record<string, unknown>) =>
+        'third_party_fast_paths_enabled' in body
+          ? Promise.resolve(putResult(true))
+          : new Promise((resolve) => { resolveSave = resolve }),
+      )
+      const wrapper = await mountView()
+      await wrapper.find('#wr-max_results').setValue('9')
+      await wrapper.find('[data-test="save"]').trigger('submit')
+      await wrapper.find('[data-test="third-party-switch"]').trigger('click')
+      await flushPromises()
+      body('[data-test="third-party-confirm"]')!.click()
+      await flushPromises()
+      expect(wrapper.find('[data-test="third-party-switch"]').attributes('aria-checked')).toBe('true')
+      const stale = { ...SETTINGS, max_results: 9, third_party_fast_paths_enabled: false }
+      resolveSave({ ...putResult(false), settings: stale })
+      await flushPromises()
+      expect(wrapper.find('[data-test="third-party-switch"]').attributes('aria-checked')).toBe('true')
+      expect((wrapper.find('#wr-max_results').element as HTMLInputElement).value).toBe('9')
+      wrapper.unmount()
+    })
   })
 })
