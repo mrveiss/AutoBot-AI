@@ -167,7 +167,7 @@ async function handleDelete(): Promise<void> {
       </div>
       <button
         @click="openCreateModal"
-        class="flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 transition-colors"
+        class="flex items-center gap-2 px-4 py-2 text-sm font-medium text-autobot-text-on-primary bg-autobot-primary rounded-lg hover:bg-autobot-primary-hover transition-colors"
       >
         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
@@ -184,7 +184,7 @@ async function handleDelete(): Promise<void> {
       <div
         v-for="slo in slos"
         :key="slo.slo_id"
-        class="bg-white rounded-lg shadow-xs border border-autobot-border p-4"
+        class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4"
       >
         <div class="flex items-start justify-between mb-3">
           <div>
@@ -366,7 +366,7 @@ async function handleDelete(): Promise<void> {
           <button
             type="button"
             @click="showCreateModal = false"
-            class="px-4 py-2 text-sm font-medium text-autobot-text-secondary bg-white border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover"
+            class="px-4 py-2 text-sm font-medium text-autobot-text-secondary bg-autobot-bg-secondary border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover"
           >
             {{ $t('performance.sLODashboard.cancel') }}
           </button>
@@ -374,7 +374,7 @@ async function handleDelete(): Promise<void> {
             type="submit"
             form="slo-create-form"
             :disabled="!form.name || loading"
-            class="px-4 py-2 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-50"
+            class="px-4 py-2 text-sm font-medium text-autobot-text-on-primary bg-autobot-primary rounded-lg hover:bg-autobot-primary-hover disabled:opacity-50"
           >
             {{ $t('performance.sLODashboard.create') }}
           </button>
@@ -396,7 +396,7 @@ async function handleDelete(): Promise<void> {
       <template #actions>
         <button
           @click="showDeleteConfirm = false"
-          class="px-4 py-2 text-sm font-medium text-autobot-text-secondary bg-white border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover"
+          class="px-4 py-2 text-sm font-medium text-autobot-text-secondary bg-autobot-bg-secondary border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover"
         >
           {{ $t('performance.sLODashboard.cancel') }}
         </button>

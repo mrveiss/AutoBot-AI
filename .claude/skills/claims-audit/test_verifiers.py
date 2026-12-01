@@ -3,7 +3,6 @@
 """Unit tests for claims-audit verifiers."""
 
 from datetime import datetime
-from pathlib import Path
 
 import pytest
 from verifiers import (

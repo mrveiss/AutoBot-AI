@@ -232,8 +232,8 @@ onMounted(() => {
             :class="[
               'px-3 py-1.5 text-xs font-medium transition-colors',
               timeRange === opt.value
-                ? 'bg-primary-600 text-white'
-                : 'bg-white text-autobot-text-secondary hover:bg-autobot-bg-hover'
+                ? 'bg-autobot-primary text-autobot-text-on-primary'
+                : 'bg-autobot-bg-secondary text-autobot-text-secondary hover:bg-autobot-bg-hover'
             ]"
           >
             {{ opt.label }}
@@ -246,7 +246,7 @@ onMounted(() => {
         <span class="text-sm text-autobot-text-tertiary">{{ $t('performance.tracingView.status') }}</span>
         <select
           v-model="statusFilter"
-          class="text-sm border border-autobot-border-strong rounded-lg px-2 py-1.5 bg-white"
+          class="text-sm border border-autobot-border-strong rounded-lg px-2 py-1.5 bg-autobot-bg-input"
         >
           <option v-for="opt in statusOptions" :key="opt.value" :value="opt.value">
             {{ opt.label }}
@@ -268,7 +268,7 @@ onMounted(() => {
 
       <button
         @click="onFilterChange"
-        class="px-3 py-1.5 text-sm font-medium text-autobot-text-secondary bg-white border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover"
+        class="px-3 py-1.5 text-sm font-medium text-autobot-text-secondary bg-autobot-bg-secondary border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover"
       >
         {{ $t('performance.tracingView.apply') }}
       </button>
@@ -279,7 +279,7 @@ onMounted(() => {
     </div>
 
     <!-- Traces Table -->
-    <div class="bg-white rounded-lg shadow-xs border border-autobot-border mb-4">
+    <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border mb-4">
       <div v-if="traces.length === 0 && !loading" class="p-8 text-center text-autobot-text-tertiary">
         {{ $t('performance.tracingView.noTracesFoundFor') }}
       </div>

@@ -1109,22 +1109,14 @@ async def _init_trigger_service(app: FastAPI) -> None:
         app.state.trigger_service = None
 
 
-async def _init_slm_reconciler(app: FastAPI):
-    """
-    Initialize SLM reconciliation loop with WebSocket broadcasting (NON-CRITICAL).
+async def _init_self_model_producer(app: FastAPI):
+    """Start the periodic push of route, tool, agent and service-health records to the SLM self-model (#22277).
 
-    DEPRECATED: Issue #729 - SLM services moved to SLM server.
-    This function is disabled as backend/services/slm/ has been removed.
-    SLM server runs its own reconciler independently.
-
-    Issue #726: Starts the Service Lifecycle Manager reconciler that monitors
-    node health and triggers remediation actions. Wires up WebSocket callbacks
-    for real-time event broadcasting.
+    Replaces the disabled SLM reconciler stub (#729): the SLM runs its own reconciler, so nothing was left to start.
     """
-    logger.info("✅ [ 92%] SLM Reconciler: Skipped (moved to SLM server)")
-    # REMOVED as part of Issue #729 layer separation
-    # SLM server now runs its own reconciler - no longer initialized from backend
-    return
+    from services.self_model_producer import start_self_model_producer
+
+    app.state.self_model_producer_task = start_self_model_producer(app)
 
 
 async def _init_graph_rag_service(app: FastAPI, memory_graph):
@@ -1916,9 +1908,11 @@ async def _init_plugin_manager(app: FastAPI) -> None:
     """
     try:
         from plugin_enable_gate import build_plugin_manager, start_plugin_manager
+        from plugin_enable_state import PluginEnableStore, install_activity_refresher
 
         # #18094 origin-bound resolvers and #17421 the enable gate are wired in by the builder.
         plugin_manager = build_plugin_manager()
+        install_activity_refresher(PluginEnableStore())  # #21944: every worker follows the table within the TTL
         # #13677: stored BEFORE startup. `completed=False` distinguishes exactly
         # one thing — a crashed discovery from an empty tree — and on a crash the
         # manager was discarded before it ever reached app.state, so the only
@@ -1929,9 +1923,7 @@ async def _init_plugin_manager(app: FastAPI) -> None:
         # #13677: the load tally, not just per-plugin statuses. A status map
         # nobody totals is why 0-of-7 read the same as "no plugins installed".
         logger.info(
-            "PluginManager started — %s | %s",
-            plugin_manager.get_load_report(),
-            plugin_manager.get_plugin_status(),
+            "PluginManager started — %s | %s", plugin_manager.get_load_report(), plugin_manager.get_plugin_status()
         )
     except Exception as pm_err:
         logger.warning("Plugin manager startup failed (non-critical): %s", pm_err, exc_info=True)
@@ -1995,7 +1987,7 @@ async def initialize_background_services(app: FastAPI):
         await _init_llc_outbound_sync(app)
         await _start_connector_scheduler()
         await _init_trigger_service(app)
-        await _init_slm_reconciler(app)
+        await _init_self_model_producer(app)
         await _init_metrics_collection(app)
         await agent_presence_sync.start(app)
         await _recover_index_queue()

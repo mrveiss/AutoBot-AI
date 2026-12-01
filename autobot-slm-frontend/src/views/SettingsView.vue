@@ -93,7 +93,7 @@ onMounted(() => {
 <template>
   <div class="h-full flex flex-col overflow-hidden bg-autobot-bg-secondary">
     <!-- Header -->
-    <div class="bg-white border-b border-autobot-border px-6 py-4">
+    <div class="bg-autobot-bg-secondary border-b border-autobot-border px-6 py-4">
       <div class="flex items-center justify-between">
         <div class="flex items-center gap-4">
           <h1 class="text-2xl font-bold text-autobot-text-primary">{{ $t('settingsView.settings') }}</h1>
@@ -117,7 +117,7 @@ onMounted(() => {
           :class="[
             'px-4 py-2.5 text-sm font-medium rounded-t-lg transition-colors flex items-center gap-2 whitespace-nowrap',
             activeTab === tab.id
-              ? 'bg-autobot-bg-secondary text-primary-600 border-t border-x border-autobot-border -mb-px'
+              ? 'bg-autobot-bg-secondary text-autobot-primary border-t border-x border-autobot-border -mb-px'
               : 'text-autobot-text-secondary hover:text-autobot-text-primary hover:bg-autobot-bg-hover'
           ]"
         >

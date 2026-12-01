@@ -47,7 +47,6 @@ module:autobot-backend/media/manager.py	#10603
 module:autobot-backend/models/document_version.py	#10603
 module:autobot-backend/models/settings.py	#10603
 module:autobot-backend/operator_dashboard/gmail_service.py	#10603
-module:autobot-backend/orchestration/capability_audit.py	#10603
 module:autobot-backend/plugin_sdk/capabilities.py	#10603
 module:autobot-backend/plugin_sdk/extension_manifest.py	#10603
 module:autobot-backend/plugin_sdk/manifest_contract.py	#10603
@@ -360,7 +359,6 @@ route:autobot-backend/api/documents.py:PUT /documents/{doc_id}	#10603
 route:autobot-backend/api/elevation.py:DELETE /session/{session_token}	#10603
 route:autobot-backend/api/elevation.py:GET /status/{request_id}	#10603
 route:autobot-backend/api/elevation.py:POST /execute/{session_token}	#10603
-route:autobot-backend/api/embeddings.py:GET /switch/status	#10603
 route:autobot-backend/api/embeddings.py:POST /providers/{provider_name}/refresh-models	#10603
 route:autobot-backend/api/enterprise_features.py:POST /deployment/zero-downtime	#10603
 route:autobot-backend/api/enterprise_features.py:POST /features/bulk-enable	#10603
@@ -472,8 +470,6 @@ route:autobot-backend/api/knowledge_ai_stack.py:POST /search/rag	#10603
 route:autobot-backend/api/knowledge_audit.py:GET /fact/{fact_id}/access-log	#10603
 route:autobot-backend/api/knowledge_audit.py:GET /organization/audit-log	#10603
 route:autobot-backend/api/knowledge_boards.py:DELETE /boards/{board_id}	#10603
-route:autobot-backend/api/knowledge_categories.py:GET /categories/{category_id}/ancestors	#10603
-route:autobot-backend/api/knowledge_categories.py:GET /categories/{category_id}/children	#10603
 route:autobot-backend/api/knowledge_categories.py:POST /facts/{fact_id}/category	#10603
 route:autobot-backend/api/knowledge_chroma.py:GET /collections/{name}	#10603
 route:autobot-backend/api/knowledge_claude_memory.py:GET /import_claude_memory/status/{task_id}	#10603
@@ -547,7 +543,6 @@ route:autobot-backend/api/knowledge_source_liveness.py:GET 	#10603
 route:autobot-backend/api/knowledge_suggestions.py:POST /facts/{fact_id}/auto-apply	#10603
 route:autobot-backend/api/knowledge_suggestions.py:POST /suggestions/all	#10603
 route:autobot-backend/api/knowledge_suggestions.py:POST /suggestions/categories	#10603
-route:autobot-backend/api/knowledge_suggestions.py:POST /suggestions/context	#10603
 route:autobot-backend/api/knowledge_suggestions.py:POST /suggestions/tags	#10603
 route:autobot-backend/api/knowledge_sync_queue.py:POST /sync-queue/prune	#10603
 route:autobot-backend/api/knowledge_tags.py:DELETE /fact/{fact_id}/tags	#10603
@@ -1029,10 +1024,8 @@ route:autobot-backend/api/development_speedup.py:GET /refactoring	#20973
 route:autobot-backend/api/development_speedup.py:GET /status	#20973
 route:autobot-backend/api/development_speedup.py:POST /analyze	#20973
 route:autobot-backend/api/elevation.py:GET /pending	#20971
-route:autobot-backend/api/embeddings.py:DELETE /switch	#20975
 route:autobot-backend/api/embeddings.py:GET /settings	#20975
 route:autobot-backend/api/embeddings.py:GET /status	#20975
-route:autobot-backend/api/embeddings.py:POST /switch	#20975
 route:autobot-backend/api/embeddings.py:PUT /settings	#20975
 route:autobot-backend/api/enterprise_features.py:GET /features	#20971
 route:autobot-backend/api/entity_extraction.py:POST /extract-batch	#20975
@@ -1447,7 +1440,6 @@ route:autobot-slm-backend/api/redis_service.py:GET /status	#21651
 frontend:autobot-frontend/src/components/chat/MCPPromptTemplatePicker.vue	#21629
 frontend:autobot-frontend/src/components/collaboration/index.ts	#21629
 frontend:autobot-frontend/src/components/examples/ThemingPatternExample.vue	#21629
-frontend:autobot-frontend/src/components/knowledge/modals/DocumentExportModal.vue	#21629
 frontend:autobot-frontend/src/components/manpage/index.ts	#21629
 frontend:autobot-frontend/src/components/transcriber/AiAnalysisPanel.vue	#21629
 frontend:autobot-frontend/src/components/transcriber/ExportMenu.vue	#21629

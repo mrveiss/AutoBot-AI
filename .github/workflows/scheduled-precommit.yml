@@ -9,7 +9,7 @@ name: Scheduled Pre-commit Sweep
 
 on:
   schedule:
-    - cron: '17 3 * * *'
+    - cron: '40 3 * * *'
   workflow_dispatch:
 
 permissions:
