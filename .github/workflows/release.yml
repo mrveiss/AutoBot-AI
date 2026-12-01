@@ -189,16 +189,28 @@ jobs:
           # Use the compiled per-version file as the GitHub Release body
           cp "changelog/${VERSION}.md" RELEASE_NOTES.md
 
+      # #18958: orhun/git-cliff-action always exports the generated changelog as the step
+      # output `content`; for the FULL history that exceeds the Actions object-size limit
+      # ("Maximum object size exceeded") and fails the step after the file was written. The
+      # action has no input that suppresses the output, so the pinned CLI writes the file
+      # directly. Same git-cliff release the action defaults to, verified by sha256.
       - name: Update CHANGELOG.md (full history index)
+        id: changelog_index
         if: steps.check.outputs.release_needed == 'true'
-        uses: orhun/git-cliff-action@a9a95522b26fe6403f7bb24031f21fb573d0f5ff  # v4
-        with:
-          config: cliff.toml
-          args: --verbose
         env:
-          OUTPUT: CHANGELOG.md
+          CLIFF_VERSION: "2.14.2"
+          CLIFF_SHA256: "24f397c733add5390fdceee3a2088588ab0d5f944ce00d34cb7029b888cf2db4"  # pragma: allowlist secret
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          ARCHIVE="git-cliff-${CLIFF_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          URL="https://github.com/orhun/git-cliff/releases/download/v${CLIFF_VERSION}/${ARCHIVE}"
+          curl -fsSL --retry 3 -o "${RUNNER_TEMP}/${ARCHIVE}" "$URL"
+          echo "${CLIFF_SHA256}  ${RUNNER_TEMP}/${ARCHIVE}" | sha256sum -c -
+          tar -xzf "${RUNNER_TEMP}/${ARCHIVE}" -C "$RUNNER_TEMP" --strip-components=1 \
+            "git-cliff-${CLIFF_VERSION}/git-cliff"
+          "${RUNNER_TEMP}/git-cliff" --config cliff.toml --verbose --output CHANGELOG.md
 
       # #18666: classify the signing key BEFORE the tag is created and pushed. Once the tag is
       # out, a signing failure strands a tagged release with no assets. A missing or empty
