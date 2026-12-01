@@ -92,13 +92,13 @@ def test_scope_matching(scopes, scope, expected) -> None:
 @pytest.mark.parametrize(
     "malformed",
     [
-        "read:*",          # the inverting case: "*" in "read:*" is True as a substring
+        "read:*",  # the inverting case: "*" in "read:*" is True as a substring
         "admin:*",
         "*",
         "",
         None,
-        {"chat": "use"},   # dict membership tests keys, not values
-        ("chat:use",),     # a tuple would work by luck, not by contract
+        {"chat": "use"},  # dict membership tests keys, not values
+        ("chat:use",),  # a tuple would work by luck, not by contract
         42,
     ],
 )

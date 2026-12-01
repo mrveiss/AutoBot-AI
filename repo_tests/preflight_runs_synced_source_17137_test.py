@@ -89,7 +89,9 @@ def test_no_preflight_task_executes_code_from_the_installed_tree() -> None:
 
     # A scan that finds nothing because it looked at nothing is the failure this
     # guard exists to avoid reporting as a pass (MEASUREMENT_DISCIPLINE.md).
-    assert seen >= len(_PLAYBOOKS), f"only {seen} pre-flight tasks found across {len(_PLAYBOOKS)} playbooks -- the scan is broken"
+    assert seen >= len(
+        _PLAYBOOKS
+    ), f"only {seen} pre-flight tasks found across {len(_PLAYBOOKS)} playbooks -- the scan is broken"
 
     assert not offenders, (
         "a PRE-FLIGHT task executes code from the install tree, which the deploy it gates has not "

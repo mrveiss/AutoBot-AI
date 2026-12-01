@@ -214,7 +214,7 @@ SCRAPE_URL_SCHEMA: dict = {
             "type": "string",
             "enum": ["auto", "fast", "playwright"],
             "default": "auto",
-            "description": "Render mode: auto (Jina+BS4+Playwright), fast (Jina+BS4), playwright (JS render).",
+            "description": "Render: auto (opt-in reader, local, browser), fast (reader, local), playwright (JS).",
         },
         "preview": {
             "type": "boolean",
