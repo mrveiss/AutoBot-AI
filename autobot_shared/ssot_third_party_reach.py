@@ -12,8 +12,6 @@ them. They are therefore opt-in: ``third_party_fast_paths_enabled`` defaults to 
 it on in the web research settings. The two base URLs are the only place the destinations are named.
 """
 
-from urllib.parse import urlparse
-
 from pydantic import Field, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -49,6 +47,6 @@ class ThirdPartyReachSettings(BaseSettings):
         A base that already carries a query string (``?q=``) is a prefix the value is appended to; it is left as is.
         A fragment (``#``) would swallow whatever is appended, so it is refused; the message names the variable only.
         """
-        if urlparse(value).fragment:
+        if "#" in value:
             raise ValueError(f"AUTOBOT_{str(info.field_name).upper()} must not contain a fragment (#)")
         return value if value.endswith("/") or "?" in value else value + "/"

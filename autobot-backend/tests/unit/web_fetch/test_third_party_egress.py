@@ -112,7 +112,8 @@ def test_a_base_url_always_ends_with_a_slash_so_the_query_cannot_change_the_host
 
 
 @pytest.mark.parametrize("field", ["third_party_reader_base_url", "third_party_search_base_url"])
-def test_a_base_url_with_a_fragment_is_refused_without_echoing_it(field):
+@pytest.mark.parametrize("given", ["https://host.example/#secret-section", "https://host.example/#"])
+def test_a_base_url_with_a_fragment_is_refused_without_echoing_it(field, given):
     """A ``#`` swallows what the consumers append, so the setting names the variable and never the value."""
     from pydantic import ValidationError
 
@@ -120,5 +121,5 @@ def test_a_base_url_with_a_fragment_is_refused_without_echoing_it(field):
 
     alias = "AUTOBOT_" + field.upper()
     with pytest.raises(ValidationError) as err:
-        ThirdPartyReachSettings(_env_file=None, **{alias: "https://host.example/#secret-section"})
+        ThirdPartyReachSettings(_env_file=None, **{alias: given})
     assert alias in str(err.value) and "secret-section" not in str(err.value)
