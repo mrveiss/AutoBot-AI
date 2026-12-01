@@ -295,5 +295,22 @@ describe('WebResearchSettings (SLM, #19217)', () => {
       expect(wrapper.find('[data-test="third-party-switch"]').attributes('aria-checked')).toBe('true')
       wrapper.unmount()
     })
+
+    it('a toggle echo carrying another admin\'s value updates untouched fields and keeps unsaved edits', async () => {
+      const echoed = { ...SETTINGS, max_results: 9, timeout_seconds: 45, third_party_fast_paths_enabled: true }
+      api.updateSettings.mockResolvedValue({ ...putResult(true), settings: echoed })
+      const wrapper = await mountView()
+      await wrapper.find('#wr-timeout_seconds').setValue('60')
+      await wrapper.find('[data-test="third-party-switch"]').trigger('click')
+      await flushPromises()
+      body('[data-test="third-party-confirm"]')!.click()
+      await flushPromises()
+      expect((wrapper.find('#wr-max_results').element as HTMLInputElement).value).toBe('9')
+      expect((wrapper.find('#wr-timeout_seconds').element as HTMLInputElement).value).toBe('60')
+      await wrapper.find('[data-test="save"]').trigger('submit')
+      await flushPromises()
+      expect(api.updateSettings).toHaveBeenLastCalledWith({ timeout_seconds: 60 })
+      wrapper.unmount()
+    })
   })
 })

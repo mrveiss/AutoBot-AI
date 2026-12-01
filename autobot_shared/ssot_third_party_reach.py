@@ -12,7 +12,9 @@ them. They are therefore opt-in: ``third_party_fast_paths_enabled`` defaults to 
 it on in the web research settings. The two base URLs are the only place the destinations are named.
 """
 
-from pydantic import Field, field_validator
+from urllib.parse import urlparse
+
+from pydantic import Field, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from autobot_shared.env_registry_agent_tools import THIRD_PARTY_URL_DEFAULTS
@@ -20,7 +22,9 @@ from autobot_shared.paths import project_root
 
 
 class ThirdPartyReachSettings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=str(project_root() / ".env"), env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=str(project_root() / ".env"), env_file_encoding="utf-8", extra="ignore", hide_input_in_errors=True
+    )
 
     # Default for the user-visible opt-in. Off: no URL or query leaves for a third party unasked.
     third_party_fast_paths_enabled: bool = Field(default=False, alias="AUTOBOT_THIRD_PARTY_FAST_PATHS_ENABLED")
@@ -39,9 +43,12 @@ class ThirdPartyReachSettings(BaseSettings):
 
     @field_validator("third_party_reader_base_url", "third_party_search_base_url")
     @classmethod
-    def _end_with_slash(cls, value: str) -> str:
+    def _end_with_slash(cls, value: str, info: ValidationInfo) -> str:
         """Consumers append the page URL or query to the base, so a base without ``/`` names another host.
 
         A base that already carries a query string (``?q=``) is a prefix the value is appended to; it is left as is.
+        A fragment (``#``) would swallow whatever is appended, so it is refused; the message names the variable only.
         """
+        if urlparse(value).fragment:
+            raise ValueError(f"AUTOBOT_{str(info.field_name).upper()} must not contain a fragment (#)")
         return value if value.endswith("/") or "?" in value else value + "/"

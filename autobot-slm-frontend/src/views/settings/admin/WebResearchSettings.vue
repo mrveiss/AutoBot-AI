@@ -72,6 +72,13 @@ const form = reactive<Record<string, unknown>>({})
 const statusState = ref<'unknown' | 'ok' | 'unavailable' | 'degraded' | 'error'>('unknown')
 const status = ref<WebResearchStatusData | null>(null)
 
+// Adopt a server echo without touching unsaved edits: fields still equal to the old saved value follow it.
+function adoptEcho(settings: WebResearchSettings): void {
+  const previous = saved.value
+  for (const key of EDITABLE) if (previous && form[key] === previous[key]) form[key] = settings[key]
+  saved.value = settings
+}
+
 function syncForm(settings: WebResearchSettings): void {
   saved.value = settings
   for (const key of EDITABLE) form[key] = settings[key]
@@ -201,7 +208,7 @@ async function setEgress(next: boolean): Promise<void> {
     gateSeq += 1
     const result = await api.updateSettings({ third_party_fast_paths_enabled: next })
     // Not syncForm: that would overwrite the admin's unsaved edits. The switch reads saved.
-    saved.value = result.settings
+    adoptEcho(result.settings)
     report(result, t(next ? `${NS}.thirdPartyOnMessage` : `${NS}.thirdPartyOffMessage`))
   } catch (e) {
     error.value = autobotApiErrorMessage(e, t(`${NS}.thirdPartyFailed`))

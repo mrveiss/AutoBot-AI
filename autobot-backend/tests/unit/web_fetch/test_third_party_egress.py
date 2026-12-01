@@ -109,3 +109,16 @@ def test_a_base_url_always_ends_with_a_slash_so_the_query_cannot_change_the_host
     alias = "AUTOBOT_" + field.upper()
     settings = ThirdPartyReachSettings(_env_file=None, **{alias: given})
     assert getattr(settings, field) == expected
+
+
+@pytest.mark.parametrize("field", ["third_party_reader_base_url", "third_party_search_base_url"])
+def test_a_base_url_with_a_fragment_is_refused_without_echoing_it(field):
+    """A ``#`` swallows what the consumers append, so the setting names the variable and never the value."""
+    from pydantic import ValidationError
+
+    from autobot_shared.ssot_third_party_reach import ThirdPartyReachSettings
+
+    alias = "AUTOBOT_" + field.upper()
+    with pytest.raises(ValidationError) as err:
+        ThirdPartyReachSettings(_env_file=None, **{alias: "https://host.example/#secret-section"})
+    assert alias in str(err.value) and "secret-section" not in str(err.value)
