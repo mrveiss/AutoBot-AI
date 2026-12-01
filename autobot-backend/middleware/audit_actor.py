@@ -34,24 +34,33 @@ _STATUS_REASONS = {
 }
 
 
+def _state(request: Any) -> Any:
+    """The request's ``state``, or None for a caller with none (a bare or absent request): nothing is recorded."""
+    return getattr(request, "state", None)
+
+
 def record_principal(request: Request, principal: Optional[Dict[str, Any]]) -> None:
     """Remember the principal the auth layer resolved, for the audit middleware to read after the route."""
-    if principal is not None:  # a later failed lookup must not erase the principal an earlier step admitted
-        setattr(request.state, _STATE_ATTR, principal)
+    state = _state(request)
+    if principal is not None and state is not None:  # a later failed lookup must not erase an admitted principal
+        setattr(state, _STATE_ATTR, principal)
 
 
 def recorded_principal(request: Request) -> Optional[Dict[str, Any]]:
     """The principal recorded on *request* so far, or None."""
-    return getattr(request.state, _STATE_ATTR, None)
+    return getattr(_state(request), _STATE_ATTR, None)
 
 
 def restore_principal(request: Request, previous: Optional[Dict[str, Any]]) -> None:
     """Put back the principal recorded before a resolver ran, dropping the one it recorded but a later gate refused."""
+    state = _state(request)
+    if state is None:
+        return
     if previous is None:
-        if hasattr(request.state, _STATE_ATTR):
-            delattr(request.state, _STATE_ATTR)
+        if hasattr(state, _STATE_ATTR):
+            delattr(state, _STATE_ATTR)
     else:
-        setattr(request.state, _STATE_ATTR, previous)
+        setattr(state, _STATE_ATTR, previous)
 
 
 def records_principal(dependency: Callable[[Request], Awaitable[Dict[str, Any]]]):
@@ -80,7 +89,7 @@ def records_principal_sync(resolver: Callable[..., Optional[Dict[str, Any]]]):
 
 def audit_actor_for(request: Request) -> str:
     """The actor id to audit: the authenticated principal's id, else ``anonymous`` (never ``system``)."""
-    principal = getattr(request.state, _STATE_ATTR, None)
+    principal = recorded_principal(request)
     actor = resolve_audit_actor_id(principal) if isinstance(principal, dict) else None
     return actor or ANONYMOUS_ACTOR
 

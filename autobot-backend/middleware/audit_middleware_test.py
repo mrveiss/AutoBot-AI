@@ -14,11 +14,15 @@ import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-import auth_middleware
 import auth_service_opt_in
 from middleware import audit_middleware
 from middleware.audit_actor import record_principal
 from testkit.canonical_gate import HUMAN_PRINCIPAL, NAME_ONLY_PRINCIPAL, SERVICE_PRINCIPAL
+from tests.conftest import load_real_auth_middleware
+
+# The REAL gate, not the conftest stub: these tests pin what the real resolvers record (#22622)
+auth_middleware = load_real_auth_middleware()
+_AM = auth_middleware.AuthenticationMiddleware
 
 _SPOOF = {"X-User-ID": "victim-1", "X-Username": "victim"}
 
@@ -199,7 +203,7 @@ def test_a_run_jwt_is_attributed_to_the_run():
 def test_a_human_resolved_directly_by_the_auth_middleware_is_the_actor():
     stub = SimpleNamespace(enable_auth=False, _get_auth_disabled_user=lambda: HUMAN_PRINCIPAL)
     request = SimpleNamespace(state=SimpleNamespace(), headers={})
-    assert auth_middleware.AuthMiddleware.get_user_from_request(stub, request) == HUMAN_PRINCIPAL
+    assert _AM.get_user_from_request(stub, request) == HUMAN_PRINCIPAL
     assert audit_middleware._extract_user(request) == "u-123"
 
 
@@ -212,7 +216,7 @@ def _revoked_app(monkeypatch, failure: BaseException | None = None) -> FastAPI:
     monkeypatch.setattr(auth_revocation, "reject_if_revoked_by_password_change", _revoked)
     user = {**HUMAN_PRINCIPAL, "auth_method": "jwt", "iat": 1}
     stub = SimpleNamespace(enable_auth=False, _get_auth_disabled_user=lambda: user)
-    stub.get_user_from_request = lambda request: auth_middleware.AuthMiddleware.get_user_from_request(stub, request)
+    stub.get_user_from_request = lambda request: _AM.get_user_from_request(stub, request)
     app = FastAPI()
     app.add_middleware(audit_middleware.AuditMiddleware)
 
@@ -247,7 +251,7 @@ def test_a_cancelled_gate_restores_the_recorded_principal(monkeypatch):
     monkeypatch.setattr(auth_revocation, "reject_if_revoked_by_password_change", _cancelled)
     user = {**HUMAN_PRINCIPAL, "auth_method": "jwt", "iat": 1}
     stub = SimpleNamespace(enable_auth=False, _get_auth_disabled_user=lambda: user)
-    stub.get_user_from_request = lambda request: auth_middleware.AuthMiddleware.get_user_from_request(stub, request)
+    stub.get_user_from_request = lambda request: _AM.get_user_from_request(stub, request)
     request = SimpleNamespace(state=SimpleNamespace(), headers={})
     try:
         asyncio.run(auth_revocation.resolve_human_user_via(stub, request))
