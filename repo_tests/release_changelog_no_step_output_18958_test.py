@@ -51,6 +51,26 @@ def test_the_step_writes_the_file_with_a_checksum_pinned_cli():
     assert re.fullmatch(r"[0-9a-f]{64}", step["env"]["CLIFF_SHA256"])
 
 
+def _extract_in_runner_temp(run: str) -> bool:
+    """True when the CLI is extracted straight into $RUNNER_TEMP (collides with the action)."""
+    return bool(re.search(r'-C\s+"?\$\{?RUNNER_TEMP\}?"?(\s|$)', run))
+
+
+def test_the_cli_is_extracted_into_a_dedicated_directory():
+    step = next(s for s in _steps(WORKFLOW.read_text(encoding="utf-8")) if s.get("name") == STEP_NAME)
+    run = step["run"]
+    assert 'mktemp -d "${RUNNER_TEMP}/cliff-bin.' in run
+    assert '-C "$CLIFF_DIR"' in run
+    assert '"${CLIFF_DIR}/git-cliff" --config' in run
+    assert not _extract_in_runner_temp(run)
+
+
+def test_the_guard_flags_extraction_into_runner_temp():
+    old = 'tar -xzf "${RUNNER_TEMP}/a.tgz" -C "$RUNNER_TEMP" --strip-components=1 x'
+    assert _extract_in_runner_temp(old)
+    assert not _extract_in_runner_temp('tar -xzf a.tgz -C "$CLIFF_DIR" --strip-components=1 x')
+
+
 def test_the_guard_flags_the_action_form_that_failed_run_46541435935():
     broken = """
 jobs:
