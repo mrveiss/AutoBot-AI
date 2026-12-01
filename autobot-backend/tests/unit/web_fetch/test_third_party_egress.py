@@ -96,7 +96,11 @@ async def test_content_reach_backends_apply_egress_policy(monkeypatch, module, b
 @pytest.mark.parametrize("field", ["third_party_reader_base_url", "third_party_search_base_url"])
 @pytest.mark.parametrize(
     "given, expected",
-    [("https://host.example", "https://host.example/"), ("https://host.example/", "https://host.example/")],
+    [
+        ("https://host.example", "https://host.example/"),
+        ("https://host.example/", "https://host.example/"),
+        ("https://host.example/search?q=", "https://host.example/search?q="),
+    ],
 )
 def test_a_base_url_always_ends_with_a_slash_so_the_query_cannot_change_the_host(field, given, expected):
     """The consumers append the page URL or query; ``https://host.examplecats`` is another host (#21850)."""

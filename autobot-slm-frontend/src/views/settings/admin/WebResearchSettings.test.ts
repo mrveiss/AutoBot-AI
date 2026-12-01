@@ -284,5 +284,16 @@ describe('WebResearchSettings (SLM, #19217)', () => {
       expect((wrapper.find('#wr-max_results').element as HTMLInputElement).value).toBe('9')
       wrapper.unmount()
     })
+
+    it('a save with no concurrent toggle takes the gate the server echoes', async () => {
+      const echoed = { ...SETTINGS, max_results: 9, third_party_fast_paths_enabled: true }
+      api.updateSettings.mockResolvedValue({ ...putResult(true), settings: echoed })
+      const wrapper = await mountView()
+      await wrapper.find('#wr-max_results').setValue('9')
+      await wrapper.find('[data-test="save"]').trigger('submit')
+      await flushPromises()
+      expect(wrapper.find('[data-test="third-party-switch"]').attributes('aria-checked')).toBe('true')
+      wrapper.unmount()
+    })
   })
 })

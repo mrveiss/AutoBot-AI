@@ -59,6 +59,8 @@ const saving = ref(false)
 const toggling = ref(false)
 const confirmingEgress = ref(false)
 const togglingEgress = ref(false)
+// Bumped when a gate toggle is sent, so a save response that raced it can be told apart.
+let gateSeq = 0
 const working = ref(false)
 const error = ref<string | null>(null)
 const success = ref<string | null>(null)
@@ -146,13 +148,14 @@ async function save(): Promise<void> {
   saving.value = true
   clearMessages()
   try {
+    const seq = gateSeq
     const result = await api.updateSettings(changes.value)
-    // A save response can predate a concurrent gate toggle; keep the latest toggle's gate state.
-    syncForm({
-      ...result.settings,
-      third_party_fast_paths_enabled:
-        saved.value?.third_party_fast_paths_enabled ?? result.settings.third_party_fast_paths_enabled,
-    })
+    // The server's echo is authoritative unless a gate toggle raced this save.
+    syncForm(
+      gateSeq === seq
+        ? result.settings
+        : { ...result.settings, third_party_fast_paths_enabled: saved.value!.third_party_fast_paths_enabled },
+    )
     report(result, t(`${NS}.saved`))
     await loadStatus()
   } catch (e) {
@@ -195,6 +198,7 @@ async function setEgress(next: boolean): Promise<void> {
   togglingEgress.value = true
   clearMessages()
   try {
+    gateSeq += 1
     const result = await api.updateSettings({ third_party_fast_paths_enabled: next })
     // Not syncForm: that would overwrite the admin's unsaved edits. The switch reads saved.
     saved.value = result.settings

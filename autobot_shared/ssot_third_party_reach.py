@@ -40,5 +40,8 @@ class ThirdPartyReachSettings(BaseSettings):
     @field_validator("third_party_reader_base_url", "third_party_search_base_url")
     @classmethod
     def _end_with_slash(cls, value: str) -> str:
-        """Consumers append the page URL or query to the base, so a base without ``/`` names another host."""
-        return value if value.endswith("/") else value + "/"
+        """Consumers append the page URL or query to the base, so a base without ``/`` names another host.
+
+        A base that already carries a query string (``?q=``) is a prefix the value is appended to; it is left as is.
+        """
+        return value if value.endswith("/") or "?" in value else value + "/"
