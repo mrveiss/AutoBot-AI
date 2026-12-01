@@ -15,7 +15,7 @@ it on in the web research settings. The two base URLs are the only place the des
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from autobot_shared.env_registry_web_research import THIRD_PARTY_URL_DEFAULTS
+from autobot_shared.env_registry_agent_tools import THIRD_PARTY_URL_DEFAULTS
 from autobot_shared.paths import project_root
 
 

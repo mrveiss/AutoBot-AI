@@ -7,14 +7,14 @@
 A sibling of ``env_registry_agent_runtime.py``, which sits too close to the file-size ceiling
 to take them; it imports this module. It also holds the chat-graph and ask-human vars
 (autobot_shared/ssot_chat_graph_settings.py, #21024); ``AUTOBOT_ASK_HUMAN_TIMEOUT_SECONDS`` stays
-registered in ``env_registry_agent_runtime.py`` (one registration).
+registered in ``env_registry_agent_runtime.py`` (one registration). The third-party reader / search vars
+(autobot_shared/ssot_third_party_reach.py, #21850) are registered at the end, with their URL defaults.
 """
 
 from __future__ import annotations
 
 from autobot_shared import env_registry_approvals  # noqa: F401  (registers the approval gate's vars, #18412)
 from autobot_shared import env_registry_verifier  # noqa: F401  (registers the pre-action verifier's vars, #21844)
-from autobot_shared import env_registry_web_research  # noqa: F401  (registers the third-party reach vars, #21850)
 from autobot_shared.env_registry import EnvVarSpec, register_env_var
 
 register_env_var(
@@ -347,5 +347,54 @@ register_env_var(
         description=("Characters of a collapsed continuation step's output kept at each end, head and tail (#16621)."),
         component="chat_workflow",
         range=(1, 5000),
+    )
+)
+
+#: One home for the two destinations: ``ssot_third_party_reach.py`` reads them back from here, so the
+#: registry, the SSOT field defaults and the generated docs table cannot drift apart.
+THIRD_PARTY_URL_DEFAULTS = {
+    "AUTOBOT_THIRD_PARTY_READER_BASE_URL": "https://r.jina.ai/",
+    "AUTOBOT_THIRD_PARTY_SEARCH_BASE_URL": "https://s.jina.ai/",
+}
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_THIRD_PARTY_FAST_PATHS_ENABLED",
+        type=bool,
+        default=False,
+        description=(
+            "Default for the admin opt-in that lets web fetch, link ingestion and content reach send URLs and "
+            "search queries to a third-party reader or search service (#21850). Off by default: nothing leaves "
+            "unasked. The saved web research setting overrides it (config.feature.third_party_fast_paths_enabled)."
+        ),
+        component="web_research",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_THIRD_PARTY_READER_BASE_URL",
+        type=str,
+        default=THIRD_PARTY_URL_DEFAULTS["AUTOBOT_THIRD_PARTY_READER_BASE_URL"],
+        description=(
+            "Base URL of the third-party reader service: GET <base><page url> returns the page as markdown. "
+            "Used only when the third-party fast paths are enabled "
+            "(config.feature.third_party_reader_base_url, #21850)."
+        ),
+        component="web_research",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_THIRD_PARTY_SEARCH_BASE_URL",
+        type=str,
+        default=THIRD_PARTY_URL_DEFAULTS["AUTOBOT_THIRD_PARTY_SEARCH_BASE_URL"],
+        description=(
+            "Base URL of the third-party search service: GET <base><url-encoded query> returns search results. "
+            "Used only when the third-party fast paths are enabled "
+            "(config.feature.third_party_search_base_url, #21850)."
+        ),
+        component="web_research",
     )
 )
