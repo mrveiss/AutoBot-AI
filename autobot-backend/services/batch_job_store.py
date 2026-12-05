@@ -18,8 +18,9 @@ Key layout (unchanged from the original api/batch_jobs.py implementation):
 """
 
 import json
+from datetime import datetime, timezone
 
-from api.schemas_workflows import BatchJob, BatchSchedule
+from api.schemas_workflows import BatchJob, BatchJobStatus, BatchLogEntry, BatchSchedule
 
 JOBS_ALL_KEY = "batch:jobs:all"
 SCHEDULES_ALL_KEY = "batch:schedules:all"
@@ -62,3 +63,27 @@ def deserialize_schedule(data: str | bytes) -> BatchSchedule:
     if isinstance(data, bytes):
         data = data.decode("utf-8")
     return BatchSchedule(**json.loads(data))
+
+
+TERMINAL_STATUSES = (BatchJobStatus.completed, BatchJobStatus.failed, BatchJobStatus.cancelled)
+
+
+def is_cancelled(redis_client, job_id: str) -> bool:
+    """True when the stored record of *job_id* is cancelled; the executor checks this to stop (#18751)."""
+    raw = redis_client.get(get_job_key(job_id))
+    return bool(raw) and deserialize_job(raw).status == BatchJobStatus.cancelled
+
+
+def cancel_job(redis_client, job: BatchJob) -> BatchJob:
+    """Mark *job* cancelled and log it. Non-destructive: the job record, index entries and logs stay (#18751).
+
+    A job already in a terminal state is returned unchanged.
+    """
+    if job.status in TERMINAL_STATUSES:
+        return job
+    job.status = BatchJobStatus.cancelled
+    job.completed_at = datetime.now(tz=timezone.utc)
+    redis_client.set(get_job_key(job.job_id), serialize_job(job))
+    entry = BatchLogEntry(timestamp=job.completed_at, level="info", message=f"Job {job.job_id} cancelled")
+    redis_client.rpush(get_logs_key(job.job_id), entry.model_dump_json())
+    return job

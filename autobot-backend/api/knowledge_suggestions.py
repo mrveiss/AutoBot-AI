@@ -17,9 +17,14 @@ Endpoints:
 - POST /suggestions/all - Suggest both tags and categories
 - POST /suggestions/context - Suggest KB documents relevant to conversation context
 - POST /facts/{fact_id}/auto-apply - Auto-apply suggestions to fact
+- GET /documents/{document_id}/similar - Documents similar to a stored document (#18751)
 """
 
-from fastapi import APIRouter, Depends, HTTPException
+import os
+from typing import Any, List
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 
 from api.schemas_knowledge import (
     AutoApplySuggestionsRequest,
@@ -37,7 +42,7 @@ from auth_middleware import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from knowledge import get_knowledge_base
-from knowledge.search_filters import caller_reader, scoped_reader
+from knowledge.search_filters import authorize_fact_read, caller_reader, filter_for_caller, scoped_reader
 
 logger = get_logger(__name__)
 
@@ -45,6 +50,17 @@ logger = get_logger(__name__)
 # (including auto-apply, a write) with no auth dependency anywhere in the
 # file. Router-level login gate, matching agent_org.py's convention.
 router = APIRouter(tags=["knowledge-suggestions"], dependencies=[Depends(get_current_user)])
+
+# #18751: the similar-documents route's default and ceiling for ``limit`` (the client asks for 5).
+_SIMILAR_DEFAULT_LIMIT = int(os.getenv("AUTOBOT_KB_SIMILAR_DEFAULT_LIMIT", "5"))
+_SIMILAR_MAX_LIMIT = int(os.getenv("AUTOBOT_KB_SIMILAR_MAX_LIMIT", "50"))
+
+
+class KnowledgeSimilarDocumentsResponse(BaseModel):
+    """Response for GET /documents/{document_id}/similar: search-result shaped, like POST /search."""
+
+    success: bool
+    results: List[Any]
 
 
 @router.post("/suggestions/tags", response_model=KnowledgeSuggestionsTagsResponse)
@@ -324,6 +340,37 @@ async def suggest_by_context(request: ContextSuggestionsRequest, current_user: d
     except Exception as e:
         logger.error("Context suggestion failed: %s", e)
         raise HTTPException(status_code=500, detail="Internal server error")
+
+
+def _is_other_document(result: dict, document_id: str) -> bool:
+    """False for the document itself (any of its chunks), so it is never its own neighbour (#18751)."""
+    metadata = result.get("metadata") or {}
+    own_ids = (metadata.get("fact_id"), result.get("fact_id"), result.get("node_id"), result.get("id"))
+    return document_id not in own_ids
+
+
+@router.get("/documents/{document_id}/similar", response_model=KnowledgeSimilarDocumentsResponse)
+@with_error_handling(
+    category=ErrorCategory.SERVER_ERROR,
+    operation="get_similar_documents",
+    error_code_prefix="KNOWLEDGE_SUGGESTIONS",
+)
+async def get_similar_documents(
+    document_id: str,
+    limit: int = Query(_SIMILAR_DEFAULT_LIMIT, ge=1, le=_SIMILAR_MAX_LIMIT),
+    current_user: dict = Depends(get_current_user),
+):
+    """Documents most similar to a stored document, by vector search on its embedded content (#18751).
+
+    404 for an unknown document or one the caller may not read (identical, so ids cannot be probed);
+    results are filtered to what the caller may read and never include the document itself.
+    """
+    kb = await get_knowledge_base()
+    fact = await authorize_fact_read(kb, document_id, current_user)
+    hits = await kb.search(query=fact.get("content", ""), top_k=limit + 1, mode="vector")
+    hits = await filter_for_caller(hits, kb, current_user)
+    results = [hit for hit in hits if _is_other_document(hit, document_id)][:limit]
+    return {"success": True, "results": results}
 
 
 def _validate_fact_id(fact_id: str) -> None:

@@ -54,6 +54,7 @@ from services.batch_job_store import (
     get_job_key,
     get_logs_key,
     get_schedule_key,
+    is_cancelled,
     serialize_job,
     serialize_schedule,
 )
@@ -116,6 +117,9 @@ def run_batch_job(self, job_id: str) -> dict:
         return {"status": "error", "reason": "job_not_found"}
 
     job = deserialize_job(job_data)
+    if job.status == BatchJobStatus.cancelled:  # #18751: a cancelled job is never started
+        logger.info("run_batch_job(%s): cancelled, not started", job_id)
+        return {"status": "cancelled"}
 
     job.status = BatchJobStatus.running
     job.started_at = datetime.now(tz=timezone.utc)
@@ -133,6 +137,10 @@ def run_batch_job(self, job_id: str) -> dict:
         _append_log(redis_client, job_id, "error", f"Job {job_id} failed: {exc}")
         logger.error("run_batch_job(%s): failed: %s", job_id, exc, exc_info=True)
         return {"status": "failed", "error": str(exc)}
+
+    if is_cancelled(redis_client, job_id):  # #18751: cancelled mid-run, keep the cancelled record
+        logger.info("run_batch_job(%s): cancelled while running, result discarded", job_id)
+        return {"status": "cancelled"}
 
     job.status = BatchJobStatus.completed
     job.completed_at = datetime.now(tz=timezone.utc)
