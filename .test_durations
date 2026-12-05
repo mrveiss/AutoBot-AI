@@ -43086,7 +43086,6 @@
     "repo_tests/cross_service_permission_parity_18263_test.py::test_pinned_rows[user|no-db|org|admin.system-403-403]": 0.001956138000196006,
     "repo_tests/cross_service_permission_parity_18263_test.py::test_the_slm_refuses_every_non_admin_role_on_every_permission": 0.0029569079997600056,
     "repo_tests/cross_service_permission_parity_18263_test.py::test_the_table_is_a_real_mix_not_a_uniform_answer": 0.0022971719999986817,
-    "repo_tests/dashboard_layout_limits_mirror_18242_test.py::test_the_frontend_limits_equal_the_schema": 0.00617599000042901,
     "repo_tests/data_db_path_single_source_test.py::test_no_module_builds_the_data_db_path_without_reading_the_ssot_key": 0.199574735999704,
     "repo_tests/data_db_path_single_source_test.py::test_the_matcher_discriminates": 0.00893709799993303,
     "repo_tests/dead_icon_selector_ratchet_19491_test.py::TestTheDetectorWorksBeforeItsOutputIsRead::test_a_commented_out_i_does_not_exempt_the_file": 0.0022608969998145767,

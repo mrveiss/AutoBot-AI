@@ -1,11 +1,15 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
+// AutoBot - AI-Powered Automation Platform
+// Author: mrveiss
 //
-// The default SSH port, defined once for both GUIs. Pure constant: no imports,
-// no load-time side effects, so any test can import it without mocking config.
+// AUTO-GENERATED — DO NOT EDIT
+//
+// Source: autobot-infrastructure/shared/scripts/gen_frontend_constants.py
+// Run `python3 autobot-infrastructure/shared/scripts/gen_frontend_types.py` to regenerate; the
+// drift gate fails when a Python value changes and this file does not (#22750).
 
-/**
- * Port `sshd` listens on when a host row names none; mirrors `DEFAULT_SSH_PORT`
- * in `autobot_shared/ssot_ssh.py` (#22391).
- */
+/* eslint-disable */
+
+/** Generated from `autobot_shared/ssot_ssh.py::DEFAULT_SSH_PORT`: where `sshd` listens when a host row names none. */
 export const DEFAULT_SSH_PORT = 22

@@ -129,8 +129,8 @@ jobs:
 
       - name: Fail if workflow.ts drifted (#16568)
         run: |
-          if ! git diff --exit-code autobot-frontend/src/types/_generated/workflow.ts; then
-            echo "::error::autobot-frontend/src/types/_generated/workflow.ts is stale."
+          if ! git diff --exit-code autobot-frontend/src/types/_generated/workflow.ts autobot-frontend/src/types/_generated/ssotConstants.ts autobot-slm-frontend/src/types/_generated/ssotConstants.ts libs/autobot-ui/src/utils/sshPort.ts; then
+            echo "::error::a generated TS file (workflow.ts, the ssotConstants.ts mirrors or sshPort.ts) is stale (#22750)."
             echo "A Python source of the generator (an enum or type it emits) changed but the committed file was not regenerated."
             echo "Fix: run 'python3 autobot-infrastructure/shared/scripts/gen_frontend_types.py' and commit the result."
             exit 1
