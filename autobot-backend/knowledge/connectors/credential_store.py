@@ -19,7 +19,7 @@ import time
 import uuid
 from datetime import timedelta
 
-from autobot_shared.env_utils import env_float_clamped
+from autobot_shared.env_utils import env_flag, env_float_clamped
 from autobot_shared.leader_lease import LeaderLease
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import lazy_singleton
@@ -31,20 +31,19 @@ from services.credential_write import connector_secret_name, delete_credential_f
 
 logger = get_logger(__name__)
 
-# Feature flags (expand/contract cutover — #10088 Task 3c-2), both default off → behaviour
-# is byte-identical to before. READ: reads try the vault envelope store first (matching the
-# legacy id via the ``imported_from_sqlite`` marker) and fall back to SQLite. WRITE: every
-# write also best-effort mirrors into the vault store (SQLite stays canonical). The two are
-# independent so dual-write can be enabled first to populate the vault store, then read.
+# Vault cutover flags (#10088 Task 3c-2; defaults flipped ON by #22629): the vault envelope store is canonical.
+# READ tries the vault first (legacy id matched via the ``imported_from_sqlite`` marker), then falls back to the
+# legacy SQLite row for a credential not yet migrated. WRITE mirrors every write into the vault. ``false`` is an
+# operator rollback only. Legacy rows reach the vault only via ``services.connector_vault_import_action``.
 VAULT_READ_ENV, VAULT_WRITE_ENV = "AUTOBOT_SECRETS_UNIFIED_READ", "AUTOBOT_SECRETS_UNIFIED_WRITE"
 
 
 def _vault_read_enabled() -> bool:
-    return os.environ.get(VAULT_READ_ENV, "false").strip().lower() in ("1", "true", "yes")
+    return env_flag(VAULT_READ_ENV, default=True)
 
 
 def _vault_write_enabled() -> bool:
-    return os.environ.get(VAULT_WRITE_ENV, "false").strip().lower() in ("1", "true", "yes")
+    return env_flag(VAULT_WRITE_ENV, default=True)
 
 
 _AUTH_TYPE_TO_SECRET_TYPE: dict = {
@@ -52,6 +51,7 @@ _AUTH_TYPE_TO_SECRET_TYPE: dict = {
     "BearerAuth": "connector_api_key",
     "ApiKeyAuth": "connector_api_key",
     "BasicAuth": "connector_password",
+    "ConnectionStringAuth": "connector_password",
 }
 
 # Refresh an OAuth access token this many seconds before its stated expiry, so

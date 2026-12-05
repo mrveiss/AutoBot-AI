@@ -2,7 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Tests for services.mcp_server_credentials (#11542)."""
+"""Tests for services.mcp_server_credentials (#11542).
+
+#22629: the vault is read first, a rotation reaches the header.
+"""
 
 from __future__ import annotations
 
@@ -115,3 +118,36 @@ class TestResolveExtraHeadersForServer:
         with patch("knowledge.connectors.credential_store.get_credential_store", return_value=mock_store):
             with pytest.raises(ValueError, match="unsupported auth_type"):
                 await resolve_extra_headers_for_server(cfg)
+
+
+class TestVaultFirstResolution:
+    """#22629: the server credential resolves from the vault on every connect, so a rotation takes effect."""
+
+    @pytest.mark.asyncio
+    async def test_a_rotated_vault_value_reaches_the_header_and_legacy_is_not_read(self, monkeypatch):
+        import json
+
+        from knowledge.connectors import credential_store as cs
+
+        monkeypatch.delenv(cs.VAULT_READ_ENV, raising=False)  # the default is on
+        vault = {"sec-1": json.dumps({"token": "first"})}
+        legacy_reads = []
+
+        async def _vault_read(secret_id, owner_id):
+            return {"created_by": owner_id, "value": vault[secret_id]}
+
+        class _LegacySvc:
+            def get_secret(self, **kwargs):
+                legacy_reads.append(kwargs["secret_id"])
+                return {"created_by": "admin-1", "value": json.dumps({"token": "stale-legacy"})}
+
+        monkeypatch.setattr(cs, "load_imported_credential", _vault_read)
+        store = cs.ConnectorCredentialStore(_LegacySvc())
+        cfg = _cfg(secret_id="sec-1", auth_type="BearerAuth", auth_config={})
+
+        with patch("knowledge.connectors.credential_store.get_credential_store", return_value=store):
+            assert await resolve_extra_headers_for_server(cfg) == {"Authorization": "Bearer first"}
+            vault["sec-1"] = json.dumps({"token": "rotated"})  # a rotation in the vault
+            assert await resolve_extra_headers_for_server(cfg) == {"Authorization": "Bearer rotated"}
+
+        assert legacy_reads == []

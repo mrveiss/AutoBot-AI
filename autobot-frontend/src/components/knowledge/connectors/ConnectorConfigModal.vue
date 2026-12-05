@@ -209,7 +209,7 @@ function populateFromConfig(cfg: ConnectorConfig) {
       wcMaxDepth.value = c.max_depth ?? 3
       break
     case 'database':
-      dbConnectionString.value = c.connection_string || ''
+      dbConnectionString.value = '' // a credential is never served back; blank keeps the stored one
       dbQuery.value = c.query || ''
       dbIdColumn.value = c.id_column || 'id'
       dbContentColumns.value = (c.content_columns || []).join(', ')
@@ -232,7 +232,7 @@ function populateFromConfig(cfg: ConnectorConfig) {
       break
     case 'gitlab':
       glUrl.value = c.gitlab_url || 'https://gitlab.com'
-      glToken.value = c.token || ''
+      glToken.value = '' // a credential is never served back; blank keeps the stored one
       glProjectIds.value = (c.project_ids || []).join(', ')
       glSyncIssues.value = c.sync_issues ?? true
       glSyncMergeRequests.value = c.sync_merge_requests ?? true
@@ -241,7 +241,7 @@ function populateFromConfig(cfg: ConnectorConfig) {
     case 'gitea':
     case 'forgejo':
       gtUrl.value = c.gitea_url || ''
-      gtToken.value = c.token || ''
+      gtToken.value = ''
       gtRepos.value = (c.repos || []).join(', ')
       gtSyncIssues.value = c.sync_issues ?? true
       gtSyncMergeRequests.value = c.sync_merge_requests ?? true
@@ -341,7 +341,7 @@ function buildPayload(): Partial<ConnectorConfig> & { sync_now?: boolean; secret
       break
     case 'database':
       base.config = {
-        connection_string: dbConnectionString.value,
+        ...(dbConnectionString.value ? { connection_string: dbConnectionString.value } : {}), // blank = keep (#22629)
         query: dbQuery.value,
         id_column: dbIdColumn.value,
         content_columns: splitTags(dbContentColumns.value),
@@ -372,11 +372,11 @@ function buildPayload(): Partial<ConnectorConfig> & { sync_now?: boolean; secret
       if (odSecretId.value) base.secret_id = odSecretId.value
       break
     case 'gitlab':
-      // Self-hosted token connectors send the PAT in config; the backend create
-      // path persists it via the credential store (no secret_id / OAuth flow).
+      // Self-hosted token connectors send the PAT as the auth schema's `key`; the backend
+      // persists it via the credential store (no secret_id / OAuth flow).
       base.config = {
         gitlab_url: glUrl.value.trim() || 'https://gitlab.com',
-        token: glToken.value,
+        ...(glToken.value ? { key: glToken.value } : {}),
         project_ids: splitTags(glProjectIds.value),
         sync_issues: glSyncIssues.value,
         sync_merge_requests: glSyncMergeRequests.value,
@@ -387,7 +387,7 @@ function buildPayload(): Partial<ConnectorConfig> & { sync_now?: boolean; secret
     case 'forgejo':
       base.config = {
         gitea_url: gtUrl.value.trim(),
-        token: gtToken.value,
+        ...(gtToken.value ? { key: gtToken.value } : {}),
         repos: splitTags(gtRepos.value),
         sync_issues: gtSyncIssues.value,
         sync_merge_requests: gtSyncMergeRequests.value,
@@ -433,7 +433,7 @@ const isConfigValid = computed(() => {
       return wcUrls.value.trim().length > 0
     case 'database':
       return (
-        dbConnectionString.value.trim().length > 0 &&
+        (isEditing.value || dbConnectionString.value.trim().length > 0) &&
         dbQuery.value.trim().length > 0
       )
     case 'gdrive':
@@ -450,11 +450,11 @@ const isConfigValid = computed(() => {
       )
     case 'gitlab':
       // GitLab has a default URL, so only the token is strictly required.
-      return glToken.value.trim().length > 0 && glUrl.value.trim().length > 0
+      return (isEditing.value || glToken.value.trim().length > 0) && glUrl.value.trim().length > 0
     case 'gitea':
     case 'forgejo':
       // Gitea/Forgejo have no default host — require both URL and token.
-      return gtToken.value.trim().length > 0 && gtUrl.value.trim().length > 0
+      return (isEditing.value || gtToken.value.trim().length > 0) && gtUrl.value.trim().length > 0
     default:
       return false
   }
@@ -776,9 +776,9 @@ function closeModal() {
           <input
             id="db-conn"
             v-model="dbConnectionString"
-            type="password"
-            class="form-input"
-            placeholder="postgresql://user:pass@host:5432/db"
+            type="password" class="form-input"
+            :placeholder="isEditing ? $t('knowledge.connectors.config.credentialKeepHint')
+              : $t('knowledge.connectors.config.dbConnectionStringPlaceholder')"
           />
         </div>
         <div class="form-group">
@@ -1059,9 +1059,9 @@ function closeModal() {
             id="gl-token"
             v-model="glToken"
             type="password"
-            class="form-input"
-            autocomplete="off"
-            placeholder="glpat-xxxxxxxxxxxxxxxxxxxx"
+            class="form-input" autocomplete="off"
+            :placeholder="isEditing ? $t('knowledge.connectors.config.credentialKeepHint')
+              : $t('knowledge.connectors.config.tokenPlaceholder')"
           />
           <span class="form-hint">{{ $t('knowledge.connectors.config.gitTokenHint') }}</span>
         </div>
@@ -1120,9 +1120,9 @@ function closeModal() {
             id="gt-token"
             v-model="gtToken"
             type="password"
-            class="form-input"
-            autocomplete="off"
-            placeholder="xxxxxxxxxxxxxxxxxxxx"
+            class="form-input" autocomplete="off"
+            :placeholder="isEditing ? $t('knowledge.connectors.config.credentialKeepHint')
+              : $t('knowledge.connectors.config.tokenPlaceholder')"
           />
           <span class="form-hint">{{ $t('knowledge.connectors.config.gitTokenHint') }}</span>
         </div>
