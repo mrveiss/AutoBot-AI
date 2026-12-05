@@ -320,3 +320,36 @@ def test_examples_describe_the_usage_workflow(client) -> None:
     }
     assert body["typical_workflow"]
     assert body["performance_tips"]
+
+
+@pytest.mark.parametrize(
+    ("method", "url", "body", "detail"),
+    [
+        (
+            "post",
+            "/analyze",
+            {"root_path": "src", "analysis_type": "bogus"},
+            f"Invalid analysis_type. Must be one of: {dev.VALID_ANALYSIS_TYPES}",
+        ),
+        (
+            "get",
+            "/analyze?path=src&type=bogus",
+            None,
+            f"Invalid analysis_type. Must be one of: {dev.VALID_ANALYSIS_TYPES}",
+        ),
+        (
+            "get",
+            "/quality?path=src&severity=bogus",
+            None,
+            f"Invalid severity. Must be one of: {sorted(dev._VALID_SEVERITIES)}",
+        ),
+    ],
+)
+def test_an_invalid_choice_is_a_fixed_400_not_a_500(client, agent, method, url, body, detail) -> None:
+    with ExitStack() as stack:
+        stack.enter_context(patch.object(dev, "get_dev_speedup_agent", return_value=agent))
+        stack.enter_context(patch.object(analysis, "get_dev_speedup_agent", return_value=agent))
+        response = client.post(_BASE + url, json=body) if method == "post" else client.get(_BASE + url)
+
+    assert response.status_code == 400
+    assert response.json() == {"detail": detail}

@@ -74,16 +74,15 @@ async def analyze_codebase_endpoint(request: DevelopmentSpeedupAnalysisRequest):
     - refactoring: Refactoring opportunities only
     - quality: Code quality consistency only
     """
+    # Issue #336: Dispatch table lookup replaces elif chain
+    handler = ANALYSIS_TYPE_HANDLERS.get(request.analysis_type)
+    if handler is None:  # validated outside the try: a 400 must not become a 500
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid analysis_type. Must be one of: {VALID_ANALYSIS_TYPES}",
+        )
     try:
         logger.info("Starting %s analysis: %s", request.analysis_type, request.root_path)
-
-        # Issue #336: Dispatch table lookup replaces elif chain
-        handler = ANALYSIS_TYPE_HANDLERS.get(request.analysis_type)
-        if handler is None:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Invalid analysis_type. Must be one of: {VALID_ANALYSIS_TYPES}",
-            )
 
         result = await handler(request.root_path)
 
@@ -348,19 +347,18 @@ async def analyze_quality_endpoint(
     Checks for naming conventions, documentation consistency,
     and other code quality metrics.
     """
+    # Validated outside the try: a 400 must not become a 500 (Issue #380: module-level constant)
+    if severity and severity not in _VALID_SEVERITIES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid severity. Must be one of: {sorted(_VALID_SEVERITIES)}",
+        )
     try:
         logger.info("Analyzing code quality in: %s", path)
 
         result = await get_dev_speedup_agent().analyze_code_quality_consistency(path)
 
-        # Filter by severity if specified (Issue #380: use module-level constant)
         if severity:
-            if severity not in _VALID_SEVERITIES:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Invalid severity. Must be one of: {sorted(_VALID_SEVERITIES)}",
-                )
-
             filtered_issues = [issue for issue in result.get("quality_issues", []) if issue.get("severity") == severity]
             result["quality_issues"] = filtered_issues
             result["total_issues"] = len(filtered_issues)
