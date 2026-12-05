@@ -51,7 +51,7 @@ CONSTRAINTS_GLOB = "constraints/*.txt"
 def _manifests(root: Path, directory: str) -> list[Path]:
     """The dependency manifests dependabot reads for the `directory` entry."""
     base = root / directory.lstrip("/")
-    files = [*base.glob("*requirements*.txt"), *base.glob("requirements*/*.txt"), *base.glob("pyproject.toml")]
+    files = [*base.glob("requirements*.txt"), *base.glob("requirements*/*.txt"), *base.glob("pyproject.toml")]
     if directory == "/":
         files += list(root.glob(CONSTRAINTS_GLOB))
     return sorted(set(files))
