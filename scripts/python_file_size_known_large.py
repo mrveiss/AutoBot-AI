@@ -501,7 +501,6 @@ ANNOTATED_AS_LIVE: dict[str, str] = {
 _SSOT_SSH = "one canonical autobot_shared.ssot_ssh import (SSOT consolidation, no new logic), #22391"
 _OWNER = "owner 2026-11-30"
 GROWTH_ALLOWANCE: dict[str, tuple[int, int, str, str]] = {
-    "autobot-slm-backend/api/code_sync.py": (5761, 5760, _SSOT_SSH, _OWNER),
     "autobot-slm-backend/api/monitoring.py": (1088, 1087, _SSOT_SSH, _OWNER),
     "autobot-slm-backend/api/nodes.py": (2843, 2842, _SSOT_SSH, _OWNER),
     "autobot-slm-backend/api/services.py": (1017, 1016, _SSOT_SSH, _OWNER),
