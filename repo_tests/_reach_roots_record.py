@@ -464,6 +464,18 @@ REACH_ROOTS = {
         "tools",
     ),
     "repo_tests/scheduled_workflows_covered_by_failure_report_21592_test.py": (".github/workflows",),
+    "repo_tests/schema_packages_exact_pinned_22726_test.py": (
+        "autobot-backend",
+        "autobot-browser-worker",
+        "autobot-infrastructure",
+        "autobot-npu-worker",
+        "autobot-slm-backend",
+        "autobot-tts-worker",
+        "autobot_shared",
+        "constraints",
+        "pyproject.toml",
+        "requirements",
+    ),
     "repo_tests/script_module_names_unique_14873_test.py": ("autobot-infrastructure/shared/scripts",),
     "repo_tests/search_mode_one_home_19335_test.py": ("autobot-backend",),
     "repo_tests/service_port_homes_test.py": (
