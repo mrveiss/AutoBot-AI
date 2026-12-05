@@ -9,12 +9,12 @@ from datetime import datetime, timezone
 
 import pytest
 from fastapi import HTTPException
+from redis.exceptions import WatchError  # noqa: E402
 
 import api.batch_jobs as _bj  # noqa: E402
 from api.batch_jobs_run_route_test import _seed_job  # noqa: E402
 from api.batch_jobs_schedules_test import _FakeRedis  # noqa: E402
 from api.schemas_workflows import BatchJobStatus  # noqa: E402
-from redis.exceptions import WatchError  # noqa: E402
 from services.batch_job_store import Transition  # noqa: E402
 from testkit.fake_redis_pipeline import FakePipeline  # noqa: E402
 

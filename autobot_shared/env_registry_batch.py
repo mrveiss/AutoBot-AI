@@ -112,3 +112,73 @@ register_env_var(
         component="ai",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_BATCH_JOB_CAS_ATTEMPTS",
+        type=int,
+        default=5,
+        range=(1, 50),
+        description=(
+            "Attempts a batch-job status transition makes before giving up on a record that keeps "
+            "changing under it (services/batch_job_store.py, #18751). Clamped to 1..50."
+        ),
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_KB_SIMILAR_MAX_LIMIT",
+        type=int,
+        default=50,
+        range=(1, 500),
+        description=(
+            "Ceiling on ?limit= for GET /api/knowledge_base/documents/{id}/similar "
+            "(api/knowledge_suggestions.py, #18751). Clamped to 1..500."
+        ),
+        component="kb",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_KB_SIMILAR_DEFAULT_LIMIT",
+        type=int,
+        default=5,
+        description=(
+            "Default ?limit= for the similar-documents route (api/knowledge_suggestions.py, #18751). "
+            "Clamped to 1..AUTOBOT_KB_SIMILAR_MAX_LIMIT."
+        ),
+        component="kb",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_KB_SIMILAR_OVERFETCH_FACTOR",
+        type=int,
+        default=4,
+        range=(1, 20),
+        description=(
+            "Hits the similar-documents route fetches per result wanted, so dropped self and "
+            "unreadable hits do not shorten the result (api/knowledge_suggestions.py, #18751). "
+            "Clamped to 1..20."
+        ),
+        component="kb",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_KB_SIMILAR_MAX_FETCH",
+        type=int,
+        default=200,
+        range=(2, 1000),
+        description=(
+            "Cap on hits the similar-documents route fetches (api/knowledge_suggestions.py, "
+            "#18751). Clamped to 2..1000."
+        ),
+        component="kb",
+    )
+)

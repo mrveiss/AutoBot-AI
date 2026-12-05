@@ -378,7 +378,7 @@ async def _authorize_similar_source(kb, document_id: str, current_user) -> dict:
         raise
 
 
-@router.get("/documents/{document_id}/similar",response_model=KnowledgeSimilarDocumentsResponse)
+@router.get("/documents/{document_id}/similar", response_model=KnowledgeSimilarDocumentsResponse)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="get_similar_documents",
