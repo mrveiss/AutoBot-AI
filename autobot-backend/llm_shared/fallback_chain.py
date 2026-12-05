@@ -16,6 +16,7 @@ Design:
 
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass
 from typing import Dict, List, NamedTuple, Optional
@@ -45,6 +46,44 @@ logger = get_logger(__name__)
 #: fallback): an Opus-tier ID falls to the current Sonnet then Haiku, a Sonnet-tier ID to the current Haiku.
 _LISTED_LEGACY_OPUS = (ANTHROPIC_CLAUDE_OPUS4_6, ANTHROPIC_CLAUDE3_OPUS_DATED)
 _LISTED_LEGACY_SONNET = (ANTHROPIC_CLAUDE_SONNET4_6, ANTHROPIC_CLAUDE_SONNET4)
+
+
+ENV_CHAIN_PREFIX = "AUTOBOT_FALLBACK_CHAIN_"
+#: JSON object ``{"<model name verbatim>": "<fallback spec>"}``; for names an env var name cannot spell (#20273).
+ENV_CHAINS_JSON = "AUTOBOT_FALLBACK_CHAINS"
+
+
+def _json_chain_specs() -> Dict[str, str]:
+    """The ``{model: spec}`` pairs of ``AUTOBOT_FALLBACK_CHAINS``; empty (and logged) when unset or malformed."""
+    raw = os.environ.get(ENV_CHAINS_JSON, "").strip()
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except ValueError as exc:
+        logger.error("%s is not valid JSON, ignored: %s", ENV_CHAINS_JSON, exc)
+        return {}
+    if not isinstance(parsed, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in parsed.items()):
+        logger.error('%s must be a JSON object of {"model": "fallback,spec"} strings, ignored', ENV_CHAINS_JSON)
+        return {}
+    _warn_collapsed_names(parsed)
+    return parsed
+
+
+def _warn_collapsed_names(parsed: Dict[str, str]) -> None:
+    """Warn for each lower-cased name that two or more keys of *parsed* share; the later key wins."""
+    seen: Dict[str, str] = {}
+    for key in parsed:
+        lowered = key.lower()
+        if lowered in seen:
+            logger.warning(
+                "%s: keys %r and %r are the same model name (%r); the later one wins",
+                ENV_CHAINS_JSON,
+                seen[lowered],
+                key,
+                lowered,
+            )
+        seen[lowered] = key
 
 
 def _canonical_model(name: str, env_key: str, provider: Optional[str] = None) -> str:
@@ -232,48 +271,45 @@ class FallbackChainManager:
         Provider can be specified with provider:model format:
           AUTOBOT_FALLBACK_CHAIN_OPUS=anthropic:sonnet,openai:gpt-4o
 
+        A model name an env var name cannot spell (a ``.`` or ``:``) goes in the JSON object
+        ``AUTOBOT_FALLBACK_CHAINS`` instead, keyed by the name verbatim (#20273).
+
         A Claude tier alias (opus / sonnet / haiku / fable), as the primary key or a fallback,
         is resolved to its pinned ID from ``autobot_shared.ssot_claude_models`` (#20884).
         """
         for key, value in os.environ.items():
-            if not key.startswith("AUTOBOT_FALLBACK_CHAIN_"):
-                continue
+            if key.startswith(ENV_CHAIN_PREFIX):
+                name = key[len(ENV_CHAIN_PREFIX) :].lower().replace("_", "-")
+                self._register_env_chain(name, value, key)
+        for name, value in _json_chain_specs().items():
+            self._register_env_chain(name, value, ENV_CHAINS_JSON)
 
-            primary_model_key = _canonical_model(
-                key.replace("AUTOBOT_FALLBACK_CHAIN_", "").lower().replace("_", "-"), key
-            )
-            fallback_spec = value.strip()
-
-            if not fallback_spec:
-                continue
-
-            # Parse fallback spec: "provider1:model1,provider2:model2,model3"
-            fallback_models = []
-            fallback_providers = []
-
-            for part in fallback_spec.split(","):
-                part = part.strip()
-                if ":" in part:
-                    provider, model = part.split(":", 1)
-                    fallback_providers.append(provider.strip())
-                    fallback_models.append(_canonical_model(model.strip(), key, provider.strip()))
-                else:
-                    fallback_providers.append(None)  # type: ignore[arg-type]
-                    fallback_models.append(_canonical_model(part, key))
-
-            chain = FallbackChain(
+    def _register_env_chain(self, primary_name: str, spec: str, source: str) -> None:
+        """Register the operator chain *spec* (``[provider:]model,...``) for *primary_name*, read from *source*."""
+        fallback_spec = spec.strip()
+        if not fallback_spec:
+            return
+        primary_model_key = _canonical_model(primary_name, source)
+        fallback_models = []
+        fallback_providers = []
+        for part in fallback_spec.split(","):
+            part = part.strip()
+            if ":" in part:
+                provider, model = part.split(":", 1)
+                fallback_providers.append(provider.strip())
+                fallback_models.append(_canonical_model(model.strip(), source, provider.strip()))
+            else:
+                fallback_providers.append(None)  # type: ignore[arg-type]
+                fallback_models.append(_canonical_model(part, source))
+        self.register_chain(
+            FallbackChain(
                 primary_model=primary_model_key,
                 fallback_models=fallback_models,
                 fallback_providers=fallback_providers if any(fallback_providers) else None,
                 operator_configured=True,
             )
-
-            self.register_chain(chain)
-            logger.info(
-                "Loaded env fallback chain for %s: %s",
-                primary_model_key,
-                " → ".join(fallback_models),
-            )
+        )
+        logger.info("Loaded env fallback chain for %s: %s", primary_model_key, " → ".join(fallback_models))
 
     def register_chain(self, chain: FallbackChain) -> None:
         """Register a fallback chain."""

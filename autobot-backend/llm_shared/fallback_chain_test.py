@@ -217,3 +217,58 @@ class TestLegacyEnvKeys:
         chain = FallbackChainManager().get_chain(CLAUDE_OPUS)
 
         assert chain is not None and chain.fallback_models == ["opus", CLAUDE_HAIKU]
+
+
+class TestJsonChainsForUnspellableNames:
+    """A model name with a dot or colon is configured through ``AUTOBOT_FALLBACK_CHAINS`` (#20273)."""
+
+    def test_dot_and_colon_names_resolve_their_chain(self, monkeypatch):
+        monkeypatch.setenv(
+            "AUTOBOT_FALLBACK_CHAINS",
+            '{"llama3.1:8b": "ollama:llama3.2:3b,openai:gpt-4.1", "gpt-4.1": "openai:gpt-4.1-mini"}',
+        )
+        manager = FallbackChainManager()
+
+        chain = manager.get_chain("llama3.1:8b")
+        assert chain is not None and chain.operator_configured
+        assert chain.fallback_models == ["llama3.2:3b", "gpt-4.1"]
+        assert chain.fallback_providers == ["ollama", "openai"]
+        assert manager.get_next_fallback("llama3.1:8b") == ("llama3.2:3b", "ollama")
+        assert manager.get_next_fallback("gpt-4.1") == ("gpt-4.1-mini", "openai")
+
+    def test_simple_name_variable_still_resolves_alongside(self, monkeypatch):
+        monkeypatch.setenv("AUTOBOT_FALLBACK_CHAIN_ENV_MODEL", "fallback-1,fallback-2")
+        monkeypatch.setenv("AUTOBOT_FALLBACK_CHAINS", '{"llama3.1:8b": "ollama:llama3.2:3b"}')
+        manager = FallbackChainManager()
+
+        env_chain = manager.get_chain("env-model")
+        assert env_chain is not None and env_chain.fallback_models == ["fallback-1", "fallback-2"]
+        assert manager.get_chain("llama3.1:8b") is not None
+
+    def test_json_value_wins_over_the_per_model_variable(self, monkeypatch):
+        monkeypatch.setenv("AUTOBOT_FALLBACK_CHAIN_ENV_MODEL", "from-variable")
+        monkeypatch.setenv("AUTOBOT_FALLBACK_CHAINS", '{"env-model": "from-json"}')
+
+        chain = FallbackChainManager().get_chain("env-model")
+        assert chain is not None and chain.fallback_models == ["from-json"]
+
+    def test_malformed_json_is_logged_and_leaves_other_chains(self, monkeypatch):
+        logger = MagicMock()
+        monkeypatch.setattr(fallback_chain_module, "logger", logger)
+        monkeypatch.setenv("AUTOBOT_FALLBACK_CHAIN_ENV_MODEL", "fallback-1")
+        for bad in ("{not json", '["a"]', '{"m": 3}'):
+            monkeypatch.setenv("AUTOBOT_FALLBACK_CHAINS", bad)
+            manager = FallbackChainManager()
+            assert manager.get_chain("env-model") is not None
+            assert manager.get_chain("m") is None
+        assert logger.error.call_count == 3
+
+    def test_keys_that_collapse_to_one_name_warn_and_the_later_wins(self, monkeypatch):
+        logger = MagicMock()
+        monkeypatch.setattr(fallback_chain_module, "logger", logger)
+        monkeypatch.setenv("AUTOBOT_FALLBACK_CHAINS", '{"GPT-4.1": "first", "gpt-4.1": "second"}')
+
+        chain = FallbackChainManager().get_chain("gpt-4.1")
+        assert chain is not None and chain.fallback_models == ["second"]
+        logger.warning.assert_called_once()
+        assert "gpt-4.1" in logger.warning.call_args.args

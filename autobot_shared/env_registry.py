@@ -60,6 +60,7 @@ from autobot_shared import env_registry_backend  # noqa: E402,F401
 from autobot_shared import env_registry_backend_services  # noqa: E402,F401
 from autobot_shared import env_registry_host_binding  # noqa: E402,F401
 from autobot_shared import env_registry_knowledge  # noqa: E402,F401
+from autobot_shared import env_registry_llm_fallback  # noqa: E402,F401
 from autobot_shared import (  # noqa: E402,F401
     env_registry_admin_files,
     env_registry_agent_tools,
