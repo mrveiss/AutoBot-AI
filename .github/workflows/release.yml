@@ -200,8 +200,6 @@ jobs:
         env:
           CLIFF_VERSION: "2.14.2"
           CLIFF_SHA256: "24f397c733add5390fdceee3a2088588ab0d5f944ce00d34cb7029b888cf2db4"  # pragma: allowlist secret
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           # Dedicated directory: earlier git-cliff-action steps leave a `git-cliff` entry in
@@ -213,7 +211,13 @@ jobs:
           echo "${CLIFF_SHA256}  ${CLIFF_DIR}/${ARCHIVE}" | sha256sum -c -
           tar -xzf "${CLIFF_DIR}/${ARCHIVE}" -C "$CLIFF_DIR" --strip-components=1 \
             "git-cliff-${CLIFF_VERSION}/git-cliff"
-          "${CLIFF_DIR}/git-cliff" --config cliff.toml --verbose --output CHANGELOG.md
+          # #18958: --offline, no GITHUB_TOKEN/GITHUB_REPO. A full-history run with [remote.github]
+          # pages every commit and PR through the API (23k+ commits) and 403s mid-way (run
+          # 47510148160, commits page 230). The index keeps commit text; PR links come from the
+          # range-limited "Generate release notes" step, which still fetches remote metadata.
+          # A --prepend of one section is not usable: the committed file's top block is a stale
+          # [Unreleased] section that a new release section would duplicate.
+          "${CLIFF_DIR}/git-cliff" --offline --config cliff.toml --verbose --output CHANGELOG.md
 
       # #18666: classify the signing key BEFORE the tag is created and pushed. Once the tag is
       # out, a signing failure strands a tagged release with no assets. A missing or empty
