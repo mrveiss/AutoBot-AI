@@ -281,13 +281,14 @@ def base_line_counts(root: Path, rels: list[str], sha: str | None = None) -> dic
     return counts
 
 
-def growth_over_base(root: Path, ceilings: dict[str, int], sha: str | None = None) -> dict[str, str]:
-    """Files breaking ``lines(F@HEAD) <= min(ceiling[F], lines(F@base))``, ``{path: reason}`` (#19673).
+def growth_over_base(root: Path, ceilings: dict[str, int], sha: str | None = None, *, max_lines: int) -> dict[str, str]:
+    """Files breaking ``lines(F@HEAD) <= max(max_lines, min(ceiling[F], lines(F@base)))``, ``{path: reason}`` (#19673).
 
     The committed ceiling is a down-only upper bound; the base blob is the tight gate, so a PR that
     shrinks a grandfathered file needs no edit to the shared table. A file the base did not have is
     blocked outright (a new file never earns an exemption), and an unreadable head file is a finding,
-    not a skip. *root* is the checkout whose working tree is HEAD.
+    not a skip. *root* is the checkout whose working tree is HEAD. *max_lines* is the calling gate's own
+    ``MAX_LINES``: a file at or under it is compliant whatever stale entry remains (#22748).
     """
     from tools.lint._file_size_guard import count_lines  # noqa: PLC0415 - keeps this module import-light
 
@@ -301,6 +302,6 @@ def growth_over_base(root: Path, ceilings: dict[str, int], sha: str | None = Non
             )
         elif head is None:
             found[rel] = "could not be read at HEAD, so it was never measured"
-        elif head > min(ceiling, then):
-            found[rel] = f"{head} lines at HEAD, over min(ceiling {ceiling}, base {then})"
+        elif head > max(max_lines, min(ceiling, then)):
+            found[rel] = f"{head} lines at HEAD, over max(limit {max_lines}, min(ceiling {ceiling}, base {then}))"
     return found

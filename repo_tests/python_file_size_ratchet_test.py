@@ -310,8 +310,8 @@ def test_no_ceiling_may_exceed_its_baseline(hook):
 
 
 def test_no_grandfathered_file_grows_past_the_base(hook):
-    """lines(F@HEAD) <= min(ceiling, lines(F@base)) for every entry; a file new at the base is blocked (#19673)."""
-    found = growth_over_base(REPO_ROOT, dict(hook.KNOWN_LARGE))
+    """lines(F@HEAD) <= max(MAX_LINES, min(ceiling, base)) per entry; a file new at the base is blocked (#19673)."""
+    found = growth_over_base(REPO_ROOT, dict(hook.KNOWN_LARGE), max_lines=hook.MAX_LINES)
     assert found == {}, f"grandfathered files grew, or are new, against the merge base: {found}"
 
 
@@ -337,7 +337,7 @@ def test_an_entry_whose_file_is_now_compliant_passes_and_is_left_to_the_bot(hook
     """#22748: a PR that shrinks a file to the limit must not edit the shared table.
 
     A stale entry exempts nothing: ``test_no_grandfathered_file_grows_past_the_base`` still holds the
-    file to ``min(ceiling, base)``, and ``repin-size-ceilings.yml`` drops the entry after the merge.
+    file to ``max(MAX_LINES, min(ceiling, base))``, and ``repin-size-ceilings.yml`` drops the entry after the merge.
     The contrast (one line over the ceiling still fails) is ``test_growing_past_the_ceiling_fails``.
     """
     for rel in hook.KNOWN_LARGE:
@@ -572,10 +572,10 @@ def test_matcher_reaches_every_entry_over_a_tracked_enumeration(hook, tracked_py
     a dict-derived counter stop matching and agree that all is well. Driving the
     matcher from an independent enumeration cannot agree that way.
     """
-    # A compliant line count is silent for every ordinary file and loud for a
-    # grandfathered one ("delete the entry"), so the probe identifies membership
-    # without depending on any ceiling value.
-    matched = [rel for rel in tracked_py_files if hook.verdict(rel, hook.MAX_LINES) is not None]
+    # One line over the limit is loud for an unlisted file (no entry, over MAX_LINES) and silent for an entry
+    # (its ceiling sits above the limit), so the probe identifies membership from the matcher alone; a count at
+    # the limit would be silent for both (#22748) and prove nothing.
+    matched = [rel for rel in tracked_py_files if hook.verdict(rel, hook.MAX_LINES + 1) is None]
     assert sorted(matched) == sorted(hook.KNOWN_LARGE), (
         f"matcher reached {len(matched)} of {len(hook.KNOWN_LARGE)} entries over "
         f"{len(tracked_py_files)} tracked files: {sorted(matched)}"

@@ -57,8 +57,8 @@ def hook():
 
 
 def test_no_grandfathered_file_grows_past_the_base(hook):
-    """lines(F@HEAD) <= min(ceiling, lines(F@base)) for every entry; a file new at the base is blocked (#19673)."""
-    found = growth_over_base(REPO_ROOT, dict(hook.KNOWN_LARGE))
+    """lines(F@HEAD) <= max(MAX_LINES, min(ceiling, base)) per entry; a file new at the base is blocked (#19673)."""
+    found = growth_over_base(REPO_ROOT, dict(hook.KNOWN_LARGE), max_lines=hook.MAX_LINES)
     assert found == {}, f"grandfathered files grew, or are new, against the merge base: {found}"
 
 

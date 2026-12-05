@@ -177,3 +177,8 @@ def test_a_blank_pr_body_does_not_hide_a_new_entry(tmp_path: Path, body: str) ->
     """An empty pattern line must not match everything and swallow the change (``grep -x`` keeps it inert)."""
     calls = _run_note(tmp_path, body, LOWERED)
     assert len([c for c in calls if c.startswith("pr comment")]) == 1, calls
+
+
+def test_the_job_runs_only_from_main() -> None:
+    """A dispatch from a branch would run that branch's edited copy holding the token (#22748)."""
+    assert _doc()["jobs"]["lower"]["if"] == "github.ref == 'refs/heads/main'"

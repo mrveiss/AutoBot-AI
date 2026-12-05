@@ -20,6 +20,7 @@ from autobot_shared.isolated_git import git, make_repo
 
 F = "pkg/big.py"
 G = "pkg/other.py"
+LIMIT = 600  # this synthetic repo's own limit; the real gates pass their MAX_LINES
 
 
 def _git(root: Path, *args: str) -> str:
@@ -50,66 +51,66 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]:
 def test_growth_by_one_line_fails(repo):
     root, base = repo
     _write(root, F, 701)
-    found = growth_over_base(root, {F: 700, G: 650}, base)
+    found = growth_over_base(root, {F: 700, G: 650}, base, max_lines=LIMIT)
     assert list(found) == [F] and "701" in found[F]
 
 
 def test_shrinking_passes_with_the_table_untouched(repo):
     root, base = repo
     _write(root, F, 690)  # the table still says 700
-    assert growth_over_base(root, {F: 700, G: 650}, base) == {}
+    assert growth_over_base(root, {F: 700, G: 650}, base, max_lines=LIMIT) == {}
 
 
 def test_a_stale_high_ceiling_does_not_license_regrowth(repo):
     """The base is the tight gate: a ceiling above the base's length buys nothing."""
     root, base = repo
     _write(root, F, 700)
-    assert growth_over_base(root, {F: 999}, base) == {}
+    assert growth_over_base(root, {F: 999}, base, max_lines=LIMIT) == {}
     _write(root, F, 701)
-    assert F in growth_over_base(root, {F: 999}, base)
+    assert F in growth_over_base(root, {F: 999}, base, max_lines=LIMIT)
 
 
 def test_a_raised_ceiling_does_not_help(repo):
     root, base = repo
     _write(root, F, 710)
-    assert F in growth_over_base(root, {F: 710}, base)
+    assert F in growth_over_base(root, {F: 710}, base, max_lines=LIMIT)
 
 
 def test_a_ceiling_below_the_base_still_binds(repo):
     """The min() has two arms: HEAD under the base but over the recorded ceiling fails."""
     root, base = repo
     _write(root, F, 695)  # base is 700, ceiling 690
-    assert F in growth_over_base(root, {F: 690}, base)
+    assert F in growth_over_base(root, {F: 690}, base, max_lines=LIMIT)
     _write(root, F, 690)
-    assert growth_over_base(root, {F: 690}, base) == {}
+    assert growth_over_base(root, {F: 690}, base, max_lines=LIMIT) == {}
 
 
 def test_a_renamed_file_gets_the_move_the_entry_hint(repo):
     """git mv of a grandfathered file: the path is absent at the base, and the message says what to do."""
     root, base = repo
     _git(root, "mv", F, "pkg/moved.py")
-    found = growth_over_base(root, {"pkg/moved.py": 700}, base)
+    found = growth_over_base(root, {"pkg/moved.py": 700}, base, max_lines=LIMIT)
     assert "renamed? move its entry in the table" in found["pkg/moved.py"]
 
 
 def test_an_entry_added_for_a_file_new_at_the_base_is_blocked(repo):
     root, base = repo
     _write(root, "pkg/new.py", 800)
-    found = growth_over_base(root, {"pkg/new.py": 800}, base)
+    found = growth_over_base(root, {"pkg/new.py": 800}, base, max_lines=LIMIT)
     assert "not at the base" in found["pkg/new.py"]
 
 
 def test_an_unreadable_head_file_is_a_finding_not_a_skip(repo):
     root, base = repo
     (root / F).unlink()
-    assert "never measured" in growth_over_base(root, {F: 700}, base)[F]
+    assert "never measured" in growth_over_base(root, {F: 700}, base, max_lines=LIMIT)[F]
 
 
 def test_it_fails_closed_when_no_base_is_readable(repo, monkeypatch):
     root, _ = repo
     monkeypatch.setenv(BASE_REF_ENV, "origin/does-not-exist")
     with pytest.raises(BaseUnavailable):
-        growth_over_base(root, {F: 700})
+        growth_over_base(root, {F: 700}, max_lines=LIMIT)
     with pytest.raises(BaseUnavailable):
         base_line_counts(root, [F], "0" * 40)
 
@@ -125,7 +126,7 @@ def test_the_base_is_the_merge_base_not_the_tip(repo, monkeypatch):
     _write(root, F, 700)  # unchanged on the branch
     monkeypatch.setenv(BASE_REF_ENV, "main")
     assert base_commit(root) == fork
-    assert growth_over_base(root, {F: 700}) == {}, "an untouched file must not fail because main moved"
+    assert growth_over_base(root, {F: 700}, max_lines=LIMIT) == {}, "an untouched file must not fail because main moved"
 
 
 def test_adjacent_shrinks_merge_cleanly_and_pass(repo):
@@ -142,7 +143,7 @@ def test_adjacent_shrinks_merge_cleanly_and_pass(repo):
     assert merged.returncode == 0 and "<<<<<<<" not in merged.stdout, merged.stdout + merged.stderr
     _git(root, "switch", "-q", "a")
     _git(root, "merge", "-q", "--no-edit", "b")
-    assert growth_over_base(root, {F: 700, G: 650}, base) == {}
+    assert growth_over_base(root, {F: 700, G: 650}, base, max_lines=LIMIT) == {}
 
 
 def test_contrast_adjacent_table_edits_do_conflict(repo):
@@ -157,3 +158,23 @@ def test_contrast_adjacent_table_edits_do_conflict(repo):
         _commit(root, f"lower {new}")
     merged = git(root, "merge-tree", base, "a", "b", check=False)
     assert "<<<<<<<" in merged.stdout, "the known-bad shape stopped conflicting; the control proves nothing"
+
+
+def test_a_compliant_file_grows_freely_under_a_stale_entry(repo):
+    """Entry 700, base 590: growing to 595 passes (under the limit), 650 fails (#22748)."""
+    root, base = repo
+    _write(root, F, 590)
+    base = _commit(root, "shrink below the limit, entry not yet dropped")
+    _write(root, F, 595)
+    assert growth_over_base(root, {F: 700}, base, max_lines=LIMIT) == {}
+    _write(root, F, 650)
+    assert F in growth_over_base(root, {F: 700}, base, max_lines=LIMIT)
+
+
+def test_grandfathered_growth_stays_blocked_above_the_limit(repo):
+    """Entry 700, base 650: 660 still fails, the limit only frees files at or under it."""
+    root, _ = repo
+    _write(root, F, 650)
+    base = _commit(root, "shrink, still over the limit")
+    _write(root, F, 660)
+    assert F in growth_over_base(root, {F: 700}, base, max_lines=LIMIT)

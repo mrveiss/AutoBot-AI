@@ -540,8 +540,9 @@ The three file-size gates (Python, shell, frontend) and the frontend API-contrac
 demand that a recorded number equal the file's current length, so every PR that shrank a
 grandfathered file edited a shared sorted table, and PRs shrinking neighbouring entries conflicted.
 
-**Rule:** for each grandfathered file F, `lines(F@HEAD) <= min(KNOWN_LARGE[F], lines(F@base))`
-(`_ratchet_base.growth_over_base`). The recorded ceiling is a down-only upper bound; the base blob
+**Rule:** for each grandfathered file F, `lines(F@HEAD) <= max(MAX_LINES, min(KNOWN_LARGE[F], lines(F@base)))`
+(`_ratchet_base.growth_over_base`; a file at or under the limit is compliant, so a stale entry never
+blocks it). The recorded ceiling is a down-only upper bound; the base blob
 is the tight gate, so a shrink needs **no** table edit and the lines it cut cannot be spent back.
 The frontend contract ratchet measures its five counts on the head and on the base tree and
 requires `now <= base`; it keeps no recorded number at all.

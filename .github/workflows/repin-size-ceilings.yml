@@ -53,6 +53,8 @@ concurrency:
 jobs:
   lower:
     name: Lower the size ceilings
+    # workflow_dispatch from a branch would run that branch's modified copy with the PAT; main only (#22748).
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
