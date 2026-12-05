@@ -32,8 +32,9 @@ from testkit.module_snapshot import reloaded
 def sweep(monkeypatch):
     """Import with a short timeout so the tests do not depend on the six-hour default."""
     monkeypatch.setenv("LLC_RUN_STALL_TIMEOUT_SECONDS", "60")
+    liveness = importlib.import_module("llc.scheduler.run_liveness")  # owns the timeout (#19642)
     module = importlib.import_module("llc.scheduler.stalled_run_sweep")
-    with reloaded(module) as short:
+    with reloaded(liveness), reloaded(module) as short:
         yield short
 
 
@@ -43,7 +44,8 @@ def test_the_timeout_is_env_var_backed_not_a_literal(sweep):
 
 def test_the_default_is_used_when_the_env_var_is_absent(monkeypatch):
     monkeypatch.delenv("LLC_RUN_STALL_TIMEOUT_SECONDS", raising=False)
-    with reloaded(importlib.import_module("llc.scheduler.stalled_run_sweep")) as module:
+    liveness = importlib.import_module("llc.scheduler.run_liveness")
+    with reloaded(liveness), reloaded(importlib.import_module("llc.scheduler.stalled_run_sweep")) as module:
         assert module.STALL_TIMEOUT_SECONDS == 6 * 60 * 60
 
 
