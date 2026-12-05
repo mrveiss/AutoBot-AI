@@ -401,11 +401,18 @@ def _shell_script_paths(root: Path) -> list[Path]:
     return [root / rel for rel in sorted(tracked) if _is_shell_script(root, rel)]
 
 
+def _join_continuations(text: str) -> str:
+    """Fold backslash-newline continuations into one line, as the shell does before parsing."""
+    return re.sub(r"\\\n\s*", " ", text)
+
+
+def _has_pipefail(text: str) -> bool:
+    return bool(_SET_PIPEFAIL.search(_join_continuations(text)))
+
+
 def _scripts_under_pipefail(root: Path) -> list[Path]:
     return [
-        path
-        for path in _shell_script_paths(root)
-        if _SET_PIPEFAIL.search(path.read_text(encoding="utf-8", errors="replace"))
+        path for path in _shell_script_paths(root) if _has_pipefail(path.read_text(encoding="utf-8", errors="replace"))
     ]
 
 
@@ -425,7 +432,7 @@ REACH = _reach.declare(
 
 def _logical_lines(text: str) -> list[str]:
     """Join `\\` continuations and lines ending in `|` or `|&`, so `cmd \\ \\n | grep -q` is one line."""
-    joined = re.sub(r"\\\n\s*", " ", text)
+    joined = _join_continuations(text)
     joined = re.sub(r"(?<!\|)(\|&?)\s*\n\s*", r"\1 ", joined)
     return joined.splitlines()
 
@@ -461,3 +468,17 @@ def test_shell_detection_admits_scripts_and_rejects_the_rest(tmp_path: Path, nam
     suffix-named ones, and rejects an extensionless non-shell file and a dotted non-script name."""
     (tmp_path / name).write_bytes(body)
     assert _is_shell_script(tmp_path, name) is is_script
+
+
+@pytest.mark.parametrize(
+    ("text", "under_pipefail"),
+    [
+        ("set -euo \\\n  pipefail\nproducer | grep -q hit\n", True),
+        ("set -euo \\\n  nounset\nproducer | grep -q hit\n", False),
+        ("set -euo pipefail\n", True),
+        ("set -eu\n", False),
+    ],
+)
+def test_pipefail_detection_joins_backslash_continuations(text: str, under_pipefail: bool):
+    """Contrast pair: `set -euo \\<newline> pipefail` enables pipefail, the same shape without it does not."""
+    assert _has_pipefail(text) is under_pipefail
