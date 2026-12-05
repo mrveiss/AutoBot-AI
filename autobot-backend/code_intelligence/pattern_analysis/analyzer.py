@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Set
 
 from api.source_scope import require_source_id
 from autobot_shared.logging_manager import get_logger
-from code_intelligence.python_files import ANALYSIS_EXCLUDE_DIRS, collect_python_files, discover_files, read_source_text
+from code_intelligence.python_files import ANALYSIS_EXCLUDE_DIRS, collect_python_files, discover_files, read_source_lines
 from utils.cancel_tokens import new_cancel_token, run_cancellable
 from utils.io_executor import get_analytics_executor
 
@@ -493,7 +493,7 @@ class CodePatternAnalyzer(CancellableAnalysis):
         total = 0
         for fp in file_paths:
             try:
-                total += len(read_source_text(fp).splitlines())
+                total += len(read_source_lines(fp))
             except Exception:
                 pass
         return total
@@ -513,7 +513,7 @@ class CodePatternAnalyzer(CancellableAnalysis):
 
         for py_file in discover_files(dir_path, ("*.py",), self.exclude_dirs):
             try:
-                lines = read_source_text(py_file).splitlines(keepends=True)
+                lines = read_source_lines(py_file)
                 file_count += 1
                 line_count += len(lines)
             # File read errors are ignored: an unreadable file is skipped, not fatal.

@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Dict, List, Tuple
 
 from autobot_shared.logging_manager import get_logger
-from code_intelligence.python_files import discover_files, read_source_text
+from code_intelligence.python_files import discover_files, read_source_lines, read_source_text
 
 logger = get_logger(__name__)
 
@@ -261,7 +261,7 @@ class ConflictParser:
         """
         conflicts = []
         try:
-            lines = read_source_text(file_path).splitlines(keepends=True)
+            lines = read_source_lines(file_path)
         except Exception as e:
             logger.error("Failed to read file %s: %s", file_path, e)
             return conflicts

@@ -11,6 +11,7 @@ uncached (sync) discovery paths cannot disagree (#20493).
 """
 
 import fnmatch
+import io
 import os
 import re
 import threading
@@ -277,10 +278,15 @@ def register_discovery_root(root: str | Path) -> None:
 
 
 def _locate(path: str | Path) -> Tuple[str, Tuple[str, ...]] | None:
-    """``(root, parts)`` for the longest registered root containing *path*, or ``None`` if none does."""
+    """``(root, parts)`` for the OUTERMOST registered root containing *path*, or ``None`` if none does.
+
+    The outermost root wins so a later discovery of a subtree never narrows the boundary of paths an
+    earlier discovery produced: every component between the outer root and the file is still opened
+    ``O_NOFOLLOW``, so a subdirectory replaced by an out-of-tree link is refused, not trusted as a root.
+    """
     text = os.path.abspath(path)
     with _ROOTS_LOCK:
-        roots = sorted(_DISCOVERY_ROOTS.items(), key=lambda kv: len(kv[0]), reverse=True)
+        roots = sorted(_DISCOVERY_ROOTS.items(), key=lambda kv: len(kv[0]))
     for named, real in roots:
         if text.startswith(named.rstrip(os.sep) + os.sep):
             return real, Path(text).relative_to(named).parts
@@ -299,3 +305,12 @@ def read_source_text(path: str | Path, encoding: str = "utf-8", errors: str = "s
         logger.debug("read_source_text: reading %s by name (no registered discovery root)", path)
         return Path(path).read_text(encoding=encoding, errors=errors)
     return read_text_under_root(located[0], located[1], encoding, errors)
+
+
+def read_source_lines(path: str | Path, encoding: str = "utf-8", errors: str = "strict") -> List[str]:
+    """The lines of a source file as ``readlines()`` gives them: split at newlines only, ends kept.
+
+    ``str.splitlines`` also splits at form feeds and Unicode separators, which would shift line
+    numbers and counts away from the physical file lines (#21289).
+    """
+    return io.StringIO(read_source_text(path, encoding, errors)).readlines()

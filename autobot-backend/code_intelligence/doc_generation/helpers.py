@@ -256,14 +256,14 @@ def extract_all_exports(tree: ast.Module) -> List[str]:
     return []
 
 
-def _read_below(root: str, name: str) -> str | None:
-    """Text of file *name* directly below directory *root*, or ``None`` when absent or refused.
+def _read_below(root: str, parts: Tuple[str, ...]) -> str | None:
+    """Text of the file at *parts* below directory *root*, or ``None`` when absent or refused.
 
-    Read through ``open_under_root`` rooted at *root*, so a *name* swapped for an out-of-root link
+    Read through ``open_under_root`` rooted at *root*, so a component swapped for an out-of-root link
     (``ContainmentError``, an ``OSError``) is skipped rather than followed (#21289).
     """
     try:
-        return read_text_under_root(root, (name,), encoding="utf-8")
+        return read_text_under_root(root, parts, encoding="utf-8")
     except OSError:
         return None
 
@@ -281,27 +281,44 @@ class PackageContentCache:
         readme = cache.readme_content
     """
 
-    def __init__(self, package_path: str):
+    def __init__(self, package_path: str, source_root: str | None = None):
         """Initialize cache by pre-loading relevant package files.
 
         Args:
             package_path: Path to package directory
+            source_root: The analysed tree's root. Every read walks from it ``O_NOFOLLOW``, so a
+                subpackage symlinked out of the tree is refused, not trusted as a root (#21289).
         """
         self.package_path = package_path
+        self._source_root = source_root
         self._init_content: str | None = None
         self._setup_content: str | None = None
         self._readme_content: str | None = None
         self._loaded = False
+
+    def _package_location(self) -> Tuple[str, Tuple[str, ...]]:
+        """``(root, parts)``: the trusted read root and the package's path parts below it."""
+        if self._source_root is None:
+            return self.package_path, ()
+        rel = os.path.relpath(self.package_path, self._source_root)
+        return self._source_root, tuple(p for p in rel.split(os.sep) if p and p != ".")
+
+    def _read_setup(self, root: str, rel: Tuple[str, ...]) -> str | None:
+        """``setup.py`` next to the package: below *root* when the package is nested, else its parent."""
+        if rel:
+            return _read_below(root, rel[:-1] + ("setup.py",))
+        return _read_below(os.path.dirname(self.package_path), ("setup.py",))
 
     def _ensure_loaded(self) -> None:
         """Lazy-load all relevant package files once."""
         if self._loaded:
             return
 
-        self._init_content = _read_below(self.package_path, "__init__.py")
-        self._setup_content = _read_below(os.path.dirname(self.package_path), "setup.py")
+        root, rel = self._package_location()
+        self._init_content = _read_below(root, rel + ("__init__.py",))
+        self._setup_content = self._read_setup(root, rel)
         for readme_name in README_NAMES:
-            content = _read_below(self.package_path, readme_name)
+            content = _read_below(root, rel + (readme_name,))
             if content is not None:
                 self._readme_content = content
                 break

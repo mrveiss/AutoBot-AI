@@ -33,7 +33,12 @@ from code_intelligence.fingerprinting.types import (
     Fingerprint,
     FingerprintType,
 )
-from code_intelligence.python_files import ANALYSIS_EXCLUDE_DIRS, collect_python_files, read_source_text
+from code_intelligence.python_files import (
+    ANALYSIS_EXCLUDE_DIRS,
+    collect_python_files,
+    read_source_lines,
+    read_source_text,
+)
 from utils.cancel_tokens import raise_if_cancelled
 
 # Issue #607: Import shared caches for performance optimization
@@ -112,7 +117,7 @@ class CloneDetector:
                 fragments.extend(file_fragments)
                 total_files += 1
 
-                total_lines += len(read_source_text(py_file).splitlines(keepends=True))
+                total_lines += len(read_source_lines(py_file))
             except Exception as e:
                 logger.warning("Failed to process %s: %s", py_file, e)
 
