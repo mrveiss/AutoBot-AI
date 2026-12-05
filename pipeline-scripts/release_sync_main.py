@@ -95,6 +95,7 @@ from typing import AbstractSet, Any, Dict, List, NamedTuple, Optional, Sequence,
 # one transport, one place where a transport failure becomes a status code.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from ci_run_supersession import WORKFLOW_SUFFIXES  # noqa: E402
 from github_api import (  # noqa: E402,F401
     GitHubApi,
     WatchdogApiError,
@@ -117,7 +118,6 @@ OPENED_BY = ".github/workflows/sync-main-to-release.yml"
 # A sync PR opened by hand keeps the body its author wrote, even one naming OPENED_BY.
 BODY_MARKER = f"<!-- generated-by: {OPENED_BY} -->"
 WORKFLOW_DIR = ".github/workflows"
-WORKFLOW_SUFFIXES = (".yml", ".yaml")
 TRACKING_ISSUE = "#16246"
 # GitHub's maximum page size. A full page may not be the whole listing.
 MAX_PER_PAGE = 100
@@ -342,7 +342,7 @@ def workflow_blobs(api: GitHubApi, ref: str) -> Dict[str, str]:
     return {
         str(entry["path"]): str(entry["sha"])
         for entry in body
-        if entry.get("type") == "file" and str(entry.get("name", "")).endswith(WORKFLOW_SUFFIXES)
+        if entry.get("type") == "file" and str(entry.get("name", "")).endswith(tuple(WORKFLOW_SUFFIXES))
     }
 
 

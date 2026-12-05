@@ -154,9 +154,11 @@ from ci_run_supersession import (  # noqa: E402
     DEFAULT_SUPERSEDED_REPORTED,
     age_minutes,
     collect_supersession_population,
+    concurrency_workflow_paths,
     run_is_same_repo,
     superseded_report_lines,
     superseded_stuck_runs,
+    workflow_paths_matching,
 )
 from github_api import (  # noqa: E402,F401  # #15411: re-exported for the callers still importing from here
     DEFAULT_API_ROOT,
@@ -184,7 +186,6 @@ UPDATE_BOT_LOGIN = "github-actions[bot]"
 # payload carries the workflow's `path`, and `runs-on` is declared in that file.
 # A run whose jobs can be read is placed by their labels instead (#16309).
 DEFAULT_WORKFLOW_DIR = ".github/workflows"
-WORKFLOW_SUFFIXES = frozenset({".yml", ".yaml"})
 RUNS_ON_RE = re.compile(r"^\s*runs-on:\s*(?P<value>.*)$")
 YAML_LIST_ITEM_RE = re.compile(r"^\s*-\s*(?P<value>.+)$")
 
@@ -442,22 +443,7 @@ def self_hosted_workflow_paths(workflow_dir: str) -> Optional[Set[str]]:
     ``None`` means the directory could not be read at all, so no run can be
     attributed to a pool — the caller must say "unknown", never guess.
     """
-    root = Path(workflow_dir)
-    try:
-        files = sorted(path for path in root.iterdir() if path.suffix in WORKFLOW_SUFFIXES)
-    except OSError:
-        return None
-    paths: Set[str] = set()
-    for path in files:
-        try:
-            text = path.read_text(encoding="utf-8")
-        except OSError:
-            # Unreadable file: a self-hosted job cannot be ruled out, so keep it.
-            paths.add(path.as_posix())
-            continue
-        if declares_self_hosted(text):
-            paths.add(path.as_posix())
-    return paths
+    return workflow_paths_matching(workflow_dir, declares_self_hosted)
 
 
 def job_is_overdue(job: Dict[str, Any], now: datetime, overdue_minutes: int) -> bool:
@@ -1076,30 +1062,29 @@ def report_superseded_stuck_runs(
 ) -> List[Dict[str, Any]]:
     """Run the #13439 supersession selection and print its verdict.
 
-    :func:`superseded_stuck_runs`'s production call site. It had no caller at
-    all until now, so the one fault it can name — a queued predecessor holding
-    a concurrency group ``cancel-in-progress`` will never reap — was invisible
-    to the probe whose whole job is "work is queued and nothing is moving".
-
+    :func:`superseded_stuck_runs`'s production call site: a queued predecessor
+    holding a concurrency group ``cancel-in-progress`` will never reap.
     Reports, never cancels: ``ci_run_supersession.__doc__`` holds the three
     reasons, the first being that this check's only workflow has ``actions:
     read``, so a force-cancel POST could not succeed anyway.
     """
     population = collect_supersession_population(api, queued)
+    grace = config.get("grace_minutes", DEFAULT_GRACE_MINUTES)
     # Budget bounds CANCELLING, not printing: capping selection hid 21/21 (#18036).
     superseded = superseded_stuck_runs(
         population,
         now,
         api.repository,
-        config.get("grace_minutes", DEFAULT_GRACE_MINUTES),
+        grace,
         len(population),
+        concurrency_workflow_paths(config.get("workflow_dir", DEFAULT_WORKFLOW_DIR)),
     )
     for line in superseded_report_lines(
         superseded,
         len(population),
         api.repository,
         now,
-        config.get("grace_minutes", DEFAULT_GRACE_MINUTES),
+        grace,
         lambda run: _run_url(api.repository, run),
         reported_cap=config.get("max_superseded_reported", DEFAULT_SUPERSEDED_REPORTED),
     ):
