@@ -1,6 +1,6 @@
 # Dependabot configuration — Issue #1938
 # Guards against incompatible major version bumps in pip and npm deps.
-#
+# #22777: version PRs paused (limit 0); to undo, restore prior limits from git history; security updates unaffected
 # Grouping (Issue #9755, widened #10146-followup): every entry batches ALL
 # update types — minor, patch AND major — into a single grouped PR per
 # ecosystem/directory, so a weekly run produces a handful of grouped PRs instead
@@ -35,9 +35,6 @@
 # -- so a wrong guess silently stops dependency updates, security ones
 # included. Needs validation against a real run before adopting; see #17760.
 version: 2
-# #22777: version-update PRs are paused (limit 0 on every entry). To undo, restore the
-# previous per-entry limits from git history (the commit before this one). Security
-# updates use their own limit and stay on.
 updates:
   - package-ecosystem: "pip"
     directory: "/autobot-backend"
