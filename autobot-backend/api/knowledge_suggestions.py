@@ -363,6 +363,7 @@ async def _authorize_similar_source(kb, document_id: str, current_user) -> dict:
 
     ``kb.get_fact`` swallows a Redis error and returns None, which reads as "absent"; a 404 is
     re-checked against the store so an outage is not reported as an unknown document.
+    Refs #22373 (remove the ping once get_fact raises a typed error).
     """
     try:
         return await authorize_fact_read(kb, document_id, current_user)

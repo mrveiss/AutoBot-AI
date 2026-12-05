@@ -150,6 +150,7 @@ register_env_var(
             "Default ?limit= for the similar-documents route (api/knowledge_suggestions.py, #18751). "
             "Clamped to 1..AUTOBOT_KB_SIMILAR_MAX_LIMIT."
         ),
+        range=(1, 500),
         component="kb",
     )
 )
