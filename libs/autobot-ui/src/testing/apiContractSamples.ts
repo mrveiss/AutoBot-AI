@@ -30,15 +30,15 @@ export const SAMPLE_API_TS = [
   route('/api/widgets', ['get', 'post']),
   route('/api/widgets/{widget_id}', ['get', 'delete']),
   route('/api/things/status', ['get']),
-  route('/api/slm/deployments', ['get']),
+  route('/api/fleet-rollouts', ['get']),
   route('/api/verbs/{verb_id}/approve', ['post']),
   route('/api/verbs/{verb_id}/reject', ['post']),
   '}',
   'export type webhooks = Record<string, never>;',
 ].join('\n')
 
-/** The SLM table of the fixture: it holds no `/api/slm/deployments`. */
-export const SAMPLE_SLM_API_TS = ['export interface paths {', route('/api/nodes', ['get']), '}'].join('\n')
+/** The SLM table of the fixture: it holds no `/api/fleet-rollouts`. */
+export const SAMPLE_SLM_API_TS = ['export interface paths {', route('/api/sample-nodes', ['get']), '}'].join('\n')
 
 export interface PlantedSample {
   name: string
@@ -103,13 +103,13 @@ export const PLANTED_SAMPLES: PlantedSample[] = [
     'ok',
   ),
   sample(
-    'a main-app call to /api/slm/deployments is checked against the MAIN table',
-    "api.get('/api/slm/deployments')",
+    'a main-app call to /api/fleet-rollouts is checked against the MAIN table',
+    "api.get('/api/fleet-rollouts')",
     'ok',
   ),
   sample(
     'an SLM-client call is checked against the SLM table',
-    "slmClient.get('/api/slm/deployments')",
+    "slmClient.get('/api/fleet-rollouts')",
     'no-route',
   ),
   sample(
@@ -179,7 +179,7 @@ export const PLANTED_SAMPLES: PlantedSample[] = [
 
 /** Samples that only the SLM app's routing decides: they run through `slmAppRouting`. */
 export const SLM_PLANTED_SAMPLES: PlantedSample[] = [
-  sample('a bare call in the SLM app uses the SLM table', "api.get('/api/nodes')", 'ok'),
+  sample('a bare call in the SLM app uses the SLM table', "api.get('/api/sample-nodes')", 'ok'),
   sample(
     'a bare call in the SLM app is not checked against the main table',
     "api.get('/api/widgets')",
