@@ -1,0 +1,48 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+---
+# #22744: the ten non-English SLM locales are build output, not tracked files -- they are
+# produced from en.json and autobot-frontend's locales by the same generator
+# `npm run gen:locales` runs. Included ONCE, from build_publish_slm_frontend.yml, so every
+# SLM build (slm_manager role, update-node, update-all-nodes, provision-fleet-roles) gets it.
+# Inputs come from the controller's code_source; the generator runs under the SLM backend
+# venv's Python (the system python3 is below the floor autobot_shared requires). Uses
+# _slm_locales_root / _slm_locales_python, set by the including file.
+- name: "{{ slm_frontend_publish_label }} | Locales: the backend venv python must exist (#22744)"
+  ansible.builtin.stat:
+    path: "{{ _slm_locales_python }}"
+  register: _slm_locales_python_stat
+  tags: ['slm', 'frontend', 'slm-frontend']
+
+- name: "{{ slm_frontend_publish_label }} | Locales: fail if there is no venv python to generate with (#22744)"
+  ansible.builtin.fail:
+    msg: >-
+      Cannot generate the SLM locales: {{ _slm_locales_python }} does not exist on this node.
+      The generator needs the SLM backend venv (system python3 is below the version floor).
+  when: not _slm_locales_python_stat.stat.exists
+  tags: ['slm', 'frontend', 'slm-frontend']
+
+- name: "{{ slm_frontend_publish_label }} | Locales: sync the generator and its translation source (#22744)"
+  ansible.posix.synchronize:
+    src: "{{ code_source_dir | default(autobot.base_dir ~ '/code_source') }}/{{ item }}"
+    dest: "{{ _slm_locales_root }}/{{ item }}"
+    rsync_opts:
+      - "--chmod=o-w"  # #19503
+      - "--mkpath"
+  loop:
+    - scripts/lift_locale_translations.py
+    - autobot-frontend/src/i18n/locales/
+  become: true
+  tags: ['slm', 'frontend', 'slm-frontend']
+
+- name: "{{ slm_frontend_publish_label }} | Locales: generate the non-English SLM locales (#22744)"
+  ansible.builtin.command:
+    cmd: >-
+      {{ _slm_locales_python }} {{ _slm_locales_root }}/scripts/lift_locale_translations.py
+      --repo-root {{ _slm_locales_root }} --app autobot-slm-frontend/src/locales
+  become: true
+  become_user: "{{ slm_frontend_publish_user }}"
+  changed_when: true
+  tags: ['slm', 'frontend', 'slm-frontend']

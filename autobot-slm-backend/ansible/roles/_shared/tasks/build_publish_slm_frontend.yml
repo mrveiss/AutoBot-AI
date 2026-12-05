@@ -129,6 +129,23 @@
 # rejected for the reason #15557's own header gives for the original
 # four-copy problem: a fix applied to one copy is not applied to the others.
 
+# #22744: the non-English SLM locales are generated, not tracked, and `prebuild:slm` reads them
+# from disk. Done here so every caller of an SLM build gets the generator, both input sets and
+# the backend venv python once; the same python is exported as AUTOBOT_PYTHON for the build's
+# own `gen:locales` hook. Re-set on every call so a user-frontend build never inherits it.
+- name: "{{ slm_frontend_publish_label }} | Frontend: resolve the locale generation inputs (#22744)"
+  ansible.builtin.set_fact:
+    _slm_locales_is_slm: "{{ (slm_frontend_publish_build_script | default('build:slm')) == 'build:slm' }}"
+    _slm_locales_root: "{{ slm_frontend_publish_dir | dirname }}"
+    _slm_locales_python: >-
+      {{ slm_backend_dir | default((slm_frontend_publish_dir | dirname) ~ '/autobot-slm-backend') }}/venv/bin/python3
+  tags: ['slm', 'frontend', 'slm-frontend']
+
+- name: "{{ slm_frontend_publish_label }} | Frontend: generate the SLM locales (#22744)"
+  ansible.builtin.include_tasks: slm_locales.yml
+  when: _slm_locales_is_slm | bool
+  tags: ['slm', 'frontend', 'slm-frontend']
+
 - name: "{{ slm_frontend_publish_label }} | Frontend: allocate a build id (#15610)"
   ansible.builtin.command:
     cmd: date -u +%Y%m%dT%H%M%S%3NZ
@@ -175,7 +192,9 @@
     chdir: "{{ slm_frontend_publish_dir }}"
   become: true
   become_user: "{{ slm_frontend_publish_user }}"
-  environment: "{{ slm_frontend_publish_build_env | default({'VITE_API_URL': '/slm'}) }}"
+  environment: >-
+    {{ slm_frontend_publish_build_env | default({'VITE_API_URL': '/slm'})
+       | combine({'AUTOBOT_PYTHON': _slm_locales_python | trim} if _slm_locales_is_slm | bool else {}) }}
   register: _slm_frontend_staged_build
   # Held so the next task can report the build's own stderr. Diagnosing the
   # #15430 outage needed the filesystem, because the unit exited 2 with no npm
