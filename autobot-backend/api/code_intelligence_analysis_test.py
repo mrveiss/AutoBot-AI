@@ -184,7 +184,7 @@ def test_compare_resolves_filenames_to_their_newest_analysis(client):
 def test_compare_reports_added_and_modified_lines():
     first = _record("1", code="a\nb\nc\n", quality=70)
     second = _record("2", code="a\nB\nc\nd\n", quality=75)
-    result = mod.compare_records("x", "y", first, second)
+    result = mod.compare_stored_analyses("x", "y", first, second)
     assert result["differences"] == {"added_lines": 1, "removed_lines": 0, "modified_lines": 1}
     assert 0 < result["similarity_percent"] < 100 and result["quality_change"] == 5.0
 

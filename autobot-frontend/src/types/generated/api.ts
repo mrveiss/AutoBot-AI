@@ -59638,6 +59638,43 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** AnalysisCompareDifferences */
+        AnalysisCompareDifferences: {
+            /** Added Lines */
+            added_lines: number;
+            /** Removed Lines */
+            removed_lines: number;
+            /** Modified Lines */
+            modified_lines: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * AnalysisCompareRequest
+         * @description Filenames, as ``compareCode`` sends them; each resolves to its newest stored analysis.
+         */
+        AnalysisCompareRequest: {
+            /** File1 */
+            file1: string;
+            /** File2 */
+            file2: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** AnalysisCompareResponse */
+        AnalysisCompareResponse: {
+            /** File1 */
+            file1: string;
+            /** File2 */
+            file2: string;
+            /** Similarity Percent */
+            similarity_percent: number;
+            differences: components["schemas"]["AnalysisCompareDifferences"];
+            /** Quality Change */
+            quality_change: number;
+        } & {
+            [key: string]: unknown;
+        };
         /** AnalysisDeleteResponse */
         AnalysisDeleteResponse: {
             /** Status */
@@ -68146,28 +68183,20 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** CompareDifferences */
-        CompareDifferences: {
-            /** Added Lines */
-            added_lines: number;
-            /** Removed Lines */
-            removed_lines: number;
-            /** Modified Lines */
-            modified_lines: number;
-        } & {
-            [key: string]: unknown;
-        };
-        /** CompareResponse */
-        CompareResponse: {
-            /** File1 */
-            file1: string;
-            /** File2 */
-            file2: string;
-            /** Similarity Percent */
-            similarity_percent: number;
-            differences: components["schemas"]["CompareDifferences"];
-            /** Quality Change */
-            quality_change: number;
+        /**
+         * CompareRequest
+         * @description Request body for /api/chat/compare multi-model comparison.
+         */
+        CompareRequest: {
+            /** Prompt */
+            prompt: string;
+            /**
+             * Models
+             * @description List of 'provider/model' strings, e.g. ['ollama/llama3', 'openai/gpt-4o']
+             */
+            models: string[];
+            /** Context */
+            context?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -110442,35 +110471,6 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * CompareRequest
-         * @description Filenames, as ``compareCode`` sends them; each resolves to its newest stored analysis.
-         */
-        api__code_intelligence_analysis__CompareRequest: {
-            /** File1 */
-            file1: string;
-            /** File2 */
-            file2: string;
-        } & {
-            [key: string]: unknown;
-        };
-        /**
-         * CompareRequest
-         * @description Request body for /api/chat/compare multi-model comparison.
-         */
-        api__schemas_chat__CompareRequest: {
-            /** Prompt */
-            prompt: string;
-            /**
-             * Models
-             * @description List of 'provider/model' strings, e.g. ['ollama/llama3', 'openai/gpt-4o']
-             */
-            models: string[];
-            /** Context */
-            context?: string | null;
-        } & {
-            [key: string]: unknown;
-        };
     };
     responses: never;
     parameters: never;
@@ -113303,7 +113303,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["api__schemas_chat__CompareRequest"];
+                "application/json": components["schemas"]["CompareRequest"];
             };
         };
         responses: {
@@ -164769,7 +164769,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["api__code_intelligence_analysis__CompareRequest"];
+                "application/json": components["schemas"]["AnalysisCompareRequest"];
             };
         };
         responses: {
@@ -164779,7 +164779,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CompareResponse"];
+                    "application/json": components["schemas"]["AnalysisCompareResponse"];
                 };
             };
             /** @description Validation Error */

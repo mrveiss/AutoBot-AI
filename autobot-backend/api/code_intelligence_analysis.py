@@ -65,24 +65,24 @@ class AnalysisDeleteResponse(BaseModel):
     id: str
 
 
-class CompareRequest(BaseModel):
+class AnalysisCompareRequest(BaseModel):
     """Filenames, as ``compareCode`` sends them; each resolves to its newest stored analysis."""
 
     file1: str = Field(min_length=1, max_length=_REF_MAX)
     file2: str = Field(min_length=1, max_length=_REF_MAX)
 
 
-class CompareDifferences(BaseModel):
+class AnalysisCompareDifferences(BaseModel):
     added_lines: int
     removed_lines: int
     modified_lines: int
 
 
-class CompareResponse(BaseModel):
+class AnalysisCompareResponse(BaseModel):
     file1: str
     file2: str
     similarity_percent: float
-    differences: CompareDifferences
+    differences: AnalysisCompareDifferences
     quality_change: float
 
 
@@ -136,11 +136,11 @@ def _day_point(day: str, rows: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-@router.post("/compare", response_model=CompareResponse)
-async def compare_analyses(request: CompareRequest) -> dict[str, Any]:
+@router.post("/compare", response_model=AnalysisCompareResponse)
+async def compare_analyses(request: AnalysisCompareRequest) -> dict[str, Any]:
     first = await _resolve_reference(request.file1)
     second = await _resolve_reference(request.file2)
-    return compare_records(request.file1, request.file2, first, second)
+    return compare_stored_analyses(request.file1, request.file2, first, second)
 
 
 async def _resolve_reference(filename: str) -> dict[str, Any]:
@@ -152,7 +152,7 @@ async def _resolve_reference(filename: str) -> dict[str, Any]:
     return record
 
 
-def compare_records(
+def compare_stored_analyses(
     label1: str, label2: str, first: dict[str, Any], second: dict[str, Any]
 ) -> dict[str, Any]:
     """Line diff of the two stored snippets, and the quality score movement from the first to the second."""
