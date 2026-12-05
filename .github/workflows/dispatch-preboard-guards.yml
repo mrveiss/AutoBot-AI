@@ -119,6 +119,12 @@ name: Dispatch Preboard Guards
 on:
   workflow_dispatch:
     inputs:
+      # The PR coordinator passes `-f pr_number=<n>`; without it the group falls back to github.ref (#22542).
+      pr_number:
+        description: Pull request this dispatch is for; keys the concurrency group per PR (#22542)
+        required: false
+        default: ''
+        type: string
       base:
         description: Branch the head is compared with by guards that read the merge base
         required: false
@@ -128,7 +134,7 @@ on:
 # One run per dispatched ref. Its own group: it never joins, queues behind, or cancels a pull
 # request or train run, and a run of this lane on one ref never cancels another ref's.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.ref }}
   cancel-in-progress: true
 
 permissions:

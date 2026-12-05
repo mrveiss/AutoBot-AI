@@ -541,7 +541,7 @@ export interface paths {
          * @description Get audit trail for a specific user
          *
          *     Requires admin permission. Returns all audit entries for the specified
-         *     user within the requested time period.
+         *     user within the requested time period; ``user_id`` is an id or a username (``_actor_filter``).
          */
         get: operations["get_user_audit_trail_api_audit_user__user_id__get"];
         put?: never;
@@ -41774,7 +41774,7 @@ export interface paths {
         put?: never;
         /**
          * Clear Cache Type
-         * @description Clear specific backend cache type.
+         * @description Clear one backend cache type through its canonical cache; the response says what was cleared (#19801).
          */
         post: operations["clear_cache_type_api_cache_clear__cache_type__post"];
         delete?: never;
@@ -41818,7 +41818,9 @@ export interface paths {
         put?: never;
         /**
          * Warmup Caches
-         * @description Warm up commonly used caches.
+         * @description Admin-only: warm the caches that have a real strategy (the ones ``POST /cache/warm`` warms).
+         *
+         *     Each entry reports whether that cache was actually populated; nothing is simulated (#19801).
          */
         post: operations["warmup_caches_api_cache_warmup_post"];
         delete?: never;
@@ -61594,6 +61596,9 @@ export interface components {
          *     an open string: operation rows say success/denied/failed/error/attempted, identity
          *     rows add verified/backup-code and more. It is never narrowed to a Literal, which
          *     would turn one off-vocabulary row into a 500 for the whole query.
+         *
+         *     ``user_id`` is the stored actor (a user id, ``service:<caller>`` or ``system``); ``user_name`` is that user's
+         *     display name resolved at read time, absent when the actor is not a user row (#22338).
          */
         AuditEntryResponse: {
             /** Id */
@@ -61608,6 +61613,8 @@ export interface components {
             result: string;
             /** User Id */
             user_id?: string | null;
+            /** User Name */
+            user_name?: string | null;
             /** Ip Address */
             ip_address?: string | null;
             /** Session Id */
@@ -64592,6 +64599,10 @@ export interface components {
             message: string;
             /** Cache Type */
             cache_type: string;
+            /** Cleared */
+            cleared: {
+                [key: string]: number;
+            };
         } & {
             [key: string]: unknown;
         };
@@ -108895,6 +108906,8 @@ export interface components {
             filter_adult_content: boolean;
             /** Anonymize Requests */
             anonymize_requests: boolean;
+            /** Third Party Fast Paths Enabled */
+            third_party_fast_paths_enabled: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -108942,6 +108955,8 @@ export interface components {
             filter_adult_content?: boolean | null;
             /** Anonymize Requests */
             anonymize_requests?: boolean | null;
+            /** Third Party Fast Paths Enabled */
+            third_party_fast_paths_enabled?: boolean | null;
         } & {
             [key: string]: unknown;
         };
@@ -110880,7 +110895,7 @@ export interface operations {
                 end_time?: string | null;
                 /** @description Operation filter */
                 operation?: string | null;
-                /** @description User filter */
+                /** @description User filter: a user id, a username or service:<caller> */
                 user_id?: string | null;
                 /** @description Session filter */
                 session_id?: string | null;
