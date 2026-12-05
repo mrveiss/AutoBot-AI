@@ -28,6 +28,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from knowledge.search_filters import filter_for_user_id
 from llm_shared.json_utils import extract_json_object
+from services.chat_budget_gate import raise_if_budget_refusal
 
 logger = get_logger(__name__)
 
@@ -113,6 +114,7 @@ async def decompose_question(llm_service: Any, question: str) -> List[SubQuestio
         temperature=0.0,
         timeout=int(config.research_planner_decompose_timeout_seconds),
     )
+    raise_if_budget_refusal(response)  # an exhausted budget is a 402, not "no sub-questions" (#20586)
     if response.error:
         logger.warning("planner.decompose_question: LLM call failed: %s", response.error)
         return [SubQuestion(text=question, expected_value=1.0)]

@@ -18,6 +18,9 @@ compat-gateway request; policies are looked up under ``user`` and ``tenant``
 * tenant -> ``llm_cost:by_tenant:{id}:daily:{date}``, written here by
   :func:`record_tenant_spend` (the tracker keeps no per-tenant figure)
 
+An ``hour`` policy reads ``llm_cost:hourly:{scope}:{id}:{date}T{hh}`` instead, written by
+:func:`record_hourly_spend` for the user, the agent and the tenant (#20586).
+
 Only ``pause`` and ``alert_then_pause`` policies refuse, as in
 ``budget_policy.evaluate_policies``; ``alert`` never does. No policy, no
 principal, or no spend means no refusal.
@@ -47,10 +50,11 @@ from llm_shared.run_credentials import get_llm_principal
 from services.budget_policy import (
     ACTION_ALERT_THEN_PAUSE,
     ACTION_PAUSE,
-    PERIOD_HOUR,
+    HOURLY_COUNTER_TTL,
     SCOPE_TENANT,
     SCOPE_USER,
     BudgetPolicy,
+    hourly_spend_key,
     list_policies_for_scope,
 )
 from services.llm_cost_tracker import LLMCostTracker
@@ -121,10 +125,6 @@ def _scopes_for(user_id: str, org_id: str) -> List[Tuple[str, str]]:
 async def _first_hard_stop(scope: str, scope_id: str) -> ChatBudgetExceeded | None:
     for policy in await list_policies_for_scope(scope, scope_id):
         if policy.action not in _REFUSING_ACTIONS or policy.threshold_usd <= 0:
-            continue
-        if policy.period == PERIOD_HOUR:
-            # No hourly counter exists: ``get_namespace_period_spend`` answers an hour policy with the DAY total,
-            # which would refuse someone under their hourly budget. Skipped until an hourly counter is written.
             continue
         spend = await guard.cached_spend(_SCOPE_NAMESPACES[scope], scope_id, policy.period)
         if spend >= policy.threshold_usd:
@@ -228,6 +228,53 @@ def budget_refusal_reply(response: Any) -> dict[str, Any] | None:
 def attributed_user(user_id: str | None) -> str | None:
     """``user_id`` if the caller named one, else the current principal's user, else None."""
     return user_id or (get_llm_principal() or ("", ""))[0] or None
+
+
+def raise_if_budget_refusal(response: Any) -> None:
+    """Raise the 402 a budget-refusal ``LLMResponse`` stands for; any other response passes.
+
+    For internal callers that otherwise treat ``response.error`` as "no result" and carry on, which
+    would show an exhausted budget as an empty answer (#20586). The body matches ``ChatBudgetExceeded``.
+    """
+    if not is_budget_refusal(response):
+        return
+    raise HTTPException(
+        status_code=CHAT_BUDGET_STATUS,
+        detail={
+            "error_code": CHAT_BUDGET_ERROR_CODE,
+            "message": response.error,
+            **{key: response.metadata[key] for key in I18N_DETAIL_KEYS},
+        },
+    )
+
+
+async def record_hourly_spend(record: Any) -> None:
+    """Add ``record.cost_usd`` to the hourly counters of its user, agent and the principal's tenant.
+
+    The window an ``hour`` policy reads (#20586), written beside the daily totals the tracker and
+    :func:`record_tenant_spend` keep. No-op without a cost; a failure is logged and leaves the hour
+    short, never failing the served call.
+    """
+    cost = getattr(record, "cost_usd", 0) or 0
+    org = (get_llm_principal() or ("", ""))[1]
+    subjects = [
+        (USER_SPEND_NS, getattr(record, "user_id", None)),
+        (LLMCostTracker.AGENT_TOTALS_KEY, getattr(record, "agent_id", None)),
+        (TENANT_SPEND_NS, org),
+    ]
+    if cost <= 0 or not any(subject for _, subject in subjects):
+        return
+    try:
+        redis = await get_async_redis_client(RedisDatabase.ANALYTICS)
+        async with redis.pipeline() as pipe:
+            for namespace, subject in subjects:
+                if subject:
+                    key = hourly_spend_key(namespace, subject)
+                    pipe.incrbyfloat(key, cost)
+                    pipe.expire(key, HOURLY_COUNTER_TTL)
+            await pipe.execute()
+    except Exception:
+        logger.exception("Hourly spend of $%.6f unrecorded; an hourly budget cannot see this call", cost)
 
 
 async def record_tenant_spend(record: Any) -> None:
