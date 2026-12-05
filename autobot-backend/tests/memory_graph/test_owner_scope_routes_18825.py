@@ -85,6 +85,7 @@ class TestGraphRagRoutes:
             search_request=GraphRAGSearchRequest(query="redis config"),
             service=service,
             tenant=ALICE_TENANT,
+            session=AsyncMock(),
             current_user={"role": "user"},
         )
 

@@ -118,7 +118,7 @@ async def test_the_graph_rag_route_derives_the_flag_from_the_authenticated_users
             search_request=request,
             service=service,
             tenant=TenantContext(org_id=uuid.uuid4(), user_id=uuid.uuid4(), is_platform_admin=True),
-            session=MagicMock(),
+            session=AsyncMock(),
             current_user={"role": role, "auth_method": "jwt"},
         )
     assert seen["flag"] is expected
