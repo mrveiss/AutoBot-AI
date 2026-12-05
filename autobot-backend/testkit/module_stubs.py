@@ -249,12 +249,28 @@ class StubSet:
         nobody stubbed and are left alone.
         """
         before = set(sys.modules)
+        target_parent = sys.modules.get(name.rpartition(".")[0])
+        target_attr = getattr(target_parent, name.rpartition(".")[2], _MISSING)
         module = importlib.import_module(name)
         root = name.partition(".")[0]
         for key in [k for k in sys.modules if k not in before and (k == root or k.startswith(root + "."))]:
             self._displaced.setdefault(key, _MISSING)
             self._owned[key] = sys.modules[key]
+            self._record_import_bind(key, before, target_attr if key == name else _MISSING)
         return module
+
+    def _record_import_bind(self, key: str, before: set, previous: Any) -> None:
+        """Remember the parent attribute the import machinery bound for a key we now own.
+
+        Importing ``pkg.leaf`` sets ``pkg.leaf`` as an attribute of an already
+        loaded ``pkg``. Popping the ``sys.modules`` key alone leaves that
+        attribute pointing at the module, so a later ``from pkg import leaf``
+        gets the stale copy. Only a parent that existed before the import needs
+        this: a parent we also own is discarded whole.
+        """
+        parent_name, _, leaf = key.rpartition(".")
+        if parent_name in before:
+            self._binds.append((sys.modules[parent_name], leaf, previous))
 
     def _bind_on_parent(self, name: str, module: types.ModuleType) -> None:
         """Rule 3 — make ``getattr(parent, leaf)`` work, so patch() can resolve."""

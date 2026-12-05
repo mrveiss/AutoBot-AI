@@ -294,3 +294,24 @@ def test_evict_only_stubs_leaves_a_genuine_module_in_place(clean_modules):
     stubs.restore()
     assert sys.modules["scratchpkg"] is stub
     assert sys.modules["scratchpkg.child"] is genuine
+
+
+def test_import_real_restore_unbinds_the_leaf_from_a_preexisting_parent(clean_modules, tmp_path, monkeypatch):
+    """The import binds ``parent.leaf``; restore must drop it, or ``from parent import leaf`` is stale."""
+    pkg_dir = tmp_path / "scratchpkg"
+    pkg_dir.mkdir()
+    (pkg_dir / "__init__.py").write_text("", encoding="utf-8")
+    (pkg_dir / "leaf.py").write_text("X = 1\n", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    importlib.invalidate_caches()
+    parent = importlib.import_module("scratchpkg")
+    assert "scratchpkg.leaf" not in sys.modules and not hasattr(parent, "leaf")
+
+    stubs = StubSet()
+    stubs.evict("scratchpkg.leaf", descendants=False)
+    assert stubs.import_real("scratchpkg.leaf").X == 1
+    assert parent.leaf.X == 1
+
+    stubs.restore()
+    assert "scratchpkg.leaf" not in sys.modules
+    assert not hasattr(parent, "leaf"), "restore left the leaf bound on its parent package"
