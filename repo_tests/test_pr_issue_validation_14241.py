@@ -23,10 +23,11 @@ from pathlib import Path
 
 import pytest
 import yaml
+from repo_tests import _reach
 from repo_tests._paths import repo_root
 
 from tools.lint._comment_syntax import code_lines
-from tools.lint._scan_helpers import tracked_paths
+from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _WORKFLOW = repo_root() / ".github" / "workflows" / "pr-issue-validation.yml"
 
@@ -372,24 +373,51 @@ def test_no_workflow_step_under_pipefail_pipes_a_producer_into_quiet_grep():
 _SET_PIPEFAIL = re.compile(r"\bset\s+(?:-o\s+\w+\s+|-\w+\s+)*-\w*o\s+pipefail")
 
 
-# Every tracked shell script: by suffix (`*.sh`, Ansible `*.sh.j2`) or, for extensionless
-# files (git hooks, wrappers), by a bash/sh shebang, so a new script cannot dodge a glob.
-_SHELL_SUFFIX_GLOBS = ("*.sh", "*.sh.j2")
+# Every tracked shell script: by suffix (`.sh`, Ansible `.sh.j2`) or, for extensionless files
+# (git hooks, wrappers), by a bash/sh shebang, so a new script cannot dodge a suffix. Classified
+# from ONE enumeration of the tree rather than per-suffix pathspecs, so no root-relative glob is
+# declared that the python filter does not cover; actionlint.yml's `**/*.sh` trigger carries it.
+_SHELL_SUFFIXES = (".sh", ".sh.j2")
 _SHEBANG = re.compile(rb"#!\s*(?:/usr/bin/env\s+(?:-S\s+)?)?\S*?(?:ba)?sh\b")
-# Floor: a scan that collapses to a handful of files must fail, not pass vacuously.
-_MIN_SHELL_SCRIPTS_UNDER_PIPEFAIL = 100
 
 
-def _shell_script_paths() -> list[Path]:
-    root = repo_root()
-    rels = set(tracked_paths(root, *_SHELL_SUFFIX_GLOBS))
-    for rel in tracked_paths(root, "*", exclude=("node_modules",)):
-        if "." in Path(rel).name or rel in rels:
-            continue
-        path = root / rel
-        if path.is_file() and not path.is_symlink() and _SHEBANG.match(path.read_bytes()[:200]):
-            rels.add(rel)
-    return [root / rel for rel in sorted(rels)]
+def _is_shell_script(root: Path, rel: str) -> bool:
+    name = Path(rel).name
+    if name.endswith(_SHELL_SUFFIXES):
+        return True
+    path = root / rel
+    if "." in name or not path.is_file() or path.is_symlink():
+        return False
+    return bool(_SHEBANG.match(path.read_bytes()[:200]))
+
+
+def _shell_script_paths(root: Path) -> list[Path]:
+    """Tracked shell scripts under *root*; empty on an empty tree so the reach floor refuses it."""
+    try:
+        tracked = tracked_paths(root, "*", exclude=("node_modules",))
+    except EmptyEnumeration:
+        return []
+    return [root / rel for rel in sorted(tracked) if _is_shell_script(root, rel)]
+
+
+def _scripts_under_pipefail(root: Path) -> list[Path]:
+    return [
+        path
+        for path in _shell_script_paths(root)
+        if _SET_PIPEFAIL.search(path.read_text(encoding="utf-8", errors="replace"))
+    ]
+
+
+#: MEASURED against this tree by reading it: 282 tracked shell scripts (`*.sh`, `*.sh.j2`, plus
+#: extensionless files with a bash/sh shebang), 115 of them carrying `set ... -o pipefail`. The
+#: former hand-rolled floor of 100 was carried across, not measured (#15928); `floor=` pins the
+#: measured count and `growth=0` makes it an equality pin, so a scan that collapses fails.
+REACH = _reach.declare(
+    "shell-scripts-under-pipefail",
+    discover=_scripts_under_pipefail,
+    floor=115,
+    what="tracked shell scripts under pipefail",
+)
 
 
 def _logical_lines(text: str) -> list[str]:
@@ -403,16 +431,30 @@ def test_no_shell_script_under_pipefail_pipes_a_producer_into_quiet_grep():
     """The script half of the class: a file with `set -o pipefail` (any flag mix) must
     not pipe a producer into `grep -q`, including across a continued line."""
     offenders = []
-    under_pipefail = 0
-    for path in _shell_script_paths():
+    for path in REACH.examined(repo_root()):
         text = path.read_text(encoding="utf-8", errors="replace")
-        if not _SET_PIPEFAIL.search(text):
-            continue
-        under_pipefail += 1
         code = "\n".join(c.text for c in code_lines(text, name=path.name))
         for line in _logical_lines(code):
             if _PIPE_INTO_QUIET_GREP.search(line):
                 offenders.append(f"{path.relative_to(repo_root())}: {line.strip()[:90]}")
 
-    assert under_pipefail >= _MIN_SHELL_SCRIPTS_UNDER_PIPEFAIL, under_pipefail
     assert not offenders, f"producer piped into grep -q under pipefail: {offenders}"
+
+
+@pytest.mark.parametrize(
+    ("name", "body", "is_script"),
+    [
+        ("hook", b"#!/usr/bin/env bash\nset -o pipefail\n", True),
+        ("wrapper", b"#!/bin/sh\nexit 0\n", True),
+        ("tool", b"#!/usr/bin/env python3\nprint(1)\n", False),
+        ("notes", b"just prose, no interpreter line\n", False),
+        ("run.sh", b"echo suffix-named needs no shebang\n", True),
+        ("tmpl.sh.j2", b"echo templated\n", True),
+        ("data.txt", b"#!/bin/bash\n", False),
+    ],
+)
+def test_shell_detection_admits_scripts_and_rejects_the_rest(tmp_path: Path, name: str, body: bytes, is_script: bool):
+    """Contrast pair for the shebang/suffix detector: it admits extensionless bash/sh scripts and
+    suffix-named ones, and rejects an extensionless non-shell file and a dotted non-script name."""
+    (tmp_path / name).write_bytes(body)
+    assert _is_shell_script(tmp_path, name) is is_script

@@ -11,6 +11,8 @@ actionlint:
   - '.github/actions/release-promotion-base/**'
   - 'repo_tests/release_promotion_base_wiring_21713_test.py'
   - 'scripts/**'
+  - '**/*.sh'  # #22195: the pipefail guard reads every tracked shell script
+  - 'tools/git-hooks/**'
   - 'repo_tests/test_pr_issue_validation_14241.py'
   - '.github/filters/**'  # #20825
   - 'repo_tests/_pr_dispatch.py'  # #20825: the dispatch guards
