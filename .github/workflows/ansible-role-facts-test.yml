@@ -184,7 +184,7 @@ jobs:
         working-directory: autobot-slm-backend/ansible
         run: |
           mkdir -p tests/inventory/group_vars
-          cp -r inventory/group_vars/. tests/inventory/group_vars/
+          cp -R inventory/group_vars/. tests/inventory/group_vars/
 
       - name: "Assert that copy is fresh and is a real file (#14678)"
         working-directory: autobot-slm-backend/ansible
