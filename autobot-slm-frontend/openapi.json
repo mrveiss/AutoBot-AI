@@ -2479,6 +2479,7 @@
           },
           "package": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "Package",
             "type": "string"
           },
