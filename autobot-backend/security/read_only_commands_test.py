@@ -155,3 +155,73 @@ def test_these_only_read(command):
 )
 def test_these_are_held(command):
     assert not is_read_only_command(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["ls `rm x`", "cat `echo f`", "ls $(rm x)", "cat ${HOME}/f", "cat <(ls)", "ls >(cat)", "ls 'a`b'", "echo $(id)"],
+)
+def test_substitution_is_held_without_the_risk_rating(command):
+    assert not is_read_only_command(command)
+    assert not is_read_only_command(command, "/")
+
+
+def test_a_relative_path_is_resolved_against_the_working_directory(tmp_path):
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "README.md").write_text("x", encoding="utf-8")
+    assert not is_read_only_command("cat docs/../README.md")  # no directory known: refused, as before
+    assert is_read_only_command("cat docs/../README.md", str(tmp_path))
+    assert is_read_only_command("cat docs/../README.md", str(tmp_path / "docs"))  # the same text, another landing
+    assert not is_read_only_command("cat ../../proc/self/environ", "/home")
+    assert not is_read_only_command("cat ../proc/self/environ", "/etc")
+
+
+def test_the_working_directory_decides_where_a_relative_path_lands():
+    assert not is_read_only_command("cat dev/zero", "/")
+    assert not is_read_only_command("cat proc/self/environ", "/")
+    assert is_read_only_command("cat dev/zero", "/home")
+
+
+def test_a_relative_working_directory_counts_as_unknown():
+    assert not is_read_only_command("cat docs/../README.md", "docs")
+
+
+def test_a_link_to_a_device_is_held(tmp_path):
+    (tmp_path / "zeros.txt").symlink_to("/dev/zero")
+    (tmp_path / "nested").mkdir()
+    (tmp_path / "nested" / "env").symlink_to("/proc/self/environ")
+    assert not is_read_only_command("cat zeros.txt", str(tmp_path))
+    assert not is_read_only_command("head -c 9 nested/env", str(tmp_path))
+    assert not is_read_only_command(f"cat {tmp_path}/zeros.txt")  # an absolute path needs no working directory
+
+
+def test_a_link_with_an_innocent_name_to_a_key_is_held(tmp_path):
+    secrets = tmp_path / "vault"
+    secrets.mkdir()
+    (secrets / "id_rsa").write_text("k", encoding="utf-8")
+    (tmp_path / "notes.txt").symlink_to(secrets / "id_rsa")
+    assert not is_read_only_command("cat notes.txt", str(tmp_path))
+    assert not is_read_only_command(f"cat {tmp_path}/notes.txt")
+
+
+def test_a_link_to_a_secret_directory_is_held(tmp_path):
+    (tmp_path / "home" / ".ssh").mkdir(parents=True)
+    (tmp_path / "keys").symlink_to(tmp_path / "home" / ".ssh")
+    assert not is_read_only_command("ls keys", str(tmp_path))
+
+
+def test_an_ordinary_file_and_link_still_read(tmp_path):
+    (tmp_path / "a.txt").write_text("x", encoding="utf-8")
+    (tmp_path / "b.txt").symlink_to(tmp_path / "a.txt")
+    assert is_read_only_command("cat b.txt | wc -l", str(tmp_path))
+    assert is_read_only_command("ls", str(tmp_path))
+
+
+def test_an_absolute_link_into_proc_is_held(tmp_path):
+    (tmp_path / "mtab").symlink_to("/proc/self/mounts")
+    assert not is_read_only_command("cat mtab", str(tmp_path))
+    assert not is_read_only_command(f"cat {tmp_path}/mtab")
+
+
+def test_a_nul_byte_in_a_path_argument_is_held():
+    assert not is_read_only_command("cat '/tmp/a\x00b'")
