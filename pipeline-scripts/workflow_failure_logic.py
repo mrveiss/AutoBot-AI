@@ -18,8 +18,10 @@ from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Tuple
 
 from scheduled_failure_issues import NEVER_RUN_DAYS, Json, RunQuery
 
+from autobot_shared.env_utils import env_int_clamped
+
 # Completed runs read per (workflow, event) query; small on purpose: the verdict is the newest decisive run (#22730).
-RUNS_PER_QUERY = int(os.environ.get("WORKFLOW_FAILURE_RUNS_PER_QUERY", "5"))
+RUNS_PER_QUERY = env_int_clamped("WORKFLOW_FAILURE_RUNS_PER_QUERY", 5, min_v=1, max_v=100)
 # Branches whose push runs count (the default and the release branch); tag pushes are matched by TAG_RE.
 REPORT_BRANCHES: Tuple[str, ...] = tuple(
     b.strip() for b in os.environ.get("WORKFLOW_FAILURE_BRANCHES", "main,release").split(",") if b.strip()

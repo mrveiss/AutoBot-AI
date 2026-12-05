@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Tuple
 
 import scheduled_failure_issues as iss
 import scheduled_failure_report as mod
-from scheduled_failure_report_test import FakeApi, ago, do_sweep, own_issue, run
+from scheduled_failure_report_test import FakeApi, ago, do_sweep, make_client, own_issue, run
 
 PUSH_MAIN = mod.RunQuery("push", "main")
 ISSUES = mod.RunQuery("issues")
@@ -198,3 +198,61 @@ def test_consecutive_rate_limit_refusals_end_the_sweep() -> None:
     outcomes, errors = do_sweep(api, workflows=workflows)
     assert outcomes == [] and len(api.listings()) == mod.MAX_RATE_ERRORS
     assert any(e.startswith("aborted") for e in errors)
+
+
+class JobsLimitedApi(EventApi):
+    """Run listings succeed; the jobs call is refused for quota (403), as the second call of a workflow."""
+
+    def run_jobs(self, run_id: int) -> List[Dict[str, Any]]:
+        raise mod.WatchdogApiError("cannot list jobs: rate limited", 403)
+
+
+class AgeLimitedApi(EventApi):
+    """Run listings are empty; the workflow-age read is refused for quota (403)."""
+
+    def request(self, method: str, path: str, payload: Any = None) -> Tuple[int, Any]:
+        if method == "GET" and "/runs?" not in path and "/actions/workflows/" in path:
+            self.calls.append((method, path, payload))
+            return 403, {"message": "API rate limit exceeded"}
+        return super().request(method, path, payload)
+
+
+def test_a_refusal_from_the_jobs_call_counts_toward_the_abort_streak() -> None:
+    runs, workflows = many(8)
+    outcomes, errors = do_sweep(JobsLimitedApi(runs), workflows=workflows)
+    assert outcomes == [] and sum("cannot list jobs" in e for e in errors) == mod.MAX_RATE_ERRORS
+    assert any(e.startswith("aborted") for e in errors)
+
+
+def test_a_refusal_from_the_workflow_age_read_counts_toward_the_abort_streak() -> None:
+    api = AgeLimitedApi({f"w{i}.yml": [] for i in range(8)})
+    workflows = [mod.ScheduledWorkflowFile(f, f, (PUSH_MAIN,)) for f in api.runs]
+    outcomes, errors = do_sweep(api, workflows=workflows)
+    assert outcomes == [] and any(e.startswith("aborted") for e in errors)
+
+
+def test_a_success_between_refusals_resets_the_abort_streak() -> None:
+    runs, workflows = many(6)
+
+    class Alternating(EventApi):
+        def request(self, method: str, path: str, payload: Any = None) -> Tuple[int, Any]:
+            if method == "GET" and "/runs?" in path:
+                self.limited = len(self.listings()) % 2 == 0
+            return super().request(method, path, payload)
+
+    outcomes, errors = do_sweep(Alternating(runs), workflows=workflows)
+    assert not any(e.startswith("aborted") for e in errors) and len(outcomes) == 3 and len(errors) == 3
+
+
+def test_a_tag_listing_cut_at_the_page_cap_is_reported() -> None:
+    class FullPages(EventApi):
+        def request(self, method: str, path: str, payload: Any = None) -> Tuple[int, Any]:
+            if method == "GET" and "/git/matching-refs/tags/v" in path:
+                self.calls.append((method, path, payload))
+                return 200, [{"ref": f"refs/tags/v0.{i}.0"} for i in range(100)]
+            return super().request(method, path, payload)
+
+    api = FullPages({"sign.yml": []})
+    client = make_client(api)
+    assert client.newest_tag_name() is not None and any("full pages" in p for p in client.problems)
+    assert api.count("/git/matching-refs/") == mod.MAX_TAG_PAGES

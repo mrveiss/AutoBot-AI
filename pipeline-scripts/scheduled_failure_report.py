@@ -44,7 +44,6 @@ reader is the shared helper (#12984). The report goes to STDOUT, diagnostics at 
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 import urllib.parse
 from dataclasses import dataclass
@@ -115,6 +114,7 @@ from workflow_failure_logic import (  # noqa: E402,F401  (re-exported: the tests
     verdict_of,
 )
 
+from autobot_shared.env_utils import env_int_clamped  # noqa: E402
 from autobot_shared.logging_manager import get_logger  # noqa: E402
 
 logger = get_logger(__name__)
@@ -123,10 +123,10 @@ WORKFLOW_DIR = REPO_ROOT / ".github" / "workflows"
 MAX_ISSUE_PAGES = 50
 MAX_TAG_PAGES = 5
 # Trackers one sweep may open; the rest wait for the next sweep (the marker finds a tracker, so nothing doubles).
-MAX_NEW_ISSUES = int(os.environ.get("WORKFLOW_FAILURE_MAX_NEW_ISSUES", "10"))
+MAX_NEW_ISSUES = env_int_clamped("WORKFLOW_FAILURE_MAX_NEW_ISSUES", 10, min_v=1)
 # The sweep needs roughly one call per watched event plus issue pages; below this many left it does not start.
-MIN_RATE_REMAINING = int(os.environ.get("WORKFLOW_FAILURE_MIN_RATE_REMAINING", "400"))
-MAX_RATE_ERRORS = int(os.environ.get("WORKFLOW_FAILURE_MAX_RATE_ERRORS", "3"))
+MIN_RATE_REMAINING = env_int_clamped("WORKFLOW_FAILURE_MIN_RATE_REMAINING", 400, min_v=0)
+MAX_RATE_ERRORS = env_int_clamped("WORKFLOW_FAILURE_MAX_RATE_ERRORS", 3, min_v=1)
 RATE_LIMIT_STATUSES = (403, 429)
 ACTION_DEFER = "deferred"
 MILESTONE_PAGE_SIZE = 100
@@ -244,6 +244,18 @@ class SweepClient(IssueClient):
         except (OSError, ValueError) as exc:
             raise self.error(f"cannot read the comments of #{number}: {type(exc).__name__}: {exc}") from exc
 
+    def call(self, method: str, path: str, payload: Optional[Dict[str, Any]] = None, ok=(200,)) -> Any:
+        """The shared call, but a quota refusal (403/429) is a ``RateLimited`` so the abort streak counts it."""
+        status, body = self.api.request(method, path, payload)
+        if status not in ok:
+            raise self._refusal(f"{method} {path}", status, body)
+        return body
+
+    def _refusal(self, what: str, status: int, body: Any) -> SweepError:
+        """The error for a refused call: ``RateLimited`` for a quota refusal, else a plain ``SweepError``."""
+        kind = RateLimited if status in RATE_LIMIT_STATUSES else self.error
+        return kind(f"{what}: HTTP {status}: {body}")
+
     def query_runs(self, file: str, query: RunQuery = SCHEDULE_QUERY) -> List[Json]:
         """Completed runs of one workflow file for one event (and branch); an unknown workflow has none."""
         if query == TAG_QUERY:
@@ -258,10 +270,8 @@ class SweepClient(IssueClient):
         status, body = self.api.request("GET", path, None)
         if status == 404:
             return []
-        if status in RATE_LIMIT_STATUSES:
-            raise RateLimited(f"rate limited listing the {query.event} runs of {file}: HTTP {status}")
         if status != 200 or not isinstance(body, dict):
-            raise self.error(f"cannot list the {query.event} runs of {file}: HTTP {status}: {body}")
+            raise self._refusal(f"cannot list the {query.event} runs of {file}", status, body)
         return list(body.get("workflow_runs") or [])
 
     def watched_runs(self, wf: ScheduledWorkflowFile) -> Dict[RunQuery, List[Json]]:
@@ -283,10 +293,14 @@ class SweepClient(IssueClient):
             if status == 404:
                 break
             if status != 200 or not isinstance(body, list):
-                raise self.error(f"cannot list the release tags: HTTP {status}: {body}")
+                raise self._refusal("cannot list the release tags", status, body)
             names += [str(ref.get("ref", "")).removeprefix("refs/tags/") for ref in body]
             if len(body) < 100:
                 break
+        else:
+            self.problems.append(
+                f"release tag listing stopped at {MAX_TAG_PAGES} full pages; a newer tag may be missed"
+            )
         return newest_tag(names)
 
     def rate_remaining(self) -> Optional[int]:
@@ -304,7 +318,7 @@ class SweepClient(IssueClient):
         if status == 404:
             return 0
         if status != 200 or not isinstance(body, dict) or not body.get("created_at"):
-            raise self.error(f"cannot read the workflow {file}: HTTP {status}: {body}")
+            raise self._refusal(f"cannot read the workflow {file}", status, body)
         created = datetime.fromisoformat(str(body["created_at"]).replace("Z", "+00:00"))
         return ((now or datetime.now(timezone.utc)) - created).days
 
@@ -312,7 +326,8 @@ class SweepClient(IssueClient):
         try:
             return first_failed_job(self.api.run_jobs(run_id))
         except WatchdogApiError as exc:
-            raise self.error(str(exc)) from exc
+            kind = RateLimited if exc.status in RATE_LIMIT_STATUSES else self.error
+            raise kind(str(exc)) from exc
 
     def all_open_issues(self) -> List[Json]:
         """Every open issue (never a PR) in one listing; a partial listing is refused, not acted on."""
