@@ -65,8 +65,16 @@ async def test_a_conversation_granted_on_its_first_message_is_owned_by_that_call
     """The legacy_migration grant lives only in Redis; it must not leave the session ownerless."""
     await _grant(grants, "conv-1", "bob")
 
-    for history in (_ChatHistory(owner=None), _ChatHistory(error=RuntimeError("file unreadable")), None):
+    for history in (_ChatHistory(owner=None), _ChatHistory(error=RuntimeError("file unreadable"))):
         assert await SessionManager(chat_history_manager=history)._conversation_owner("conv-1") == "bob"
+
+
+@pytest.mark.asyncio
+async def test_a_missing_manager_leaves_the_session_admin_only_despite_a_grant(grants):
+    """#22664: with no history manager the Redis grant is not consulted, so the session is admin-only (#17053)."""
+    await _grant(grants, "conv-1", "bob")
+
+    assert await SessionManager(chat_history_manager=None)._conversation_owner("conv-1") is None
 
 
 @pytest.mark.asyncio
