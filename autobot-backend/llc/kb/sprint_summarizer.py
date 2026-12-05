@@ -113,28 +113,15 @@ class SprintKbSummarizer:
         project_collection = KbCollectionManager.collection_name(KbCollectionManager.PROJECT_PREFIX, project_id)
 
         docs = await self._fetch_documents(sprint_collection)
-        doc_count = len(docs)
-
-        summary_text: Optional[str] = None
 
         try:
-            if doc_count == 0:
-                logger.info("Sprint %s KB collection is empty; nothing to merge", sprint_id)
-            elif doc_count <= _SUMMARIZE_THRESHOLD:
-                await self._direct_merge(docs, project_collection, sprint_id, project_id)
-                summary_text = f"[direct-merged: {doc_count} docs]"
-            else:
-                summary_text = await self._llm_summarize_and_index(
-                    docs, project_collection, sprint_id, project_id, sprint=sprint
-                )
+            summary_text = await self._merge_into_project(docs, project_collection, sprint_id, project_id, sprint)
         except Exception:
-            logger.error(
-                "Write to project KB failed for sprint %s",
-                sprint_id,
-            )
+            # #20209: the sprint collection is the only copy of the sprint's knowledge until the merge has
+            # landed, so a failed merge leaves it in place for the re-run (scan in llc.scheduler.sprint_autoclose).
+            logger.error("Write to project KB failed for sprint %s; collection left intact for re-run", sprint_id)
             raise
-        finally:
-            await self._km.archive_collection(KbCollectionManager.SPRINT_PREFIX, sprint_id)
+        await self._km.archive_collection(KbCollectionManager.SPRINT_PREFIX, sprint_id)
 
         scorecard_section = await self._build_agent_scorecard_section(sprint_id, session)
         final_summary = self._combine_summary(summary_text, scorecard_section)
@@ -144,6 +131,32 @@ class SprintKbSummarizer:
             await session.flush()
 
         return summary_text
+
+    async def _merge_into_project(
+        self,
+        docs: List[Dict[str, Any]],
+        project_collection: str,
+        sprint_id: uuid.UUID,
+        project_id: uuid.UUID,
+        sprint: Optional[LLCSprint],
+    ) -> Optional[str]:
+        """Merge the sprint's documents into the project KB; return the summary text, or None if empty."""
+        doc_count = len(docs)
+        if doc_count == 0:
+            logger.info("Sprint %s KB collection is empty; nothing to merge", sprint_id)
+            return None
+        if doc_count <= _SUMMARIZE_THRESHOLD:
+            await self._direct_merge(docs, project_collection, sprint_id, project_id)
+            return f"[direct-merged: {doc_count} docs]"
+        return await self._llm_summarize_and_index(docs, project_collection, sprint_id, project_id, sprint=sprint)
+
+    async def has_unarchived_collection(self, sprint_id: uuid.UUID) -> bool:
+        """True while the sprint's KB collection still exists, i.e. its knowledge is not yet merged and archived."""
+        from knowledge import get_knowledge_base  # lazy — avoids chromadb at import time
+
+        name = KbCollectionManager.collection_name(KbCollectionManager.SPRINT_PREFIX, sprint_id)
+        kb = await get_knowledge_base()
+        return await kb._async_chroma_client.get_collection_or_none(name) is not None
 
     # ------------------------------------------------------------------
     # Agent scorecard (GH#12619)
