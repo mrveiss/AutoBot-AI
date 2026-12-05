@@ -496,8 +496,8 @@ ANNOTATED_AS_LIVE: dict[str, str] = {
 
 
 #: One-time, owner-approved growth allowances (RATCHET_BASELINES.md, "One-time growth allowances").
-#: ``path: (max_lines, base_at_approval, reason, approver and date)``: an ABSOLUTE cap, so once the
-#: base reaches ``max_lines`` the entry lets nothing grow again. Delete it only once ``KNOWN_LARGE[path] >= max_lines``.
+#: ``path: (max_lines, base_at_approval, reason, approver and date)``: an ABSOLUTE cap; at base == cap it
+#: freezes growth. Delete it only once min(KNOWN_LARGE[path], lines(F@base)) >= max_lines (see stale_allowances).
 _SSOT_SSH = "one canonical autobot_shared.ssot_ssh import (SSOT consolidation, no new logic), #22391"
 _OWNER = "owner 2026-11-30"
 GROWTH_ALLOWANCE: dict[str, tuple[int, int, str, str]] = {
