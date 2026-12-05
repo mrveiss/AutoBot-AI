@@ -355,9 +355,19 @@ def test_each_service_enforces_through_the_one_shared_gate(service: str, rel: st
     ), f"{rel}: {service} must bind require_permission/require_any_permission to a PermissionGate"
 
 
-# Sweep reach floor: source files a service's sweep must examine (the smaller service tracks ~340), bound to the
-# files looked at, never to the permissions found, so an enumeration that drops most files cannot pass.
-_MIN_SWEEP_FILES = 100
+# Sweep reach floor per service: non-test .py files the sweep must examine, bound to the files looked at, never to
+# the permissions found. Measured at head with `git ls-files <service> | grep '\.py$'`, minus *_test.py, test_*
+# and /tests/: autobot-backend 3185, autobot-slm-backend 351. Each floor is ~90% of that, so losing >10% fails.
+_MIN_SWEEP_FILES = {"autobot-backend": 2850, "autobot-slm-backend": 315}
+
+
+def _floor_failures(examined: dict[str, int]) -> list[str]:
+    """Services whose examined-file count is under their own floor."""
+    return [
+        f"{service}: sweep examined {examined.get(service, 0)} files, under {floor}"
+        for service, floor in _MIN_SWEEP_FILES.items()
+        if examined.get(service, 0) < floor
+    ]
 
 
 def _sweep_enforced() -> tuple[dict[str, set[str]], dict[str, int]]:
@@ -382,8 +392,15 @@ def _sweep_enforced() -> tuple[dict[str, set[str]], dict[str, int]]:
 def test_the_sweep_reaches_each_services_source() -> None:
     """Reach is files examined, a separate requirement from the permissions found."""
     _, examined = _sweep_enforced()
-    for service, count in examined.items():
-        assert count >= _MIN_SWEEP_FILES, f"{service}: sweep examined {count} files, under {_MIN_SWEEP_FILES}"
+    assert not _floor_failures(examined), _floor_failures(examined)
+
+
+def test_the_reach_floor_fails_a_truncated_sweep() -> None:
+    """Contrast: a sweep that loses most of one service fails that service's floor."""
+    full = dict(_MIN_SWEEP_FILES)
+    assert _floor_failures(full) == []
+    assert len(_floor_failures({**full, "autobot-backend": 100})) == 1, "a 100-file backend sweep must fail"
+    assert len(_floor_failures({**full, "autobot-slm-backend": 100})) == 1, "a 100-file slm sweep must fail"
 
 
 def test_every_enforced_permission_is_a_member_of_the_one_enum() -> None:
@@ -397,7 +414,11 @@ def test_every_enforced_permission_is_a_member_of_the_one_enum() -> None:
 
 
 def test_the_parity_detectors_have_contrast_pairs() -> None:
-    gate = "g = PermissionGate(dep)\nrequire_permission = g.require_permission\nrequire_any_permission = g.require_any_permission\n"
+    gate = (
+        "g = PermissionGate(dep)\n"
+        "require_permission = g.require_permission\n"
+        "require_any_permission = g.require_any_permission\n"
+    )
     assert _binds_the_one_gate(parse_cache.parse(gate))
     own = "def require_permission(p):\n    return p\nrequire_any_permission = require_permission\n"
     assert not _binds_the_one_gate(parse_cache.parse(own)), "a service-local factory is the fork"
