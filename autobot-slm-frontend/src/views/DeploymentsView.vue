@@ -799,7 +799,7 @@ function getNodeHostname(nodeId: string): string {
                 <th class="px-6 py-3 text-right text-xs font-medium text-autobot-text-tertiary uppercase">{{ $t('deploymentsView.actions') }}</th>
               </tr>
             </thead>
-            <tbody class="bg-white divide-y divide-autobot-border">
+            <tbody class="bg-autobot-bg-secondary divide-y divide-autobot-border">
               <tr v-for="deployment in deployments" :key="deployment.deployment_id" class="hover:bg-autobot-bg-hover">
                 <td class="px-6 py-4 whitespace-nowrap">
                   <div class="flex items-center gap-2">
@@ -1004,7 +1004,7 @@ function getNodeHostname(nodeId: string): string {
                 <th class="px-6 py-3 text-right text-xs font-medium text-autobot-text-tertiary uppercase">{{ $t('deploymentsView.actions') }}</th>
               </tr>
             </thead>
-            <tbody class="bg-white divide-y divide-autobot-border">
+            <tbody class="bg-autobot-bg-secondary divide-y divide-autobot-border">
               <tr v-for="deployment in bgDeployments" :key="deployment.bg_deployment_id" class="hover:bg-autobot-bg-hover">
                 <td class="px-6 py-4 whitespace-nowrap">
                   <span :class="['px-2 py-1 text-xs font-medium rounded-full', getStatusClass(deployment.status)]">
