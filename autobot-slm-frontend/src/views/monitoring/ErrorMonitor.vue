@@ -226,20 +226,20 @@ onMounted(() => dataPoller.start(''))
       <div class="flex items-center gap-2">
         <button
           @click="clearOldErrors"
-          class="px-3 py-2 text-sm font-medium text-autobot-text-secondary bg-white border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover"
+          class="px-3 py-2 text-sm font-medium text-autobot-text-secondary bg-autobot-bg-secondary border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover"
         >
           {{ $t('monitoring.errorMonitor.clearOld') }}
         </button>
         <button
           @click="createTestError"
-          class="px-3 py-2 text-sm font-medium text-autobot-text-secondary bg-white border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover"
+          class="px-3 py-2 text-sm font-medium text-autobot-text-secondary bg-autobot-bg-secondary border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover"
         >
           {{ $t('monitoring.errorMonitor.testError') }}
         </button>
         <button
           @click="dataPoller.start('')"
           :disabled="isLoading"
-          class="px-4 py-2 text-sm font-medium text-autobot-text-secondary bg-white border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover disabled:opacity-50 flex items-center gap-2"
+          class="px-4 py-2 text-sm font-medium text-autobot-text-secondary bg-autobot-bg-secondary border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover disabled:opacity-50 flex items-center gap-2"
         >
           <svg
             class="w-4 h-4"
@@ -262,27 +262,27 @@ onMounted(() => dataPoller.start(''))
 
     <!-- Stats Cards -->
     <div class="grid grid-cols-1 md:grid-cols-5 gap-4 mb-6">
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-4">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
         <p class="text-sm text-autobot-text-tertiary">{{ $t('monitoring.errorMonitor.totalErrors') }}</p>
         <p class="text-2xl font-bold text-autobot-text-primary">{{ stats.total_errors }}</p>
       </div>
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-error-light p-4">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-error-light p-4">
         <p class="text-sm text-autobot-error">{{ $t('monitoring.errorMonitor.last24Hours') }}</p>
         <p class="bg-autobot-pill-bad-bg px-2 rounded-sm w-fit text-2xl font-bold text-autobot-pill-bad-fg">{{ stats.errors_24h }}</p>
       </div>
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-warning-light p-4">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-warning-light p-4">
         <p class="text-sm text-autobot-warning">{{ $t('monitoring.errorMonitor.unresolved') }}</p>
         <p class="bg-autobot-pill-warn-bg px-2 rounded-sm w-fit text-2xl font-bold text-autobot-pill-warn-fg">
           {{ stats.unresolved_count }}
         </p>
       </div>
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-success-light p-4">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-success-light p-4">
         <p class="text-sm text-autobot-success">{{ $t('monitoring.errorMonitor.resolved') }}</p>
         <p class="bg-autobot-pill-ok-bg px-2 rounded-sm w-fit text-2xl font-bold text-autobot-pill-ok-fg">
           {{ stats.resolved_count }}
         </p>
       </div>
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-primary-light p-4">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-primary-light p-4">
         <p class="text-sm text-autobot-text-link">{{ $t('monitoring.errorMonitor.trend') }}</p>
         <p class="text-2xl font-bold" :class="getTrendColor(stats.trend)">
           {{ getTrendIcon(stats.trend) }}
@@ -295,20 +295,20 @@ onMounted(() => dataPoller.start(''))
       <!-- Main Error List -->
       <div class="lg:col-span-2 space-y-4">
         <!-- Filters -->
-        <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-4">
+        <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
           <div class="flex flex-wrap items-center gap-4">
             <div class="flex-1 min-w-[200px]">
               <input
                 v-model="searchQuery"
                 type="text"
                 :placeholder="$t('monitoring.errorMonitor.searchErrors')"
-                class="w-full px-3 py-2 text-sm border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-primary-500"
+                class="w-full px-3 py-2 text-sm border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-primary"
               />
             </div>
             <select
               v-model="filterSeverity"
               @change="onFilterChange"
-              class="px-3 py-2 text-sm border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-primary-500"
+              class="px-3 py-2 text-sm border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-primary"
             >
               <option value="all">{{ $t('monitoring.errorMonitor.allSeverities') }}</option>
               <option value="critical">{{ $t('monitoring.errorMonitor.critical') }}</option>
@@ -317,7 +317,7 @@ onMounted(() => dataPoller.start(''))
             <select
               v-model="filterResolved"
               @change="onFilterChange"
-              class="px-3 py-2 text-sm border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-primary-500"
+              class="px-3 py-2 text-sm border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-primary"
             >
               <option value="all">{{ $t('monitoring.errorMonitor.allStatus') }}</option>
               <option value="unresolved">{{ $t('monitoring.errorMonitor.unresolved') }}</option>
@@ -328,7 +328,7 @@ onMounted(() => dataPoller.start(''))
 
         <!-- Error List -->
         <div
-          class="bg-white rounded-lg shadow-xs border border-autobot-border overflow-hidden"
+          class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border overflow-hidden"
         >
           <div class="max-h-[500px] overflow-y-auto divide-y divide-autobot-border">
             <div
@@ -414,7 +414,7 @@ onMounted(() => dataPoller.start(''))
       <!-- Sidebar -->
       <div class="space-y-4">
         <!-- Top Errors -->
-        <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-4">
+        <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
           <h3 class="text-sm font-semibold text-autobot-text-primary mb-3">
             {{ $t('monitoring.errorMonitor.recentUnresolved') }}
           </h3>
@@ -449,7 +449,7 @@ onMounted(() => dataPoller.start(''))
         </div>
 
         <!-- Errors by Category -->
-        <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-4">
+        <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
           <h3 class="text-sm font-semibold text-autobot-text-primary mb-3">{{ $t('monitoring.errorMonitor.byCategory') }}</h3>
           <div class="space-y-2">
             <div
@@ -472,7 +472,7 @@ onMounted(() => dataPoller.start(''))
         </div>
 
         <!-- Errors by Component -->
-        <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-4">
+        <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
           <h3 class="text-sm font-semibold text-autobot-text-primary mb-3">{{ $t('monitoring.errorMonitor.byNode') }}</h3>
           <div class="space-y-2">
             <div
@@ -590,7 +590,7 @@ onMounted(() => dataPoller.start(''))
         </button>
         <button
           @click="closeDetail"
-          class="px-4 py-2 text-sm font-medium text-autobot-text-secondary bg-white border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover"
+          class="px-4 py-2 text-sm font-medium text-autobot-text-secondary bg-autobot-bg-secondary border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover"
         >
           {{ $t('monitoring.errorMonitor.close') }}
         </button>

@@ -4,6 +4,9 @@
 
 from repo_tests._paths import repo_root
 
+# What this guard reads, declared for scoping (#22586): only the frontend trees.
+SUBJECTS = ("frontend",)
+
 ROOT = repo_root()
 FRONTEND = ROOT / "autobot-frontend" / "src"
 

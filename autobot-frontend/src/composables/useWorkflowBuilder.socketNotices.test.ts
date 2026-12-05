@@ -28,6 +28,7 @@ vi.mock('@/i18n', () => ({
 import { HttpError } from '@autobot/ui';
 import { useStepAnswerState } from './useStepAnswerState';
 import { useWorkflowBuilder } from './useWorkflowBuilder';
+import { getWorkflowStepDisplay } from '@/utils/workflowStepProgress';
 
 const send = (msg: Record<string, unknown>) => sock.onMessage!(JSON.stringify(msg));
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -256,5 +257,40 @@ describe('useWorkflowBuilder workflow socket notices (#17677)', () => {
     await flush();
     expect(getUrls()).toContain('active_workflows');
     expect(toast).not.toHaveBeenCalled();
+  });
+});
+
+describe('useWorkflowBuilder progress index base (#21171)', () => {
+  const started = { workflow_id: 'wf-p', started_at: '2026-01-01T00:00:00Z', current_step: 1, total_steps: 2, steps: [] };
+  const setup = async (wf: Record<string, unknown>) => {
+    http.get.mockReset().mockResolvedValue({ workflows: [wf] });
+    const b = useWorkflowBuilder();
+    await b.loadActiveWorkflows();
+    b.currentWorkflow.value = b.activeWorkflows.value[0];
+    return b;
+  };
+  const legacy = (stepIndex: number) => ({ workflow_id: 'wf-p', event_type: 'workflow_step_started', step_index: stepIndex, total_steps: 2 });
+
+  it('a legacy event for 0-based step 0 of 2 shows 1 / 2', async () => {
+    const b = await setup({ ...started, current_step: 0 });
+    b.applyWorkflowProgress(legacy(0));
+    expect(b.activeWorkflows.value[0].current_step).toBe(1);
+    expect(getWorkflowStepDisplay(b.activeWorkflows.value[0])).toMatchObject({ current: 1, total: 2 });
+  });
+
+  it('the last legacy step (index 1 of 2) shows 2 / 2 and progress is 50', async () => {
+    const b = await setup(started);
+    b.applyWorkflowProgress(legacy(1));
+    expect(getWorkflowStepDisplay(b.activeWorkflows.value[0])).toMatchObject({ current: 2, total: 2 });
+    expect(b.progress.value).toBe(50);
+  });
+
+  it('progress never exceeds 100 after the last step and is not 100 for a cancelled run', async () => {
+    const b = await setup({ ...started, current_step: 3 });
+    expect(b.progress.value).toBeLessThan(100);
+    b.currentWorkflow.value = { ...started, current_step: 3, completed_at: '2026-01-01T01:00:00Z', is_cancelled: true } as never;
+    expect(b.progress.value).toBeLessThan(100);
+    b.currentWorkflow.value = { ...started, current_step: 3, completed_at: '2026-01-01T01:00:00Z' } as never;
+    expect(b.progress.value).toBe(100);
   });
 });

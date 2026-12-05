@@ -32,9 +32,11 @@ from autobot_shared.ssot_config import (
 )
 from constants.threshold_constants import LLMDefaults
 from llm_shared.models import LLMResponse
+from memory.session_binding import owned_session_id
 from services.llm_service import get_llm_service
 
 from .base_agent import AgentDeploymentMode
+from .llm_response_content import extract_response_content
 from .standardized_agent import StandardizedAgent
 
 logger = get_logger(__name__)
@@ -96,7 +98,7 @@ class BaseModalityAgent(StandardizedAgent):
         label = self.AGENT_ID.replace("_", " ").title()
         try:
             self._LOGGER.info("%s Agent processing: %s...", label, request_text[:50])
-            session_id = (context or {}).get("session_id") or str(uuid.uuid4())
+            session_id = await owned_session_id(context) or str(uuid.uuid4())
             llm_response = await self.llm_interface.chat_optimized(
                 agent_type=self.AGENT_ID,
                 user_message=request_text,
@@ -136,41 +138,26 @@ class BaseModalityAgent(StandardizedAgent):
         return result
 
     def _extract_content(self, response: Any) -> str:
-        """Extract text content from LLM response.
+        """Extract text content from LLM response (one home: ``llm_response_content``).
 
-        Issue #14559: ``chat_optimized`` — the only thing ``process_query``
-        calls — always returns an ``LLMResponse`` dataclass, on every one of
-        its return paths (cache hit, provider-missing error, request
-        exception, and the normal success path). It is neither a ``str`` nor
-        a ``dict``, so that branch is added here rather than replacing the
-        pre-existing ones, which stay for any caller that still hands this
-        method a raw provider payload.
+        Issue #14559: ``chat_optimized`` always returns an ``LLMResponse``. A
+        genuinely unrecognized shape raises instead of leaking ``str(response)``
+        (a dataclass repr) into the result; ``process_query`` turns the
+        TypeError into a proper error result.
         """
-        if isinstance(response, str):
-            return response.strip()
         if isinstance(response, LLMResponse):
             return (response.content or "").strip()
-        if isinstance(response, dict):
-            msg = response.get("message", {})
-            if isinstance(msg, dict) and msg.get("content"):
-                return msg["content"].strip()
-            choices = response.get("choices", [])
-            if choices and isinstance(choices[0], dict):
-                choice_msg = choices[0].get("message", {})
-                if isinstance(choice_msg, dict) and choice_msg.get("content"):
-                    return choice_msg["content"].strip()
-            if "content" in response:
-                return str(response["content"]).strip()
-            return str(response)
-        # Issue #14559: a genuinely unrecognized shape used to fall through to
-        # `str(response)`, which always succeeds and hides the defect behind a
-        # plausible-looking string (e.g. a dataclass repr). Fail loudly instead;
-        # `process_query`'s `except Exception` turns this into a proper error
-        # result rather than a silent content leak.
-        raise TypeError(
-            f"{self.AGENT_ID}: _extract_content got an unrecognized LLM response "
-            f"type {type(response).__name__!r}; expected str, dict, or LLMResponse"
-        )
+        if not isinstance(response, (str, dict)):
+            raise TypeError(
+                f"{self.AGENT_ID}: _extract_content got an unrecognized LLM response "
+                f"type {type(response).__name__!r}; expected str, dict, or LLMResponse"
+            )
+        if isinstance(response, dict) and not isinstance(response.get("content", ""), str):
+            raise TypeError(
+                f"{self.AGENT_ID}: _extract_content got a dict whose 'content' is "
+                f"{type(response['content']).__name__!r}; expected str"
+            )
+        return extract_response_content(response)
 
     def _extract_token_usage(self, response: Any) -> Dict[str, Any]:
         """Extract token usage accounting from an LLM response.

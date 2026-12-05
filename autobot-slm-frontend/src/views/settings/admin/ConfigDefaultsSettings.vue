@@ -158,7 +158,7 @@ onMounted(() => { fetchDefaults() })
     <BaseAlert v-if="successMessage" variant="success" size="compact" :message="successMessage" />
 
     <!-- Add/Edit Form -->
-    <div v-if="showAddForm" class="bg-white rounded-lg border">
+    <div v-if="showAddForm" class="bg-autobot-bg-secondary rounded-lg border">
       <div class="px-4 py-3 bg-autobot-bg-secondary border-b flex items-center justify-between">
         <h3 class="font-medium text-autobot-text-primary">{{ editingKey ? $t('settings.admin.configDefaultsSettings.editKey', { key: editingKey }) : $t('settings.admin.configDefaultsSettings.addConfigDefault') }}</h3>
         <button @click="showAddForm = false" class="text-autobot-text-tertiary hover:text-autobot-text-secondary">{{ $t('settings.admin.configDefaultsSettings.times') }}</button>
@@ -204,7 +204,7 @@ onMounted(() => { fetchDefaults() })
     </div>
 
     <!-- Config Table -->
-    <div class="bg-white rounded-lg border">
+    <div class="bg-autobot-bg-secondary rounded-lg border">
       <table class="w-full">
         <thead class="bg-autobot-bg-secondary">
           <tr>
@@ -229,7 +229,7 @@ onMounted(() => { fetchDefaults() })
               <button @click="openEditForm(cfg)"
                 class="px-2 py-1 text-xs bg-autobot-bg-tertiary text-autobot-text-secondary rounded-sm hover:bg-autobot-bg-active mr-1">{{ $t('settings.admin.configDefaultsSettings.edit') }}</button>
               <button @click="deleteConfig(cfg.config_key)"
-                class="px-2 py-1 text-xs bg-autobot-pill-bad-bg text-autobot-pill-bad-fg rounded-sm hover:bg-autobot-pill-bad-bg">{{ $t('settings.admin.configDefaultsSettings.delete') }}</button>
+                class="px-2 py-1 text-xs bg-autobot-pill-bad-bg text-autobot-pill-bad-fg rounded-sm hover:bg-(--bad-bg-hover)">{{ $t('settings.admin.configDefaultsSettings.delete') }}</button>
             </td>
           </tr>
         </tbody>

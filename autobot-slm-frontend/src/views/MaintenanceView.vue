@@ -270,7 +270,7 @@ function getNodeName(nodeId: string | null): string {
 <template>
   <div class="h-full flex flex-col">
     <!-- Tab navigation — Issue #840: Updates moved into Maintenance -->
-    <div class="border-b border-autobot-border bg-white px-6">
+    <div class="border-b border-autobot-border bg-autobot-bg-secondary px-6">
       <nav class="flex gap-0" role="tablist">
         <router-link
           to="/maintenance"
@@ -488,7 +488,7 @@ function getNodeName(nodeId: string | null): string {
               type="checkbox"
               v-model="includeCompleted"
               @change="fetchMaintenanceWindows"
-              class="rounded-sm text-primary-600 focus:ring-primary-500"
+              class="rounded-sm text-autobot-primary focus:ring-autobot-primary"
             />
             {{ $t('maintenanceView.showCompleted') }}
           </label>
@@ -507,7 +507,7 @@ function getNodeName(nodeId: string | null): string {
 
       <!-- Loading State -->
       <div v-if="isLoading" class="p-6 text-center">
-        <div class="animate-spin w-8 h-8 border-4 border-primary-600 border-t-transparent rounded-full mx-auto"></div>
+        <div class="animate-spin w-8 h-8 border-4 border-autobot-primary border-t-transparent rounded-full mx-auto"></div>
         <p class="text-autobot-text-tertiary mt-2">{{ $t('maintenanceView.loadingMaintenanceWindows') }}</p>
       </div>
 
@@ -539,7 +539,7 @@ function getNodeName(nodeId: string | null): string {
               <th class="px-6 py-3 text-right text-xs font-medium text-autobot-text-tertiary uppercase tracking-wider">{{ $t('maintenanceView.actions') }}</th>
             </tr>
           </thead>
-          <tbody class="bg-white divide-y divide-autobot-border">
+          <tbody class="bg-autobot-bg-secondary divide-y divide-autobot-border">
             <tr v-for="window in filteredWindows" :key="window.window_id" class="hover:bg-autobot-bg-hover">
               <td class="px-6 py-4 whitespace-nowrap">
                 <span
@@ -722,7 +722,7 @@ function getNodeName(nodeId: string | null): string {
             <input
               type="checkbox"
               v-model="formData.suppress_alerts"
-              class="rounded-sm text-primary-600 focus:ring-primary-500"
+              class="rounded-sm text-autobot-primary focus:ring-autobot-primary"
             />
             <div>
               <span class="text-sm font-medium text-autobot-text-primary">{{ $t('maintenanceView.suppressAlerts') }}</span>
@@ -734,7 +734,7 @@ function getNodeName(nodeId: string | null): string {
             <input
               type="checkbox"
               v-model="formData.suppress_remediation"
-              class="rounded-sm text-primary-600 focus:ring-primary-500"
+              class="rounded-sm text-autobot-primary focus:ring-autobot-primary"
             />
             <div>
               <span class="text-sm font-medium text-autobot-text-primary">{{ $t('maintenanceView.suppressAutoRemediation') }}</span>
@@ -746,7 +746,7 @@ function getNodeName(nodeId: string | null): string {
             <input
               type="checkbox"
               v-model="formData.auto_drain"
-              class="rounded-sm text-primary-600 focus:ring-primary-500"
+              class="rounded-sm text-autobot-primary focus:ring-autobot-primary"
             />
             <div>
               <span class="text-sm font-medium text-autobot-text-primary">{{ $t('maintenanceView.autoDrain') }}</span>
