@@ -306,8 +306,9 @@ class WorkflowVersionStore:
             v2: Second (newer) version number.
 
         Returns:
-            Dict with keys ``added``, ``removed``, ``modified`` when both
-            versions exist; None when either version is missing.
+            Dict with keys ``added``, ``removed``, ``modified`` (steps) and
+            ``changed_fields`` (every other top-level field, {key: {from, to}})
+            when both versions exist; None when either version is missing.
         """
         wv1 = await self.get_version(workflow_id, v1)
         wv2 = await self.get_version(workflow_id, v2)
@@ -321,7 +322,9 @@ class WorkflowVersionStore:
             )
             return None
 
-        return _diff_step_lists(wv1.data.get("steps", []), wv2.data.get("steps", []))
+        diff = _diff_step_lists(wv1.data.get("steps", []), wv2.data.get("steps", []))
+        diff["changed_fields"] = _changed_fields(_without_steps(wv1.data), _without_steps(wv2.data))
+        return diff
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -383,11 +386,46 @@ def _diff_step_lists(
 
     modified: List[Dict[str, Any]] = []
     for sid in sorted(ids_v1 & ids_v2):
-        changed = _changed_fields(index_v1[sid], index_v2[sid])
+        changed = _changed_fields(_without_step_progress(index_v1[sid]), _without_step_progress(index_v2[sid]))
         if changed:
             modified.append({"step_id": sid, "changed_fields": changed})
 
     return {"added": added, "removed": removed, "modified": modified}
+
+
+# Run progress that snapshots written at creation before #20711 carried (the ``to_status_dict`` shape).
+# They are not part of the definition a restore applies, so a diff must not report them as changes.
+_RUN_PROGRESS_FIELDS = frozenset(
+    {
+        "workflow_id",
+        "session_id",
+        "current_step",
+        "total_steps",
+        "is_paused",
+        "is_cancelled",
+        "phase",
+        "active_service",
+        "created_at",
+        "started_at",
+        "completed_at",
+        "user_interventions",
+        "trigger_payload",
+        "status",
+    }
+)
+
+
+_STEP_PROGRESS_FIELDS = frozenset({"status", "started_at", "completed_at", "risk_tier"})
+
+
+def _without_step_progress(step: Dict[str, Any]) -> Dict[str, Any]:
+    """A step snapshot minus the run progress old creation snapshots carried (#20711)."""
+    return {k: v for k, v in step.items() if k not in _STEP_PROGRESS_FIELDS}
+
+
+def _without_steps(data: Dict[str, Any]) -> Dict[str, Any]:
+    """The definition fields of a version payload other than its step list (#20711)."""
+    return {k: v for k, v in data.items() if k != "steps" and k not in _RUN_PROGRESS_FIELDS}
 
 
 def _changed_fields(

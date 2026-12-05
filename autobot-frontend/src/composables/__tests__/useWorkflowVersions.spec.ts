@@ -1,0 +1,88 @@
+// Copyright 2025-2026 mrveiss
+// SPDX-License-Identifier: Apache-2.0
+// AutoBot - AI-Powered Automation Platform
+// Author: mrveiss
+/** #20711: useWorkflowVersions calls the three version routes and maps failures to i18n keys. */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { HttpError } from '@autobot/ui'
+
+const { mockCall } = vi.hoisted(() => ({ mockCall: vi.fn() }))
+vi.mock('@/utils/ApiClient', () => ({ default: { call: mockCall } }))
+vi.mock('@/utils/debugUtils', () => ({
+  createLogger: () => ({ debug: vi.fn(), error: vi.fn(), warn: vi.fn(), info: vi.fn() }),
+}))
+
+import { useWorkflowVersions, versionErrorKey } from '@/composables/useWorkflowVersions'
+
+const BASE = '/api/workflow-automation/workflow_versions/{workflow_id}'
+
+describe('useWorkflowVersions', () => {
+  beforeEach(() => mockCall.mockReset())
+
+  it('lists versions newest first through the typed route', async () => {
+    mockCall.mockResolvedValue({ versions: [{ version: 2 }, { version: 1 }], total: 2, restorable: false })
+    const v = useWorkflowVersions()
+    expect(await v.loadVersions('wf1')).toBe(true)
+    expect(mockCall).toHaveBeenCalledWith('get', BASE, {
+      path: { workflow_id: 'wf1' },
+      query: { limit: 50, offset: 0 },
+    })
+    expect(v.versions.value.map((x) => x.version)).toEqual([2, 1])
+    expect(v.total.value).toBe(2)
+    expect(v.restorable.value).toBe(false)
+  })
+
+  it('a failed list is an error, never an empty list read as success', async () => {
+    mockCall.mockRejectedValue(new HttpError(500))
+    const v = useWorkflowVersions()
+    expect(await v.loadVersions('wf1')).toBe(false)
+    expect(v.errorKey.value).toBe('workflow.versions.errors.generic')
+  })
+
+  it('loads a diff between two versions', async () => {
+    mockCall.mockResolvedValue({ from_version: 1, to_version: 2, added: [], removed: [], modified: [], changed_fields: {} })
+    const v = useWorkflowVersions()
+    expect(await v.loadDiff('wf1', 1, 2)).toBe(true)
+    expect(mockCall).toHaveBeenCalledWith('get', `${BASE}/diff`, {
+      path: { workflow_id: 'wf1' },
+      query: { from_version: 1, to_version: 2 },
+    })
+    expect(v.diff.value?.to_version).toBe(2)
+  })
+
+  it('restores a version and resolves the new version number', async () => {
+    mockCall.mockResolvedValue({ new_version: 5, restored_from: 2 })
+    const v = useWorkflowVersions()
+    expect(await v.restoreVersion('wf1', 2)).toBe(5)
+    expect(mockCall).toHaveBeenCalledWith('post', `${BASE}/restore/{version}`, {
+      path: { workflow_id: 'wf1', version: 2 },
+    })
+  })
+
+  it('stops offering restore after a coded 409 refusal, but not after a generic failure', async () => {
+    mockCall.mockResolvedValueOnce({ versions: [], total: 0, restorable: true })
+    const v = useWorkflowVersions()
+    await v.loadVersions('wf1')
+    mockCall.mockRejectedValueOnce(new HttpError(500, '', null))
+    expect(await v.restoreVersion('wf1', 2)).toBeNull()
+    expect(v.restorable.value).toBe(true)
+    for (const code of ['WORKFLOW_RESTORE_RUNNING', 'WORKFLOW_RESTORE_FINISHED']) {
+      v.restorable.value = true
+      mockCall.mockRejectedValueOnce(new HttpError(409, '', { detail: { code, message: 'any text' } }))
+      expect(await v.restoreVersion('wf1', 2)).toBeNull()
+      expect(v.restorable.value).toBe(false)
+    }
+  })
+
+  it('maps the refusal statuses to translated keys', () => {
+    const coded = (code: string) => new HttpError(409, '', { detail: { code, message: 'any text' } })
+    expect(versionErrorKey(coded('WORKFLOW_RESTORE_RUNNING'))).toBe('workflow.versions.errors.running')
+    expect(versionErrorKey(coded('WORKFLOW_RESTORE_FINISHED'))).toBe('workflow.versions.errors.finished')
+    // The English text is never parsed: an uncoded 409 is generic, whatever it says.
+    expect(versionErrorKey(HttpError.withDetail(409, '', 'workflow w run is running'))).toBe(
+      'workflow.versions.errors.generic',
+    )
+    expect(versionErrorKey(new HttpError(403))).toBe('workflow.versions.errors.forbidden')
+    expect(versionErrorKey(new Error('boom'))).toBe('workflow.versions.errors.generic')
+  })
+})
