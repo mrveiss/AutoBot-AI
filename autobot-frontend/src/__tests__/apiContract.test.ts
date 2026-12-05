@@ -133,12 +133,6 @@ const FROZEN: FrozenEntry[] = [
     home: '#12419',
   },
   {
-    file: 'composables/useBatchProcessing.ts',
-    method: 'post',
-    path: '/api/batch-jobs/{p}/cancel',
-    home: '#18751',
-  },
-  {
     file: 'models/repositories/KnowledgeRepository.ts',
     method: 'get',
     path: '/api/knowledge_base/documents/{p}/similar',
