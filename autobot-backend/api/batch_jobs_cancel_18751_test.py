@@ -321,3 +321,34 @@ def test_start_reports_a_record_deleted_before_it():
 
     assert bjt._start_job(redis, job) is Transition.MISSING
     assert job.status == BatchJobStatus.pending  # untouched
+
+
+def test_cancel_final_reload_of_a_corrupt_record_is_none_not_a_raise():
+    class _CorruptAfterLog(_LogRedis):
+        corrupt = False
+
+        def rpush(self, key, *values):
+            self.corrupt = True  # the cancel was applied and logged; the reload that follows reads garbage
+            return super().rpush(key, *values)
+
+        def get(self, key):
+            return "{not json" if self.corrupt else super().get(key)
+
+    redis = _CorruptAfterLog()
+    _seed_job(redis, job_id="job-1", status=BatchJobStatus.running)
+
+    assert _bj.cancel_job(redis, _stored_job(redis)) is None
+
+
+@pytest.mark.parametrize("raw", ["0", "-3"])
+def test_cas_attempts_env_is_clamped_to_at_least_one(monkeypatch, raw):
+    import importlib.util
+
+    import services.batch_job_store as store
+
+    monkeypatch.setenv("AUTOBOT_BATCH_JOB_CAS_ATTEMPTS", raw)
+    spec = importlib.util.spec_from_file_location("_batch_job_store_clamp_probe", store.__file__)
+    probe = importlib.util.module_from_spec(spec)  # a private copy: the shared module keeps its import-time value
+    spec.loader.exec_module(probe)
+
+    assert probe._CAS_ATTEMPTS == 1

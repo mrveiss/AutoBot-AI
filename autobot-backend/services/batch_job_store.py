@@ -18,13 +18,13 @@ Key layout (unchanged from the original api/batch_jobs.py implementation):
 """
 
 import json
-import os
 from datetime import datetime, timezone
 from enum import Enum
 
 from redis.exceptions import WatchError
 
 from api.schemas_workflows import BatchJob, BatchJobStatus, BatchLogEntry, BatchSchedule
+from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 
 logger = get_logger(__name__)
@@ -76,7 +76,7 @@ ACTIVE_STATUSES = (BatchJobStatus.pending, BatchJobStatus.running)
 NOT_CANCELLED_STATUSES = tuple(s for s in BatchJobStatus if s != BatchJobStatus.cancelled)
 
 # Attempts before a status transition gives up on a record that keeps changing under it.
-_CAS_ATTEMPTS = int(os.environ.get("AUTOBOT_BATCH_JOB_CAS_ATTEMPTS", "5"))
+_CAS_ATTEMPTS = env_int_clamped("AUTOBOT_BATCH_JOB_CAS_ATTEMPTS", 5, 1, 50)
 
 
 class Transition(str, Enum):
@@ -146,4 +146,10 @@ def cancel_job(redis_client, job: BatchJob) -> BatchJob | None:
         entry = BatchLogEntry(timestamp=now, level="info", message=f"Job {job.job_id} cancelled")
         redis_client.rpush(get_logs_key(job.job_id), entry.model_dump_json())
     raw = redis_client.get(get_job_key(job.job_id))  # the stored record, not the caller's possibly stale copy
-    return deserialize_job(raw) if raw else None
+    if not raw:
+        return None
+    try:
+        return deserialize_job(raw)
+    except ValueError:  # a record that cannot be read is treated as gone, as in _set_if_status
+        logger.error("batch job record %s is corrupt after cancel", job.job_id, exc_info=True)
+        return None

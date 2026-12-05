@@ -97,3 +97,42 @@ def test_similar_overfetches_so_self_chunks_and_unreadable_hits_do_not_starve_th
 def test_similar_overfetch_is_capped():
     assert knowledge_suggestions._similar_fetch_size(10**6) == knowledge_suggestions._SIMILAR_MAX_FETCH
     assert knowledge_suggestions._similar_fetch_size(1) >= 2  # never below limit + 1
+
+
+class _OutageKB(FakeKB):
+    """get_fact answers None on a Redis error, exactly as the real one does, so an outage looks like absence."""
+
+    def __init__(self, reachable: bool):
+        super().__init__()
+        self.redis_client = type("R", (), {"ping": staticmethod(lambda: _ping(reachable))})()
+
+    def get_fact(self, fact_id):
+        return None
+
+
+def _ping(reachable: bool):
+    if not reachable:
+        raise ConnectionError("redis down")
+    return True
+
+
+def test_similar_503_when_a_missing_document_is_really_a_redis_outage():
+    assert _get(ALICE, "f-a/similar", _OutageKB(reachable=False)).status_code == 503
+
+
+def test_similar_404_when_the_store_is_up_and_the_document_is_absent():
+    assert _get(ALICE, "f-a/similar", _OutageKB(reachable=True)).status_code == 404
+
+
+@pytest.mark.parametrize("raw", ["0", "-1"])
+def test_similar_limits_env_is_clamped_and_default_never_exceeds_max(monkeypatch, raw):
+    import importlib.util
+
+    for name in ("MAX_LIMIT", "DEFAULT_LIMIT", "OVERFETCH_FACTOR", "MAX_FETCH"):
+        monkeypatch.setenv(f"AUTOBOT_KB_SIMILAR_{name}", raw)
+    spec = importlib.util.spec_from_file_location("_knowledge_suggestions_clamp_probe", knowledge_suggestions.__file__)
+    probe = importlib.util.module_from_spec(spec)  # a private copy: the shared module keeps its import-time values
+    spec.loader.exec_module(probe)
+
+    assert (probe._SIMILAR_MAX_LIMIT, probe._SIMILAR_DEFAULT_LIMIT, probe._SIMILAR_OVERFETCH_FACTOR) == (1, 1, 1)
+    assert probe._SIMILAR_MAX_FETCH == 2
