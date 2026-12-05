@@ -381,19 +381,19 @@ onMounted(() => {
 
     <!-- Node Status Summary -->
     <div class="grid grid-cols-4 gap-4 mb-6">
-      <div class="bg-white rounded-lg border border-autobot-border p-4">
+      <div class="bg-autobot-bg-secondary rounded-lg border border-autobot-border p-4">
         <p class="text-sm text-autobot-text-tertiary">{{ $t('rolesView.totalNodes') }}</p>
         <p class="text-3xl font-bold text-autobot-text-primary">{{ nodeStatusSummary.total }}</p>
       </div>
-      <div class="bg-white rounded-lg border border-autobot-success-light p-4">
+      <div class="bg-autobot-bg-secondary rounded-lg border border-autobot-success-light p-4">
         <p class="text-sm text-autobot-success">{{ $t('rolesView.online') }}</p>
         <p class="text-3xl font-bold text-autobot-pill-ok-fg">{{ nodeStatusSummary.online }}</p>
       </div>
-      <div class="bg-white rounded-lg border border-autobot-error-light p-4">
+      <div class="bg-autobot-bg-secondary rounded-lg border border-autobot-error-light p-4">
         <p class="text-sm text-autobot-error">{{ $t('rolesView.offline') }}</p>
         <p class="text-3xl font-bold text-autobot-pill-bad-fg">{{ nodeStatusSummary.offline }}</p>
       </div>
-      <div class="bg-white rounded-lg border border-autobot-warning-light p-4">
+      <div class="bg-autobot-bg-secondary rounded-lg border border-autobot-warning-light p-4">
         <p class="text-sm text-autobot-warning">{{ $t('rolesView.pending') }}</p>
         <p class="text-3xl font-bold text-autobot-pill-warn-fg">{{ nodeStatusSummary.pending }}</p>
       </div>
@@ -404,7 +404,7 @@ onMounted(() => {
     <BaseAlert v-if="successMessage" variant="success" class="mb-4" :message="successMessage" />
 
     <!-- Role Form (Create/Edit) -->
-    <div v-if="showForm" class="bg-white rounded-lg border mb-6">
+    <div v-if="showForm" class="bg-autobot-bg-secondary rounded-lg border mb-6">
       <div class="px-4 py-3 bg-autobot-bg-secondary border-b flex items-center justify-between">
         <h2 class="font-medium text-autobot-text-primary">{{ formTitle }}</h2>
         <button @click="showForm = false" class="text-autobot-text-tertiary hover:text-autobot-text-secondary">{{ $t('rolesView.times') }}</button>
@@ -491,7 +491,7 @@ onMounted(() => {
     </div>
 
     <!-- Roles Table -->
-    <div class="bg-white rounded-lg border">
+    <div class="bg-autobot-bg-secondary rounded-lg border">
       <div class="px-4 py-3 bg-autobot-bg-secondary border-b">
         <h2 class="font-medium text-autobot-text-primary">{{ $t('rolesView.registeredRoles', { count: filteredRoles.length }) }}</h2>
       </div>
@@ -529,11 +529,11 @@ onMounted(() => {
               <button @click="openEditForm(role)"
                 class="px-2 py-1 text-xs bg-autobot-bg-tertiary text-autobot-text-secondary rounded-sm hover:bg-autobot-bg-active">{{ $t('rolesView.edit') }}</button>
               <button v-if="role.ansible_playbook" @click="openMigrateDialog(role)"
-                class="px-2 py-1 text-xs bg-autobot-illus-2-tint text-autobot-text-primary rounded-sm hover:bg-autobot-illus-2-tint">{{ $t('rolesView.migrate') }}</button>
+                class="px-2 py-1 text-xs bg-autobot-illus-2-tint text-autobot-text-primary rounded-sm hover:bg-(--i2t-hover)">{{ $t('rolesView.migrate') }}</button>
               <button v-if="role.ansible_playbook" @click="openRedeployDialog(role)"
                 class="px-2 py-1 text-xs bg-autobot-illus-1-tint text-autobot-text-primary rounded-sm hover:bg-autobot-primary-bg">{{ $t('rolesView.redeploy') }}</button>
               <button @click="deleteRole(role.name)"
-                class="px-2 py-1 text-xs bg-autobot-pill-bad-bg text-autobot-pill-bad-fg rounded-sm hover:bg-autobot-pill-bad-bg">{{ $t('rolesView.delete') }}</button>
+                class="px-2 py-1 text-xs bg-autobot-pill-bad-bg text-autobot-pill-bad-fg rounded-sm hover:bg-(--bad-bg-hover)">{{ $t('rolesView.delete') }}</button>
             </td>
           </tr>
         </tbody>

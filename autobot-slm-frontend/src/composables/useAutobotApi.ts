@@ -28,8 +28,8 @@ export { toNPUWorker }
 export type { NPUWorker, NPUWorkerDefinition, NPUWorkerTestResult }
 import { httpErrorFrom, type AuditQueryResponse } from '@autobot/ui'
 import type * as LF from '@/composables/autobotAdminModels'
-import type { AgentConfigSummary, MCPServer, PermissionRule } from '@/composables/autobotAdminModels'
-export type { AgentConfigSummary, MCPServer, PermissionRule }
+import type { AgentConfigDetail, AgentConfigSummary, MCPServer, PermissionRule } from '@/composables/autobotAdminModels'
+export type { AgentConfigDetail, AgentConfigSummary, MCPServer, PermissionRule }
 export type { LogForwardingDestination } from '@/composables/autobotAdminModels'
 import type { BudgetPoliciesList, LLMFallbackStatus } from '@/composables/autobotAdminModels'
 export type { BudgetPoliciesList, BudgetPolicy, LLMActiveFallback, LLMFallbackChain, LLMFallbackStatus } from '@/composables/autobotAdminModels'
@@ -67,6 +67,8 @@ export interface PromptTemplate {
   modified_at: string
 }
 
+type WarmupResult = { status: string; warmed_caches?: { cache_type: string; status: string }[] }
+
 export interface FileItem {
   name: string
   path: string
@@ -74,14 +76,6 @@ export interface FileItem {
   size?: number
   modified?: string
   permissions?: string
-}
-
-export interface Agent {
-  id: string
-  name: string
-  type: string
-  status: 'active' | 'inactive'
-  config: Record<string, unknown>
 }
 
 // GH#8996: admin cross-user view of all active shared chat links
@@ -143,8 +137,7 @@ export interface OrphanStorageListResponse {
 /**
  * Body of POST /approval-gates (`api/schemas_workflows.py::CreateApprovalRequest`).
  * Data Hygiene always sends `approval_type: 'destructive_action'` and a
- * `context` shaped exactly like `orphan_storage_cleanup_action.py`'s
- * docstring: `{ action: 'orphan_storage_delete', provider, candidate_id }`.
+ * `context` as in `orphan_storage_cleanup_action.py`'s docstring: `{ action: 'orphan_storage_delete', provider, candidate_id }`.
  */
 export interface CreateApprovalRequestBody {
   title: string
@@ -164,6 +157,7 @@ export interface ApprovalGateResponse {
   approval_type: string
   status: string
   requested_by_agent: string | null
+  requested_by_name?: string | null
   decided_by_user: string | null
   workflow_id: string | null
   workflow_step: string | null
@@ -649,15 +643,12 @@ export function useAutobotApi() {
     return response
   }
 
-  async function clearCache(cacheType?: string): Promise<{ cleared: number }> {
-    const params = cacheType ? `?type=${cacheType}` : ''
-    const response = await client.post<{ cleared: number }>(`/cache/clear${params}`)
-    return response
+  async function clearCache(cacheType: string): Promise<{ cleared: Record<string, number> }> {
+    return client.post<{ cleared: Record<string, number> }>(`/cache/clear/${encodeURIComponent(cacheType)}`)
   }
 
-  async function warmupCache(): Promise<{ status: string }> {
-    const response = await client.post<{ status: string }>('/cache/warmup')
-    return response
+  async function warmupCache(): Promise<WarmupResult> {
+    return client.post<WarmupResult>('/cache/warmup')
   }
 
   // =============================================================================
@@ -868,20 +859,18 @@ export function useAutobotApi() {
     return response
   }
 
-  // start/stop/restart: no route serves these (#18736 decides).
-  async function startMCPServer(id: string): Promise<{ status: string }> {
-    const response = await client.post<{ status: string }>(`/mcp/servers/${id}/start`)
-    return response
+  // POST /api/mcp/bridges/{name}/enable|disable|reload (api/mcp_registry.py): `name` is the bridge name, no body.
+  // Enable is what "start" meant (owner ruling on #22613); there is no start/stop/restart route.
+  async function enableMCPBridge(name: string): Promise<LF.MCPBridgeActionResult> {
+    return client.post<LF.MCPBridgeActionResult>(`/mcp/bridges/${encodeURIComponent(name)}/enable`)
   }
 
-  async function stopMCPServer(id: string): Promise<{ status: string }> {
-    const response = await client.post<{ status: string }>(`/mcp/servers/${id}/stop`)
-    return response
+  async function disableMCPBridge(name: string): Promise<LF.MCPBridgeActionResult> {
+    return client.post<LF.MCPBridgeActionResult>(`/mcp/bridges/${encodeURIComponent(name)}/disable`)
   }
 
-  async function restartMCPServer(id: string): Promise<{ status: string }> {
-    const response = await client.post<{ status: string }>(`/mcp/servers/${id}/restart`)
-    return response
+  async function reloadMCPBridge(name: string): Promise<LF.MCPBridgeActionResult> {
+    return client.post<LF.MCPBridgeActionResult>(`/mcp/bridges/${encodeURIComponent(name)}/reload`)
   }
 
   async function getMCPBridges(): Promise<Record<string, unknown>[]> {
@@ -913,9 +902,9 @@ export function useAutobotApi() {
     return response.agents
   }
 
-  async function getAgent(id: string): Promise<Agent> {
-    const response = await client.get<Agent>(`/agents/${id}`)
-    return response
+  // GET /api/agent_config/agents/{agent_id}: same id space as getAgents (#22613).
+  async function getAgent(id: string): Promise<AgentConfigDetail> {
+    return client.get<AgentConfigDetail>(`/agent_config/agents/${encodeURIComponent(id)}`)
   }
 
   async function pauseAgent(): Promise<Record<string, unknown>> {
@@ -1084,10 +1073,15 @@ export function useAutobotApi() {
     return response
   }
 
-  // No combined hardware route: /monitoring/hardware/{gpu,npu,system} are separate (#18736 decides).
-  async function getHardwareInfo(): Promise<Record<string, unknown>> {
-    const response = await client.get<Record<string, unknown>>('/monitoring/hardware')
-    return response
+  // No combined hardware route: the three served ones (monitoring.py, admin-gated GETs) are read together
+  // and returned as parts (#22613). Promise.all is all-or-nothing; partial results would need allSettled.
+  async function getHardwareInfo(): Promise<LF.HardwareInfo> {
+    const [gpu, npu, system] = await Promise.all([
+      client.get<LF.HardwareSection>('/monitoring/hardware/gpu'),
+      client.get<LF.HardwareSection>('/monitoring/hardware/npu'),
+      client.get<LF.HardwareSection>('/monitoring/hardware/system'),
+    ])
+    return { gpu, npu, system }
   }
 
   async function getSystemHealth(): Promise<SystemHealthReport> {
@@ -1760,9 +1754,9 @@ export function useAutobotApi() {
     getMCPBridges,
     getMCPServers,
     getMCPServer,
-    startMCPServer,
-    stopMCPServer,
-    restartMCPServer,
+    enableMCPBridge,
+    disableMCPBridge,
+    reloadMCPBridge,
     getMCPTools,
     getMCPHealth,
     getMCPStats,

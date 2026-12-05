@@ -157,9 +157,7 @@ def test_decision_exit_codes_match_the_harness_contract(hook: Path) -> None:
     wrong = [
         (line, decision, code)
         for line, decision, code, _status, _err in _emissions(hook)
-        if decision in VALID_DECISIONS
-        and code is not None
-        and code != EXPECTED_EXIT[decision]
+        if decision in VALID_DECISIONS and code is not None and code != EXPECTED_EXIT[decision]
     ]
     assert not wrong, "\n".join(
         f"{hook.name}:{line} emits permissionDecision '{decision}' then exits {code}; "
@@ -234,6 +232,7 @@ def test_the_sweep_covers_more_than_the_two_known_hooks() -> None:
 # move with it.** A suite that only ever checks the old dimension reports green
 # on the new bug.
 
+
 @pytest.mark.parametrize("hook", _hook_files(), ids=lambda p: p.name)
 def test_a_blocking_decision_writes_its_reason_to_stderr(hook: Path) -> None:
     """Exit 2 takes its reason from stderr, so a silent exit-2 explains nothing.
@@ -276,8 +275,7 @@ def test_every_decision_value_is_in_the_harness_contract(hook: Path) -> None:
     invalid = [
         (line, decision)
         for line, decision, _code, _status, _err in _emissions(hook)
-        if decision not in VALID_DECISIONS
-        and (hook.name, decision) not in KNOWN_INVALID
+        if decision not in VALID_DECISIONS and (hook.name, decision) not in KNOWN_INVALID
     ]
     assert not invalid, "\n".join(
         f"{hook.name}:{line} emits permissionDecision '{decision}', which is not one "
@@ -321,7 +319,7 @@ def test_the_known_invalid_ratchet_only_shrinks() -> None:
 
 _FALL_THROUGH = [
     'echo \'{"permissionDecision":"deny"}\'',
-    "if [ -n \"$X\" ]; then",
+    'if [ -n "$X" ]; then',
     "    exit 0",
     "fi",
     "exit 2",
@@ -350,13 +348,13 @@ def test_a_conditional_exit_is_refused_rather_than_paired() -> None:
     on a path execution may never take. Refusing the pairing routes it to
     `test_every_decision_has_a_reachable_exit`, which fails loudly instead.
     """
-    (_line, decision, code, status, _err), = _scan(_FALL_THROUGH)
+    ((_line, decision, code, status, _err),) = _scan(_FALL_THROUGH)
     assert (decision, code, status) == ("deny", None, "conditional")
 
 
 def test_an_unconditional_exit_at_the_same_indent_is_paired() -> None:
     """The contrast case -- the rule must not refuse the shape the hooks use."""
-    (_line, _decision, code, status, _err), = _scan(
+    ((_line, _decision, code, status, _err),) = _scan(
         ['  echo \'{"permissionDecision":"deny"}\'', "  exit 2", "exit 0"]
     )
     assert (code, status) == (2, "paired")
@@ -364,7 +362,5 @@ def test_an_unconditional_exit_at_the_same_indent_is_paired() -> None:
 
 def test_the_stderr_window_closes_at_the_paired_exit() -> None:
     """A `>&2` after the exit belongs to a later block, not to this decision."""
-    found = _scan(
-        ['echo \'{"permissionDecision":"deny"}\'', "exit 2", 'echo "other" >&2']
-    )
+    found = _scan(['echo \'{"permissionDecision":"deny"}\'', "exit 2", 'echo "other" >&2'])
     assert found[0][4] is False

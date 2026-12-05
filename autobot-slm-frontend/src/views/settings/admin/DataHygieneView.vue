@@ -351,7 +351,7 @@ onMounted(() => {
     </div>
 
     <!-- ============================= Unreferenced storage ============================= -->
-    <section class="bg-white rounded-lg shadow p-6" aria-labelledby="data-hygiene-storage-heading">
+    <section class="bg-autobot-bg-secondary rounded-lg shadow p-6" aria-labelledby="data-hygiene-storage-heading">
       <div class="flex items-center justify-between mb-1">
         <h2 id="data-hygiene-storage-heading" class="text-lg font-semibold text-autobot-text-primary">
           {{ $t('dataHygiene.storage.title') }}
@@ -441,7 +441,7 @@ onMounted(() => {
 
       <div class="mt-4">
         <button
-          class="px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 disabled:opacity-50 text-sm"
+          class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover disabled:opacity-50 text-sm"
           :disabled="selectedCandidates.length === 0"
           data-testid="storage-preview-button"
           @click="openPreview"
@@ -504,7 +504,7 @@ onMounted(() => {
     </section>
 
     <!-- ============================= Unreachable resources ============================= -->
-    <section class="bg-white rounded-lg shadow p-6" aria-labelledby="data-hygiene-resources-heading">
+    <section class="bg-autobot-bg-secondary rounded-lg shadow p-6" aria-labelledby="data-hygiene-resources-heading">
       <div class="flex items-center justify-between mb-1">
         <h2 id="data-hygiene-resources-heading" class="text-lg font-semibold text-autobot-text-primary">
           {{ $t('dataHygiene.resources.title') }}
@@ -565,7 +565,7 @@ onMounted(() => {
               </td>
               <td class="px-3 py-2">
                 <button
-                  class="px-3 py-1.5 bg-primary-600 text-white rounded-lg hover:bg-primary-700 disabled:opacity-50 text-xs"
+                  class="px-3 py-1.5 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover disabled:opacity-50 text-xs"
                   :disabled="repairingResource[o.resource_id]"
                   data-testid="resource-repair-button"
                   @click="repairResource(o)"
@@ -590,7 +590,7 @@ onMounted(() => {
 
     <KnowledgeCleanupSection />
     <!-- ============================= Audit trail ============================= -->
-    <section class="bg-white rounded-lg shadow p-6" aria-labelledby="data-hygiene-audit-heading">
+    <section class="bg-autobot-bg-secondary rounded-lg shadow p-6" aria-labelledby="data-hygiene-audit-heading">
       <div class="flex items-center justify-between mb-1">
         <h2 id="data-hygiene-audit-heading" class="text-lg font-semibold text-autobot-text-primary">
           {{ $t('dataHygiene.audit.title') }}
