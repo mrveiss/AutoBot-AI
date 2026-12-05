@@ -119,15 +119,14 @@ def _backend_sources(root: Path) -> list[str]:
     return [p for p in paths if not _is_test(p)]
 
 
-#: Non-test backend and shared modules. Pinned: the declaration is new, so there is no base to compute from (#19676).
-#: 3,303 on 2026-11-11; floor sits mid-window (3,303 - 300 // 2). growth=300 follows the sibling backend-wide sweeps: ordinary
+#: Non-test backend and shared modules. The floor is computed from the base (#19676).
+#: 3,303 on 2026-11-11. growth=300 follows the sibling backend-wide sweeps: ordinary
 #: backend work adds files with most commits (RATCHET_BASELINES, "does normal work move this number?").
 REACH = declare(
     "one-after-commit-queue-21107",
     discover=_backend_sources,
     what="non-test backend and shared modules",
     roots=_ROOTS,
-    floor=3325,  # mid-window: population 3475, window (3175, 3475)
     growth=300,
 )
 
