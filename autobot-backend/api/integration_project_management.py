@@ -16,8 +16,9 @@ for issues, cards, and tasks.
 
 from typing import Any, Dict, List
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 
+from api.integration_credential_headers import HEADER_API_KEY, HEADER_PAT
 from api.schemas_code import (
     PMIssueCreateResponse,
     PMIssueSearchResponse,
@@ -178,8 +179,8 @@ async def list_providers() -> List[ProviderInfo]:
 async def list_projects(
     provider: str,
     base_url: str | None = Query(None),
-    api_key: str | None = Query(None),
-    token: str | None = Query(None),
+    api_key: str | None = Header(None, alias=HEADER_API_KEY),
+    token: str | None = Header(None, alias=HEADER_PAT),
     username: str | None = Query(None),
     workspace_gid: str | None = Query(None),
 ) -> Dict[str, Any]:
@@ -221,8 +222,8 @@ async def list_projects(
 async def list_issues(
     provider: str,
     base_url: str | None = Query(None),
-    api_key: str | None = Query(None),
-    token: str | None = Query(None),
+    api_key: str | None = Header(None, alias=HEADER_API_KEY),
+    token: str | None = Header(None, alias=HEADER_PAT),
     username: str | None = Query(None),
     project_key: str | None = Query(None),
     list_id: str | None = Query(None),
@@ -316,8 +317,8 @@ async def create_issue(
     provider: str,
     request: IssueCreateRequest,
     base_url: str | None = Query(None),
-    api_key: str | None = Query(None),
-    token: str | None = Query(None),
+    api_key: str | None = Header(None, alias=HEADER_API_KEY),
+    token: str | None = Header(None, alias=HEADER_PAT),
     username: str | None = Query(None),
 ) -> Dict[str, Any]:
     """Create a new issue, card, or task."""
@@ -380,8 +381,8 @@ async def update_issue(
     issue_id: str,
     request: IssueUpdateRequest,
     base_url: str | None = Query(None),
-    api_key: str | None = Query(None),
-    token: str | None = Query(None),
+    api_key: str | None = Header(None, alias=HEADER_API_KEY),
+    token: str | None = Header(None, alias=HEADER_PAT),
     username: str | None = Query(None),
 ) -> Dict[str, Any]:
     """Update an issue, card, or task."""
@@ -412,8 +413,8 @@ async def search_issues(
     query: str = Query(..., description="Search query or JQL"),
     max_results: int = Query(50, description="Maximum results"),
     base_url: str | None = Query(None),
-    api_key: str | None = Query(None),
-    token: str | None = Query(None),
+    api_key: str | None = Header(None, alias=HEADER_API_KEY),
+    token: str | None = Header(None, alias=HEADER_PAT),
     username: str | None = Query(None),
 ) -> Dict[str, Any]:
     """Search for issues, cards, or tasks.
