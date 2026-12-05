@@ -16,9 +16,11 @@ Async workers are wrapped via ``_run_async`` (the persistent worker loop, #20887
 import asyncio
 import contextvars
 import functools
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.worker_loop import run_in_worker_loop
 from celery_app import celery_app
@@ -26,24 +28,63 @@ from tasks.pattern_checkpoint import checkpoint_options, load_path_checkpoint, s
 
 logger = get_logger(__name__)
 
+# Seconds a task's drain waits for the fire-and-forget tasks it spawned before cancelling them (#21082).
+ANALYTICS_DRAIN_TIMEOUT = env_float_clamped(
+    "AUTOBOT_ANALYTICS_DRAIN_TIMEOUT_SECONDS", 15.0, 0.1, 600.0, positive_finite=True
+)
+
 # One fresh token per ``_drain_after`` call. A task spawned while the coroutine runs inherits it, so the
 # drain waits only for its own run's tasks; the worker loop is shared and persistent, and other runs'
 # (or other subsystems') tasks live on it too.
 _OP: contextvars.ContextVar[object | None] = contextvars.ContextVar("analytics_op", default=None)
 
 
+def _own_pending(token: object) -> list:
+    """The unfinished tasks spawned under *token*, excluding the caller."""
+    current = asyncio.current_task()
+    return [t for t in asyncio.all_tasks() if t is not current and not t.done() and t.get_context().get(_OP) is token]
+
+
+async def _settle(token: object, in_flight: BaseException | None = None) -> None:
+    """Wait for *token*'s tasks, bounded by ``ANALYTICS_DRAIN_TIMEOUT``.
+
+    A hung task must not hold the failure path open or replace the in-flight exception: on timeout the
+    stragglers are cancelled by ``wait_for`` and a WARNING reports *in_flight*, the exception the caller
+    is propagating (``None`` on the success path), not the TimeoutError raised here.
+    """
+    pending = _own_pending(token)
+    if not pending:
+        return
+    try:
+        await asyncio.wait_for(asyncio.gather(*pending, return_exceptions=True), ANALYTICS_DRAIN_TIMEOUT)
+    except asyncio.TimeoutError:
+        outcome = f"original error: {in_flight!r}" if in_flight is not None else "no error in flight"
+        logger.warning(
+            "analytics drain timed out after %ss with %d task(s) still running; %s",
+            ANALYTICS_DRAIN_TIMEOUT,
+            len(pending),
+            outcome,
+        )
+
+
 async def _drain_after(coro):
-    """Await *coro*, then drain the fire-and-forget tasks it spawned (GH#8434), and only those."""
+    """Await *coro*, then settle the fire-and-forget tasks it spawned (GH#8434), and only those.
+
+    The drain also runs when *coro* raises (#21082): a task-owned history write must finish before the
+    failure is reported, or a retry starts while the first attempt's write is still in flight and adds
+    a second snapshot. A cancelled run cancels its own tasks and waits for them to unwind instead. The
+    exception in flight (if any) is captured in ``finally`` and handed to ``_settle`` for its log line.
+    """
     token = object()
     _OP.set(token)
-    result = await coro
-    current = asyncio.current_task()
-    pending = [
-        t for t in asyncio.all_tasks() if t is not current and not t.done() and t.get_context().get(_OP) is token
-    ]
-    if pending:
-        await asyncio.gather(*pending, return_exceptions=True)
-    return result
+    try:
+        return await coro
+    except asyncio.CancelledError:
+        for t in _own_pending(token):
+            t.cancel()
+        raise
+    finally:
+        await _settle(token, sys.exc_info()[1])
 
 
 # #20887: Celery keeps the running task's request in thread-local storage, and the
