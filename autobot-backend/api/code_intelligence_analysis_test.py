@@ -250,6 +250,30 @@ def test_compare_404s_for_an_unknown_file_and_422s_on_an_empty_side(client):
     assert client.post("/code-intelligence/compare", json={"file1": "", "file2": "y"}).status_code == 422
 
 
+def test_compare_rejects_a_filename_over_the_cap_on_either_side(client):
+    too_long = "f" * (store.ANALYSIS_MAX_FILENAME_CHARS + 1)
+    assert client.post("/code-intelligence/compare", json={"file1": too_long, "file2": "y"}).status_code == 422
+    assert client.post("/code-intelligence/compare", json={"file1": "x", "file2": too_long}).status_code == 422
+
+
+def test_compare_accepts_filenames_exactly_at_the_cap(client):
+    at_cap = "f" * store.ANALYSIS_MAX_FILENAME_CHARS
+    other = "g" * store.ANALYSIS_MAX_FILENAME_CHARS
+    assert client.post("/code-intelligence/compare", json={"file1": at_cap, "file2": other}).status_code == 404
+
+
+def test_analyze_rejects_an_inline_filename_over_the_cap(fake):
+    from api import code_intelligence
+    from api.codebase_analytics.endpoints.shared import require_source_access
+
+    app = FastAPI()
+    app.include_router(code_intelligence.router, prefix="/code-intelligence")
+    app.dependency_overrides[check_admin_permission] = lambda: True
+    app.dependency_overrides[require_source_access] = lambda: None
+    body = {"code": "a = 1\n", "filename": "f" * (store.ANALYSIS_MAX_FILENAME_CHARS + 1)}
+    assert TestClient(app).post("/code-intelligence/analyze", json=body).status_code == 422
+
+
 def test_every_route_requires_admin():
     paths = {r.path for r in mod.router.routes}
     assert paths == {"/history", "/analysis/{analysis_id}", "/trends", "/compare"}
@@ -369,6 +393,24 @@ async def test_a_repoint_never_overwrites_a_newer_save(fake):
     assert fake.data[store.ANALYSIS_LATEST_KEY]["v.py"] == "v_new"
     await store._set_latest_unless_newer(fake, "v.py", candidate, {"v_new"})
     assert fake.data[store.ANALYSIS_LATEST_KEY]["v.py"] == "v_old"
+
+
+async def test_a_heal_never_overwrites_a_newer_concurrent_save(fake):
+    older = datetime.now(tz=timezone.utc) - timedelta(hours=1)
+    await _asave("v_old", filename="v.py", when=older)
+    await _asave("v_dead", filename="v.py")
+    del fake.data[store._key("v_dead")]
+    real_load = store._load
+
+    async def _load_with_racing_save(redis, ids):
+        if ids == ["v_old"]:  # a save lands after the heal read the summaries, before it writes
+            await _asave("v_racing", filename="v.py", when=datetime.now(tz=timezone.utc) + timedelta(seconds=5))
+        return await real_load(redis, ids)
+
+    with patch.object(store, "_load", _load_with_racing_save):
+        found = await store.get_latest_for_file("v.py")
+    assert found["id"] == "v_old"
+    assert fake.data[store.ANALYSIS_LATEST_KEY]["v.py"] == "v_racing"
 
 
 async def test_history_reads_the_page_with_one_mget_and_one_client_acquisition(fake):

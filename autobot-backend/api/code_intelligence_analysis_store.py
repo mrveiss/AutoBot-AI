@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from typing import Any
+from typing import Annotated, Any
+
+from pydantic import Field
 
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
@@ -40,6 +42,7 @@ ANALYSIS_RETENTION_SECONDS = env_int("AUTOBOT_CODE_INTEL_ANALYSIS_TTL_SECONDS", 
 ANALYSIS_MAX_RECORDS = env_int("AUTOBOT_CODE_INTEL_ANALYSIS_MAX_RECORDS", 500)
 ANALYSIS_MAX_CODE_CHARS = env_int("AUTOBOT_CODE_INTEL_ANALYSIS_MAX_CODE_CHARS", 200_000)
 ANALYSIS_MAX_FILENAME_CHARS = env_int("AUTOBOT_CODE_INTEL_ANALYSIS_MAX_FILENAME_CHARS", 256)
+AnalysisFilename = Annotated[str, Field(max_length=ANALYSIS_MAX_FILENAME_CHARS)]
 INLINE_FILENAME = "inline"
 
 
@@ -189,11 +192,13 @@ async def _heal_latest(redis, filename: str) -> dict[str, Any] | None:
     """Re-point *filename* at its newest surviving record (or drop it) after its latest id went missing."""
     summaries = [json.loads(v) for v in await redis.hvals(ANALYSIS_SUMMARY_KEY)]
     mine = sorted((s for s in summaries if s.get("filename") == filename), key=lambda s: s["score"], reverse=True)
+    gone: set[str] = set()
     for summary in mine:
         found = await _load(redis, [summary["id"]])
         if found:
-            await redis.hset(ANALYSIS_LATEST_KEY, filename, summary["id"])
+            await _set_latest_unless_newer(redis, filename, summary, gone)
             return found[0]
+        gone.add(summary["id"])
     await redis.hdel(ANALYSIS_LATEST_KEY, filename)
     return None
 
