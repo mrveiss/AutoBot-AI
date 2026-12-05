@@ -604,11 +604,12 @@ such as one canonical import line that consolidates a second home into the SSOT.
   `KNOWN_LARGE` ceilings are never raised, so `test_no_ceiling_may_exceed_its_baseline` is unaffected.
 - **Approval:** an entry needs the owner's approval, named and dated in the entry. An agent never
   adds one on its own.
-- **Removal:** an entry may be deleted only when `KNOWN_LARGE[F] >= max_lines` (the ceiling alone covers
-  the file; `_ratchet_base.stale_allowances(allowances, ceilings)` lists these) or when the file has been
-  split below its ceiling. While the ceiling is below `max_lines`, deleting the entry turns the
-  pre-commit and `--audit-ceilings` verdicts red, and a ceiling is never raised, so the entry stays.
-  The check is advisory: failing on it would turn main red on every push after the growth lands.
+- **Removal:** an entry may be deleted only when `min(KNOWN_LARGE[F], lines(F@base)) >= cap` (growth is
+  bounded by `min(ceiling, base)`, so a ceiling at the cap does not cover it while the base is below;
+  `_ratchet_base.stale_allowances(allowances, ceilings, base_counts)` lists these) or when the file has
+  been split below its ceiling. Pre-commit reads `max(ceiling, cap)`, so the ceiling must reach the cap
+  too, and a ceiling is never raised. The check is advisory: failing on it would turn main red on every
+  push after the growth lands.
 - **Shrink then regrow:** a file that later shrinks may regrow up to `max_lines`, never past it; that
   is bounded at the approved +1 or +2 over `base_at_approval`.
 

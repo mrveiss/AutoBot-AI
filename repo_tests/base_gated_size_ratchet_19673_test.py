@@ -227,7 +227,10 @@ def test_once_the_base_holds_the_cap_one_more_line_fails(repo):
     assert F in growth_over_base(root, {F: 700}, landed, _ALLOW, max_lines=LIMIT)
 
 
-def test_an_allowance_is_stale_only_when_the_ceiling_covers_it(repo):
-    """Ceiling 700 < cap 701: not removable (the verdict would go red); ceiling 701 covers it: stale."""
-    assert stale_allowances(_ALLOW, {F: 700}) == []
-    assert stale_allowances(_ALLOW, {F: 701}) == [F]
+def test_an_allowance_is_stale_only_once_ceiling_and_base_both_reach_the_cap():
+    """Cap 701: ceiling below it, or base below it (the real code_sync case), keeps the entry live."""
+    assert stale_allowances(_ALLOW, {F: 700}, {F: 700}) == []
+    assert stale_allowances(_ALLOW, {F: 701}, {F: 700}) == []
+    assert stale_allowances(_ALLOW, {F: 701}, {F: None}) == []
+    assert stale_allowances(_ALLOW, {F: 701}, {F: 701}) == [F]
+    assert stale_allowances(_ALLOW, {F: 800}, {F: 750}) == [F]

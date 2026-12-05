@@ -325,11 +325,13 @@ def growth_over_base(
     return {rel: why for rel, why in verdicts.items() if why}
 
 
-def stale_allowances(allowances: Allowances, ceilings: dict[str, int]) -> list[str]:
-    """Allowance paths the ceiling alone now covers (``ceiling >= max_lines``): safe to delete (single-use).
+def stale_allowances(allowances: Allowances, ceilings: dict[str, int], base_counts: dict[str, int | None]) -> list[str]:
+    """Allowance paths nothing needs any more: ``min(ceiling, lines(F@base)) >= cap`` (single-use).
 
-    An entry whose ceiling is still below ``max_lines`` is NOT stale: deleting it would turn the
-    pre-commit and ``--audit-ceilings`` verdicts red, and a ceiling is never raised. It lives until the
-    file is split below its ceiling. Advisory, not part of ``growth_over_base``.
+    Growth is bounded by ``min(ceiling, base)`` (#22760), so a ceiling at or above the cap does not
+    cover the entry while the base is still below the cap: deleting it would fail ``growth_over_base``.
+    Pre-commit's ``FileSizeGuard.verdict`` uses ``max(ceiling, cap)``, so the ceiling must reach the cap
+    too. *base_counts* is :func:`base_line_counts` (``None`` = absent at base, never stale). Advisory.
     """
-    return [rel for rel in sorted(allowances) if ceilings.get(rel, 0) >= allowances[rel][0]]
+    reach = {rel: min(ceilings.get(rel, 0), base_counts.get(rel) or 0) for rel in allowances}
+    return [rel for rel in sorted(allowances) if reach[rel] >= allowances[rel][0]]
