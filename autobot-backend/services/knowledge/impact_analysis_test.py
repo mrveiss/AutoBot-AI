@@ -27,6 +27,13 @@ requires_tree_sitter = pytest.mark.skipif(not tree_sitter_available, reason="tre
 from services.knowledge.code_indexer import CodeIndexer
 from services.knowledge.impact_analysis import find_impact
 
+SOURCE = "src-a"
+
+
+def _n(path_id: str) -> str:
+    """The persisted node id of a module-path id: ``<source>:<module path>`` (#21010)."""
+    return f"{SOURCE}:{path_id}"
+
 
 class _FakeCollection:
     """Minimal in-memory ChromaDB-collection stand-in with real upsert/get(where=)
@@ -65,7 +72,9 @@ def _fake_where_matches(meta: dict, where: dict | None) -> bool:
 def _make_indexer(collection: _FakeCollection, tmp_path: Path) -> CodeIndexer:
     embed_model = MagicMock()
     embed_model.get_text_embedding = MagicMock(side_effect=lambda text: [float(len(text) % 7)] * 4)
-    return CodeIndexer(collection=collection, embed_model=embed_model, cache_file=tmp_path / ".cache.json")
+    return CodeIndexer(
+        collection=collection, embed_model=embed_model, source_id=SOURCE, cache_file=tmp_path / ".cache.json"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -98,9 +107,13 @@ async def test_find_impact_exact_transitive_set(tmp_path) -> None:
     result = await indexer.index_directory(str(tmp_path))
     assert result.failed == 0
 
-    impact = await find_impact(collection, root_id="a_leaf.target_fn", max_depth=5)
+    impact = await find_impact(collection, root_id=_n("a_leaf.target_fn"), source_id=SOURCE, max_depth=5)
 
-    assert set(impact.reached) == {"b_caller_a.caller_one", "c_caller_b.caller_two", "d_caller_c.caller_three"}
+    assert set(impact.reached) == {
+        _n("b_caller_a.caller_one"),
+        _n("c_caller_b.caller_two"),
+        _n("d_caller_c.caller_three"),
+    }
     assert impact.resolved_edge_count == 3
     assert impact.unresolved_edge_count == 0
     assert impact.depth_capped is False
@@ -119,11 +132,11 @@ async def test_find_impact_seeds_members_so_method_callers_reachable(tmp_path) -
     result = await indexer.index_directory(str(tmp_path))
     assert result.failed == 0
 
-    impact = await find_impact(collection, root_id="a_widget.Widget", max_depth=5)
+    impact = await find_impact(collection, root_id=_n("a_widget.Widget"), source_id=SOURCE, max_depth=5)
 
-    assert "b_caller_d.caller_four" in impact.reached
-    assert "a_widget.Widget.render" in impact.seed_ids
-    assert "a_widget.Widget" in impact.seed_ids
+    assert _n("b_caller_d.caller_four") in impact.reached
+    assert _n("a_widget.Widget.render") in impact.seed_ids
+    assert _n("a_widget.Widget") in impact.seed_ids
 
 
 # ---------------------------------------------------------------------------
@@ -146,13 +159,13 @@ async def test_find_impact_handles_cycles(tmp_path) -> None:
     result = await indexer.index_directory(str(tmp_path))
     assert result.failed == 0
 
-    impact = await find_impact(collection, root_id="cyclic.func_a", max_depth=5)
+    impact = await find_impact(collection, root_id=_n("cyclic.func_a"), source_id=SOURCE, max_depth=5)
 
-    assert impact.reached == ["cyclic.func_b"]
+    assert impact.reached == [_n("cyclic.func_b")]
     assert impact.depth_capped is False
     assert impact.resolved_edge_count == 2
-    pairs = {(e["source_id"], e["target_id"]) for e in impact.edges}
-    assert pairs == {("cyclic.func_b", "cyclic.func_a"), ("cyclic.func_a", "cyclic.func_b")}
+    pairs = {(e["caller_id"], e["target_id"]) for e in impact.edges}
+    assert pairs == {(_n("cyclic.func_b"), _n("cyclic.func_a")), (_n("cyclic.func_a"), _n("cyclic.func_b"))}
 
 
 # ---------------------------------------------------------------------------
@@ -179,13 +192,13 @@ async def test_find_impact_reports_ambiguous_edge_not_silently_dropped(tmp_path)
     result = await indexer.index_directory(str(tmp_path))
     assert result.failed == 0
 
-    impact = await find_impact(collection, root_id="a_process_one.process", max_depth=3)
+    impact = await find_impact(collection, root_id=_n("a_process_one.process"), source_id=SOURCE, max_depth=3)
 
     assert impact.reached == []
     assert impact.resolved_edge_count == 0
     assert impact.unresolved_edge_count == 1
     skipped = impact.skipped_edges[0]
-    assert skipped["source_id"] == "c_caller_amb.call_process"
+    assert skipped["caller_id"] == _n("c_caller_amb.call_process")
     assert skipped["target_name"] == "process"
     assert skipped["origin"] == "ambiguous"
     assert skipped["candidate_count"] == 2
@@ -216,18 +229,18 @@ async def test_find_impact_depth_cap_is_visible(tmp_path) -> None:
     result = await indexer.index_directory(str(tmp_path))
     assert result.failed == 0
 
-    capped = await find_impact(collection, root_id="a_leaf2.target_fn2", max_depth=2)
-    assert set(capped.reached) == {"b_hop1.hop_one", "c_hop2.hop_two"}
+    capped = await find_impact(collection, root_id=_n("a_leaf2.target_fn2"), source_id=SOURCE, max_depth=2)
+    assert set(capped.reached) == {_n("b_hop1.hop_one"), _n("c_hop2.hop_two")}
     assert capped.depth_capped is True
-    assert capped.depth_capped_frontier == ["c_hop2.hop_two"]
+    assert capped.depth_capped_frontier == [_n("c_hop2.hop_two")]
     assert capped.max_depth == 2
     assert capped.depth_reached == 2
 
-    uncapped = await find_impact(collection, root_id="a_leaf2.target_fn2", max_depth=10)
+    uncapped = await find_impact(collection, root_id=_n("a_leaf2.target_fn2"), source_id=SOURCE, max_depth=10)
     assert set(uncapped.reached) == {
-        "b_hop1.hop_one",
-        "c_hop2.hop_two",
-        "d_hop3.hop_three",
-        "e_hop4.hop_four",
+        _n("b_hop1.hop_one"),
+        _n("c_hop2.hop_two"),
+        _n("d_hop3.hop_three"),
+        _n("e_hop4.hop_four"),
     }
     assert uncapped.depth_capped is False
