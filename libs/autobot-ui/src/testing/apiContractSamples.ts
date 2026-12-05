@@ -33,6 +33,9 @@ export const SAMPLE_API_TS = [
   route('/api/fleet-rollouts', ['get']),
   route('/api/verbs/{verb_id}/approve', ['post']),
   route('/api/verbs/{verb_id}/reject', ['post']),
+  route('/api/sample-rollouts/{rollout_id}', ['get']),
+  route('/api/sample-rollouts/plans/{plan_id}', ['get']),
+  route('/api/sample-rollouts/waves/{wave_id}', ['get']),
   '}',
   'export type webhooks = Record<string, never>;',
 ].join('\n')
@@ -116,6 +119,11 @@ export const PLANTED_SAMPLES: PlantedSample[] = [
     'a {p} over two literal siblings (verb variable) is counted as unresolved',
     'api.post(`/api/verbs/${id}/${verb}`, {})',
     'unresolved',
+  ),
+  sample(
+    'route parameters do not manufacture siblings: an unserved action under a param stays a no-route',
+    'api.post(`/api/sample-rollouts/${id}/abort`, {})',
+    'no-route',
   ),
   sample('a variable path is counted as unresolved', 'api.get(somePath)', 'unresolved'),
   sample('a glued span is counted as unresolved', 'api.get(`/api/widgets${suffix}`)', 'unresolved'),

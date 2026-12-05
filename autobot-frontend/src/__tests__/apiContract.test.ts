@@ -133,6 +133,12 @@ const FROZEN: FrozenEntry[] = [
     home: '#12419',
   },
   {
+    file: 'composables/useBatchProcessing.ts',
+    method: 'post',
+    path: '/api/batch-jobs/{p}/cancel',
+    home: '#18751',
+  },
+  {
     file: 'models/repositories/KnowledgeRepository.ts',
     method: 'get',
     path: '/api/knowledge_base/documents/{p}/similar',
@@ -142,7 +148,8 @@ const FROZEN: FrozenEntry[] = [
 
 /** Call sites whose path cannot be resolved statically (variable or helper-built paths),
  * plus dynamic-family calls (a verb, action or bridge held in a variable: `{p}` over literal siblings). */
-const UNRESOLVED_COUNT = 186
+// 186 less 1: batch-jobs cancel is no longer a dynamic family (#22613), it is a FROZEN no-route.
+const UNRESOLVED_COUNT = 185
 
 function only(modules: Record<string, string>, what: string): string {
   const text = Object.values(modules)[0]

@@ -102,22 +102,25 @@ export function matchCall(table: RouteTable, method: string, path: string): Rout
   return { ok: false, reason: 'wrong-method', nearest: candidates[0].key, allowed }
 }
 
-/** Routes the call would match if its `i`-th segment (a `{p}`) were ignored. */
+/**
+ * Routes that share the call's path apart from its `i`-th segment (a `{p}`). Every other segment
+ * must agree exactly: a call literal meets the SAME literal (never a route parameter, which would
+ * let an unrelated route such as `/x/templates/{id}` pose as a sibling of `/x/{p}/cancel`), and a
+ * call `{p}` meets a route parameter at that position (the value is runtime on both sides).
+ */
 function siblingsAt(table: RouteTable, call: string[], i: number): RouteEntry[] {
   return (table.get(call.length) ?? []).filter((entry) =>
     call.every(
       (segment, j) =>
-        j === i ||
-        (segment === PLACEHOLDER
-          ? isParam(entry.segments[j])
-          : segment === entry.segments[j] || isParam(entry.segments[j]))
+        j === i || (segment === PLACEHOLDER ? isParam(entry.segments[j]) : segment === entry.segments[j])
     ),
   )
 }
 
 /**
  * A dynamic-family call: a `{p}` stands where the table holds two or more literal siblings
- * and no parameter (a verb, action or bridge held in a variable). No single route can be
+ * (routes equal to the call everywhere else, see `siblingsAt`) and no parameter (a verb, action
+ * or bridge held in a variable). No single route can be
  * named for it, so the guard counts it UNRESOLVED instead of failing or freezing it.
  */
 export function isDynamicFamily(table: RouteTable, path: string): boolean {
