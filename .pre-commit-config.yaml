@@ -687,8 +687,8 @@ repos:
         description: "Blocks commits when current branch is also checked out in another worktree"
       - id: normalize-secrets-baseline  # #22758: detect-secrets re-stamps generated_at
         name: Normalize .secrets.baseline
-        entry: python3 pipeline-scripts/normalize_secrets_baseline.py
-        language: system
+        entry: pipeline-scripts/normalize_secrets_baseline.py
+        language: python
         files: ^\.secrets\.baseline$
         require_serial: true
 
