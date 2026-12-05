@@ -457,7 +457,7 @@ def _apply(
     return ACTION_NONE, issue["number"]
 
 
-def judge(client: SweepClient, wf: ScheduledWorkflowFile) -> Tuple[Verdict, Optional[int]]:
+def workflow_verdict(client: SweepClient, wf: ScheduledWorkflowFile) -> Tuple[Verdict, Optional[int]]:
     """The verdict over every watched event; a cron workflow's empty schedule stream is dated by its own age."""
     by_query = client.watched_runs(wf)
     verdict = combined_verdict(run for runs in by_query.values() for run in runs)
@@ -471,7 +471,7 @@ def judge(client: SweepClient, wf: ScheduledWorkflowFile) -> Tuple[Verdict, Opti
 def handle_workflow(
     client: SweepClient, wf: ScheduledWorkflowFile, targets: Targets, dry_run: bool, budget: Optional[OpenBudget] = None
 ) -> Outcome:
-    verdict, age = judge(client, wf)
+    verdict, age = workflow_verdict(client, wf)
     own = targets.own.get(wf.file)
     human = None if own else targets.human.get(wf.file)
     if budget is not None and budget.left <= 0 and plan_for(verdict, own or human, human is not None) == ACTION_OPEN:
