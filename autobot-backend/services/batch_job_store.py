@@ -25,6 +25,9 @@ from enum import Enum
 from redis.exceptions import WatchError
 
 from api.schemas_workflows import BatchJob, BatchJobStatus, BatchLogEntry, BatchSchedule
+from autobot_shared.logging_manager import get_logger
+
+logger = get_logger(__name__)
 
 JOBS_ALL_KEY = "batch:jobs:all"
 SCHEDULES_ALL_KEY = "batch:schedules:all"
@@ -96,7 +99,11 @@ def _set_if_status(redis_client, key: str, allowed_from, status: BatchJobStatus,
         raw = pipe.get(key)
         if not raw:
             return Transition.MISSING, None
-        current = deserialize_job(raw)
+        try:
+            current = deserialize_job(raw)
+        except ValueError:  # json / pydantic validation / utf-8: a record that cannot be read is not transitionable
+            logger.error("batch job record %s is corrupt; transition skipped", key, exc_info=True)
+            return Transition.MISSING, None
         if current.status not in allowed_from:
             return Transition.REFUSED, current
         updated = current.model_copy(update={"status": status, **fields})
@@ -135,9 +142,8 @@ def cancel_job(redis_client, job: BatchJob) -> BatchJob | None:
     outcome = transition_job(redis_client, job, BatchJobStatus.cancelled, ACTIVE_STATUSES, completed_at=now)
     if outcome is Transition.MISSING:
         return None
-    if outcome is Transition.REFUSED:
-        raw = redis_client.get(get_job_key(job.job_id))
-        return deserialize_job(raw) if raw else None
-    entry = BatchLogEntry(timestamp=now, level="info", message=f"Job {job.job_id} cancelled")
-    redis_client.rpush(get_logs_key(job.job_id), entry.model_dump_json())
-    return job
+    if outcome is Transition.APPLIED:
+        entry = BatchLogEntry(timestamp=now, level="info", message=f"Job {job.job_id} cancelled")
+        redis_client.rpush(get_logs_key(job.job_id), entry.model_dump_json())
+    raw = redis_client.get(get_job_key(job.job_id))  # the stored record, not the caller's possibly stale copy
+    return deserialize_job(raw) if raw else None

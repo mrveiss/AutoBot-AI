@@ -258,7 +258,18 @@ def test_cancel_racing_a_start_keeps_started_at():
     result = _bj.cancel_job(redis, stale)
 
     assert result.status == BatchJobStatus.cancelled
+    assert result.started_at == started.started_at  # the returned (HTTP) job carries it too
     assert _stored_job(redis).started_at == started.started_at  # not overwritten with the stale None
+
+
+def test_cancel_treats_a_corrupt_record_as_missing():
+    redis = _LogRedis()
+    _seed_job(redis, job_id="job-1", status=BatchJobStatus.running)
+    stale = _stored_job(redis)
+    redis.set(_bj._get_job_key("job-1"), "{not json")
+
+    assert _bj.cancel_job(redis, stale) is None
+    assert redis.lrange(_bj._get_logs_key("job-1"), 0, -1) == []  # no cancel logged
 
 
 def test_cancel_returns_none_for_a_record_deleted_before_it():

@@ -108,7 +108,12 @@ def _load_job(redis_client, job_id: str):
 
 
 # What run_batch_job returns when a transition did not apply (#18751).
-_NOT_APPLIED_RESULT = {Transition.REFUSED: {"status": "cancelled"}, Transition.MISSING: {"status": "job_deleted"}}
+_NOT_APPLIED_STATUS = {Transition.REFUSED: "cancelled", Transition.MISSING: "job_deleted"}
+
+
+def _not_applied(outcome: Transition) -> dict:
+    """A fresh result dict per call, so a caller mutating it cannot leak into the next task run."""
+    return {"status": _NOT_APPLIED_STATUS[outcome]}
 
 
 def _start_job(redis_client, job: BatchJob) -> Transition:
@@ -159,7 +164,7 @@ def run_batch_job(self, job_id: str) -> dict:
         return error
     outcome = _start_job(redis_client, job)  # #18751: a cancelled job is never started
     if outcome is not Transition.APPLIED:
-        return _NOT_APPLIED_RESULT[outcome]
+        return _not_applied(outcome)
     try:
         result = _execute_batch_job(job)
     except Exception as exc:
@@ -167,12 +172,12 @@ def run_batch_job(self, job_id: str) -> dict:
         outcome = _finish_job(redis_client, job, BatchJobStatus.failed, "error", f"Job {job_id} failed: {exc}",
                               error_message=str(exc))
         if outcome is not Transition.APPLIED:
-            return _NOT_APPLIED_RESULT[outcome]
+            return _not_applied(outcome)
         return {"status": "failed", "error": str(exc)}
     outcome = _finish_job(redis_client, job, BatchJobStatus.completed, "info", f"Job {job_id} completed",
                           progress=100, result=result)
     if outcome is not Transition.APPLIED:
-        return _NOT_APPLIED_RESULT[outcome]
+        return _not_applied(outcome)
     return {"status": "completed", "result": result}
 
 

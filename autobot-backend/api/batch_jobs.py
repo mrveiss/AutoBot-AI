@@ -450,8 +450,7 @@ async def get_job_logs(
     """
     redis_client = _redis_or_503()
 
-    job_key = _get_job_key(job_id)
-    _owned(redis_client, redis_client.exists(job_key), ownership.JOBS, "Job", job_id, current_user)
+    _owned(redis_client, redis_client.exists(_get_job_key(job_id)), ownership.JOBS, "Job", job_id, current_user)
 
     log_entries = redis_client.lrange(_get_logs_key(job_id), 0, -1)
 
@@ -646,8 +645,7 @@ async def create_batch_schedule(
     """
     redis_client = _redis_or_503()
 
-    job_key = _get_job_key(job_id)
-    _owned(redis_client, redis_client.exists(job_key), ownership.JOBS, "Job", job_id, current_user)
+    _owned(redis_client, redis_client.exists(_get_job_key(job_id)), ownership.JOBS, "Job", job_id, current_user)
 
     # Issue #12439: a brand-new schedule must fire on its next cron tick, not
     # immediately — dispatch_due_batch_schedules() treats next_run <= now as
