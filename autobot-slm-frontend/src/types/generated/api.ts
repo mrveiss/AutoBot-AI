@@ -8915,7 +8915,10 @@ export interface components {
         Body_upload_package_api_code_source_upload_package_post: {
             /** Commit Hash */
             commit_hash: string;
-            /** Package */
+            /**
+             * Package
+             * Format: binary
+             */
             package: string;
             /** Role Name */
             role_name: string;
