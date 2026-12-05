@@ -387,7 +387,7 @@ jobs:
           # never see. The branch above is pushed first, so the changelog is never
           # lost and the run never fails at this step.
           MANUAL="Open it by hand: gh pr create --base release --head ${BRANCH} --title \"chore(release): changelog for ${VERSION}\""
-          if gh pr view "${BRANCH}" --json state --jq '.state' 2>/dev/null | grep -q OPEN; then
+          if grep -q OPEN <<<"$(gh pr view "${BRANCH}" --json state --jq '.state' 2>/dev/null)"; then
             echo "Changelog PR for ${BRANCH} already open."
           else
             if ! CREATE_ERR="$(gh pr create --base release --head "${BRANCH}" \
