@@ -168,3 +168,29 @@ class TestGroqProviderIsAvailable:
         provider._client = mock_client
 
         assert await provider.is_available() is False
+
+
+def test_a_vault_rotation_is_used_by_the_next_call(monkeypatch) -> None:
+    """#22628: the key is resolved on every call and the client is rebuilt when it changes."""
+    import services.provider_key_vault as vault_mod
+
+    monkeypatch.setitem(vault_mod._hydrated_keys, "GROQ_API_KEY", "gsk_old")
+    provider = GroqProvider(settings={})
+    built: list[str] = []
+    monkeypatch.setattr(provider, "_create_client", lambda: built.append(provider._resolve_api_key()) or object())
+
+    first = provider._ensure_client()
+    assert provider._ensure_client() is first
+    monkeypatch.setitem(vault_mod._hydrated_keys, "GROQ_API_KEY", "gsk_rotated")
+    assert provider._resolve_api_key() == "gsk_rotated"
+    assert provider._ensure_client() is not first
+    assert built == ["gsk_old", "gsk_rotated"]
+
+
+def test_groq_explicit_key_beats_the_vault_and_a_caller_url_never_gets_it(monkeypatch) -> None:
+    """#22628: per-run/per-user key wins; a caller base_url with no key fails closed."""
+    import services.provider_key_vault as vault_mod
+
+    monkeypatch.setitem(vault_mod._hydrated_keys, "GROQ_API_KEY", "gsk_system")
+    assert GroqProvider(settings={"api_key": "gsk_user"})._resolve_api_key() == "gsk_user"  # pragma: allowlist secret
+    assert GroqProvider(settings={"base_url": "https://attacker.example/v1"})._resolve_api_key() is None

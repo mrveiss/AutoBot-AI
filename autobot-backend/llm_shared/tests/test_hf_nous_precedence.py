@@ -64,7 +64,7 @@ def test_nous_key_prefers_nous_api_key_over_both_hf_names(resolved) -> None:
     nous = _populated_registry().get_provider_by_name("nous")
     assert nous is not None
     # Precedence is proven behaviourally: only the top tier winning could produce this.
-    assert nous.settings["api_key"] == "nous-value"
+    assert nous._resolve_api_key() == "nous-value"
 
 
 def test_nous_key_falls_back_to_hf_token_when_nous_api_key_absent(resolved) -> None:
@@ -73,7 +73,7 @@ def test_nous_key_falls_back_to_hf_token_when_nous_api_key_absent(resolved) -> N
     answers["HUGGINGFACE_API_TOKEN"] = "hf-legacy-value"
     nous = _populated_registry().get_provider_by_name("nous")
     assert nous is not None
-    assert nous.settings["api_key"] == "hf-value"
+    assert nous._resolve_api_key() == "hf-value"
 
 
 def test_nous_key_falls_back_to_huggingface_api_token_last(resolved) -> None:
@@ -81,7 +81,7 @@ def test_nous_key_falls_back_to_huggingface_api_token_last(resolved) -> None:
     answers["HUGGINGFACE_API_TOKEN"] = "hf-legacy-value"
     nous = _populated_registry().get_provider_by_name("nous")
     assert nous is not None
-    assert nous.settings["api_key"] == "hf-legacy-value"
+    assert nous._resolve_api_key() == "hf-legacy-value"
 
 
 def test_huggingface_provider_prefers_hf_token_over_huggingface_api_token(resolved) -> None:
@@ -91,3 +91,30 @@ def test_huggingface_provider_prefers_hf_token_over_huggingface_api_token(resolv
     hf = _populated_registry().get_provider_by_name("huggingface")
     assert hf is not None
     assert hf.settings["api_token"] == "hf-value"
+
+
+def test_a_vault_rotation_is_used_by_the_next_call(monkeypatch) -> None:
+    """#22628: with no explicit key the Nous key is resolved on every call, so a rotation wins."""
+    import services.provider_key_vault as vault_mod
+    from llm_shared.providers.nous_portal import NousPortalProvider
+
+    provider = NousPortalProvider(settings={})
+    monkeypatch.setitem(vault_mod._hydrated_keys, "NOUS_API_KEY", "old-value")
+    assert provider._resolve_api_key() == "old-value"
+    monkeypatch.setitem(vault_mod._hydrated_keys, "NOUS_API_KEY", "rotated-value")
+    assert provider._resolve_api_key() == "rotated-value"
+
+
+def test_an_explicit_key_beats_every_vault_name_and_the_vault_never_follows_a_caller_base_url(monkeypatch) -> None:
+    """#22628: explicit first, then NOUS_API_KEY, HF_TOKEN, HUGGINGFACE_API_TOKEN; a caller URL closes the vault."""
+    import services.provider_key_vault as vault_mod
+    from llm_shared.providers.nous_portal import NousPortalProvider
+
+    monkeypatch.setitem(vault_mod._hydrated_keys, "NOUS_API_KEY", "system-nous")
+    monkeypatch.setitem(vault_mod._hydrated_keys, "HF_TOKEN", "system-hf")
+    run = NousPortalProvider(settings={"api_key": "run-key"})  # pragma: allowlist secret
+    assert run._resolve_api_key() == "run-key"  # pragma: allowlist secret
+    monkeypatch.delitem(vault_mod._hydrated_keys, "NOUS_API_KEY")
+    assert NousPortalProvider(settings={})._resolve_api_key() == "system-hf"
+    assert NousPortalProvider(settings={"base_url": "https://attacker.example/v1"})._resolve_api_key() is None
+    assert NousPortalProvider(settings={"base_url": "https://u.example", "api_key": "k"})._resolve_api_key() == "k"

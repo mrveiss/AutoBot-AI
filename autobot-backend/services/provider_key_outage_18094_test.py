@@ -340,3 +340,16 @@ def test_the_retry_backoff_never_exceeds_its_registered_cap(monkeypatch) -> None
         assert init._backoff_s <= cap
         assert init._next_retry_at - clock[0] <= cap
     assert init._backoff_s == cap
+
+
+def test_tilde_uses_the_rotated_vault_key_on_the_next_call(monkeypatch) -> None:
+    """#22628: the Tilde key is read from the vault on every use, not once in __init__."""
+    from voice_processing.providers.lv.tilde_provider import TildeProvider
+
+    monkeypatch.delenv("TILDE_API_KEY", raising=False)
+    provider = TildeProvider()
+    assert provider.api_key is None
+    monkeypatch.setitem(pkv._hydrated_keys, "TILDE_API_KEY", "old-value")
+    assert provider.api_key == "old-value"  # pragma: allowlist secret
+    monkeypatch.setitem(pkv._hydrated_keys, "TILDE_API_KEY", "rotated-value")
+    assert provider.api_key == "rotated-value"  # pragma: allowlist secret
