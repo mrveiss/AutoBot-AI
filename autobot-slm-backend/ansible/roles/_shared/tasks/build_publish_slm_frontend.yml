@@ -200,7 +200,11 @@
     chdir: "{{ slm_frontend_publish_dir }}"
   become: true
   become_user: "{{ slm_frontend_publish_user }}"
-  environment: "{{ slm_frontend_publish_build_env | default({'VITE_API_URL': '/slm'}) }}"
+  # #22744: the locale refresh reads the source ansible just delivered from (gen-locales.sh), not a stale default
+  environment: >-
+    {{ slm_frontend_publish_build_env | default({'VITE_API_URL': '/slm'})
+    | combine({'SLM_LOCALE_CODE_SOURCE': code_source_dir | default(autobot.base_dir ~ '/code_source')}
+    if _slm_locales_is_slm | bool else {}) }}
   register: _slm_frontend_staged_build
   # Held so the next task can report the build's own stderr. Diagnosing the
   # #15430 outage needed the filesystem, because the unit exited 2 with no npm

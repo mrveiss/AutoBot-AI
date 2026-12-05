@@ -4,9 +4,9 @@
 # THE entry point of every SLM frontend build (#22744): the `prebuild:slm` hook of `npm run build:slm`, which the
 # ansible publisher, the self-sync publisher, build-publish-slm-frontend.sh, role_registry's post_sync_cmd and CI all
 # run. Builds the ten non-English locale files (untracked) from en.json and autobot-frontend's locales:
-#   1. refresh: when a code source exists (SLM_LOCALE_CODE_SOURCE, default <root>/code_source) every input named in
-#      locale-inputs.txt is re-copied from it on every run, overwriting, so a role sync that rsyncs only this
-#      package (role_registry's post_sync_cmd) never builds from a stale generator or stale autobot-frontend locales;
+#   1. refresh: when a code source exists (SLM_LOCALE_CODE_SOURCE, else SLM_REPO_PATH, else <root>/code_source)
+#      every input named in locale-inputs.txt is re-copied from it on every run, overwriting, so a role sync that
+#      rsyncs only this package (role_registry's post_sync_cmd) never builds from a stale generator or stale autobot-frontend locales;
 #      with no code source the existing inputs are kept and the log says they were used unrefreshed;
 #   2. verifies every declared input (generator, locales, the autobot_shared modules it imports) is present;
 #   3. picks the interpreter: AUTOBOT_PYTHON, else the SLM backend venv's, else python3 on PATH (needs >= 3.14).
@@ -33,7 +33,7 @@ $inputs
 EOF_INPUTS
 }
 
-src="${SLM_LOCALE_CODE_SOURCE:-$root/code_source}"
+src="${SLM_LOCALE_CODE_SOURCE:-${SLM_REPO_PATH:-$root/code_source}}"
 if [ -d "$src" ]; then
     refresh_inputs "$src"
 else

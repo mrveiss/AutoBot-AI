@@ -23,6 +23,8 @@
   register: _slm_locales_declared
   delegate_to: localhost
   changed_when: false
+  # a read-only command: it must run under --check too, or stdout_lines is undefined below
+  check_mode: false
   become: false
   tags: ['slm', 'frontend', 'slm-frontend']
 
@@ -32,9 +34,45 @@
     dest: "{{ _slm_locales_root }}/{{ item }}"
     # delete only for a directory entry (trailing slash); a file entry must never delete its siblings.
     delete: "{{ item is match('.*/$') }}"
+    # synchronize runs as root: never carry the controller's owner/group onto the node (the chown task below sets it)
+    owner: false
+    group: false
     rsync_opts:
       - "--chmod=o-w"  # #19503
       - "--mkpath"
+  loop: "{{ _slm_locales_declared.stdout_lines }}"
+  become: true
+  tags: ['slm', 'frontend', 'slm-frontend']
+
+# --mkpath creates the missing parents as root and the sync gives each entry the controller's mode only, so hand
+# the publish user the declared entries and the parents created for them (never the whole root): a later refresh by
+# that user (gen-locales.sh, the backend self-sync) would otherwise fail with rsync rc 23. An explicit task rather
+# than rsync --chown, which needs rsync >= 3.1.0 on the node and is not verified there.
+- name: "{{ slm_frontend_publish_label }} | Locales: the publish user owns the parents created for the inputs (#22744)"
+  ansible.builtin.file:
+    path: "{{ _slm_locales_root }}/{{ item }}"
+    state: directory
+    owner: "{{ slm_frontend_publish_user }}"
+    group: "{{ slm_frontend_publish_user }}"
+  vars:
+    _slm_locales_parent_expr: >-
+      {%- set out = [] -%}
+      {%- for e in _slm_locales_declared.stdout_lines -%}
+      {%- set parts = e.rstrip('/').split('/') -%}
+      {%- for i in range(1, parts | length) -%}{%- set _ = out.append(parts[:i] | join('/')) -%}{%- endfor -%}
+      {%- endfor -%}
+      {{ out | unique | list | to_json }}
+  loop: "{{ _slm_locales_parent_expr | from_json }}"
+  become: true
+  tags: ['slm', 'frontend', 'slm-frontend']
+
+- name: "{{ slm_frontend_publish_label }} | Locales: the publish user owns the declared inputs (#22744)"
+  ansible.builtin.file:
+    path: "{{ _slm_locales_root }}/{{ item }}"
+    state: "{{ 'directory' if item is match('.*/$') else 'file' }}"
+    owner: "{{ slm_frontend_publish_user }}"
+    group: "{{ slm_frontend_publish_user }}"
+    recurse: "{{ item is match('.*/$') }}"
   loop: "{{ _slm_locales_declared.stdout_lines }}"
   become: true
   tags: ['slm', 'frontend', 'slm-frontend']
