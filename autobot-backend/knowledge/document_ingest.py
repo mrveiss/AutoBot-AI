@@ -29,6 +29,7 @@ from autobot_shared.env_utils import env_int, env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.status_enums import OperationOutcome
 from knowledge.chunk_provenance import chunk_page_metadata, locate_chunks
+from knowledge.fact_delete import FACT_NOT_FOUND
 
 logger = get_logger(__name__)
 
@@ -79,7 +80,9 @@ async def _drop_orphans(kb, doc_id: str, new_total: int, record: Dict[str, str])
     would keep serving text the document no longer contains.
     """
     for index in range(max(new_total, 1), int(record.get("chunks_total", 0))):
-        await kb.delete_fact(chunk_fact_id(doc_id, index))
+        result = await kb.delete_fact(chunk_fact_id(doc_id, index))
+        if result.get("status") == "error" and result.get("message") != FACT_NOT_FOUND:
+            raise RuntimeError(f"could not drop replaced chunk {index} of {doc_id}: {result.get('message')}")
     if new_total == 1 and record:
         await asyncio.to_thread(kb.redis_client.delete, _record_key(doc_id))
 
