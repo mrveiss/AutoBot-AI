@@ -2614,6 +2614,13 @@
     "disablePolicy": "Disable policy: {name}",
     "enablePolicy": "Enable policy: {name}"
   },
+  "secretsHomeLink": {
+    "configured": "Configured.",
+    "manage": "Manage on the Secrets page",
+    "notConfigured": "Not configured.",
+    "setAfterSave": "Save the provider first, then set this credential on the Secrets page.",
+    "statusUnavailable": "Status unavailable"
+  },
   "settings": {
     "aPISettings": {
       "aPIEndpoints": "Points de terminaison de l'API",
@@ -3079,7 +3086,6 @@
         "lastSuccessValue0": "Last success: {value0}",
         "lastSyncValue0": "Last sync: {value0}",
         "ldapLdapCompanyCom389": "ldap://ldap.company.com:389",
-        "leaveBlankToKeepCurrent": "(leave blank to keep current)",
         "manageSingleSignOnProvidersFor": "Manage single sign-on providers for user authentication",
         "mapIdPClaimsToAutoBotUser": "Map IdP claims to AutoBot user fields",
         "name": "name",
@@ -3129,6 +3135,8 @@
         "cancel": "Annuler",
         "category": "Catégorie",
         "categoryApiToken": "API Token",
+        "categorySso": "SSO",
+        "categoryLlm": "LLM",
         "categoryService": "Service",
         "categorySystem": "Système",
         "confirmDeleteSecret": "Delete secret \"{key}\"? This cannot be undone.",
@@ -4128,9 +4136,13 @@
       },
       "mCPTool": {
         "acrossValue0Bridges": "Across {value0} bridges",
+        "actionFailed": "Could not update bridge {name}: {message}",
         "availableTools": "Outils disponibles",
         "bridge": "Bridge:",
+        "disable": "Disable",
+        "disabled": "Désactivé",
         "eNDPOINT": "ENDPOINT:",
+        "enable": "Activer",
         "fEATURES": "FEATURES:",
         "features": "Features",
         "healthStatus": "État de santé",
@@ -4143,6 +4155,7 @@
         "noMCPToolsFound": "No MCP tools found",
         "overallMCPSystemHealth": "Overall MCP System Health",
         "refreshNow": "Actualiser maintenant",
+        "reload": "Recharger",
         "responseTime": "Temps de réponse",
         "retry": "Réessayer",
         "schema": "Schema",
