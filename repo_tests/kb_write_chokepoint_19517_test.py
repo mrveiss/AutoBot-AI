@@ -46,6 +46,7 @@ INGEST_HELPERS = frozenset(
 LOW_LEVEL_WRITES = frozenset({"persist_fact", "_store_and_vectorize_fact", "_project_fact_to_redis"})
 LOW_LEVEL_HOMES = frozenset({"autobot-backend/knowledge/facts.py", "autobot-backend/knowledge/fact_projection.py"})
 SCOPE_NAMES = frozenset({"caller_write_scope", "caller_write_scope_for", "agent_write_scope", "add_document_as"})
+INTERNAL_SCOPE = "internal_write_scope"  # the named scope a SYSTEM site enters (#20183)
 
 CALLER_SCOPED = "CALLER_SCOPED"  # takes metadata from a caller; must reference a scope helper
 DELEGATED = "DELEGATED"  # a shared layer below the entry points, or a dispatcher onto one
@@ -64,12 +65,13 @@ WRITE_PATHS: dict[str, tuple[str, str]] = {
     _B + "knowledge/documents.py": (DELEGATED, "add_document -> store_fact"),
     _B + "knowledge/document_ingest.py": (DELEGATED, "ingest_document -> _add_document_internal"),
     _B + "knowledge/kb_ingest_result.py": (DELEGATED, "ingest_in_kb -> add_document"),
-    _B + "conversation_file_route_api.py": (DELEGATED, "transfer_files -> conversation_file_transfer"),
     _B
-    + "conversation_file_transfer.py": (
-        SYSTEM,
-        "admin-only transfer route: metadata built here with owner_id and private visibility (#20233)",
+    + "conversation_file_route_api.py": (
+        CALLER_SCOPED,
+        "transfer_files enters caller_write_scope_for(principal) around the whole transfer (#20233)",
     ),
+    _B
+    + "conversation_file_transfer.py": (DELEGATED, "writes inside conversation_file_route_api.transfer_files' scope"),
     _B + "knowledge/bulk.py": (SYSTEM, "backup restore / bulk import: admin routes, stored facts"),
     _B + "api/knowledge.py": (ROUTE_ADMIN, "upload / add_text routes: admin or owner checks at the route"),
     _B + "api/knowledge_extract.py": (ROUTE_BUILT, "extraction route"),
@@ -81,7 +83,8 @@ WRITE_PATHS: dict[str, tuple[str, str]] = {
     _B + "api/workflow.py": (SYSTEM, "workflow step result: metadata built by code"),
     _B + "api/chat_knowledge_manager.py": (ROUTE_ADMIN, "guarded at site with drop_ownership_unless_admin"),
     _B + "conversation_file_manager.py": (ROUTE_BUILT, "conversation uploads"),
-    _B + "services/kb_folder_watcher.py": (SYSTEM, "admin-configured watch folders"),
+    _B
+    + "services/kb_folder_watcher.py": (DELEGATED, "writes only via ingest_watched_file, wrapped in kb_watch_ingest"),
     _B + "services/kb_watch_ingest.py": (SYSTEM, "admin-configured watch folders"),
     _B + "knowledge_sync_incremental.py": (SYSTEM, "repo documentation sync"),
     _B + "knowledge/connectors/base.py": (SYSTEM, "connectors: owner from the connector config"),
@@ -102,8 +105,8 @@ WRITE_PATHS: dict[str, tuple[str, str]] = {
     _B + "orchestration/workflow_documentation.py": (SYSTEM, "workflow docs: metadata built by code"),
     _B + "transcriber/knowledge/kb_push.py": (SYSTEM, "transcriber push: metadata built by code"),
     "autobot-infrastructure/shared/mcp/tools/knowledge-base-mcp/autobot_knowledge_mcp/embedded.py": (
-        OPEN_GAP,
-        "embedded MCP client: caller metadata, no principal",
+        CALLER_SCOPED,
+        "embedded MCP client: add_document_as with the client's own principal; none means refused (#20183)",
     ),
 }
 for _script in (
@@ -285,7 +288,52 @@ def test_a_caller_scoped_module_enters_the_write_scope():
 
 def test_the_open_gaps_may_only_shrink():
     gaps = sorted(p for p, (kind, _) in WRITE_PATHS.items() if kind == OPEN_GAP)
-    assert len(gaps) <= 1, f"{gaps}: OPEN_GAP may only shrink. Give the new write a principal and a scope instead."
+    assert len(WRITE_PATHS) >= 40, "the classification table is the examined set: a near-empty one proves nothing"
+    assert not gaps, f"{gaps}: OPEN_GAP is closed (#20183). Give the new write a principal and a scope instead."
+
+
+#: SYSTEM modules that write without entering ``internal_write_scope`` yet; the set may only shrink (#20183).
+#: Each reason is why the module is still out: a file over its size ceiling that cannot take the lines, a file
+#: another open PR holds, a module that forwards a caller's metadata (it needs the caller's scope, never this one),
+#: or an operator script outside the backend package.
+UNSCOPED_SYSTEM: dict[str, str] = {
+    _B + "agents/web_researcher.py": "over its size ceiling: split first",
+    _B + "api/workflow.py": "over its size ceiling: split first",
+    _B + "intelligence/intelligent_agent.py": "over its size ceiling: split first",
+    _B + "knowledge/adapters/okf_adapter.py": "over its size ceiling: split first",
+    _B + "services/codebase_indexing_service.py": "over its size ceiling: split first",
+    _B + "tasks/knowledge_tasks.py": "over its size ceiling: split first",
+    _B + "knowledge/bulk.py": "held by an open PR",
+    _B + "knowledge/connectors/base.py": "held by an open PR",
+    _B + "knowledge_sync_incremental.py": "held by an open PR",
+    _B + "services/man_page_ingestion.py": "held by an open PR",
+    _B + "services/fact_extraction_service.py": "spreads its caller's metadata: needs the caller's scope",
+}
+for _script in (
+    "scripts/claude_md_reindex_cli.py",
+    "scripts/identity_config_utility.py",
+    "scripts/quick_populate_kb.py",
+    "scripts/reset_kb_dimensions.py",
+    "scripts/utilities/integrate_system_knowledge.py",
+    "scripts/utilities/quick_test_os_context.py",
+):
+    UNSCOPED_SYSTEM["autobot-infrastructure/shared/" + _script] = "operator script outside the backend package"
+
+
+def unscoped_system_modules(sources: dict[str, str]) -> set[str]:
+    system = {p for p, (kind, _) in WRITE_PATHS.items() if kind == SYSTEM}
+    return {p for p in system if p in sources and not _spelled(sources[p], frozenset({INTERNAL_SCOPE}))}
+
+
+def test_a_system_site_enters_the_internal_scope_and_the_unscoped_set_only_shrinks():
+    bare = unscoped_system_modules(_SOURCES)
+    assert not bare - set(UNSCOPED_SYSTEM), (
+        f"{sorted(bare - set(UNSCOPED_SYSTEM))} are SYSTEM writes that spell no internal_write_scope. "
+        "Wrap the write in knowledge.write_scope.internal_write_scope()."
+    )
+    assert not set(UNSCOPED_SYSTEM) - bare, (
+        f"{sorted(set(UNSCOPED_SYSTEM) - bare)} now enter internal_write_scope. Delete them from UNSCOPED_SYSTEM."
+    )
 
 
 def test_no_write_reaches_the_persistence_steps_around_the_guard():

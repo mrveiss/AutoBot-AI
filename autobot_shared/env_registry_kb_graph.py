@@ -171,3 +171,17 @@ register_env_var(
         range=(1, 50),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_KB_UNSCOPED_SITES_MAX",
+        type=int,
+        default=256,
+        description=(
+            "Distinct call sites remembered for the once-per-site log of a KB write that names ownership with no "
+            "write scope; past it new sites go unlogged (#20183)."
+        ),
+        component="knowledge",
+        range=(1, 100000),
+    )
+)
