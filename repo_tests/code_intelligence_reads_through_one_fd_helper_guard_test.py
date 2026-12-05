@@ -22,7 +22,6 @@ from pathlib import Path
 from typing import Dict, List, Tuple
 
 import pytest
-
 from repo_tests._paths import repo_root
 
 from autobot_shared.testfile_names import is_test_filename

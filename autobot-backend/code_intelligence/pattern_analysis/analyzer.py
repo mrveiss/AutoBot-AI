@@ -18,7 +18,12 @@ from typing import Any, Dict, List, Set
 
 from api.source_scope import require_source_id
 from autobot_shared.logging_manager import get_logger
-from code_intelligence.python_files import ANALYSIS_EXCLUDE_DIRS, collect_python_files, discover_files, read_source_lines
+from code_intelligence.python_files import (
+    ANALYSIS_EXCLUDE_DIRS,
+    collect_python_files,
+    discover_files,
+    read_source_lines,
+)
 from utils.cancel_tokens import new_cancel_token, run_cancellable
 from utils.io_executor import get_analytics_executor
 
