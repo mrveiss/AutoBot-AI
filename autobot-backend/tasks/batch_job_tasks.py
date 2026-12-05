@@ -97,58 +97,72 @@ def _append_log(redis_client, job_id: str, level: str, message: str) -> None:
     redis_client.rpush(get_logs_key(job_id), entry.model_dump_json())
 
 
+def _load_job(redis_client, job_id: str):
+    """Return (job, None) or (None, error_result) for a missing record."""
+    job_data = redis_client.get(get_job_key(job_id))
+    if not job_data:
+        logger.error("run_batch_job(%s): job not found", job_id)
+        return None, {"status": "error", "reason": "job_not_found"}
+    return deserialize_job(job_data), None
+
+
+def _start_job(redis_client, job: BatchJob) -> None:
+    """Transition pending -> running and log the start."""
+    job.status = BatchJobStatus.running
+    job.started_at = datetime.now(tz=timezone.utc)
+    redis_client.set(get_job_key(job.job_id), serialize_job(job))
+    _append_log(redis_client, job.job_id, "info", f"Job {job.job_id} started (job_type={job.job_type.value})")
+    logger.info("run_batch_job(%s): started (job_type=%s)", job.job_id, job.job_type.value)
+
+
+def _finish_job(redis_client, job: BatchJob, status: BatchJobStatus, level: str, message: str, **fields) -> bool:
+    """Write a terminal state unless the job was cancelled; the one guard for every terminal write (#18751).
+
+    Returns False (and writes nothing) when the stored record is ``cancelled``.
+    """
+    if is_cancelled(redis_client, job.job_id):
+        logger.info("run_batch_job(%s): cancelled while running, %s discarded", job.job_id, status.value)
+        return False
+    job.status = status
+    job.completed_at = datetime.now(tz=timezone.utc)
+    for name, value in fields.items():
+        setattr(job, name, value)
+    redis_client.set(get_job_key(job.job_id), serialize_job(job))
+    _append_log(redis_client, job.job_id, level, message)
+    logger.info("run_batch_job(%s): %s", job.job_id, status.value)
+    return True
+
+
 @celery_app.task(bind=True, name="tasks.run_batch_job")
 def run_batch_job(self, job_id: str) -> dict:
     """Execute a single batch job end-to-end.
 
     Transitions pending -> running (sets started_at) -> completed (sets
     completed_at + result) or failed (sets completed_at + error_message).
-    Appends a log entry at start and at the terminal transition.
+    A job cancelled before or during the run keeps its ``cancelled`` record.
     """
     redis_client = get_redis_client(database=_REDIS_DATABASE)
     if not redis_client:
         logger.error("run_batch_job(%s): Redis unavailable", job_id)
         return {"status": "error", "reason": "redis_unavailable"}
-
-    job_key = get_job_key(job_id)
-    job_data = redis_client.get(job_key)
-    if not job_data:
-        logger.error("run_batch_job(%s): job not found", job_id)
-        return {"status": "error", "reason": "job_not_found"}
-
-    job = deserialize_job(job_data)
+    job, error = _load_job(redis_client, job_id)
+    if error:
+        return error
     if job.status == BatchJobStatus.cancelled:  # #18751: a cancelled job is never started
         logger.info("run_batch_job(%s): cancelled, not started", job_id)
         return {"status": "cancelled"}
-
-    job.status = BatchJobStatus.running
-    job.started_at = datetime.now(tz=timezone.utc)
-    redis_client.set(job_key, serialize_job(job))
-    _append_log(redis_client, job_id, "info", f"Job {job_id} started (job_type={job.job_type.value})")
-    logger.info("run_batch_job(%s): started (job_type=%s)", job_id, job.job_type.value)
-
+    _start_job(redis_client, job)
     try:
         result = _execute_batch_job(job)
     except Exception as exc:
-        job.status = BatchJobStatus.failed
-        job.completed_at = datetime.now(tz=timezone.utc)
-        job.error_message = str(exc)
-        redis_client.set(job_key, serialize_job(job))
-        _append_log(redis_client, job_id, "error", f"Job {job_id} failed: {exc}")
         logger.error("run_batch_job(%s): failed: %s", job_id, exc, exc_info=True)
+        if not _finish_job(redis_client, job, BatchJobStatus.failed, "error", f"Job {job_id} failed: {exc}",
+                           error_message=str(exc)):
+            return {"status": "cancelled"}
         return {"status": "failed", "error": str(exc)}
-
-    if is_cancelled(redis_client, job_id):  # #18751: cancelled mid-run, keep the cancelled record
-        logger.info("run_batch_job(%s): cancelled while running, result discarded", job_id)
+    if not _finish_job(redis_client, job, BatchJobStatus.completed, "info", f"Job {job_id} completed",
+                       progress=100, result=result):
         return {"status": "cancelled"}
-
-    job.status = BatchJobStatus.completed
-    job.completed_at = datetime.now(tz=timezone.utc)
-    job.progress = 100
-    job.result = result
-    redis_client.set(job_key, serialize_job(job))
-    _append_log(redis_client, job_id, "info", f"Job {job_id} completed")
-    logger.info("run_batch_job(%s): completed", job_id)
     return {"status": "completed", "result": result}
 
 

@@ -103,3 +103,20 @@ def test_executor_keeps_cancelled_when_cancelled_mid_run(monkeypatch):
 
     assert bjt.run_batch_job.run("job-1") == {"status": "cancelled"}
     assert _stored_status(redis, "job-1") == "cancelled"
+
+
+def test_executor_keeps_cancelled_when_cancelled_during_a_failing_run(monkeypatch):
+    import tasks.batch_job_tasks as bjt
+
+    redis = _LogRedis()
+    _seed_job(redis, job_id="job-1", status=BatchJobStatus.pending)
+    monkeypatch.setattr(bjt, "get_redis_client", lambda database: redis)
+
+    def _cancel_then_fail(job):
+        _bj.cancel_job(redis, _bj._deserialize_job(redis.get(_bj._get_job_key("job-1"))))
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(bjt, "_execute_batch_job", _cancel_then_fail)
+
+    assert bjt.run_batch_job.run("job-1") == {"status": "cancelled"}
+    assert _stored_status(redis, "job-1") == "cancelled"  # not overwritten with failed
