@@ -47,7 +47,7 @@ export interface ContractInput {
   apiTs: Record<TableName, string>
   routing: TableRouting
   frozen: FrozenEntry[]
-  /** The committed number of UNRESOLVED call sites: the count may fall, never rise. */
+  /** The committed number of UNRESOLVED call sites: an exact match, so a count that falls must be re-committed too. */
   unresolvedCount: number
   /** The `gen:types` directory per table, named in the stale-api.ts message. */
   genTypesDir: Record<TableName, string>
@@ -130,13 +130,17 @@ function frozenFailures(input: ContractInput, findings: Finding[]): string[] {
 }
 
 function unresolvedFailure(input: ContractInput, unresolved: UnresolvedSite[]): string[] {
-  if (unresolved.length <= input.unresolvedCount) return []
+  const found = unresolved.length
+  const committed = input.unresolvedCount
+  if (found === committed) return []
   const sites = unresolved.map((site) => `  ${site.file}:${site.line}  ${site.text}`).join('\n')
-  return [
-    `UNRESOLVED call sites grew: found ${unresolved.length}, committed ${input.unresolvedCount}. ` +
-      `Make the new call's path statically resolvable (a literal, a same-file const or a base helper). ` +
-      `The count only shrinks; when you resolve a site, lower the committed number.\n${sites}`,
-  ]
+  const message =
+    found > committed
+      ? `UNRESOLVED call sites: found ${found} > committed ${committed}: resolve the new call ` +
+        `(a literal, a same-file const or a base helper) or, if it cannot be resolved, raise UNRESOLVED_COUNT.`
+      : `UNRESOLVED call sites: found ${found} < committed ${committed}: lower UNRESOLVED_COUNT to ${found} ` +
+        `so the drop is locked in and the count cannot climb back silently.`
+  return [`${message}\n${sites}`]
 }
 
 /** Run the guard over one app and report every failure. */

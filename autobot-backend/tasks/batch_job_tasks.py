@@ -48,14 +48,16 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
 from celery_app import celery_app
 from services.batch_job_store import (
+    NOT_CANCELLED_STATUSES,
     SCHEDULES_ALL_KEY,
+    Transition,
     deserialize_job,
     deserialize_schedule,
     get_job_key,
     get_logs_key,
     get_schedule_key,
-    serialize_job,
     serialize_schedule,
+    transition_job,
 )
 
 logger = get_logger(__name__)
@@ -96,51 +98,86 @@ def _append_log(redis_client, job_id: str, level: str, message: str) -> None:
     redis_client.rpush(get_logs_key(job_id), entry.model_dump_json())
 
 
+def _load_job(redis_client, job_id: str):
+    """Return (job, None) or (None, error_result) for a missing record."""
+    job_data = redis_client.get(get_job_key(job_id))
+    if not job_data:
+        logger.error("run_batch_job(%s): job not found", job_id)
+        return None, {"status": "error", "reason": "job_not_found"}
+    return deserialize_job(job_data), None
+
+
+# What run_batch_job returns when a transition did not apply (#18751).
+_NOT_APPLIED_STATUS = {Transition.REFUSED: "cancelled", Transition.MISSING: "job_deleted"}
+
+
+def _not_applied(outcome: Transition) -> dict:
+    """A fresh result dict per call, so a caller mutating it cannot leak into the next task run."""
+    return {"status": _NOT_APPLIED_STATUS[outcome]}
+
+
+def _start_job(redis_client, job: BatchJob) -> Transition:
+    """Transition to running unless cancelled (atomic, #18751); anything but APPLIED means not started."""
+    started_at = datetime.now(tz=timezone.utc)
+    outcome = transition_job(redis_client, job, BatchJobStatus.running, NOT_CANCELLED_STATUSES, started_at=started_at)
+    if outcome is Transition.MISSING:
+        logger.warning("run_batch_job(%s): record deleted, not started", job.job_id)
+        return outcome
+    if outcome is Transition.REFUSED:
+        logger.info("run_batch_job(%s): cancelled, not started", job.job_id)
+        return outcome
+    _append_log(redis_client, job.job_id, "info", f"Job {job.job_id} started (job_type={job.job_type.value})")
+    logger.info("run_batch_job(%s): started (job_type=%s)", job.job_id, job.job_type.value)
+    return outcome
+
+
+def _finish_job(redis_client, job: BatchJob, status: BatchJobStatus, level: str, message: str, **fields) -> Transition:
+    """Write a terminal state unless the job was cancelled; the one guard for every terminal write (#18751).
+
+    Atomic: writes nothing and returns REFUSED when the stored record is ``cancelled``, MISSING when deleted.
+    """
+    completed_at = datetime.now(tz=timezone.utc)
+    outcome = transition_job(redis_client, job, status, NOT_CANCELLED_STATUSES, completed_at=completed_at, **fields)
+    if outcome is not Transition.APPLIED:
+        reason = "record deleted" if outcome is Transition.MISSING else "cancelled while running"
+        logger.info("run_batch_job(%s): %s, %s discarded", job.job_id, reason, status.value)
+        return outcome
+    _append_log(redis_client, job.job_id, level, message)
+    logger.info("run_batch_job(%s): %s", job.job_id, status.value)
+    return outcome
+
+
 @celery_app.task(bind=True, name="tasks.run_batch_job")
 def run_batch_job(self, job_id: str) -> dict:
     """Execute a single batch job end-to-end.
 
     Transitions pending -> running (sets started_at) -> completed (sets
     completed_at + result) or failed (sets completed_at + error_message).
-    Appends a log entry at start and at the terminal transition.
+    A job cancelled before or during the run keeps its ``cancelled`` record.
     """
     redis_client = get_redis_client(database=_REDIS_DATABASE)
     if not redis_client:
         logger.error("run_batch_job(%s): Redis unavailable", job_id)
         return {"status": "error", "reason": "redis_unavailable"}
-
-    job_key = get_job_key(job_id)
-    job_data = redis_client.get(job_key)
-    if not job_data:
-        logger.error("run_batch_job(%s): job not found", job_id)
-        return {"status": "error", "reason": "job_not_found"}
-
-    job = deserialize_job(job_data)
-
-    job.status = BatchJobStatus.running
-    job.started_at = datetime.now(tz=timezone.utc)
-    redis_client.set(job_key, serialize_job(job))
-    _append_log(redis_client, job_id, "info", f"Job {job_id} started (job_type={job.job_type.value})")
-    logger.info("run_batch_job(%s): started (job_type=%s)", job_id, job.job_type.value)
-
+    job, error = _load_job(redis_client, job_id)
+    if error:
+        return error
+    outcome = _start_job(redis_client, job)  # #18751: a cancelled job is never started
+    if outcome is not Transition.APPLIED:
+        return _not_applied(outcome)
     try:
         result = _execute_batch_job(job)
     except Exception as exc:
-        job.status = BatchJobStatus.failed
-        job.completed_at = datetime.now(tz=timezone.utc)
-        job.error_message = str(exc)
-        redis_client.set(job_key, serialize_job(job))
-        _append_log(redis_client, job_id, "error", f"Job {job_id} failed: {exc}")
         logger.error("run_batch_job(%s): failed: %s", job_id, exc, exc_info=True)
+        outcome = _finish_job(redis_client, job, BatchJobStatus.failed, "error", f"Job {job_id} failed: {exc}",
+                              error_message=str(exc))
+        if outcome is not Transition.APPLIED:
+            return _not_applied(outcome)
         return {"status": "failed", "error": str(exc)}
-
-    job.status = BatchJobStatus.completed
-    job.completed_at = datetime.now(tz=timezone.utc)
-    job.progress = 100
-    job.result = result
-    redis_client.set(job_key, serialize_job(job))
-    _append_log(redis_client, job_id, "info", f"Job {job_id} completed")
-    logger.info("run_batch_job(%s): completed", job_id)
+    outcome = _finish_job(redis_client, job, BatchJobStatus.completed, "info", f"Job {job_id} completed",
+                          progress=100, result=result)
+    if outcome is not Transition.APPLIED:
+        return _not_applied(outcome)
     return {"status": "completed", "result": result}
 
 
@@ -153,6 +190,18 @@ def _decode(value) -> str:
     return value.decode("utf-8") if isinstance(value, bytes) else value
 
 
+def _blocking_status(redis_client, schedule_id: str, job_id: str):
+    """The running/cancelled status that blocks dispatching *job_id* (logged), else None (#18751)."""
+    job_data = redis_client.get(get_job_key(job_id))
+    status = deserialize_job(job_data).status if job_data else None
+    if status in (BatchJobStatus.running, BatchJobStatus.cancelled):
+        logger.info(
+            "dispatch_due_batch_schedules: skipping schedule %s - job %s is %s", schedule_id, job_id, status.value
+        )
+        return status
+    return None
+
+
 @celery_app.task(name="tasks.dispatch_due_batch_schedules")
 def dispatch_due_batch_schedules() -> dict:
     """Scan BatchSchedule records and enqueue due ones (#12439).
@@ -163,7 +212,7 @@ def dispatch_due_batch_schedules() -> dict:
     enqueueing (double-fire avoidance — a second tick within the same
     minute, or a retried beat run, then sees ``next_run > now`` and skips),
     then enqueues ``run_batch_job`` unless the referenced job is already
-    ``running`` (skip-if-running for overlaps).
+    ``running`` (skip-if-running for overlaps) or ``cancelled`` (skipped and logged, #18751).
     """
     # #12439: lazy import — mirrors llc/scheduler/routine_scheduler.py's
     # croniter handling. croniter is a hard requirement in requirements.txt,
@@ -178,17 +227,17 @@ def dispatch_due_batch_schedules() -> dict:
         from croniter import CroniterError, croniter
     except ImportError:
         logger.warning("dispatch_due_batch_schedules: croniter not installed — schedule dispatch disabled")
-        return {"dispatched": 0, "skipped_disabled": 0, "skipped_running": 0, "not_due": 0}
+        return {"dispatched": 0, "skipped_disabled": 0, "skipped_running": 0, "skipped_cancelled": 0, "not_due": 0}
 
     redis_client = get_redis_client(database=_REDIS_DATABASE)
     if not redis_client:
         logger.warning("dispatch_due_batch_schedules: Redis unavailable")
-        return {"dispatched": 0, "skipped_disabled": 0, "skipped_running": 0, "not_due": 0}
+        return {"dispatched": 0, "skipped_disabled": 0, "skipped_running": 0, "skipped_cancelled": 0, "not_due": 0}
 
     now = datetime.now(tz=timezone.utc)
     schedule_ids = redis_client.smembers(SCHEDULES_ALL_KEY)
 
-    dispatched = skipped_disabled = skipped_running = not_due = 0
+    dispatched = skipped_disabled = skipped_running = skipped_cancelled = not_due = 0
 
     for raw_id in schedule_ids:
         schedule_id = _decode(raw_id)
@@ -221,31 +270,28 @@ def dispatch_due_batch_schedules() -> dict:
         # concurrent/duplicate tick observes it as no-longer-due.
         redis_client.set(schedule_key, serialize_schedule(schedule))
 
-        job_data = redis_client.get(get_job_key(schedule.job_id))
-        if job_data:
-            job = deserialize_job(job_data)
-            if job.status == BatchJobStatus.running:
-                logger.info(
-                    "dispatch_due_batch_schedules: skipping schedule %s — job %s already running",
-                    schedule_id,
-                    schedule.job_id,
-                )
-                skipped_running += 1
-                continue
+        blocked = _blocking_status(redis_client, schedule_id, schedule.job_id)
+        if blocked:
+            skipped_running += blocked == BatchJobStatus.running
+            skipped_cancelled += blocked == BatchJobStatus.cancelled
+            continue
 
         run_batch_job.delay(schedule.job_id)
         dispatched += 1
 
     logger.info(
-        "dispatch_due_batch_schedules: dispatched=%d skipped_disabled=%d skipped_running=%d not_due=%d",
+        "dispatch_due_batch_schedules: dispatched=%d skipped_disabled=%d skipped_running=%d "
+        "skipped_cancelled=%d not_due=%d",
         dispatched,
         skipped_disabled,
         skipped_running,
+        skipped_cancelled,
         not_due,
     )
     return {
         "dispatched": dispatched,
         "skipped_disabled": skipped_disabled,
         "skipped_running": skipped_running,
+        "skipped_cancelled": skipped_cancelled,
         "not_due": not_due,
     }
