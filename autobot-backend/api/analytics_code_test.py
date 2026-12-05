@@ -113,3 +113,18 @@ def test_status_reports_a_cached_source_count_without_ids_or_content():
         brief = asyncio.run(analytics_mod._get_code_analysis_status())
     assert brief["cached_source_count"] == 2 and "secret" not in str(brief)
     assert "src-a" not in str(brief) and "src-b" not in str(brief)
+
+
+def test_the_production_cache_writer_keeps_each_source_entry_separate():
+    import asyncio
+
+    from api import analytics_controller as controller_mod
+
+    state = {"code_analysis_cache": {}, "last_analysis_time": None}
+    write = controller_mod.AnalyticsController._cache_analysis
+    with patch.object(controller_mod, "analytics_state", state):
+        asyncio.run(write(None, "src-a", {"v": "a1"}))
+        asyncio.run(write(None, "src-b", {"v": "b1"}))
+        asyncio.run(write(None, "src-a", {"v": "a2"}))
+    assert state["code_analysis_cache"] == {"src-a": {"v": "a2"}, "src-b": {"v": "b1"}}
+    assert state["last_analysis_time"] is not None
