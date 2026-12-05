@@ -23,13 +23,13 @@ from typing import Optional
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from autobot_shared.env_utils import env_int
+from autobot_shared.env_utils import env_int, env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.path_validator import validate_path
 from llc.models.attachment import LLCWorkItemAttachment
 from llc.services import attachment_files as files
 from llc.services import attachment_outbox as outbox
-from llc.storage_root import LLC_ATTACHMENT_STAGING_MAX_AGE_SECONDS, llc_local_storage_root
+from llc.storage_root import LLC_ATTACHMENT_STAGING_MAX_AGE_SECONDS, company_confined_path, llc_local_storage_root
 
 from ..exceptions import PublicMessageMixin
 
@@ -38,6 +38,9 @@ logger = get_logger(__name__)
 # Configurable max upload size (bytes). Default 20 MB.
 _DEFAULT_MAX_BYTES = 20 * 1024 * 1024
 LLC_ATTACHMENT_MAX_BYTES = env_int("LLC_ATTACHMENT_MAX_BYTES", _DEFAULT_MAX_BYTES)
+
+# Work-item ids per ``IN (...)`` when recording removals; well under the 32,767 bind-parameter limit (#22587).
+LLC_ATTACHMENT_REMOVAL_ID_BATCH = env_int_clamped("LLC_ATTACHMENT_REMOVAL_ID_BATCH", 10_000, min_v=1, max_v=30_000)
 
 # Text-extractable suffix set (lowercase).
 _TEXT_SUFFIXES = {".txt", ".md", ".py", ".ts", ".js", ".json", ".yaml", ".yml", ".toml", ".csv"}
@@ -93,19 +96,19 @@ def _storage_path(company_id: str, work_item_id: str, attachment_id: str, filena
     # rather than trusted.
     ext = Path(filename).suffix[:_MAX_SUFFIX_LEN]
     root = _resolve_storage_root().resolve()
-    # Confined to the TENANT directory, not the shared root (#17408 review).
+    # Confined to the COMPANY directory, not the shared root (#17408 review).
     # `validate_path(..., allowed_roots=(root,))` was not enough: an extension
     # of fullwidth confusables normalises to `/../../..` and walks back to the
     # root itself, which `is_relative_to(root)` accepts. The file then lands at
     # `<root>/x` instead of `<root>/<company>/<item>/<attachment><ext>` --
-    # outside its tenant's directory while still technically "in the root".
+    # outside its company's directory while still technically "in the root".
     #
     # The test that was supposed to cover this used FIVE confusable groups,
     # which climb ABOVE the root and are refused; the reviewer used three,
     # which stop exactly on it. The assertion passed for the wrong reason and
     # the defect sat one repetition away from it.
-    tenant_dir = (root / safe[0] / safe[1]).resolve()
-    candidate = tenant_dir / f"{safe[2]}{ext}"
+    company_dir = (root / safe[0] / safe[1]).resolve()
+    candidate = company_dir / f"{safe[2]}{ext}"
     # #17300 AC3: containment goes through the house validator rather than a
     # local `is_relative_to`. The property is identical -- `validate_path`
     # resolves both sides and refuses anything not under `root` -- but routing
@@ -114,20 +117,20 @@ def _storage_path(company_id: str, work_item_id: str, attachment_id: str, filena
     # having to re-derive that the UUID parse above makes the segments inert.
     # It raises ValueError on escape, which is the contract this function
     # already documented.
-    dest = validate_path(str(candidate), allowed_roots=(str(tenant_dir),))
+    dest = validate_path(str(candidate), allowed_roots=(str(company_dir),))
     # A direct child, not merely "somewhere under". Depth-1 traversal resolves
-    # to the tenant directory ITSELF, which `allowed_roots` accepts -- a
+    # to the company directory ITSELF, which `allowed_roots` accepts -- a
     # directory is not a file path, and writing to it fails at a later and
     # less obvious point than refusing it here.
     #
-    # This check is the load-bearing one, and `allowed_roots=(tenant_dir,)`
+    # This check is the load-bearing one, and `allowed_roots=(company_dir,)`
     # above is defence in depth rather than an independent guarantee: a
-    # direct child of `tenant_dir` is necessarily inside it, so the narrower
+    # direct child of `company_dir` is necessarily inside it, so the narrower
     # `allowed_roots` cannot refuse anything this does not. Stated because a
     # mutation proves it -- widening `allowed_roots` back to the storage root
     # leaves every test passing. Kept anyway, so that removing either one
     # leaves a containment check standing.
-    if dest.parent != tenant_dir:
+    if dest.parent != company_dir:
         raise ValueError(f"attachment path is not a direct child of its work-item directory: {dest}")
     return dest
 
@@ -329,7 +332,13 @@ class AttachmentService:
             company_id=company_id,
         )
         staged = files.staging_path(_resolve_storage_root(), str(row.id))
-        content = await asyncio.to_thread(_read_local, Path(row.storage_path), staged)
+        try:
+            path = company_confined_path(row.storage_path, row.company_id, _resolve_storage_root())
+        except ValueError as exc:
+            # A row whose stored path leaves its company tree is refused at use time, never read (#17416).
+            logger.warning("refusing attachment %s: stored path is outside its company tree (%s)", row.id, exc)
+            raise AttachmentNotFound(f"Attachment file unavailable: {row.id}") from exc
+        content = await asyncio.to_thread(_read_local, path, staged)
         return row, content
 
     async def get_text(
@@ -371,6 +380,66 @@ class AttachmentService:
         await session.delete(row)
         await session.commit()
         await self._drain_after_delete(session, root, entry_ids)
+
+    async def record_removals_for_work_item(
+        self, session: AsyncSession, *, work_item_id: str, company_id: str
+    ) -> tuple[Path, list[uuid.UUID]]:
+        """Single-item form of :meth:`record_removals_for_work_items` (#20160)."""
+        return await self.record_removals_for_work_items(session, company_id, [uuid.UUID(work_item_id)])
+
+    async def record_removals_for_work_items(
+        self, session: AsyncSession, company_id: str, work_item_ids: list[uuid.UUID]
+    ) -> tuple[Path, list[uuid.UUID]]:
+        """Enqueue a removal for every attachment of the work items the caller is about to delete (#20160).
+
+        Nothing is committed here: the entries commit or roll back with the items' delete, so a
+        cascade-dropped attachment row never leaves its file unowned. Returns the root and entry ids
+        for the post-commit drain.
+        """
+        root = _resolve_storage_root()
+        if not work_item_ids:
+            return root, []
+        root_id = outbox.storage_root_id(root)
+        entry_ids: list[uuid.UUID] = []
+        for start in range(0, len(work_item_ids), LLC_ATTACHMENT_REMOVAL_ID_BATCH):
+            batch = work_item_ids[start : start + LLC_ATTACHMENT_REMOVAL_ID_BATCH]
+            entry_ids.extend(await self._enqueue_batch(session, root, root_id, company_id, batch))
+        return root, entry_ids
+
+    @staticmethod
+    async def _enqueue_batch(
+        session: AsyncSession, root: Path, root_id: str, company_id: str, work_item_ids: list[uuid.UUID]
+    ) -> list[uuid.UUID]:
+        """Enqueue the removals for one batch of work-item ids; returns the new outbox entry ids (#22587)."""
+        result = await session.execute(
+            sa.select(LLCWorkItemAttachment).where(
+                LLCWorkItemAttachment.work_item_id.in_(work_item_ids),
+                LLCWorkItemAttachment.company_id == uuid.UUID(str(company_id)),
+            )
+        )
+        entry_ids: list[uuid.UUID] = []
+        for row in result.scalars().all():
+            staged = files.staging_path(root, str(row.id))
+            has_staged = await asyncio.to_thread(staged.exists)
+            entries = outbox.enqueue_removal(session, row, root_id, staged if has_staged else None)
+            entry_ids.extend(entry.id for entry in entries)
+        return entry_ids
+
+    async def delete_work_item(self, session: AsyncSession, item) -> None:
+        """Delete a work item with its attachments' removals in ONE transaction (#20160).
+
+        The files are unlinked by the existing drain only after the commit succeeded; a failed
+        commit raises before the drain, leaving the files and the outbox rows untouched.
+        """
+        root, entry_ids = await self.record_removals_for_work_items(session, str(item.company_id), [item.id])
+        await session.delete(item)
+        await session.commit()
+        await self.drain_after_work_item_delete(session, root, entry_ids)
+
+    async def drain_after_work_item_delete(self, session: AsyncSession, root: Path, entry_ids: list[uuid.UUID]) -> None:
+        """Best-effort unlink once the item's delete committed; the sweep retries what this misses."""
+        if entry_ids:
+            await self._drain_after_delete(session, root, entry_ids)
 
     @staticmethod
     async def _drain_after_delete(session: AsyncSession, root: Path, entry_ids: list[uuid.UUID]) -> None:
