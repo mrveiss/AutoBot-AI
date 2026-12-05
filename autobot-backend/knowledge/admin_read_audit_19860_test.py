@@ -297,3 +297,55 @@ def test_the_ledger_names_a_fact_in_the_shape_the_store_returns(result, expected
     ledger = AdminReadLedger()
     ledger.record([result])
     assert ledger.fact_ids == [expected]
+
+
+# -- #20384: the scoped search route's admin read goes through the same audited path --------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_scoped_search_route_audits_an_admin_read_and_503s_on_a_failing_store():
+    """#20384: `/knowledge/search/scoped` no longer passes a bare is_admin bool: the read is audited or refused."""
+    from api import knowledge_search_scoped as scoped
+
+    body = scoped.ScopedSearchRequest(query="q")
+    kb = _kb([PRIVATE_OF_B, OWN])
+    with (
+        patch.object(scoped, "get_or_create_knowledge_base", new=AsyncMock(return_value=kb)),
+        patch.object(scoped, "augment_search_request_with_permissions", new=AsyncMock(return_value=None)),
+    ):
+        with _Audit(AsyncMock()) as store:
+            out = await scoped.scoped_search(body, MagicMock(), ADMIN)
+        assert [f["id"] for f in out["results"]] == ["f-b", "f-a"]
+        store.assert_awaited_once()
+        event = store.await_args.args[0]
+        assert event.action == "kb.admin_read" and event.metadata["details"]["surface"] == "kb.scoped_search"
+        assert event.metadata["details"]["fact_ids"] == ["f-b", "f-a"]
+        with _Audit(AsyncMock(side_effect=RuntimeError("db down"))), pytest.raises(HTTPException) as refused:
+            await scoped.scoped_search(body, MagicMock(), ADMIN)
+        assert refused.value.status_code == 503
+        with _Audit(AsyncMock()) as store:
+            out = await scoped.scoped_search(body, MagicMock(), USER)
+        assert [f["id"] for f in out["results"]] == ["f-a"]
+        store.assert_not_awaited()
+
+
+_MCP_ADMIN_READS = {
+    "search": lambda mcp: mcp.mcp_search_knowledge_base(mcp.KnowledgeSearchRequest(query="q", top_k=5), ADMIN),
+    "vector": lambda mcp: mcp.mcp_vector_similarity_search({"query": "q", "threshold": 0.0}, ADMIN),
+    "resource_doc": lambda mcp: mcp.read_kb_resource({"uri": "kb://doc/x"}, ADMIN),
+    "resource_chunk": lambda mcp: mcp.read_kb_resource({"uri": "kb://chunk/x"}, ADMIN),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool", sorted(_MCP_ADMIN_READS))
+async def test_a_knowledge_mcp_admin_read_whose_audit_fails_is_a_503_not_an_error_dict(tool):
+    """#20384: every audited MCP read re-raises the audit refusal instead of returning `success: False`."""
+    from api import knowledge_mcp as mcp
+
+    kb = _kb([PRIVATE_OF_B, OWN])
+    kb.vector_store = object()  # the vector tool only searches when a store is attached
+    with patch.object(mcp, "get_knowledge_base", return_value=kb):
+        with _Audit(AsyncMock(side_effect=RuntimeError("db down"))), pytest.raises(HTTPException) as refused:
+            await _MCP_ADMIN_READS[tool](mcp)
+        assert refused.value.status_code == 503
