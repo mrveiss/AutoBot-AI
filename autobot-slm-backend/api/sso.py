@@ -22,6 +22,7 @@ from autobot_shared.auth.permissions import Permission
 from autobot_shared.env_utils import env_int
 from autobot_shared.http_refusal import fixed_refusal
 from models.database import SlmNodeAuditLog
+from services import slm_vault
 from services.auth import require_permission
 from services.step_up_auth import require_step_up
 from user_management.database import get_slm_db
@@ -107,6 +108,8 @@ async def create_provider(
     try:
         provider = await sso_service.create_provider(provider_data)
         return SSOProviderResponse.model_validate(provider)
+    except slm_vault.SlmVaultError as e:
+        raise slm_vault.refusal_http(e) from e
     except Exception as e:
         logger.error("Failed to create SSO provider: %s", e)
         raise fixed_refusal(status.HTTP_400_BAD_REQUEST) from e
@@ -205,6 +208,8 @@ async def update_provider(
         return SSOProviderResponse.model_validate(provider)
     except SSOProviderNotFoundError as e:
         raise fixed_refusal(status.HTTP_404_NOT_FOUND) from e
+    except slm_vault.SlmVaultError as e:
+        raise slm_vault.refusal_http(e) from e
     except Exception as e:
         logger.error("Failed to update SSO provider: %s", e)
         raise fixed_refusal(status.HTTP_400_BAD_REQUEST) from e
