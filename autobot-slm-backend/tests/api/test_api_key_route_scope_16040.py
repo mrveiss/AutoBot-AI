@@ -228,9 +228,10 @@ def test_an_unreadable_route_shape_refuses_a_keyed_request_with_403_and_audits_i
     """#22136: RouteShapeError on a keyed request is the normal refusal, not a bare 500."""
     from autobot_shared.api_routing.router_routes import RouteShapeError
 
-    with patch(
-        "middleware.api_key_allow_list.accepts_api_key", side_effect=RouteShapeError("matcher gone")
-    ), caplog.at_level("ERROR"):
+    with (
+        patch("middleware.api_key_allow_list.accepts_api_key", side_effect=RouteShapeError("matcher gone")),
+        caplog.at_level("ERROR"),
+    ):
         response = call("GET", "/knowledge", scopes=("admin:*",))
 
     assert response.status_code == 403, response.text
@@ -244,7 +245,9 @@ def test_an_unreadable_route_shape_refuses_a_keyed_request_with_403_and_audits_i
 
 def _nested_included_app() -> fastapi.FastAPI:
     """A key-declaring route and a sibling without, two include levels deep (the deferred shape on fastapi>=0.139)."""
-    declared = fastapi.APIRouter(dependencies=[fastapi.Depends(_auth.require_key_permission(Permission.KNOWLEDGE_READ))])
+    declared = fastapi.APIRouter(
+        dependencies=[fastapi.Depends(_auth.require_key_permission(Permission.KNOWLEDGE_READ))]
+    )
     declared.add_api_route("/read", lambda: None, methods=["GET"])
     plain = fastapi.APIRouter()
     plain.add_api_route("/read", lambda: None, methods=["GET"])
