@@ -14,6 +14,7 @@ from pathlib import Path
 
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger, setup_logging
+from autobot_shared.sqlite_connection import apply_sqlite_pragmas
 from constants.path_constants import PATH
 from constants.threshold_constants import TimingConstants
 from conversation_file_schema_upgrades import apply_schema_upgrades
@@ -118,14 +119,7 @@ class ConversationFilesMigration:
             isolation_level=None,  # Autocommit mode for DDL
         )
 
-        # Enable foreign keys
-        connection.execute("PRAGMA foreign_keys = ON")
-
-        # Performance optimizations
-        connection.execute("PRAGMA journal_mode = WAL")  # Write-Ahead Logging
-        connection.execute("PRAGMA synchronous = NORMAL")  # Balance safety/performance
-        connection.execute("PRAGMA cache_size = -64000")  # 64MB cache
-        connection.execute("PRAGMA temp_store = MEMORY")  # Use memory for temp tables
+        apply_sqlite_pragmas(connection)  # foreign keys + performance pragmas, one canonical set (#22328)
 
         logger.info(f"Connected to database: {self.db_path}")
         return connection
