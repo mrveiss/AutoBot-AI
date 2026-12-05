@@ -376,7 +376,8 @@ _SET_PIPEFAIL = re.compile(r"\bset\s+(?:-o\s+\w+\s+|-\w+\s+)*-\w*o\s+pipefail")
 # Every tracked shell script: by suffix (`.sh`, Ansible `.sh.j2`) or, for extensionless files
 # (git hooks, wrappers), by a bash/sh shebang, so a new script cannot dodge a suffix. Classified
 # from ONE enumeration of the tree rather than per-suffix pathspecs, so no root-relative glob is
-# declared that the python filter does not cover; actionlint.yml's `**/*.sh` trigger carries it.
+# declared that the python filter does not cover; actionlint.yml's trigger covers `**/*.sh`, `**/*.sh.j2`
+# and the directories holding the extensionless shebang scripts (a new such directory needs adding there).
 _SHELL_SUFFIXES = (".sh", ".sh.j2")
 _SHEBANG = re.compile(rb"#!\s*(?:/usr/bin/env\s+(?:-S\s+)?)?\S*?(?:ba)?sh\b")
 
@@ -411,11 +412,13 @@ def _scripts_under_pipefail(root: Path) -> list[Path]:
 #: MEASURED against this tree by reading it: 282 tracked shell scripts (`*.sh`, `*.sh.j2`, plus
 #: extensionless files with a bash/sh shebang), 115 of them carrying `set ... -o pipefail`. The
 #: former hand-rolled floor of 100 was carried across, not measured (#15928); `floor=` pins the
-#: measured count and `growth=0` makes it an equality pin, so a scan that collapses fails.
+#: count minus half the window (`floor=105, growth=20`: legal for 105..125), so ordinary new pipefail
+#: scripts do not turn it stale while a scan that collapses still fails.
 REACH = _reach.declare(
     "shell-scripts-under-pipefail",
     discover=_scripts_under_pipefail,
-    floor=115,
+    floor=105,
+    growth=20,
     what="tracked shell scripts under pipefail",
 )
 

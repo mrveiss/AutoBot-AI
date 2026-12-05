@@ -26,6 +26,11 @@ N_TO_Z: dict[str, tuple[str, str, str]] = {
         "component is seen (#21571); the share of the tree that has those suffixes drifts, so an exact floor "
         "would fail any new file.",
     ),
+    "shell-scripts-under-pipefail": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "pipefail subset of tracked shell scripts; the rest of the class grows at its own rate",
+    ),
     "node-major-literals": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
