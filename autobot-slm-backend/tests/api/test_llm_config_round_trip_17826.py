@@ -9,8 +9,13 @@ display mask: GET masked the key, the settings page PUT the whole config back,
 and the save stored the mask. Each test here GETs the config through a real
 TestClient, makes one unrelated edit, PUTs the GET response back, and asserts
 the stored secret reference is byte-identical and the vault was never written.
-Both storage paths are covered: the unified vault and the inline-encryption
-fallback used while the vault is not configured.
+Both storage shapes are covered: the reference to the SLM vault and the inline
+ciphertext an earlier version stored (a read-only fallback since #22630).
+
+#22630: a key PUT through the route is sealed in the SLM's own vault (the real
+``services/slm_vault.py`` and its envelope over in-memory rows,
+``tests/test_slm_vault_double.py``) and checked by KEY NAME; a second PUT rotates it
+and the consumer, ``retrieve_provider_api_key``, resolves the rotated value.
 
 FastAPI, pydantic and ``llm_secrets.py`` are real, so response serialisation,
 request validation and the merge are exercised end to end. ``api/llm_config.py``
@@ -23,6 +28,7 @@ spec-less mocks, which cannot tell one query from another -- mirroring
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import json
 import sys
@@ -41,7 +47,11 @@ from fastapi.testclient import TestClient  # noqa: E402
 from testkit.fake_async_session import FakeAsyncSession  # noqa: E402
 
 _BACKEND = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(_BACKEND / "tests"))
+from test_slm_vault_double import install as _install_slm_vault  # noqa: E402
+
 _PATH = "/settings/admin/llm"
+_REF_NAME = "llm:provider:openai:api_key"  # pragma: allowlist secret -- the vault entry's name
 _SECRET_FIELDS = ("api_key", "api_key_vault_id", "api_key_ref")
 
 
@@ -163,6 +173,7 @@ def vault() -> SimpleNamespace:
 @pytest.fixture()
 def client_for(monkeypatch, vault):
     _install_stubs(monkeypatch, vault)
+    slm_double = _install_slm_vault(monkeypatch)  # after the stubs, so its error class derives from the stub's
     llm_config = _load(monkeypatch, "_llm_config_under_test_17826", "api/llm_config.py")
 
     def build(db: _Db) -> TestClient:
@@ -175,7 +186,13 @@ def client_for(monkeypatch, vault):
         app.dependency_overrides[_no_db] = _db
         return TestClient(app)
 
+    build.slm = slm_double
     return build
+
+
+@pytest.fixture()
+def slm(client_for):
+    return client_for.slm
 
 
 def _round_trip(client: TestClient) -> tuple[dict, dict]:
@@ -191,8 +208,8 @@ def _round_trip(client: TestClient) -> tuple[dict, dict]:
     return body, put.json()["config"]
 
 
-def test_vault_path_round_trip_leaves_the_stored_reference_untouched(client_for, vault):
-    before = {"name": "openai", "enabled": True, "api_key_vault_id": "4b8f1c2e-0000-4000-8000-000000000001"}
+def test_vault_path_round_trip_leaves_the_stored_reference_untouched(client_for, slm):
+    before = {"name": "openai", "enabled": True}
     before["api_key_ref"] = "llm:provider:openai:api_key"  # pragma: allowlist secret
     db = _Db({"llm_providers": json.dumps([before])})
 
@@ -202,26 +219,26 @@ def test_vault_path_round_trip_leaves_the_stored_reference_untouched(client_for,
     assert {k: after.get(k) for k in _SECRET_FIELDS} == {k: before.get(k) for k in _SECRET_FIELDS}
     assert after["enabled"] is sent["providers"][0]["enabled"], "the unrelated edit must still land"
     assert not set(_SECRET_FIELDS) & set(returned["providers"][0]), "PUT response carries a secret field"
-    vault.create.assert_not_awaited()
-    vault.rotate.assert_not_awaited()
-    vault.read.assert_not_awaited()  # the settings API never resolves a key at all
+    assert slm.names() == [] and slm.audit == []  # the settings API never writes or resolves a key here
 
 
-def test_inline_encryption_path_round_trip_leaves_the_ciphertext_byte_identical(client_for, vault):
-    vault.configured = False
+def test_a_key_stored_by_an_earlier_version_round_trips_byte_identical(client_for, slm):
     before = {"name": "openai", "enabled": True, "api_key": "gAAAAB-opaque-ciphertext"}  # pragma: allowlist secret
     db = _Db({"llm_providers": json.dumps([before])})
 
     _round_trip(client_for(db))
 
     assert db.stored()["openai"]["api_key"] == before["api_key"]
-    vault.create.assert_not_awaited()
-    vault.rotate.assert_not_awaited()
+    assert slm.audit == []
 
 
-def test_a_display_mask_put_back_is_refused_and_nothing_is_written(client_for, vault):
+def test_a_display_mask_put_back_is_refused_and_nothing_is_written(client_for, slm):
     """A tab loaded before #17826 still holds the old masks in its state."""
-    before = {"name": "openai", "enabled": True, "api_key_vault_id": "4b8f1c2e-0000-4000-8000-000000000002"}
+    before = {
+        "name": "openai",
+        "enabled": True,
+        "api_key_ref": _REF_NAME,
+    }  # pragma: allowlist secret
     db = _Db({"llm_providers": json.dumps([before])})
     client = client_for(db)
     body = client.get(_PATH).json()["config"]
@@ -231,55 +248,72 @@ def test_a_display_mask_put_back_is_refused_and_nothing_is_written(client_for, v
 
     assert put.status_code == 422, put.text
     assert db.stored()["openai"] == before
-    vault.create.assert_not_awaited()
-    vault.rotate.assert_not_awaited()
+    assert slm.names() == [] and slm.audit == []
 
 
-def _saved(vault_id: str) -> _Db:
-    return _Db({"llm_providers": json.dumps([{"name": "openai", "enabled": True, "api_key_vault_id": vault_id}])})
+def _saved() -> _Db:
+    return _Db({"llm_providers": json.dumps([{"name": "openai", "enabled": True}])})
 
 
-def test_a_put_carrying_a_new_key_rotates_it_and_does_not_echo_it(client_for, vault):
-    vault_id = "4b8f1c2e-0000-4000-8000-000000000003"
-    db = _saved(vault_id)
-    client = client_for(db)
+def _put_key(client: TestClient, key: str):
     body = client.get(_PATH).json()["config"]
-    body["providers"][0]["api_key"] = "sk-rotated-0001"  # pragma: allowlist secret
+    body["providers"][0]["api_key"] = key
+    return client.put(_PATH, json=body)
 
-    put = client.put(_PATH, json=body)
 
-    assert put.status_code == 200, put.text
-    assert "sk-rotated-0001" not in put.text, "PUT response echoes the submitted key"
-    assert not set(_SECRET_FIELDS) & set(put.json()["config"]["providers"][0])
-    vault.rotate.assert_awaited_once()
-    assert vault.rotate.call_args.args[1] == "sk-rotated-0001"
-    vault.create.assert_not_awaited()
-    assert db.stored()["openai"]["api_key_vault_id"] == vault_id and "api_key" not in db.stored()["openai"]
+def test_a_key_put_through_the_route_is_in_the_slm_vault_and_a_rotation_is_what_the_consumer_resolves(client_for, slm):
+    from user_management.services.llm_secrets import retrieve_provider_api_key
+
+    db = _saved()
+    client = client_for(db)
+
+    first = _put_key(client, "sk-first-0001")  # pragma: allowlist secret
+    assert first.status_code == 200, first.text
+    assert "sk-first-0001" not in first.text, "PUT response echoes the submitted key"
+    assert not set(_SECRET_FIELDS) & set(first.json()["config"]["providers"][0])
+    assert slm.names() == ["llm:provider:openai:api_key"]  # by key name, never by value
+    assert "api_key" not in db.stored()["openai"], "the plaintext key reached the settings row"
+
+    second = _put_key(client, "sk-rotated-0002")  # pragma: allowlist secret
+    assert second.status_code == 200, second.text
+    assert slm.names() == ["llm:provider:openai:api_key"], "a rotation must not create a second entry"
+    resolved = asyncio.run(retrieve_provider_api_key("openai", db.stored()["openai"]))
+    assert resolved == "sk-rotated-0002"  # resolved on use: no restart between the PUT and the read
+
+
+def test_each_vault_write_through_the_route_audits_the_key_name_the_actor_and_the_operation_not_the_value(
+    client_for, slm
+):
+    client = client_for(_saved())
+    _put_key(client, "sk-first-0001")  # pragma: allowlist secret
+    _put_key(client, "sk-rotated-0002")  # pragma: allowlist secret
+
+    events = [(e["resource"], e["actor"], e["operation"]) for e in slm.audit]
+    assert events == [
+        ("llm:provider:openai:api_key", "admin", "set"),
+        ("llm:provider:openai:api_key", "admin", "rotate"),
+    ]
+    assert "sk-first-0001" not in repr(slm.audit) and "sk-rotated-0002" not in repr(slm.audit)
 
 
 @pytest.mark.parametrize("names", [["openai", "openai"], [""]])
-def test_duplicate_or_empty_provider_names_are_refused(client_for, vault, names):
+def test_duplicate_or_empty_provider_names_are_refused(client_for, slm, names):
     """Secrets are matched by name: two providers sharing one would share -- and overwrite -- one secret."""
-    db = _saved("4b8f1c2e-0000-4000-8000-000000000004")
-    client = client_for(db)
+    client = client_for(_saved())
     body = client.get(_PATH).json()["config"]
     body["providers"] = [{"name": n, "api_key": "sk-new-0002"} for n in names]  # pragma: allowlist secret
 
     put = client.put(_PATH, json=body)
 
     assert put.status_code == 422, put.text
-    vault.create.assert_not_awaited()
-    vault.rotate.assert_not_awaited()
+    assert slm.names() == []
 
 
-def test_a_vault_outage_is_a_503_not_a_bare_500(client_for, vault):
-    vault.rotate.side_effect = RuntimeError("vault down")  # the stub's VaultClientError
-    db = _saved("4b8f1c2e-0000-4000-8000-000000000005")
-    client = client_for(db)
-    body = client.get(_PATH).json()["config"]
-    body["providers"][0]["api_key"] = "sk-new-0003"  # pragma: allowlist secret
+def test_a_vault_outage_is_a_503_not_a_bare_500(client_for, slm):
+    slm.audit_fails = True  # the vault refuses a write it cannot audit
+    client = client_for(_saved())
 
-    put = client.put(_PATH, json=body)
+    put = _put_key(client, "sk-new-0003")  # pragma: allowlist secret
 
     assert put.status_code == 503, put.text
-    assert "vault down" not in put.text
+    assert "audit store down" not in put.text
