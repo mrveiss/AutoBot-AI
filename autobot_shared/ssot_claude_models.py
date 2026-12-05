@@ -31,7 +31,7 @@ from autobot_shared.ssot_constants import (
 CLAUDE_OPUS = "claude-opus-5-5"
 CLAUDE_SONNET = "claude-sonnet-5-5"
 CLAUDE_HAIKU = "claude-haiku-5-5"
-CLAUDE_FABLE = "claude-fable-5-1"
+CLAUDE_FABLE = "claude-fable-5-2"
 
 #: Tier alias -> pinned ID. Order is capability order, highest first.
 CLAUDE_TIER_MODELS: dict[str, str] = {
@@ -43,6 +43,19 @@ CLAUDE_TIER_MODELS: dict[str, str] = {
 
 CLAUDE_MODEL_IDS: tuple[str, ...] = tuple(CLAUDE_TIER_MODELS.values())
 
+#: Cloud spellings of the current IDs (#22309), from the provider model list
+#: https://platform.claude.com/docs/en/about-claude/models/overview ("Latest models"). Vertex takes the
+#: API ID unchanged (the page shows no ``@date`` suffix); Bedrock takes the "Amazon Bedrock ID" row, and
+#: Fable is published under the ``global.`` inference profile. The providers and the Vertex price table read
+#: these, never a literal of their own.
+CLAUDE_VERTEX_IDS: dict[str, str] = {model: model for model in CLAUDE_MODEL_IDS}
+CLAUDE_BEDROCK_IDS: dict[str, str] = {
+    CLAUDE_FABLE: f"global.anthropic.{CLAUDE_FABLE}",
+    CLAUDE_OPUS: f"anthropic.{CLAUDE_OPUS}",
+    CLAUDE_SONNET: f"anthropic.{CLAUDE_SONNET}",
+    CLAUDE_HAIKU: f"anthropic.{CLAUDE_HAIKU}",
+}
+
 #: Short chain names that earlier releases keyed fallback chains on (``AUTOBOT_FALLBACK_CHAIN_CLAUDE_OPUS_4``
 #: and friends) -> the pinned ID that replaces each. An update must not drop an operator's configured chain,
 #: so the env loader maps these through ``legacy_claude_model`` and warns. One table, here, and nowhere else.
@@ -51,6 +64,8 @@ LEGACY_CLAUDE_KEYS: dict[str, str] = {
     "claude-sonnet-4": CLAUDE_SONNET,
     "claude-haiku-4": CLAUDE_HAIKU,
     "claude-opus-4-cross": f"{CLAUDE_OPUS}-cross",
+    # A stored Fable 5.1 keeps its context window, thinking and params under the current Fable (#22309).
+    "claude-fable-5-1": CLAUDE_FABLE,
 }
 
 #: Substring -> price-row model for the earlier generations, ahead of the current-tier rows in the cost tracker's
@@ -145,7 +160,13 @@ def current_claude_model(value: str | None) -> str | None:
     legacy = legacy_claude_model(resolved)
     if legacy is not None:
         return legacy
-    match = _LEGACY_ID_RE.match(_normalise_claude_id(resolved))
+    bare = _normalise_claude_id(resolved)
+    legacy = legacy_claude_model(
+        bare
+    )  # dated / cloud spellings of a legacy name (``global.anthropic.claude-fable-5-1``)
+    if legacy is not None:
+        return legacy
+    match = _LEGACY_ID_RE.match(bare)
     if match:
         return CLAUDE_TIER_MODELS[match.group("tier_a") or match.group("tier_b")]
     return resolved
