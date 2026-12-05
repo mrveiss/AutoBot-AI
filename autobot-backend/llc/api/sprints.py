@@ -76,7 +76,7 @@ _autoclose_svc = SprintAutoCloseService(approval_service=_approval_svc)
 
 
 class PortfolioCreate(BaseModel):
-    company_id: uuid.UUID
+    # No company_id: the tenant comes from the route/parent (#18846).
     name: str
     description: Optional[str] = None
 
@@ -102,7 +102,7 @@ class PortfolioResponse(BaseModel):
 
 
 class ProgramCreate(BaseModel):
-    company_id: uuid.UUID
+    # No company_id: the tenant comes from the route/parent (#18846).
     portfolio_id: Optional[uuid.UUID] = None
     name: str
     description: Optional[str] = None
@@ -140,7 +140,7 @@ class CodeSourceSummary(BaseModel):
 
 
 class ProjectCreate(BaseModel):
-    company_id: uuid.UUID
+    # No company_id: the tenant comes from the route/parent (#18846).
     program_id: Optional[uuid.UUID] = None
     goal_id: Optional[uuid.UUID] = None
     name: str
@@ -193,7 +193,7 @@ class ProjectResponse(BaseModel):
 
 
 class SprintCreate(BaseModel):
-    company_id: uuid.UUID
+    # No company_id: the tenant comes from the route/parent (#18846).
     name: str
     goal_description: Optional[str] = None
     start_date: Optional[date] = None
@@ -457,7 +457,7 @@ async def create_program(
     if pf_row is None or str(pf_row.company_id) != str(ctx.org_id):
         raise HTTPException(status_code=404, detail="Portfolio not found")
     program = LLCProgram(
-        # #10261: derive tenant from the validated parent, never trust body.company_id.
+        # #10261: tenant comes from the path or the validated parent row.
         company_id=pf_row.company_id,
         portfolio_id=portfolio_id,
         name=body.name,
@@ -570,7 +570,7 @@ async def create_project(
         raise HTTPException(status_code=404, detail="Program not found")
     await require_member_targets(session, prog.company_id, body.lead_user_id, body.lead_agent_id)
     project = LLCProject(
-        # #10261: derive tenant from the validated parent, never trust body.company_id.
+        # #10261: tenant comes from the path or the validated parent row.
         company_id=prog.company_id,
         program_id=program_id,
         goal_id=body.goal_id,
@@ -827,7 +827,7 @@ async def create_sprint(
     if proj is None or str(proj.company_id) != str(ctx.org_id):
         raise HTTPException(status_code=404, detail="Project not found")
     sprint = LLCSprint(
-        # #10261: derive tenant from the validated parent, never trust body.company_id.
+        # #10261: tenant comes from the path or the validated parent row.
         company_id=proj.company_id,
         project_id=project_id,
         name=body.name,
