@@ -187,7 +187,8 @@ def scan_workflows(directory: Path = WORKFLOW_DIR) -> Tuple[List[ScheduledWorkfl
 
 
 def scheduled_workflows(directory: Path = WORKFLOW_DIR) -> List[ScheduledWorkflowFile]:
-    return scan_workflows(directory)[0]
+    """The watched workflows that declare a cron: the #21592 coverage guard compares exactly these."""
+    return [wf for wf in scan_workflows(directory)[0] if wf.scheduled]
 
 
 # ---- pure: verdict and plan -------------------------------------------------------------
@@ -496,7 +497,7 @@ def handle_workflow(
     if budget is not None and done == ACTION_OPEN:
         budget.left -= 1
     shown = f"would-{done}" if dry_run and done in WRITING_ACTIONS else done
-    note = never_run_note(verdict.state, age)
+    note = never_run_note(verdict.state, age) if wf.scheduled else ""
     if note:
         logger.warning("%s: %s", wf.file, note)
     return Outcome(wf.file, verdict.state, shown, number, note)

@@ -226,7 +226,7 @@ def test_a_refusal_from_the_jobs_call_counts_toward_the_abort_streak() -> None:
 
 def test_a_refusal_from_the_workflow_age_read_counts_toward_the_abort_streak() -> None:
     api = AgeLimitedApi({f"w{i}.yml": [] for i in range(8)})
-    workflows = [mod.ScheduledWorkflowFile(f, f, (PUSH_MAIN,)) for f in api.runs]
+    workflows = [mod.ScheduledWorkflowFile(f, f) for f in api.runs]  # cron workflows: the only ones dated by age
     outcomes, errors = do_sweep(api, workflows=workflows)
     assert outcomes == [] and any(e.startswith("aborted") for e in errors)
 
