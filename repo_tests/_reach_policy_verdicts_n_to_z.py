@@ -239,6 +239,12 @@ N_TO_Z: dict[str, tuple[str, str, str]] = {
     ),
     "response-model-secret-scan": (ABSOLUTE, "SUBSET_DRIFTS", "Backend Python modules, against all tracked Python."),
     "router-auth-coverage": (ABSOLUTE, "NOT_PATHS", "Routers registered in `core_routers.py`, not files."),
+    "schema-packages-manifests": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "The Python manifests dependabot reads, a subset of all tracked files; a new worker's requirements file "
+        "grows it at its own rate, so a share of the whole sinks with nothing wrong.",
+    ),
     "slm-frontend-components": (ABSOLUTE, "SUBSET_DRIFTS", "One frontend's components, against all tracked `.vue`."),
     "slm-node-id-one-home-scan": (
         ABSOLUTE,
@@ -263,12 +269,6 @@ N_TO_Z: dict[str, tuple[str, str, str]] = {
         "A single-digit set the guard exists to keep at zero-or-few.",
     ),
     "sqlalchemy-requirements-files": (ABSOLUTE, "FIXED_INVENTORY", "Single-digit requirements files."),
-    "schema-packages-manifests": (
-        ABSOLUTE,
-        "SUBSET_DRIFTS",
-        "The Python manifests dependabot reads, a subset of all tracked files; a new worker's requirements file "
-        "grows it at its own rate, so a share of the whole sinks with nothing wrong.",
-    ),
     "store-fact-chokepoint": (
         ABSOLUTE,
         "SUBSET_DRIFTS",

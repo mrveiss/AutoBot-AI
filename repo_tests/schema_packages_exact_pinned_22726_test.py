@@ -44,12 +44,16 @@ def test_contrast_floor_and_missing_pins_are_named():
     assert not_exact(good) == []
 
 
+#: Carries its directory so the glob-declaration sweep sees a real tree and the python filter can cover it.
+CONSTRAINTS_GLOB = "constraints/*.txt"
+
+
 def _manifests(root: Path, directory: str) -> list[Path]:
     """The dependency manifests dependabot reads for the `directory` entry."""
     base = root / directory.lstrip("/")
     files = [*base.glob("*requirements*.txt"), *base.glob("requirements*/*.txt"), *base.glob("pyproject.toml")]
     if directory == "/":
-        files += list((root / "constraints").glob("*.txt"))
+        files += list(root.glob(CONSTRAINTS_GLOB))
     return sorted(set(files))
 
 
