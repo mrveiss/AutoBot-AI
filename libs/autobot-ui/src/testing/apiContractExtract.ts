@@ -47,7 +47,6 @@ function keyName(ctx: ResolveCtx, name: TsNode | undefined): string | null {
   return key !== null && !key.includes(PLACEHOLDER) ? key : null
 }
 
-/** The method an options object ends up with: a later spread or `method` overrides an earlier one. */
 /** A `method() {}` / `get method() {}` member: its value is code, so the method is unknown. */
 function isMethodMember(ctx: ResolveCtx, prop: TsNode): boolean {
   const k = ctx.ts.SyntaxKind
@@ -56,6 +55,7 @@ function isMethodMember(ctx: ResolveCtx, prop: TsNode): boolean {
   return key === null || key === 'method'
 }
 
+/** The method an options object ends up with: a later spread or `method` overrides an earlier one. */
 function methodOfProps(ctx: ResolveCtx, props: readonly TsNode[], start: string): string {
   const k = ctx.ts.SyntaxKind
   let method = start

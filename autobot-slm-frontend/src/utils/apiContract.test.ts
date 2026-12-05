@@ -76,7 +76,8 @@ const FROZEN: FrozenEntry[] = [
 ]
 
 /** Call sites whose path cannot be resolved statically (variable or helper-built paths),
- * plus dynamic-family calls (a verb, action or bridge held in a variable: `{p}` over literal siblings). */
+ * plus dynamic-family calls (a verb, action or bridge held in a variable: `{p}` over literal siblings).
+ * 35 includes the two unserved settings calls (useAutobotApi.ts:592/600, #19802) counted as a dynamic family. */
 const UNRESOLVED_COUNT = 35
 
 function only(modules: Record<string, string>, what: string): string {

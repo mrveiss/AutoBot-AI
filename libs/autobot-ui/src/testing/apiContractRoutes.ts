@@ -127,27 +127,14 @@ function isLiteralFamily(siblings: RouteEntry[], i: number): boolean {
 }
 
 /**
- * Siblings of a call with several `{p}`: only its literals bind, every `{p}` is runtime on both
- * sides, so a second variable segment cannot rule a route out (`/api/${resource}/${action}`).
- */
-function looseSiblings(table: RouteTable, call: string[]): RouteEntry[] {
-  return (table.get(call.length) ?? []).filter((entry) =>
-    call.every((segment, j) => segment === PLACEHOLDER || segment === entry.segments[j]),
-  )
-}
-
-/**
- * A dynamic-family call: a `{p}` stands where the table holds two or more literal siblings
+ * A dynamic-family call: some `{p}` stands where the table holds two or more literal siblings
  * (routes equal to the call everywhere else, see `siblingsAt`) and no parameter (a verb, action
- * or bridge held in a variable). A call with several `{p}` is also dynamic when its literals leave
- * two or more routes differing at one of them (`looseSiblings`). No single route can be named for
- * it, so the guard counts it UNRESOLVED instead of failing or freezing it.
+ * or bridge held in a variable). Every other segment must match, so a call with several `{p}` is
+ * dynamic only when ONE hole varies and the rest bind to the same routes; holes that sit on
+ * unrelated routes' parameters stay no-route. No single route can be named for a dynamic family,
+ * so the guard counts it UNRESOLVED instead of failing or freezing it.
  */
 export function isDynamicFamily(table: RouteTable, path: string): boolean {
   const call = splitPath(path)
-  const holes = call.flatMap((segment, i) => (segment === PLACEHOLDER ? [i] : []))
-  if (holes.some((i) => isLiteralFamily(siblingsAt(table, call, i), i))) return true
-  if (holes.length < 2) return false
-  const siblings = looseSiblings(table, call)
-  return holes.some((i) => isLiteralFamily(siblings, i))
+  return call.some((segment, i) => segment === PLACEHOLDER && isLiteralFamily(siblingsAt(table, call, i), i))
 }

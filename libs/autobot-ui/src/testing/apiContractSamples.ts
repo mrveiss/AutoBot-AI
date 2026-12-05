@@ -36,6 +36,9 @@ export const SAMPLE_API_TS = [
   route('/api/sample-rollouts/{rollout_id}', ['get']),
   route('/api/sample-rollouts/plans/{plan_id}', ['get']),
   route('/api/sample-rollouts/waves/{wave_id}', ['get']),
+  route('/api/sample-threads/sessions/{session_id}', ['get']),
+  route('/api/sample-threads/shared/{share_id}/export', ['get']),
+  route('/api/sample-threads/archive/{archive_id}/export', ['get']),
   '}',
   'export type webhooks = Record<string, never>;',
 ].join('\n')
@@ -210,9 +213,9 @@ export const PLANTED_SAMPLES: PlantedSample[] = [
     'A.vue',
   ),
   sample(
-    'two variable segments over literal siblings are counted as unresolved',
-    'api.post(`/api/${resource}/${action}`, {})',
-    'unresolved',
+    'a multi-id call whose holes sit on unrelated routes stays a no-route (no loose siblings)',
+    'api.get(`/api/sample-threads/${a}/${b}/${c}`)',
+    'no-route',
   ),
 ]
 
