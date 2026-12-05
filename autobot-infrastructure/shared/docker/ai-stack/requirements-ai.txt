@@ -17,12 +17,11 @@ sentence-transformers
 
 # Model and Tokenization
 transformers>=5.20.2
-tokenizers>=0.22.2,<0.24  # #10331: transformers caps tokenizers<=0.23.0, so a floor above that is
-                          # unsatisfiable. #10416 (a grouped dependency bump) raised it back to
-                          # >=0.23.1 two days after #10332 fixed it, keeping this comment, and the
-                          # ai-stack + npu-worker installs have failed to resolve ever since.
-                          # scripts/tokenizers_transformers_range_test.py now fails on a floor
-                          # that excludes 0.23.0.
+tokenizers>=0.23.1,<0.24  # #17838: every transformers this file can resolve to (>=5.16.0) declares
+                          # `tokenizers<0.24.0,>=0.23.1` (PyPI requires_dist), so the honest floor is
+                          # 0.23.1. The older `<=0.23.0` cap (#10331) ended with transformers 5.15.1.
+                          # scripts/tokenizers_transformers_range_test.py derives the range from the
+                          # transformers requirement in this file and fails on a floor above its cap.
 #
 # The hold is not caution about majors in general: the only production call is
 # `huggingface_hub.login(token=..., add_to_git_credential=False)` in two
