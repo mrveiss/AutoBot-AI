@@ -24,6 +24,7 @@ from llm_shared.types import LLMType
 from services.llm_service import get_llm_service
 
 from .base_agent import AgentRequest
+from .llm_response_content import extract_response_content
 from .payloads import AgentOutcome, RAGPayload
 from .standardized_agent import ActionHandler, StandardizedAgent
 
@@ -463,48 +464,9 @@ Focus on creating 2-4 reformulated queries that would retrieve different but rel
                 "search_strategy": "Error in extraction",
             }
 
-    def _try_extract_from_message(self, response: Dict) -> str | None:
-        """Try to extract content from message dict (Issue #334 - extracted helper)."""
-        if "message" not in response or not isinstance(response["message"], dict):
-            return None
-        content = response["message"].get("content")
-        return content.strip() if content else None
-
-    def _try_extract_from_choices(self, response: Dict) -> str | None:
-        """Try to extract content from choices list (Issue #334 - extracted helper)."""
-        if "choices" not in response or not isinstance(response["choices"], list):
-            return None
-        if not response["choices"]:
-            return None
-        choice = response["choices"][0]
-        if "message" not in choice or "content" not in choice["message"]:
-            return None
-        return choice["message"]["content"].strip()
-
     def _extract_response_content(self, response: Any) -> str:
-        """Extract text content from LLM response."""
-        try:
-            if isinstance(response, dict):
-                content = self._try_extract_from_message(response)
-                if content:
-                    return content
-                content = self._try_extract_from_choices(response)
-                if content:
-                    return content
-                if "content" in response:
-                    return response["content"].strip()
-
-            if hasattr(response, "content"):
-                return response.content.strip()
-
-            if isinstance(response, str):
-                return response.strip()
-
-            return str(response)
-
-        except Exception as e:
-            logger.error("Error extracting response content: %s", e)
-            return "Error extracting response content"
+        """Extract text content from LLM response (shared extractor, #20186)."""
+        return extract_response_content(response)
 
     async def generate_response(
         self,

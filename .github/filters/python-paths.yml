@@ -93,8 +93,7 @@ python:
   - 'autobot-backend/config/context_windows.yaml'
   - 'docs/developer/CLAUDE_WORKFLOW.md'
   - 'docs/api/USAGE_METERING_API.md'
-  # Read by repo_tests/env_registry_public_defaults_test.py: the generated env doc must carry no private address (#17440).
-  - 'docs/developer/ENV_VARS.md'
+  # retired #19674: 'docs/developer/ENV_VARS.md' (generated at docs build, no longer a committed file)
   # Read by repo_tests/slm_token_vocabulary_test.py: the SLM-only token table is the documented set (#17566).
   - 'docs/developer/DESIGN_SYSTEM.md'
   - 'autobot-infrastructure/shared/config/permission_rules.yaml'
@@ -376,6 +375,9 @@ python:
   # #18060: the constraint-drift tests and several repo_tests read the shared pins; a PR that edits only
   # this file must still run the suite that guards it.
   - 'constraints/shared.txt'
+  # #22726: `schema_packages_exact_pinned_22726_test.py` globs every constraints file as a dependabot manifest; a
+  # new constraints file must run the suite that guards it.
+  - 'constraints/*.txt'
   # #16275: `no_tracked_key_material_test.py` asserts every entry in the
   # detect-secrets baseline carries an audited verdict and that its version
   # matches the hook and the CI install. Without an entry here, a change confined

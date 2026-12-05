@@ -41,7 +41,7 @@ on:
   push:
     # No `paths:` filter, deliberately — see the header. `git ls-files` is what
     # scopes this run, not the diff.
-    branches: [ main, release ]
+    branches: [ main ]
   workflow_dispatch:
 
 concurrency:

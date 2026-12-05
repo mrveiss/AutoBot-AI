@@ -17,6 +17,9 @@ from repo_tests._paths import repo_root
 
 from autobot_shared.category_defaults import CategoryDefaults
 
+# What this guard reads, declared for scoping (#22586): only the frontend trees.
+SUBJECTS = ("frontend",)
+
 MAPPING = repo_root() / "autobot-frontend" / "src" / "models" / "repositories" / "knowledgeFactMapping.ts"
 _DECLARATION = re.compile(r"""^export const DEFAULT_FACT_CATEGORY = (['"])(?P<value>[^'"]+)\1\s*$""", re.MULTILINE)
 

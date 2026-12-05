@@ -48,7 +48,15 @@ def test_an_errored_default_branch_read_fails_closed(tmp_path):
 
 def test_a_docs_only_change_skips_the_comparison_and_neither_hangs_nor_fails(tmp_path):
     """CodeQL never ran (no analysis, no check): the default-branch count stands, with no comparison and no wait."""
-    result = _gate(tmp_path, analyses="[]", alerts="[]", alerts_unscoped="[]", alerts_main=_ONE, checks=_CHECKS_WITHOUT_CODEQL, wait_s=0)
+    result = _gate(
+        tmp_path,
+        analyses="[]",
+        alerts="[]",
+        alerts_unscoped="[]",
+        alerts_main=_ONE,
+        checks=_CHECKS_WITHOUT_CODEQL,
+        wait_s=0,
+    )
     assert result.returncode == 0, result.stderr
     assert "is new against" not in result.stdout
     assert "CodeQL did not run for this ref" in result.stdout

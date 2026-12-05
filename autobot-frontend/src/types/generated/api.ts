@@ -20,7 +20,11 @@ export interface paths {
         post?: never;
         delete?: never;
         options?: never;
-        head?: never;
+        /**
+         * Root Health Check Head
+         * @description HEAD variant for liveness probes — FastAPI strips the body automatically.
+         */
+        head: operations["root_health_check_head"];
         patch?: never;
         trace?: never;
     };
@@ -541,7 +545,7 @@ export interface paths {
          * @description Get audit trail for a specific user
          *
          *     Requires admin permission. Returns all audit entries for the specified
-         *     user within the requested time period.
+         *     user within the requested time period; ``user_id`` is an id or a username (``_actor_filter``).
          */
         get: operations["get_user_audit_trail_api_audit_user__user_id__get"];
         put?: never;
@@ -5137,6 +5141,9 @@ export interface paths {
          *
          *     Issue #744: Requires admin authentication.
          *     Issue #5248: response typed as Pydantic model so OpenAPI captures schema.
+         *     Issue #17530: ``size_metrics`` sizes are the content field's byte length (``HSTRLEN``), read without the
+         *     content text; they were character counts of the full content before. ``degraded`` is true when the fact store
+         *     could not be read, so empty breakdowns are not mistaken for an empty KB.
          */
         get: operations["get_detailed_stats_api_knowledge_base_detailed_stats_get"];
         put?: never;
@@ -41771,7 +41778,7 @@ export interface paths {
         put?: never;
         /**
          * Clear Cache Type
-         * @description Clear specific backend cache type.
+         * @description Clear one backend cache type through its canonical cache; the response says what was cleared (#19801).
          */
         post: operations["clear_cache_type_api_cache_clear__cache_type__post"];
         delete?: never;
@@ -41815,7 +41822,9 @@ export interface paths {
         put?: never;
         /**
          * Warmup Caches
-         * @description Warm up commonly used caches.
+         * @description Admin-only: warm the caches that have a real strategy (the ones ``POST /cache/warm`` warms).
+         *
+         *     Each entry reports whether that cache was actually populated; nothing is simulated (#19801).
          */
         post: operations["warmup_caches_api_cache_warmup_post"];
         delete?: never;
@@ -61591,6 +61600,9 @@ export interface components {
          *     an open string: operation rows say success/denied/failed/error/attempted, identity
          *     rows add verified/backup-code and more. It is never narrowed to a Literal, which
          *     would turn one off-vocabulary row into a 500 for the whole query.
+         *
+         *     ``user_id`` is the stored actor (a user id, ``service:<caller>`` or ``system``); ``user_name`` is that user's
+         *     display name resolved at read time, absent when the actor is not a user row (#22338).
          */
         AuditEntryResponse: {
             /** Id */
@@ -61605,6 +61617,8 @@ export interface components {
             result: string;
             /** User Id */
             user_id?: string | null;
+            /** User Name */
+            user_name?: string | null;
             /** Ip Address */
             ip_address?: string | null;
             /** Session Id */
@@ -62684,7 +62698,10 @@ export interface components {
         };
         /** Body_agent_upload_attachment_api_llc_agent_attachments_post */
         Body_agent_upload_attachment_api_llc_agent_attachments_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         } & {
             [key: string]: unknown;
@@ -62750,6 +62767,7 @@ export interface components {
         Body_install_plugin_zip_api_plugins_install_upload_post: {
             /**
              * File
+             * Format: binary
              * @description Plugin ZIP archive
              */
             file: string;
@@ -62758,14 +62776,20 @@ export interface components {
         };
         /** Body_install_theme_api_themes_post */
         Body_install_theme_api_themes_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         } & {
             [key: string]: unknown;
         };
         /** Body_process_audio_api_multimodal_process_audio_post */
         Body_process_audio_api_multimodal_process_audio_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /**
              * Intent
@@ -62777,7 +62801,10 @@ export interface components {
         };
         /** Body_process_image_api_multimodal_process_image_post */
         Body_process_image_api_multimodal_process_image_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /**
              * Intent
@@ -62851,14 +62878,20 @@ export interface components {
         };
         /** Body_upload_attachment_api_llc_work_items__work_item_id__attachments_post */
         Body_upload_attachment_api_llc_work_items__work_item_id__attachments_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         } & {
             [key: string]: unknown;
         };
         /** Body_upload_conversation_file_api_conversation_files_conversation__session_id__upload_post */
         Body_upload_conversation_file_api_conversation_files_conversation__session_id__upload_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /** Description */
             description?: string | null;
@@ -62867,7 +62900,10 @@ export interface components {
         };
         /** Body_upload_file_api_files_upload_post */
         Body_upload_file_api_files_upload_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /**
              * Path
@@ -62884,7 +62920,10 @@ export interface components {
         };
         /** Body_upload_file_to_chat_api_chat_knowledge_files_upload__chat_id__post */
         Body_upload_file_to_chat_api_chat_knowledge_files_upload__chat_id__post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /**
              * Association Type
@@ -62896,7 +62935,10 @@ export interface components {
         };
         /** Body_upload_recording_api_transcriber_projects__project_id__recordings_post */
         Body_upload_recording_api_transcriber_projects__project_id__recordings_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         } & {
             [key: string]: unknown;
@@ -62905,7 +62947,10 @@ export interface components {
         Body_voice_clone_api_api_voice_clone_voice_post: {
             /** Text */
             text: string;
-            /** Reference Audio */
+            /**
+             * Reference Audio
+             * Format: binary
+             */
             reference_audio: string;
         } & {
             [key: string]: unknown;
@@ -62914,7 +62959,10 @@ export interface components {
         Body_voice_create_api_api_voice_voices_create_post: {
             /** Name */
             name: string;
-            /** Audio */
+            /**
+             * Audio
+             * Format: binary
+             */
             audio: string;
         } & {
             [key: string]: unknown;
@@ -62970,7 +63018,10 @@ export interface components {
         };
         /** Body_voice_transcribe_api_api_voice_transcribe_post */
         Body_voice_transcribe_api_api_voice_transcribe_post: {
-            /** Audio */
+            /**
+             * Audio
+             * Format: binary
+             */
             audio: string;
             /**
              * Language
@@ -64589,6 +64640,10 @@ export interface components {
             message: string;
             /** Cache Type */
             cache_type: string;
+            /** Cleared */
+            cleared: {
+                [key: string]: number;
+            };
         } & {
             [key: string]: unknown;
         };
@@ -75082,6 +75137,12 @@ export interface components {
             rag_available: boolean;
             /** Message */
             message?: string | null;
+            /**
+             * Degraded
+             * @description True when the fact store could not be read; breakdowns are then empty, not zero
+             * @default false
+             */
+            degraded: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -82866,6 +82927,12 @@ export interface components {
              * @default 0
              */
             total: number;
+            /**
+             * Degraded
+             * @description True when the fact store could not be read; counts are then unknown, not zero
+             * @default false
+             */
+            degraded: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -83362,7 +83429,9 @@ export interface components {
          * KnowledgeEntriesResponse
          * @description Shape of ``GET /api/knowledge_base/entries``.
          *
-         *     Cursor-paginated list. ``next_cursor`` is a stringified integer;
+         *     Cursor-paginated list. A page returns every fact the underlying SCAN step
+         *     yielded, so it may exceed ``limit`` (``limit`` is the SCAN count hint);
+         *     ``next_cursor`` is a stringified integer;
          *     ``has_more`` flips to False when the SCAN cursor wraps to 0.
          *     Error branches populate ``error`` instead of raising.
          */
@@ -83394,10 +83463,13 @@ export interface components {
         /**
          * KnowledgeEntry
          * @description Single row inside ``KnowledgeEntriesResponse.entries``.
+         *
+         *     Mirrors ``api.knowledge._format_knowledge_entry`` exactly: ``id`` is the
+         *     server identity (the Redis hash field), there is no ``key`` (#17530).
          */
         KnowledgeEntry: {
-            /** Key */
-            key: string;
+            /** Id */
+            id: string;
             /**
              * Title
              * @default Untitled
@@ -83409,13 +83481,18 @@ export interface components {
              */
             content: string;
             /**
+             * Source
+             * @default unknown
+             */
+            source: string;
+            /**
              * Category
-             * @default
+             * @default general
              */
             category: string;
             /**
              * Type
-             * @default unknown
+             * @default document
              */
             type: string;
             /** Created At */
@@ -108870,6 +108947,8 @@ export interface components {
             filter_adult_content: boolean;
             /** Anonymize Requests */
             anonymize_requests: boolean;
+            /** Third Party Fast Paths Enabled */
+            third_party_fast_paths_enabled: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -108917,6 +108996,8 @@ export interface components {
             filter_adult_content?: boolean | null;
             /** Anonymize Requests */
             anonymize_requests?: boolean | null;
+            /** Third Party Fast Paths Enabled */
+            third_party_fast_paths_enabled?: boolean | null;
         } & {
             [key: string]: unknown;
         };
@@ -110264,6 +110345,26 @@ export interface operations {
             };
         };
     };
+    root_health_check_head: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
     ai_stack_health_api_health_ai_stack_get: {
         parameters: {
             query?: never;
@@ -110855,7 +110956,7 @@ export interface operations {
                 end_time?: string | null;
                 /** @description Operation filter */
                 operation?: string | null;
-                /** @description User filter */
+                /** @description User filter: a user id, a username or service:<caller> */
                 user_id?: string | null;
                 /** @description Session filter */
                 session_id?: string | null;

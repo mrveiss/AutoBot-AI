@@ -20,6 +20,7 @@ from api.cache_redis_databases import (
     redis_databases,
     save_config,
 )
+from api.cache_type_clear import backend_caches_status, clear_message, clear_type_and_audit
 from api.schemas_system import (
     CacheClearAllResponse,
     CacheClearTypeResponse,
@@ -75,10 +76,7 @@ async def get_cache_stats():
     stats = {
         "redis_databases": {},
         "total_redis_keys": 0,
-        "backend_caches": {
-            "config_cache_active": True,
-            "llm_cache_active": False,
-        },
+        "backend_caches": backend_caches_status(),
     }
 
     total_keys = 0
@@ -139,27 +137,19 @@ async def clear_redis_cache(
     operation="clear_cache_type",
     error_code_prefix="CACHE_MANAGEMENT",
 )
-async def clear_cache_type(cache_type: str):
-    """Clear specific backend cache type."""
-    if cache_type == "llm":
-        logger.info("LLM cache clearing requested - not implemented yet")
-        return {
-            "status": "success",
-            "message": "LLM cache clearing not implemented yet",
-            "cache_type": cache_type,
-        }
-    elif cache_type == "knowledge":
-        logger.info("Knowledge base cache clearing requested")
-        return {
-            "status": "success",
-            "message": "Knowledge base cache cleared",
-            "cache_type": cache_type,
-        }
-    else:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Unknown cache type '{cache_type}'. Available: llm, knowledge",
-        )
+async def clear_cache_type(
+    cache_type: str,
+    admin_check: bool = Depends(check_admin_permission),
+    current_user: dict = Depends(get_current_user),
+):
+    """Clear one backend cache type through its canonical cache; the response says what was cleared (#19801)."""
+    cleared = await clear_type_and_audit(cache_type, current_user.get("username", "unknown"))
+    return {
+        "status": "success",
+        "message": clear_message(cache_type),
+        "cache_type": cache_type,
+        "cleared": cleared,
+    }
 
 
 @router.post("/config", response_model=CacheConfigResponse)
@@ -211,26 +201,30 @@ async def get_cache_config():
     return {"status": "success", "config": default_config, "source": "default"}
 
 
+_WARMUP_TYPES = ("templates", "system_status", "project_status")
+
+
 @router.post("/warmup", response_model=CacheWarmupResponse)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="warmup_caches",
     error_code_prefix="CACHE_MANAGEMENT",
 )
-async def warmup_caches():
-    """Warm up commonly used caches."""
-    logger.info("Cache warmup requested")
-    warmed_caches = [
-        {
-            "cache_type": "settings",
-            "status": "simulated",
-            "message": "Settings cache warmup simulated",
-        }
-    ]
+async def warmup_caches(admin_check: bool = Depends(check_admin_permission)):
+    """Admin-only: warm the caches that have a real strategy (the ones ``POST /cache/warm`` warms).
+
+    Each entry reports whether that cache was actually populated; nothing is simulated (#19801).
+    """
+    outcomes = await asyncio.gather(*[_warm_data_type(dt) for dt in _WARMUP_TYPES])
+    warmed = [{"cache_type": dt, "status": "warmed" if ok else "failed"} for dt, ok in zip(_WARMUP_TYPES, outcomes)]
+    failed = [w["cache_type"] for w in warmed if w["status"] == "failed"]
+    if len(failed) == len(warmed):
+        raise HTTPException(status_code=503, detail=f"Cache warmup failed for: {', '.join(failed)}")
+    status = "partial" if failed else "success"
     return {
-        "status": "success",
-        "message": "Cache warmup completed",
-        "warmed_caches": warmed_caches,
+        "status": status,
+        "message": f"Warmed {len(warmed) - len(failed)} of {len(warmed)} caches",
+        "warmed_caches": warmed,
     }
 
 
@@ -399,39 +393,24 @@ async def clear_all_cache(
 
 
 async def _warm_templates_cache() -> bool:
-    """Warm cache for workflow templates (Issue #372 - uses model methods)."""
+    """Warm cache for workflow templates (Issue #372); False when any write fails (#19801)."""
     from workflow_templates import workflow_template_manager
 
     templates = workflow_template_manager.list_templates()
-    # Issue #372: Use model method to reduce feature envy
     template_data = [t.to_summary_dict() for t in templates]
-
-    # Cache templates list
-    await advanced_cache.set(
-        "templates",
-        "list:all",
-        {"success": True, "templates": template_data, "total": len(template_data)},
-    )
-
-    # Issue #614: Fix N+1 pattern - batch cache individual template details
-    # First, collect all template details synchronously (CPU-bound)
-    cache_tasks = []
+    summary = {"success": True, "templates": template_data, "total": len(template_data)}
+    writes = [advanced_cache.set("templates", "list:all", summary)]
+    # Issue #614: batch the per-template detail writes instead of one await each
     for template in templates:
         template_detail = workflow_template_manager.get_template(template.id)
         if template_detail:
-            # Issue #372: Use model method to reduce feature envy
-            cache_tasks.append(
-                advanced_cache.set(
-                    "templates",
-                    f"detail:{template.id}",
-                    {"success": True, "template": template_detail.to_detail_dict()},
-                )
-            )
-
-    # Execute all cache writes in parallel
-    if cache_tasks:
-        await asyncio.gather(*cache_tasks, return_exceptions=True)
-
+            payload = {"success": True, "template": template_detail.to_detail_dict()}
+            writes.append(advanced_cache.set("templates", f"detail:{template.id}", payload))
+    results = await asyncio.gather(*writes, return_exceptions=True)
+    failed = sum(1 for r in results if r is not True)
+    if failed:
+        logger.error("Templates cache warmup: %s of %s writes failed", failed, len(results))
+        return False
     logger.info("Warmed cache for %s templates", len(templates))
     return True
 
@@ -446,13 +425,13 @@ async def _warm_system_status_cache() -> bool:
             ConnectionTester.get_fast_health_status(),
             ConnectionTester.get_comprehensive_health_status(),
         )
-
-        # Cache both results in parallel
-        await asyncio.gather(
+        written = await asyncio.gather(
             advanced_cache.set("health_checks", "health:fast", fast_status),
             advanced_cache.set("health_checks", "health:detailed", detailed_status),
         )
-
+        if not all(written):
+            logger.error("System status cache warmup: a cache write failed")
+            return False
         logger.info("Warmed cache for system health status")
         return True
     except Exception as e:
@@ -466,13 +445,12 @@ async def _warm_project_status_cache() -> bool:
 
     try:
         manager = get_project_state_manager()
-
-        fast_status = manager.get_project_status(use_cache=True)
-        await advanced_cache.set("project_status", "status:fast", fast_status)
-
-        detailed_status = manager.get_project_status(use_cache=False)
-        await advanced_cache.set("project_status", "status:detailed", detailed_status)
-
+        fast_ok = await advanced_cache.set("project_status", "status:fast", manager.get_project_status(use_cache=True))
+        detail = manager.get_project_status(use_cache=False)
+        detailed_ok = await advanced_cache.set("project_status", "status:detailed", detail)
+        if not (fast_ok and detailed_ok):
+            logger.error("Project status cache warmup: a cache write failed")
+            return False
         logger.info("Warmed cache for project status")
         return True
     except Exception as e:
