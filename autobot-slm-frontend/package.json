@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "gen:locales": "${AUTOBOT_PYTHON:-python3} ../scripts/lift_locale_translations.py --repo-root .. --app autobot-slm-frontend/src/locales",
+    "predev": "npm run gen:locales",
+    "gen:locales": "sh scripts/gen-locales.sh",
     "prebuild": "npm run gen:locales",
     "prebuild:slm": "npm run gen:locales",
     "prebuild:check": "npm run gen:locales",
@@ -26,7 +27,9 @@
     "verify:types": "git diff --exit-code src/types/generated/api.ts",
     "test": "vitest",
     "test:unit": "vitest run",
+    "prestorybook": "npm run gen:locales",
     "storybook": "VITE_API_URL=/slm storybook dev -p 6007",
+    "prebuild-storybook": "npm run gen:locales",
     "build-storybook": "VITE_API_URL=/slm storybook build",
     "check:locales": "python3 ../autobot-frontend/scripts/check-locale-completeness.py --locales src/locales"
   },

@@ -18,9 +18,15 @@ in either test module at all.
 
 from __future__ import annotations
 
+import fcntl
+import hashlib
 import importlib
+import importlib.util
+import tempfile
+from pathlib import Path
 
 import pytest
+from repo_tests._paths import repo_root
 
 from autobot_shared.api_routing import router_prefixes as routing
 
@@ -180,3 +186,39 @@ def route_request_bodies() -> dict[tuple[str, str], tuple[str, frozenset[str] | 
 
     assert bodies, "the oracle found no route with a request body at all; every assertion below would pass vacuously"
     return bodies
+
+
+_SLM_LOCALES = Path("autobot-slm-frontend") / "src" / "locales"
+
+
+def _lift_main():
+    """`scripts/lift_locale_translations.py`'s `main`, loaded by path (it is a script, not a package)."""
+    script = repo_root() / "scripts" / "lift_locale_translations.py"
+    spec = importlib.util.spec_from_file_location("lift_locale_translations", script)
+    assert spec is not None and spec.loader is not None
+    lift = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lift)
+    return lift.main
+
+
+@pytest.fixture(scope="session", autouse=True)
+def generated_slm_locales() -> None:
+    """Generate the ten untracked SLM locales ONCE per session, before any test reads them (#22744).
+
+    Under pytest-xdist (`-n auto --dist loadscope`, ci.yml) every worker runs its own session fixture, so
+    generation is serialised on an advisory lock and a worker that finds the files already current (`--check`
+    passes) writes nothing. A reader therefore never sees a file mid-write: it only runs after its own
+    fixture has returned, and the only writer holds the lock until it has finished.
+    """
+    root = repo_root()
+    args = ["--app", str(_SLM_LOCALES), "--repo-root", str(root)]
+    tag = hashlib.sha256(str(root).encode("utf-8")).hexdigest()[:16]
+    lock_path = Path(tempfile.gettempdir()) / f"autobot-slm-locales-{tag}.lock"
+    main = _lift_main()
+    with open(lock_path, "w", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            if main([*args, "--check"]) != 0:
+                assert main(args) == 0, "scripts/lift_locale_translations.py failed to build the SLM locales"
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)

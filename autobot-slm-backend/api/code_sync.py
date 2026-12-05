@@ -126,6 +126,7 @@ from services.schedule_executor import get_schedule_target_nodes
 from services.single_flight_cache import SingleFlightCache
 from services.slm_frontend_build import build_slm_frontend as _build_slm_frontend
 from services.slm_frontend_build import write_slm_deployed_commit_marker as _write_slm_deployed_commit_marker
+from services.slm_locale_inputs import sync_slm_locale_inputs
 from services.ssh_utils import _ssh_key_usable, ssh_remote_path
 from services.sync_orchestrator import get_sync_orchestrator
 from services.sync_restart import record_backend_start
@@ -1074,11 +1075,7 @@ async def resolve_drift(
     # constructs `{source_path}/{component}/` so pass the parent.
     source_root = str(Path(source_dir).parent)
 
-    excludes_map = {comp: excl for comp, excl in _SLM_COMPONENTS}
-    excludes = excludes_map.get(
-        request.component,
-        [],  # artifacts excluded universally at the rsync chokepoint (#11459)
-    )
+    excludes = dict(_SLM_COMPONENTS).get(request.component, [])  # universal excludes at the rsync chokepoint (#11459)
 
     logger.info(
         "drift resolve: rsync source=%s/%s deployed=%s",
@@ -3007,7 +3004,7 @@ async def _sync_slm_from_code_source(node_id: str, job_id: str) -> None:
             return
         logger.info("SLM self-sync: pulling from %s@%s:%s", source_user, source_ip, repo_path)
 
-    # --- Phase 2: rsync components ---
+    # --- Phase 2: rsync components, then the locale generator's inputs (#22744) ---
     all_ok = True
     for component, excludes in _SLM_COMPONENTS:
         if is_local_source:
@@ -3017,6 +3014,7 @@ async def _sync_slm_from_code_source(node_id: str, job_id: str) -> None:
         if not ok:
             logger.error("SLM self-sync component %s failed: %s", component, msg)
             all_ok = False
+    all_ok &= await sync_slm_locale_inputs(repo_path, source_user, source_ip, None if is_local_source else ssh_key)
 
     if not all_ok:
         logger.error("SLM self-sync had failures; services NOT restarted")

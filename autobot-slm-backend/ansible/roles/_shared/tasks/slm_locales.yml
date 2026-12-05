@@ -37,6 +37,29 @@
   become: true
   tags: ['slm', 'frontend', 'slm-frontend']
 
+- name: "{{ slm_frontend_publish_label }} | Locales: autobot_shared (the generator imports it) must be installed (#22744)"
+  ansible.builtin.stat:
+    path: "{{ _slm_locales_root }}/autobot_shared/__init__.py"
+  register: _slm_locales_shared_stat
+  tags: ['slm', 'frontend', 'slm-frontend']
+
+- name: "{{ slm_frontend_publish_label }} | Locales: fail if autobot_shared is missing at the install base (#22744)"
+  ansible.builtin.fail:
+    msg: >-
+      Cannot generate the SLM locales: {{ _slm_locales_root }}/autobot_shared/__init__.py does not exist.
+      scripts/lift_locale_translations.py imports autobot_shared.locale_tree; sync autobot_shared first.
+  when: not _slm_locales_shared_stat.stat.exists
+  tags: ['slm', 'frontend', 'slm-frontend']
+
+- name: "{{ slm_frontend_publish_label }} | Locales: the publish user must own src/locales to write into it (#22744)"
+  ansible.builtin.file:
+    path: "{{ slm_frontend_publish_dir }}/src/locales"
+    state: directory
+    owner: "{{ slm_frontend_publish_user }}"
+    recurse: true
+  become: true
+  tags: ['slm', 'frontend', 'slm-frontend']
+
 - name: "{{ slm_frontend_publish_label }} | Locales: generate the non-English SLM locales (#22744)"
   ansible.builtin.command:
     cmd: >-
