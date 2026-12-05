@@ -11,8 +11,10 @@ from pathlib import Path
 
 import yaml
 from repo_tests._paths import repo_root
+from repo_tests._reach import declare
 
 SCHEMA_PACKAGES = ("fastapi", "pydantic", "pydantic-core", "python-multipart", "starlette")
+PYTHON_ECOSYSTEMS = ("pip", "uv", "poetry")
 _LINE = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*(===|==|>=|<=|~=|!=|>|<)\s*([^\s,#;]+)")
 
 
@@ -42,21 +44,42 @@ def test_contrast_floor_and_missing_pins_are_named():
     assert not_exact(good) == []
 
 
-def _lists_schema_package(root: Path, directory: str) -> bool:
-    """True when a manifest in the dependabot `directory` names one of the five packages."""
+def _manifests(root: Path, directory: str) -> list[Path]:
+    """The dependency manifests dependabot reads for the `directory` entry."""
     base = root / directory.lstrip("/")
     files = [*base.glob("*requirements*.txt"), *base.glob("requirements*/*.txt"), *base.glob("pyproject.toml")]
     if directory == "/":
         files += list((root / "constraints").glob("*.txt"))
-    for f in files:
+    return sorted(set(files))
+
+
+def _python_manifests(root: Path) -> list[Path]:
+    """Every manifest of every Python dependabot entry; empty on a tree with no config."""
+    config_path = root / ".github/dependabot.yml"
+    if not config_path.is_file():
+        return []
+    config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    entries = [e for e in config["updates"] if e["package-ecosystem"] in PYTHON_ECOSYSTEMS]
+    return sorted({f for e in entries for f in _manifests(root, e["directory"])})
+
+
+REACH = declare(
+    "schema-packages-manifests",
+    discover=_python_manifests,
+    floor=37,
+    growth=4,  # ~10%: a new worker's requirements file must not turn an unrelated PR red
+    what="Python dependency manifests dependabot reads",
+)
+
+
+def _lists_schema_package(root: Path, directory: str) -> bool:
+    """True when a manifest in the dependabot `directory` names one of the five packages."""
+    for f in _manifests(root, directory):
         for line in f.read_text(encoding="utf-8").splitlines():
             m = re.match(r"\s*[\"']?([A-Za-z0-9._-]+)", line)
             if m and _norm(m.group(1)) in SCHEMA_PACKAGES:
                 return True
     return False
-
-
-PYTHON_ECOSYSTEMS = ("pip", "uv", "poetry")
 
 
 def misplaced_groups(config: dict, lists_packages) -> list[str]:
@@ -83,6 +106,7 @@ def misplaced_outside_python(config: dict) -> list[str]:
 def test_dependabot_python_entries_group_schema_packages_ahead_of_catch_all():
     root = repo_root()
     config = yaml.safe_load((root / ".github/dependabot.yml").read_text(encoding="utf-8"))
+    REACH.completed(REACH.examined(root))
     assert misplaced_groups(config, lambda d: _lists_schema_package(root, d)) == []
     assert misplaced_outside_python(config) == [], "a schema-types group outside a Python entry does nothing (#22726)"
 
