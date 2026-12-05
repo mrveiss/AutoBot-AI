@@ -49,3 +49,40 @@ describe('company-root redirect', () => {
     expect(router.currentRoute.value.query.welcome).toBe('plan')
   })
 })
+
+describe('PlannerGateList coded blockers (#20396)', () => {
+  const gate = (code: string) =>
+    ({
+      status: 'measured',
+      next_status: 'labeled',
+      missing: [
+        { gate: 'G3', step: 's1', message: 'ENGLISH FALLBACK', code, params: { step_key: 's1' } },
+      ],
+    }) as never
+
+  function renderGate(code: string, locale: 'en' | 'de' = 'en') {
+    const i18n = createI18n({ legacy: false, locale, fallbackLocale: 'en', messages: { en, de } })
+    return mount(PlannerGateList, {
+      props: { status: 'measured', gate: gate(code) },
+      global: { plugins: [i18n] },
+    })
+  }
+
+  it('renders the code translated with its params, from the active locale catalogue', () => {
+    expect(
+      renderGate('g3_no_current_sub_step').find('[data-testid="gate-G3-missing"]').text(),
+    ).toBe('Step "s1" has no current sub-step')
+    const other = renderGate('g3_no_current_sub_step', 'de')
+      .find('[data-testid="gate-G3-missing"]')
+      .text()
+    expect(other).toBe(
+      de.llc.workflowPlanner.gate.blockers.g3_no_current_sub_step.replace('{step_key}', 's1'),
+    )
+  })
+
+  it('shows the English message when the code has no key in this build', () => {
+    expect(renderGate('g3_from_the_future').find('[data-testid="gate-G3-missing"]').text()).toBe(
+      'ENGLISH FALLBACK',
+    )
+  })
+})

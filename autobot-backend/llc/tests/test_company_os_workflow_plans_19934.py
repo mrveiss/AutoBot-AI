@@ -295,9 +295,9 @@ async def test_gate_fails_a_planted_missing_handoff_negative_control(ctx):
     _, _, factory = ctx
     async with factory() as s:
         plan = plan_store.read_plan(await plan_store.load_row(s, COMPANY_A, "intake"))
-    assert not [m for m in evaluate_plan_gate(plan).missing if "handoffs mismatch" in m.message]
+    assert not [m for m in evaluate_plan_gate(plan).missing if m.code == "g1_handoffs_mismatch"]
     planted = plan.model_copy(update={"handoffs": []})
-    assert [m for m in evaluate_plan_gate(planted).missing if "handoffs mismatch" in m.message]
+    assert [m for m in evaluate_plan_gate(planted).missing if m.code == "g1_handoffs_mismatch"]
     assert derive_handoffs(plan.steps, plan.edges)[0].key == "s2->s3"
 
 
