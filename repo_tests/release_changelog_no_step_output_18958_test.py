@@ -15,6 +15,8 @@ import re
 import yaml
 from repo_tests._paths import repo_root
 
+from tools.lint._comment_syntax import code_text
+
 WORKFLOW = repo_root() / ".github" / "workflows" / "release.yml"
 STEP_NAME = "Update CHANGELOG.md (full history index)"
 CLIFF_ACTION = "orhun/git-cliff-action"
@@ -34,6 +36,12 @@ def _violations(text: str) -> list:
     if CLIFF_ACTION in step.get("uses", ""):
         found.append("the step uses the git-cliff action, which always exports `content`")
     sid = step.get("id")
+    code = code_text(step.get("run", ""), name="step.sh", strip_trailing=True)
+    if not re.search(r"git-cliff\"?\s.*--offline", code):
+        found.append("the full-history run is not --offline, so it pages the GitHub API for all history")
+    env = step.get("env") or {}
+    if "GITHUB_TOKEN" in env or "GITHUB_REPO" in env:
+        found.append("the step passes GitHub credentials/repo env that enable remote metadata")
     if sid and re.search(rf"steps\.{re.escape(sid)}\.outputs", text):
         found.append("a later expression reads the step's outputs")
     return found
@@ -46,6 +54,8 @@ def test_the_full_history_step_does_not_export_its_content():
 def test_the_step_writes_the_file_with_a_checksum_pinned_cli():
     step = next(s for s in _steps(WORKFLOW.read_text(encoding="utf-8")) if s.get("name") == STEP_NAME)
     assert "--output CHANGELOG.md" in step["run"]
+    assert "--offline" in step["run"]
+    assert _violations(WORKFLOW.read_text(encoding="utf-8")) == []
     assert "sha256sum -c" in step["run"]
     assert re.fullmatch(r"\d+\.\d+\.\d+", step["env"]["CLIFF_VERSION"])
     assert re.fullmatch(r"[0-9a-f]{64}", step["env"]["CLIFF_SHA256"])
@@ -61,7 +71,7 @@ def test_the_cli_is_extracted_into_a_dedicated_directory():
     run = step["run"]
     assert 'mktemp -d "${RUNNER_TEMP}/cliff-bin.' in run
     assert '-C "$CLIFF_DIR"' in run
-    assert '"${CLIFF_DIR}/git-cliff" --config' in run
+    assert '"${CLIFF_DIR}/git-cliff" --offline --config' in run
     assert not _extract_in_runner_temp(run)
 
 
@@ -80,7 +90,7 @@ jobs:
         uses: orhun/git-cliff-action@a9a95522b26fe6403f7bb24031f21fb573d0f5ff
         with: {config: cliff.toml}
 """
-    assert _violations(broken)
+    assert any("uses the git-cliff action" in f for f in _violations(broken))
 
 
 def test_the_guard_flags_a_consumer_of_the_steps_outputs():
@@ -90,8 +100,24 @@ jobs:
     steps:
       - name: Update CHANGELOG.md (full history index)
         id: idx
-        run: git-cliff --output CHANGELOG.md
+        run: git-cliff --offline --output CHANGELOG.md
       - name: Use it
         run: echo ${{ steps.idx.outputs.content }}
 """
-    assert _violations(consumed)
+    assert any("reads the step's outputs" in f for f in _violations(consumed))
+
+
+def test_the_guard_flags_the_full_history_run_with_remote_metadata_that_403d_run_47510148160():
+    old = """
+jobs:
+  release:
+    steps:
+      - name: Update CHANGELOG.md (full history index)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPO: ${{ github.repository }}
+        run: git-cliff --config cliff.toml --verbose --output CHANGELOG.md
+"""
+    found = _violations(old)
+    assert any("--offline" in f for f in found)
+    assert any("credentials" in f for f in found)
