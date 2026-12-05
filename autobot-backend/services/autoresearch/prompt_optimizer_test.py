@@ -430,6 +430,49 @@ class TestPromptOptimizerLoop:
         assert len(invalid) == 3  # all variants failed scoring
 
     @pytest.mark.asyncio
+    async def test_raising_benchmark_fails_only_that_variant(self, optimizer, mock_scorer):
+        """A benchmark exception fails one variant: session completes, it is unscored and not a parent (#22649)."""
+        target = PromptOptTarget(
+            agent_name="test", current_prompt="base", scorer_chain=["test_scorer"], mutation_count=3, top_k=1
+        )
+
+        async def benchmark_fn(prompt: str) -> str:
+            if prompt == "variant B":
+                raise RuntimeError("llm down")
+            return "output"
+
+        session = await optimizer.optimize(target, benchmark_fn, max_rounds=1)
+
+        assert session.status.value == "completed"
+        assert mock_scorer.score.await_count == 2
+        failed = next(v for v in session.all_variants if v.prompt_text == "variant B")
+        assert failed.scores == {} and failed.final_score == 0.0
+        invalid = [e for e in session.archive._entries if not e.valid_parent]
+        assert [e.variant_id for e in invalid] == [failed.id]
+        assert failed.id not in {e.variant_id for e in session.archive.valid_parents}
+
+    @pytest.mark.asyncio
+    async def test_all_failed_round_keeps_previous_base_prompt(self, optimizer) -> None:
+        """When every variant fails its benchmark, the next round mutates the previous base (#22649)."""
+        target = PromptOptTarget(
+            agent_name="test", current_prompt="base", scorer_chain=["test_scorer"], mutation_count=2, top_k=1
+        )
+        bases: list[str] = []
+
+        async def fake_mutate(base: str, count: int) -> list[str]:
+            bases.append(base)
+            return [f"variant {len(bases)}a", f"variant {len(bases)}b"]
+
+        optimizer._mutate_prompt = fake_mutate
+
+        async def benchmark_fn(prompt: str) -> str:
+            raise RuntimeError("llm down")
+
+        await optimizer.optimize(target, benchmark_fn, max_rounds=2)
+
+        assert bases == ["base", "base"]
+
+    @pytest.mark.asyncio
     async def test_load_archive_returns_none_when_missing(self, optimizer) -> None:
         optimizer._redis.get.return_value = None
         result = await optimizer.load_archive("nonexistent-session-id")

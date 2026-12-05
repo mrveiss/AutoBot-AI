@@ -30,6 +30,7 @@ from constants.path_constants import PATH
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
 from knowledge.search_filters import filter_for_user_id
 from knowledge_factory import get_knowledge_base_async
+from llm_shared.response_failure import response_failed
 from services.llm_service import get_llm_service
 
 from .base_agent import AgentDeploymentMode
@@ -299,6 +300,8 @@ class KBLibrarianAgent(StandardizedAgent):
         # Generate response using LLM
         try:
             llm_response = await self.llm.chat([{"role": "user", "content": prompt}])
+            if response_failed(llm_response, what="KB-LIBRARIAN answer"):
+                return self._llm_failure_result(kb_results)
             return {
                 "answer": llm_response.content,
                 "knowledge_base_results": kb_results,
@@ -306,12 +309,17 @@ class KBLibrarianAgent(StandardizedAgent):
             }
         except Exception as e:
             logger.error("KB-LIBRARIAN: LLM error: %s", e)
-            return {
-                "answer": ("I'm sorry, I encountered an error while generating a response."),
-                "knowledge_base_results": kb_results,
-                "sources": [result["source"] for result in kb_results],
-                "error": "LLM response generation failed",
-            }
+            return self._llm_failure_result(kb_results)
+
+    @staticmethod
+    def _llm_failure_result(kb_results: list) -> Dict[str, Any]:
+        """The answer payload for a failed LLM call, raised or returned (#22602)."""
+        return {
+            "answer": ("I'm sorry, I encountered an error while generating a response."),
+            "knowledge_base_results": kb_results,
+            "sources": [result["source"] for result in kb_results],
+            "error": "LLM response generation failed",
+        }
 
     def _get_learning_extensions(self) -> tuple:
         """Get file extensions for auto-learning (Issue #334 - extracted helper)."""

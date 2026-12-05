@@ -19,6 +19,8 @@ import logging
 import os
 from typing import Any, Dict, List, Optional
 
+from llm_shared.response_failure import response_failed
+
 from .collections import company_collection, kb_chroma_client, project_collection
 
 logger = logging.getLogger(__name__)
@@ -179,12 +181,7 @@ class AcSuggester:
             from llm_shared.types import LLMType
             from services.llm_service import get_llm_service
 
-            user_msg = _USER_PROMPT_TEMPLATE.format(
-                title=title,
-                description=description or "(no description)",
-                policies=_format_chunks(policies) or "(none available)",
-                past_items=_format_chunks(past_items) or "(none available)",
-            )
+            user_msg = _build_user_message(title, description, policies, past_items)
             svc = get_llm_service()
             response = await svc.chat(
                 messages=[
@@ -193,6 +190,8 @@ class AcSuggester:
                 ],
                 llm_type=LLMType.RAG,
             )
+            if response_failed(response, what="AcSuggester"):
+                return []
             return _parse_bullet_list((response.content or "").strip())
         except Exception:
             logger.exception("LLM call failed in AcSuggester — returning empty suggestions")
@@ -239,6 +238,20 @@ def _zip_results(results: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 def _format_chunks(chunks: List[Dict[str, Any]]) -> str:
     return "\n\n".join(c["document"] for c in chunks if c.get("document"))
+
+
+def _build_user_message(
+    title: str,
+    description: str,
+    policies: List[Dict[str, Any]],
+    past_items: List[Dict[str, Any]],
+) -> str:
+    return _USER_PROMPT_TEMPLATE.format(
+        title=title,
+        description=description or "(no description)",
+        policies=_format_chunks(policies) or "(none available)",
+        past_items=_format_chunks(past_items) or "(none available)",
+    )
 
 
 def _parse_bullet_list(raw: str) -> List[str]:
