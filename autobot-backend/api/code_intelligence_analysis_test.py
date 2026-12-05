@@ -96,6 +96,10 @@ class _FakeRedis:
         for f in fields:
             self._of(key, dict).pop(f, None)
 
+    async def mget(self, keys):
+        self.mget_calls = getattr(self, "mget_calls", 0) + 1
+        return [self._of(k, str) if k in self.data else None for k in keys]
+
     async def hvals(self, key):
         return list(self._of(key, dict).values())
 
@@ -336,3 +340,48 @@ def test_an_unauthenticated_request_is_refused_without_the_admin_override(fake):
     ):
         response = TestClient(app).get("/code-intelligence/history")
     assert response.status_code in (401, 403)
+
+
+async def _asave(analysis_id, **kwargs):
+    record = _record(analysis_id, **kwargs)
+    await store.save_analysis(record, record["code"])
+
+
+async def test_a_dangling_latest_id_self_heals_to_the_newest_surviving_record(fake):
+    older = datetime.now(tz=timezone.utc) - timedelta(hours=1)
+    await _asave("v_old", code="old", filename="v.py", when=older)
+    await _asave("v_new", code="new", filename="v.py")
+    del fake.data[store._key("v_new")]  # a racing delete left latest pointing at a record that is gone
+    found = await store.get_latest_for_file("v.py")
+    assert found["id"] == "v_old"
+    assert fake.data[store.ANALYSIS_LATEST_KEY]["v.py"] == "v_old"
+    del fake.data[store._key("v_old")]
+    assert await store.get_latest_for_file("v.py") is None
+    assert "v.py" not in fake.data[store.ANALYSIS_LATEST_KEY]
+
+
+async def test_a_repoint_never_overwrites_a_newer_save(fake):
+    older = datetime.now(tz=timezone.utc) - timedelta(hours=1)
+    await _asave("v_old", filename="v.py", when=older)
+    await _asave("v_new", filename="v.py")
+    candidate = json.loads(fake.data[store.ANALYSIS_SUMMARY_KEY]["v_old"])
+    await store._set_latest_unless_newer(fake, "v.py", candidate, {"v_gone"})
+    assert fake.data[store.ANALYSIS_LATEST_KEY]["v.py"] == "v_new"
+    await store._set_latest_unless_newer(fake, "v.py", candidate, {"v_new"})
+    assert fake.data[store.ANALYSIS_LATEST_KEY]["v.py"] == "v_old"
+
+
+async def test_history_reads_the_page_with_one_mget_and_one_client_acquisition(fake):
+    for i in range(3):
+        await _asave(f"h{i}")
+    fake.mget_calls = 0
+    acquired = []
+    real = store._redis
+
+    async def counting():
+        acquired.append(1)
+        return await real()
+
+    with patch.object(store, "_redis", counting):
+        assert len(await store.list_analyses(limit=10)) == 3
+    assert fake.mget_calls == 1 and len(acquired) == 1

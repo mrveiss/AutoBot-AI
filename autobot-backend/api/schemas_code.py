@@ -12,6 +12,7 @@ from typing import Any, Dict, List
 
 from pydantic import BaseModel, Field, field_validator
 
+from api.code_intelligence_analysis_store import ANALYSIS_MAX_FILENAME_CHARS
 from api.schemas_common import SuccessMessageResponse
 from api.schemas_playwright import (  # noqa: F401 - re-exported for existing importers
     PlaywrightInteractRequest,
@@ -2628,7 +2629,9 @@ class CodeIntelAnalysisRequest(BaseModel):
     path: str | None = Field(default=None, description="Directory path to analyze")
     code: str | None = Field(default=None, description="Inline code to analyze")
     language: str | None = Field(default=None, description="Language of the inline code")
-    filename: str | None = Field(default=None, description="Virtual filename for inline code")
+    filename: str | None = Field(
+        default=None, max_length=ANALYSIS_MAX_FILENAME_CHARS, description="Virtual filename for inline code"
+    )
     include_suggestions: bool | None = Field(default=None, description="Whether to include improvement suggestions")
     exclude_dirs: list | None = Field(default=None, description="Directories to exclude from analysis")
     min_severity: str | None = Field(default=None, description="Minimum severity level to include")

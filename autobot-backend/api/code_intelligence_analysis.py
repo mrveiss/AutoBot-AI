@@ -28,7 +28,6 @@ logger = get_logger(__name__)
 router = APIRouter(dependencies=[Depends(check_admin_permission)])
 
 _ID_PATTERN = r"^[\w.\-]+$"
-_REF_MAX = 256
 
 
 class CodeAnalysisRecord(BaseModel):
@@ -72,8 +71,8 @@ class AnalysisCompareRequest(BaseModel):
     them; comparing a file with itself would compare that record with itself, so equal names are a 422.
     """
 
-    file1: str = Field(min_length=1, max_length=_REF_MAX)
-    file2: str = Field(min_length=1, max_length=_REF_MAX)
+    file1: str = Field(min_length=1, max_length=store.ANALYSIS_MAX_FILENAME_CHARS)
+    file2: str = Field(min_length=1, max_length=store.ANALYSIS_MAX_FILENAME_CHARS)
 
     @model_validator(mode="after")
     def _names_differ(self) -> "AnalysisCompareRequest":

@@ -39,6 +39,7 @@ ANALYSIS_REDIS_DATABASE = "analytics"
 ANALYSIS_RETENTION_SECONDS = env_int("AUTOBOT_CODE_INTEL_ANALYSIS_TTL_SECONDS", TTL_30_DAYS)
 ANALYSIS_MAX_RECORDS = env_int("AUTOBOT_CODE_INTEL_ANALYSIS_MAX_RECORDS", 500)
 ANALYSIS_MAX_CODE_CHARS = env_int("AUTOBOT_CODE_INTEL_ANALYSIS_MAX_CODE_CHARS", 200_000)
+ANALYSIS_MAX_FILENAME_CHARS = env_int("AUTOBOT_CODE_INTEL_ANALYSIS_MAX_FILENAME_CHARS", 256)
 INLINE_FILENAME = "inline"
 
 
@@ -123,11 +124,24 @@ async def _repoint_latest(redis, names: set[str | None], gone: set[str]) -> None
         return
     summaries = [json.loads(v) for v in await redis.hvals(ANALYSIS_SUMMARY_KEY)]
     for name in stale:
-        mine = [s for s in summaries if s.get("filename") == name]
+        mine = [s for s in summaries if s.get("filename") == name and s["id"] not in gone]
         if mine:
-            await redis.hset(ANALYSIS_LATEST_KEY, name, max(mine, key=lambda s: s["score"])["id"])
+            await _set_latest_unless_newer(redis, name, max(mine, key=lambda s: s["score"]), gone)
         else:
             await redis.hdel(ANALYSIS_LATEST_KEY, name)
+
+
+async def _set_latest_unless_newer(redis, name: str, candidate: dict[str, Any], gone: set[str]) -> None:
+    """hset *candidate* as newest for *name* unless a save made another id newer since the summaries were read.
+
+    The current id is re-read right before the write; a concurrent save that landed one in between is kept.
+    A residual window is closed by ``get_latest_for_file`` healing a dangling id.
+    """
+    current = _text(await redis.hget(ANALYSIS_LATEST_KEY, name) or "")
+    raw = await redis.hget(ANALYSIS_SUMMARY_KEY, current) if current and current not in gone else None
+    if raw and json.loads(raw)["score"] >= candidate["score"]:
+        return
+    await redis.hset(ANALYSIS_LATEST_KEY, name, candidate["id"])
 
 
 async def _expire_old(redis) -> None:
@@ -148,6 +162,12 @@ async def _trim_index(redis) -> None:
     await redis.zrem(ANALYSIS_INDEX_KEY, *old_ids)
 
 
+async def _load(redis, ids: list[str]) -> list[dict[str, Any]]:
+    """The records for *ids* in order from one MGET; ids whose record is gone are skipped."""
+    raw = await redis.mget([_key(i) for i in ids]) if ids else []
+    return [json.loads(r) for r in raw if r]
+
+
 async def get_analysis(analysis_id: str) -> dict[str, Any] | None:
     """The stored record, or None when it is unknown or has aged out."""
     redis = await _redis()
@@ -156,10 +176,26 @@ async def get_analysis(analysis_id: str) -> dict[str, Any] | None:
 
 
 async def get_latest_for_file(filename: str) -> dict[str, Any] | None:
-    """The newest stored analysis of *filename* (one hash lookup, one record read), or None."""
+    """The newest stored analysis of *filename*, or None; a latest id whose record is gone is healed."""
     redis = await _redis()
     latest = await redis.hget(ANALYSIS_LATEST_KEY, filename) if redis is not None else None
-    return await get_analysis(_text(latest)) if latest else None
+    if not latest:
+        return None
+    found = await _load(redis, [_text(latest)])
+    return found[0] if found else await _heal_latest(redis, filename)
+
+
+async def _heal_latest(redis, filename: str) -> dict[str, Any] | None:
+    """Re-point *filename* at its newest surviving record (or drop it) after its latest id went missing."""
+    summaries = [json.loads(v) for v in await redis.hvals(ANALYSIS_SUMMARY_KEY)]
+    mine = sorted((s for s in summaries if s.get("filename") == filename), key=lambda s: s["score"], reverse=True)
+    for summary in mine:
+        found = await _load(redis, [summary["id"]])
+        if found:
+            await redis.hset(ANALYSIS_LATEST_KEY, filename, summary["id"])
+            return found[0]
+    await redis.hdel(ANALYSIS_LATEST_KEY, filename)
+    return None
 
 
 async def delete_analysis(analysis_id: str) -> bool:
@@ -189,8 +225,7 @@ async def list_analyses(limit: int, since: float | None = None) -> list[dict[str
     redis = await _redis()
     if redis is None:
         return []
-    records = [await get_analysis(i) for i in await _recent_ids(redis, limit, since)]
-    return [r for r in records if r is not None]
+    return await _load(redis, await _recent_ids(redis, limit, since))
 
 
 async def list_summaries(limit: int, since: float | None = None) -> list[dict[str, Any]]:
