@@ -9,7 +9,7 @@
  * while a key the locale does translate keeps its own text (contrast case).
  */
 
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import i18n, { loadLocaleMessages } from '@/i18n'
 import en from '@/i18n/locales/en.json'
 import de from '@/i18n/locales/de.json'
@@ -38,6 +38,20 @@ describe('pruned locale keys fall back to English (#22746)', () => {
     expect(pruned, 'no key was pruned from de.json').toBeDefined()
     const [path, english] = pruned as [string, string]
     expect(i18n.global.t(path, {}, { locale: 'de' })).toBe(english)
+  })
+
+  it('falls back without a console warning per pruned key', async () => {
+    await Promise.all([loadLocaleMessages('en'), loadLocaleMessages('de')])
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      const pruned = leaves(en as Tree).find(
+        ([path, value]) => typeof value === 'string' && lookup(de as Tree, path) === undefined,
+      )
+      i18n.global.t((pruned as [string, unknown])[0], {}, { locale: 'de' })
+      expect(warn).not.toHaveBeenCalled()
+    } finally {
+      warn.mockRestore()
+    }
   })
 
   it('keeps a real translation in de.json', async () => {

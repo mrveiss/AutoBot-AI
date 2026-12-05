@@ -449,6 +449,17 @@ repos:
         stages: [pre-commit]
         description: "Flags t(key, {count}) calls on plural-form i18n keys that are missing the required 3rd count arg (#6976 AC3)"
 
+      # #22746: a non-English main-app locale never stores a copy of the English text (fallbackLocale is en).
+      # Same function as repo_tests/locale_english_copies_22746_test.py: scripts/prune_locale_english_copies.py.
+      - id: locale-english-copies
+        name: Locale files hold no copy of the English text (#22746)
+        entry: python3 scripts/prune_locale_english_copies.py --check
+        language: python
+        files: ^(autobot-frontend/src/i18n/locales/.*\.json|scripts/prune_locale_english_copies\.py)$
+        pass_filenames: false
+        stages: [pre-commit]
+        description: "Fails on a non-English locale value equal to en.json; fix: scripts/prune_locale_english_copies.py"
+
   # AutoBot custom: regression-prevention for #7150 git safe.directory migration.
   # When code_source/ is owned by `autobot` (cloned by install.sh) and the
   # Ansible playbook runs as root via sudo, git 2.35+ aborts read-only
