@@ -56,11 +56,14 @@ def _lists_schema_package(root: Path, directory: str) -> bool:
     return False
 
 
+PYTHON_ECOSYSTEMS = ("pip", "uv", "poetry")
+
+
 def misplaced_groups(config: dict, lists_packages) -> list[str]:
-    """pip entries naming a schema package whose `schema-types` group is absent or not before `all-dependencies`."""
+    """Python entries naming a schema package whose `schema-types` group is absent or not before `all-dependencies`."""
     bad = []
     for entry in config["updates"]:
-        if entry["package-ecosystem"] != "pip" or not lists_packages(entry["directory"]):
+        if entry["package-ecosystem"] not in PYTHON_ECOSYSTEMS or not lists_packages(entry["directory"]):
             continue
         groups = list((entry.get("groups") or {}))
         if "schema-types" not in groups or groups.index("schema-types") > groups.index("all-dependencies"):
@@ -68,28 +71,44 @@ def misplaced_groups(config: dict, lists_packages) -> list[str]:
     return bad
 
 
-def test_dependabot_pip_entries_group_schema_packages_ahead_of_catch_all():
+def misplaced_outside_python(config: dict) -> list[str]:
+    """Entries of a non-Python ecosystem that carry a `schema-types` group, which does nothing there."""
+    return [
+        e["directory"]
+        for e in config["updates"]
+        if e["package-ecosystem"] not in PYTHON_ECOSYSTEMS and "schema-types" in (e.get("groups") or {})
+    ]
+
+
+def test_dependabot_python_entries_group_schema_packages_ahead_of_catch_all():
     root = repo_root()
     config = yaml.safe_load((root / ".github/dependabot.yml").read_text(encoding="utf-8"))
     assert misplaced_groups(config, lambda d: _lists_schema_package(root, d)) == []
-    assert not [
-        e["directory"]
-        for e in config["updates"]
-        if e["package-ecosystem"] != "pip" and "schema-types" in (e.get("groups") or {})
-    ], "a schema-types group outside a pip entry does nothing (#22726)"
+    assert misplaced_outside_python(config) == [], "a schema-types group outside a Python entry does nothing (#22726)"
 
 
-def test_contrast_group_under_github_actions_is_flagged():
-    wrong = {
-        "updates": [
-            {"package-ecosystem": "pip", "directory": "/", "groups": {"all-dependencies": {}}},
-            {"package-ecosystem": "github-actions", "directory": "/", "groups": {"schema-types": {}}},
-        ]
-    }
-    assert misplaced_groups(wrong, lambda d: True) == ["/"]
+def test_contrast_group_absent_from_pip_entry_is_flagged():
+    absent = {"updates": [{"package-ecosystem": "pip", "directory": "/", "groups": {"all-dependencies": {}}}]}
+    assert misplaced_groups(absent, lambda d: True) == ["/"]
     after = {
         "updates": [
             {"package-ecosystem": "pip", "directory": "/", "groups": {"all-dependencies": {}, "schema-types": {}}}
         ]
     }
     assert misplaced_groups(after, lambda d: True) == ["/"]
+
+
+def test_contrast_group_absent_from_uv_entry_is_flagged():
+    absent = {"updates": [{"package-ecosystem": "uv", "directory": "/m", "groups": {"all-dependencies": {}}}]}
+    assert misplaced_groups(absent, lambda d: True) == ["/m"]
+
+
+def test_contrast_group_under_github_actions_is_flagged():
+    wrong = {
+        "updates": [
+            {"package-ecosystem": "pip", "directory": "/", "groups": {"schema-types": {}, "all-dependencies": {}}},
+            {"package-ecosystem": "github-actions", "directory": "/gh", "groups": {"schema-types": {}}},
+        ]
+    }
+    assert misplaced_groups(wrong, lambda d: True) == []
+    assert misplaced_outside_python(wrong) == ["/gh"]

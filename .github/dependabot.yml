@@ -1178,6 +1178,11 @@ updates:
       - "dependencies"
       - "backend"
     groups:
+      # #22726: pydantic and python-multipart are pinned exactly in the shared constraints; bump them together.
+      schema-types:
+        patterns:
+          - "pydantic"
+          - "python-multipart"
       all-dependencies:
         patterns:
           - "*"
