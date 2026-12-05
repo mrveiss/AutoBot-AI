@@ -255,6 +255,12 @@ Recover from both with one command:
 then commit the changed baseline alongside your fix. It deletes the first kind
 and lowers the second.
 
+The rewrite is line-preserving (#18054): every comment survives and entry order is
+unchanged. The one comment that leaves is a dropped entry's own -- the contiguous
+`#` run directly above it, with no blank line between (the `# reviewed:` convention).
+The leading header block, blank-separated comment blocks and trailing comments are
+never removed.
+
 `--prune-baseline` **only ever removes or lowers**. It cannot add a key or raise a count,
 by construction: it iterates the keys already in the baseline and writes
 `min(baseline_count, found_count)`. So it cannot be used to silence a new
