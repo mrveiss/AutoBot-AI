@@ -58,6 +58,13 @@ class MigrationReport:
     warnings: list[str] = field(default_factory=list)
 
 
+async def existing_markers(session: AsyncSession, marker_key: str) -> set[str]:
+    """Source ids already imported under ``extra_data[marker_key]`` (so a re-run is idempotent)."""
+    marker = Secret.extra_data[marker_key].astext
+    rows = (await session.execute(select(marker).where(marker.isnot(None)))).scalars().all()
+    return {r for r in rows if r}
+
+
 def _grantee_vaults(values, kind: VaultKind, field_name: str) -> list[VaultRef]:
     """Build grantee vaults from a legacy JSONB list field. Raises on dirty (non-list) data
     so the row is reported rather than silently mis-granted (iterating a str/dict)."""

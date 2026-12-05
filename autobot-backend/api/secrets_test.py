@@ -452,3 +452,30 @@ class TestVisibilityIsAClosedSet:
         SecretCreateRequest(
             name="x", type=SecretType.API_KEY, scope=ChatSecretScope.GENERAL, value="v", visibility=good_value
         )
+
+
+class TestExistingMarkersHasOneBody:
+    """The three legacy-secret importers read their idempotence markers through one helper (#22561)."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("module", ["json", "llc", "sqlite"])
+    async def test_importer_delegates_with_its_own_marker(self, module, monkeypatch):
+        import importlib
+
+        mod = importlib.import_module(f"services.{module}_secrets_importer")
+        helper = AsyncMock(return_value={"a"})
+        monkeypatch.setattr(mod, "existing_markers", helper)
+        session = object()
+        assert await mod._existing_markers(session) == {"a"}
+        helper.assert_awaited_once_with(session, mod._MARKER)
+
+    @pytest.mark.asyncio
+    async def test_helper_drops_empty_and_null_markers(self):
+
+        from services.legacy_secrets_migrator import existing_markers
+
+        result = MagicMock()
+        result.scalars.return_value.all.return_value = ["x", "", None, "y"]
+        session = MagicMock()
+        session.execute = AsyncMock(return_value=result)
+        assert await existing_markers(session, "imported_from_json") == {"x", "y"}
