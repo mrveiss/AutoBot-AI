@@ -66,6 +66,18 @@ def _python_manifests(root: Path) -> list[Path]:
 REACH = declare(
     "schema-packages-manifests",
     discover=_python_manifests,
+    roots=(
+        "autobot-backend",
+        "autobot-browser-worker",
+        "autobot-infrastructure",
+        "autobot-npu-worker",
+        "autobot-slm-backend",
+        "autobot-tts-worker",
+        "autobot_shared",
+        "constraints",
+        "pyproject.toml",
+        "requirements",
+    ),
     floor=37,
     growth=4,  # ~10%: a new worker's requirements file must not turn an unrelated PR red
     what="Python dependency manifests dependabot reads",
