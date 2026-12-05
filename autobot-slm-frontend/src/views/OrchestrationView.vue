@@ -1274,7 +1274,7 @@ onUnmounted(() => {
                         </button>
                         <div
                           v-if="categoryMenuOpen === `${node.nodeId}-${service.service_name}`"
-                          class="absolute left-0 mt-1 w-28 bg-white rounded-lg shadow-lg border border-autobot-border z-10"
+                          class="absolute left-0 mt-1 w-28 bg-autobot-bg-elevated rounded-lg shadow-lg border border-autobot-border z-10"
                         >
                           <button
                             @click="handleCategoryChange(service.service_name, 'autobot')"

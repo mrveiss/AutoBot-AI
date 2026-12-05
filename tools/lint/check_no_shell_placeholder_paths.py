@@ -67,9 +67,12 @@ from dataclasses import dataclass
 # imported as a module. A `tools.lint.` path works only in the second
 # case and fails the first with ModuleNotFoundError.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+# The repo root too, so the shared docstring helper resolves when run as a script (#22586).
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent.parent))
 
 from _scan_helpers import configure_logging  # noqa: E402
 from _scan_helpers import project_root as repo_root  # noqa: E402
+from repo_tests._docstring_restatement import docstring_node_ids  # noqa: E402
 
 # lint job, and `autobot_shared.logging_manager` would drag config loading into
 # that path. Same trade as `tools/lint/check_undefined_names.py`.
@@ -162,28 +165,6 @@ def discover_python_files(base: pathlib.Path | None = None) -> list[pathlib.Path
     return sorted(p for p in base.rglob("*.py") if not (set(p.relative_to(base).parts) & SKIP_DIRS))
 
 
-def _docstring_constant_ids(tree: ast.AST) -> set[int]:
-    """Identify every ``Constant`` that is a module/class/function docstring.
-
-    Prose describing this defect is not the defect. Excluding docstrings
-    structurally rather than by allowlisting the files that hold them is what
-    keeps ``autobot_shared/paths.py`` -- whose whole docstring is about this bug --
-    out of the findings without an exemption entry that could go stale.
-    """
-    holders = (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
-    ids: set[int] = set()
-    for node in ast.walk(tree):
-        if not isinstance(node, holders):
-            continue
-        body = getattr(node, "body", None)
-        if not body:
-            continue
-        first = body[0]
-        if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
-            ids.add(id(first.value))
-    return ids
-
-
 def _joinedstr_sites(tree: ast.AST) -> list[tuple[int, str]]:
     """Every f-string in *tree* whose rendered source carries the placeholder (#14892).
 
@@ -224,7 +205,7 @@ def placeholder_sites(path: pathlib.Path) -> list[tuple[int, str]]:
             that skips what it cannot read reports a clean zero for it.
     """
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    docstrings = _docstring_constant_ids(tree)
+    docstrings = docstring_node_ids(tree)
     found = set()
     for node in ast.walk(tree):
         if not isinstance(node, ast.Constant) or not isinstance(node.value, str):

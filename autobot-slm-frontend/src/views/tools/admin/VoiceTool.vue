@@ -240,7 +240,7 @@ onUnmounted(() => {
   <div class="p-6 h-full flex flex-col">
     <div class="flex gap-6 flex-1 overflow-hidden">
       <!-- Main Panel -->
-      <div class="flex-1 bg-white rounded-lg shadow-xs border border-autobot-border flex flex-col overflow-hidden">
+      <div class="flex-1 bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border flex flex-col overflow-hidden">
         <!-- Header -->
         <div class="bg-autobot-bg-secondary border-b border-autobot-border px-6 py-4">
           <div class="flex items-center justify-between">
@@ -365,7 +365,7 @@ onUnmounted(() => {
       </div>
 
       <!-- Settings Panel -->
-      <div class="w-80 bg-white rounded-lg shadow-xs border border-autobot-border p-6">
+      <div class="w-80 bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
         <h3 class="text-lg font-semibold text-autobot-text-primary mb-4">{{ $t('tools.admin.voiceTool.voiceSettings') }}</h3>
 
         <div class="space-y-4">
