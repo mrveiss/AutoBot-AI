@@ -18,6 +18,7 @@ import re
 
 import pytest
 import yaml
+from repo_tests import _preboard_guard_lane_support as lane_support
 from repo_tests._paths import repo_root
 from repo_tests.stable_shard import build_bucket_table, load_module_weights
 
@@ -82,30 +83,62 @@ def test_the_restore_action_restores_both_files_by_prefix() -> None:
     assert "fail-on-cache-miss" not in with_, "a cold cache must not fail the run"
 
 
+#: A step that splits on the durations: pytest and the splitter read ``.test_durations`` directly in
+#: ci.yml and coverage.yml; the preboard lane reads it through ``preboard_guard_lane.py durations``,
+#: which writes the ``durations.json`` it then hands to ``--shard-durations``.
+DIRECT_READ = re.compile(r"--(shard-)?durations(-path)? \.test_durations")
+LANE_READ = re.compile(r"preboard_guard_lane\.py durations\b")
+SPLIT = re.compile(DIRECT_READ.pattern + "|" + LANE_READ.pattern)
+MARKER = "restore-test-durations"
+
+
+def _jobs(path) -> dict[str, list[dict]]:
+    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return {name: job.get("steps", []) for name, job in doc["jobs"].items()}
+
+
+def _splits(step: dict) -> bool:
+    return bool(SPLIT.search(str(step.get("run", ""))))
+
+
+def _restore_problem(steps: list[dict]) -> str | None:
+    """Why this job's splits are not covered by a restore in the same job, or None."""
+    restore_at = [i for i, s in enumerate(steps) if MARKER in str(s.get("uses", ""))]
+    split_at = [i for i, s in enumerate(steps) if _splits(s)]
+    if not restore_at:
+        return "splits on the durations and never restores them"
+    return None if min(restore_at) < min(split_at) else "restores the durations after the first split"
+
+
 @pytest.mark.parametrize("workflow", READERS)
 def test_every_reader_restores_before_it_splits(workflow: str) -> None:
-    steps = _steps(WORKFLOWS / workflow)
-    marker = "restore-test-durations"
-    restore_at = [i for i, s in enumerate(steps) if marker in str(s.get("uses", ""))]
-    split_at = [
-        i
-        for i, s in enumerate(steps)
-        if re.search(r"--(shard-)?durations(-path)? |--shard-durations", s.get("run", ""))
-    ]
-    assert restore_at, f"{workflow} splits on the durations and never restores them"
-    assert split_at, f"{workflow}: no step splits on the durations, so this guard is vacuous"
-    assert min(restore_at) < min(split_at), f"{workflow} restores the durations after the first split"
+    """The restore must sit in the SAME job as each split: another job's restore is not on this runner."""
+    splitting = {name: steps for name, steps in _jobs(WORKFLOWS / workflow).items() if any(map(_splits, steps))}
+    assert splitting, f"{workflow}: no job splits on the durations, so this guard is vacuous"
+    for name, steps in splitting.items():
+        assert _restore_problem(steps) is None, f"{workflow} job {name} {_restore_problem(steps)}"
 
 
 def test_the_workflow_reads_are_covered_by_a_restore() -> None:
-    """A fourth workflow that reads the files must be added to READERS, not left unrestored."""
+    """A workflow that reads the files must be in READERS (and so restore), and every reader must still read."""
     readers = {
         p.name
         for p in WORKFLOWS.glob("*.yml")
-        if p.name != "test-durations.yml"
-        and re.search(r"--(shard-)?durations(-path)? \.test_durations", p.read_text(encoding="utf-8"))
+        if p.name != "test-durations.yml" and SPLIT.search(p.read_text(encoding="utf-8"))
     }
     assert readers == set(READERS), f"workflows reading the durations: {sorted(readers)}; guarded: {READERS}"
+
+
+def test_a_reader_without_a_restore_in_its_job_is_reported() -> None:
+    """Contrast: unrestored and late-restored splits are reported; a restore first is clean."""
+    reader = {"run": "python -m pytest --shard-durations x --durations-path .test_durations"}
+    lane = {"run": "python3 pipeline-scripts/preboard_guard_lane.py durations --out d.json"}
+    restore = {"uses": "./.github/actions/restore-test-durations"}
+    assert _restore_problem([reader]) == "splits on the durations and never restores them"
+    assert _restore_problem([lane]) == "splits on the durations and never restores them"
+    assert _restore_problem([reader, restore]) == "restores the durations after the first split"
+    assert _restore_problem([restore, reader]) is None
+    assert _restore_problem([restore, lane]) is None
 
 
 def test_the_durations_are_not_tracked() -> None:
@@ -138,3 +171,34 @@ def test_a_present_cache_entry_is_read_like_a_committed_file(tmp_path) -> None:
     path = tmp_path / ".test_durations"
     path.write_text(json.dumps({"repo_tests/a_test.py::t": 2.0, "repo_tests/a_test.py::u": 1.0}), encoding="utf-8")
     assert load_module_weights(path) == {"repo_tests/a_test.py": 3000}
+
+
+@pytest.fixture(scope="module")
+def lane():
+    yield from lane_support.load_lane()
+
+
+def _lane_tree(lane, tmp_path, record: dict[str, float] | None):
+    """A tree whose pytest.ini names every guard root; *record* None leaves ``.test_durations`` absent."""
+    for guard_root in lane.GUARD_ROOTS:
+        (tmp_path / guard_root).mkdir(parents=True, exist_ok=True)
+    paths = "".join(f"    {r}\n" for r in lane.GUARD_ROOTS)
+    (tmp_path / "pytest.ini").write_text(f"[pytest]\ntestpaths =\n{paths}", encoding="utf-8")
+    if record is not None:
+        (tmp_path / lane.DURATIONS_FILE).write_text(json.dumps(record), encoding="utf-8")
+    return tmp_path
+
+
+def test_a_cold_cache_loosens_the_preboard_lane_floor_to_one_and_requires_no_files(lane, tmp_path) -> None:
+    """The loosening is deliberate (#22743): no record means floor 1 (something must run), no required files."""
+    cold = _lane_tree(lane, tmp_path / "cold", None)
+    assert lane.floor_for(cold) == 1
+    assert lane.required_files(cold, lane.guard_roots(cold)) == []
+
+
+def test_a_warm_cache_tightens_the_preboard_lane_floor_and_requires_recorded_files(lane, tmp_path) -> None:
+    """Contrast: with a record the floor is a share of it and each recorded, existing file is required."""
+    warm = _lane_tree(lane, tmp_path / "warm", {f"repo_tests/m{i}_test.py::t": 0.1 for i in range(10)})
+    (warm / "repo_tests" / "m0_test.py").write_text("", encoding="utf-8")
+    assert lane.floor_for(warm) == 9
+    assert lane.required_files(warm, lane.guard_roots(warm)) == ["repo_tests/m0_test.py"]

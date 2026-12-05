@@ -7,7 +7,7 @@ runs:
   using: composite
   steps:
     # The exact key never exists, so the restore falls through to the newest entry under the prefix. Keep the
-    # prefix in step with the save in test-durations.yml (repo_tests/durations_cache_wiring_22743_test.py).
+    # prefix in step with the save in test-durations.yml (repo_tests/durations_cache_save_and_restore_test.py).
     - name: Restore the durations (a miss falls back to the mean duration)
       uses: actions/cache/restore@v6
       with:

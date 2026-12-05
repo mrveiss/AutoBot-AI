@@ -39,6 +39,7 @@ with a measurement, never to make red go green.
 
 from __future__ import annotations
 
+import json
 import re
 
 import pytest
@@ -108,6 +109,24 @@ def test_the_generator_roots_enumerate_the_tree_the_cached_durations_describe(du
         len(tracked) >= _MIN_TRACKED_MODULES[durations_file]
     ), f"enumerated {len(tracked)} test modules for {durations_file} -- the walk broke"
     assert unrepresented_fraction({}, tracked) > MAX_UNREPRESENTED_FRACTION, "an empty record must read as stale"
+
+
+@pytest.mark.parametrize("durations_file", sorted(_MIN_TRACKED_MODULES))
+def test_a_restored_durations_file_represents_the_tree(durations_file: str):
+    """Freshness (#17886): where the cache restored the file, it must still cover the tree it splits.
+
+    A cold cache has no file, so there is nothing to measure and the splitters use the mean duration.
+    """
+    path = repo_root() / durations_file
+    if not path.is_file():
+        pytest.skip(f"{durations_file} is not restored (cold Actions cache); the splitters fall back to the mean")
+    tracked = _tracked_test_modules(_invocations()[durations_file])
+    fraction = unrepresented_fraction(json.loads(path.read_text(encoding="utf-8")), tracked)
+    assert fraction <= MAX_UNREPRESENTED_FRACTION, (
+        f"{durations_file}: {fraction:.1%} of {len(tracked)} collected test modules carry no timing "
+        f"(ceiling {MAX_UNREPRESENTED_FRACTION:.0%}). The shard splitter is balancing a shadow of the suite. "
+        f"Run {_WORKFLOW} (workflow_dispatch) on the default branch to save a fresh cache entry."
+    )
 
 
 def test_a_stale_or_truncated_record_is_refused():
