@@ -432,3 +432,21 @@ def test_redact_text_masks_the_json_quoted_spelling_19963():
     assert "pw-1" not in redact_text('{"password": "pw-1"}')  # pragma: allowlist secret
     assert "abc" not in redact_text('"Authorization": "Bearer abc"')
     assert redact_text("password_hash_algorithm=bcrypt") == "password_hash_algorithm=bcrypt"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        # the retired private lists of the audit logger (#18169) and the config cache filter
+        "password", "token", "secret", "api_key", "private_key", "session_token", "jwt", "authorization", "cookie",
+        "passwd", "pwd", "apikey", "credential", "auth",
+        # and the template scrub check
+        "db.password", "apiKey",
+    ],
+)  # fmt: skip
+def test_every_key_of_the_retired_private_lists_is_broad_masked_18169(name: str) -> None:
+    assert sr.is_credential_field(name, sr.MatchPolicy.BROAD) is True
+
+
+def test_the_added_stems_do_not_widen_the_precise_policy_18169() -> None:
+    assert not any(sr.is_credential_field(n) for n in ("cookie_policy", "jwt_ttl_secs", "pwd_len_hint"))

@@ -216,13 +216,20 @@ fails on a second `is_credential_field` / `redact_mapping`; and
 `test_no_new_private_key_name_vocabulary` fails on a new list of credential key
 names outside its shrink-only baseline.
 
-### Known remaining vocabularies
+### Known remaining vocabularies (#18169)
 
-The vocabulary guard found 18 further modules that list credential key names
-outside the canonical one (HTTP-header deny-lists, env-var allow-lists,
-`services/audit_logger.py`, `llc/services/template.py`, `config/async_ops.py`,
-...). They are pinned in `_VOCABULARY_BASELINE`, which may only shrink; most are
-not redaction, and each needs its own policy decision.
+The vocabulary guard found 18 modules that list credential-shaped names outside the canonical one. Each was read
+and given a verdict; the table lives with its reasons in `_VOCABULARY_BASELINE` (it may only lose entries).
+
+| verdict | count | modules |
+|---|---|---|
+| (a) fork, migrated to `BROAD` | 1 | `llc/services/template.py` (secret-path warning) |
+| (a) fork, deferred: an open PR holds the file | 2 | `config/async_ops.py` (PR 22423), `services/audit_logger.py` (PR 22385); both only need `is_credential_field(key, MatchPolicy.BROAD)`, and the nouns they carried are in the vocabulary now |
+| (b) not a credential-name list | 14 named, plus `run_credential_loader` | header deny-lists (`http_client_mcp`, `idempotency_middleware`, `ssrf_guard`: exact headers to refuse, hash or drop, where a pattern would over-strip), env-var lists (`provider_key_vault`, the subscription adapter), `field_encryption` (a closed at-rest field set), `log_forwarding` and `memory_graph/secrets` (UI schema and enum), `costs` (token counts), `search_quality`, the two code analysers, `security_risk_judge`, threat-detection `types`, and `run_credential_loader` (an `__all__` list, excluded by rule) |
+| (c) other layer's redactor | 0 | none |
+
+Nouns added to the vocabulary for them: `jwt`, `cookie`, `pwd` (in `BROAD_ONLY_STEMS`, so `PRECISE` is unchanged and
+`BROAD` only widens). An `__all__` list is never a vocabulary; every other new list fails the guard.
 
 ## The duplication guard cannot see any of this
 
