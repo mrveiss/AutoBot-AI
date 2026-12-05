@@ -272,6 +272,7 @@ htmlcov/
 # All test-generated files must be in test_results folder
 test_results/
 tests/results/
+playwright-report/
 tests/**/output/
 tests/**/*.generated
 tests/**/*.report
