@@ -116,7 +116,7 @@
                 </button>
               </div>
 
-              <div class="space-y-1.5 max-h-48 overflow-y-auto border border-autobot-border rounded-lg p-2 bg-autobot-bg-card">
+              <div class="space-y-1.5 max-h-48 overflow-y-auto border border-autobot-border rounded-lg p-2 bg-autobot-bg-elevated">
                 <div
                   v-for="fact in facts"
                   :key="fact.id"
@@ -210,7 +210,7 @@
               </label>
               <select
                 v-model="expirySeconds"
-                class="w-full px-3 py-2 border border-autobot-border rounded-md text-sm bg-autobot-bg-card text-autobot-text-primary focus:outline-none focus:ring-2 focus:ring-electric-500"
+                class="w-full px-3 py-2 border border-autobot-border rounded-md text-sm bg-autobot-bg-input text-autobot-text-primary focus:outline-none focus:ring-2 focus:ring-electric-500"
               >
                 <option :value="null">{{ $t('chat.share.expiryNever') }}</option>
                 <option :value="3600">{{ $t('chat.share.expiry1h') }}</option>

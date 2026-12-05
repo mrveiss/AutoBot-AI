@@ -236,7 +236,7 @@ function categoryIcon(category: string): string {
               'px-4 py-2 rounded-sm text-sm border transition-colors',
               activeTab === 'active'
                 ? 'bg-autobot-primary border-autobot-primary text-autobot-text-on-primary'
-                : 'bg-autobot-bg-card border-autobot-border text-autobot-text-secondary hover:border-autobot-border-strong',
+                : 'bg-autobot-bg-secondary border-autobot-border text-autobot-text-secondary hover:border-autobot-border-strong',
             ]"
             @click="navigateToTab('active')"
           >
@@ -247,7 +247,7 @@ function categoryIcon(category: string): string {
               'px-4 py-2 rounded-sm text-sm border transition-colors flex items-center gap-2',
               activeTab === 'approvals'
                 ? 'bg-autobot-primary border-autobot-primary text-autobot-text-on-primary'
-                : 'bg-autobot-bg-card border-autobot-border text-autobot-text-secondary hover:border-autobot-border-strong',
+                : 'bg-autobot-bg-secondary border-autobot-border text-autobot-text-secondary hover:border-autobot-border-strong',
             ]"
             @click="navigateToTab('approvals')"
           >
@@ -264,7 +264,7 @@ function categoryIcon(category: string): string {
               'px-4 py-2 rounded-sm text-sm border transition-colors',
               activeTab === 'repos'
                 ? 'bg-autobot-primary border-autobot-primary text-autobot-text-on-primary'
-                : 'bg-autobot-bg-card border-autobot-border text-autobot-text-secondary hover:border-autobot-border-strong',
+                : 'bg-autobot-bg-secondary border-autobot-border text-autobot-text-secondary hover:border-autobot-border-strong',
             ]"
             @click="navigateToTab('repos')"
           >
@@ -275,7 +275,7 @@ function categoryIcon(category: string): string {
               'px-4 py-2 rounded-sm text-sm border transition-colors',
               activeTab === 'drafts'
                 ? 'bg-autobot-primary border-autobot-primary text-autobot-text-on-primary'
-                : 'bg-autobot-bg-card border-autobot-border text-autobot-text-secondary hover:border-autobot-border-strong',
+                : 'bg-autobot-bg-secondary border-autobot-border text-autobot-text-secondary hover:border-autobot-border-strong',
             ]"
             @click="navigateToTab('drafts')"
           >
@@ -323,15 +323,15 @@ function categoryIcon(category: string): string {
 
     <!-- Stats Bar -->
     <div class="grid grid-cols-3 gap-4 mb-6">
-      <div class="bg-autobot-bg-card rounded-lg p-4 border border-autobot-border">
+      <div class="bg-autobot-bg-secondary rounded-lg p-4 border border-autobot-border">
         <div class="text-2xl font-bold text-autobot-info">{{ statusCounts.total }}</div>
         <div class="text-sm text-autobot-text-tertiary">{{ $t('skillsView.totalSkills') }}</div>
       </div>
-      <div class="bg-autobot-bg-card rounded-lg p-4 border border-autobot-border">
+      <div class="bg-autobot-bg-secondary rounded-lg p-4 border border-autobot-border">
         <div class="text-2xl font-bold text-autobot-success">{{ statusCounts.enabled }}</div>
         <div class="text-sm text-autobot-text-tertiary">{{ $t('skillsView.enabled') }}</div>
       </div>
-      <div class="bg-autobot-bg-card rounded-lg p-4 border border-autobot-border">
+      <div class="bg-autobot-bg-secondary rounded-lg p-4 border border-autobot-border">
         <div class="text-2xl font-bold text-autobot-text-tertiary">{{ statusCounts.disabled }}</div>
         <div class="text-sm text-autobot-text-tertiary">{{ $t('skillsView.disabled') }}</div>
       </div>
@@ -345,7 +345,7 @@ function categoryIcon(category: string): string {
           @keyup.enter="handleSearch"
           type="text"
           :placeholder="$t('skillsView.searchSkillsByNameDescriptionOr')"
-          class="w-full bg-autobot-bg-card border border-autobot-border rounded-lg px-4 py-2
+          class="w-full bg-autobot-bg-input border border-autobot-border rounded-lg px-4 py-2
                  text-autobot-text-primary placeholder-autobot-text-tertiary focus:outline-hidden focus:border-autobot-primary"
         />
       </div>
@@ -356,7 +356,7 @@ function categoryIcon(category: string): string {
             'px-3 py-1.5 rounded-sm text-sm transition-colors border',
             !activeCategory
               ? 'bg-autobot-primary border-autobot-primary text-autobot-text-on-primary'
-              : 'bg-autobot-bg-card border-autobot-border text-autobot-text-secondary hover:border-autobot-border-strong'
+              : 'bg-autobot-bg-secondary border-autobot-border text-autobot-text-secondary hover:border-autobot-border-strong'
           ]"
         >
           {{ $t('skillsView.all') }}
@@ -369,7 +369,7 @@ function categoryIcon(category: string): string {
             'px-3 py-1.5 rounded-sm text-sm transition-colors border',
             activeCategory === cat
               ? 'bg-autobot-primary border-autobot-primary text-autobot-text-on-primary'
-              : 'bg-autobot-bg-card border-autobot-border text-autobot-text-secondary hover:border-autobot-border-strong'
+              : 'bg-autobot-bg-secondary border-autobot-border text-autobot-text-secondary hover:border-autobot-border-strong'
           ]"
         >
           {{ categoryIcon(cat) }} {{ cat }}
@@ -390,7 +390,7 @@ function categoryIcon(category: string): string {
       <div
         v-for="skill in filteredSkills"
         :key="skill.name"
-        class="bg-autobot-bg-card rounded-lg border border-autobot-border p-4
+        class="bg-autobot-bg-secondary rounded-lg border border-autobot-border p-4
                hover:border-autobot-border-strong transition-colors cursor-pointer"
         @click="openDetail(skill)"
       >
@@ -554,7 +554,7 @@ function categoryIcon(category: string): string {
               <select
                 v-if="schema.choices"
                 v-model="configEditing[key]"
-                class="w-full bg-autobot-bg-card border border-autobot-border rounded px-3 py-1.5
+                class="w-full bg-autobot-bg-input border border-autobot-border rounded px-3 py-1.5
                        text-autobot-text-primary text-sm focus:outline-hidden focus:border-autobot-primary"
               >
                 <option v-for="c in schema.choices" :key="c" :value="c">{{ c }}</option>
@@ -582,7 +582,7 @@ function categoryIcon(category: string): string {
                 v-else-if="schema.type === 'int' || schema.type === 'float'"
                 v-model.number="configEditing[key]"
                 type="number"
-                class="w-full bg-autobot-bg-card border border-autobot-border rounded px-3 py-1.5
+                class="w-full bg-autobot-bg-input border border-autobot-border rounded px-3 py-1.5
                        text-autobot-text-primary text-sm focus:outline-hidden focus:border-autobot-primary"
               />
 
@@ -591,7 +591,7 @@ function categoryIcon(category: string): string {
                 v-else
                 v-model="configEditing[key]"
                 type="text"
-                class="w-full bg-autobot-bg-card border border-autobot-border rounded px-3 py-1.5
+                class="w-full bg-autobot-bg-input border border-autobot-border rounded px-3 py-1.5
                        text-autobot-text-primary text-sm focus:outline-hidden focus:border-autobot-primary"
               />
             </div>

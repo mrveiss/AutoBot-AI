@@ -153,7 +153,7 @@ onMounted(() => {
 .host-select {
   @apply w-full px-3 py-2 border border-autobot-border rounded-lg shadow-sm;
   @apply focus:ring-2 focus:ring-blue-500 focus:border-blue-500;
-  @apply bg-autobot-bg-card text-autobot-text-primary;
+  @apply bg-autobot-bg-input text-autobot-text-primary;
   @apply transition-colors duration-200;
   font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
   font-size: var(--text-sm);
