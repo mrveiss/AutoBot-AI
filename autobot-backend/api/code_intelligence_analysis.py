@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, Path, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from api import code_intelligence_analysis_store as store
 from auth_middleware import check_admin_permission
@@ -66,10 +66,20 @@ class AnalysisDeleteResponse(BaseModel):
 
 
 class AnalysisCompareRequest(BaseModel):
-    """Filenames, as ``compareCode`` sends them; each resolves to its newest stored analysis."""
+    """Filenames, as ``compareCode`` sends them; each resolves to its newest stored analysis.
+
+    Inline analyses without a filename are all stored as ``inline``, so ``inline`` names only the newest of
+    them; comparing a file with itself would compare that record with itself, so equal names are a 422.
+    """
 
     file1: str = Field(min_length=1, max_length=_REF_MAX)
     file2: str = Field(min_length=1, max_length=_REF_MAX)
+
+    @model_validator(mode="after")
+    def _names_differ(self) -> "AnalysisCompareRequest":
+        if self.file1 == self.file2:
+            raise ValueError("file1 and file2 must name different files")
+        return self
 
 
 class AnalysisCompareDifferences(BaseModel):
@@ -113,31 +123,35 @@ async def delete_stored_analysis(
 async def get_analysis_trends(days: int = Query(30, ge=1, le=365)) -> dict[str, Any]:
     """Per-day mean quality and maintainability, and issue totals, over the last *days* days."""
     since = (datetime.now(tz=timezone.utc) - timedelta(days=days)).timestamp()
-    records = await store.list_analyses(limit=store.ANALYSIS_MAX_RECORDS, since=since)
-    return {"trends": build_trends(records)}
+    summaries = await store.list_summaries(limit=store.ANALYSIS_MAX_RECORDS, since=since)
+    return {"trends": build_trends(summaries)}
 
 
-def build_trends(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Group *records* by the date part of their timestamp, oldest day first."""
+def build_trends(summaries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Group store summaries by the date part of their timestamp, oldest day first."""
     by_day: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for record in records:
-        by_day[str(record.get("timestamp", ""))[:10]].append(record)
+    for summary in summaries:
+        by_day[str(summary.get("timestamp", ""))[:10]].append(summary)
     return [_day_point(day, rows) for day, rows in sorted(by_day.items()) if day]
 
 
 def _day_point(day: str, rows: list[dict[str, Any]]) -> dict[str, Any]:
     count = len(rows)
-    maintain = [float((r.get("metrics") or {}).get("maintainability_index", 0.0)) for r in rows]
     return {
         "date": day,
         "quality_score": round(sum(float(r.get("quality_score", 0.0)) for r in rows) / count, 2),
-        "health_score": round(sum(maintain) / count, 2),
-        "issues_count": sum(len(r.get("issues") or []) for r in rows),
+        "health_score": round(sum(float(r.get("maintainability_index", 0.0)) for r in rows) / count, 2),
+        "issues_count": sum(int(r.get("issues_count", 0)) for r in rows),
     }
 
 
 @router.post("/compare", response_model=AnalysisCompareResponse)
 async def compare_analyses(request: AnalysisCompareRequest) -> dict[str, Any]:
+    """Compare the newest stored analyses of two different filenames.
+
+    Inline analyses sent without a filename are all stored as ``inline``, so ``inline`` resolves to only the
+    newest of them; equal ``file1`` and ``file2`` are rejected with 422 rather than compared with themselves.
+    """
     first = await _resolve_reference(request.file1)
     second = await _resolve_reference(request.file2)
     return compare_stored_analyses(request.file1, request.file2, first, second)
@@ -145,8 +159,7 @@ async def compare_analyses(request: AnalysisCompareRequest) -> dict[str, Any]:
 
 async def _resolve_reference(filename: str) -> dict[str, Any]:
     """The newest stored analysis of *filename*; 404 when none exists."""
-    records = await store.list_analyses(limit=store.ANALYSIS_MAX_RECORDS)
-    record = next((r for r in records if r.get("filename") == filename), None)
+    record = await store.get_latest_for_file(filename)
     if record is None:
         raise_not_found("Analysis for file", filename)
     return record

@@ -10,7 +10,7 @@ import asyncio
 import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi import FastAPI
@@ -22,38 +22,82 @@ from auth_middleware import check_admin_permission
 
 
 class _FakeRedis:
-    """Async stand-in for the handful of Redis calls the store makes."""
+    """Async stand-in for the Redis calls the store makes; it models key types like the server (WRONGTYPE)."""
 
     def __init__(self):
-        self.values, self.index, self.ttls = {}, {}, {}
+        self.data, self.ttls = {}, {}
+
+    def _of(self, key, kind):
+        if key in self.data and not isinstance(self.data[key], kind):
+            raise RuntimeError("WRONGTYPE Operation against a key holding the wrong kind of value")
+        return self.data.setdefault(key, kind())
+
+    @property
+    def values(self):
+        return {k: v for k, v in self.data.items() if isinstance(v, str)}
+
+    @property
+    def index(self):
+        return self.data.get(store.ANALYSIS_INDEX_KEY, {})
 
     async def set(self, key, value, ex=None):
-        self.values[key], self.ttls[key] = value, ex
+        self.data[key], self.ttls[key] = value, ex
 
     async def get(self, key):
-        return self.values.get(key)
+        return self._of(key, str) if key in self.data else None
 
-    async def delete(self, key):
-        return 1 if self.values.pop(key, None) is not None else 0
+    async def delete(self, *keys):
+        return sum(1 for k in keys if self.data.pop(k, None) is not None)
+
+    async def expire(self, key, seconds):
+        self.ttls[key] = seconds
 
     async def zadd(self, key, mapping):
-        self.index.update(mapping)
+        self._of(key, dict).update(mapping)
 
-    async def zrem(self, key, member):
-        self.index.pop(member, None)
+    async def zrem(self, key, *members):
+        for m in members:
+            self._of(key, dict).pop(m, None)
 
     async def zcard(self, key):
-        return len(self.index)
+        return len(self._of(key, dict))
 
     async def zrange(self, key, start, stop):
-        return sorted(self.index, key=self.index.get)[start : stop + 1]
+        z = self._of(key, dict)
+        return sorted(z, key=z.get)[start : stop + 1]
 
     async def zrevrange(self, key, start, stop):
-        return sorted(self.index, key=self.index.get, reverse=True)[start : stop + 1]
+        z = self._of(key, dict)
+        return sorted(z, key=z.get, reverse=True)[start : stop + 1]
 
     async def zrevrangebyscore(self, key, high, low, start=0, num=None):
-        newest_first = sorted(self.index, key=self.index.get, reverse=True)
-        return [k for k in newest_first if self.index[k] >= low][start : start + num]
+        z = self._of(key, dict)
+        return [k for k in sorted(z, key=z.get, reverse=True) if z[k] >= low][start : start + num]
+
+    async def zrangebyscore(self, key, low, high):
+        z = self._of(key, dict)
+        return [k for k in sorted(z, key=z.get) if z[k] <= high]
+
+    async def zremrangebyscore(self, key, low, high):
+        z = self._of(key, dict)
+        for k in [k for k in z if z[k] <= high]:
+            del z[k]
+
+    async def hset(self, key, field, value):
+        self._of(key, dict)[field] = value
+
+    async def hget(self, key, field):
+        return self._of(key, dict).get(field)
+
+    async def hmget(self, key, fields):
+        return [self._of(key, dict).get(f) for f in fields]
+
+    async def hdel(self, key, *fields):
+        for f in fields:
+            self._of(key, dict).pop(f, None)
+
+    async def hvals(self, key):
+        return list(self._of(key, dict).values())
 
 
 @pytest.fixture
@@ -166,7 +210,8 @@ def test_trends_rejects_a_window_outside_the_bounds(client):
 
 def test_build_trends_orders_days_oldest_first():
     old = datetime.now(tz=timezone.utc) - timedelta(days=2)
-    points = mod.build_trends([_record("n"), _record("o", when=old)])
+    rows = [store.summarize(_record("n"), 2.0), store.summarize(_record("o", when=old), 1.0)]
+    points = mod.build_trends(rows)
     assert [p["date"] for p in points] == sorted(p["date"] for p in points) and len(points) == 2
 
 
@@ -206,3 +251,88 @@ def test_every_route_requires_admin():
     assert paths == {"/history", "/analysis/{analysis_id}", "/trends", "/compare"}
     for route in mod.router.routes:
         assert any(d.call is check_admin_permission for d in route.dependant.dependencies), route.path
+
+
+def test_no_aux_key_can_collide_with_a_record_key():
+    aux = {store.ANALYSIS_INDEX_KEY, store.ANALYSIS_SUMMARY_KEY, store.ANALYSIS_LATEST_KEY}
+    assert not any(key.startswith(store.ANALYSIS_KEY_PREFIX) for key in aux)
+    assert store._key("index") not in aux
+
+
+def test_a_record_with_the_id_index_neither_breaks_get_nor_wipes_the_index(client, fake):
+    _save("index", code="named index")
+    _save("other")
+    assert client.get("/code-intelligence/analysis/index").json()["code"] == "named index"
+    assert client.delete("/code-intelligence/analysis/index").status_code == 200
+    assert [a["id"] for a in client.get("/code-intelligence/history").json()["analyses"]] == ["other"]
+
+
+def test_compare_does_one_filename_lookup_per_side_without_listing_records(client):
+    _save("a1", filename="a.py")
+    _save("b1", filename="b.py")
+
+    async def _no_listing(*args, **kwargs):
+        raise AssertionError("compare must not scan the stored records")
+
+    with patch.object(store, "list_analyses", _no_listing):
+        assert client.post("/code-intelligence/compare", json={"file1": "a.py", "file2": "b.py"}).status_code == 200
+
+
+def test_deleting_the_newest_analysis_points_the_filename_at_the_next_newest(client):
+    older = datetime.now(tz=timezone.utc) - timedelta(hours=1)
+    _save("v_old", code="old", filename="v.py", when=older)
+    _save("v_new", code="new", filename="v.py")
+    _save("w1", filename="w.py")
+    client.delete("/code-intelligence/analysis/v_new")
+    body = client.post("/code-intelligence/compare", json={"file1": "w.py", "file2": "v.py"})
+    assert body.status_code == 200
+    client.delete("/code-intelligence/analysis/v_old")
+    assert client.post("/code-intelligence/compare", json={"file1": "w.py", "file2": "v.py"}).status_code == 404
+
+
+def test_trends_read_summaries_and_never_the_full_records(client):
+    _save("s1", quality=50, issues=2)
+
+    async def _no_full_read(*args, **kwargs):
+        raise AssertionError("trends must not load full records")
+
+    with patch.object(store, "get_analysis", _no_full_read):
+        body = client.get("/code-intelligence/trends?days=7").json()
+    assert body["trends"][0]["quality_score"] == 50.0 and body["trends"][0]["issues_count"] == 2
+
+
+def test_entries_older_than_the_ttl_are_pruned_from_every_key(client, fake):
+    long_ago = store._now() - store.ANALYSIS_RETENTION_SECONDS - 60
+    with patch.object(store, "_now", lambda: long_ago):
+        _save("stale", filename="s.py")
+    assert "stale" in fake.index
+    assert client.get("/code-intelligence/history").json() == {"analyses": []}
+    assert "stale" not in fake.index
+    assert store.ANALYSIS_SUMMARY_KEY not in fake.data or "stale" not in fake.data[store.ANALYSIS_SUMMARY_KEY]
+    assert "s.py" not in fake.data.get(store.ANALYSIS_LATEST_KEY, {})
+
+
+def test_history_skips_ids_whose_record_expired_first(client, fake):
+    _save("kept")
+    _save("lapsed")
+    del fake.data[store._key("lapsed")]  # the record's own TTL fired; the index entry is still there
+    assert [a["id"] for a in client.get("/code-intelligence/history").json()["analyses"]] == ["kept"]
+
+
+def test_compare_of_a_file_with_itself_is_a_422(client):
+    _save("self1", filename="inline")
+    body = {"file1": "inline", "file2": "inline"}
+    assert client.post("/code-intelligence/compare", json=body).status_code == 422
+
+
+def test_an_unauthenticated_request_is_refused_without_the_admin_override(fake):
+    app = FastAPI()
+    app.include_router(mod.router, prefix="/code-intelligence")
+    anonymous = AsyncMock(return_value=None)
+    with (
+        patch("auth_middleware.admit_opted_in_service", anonymous),
+        patch("auth_middleware.resolve_human_user", anonymous),
+        patch("auth_middleware.warn_if_key_without_session"),
+    ):
+        response = TestClient(app).get("/code-intelligence/history")
+    assert response.status_code in (401, 403)
