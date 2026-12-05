@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Set
 
 from api.source_scope import require_source_id
 from autobot_shared.logging_manager import get_logger
-from code_intelligence import python_files as pyfiles
+from code_intelligence.python_files import ANALYSIS_EXCLUDE_DIRS, collect_python_files, discover_files, read_source_lines
 from utils.cancel_tokens import new_cancel_token, run_cancellable
 from utils.io_executor import get_analytics_executor
 
@@ -109,7 +109,7 @@ class CodePatternAnalyzer(CancellableAnalysis):
         self.enable_complexity_analysis = enable_complexity_analysis
         self.enable_embedding_storage = enable_embedding_storage
         self.similarity_threshold = similarity_threshold
-        self.exclude_dirs = exclude_dirs or pyfiles.ANALYSIS_EXCLUDE_DIRS
+        self.exclude_dirs = exclude_dirs or ANALYSIS_EXCLUDE_DIRS
 
     def _init_sub_analyzers(self, cc_threshold: int, mi_threshold: float, cancel_token: threading.Event | None) -> None:
         """Initialize sub-analyzer instances based on feature flags (Issue #620) and keep the caller's cancel token."""
@@ -205,7 +205,7 @@ class CodePatternAnalyzer(CancellableAnalysis):
 
     def collect_python_files(self, directory: str) -> List[str]:
         """Sorted Python files in *directory* minus ``exclude_dirs`` (shared collector, #18731)."""
-        return pyfiles.collect_python_files(directory, self.exclude_dirs)
+        return collect_python_files(directory, self.exclude_dirs)
 
     async def _run_batch_regex(self, file_paths: List[str]) -> List:
         """Run regex detection on a batch of files."""
@@ -493,7 +493,7 @@ class CodePatternAnalyzer(CancellableAnalysis):
         total = 0
         for fp in file_paths:
             try:
-                total += len(pyfiles.read_source_lines(fp))
+                total += len(read_source_lines(fp))
             except Exception:
                 pass
         return total
@@ -511,9 +511,9 @@ class CodePatternAnalyzer(CancellableAnalysis):
         line_count = 0
         dir_path = Path(directory)
 
-        for py_file in pyfiles.discover_files(dir_path, ("*.py",), self.exclude_dirs):
+        for py_file in discover_files(dir_path, ("*.py",), self.exclude_dirs):
             try:
-                lines = pyfiles.read_source_lines(py_file)
+                lines = read_source_lines(py_file)
                 file_count += 1
                 line_count += len(lines)
             # File read errors are ignored: an unreadable file is skipped, not fatal.

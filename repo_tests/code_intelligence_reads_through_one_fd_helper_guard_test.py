@@ -119,7 +119,7 @@ def test_allowlist_has_no_stale_entries():
 
 
 def _call(source: str) -> ast.Call:
-    return ast.parse(source).body[0].value  # type: ignore[attr-defined]
+    return parse_cache.parse(source).body[0].value  # type: ignore[attr-defined]
 
 
 _SHOULD_TRIP = [
