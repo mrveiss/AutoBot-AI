@@ -59,19 +59,84 @@ const slmApiTs = import.meta.glob('../../../autobot-slm-frontend/src/types/gener
 
 /** Calls waiting on a backend route or an owner decision. Shrink-only: a stale entry fails. */
 const FROZEN: FrozenEntry[] = [
-  { file: 'composables/useBrowserAutomation.ts', method: 'post', path: '/api/browser/launch', home: '#18747' },
-  { file: 'composables/useBrowserAutomation.ts', method: 'post', path: '/api/browser/type', home: '#18747' },
-  { file: 'composables/useBrowserAutomation.ts', method: 'post', path: '/api/browser/execute', home: '#18747' },
-  { file: 'composables/useBrowserAutomation.ts', method: 'post', path: '/api/browser/automation/run', home: '#18747' },
-  { file: 'composables/useCodeIntelligence.ts', method: 'get', path: '/api/code-intelligence/history', home: '#18748' },
-  { file: 'composables/useCodeIntelligence.ts', method: 'get', path: '/api/code-intelligence/analysis/{p}', home: '#18751' },
-  { file: 'composables/useCodeIntelligence.ts', method: 'get', path: '/api/code-intelligence/trends', home: '#18751' },
-  { file: 'composables/useCodeIntelligence.ts', method: 'post', path: '/api/code-intelligence/compare', home: '#18751' },
-  { file: 'composables/useCodeIntelligence.ts', method: 'delete', path: '/api/code-intelligence/analysis/{p}', home: '#18751' },
-  { file: 'composables/useCodeIntelligence.ts', method: 'post', path: '/api/code-intelligence/batch-analyze', home: '#18751' },
-  { file: 'components/knowledge/KnowledgeResearchPanel.vue', method: 'post', path: '/api/knowledge/verification/approve', home: '#12419' },
-  { file: 'composables/useBatchProcessing.ts', method: 'post', path: '/api/batch-jobs/{p}/cancel', home: '#18751' },
-  { file: 'models/repositories/KnowledgeRepository.ts', method: 'get', path: '/api/knowledge_base/documents/{p}/similar', home: '#18751' },
+  {
+    file: 'composables/useBrowserAutomation.ts',
+    method: 'post',
+    path: '/api/browser/launch',
+    home: '#18747',
+  },
+  {
+    file: 'composables/useBrowserAutomation.ts',
+    method: 'post',
+    path: '/api/browser/type',
+    home: '#18747',
+  },
+  {
+    file: 'composables/useBrowserAutomation.ts',
+    method: 'post',
+    path: '/api/browser/execute',
+    home: '#18747',
+  },
+  {
+    file: 'composables/useBrowserAutomation.ts',
+    method: 'post',
+    path: '/api/browser/automation/run',
+    home: '#18747',
+  },
+  {
+    file: 'composables/useCodeIntelligence.ts',
+    method: 'get',
+    path: '/api/code-intelligence/history',
+    home: '#18748',
+  },
+  {
+    file: 'composables/useCodeIntelligence.ts',
+    method: 'get',
+    path: '/api/code-intelligence/analysis/{p}',
+    home: '#18751',
+  },
+  {
+    file: 'composables/useCodeIntelligence.ts',
+    method: 'get',
+    path: '/api/code-intelligence/trends',
+    home: '#18751',
+  },
+  {
+    file: 'composables/useCodeIntelligence.ts',
+    method: 'post',
+    path: '/api/code-intelligence/compare',
+    home: '#18751',
+  },
+  {
+    file: 'composables/useCodeIntelligence.ts',
+    method: 'delete',
+    path: '/api/code-intelligence/analysis/{p}',
+    home: '#18751',
+  },
+  {
+    file: 'composables/useCodeIntelligence.ts',
+    method: 'post',
+    path: '/api/code-intelligence/batch-analyze',
+    home: '#18751',
+  },
+  {
+    file: 'components/knowledge/KnowledgeResearchPanel.vue',
+    method: 'post',
+    path: '/api/knowledge/verification/approve',
+    home: '#12419',
+  },
+  {
+    file: 'composables/useBatchProcessing.ts',
+    method: 'post',
+    path: '/api/batch-jobs/{p}/cancel',
+    home: '#18751',
+  },
+  {
+    file: 'models/repositories/KnowledgeRepository.ts',
+    method: 'get',
+    path: '/api/knowledge_base/documents/{p}/similar',
+    home: '#18751',
+  },
 ]
 
 /** Call sites whose path cannot be resolved statically (variable or helper-built paths),

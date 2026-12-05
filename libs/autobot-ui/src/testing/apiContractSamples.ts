@@ -49,45 +49,152 @@ export interface PlantedSample {
   expect: 'ok' | 'no-route' | 'wrong-method' | 'unresolved'
 }
 
+/** One planted sample; `file` defaults to a plain `.ts` source. */
+function sample(
+  name: string,
+  source: string,
+  expect: PlantedSample['expect'],
+  file = 'a.ts',
+): PlantedSample {
+  return { name, file, source, expect }
+}
+
 export const PLANTED_SAMPLES: PlantedSample[] = [
-  { name: 'correct call passes', file: 'a.ts', source: "api.get('/api/widgets')", expect: 'ok' },
-  { name: 'non-existent route is detected', file: 'a.ts', source: "api.get('/api/gadgets')", expect: 'no-route' },
-  { name: 'wrong method is detected', file: 'a.ts', source: "api.delete('/api/widgets')", expect: 'wrong-method' },
-  { name: '{p} placeholder never matches a literal segment', file: 'a.ts', source: 'api.get(`/api/things/${id}`)', expect: 'no-route' },
-  { name: '{p} placeholder matches a route parameter', file: 'a.ts', source: 'api.get(`/api/widgets/${id}`)', expect: 'ok' },
-  { name: 'a literal segment matches a route parameter', file: 'a.ts', source: "api.get('/api/widgets/7')", expect: 'ok' },
-  { name: 'base helper and template literal resolve', file: 'a.ts', source: 'api.post(`${getApiBase()}/widgets`, body)', expect: 'ok' },
-  { name: 'same-file const and + concatenation resolve', file: 'a.ts', source: "const BASE = '/api/widgets'\napi.delete(BASE + '/' + id)", expect: 'ok' },
-  { name: 'typed call key with a wrong method is detected', file: 'a.ts', source: "apiClient.call('post', '/api/widgets/{widget_id}')", expect: 'wrong-method' },
-  { name: 'method option of rawRequest is read', file: 'a.ts', source: "apiClient.rawRequest('/api/widgets', { method: 'DELETE' })", expect: 'wrong-method' },
-  { name: 'fetch method option is read', file: 'a.ts', source: "fetch('/api/widgets', { method: 'POST' })", expect: 'ok' },
-  { name: 'a call inside a .vue script block is found', file: 'A.vue', source: "<template><div /></template>\n<script setup lang=\"ts\">\napi.get('/api/gadgets')\n</script>", expect: 'no-route' },
-  { name: 'a path in a comment is not a call', file: 'a.ts', source: "// api.get('/api/gadgets')\n/** api.get('/api/gadgets') */", expect: 'ok' },
-  { name: 'a main-app call to /api/slm/deployments is checked against the MAIN table', file: 'a.ts', source: "api.get('/api/slm/deployments')", expect: 'ok' },
-  { name: 'an SLM-client call is checked against the SLM table', file: 'a.ts', source: "slmClient.get('/api/slm/deployments')", expect: 'no-route' },
-  { name: 'a {p} over two literal siblings (verb variable) is counted as unresolved', file: 'a.ts', source: 'api.post(`/api/verbs/${id}/${verb}`, {})', expect: 'unresolved' },
-  { name: 'a variable path is counted as unresolved', file: 'a.ts', source: 'api.get(somePath)', expect: 'unresolved' },
-  { name: 'a glued span is counted as unresolved', file: 'a.ts', source: 'api.get(`/api/widgets${suffix}`)', expect: 'unresolved' },
-  { name: 'a later spread overrides an earlier method (final DELETE is not a POST)', file: 'a.ts', source: "fetch('/api/widgets/7', { method: 'POST', ...{ method: 'DELETE' } })", expect: 'ok' },
-  { name: 'a method after a spread stays statically known', file: 'a.ts', source: "fetch('/api/widgets', { ...opts, method: 'DELETE' })", expect: 'wrong-method' },
-  { name: 'a Map lookup is not an HTTP call', file: 'a.ts', source: "const cache = new Map()\ncache.get('/missing')", expect: 'ok' },
-  { name: 'an unknown method keeps its path: a missing route is detected', file: 'a.ts', source: "apiClient.call(method, '/api/gadgets')", expect: 'no-route' },
-  { name: 'an unknown method keeps its path: a valid route passes', file: 'a.ts', source: "apiClient.call(method, '/api/widgets')", expect: 'ok' },
-  { name: 'a destructured binding shadows the outer const', file: 'a.ts', source: "const PATH = '/api/gadgets'\nfunction load({ PATH }) { api.get(PATH) }", expect: 'unresolved' },
-  { name: 'a typed HEAD call on a GET/POST route is a wrong method', file: 'a.ts', source: "apiClient.call('head', '/api/widgets')", expect: 'wrong-method' },
-  { name: 'a direct HEAD call to a missing route is detected', file: 'a.ts', source: "api.head('/api/gadgets')", expect: 'no-route' },
-  { name: 'a computed method key is read', file: 'a.ts', source: "fetch('/api/widgets', { ['method']: 'DELETE' })", expect: 'wrong-method' },
-  { name: 'a later method overrides an earlier computed one', file: 'a.ts', source: "fetch('/api/widgets', { ['method']: 'DELETE', method: 'POST' })", expect: 'ok' },
-  { name: 'an unresolvable computed key leaves the method unknown', file: 'a.ts', source: "fetch('/api/widgets', { [key]: 'DELETE' })", expect: 'ok' },
-  { name: 'an inherited property is not a base helper', file: 'a.ts', source: 'fetch(url.toString())', expect: 'unresolved' },
+  sample('correct call passes', "api.get('/api/widgets')", 'ok'),
+  sample('non-existent route is detected', "api.get('/api/gadgets')", 'no-route'),
+  sample('wrong method is detected', "api.delete('/api/widgets')", 'wrong-method'),
+  sample(
+    '{p} placeholder never matches a literal segment',
+    'api.get(`/api/things/${id}`)',
+    'no-route',
+  ),
+  sample('{p} placeholder matches a route parameter', 'api.get(`/api/widgets/${id}`)', 'ok'),
+  sample('a literal segment matches a route parameter', "api.get('/api/widgets/7')", 'ok'),
+  sample(
+    'base helper and template literal resolve',
+    'api.post(`${getApiBase()}/widgets`, body)',
+    'ok',
+  ),
+  sample(
+    'same-file const and + concatenation resolve',
+    "const BASE = '/api/widgets'\napi.delete(BASE + '/' + id)",
+    'ok',
+  ),
+  sample(
+    'typed call key with a wrong method is detected',
+    "apiClient.call('post', '/api/widgets/{widget_id}')",
+    'wrong-method',
+  ),
+  sample(
+    'method option of rawRequest is read',
+    "apiClient.rawRequest('/api/widgets', { method: 'DELETE' })",
+    'wrong-method',
+  ),
+  sample('fetch method option is read', "fetch('/api/widgets', { method: 'POST' })", 'ok'),
+  sample(
+    'a call inside a .vue script block is found',
+    "<template><div /></template>\n<script setup lang=\"ts\">\napi.get('/api/gadgets')\n</script>",
+    'no-route',
+    'A.vue',
+  ),
+  sample(
+    'a path in a comment is not a call',
+    "// api.get('/api/gadgets')\n/** api.get('/api/gadgets') */",
+    'ok',
+  ),
+  sample(
+    'a main-app call to /api/slm/deployments is checked against the MAIN table',
+    "api.get('/api/slm/deployments')",
+    'ok',
+  ),
+  sample(
+    'an SLM-client call is checked against the SLM table',
+    "slmClient.get('/api/slm/deployments')",
+    'no-route',
+  ),
+  sample(
+    'a {p} over two literal siblings (verb variable) is counted as unresolved',
+    'api.post(`/api/verbs/${id}/${verb}`, {})',
+    'unresolved',
+  ),
+  sample('a variable path is counted as unresolved', 'api.get(somePath)', 'unresolved'),
+  sample('a glued span is counted as unresolved', 'api.get(`/api/widgets${suffix}`)', 'unresolved'),
+  sample(
+    'a later spread overrides an earlier method (final DELETE is not a POST)',
+    "fetch('/api/widgets/7', { method: 'POST', ...{ method: 'DELETE' } })",
+    'ok',
+  ),
+  sample(
+    'a method after a spread stays statically known',
+    "fetch('/api/widgets', { ...opts, method: 'DELETE' })",
+    'wrong-method',
+  ),
+  sample(
+    'a Map lookup is not an HTTP call',
+    "const cache = new Map()\ncache.get('/missing')",
+    'ok',
+  ),
+  sample(
+    'an unknown method keeps its path: a missing route is detected',
+    "apiClient.call(method, '/api/gadgets')",
+    'no-route',
+  ),
+  sample(
+    'an unknown method keeps its path: a valid route passes',
+    "apiClient.call(method, '/api/widgets')",
+    'ok',
+  ),
+  sample(
+    'a destructured binding shadows the outer const',
+    "const PATH = '/api/gadgets'\nfunction load({ PATH }) { api.get(PATH) }",
+    'unresolved',
+  ),
+  sample(
+    'a typed HEAD call on a GET/POST route is a wrong method',
+    "apiClient.call('head', '/api/widgets')",
+    'wrong-method',
+  ),
+  sample(
+    'a direct HEAD call to a missing route is detected',
+    "api.head('/api/gadgets')",
+    'no-route',
+  ),
+  sample(
+    'a computed method key is read',
+    "fetch('/api/widgets', { ['method']: 'DELETE' })",
+    'wrong-method',
+  ),
+  sample(
+    'a later method overrides an earlier computed one',
+    "fetch('/api/widgets', { ['method']: 'DELETE', method: 'POST' })",
+    'ok',
+  ),
+  sample(
+    'an unresolvable computed key leaves the method unknown',
+    "fetch('/api/verbs/1/approve', { [key]: 'POST' })",
+    'ok',
+  ),
+  sample('an inherited property is not a base helper', 'fetch(url.toString())', 'unresolved'),
 ]
 
 /** Samples that only the SLM app's routing decides: they run through `slmAppRouting`. */
 export const SLM_PLANTED_SAMPLES: PlantedSample[] = [
-  { name: 'a bare call in the SLM app uses the SLM table', file: 'a.ts', source: "api.get('/api/nodes')", expect: 'ok' },
-  { name: 'a bare call in the SLM app is not checked against the main table', file: 'a.ts', source: "api.get('/api/widgets')", expect: 'no-route' },
-  { name: 'a file with a backend-client marker uses the main table', file: 'a.ts', source: "createAutobotBackendClient()\napi.get('/api/widgets')", expect: 'ok' },
-  { name: 'an slm-named client keeps the SLM table despite the marker', file: 'a.ts', source: "createAutobotBackendClient()\nslmClient.get('/api/widgets')", expect: 'no-route' },
+  sample('a bare call in the SLM app uses the SLM table', "api.get('/api/nodes')", 'ok'),
+  sample(
+    'a bare call in the SLM app is not checked against the main table',
+    "api.get('/api/widgets')",
+    'no-route',
+  ),
+  sample(
+    'a file with a backend-client marker uses the main table',
+    "createAutobotBackendClient()\napi.get('/api/widgets')",
+    'ok',
+  ),
+  sample(
+    'an slm-named client keeps the SLM table despite the marker',
+    "createAutobotBackendClient()\nslmClient.get('/api/widgets')",
+    'no-route',
+  ),
 ]
 
 /** What the guard says about one planted sample; the main spec's routing unless one is passed. */

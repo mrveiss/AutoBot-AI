@@ -24,7 +24,11 @@ import {
   type FrozenEntry,
   type Parsers,
 } from '../../../libs/autobot-ui/src/testing/apiContract'
-import { PLANTED_SAMPLES, SLM_PLANTED_SAMPLES, outcomeOf } from '../../../libs/autobot-ui/src/testing/apiContractSamples'
+import {
+  PLANTED_SAMPLES,
+  SLM_PLANTED_SAMPLES,
+  outcomeOf,
+} from '../../../libs/autobot-ui/src/testing/apiContractSamples'
 
 const parsers: Parsers = {
   ts: ts as unknown as Parsers['ts'],
