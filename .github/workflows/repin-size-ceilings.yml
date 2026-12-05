@@ -39,6 +39,8 @@ env:
   PR_LABELS: "ci,tech-debt,area: ci-gates,phase:M4.9"
   # The one bot branch and the one PR lookup; declared once.
   BRANCH: automation/size-ceilings
+  # The invisible marker of the one comment kept current on the open bot PR.
+  MARKER: "<!-- repin-size-ceilings: left for the next run -->"
   # The tables the gates rewrite. Nothing else is staged, so the bot's diff cannot carry other files.
   TABLES: >-
     scripts/python_file_size_known_large.py
@@ -173,13 +175,13 @@ jobs:
             --body-file "$BODY_FILE"
           rm -f "$BODY_FILE"
 
-      - name: Record the new ceilings on the open PR without touching its head
+      - name: Work out what the open PR lacks
+        id: lack
         # The #22203 contrast: with a bot PR open there is NO push and NO new PR here, only a comment.
         if: steps.repin.outputs.changed == 'true' && steps.find.outputs.open != ''
         env:
           GH_TOKEN: ${{ github.token }}
           OPEN: ${{ steps.find.outputs.open }}
-          MARKER: "<!-- repin-size-ceilings: left for the next run -->"
         run: |
           set -euo pipefail
           gh pr view "$OPEN" --json body --jq .body > pr_body.txt
@@ -187,6 +189,7 @@ jobs:
           grep -vxFf pr_body.txt lowered.log > fresh.log || true
           if [ ! -s fresh.log ]; then
             echo "::notice::the open ceiling PR #${OPEN} already carries every change; nothing to record"
+            echo "fresh=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           {
@@ -198,11 +201,15 @@ jobs:
             cat fresh.log
             echo '```'
           } > comment.md
-          CID="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${OPEN}/comments" --paginate \
-            --jq ".[] | select(.body | contains(\"${MARKER}\")) | .id" | head -n 1)"
-          if [ -n "${CID}" ]; then
-            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${CID}" -F body=@comment.md > /dev/null
-            echo "::notice::updated the marker comment on #${OPEN}"
-          else
-            gh pr comment "$OPEN" --body-file comment.md
-          fi
+          echo "fresh=true" >> "$GITHUB_OUTPUT"
+
+      - name: Record the new ceilings on the open PR without touching its head
+        # The one sticky-comment upsert every workflow uses (#12984): it reads every page of comments.
+        if: >-
+          steps.repin.outputs.changed == 'true' && steps.find.outputs.open != ''
+          && steps.lack.outputs.fresh == 'true'
+        uses: ./.github/actions/upsert-pr-comment
+        with:
+          marker: ${{ env.MARKER }}
+          body-file: comment.md
+          number: ${{ steps.find.outputs.open }}
