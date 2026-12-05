@@ -41774,7 +41774,7 @@ export interface paths {
         put?: never;
         /**
          * Clear Cache Type
-         * @description Clear specific backend cache type.
+         * @description Clear one backend cache type through its canonical cache; the response says what was cleared (#19801).
          */
         post: operations["clear_cache_type_api_cache_clear__cache_type__post"];
         delete?: never;
@@ -41818,7 +41818,9 @@ export interface paths {
         put?: never;
         /**
          * Warmup Caches
-         * @description Warm up commonly used caches.
+         * @description Admin-only: warm the caches that have a real strategy (the ones ``POST /cache/warm`` warms).
+         *
+         *     Each entry reports whether that cache was actually populated; nothing is simulated (#19801).
          */
         post: operations["warmup_caches_api_cache_warmup_post"];
         delete?: never;
@@ -64597,6 +64599,10 @@ export interface components {
             message: string;
             /** Cache Type */
             cache_type: string;
+            /** Cleared */
+            cleared: {
+                [key: string]: number;
+            };
         } & {
             [key: string]: unknown;
         };
@@ -108900,6 +108906,8 @@ export interface components {
             filter_adult_content: boolean;
             /** Anonymize Requests */
             anonymize_requests: boolean;
+            /** Third Party Fast Paths Enabled */
+            third_party_fast_paths_enabled: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -108947,6 +108955,8 @@ export interface components {
             filter_adult_content?: boolean | null;
             /** Anonymize Requests */
             anonymize_requests?: boolean | null;
+            /** Third Party Fast Paths Enabled */
+            third_party_fast_paths_enabled?: boolean | null;
         } & {
             [key: string]: unknown;
         };
