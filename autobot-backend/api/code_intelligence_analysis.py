@@ -10,10 +10,12 @@ Mounted on the ``/code-intelligence`` router by ``code_intelligence``; the shape
 
 from __future__ import annotations
 
+import asyncio
 import difflib
 from collections import defaultdict
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Iterator
 
 from fastapi import APIRouter, Depends, Path, Query
 from pydantic import BaseModel, Field, model_validator
@@ -21,13 +23,22 @@ from pydantic import BaseModel, Field, model_validator
 from api import code_intelligence_analysis_store as store
 from auth_middleware import check_admin_permission
 from autobot_shared.logging_manager import get_logger
-from utils.catalog_http_exceptions import raise_not_found
+from utils.catalog_http_exceptions import raise_not_found, raise_service_unavailable
 
 logger = get_logger(__name__)
 
 router = APIRouter(dependencies=[Depends(check_admin_permission)])
 
 _ID_PATTERN = r"^[\w.\-]+$"
+
+
+@contextmanager
+def _store_available() -> Iterator[None]:
+    """Answer 503 (not 404 or an empty result) when the store cannot be reached, as sibling routes do."""
+    try:
+        yield
+    except store.AnalysisStoreUnavailable:
+        raise_service_unavailable("API_0005", "Analysis store unavailable")
 
 
 class CodeAnalysisRecord(BaseModel):
@@ -98,12 +109,14 @@ class AnalysisCompareResponse(BaseModel):
 @router.get("/history", response_model=AnalysisHistoryResponse)
 async def get_analysis_history(limit: int = Query(50, ge=1, le=500)) -> dict[str, Any]:
     """Newest-first stored analyses."""
-    return {"analyses": await store.list_analyses(limit=limit)}
+    with _store_available():
+        return {"analyses": await store.list_analyses(limit=limit)}
 
 
 @router.get("/analysis/{analysis_id}", response_model=CodeAnalysisRecord)
 async def get_stored_analysis(analysis_id: str = Path(max_length=128, pattern=_ID_PATTERN)) -> dict[str, Any]:
-    record = await store.get_analysis(analysis_id)
+    with _store_available():
+        record = await store.get_analysis(analysis_id)
     if record is None:
         raise_not_found("Analysis", analysis_id)
     return record
@@ -113,7 +126,9 @@ async def get_stored_analysis(analysis_id: str = Path(max_length=128, pattern=_I
 async def delete_stored_analysis(
     analysis_id: str = Path(max_length=128, pattern=_ID_PATTERN),
 ) -> dict[str, str]:
-    if not await store.delete_analysis(analysis_id):
+    with _store_available():
+        deleted = await store.delete_analysis(analysis_id)
+    if not deleted:
         raise_not_found("Analysis", analysis_id)
     return {"status": "deleted", "id": analysis_id}
 
@@ -122,7 +137,8 @@ async def delete_stored_analysis(
 async def get_analysis_trends(days: int = Query(30, ge=1, le=365)) -> dict[str, Any]:
     """Per-day mean quality and maintainability, and issue totals, over the last *days* days."""
     since = (datetime.now(tz=timezone.utc) - timedelta(days=days)).timestamp()
-    summaries = await store.list_summaries(limit=store.ANALYSIS_MAX_RECORDS, since=since)
+    with _store_available():
+        summaries = await store.list_summaries(limit=store.ANALYSIS_MAX_RECORDS, since=since)
     return {"trends": build_trends(summaries)}
 
 
@@ -151,9 +167,10 @@ async def compare_analyses(request: AnalysisCompareRequest) -> dict[str, Any]:
     Inline analyses sent without a filename are all stored as ``inline``, so ``inline`` resolves to only the
     newest of them; equal ``file1`` and ``file2`` are rejected with 422 rather than compared with themselves.
     """
-    first = await _resolve_reference(request.file1)
-    second = await _resolve_reference(request.file2)
-    return compare_stored_analyses(request.file1, request.file2, first, second)
+    with _store_available():
+        first = await _resolve_reference(request.file1)
+        second = await _resolve_reference(request.file2)
+    return await asyncio.to_thread(compare_stored_analyses, request.file1, request.file2, first, second)
 
 
 async def _resolve_reference(filename: str) -> dict[str, Any]:
@@ -168,7 +185,9 @@ def compare_stored_analyses(
     label1: str, label2: str, first: dict[str, Any], second: dict[str, Any]
 ) -> dict[str, Any]:
     """Line diff of the two stored snippets, and the quality score movement from the first to the second."""
-    old, new = str(first.get("code", "")).splitlines(), str(second.get("code", "")).splitlines()
+    cap = store.ANALYSIS_MAX_CODE_CHARS  # bounds the quadratic diff even if a record predates a lowered cap
+    old = str(first.get("code", ""))[:cap].splitlines()
+    new = str(second.get("code", ""))[:cap].splitlines()
     matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
     added = removed = modified = 0
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():

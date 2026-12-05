@@ -427,3 +427,45 @@ async def test_history_reads_the_page_with_one_mget_and_one_client_acquisition(f
     with patch.object(store, "_redis", counting):
         assert len(await store.list_analyses(limit=10)) == 3
     assert fake.mget_calls == 1 and len(acquired) == 1
+
+
+@pytest.fixture
+def down():
+    """The analysis store with Redis unreachable (circuit breaker open): the client factory yields None."""
+
+    async def _none():
+        return None
+
+    with patch.object(store, "_redis", _none):
+        yield
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("get", "/code-intelligence/analysis/x", None),
+        ("delete", "/code-intelligence/analysis/x", None),
+        ("get", "/code-intelligence/history", None),
+        ("get", "/code-intelligence/trends", None),
+        ("post", "/code-intelligence/compare", {"file1": "a.py", "file2": "b.py"}),
+    ],
+)
+def test_every_route_answers_503_when_the_store_is_unavailable(client, down, method, path, body):
+    response = getattr(client, method)(path, **({"json": body} if body else {}))
+    assert response.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_a_save_with_the_store_unavailable_is_logged_and_does_not_raise(down):
+    await store.save_analysis(_record("x"), "code")
+
+
+def test_compare_runs_the_diff_off_the_event_loop_on_capped_input(client, fake):
+    _save("1", code="a\n" * 10, filename="n.py")
+    _save("2", code="a\n" * 10, filename="m.py")
+    with patch.object(store, "ANALYSIS_MAX_CODE_CHARS", 4), patch.object(
+        mod.asyncio, "to_thread", wraps=mod.asyncio.to_thread
+    ) as offloaded:
+        body = client.post("/code-intelligence/compare", json={"file1": "n.py", "file2": "m.py"}).json()
+    assert offloaded.call_args.args[0] is mod.compare_stored_analyses
+    assert body["similarity_percent"] == 100.0 and body["differences"]["added_lines"] == 0

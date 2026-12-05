@@ -21,11 +21,11 @@ from typing import Annotated, Any
 
 from pydantic import Field
 
-from autobot_shared.env_utils import env_int
+from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.store_authority import system_of_record
-from constants.ttl_constants import TTL_30_DAYS
+from constants.ttl_constants import TTL_30_DAYS, TTL_365_DAYS
 
 logger = get_logger(__name__)
 
@@ -38,10 +38,17 @@ ANALYSIS_SUMMARY_KEY = "code_intelligence:analysis_summary"
 ANALYSIS_LATEST_KEY = "code_intelligence:analysis_latest"
 _AUX_KEYS = (ANALYSIS_INDEX_KEY, ANALYSIS_SUMMARY_KEY, ANALYSIS_LATEST_KEY)
 ANALYSIS_REDIS_DATABASE = "analytics"
-ANALYSIS_RETENTION_SECONDS = env_int("AUTOBOT_CODE_INTEL_ANALYSIS_TTL_SECONDS", TTL_30_DAYS)
-ANALYSIS_MAX_RECORDS = env_int("AUTOBOT_CODE_INTEL_ANALYSIS_MAX_RECORDS", 500)
-ANALYSIS_MAX_CODE_CHARS = env_int("AUTOBOT_CODE_INTEL_ANALYSIS_MAX_CODE_CHARS", 200_000)
-ANALYSIS_MAX_FILENAME_CHARS = env_int("AUTOBOT_CODE_INTEL_ANALYSIS_MAX_FILENAME_CHARS", 256)
+# Every tunable is clamped: zero or a negative cap would store nothing, or drop every record on each save.
+ANALYSIS_RETENTION_SECONDS = env_int_clamped(
+    "AUTOBOT_CODE_INTEL_ANALYSIS_TTL_SECONDS", TTL_30_DAYS, min_v=60, max_v=TTL_365_DAYS
+)
+ANALYSIS_MAX_RECORDS = env_int_clamped("AUTOBOT_CODE_INTEL_ANALYSIS_MAX_RECORDS", 500, min_v=1, max_v=10_000)
+ANALYSIS_MAX_CODE_CHARS = env_int_clamped(
+    "AUTOBOT_CODE_INTEL_ANALYSIS_MAX_CODE_CHARS", 200_000, min_v=1, max_v=5_000_000
+)
+ANALYSIS_MAX_FILENAME_CHARS = env_int_clamped(
+    "AUTOBOT_CODE_INTEL_ANALYSIS_MAX_FILENAME_CHARS", 256, min_v=1, max_v=1024
+)
 AnalysisFilename = Annotated[str, Field(max_length=ANALYSIS_MAX_FILENAME_CHARS)]
 INLINE_FILENAME = "inline"
 
@@ -58,8 +65,19 @@ def _now() -> float:
     return datetime.now(tz=timezone.utc).timestamp()
 
 
+class AnalysisStoreUnavailable(RuntimeError):
+    """Redis cannot be reached (for example the circuit breaker is open); routes answer 503, not 404."""
+
+
 async def _redis():
     return await get_async_redis_client(database=ANALYSIS_REDIS_DATABASE)
+
+
+async def _require_redis():
+    redis = await _redis()
+    if redis is None:
+        raise AnalysisStoreUnavailable("analysis store unavailable")
+    return redis
 
 
 def summarize(record: dict[str, Any], score: float) -> dict[str, Any]:
@@ -87,11 +105,14 @@ async def save_analysis(record: dict[str, Any], code: str) -> None:
         logger.warning("Analysis %s not stored: %s", record.get("id"), exc)
 
 
+async def save_inline_analysis(response, code: str):
+    """Store the analyze *response* (a JSONResponse) with its *code*, and hand the response back unchanged."""
+    await save_analysis(json.loads(response.body), code)
+    return response
+
+
 async def _write_record(record: dict[str, Any], code: str) -> None:
-    redis = await _redis()
-    if redis is None:
-        logger.warning("Analysis %s not stored: Redis unavailable", record.get("id"))
-        return
+    redis = await _require_redis()
     stored = {**record, "code": code[:ANALYSIS_MAX_CODE_CHARS]}
     await redis.set(_key(record["id"]), json.dumps(stored), ex=ANALYSIS_RETENTION_SECONDS)
     await _index_record(redis, summarize(record, _now()))
@@ -173,15 +194,15 @@ async def _load(redis, ids: list[str]) -> list[dict[str, Any]]:
 
 async def get_analysis(analysis_id: str) -> dict[str, Any] | None:
     """The stored record, or None when it is unknown or has aged out."""
-    redis = await _redis()
-    raw = await redis.get(_key(analysis_id)) if redis is not None else None
+    redis = await _require_redis()
+    raw = await redis.get(_key(analysis_id))
     return json.loads(raw) if raw else None
 
 
 async def get_latest_for_file(filename: str) -> dict[str, Any] | None:
     """The newest stored analysis of *filename*, or None; a latest id whose record is gone is healed."""
-    redis = await _redis()
-    latest = await redis.hget(ANALYSIS_LATEST_KEY, filename) if redis is not None else None
+    redis = await _require_redis()
+    latest = await redis.hget(ANALYSIS_LATEST_KEY, filename)
     if not latest:
         return None
     found = await _load(redis, [_text(latest)])
@@ -205,9 +226,7 @@ async def _heal_latest(redis, filename: str) -> dict[str, Any] | None:
 
 async def delete_analysis(analysis_id: str) -> bool:
     """Remove a record and its index, summary and filename entries; False when there was no such record."""
-    redis = await _redis()
-    if redis is None:
-        return False
+    redis = await _require_redis()
     removed = await _forget(redis, [analysis_id])
     await redis.zrem(ANALYSIS_INDEX_KEY, analysis_id)
     return bool(removed)
@@ -227,15 +246,13 @@ async def list_analyses(limit: int, since: float | None = None) -> list[dict[str
 
     An id whose record is gone is skipped.
     """
-    redis = await _redis()
-    if redis is None:
-        return []
+    redis = await _require_redis()
     return await _load(redis, await _recent_ids(redis, limit, since))
 
 
 async def list_summaries(limit: int, since: float | None = None) -> list[dict[str, Any]]:
     """Newest-first per-record summaries (never the full records) with the same window as list_analyses."""
-    redis = await _redis()
-    ids = await _recent_ids(redis, limit, since) if redis is not None else []
+    redis = await _require_redis()
+    ids = await _recent_ids(redis, limit, since)
     raw = await redis.hmget(ANALYSIS_SUMMARY_KEY, ids) if ids else []
     return [json.loads(r) for r in raw if r]
