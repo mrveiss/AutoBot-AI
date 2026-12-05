@@ -15,7 +15,7 @@
 
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { fileURLToPath } from 'node:url'
+import { resolve } from 'node:path'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 import {
@@ -60,7 +60,7 @@ const mainApiTs = import.meta.glob('../types/generated/api.ts', {
 // The SLM app's api.ts sits outside this app's Vite fs.allow, so `?raw` is denied: read it from disk,
 // resolved relative to this file (no absolute path).
 const slmApiTs = readFileSync(
-  fileURLToPath(new URL('../../../autobot-slm-frontend/src/types/generated/api.ts', import.meta.url)),
+  resolve(__dirname, '../../../autobot-slm-frontend/src/types/generated/api.ts'),
   'utf-8',
 )
 
