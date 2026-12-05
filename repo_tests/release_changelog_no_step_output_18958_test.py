@@ -15,6 +15,8 @@ import re
 import yaml
 from repo_tests._paths import repo_root
 
+from tools.lint._comment_syntax import code_text
+
 WORKFLOW = repo_root() / ".github" / "workflows" / "release.yml"
 STEP_NAME = "Update CHANGELOG.md (full history index)"
 CLIFF_ACTION = "orhun/git-cliff-action"
@@ -34,7 +36,7 @@ def _violations(text: str) -> list:
     if CLIFF_ACTION in step.get("uses", ""):
         found.append("the step uses the git-cliff action, which always exports `content`")
     sid = step.get("id")
-    code = "\n".join(ln for ln in step.get("run", "").splitlines() if not ln.lstrip().startswith("#"))
+    code = code_text(step.get("run", ""), name="step.sh", strip_trailing=True)
     if not re.search(r"git-cliff\"?\s.*--offline", code):
         found.append("the full-history run is not --offline, so it pages the GitHub API for all history")
     env = step.get("env") or {}
@@ -69,7 +71,7 @@ def test_the_cli_is_extracted_into_a_dedicated_directory():
     run = step["run"]
     assert 'mktemp -d "${RUNNER_TEMP}/cliff-bin.' in run
     assert '-C "$CLIFF_DIR"' in run
-    assert '"${CLIFF_DIR}/git-cliff" --config' in run
+    assert '"${CLIFF_DIR}/git-cliff" --offline --config' in run
     assert not _extract_in_runner_temp(run)
 
 
