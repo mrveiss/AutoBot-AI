@@ -32566,7 +32566,7 @@ export interface paths {
          *
          *     Issue #12439: shares the exact same Celery entry point
          *     (``tasks.run_batch_job``) as the scheduled dispatcher, so manual "run
-         *     now" and cron-driven execution go through one execution path.
+         *     now" and cron-driven execution go through one execution path. 409 for a running or cancelled job (#18751).
          *
          *     Args:
          *         job_id: Job ID
@@ -84428,18 +84428,6 @@ export interface components {
             action: string;
             /** Message */
             message: string;
-        /**
-         * KnowledgeSimilarDocumentsResponse
-         * @description Response for GET /documents/{document_id}/similar: search-result shaped, like POST /search.
-         */
-        KnowledgeSimilarDocumentsResponse: {
-            /** Success */
-            success: boolean;
-            /** Results */
-            results: unknown[];
-        } & {
-            [key: string]: unknown;
-        };
         } & {
             [key: string]: unknown;
         };
@@ -84474,6 +84462,18 @@ export interface components {
             facts: unknown[];
             /** Total Returned */
             total_returned: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * KnowledgeSimilarDocumentsResponse
+         * @description Response for GET /documents/{document_id}/similar: search-result shaped, like POST /search.
+         */
+        KnowledgeSimilarDocumentsResponse: {
+            /** Success */
+            success: boolean;
+            /** Results */
+            results: unknown[];
         } & {
             [key: string]: unknown;
         };
@@ -122050,39 +122050,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
-    get_similar_documents_api_knowledge_base_documents__document_id__similar_get: {
-        parameters: {
-            query?: {
-                limit?: number;
-            };
-            header?: never;
-            path: {
-                document_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["KnowledgeSimilarDocumentsResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
                 };
             };
         };
@@ -122107,6 +122074,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KnowledgeSuggestionsContextResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_similar_documents_api_knowledge_base_documents__document_id__similar_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeSimilarDocumentsResponse"];
                 };
             };
             /** @description Validation Error */
@@ -153044,37 +153044,6 @@ export interface operations {
             };
         };
     };
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BatchJob"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    cancel_batch_job_api_batch_jobs__job_id__cancel_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                job_id: string;
     delete_batch_job_api_batch_jobs__job_id__delete: {
         parameters: {
             query?: never;
@@ -153107,6 +153076,37 @@ export interface operations {
         };
     };
     run_batch_job_now_api_batch_jobs__job_id__run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchJob"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_batch_job_api_batch_jobs__job_id__cancel_post: {
         parameters: {
             query?: never;
             header?: never;

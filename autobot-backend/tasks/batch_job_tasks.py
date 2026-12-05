@@ -48,15 +48,15 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
 from celery_app import celery_app
 from services.batch_job_store import (
+    NOT_CANCELLED_STATUSES,
     SCHEDULES_ALL_KEY,
     deserialize_job,
     deserialize_schedule,
     get_job_key,
     get_logs_key,
     get_schedule_key,
-    is_cancelled,
-    serialize_job,
     serialize_schedule,
+    transition_job,
 )
 
 logger = get_logger(__name__)
@@ -106,28 +106,26 @@ def _load_job(redis_client, job_id: str):
     return deserialize_job(job_data), None
 
 
-def _start_job(redis_client, job: BatchJob) -> None:
-    """Transition pending -> running and log the start."""
-    job.status = BatchJobStatus.running
-    job.started_at = datetime.now(tz=timezone.utc)
-    redis_client.set(get_job_key(job.job_id), serialize_job(job))
+def _start_job(redis_client, job: BatchJob) -> bool:
+    """Transition to running unless cancelled (atomic, #18751); False means the job was not started."""
+    started_at = datetime.now(tz=timezone.utc)
+    if not transition_job(redis_client, job, BatchJobStatus.running, NOT_CANCELLED_STATUSES, started_at=started_at):
+        logger.info("run_batch_job(%s): cancelled, not started", job.job_id)
+        return False
     _append_log(redis_client, job.job_id, "info", f"Job {job.job_id} started (job_type={job.job_type.value})")
     logger.info("run_batch_job(%s): started (job_type=%s)", job.job_id, job.job_type.value)
+    return True
 
 
 def _finish_job(redis_client, job: BatchJob, status: BatchJobStatus, level: str, message: str, **fields) -> bool:
     """Write a terminal state unless the job was cancelled; the one guard for every terminal write (#18751).
 
-    Returns False (and writes nothing) when the stored record is ``cancelled``.
+    Atomic: returns False (and writes nothing) when the stored record is ``cancelled``.
     """
-    if is_cancelled(redis_client, job.job_id):
+    completed_at = datetime.now(tz=timezone.utc)
+    if not transition_job(redis_client, job, status, NOT_CANCELLED_STATUSES, completed_at=completed_at, **fields):
         logger.info("run_batch_job(%s): cancelled while running, %s discarded", job.job_id, status.value)
         return False
-    job.status = status
-    job.completed_at = datetime.now(tz=timezone.utc)
-    for name, value in fields.items():
-        setattr(job, name, value)
-    redis_client.set(get_job_key(job.job_id), serialize_job(job))
     _append_log(redis_client, job.job_id, level, message)
     logger.info("run_batch_job(%s): %s", job.job_id, status.value)
     return True
@@ -148,10 +146,8 @@ def run_batch_job(self, job_id: str) -> dict:
     job, error = _load_job(redis_client, job_id)
     if error:
         return error
-    if job.status == BatchJobStatus.cancelled:  # #18751: a cancelled job is never started
-        logger.info("run_batch_job(%s): cancelled, not started", job_id)
+    if not _start_job(redis_client, job):  # #18751: a cancelled job is never started
         return {"status": "cancelled"}
-    _start_job(redis_client, job)
     try:
         result = _execute_batch_job(job)
     except Exception as exc:
@@ -175,6 +171,18 @@ def _decode(value) -> str:
     return value.decode("utf-8") if isinstance(value, bytes) else value
 
 
+def _blocking_status(redis_client, schedule_id: str, job_id: str):
+    """The running/cancelled status that blocks dispatching *job_id* (logged), else None (#18751)."""
+    job_data = redis_client.get(get_job_key(job_id))
+    status = deserialize_job(job_data).status if job_data else None
+    if status in (BatchJobStatus.running, BatchJobStatus.cancelled):
+        logger.info(
+            "dispatch_due_batch_schedules: skipping schedule %s - job %s is %s", schedule_id, job_id, status.value
+        )
+        return status
+    return None
+
+
 @celery_app.task(name="tasks.dispatch_due_batch_schedules")
 def dispatch_due_batch_schedules() -> dict:
     """Scan BatchSchedule records and enqueue due ones (#12439).
@@ -185,7 +193,7 @@ def dispatch_due_batch_schedules() -> dict:
     enqueueing (double-fire avoidance — a second tick within the same
     minute, or a retried beat run, then sees ``next_run > now`` and skips),
     then enqueues ``run_batch_job`` unless the referenced job is already
-    ``running`` (skip-if-running for overlaps).
+    ``running`` (skip-if-running for overlaps) or ``cancelled`` (skipped and logged, #18751).
     """
     # #12439: lazy import — mirrors llc/scheduler/routine_scheduler.py's
     # croniter handling. croniter is a hard requirement in requirements.txt,
@@ -200,17 +208,17 @@ def dispatch_due_batch_schedules() -> dict:
         from croniter import CroniterError, croniter
     except ImportError:
         logger.warning("dispatch_due_batch_schedules: croniter not installed — schedule dispatch disabled")
-        return {"dispatched": 0, "skipped_disabled": 0, "skipped_running": 0, "not_due": 0}
+        return {"dispatched": 0, "skipped_disabled": 0, "skipped_running": 0, "skipped_cancelled": 0, "not_due": 0}
 
     redis_client = get_redis_client(database=_REDIS_DATABASE)
     if not redis_client:
         logger.warning("dispatch_due_batch_schedules: Redis unavailable")
-        return {"dispatched": 0, "skipped_disabled": 0, "skipped_running": 0, "not_due": 0}
+        return {"dispatched": 0, "skipped_disabled": 0, "skipped_running": 0, "skipped_cancelled": 0, "not_due": 0}
 
     now = datetime.now(tz=timezone.utc)
     schedule_ids = redis_client.smembers(SCHEDULES_ALL_KEY)
 
-    dispatched = skipped_disabled = skipped_running = not_due = 0
+    dispatched = skipped_disabled = skipped_running = skipped_cancelled = not_due = 0
 
     for raw_id in schedule_ids:
         schedule_id = _decode(raw_id)
@@ -243,31 +251,28 @@ def dispatch_due_batch_schedules() -> dict:
         # concurrent/duplicate tick observes it as no-longer-due.
         redis_client.set(schedule_key, serialize_schedule(schedule))
 
-        job_data = redis_client.get(get_job_key(schedule.job_id))
-        if job_data:
-            job = deserialize_job(job_data)
-            if job.status == BatchJobStatus.running:
-                logger.info(
-                    "dispatch_due_batch_schedules: skipping schedule %s — job %s already running",
-                    schedule_id,
-                    schedule.job_id,
-                )
-                skipped_running += 1
-                continue
+        blocked = _blocking_status(redis_client, schedule_id, schedule.job_id)
+        if blocked:
+            skipped_running += blocked == BatchJobStatus.running
+            skipped_cancelled += blocked == BatchJobStatus.cancelled
+            continue
 
         run_batch_job.delay(schedule.job_id)
         dispatched += 1
 
     logger.info(
-        "dispatch_due_batch_schedules: dispatched=%d skipped_disabled=%d skipped_running=%d not_due=%d",
+        "dispatch_due_batch_schedules: dispatched=%d skipped_disabled=%d skipped_running=%d "
+        "skipped_cancelled=%d not_due=%d",
         dispatched,
         skipped_disabled,
         skipped_running,
+        skipped_cancelled,
         not_due,
     )
     return {
         "dispatched": dispatched,
         "skipped_disabled": skipped_disabled,
         "skipped_running": skipped_running,
+        "skipped_cancelled": skipped_cancelled,
         "not_due": not_due,
     }

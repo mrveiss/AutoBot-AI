@@ -54,6 +54,9 @@ router = APIRouter(tags=["knowledge-suggestions"], dependencies=[Depends(get_cur
 # #18751: the similar-documents route's default and ceiling for ``limit`` (the client asks for 5).
 _SIMILAR_DEFAULT_LIMIT = int(os.getenv("AUTOBOT_KB_SIMILAR_DEFAULT_LIMIT", "5"))
 _SIMILAR_MAX_LIMIT = int(os.getenv("AUTOBOT_KB_SIMILAR_MAX_LIMIT", "50"))
+# Hits fetched per result wanted, capped: the document's own chunks and hits the caller cannot read are dropped after.
+_SIMILAR_OVERFETCH_FACTOR = int(os.getenv("AUTOBOT_KB_SIMILAR_OVERFETCH_FACTOR", "4"))
+_SIMILAR_MAX_FETCH = int(os.getenv("AUTOBOT_KB_SIMILAR_MAX_FETCH", "200"))
 
 
 class KnowledgeSimilarDocumentsResponse(BaseModel):
@@ -342,6 +345,11 @@ async def suggest_by_context(request: ContextSuggestionsRequest, current_user: d
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
+def _similar_fetch_size(limit: int) -> int:
+    """How many hits to ask for so *limit* survive the self and read filters, capped (#18751)."""
+    return min(max(limit * _SIMILAR_OVERFETCH_FACTOR, limit + 1), _SIMILAR_MAX_FETCH)
+
+
 def _is_other_document(result: dict, document_id: str) -> bool:
     """False for the document itself (any of its chunks), so it is never its own neighbour (#18751)."""
     metadata = result.get("metadata") or {}
@@ -367,7 +375,7 @@ async def get_similar_documents(
     """
     kb = await get_knowledge_base()
     fact = await authorize_fact_read(kb, document_id, current_user)
-    hits = await kb.search(query=fact.get("content", ""), top_k=limit + 1, mode="vector")
+    hits = await kb.search(query=fact.get("content", ""), top_k=_similar_fetch_size(limit), mode="vector")
     hits = await filter_for_caller(hits, kb, current_user)
     results = [hit for hit in hits if _is_other_document(hit, document_id)][:limit]
     return {"success": True, "results": results}

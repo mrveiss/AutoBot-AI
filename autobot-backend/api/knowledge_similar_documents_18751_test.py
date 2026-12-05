@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from api import knowledge_suggestions
 from auth_middleware import get_current_user
-from testkit.read_path_fakes_16665 import PRIVATE_B, SHARED, FakeKB
+from testkit.read_path_fakes_16665 import PRIVATE_A, PRIVATE_B, SHARED, FakeKB, _fact
 
 ALICE, BOB = {"user_id": "alice"}, {"user_id": "bob"}
 
@@ -68,3 +68,32 @@ def test_similar_404_for_a_document_the_caller_cannot_read():
 @pytest.mark.parametrize("limit", ["0", "9999"])
 def test_similar_rejects_out_of_range_limit(limit):
     assert _get(ALICE, f"f-a/similar?limit={limit}").status_code == 422
+
+
+class _RankedKB(FakeKB):
+    """A vector search that returns the document's own chunks and unreadable facts first, honouring top_k."""
+
+    def __init__(self):
+        super().__init__()
+        self.top_ks = []
+
+    async def search(self, *args, **kwargs):
+        self.top_ks.append(kwargs["top_k"])
+        own = [_fact("f-a", PRIVATE_A, owner_id="alice", visibility="private") for _ in range(3)]
+        hidden = [_fact("f-b", PRIVATE_B, owner_id="bob", visibility="private") for _ in range(2)]
+        shared = [_fact(f"f-s{i}", SHARED, owner_id="admin", visibility="system") for i in range(3)]
+        return (own + hidden + shared)[: kwargs["top_k"]]
+
+
+def test_similar_overfetches_so_self_chunks_and_unreadable_hits_do_not_starve_the_result():
+    kb = _RankedKB()
+    response = _get(ALICE, "f-a/similar?limit=2", kb)
+
+    assert response.status_code == 200
+    assert [r["id"] for r in response.json()["results"]] == ["f-s0", "f-s1"]  # filtered, then cut to limit
+    assert kb.top_ks == [2 * knowledge_suggestions._SIMILAR_OVERFETCH_FACTOR]
+
+
+def test_similar_overfetch_is_capped():
+    assert knowledge_suggestions._similar_fetch_size(10**6) == knowledge_suggestions._SIMILAR_MAX_FETCH
+    assert knowledge_suggestions._similar_fetch_size(1) >= 2  # never below limit + 1

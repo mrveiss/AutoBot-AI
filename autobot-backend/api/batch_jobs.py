@@ -384,7 +384,7 @@ async def run_batch_job_now(
 
     Issue #12439: shares the exact same Celery entry point
     (``tasks.run_batch_job``) as the scheduled dispatcher, so manual "run
-    now" and cron-driven execution go through one execution path.
+    now" and cron-driven execution go through one execution path. 409 for a running or cancelled job (#18751).
 
     Args:
         job_id: Job ID
@@ -398,8 +398,8 @@ async def run_batch_job_now(
     job_key, job_data = _load_owned_job(redis_client, job_id, current_user)
 
     job = _deserialize_job(decode_redis_value(job_data))
-    if job.status == BatchJobStatus.running:
-        raise HTTPException(status_code=409, detail=f"Job {job_id} is already running")
+    if job.status in (BatchJobStatus.running, BatchJobStatus.cancelled):
+        raise HTTPException(status_code=409, detail=f"Job {job_id} is already {job.status.value}")
 
     # Issue #12439: local import — tasks.batch_job_tasks pulls in the full
     # tasks/__init__.py registration chain; deferring it to call-time keeps

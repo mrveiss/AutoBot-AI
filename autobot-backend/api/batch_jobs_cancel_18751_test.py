@@ -13,6 +13,8 @@ import api.batch_jobs as _bj  # noqa: E402
 from api.batch_jobs_run_route_test import _seed_job  # noqa: E402
 from api.batch_jobs_schedules_test import _FakeRedis  # noqa: E402
 from api.schemas_workflows import BatchJobStatus  # noqa: E402
+from redis.exceptions import WatchError  # noqa: E402
+from testkit.fake_redis_pipeline import FakePipeline  # noqa: E402
 
 _USER = {"user_id": "test"}
 
@@ -120,3 +122,123 @@ def test_executor_keeps_cancelled_when_cancelled_during_a_failing_run(monkeypatc
 
     assert bjt.run_batch_job.run("job-1") == {"status": "cancelled"}
     assert _stored_status(redis, "job-1") == "cancelled"  # not overwritten with failed
+
+
+def _stored_job(redis, job_id="job-1"):
+    return _bj._deserialize_job(redis.get(_bj._get_job_key(job_id)))
+
+
+def test_executor_start_loses_to_a_cancel_between_load_and_start(monkeypatch):
+    import tasks.batch_job_tasks as bjt
+
+    redis = _LogRedis()
+    _seed_job(redis, job_id="job-1", status=BatchJobStatus.pending)
+    monkeypatch.setattr(bjt, "get_redis_client", lambda database: redis)
+    monkeypatch.setattr(bjt, "_execute_batch_job", lambda job: pytest.fail("a cancelled job must not execute"))
+    real_load = bjt._load_job
+
+    def _load_then_cancel(client, job_id):
+        loaded = real_load(client, job_id)  # the executor holds a pending record ...
+        _bj.cancel_job(client, _stored_job(client, job_id))  # ... and the cancel lands before _start_job
+        return loaded
+
+    monkeypatch.setattr(bjt, "_load_job", _load_then_cancel)
+
+    assert bjt.run_batch_job.run("job-1") == {"status": "cancelled"}
+    stored = _stored_job(redis)
+    assert stored.status == BatchJobStatus.cancelled and stored.started_at is None  # never written as running
+
+
+class _RacyRedis(_LogRedis):
+    """The first transaction is hit by *flip* between its read and its EXEC (inside the WATCH window).
+
+    The watch snapshot is the first read of the job record and the read inside the transaction the second;
+    *flip* runs right after that second read returns, so EXEC finds the watched record changed.
+    """
+
+    def __init__(self, flip):
+        super().__init__()
+        self._flip = flip
+        self.raced = False
+        self._reads = None
+
+    def pipeline(self, transaction=True):
+        if self.raced:
+            return FakePipeline(self, transaction=transaction)
+        self._reads = 0
+        return FakePipeline(self, transaction=transaction, detect_watch_conflicts=True)
+
+    def get(self, key):
+        value = super().get(key)
+        if self._reads is not None:
+            self._reads += 1
+            if self._reads == 2:
+                self._reads, self.raced = None, True
+                self._flip(self)
+        return value
+
+
+def test_finish_loses_to_a_cancel_landing_inside_the_write_window():
+    import tasks.batch_job_tasks as bjt
+
+    redis = _RacyRedis(lambda r: _seed_job(r, job_id="job-1", status=BatchJobStatus.cancelled))
+    _seed_job(redis, job_id="job-1", status=BatchJobStatus.running)
+    stale = _stored_job(redis)
+
+    assert bjt._finish_job(redis, stale, BatchJobStatus.completed, "info", "done", progress=100) is False
+
+    assert redis.raced and _stored_job(redis).status == BatchJobStatus.cancelled
+    assert redis.lrange(_bj._get_logs_key("job-1"), 0, -1) == []  # no completion logged
+
+
+def test_cancel_loses_to_a_job_finishing_inside_the_write_window():
+    redis = _RacyRedis(lambda r: _seed_job(r, job_id="job-1", status=BatchJobStatus.completed))
+    _seed_job(redis, job_id="job-1", status=BatchJobStatus.running)
+    stale = _stored_job(redis)
+
+    result = _bj.cancel_job(redis, stale)
+
+    assert redis.raced and result.status == BatchJobStatus.completed
+    assert _stored_status(redis, "job-1") == "completed"
+    assert redis.lrange(_bj._get_logs_key("job-1"), 0, -1) == []  # no cancel logged
+
+
+def test_cancel_returns_the_stored_record_of_a_job_that_finished_before_it():
+    redis = _LogRedis()
+    _seed_job(redis, job_id="job-1", status=BatchJobStatus.running)
+    stale = _stored_job(redis)
+    _seed_job(redis, job_id="job-1", status=BatchJobStatus.failed)
+
+    result = _bj.cancel_job(redis, stale)
+
+    assert result.status == BatchJobStatus.failed and _stored_status(redis, "job-1") == "failed"
+
+
+def test_transition_gives_up_loudly_when_the_record_never_stops_changing():
+    from services.batch_job_store import transition_job
+
+    class _AlwaysConflict(_LogRedis):
+        def pipeline(self, transaction=True):
+            return FakePipeline(self, execute_error=WatchError())
+
+    redis = _AlwaysConflict()
+    job = _seed_job(redis, job_id="job-1", status=BatchJobStatus.running)
+
+    with pytest.raises(RuntimeError, match="compare-and-set"):
+        transition_job(redis, job, BatchJobStatus.completed, (BatchJobStatus.running,))
+    assert _stored_status(redis, "job-1") == "running"
+
+
+@pytest.mark.asyncio
+async def test_run_route_409_for_a_cancelled_job(monkeypatch):
+    redis = _LogRedis()
+    _seed_job(redis, job_id="job-1", status=BatchJobStatus.cancelled)
+    monkeypatch.setattr(_bj, "get_redis_client", lambda database: redis)
+    import tasks.batch_job_tasks as bjt
+
+    monkeypatch.setattr(bjt.run_batch_job, "delay", lambda job_id: pytest.fail("a cancelled job must not be queued"))
+
+    with pytest.raises(HTTPException) as exc_info:
+        await _bj.run_batch_job_now("job-1", current_user=_USER)
+
+    assert exc_info.value.status_code == 409
