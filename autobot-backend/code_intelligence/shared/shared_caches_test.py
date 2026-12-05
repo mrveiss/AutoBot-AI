@@ -98,16 +98,19 @@ class TestFileListCache:
         # Should have 2 additional misses (one for each extension set)
         assert stats["misses"] >= initial_misses + 2
 
-    @pytest.mark.asyncio
-    async def test_custom_root_path(self, tmp_path):
-        """Test cache with custom root path."""
-        # Create test files
+    @pytest.fixture
+    def custom_root(self, tmp_path):
+        """Build a tree of three .py files (sync IO, outside the async test)."""
         (tmp_path / "test1.py").write_text("# test")
         (tmp_path / "test2.py").write_text("# test")
         (tmp_path / "sub").mkdir()
         (tmp_path / "sub" / "test3.py").write_text("# test")
+        return tmp_path
 
-        files = await get_python_files(tmp_path)
+    @pytest.mark.asyncio
+    async def test_custom_root_path(self, custom_root):
+        """Test cache with custom root path."""
+        files = await get_python_files(custom_root)
         assert len(files) == 3
 
     def test_singleton_pattern(self):
@@ -276,13 +279,18 @@ class TestIntegration:
         FileListCache.reset_instance()
         ASTCache.reset_instance()
 
-    @pytest.mark.asyncio
-    async def test_analyze_files_with_both_caches(self, tmp_path):
-        """Test using both caches together like an analyzer would."""
-        # Create test files
+    @pytest.fixture
+    def analyzer_root(self, tmp_path):
+        """Build three module files (sync IO, outside the async test)."""
         (tmp_path / "module1.py").write_text("def func1(): pass\n")
         (tmp_path / "module2.py").write_text("class Class1: pass\n")
         (tmp_path / "module3.py").write_text("x = 1\n")
+        return tmp_path
+
+    @pytest.mark.asyncio
+    async def test_analyze_files_with_both_caches(self, analyzer_root):
+        """Test using both caches together like an analyzer would."""
+        tmp_path = analyzer_root
 
         # Get initial stats for relative comparison
         initial_file_stats = get_file_cache_stats()
