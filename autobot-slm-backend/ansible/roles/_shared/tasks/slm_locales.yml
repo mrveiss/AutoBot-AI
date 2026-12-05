@@ -4,25 +4,26 @@
 # Author: mrveiss
 ---
 # #22744: delivers the inputs of the SLM locale generator to the install root. The list is NOT written here: it is
-# autobot-slm-frontend/scripts/locale-inputs.txt in the controller's code_source, the same file the build's entry
-# point (gen-locales.sh) verifies and every other sync reads. Generation itself happens in the build, not here.
+# autobot-slm-frontend/scripts/locale-inputs.txt in the controller's code_source, read AND validated by the one shell
+# reader (locale-inputs-lib.sh, which fails on an invalid entry), the same one the build's entry point uses.
+# Generation itself happens in the build, not here.
 # Included ONCE, from build_publish_slm_frontend.yml, so every SLM build (slm_manager role, update-node,
 # update-all-nodes, provision-fleet-roles) gets it. Uses _slm_locales_root, set by the including file.
-- name: "{{ slm_frontend_publish_label }} | Locales: read the declared generator inputs (#22744)"
-  ansible.builtin.set_fact:
-    _slm_locales_inputs: >-
-      {{ (lookup('ansible.builtin.file', (code_source_dir | default(autobot.base_dir ~ '/code_source'))
-         ~ '/autobot-slm-frontend/scripts/locale-inputs.txt') | split('\n'))
-         | map('trim') | reject('match', '^(#.*)?$') | list }}
-  tags: ['slm', 'frontend', 'slm-frontend']
-
-- name: "{{ slm_frontend_publish_label }} | Locales: every declared entry is a safe repo-relative path (#22744)"
-  ansible.builtin.assert:
-    that:
-      - item is match('^(?!-)(?!/)(?!\\.{1,2}(/|$))(?!.*/\\.{1,2}(/|$)).+')
-    fail_msg: "locale-inputs.txt entry {{ item | to_json }} is empty, absolute, starts with '-' or has a dot segment"
-    quiet: true
-  loop: "{{ _slm_locales_inputs }}"
+- name: "{{ slm_frontend_publish_label }} | Locales: read and validate the declared generator inputs (#22744)"
+  ansible.builtin.command:
+    argv:
+      - sh
+      - -c
+      - '. "$1" && locale_inputs_list "$2"'
+      - sh
+      - "{{ _slm_locales_pkg }}/scripts/locale-inputs-lib.sh"
+      - "{{ _slm_locales_pkg }}/scripts/locale-inputs.txt"
+  vars:
+    _slm_locales_pkg: "{{ code_source_dir | default(autobot.base_dir ~ '/code_source') }}/autobot-slm-frontend"
+  register: _slm_locales_declared
+  delegate_to: localhost
+  changed_when: false
+  become: false
   tags: ['slm', 'frontend', 'slm-frontend']
 
 - name: "{{ slm_frontend_publish_label }} | Locales: sync the generator and its translation source (#22744)"
@@ -34,7 +35,7 @@
     rsync_opts:
       - "--chmod=o-w"  # #19503
       - "--mkpath"
-  loop: "{{ _slm_locales_inputs }}"
+  loop: "{{ _slm_locales_declared.stdout_lines }}"
   become: true
   tags: ['slm', 'frontend', 'slm-frontend']
 

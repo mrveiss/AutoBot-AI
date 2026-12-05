@@ -87,7 +87,13 @@ def test_inputs_are_read_from_the_declaration_file(tmp_path) -> None:
 def test_the_shipped_declaration_names_the_generator_and_the_translation_source() -> None:
     lines = [ln for ln in _DECLARATION.read_text(encoding="utf-8").splitlines() if ln and not ln.startswith("#")]
 
-    assert lines == ["scripts/lift_locale_translations.py", "autobot-frontend/src/i18n/locales/"]
+    assert lines == [
+        "scripts/lift_locale_translations.py",
+        "autobot-frontend/src/i18n/locales/",
+        "autobot_shared/__init__.py",
+        "autobot_shared/python_floor.py",
+        "autobot_shared/locale_tree.py",
+    ]
 
 
 def _sync(proc_or_exc) -> bool:
@@ -109,11 +115,33 @@ def test_sync_fails_when_rsync_cannot_start() -> None:
     assert _sync(OSError("no rsync")) is False
 
 
-def test_sync_fails_on_timeout() -> None:
+def _sync_with_wait(wait_exc: BaseException):
+    """Run the sync with rsync started and its wait raising *wait_exc*; returns (result, proc, kill_and_reap mock)."""
+    proc = _proc(0)
+    reap = AsyncMock()
     with patch.object(slm_locale_inputs, "read_slm_locale_inputs", return_value=_INPUTS):
-        with patch("asyncio.create_subprocess_exec", AsyncMock(return_value=_proc(0))):
-            with patch("asyncio.wait_for", AsyncMock(side_effect=asyncio.TimeoutError)):
-                assert _run(sync_slm_locale_inputs(_REPO, "u", "h", None)) is False
+        with patch("asyncio.create_subprocess_exec", AsyncMock(return_value=proc)):
+            with patch("asyncio.wait_for", AsyncMock(side_effect=wait_exc)):
+                with patch.object(slm_locale_inputs, "kill_and_reap", reap):
+                    try:
+                        result = _run(sync_slm_locale_inputs(_REPO, "u", "h", None))
+                    except asyncio.CancelledError:
+                        result = "cancelled"
+    return result, proc, reap
+
+
+def test_sync_fails_on_timeout_and_the_child_is_killed_and_reaped() -> None:
+    result, proc, reap = _sync_with_wait(asyncio.TimeoutError())
+
+    assert result is False
+    reap.assert_awaited_once_with(proc)
+
+
+def test_cancellation_kills_and_reaps_the_child_and_propagates() -> None:
+    result, proc, reap = _sync_with_wait(asyncio.CancelledError())
+
+    assert result == "cancelled"
+    reap.assert_awaited_once_with(proc)
 
 
 def test_sync_fails_when_the_declaration_is_unreadable() -> None:

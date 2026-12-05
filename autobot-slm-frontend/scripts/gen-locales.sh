@@ -8,7 +8,7 @@
 #      locale-inputs.txt is re-copied from it on every run, overwriting, so a role sync that rsyncs only this
 #      package (role_registry's post_sync_cmd) never builds from a stale generator or stale autobot-frontend locales;
 #      with no code source the existing inputs are kept and the log says they were used unrefreshed;
-#   2. verifies the generator, the inputs and autobot_shared are present at the install root, naming what is missing;
+#   2. verifies every declared input (generator, locales, the autobot_shared modules it imports) is present;
 #   3. picks the interpreter: AUTOBOT_PYTHON, else the SLM backend venv's, else python3 on PATH (needs >= 3.14).
 set -eu
 pkg="$(cd "$(dirname "$0")/.." && pwd)"
@@ -27,7 +27,7 @@ refresh_inputs() {
         case "$rel" in */) flags="-a --delete" ;; esac
         # shellcheck disable=SC2086
         rsync $flags --relative --mkpath --exclude=.env -- "$1/./$rel" "$root/" ||
-            fail "could not copy $rel from $1"
+            fail "could not copy $rel from $1 into $root/$rel (is $root/$rel writable by $(id -un)?)"
     done <<EOF_INPUTS
 $inputs
 EOF_INPUTS
@@ -42,10 +42,9 @@ fi
 
 while IFS= read -r rel; do
     [ -e "$root/$rel" ] ||
-        fail "$root/$rel is missing; deliver the paths in scripts/locale-inputs.txt and autobot_shared"
+        fail "$root/$rel is missing; deliver the paths in scripts/locale-inputs.txt"
 done <<EOF_INPUTS
 $inputs
-autobot_shared/__init__.py
 EOF_INPUTS
 
 py="${AUTOBOT_PYTHON:-}"

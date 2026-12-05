@@ -14,14 +14,19 @@ locale_input_valid() {
 }
 
 # locale_inputs_list <declaration-file>: prints each declared entry (comments and blank lines skipped, whitespace
-# trimmed), one per line; names the offending entry on stderr and fails when one is invalid.
+# trimmed), one per line; names the problem on stderr and fails when the file is unreadable or an entry is invalid.
 locale_inputs_list() {
-    sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^#/d' -e '/^$/d' "$1" |
-        while IFS= read -r entry; do
-            locale_input_valid "$entry" || {
-                echo "locale-inputs: invalid entry '$entry' in $1" >&2
-                exit 1
-            }
-            printf '%s\n' "$entry"
-        done
+    [ -r "$1" ] || { echo "locale-inputs: cannot read the declaration $1" >&2; return 1; }
+    _lil_body="$(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^#/d' -e '/^$/d' "$1")" ||
+        { echo "locale-inputs: could not read $1" >&2; return 1; }
+    [ -n "$_lil_body" ] || return 0
+    while IFS= read -r _lil_entry; do
+        locale_input_valid "$_lil_entry" || {
+            echo "locale-inputs: invalid entry '$_lil_entry' in $1" >&2
+            return 1
+        }
+        printf '%s\n' "$_lil_entry"
+    done <<EOF_LIL
+$_lil_body
+EOF_LIL
 }

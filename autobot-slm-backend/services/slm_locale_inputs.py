@@ -21,6 +21,7 @@ from typing import Optional, Sequence, Tuple
 
 from autobot_shared.fleet_constants import FLEET_INSTALL_ROOT
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.subprocess_reap import kill_and_reap
 from services.deploy_artifacts import RSYNC_ARCHIVE_ARGS
 from services.ssh_utils import ssh_remote_path
 
@@ -68,21 +69,29 @@ def _rsync_inputs_cmd(
     return [*cmd, "--", *sources, f"{FLEET_INSTALL_ROOT}/"]
 
 
+async def _run_rsync(cmd: Sequence[str]) -> Tuple[Optional[int], bytes]:
+    """Run *cmd*; on timeout or cancellation the child is killed and reaped before the exception propagates."""
+    proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+    try:
+        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=_RSYNC_TIMEOUT_SECONDS)
+    except BaseException:
+        await kill_and_reap(proc)
+        raise
+    return proc.returncode, stdout
+
+
 async def sync_slm_locale_inputs(repo_path: str, source_user: str, source_ip: str, ssh_key: Optional[str]) -> bool:
     """Copy the generator and its translation source from the code source; False (logged) when it fails."""
     try:
         cmd = _rsync_inputs_cmd(repo_path, source_user, source_ip, ssh_key, read_slm_locale_inputs())
-        proc = await asyncio.create_subprocess_exec(
-            *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT
-        )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=_RSYNC_TIMEOUT_SECONDS)
+        returncode, stdout = await _run_rsync(cmd)
     except asyncio.TimeoutError:
         logger.error("SLM self-sync: rsync of the locale inputs timed out")
         return False
     except Exception as exc:
         logger.error("SLM self-sync: rsync of the locale inputs failed: %s", exc)
         return False
-    if proc.returncode != 0:
+    if returncode != 0:
         output = stdout.decode("utf-8", errors="replace")[:500]
         logger.error("SLM self-sync: rsync of the locale inputs failed: %s", output)
         return False
