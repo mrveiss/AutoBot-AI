@@ -23,9 +23,10 @@ from __future__ import annotations
 
 from autobot_shared.ssot_config import config
 from llm_shared.types import ProviderType
-from services.provider_key_vault import resolve_provider_key
+from services.vault_bound_key import resolve_llm_api_key
 
 from .openai_compatible import OpenAICompatibleProvider
+from .rotating_client import KeyRotatingClientMixin
 
 #: HF inference endpoints reject unbounded generations: a provider cap, not the global
 #: max_tokens default it happens to equal (#19730, maintainer decision).
@@ -40,7 +41,7 @@ NOUS_MODELS = [
 ]
 
 
-class NousPortalProvider(OpenAICompatibleProvider):
+class NousPortalProvider(KeyRotatingClientMixin, OpenAICompatibleProvider):
     """
     Nous Portal provider implementation.
 
@@ -57,16 +58,19 @@ class NousPortalProvider(OpenAICompatibleProvider):
     missing_key_error = "Nous API key not found. Set HF_TOKEN or provide api_key in settings."
 
     def _resolve_api_key(self) -> str | None:
-        """Resolve API key from settings or the HF token fallback chain."""
-        if self._api_key:
-            return self._api_key
-        self._api_key = (
-            self._get_setting("api_key")
+        """Explicit ``api_key``, then vault NOUS_API_KEY, HF_TOKEN, HUGGINGFACE_API_TOKEN, on every call (#22628).
+
+        The vault order matches the registration order (#15268). A caller ``base_url`` or run-scoped
+        credentials close the vault fallback, so the system key is never sent to their endpoint.
+        """
+        from services.provider_key_vault import resolve_provider_key
+
+        return resolve_llm_api_key(
+            self.settings,
+            lambda: resolve_provider_key("NOUS_API_KEY", config.nous_api_key)
             or resolve_provider_key("HF_TOKEN", config.hf_token)
-            or resolve_provider_key("HUGGINGFACE_API_TOKEN", config.huggingface_api_token)
-            or resolve_provider_key("NOUS_API_KEY", config.nous_api_key)
+            or resolve_provider_key("HUGGINGFACE_API_TOKEN", config.huggingface_api_token),
         )
-        return self._api_key
 
     def _resolve_base_url(self) -> str:
         """Resolve base URL with the HF inference default."""
