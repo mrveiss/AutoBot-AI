@@ -22,6 +22,7 @@ these mutate module-level state (the ``lru_cache`` on ``_env_reader_names``,
 from __future__ import annotations
 
 import importlib.util
+import sys
 import textwrap
 from pathlib import Path
 
@@ -37,6 +38,17 @@ def checker():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+@pytest.fixture
+def generator():
+    """The canonical home of ``build_table``: the docs generator, not the checker (#19674)."""
+    path = str(_MODULE.parent)
+    if path not in sys.path:
+        sys.path.insert(0, path)
+    import generate_env_docs
+
+    return generate_env_docs
 
 
 def _sample(checker, tmp_path: Path, source: str) -> list[str]:
@@ -237,9 +249,9 @@ def test_the_live_docs_file_is_a_pointer_and_renders(checker):
     assert checker.check_docs_freshness() == []
 
 
-def test_the_generated_table_carries_no_count_line(checker):
+def test_the_generated_table_carries_no_count_line(checker, generator):
     """A count line that every env-var PR rewrote made any two of them conflict (#16317)."""
-    table = checker.build_table(checker.REGISTRY)
+    table = generator.build_table(checker.REGISTRY)
 
     assert "variables registered" not in table
     assert (
@@ -257,7 +269,7 @@ def test_the_rules_doc_points_at_the_table_instead_of_carrying_it(checker):
     assert "ENV_VARS.md" in rules
 
 
-def test_a_pipe_in_a_description_is_escaped(checker):
+def test_a_pipe_in_a_description_is_escaped(checker, generator):
     """An unescaped ``|`` splits the markdown row, so the rendered table shifts
     every later column by one and the docs silently misdescribe a variable."""
     spec = next(iter(checker.REGISTRY.values()))
@@ -269,7 +281,7 @@ def test_a_pipe_in_a_description_is_escaped(checker):
         range = None
         description = "before | after"
 
-    table = checker.build_table({"AUTOBOT_PIPE": _Piped()})
+    table = generator.build_table({"AUTOBOT_PIPE": _Piped()})
 
     assert "before \\| after" in table
     assert "| before | after |" not in table
