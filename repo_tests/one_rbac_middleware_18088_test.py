@@ -355,21 +355,42 @@ def test_each_service_enforces_through_the_one_shared_gate(service: str, rel: st
     ), f"{rel}: {service} must bind require_permission/require_any_permission to a PermissionGate"
 
 
-def test_every_enforced_permission_is_a_member_of_the_one_enum() -> None:
-    """Both services enforce only members of the shared enum, and each enforces a non-empty set."""
+# Sweep reach floor: source files a service's sweep must examine (the smaller service tracks ~340), bound to the
+# files looked at, never to the permissions found, so an enumeration that drops most files cannot pass.
+_MIN_SWEEP_FILES = 100
+
+
+def _sweep_enforced() -> tuple[dict[str, set[str]], dict[str, int]]:
+    """Per service: the Permission members its gate calls name, and how many source files the sweep examined."""
     from tools.lint._scan_helpers import tracked_paths
 
-    members = _enum_members(_tree(_PERMISSIONS))
-    assert len(members) > 10, f"{_PERMISSIONS}: parsed {len(members)} Permission members -- the parser is looking wrong"
     root = repo_root()
     enforced: dict[str, set[str]] = {service: set() for service in _GATE_BINDINGS}
+    examined: dict[str, int] = {service: 0 for service in _GATE_BINDINGS}
     for rel in tracked_paths(root, *_GATE_BINDINGS):
         name = rel.rsplit("/", 1)[-1]
         if not rel.endswith(".py") or name.endswith("_test.py") or name.startswith("test_") or "/tests/" in rel:
             continue
+        service = rel.split("/", 1)[0]
+        examined[service] += 1
         source = (root / rel).read_text(encoding="utf-8")
         if "Permission." in source:
-            enforced[rel.split("/", 1)[0]] |= _enforced_members(parse_cache.parse(source))
+            enforced[service] |= _enforced_members(parse_cache.parse(source))
+    return enforced, examined
+
+
+def test_the_sweep_reaches_each_services_source() -> None:
+    """Reach is files examined, a separate requirement from the permissions found."""
+    _, examined = _sweep_enforced()
+    for service, count in examined.items():
+        assert count >= _MIN_SWEEP_FILES, f"{service}: sweep examined {count} files, under {_MIN_SWEEP_FILES}"
+
+
+def test_every_enforced_permission_is_a_member_of_the_one_enum() -> None:
+    """Both services enforce only members of the shared enum, and each enforces a non-empty set."""
+    members = _enum_members(_tree(_PERMISSIONS))
+    assert len(members) > 10, f"{_PERMISSIONS}: parsed {len(members)} Permission members -- the parser is looking wrong"
+    enforced, _ = _sweep_enforced()
     for service, names in enforced.items():
         assert names, f"{service}: no gate factory call names a Permission member -- the sweep is looking wrong"
         assert names <= members, f"{service} enforces {sorted(names - members)}, which are not Permission members"
@@ -383,3 +404,5 @@ def test_the_parity_detectors_have_contrast_pairs() -> None:
     src = "x = Depends(require_any_permission(Permission.A, Permission.B))\ny = Permission.C\n"
     assert _enforced_members(parse_cache.parse(src)) == {"A", "B"}, "only members named inside a gate call count"
     assert _enum_members(parse_cache.parse("class Permission(str, Enum):\n    A = 'a'\n    B = 'b'\n")) == {"A", "B"}
+    other = "class Role(str, Enum):\n    A = 'a'\n    B = 'b'\n"
+    assert _enum_members(parse_cache.parse(other)) == set(), "only `class Permission` is the enum"
