@@ -163,6 +163,46 @@ def test_a_dump_above_the_floors_is_not() -> None:
     assert reach_shortfall(dump, (10, 10)) == []
 
 
+def _handler(site: str) -> str:
+    """The ``module.qualname`` half of a ``registry_name:module.qualname`` site."""
+    return site.split(":", 1)[1]
+
+
+def handlers_with_two_paths(routes: list[OrderedRoute], module: str) -> dict[tuple[str, str], list[str]]:
+    """``(method, handler)`` -> every path that handler is served on, when *module*'s handler has more than one.
+
+    A router mounted under two prefixes has the same handler on two paths, which ``duplicates`` cannot see because
+    the two (method, path) pairs differ (#22364).
+    """
+    seen: dict[tuple[str, str], list[str]] = collections.defaultdict(list)
+    for route in routes:
+        handler = _handler(route.site)
+        if handler.startswith(f"{module}."):
+            seen[(route.method, handler)].append(route.path)
+    return {key: paths for key, paths in seen.items() if len(paths) > 1}
+
+
+def test_the_code_analytics_router_is_mounted_once() -> None:
+    """``api.analytics`` includes ``analytics_code``; the registry must not mount it again (#22364)."""
+    routes, _ = _read(_ROOT)[_BACKEND]
+    twice = handlers_with_two_paths(routes, "api.analytics_code")
+    assert routes and not twice, "\n".join(f"{m} {h} served on {', '.join(p)}" for (m, h), p in sorted(twice.items()))
+
+
+def test_a_handler_served_on_two_prefixes_is_caught() -> None:
+    routes = [_r("GET", "/api/a/code/x", "a:api.m.h"), _r("GET", "/api/a/code/code/x", "b:api.m.h")]
+    assert handlers_with_two_paths(routes, "api.m") == {("GET", "api.m.h"): ["/api/a/code/x", "/api/a/code/code/x"]}
+
+
+def test_one_handler_on_one_path_and_other_modules_are_not_flagged() -> None:
+    routes = [
+        _r("GET", "/api/a/x", "a:api.m.h"),
+        _r("GET", "/api/a/y", "a:api.other.h"),
+        _r("GET", "/api/b/y", "a:api.other.h"),
+    ]
+    assert handlers_with_two_paths(routes, "api.m") == {}
+
+
 # -- the guard proved by plant --------------------------------------------------------------------------
 
 
