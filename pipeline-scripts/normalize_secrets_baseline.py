@@ -46,7 +46,7 @@ def render(baseline: dict) -> str:
     return json.dumps(baseline, indent=2) + "\n"
 
 
-def problems(baseline: dict) -> list[str]:
+def normalization_problems(baseline: dict) -> list[str]:
     """Reasons the baseline is not normalized; empty when it is."""
     found = []
     if STAMP_KEY in baseline:
@@ -65,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
     for name in args.paths:
         path = Path(name)
         data = json.loads(path.read_text(encoding="utf-8"))
-        bad = problems(data)
+        bad = normalization_problems(data)
         if not bad:
             continue
         status = 1

@@ -690,6 +690,7 @@ repos:
         entry: python3 pipeline-scripts/normalize_secrets_baseline.py
         language: system
         files: ^\.secrets\.baseline$
+        require_serial: true
 
   # Enforce branching discipline: block direct commits on protected branches (Issue #4113)
   # Prevents commits to release/master; all work flows through main

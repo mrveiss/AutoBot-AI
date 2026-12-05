@@ -492,9 +492,8 @@ python:
   - 'autobot-frontend/src/assets/css/design-tokens.css'
   - 'autobot-frontend/src/assets/css/themes/light.css'
   - 'autobot-frontend/src/assets/css/themes/dark.css'
-  # #17787: the shard balancer reads this file to weight modules, and
-  # repo_tests/stable_shard_test.py now reads it BY LITERAL PATH to assert the
-  # assignment lands within slack of the theoretical optimum. Since #17787 it
+  # #17787: the shard balancer reads this file to weight modules, and repo_tests/stable_shard_test.py reads
+  # it BY LITERAL PATH to assert the assignment lands within slack of the optimum. Since #17787 it
   # decides how CI cost is distributed across the twelve shards, so a change
   # confined to it must run the suite that measures the result -- otherwise the
   # one file that sets shard balance is the one file whose change is invisible
@@ -505,6 +504,8 @@ python:
   # it a change confined to this file (e.g. a bot refresh) ran nothing, so the
   # guard added to judge that file could not run on it.
   - '.test_durations_slm'
+  # Read by repo_tests/durations_cache_save_and_restore_test.py (#22743)
+  - '.gitignore'
   # #17798: the test-only dependencies the python suite installs (ci.yml reads
   # it in the gated job). A change to it alone -- e.g. an unpinned test dep --
   # alters how every test runs, so it must run the suite (#17839 was exactly

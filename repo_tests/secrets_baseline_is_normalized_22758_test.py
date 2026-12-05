@@ -42,28 +42,28 @@ def _clean() -> dict:
 def test_committed_baseline_is_normalized() -> None:
     baseline = json.loads(_BASELINE.read_text(encoding="utf-8"))
     assert baseline.get("results"), "an empty baseline proves nothing"
-    assert _script().problems(baseline) == [], f"re-run: {_FIX}"
+    assert _script().normalization_problems(baseline) == [], f"re-run: {_FIX}"
 
 
 def test_a_planted_stamp_fails() -> None:
     planted = {**_clean(), "generated_at": "2026-01-01T00:00:00Z"}
-    assert _script().problems(planted) == ["carries a generated_at stamp"]
+    assert _script().normalization_problems(planted) == ["carries a generated_at stamp"]
 
 
 def test_unsorted_entries_fail() -> None:
     planted = _clean()
     planted["results"]["a.py"].reverse()
-    assert _script().problems(planted) == ["results entries are not sorted"]
+    assert _script().normalization_problems(planted) == ["results entries are not sorted"]
 
 
 def test_unsorted_files_fail() -> None:
     planted = _clean()
     planted["results"] = dict(reversed(list(planted["results"].items())))
-    assert _script().problems(planted) == ["results entries are not sorted"]
+    assert _script().normalization_problems(planted) == ["results entries are not sorted"]
 
 
 def test_a_clean_file_passes() -> None:
-    assert _script().problems(_clean()) == []
+    assert _script().normalization_problems(_clean()) == []
 
 
 def test_normalize_removes_the_stamp_and_keeps_every_entry() -> None:
