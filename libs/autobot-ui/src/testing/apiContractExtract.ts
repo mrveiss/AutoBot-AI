@@ -15,7 +15,7 @@ import { API_ROOT, PLACEHOLDER, collectConsts, resolveString, type ResolveCtx } 
 import type { CallSite, Extraction, Parsers, SfcBlock, TsNode } from './apiContractTypes'
 
 const VERBS = new Set(['get', 'post', 'put', 'patch', 'delete', 'head', 'options'])
-const OPTION_METHOD_CALLS = new Set(['rawRequest', 'request'])
+const OPTION_METHOD_CALLS = new Set(['rawRequest', 'request', 'fetchApi'])
 const FETCH_NAMES = new Set(['fetch', 'fetchWithAuth'])
 const FETCH_HOSTS = new Set(['window', 'globalThis'])
 /** Receiver names that are HTTP clients; an unresolvable path on one is counted, not skipped. */
@@ -48,6 +48,14 @@ function keyName(ctx: ResolveCtx, name: TsNode | undefined): string | null {
 }
 
 /** The method an options object ends up with: a later spread or `method` overrides an earlier one. */
+/** A `method() {}` / `get method() {}` member: its value is code, so the method is unknown. */
+function isMethodMember(ctx: ResolveCtx, prop: TsNode): boolean {
+  const k = ctx.ts.SyntaxKind
+  if (![k.GetAccessor, k.SetAccessor, k.MethodDeclaration].includes(prop.kind)) return false
+  const key = keyName(ctx, prop.name)
+  return key === null || key === 'method'
+}
+
 function methodOfProps(ctx: ResolveCtx, props: readonly TsNode[], start: string): string {
   const k = ctx.ts.SyntaxKind
   let method = start
@@ -57,6 +65,8 @@ function methodOfProps(ctx: ResolveCtx, props: readonly TsNode[], start: string)
       const literal = inner?.kind === k.ObjectLiteralExpression
       method = literal ? methodOfProps(ctx, inner?.properties ?? [], method) : ANY_METHOD
     } else if (prop.kind === k.ShorthandPropertyAssignment && prop.name?.text === 'method') {
+      method = ANY_METHOD
+    } else if (isMethodMember(ctx, prop)) {
       method = ANY_METHOD
     } else if (prop.kind === k.PropertyAssignment) {
       const key = keyName(ctx, prop.name)
@@ -85,7 +95,7 @@ function locateClientCall(ctx: ResolveCtx, call: TsNode, name: string, receiver:
   if (VERBS.has(name)) return { method: name, pathArg: args[0], kind: 'client' }
   if (name === 'getContract') return { method: 'get', pathArg: args[0], kind: 'client' }
   if (OPTION_METHOD_CALLS.has(name)) return { method: optionsMethod(ctx, args[1]), pathArg: args[0], kind: 'client' }
-  if (name !== 'call') return null
+  if (name !== 'call' && name !== 'callRaw') return null
   const method = literalMethod(ctx, args[0])
   // A method it cannot read keeps its literal path: checked on path only (a client receiver only).
   const pathKnown = method !== null || API_RECEIVER.test(receiver)
@@ -105,6 +115,15 @@ function isCollectionReceiver(ctx: ResolveCtx, node: TsNode | undefined): boolea
   return ctor?.kind === k.Identifier && NON_HTTP_CTORS.has(ctor.text ?? '')
 }
 
+/** The static member name of a callee: `api.get` and `api['get']` both give `get`. */
+function calleeName(ctx: ResolveCtx, callee: TsNode): string | null {
+  const k = ctx.ts.SyntaxKind
+  if (callee.kind === k.PropertyAccessExpression) return callee.name?.text || null
+  if (callee.kind !== k.ElementAccessExpression || !callee.argumentExpression) return null
+  const name = resolveString(ctx, callee.argumentExpression)
+  return name !== null && !name.includes(PLACEHOLDER) ? name : null
+}
+
 /** Is this call an HTTP call, and if so which argument is its path and what is its method? */
 function locate(ctx: ResolveCtx, call: TsNode): Located | null {
   const k = ctx.ts.SyntaxKind
@@ -114,8 +133,8 @@ function locate(ctx: ResolveCtx, call: TsNode): Located | null {
   if (callee.kind === k.Identifier && callee.text && FETCH_NAMES.has(callee.text)) {
     return { method: optionsMethod(ctx, args[1]), pathArg: args[0], kind: 'fetch' }
   }
-  if (callee.kind !== k.PropertyAccessExpression || !callee.name?.text) return null
-  const name = callee.name.text
+  const name = calleeName(ctx, callee)
+  if (!name) return null
   if (name === 'fetch' && FETCH_HOSTS.has(receiverName(ctx.ts, callee.expression))) {
     return { method: optionsMethod(ctx, args[1]), pathArg: args[0], kind: 'fetch' }
   }
@@ -173,10 +192,21 @@ function record(scan: Scan, call: TsNode, found: Located): void {
   }
 }
 
-function scanBlock(parsers: Parsers, file: string, content: string, offset: number, out: Extraction): void {
+type Scope = Pick<ResolveCtx, 'consts' | 'shadowed'>
+
+/** A block's own bindings plus those it inherits (a `<script setup>` sees the normal `<script>`'s). */
+function blockScope(own: Scope, inherited: Scope | undefined): Scope {
+  if (!inherited) return own
+  const consts = new Map(inherited.consts)
+  for (const [name, decls] of own.consts) consts.set(name, [...(consts.get(name) ?? []), ...decls])
+  return { consts, shadowed: new Set([...inherited.shadowed, ...own.shadowed]) }
+}
+
+function scanBlock(parsers: Parsers, file: string, block: ScriptBlock, out: Extraction, inherited?: Scope): Scope {
   const { ts } = parsers
-  const sf = ts.createSourceFile(file, content, ts.ScriptTarget.ESNext, true, ts.ScriptKind.TS)
-  const scan: Scan = { parsers, sf, ctx: { ts, ...collectConsts(ts, sf) }, out, file, offset }
+  const sf = ts.createSourceFile(file, block.content, ts.ScriptTarget.ESNext, true, ts.ScriptKind.TS)
+  const own = collectConsts(ts, sf)
+  const scan: Scan = { parsers, sf, ctx: { ts, ...blockScope(own, inherited) }, out, file, offset: block.offset }
   const visit = (node: TsNode): void => {
     if (node.kind === ts.SyntaxKind.CallExpression) {
       const found = locate(scan.ctx, node)
@@ -185,19 +215,25 @@ function scanBlock(parsers: Parsers, file: string, content: string, offset: numb
     ts.forEachChild(node, visit)
   }
   visit(sf)
+  return own
 }
 
-function scriptBlocks(parsers: Parsers, file: string, text: string): { content: string; offset: number }[] {
-  if (!file.endsWith('.vue')) return [{ content: text, offset: 0 }]
-  const { descriptor } = parsers.parseSfc(text, { filename: file })
-  return [descriptor.script, descriptor.scriptSetup]
-    .filter((block): block is SfcBlock => block !== null)
-    .map((block) => ({ content: block.content, offset: block.loc.start.line - 1 }))
+interface ScriptBlock {
+  content: string
+  offset: number
 }
+
+const toBlock = (block: SfcBlock): ScriptBlock => ({ content: block.content, offset: block.loc.start.line - 1 })
 
 /** Extract the HTTP calls of one source file. `file` is relative to the app's `src/`. */
 export function extractCalls(parsers: Parsers, file: string, text: string): Extraction {
   const out: Extraction = { calls: [], unresolved: [] }
-  for (const block of scriptBlocks(parsers, file, text)) scanBlock(parsers, file, block.content, block.offset, out)
+  if (!file.endsWith('.vue')) {
+    scanBlock(parsers, file, { content: text, offset: 0 }, out)
+    return out
+  }
+  const { script, scriptSetup } = parsers.parseSfc(text, { filename: file }).descriptor
+  const moduleScope = script ? scanBlock(parsers, file, toBlock(script), out) : undefined
+  if (scriptSetup) scanBlock(parsers, file, toBlock(scriptSetup), out, moduleScope)
   return out
 }

@@ -183,6 +183,37 @@ export const PLANTED_SAMPLES: PlantedSample[] = [
     'ok',
   ),
   sample('an inherited property is not a base helper', 'fetch(url.toString())', 'unresolved'),
+  sample('a fetchApi wrapper call is checked', 'this.fetchApi(`${getApiBase()}/gadgets`, { timeout: 5 })', 'no-route'),
+  sample('callRaw to a missing route is detected', "apiClient.callRaw('get', '/api/gadgets')", 'no-route'),
+  sample(
+    'callRaw with a wrong method is detected',
+    "apiClient.callRaw('post', '/api/widgets/{widget_id}')",
+    'wrong-method',
+  ),
+  sample(
+    'a method accessor leaves the method unknown (not the default GET)',
+    "fetch('/api/verbs/1/approve', { get method() { return 'POST' } })",
+    'ok',
+  ),
+  sample('a statically named element-access call is checked', "api['get']('/api/gadgets')", 'no-route'),
+  sample(
+    'a const of the normal script block resolves inside <script setup>',
+    [
+      '<script lang="ts">',
+      "const PATH = '/api/gadgets'",
+      '</script>',
+      '<script setup lang="ts">',
+      'api.get(PATH)',
+      '</script>',
+    ].join('\n'),
+    'no-route',
+    'A.vue',
+  ),
+  sample(
+    'two variable segments over literal siblings are counted as unresolved',
+    'api.post(`/api/${resource}/${action}`, {})',
+    'unresolved',
+  ),
 ]
 
 /** Samples that only the SLM app's routing decides: they run through `slmAppRouting`. */

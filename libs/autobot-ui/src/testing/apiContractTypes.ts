@@ -20,6 +20,7 @@ export interface TsNode {
   expression?: TsNode
   arguments?: readonly TsNode[]
   name?: TsNode
+  argumentExpression?: TsNode
   left?: TsNode
   right?: TsNode
   operatorToken?: TsNode
