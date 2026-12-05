@@ -68,12 +68,14 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import Icon, { type IconName } from '@/components/ui/Icon.vue'
 import { useNavOverflow } from '@/composables/useNavOverflow'
+import { useUserStore } from '@/stores/useUserStore'
 
 const route = useRoute()
+const userStore = useUserStore()
 
 // #21474: a codebase project page is keyed by its source. A source switch re-targets the same route
 // with another `:sourceId`, which Vue would otherwise reuse with the previous source's results and
@@ -91,15 +93,17 @@ interface AnalyticsTab {
   aria: string
   /** Codebase also matches the bare /analytics root. */
   root?: boolean
+  /** Shown to admins only; the route carries meta.admin too (#22378). */
+  admin?: boolean
 }
 
 // Single source of truth for the analytics sub-tabs (TASK 14)
-const tabs: AnalyticsTab[] = [
+const allTabs: AnalyticsTab[] = [
   { to: '/analytics/codebase', icon: 'code', label: 'analytics.views.tabs.codebase', aria: 'analytics.views.tabs.codebaseAria', root: true },
   { to: '/analytics/bi', icon: 'chart-pie', label: 'analytics.views.tabs.businessIntelligence', aria: 'analytics.views.tabs.businessIntelligenceAria' },
   { to: '/analytics/security', icon: 'shield-alt', label: 'analytics.views.tabs.security', aria: 'analytics.views.tabs.securityAria' },
   { to: '/analytics/audit', icon: 'clipboard-check', label: 'analytics.views.tabs.audit', aria: 'analytics.views.tabs.auditAria' },
-  { to: '/analytics/dev-tools', icon: 'bolt', label: 'analytics.views.tabs.devTools', aria: 'analytics.views.tabs.devToolsAria' },
+  { to: '/analytics/dev-tools', icon: 'bolt', label: 'analytics.views.tabs.devTools', aria: 'analytics.views.tabs.devToolsAria', admin: true },
   { to: '/analytics/usage', icon: 'chart-bar', label: 'analytics.views.tabs.usage', aria: 'analytics.views.tabs.usageAria' },
   { to: '/analytics/operations', icon: 'list-alt', label: 'analytics.views.tabs.operations', aria: 'analytics.views.tabs.operationsAria' },
   { to: '/analytics/errors', icon: 'exclamation-triangle', label: 'analytics.views.tabs.errors', aria: 'analytics.views.tabs.errorsAria' },
@@ -107,31 +111,35 @@ const tabs: AnalyticsTab[] = [
   { to: '/analytics/diagnostics', icon: 'exclamation-triangle', label: 'analytics.views.tabs.diagnostics', aria: 'analytics.views.tabs.diagnosticsAria' },
 ]
 
+const tabs = computed(() => allTabs.filter((tab) => !tab.admin || userStore.isAdmin))
+
 function isActive(tab: AnalyticsTab): boolean {
   if (tab.root && route.path === '/analytics') return true
   return route.path === tab.to || route.path.startsWith(tab.to + '/')
 }
 
 const activeIndex = computed(() => {
-  const i = tabs.findIndex(isActive)
+  const i = tabs.value.findIndex(isActive)
   return i < 0 ? 0 : i
 })
 
 // Overflow measurement (shared with the main nav rail)
 const tabsContainer = ref<HTMLElement | null>(null)
-const { visibleCount } = useNavOverflow(tabsContainer, ref(tabs.length))
+const tabCount = ref(tabs.value.length)
+watch(tabs, (list) => { tabCount.value = list.length })
+const { visibleCount } = useNavOverflow(tabsContainer, tabCount)
 
 // Indices rendered in the row. If the active tab would overflow, swap it into
 // the last visible slot so it is never hidden inside the "More" menu.
 const visibleIndices = computed<number[]>(() => {
-  const vc = Math.max(1, Math.min(visibleCount.value, tabs.length))
+  const vc = Math.max(1, Math.min(visibleCount.value, tabs.value.length))
   const indices = Array.from({ length: vc }, (_, i) => i)
   if (activeIndex.value >= vc) indices[vc - 1] = activeIndex.value
   return indices
 })
 
-const visibleTabs = computed(() => visibleIndices.value.map((i) => tabs[i]))
-const overflowTabs = computed(() => tabs.filter((_, i) => !visibleIndices.value.includes(i)))
+const visibleTabs = computed(() => visibleIndices.value.map((i) => tabs.value[i]))
+const overflowTabs = computed(() => tabs.value.filter((_, i) => !visibleIndices.value.includes(i)))
 const hasOverflow = computed(() => overflowTabs.value.length > 0)
 
 const showMore = ref(false)

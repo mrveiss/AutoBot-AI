@@ -6867,7 +6867,8 @@
       "allCategories": "All Categories",
       "refresh": "Refresh",
       "variables": "Variables",
-      "noTemplates": "No templates available"
+      "noTemplates": "No templates available",
+      "adminRequired": "Developer tools require an administrator account"
     },
     "plugins": {
       "title": "Plugin Manager",
