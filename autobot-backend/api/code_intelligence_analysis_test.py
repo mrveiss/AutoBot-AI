@@ -148,7 +148,7 @@ async def test_analyze_records_the_inline_result_in_the_store(fake):
     from api import code_intelligence
 
     request = SimpleNamespace(code="def f():\n    pass\n", language=None, filename="x.py")
-    response = await code_intelligence._analyze_and_record_inline(request)
+    response = await code_intelligence.analyze_code_anti_patterns(request, admin_check=True)
     body = json.loads(response.body)
     stored = await store.get_analysis(body["id"])
     assert stored["code"] == request.code and stored["quality_score"] == body["quality_score"]
@@ -463,9 +463,10 @@ async def test_a_save_with_the_store_unavailable_is_logged_and_does_not_raise(do
 def test_compare_runs_the_diff_off_the_event_loop_on_capped_input(client, fake):
     _save("1", code="a\n" * 10, filename="n.py")
     _save("2", code="a\n" * 10, filename="m.py")
-    with patch.object(store, "ANALYSIS_MAX_CODE_CHARS", 4), patch.object(
-        mod.asyncio, "to_thread", wraps=mod.asyncio.to_thread
-    ) as offloaded:
+    with (
+        patch.object(store, "ANALYSIS_MAX_CODE_CHARS", 4),
+        patch.object(mod.asyncio, "to_thread", wraps=mod.asyncio.to_thread) as offloaded,
+    ):
         body = client.post("/code-intelligence/compare", json={"file1": "n.py", "file2": "m.py"}).json()
     assert offloaded.call_args.args[0] is mod.compare_stored_analyses
     assert body["similarity_percent"] == 100.0 and body["differences"]["added_lines"] == 0

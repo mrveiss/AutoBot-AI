@@ -4,8 +4,9 @@
 # Author: mrveiss
 """Analysis history, lookup, delete, trends and compare routes (#18748).
 
-Mounted on the ``/code-intelligence`` router by ``code_intelligence``; the shapes are the ones
-``useCodeIntelligence.ts`` already reads. All five are admin-only, like ``POST /analyze`` that fills the store.
+Registered under ``/code-intelligence`` in ``initialization/router_registry/analytics_routers.py``.
+The shapes are the ones ``useCodeIntelligence.ts`` already reads. All five are admin-only, like ``POST /analyze``
+that fills the store.
 """
 
 from __future__ import annotations
@@ -181,9 +182,7 @@ async def _resolve_reference(filename: str) -> dict[str, Any]:
     return record
 
 
-def compare_stored_analyses(
-    label1: str, label2: str, first: dict[str, Any], second: dict[str, Any]
-) -> dict[str, Any]:
+def compare_stored_analyses(label1: str, label2: str, first: dict[str, Any], second: dict[str, Any]) -> dict[str, Any]:
     """Line diff of the two stored snippets, and the quality score movement from the first to the second."""
     cap = store.ANALYSIS_MAX_CODE_CHARS  # bounds the quadratic diff even if a record predates a lowered cap
     old = str(first.get("code", ""))[:cap].splitlines()
