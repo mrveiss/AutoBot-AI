@@ -33,12 +33,7 @@ from code_intelligence.fingerprinting.types import (
     Fingerprint,
     FingerprintType,
 )
-from code_intelligence.python_files import (
-    ANALYSIS_EXCLUDE_DIRS,
-    collect_python_files,
-    read_source_lines,
-    read_source_text,
-)
+from code_intelligence.python_files import ANALYSIS_EXCLUDE_DIRS, collect_python_files, read_source_lines
 from utils.cancel_tokens import raise_if_cancelled
 
 # Issue #607: Import shared caches for performance optimization
@@ -292,7 +287,7 @@ class CloneDetector:
                 return []
             lines = source.split("\n")
         else:
-            source = read_source_text(file_path)
+            source = "".join(read_source_lines(file_path))
             lines = source.split("\n")
             tree = ast.parse(source, filename=file_path)
 
