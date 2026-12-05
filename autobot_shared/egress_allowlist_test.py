@@ -489,3 +489,39 @@ async def test_bool_guard_refusal_keeps_the_private_network_hint():
     with pytest.raises(EgressBlockedError) as refused:
         await apply_egress_guard("http://10.1.2.3:8001/x", False)
     assert "AUTOBOT_CONNECTOR_PRIVATE_NETWORK_EGRESS=true" in str(refused.value)
+
+
+# --- AUTOBOT_DISABLE_EXTERNAL_APIS (#19822) ----------------------------------
+
+
+def _fake_dns(monkeypatch, ip):
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [(socket.AF_INET, 0, 0, "", (ip, 0))])
+
+
+@pytest.mark.asyncio
+async def test_switch_on_refuses_external(monkeypatch):
+    monkeypatch.setenv("AUTOBOT_DISABLE_EXTERNAL_APIS", "true")
+    _fake_dns(monkeypatch, PUBLIC_IP)
+    with pytest.raises(EgressBlockedError, match="AUTOBOT_DISABLE_EXTERNAL_APIS"):
+        await assert_public_egress("https://api.example.com/v1")
+
+
+@pytest.mark.asyncio
+async def test_switch_on_allows_internal(monkeypatch, pinned_internal):
+    monkeypatch.setenv("AUTOBOT_DISABLE_EXTERNAL_APIS", "true")
+    await assert_egress_policy("http://127.0.0.1:11434/api/tags")
+
+
+@pytest.mark.asyncio
+async def test_switch_off_allows_external(monkeypatch):
+    monkeypatch.delenv("AUTOBOT_DISABLE_EXTERNAL_APIS", raising=False)
+    _fake_dns(monkeypatch, PUBLIC_IP)
+    await assert_public_egress("https://api.example.com/v1")
+
+
+@pytest.mark.asyncio
+async def test_switch_on_allows_allowlisted_host_resolving_to_public_ip(monkeypatch):
+    monkeypatch.setenv("AUTOBOT_DISABLE_EXTERNAL_APIS", "true")
+    monkeypatch.setattr(al, "_ssot_service_urls", lambda: ["http://node.autobot.test:8001"])
+    _fake_dns(monkeypatch, PUBLIC_IP)
+    await assert_egress_policy("http://node.autobot.test:8001/api/health")
