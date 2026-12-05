@@ -261,7 +261,8 @@ async function loadConfiguredNames(): Promise<void> {
   namesLoading.value = true
   namesFailed.value = false
   try {
-    const data = await apiClient.get<{ secrets?: { name?: string }[] }>('/api/secrets/')
+    const res = await apiClient.call('get', '/api/secrets/')
+    const data = res as unknown as { secrets?: { name?: string }[] }
     const names = (data?.secrets ?? []).map((s) => s.name).filter((n): n is string => !!n)
     configuredNames.value = new Set(names)
   } catch (err) {
