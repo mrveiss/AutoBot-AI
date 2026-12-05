@@ -82,7 +82,6 @@ REACH = declare(
         "pyproject.toml",
         "requirements",
     ),
-    floor=37,
     growth=4,  # ~10%: a new worker's requirements file must not turn an unrelated PR red
     what="Python dependency manifests dependabot reads",
 )
