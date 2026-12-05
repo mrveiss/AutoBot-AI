@@ -12,16 +12,18 @@ keep only what differs (the scope check, the delete itself, the detail fields):
 * :func:`pending_approval` -- the pending proposal of an action, optionally narrowed to one scope;
 * :func:`write_audit` -- one durable entry, resource ``knowledge_base``;
 * :func:`refuse_more_than_approved` -- delete nothing when more is in scope now than the approver saw;
-* :func:`run_audited_delete` -- the paper trail around a delete: the durable *intent* entry first (no committed entry
-  means nothing is deleted), then the delete, then the *completion* entry, or a *failure* entry that never replaces
-  the delete's own error.
+* :func:`run_audited_delete` -- the paper trail around a delete, through ``services.audit.outcome`` (#22130): the
+  durable *intent* entry first (no committed entry means nothing is deleted), then the delete, then the *completion*
+  entry, or a *failure* entry that never replaces the delete's own error; each links to the intent by ``attempt_id``.
 
-The callers pass an ``audit`` callable ``(result, details) -> bool`` of their own, which looks ``audit_log`` up in
-their own module, so each action stays patchable and keeps its own action name and detail shape.
+The callers pass an ``audit`` callable ``(result, details) -> bool`` of their own for the rows no attempt precedes (a
+refusal), which looks ``audit_log`` up in their own module, so each action keeps its own action name and detail
+shape. ``run_audited_delete`` takes the action and a ``details`` shaper instead.
 """
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
@@ -29,6 +31,7 @@ from sqlalchemy import select
 
 from autobot_shared.logging_manager import get_logger
 from models.approval import Approval, ApprovalStatus
+from services.audit.outcome import FAILED, SUCCESS, record_control_attempt, record_control_outcome
 from services.audit.taxonomy import AuditAction
 from services.audit_logger import AuditResult
 
@@ -119,23 +122,62 @@ async def refuse_more_than_approved(
 
 async def run_audited_delete(
     approval: "Approval",
-    audit: Audit,
+    action: AuditAction,
     *,
     what: str,
     intent: dict,
     delete: Callable[[], Awaitable[Any]],
     failure: Callable[[BaseException], dict],
     completion: Callable[[Any], dict],
-    log: Any = logger,
+    details: Callable[[dict], dict] = lambda fields: fields,
+    cancelled: Callable[[BaseException], dict] | None = None,
 ) -> Any:
-    """Intent entry, then the delete, then the outcome entry; returns what *delete* returned."""
-    if not await audit("attempted", {**intent, "phase": "intent"}):
-        raise RuntimeError(f"the audit entry for approval {approval.id} could not be written; nothing was deleted")
+    """Intent entry, then the delete, then the outcome entry; returns what *delete* returned.
+
+    *details* turns one row's fields into its full details (the decision fields the action adds to every row).
+    *cancelled*, when given, makes a cancelled delete leave a ``failed`` outcome linked to the attempt (#22410).
+    """
+    attempt = await _open_attempt(approval, action, details({**intent, "phase": "intent"}))
     try:
         done = await delete()
     except Exception as exc:
-        await audit_failure(audit, approval, {**failure(exc), "phase": "failure"}, what, log)
+        await record_control_outcome(attempt, FAILED, type(exc).__name__, details({**failure(exc), "phase": "failure"}))
         raise
-    if not await audit("success", {**completion(done), "phase": "completion"}):
+    except asyncio.CancelledError as exc:
+        await _record_cancelled(attempt, approval, exc, cancelled, details)
+        raise
+    if not await record_control_outcome(attempt, SUCCESS, details=details({**completion(done), "phase": "completion"})):
         raise RuntimeError(f"{what} for approval {approval.id} ran but its audit record could not be written")
     return done
+
+
+async def _open_attempt(approval: "Approval", action: AuditAction, fields: dict) -> Any:
+    """Write the intent entry; refuses the delete when it cannot be written."""
+    attempt = await record_control_attempt(
+        action.value, user_id=approval.decided_by_user, resource="knowledge_base", details=fields
+    )
+    if attempt is None:
+        raise RuntimeError(f"the audit entry for approval {approval.id} could not be written; nothing was deleted")
+    return attempt
+
+
+async def _record_cancelled(
+    attempt: Any,
+    approval: "Approval",
+    exc: BaseException,
+    cancelled: Callable[[BaseException], dict] | None,
+    details: Callable[[dict], dict],
+) -> None:
+    """Write the cancelled delete's ``failed`` outcome, linked to *attempt*, when *cancelled* is given.
+
+    Shielded so a second cancellation cannot drop the write, and fully guarded (the details are built inside it too)
+    so nothing here can replace the original CancelledError, which the caller always re-raises."""
+    if cancelled is None:
+        return
+    try:
+        fields = details(cancelled(exc))
+        await asyncio.shield(record_control_outcome(attempt, FAILED, type(exc).__name__, fields))
+    except asyncio.CancelledError:
+        logger.warning("cancelled again while writing the outcome for approval %s", approval.id)
+    except Exception as err:  # noqa: BLE001 - must never replace the CancelledError
+        logger.warning("cancelled outcome for approval %s not written (%s: %r)", approval.id, type(err).__name__, err)
