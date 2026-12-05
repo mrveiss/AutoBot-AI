@@ -11,12 +11,16 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+import sqlalchemy as sa
 
 from llc.api.agents import _agent_row
 from llc.api.companies import _compose_agent_node
 from llc.exceptions import HeartbeatDispatchSkipped
 from llc.scheduler.dispatch_gate import adapter_block_reason, run_block_reason
 from llc.scheduler.heartbeat_scheduler import _dispatch_autobot_agent
+from llc.services.company_ceo import CompanyCEOService
+from llc.tests.test_llc_org_chart import app, client, engine, session_factory  # noqa: F401
+from models.agent_org import AgentOrgNode
 
 _NO_CLASS = "no adapter_config.agent_class configured"
 
@@ -107,3 +111,28 @@ def test_list_says_an_agent_the_role_bound_refuses_cannot_run(enforced):
     else:
         assert (row["can_run"], row["cannot_run_reason"]) == (True, None)
         assert (node.can_run, node.cannot_run_reason) == (True, None)
+
+
+@pytest.mark.asyncio
+async def test_default_ceo_as_company_setup_provisions_it_cannot_run(session_factory):  # noqa: ANN001, F811
+    """AC2 of #20507: the CEO exactly as `provision_default` creates it, not a hand-built config.
+
+    Both lists report it unable to run, with the adapter reason the dispatcher gives. The role
+    bound is switched off so the reason under test is the adapter's, not a role refusal (#20706).
+    """
+    company_id = uuid.uuid4()
+    async with session_factory() as session:
+        designation = await CompanyCEOService().provision_default(session, company_id)
+        await session.commit()
+    async with session_factory() as session:
+        ceo = (
+            await session.execute(sa.select(AgentOrgNode).where(AgentOrgNode.id == designation.holder_agent_id))
+        ).scalar_one()
+
+    with patch("llc.org_role_authority.is_feature_enabled", return_value=False):
+        node = _compose_agent_node(ceo, None, None, 0)
+        row = _agent_row(ceo, None)
+
+    assert not ceo.adapter_config
+    assert (node.can_run, node.cannot_run_reason) == (False, _NO_CLASS)
+    assert (row["can_run"], row["cannot_run_reason"]) == (False, _NO_CLASS)
