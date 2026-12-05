@@ -124,9 +124,8 @@ function getStatusClass(status: string): string {
 }
 
 function getBorderClass(status: string): string {
-  if (status === 'healthy') return 'border-autobot-success'
-  if (status === 'degraded') return 'border-autobot-warning'
-  return 'border-autobot-error'
+  const known: Record<string, string> = { healthy: 'border-autobot-success', degraded: 'border-autobot-warning' }
+  return known[status] ?? (status === 'unknown' ? 'border-autobot-border' : 'border-autobot-error')
 }
 
 function toggleToolSchema(toolName: string): void {

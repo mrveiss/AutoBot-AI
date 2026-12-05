@@ -2618,7 +2618,8 @@
     "configured": "Configured.",
     "manage": "Manage on the Secrets page",
     "notConfigured": "Not configured.",
-    "setAfterSave": "Save the provider first, then set this credential on the Secrets page."
+    "setAfterSave": "Save the provider first, then set this credential on the Secrets page.",
+    "statusUnavailable": "Status unavailable"
   },
   "settings": {
     "aPISettings": {
