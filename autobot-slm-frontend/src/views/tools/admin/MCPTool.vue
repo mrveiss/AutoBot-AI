@@ -29,7 +29,7 @@ const isRefreshing = ref(false)
 interface MCPBridge {
   name: string
   description: string
-  status: 'healthy' | 'degraded' | 'unavailable' | 'error'
+  status: 'healthy' | 'degraded' | 'unavailable' | 'unknown' | 'error'
   enabled: boolean
   tool_count: number
   features: string[]
@@ -116,10 +116,10 @@ const filteredTools = computed(() => {
   )
 })
 
-// Methods
 function getStatusClass(status: string): string {
   if (status === 'healthy') return 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg'
   if (status === 'degraded') return 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'
+  if (status === 'unknown') return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
   return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
 }
 

@@ -15,17 +15,24 @@ import { useSecretsApi } from '@/composables/useSecretsApi'
 
 const props = defineProps<{ label: string; secretKey: string | null }>()
 
-const configured = ref(false)
+type LinkState = 'configured' | 'missing' | 'unknown'
+const STATES: Record<LinkState, { variant: 'success' | 'warning' | 'neutral'; label: string }> = {
+  configured: { variant: 'success', label: 'secretsHomeLink.configured' },
+  missing: { variant: 'warning', label: 'secretsHomeLink.notConfigured' },
+  // Reuses the shared "Status unavailable" copy; a failed read is not a missing secret.
+  unknown: { variant: 'neutral', label: 'tools.admin.advancedControlTool.noStatus' },
+}
+const state = ref<LinkState>('missing')
 
 async function refresh(): Promise<void> {
-  configured.value = false
+  state.value = 'missing'
   if (!props.secretKey) return
   try {
     const secrets = await useSecretsApi().listSecrets()
-    configured.value = secrets.some((s) => s.key === props.secretKey)
+    state.value = secrets.some((s) => s.key === props.secretKey) ? 'configured' : 'missing'
   } catch {
-    // Non-fatal: reads "not configured"; the link to the secrets page still works.
-    configured.value = false
+    // The list read failed: say so; the link to the secrets page still works.
+    state.value = 'unknown'
   }
 }
 
@@ -39,8 +46,8 @@ watch(() => props.secretKey, refresh, { immediate: true })
         {{ $t('secretsHomeLink.setAfterSave') }}
       </p>
       <p v-else class="text-sm text-autobot-text-secondary">
-        <BaseBadge :variant="configured ? 'success' : 'warning'" size="sm" tone="subtle">
-          {{ configured ? $t('secretsHomeLink.configured') : $t('secretsHomeLink.notConfigured') }}
+        <BaseBadge :variant="STATES[state].variant" size="sm" tone="subtle">
+          {{ $t(STATES[state].label) }}
         </BaseBadge>
         <router-link
           :to="{ name: 'settings-admin-secrets', query: { key: secretKey } }"

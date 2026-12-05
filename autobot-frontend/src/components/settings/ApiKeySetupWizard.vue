@@ -262,6 +262,7 @@ async function loadConfiguredNames(): Promise<void> {
   namesFailed.value = false
   try {
     const res = await apiClient.call('get', '/api/secrets/')
+    // Generated GET /api/secrets/ type promises a DataResponse envelope never sent (#18744); drop cast when fixed.
     const data = res as unknown as { secrets?: { name?: string }[] }
     const names = (data?.secrets ?? []).map((s) => s.name).filter((n): n is string => !!n)
     configuredNames.value = new Set(names)

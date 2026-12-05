@@ -44,6 +44,23 @@ describe('SecretsHomeLink (#22630)', () => {
     })
   })
 
+  it('says status unavailable, not not-configured, when the list read fails', async () => {
+    listSecrets.mockRejectedValue(new Error('down'))
+    const w = mount(SecretsHomeLink, { props: { label: 'x', secretKey: 'k' }, global })
+    await flushPromises()
+    expect(w.text()).toContain('Status unavailable')
+    expect(w.text()).not.toContain('Not configured')
+    expect(w.findComponent(RouterLinkStub).exists()).toBe(true)
+  })
+
+  it('says not configured when the list is empty', async () => {
+    listSecrets.mockResolvedValue([])
+    const w = mount(SecretsHomeLink, { props: { label: 'x', secretKey: 'k' }, global })
+    await flushPromises()
+    expect(w.text()).toContain('Not configured.')
+    expect(w.text()).not.toContain('Status unavailable')
+  })
+
   it('asks to save first when the record has no key yet', async () => {
     const w = mount(SecretsHomeLink, { props: { label: 'x', secretKey: null }, global })
     await flushPromises()

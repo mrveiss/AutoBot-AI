@@ -6,11 +6,11 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import en from '@/i18n/locales/en.json'
 
-const get = vi.fn()
+const call = vi.fn()
 const rawRequest = vi.fn()
 vi.mock('@/utils/ApiClient', () => ({
   default: {
-    get: (...a: unknown[]) => get(...a),
+    call: (...a: unknown[]) => call(...a),
     rawRequest: (...a: unknown[]) => rawRequest(...a),
   },
 }))
@@ -43,9 +43,9 @@ async function openKeysStep() {
 
 describe('ApiKeySetupWizard secrets link (#22630)', () => {
   beforeEach(() => {
-    get.mockReset()
+    call.mockReset()
     rawRequest.mockReset()
-    get.mockResolvedValue({ secrets: [{ name: 'HF_TOKEN' }] })
+    call.mockResolvedValue({ secrets: [{ name: 'HF_TOKEN' }] })
   })
 
   it('renders no credential input and links to /secrets', async () => {
@@ -58,13 +58,13 @@ describe('ApiKeySetupWizard secrets link (#22630)', () => {
 
   it('reads configured names and never posts a secret', async () => {
     const wrapper = await openKeysStep()
-    expect(get).toHaveBeenCalledWith('/api/secrets/')
+    expect(call).toHaveBeenCalledWith('get', '/api/secrets/')
     expect(wrapper.find('.status-ok').exists()).toBe(true)
     expect(rawRequest).not.toHaveBeenCalled()
   })
 
   it('shows Unknown, not Missing, when the names fail to load', async () => {
-    get.mockRejectedValue(new Error('down'))
+    call.mockRejectedValue(new Error('down'))
     const wrapper = await openKeysStep()
     expect(wrapper.find('.status-missing').exists()).toBe(false)
     const done = () => wrapper.findAll('button').find((b) => b.text().includes('Next'))
