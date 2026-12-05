@@ -15,10 +15,11 @@ These tests pin the ratchet in **both** directions, because only one of them is
 obvious:
 
 * the list may not gain an entry, and no ceiling may be raised (the obvious one),
-* a file may not grow past ``min(ceiling, its length at the merge base)`` (#19673), so a shrink
+* a file may not grow past ``max(MAX_LINES, min(ceiling, its length at the merge base))`` (#19673), so a shrink
   needs no edit to the shared table and the lines it cut cannot be spent back,
-* an entry whose file has dropped to the limit must be *removed* — a list still
-  naming a compliant file exempts nothing while looking authoritative.
+* an entry whose file has dropped to the limit is *removed*, by the post-merge bot (#22748), not by
+  the PR that shrank it: the hook passes it and the base gate still bounds the file, so the stale
+  entry exempts nothing.
 
 A shrink also has to be locked in, not merely recorded (#14498): ``KNOWN_LARGE`` is pinned to
 the files themselves, so the lines a decomposition removed cannot be spent back inside a
@@ -309,8 +310,8 @@ def test_no_ceiling_may_exceed_its_baseline(hook):
 
 
 def test_no_grandfathered_file_grows_past_the_base(hook):
-    """lines(F@HEAD) <= min(ceiling, lines(F@base)) for every entry; a file new at the base is blocked (#19673)."""
-    found = growth_over_base(REPO_ROOT, dict(hook.KNOWN_LARGE))
+    """lines(F@HEAD) <= max(MAX_LINES, min(ceiling, base)) per entry; a file new at the base is blocked (#19673)."""
+    found = growth_over_base(REPO_ROOT, dict(hook.KNOWN_LARGE), max_lines=hook.MAX_LINES)
     assert found == {}, f"grandfathered files grew, or are new, against the merge base: {found}"
 
 
@@ -328,16 +329,19 @@ def test_a_file_at_its_ceiling_passes(hook):
 
 
 # --------------------------------------------------------------------------
-# Direction 2 — the list must LOSE entries, which is the half people forget
+# Direction 2 — the list LOSES entries (by the post-merge bot), which is the half people forget
 # --------------------------------------------------------------------------
 
 
-def test_an_entry_whose_file_is_now_compliant_fails(hook):
-    """A list naming a compliant file exempts nothing while looking official."""
+def test_an_entry_whose_file_is_now_compliant_passes_and_is_left_to_the_bot(hook):
+    """#22748: a PR that shrinks a file to the limit must not edit the shared table.
+
+    A stale entry exempts nothing: ``test_no_grandfathered_file_grows_past_the_base`` still holds the
+    file to ``max(MAX_LINES, min(ceiling, base))``, and ``repin-size-ceilings.yml`` drops the entry after the merge.
+    The contrast (one line over the ceiling still fails) is ``test_growing_past_the_ceiling_fails``.
+    """
     for rel in hook.KNOWN_LARGE:
-        message = hook.verdict(rel, hook.MAX_LINES)
-        assert message is not None, f"{rel} could sit here compliant and exempt"
-        assert "Delete its KNOWN_LARGE entry" in message
+        assert hook.verdict(rel, hook.MAX_LINES) is None, f"{rel}: a compliant file must not need a table edit"
 
 
 def test_a_shrunk_file_passes_without_a_table_edit(hook):
@@ -349,17 +353,13 @@ def test_a_shrunk_file_passes_without_a_table_edit(hook):
     for rel, ceiling in hook.KNOWN_LARGE.items():
         shrunk = ceiling - 1
         message = hook.verdict(rel, shrunk)
-        if shrunk <= hook.MAX_LINES:
-            assert "Delete its KNOWN_LARGE entry" in message  # compliant: the entry must go
-        else:
-            assert message is None, f"{rel}: {message}"
+        assert message is None, f"{rel}: {message}"
 
 
-def test_a_vanished_file_tells_the_developer_to_drop_the_entry(hook, tmp_path):
-    """The one assertion the removed mirror test held that nothing else did: the message
-    for a file that moved or was deleted says to remove its ``KNOWN_LARGE`` entry."""
+def test_a_vanished_file_tells_the_developer_no_edit_is_needed(hook, tmp_path):
+    """The note for a file that moved or was deleted says the bot drops its entry (#22759)."""
     rel = next(iter(hook.KNOWN_LARGE))
-    assert f"Remove it from {hook.SELF_REL}" in hook._vanished_entry_problem(rel, tmp_path)
+    assert "the post-merge bot drops it" in hook._vanished_entry_problem(rel, tmp_path)
 
 
 def test_the_audit_surfaces_a_ceiling_violation(hook, tmp_path):
@@ -387,15 +387,14 @@ def test_run_audit_fails_when_the_scan_reached_nothing(hook):
     assert _engine(hook, audit_ceilings=lambda: (0, [])).run_audit() == 1
 
 
-def test_the_audit_reports_a_vanished_entry(hook, tmp_path):
-    """A renamed or deleted file must be a hard error, not a silent no-op."""
+def test_the_audit_does_not_fail_a_vanished_entry_but_an_empty_walk_still_fails(hook, tmp_path):
+    """A deleted file is informational (#22759); a walk that reached nothing is still a hard error."""
     known = dict(hook.KNOWN_LARGE)
     engine = _engine(hook, repo_root=lambda: tmp_path, KNOWN_LARGE=known, tracked_python_files=lambda root: [])
     reached, problems = engine.audit_ceilings()
     assert reached == 0
-    assert len(problems) == len(known)
-    assert all("moved or was deleted" in problem for problem in problems)
-    assert engine.run_audit() == 1
+    assert problems == []
+    assert engine.run_audit() == 1  # the reach floor, not the vanished entries, fails it
 
 
 # --------------------------------------------------------------------------
@@ -571,11 +570,13 @@ def test_matcher_reaches_every_entry_over_a_tracked_enumeration(hook, tracked_py
     a dict-derived counter stop matching and agree that all is well. Driving the
     matcher from an independent enumeration cannot agree that way.
     """
-    # A compliant line count is silent for every ordinary file and loud for a
-    # grandfathered one ("delete the entry"), so the probe identifies membership
-    # without depending on any ceiling value.
-    matched = [rel for rel in tracked_py_files if hook.verdict(rel, hook.MAX_LINES) is not None]
-    assert sorted(matched) == sorted(hook.KNOWN_LARGE), (
+    # One line over the limit is loud for an unlisted file (no entry, over MAX_LINES) and silent for an entry
+    # (its ceiling sits above the limit), so the probe identifies membership from the matcher alone; a count at
+    # the limit would be silent for both (#22748) and prove nothing.
+    matched = [rel for rel in tracked_py_files if hook.verdict(rel, hook.MAX_LINES + 1) is None]
+    # An entry whose file git no longer tracks is the bot's to drop, not a matcher miss (#22759).
+    expected = sorted(rel for rel in hook.KNOWN_LARGE if rel in set(tracked_py_files))
+    assert sorted(matched) == expected, (
         f"matcher reached {len(matched)} of {len(hook.KNOWN_LARGE)} entries over "
         f"{len(tracked_py_files)} tracked files: {sorted(matched)}"
     )
