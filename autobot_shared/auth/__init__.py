@@ -32,6 +32,7 @@ _LAZY_ATTRS = {
     "ApiKeyAuth": "autobot_shared.auth.connector_auth",
     "BasicAuth": "autobot_shared.auth.connector_auth",
     "BearerAuth": "autobot_shared.auth.connector_auth",
+    "ConnectionStringAuth": "autobot_shared.auth.connector_auth",
     "OAuthRefreshAuth": "autobot_shared.auth.connector_auth",
     "validate_config_against_schema": "autobot_shared.auth.connector_auth",
     "resolve_auth_type": "autobot_shared.auth.connector_auth",
