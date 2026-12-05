@@ -432,9 +432,10 @@ one guard.
 
 **Checked against the other two named shrink-only baselines, not assumed
 clean:** the file-size ratchet already has this — `test_an_entry_whose_file_is_
-now_compliant_fails` asserts every `KNOWN_LARGE` entry fails the guard's own
-`verdict()` if the file is at `MAX_LINES`, using the hook's real function
-against a synthetic size, not the live tree. `hardcoded_values_baseline.txt`
+now_compliant_passes_and_is_left_to_the_bot` drives every `KNOWN_LARGE` entry
+through the guard's own `verdict()` at `MAX_LINES`, using the hook's real function
+against a synthetic size, not the live tree (since #22748 the entry passes and the
+post-merge bot drops it; the guard's contrast is a size over the ceiling, which fails). `hardcoded_values_baseline.txt`
 has it too, via a different mechanism: `detect-hardcoded-values.sh
 --audit-baseline` is wired into `.github/workflows/ssot-coverage.yml` and fails
 on a baseline entry that no longer matches anything in a fresh scan. Neither
@@ -539,8 +540,9 @@ The three file-size gates (Python, shell, frontend) and the frontend API-contrac
 demand that a recorded number equal the file's current length, so every PR that shrank a
 grandfathered file edited a shared sorted table, and PRs shrinking neighbouring entries conflicted.
 
-**Rule:** for each grandfathered file F, `lines(F@HEAD) <= min(KNOWN_LARGE[F], lines(F@base))`
-(`_ratchet_base.growth_over_base`). The recorded ceiling is a down-only upper bound; the base blob
+**Rule:** for each grandfathered file F, `lines(F@HEAD) <= max(MAX_LINES, min(KNOWN_LARGE[F], lines(F@base)))`
+(`_ratchet_base.growth_over_base`; a file at or under the limit is compliant, so a stale entry never
+blocks it). The recorded ceiling is a down-only upper bound; the base blob
 is the tight gate, so a shrink needs **no** table edit and the lines it cut cannot be spent back.
 The frontend contract ratchet measures its five counts on the head and on the base tree and
 requires `now <= base`; it keeps no recorded number at all.
@@ -565,13 +567,25 @@ requires `now <= base`; it keeps no recorded number at all.
   The message says `renamed? move its entry in the table` for a `git mv`.
 - **Removed:** the "under its recorded ceiling, lower it" failure in `tools/lint/_file_size_guard.py`.
 - **What the repo enforces about the table:** ceilings are down-only upper bounds; a ceiling above
-  the measured size is harmless (the base gates the file); an entry is deleted when its file reaches
-  600 lines or fewer (the guard fails until it is). Nothing repins the ints automatically and the
-  merge train does not run a repin.
-- **Optional tidy:** `python scripts/check_python_file_size.py --repin-ceilings` (likewise the shell
-  and frontend checkers) rewrites the integers of existing entries downward and deletes entries at
-  or under 600; it reports an entry it cannot rewrite, and keeps line endings. It is a manual
-  convenience, not a step anything depends on.
+  the measured size is harmless (the base gates the file), and so is an entry whose file has reached
+  600 lines or fewer (#22748: the hook passes it). A PR that shrinks a grandfathered file, to the
+  limit or past it, does not edit the table.
+- **Shrinks are lowered by the bot, not by hand (#22748):** after every merge to main,
+  `.github/workflows/repin-size-ceilings.yml` runs `--repin-ceilings` of each gate (Python, frontend,
+  shell) and opens ONE pull request that lowers every ceiling above its file's size and drops every
+  entry whose file is at or under 600. While that PR is open the bot leaves its head alone (#22203: a
+  replaced head voids the review) and records anything new in one marker comment; the first run after
+  it lands opens the next. The mechanism is the gates' own `--repin-ceilings`, not a second rewriter.
+  A raise is not a lowering, so it still fails `test_no_ceiling_may_exceed_its_baseline`.
+- **A deleted or moved file needs no table edit either (#22759):** an entry whose path is absent from `git ls-files` is
+  logged by `--audit-ceilings` (not failed), skipped by the base gate, and dropped by the bot; a moved file's new path
+  is not grandfathered and still fails. A tracked file that cannot be read stays a finding and is never dropped, and
+  `--repin-ceilings` drops nothing and exits 1 when the walk fails, is empty or is under the reach floor.
+- **Manual use:** `python scripts/check_python_file_size.py --repin-ceilings` (likewise the shell
+  and frontend checkers) is the same command the bot runs: it rewrites the integers of existing
+  entries downward and deletes entries at or under 600; it reports an entry it cannot rewrite, and
+  keeps line endings. An entry whose file was deleted or moved is informational only (#22759): the
+  base gate skips it and the bot drops it on its next run.
 - **Fail closed:** an unreadable base raises `BaseUnavailable`; it never reads as "nothing grew".
 
 ## One-time growth allowances for the size ratchets (#22391)
@@ -648,9 +662,16 @@ folder cannot read as a clean 0.
   it. The base is the one `_ratchet_base.base_commit` resolves. A base that cannot be read or
   measured, a floor of zero or less, or a declaration the base does not have (a new guard) raises
   `BaseUnavailable`: a new guard pins `floor=` until it lands. Such a floor never goes stale and is
-  never re-pinned. A guard whose `discover` reads untracked or generated files keeps an explicit
-  `floor=` and is listed with its reason in `_reach_base.PINNED_BY_DESIGN`. That mapping is empty
-  now; existing explicit pins are transitional and are retired in follow-up batches.
+  never re-pinned. `PINNED_BY_DESIGN`
+  lists the 9 guards that keep a literal `floor=`, each with its own reason: 8 are fixed-floor
+  guards #19676 names (comment 6624200387) whose growth >= population at the base, so the computed floor
+  is zero or less; the 9th, `browser-worker-one-manifest-21852`, is there because its computed floor is
+  5 - 10 < 0. Three other guards that comment names (`chromadb-bind-launch-sites` 4-2,
+  `chromadb-bind-host-override-candidates` 38-15, `dpkg-ansible-registrations` 6-3) do not meet that
+  premise and use computed floors.
+  `scripts/repin_reach_floors.py` now UNPINs every
+  literal floor the base can compute (it removes the `floor=` line), so a pin cannot go stale. A new
+  guard pins `floor=` in its own PR until the next repin workflow run unpins it.
 
 ## Path-filter entries are declared in place, not in a table (#21205)
 

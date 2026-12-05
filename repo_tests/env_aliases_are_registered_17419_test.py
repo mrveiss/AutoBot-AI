@@ -29,9 +29,9 @@ from tools.lint import _parse_cache as parse_cache
 SSOT_GLOB = "ssot*.py"
 REGISTRY_GLOB = "env_registry*.py"
 #: AUTOBOT_* aliases the census extracts from ssot*.py (re-measured after the merge); pinned with no margin.
-MIN_ALIASES_EXTRACTED = 458  # live 458 with AUTOBOT_SSH_PORT (#22391)
+MIN_ALIASES_EXTRACTED = 460  # live 460 on main 2026-12-01 (#22345)
 #: Source files read (re-measured after the merge); pinned with no margin by the reach-floor gate.
-MIN_FILES_READ = 57  # live 57 on main 2026-11-29 (#22517)
+MIN_FILES_READ = 58  # live 58 on main 2026-12-01 (#22345)
 
 
 def _sources(root: Path, pattern: str) -> list[Path]:

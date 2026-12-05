@@ -148,7 +148,7 @@ def test_the_request_takes_a_filename() -> None:
     assert DeleteBackupRequest(backup_file=_NAME).backup_file == _NAME
 
 
-@pytest.mark.parametrize("user", [None, {"username": "ana"}])
+@pytest.mark.parametrize("user", [None, {"id": "u-ana", "username": "ana"}])
 async def test_the_delete_route_names_the_person_and_refuses_the_service_key(user) -> None:
     from fastapi import HTTPException
 
@@ -167,7 +167,7 @@ async def test_the_delete_route_names_the_person_and_refuses_the_service_key(use
             kb.delete_backup.assert_not_awaited()
         else:
             await routes.delete_backup(admin_check=True, request=body, req=MagicMock())
-            assert kb.delete_backup.await_args.kwargs["audit_actor"] == "ana"
+            assert kb.delete_backup.await_args.kwargs["audit_actor"] == "u-ana"
 
 
 @pytest.mark.parametrize("dry_run, refused", [(True, False), (False, True)])

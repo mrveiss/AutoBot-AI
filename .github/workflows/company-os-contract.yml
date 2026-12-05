@@ -17,7 +17,7 @@ name: Company OS Contract Gate
 
 on:
   push:
-    branches: [ release, main ]
+    branches: [ main ]
     paths:
       - 'autobot-backend/llc/**'
       - 'autobot-backend/api/llc/**'
@@ -46,6 +46,7 @@ on:
         required: false
         default: ''
         type: string
+run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || github.workflow }}"
 concurrency:
   group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.ref }}
   cancel-in-progress: ${{ inputs.pr_number != '' }}

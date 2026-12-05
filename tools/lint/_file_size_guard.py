@@ -12,11 +12,12 @@ the single implementation; each script keeps only its *configuration* (the
 ``MAX_LINES`` / ``KNOWN_LARGE`` / ``EXCLUDED_PREFIXES`` / floor constants, the
 git globs, the wording of the clean-run summary) and its CLI.
 
-The ratchet semantics: grandfathered files may not grow past their ceiling, a file now
-compliant must drop its entry, a file that cannot be read is a violation and never a skip.
-A file merely *under* its ceiling passes (#19673): the tight gate is the merge base, in the
-ratchet tests (``repo_tests/_ratchet_base.py``), so a shrinking PR never edits the shared
-table; ``--repin-ceilings`` is an optional manual tidy that nothing runs automatically. They are
+The ratchet semantics: grandfathered files may not grow past their ceiling, and a file that
+cannot be read is a violation and never a skip. A file *under* its ceiling passes (#19673), and so
+does one that shrank to the limit or below (#22748): the tight gate is the merge base, in the
+ratchet tests (``repo_tests/_ratchet_base.py``), so a shrinking PR never edits the shared table.
+The post-merge bot (``.github/workflows/repin-size-ceilings.yml``) runs ``--repin-ceilings`` on
+main: it lowers each recorded ceiling and drops each entry whose file is compliant. They are
 documented once in each script's module docstring.
 
 ``FileSizeGuard`` reads its configuration from the *live namespace of the
@@ -123,6 +124,18 @@ def git_tracked(root: pathlib.Path, globs: tuple[str, ...], excluded: tuple[str,
     return [line for line in out.stdout.splitlines() if line.strip() and not line.startswith(excluded)]
 
 
+def untracked_among(root: pathlib.Path, rels: list[str]) -> set[str]:
+    """The subset of *rels* git does not track under *root*: deleted or moved, as opposed to unreadable (#22759).
+
+    Reuses :func:`git_tracked` (literal pathspecs, no second walker). A failed ``git ls-files`` raises, so a
+    broken enumeration cannot read as "everything is gone".
+    """
+    if not rels:
+        return set()
+    tracked = set(git_tracked(root, tuple(f":(literal){rel}" for rel in rels), ()))
+    return {rel for rel in rels if normalise(rel) not in tracked}
+
+
 _ENTRY = re.compile(r'^(?P<head>\s*"(?P<rel>[^"]+)":\s*)(?P<n>\d+)(?P<tail>,?.*)$')
 
 
@@ -181,22 +194,18 @@ class FileSizeGuard:
 
     def grandfathered_verdict(self, rel: str, line_count: int, ceiling: int) -> str | None:
         """Violation message for a KNOWN_LARGE file, or None when it is at or under its ceiling."""
-        max_lines, self_rel = self._get("MAX_LINES"), self._get("SELF_REL")
-        if line_count <= max_lines:
-            return (
-                f"{rel}: {line_count} lines — now within the {max_lines}-line limit. "
-                f"Delete its KNOWN_LARGE entry in {self_rel}: an entry naming a compliant "
-                "file exempts nothing while looking authoritative."
-            )
-        if line_count > ceiling:
+        if line_count > max(ceiling, self._get("MAX_LINES")):
             return (
                 f"{rel}: {line_count} lines, over its recorded ceiling of {ceiling}. "
                 "A grandfathered file may not grow — the exemption freezes the size "
                 "it was granted for, it does not license more."
             )
-        # Under the ceiling is NOT a failure (#19673): a shrinking PR must not edit this shared table.
-        # What stops the lines just cut from being spent again is the merge-base gate in the ratchet
-        # tests (head <= min(ceiling, the file at the base)); `--repin-ceilings` is an optional manual tidy.
+        # Under the ceiling is NOT a failure (#19673), and neither is a file that shrank to the limit
+        # or below (#22748): a shrinking PR must not edit this shared table. What stops the lines just
+        # cut from being spent again is the merge-base gate in the ratchet tests
+        # (head <= max(MAX_LINES, min(ceiling, the file at the base))); the post-merge bot
+        # (`repin-size-ceilings.yml`) lowers the entry or
+        # drops it once the file is compliant.
         return None
 
     def verdict(self, rel: str, line_count: int) -> str | None:
@@ -215,11 +224,12 @@ class FileSizeGuard:
         return None
 
     def vanished_entry_problem(self, rel: str, root: pathlib.Path) -> str:
-        """Message for a KNOWN_LARGE entry the tree walk never reached."""
+        """Note for a KNOWN_LARGE entry the tracked-file walk never reached: informational, never a failure (#22759)."""
         return (
             f"{rel}: not found by the tracked-file walk under {root} — this entry "
             f"(ceiling {self._get('KNOWN_LARGE')[rel]}) names a file that moved or was deleted. "
-            f"Remove it from {self._get('SELF_REL')}."
+            f"No edit to {self._get('SELF_REL')} is needed: the post-merge bot drops it. A moved file's new "
+            "path is not grandfathered and is ruled on as an unlisted file."
         )
 
     def report_unmeasured(self, rel: str, seen: set[str], problems: list[str]) -> None:
@@ -259,25 +269,63 @@ class FileSizeGuard:
 
         A dict-only scan can only re-check a file someone already added, so a
         file that grows past MAX_LINES without being added stays invisible to
-        every run. Entries the walk never reaches are still reported.
+        every run. Entries the walk never reaches are logged, not failed (#22759): a file git no longer
+        tracks is absent, so the deleting PR needs no table edit and the bot drops the entry. An unreadable
+        tracked file is in ``seen`` already and stays a finding.
         """
         root = self._get("repo_root")()
         tracked = self._get(self._tracked_name)(root)
         reached, seen, problems = self._get("_scan_tracked_files")(root, tracked)
         for rel in sorted(set(self._get("KNOWN_LARGE")) - seen):
-            problems.append(self._get("_vanished_entry_problem")(rel, root))
+            self._get("logger").info("%s", self._get("_vanished_entry_problem")(rel, root))
         return reached, problems
+
+    def repin_counts(self, root: pathlib.Path, tracked: list[str]) -> dict[str, int | None]:
+        """Per-entry length for the repin: 0 (so it is dropped) for a path git no longer tracks, else its read count.
+
+        Absent from the tracked walk is not unreadable: a tracked file that cannot be read stays None (#22759).
+        """
+        present = {normalise(rel) for rel in tracked}
+        count = self._get("count_lines")
+        return {rel: count(root / rel) if normalise(rel) in present else 0 for rel in self._get("KNOWN_LARGE")}
+
+    def repin_walk(self, root: pathlib.Path) -> list[str] | None:
+        """The tracked walk, or None (after logging why) when it failed or reached too little to trust.
+
+        A silent zero must never drop every entry: an empty or sub-floor walk, or a failed ``git ls-files``,
+        means "the walk is broken", not "every file was deleted" (#22759).
+        """
+        logger = self._get("logger")
+        try:
+            tracked = self._get(self._tracked_name)(root)
+        except (OSError, subprocess.CalledProcessError) as exc:
+            logger.error("repin-ceilings: the tracked-file walk failed (%s); nothing dropped or lowered", exc)
+            return None
+        if not tracked or len(tracked) < self._get(self._floor_name):
+            logger.error(
+                "repin-ceilings: the tracked-file walk reached %d file(s), under the %s-file floor; "
+                "nothing dropped or lowered",
+                len(tracked),
+                self._get(self._floor_name),
+            )
+            return None
+        return tracked
 
     def repin_ceilings(self) -> int:
         """``--repin-ceilings``: rewrite the table's ints to the files' current lengths (#19673).
 
         Only the integer of an existing ``"path": N`` line changes, and only downward (never raises
-        a ceiling); an entry whose file is at or under MAX_LINES is deleted. Comments, order and every
-        other line stay byte-identical (line endings included). An entry whose file cannot be read, or
-        that has no ``"path": N`` line, is left alone and reported -- the audit is what rules on it. Returns 0.
+        a ceiling); an entry whose file is at or under MAX_LINES, or that git no longer tracks (deleted or
+        moved, #22759), is deleted. Comments, order and every other line stay byte-identical (line endings
+        included). An entry whose tracked file cannot be read, or that has no ``"path": N`` line, is left
+        alone and reported -- the audit rules on it. A failed or implausibly short walk drops nothing and
+        returns 1.
         """
         root, table = self._get("repo_root")(), self._get("KNOWN_LARGE_FILE")
-        counts = {rel: self._get("count_lines")(root / rel) for rel in self._get("KNOWN_LARGE")}
+        tracked = self.repin_walk(root)
+        if tracked is None:
+            return 1
+        counts = self.repin_counts(root, tracked)
         with table.open(encoding="utf-8", newline="") as handle:  # newline="": CRLF survives the rewrite
             original = handle.read()
         text, lowered, dropped, unread = repin_table(original, counts, self._get("MAX_LINES"))
