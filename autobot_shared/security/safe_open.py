@@ -43,8 +43,16 @@ def open_dir_no_follow(root: str) -> int:
     return os.open(os.path.realpath(root), os.O_RDONLY | os.O_DIRECTORY)
 
 
+def _check_parts(parts: Sequence[str]) -> None:
+    """``ContainmentError`` for a component that could leave the root: ``..``, ``.``, empty or with ``/``."""
+    for part in parts:
+        if part in ("", ".", "..") or "/" in part or "\0" in part:
+            raise ContainmentError(f"invalid path component {part!r}")
+
+
 def _walk_parents(root_fd: int, parts: Sequence[str]) -> int:
     """A new descriptor on the directory *parts* below *root_fd*; every step is ``O_NOFOLLOW``."""
+    _check_parts(parts)
     fd = os.dup(root_fd)
     try:
         for part in parts:
@@ -94,6 +102,7 @@ def open_under_root(root: str, parts: Sequence[str], follow_links: bool = True) 
     chain is too long. ``follow_links=False`` refuses a
     symlinked leaf (``OSError`` ELOOP) instead of resolving it.
     """
+    _check_parts(parts)
     root_fd = open_dir_no_follow(root)
     try:
         current = tuple(parts)
@@ -111,6 +120,7 @@ def open_under_root(root: str, parts: Sequence[str], follow_links: bool = True) 
 
 def _open_leaf(root_fd: int, parts: Tuple[str, ...], follow_links: bool) -> int | None:
     """The regular-file fd at *parts*, or ``None`` when the leaf is a symlink to resolve (ELOOP)."""
+    _check_parts(parts)
     parent = _walk_parents(root_fd, parts[:-1])
     try:
         try:

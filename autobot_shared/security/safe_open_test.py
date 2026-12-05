@@ -62,3 +62,19 @@ def test_absolute_leaf_link_inside_the_root_is_followed(tmp_path: Path):
     (root / "d" / "f.txt").write_text("x", encoding="utf-8")
     (root / "l.txt").symlink_to(root / "d" / "f.txt")
     assert read_text_under_root(str(root), ("l.txt",)) == "x"
+
+
+@pytest.mark.parametrize("parts", [("..", "x.py"), ("sub", "..", "x.py"), ("",), ("sub", "", "x.py"), (".", "x.py")])
+def test_traversal_and_empty_components_are_refused(tmp_path: Path, parts):
+    (tmp_path / "root" / "sub").mkdir(parents=True)
+    (tmp_path / "x.py").write_text("SECRET = 1\n", encoding="utf-8")
+    (tmp_path / "root" / "x.py").write_text("inside = 1\n", encoding="utf-8")
+    with pytest.raises(ContainmentError):
+        open_under_root(str(tmp_path / "root"), parts)
+
+
+def test_absolute_or_slashed_component_is_refused(tmp_path: Path):
+    (tmp_path / "x.py").write_text("SECRET = 1\n", encoding="utf-8")
+    for part in (str(tmp_path / "x.py"), "a/b.py"):
+        with pytest.raises(ContainmentError):
+            open_under_root(str(tmp_path), (part,))
