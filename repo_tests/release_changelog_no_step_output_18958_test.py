@@ -88,7 +88,7 @@ jobs:
         uses: orhun/git-cliff-action@a9a95522b26fe6403f7bb24031f21fb573d0f5ff
         with: {config: cliff.toml}
 """
-    assert _violations(broken)
+    assert any("uses the git-cliff action" in f for f in _violations(broken))
 
 
 def test_the_guard_flags_a_consumer_of_the_steps_outputs():
@@ -98,11 +98,11 @@ jobs:
     steps:
       - name: Update CHANGELOG.md (full history index)
         id: idx
-        run: git-cliff --output CHANGELOG.md
+        run: git-cliff --offline --output CHANGELOG.md
       - name: Use it
         run: echo ${{ steps.idx.outputs.content }}
 """
-    assert _violations(consumed)
+    assert any("reads the step's outputs" in f for f in _violations(consumed))
 
 
 def test_the_guard_flags_the_full_history_run_with_remote_metadata_that_403d_run_47510148160():
