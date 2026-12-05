@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any, Dict, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -117,6 +117,31 @@ def stamp_status(item: LLCWorkItem, new_status: WorkItemStatus, now: datetime, *
         item.checkout_locked_at = None
     elif new_status == WorkItemStatus.CANCELLED:
         item.cancelled_at = now
+
+
+STATUS_TIMES = ("started_at", "completed_at", "cancelled_at")
+
+
+def create_assignee_type(assignee_user_id: Optional[str], assignee_agent_id: Optional[str]) -> Optional[str]:
+    """The discriminator a new item stores for its assignee, or ``None`` when unassigned (GH#13937).
+
+    Mirrors ``update()``'s single-assignee invariant: an assignee id must not land with a NULL discriminator
+    (``_assignee_display()`` would report the item unassigned). ``status`` and ``status_times`` on ``create`` are for
+    a restore: an import records an item as it was.
+    """
+    if assignee_user_id:
+        return AssigneeType.USER.value
+    return AssigneeType.AGENT.value if assignee_agent_id else None
+
+
+def restore_status(
+    item: LLCWorkItem, status: WorkItemStatus, now: datetime, exported: Optional[Dict[str, datetime]] = None
+) -> None:
+    """Record a restored (imported) item at *status*: stamped as a move would, then the exported times win (#21345)."""
+    stamp_status(item, status, now)
+    for name in STATUS_TIMES:
+        if exported and exported.get(name) is not None:
+            setattr(item, name, exported[name])
 
 
 def other_checkout_holder(item: LLCWorkItem, agent_id: str) -> Optional[str]:
