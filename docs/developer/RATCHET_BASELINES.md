@@ -432,9 +432,10 @@ one guard.
 
 **Checked against the other two named shrink-only baselines, not assumed
 clean:** the file-size ratchet already has this — `test_an_entry_whose_file_is_
-now_compliant_fails` asserts every `KNOWN_LARGE` entry fails the guard's own
-`verdict()` if the file is at `MAX_LINES`, using the hook's real function
-against a synthetic size, not the live tree. `hardcoded_values_baseline.txt`
+now_compliant_passes_and_is_left_to_the_bot` drives every `KNOWN_LARGE` entry
+through the guard's own `verdict()` at `MAX_LINES`, using the hook's real function
+against a synthetic size, not the live tree (since #22748 the entry passes and the
+post-merge bot drops it; the guard's contrast is a size over the ceiling, which fails). `hardcoded_values_baseline.txt`
 has it too, via a different mechanism: `detect-hardcoded-values.sh
 --audit-baseline` is wired into `.github/workflows/ssot-coverage.yml` and fails
 on a baseline entry that no longer matches anything in a fresh scan. Neither
@@ -565,13 +566,21 @@ requires `now <= base`; it keeps no recorded number at all.
   The message says `renamed? move its entry in the table` for a `git mv`.
 - **Removed:** the "under its recorded ceiling, lower it" failure in `tools/lint/_file_size_guard.py`.
 - **What the repo enforces about the table:** ceilings are down-only upper bounds; a ceiling above
-  the measured size is harmless (the base gates the file); an entry is deleted when its file reaches
-  600 lines or fewer (the guard fails until it is). Nothing repins the ints automatically and the
-  merge train does not run a repin.
-- **Optional tidy:** `python scripts/check_python_file_size.py --repin-ceilings` (likewise the shell
-  and frontend checkers) rewrites the integers of existing entries downward and deletes entries at
-  or under 600; it reports an entry it cannot rewrite, and keeps line endings. It is a manual
-  convenience, not a step anything depends on.
+  the measured size is harmless (the base gates the file), and so is an entry whose file has reached
+  600 lines or fewer (#22748: the hook passes it). A PR that shrinks a grandfathered file, to the
+  limit or past it, does not edit the table.
+- **Shrinks are lowered by the bot, not by hand (#22748):** after every merge to main,
+  `.github/workflows/repin-size-ceilings.yml` runs `--repin-ceilings` of each gate (Python, frontend,
+  shell) and opens ONE pull request that lowers every ceiling above its file's size and drops every
+  entry whose file is at or under 600. While that PR is open the bot leaves its head alone (#22203: a
+  replaced head voids the review) and records anything new in one marker comment; the first run after
+  it lands opens the next. The mechanism is the gates' own `--repin-ceilings`, not a second rewriter.
+  A raise is not a lowering, so it still fails `test_no_ceiling_may_exceed_its_baseline`.
+- **Manual use:** `python scripts/check_python_file_size.py --repin-ceilings` (likewise the shell
+  and frontend checkers) is the same command the bot runs: it rewrites the integers of existing
+  entries downward and deletes entries at or under 600; it reports an entry it cannot rewrite, and
+  keeps line endings. An entry whose file was deleted or moved still fails the audit until it is
+  removed by hand.
 - **Fail closed:** an unreadable base raises `BaseUnavailable`; it never reads as "nothing grew".
 
 ## Local date and time formatters (#19905)

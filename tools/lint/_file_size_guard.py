@@ -12,11 +12,12 @@ the single implementation; each script keeps only its *configuration* (the
 ``MAX_LINES`` / ``KNOWN_LARGE`` / ``EXCLUDED_PREFIXES`` / floor constants, the
 git globs, the wording of the clean-run summary) and its CLI.
 
-The ratchet semantics: grandfathered files may not grow past their ceiling, a file now
-compliant must drop its entry, a file that cannot be read is a violation and never a skip.
-A file merely *under* its ceiling passes (#19673): the tight gate is the merge base, in the
-ratchet tests (``repo_tests/_ratchet_base.py``), so a shrinking PR never edits the shared
-table; ``--repin-ceilings`` is an optional manual tidy that nothing runs automatically. They are
+The ratchet semantics: grandfathered files may not grow past their ceiling, and a file that
+cannot be read is a violation and never a skip. A file *under* its ceiling passes (#19673), and so
+does one that shrank to the limit or below (#22748): the tight gate is the merge base, in the
+ratchet tests (``repo_tests/_ratchet_base.py``), so a shrinking PR never edits the shared table.
+The post-merge bot (``.github/workflows/repin-size-ceilings.yml``) runs ``--repin-ceilings`` on
+main: it lowers each recorded ceiling and drops each entry whose file is compliant. They are
 documented once in each script's module docstring.
 
 ``FileSizeGuard`` reads its configuration from the *live namespace of the
@@ -171,22 +172,17 @@ class FileSizeGuard:
 
     def grandfathered_verdict(self, rel: str, line_count: int, ceiling: int) -> str | None:
         """Violation message for a KNOWN_LARGE file, or None when it is at or under its ceiling."""
-        max_lines, self_rel = self._get("MAX_LINES"), self._get("SELF_REL")
-        if line_count <= max_lines:
-            return (
-                f"{rel}: {line_count} lines — now within the {max_lines}-line limit. "
-                f"Delete its KNOWN_LARGE entry in {self_rel}: an entry naming a compliant "
-                "file exempts nothing while looking authoritative."
-            )
         if line_count > ceiling:
             return (
                 f"{rel}: {line_count} lines, over its recorded ceiling of {ceiling}. "
                 "A grandfathered file may not grow — the exemption freezes the size "
                 "it was granted for, it does not license more."
             )
-        # Under the ceiling is NOT a failure (#19673): a shrinking PR must not edit this shared table.
-        # What stops the lines just cut from being spent again is the merge-base gate in the ratchet
-        # tests (head <= min(ceiling, the file at the base)); `--repin-ceilings` is an optional manual tidy.
+        # Under the ceiling is NOT a failure (#19673), and neither is a file that shrank to the limit
+        # or below (#22748): a shrinking PR must not edit this shared table. What stops the lines just
+        # cut from being spent again is the merge-base gate in the ratchet tests (head <= min(ceiling,
+        # the file at the base)); the post-merge bot (`repin-size-ceilings.yml`) lowers the entry or
+        # drops it once the file is compliant.
         return None
 
     def verdict(self, rel: str, line_count: int) -> str | None:

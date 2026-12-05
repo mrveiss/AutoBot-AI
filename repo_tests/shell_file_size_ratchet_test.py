@@ -143,14 +143,14 @@ _CEILING = _load_hook().KNOWN_LARGE["install.sh"]
     ("measured", "expect"),
     [
         (_CEILING + 1, "may not grow"),
-        (500, "within the"),
     ],
 )
 def test_the_three_way_verdict(hook, measured, expect):
-    """Over and compliant are failures, each with its own instruction; under passes (#19673)."""
+    """Over the ceiling fails with its own instruction; under it, or compliant, passes (#19673, #22748)."""
     message = hook.verdict("install.sh", measured)
     assert message is not None, f"{measured} lines against a ceiling of {_CEILING} must not pass silently"
     assert expect in message, f"expected {expect!r} in: {message}"
+    assert hook.verdict("install.sh", 500) is None, "a file that shrank under the limit needs no table edit"
 
 
 def test_a_file_under_its_ceiling_passes(hook):

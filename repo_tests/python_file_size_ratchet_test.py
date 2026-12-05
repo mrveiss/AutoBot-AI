@@ -17,8 +17,9 @@ obvious:
 * the list may not gain an entry, and no ceiling may be raised (the obvious one),
 * a file may not grow past ``min(ceiling, its length at the merge base)`` (#19673), so a shrink
   needs no edit to the shared table and the lines it cut cannot be spent back,
-* an entry whose file has dropped to the limit must be *removed* — a list still
-  naming a compliant file exempts nothing while looking authoritative.
+* an entry whose file has dropped to the limit is *removed*, by the post-merge bot (#22748), not by
+  the PR that shrank it: the hook passes it and the base gate still bounds the file, so the stale
+  entry exempts nothing.
 
 A shrink also has to be locked in, not merely recorded (#14498): ``KNOWN_LARGE`` is pinned to
 the files themselves, so the lines a decomposition removed cannot be spent back inside a
@@ -328,16 +329,19 @@ def test_a_file_at_its_ceiling_passes(hook):
 
 
 # --------------------------------------------------------------------------
-# Direction 2 — the list must LOSE entries, which is the half people forget
+# Direction 2 — the list LOSES entries (by the post-merge bot), which is the half people forget
 # --------------------------------------------------------------------------
 
 
-def test_an_entry_whose_file_is_now_compliant_fails(hook):
-    """A list naming a compliant file exempts nothing while looking official."""
+def test_an_entry_whose_file_is_now_compliant_passes_and_is_left_to_the_bot(hook):
+    """#22748: a PR that shrinks a file to the limit must not edit the shared table.
+
+    A stale entry exempts nothing: ``test_no_grandfathered_file_grows_past_the_base`` still holds the
+    file to ``min(ceiling, base)``, and ``repin-size-ceilings.yml`` drops the entry after the merge.
+    The contrast (one line over the ceiling still fails) is ``test_growing_past_the_ceiling_fails``.
+    """
     for rel in hook.KNOWN_LARGE:
-        message = hook.verdict(rel, hook.MAX_LINES)
-        assert message is not None, f"{rel} could sit here compliant and exempt"
-        assert "Delete its KNOWN_LARGE entry" in message
+        assert hook.verdict(rel, hook.MAX_LINES) is None, f"{rel}: a compliant file must not need a table edit"
 
 
 def test_a_shrunk_file_passes_without_a_table_edit(hook):
@@ -349,10 +353,7 @@ def test_a_shrunk_file_passes_without_a_table_edit(hook):
     for rel, ceiling in hook.KNOWN_LARGE.items():
         shrunk = ceiling - 1
         message = hook.verdict(rel, shrunk)
-        if shrunk <= hook.MAX_LINES:
-            assert "Delete its KNOWN_LARGE entry" in message  # compliant: the entry must go
-        else:
-            assert message is None, f"{rel}: {message}"
+        assert message is None, f"{rel}: {message}"
 
 
 def test_a_vanished_file_tells_the_developer_to_drop_the_entry(hook, tmp_path):

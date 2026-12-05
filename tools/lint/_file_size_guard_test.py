@@ -116,9 +116,10 @@ def test_repin_lowers_ints_only_and_drops_compliant_entries(tmp_path):
     assert any("gone.py" in w for w in ns["logger"].warnings)
 
 
-def test_a_grandfathered_file_now_compliant_must_drop_its_entry(tmp_path):
+def test_a_grandfathered_file_now_compliant_passes_and_the_bot_drops_its_entry(tmp_path):
     guard, _ = _guard(tmp_path, known_large={"old.py": 10})
-    assert "Delete its KNOWN_LARGE entry" in guard.verdict("old.py", MAX)  # at the limit counts as compliant
+    assert guard.verdict("old.py", MAX) is None  # at the limit is compliant: no table edit by the PR (#22748)
+    assert guard.verdict("old.py", 11) is not None  # contrast: over the recorded ceiling still fails
     assert guard.verdict("old.py", MAX + 1) is None  # still over the limit and under the ceiling: fine
 
 
