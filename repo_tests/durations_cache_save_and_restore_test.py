@@ -1,0 +1,140 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+"""The split durations are cached by one workflow and restored by every reader (#22743, was #17313).
+
+`.test_durations` and `.test_durations_slm` are measurement output, not source. `test-durations.yml`
+measures the suite and saves both files to the Actions cache; every workflow that splits on them
+restores them first through `.github/actions/restore-test-durations`. A miss is a cold cache, which
+costs balance and never correctness, because each splitter has a no-file path (pinned below).
+
+The intent of the #17313 guard is kept: measuring must end in storing, and an empty or truncated file
+must never replace a good one.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+
+import pytest
+import yaml
+from repo_tests._paths import repo_root
+from repo_tests.stable_shard import build_bucket_table, load_module_weights
+
+ROOT = repo_root()
+WORKFLOWS = ROOT / ".github" / "workflows"
+RESTORE = ROOT / ".github" / "actions" / "restore-test-durations" / "action.yml"
+FILES = (".test_durations", ".test_durations_slm")
+#: Every workflow that splits on the durations, and the lane that does it.
+READERS = ("ci.yml", "coverage.yml", "dispatch-preboard-guards.yml")
+KEY_PREFIX = "test-durations-"
+
+
+def _steps(path) -> list[dict]:
+    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if "runs" in doc:
+        return doc["runs"]["steps"]
+    return [step for job in doc["jobs"].values() for step in job.get("steps", [])]
+
+
+def _save_step() -> dict:
+    saves = [
+        s for s in _steps(WORKFLOWS / "test-durations.yml") if str(s.get("uses", "")).startswith("actions/cache/save@")
+    ]
+    assert len(saves) == 1, "test-durations.yml must save the durations to the Actions cache exactly once"
+    return saves[0]
+
+
+def test_the_measuring_workflow_saves_both_files_to_the_cache() -> None:
+    save = _save_step()
+    paths = save["with"]["path"].split()
+    assert sorted(paths) == sorted(FILES), f"the cache entry must hold exactly {FILES}, got {paths}"
+    assert save["with"]["key"].startswith(KEY_PREFIX), "the save key must sit under the prefix the readers restore"
+    assert "run_id" in save["with"]["key"], "a cache entry is immutable: each run needs its own key"
+
+
+def test_the_save_is_scoped_to_the_default_branch_and_fails_closed() -> None:
+    steps = _steps(WORKFLOWS / "test-durations.yml")
+    check = next(s for s in steps if s.get("id") == "durations-check")
+    assert "default_branch" in check["if"], "a pull-request ref's cache is not readable by other pull requests"
+    assert "inputs.pr_number == ''" in check["if"], "a PR-pinned dispatch only exercises the workflow"
+    assert '[ -s "$f" ]' in check["run"], "no emptiness check before the save"
+    assert "fewer than 100 timings" in check["run"], "no check that the run measured the suite"
+    assert "durations-check" in _save_step()["if"], "the save must wait for the check"
+
+
+def test_the_measuring_job_never_holds_a_write_token() -> None:
+    """The job runs the whole suite; no test, fixture or import may reach a write scope (#17313, #20825)."""
+    doc = yaml.safe_load((WORKFLOWS / "test-durations.yml").read_text(encoding="utf-8"))
+    perms = doc["jobs"]["store-durations"].get("permissions") or {}
+    assert not {k: v for k, v in perms.items() if v == "write"}, f"write scope in the suite-running job: {perms}"
+    assert "land" not in doc["jobs"], "the PR-opening land job is gone: nothing commits the durations any more"
+
+
+def test_the_restore_action_restores_both_files_by_prefix() -> None:
+    steps = _steps(RESTORE)
+    restore = [s for s in steps if str(s.get("uses", "")).startswith("actions/cache/restore@")]
+    assert len(restore) == 1, "the restore action must hold exactly one cache restore"
+    with_ = restore[0]["with"]
+    assert sorted(with_["path"].split()) == sorted(FILES)
+    assert with_["restore-keys"].split() == [KEY_PREFIX], "readers must take the newest entry under the save prefix"
+    assert with_["key"].startswith(KEY_PREFIX) and "run_id" in with_["key"], "an exact key that never matches"
+    assert "fail-on-cache-miss" not in with_, "a cold cache must not fail the run"
+
+
+@pytest.mark.parametrize("workflow", READERS)
+def test_every_reader_restores_before_it_splits(workflow: str) -> None:
+    steps = _steps(WORKFLOWS / workflow)
+    marker = "restore-test-durations"
+    restore_at = [i for i, s in enumerate(steps) if marker in str(s.get("uses", ""))]
+    split_at = [
+        i
+        for i, s in enumerate(steps)
+        if re.search(r"--(shard-)?durations(-path)? |--shard-durations", s.get("run", ""))
+    ]
+    assert restore_at, f"{workflow} splits on the durations and never restores them"
+    assert split_at, f"{workflow}: no step splits on the durations, so this guard is vacuous"
+    assert min(restore_at) < min(split_at), f"{workflow} restores the durations after the first split"
+
+
+def test_the_workflow_reads_are_covered_by_a_restore() -> None:
+    """A fourth workflow that reads the files must be added to READERS, not left unrestored."""
+    readers = {
+        p.name
+        for p in WORKFLOWS.glob("*.yml")
+        if p.name != "test-durations.yml"
+        and re.search(r"--(shard-)?durations(-path)? \.test_durations", p.read_text(encoding="utf-8"))
+    }
+    assert readers == set(READERS), f"workflows reading the durations: {sorted(readers)}; guarded: {READERS}"
+
+
+def test_the_durations_are_not_tracked() -> None:
+    gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+    for name in FILES:
+        assert f"/{name}" in gitignore or name in gitignore, f"{name} is not in .gitignore"
+
+
+def test_a_cold_cache_falls_back_to_the_mean_duration(tmp_path) -> None:
+    """The splitter's no-file path: no durations assigns by hash, reaches every shard, and does not raise."""
+    assert load_module_weights(tmp_path / ".test_durations") == {}
+    bad = tmp_path / "bad.json"
+    bad.write_text("{truncated", encoding="utf-8")
+    assert load_module_weights(bad) == {}
+    table = build_bucket_table({}, 12, 512)
+    assert set(table) == set(range(12)), "with no durations every shard must still receive buckets"
+
+
+def test_pytest_split_has_the_same_no_file_path() -> None:
+    """coverage.yml splits with pytest-split, whose plugin treats a missing file as no durations."""
+    import inspect
+
+    import pytest_split.plugin as plugin
+
+    source = inspect.getsource(plugin.Base.__init__)
+    assert "FileNotFoundError" in source and "cached_durations = {}" in source
+
+
+def test_a_present_cache_entry_is_read_like_a_committed_file(tmp_path) -> None:
+    path = tmp_path / ".test_durations"
+    path.write_text(json.dumps({"repo_tests/a_test.py::t": 2.0, "repo_tests/a_test.py::u": 1.0}), encoding="utf-8")
+    assert load_module_weights(path) == {"repo_tests/a_test.py": 3000}

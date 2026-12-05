@@ -71,7 +71,6 @@ reviews:
     - "!**/*_baseline.txt"
     - "!pipeline-scripts/hardcoded_values_baseline.txt"
     - "!scripts/python_file_size_known_large.py"
-    - "!**/.test_durations*"
     - "!**/package-lock.json"
     - "!**/*.lock"
     - "!**/dist/**"

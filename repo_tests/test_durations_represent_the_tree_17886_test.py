@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The committed shard durations must represent the tree they split (#17886).
+"""The shard durations must represent the tree they split (#17886; cached, not committed, #22743).
 
 ``repo_tests/stable_shard.py`` balances CI shards on weights from
 ``.test_durations`` / ``.test_durations_slm``, and its argument is that a weight
@@ -39,7 +39,6 @@ with a measurement, never to make red go green.
 
 from __future__ import annotations
 
-import json
 import re
 
 import pytest
@@ -97,20 +96,18 @@ def test_the_generator_invocations_are_found():
 
 
 @pytest.mark.parametrize("durations_file", sorted(_MIN_TRACKED_MODULES))
-def test_the_committed_durations_represent_the_tree(durations_file: str):
+def test_the_generator_roots_enumerate_the_tree_the_cached_durations_describe(durations_file: str):
+    """#22743: the durations are cached, not committed, so what is pinned is the generator's reach.
+
+    A durations file that represents the tree needs a generator whose roots reach it; the saved
+    cache entry is only as complete as these roots. An absent record (a cold cache) is the worst
+    case of the ceiling below, and the splitters then fall back to the mean duration.
+    """
     tracked = _tracked_test_modules(_invocations()[durations_file])
     assert (
         len(tracked) >= _MIN_TRACKED_MODULES[durations_file]
     ), f"enumerated {len(tracked)} test modules for {durations_file} -- the walk broke"
-    durations = json.loads((repo_root() / durations_file).read_text(encoding="utf-8"))
-
-    fraction = unrepresented_fraction(durations, tracked)
-
-    assert fraction <= MAX_UNREPRESENTED_FRACTION, (
-        f"{durations_file}: {fraction:.1%} of {len(tracked)} collected test modules carry no timing "
-        f"(ceiling {MAX_UNREPRESENTED_FRACTION:.0%}). The shard splitter is balancing a shadow of the suite. "
-        f"Refresh it: run {_WORKFLOW} (workflow_dispatch) and merge the PR it opens."
-    )
+    assert unrepresented_fraction({}, tracked) > MAX_UNREPRESENTED_FRACTION, "an empty record must read as stale"
 
 
 def test_a_stale_or_truncated_record_is_refused():
