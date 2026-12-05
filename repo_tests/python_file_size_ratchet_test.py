@@ -579,3 +579,15 @@ def test_matcher_reaches_every_entry_over_a_tracked_enumeration(hook, tracked_py
         f"matcher reached {len(matched)} of {len(hook.KNOWN_LARGE)} entries over "
         f"{len(tracked_py_files)} tracked files: {sorted(matched)}"
     )
+
+
+def test_checker_verdicts_on_a_fixture_table_python(hook, monkeypatch):
+    """#22550: the shared core gives this checker the ratchet verdicts it always had."""
+    monkeypatch.setitem(hook.KNOWN_LARGE, "zz_fixture/old.py", 700)
+    assert "over its recorded ceiling of 700" in hook.verdict("zz_fixture/old.py", 701)  # grandfathered file that grew
+    assert hook.verdict("zz_fixture/old.py", 700) is None  # at the ceiling
+    assert hook.verdict("zz_fixture/old.py", 650) is None  # under the ceiling is not a failure
+    assert hook.verdict("zz_fixture/new.py", hook.MAX_LINES) is None
+    assert f"{hook.MAX_LINES + 1} lines" in hook.verdict(
+        "zz_fixture/new.py", hook.MAX_LINES + 1
+    )  # new file over the limit
