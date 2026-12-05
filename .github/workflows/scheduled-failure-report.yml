@@ -1,12 +1,13 @@
-# Scheduled Failure Report (#21592)
+# Scheduled Failure Report (#21592; every non-PR event since #22730)
 #
-# A scheduled workflow that has been failing for days is invisible until someone opens the
-# Actions tab. This sweep reads `.github/workflows/*.yml` at run time (any `on.schedule`, so
-# nothing is listed by hand), asks the Actions API for each one's latest completed scheduled
-# run, and keeps ONE issue per failing workflow: opened on the first failure (milestone, labels
+# A workflow that has been failing for days outside PR CI is invisible until someone opens the
+# Actions tab. This sweep reads `.github/workflows/*.yml` at run time (any non-PR event: schedule,
+# push to main/release, tags, issues, issue_comment, workflow_dispatch; nothing is listed by hand),
+# asks the Actions API for each one's latest completed runs per event,
+# and keeps ONE issue per failing workflow: opened on the first failure (milestone, labels
 # and the umbrella issue as native parent set, so the issue-structure sweep leaves it alone), a
-# comment on each further failing run, closed with a comment once the latest scheduled run
-# passes. A person's open issue that carries the line
+# comment on each further failing run, closed with a comment once no watched event's latest
+# run fails. A person's open issue that carries the line
 # `<!-- scheduled-failure-tracks:<workflow file name> -->` in its body gets the comments instead
 # and is never closed by the sweep. Cancelled and skipped runs are not evidence either way; a
 # workflow that never ran is a WARNING line, and a failure once GitHub has known it for a week
@@ -14,7 +15,7 @@
 # markers and the fixture tests: pipeline-scripts/scheduled_failure_report.py and
 # scheduled_failure_issues.py.
 #
-# Daily 07:23 UTC (09:23 Riga in winter, 10:23 in summer), after the night-time schedules.
+# Every four hours at :23 UTC, so a failure on main, a tag or an issue event is seen the same day.
 # `workflow_dispatch` takes `dry_run` to print what would be done without writing any issue.
 # Permissions: issues write covers issues, comments, milestones reads and sub-issues; actions
 # read lists the runs, jobs and the workflow's creation date.
@@ -23,7 +24,7 @@ name: Scheduled Failure Report
 
 on:
   schedule:
-    - cron: '23 7 * * *'
+    - cron: '23 */4 * * *'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -60,7 +61,7 @@ jobs:
       - name: Install PyYAML
         run: pip install -c constraints/shared.txt pyyaml
 
-      - name: Report failing scheduled workflows
+      - name: Report failing workflows
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}

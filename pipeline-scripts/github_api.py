@@ -59,7 +59,13 @@ class WatchdogApiError(WatchdogError):
     This is deliberately distinct from "the API answered and said there are no
     runs". Conflating the two is how a single rate-limit window turns into
     "CI never dispatched" printed against every open pull request.
+
+    ``status`` is the HTTP status when the failure was a refusal, so a caller can tell a quota refusal apart.
     """
+
+    def __init__(self, message: str = "", status: Optional[int] = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 def _decode_error_body(exc: urllib.error.HTTPError) -> Any:
@@ -198,7 +204,7 @@ class GitHubApi:
         query = urllib.parse.urlencode({"per_page": "100"})
         status, body = self.request("GET", f"/repos/{self.repository}/actions/runs/{run_id}/jobs?{query}")
         if status != 200 or not isinstance(body, dict):
-            raise WatchdogApiError(f"cannot list jobs for run {run_id} (HTTP {status}): {body}")
+            raise WatchdogApiError(f"cannot list jobs for run {run_id} (HTTP {status}): {body}", status)
         return list(body.get("jobs") or [])
 
     def approve_run(self, run_id: int) -> Tuple[int, str]:
