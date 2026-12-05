@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Tuple
 
 import scheduled_failure_issues as iss
 import scheduled_failure_report as mod
-from scheduled_failure_report_test import FakeApi, do_sweep, run
+from scheduled_failure_report_test import FakeApi, ago, do_sweep, own_issue, run
 
 PUSH_MAIN = mod.RunQuery("push", "main")
 ISSUES = mod.RunQuery("issues")
@@ -26,11 +26,23 @@ def ev(run_id: int, conclusion: str, created: str, event: str, branch: str = "ma
 
 
 class EventApi(FakeApi):
-    """A ``FakeApi`` whose run listings honour the ``event`` and ``branch`` filters."""
+    """A ``FakeApi`` whose run listings honour the ``event`` and ``branch`` filters; it also lists tags and quota."""
+
+    tags: List[str] = []
+    remaining: Any = None
+    limited = False
 
     def request(self, method: str, path: str, payload: Any = None) -> Tuple[int, Any]:
+        if method == "GET" and path == "/rate_limit":
+            self.calls.append((method, path, payload))
+            return 200, {"resources": {"core": {"remaining": self.remaining}}} if self.remaining is not None else {}
+        if method == "GET" and "/git/matching-refs/tags/v" in path:
+            self.calls.append((method, path, payload))
+            return 200, [{"ref": f"refs/tags/{name}"} for name in self.tags] if "page=1" in path else []
         if method == "GET" and "/runs?" in path:
             self.calls.append((method, path, payload))
+            if self.limited:
+                return 403, {"message": "API rate limit exceeded"}
             file = path.split("/actions/workflows/")[1].split("/runs")[0]
             query = urllib.parse.parse_qs(path.split("?", 1)[1])
             runs = [
@@ -89,15 +101,22 @@ def test_the_tracker_closes_only_when_every_event_passes() -> None:
     assert [(o.state, o.action, o.issue) for o in outcomes] == [("passing", "close", 40)]
 
 
-def test_a_tag_failure_is_one_stream_and_a_feature_push_is_not_a_tag() -> None:
-    tags = mod.RunQuery("push")
-    runs = [
-        ev(8, "failure", "2026-07-17T18:00:00Z", "push", "v0.5.0"),
-        ev(9, "failure", "2026-12-01T00:00:00Z", "push", "x"),
-    ]
-    api = EventApi({"sign.yml": runs})
-    client = mod.SweepClient(api)
-    assert [r["id"] for r in client.query_runs("sign.yml", tags)] == [8]
+def test_the_newest_tag_is_found_by_version_and_not_crowded_out_by_feature_pushes() -> None:
+    feature = [ev(20 + i, "failure", f"2026-12-0{1 + i}T00:00:00Z", "push", f"issue-{i}-x") for i in range(6)]
+    tag_run = ev(8, "failure", "2026-07-17T18:00:00Z", "push", "v0.10.0")
+    api = EventApi({"sign.yml": [*feature, tag_run, ev(9, "success", "2026-06-01T00:00:00Z", "push", "v0.9.0")]})
+    api.tags = ["v0.10.0", "v0.9.0", "v0.2.1"]
+    outcomes, errors = do_sweep(api, workflows=watch("sign.yml", mod.TAG_QUERY))
+    assert errors == [] and [(o.state, o.action) for o in outcomes] == [("failing", "open")]
+    assert "branch=v0.10.0" in api.listings()[0] and len(api.listings()) == 1
+
+
+def test_the_tag_lookup_is_one_call_per_sweep_and_no_tag_means_no_stream() -> None:
+    api = EventApi({"a.yml": [], "b.yml": []})
+    workflows = [*watch("a.yml", mod.TAG_QUERY), *watch("b.yml", mod.TAG_QUERY)]
+    outcomes, _ = do_sweep(api, workflows=workflows)
+    assert [o.action for o in outcomes] == ["none", "none"]
+    assert api.count("/git/matching-refs/") == 1 and api.listings() == []
 
 
 def test_a_workflow_with_no_cron_that_never_ran_is_not_an_error() -> None:
@@ -120,12 +139,15 @@ def test_queries_are_derived_from_the_on_block() -> None:
     assert mod.run_queries(triggers) == (
         PUSH_MAIN,
         mod.RunQuery("push", "release"),
-        mod.RunQuery("push"),
+        mod.TAG_QUERY,
         ISSUES,
         mod.RunQuery("issue_comment"),
-        mod.RunQuery("workflow_dispatch", "main"),
     )
-    assert mod.run_queries({"pull_request": None, "workflow_call": None}) == ()
+    dispatch_only = mod.run_queries({"workflow_dispatch": None, "pull_request": None})
+    assert dispatch_only == (mod.RunQuery("workflow_dispatch", "main"),)
+    assert mod.run_queries({"workflow_run": {"workflows": ["x"]}}) == (mod.RunQuery("workflow_run", "main"),)
+    review = {"pull_request_review": None, "pull_request_review_comment": None, "workflow_call": None}
+    assert mod.run_queries(review) == ()
     assert mod.run_queries("pull_request") == ()
 
 
@@ -133,3 +155,46 @@ def test_trackers_opened_under_the_old_title_are_still_found_by_marker() -> None
     body = iss.REPORT_MARKER.format(file="old.yml")
     old = {"number": 41, "title": "Scheduled workflow failing: Old (old.yml)", "body": body}
     assert iss.build_targets([old], ["old.yml"]).own["old.yml"]["number"] == 41
+
+
+def test_a_cron_workflow_whose_schedule_never_fired_is_never_fired_even_with_a_passing_dispatch() -> None:
+    dispatch = mod.RunQuery("workflow_dispatch", "main")
+    runs = [ev(30, "success", "2026-12-04T10:00:00Z", "workflow_dispatch")]
+    wf = [mod.ScheduledWorkflowFile("cron.yml", "cron", (mod.SCHEDULE_QUERY, dispatch))]
+    old = do_sweep(EventApi({"cron.yml": runs}, created={"cron.yml": ago(30)}), workflows=wf)[0]
+    new = do_sweep(EventApi({"cron.yml": runs}, created={"cron.yml": ago(1)}), workflows=wf)[0]
+    assert [(o.state, o.action) for o in old] == [("never-fired", "open")]
+    assert [(o.state, o.action) for o in new] == [("passing", "none")]
+
+
+def many(count: int) -> Tuple[Dict[str, List[Dict[str, Any]]], List[mod.ScheduledWorkflowFile]]:
+    runs = {f"w{i:02}.yml": [ev(100 + i, "failure", "2026-12-04T10:00:00Z", "push")] for i in range(count)}
+    return runs, [mod.ScheduledWorkflowFile(file, file, (PUSH_MAIN,)) for file in runs]
+
+
+def test_a_sweep_opens_at_most_the_cap_of_new_trackers_and_the_next_one_takes_the_rest() -> None:
+    runs, workflows = many(12)
+    first, _ = do_sweep(EventApi(runs), workflows=workflows)
+    assert [o.action for o in first].count("open") == mod.MAX_NEW_ISSUES == 10
+    deferred = [o.file for o in first if o.action == "deferred"]
+    assert deferred == ["w10.yml", "w11.yml"]
+    trackers = [own_issue(40 + i, 100 + i, f"w{i:02}.yml") for i in range(10)]
+    second, _ = do_sweep(EventApi(runs, trackers), workflows=workflows)
+    assert [(o.file, o.action) for o in second if o.action == "open"] == [("w10.yml", "open"), ("w11.yml", "open")]
+
+
+def test_a_sweep_below_the_quota_floor_does_not_start() -> None:
+    runs, workflows = many(2)
+    api = EventApi(runs)
+    api.remaining = mod.MIN_RATE_REMAINING - 1
+    outcomes, errors = do_sweep(api, workflows=workflows)
+    assert outcomes == [] and "sweep skipped" in errors[0] and api.listings() == [] and api.writes() == []
+
+
+def test_consecutive_rate_limit_refusals_end_the_sweep() -> None:
+    runs, workflows = many(8)
+    api = EventApi(runs)
+    api.limited = True
+    outcomes, errors = do_sweep(api, workflows=workflows)
+    assert outcomes == [] and len(api.listings()) == mod.MAX_RATE_ERRORS
+    assert any(e.startswith("aborted") for e in errors)
