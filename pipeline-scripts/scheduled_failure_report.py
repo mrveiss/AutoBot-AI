@@ -3,25 +3,27 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Daily sweep: one issue per failing scheduled workflow, closed when it passes again (#21592).
+"""Sweep: one issue per failing non-PR workflow, closed when it passes again (#21592, #22730).
 
 Run by `.github/workflows/scheduled-failure-report.yml`. Nothing is listed by hand:
 
-1. **Which workflows.** Every ``.github/workflows/*.yml|*.yaml`` whose ``on`` map carries a
-   ``schedule`` with at least one ``cron``. PyYAML (YAML 1.1) parses the bare key ``on`` as the
-   boolean ``True``, so both spellings are read. ``on: schedule`` and ``on: [schedule]`` (string
-   and list forms) name the event without a cron, GitHub never fires them, so they do not count.
-2. **The verdict.** The newest COMPLETED run with ``event=schedule`` whose conclusion decides:
-   ``success`` passes; ``failure``, ``timed_out`` and ``startup_failure`` fail. ``cancelled``,
-   ``skipped``, ``neutral``, ``stale`` and ``action_required`` say nothing about the workflow
-   (a person or a concurrency group stopped it), so they are skipped and the next older run
-   decides. Runs exist but none decides: ``inconclusive``, no action. No completed scheduled run
-   at all: ``never-run`` -- reported as a WARNING in the output. It becomes ``never-fired`` (handled
-   like a failing workflow) once GitHub has known the workflow for more than ``NEVER_RUN_DAYS`` (env
-   ``SCHEDULED_FAILURE_NEVER_RUN_DAYS``, default 7). The age is the ``created_at`` of
-   ``GET /actions/workflows/{file}``, i.e. when the file reached the default branch, not when its commits
-   were written; a 404 (not on the default branch yet) is too new. The sweep's own file is therefore only a
-   warning for its first week.
+1. **Which workflows.** Every ``.github/workflows/*.yml|*.yaml`` that declares a non-PR event (#22730): ``schedule``
+   (with a cron), ``push`` (judged on ``main``, ``release`` and, when it lists ``tags``, tag
+   pushes), ``workflow_dispatch`` (on ``main``), ``issues``, ``issue_comment``, ``release``, ``workflow_run``
+   and any other. ``pull_request``, ``pull_request_target``, ``merge_group`` and
+   ``workflow_call`` are judged elsewhere and never watched. PyYAML (YAML 1.1) parses the bare key ``on`` as
+   ``True``, so both spellings are read, in string, list and map forms.
+   A bare ``schedule`` without a cron never fires and does not count.
+2. **The verdict.** One ``GET .../runs?event=..&status=completed&per_page=RUNS_PER_QUERY`` per (workflow, event
+   [, branch]) query, so a workflow costs one call per watched event, never one per run. The newest COMPLETED run of
+   each stream (an event; pushes split by branch, all tags one stream) decides: ``success`` passes; ``failure``,
+   ``timed_out`` and ``startup_failure`` fail. ``cancelled``, ``skipped``, ``neutral``, ``stale`` and
+   ``action_required`` say nothing about the workflow, so the next older run decides. The workflow FAILS while any
+   stream fails (one passing event cannot hide a failing one) and passes only when no stream fails. No completed run
+   at all: ``never-run``, a WARNING for a cron-scheduled workflow only; it becomes ``never-fired`` (handled like a
+   failing workflow) once GitHub has known it for more than ``NEVER_RUN_DAYS`` (env
+   ``SCHEDULED_FAILURE_NEVER_RUN_DAYS``, default 7). A workflow with no cron that has not run is not an error. The
+   age is the ``created_at`` of ``GET /actions/workflows/{file}``; a 404 (not on the default branch yet) is too new.
 3. **The issue.** (Markers, matching and text: ``scheduled_failure_issues.py``.) Found by a hidden marker
    on the first body line among the open issues; the title is never matched. Failing and no issue: open one
    with the milestone and labels the issue-structure sweep requires, then attach it to the umbrella issue as
@@ -42,6 +44,8 @@ reader is the shared helper (#12984). The report goes to STDOUT, diagnostics at 
 from __future__ import annotations
 
 import argparse
+import os
+import re
 import sys
 import urllib.parse
 from dataclasses import dataclass
@@ -66,8 +70,10 @@ from scheduled_failure_issues import (  # noqa: E402
     NEVER_RUN_DAYS,
     NOT_DETERMINED,
     PHASE_LABEL,
+    SCHEDULE_QUERY,
     Failure,
     Json,
+    RunQuery,
     ScheduledWorkflowFile,
     Targets,
     build_targets,
@@ -87,7 +93,17 @@ from autobot_shared.logging_manager import get_logger  # noqa: E402
 logger = get_logger(__name__)
 
 WORKFLOW_DIR = REPO_ROOT / ".github" / "workflows"
-RUNS_PER_WORKFLOW = 10
+# Completed runs read per (workflow, event) query; small on purpose: the verdict is the newest decisive run (#22730).
+RUNS_PER_QUERY = int(os.environ.get("WORKFLOW_FAILURE_RUNS_PER_QUERY", "5"))
+# Branches whose push runs count (the default and the release branch); tag pushes are matched by TAG_RE.
+REPORT_BRANCHES: Tuple[str, ...] = tuple(
+    b.strip() for b in os.environ.get("WORKFLOW_FAILURE_BRANCHES", "main,release").split(",") if b.strip()
+)
+DEFAULT_BRANCH = REPORT_BRANCHES[0]
+TAG_RE = re.compile(r"^v\d")
+TAG_STREAM = "tag"
+# Events that are never a verdict: pull-request CI is judged on the PR, a reusable workflow on its caller.
+PR_EVENTS: FrozenSet[str] = frozenset({"pull_request", "pull_request_target", "merge_group", "workflow_call"})
 MAX_ISSUE_PAGES = 50
 MILESTONE_PAGE_SIZE = 100
 
@@ -137,6 +153,33 @@ def triggers_declare_schedule(triggers: Any) -> bool:
     return any(isinstance(entry, dict) and entry.get("cron") for entry in entries)
 
 
+def event_names(triggers: Any) -> List[str]:
+    """The event names of an ``on`` value in its string, list and map forms."""
+    if isinstance(triggers, str):
+        return [triggers]
+    if isinstance(triggers, list):
+        return [event for event in triggers if isinstance(event, str)]
+    return [event for event in triggers if isinstance(event, str)] if isinstance(triggers, dict) else []
+
+
+def _queries_for(event: str, triggers: Any) -> List[RunQuery]:
+    if event == "push":
+        queries = [RunQuery(event, branch) for branch in REPORT_BRANCHES]
+        has_tags = isinstance(triggers, dict) and isinstance(triggers.get("push"), dict) and "tags" in triggers["push"]
+        return [*queries, RunQuery(event)] if has_tags else queries
+    return [RunQuery(event, DEFAULT_BRANCH if event == "workflow_dispatch" else None)]
+
+
+def run_queries(triggers: Any) -> Tuple[RunQuery, ...]:
+    """The run filters that judge a workflow: every non-PR event it declares (a cron-less schedule never fires)."""
+    found: List[RunQuery] = []
+    for event in event_names(triggers):
+        if event in PR_EVENTS or (event == "schedule" and not triggers_declare_schedule(triggers)):
+            continue
+        found.extend(_queries_for(event, triggers))
+    return tuple(found)
+
+
 def workflow_files(directory: Path) -> List[Path]:
     return sorted(path for pattern in ("*.yml", "*.yaml") for path in directory.glob(pattern))
 
@@ -147,7 +190,7 @@ def _workflow_name(doc: Json, path: Path) -> str:
 
 
 def scan_workflows(directory: Path = WORKFLOW_DIR) -> Tuple[List[ScheduledWorkflowFile], List[str]]:
-    """``(scheduled workflows, problems)``; a file that cannot be read is a problem, never a skip."""
+    """``(watched workflows, problems)``: every workflow with a non-PR event; an unreadable file is a problem."""
     found: List[ScheduledWorkflowFile] = []
     problems: List[str] = []
     for path in workflow_files(directory):
@@ -156,8 +199,9 @@ def scan_workflows(directory: Path = WORKFLOW_DIR) -> Tuple[List[ScheduledWorkfl
         except (yaml.YAMLError, OSError, UnicodeDecodeError) as exc:
             problems.append(f"{path.name}: cannot be read ({type(exc).__name__})")
             continue
-        if triggers_declare_schedule(triggers_of(doc)):
-            found.append(ScheduledWorkflowFile(path.name, _workflow_name(doc, path)))
+        queries = run_queries(triggers_of(doc))
+        if queries:
+            found.append(ScheduledWorkflowFile(path.name, _workflow_name(doc, path), queries))
     return found, problems
 
 
@@ -184,6 +228,29 @@ def verdict_of(runs: Iterable[Json]) -> Verdict:
         if conclusion in PASSING_CONCLUSIONS:
             return Verdict(STATE_PASSING, run)
     return Verdict(STATE_INCONCLUSIVE if ordered else STATE_NEVER_RUN)
+
+
+def stream_of(run: Json) -> str:
+    """The stream a run belongs to: its event, with push runs split by branch and every tag in one stream."""
+    event = run.get("event") or ""
+    if event != "push":
+        return event
+    branch = run.get("head_branch") or ""
+    return TAG_STREAM if TAG_RE.match(branch) else branch
+
+
+_STATE_RANK = {STATE_FAILING: 3, STATE_PASSING: 2, STATE_INCONCLUSIVE: 1, STATE_NEVER_RUN: 0}
+
+
+def combined_verdict(runs: Iterable[Json]) -> Verdict:
+    """Failing while ANY stream's newest decisive run fails, so one event passing cannot hide another failing."""
+    streams: dict = {}
+    for run in runs:
+        streams.setdefault(stream_of(run), []).append(run)
+    verdicts = [verdict_of(group) for group in streams.values()] or [verdict_of([])]
+    best = max(_STATE_RANK[v.state] for v in verdicts)
+    top = [v for v in verdicts if _STATE_RANK[v.state] == best]
+    return max(top, key=lambda v: (v.run or {}).get("created_at") or "")
 
 
 def settle(verdict: Verdict, age_days: Optional[int], threshold: int = NEVER_RUN_DAYS) -> Verdict:
@@ -242,16 +309,24 @@ class SweepClient(IssueClient):
         except (OSError, ValueError) as exc:
             raise self.error(f"cannot read the comments of #{number}: {type(exc).__name__}: {exc}") from exc
 
-    def scheduled_runs(self, file: str) -> List[Json]:
-        """Completed ``schedule`` runs of one workflow file; a workflow the API does not know has none."""
-        query = urllib.parse.urlencode({"event": "schedule", "status": "completed", "per_page": RUNS_PER_WORKFLOW})
-        path = f"/repos/{self.repo}/actions/workflows/{urllib.parse.quote(file)}/runs?{query}"
+    def query_runs(self, file: str, query: RunQuery = SCHEDULE_QUERY) -> List[Json]:
+        """Completed runs of one workflow file for one event (and branch); an unknown workflow has none."""
+        params = {"event": query.event, "status": "completed", "per_page": RUNS_PER_QUERY}
+        if query.branch:
+            params["branch"] = query.branch
+        path = f"/repos/{self.repo}/actions/workflows/{urllib.parse.quote(file)}/runs?{urllib.parse.urlencode(params)}"
         status, body = self.api.request("GET", path, None)
         if status == 404:
             return []
         if status != 200 or not isinstance(body, dict):
-            raise self.error(f"cannot list the scheduled runs of {file}: HTTP {status}: {body}")
-        return list(body.get("workflow_runs") or [])
+            raise self.error(f"cannot list the {query.event} runs of {file}: HTTP {status}: {body}")
+        runs = list(body.get("workflow_runs") or [])
+        # The tag query has no branch filter (a tag name is no known branch): keep tag runs, drop feature-branch pushes.
+        return [r for r in runs if TAG_RE.match(r.get("head_branch") or "")] if query == RunQuery("push") else runs
+
+    def watched_runs(self, wf: ScheduledWorkflowFile) -> List[Json]:
+        """The completed runs of every query that judges ``wf``: one API call per query."""
+        return [run for query in wf.queries for run in self.query_runs(wf.file, query)]
 
     def workflow_age_days(self, file: str, now: Optional[datetime] = None) -> int:
         """Whole days since GitHub registered the workflow (``created_at``); 0 when not on the default branch."""
@@ -414,8 +489,9 @@ def _apply(
 
 
 def handle_workflow(client: SweepClient, wf: ScheduledWorkflowFile, targets: Targets, dry_run: bool) -> Outcome:
-    verdict = verdict_of(client.scheduled_runs(wf.file))
-    age = client.workflow_age_days(wf.file) if verdict.state == STATE_NEVER_RUN else None
+    verdict = combined_verdict(client.watched_runs(wf))
+    # Only a cron-scheduled workflow is expected to have run; one that waits for pushes or issues may never have.
+    age = client.workflow_age_days(wf.file) if verdict.state == STATE_NEVER_RUN and wf.scheduled else None
     verdict = settle(verdict, age)
     own = targets.own.get(wf.file)
     human = None if own else targets.human.get(wf.file)
@@ -453,7 +529,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parser.parse_args(argv)
     workflows, problems = scan_workflows()
     if not workflows:
-        logger.error("no scheduled workflow found under %s; refusing to report a clean sweep", WORKFLOW_DIR)
+        logger.error("no watched workflow found under %s; refusing to report a clean sweep", WORKFLOW_DIR)
         return 1
     try:
         outcomes, errors = sweep_scheduled_failures(SweepClient(build_api()), workflows, args.dry_run)
