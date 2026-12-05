@@ -12,7 +12,7 @@
  */
 
 import { extractCalls } from './apiContractExtract'
-import { mainAppRouting } from './apiContract'
+import { mainAppRouting, type TableRouting } from './apiContract'
 import { isDynamicFamily, matchCall, parseRouteTable } from './apiContractRoutes'
 import type { Parsers } from './apiContractTypes'
 
@@ -74,16 +74,33 @@ export const PLANTED_SAMPLES: PlantedSample[] = [
   { name: 'an unknown method keeps its path: a missing route is detected', file: 'a.ts', source: "apiClient.call(method, '/api/gadgets')", expect: 'no-route' },
   { name: 'an unknown method keeps its path: a valid route passes', file: 'a.ts', source: "apiClient.call(method, '/api/widgets')", expect: 'ok' },
   { name: 'a destructured binding shadows the outer const', file: 'a.ts', source: "const PATH = '/api/gadgets'\nfunction load({ PATH }) { api.get(PATH) }", expect: 'unresolved' },
+  { name: 'a typed HEAD call on a GET/POST route is a wrong method', file: 'a.ts', source: "apiClient.call('head', '/api/widgets')", expect: 'wrong-method' },
+  { name: 'a direct HEAD call to a missing route is detected', file: 'a.ts', source: "api.head('/api/gadgets')", expect: 'no-route' },
+  { name: 'a computed method key is read', file: 'a.ts', source: "fetch('/api/widgets', { ['method']: 'DELETE' })", expect: 'wrong-method' },
+  { name: 'a later method overrides an earlier computed one', file: 'a.ts', source: "fetch('/api/widgets', { ['method']: 'DELETE', method: 'POST' })", expect: 'ok' },
+  { name: 'an unresolvable computed key leaves the method unknown', file: 'a.ts', source: "fetch('/api/widgets', { [key]: 'DELETE' })", expect: 'ok' },
   { name: 'an inherited property is not a base helper', file: 'a.ts', source: 'fetch(url.toString())', expect: 'unresolved' },
 ]
 
-/** What the guard says about one planted sample (main-app routing, as the main spec uses). */
-export function outcomeOf(parsers: Parsers, sample: PlantedSample): PlantedSample['expect'] {
+/** Samples that only the SLM app's routing decides: they run through `slmAppRouting`. */
+export const SLM_PLANTED_SAMPLES: PlantedSample[] = [
+  { name: 'a bare call in the SLM app uses the SLM table', file: 'a.ts', source: "api.get('/api/nodes')", expect: 'ok' },
+  { name: 'a bare call in the SLM app is not checked against the main table', file: 'a.ts', source: "api.get('/api/widgets')", expect: 'no-route' },
+  { name: 'a file with a backend-client marker uses the main table', file: 'a.ts', source: "createAutobotBackendClient()\napi.get('/api/widgets')", expect: 'ok' },
+  { name: 'an slm-named client keeps the SLM table despite the marker', file: 'a.ts', source: "createAutobotBackendClient()\nslmClient.get('/api/widgets')", expect: 'no-route' },
+]
+
+/** What the guard says about one planted sample; the main spec's routing unless one is passed. */
+export function outcomeOf(
+  parsers: Parsers,
+  sample: PlantedSample,
+  routing: TableRouting = mainAppRouting,
+): PlantedSample['expect'] {
   const tables = { main: parseRouteTable(SAMPLE_API_TS), slm: parseRouteTable(SAMPLE_SLM_API_TS) }
   const { calls, unresolved } = extractCalls(parsers, sample.file, sample.source)
   if (unresolved.length > 0) return 'unresolved'
   for (const call of calls) {
-    const table = tables[mainAppRouting(call, sample.source)]
+    const table = tables[routing(call, sample.source)]
     const result = matchCall(table, call.method, call.path)
     if (result.ok) continue
     if (result.reason === 'no-route' && isDynamicFamily(table, call.path)) return 'unresolved'

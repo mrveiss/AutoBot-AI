@@ -14,7 +14,7 @@
 import { API_ROOT, PLACEHOLDER, collectConsts, resolveString, type ResolveCtx } from './apiContractResolve'
 import type { CallSite, Extraction, Parsers, SfcBlock, TsNode } from './apiContractTypes'
 
-const VERBS = new Set(['get', 'post', 'put', 'patch', 'delete'])
+const VERBS = new Set(['get', 'post', 'put', 'patch', 'delete', 'head', 'options'])
 const OPTION_METHOD_CALLS = new Set(['rawRequest', 'request'])
 const FETCH_NAMES = new Set(['fetch', 'fetchWithAuth'])
 const FETCH_HOSTS = new Set(['window', 'globalThis'])
@@ -40,6 +40,13 @@ export function receiverName(ts: Parsers['ts'], node: TsNode | undefined): strin
   return ''
 }
 
+/** The static name of a property key; a computed key is resolved, `null` when it cannot be. */
+function keyName(ctx: ResolveCtx, name: TsNode | undefined): string | null {
+  if (name?.kind !== ctx.ts.SyntaxKind.ComputedPropertyName) return name?.text ?? ''
+  const key = name.expression ? resolveString(ctx, name.expression) : null
+  return key !== null && !key.includes(PLACEHOLDER) ? key : null
+}
+
 /** The method an options object ends up with: a later spread or `method` overrides an earlier one. */
 function methodOfProps(ctx: ResolveCtx, props: readonly TsNode[], start: string): string {
   const k = ctx.ts.SyntaxKind
@@ -51,8 +58,10 @@ function methodOfProps(ctx: ResolveCtx, props: readonly TsNode[], start: string)
       method = literal ? methodOfProps(ctx, inner?.properties ?? [], method) : ANY_METHOD
     } else if (prop.kind === k.ShorthandPropertyAssignment && prop.name?.text === 'method') {
       method = ANY_METHOD
-    } else if (prop.kind === k.PropertyAssignment && prop.name?.text === 'method') {
-      const value = prop.initializer ? resolveString(ctx, prop.initializer) : null
+    } else if (prop.kind === k.PropertyAssignment) {
+      const key = keyName(ctx, prop.name)
+      if (key !== null && key !== 'method') continue
+      const value = key !== null && prop.initializer ? resolveString(ctx, prop.initializer) : null
       method = value !== null && !value.includes(PLACEHOLDER) ? value.toLowerCase() : ANY_METHOD
     }
   }
