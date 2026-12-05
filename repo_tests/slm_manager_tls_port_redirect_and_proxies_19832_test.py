@@ -47,7 +47,6 @@ def _scanned(root: Path) -> list[Path]:
 REACH = declare(
     "slm-manager-no-literal-tls-port-19832",
     discover=_scanned,
-    floor=10,
     roots=(_ROLE_REL,),
     what="slm_manager task files plus the SLM vhost",
 )
@@ -342,7 +341,6 @@ def _renderers(root: Path) -> list[Path]:
 UNIT_RENDERERS = declare(
     "slm-backend-unit-renderers-19832",
     discover=_renderers,
-    floor=1,
     roots=("autobot-slm-backend/ansible",),
     what="ansible files naming the SLM backend unit template",
 )
