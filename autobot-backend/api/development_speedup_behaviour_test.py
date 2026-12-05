@@ -322,6 +322,24 @@ def test_examples_describe_the_usage_workflow(client) -> None:
     assert body["performance_tips"]
 
 
+def test_a_failure_outside_a_handlers_try_gets_the_decorators_envelope(client) -> None:
+    """`@with_error_handling` is applied: a non-HTTP failure that no handler `try` sees is converted.
+
+    `get_analysis_examples` has no `try`; making the response build raise reaches only the
+    decorator. Its envelope carries the category, the operation and the `DEVELOPMENT_SPEEDUP` code
+    prefix -- the metadata the removed `*_simple_pattern` source assertions pinned.
+    """
+    with patch.object(dev, "JSONResponse", side_effect=RuntimeError(_LEAK)):
+        response = client.get(_BASE + "/examples")
+
+    error = response.json()["detail"]["error"]
+    assert response.status_code == 500
+    assert error["category"] == dev.ErrorCategory.SERVER_ERROR.value
+    assert error["code"].startswith("DEVELOPMENT_SPEEDUP_")
+    assert error["details"]["operation"] == "get_analysis_examples"
+    assert _LEAK not in response.text
+
+
 @pytest.mark.parametrize(
     ("method", "url", "body", "detail"),
     [
