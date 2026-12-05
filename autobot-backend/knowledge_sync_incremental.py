@@ -211,6 +211,14 @@ class IncrementalKnowledgeSync:
         self.sync_state_path = self.project_root / "data" / "incremental_sync_state.json"
         self.file_metadata_path = self.project_root / "data" / "file_metadata.json"
 
+        self._init_sync_settings()
+
+        logger.info("IncrementalKnowledgeSync initialized")
+        logger.info("Project root: %s", self.project_root)
+        logger.info("Sync patterns: %s", self.doc_patterns)
+
+    def _init_sync_settings(self) -> None:
+        """Set the components, sync state and tuning defaults of a fresh instance."""
         # Knowledge base and processing components
         self.kb = None
         self.semantic_chunker = None
@@ -233,10 +241,6 @@ class IncrementalKnowledgeSync:
         # Paths the last scan found; only those may expire (#19701)
         self._scanned_paths: set[str] = set()
         self._vanished_paths: List[str] = []
-
-        logger.info("IncrementalKnowledgeSync initialized")
-        logger.info("Project root: %s", self.project_root)
-        logger.info("Sync patterns: %s", self.doc_patterns)
 
     async def initialize(self):
         """Initialize knowledge base and components."""
@@ -401,6 +405,11 @@ class IncrementalKnowledgeSync:
         # Find removed files: gone from a directory that is still there. A file on disk outside
         # the doc set, or below a directory that vanished (an unmounted tree), keeps its facts,
         # because neither is evidence the document was deleted (#19701).
+        removed_files = await self._classify_missing_paths(current_files)
+        return changed_files + new_files, removed_files, new_files
+
+    async def _classify_missing_paths(self, current_files: set[str]) -> List[str]:
+        """Stored paths the scan did not see: removed ones are returned, vanished ones kept for proposal."""
         removed_files = []
         for stored_path in list(self.file_metadata.keys()):
             if stored_path in current_files:
@@ -410,8 +419,7 @@ class IncrementalKnowledgeSync:
                 logger.debug("Removed file: %s", Path(stored_path).relative_to(self.project_root))
             elif not await asyncio.to_thread(Path(stored_path).exists):
                 self._vanished_paths.append(stored_path)  # proposed, never removed by the sync (#20028)
-
-        return changed_files + new_files, removed_files, new_files
+        return removed_files
 
     async def _process_file_with_gpu_chunking(self, file_path: Path) -> FileMetadata:
         """Process file with GPU-accelerated chunking (Issue #665: refactored to <50 lines)."""
@@ -666,16 +674,7 @@ class IncrementalKnowledgeSync:
         removed_files: List[Path],
         metrics: SyncMetrics,
     ) -> None:
-        """
-        Process file changes during sync (remove, update, invalidate).
-
-        Issue #665: Extracted from perform_incremental_sync to reduce function length.
-
-        Args:
-            changed_files: Files that have changed
-            removed_files: Files that were removed
-            metrics: Sync metrics to update
-        """
+        """Process file changes during sync (propose removals, re-index changed and expired files)."""
         # Step 3: propose removing obsolete knowledge; the approval deletes it, not this sync (#20028)
         if removed_files:
             await self._remove_obsolete_knowledge(removed_files)
@@ -688,28 +687,25 @@ class IncrementalKnowledgeSync:
         changed_files = [*changed_files, *expired]
 
         # Step 4: Process changed/new files with GPU acceleration
-        if changed_files:
-            logger.info(
-                "Processing %d changed files with GPU acceleration...",
-                len(changed_files),
-            )
-
-            semaphore = asyncio.Semaphore(self.max_concurrent_files)
-
-            tasks = [_process_file_with_semaphore(semaphore, self, fp) for fp in changed_files]
-            results = await asyncio.gather(*tasks, return_exceptions=True)
-
-            # Update metadata for successful results
-            replaced = self._update_metadata_from_results(changed_files, results, metrics)
-            # Saved first: a crash before the delete leaves stray facts, never a state naming deleted ones.
-            if replaced:
-                await self._save_sync_state()
-                await delete_replaced_facts(
-                    self.kb, await propose_expired_replaced(self.kb, self.project_root, prior, replaced)
-                )
-            metrics.gpu_acceleration_used = True
-        else:
+        if not changed_files:
             logger.info("No files to process - all up to date!")
+            return
+        await self._process_and_replace(changed_files, prior, metrics)
+        metrics.gpu_acceleration_used = True
+
+    async def _process_and_replace(self, changed_files: List[Path], prior: dict, metrics: SyncMetrics) -> None:
+        """Index the files, then delete the facts they replaced (those of an expired file were proposed)."""
+        logger.info("Processing %d changed files with GPU acceleration...", len(changed_files))
+        semaphore = asyncio.Semaphore(self.max_concurrent_files)
+        tasks = [_process_file_with_semaphore(semaphore, self, fp) for fp in changed_files]
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        replaced = self._update_metadata_from_results(changed_files, results, metrics)
+        # Saved first: a crash before the delete leaves stray facts, never a state naming deleted ones.
+        if replaced:
+            await self._save_sync_state()
+            await delete_replaced_facts(
+                self.kb, await propose_expired_replaced(self.kb, self.project_root, prior, replaced)
+            )
 
     async def _scan_and_analyze_changes(self, metrics: SyncMetrics) -> tuple[list, list]:
         """

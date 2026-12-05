@@ -4,6 +4,7 @@
 # Author: mrveiss
 """Sync removals beyond a changed file's own chunks are proposed and applied only on approval (#20028)."""
 
+import asyncio
 import json
 import uuid
 from contextlib import asynccontextmanager
@@ -36,16 +37,7 @@ def _meta(path, fact_ids, sync_time=None):
     )
 
 
-@pytest.fixture
-def world(monkeypatch):
-    """One approval session, one fake KB, an audit log, and the real registered executor."""
-    session = ApprovalClaimSession()
-    kb = MagicMock()
-    kb.get_fact = MagicMock(return_value={"content": "x", "metadata": {}})
-    kb.delete_fact = AsyncMock(return_value={"status": "success"})
-    audited = []
-    events = []
-
+def _install_fakes(monkeypatch, session, kb, audited, events):
     async def _record(event):
         events.append(event)
         return True
@@ -74,6 +66,17 @@ def world(monkeypatch):
     monkeypatch.setattr("services.kb_cleanup_proposals.find_pending_proposal", _pending)
     monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: _factory_session)
     monkeypatch.setattr(knowledge_base, "get_knowledge_base", _get_kb)
+
+
+@pytest.fixture
+def world(monkeypatch):
+    """One approval session, one fake KB, an audit log, and the real registered executor."""
+    session = ApprovalClaimSession()
+    kb = MagicMock()
+    kb.get_fact = MagicMock(return_value={"content": "x", "metadata": {}})
+    kb.delete_fact = AsyncMock(return_value={"status": "success"})
+    audited, events = [], []
+    _install_fakes(monkeypatch, session, kb, audited, events)
     removals.register_sync_removal()
     return MagicMock(session=session, kb=kb, audited=audited, events=events)
 
@@ -235,7 +238,7 @@ async def test_a_path_that_reappeared_is_kept_and_a_still_missing_one_is_deleted
     back, gone = tmp_path / "back.md", tmp_path / "gone.md"
     sync.file_metadata.update({str(back): _meta(back, ["b1"]), str(gone): _meta(gone, ["g1"])})
     await sync._remove_obsolete_knowledge([str(back), str(gone)])
-    back.write_text("restored by a checkout", encoding="utf-8")
+    await asyncio.to_thread(back.write_text, "restored by a checkout", encoding="utf-8")
     (approval,) = _approvals(world)
     _write_state(tmp_path, *sync.file_metadata.values())
     await _approve(world, approval)
@@ -260,7 +263,8 @@ async def test_a_fact_a_tracked_file_now_holds_is_kept(tmp_path, world):
 async def test_an_expired_fact_is_deleted_only_while_superseded(tmp_path, world, monkeypatch):
     sync = _sync(tmp_path, world.kb)
     doc = tmp_path / "doc.md"
-    doc.write_text("still here", encoding="utf-8")  # an expired file exists: only supersession matters
+    # an expired file exists: only supersession matters
+    await asyncio.to_thread(doc.write_text, "still here", encoding="utf-8")
     sync.file_metadata[str(doc)] = _meta(doc, ["old", "again"], sync_time=1.0)
     sync._scanned_paths = {str(doc)}
     await _run_sync_step(sync, tmp_path, monkeypatch, [], ["new"])
