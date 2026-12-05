@@ -3,7 +3,7 @@
 // Author: mrveiss
 
 <script setup lang="ts">
-import { BaseAlert, PollingPausedAlert, createLogger } from '@autobot/ui'
+import { BaseAlert, BaseButton, PollingPausedAlert, createLogger } from '@autobot/ui'
 
 const logger = createLogger('MCPTool')
 /**
@@ -29,7 +29,8 @@ const isRefreshing = ref(false)
 interface MCPBridge {
   name: string
   description: string
-  status: 'healthy' | 'degraded' | 'error'
+  status: 'healthy' | 'degraded' | 'unavailable' | 'error'
+  enabled: boolean
   tool_count: number
   features: string[]
   endpoint: string
@@ -74,6 +75,9 @@ const lastUpdated = ref<Date | null>(null)
 // Issue #986: track load errors so we can show them instead of empty state
 const loadError = ref<string | null>(null)
 
+type BridgeAction = 'enable' | 'disable' | 'reload'
+const busyBridges = ref<Set<string>>(new Set())
+const actionError = ref<string | null>(null)
 const REFRESH_INTERVAL_MS = 30000
 // Issue #986: Safety timeout — force-clear loading if Promise.all hangs (TCP half-open / nginx
 // holds connection open longer than axios timeout). 20s covers any realistic API round-trip.
@@ -175,6 +179,30 @@ async function fetchStats(): Promise<boolean> {
   } catch (e) {
     logger.error('Failed to fetch MCP stats:', e)
     return false
+  }
+}
+
+function setBridgeBusy(name: string, busy: boolean): void {
+  const next = new Set(busyBridges.value)
+  if (busy) next.add(name)
+  else next.delete(name)
+  busyBridges.value = next
+}
+
+/** Enable/Disable/Reload one bridge, then re-read the list; the bridge stays busy meanwhile. */
+async function runBridgeAction(name: string, action: BridgeAction): Promise<void> {
+  const calls = { enable: api.enableMCPBridge, disable: api.disableMCPBridge, reload: api.reloadMCPBridge }
+  actionError.value = null
+  setBridgeBusy(name, true)
+  try {
+    await calls[action](name)
+    await fetchBridges()
+  } catch (e) {
+    logger.error(`MCP bridge ${action} failed:`, e)
+    const message = e instanceof Error ? e.message : String(e)
+    actionError.value = t('tools.admin.mCPTool.actionFailed', { name, message })
+  } finally {
+    setBridgeBusy(name, false)
   }
 }
 
@@ -365,6 +393,7 @@ onUnmounted(() => {
 
     <!-- Bridges Tab -->
     <div v-else-if="activeTab === 'bridges'">
+      <BaseAlert v-if="actionError" variant="error" class="mb-4" :message="actionError" />
       <div v-if="bridges.length === 0" class="text-center py-12">
         <svg class="w-12 h-12 mx-auto text-autobot-warning" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
@@ -385,6 +414,12 @@ onUnmounted(() => {
                 {{ bridge.name }}
                 <span class="px-2 py-1 text-xs font-medium rounded-full" :class="getStatusClass(bridge.status)">
                   {{ bridge.status }}
+                </span>
+                <span
+                  v-if="!bridge.enabled"
+                  class="px-2 py-1 text-xs rounded-full bg-autobot-bg-tertiary text-autobot-text-secondary"
+                >
+                  {{ $t('tools.admin.mCPTool.disabled') }}
                 </span>
               </h3>
               <p class="text-sm text-autobot-text-secondary mt-1">{{ bridge.description }}</p>
@@ -423,6 +458,25 @@ onUnmounted(() => {
           </div>
 
           <BaseAlert v-if="bridge.error" variant="error" class="mt-4" :message="bridge.error" />
+          <div class="mt-4 flex flex-wrap gap-2">
+            <BaseButton
+              v-if="!bridge.enabled"
+              size="sm" variant="success"
+              :loading="busyBridges.has(bridge.name)"
+              @click="runBridgeAction(bridge.name, 'enable')"
+            >{{ $t('tools.admin.mCPTool.enable') }}</BaseButton>
+            <BaseButton
+              v-else
+              size="sm" variant="secondary"
+              :loading="busyBridges.has(bridge.name)"
+              @click="runBridgeAction(bridge.name, 'disable')"
+            >{{ $t('tools.admin.mCPTool.disable') }}</BaseButton>
+            <BaseButton
+              size="sm" variant="outline"
+              :disabled="busyBridges.has(bridge.name)"
+              @click="runBridgeAction(bridge.name, 'reload')"
+            >{{ $t('tools.admin.mCPTool.reload') }}</BaseButton>
+          </div>
         </div>
       </div>
     </div>
