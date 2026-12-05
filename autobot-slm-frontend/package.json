@@ -6,6 +6,12 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "gen:locales": "${AUTOBOT_PYTHON:-python3} ../scripts/lift_locale_translations.py --repo-root .. --app autobot-slm-frontend/src/locales",
+    "prebuild": "npm run gen:locales",
+    "prebuild:slm": "npm run gen:locales",
+    "prebuild:check": "npm run gen:locales",
+    "pretest": "npm run gen:locales",
+    "pretest:unit": "npm run gen:locales",
     "build": "vite build",
     "build:slm": "VITE_API_URL=/slm vite build",
     "build:check": "vue-tsc -b && vite build",

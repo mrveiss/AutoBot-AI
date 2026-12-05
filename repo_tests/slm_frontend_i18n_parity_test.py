@@ -30,6 +30,7 @@ imported, and this cannot see whether `setLocale` actually repaints.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
 from pathlib import Path
@@ -131,6 +132,22 @@ def _strip_comments(source: str) -> str:
     anchored. The two controls below still pin both directions.
     """
     return code_text(source, name="x.ts", strip_trailing=True)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _generated_locales() -> None:
+    """Build the ten non-English locales before any test reads them (#22744).
+
+    They are untracked build output, so a clean checkout has `en.json` alone. This runs the same
+    generator `npm run gen:locales` runs; a generator that fails fails every test here, which is
+    the check that it still produces all ten.
+    """
+    script = repo_root() / "scripts" / "lift_locale_translations.py"
+    spec = importlib.util.spec_from_file_location("lift_locale_translations", script)
+    assert spec is not None and spec.loader is not None
+    lift = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lift)
+    assert lift.main(["--app", str(_LOCALES), "--repo-root", str(repo_root())]) == 0
 
 
 def _bundle(locale: str) -> dict:

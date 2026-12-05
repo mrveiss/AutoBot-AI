@@ -955,6 +955,11 @@
   when: slm_frontend_build and slm_package_json.stat.exists
   tags: ['slm', 'frontend']
 
+# #22744: build the non-English SLM locales (untracked build output) before the frontend build.
+- name: "SLM | Generate the non-English SLM locales (#22744)"
+  ansible.builtin.include_tasks: slm_locales.yml
+  tags: ['slm', 'frontend']
+
 # #10435: SLM UI is always served under /slm (nginx `location /slm/`) and
 # vite.config sets base /slm/. The API base must always be /slm; an unset/empty
 # VITE_API_URL trips the co-located build guard and bakes the wrong base.
@@ -969,6 +974,10 @@
     slm_frontend_publish_label: "SLM"
     slm_frontend_publish_dir: "{{ slm_frontend_dir }}"
     slm_frontend_publish_user: "{{ slm_user }}"
+    # The build's `prebuild:slm` hook re-runs the generator; it must use the venv's Python too.
+    slm_frontend_publish_build_env:
+      VITE_API_URL: "/slm"
+      AUTOBOT_PYTHON: "{{ slm_backend_dir }}/venv/bin/python3"
   when: slm_frontend_build and slm_package_json.stat.exists
   tags: ['slm', 'frontend']
 

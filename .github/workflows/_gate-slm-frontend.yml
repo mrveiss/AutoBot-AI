@@ -103,6 +103,21 @@ jobs:
         if: inputs.slm_frontend == 'true'
         run: npm ci
 
+      # #22744: the ten non-English locales are no longer tracked -- they are built from
+      # en.json + autobot-frontend's locales by the generator. Every step below that reads
+      # them (type-check, check:locales, the parity guards, build, vitest) needs them on
+      # disk, so the generator runs once, here, and its own failure is the "locales match
+      # the lifting rule" check: a clean run means all ten were produced.
+      - name: Set up Python for the i18n guards
+        if: inputs.slm_frontend == 'true'
+        uses: actions/setup-python@v7
+        with:
+          python-version-file: '.python-version'
+
+      - name: Generate the non-English locales (#22744)
+        if: inputs.slm_frontend == 'true'
+        run: npm run gen:locales && ls src/locales/*.json | wc -l
+
       - name: Type-check (vue-tsc)
         if: inputs.slm_frontend == 'true'
         run: npm run type-check
@@ -122,8 +137,8 @@ jobs:
       # present in one locale and not the others (vue-i18n then falls back
       # silently, so the gap is invisible until someone reads that language),
       # and a hand-edited locale drifting from what the lifting rule produces.
-      # The first is `check:locales`; the second is the generator's own --check,
-      # which is why the generation is a script in the repo rather than a
+      # The first is `check:locales`; the second is gone now that the files are generated (#22744),
+      # so a hand-edit has nothing to drift from. The generation is a script in the repo, not a
       # one-off someone ran.
       - name: Locale parity
         if: inputs.slm_frontend == 'true'
@@ -142,17 +157,6 @@ jobs:
       # an interpreter. Minimal on purpose: both guards import only the stdlib
       # (`json`, `re`, `html.parser`) plus `repo_tests._paths`, so pytest is the
       # whole dependency -- no requirements file, no cache key to invalidate.
-      - name: Set up Python for the i18n guards
-        if: inputs.slm_frontend == 'true'
-        uses: actions/setup-python@v7
-        with:
-          python-version-file: '.python-version'
-
-      - name: Locales match the lifting rule
-        if: inputs.slm_frontend == 'true'
-        working-directory: .
-        run: python3 scripts/lift_locale_translations.py --app autobot-slm-frontend/src/locales --check
-
       - name: Install pytest
         if: inputs.slm_frontend == 'true'
         working-directory: .
