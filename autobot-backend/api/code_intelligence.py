@@ -15,8 +15,10 @@ Parent Epic: #217 - Advanced Code Intelligence
 """
 
 import asyncio
+import json
 import os
 import time
+import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, Tuple
 
@@ -25,6 +27,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 
 from api.analytics_shared import require_source_git_root
+from api.code_intelligence_analysis import router as analysis_router
+from api.code_intelligence_analysis_store import save_analysis
 from api.code_intelligence_paths import validate_path_exists, validate_path_is_directory
 from api.codebase_analytics.endpoints.shared import require_source_access
 from api.codebase_analytics.task_routes import add_clear_stuck_route
@@ -662,7 +666,7 @@ async def analyze_code_anti_patterns(
     """
     # Inline code analysis (frontend sends {code, language, filename})
     if request.code is not None:
-        return _analyze_inline_code(request)
+        return await _analyze_and_record_inline(request)
 
     # Directory-based analysis (original behavior)
     if not request.path:
@@ -692,6 +696,13 @@ async def analyze_code_anti_patterns(
     except Exception as e:
         logger.error("Analysis failed: %s", e)
         raise_internal_error("Analysis failed")
+
+
+async def _analyze_and_record_inline(request: CodeIntelAnalysisRequest) -> JSONResponse:
+    """Analyze the snippet, then keep the result in the analysis store (#18748)."""
+    response = _analyze_inline_code(request)
+    await save_analysis(json.loads(response.body), request.code)
+    return response
 
 
 def _analyze_inline_code(request: CodeIntelAnalysisRequest) -> JSONResponse:
@@ -737,7 +748,7 @@ def _analyze_inline_code(request: CodeIntelAnalysisRequest) -> JSONResponse:
     return JSONResponse(
         status_code=200,
         content={
-            "id": f"inline-{datetime.now(tz=timezone.utc).strftime('%Y%m%d%H%M%S')}",
+            "id": f"inline-{datetime.now(tz=timezone.utc).strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:8]}",
             "code": code[:500],
             "language": language,
             "filename": request.filename or "inline",
@@ -2111,3 +2122,6 @@ async def get_redis_findings(
         "message": "Redis optimization findings analysis not yet implemented as a GET endpoint. "
         "Use POST /api/code-intelligence/redis/analyze with a path parameter.",
     }
+
+
+router.include_router(analysis_router)  # #18748: history, analysis/{id}, trends, compare

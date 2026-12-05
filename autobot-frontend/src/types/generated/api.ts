@@ -40795,6 +40795,81 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/code-intelligence/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Analysis History
+         * @description Newest-first stored analyses.
+         */
+        get: operations["get_analysis_history_api_code_intelligence_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/code-intelligence/analysis/{analysis_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Stored Analysis */
+        get: operations["get_stored_analysis_api_code_intelligence_analysis__analysis_id__get"];
+        put?: never;
+        post?: never;
+        /** Delete Stored Analysis */
+        delete: operations["delete_stored_analysis_api_code_intelligence_analysis__analysis_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/code-intelligence/trends": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Analysis Trends
+         * @description Per-day mean quality and maintainability, and issue totals, over the last *days* days.
+         */
+        get: operations["get_analysis_trends_api_code_intelligence_trends_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/code-intelligence/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Compare Analyses */
+        post: operations["compare_analyses_api_code_intelligence_compare_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/code-intelligence/merge-conflicts/analyze": {
         parameters: {
             query?: never;
@@ -59563,6 +59638,22 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** AnalysisDeleteResponse */
+        AnalysisDeleteResponse: {
+            /** Status */
+            status: string;
+            /** Id */
+            id: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** AnalysisHistoryResponse */
+        AnalysisHistoryResponse: {
+            /** Analyses */
+            analyses: components["schemas"]["CodeAnalysisRecord"][];
+        } & {
+            [key: string]: unknown;
+        };
         /**
          * AnalysisResponse
          * @description Response model for anti-pattern analysis.
@@ -59577,6 +59668,26 @@ export interface components {
             }[];
             /** Recommendations */
             recommendations: string[];
+        } & {
+            [key: string]: unknown;
+        };
+        /** AnalysisTrendPoint */
+        AnalysisTrendPoint: {
+            /** Date */
+            date: string;
+            /** Quality Score */
+            quality_score: number;
+            /** Health Score */
+            health_score: number;
+            /** Issues Count */
+            issues_count: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** AnalysisTrendsResponse */
+        AnalysisTrendsResponse: {
+            /** Trends */
+            trends: components["schemas"]["AnalysisTrendPoint"][];
         } & {
             [key: string]: unknown;
         };
@@ -62698,10 +62809,7 @@ export interface components {
         };
         /** Body_agent_upload_attachment_api_llc_agent_attachments_post */
         Body_agent_upload_attachment_api_llc_agent_attachments_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
         } & {
             [key: string]: unknown;
@@ -62767,7 +62875,6 @@ export interface components {
         Body_install_plugin_zip_api_plugins_install_upload_post: {
             /**
              * File
-             * Format: binary
              * @description Plugin ZIP archive
              */
             file: string;
@@ -62776,20 +62883,14 @@ export interface components {
         };
         /** Body_install_theme_api_themes_post */
         Body_install_theme_api_themes_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
         } & {
             [key: string]: unknown;
         };
         /** Body_process_audio_api_multimodal_process_audio_post */
         Body_process_audio_api_multimodal_process_audio_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
             /**
              * Intent
@@ -62801,10 +62902,7 @@ export interface components {
         };
         /** Body_process_image_api_multimodal_process_image_post */
         Body_process_image_api_multimodal_process_image_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
             /**
              * Intent
@@ -62878,20 +62976,14 @@ export interface components {
         };
         /** Body_upload_attachment_api_llc_work_items__work_item_id__attachments_post */
         Body_upload_attachment_api_llc_work_items__work_item_id__attachments_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
         } & {
             [key: string]: unknown;
         };
         /** Body_upload_conversation_file_api_conversation_files_conversation__session_id__upload_post */
         Body_upload_conversation_file_api_conversation_files_conversation__session_id__upload_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
             /** Description */
             description?: string | null;
@@ -62900,10 +62992,7 @@ export interface components {
         };
         /** Body_upload_file_api_files_upload_post */
         Body_upload_file_api_files_upload_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
             /**
              * Path
@@ -62920,10 +63009,7 @@ export interface components {
         };
         /** Body_upload_file_to_chat_api_chat_knowledge_files_upload__chat_id__post */
         Body_upload_file_to_chat_api_chat_knowledge_files_upload__chat_id__post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
             /**
              * Association Type
@@ -62935,10 +63021,7 @@ export interface components {
         };
         /** Body_upload_recording_api_transcriber_projects__project_id__recordings_post */
         Body_upload_recording_api_transcriber_projects__project_id__recordings_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
         } & {
             [key: string]: unknown;
@@ -62947,10 +63030,7 @@ export interface components {
         Body_voice_clone_api_api_voice_clone_voice_post: {
             /** Text */
             text: string;
-            /**
-             * Reference Audio
-             * Format: binary
-             */
+            /** Reference Audio */
             reference_audio: string;
         } & {
             [key: string]: unknown;
@@ -62959,10 +63039,7 @@ export interface components {
         Body_voice_create_api_api_voice_voices_create_post: {
             /** Name */
             name: string;
-            /**
-             * Audio
-             * Format: binary
-             */
+            /** Audio */
             audio: string;
         } & {
             [key: string]: unknown;
@@ -63018,10 +63095,7 @@ export interface components {
         };
         /** Body_voice_transcribe_api_api_voice_transcribe_post */
         Body_voice_transcribe_api_api_voice_transcribe_post: {
-            /**
-             * Audio
-             * Format: binary
-             */
+            /** Audio */
             audio: string;
             /**
              * Language
@@ -66448,6 +66522,50 @@ export interface components {
          */
         CodeActionKind: "quickfix" | "refactor" | "refactor.extract" | "refactor.inline" | "refactor.rewrite" | "source" | "source.organizeImports" | "source.fixAll";
         /**
+         * CodeAnalysisRecord
+         * @description One stored analysis; the frontend ``CodeAnalysisResult``.
+         */
+        CodeAnalysisRecord: {
+            /** Id */
+            id: string;
+            /**
+             * Code
+             * @default
+             */
+            code: string;
+            /**
+             * Language
+             * @default python
+             */
+            language: string;
+            /** Filename */
+            filename?: string | null;
+            /** Metrics */
+            metrics?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Quality Score
+             * @default 0
+             */
+            quality_score: number;
+            /** Issues */
+            issues?: {
+                [key: string]: unknown;
+            }[];
+            /** Suggestions */
+            suggestions?: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Timestamp
+             * @default
+             */
+            timestamp: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
          * CodeAnalysisRequest
          * @description Code analysis request model
          */
@@ -68028,20 +68146,28 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * CompareRequest
-         * @description Request body for /api/chat/compare multi-model comparison.
-         */
-        CompareRequest: {
-            /** Prompt */
-            prompt: string;
-            /**
-             * Models
-             * @description List of 'provider/model' strings, e.g. ['ollama/llama3', 'openai/gpt-4o']
-             */
-            models: string[];
-            /** Context */
-            context?: string | null;
+        /** CompareDifferences */
+        CompareDifferences: {
+            /** Added Lines */
+            added_lines: number;
+            /** Removed Lines */
+            removed_lines: number;
+            /** Modified Lines */
+            modified_lines: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** CompareResponse */
+        CompareResponse: {
+            /** File1 */
+            file1: string;
+            /** File2 */
+            file2: string;
+            /** Similarity Percent */
+            similarity_percent: number;
+            differences: components["schemas"]["CompareDifferences"];
+            /** Quality Change */
+            quality_change: number;
         } & {
             [key: string]: unknown;
         };
@@ -110316,6 +110442,35 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /**
+         * CompareRequest
+         * @description Filenames, as ``compareCode`` sends them; each resolves to its newest stored analysis.
+         */
+        api__code_intelligence_analysis__CompareRequest: {
+            /** File1 */
+            file1: string;
+            /** File2 */
+            file2: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * CompareRequest
+         * @description Request body for /api/chat/compare multi-model comparison.
+         */
+        api__schemas_chat__CompareRequest: {
+            /** Prompt */
+            prompt: string;
+            /**
+             * Models
+             * @description List of 'provider/model' strings, e.g. ['ollama/llama3', 'openai/gpt-4o']
+             */
+            models: string[];
+            /** Context */
+            context?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
     };
     responses: never;
     parameters: never;
@@ -113148,7 +113303,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CompareRequest"];
+                "application/json": components["schemas"]["api__schemas_chat__CompareRequest"];
             };
         };
         responses: {
@@ -164477,6 +164632,163 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FindingsPlaceholderResponse"];
+                };
+            };
+        };
+    };
+    get_analysis_history_api_code_intelligence_history_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisHistoryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_stored_analysis_api_code_intelligence_analysis__analysis_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                analysis_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeAnalysisRecord"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_stored_analysis_api_code_intelligence_analysis__analysis_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                analysis_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisDeleteResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_analysis_trends_api_code_intelligence_trends_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisTrendsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compare_analyses_api_code_intelligence_compare_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["api__code_intelligence_analysis__CompareRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompareResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
