@@ -200,3 +200,15 @@ def test_no_ceiling_rose_against_the_base(hook):
         f"ceilings raised or added against the base (base, now): {rose}. Split the file instead "
         "of raising its ceiling; raises are refused, against the base and the last green main."
     )
+
+
+def test_checker_verdicts_on_a_fixture_table_shell(hook, monkeypatch):
+    """#22550: the shared core gives this checker the ratchet verdicts it always had."""
+    monkeypatch.setitem(hook.KNOWN_LARGE, "zz_fixture/old.sh", 700)
+    assert "over its recorded ceiling of 700" in hook.verdict("zz_fixture/old.sh", 701)  # grandfathered file that grew
+    assert hook.verdict("zz_fixture/old.sh", 700) is None  # at the ceiling
+    assert hook.verdict("zz_fixture/old.sh", 650) is None  # under the ceiling is not a failure
+    assert hook.verdict("zz_fixture/new.sh", hook.MAX_LINES) is None
+    assert f"{hook.MAX_LINES + 1} lines" in hook.verdict(
+        "zz_fixture/new.sh", hook.MAX_LINES + 1
+    )  # new file over the limit
