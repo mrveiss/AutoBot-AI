@@ -50,6 +50,15 @@ updates:
       opentelemetry:
         patterns:
           - "opentelemetry-*"
+      # #22726: the exact-pinned schema-shaping packages in constraints/shared.txt bump together in
+      # their own PR, which must carry the regenerated API types (run the generated-types autofix).
+      schema-types:
+        patterns:
+          - "fastapi"
+          - "pydantic"
+          - "pydantic-core"
+          - "python-multipart"
+          - "starlette"
       all-dependencies:
         patterns:
           - "*"
@@ -133,6 +142,15 @@ updates:
       opentelemetry:
         patterns:
           - "opentelemetry-*"
+      # #22726: the exact-pinned schema-shaping packages in constraints/shared.txt bump together in
+      # their own PR, which must carry the regenerated API types (run the generated-types autofix).
+      schema-types:
+        patterns:
+          - "fastapi"
+          - "pydantic"
+          - "pydantic-core"
+          - "python-multipart"
+          - "starlette"
       all-dependencies:
         patterns:
           - "*"
@@ -157,6 +175,15 @@ updates:
       - "dependencies"
       - "backend"
     groups:
+      # #22726: the exact-pinned schema-shaping packages in constraints/shared.txt bump together in
+      # their own PR, which must carry the regenerated API types (run the generated-types autofix).
+      schema-types:
+        patterns:
+          - "fastapi"
+          - "pydantic"
+          - "pydantic-core"
+          - "python-multipart"
+          - "starlette"
       all-dependencies:
         patterns:
           - "*"
@@ -296,15 +323,6 @@ updates:
       - "dependencies"
       - "devops"
     groups:
-      # #22726: the exact-pinned schema-shaping packages in constraints/shared.txt bump together in
-      # their own PR, which must carry the regenerated API types (run the generated-types autofix).
-      schema-types:
-        patterns:
-          - "fastapi"
-          - "pydantic"
-          - "pydantic-core"
-          - "python-multipart"
-          - "starlette"
       all-dependencies:
         patterns:
           - "*"
@@ -454,6 +472,15 @@ updates:
       - "dependencies"
       - "backend"
     groups:
+      # #22726: the exact-pinned schema-shaping packages in constraints/shared.txt bump together in
+      # their own PR, which must carry the regenerated API types (run the generated-types autofix).
+      schema-types:
+        patterns:
+          - "fastapi"
+          - "pydantic"
+          - "pydantic-core"
+          - "python-multipart"
+          - "starlette"
       all-dependencies:
         patterns:
           - "*"
@@ -521,6 +548,15 @@ updates:
       - "dependencies"
       - "backend"
     groups:
+      # #22726: the exact-pinned schema-shaping packages in constraints/shared.txt bump together in
+      # their own PR, which must carry the regenerated API types (run the generated-types autofix).
+      schema-types:
+        patterns:
+          - "fastapi"
+          - "pydantic"
+          - "pydantic-core"
+          - "python-multipart"
+          - "starlette"
       all-dependencies:
         patterns:
           - "*"
@@ -577,6 +613,15 @@ updates:
       - "dependencies"
       - "backend"
     groups:
+      # #22726: the exact-pinned schema-shaping packages in constraints/shared.txt bump together in
+      # their own PR, which must carry the regenerated API types (run the generated-types autofix).
+      schema-types:
+        patterns:
+          - "fastapi"
+          - "pydantic"
+          - "pydantic-core"
+          - "python-multipart"
+          - "starlette"
       all-dependencies:
         patterns:
           - "*"
@@ -638,6 +683,15 @@ updates:
       - "dependencies"
       - "backend"
     groups:
+      # #22726: the exact-pinned schema-shaping packages in constraints/shared.txt bump together in
+      # their own PR, which must carry the regenerated API types (run the generated-types autofix).
+      schema-types:
+        patterns:
+          - "fastapi"
+          - "pydantic"
+          - "pydantic-core"
+          - "python-multipart"
+          - "starlette"
       all-dependencies:
         patterns:
           - "*"
@@ -715,6 +769,15 @@ updates:
       - "dependencies"
       - "backend"
     groups:
+      # #22726: the exact-pinned schema-shaping packages in constraints/shared.txt bump together in
+      # their own PR, which must carry the regenerated API types (run the generated-types autofix).
+      schema-types:
+        patterns:
+          - "fastapi"
+          - "pydantic"
+          - "pydantic-core"
+          - "python-multipart"
+          - "starlette"
       all-dependencies:
         patterns:
           - "*"
@@ -973,6 +1036,15 @@ updates:
       - dependency-name: "numpy"
         update-types: ["version-update:semver-major"]
     groups:
+      # #22726: the exact-pinned schema-shaping packages in constraints/shared.txt bump together in
+      # their own PR, which must carry the regenerated API types (run the generated-types autofix).
+      schema-types:
+        patterns:
+          - "fastapi"
+          - "pydantic"
+          - "pydantic-core"
+          - "python-multipart"
+          - "starlette"
       all-dependencies:
         patterns:
           - "*"
@@ -996,6 +1068,15 @@ updates:
       opentelemetry:
         patterns:
           - "opentelemetry-*"
+      # #22726: the exact-pinned schema-shaping packages in constraints/shared.txt bump together in
+      # their own PR, which must carry the regenerated API types (run the generated-types autofix).
+      schema-types:
+        patterns:
+          - "fastapi"
+          - "pydantic"
+          - "pydantic-core"
+          - "python-multipart"
+          - "starlette"
       all-dependencies:
         patterns:
           - "*"
