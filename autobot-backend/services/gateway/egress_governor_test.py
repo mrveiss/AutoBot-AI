@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from services.gateway.egress_governor import EgressGovernor, EgressVerdict
+from services.gateway.egress_governor import EgressGovernor, EgressVerdict, mask_email
 from services.gateway.ingest_governor import IngestVerdict
 from services.gateway.types import GovernanceVerdict
 
@@ -150,3 +150,27 @@ class TestVerdictShape:
         verdict = IngestVerdict(allowed=False, reason="duplicate", rule="duplicate")
         assert verdict.rule == "duplicate"
         assert verdict.safe_reason == "duplicate"  # defaults to reason, same as EgressVerdict
+
+
+class TestMaskEmail:
+    """#21867: mask_email parses via email.utils.getaddresses."""
+
+    def test_bare_address_masks_local_part(self):
+        assert mask_email("alice@example.com") == "a***@example.com"
+
+    def test_named_address_masks_only_the_address(self):
+        assert mask_email("Alice <alice@example.com>") == "a***@example.com"
+
+    def test_list_masks_first_and_counts_the_rest(self):
+        assert mask_email("a@x.com, b@y.com, c@z.com") == "a***@x.com+2"
+
+    @pytest.mark.parametrize("value", ["", None, "no address here", "<>"])
+    def test_no_address_is_none_marker(self, value):
+        assert mask_email(value) == "<none>"
+
+    def test_empty_local_part_is_fully_masked(self):
+        assert mask_email("@example.com") == "***@example.com"
+
+    @pytest.mark.parametrize("value", ["@@", "<<a@b", 'x"y@', "a@b,,;,c"])
+    def test_malformed_input_does_not_raise(self, value):
+        assert isinstance(mask_email(value), str)
