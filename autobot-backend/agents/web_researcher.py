@@ -262,7 +262,6 @@ class WebResearcher:
         # the retired local RateLimiter's per-instance semantics exactly.
         self._rl_key = f"researcher:{id(self)}"
         self.rate_limiter = _SharedRateLimiter(scope_prefix="web_researcher")
-
         # Cache (TTL-based)
         self._cache: Dict[str, Dict[str, Any]] = {}
         self._cache_ttl = self.config.get("cache_ttl", 3600)
@@ -277,7 +276,8 @@ class WebResearcher:
         self.enabled = self.config.get("enabled", False)
         self.timeout_seconds = self.config.get("timeout_seconds", 30)
         self.max_results_default = self.config.get("max_results", 5)
-        self._rl_max_requests = self.config.get("rate_limit_requests", 5)
+        rl = self.config.get("rate_limit_requests", 5)  # non-numeric falls back to the default
+        self._rl_max_requests = max(1, int(rl)) if str(rl).lstrip("-").isdigit() else 5
         self._rl_window_seconds = self.config.get("rate_limit_window", 60)
 
     # -------------------------------------------------------------------

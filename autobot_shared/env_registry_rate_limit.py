@@ -42,3 +42,30 @@ register_env_var(
         component="rate_limit",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VIRUSTOTAL_DAILY_QUOTA",
+        type=int,
+        default=500,
+        description=(
+            "VirusTotal public-API requests allowed per UTC day (#22614). Once spent, the "
+            "threat-intel client returns a quota-exhausted result without calling out and the "
+            "status endpoint reports it. Raise it for a premium key."
+        ),
+        component="rate_limit",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VIRUSTOTAL_MONTHLY_QUOTA",
+        type=int,
+        default=15500,
+        description=(
+            "VirusTotal public-API requests allowed per UTC month (#22614). Same exhaustion "
+            "behaviour as the daily quota. Raise it for a premium key."
+        ),
+        component="rate_limit",
+    )
+)

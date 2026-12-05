@@ -46,7 +46,7 @@ from api.schemas_system import (
     SecretTypesData,
     SecretUpdateRequest,
 )
-from api.secrets_audit import audit_secret_op, remember_actor
+from api.secrets_audit import audit_secret_op, remember_actor, secret_name_of
 from api.secrets_delete_outcome import checked_secret_name, error_for, record_delete_failure
 from api.secrets_failure_log import describe_failure
 from api.secrets_ownership import stamp_owner
@@ -940,7 +940,9 @@ async def update_secret(
     rotating = bool(request.value or request.credentials)
     try:
         if rotating:  # #20557: no credential is replaced without its record
-            await audit_secret_op("UPDATE", secret_id, http_request, "attempted", required=True, phase="before_write")
+            await audit_secret_op(
+                "UPDATE", secret_id, http_request, "attempted", phase="before_write", name=request.name or ""
+            )
         secret = await asyncio.to_thread(secrets_manager.update_secret, secret_id, request, chat_id=chat_id)
         if secret:
             # One serialization for the cache, the file and every response (#19476)
@@ -959,8 +961,7 @@ async def update_secret(
         else:
             await audit_secret_op("UPDATE", secret_id, http_request, "failed", reason="not_found")
             raise HTTPException(status_code=404, detail=REFUSAL_TEXT[404])
-
-        await audit_secret_op("UPDATE", secret_id, http_request, phase="completed")  # #20557: the outcome
+        await audit_secret_op("UPDATE", secret_id, http_request, phase="completed", name=secret_name_of(secret_data))
         return JSONResponse(
             status_code=200,
             content={
@@ -972,8 +973,7 @@ async def update_secret(
     except PermissionError:
         await audit_secret_op("UPDATE", secret_id, http_request, "denied", reason="permission_denied")
         raise HTTPException(status_code=403, detail=REFUSAL_TEXT[403])
-    except ValueError as e:
-        # #16428: rotate()'s merged-bundle validation failure: a bad request.
+    except ValueError as e:  # #16428: rotate()'s merged-bundle validation failure: a bad request
         await audit_secret_op("UPDATE", secret_id, http_request, "failed", reason=type(e).__name__)
         raise HTTPException(status_code=400, detail=REFUSAL_TEXT[400])
     except HTTPException:
