@@ -565,3 +565,7 @@ autobot-slm-backend/ansible/tests/inventory/group_vars/
 
 # Per-session handoff notes (docs/developer/SESSION_END.md); never committed (#21676)
 .notes/
+
+# Per-test split durations: measurement output, saved to and restored from the Actions cache (#22743)
+/.test_durations
+/.test_durations_slm

@@ -331,10 +331,4 @@ GLOB_RUN_BY_A_DEDICATED_WORKFLOW: dict[str, tuple[set[str], str, str]] = {
         "the dispatch contract guard reads only the satellite filter files; actionlint.yml fires on them, "
         "and covering `.github/filters/**` in the python filter would run the twelve-shard suite on each edit (#20825)",
     ),
-    "scripts/*.sh": (
-        {"repo_tests/test_pr_issue_validation_14241.py"},
-        ".github/workflows/actionlint.yml",
-        "the guard reads only shell scripts and repo_tests imports; actionlint.yml is widened to "
-        "fire on scripts, rather than running the twelve-shard suite on each script edit (#22195)",
-    ),
 }

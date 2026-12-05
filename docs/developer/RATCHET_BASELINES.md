@@ -388,6 +388,14 @@ already-findings file produces no diff.
    > tmp && mv tmp .secrets.baseline`, then commit. Re-run this every time
    after step 1, since step 1 re-adds the field to every entry, not only the
    new ones.
+   Then run `python3 pipeline-scripts/normalize_secrets_baseline.py` (#22758):
+   detect-secrets stamps every rewrite with `generated_at`, so two PRs that each
+   touch the baseline conflict on that one line even when their entries do not
+   overlap. The script removes the stamp and keeps files and entries sorted (by
+   hashed secret, then type), so a rewrite produces a minimal diff. The same
+   script runs as the `normalize-secrets-baseline` pre-commit hook right after
+   `detect-secrets`, and `repo_tests/secrets_baseline_is_normalized_22758_test.py`
+   fails when the stamp is back or the entries are unsorted.
 
 **Traced, not run — what happens if `audit` is run directly on the committed,
 already-stripped baseline, with no prior scan.** Every entry in the committed
