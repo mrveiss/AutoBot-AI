@@ -323,7 +323,6 @@ async def get_batch_job(
     redis_client = _redis_or_503()
 
     job_key, job_data = _load_owned_job(redis_client, job_id, current_user)
-
     return _deserialize_job(decode_redis_value(job_data))
 
 
@@ -423,7 +422,9 @@ async def cancel_batch_job(job_id: str, current_user: dict = Depends(get_current
     """Mark a job cancelled and stop further processing; the job and its logs are kept (#18751)."""
     redis_client = _redis_or_503()
     _, job_data = _load_owned_job(redis_client, job_id, current_user)
-    return cancel_job(redis_client, _deserialize_job(decode_redis_value(job_data)))
+    job = cancel_job(redis_client, _deserialize_job(decode_redis_value(job_data)))
+    _owned(redis_client, job, ownership.JOBS, "Job", job_id, current_user)  # None: record deleted mid-cancel -> 404
+    return job
 
 
 @router.get("/{job_id}/logs", response_model=List[BatchLogEntry])

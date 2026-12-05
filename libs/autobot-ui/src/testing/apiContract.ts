@@ -47,7 +47,7 @@ export interface ContractInput {
   apiTs: Record<TableName, string>
   routing: TableRouting
   frozen: FrozenEntry[]
-  /** The committed number of UNRESOLVED call sites: the count may fall, never rise. */
+  /** The committed number of UNRESOLVED call sites: an exact match, so a count that falls must be re-committed too. */
   unresolvedCount: number
   /** The `gen:types` directory per table, named in the stale-api.ts message. */
   genTypesDir: Record<TableName, string>

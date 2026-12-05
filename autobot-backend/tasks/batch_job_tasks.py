@@ -50,6 +50,7 @@ from celery_app import celery_app
 from services.batch_job_store import (
     NOT_CANCELLED_STATUSES,
     SCHEDULES_ALL_KEY,
+    Transition,
     deserialize_job,
     deserialize_schedule,
     get_job_key,
@@ -106,29 +107,39 @@ def _load_job(redis_client, job_id: str):
     return deserialize_job(job_data), None
 
 
-def _start_job(redis_client, job: BatchJob) -> bool:
-    """Transition to running unless cancelled (atomic, #18751); False means the job was not started."""
+# What run_batch_job returns when a transition did not apply (#18751).
+_NOT_APPLIED_RESULT = {Transition.REFUSED: {"status": "cancelled"}, Transition.MISSING: {"status": "job_deleted"}}
+
+
+def _start_job(redis_client, job: BatchJob) -> Transition:
+    """Transition to running unless cancelled (atomic, #18751); anything but APPLIED means not started."""
     started_at = datetime.now(tz=timezone.utc)
-    if not transition_job(redis_client, job, BatchJobStatus.running, NOT_CANCELLED_STATUSES, started_at=started_at):
+    outcome = transition_job(redis_client, job, BatchJobStatus.running, NOT_CANCELLED_STATUSES, started_at=started_at)
+    if outcome is Transition.MISSING:
+        logger.warning("run_batch_job(%s): record deleted, not started", job.job_id)
+        return outcome
+    if outcome is Transition.REFUSED:
         logger.info("run_batch_job(%s): cancelled, not started", job.job_id)
-        return False
+        return outcome
     _append_log(redis_client, job.job_id, "info", f"Job {job.job_id} started (job_type={job.job_type.value})")
     logger.info("run_batch_job(%s): started (job_type=%s)", job.job_id, job.job_type.value)
-    return True
+    return outcome
 
 
-def _finish_job(redis_client, job: BatchJob, status: BatchJobStatus, level: str, message: str, **fields) -> bool:
+def _finish_job(redis_client, job: BatchJob, status: BatchJobStatus, level: str, message: str, **fields) -> Transition:
     """Write a terminal state unless the job was cancelled; the one guard for every terminal write (#18751).
 
-    Atomic: returns False (and writes nothing) when the stored record is ``cancelled``.
+    Atomic: writes nothing and returns REFUSED when the stored record is ``cancelled``, MISSING when deleted.
     """
     completed_at = datetime.now(tz=timezone.utc)
-    if not transition_job(redis_client, job, status, NOT_CANCELLED_STATUSES, completed_at=completed_at, **fields):
-        logger.info("run_batch_job(%s): cancelled while running, %s discarded", job.job_id, status.value)
-        return False
+    outcome = transition_job(redis_client, job, status, NOT_CANCELLED_STATUSES, completed_at=completed_at, **fields)
+    if outcome is not Transition.APPLIED:
+        reason = "record deleted" if outcome is Transition.MISSING else "cancelled while running"
+        logger.info("run_batch_job(%s): %s, %s discarded", job.job_id, reason, status.value)
+        return outcome
     _append_log(redis_client, job.job_id, level, message)
     logger.info("run_batch_job(%s): %s", job.job_id, status.value)
-    return True
+    return outcome
 
 
 @celery_app.task(bind=True, name="tasks.run_batch_job")
@@ -146,19 +157,22 @@ def run_batch_job(self, job_id: str) -> dict:
     job, error = _load_job(redis_client, job_id)
     if error:
         return error
-    if not _start_job(redis_client, job):  # #18751: a cancelled job is never started
-        return {"status": "cancelled"}
+    outcome = _start_job(redis_client, job)  # #18751: a cancelled job is never started
+    if outcome is not Transition.APPLIED:
+        return _NOT_APPLIED_RESULT[outcome]
     try:
         result = _execute_batch_job(job)
     except Exception as exc:
         logger.error("run_batch_job(%s): failed: %s", job_id, exc, exc_info=True)
-        if not _finish_job(redis_client, job, BatchJobStatus.failed, "error", f"Job {job_id} failed: {exc}",
-                           error_message=str(exc)):
-            return {"status": "cancelled"}
+        outcome = _finish_job(redis_client, job, BatchJobStatus.failed, "error", f"Job {job_id} failed: {exc}",
+                              error_message=str(exc))
+        if outcome is not Transition.APPLIED:
+            return _NOT_APPLIED_RESULT[outcome]
         return {"status": "failed", "error": str(exc)}
-    if not _finish_job(redis_client, job, BatchJobStatus.completed, "info", f"Job {job_id} completed",
-                       progress=100, result=result):
-        return {"status": "cancelled"}
+    outcome = _finish_job(redis_client, job, BatchJobStatus.completed, "info", f"Job {job_id} completed",
+                          progress=100, result=result)
+    if outcome is not Transition.APPLIED:
+        return _NOT_APPLIED_RESULT[outcome]
     return {"status": "completed", "result": result}
 
 

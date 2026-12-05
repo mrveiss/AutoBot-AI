@@ -5,6 +5,7 @@
 """#18751: POST /api/batch-jobs/{job_id}/cancel is non-destructive and stops further processing."""
 
 import json
+from datetime import datetime, timezone
 
 import pytest
 from fastapi import HTTPException
@@ -14,6 +15,7 @@ from api.batch_jobs_run_route_test import _seed_job  # noqa: E402
 from api.batch_jobs_schedules_test import _FakeRedis  # noqa: E402
 from api.schemas_workflows import BatchJobStatus  # noqa: E402
 from redis.exceptions import WatchError  # noqa: E402
+from services.batch_job_store import Transition  # noqa: E402
 from testkit.fake_redis_pipeline import FakePipeline  # noqa: E402
 
 _USER = {"user_id": "test"}
@@ -185,7 +187,7 @@ def test_finish_loses_to_a_cancel_landing_inside_the_write_window():
     _seed_job(redis, job_id="job-1", status=BatchJobStatus.running)
     stale = _stored_job(redis)
 
-    assert bjt._finish_job(redis, stale, BatchJobStatus.completed, "info", "done", progress=100) is False
+    assert bjt._finish_job(redis, stale, BatchJobStatus.completed, "info", "done", progress=100) is Transition.REFUSED
 
     assert redis.raced and _stored_job(redis).status == BatchJobStatus.cancelled
     assert redis.lrange(_bj._get_logs_key("job-1"), 0, -1) == []  # no completion logged
@@ -242,3 +244,69 @@ async def test_run_route_409_for_a_cancelled_job(monkeypatch):
         await _bj.run_batch_job_now("job-1", current_user=_USER)
 
     assert exc_info.value.status_code == 409
+
+
+def test_cancel_racing_a_start_keeps_started_at():
+    """The write is built from the record read inside the WATCH, not the caller's stale copy."""
+    redis = _LogRedis()
+    _seed_job(redis, job_id="job-1", status=BatchJobStatus.running)
+    stale = _stored_job(redis)  # the cancel loaded the job before it started: started_at is None
+    assert stale.started_at is None
+    started = stale.model_copy(update={"started_at": datetime.now(tz=timezone.utc)})
+    redis.set(_bj._get_job_key("job-1"), started.model_dump_json())  # the executor's start lands first
+
+    result = _bj.cancel_job(redis, stale)
+
+    assert result.status == BatchJobStatus.cancelled
+    assert _stored_job(redis).started_at == started.started_at  # not overwritten with the stale None
+
+
+def test_cancel_returns_none_for_a_record_deleted_before_it():
+    redis = _LogRedis()
+    _seed_job(redis, job_id="job-1", status=BatchJobStatus.running)
+    stale = _stored_job(redis)
+    redis.delete(_bj._get_job_key("job-1"))
+
+    assert _bj.cancel_job(redis, stale) is None
+    assert redis.lrange(_bj._get_logs_key("job-1"), 0, -1) == []  # no cancel logged
+
+
+@pytest.mark.asyncio
+async def test_cancel_route_404_for_a_record_deleted_mid_cancel(monkeypatch):
+    redis = _LogRedis()
+    _seed_job(redis, job_id="job-1", status=BatchJobStatus.running)
+    monkeypatch.setattr(_bj, "get_redis_client", lambda database: redis)
+    monkeypatch.setattr(_bj, "cancel_job", lambda client, job: None)
+
+    with pytest.raises(HTTPException) as exc:
+        await _bj.cancel_batch_job("job-1", current_user=_USER)
+
+    assert exc.value.status_code == 404
+
+
+def test_executor_reports_a_record_deleted_mid_run_not_cancelled(monkeypatch):
+    import tasks.batch_job_tasks as bjt
+
+    redis = _LogRedis()
+    _seed_job(redis, job_id="job-1", status=BatchJobStatus.pending)
+    monkeypatch.setattr(bjt, "get_redis_client", lambda database: redis)
+
+    def _delete_during_run(job):
+        redis.delete(_bj._get_job_key("job-1"))
+        return {"done": True}
+
+    monkeypatch.setattr(bjt, "_execute_batch_job", _delete_during_run)
+
+    assert bjt.run_batch_job.run("job-1") == {"status": "job_deleted"}
+    assert redis.lrange(_bj._get_logs_key("job-1"), 0, -1)[-1].find("completed") == -1  # no completion logged
+
+
+def test_start_reports_a_record_deleted_before_it():
+    import tasks.batch_job_tasks as bjt
+
+    redis = _LogRedis()
+    job = _seed_job(redis, job_id="job-1", status=BatchJobStatus.pending)
+    redis.delete(_bj._get_job_key("job-1"))
+
+    assert bjt._start_job(redis, job) is Transition.MISSING
+    assert job.status == BatchJobStatus.pending  # untouched
