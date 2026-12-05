@@ -28,7 +28,7 @@ A table that moved path is read from its first path present at each base, so a r
 the old path after the new one (``base_table(root, ("new.py", "old.py"), NAME)``).
 
 The size ratchets use it as a TIGHT gate, not only a tripwire (#19673): ``growth_over_base`` requires
-``lines(F@HEAD) <= min(KNOWN_LARGE[F], lines(F@base))``, with the base being the real merge base
+``lines(F@HEAD) <= max(MAX_LINES, min(KNOWN_LARGE[F], lines(F@base)))``, with the base being the real merge base
 above. A shrinking PR therefore never edits the shared ceiling table; a ceiling above the measured
 size is harmless, and each checker's ``--repin-ceilings`` is an optional manual tidy.
 

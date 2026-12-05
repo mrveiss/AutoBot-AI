@@ -15,7 +15,7 @@ These tests pin the ratchet in **both** directions, because only one of them is
 obvious:
 
 * the list may not gain an entry, and no ceiling may be raised (the obvious one),
-* a file may not grow past ``min(ceiling, its length at the merge base)`` (#19673), so a shrink
+* a file may not grow past ``max(MAX_LINES, min(ceiling, its length at the merge base))`` (#19673), so a shrink
   needs no edit to the shared table and the lines it cut cannot be spent back,
 * an entry whose file has dropped to the limit is *removed*, by the post-merge bot (#22748), not by
   the PR that shrank it: the hook passes it and the base gate still bounds the file, so the stale

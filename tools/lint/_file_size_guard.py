@@ -184,7 +184,7 @@ class FileSizeGuard:
 
     def grandfathered_verdict(self, rel: str, line_count: int, ceiling: int) -> str | None:
         """Violation message for a KNOWN_LARGE file, or None when it is at or under its ceiling."""
-        if line_count > ceiling:
+        if line_count > max(ceiling, self._get("MAX_LINES")):
             return (
                 f"{rel}: {line_count} lines, over its recorded ceiling of {ceiling}. "
                 "A grandfathered file may not grow — the exemption freezes the size "
@@ -192,8 +192,9 @@ class FileSizeGuard:
             )
         # Under the ceiling is NOT a failure (#19673), and neither is a file that shrank to the limit
         # or below (#22748): a shrinking PR must not edit this shared table. What stops the lines just
-        # cut from being spent again is the merge-base gate in the ratchet tests (head <= min(ceiling,
-        # the file at the base)); the post-merge bot (`repin-size-ceilings.yml`) lowers the entry or
+        # cut from being spent again is the merge-base gate in the ratchet tests
+        # (head <= max(MAX_LINES, min(ceiling, the file at the base))); the post-merge bot
+        # (`repin-size-ceilings.yml`) lowers the entry or
         # drops it once the file is compliant.
         return None
 

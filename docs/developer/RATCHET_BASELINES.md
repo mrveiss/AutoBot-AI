@@ -584,8 +584,8 @@ requires `now <= base`; it keeps no recorded number at all.
 - **Manual use:** `python scripts/check_python_file_size.py --repin-ceilings` (likewise the shell
   and frontend checkers) is the same command the bot runs: it rewrites the integers of existing
   entries downward and deletes entries at or under 600; it reports an entry it cannot rewrite, and
-  keeps line endings. An entry whose file was deleted or moved still fails the audit until it is
-  removed by hand.
+  keeps line endings. An entry whose file was deleted or moved is informational only (#22759): the
+  base gate skips it and the bot drops it on its next run.
 - **Fail closed:** an unreadable base raises `BaseUnavailable`; it never reads as "nothing grew".
 
 ## Local date and time formatters (#19905)

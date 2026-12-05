@@ -25,10 +25,11 @@ The ratchet turns one way only:
 * at or below MAX_LINES  -> pass (#22748); the post-merge bot drops the entry (``repin-size-ceilings.yml``)
 
 A shrink is locked in by the merge base, not by editing this table (#19673): the ratchet test
-requires ``lines(F@HEAD) <= min(ceiling, lines(F@base))``, so the lines a PR cut cannot be spent
+requires ``lines(F@HEAD) <= max(MAX_LINES, min(ceiling, lines(F@base)))``, so the lines a PR cut cannot be spent
 back. Nothing else needs to change for a file to shrink. ``--repin-ceilings`` rewrites the recorded
 ints to the files' current lengths (and drops entries at or under the limit); after every merge to
-main the ``repin-size-ceilings.yml`` bot runs it and opens one PR (#22748). Locked in rather than
+main the ``repin-size-ceilings.yml`` bot runs it; when something changed and no bot PR is open it opens
+one PR, otherwise it updates a marker comment on the open one or does nothing (#22748). Locked in rather than
 left as headroom (#14498).
 
 A file the hook cannot open is a violation too, not a skip (#14975). ``None``

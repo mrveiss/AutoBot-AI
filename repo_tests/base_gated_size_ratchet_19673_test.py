@@ -4,7 +4,7 @@
 # Author: mrveiss
 """The size ratchets are gated against the merge base, so a shrinking PR edits no shared table (#19673).
 
-Rule: ``lines(F@HEAD) <= min(KNOWN_LARGE[F], lines(F@base))``. These tests drive
+Rule: ``lines(F@HEAD) <= max(MAX_LINES, min(KNOWN_LARGE[F], lines(F@base)))``. These tests drive
 ``repo_tests._ratchet_base.growth_over_base`` over a temporary git repository, so each clause has a
 known-positive control that does not depend on the repository's current contents.
 """
@@ -106,6 +106,7 @@ def test_a_deleted_grandfathered_file_needs_no_table_edit(repo):
 def test_an_entry_added_for_a_file_new_at_the_base_is_blocked(repo):
     root, base = repo
     _write(root, "pkg/new.py", 800)
+    _git(root, "add", "pkg/new.py")  # growth_over_base skips untracked paths
     found = growth_over_base(root, {"pkg/new.py": 800}, base, max_lines=LIMIT)
     assert "not at the base" in found["pkg/new.py"]
 

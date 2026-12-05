@@ -12,11 +12,12 @@ rule has a contrast pair that does not depend on the repository's current conten
 from __future__ import annotations
 
 import importlib.util
-import os
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from autobot_shared.isolated_git import git, make_repo  # noqa: E402
 
 _CORE_PATH = Path(__file__).parent / "_file_size_guard.py"
 _spec = importlib.util.spec_from_file_location("_file_size_guard_under_test", _CORE_PATH)
@@ -118,6 +119,12 @@ def test_repin_lowers_ints_only_and_drops_compliant_entries(tmp_path):
     assert any("gone.py" in w for w in ns["logger"].warnings)
 
 
+def test_a_listed_file_at_or_under_max_lines_passes_even_with_a_lower_ceiling(tmp_path):
+    guard, _ = _guard(tmp_path, known_large={"old.py": 1})
+    assert guard.verdict("old.py", MAX) is None  # ceiling below the size, but at the limit: compliant
+    assert "over its recorded ceiling" in guard.verdict("old.py", MAX + 1)  # contrast: over both still fails
+
+
 def test_a_grandfathered_file_now_compliant_passes_and_the_bot_drops_its_entry(tmp_path):
     guard, _ = _guard(tmp_path, known_large={"old.py": 10})
     assert guard.verdict("old.py", MAX) is None  # at the limit is compliant: no table edit by the PR (#22748)
@@ -208,10 +215,9 @@ def test_repin_drops_nothing_when_the_walk_is_empty_short_or_failed(tmp_path):
 
 
 def test_untracked_among_tells_a_deleted_path_from_a_tracked_one(tmp_path):
-    env = {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
-    core.subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True, env={**os.environ, **env})
+    make_repo(tmp_path)
     _write(tmp_path, "kept.py", 1)
-    core.subprocess.run(["git", "add", "kept.py"], cwd=tmp_path, check=True, env={**os.environ, **env})
+    git(tmp_path, "add", "kept.py")
     assert core.untracked_among(tmp_path, ["kept.py", "gone.py"]) == {"gone.py"}
     assert core.untracked_among(tmp_path, []) == set()
 
