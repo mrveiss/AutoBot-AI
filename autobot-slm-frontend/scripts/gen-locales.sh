@@ -5,8 +5,9 @@
 # ansible publisher, the self-sync publisher, build-publish-slm-frontend.sh, role_registry's post_sync_cmd and CI all
 # run. Builds the ten non-English locale files (untracked) from en.json and autobot-frontend's locales:
 #   1. refresh: when a code source exists (SLM_LOCALE_CODE_SOURCE, else SLM_REPO_PATH, else <root>/code_source)
-#      every input named in locale-inputs.txt is re-copied from it on every run, overwriting, so a role sync that
-#      rsyncs only this package (role_registry's post_sync_cmd) never builds from a stale generator or stale autobot-frontend locales;
+#      every input named in locale-inputs.txt is re-copied from it on every run, overwriting, so a role sync
+#      that rsyncs only this package (role_registry's post_sync_cmd) never builds from a stale generator or stale
+#      autobot-frontend locales;
 #      with no code source the existing inputs are kept and the log says they were used unrefreshed;
 #   2. verifies every declared input (generator, locales, the autobot_shared modules it imports) is present;
 #   3. picks the interpreter: AUTOBOT_PYTHON, else the SLM backend venv's, else python3 on PATH (needs >= 3.14).
