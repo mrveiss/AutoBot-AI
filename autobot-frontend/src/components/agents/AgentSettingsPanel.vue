@@ -8,7 +8,7 @@ Provides controls for concurrency, timeouts, memory, logging, retry, and executi
 -->
 
 <script setup lang="ts">
-import { ref, reactive, onMounted, computed } from 'vue'
+import { ref, reactive, onMounted, computed, toRaw } from 'vue'
 import { BaseButton, BaseSwitch, isHttpError } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 import ApiClient from '@/utils/ApiClient'
@@ -121,7 +121,7 @@ async function saveSettings(): Promise<void> {
   saveConflict.value = false
   await wrapSaving(async () => {
   try {
-    await ApiClient.saveSettings({ agentSettings: structuredClone(settings) })
+    await ApiClient.saveSettings({ agentSettings: structuredClone(toRaw(settings)) })
     saveStatus.value = 'success'
     hasChanges.value = false
     logger.debug('Agent settings saved')

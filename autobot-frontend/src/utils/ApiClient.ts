@@ -405,7 +405,7 @@ export class ApiClient extends ApiClientBase<RequestOptions, paths> {
     try {
       // One attempt only, and no console noise — failure falls back to built-in
       // defaults that are cached for the rest of the session.
-      const response = await this.rawRequest(this.contractPath('/api/settings/'), { ...options, timeout });
+      const response = await this.rawRequest(`${getApiBase()}/settings/`, { ...options, timeout });
       if (!response.ok) throw await httpErrorFrom(response);
       this._apiSettingsCache = (await response.json()) as Record<string, unknown>;
       this._apiSettingsVersion = response.headers.get('ETag');
@@ -431,7 +431,11 @@ export class ApiClient extends ApiClientBase<RequestOptions, paths> {
    */
   async saveSettings(settings: Record<string, unknown>): Promise<Record<string, unknown>> {
     const headers = this._apiSettingsVersion ? { 'If-Match': this._apiSettingsVersion } : undefined;
-    const response = await this.rawRequest(this.contractPath('/api/settings/'), { method: 'POST', body: settings, headers });
+    const response = await this.rawRequest(`${getApiBase()}/settings/`, {
+      method: 'POST',
+      body: settings,
+      headers,
+    });
     if (!response.ok) throw await httpErrorFrom(response);
     const saved = (await response.json()) as Record<string, unknown>;
     // Keep the session cache in sync with what we just persisted.

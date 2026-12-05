@@ -35,6 +35,8 @@ from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER
 from autobot_shared.settings_version import STALE_VERSION_CODE, compute_settings_version
 from testkit.file_backed_config import FileBackedConfigManager
 
+NEW_CREDENTIAL = "new-credential"  # pragma: allowlist secret
+
 _READ_PATHS = ("/api/settings/", "/api/settings/settings", "/api/settings/backend", "/api/settings/config")
 _WRITE_PATHS = ("/api/settings/", "/api/settings/settings", "/api/settings/backend", "/api/settings/config")
 _CLEAR_CACHE_PATH = "/api/settings/clear-cache"
@@ -174,9 +176,9 @@ class TestAPlaceholderRoundTripKeepsTheStoredCredential18207:
     def test_a_changed_credential_still_replaces_the_stored_one(self, live_config):
         client = _client()
         body = client.get("/api/settings/").json()
-        body["backend"]["llm"]["cloud"]["api_key"] = "new-credential"
+        body["backend"]["llm"]["cloud"]["api_key"] = NEW_CREDENTIAL
         assert client.post("/api/settings/", json=body).status_code == 200
-        assert live_config.to_dict()["backend"]["llm"]["cloud"]["api_key"] == "new-credential"
+        assert live_config.to_dict()["backend"]["llm"]["cloud"]["api_key"] == NEW_CREDENTIAL
 
 
 class TestAStaleWriteIs409AndChangesNothing18493:
