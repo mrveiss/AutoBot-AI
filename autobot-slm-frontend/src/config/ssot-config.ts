@@ -108,7 +108,8 @@ const config: SLMConfig = {
     grafana: getEnvPositiveInt(import.meta.env, 'VITE_GRAFANA_PORT', PORTS.grafana),
     prometheus: getEnvPositiveInt(import.meta.env, 'VITE_PROMETHEUS_PORT', PORTS.prometheus),
     redis: getEnvPositiveInt(import.meta.env, 'VITE_REDIS_PORT', PORTS.redis),
-    vnc: getEnvPositiveInt(import.meta.env, 'VITE_DESKTOP_VNC_PORT', PORTS.vnc), // DORMANT: VNC replaced by screenshot panel (#1130); see #5136
+    // DORMANT: VNC replaced by screenshot panel (#1130); see #5136
+    vnc: getEnvPositiveInt(import.meta.env, 'VITE_DESKTOP_VNC_PORT', PORTS.vnc),
     ollama: getEnvPositiveInt(import.meta.env, 'VITE_OLLAMA_PORT', PORTS.ollama),
     elasticsearch: getEnvPositiveInt(import.meta.env, 'VITE_ELASTICSEARCH_PORT', 9200),
     tlsFrontend: getEnvPositiveInt(import.meta.env, 'VITE_TLS_FRONTEND_PORT', 443),

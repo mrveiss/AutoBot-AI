@@ -310,7 +310,7 @@ def test_no_ceiling_may_exceed_its_baseline(hook):
 
 
 def test_no_grandfathered_file_grows_past_the_base(hook):
-    """lines(F@HEAD) <= max(MAX_LINES, min(ceiling, base), allowance) per entry; a file new at the base is blocked (#19673)."""
+    """lines(F@HEAD) <= max(MAX_LINES, min(ceiling, base), allowance) per entry; a new file is blocked (#19673)."""
     found = growth_over_base(
         REPO_ROOT, dict(hook.KNOWN_LARGE), allowances=hook.GROWTH_ALLOWANCE, max_lines=hook.MAX_LINES
     )

@@ -319,13 +319,10 @@ def growth_over_base(
 
     names = sorted(ceilings)
     base, gone = base_line_counts(root, names, sha), untracked_among(root, names)  # gone: bot drops the entry
-    found: dict[str, str] = {}
-    for rel in (r for r in names if r not in gone):
-        cap = (allowances or {}).get(rel, (0,))[0]
-        why = _growth_verdict(rel, count_lines(root / rel), base[rel], ceilings[rel], max(max_lines, cap))
-        if why:
-            found[rel] = why
-    return found
+    cap = {rel: max(max_lines, (allowances or {}).get(rel, (0,))[0]) for rel in names}
+    live = [r for r in names if r not in gone]
+    verdicts = {r: _growth_verdict(r, count_lines(root / r), base[r], ceilings[r], cap[r]) for r in live}
+    return {rel: why for rel, why in verdicts.items() if why}
 
 
 def stale_allowances(allowances: Allowances, ceilings: dict[str, int]) -> list[str]:
