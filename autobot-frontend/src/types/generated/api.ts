@@ -62698,7 +62698,10 @@ export interface components {
         };
         /** Body_agent_upload_attachment_api_llc_agent_attachments_post */
         Body_agent_upload_attachment_api_llc_agent_attachments_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         } & {
             [key: string]: unknown;
@@ -62764,6 +62767,7 @@ export interface components {
         Body_install_plugin_zip_api_plugins_install_upload_post: {
             /**
              * File
+             * Format: binary
              * @description Plugin ZIP archive
              */
             file: string;
@@ -62772,14 +62776,20 @@ export interface components {
         };
         /** Body_install_theme_api_themes_post */
         Body_install_theme_api_themes_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         } & {
             [key: string]: unknown;
         };
         /** Body_process_audio_api_multimodal_process_audio_post */
         Body_process_audio_api_multimodal_process_audio_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /**
              * Intent
@@ -62791,7 +62801,10 @@ export interface components {
         };
         /** Body_process_image_api_multimodal_process_image_post */
         Body_process_image_api_multimodal_process_image_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /**
              * Intent
@@ -62865,14 +62878,20 @@ export interface components {
         };
         /** Body_upload_attachment_api_llc_work_items__work_item_id__attachments_post */
         Body_upload_attachment_api_llc_work_items__work_item_id__attachments_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         } & {
             [key: string]: unknown;
         };
         /** Body_upload_conversation_file_api_conversation_files_conversation__session_id__upload_post */
         Body_upload_conversation_file_api_conversation_files_conversation__session_id__upload_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /** Description */
             description?: string | null;
@@ -62881,7 +62900,10 @@ export interface components {
         };
         /** Body_upload_file_api_files_upload_post */
         Body_upload_file_api_files_upload_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /**
              * Path
@@ -62898,7 +62920,10 @@ export interface components {
         };
         /** Body_upload_file_to_chat_api_chat_knowledge_files_upload__chat_id__post */
         Body_upload_file_to_chat_api_chat_knowledge_files_upload__chat_id__post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /**
              * Association Type
@@ -62910,7 +62935,10 @@ export interface components {
         };
         /** Body_upload_recording_api_transcriber_projects__project_id__recordings_post */
         Body_upload_recording_api_transcriber_projects__project_id__recordings_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         } & {
             [key: string]: unknown;
@@ -62919,7 +62947,10 @@ export interface components {
         Body_voice_clone_api_api_voice_clone_voice_post: {
             /** Text */
             text: string;
-            /** Reference Audio */
+            /**
+             * Reference Audio
+             * Format: binary
+             */
             reference_audio: string;
         } & {
             [key: string]: unknown;
@@ -62928,7 +62959,10 @@ export interface components {
         Body_voice_create_api_api_voice_voices_create_post: {
             /** Name */
             name: string;
-            /** Audio */
+            /**
+             * Audio
+             * Format: binary
+             */
             audio: string;
         } & {
             [key: string]: unknown;
@@ -62984,7 +63018,10 @@ export interface components {
         };
         /** Body_voice_transcribe_api_api_voice_transcribe_post */
         Body_voice_transcribe_api_api_voice_transcribe_post: {
-            /** Audio */
+            /**
+             * Audio
+             * Format: binary
+             */
             audio: string;
             /**
              * Language
