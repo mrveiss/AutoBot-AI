@@ -29,7 +29,6 @@ import asyncio
 import logging
 import os
 import shutil
-import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -225,7 +224,6 @@ async def _npm_build_slm(frontend_dir: str, build_id: str) -> bool:
         f"{_BUILD_PREFIX}{build_id}",
         "--emptyOutDir",
         cwd=frontend_dir,
-        env={**os.environ, "AUTOBOT_PYTHON": sys.executable},  # the locale generator needs this venv's Python (#22744)
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
     )

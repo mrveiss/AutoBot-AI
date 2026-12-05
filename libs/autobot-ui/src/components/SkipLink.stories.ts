@@ -16,6 +16,14 @@ const meta = {
     label: { control: 'text' },
   },
   args: { target: '#main-content', label: 'Skip to main content' },
+  // Both targets are rendered so activating the link has somewhere to move focus.
+  decorators: [
+    (story) => ({
+      components: { story },
+      template:
+        '<div><story /><main id="main-content">Main content</main><nav id="nav">Navigation</nav></div>',
+    }),
+  ],
 } satisfies Meta<typeof SkipLink>
 
 export default meta

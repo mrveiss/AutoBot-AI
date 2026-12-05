@@ -1074,7 +1074,6 @@ async def resolve_drift(
     # source_dir = /opt/autobot/code_source/<component>; _rsync_component_local
     # constructs `{source_path}/{component}/` so pass the parent.
     source_root = str(Path(source_dir).parent)
-
     excludes = dict(_SLM_COMPONENTS).get(request.component, [])  # universal excludes at the rsync chokepoint (#11459)
 
     logger.info(
@@ -2967,6 +2966,20 @@ async def _mark_slm_node_up_to_date(db_service, node_id: str) -> None:
         logger.warning("SLM self-sync: could not update node status: %s", db_err)
 
 
+async def _rsync_slm_sources(repo_path: str, source_user: str, source_ip: str, ssh_key: Optional[str]) -> bool:
+    """rsync every ``_SLM_COMPONENTS`` tree, then the locale generator's inputs (#22744); no key = local."""
+    all_ok = True
+    for component, excludes in _SLM_COMPONENTS:
+        if ssh_key is None:
+            ok, msg = await _rsync_component_local(repo_path, component, excludes)
+        else:
+            ok, msg = await _rsync_component(source_user, source_ip, repo_path, component, excludes, ssh_key)
+        if not ok:
+            logger.error("SLM self-sync component %s failed: %s", component, msg)
+            all_ok = False
+    return await sync_slm_locale_inputs(repo_path, source_user, source_ip, ssh_key) and all_ok
+
+
 async def _sync_slm_from_code_source(node_id: str, job_id: str) -> None:
     """Pull SLM components from the code source node and restart services.
 
@@ -3005,18 +3018,7 @@ async def _sync_slm_from_code_source(node_id: str, job_id: str) -> None:
         logger.info("SLM self-sync: pulling from %s@%s:%s", source_user, source_ip, repo_path)
 
     # --- Phase 2: rsync components, then the locale generator's inputs (#22744) ---
-    all_ok = True
-    for component, excludes in _SLM_COMPONENTS:
-        if is_local_source:
-            ok, msg = await _rsync_component_local(repo_path, component, excludes)
-        else:
-            ok, msg = await _rsync_component(source_user, source_ip, repo_path, component, excludes, ssh_key)
-        if not ok:
-            logger.error("SLM self-sync component %s failed: %s", component, msg)
-            all_ok = False
-    all_ok &= await sync_slm_locale_inputs(repo_path, source_user, source_ip, None if is_local_source else ssh_key)
-
-    if not all_ok:
+    if not await _rsync_slm_sources(repo_path, source_user, source_ip, None if is_local_source else ssh_key):
         logger.error("SLM self-sync had failures; services NOT restarted")
         return
 

@@ -5,7 +5,9 @@
 # and the dependency install of each named package. Used by ci.yml (frontend-tests, frontend-related-specs) and
 # dispatch-preboard-guards.yml (own-specs); it used to be written inline in each. The caller checks the repository out first.
 name: Set up the frontend toolchain
-description: setup-node on .nvmrc with the npm cache, install each package's dependencies, and build autobot-slm-frontend's generated locales
+description: >-
+  setup-node on .nvmrc with the npm cache, install each package's dependencies,
+  and build autobot-slm-frontend's generated locales
 
 inputs:
   cache-dependency-path:
