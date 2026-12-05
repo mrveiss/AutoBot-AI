@@ -26,7 +26,7 @@ export interface RouteEntry {
 /** Route entries bucketed by segment count. */
 export type RouteTable = Map<number, RouteEntry[]>
 
-export type MatchResult =
+export type RouteMatchOutcome =
   | { ok: true }
   | { ok: false; reason: 'no-route' | 'wrong-method'; nearest: string; allowed: string[] }
 
@@ -93,7 +93,7 @@ function nearestRoute(table: RouteTable, call: string[]): string {
 }
 
 /** Check one call (`method` lowercase, or `any` for path-only) against a route table. */
-export function matchCall(table: RouteTable, method: string, path: string): MatchResult {
+export function matchCall(table: RouteTable, method: string, path: string): RouteMatchOutcome {
   const call = splitPath(path)
   const candidates = (table.get(call.length) ?? []).filter((entry) => segmentsMatch(call, entry.segments))
   if (candidates.length === 0) return { ok: false, reason: 'no-route', nearest: nearestRoute(table, call), allowed: [] }

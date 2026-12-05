@@ -13,8 +13,10 @@
  * out of scope here (phase 2).
  */
 
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
-import { parse } from 'vue/compiler-sfc'
 import { describe, expect, it } from 'vitest'
 import {
   checkApiContract,
@@ -24,6 +26,10 @@ import {
   type Parsers,
 } from '../../../libs/autobot-ui/src/testing/apiContract'
 import { PLANTED_SAMPLES, outcomeOf } from '../../../libs/autobot-ui/src/testing/apiContractSamples'
+
+// Node resolution, not Vite's: this app aliases the bare `vue` specifier to its bundler build, which would
+// rewrite `vue/compiler-sfc` into a path that does not exist.
+const { parse } = createRequire(import.meta.url)('vue/compiler-sfc') as typeof import('vue/compiler-sfc')
 
 const parsers: Parsers = {
   ts: ts as unknown as Parsers['ts'],
@@ -51,11 +57,12 @@ const mainApiTs = import.meta.glob('../types/generated/api.ts', {
   import: 'default',
   eager: true,
 }) as Record<string, string>
-const slmApiTs = import.meta.glob('../../../autobot-slm-frontend/src/types/generated/api.ts', {
-  query: '?raw',
-  import: 'default',
-  eager: true,
-}) as Record<string, string>
+// The SLM app's api.ts sits outside this app's Vite fs.allow, so `?raw` is denied: read it from disk,
+// resolved relative to this file (no absolute path).
+const slmApiTs = readFileSync(
+  fileURLToPath(new URL('../../../autobot-slm-frontend/src/types/generated/api.ts', import.meta.url)),
+  'utf-8',
+)
 
 /** Calls waiting on a backend route or an owner decision. Shrink-only: a stale entry fails. */
 const FROZEN: FrozenEntry[] = [
@@ -160,7 +167,7 @@ function run(): ContractReport {
   report ??= checkApiContract({
     parsers,
     sources: relativeSources(),
-    apiTs: { main: only(mainApiTs, 'the main api.ts'), slm: only(slmApiTs, 'the SLM api.ts') },
+    apiTs: { main: only(mainApiTs, 'the main api.ts'), slm: slmApiTs },
     routing: mainAppRouting,
     frozen: FROZEN,
     unresolvedCount: UNRESOLVED_COUNT,

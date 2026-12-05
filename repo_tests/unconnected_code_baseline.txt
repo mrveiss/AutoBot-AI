@@ -675,9 +675,7 @@ route:autobot-backend/api/skills.py:POST /{name}/execute	#10603
 route:autobot-backend/api/skills.py:POST /{name}/feedback	#10603
 route:autobot-backend/api/skills_hub.py:DELETE /install/{skill_id}	#10603
 route:autobot-backend/api/skills_repos.py:GET /{repo_id}/browse	#10603
-route:autobot-backend/api/slm/deployments.py:GET 	#10603
 route:autobot-backend/api/slm/deployments.py:GET /{deployment_id}	#10603
-route:autobot-backend/api/slm/deployments.py:POST 	#10603
 route:autobot-backend/api/slm/deployments.py:POST /{deployment_id}/cancel	#10603
 route:autobot-backend/api/slm/deployments.py:POST /{deployment_id}/execute	#10603
 route:autobot-backend/api/slm/deployments.py:POST /{deployment_id}/rollback	#10603

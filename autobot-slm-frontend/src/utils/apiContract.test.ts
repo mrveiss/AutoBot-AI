@@ -14,8 +14,10 @@
  * scope here (phase 2).
  */
 
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
-import { parse } from 'vue/compiler-sfc'
 import { describe, expect, it } from 'vitest'
 import {
   checkApiContract,
@@ -29,6 +31,9 @@ import {
   SLM_PLANTED_SAMPLES,
   outcomeOf,
 } from '../../../libs/autobot-ui/src/testing/apiContractSamples'
+
+// Node resolution, not Vite's: it reaches the SFC compiler from the declared `vue` dependency in both apps.
+const { parse } = createRequire(import.meta.url)('vue/compiler-sfc') as typeof import('vue/compiler-sfc')
 
 const parsers: Parsers = {
   ts: ts as unknown as Parsers['ts'],
@@ -56,11 +61,12 @@ const slmApiTs = import.meta.glob('../types/generated/api.ts', {
   import: 'default',
   eager: true,
 }) as Record<string, string>
-const mainApiTs = import.meta.glob('../../../autobot-frontend/src/types/generated/api.ts', {
-  query: '?raw',
-  import: 'default',
-  eager: true,
-}) as Record<string, string>
+// The main app's api.ts sits outside this app's Vite fs.allow, so `?raw` is denied: read it from disk,
+// resolved relative to this file (no absolute path).
+const mainApiTs = readFileSync(
+  fileURLToPath(new URL('../../../autobot-frontend/src/types/generated/api.ts', import.meta.url)),
+  'utf-8',
+)
 
 /** Calls waiting on a backend route or an owner decision. Shrink-only: a stale entry fails. */
 const FROZEN: FrozenEntry[] = [
@@ -92,7 +98,7 @@ function run(): ContractReport {
   report ??= checkApiContract({
     parsers,
     sources: relativeSources(),
-    apiTs: { main: only(mainApiTs, 'the main api.ts'), slm: only(slmApiTs, 'the SLM api.ts') },
+    apiTs: { main: mainApiTs, slm: only(slmApiTs, 'the SLM api.ts') },
     routing: slmAppRouting,
     frozen: FROZEN,
     unresolvedCount: UNRESOLVED_COUNT,
