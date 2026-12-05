@@ -287,15 +287,20 @@ def growth_over_base(root: Path, ceilings: dict[str, int], sha: str | None = Non
     The committed ceiling is a down-only upper bound; the base blob is the tight gate, so a PR that
     shrinks a grandfathered file needs no edit to the shared table. A file the base did not have is
     blocked outright (a new file never earns an exemption), and an unreadable head file is a finding,
-    not a skip. *root* is the checkout whose working tree is HEAD. *max_lines* is the calling gate's own
+    not a skip. An entry git no longer tracks (deleted or moved, #22759) is skipped: the bot drops it, and a
+    moved file's new path is not in the table, so it is ruled on as an unlisted file.
+    *root* is the checkout whose working tree is HEAD. *max_lines* is the calling gate's own
     ``MAX_LINES``: a file at or under it is compliant whatever stale entry remains (#22748).
     """
-    from tools.lint._file_size_guard import count_lines  # noqa: PLC0415 - keeps this module import-light
+    from tools.lint._file_size_guard import count_lines, untracked_among  # noqa: PLC0415 - keeps this module light
 
     base = base_line_counts(root, sorted(ceilings), sha)
+    gone = untracked_among(root, sorted(ceilings))  # deleted or moved at HEAD: nothing to bound; the bot drops it
     found: dict[str, str] = {}
     for rel, ceiling in sorted(ceilings.items()):
         head, then = count_lines(root / rel), base[rel]
+        if rel in gone:
+            continue
         if then is None:
             found[rel] = (
                 "not at the base: a new file is never grandfathered -- split it (renamed? move its entry in the table)"

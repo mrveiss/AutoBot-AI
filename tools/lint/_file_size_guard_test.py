@@ -12,6 +12,7 @@ rule has a contrast pair that does not depend on the repository's current conten
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
 from pathlib import Path
 
@@ -105,7 +106,8 @@ def test_repin_lowers_ints_only_and_drops_compliant_entries(tmp_path):
         encoding="utf-8",
     )
     known = {"a.py": 10, "b.py": 9, "c.py": 8, "gone.py": 7, "d.py": 6}
-    guard, ns = _guard(tmp_path, known_large=known, table=table)
+    tracked = ["a.py", "b.py", "c.py", "gone.py", "d.py"]  # gone.py is tracked but absent on disk: unreadable
+    guard, ns = _guard(tmp_path, known_large=known, tracked=tracked, table=table)
     for rel, n in {"a.py": 6, "b.py": 9, "c.py": MAX, "d.py": 7}.items():  # d.py grew: never raised
         _write(tmp_path, rel, n)
     assert guard.repin_ceilings() == 0
@@ -154,12 +156,64 @@ def test_a_readable_compliant_tree_has_no_findings(tmp_path):
     assert guard.scan_tracked_files(tmp_path, ["ok.py"]) == (1, {"ok.py"}, [])
 
 
-def test_audit_ceilings_reports_an_entry_the_walk_never_reached(tmp_path):
+def test_audit_ceilings_notes_but_does_not_fail_an_entry_the_walk_never_reached(tmp_path):
+    """#22759: a deleted grandfathered file needs no table edit; the audit logs it and passes."""
     _write(tmp_path, "ok.py", 1)
-    guard, _ = _guard(tmp_path, known_large={"gone.py": 10}, tracked=["ok.py"])
+    guard, ns = _guard(tmp_path, known_large={"gone.py": 10}, tracked=["ok.py"])
     reached, problems = guard.audit_ceilings()
-    assert reached == 1
-    assert len(problems) == 1 and problems[0].startswith("gone.py: not found by the tracked-file walk")
+    assert (reached, problems) == (1, [])
+    assert len(ns["logger"].infos) == 1 and ns["logger"].infos[0].startswith("gone.py: not found by the tracked-file")
+    assert guard.run_audit() == 0
+
+
+def test_a_renamed_grandfathered_file_still_fails_at_its_new_path(tmp_path):
+    """Contrast: the old path vanishes quietly, but the new path is not grandfathered, so it is over the limit."""
+    _write(tmp_path, "moved.py", MAX + 1)
+    guard, _ = _guard(tmp_path, known_large={"old.py": 10}, tracked=["moved.py"])
+    _, problems = guard.audit_ceilings()
+    assert [p.split(":")[0] for p in problems] == ["moved.py"]
+
+
+def test_an_unreadable_tracked_entry_is_still_a_finding_and_is_never_dropped(tmp_path):
+    table = tmp_path / "table.py"
+    table.write_text('KNOWN_LARGE = {\n    "locked.py": 10,\n    "gone.py": 10,\n}\n', encoding="utf-8")
+    known = {"locked.py": 10, "gone.py": 10}
+    guard, ns = _guard(tmp_path, known_large=known, tracked=["locked.py", "ok.py"], table=table)
+    _write(tmp_path, "ok.py", 1)
+    (tmp_path / "locked.py").mkdir()  # tracked, but not a readable file
+    _, problems = guard.audit_ceilings()
+    assert len(problems) == 1 and "never measured" in problems[0]
+    assert guard.repin_ceilings() == 0
+    assert table.read_text(encoding="utf-8") == 'KNOWN_LARGE = {\n    "locked.py": 10,\n}\n'
+    assert any("locked.py" in w for w in ns["logger"].warnings)
+
+
+def test_repin_drops_nothing_when_the_walk_is_empty_short_or_failed(tmp_path):
+    text = 'KNOWN_LARGE = {\n    "a.py": 10,\n}\n'
+    table = tmp_path / "table.py"
+    table.write_text(text, encoding="utf-8")
+    _write(tmp_path, "a.py", 1)
+    for tracked, floor in (([], 0), (["a.py"], 5)):  # empty walk; walk under the reach floor
+        guard, ns = _guard(tmp_path, known_large={"a.py": 10}, tracked=tracked, floor=floor, table=table)
+        assert guard.repin_ceilings() == 1
+        assert table.read_text(encoding="utf-8") == text and "nothing dropped" in ns["logger"].errors[0]
+    guard, ns = _guard(tmp_path, known_large={"a.py": 10}, tracked=["a.py"], table=table)
+
+    def _boom(_root):
+        raise core.subprocess.CalledProcessError(128, "git ls-files")
+
+    ns["tracked_fake"] = _boom
+    assert guard.repin_ceilings() == 1
+    assert table.read_text(encoding="utf-8") == text and "walk failed" in ns["logger"].errors[0]
+
+
+def test_untracked_among_tells_a_deleted_path_from_a_tracked_one(tmp_path):
+    env = {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
+    core.subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True, env={**os.environ, **env})
+    _write(tmp_path, "kept.py", 1)
+    core.subprocess.run(["git", "add", "kept.py"], cwd=tmp_path, check=True, env={**os.environ, **env})
+    assert core.untracked_among(tmp_path, ["kept.py", "gone.py"]) == {"gone.py"}
+    assert core.untracked_among(tmp_path, []) == set()
 
 
 def test_audit_ceilings_finds_an_oversized_file_nobody_listed(tmp_path):
@@ -206,7 +260,7 @@ def test_the_guard_reads_configuration_live_not_at_construction(tmp_path):
 def test_repin_reports_an_entry_it_cannot_rewrite_and_keeps_crlf(tmp_path):
     table = tmp_path / "table.py"
     table.write_bytes(b"KNOWN_LARGE = {\r\n    'q.py': 10,\r\n    \"a.py\": 10,\r\n}\r\n")
-    guard, ns = _guard(tmp_path, known_large={"q.py": 10, "a.py": 10}, table=table)
+    guard, ns = _guard(tmp_path, known_large={"q.py": 10, "a.py": 10}, tracked=["q.py", "a.py"], table=table)
     _write(tmp_path, "q.py", 5)
     _write(tmp_path, "a.py", 6)
     guard.repin_ceilings()

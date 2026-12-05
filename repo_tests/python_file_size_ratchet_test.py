@@ -356,11 +356,10 @@ def test_a_shrunk_file_passes_without_a_table_edit(hook):
         assert message is None, f"{rel}: {message}"
 
 
-def test_a_vanished_file_tells_the_developer_to_drop_the_entry(hook, tmp_path):
-    """The one assertion the removed mirror test held that nothing else did: the message
-    for a file that moved or was deleted says to remove its ``KNOWN_LARGE`` entry."""
+def test_a_vanished_file_tells_the_developer_no_edit_is_needed(hook, tmp_path):
+    """The note for a file that moved or was deleted says the bot drops its entry (#22759)."""
     rel = next(iter(hook.KNOWN_LARGE))
-    assert f"Remove it from {hook.SELF_REL}" in hook._vanished_entry_problem(rel, tmp_path)
+    assert "the post-merge bot drops it" in hook._vanished_entry_problem(rel, tmp_path)
 
 
 def test_the_audit_surfaces_a_ceiling_violation(hook, tmp_path):
@@ -388,15 +387,14 @@ def test_run_audit_fails_when_the_scan_reached_nothing(hook):
     assert _engine(hook, audit_ceilings=lambda: (0, [])).run_audit() == 1
 
 
-def test_the_audit_reports_a_vanished_entry(hook, tmp_path):
-    """A renamed or deleted file must be a hard error, not a silent no-op."""
+def test_the_audit_does_not_fail_a_vanished_entry_but_an_empty_walk_still_fails(hook, tmp_path):
+    """A deleted file is informational (#22759); a walk that reached nothing is still a hard error."""
     known = dict(hook.KNOWN_LARGE)
     engine = _engine(hook, repo_root=lambda: tmp_path, KNOWN_LARGE=known, tracked_python_files=lambda root: [])
     reached, problems = engine.audit_ceilings()
     assert reached == 0
-    assert len(problems) == len(known)
-    assert all("moved or was deleted" in problem for problem in problems)
-    assert engine.run_audit() == 1
+    assert problems == []
+    assert engine.run_audit() == 1  # the reach floor, not the vanished entries, fails it
 
 
 # --------------------------------------------------------------------------
@@ -576,7 +574,9 @@ def test_matcher_reaches_every_entry_over_a_tracked_enumeration(hook, tracked_py
     # (its ceiling sits above the limit), so the probe identifies membership from the matcher alone; a count at
     # the limit would be silent for both (#22748) and prove nothing.
     matched = [rel for rel in tracked_py_files if hook.verdict(rel, hook.MAX_LINES + 1) is None]
-    assert sorted(matched) == sorted(hook.KNOWN_LARGE), (
+    # An entry whose file git no longer tracks is the bot's to drop, not a matcher miss (#22759).
+    expected = sorted(rel for rel in hook.KNOWN_LARGE if rel in set(tracked_py_files))
+    assert sorted(matched) == expected, (
         f"matcher reached {len(matched)} of {len(hook.KNOWN_LARGE)} entries over "
         f"{len(tracked_py_files)} tracked files: {sorted(matched)}"
     )

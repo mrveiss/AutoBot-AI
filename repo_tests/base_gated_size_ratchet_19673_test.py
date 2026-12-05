@@ -93,6 +93,16 @@ def test_a_renamed_file_gets_the_move_the_entry_hint(repo):
     assert "renamed? move its entry in the table" in found["pkg/moved.py"]
 
 
+def test_a_deleted_grandfathered_file_needs_no_table_edit(repo):
+    """#22759: git no longer tracks it, so the entry binds nothing; contrast: tracked but unreadable still fails."""
+    root, base = repo
+    _git(root, "rm", "-q", F)
+    assert growth_over_base(root, {F: 700, G: 650}, base, max_lines=LIMIT) == {}
+    _git(root, "reset", "-q", "--hard", base)
+    (root / F).unlink()  # still tracked, only unreadable
+    assert "never measured" in growth_over_base(root, {F: 700}, base, max_lines=LIMIT)[F]
+
+
 def test_an_entry_added_for_a_file_new_at_the_base_is_blocked(repo):
     root, base = repo
     _write(root, "pkg/new.py", 800)

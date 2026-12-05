@@ -577,6 +577,10 @@ requires `now <= base`; it keeps no recorded number at all.
   replaced head voids the review) and records anything new in one marker comment; the first run after
   it lands opens the next. The mechanism is the gates' own `--repin-ceilings`, not a second rewriter.
   A raise is not a lowering, so it still fails `test_no_ceiling_may_exceed_its_baseline`.
+- **A deleted or moved file needs no table edit either (#22759):** an entry whose path is absent from `git ls-files` is
+  logged by `--audit-ceilings` (not failed), skipped by the base gate, and dropped by the bot; a moved file's new path
+  is not grandfathered and still fails. A tracked file that cannot be read stays a finding and is never dropped, and
+  `--repin-ceilings` drops nothing and exits 1 when the walk fails, is empty or is under the reach floor.
 - **Manual use:** `python scripts/check_python_file_size.py --repin-ceilings` (likewise the shell
   and frontend checkers) is the same command the bot runs: it rewrites the integers of existing
   entries downward and deletes entries at or under 600; it reports an entry it cannot rewrite, and
