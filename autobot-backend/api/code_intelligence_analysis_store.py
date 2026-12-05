@@ -97,7 +97,7 @@ async def delete_analysis(analysis_id: str) -> bool:
     return bool(removed)
 
 
-async def list_analyses(limit: int = 50, since: float | None = None) -> list[dict[str, Any]]:
+async def list_analyses(limit: int, since: float | None = None) -> list[dict[str, Any]]:
     """Newest-first records, at most *limit*, optionally only those stored at or after *since* (epoch)."""
     redis = await _redis()
     if redis is None:
