@@ -8,11 +8,15 @@
 
 # slm_locale_inputs_rsync <repo-root> <user@host:install-root/> <ssh command>
 slm_locale_inputs_rsync() {
-    local root="$1" dest="$2" ssh_cmd="$3" rel
+    local root="$1" dest="$2" ssh_cmd="$3" rel list
     local sources=()
+    # shellcheck source=autobot-slm-frontend/scripts/locale-inputs-lib.sh
+    . "${root}/autobot-slm-frontend/scripts/locale-inputs-lib.sh"
+    # The shared reader validates every entry (no '..', '.', absolute, empty or leading '-').
+    list="$(locale_inputs_list "${root}/autobot-slm-frontend/scripts/locale-inputs.txt")" || return 1
     while IFS= read -r rel; do
-        sources+=("./${rel}")
-    done < <(sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' "${root}/autobot-slm-frontend/scripts/locale-inputs.txt")
+        [[ -n "${rel}" ]] && sources+=("./${rel}")
+    done <<<"${list}"
     # --relative from the repo root recreates each path below the install root; --delete acts inside those paths only.
     (cd "${root}" && rsync -az --chmod=o-w --relative --mkpath --delete --exclude=.env \
         -e "${ssh_cmd}" -- "${sources[@]}" "${dest}")

@@ -18,6 +18,10 @@ source "${SCRIPT_DIR}/../lib/ssot-config.sh" || {
     return 1 2>/dev/null || exit 1
 }
 
+# #22744: the dev server's predev generates the untracked locales from inputs outside src/.
+# shellcheck source=scripts/lib/slm_locale_inputs.sh
+source "${PROJECT_ROOT}/scripts/lib/slm_locale_inputs.sh"
+
 # Configuration - Using SSOT env vars with fallbacks
 REMOTE_HOST="${AUTOBOT_FRONTEND_HOST:-localhost}"
 REMOTE_USER="${AUTOBOT_SSH_USER:-autobot}"
@@ -106,6 +110,13 @@ case "$SYNC_TARGET" in
         fi
         ;;
 esac
+
+# The generator and its translation source sit beside the package, not inside src/.
+if ! slm_locale_inputs_rsync "$PROJECT_ROOT" "$REMOTE_USER@$REMOTE_HOST:${REMOTE_DEST%/autobot-slm-frontend/src}/" \
+    "ssh -i $SSH_KEY" > /dev/null; then
+    log_error "Locale generator inputs sync failed"
+    exit 1
+fi
 
 log_info "Sync completed successfully! ✓"
 

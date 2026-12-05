@@ -31,12 +31,23 @@ _RSYNC_TIMEOUT_SECONDS = 120.0
 _DECLARATION = ("autobot-slm-frontend", "scripts", "locale-inputs.txt")
 
 
+def validate_locale_input(entry: str) -> str:
+    """*entry* when it is a safe repo-relative path; ValueError otherwise.
+
+    Same rules as ``locale_input_valid`` in ``autobot-slm-frontend/scripts/locale-inputs-lib.sh``: no empty entry, no
+    absolute path, no leading ``-``, no ``.`` or ``..`` segment.
+    """
+    if not entry or entry.startswith(("/", "-")) or {".", ".."} & set(entry.split("/")):
+        raise ValueError(f"invalid locale input entry {entry!r} in locale-inputs.txt")
+    return entry
+
+
 def read_slm_locale_inputs(install_root: Optional[str] = None) -> Tuple[str, ...]:
     """The repo-relative paths declared in ``locale-inputs.txt`` (blank lines and ``#`` comments skipped)."""
     root = install_root or FLEET_INSTALL_ROOT
     text = Path(root, *_DECLARATION).read_text(encoding="utf-8")
     lines = (line.strip() for line in text.splitlines())
-    return tuple(line for line in lines if line and not line.startswith("#"))
+    return tuple(validate_locale_input(line) for line in lines if line and not line.startswith("#"))
 
 
 def _rsync_inputs_cmd(

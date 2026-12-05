@@ -16,10 +16,21 @@
          | map('trim') | reject('match', '^(#.*)?$') | list }}
   tags: ['slm', 'frontend', 'slm-frontend']
 
+- name: "{{ slm_frontend_publish_label }} | Locales: every declared entry is a safe repo-relative path (#22744)"
+  ansible.builtin.assert:
+    that:
+      - item is match('^(?!-)(?!/)(?!\\.{1,2}(/|$))(?!.*/\\.{1,2}(/|$)).+')
+    fail_msg: "locale-inputs.txt entry {{ item | to_json }} is empty, absolute, starts with '-' or has a dot segment"
+    quiet: true
+  loop: "{{ _slm_locales_inputs }}"
+  tags: ['slm', 'frontend', 'slm-frontend']
+
 - name: "{{ slm_frontend_publish_label }} | Locales: sync the generator and its translation source (#22744)"
   ansible.posix.synchronize:
     src: "{{ code_source_dir | default(autobot.base_dir ~ '/code_source') }}/{{ item }}"
     dest: "{{ _slm_locales_root }}/{{ item }}"
+    # delete only for a directory entry (trailing slash); a file entry must never delete its siblings.
+    delete: "{{ item is match('.*/$') }}"
     rsync_opts:
       - "--chmod=o-w"  # #19503
       - "--mkpath"
