@@ -48,6 +48,7 @@ class ServingVerdict(str, Enum):
     WITHHELD = "withheld"
     INVALIDATED = "invalidated"
     NOT_YET_VALID = "not_yet_valid"
+    SUPERSEDED = "superseded"
     EXPIRED = "expired"
     UNPARSEABLE = "unparseable"
 
@@ -72,6 +73,21 @@ WITHHELD_TRUST_STATES = frozenset({REJECTED_STATE}) | (
 #: name, ``valid_until`` the extraction pipeline's; both mean the same instant.
 VALIDITY_END_FIELDS = ("valid_to", "valid_until")
 VALIDITY_START_FIELD = "valid_from"
+
+#: Metadata flag set while a fact's removal waits on the approval queue (#22384). Non-destructive and
+#: reversible: serving withholds the fact, nothing is deleted, and clearing the flag serves it again.
+SUPERSEDED_FIELD = "superseded_pending"
+
+#: Store-side half of the superseded check; a fact with no flag at all (every older fact) still passes.
+#: The clause matches a real bool, so a Chroma writer must store a bool -- use ``mark_superseded``.
+#:
+#: Opt-out asymmetry (exact): ``get_all_facts(include_quarantined=True)`` and backup/export see
+#: superseded facts; ``KB.search(include_quarantined=True)`` does NOT -- only ``include_unservable=True`` does.
+SUPERSEDED_WHERE: dict = {SUPERSEDED_FIELD: {"$ne": True}}
+
+#: Store kinds the superseded mark is written to; the flag's type differs between them.
+STORE_CHROMA = "chroma"
+STORE_REDIS = "redis"
 
 _METADATA_FIELDS = ("metadata", "metadata_json")
 _FALSE_STRINGS = frozenset({"false", "0"})
@@ -152,6 +168,38 @@ def _trust_status(fact_like: Any) -> ServingVerdict | None:
     return None
 
 
+def _superseded_mark(value: bool, store: str) -> dict:
+    """The ``{SUPERSEDED_FIELD: ...}`` fragment in *store*'s type: bool for Chroma, ``"True"``/``"False"`` for Redis."""
+    if store == STORE_CHROMA:
+        return {SUPERSEDED_FIELD: value}
+    if store == STORE_REDIS:
+        return {SUPERSEDED_FIELD: str(value)}
+    raise ValueError(f"unknown store {store!r}; expected {STORE_CHROMA!r} or {STORE_REDIS!r}")
+
+
+def mark_superseded(store: str) -> dict:
+    """The metadata fragment that withholds a fact awaiting removal approval (#22384), typed for *store*."""
+    return _superseded_mark(True, store)
+
+
+def clear_superseded(store: str) -> dict:
+    """The metadata fragment that serves the fact again (#22384), typed for *store*."""
+    return _superseded_mark(False, store)
+
+
+def is_superseded(fact_like: Any) -> bool:
+    """Whether *fact_like* awaits removal approval (#22384); a Redis hash stores the flag as ``"True"``."""
+    value = _fact_field(fact_like, SUPERSEDED_FIELD)
+    if isinstance(value, str):
+        return value.strip().lower() == "true"
+    return value is True
+
+
+def not_superseded(fact_like: Any) -> bool:
+    """The per-hit keep predicate of the superseded check (#22384)."""
+    return not is_superseded(fact_like)
+
+
 def _validity_status(fact_like: Any, at: datetime) -> ServingVerdict:
     """The validity verdict at *at*. An unparseable bound fails closed (#18829)."""
     if _is_inactive(_fact_field(fact_like, "is_active")):
@@ -177,6 +225,8 @@ def serving_verdict(fact_like: Any, as_of: datetime | str | None = None) -> Serv
     trust = _trust_status(fact_like)
     if trust is not None:
         return trust
+    if is_superseded(fact_like):
+        return ServingVerdict.SUPERSEDED
     return _validity_status(fact_like, _as_of_instant(as_of))
 
 
