@@ -93,8 +93,7 @@ python:
   - 'autobot-backend/config/context_windows.yaml'
   - 'docs/developer/CLAUDE_WORKFLOW.md'
   - 'docs/api/USAGE_METERING_API.md'
-  # Read by repo_tests/env_registry_public_defaults_test.py: the generated env doc must carry no private address (#17440).
-  - 'docs/developer/ENV_VARS.md'
+  # retired #19674: 'docs/developer/ENV_VARS.md' (generated at docs build, no longer a committed file)
   # Read by repo_tests/slm_token_vocabulary_test.py: the SLM-only token table is the documented set (#17566).
   - 'docs/developer/DESIGN_SYSTEM.md'
   - 'autobot-infrastructure/shared/config/permission_rules.yaml'

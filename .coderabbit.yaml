@@ -111,9 +111,9 @@ reviews:
         A new `register_env_var` call must NOT be added to `env_registry.py`.
         That file sits at its recorded size ceiling by design; new entries go in
         a per-component sibling module (`env_registry_<component>.py`), created
-        if the component has none. Registering a variable also requires
-        regenerating the table in `docs/developer/ENV_VARS.md` — a stale
-        table fails two tests that look unrelated.
+        if the component has none. The table in
+        `docs/developer/ENV_VARS.md` is generated at docs build and is not
+        committed: a PR that adds table rows to that file is wrong (#19674).
 
     - path: "repo_tests/**"
       instructions: |
