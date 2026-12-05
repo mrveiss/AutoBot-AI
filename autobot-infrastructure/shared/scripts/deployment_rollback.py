@@ -65,6 +65,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from autobot_shared.paths import scrubbed_git_env  # noqa: E402 - follows the sys.path setup above
+from autobot_shared.script_output import print_step  # noqa: E402 - follows the sys.path setup
 
 # --- Standalone replacements for backend-only modules (#11761) --------------
 # `utils/` and `constants/` exist only under autobot-backend/ and are not
@@ -86,12 +87,11 @@ class TimingConstants:
 
 
 from deployment_registry import (  # noqa: E402
-    ServiceStatus,
     DeploymentMode,
     ServiceHealth,
+    ServiceStatus,
     get_deployment_registry,
 )
-
 
 # Port env aliases + defaults mirror autobot_shared/ssot_config.py;
 # health paths mirror autobot_shared/ssot_constants.py.
@@ -131,26 +131,17 @@ class RollbackManager:
         logger.info(f"   Backup Directory: {self.backup_dir}")
         logger.info(f"   Rollback Directory: {self.rollback_dir}")
 
-    # Standalone copies of ScriptFormatter.print_header/print_step
-    # (autobot-backend/utils/script_utils.py) — this script must not
-    # import backend modules (#11761).
+    # Local copy of ScriptFormatter.print_header (autobot-backend/utils/script_utils.py);
+    # print_step is the shared autobot_shared.script_output one (#22560). This script
+    # must not import backend modules (#11761); autobot_shared is not one.
     def print_header(self, title: str, width: int = 60):
         """Print formatted header."""
         print(f"\n{'=' * width}")  # noqa: print  # canonical: ignore py-print-smoke
         print(f"  {title}")  # noqa: print  # canonical: ignore py-print-smoke
         print("=" * width)  # noqa: print  # canonical: ignore py-print-smoke
 
-    def print_step(self, step: str, status: str = "info"):
-        """Print step with status."""
-        status_symbols = {
-            "info": "📋",
-            "success": "✅",
-            "warning": "⚠️",
-            "error": "❌",
-            "running": "🔄",
-        }
-        symbol = status_symbols.get(status, "📋")
-        print(f"{symbol} {step}")  # noqa: print  # canonical: ignore py-print-smoke
+    # One print_step, shared (#22560): autobot_shared/script_output.py
+    print_step = staticmethod(print_step)
 
     def _load_rollback_config(self) -> Dict[str, Any]:
         """Load rollback configuration."""
