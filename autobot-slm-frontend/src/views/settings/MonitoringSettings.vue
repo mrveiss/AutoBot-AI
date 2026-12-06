@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { BaseAlert, BaseSwitch, createLogger } from '@autobot/ui'
+import { BaseAlert, BaseSwitch, createLogger, useToast } from '@autobot/ui'
 // AutoBot - AI-Powered Automation Platform
 // Copyright (c) 2025 mrveiss
 // Author: mrveiss
@@ -12,7 +12,6 @@ import { BaseAlert, BaseSwitch, createLogger } from '@autobot/ui'
 
 import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useToast } from '@/composables/useToast'
 import { getGrafanaUrl, getPrometheusUrl } from '@/config/ssot-config'
 import { listSettings, upsertSetting } from '@/utils/slmSettingsApi'
 
