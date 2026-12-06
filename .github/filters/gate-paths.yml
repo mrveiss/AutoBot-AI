@@ -191,5 +191,5 @@ slm_frontend:
   # reads belong to the same trigger.
   - 'autobot-frontend/src/i18n/locales/**'
   - 'scripts/lift_locale_translations.py'
-  - 'autobot_shared/locale_tree.py'
+  - 'autobot_shared/locale_tree.py'  # #22744: the generator's tree walk
   # retired #18208: '.github/workflows/slm-frontend-check.yml'

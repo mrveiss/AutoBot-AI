@@ -315,6 +315,10 @@ python:
   # is exactly the change that skips the suite guarding it -- the guard would be
   # bypassable by touching the one file it exists to watch.
   - 'sync-frontend.sh'
+  # #22744: repo_tests/slm_locale_inputs_single_declaration_test.py reads the one declaration of the SLM
+  # locale inputs and the entry script that reads it; an edit confined to either must run it.
+  - 'autobot-slm-frontend/scripts/locale-inputs.txt'
+  - 'autobot-slm-frontend/scripts/gen-locales.sh'
   - '.github/workflows/wiki.yml'
   - '.github/actions/cancel-run-on-cancelled-upstream/action.yml'
   - 'autobot-slm-frontend/scripts/sync-to-admin.sh'
