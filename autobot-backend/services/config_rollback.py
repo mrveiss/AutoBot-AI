@@ -148,7 +148,8 @@ def _apply_system(entity_id: str, snapshot: Dict[str, Any], before: Dict[str, An
     if entity_id == "backend":
         ConfigService.update_backend_settings(_merged_live(ConfigService.get_backend_settings(), snapshot, before))
     elif entity_id in _FULL_CONFIG_IDS:
-        ConfigService.save_full_config(_merged_live(ConfigService.get_full_config(), snapshot, before))
+        # merge=False: a deleted key must leave the file, which a merged save would restore from disk
+        ConfigService.save_full_config(_merged_live(ConfigService.get_full_config(), snapshot, before), merge=False)
     else:
         raise UnsupportedRollbackTarget(f"no live config writer for system/{entity_id}")
     ConfigService.clear_cache()

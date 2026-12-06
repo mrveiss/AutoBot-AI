@@ -26,7 +26,7 @@ class _LiveStore:
     def get_full_config(self):
         return self.config
 
-    def save_full_config(self, data):
+    def save_full_config(self, data, merge=True):
         self.config = data
         return {"status": "success"}
 
