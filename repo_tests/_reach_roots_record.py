@@ -264,7 +264,7 @@ REACH_ROOTS = {
         "autobot-backend/judges",
         "autobot-backend/rlm",
     ),
-    "repo_tests/locale_english_copies_22746_test.py": ("autobot-frontend",),
+    "repo_tests/locale_english_copies_test.py": ("autobot-frontend",),
     "repo_tests/migration_gate_filter_covers_what_its_tests_import_test.py": ("autobot-backend/tests/migrations",),
     "repo_tests/model_revision_pinning_enforced_17804_test.py": (
         "autobot-backend",

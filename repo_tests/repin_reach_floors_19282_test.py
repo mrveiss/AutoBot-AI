@@ -9,7 +9,6 @@ the right call, the right line, the standard comment, an expression floor left f
 
 from __future__ import annotations
 
-import ast
 import importlib.util
 import re
 
@@ -436,9 +435,9 @@ def test_the_workflow_fails_only_on_stale_lines_22806() -> None:
 
 
 def test_owns_its_lines_is_true_alone_and_false_when_a_statement_shares_the_line_22806() -> None:
-    alone = ast.parse("X = 1\nY = 2\n").body[0]
+    alone = parse_cache.parse("X = 1\nY = 2\n").body[0]
     assert repin._owns_its_lines("X = 1\nY = 2\n", alone)
-    shared = ast.parse("X = 1; Y = 2\n").body[0]
+    shared = parse_cache.parse("X = 1; Y = 2\n").body[0]
     assert not repin._owns_its_lines("X = 1; Y = 2\n", shared)
 
 

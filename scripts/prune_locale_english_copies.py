@@ -15,7 +15,7 @@ untranslated, so pruning loses no information.
     python3 scripts/prune_locale_english_copies.py --check    # exit 1 if any file would change
 
 Idempotent, stdlib only. This is the ONE definition of "English copy":
-``repo_tests/locale_english_copies_22746_test.py`` calls ``prune_english_copies`` too.
+``repo_tests/locale_english_copies_test.py`` calls ``prune_english_copies`` too.
 The top-level ``_meta`` block is file metadata, not a message, and is kept.
 """
 
