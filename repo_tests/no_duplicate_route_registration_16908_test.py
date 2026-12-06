@@ -186,7 +186,9 @@ def test_the_code_analytics_router_is_mounted_once() -> None:
     """``api.analytics`` includes ``analytics_code``; the registry must not mount it again (#22364)."""
     routes, _ = _read(_ROOT)[_BACKEND]
     twice = handlers_with_two_paths(routes, "api.analytics_code")
-    assert routes and not twice, "\n".join(f"{m} {h} served on {', '.join(p)}" for (m, h), p in sorted(twice.items()))
+    mounted = [r for r in routes if _handler(r.site).startswith("api.analytics_code.")]
+    assert mounted, "api.analytics_code is not mounted at all: no route's handler belongs to api.analytics_code."
+    assert not twice, "\n".join(f"{m} {h} served on {', '.join(p)}" for (m, h), p in sorted(twice.items()))
 
 
 def test_a_handler_served_on_two_prefixes_is_caught() -> None:
