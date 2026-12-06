@@ -12,7 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import AutobotConfigSettings from './AutobotConfigSettings.vue'
-import { fieldKind, parseNumber, sectionNames } from './autobotConfigSettings'
+import { changedFields, fieldKind, parseNumber, sectionNames } from './autobotConfigSettings'
 import en from '@/locales/en.json'
 
 const api = vi.hoisted(() => ({ getSettings: vi.fn(), updateSettings: vi.fn() }))
@@ -50,15 +50,13 @@ describe('AutobotConfigSettings', () => {
     expect(wrapper.find('[data-test="section-version"]').exists()).toBe(false)
   })
 
-  it('saves only the edited section, keeping masked placeholders as loaded', async () => {
+  it('saves only the edited field of the edited section, never the masked placeholder', async () => {
     const wrapper = await mountView()
     await wrapper.find('[data-test="input-enable_encryption"]').trigger('click')
     await wrapper.find('[data-test="save-security"]').trigger('click')
     await flushPromises()
     expect(api.updateSettings).toHaveBeenCalledTimes(1)
-    expect(api.updateSettings).toHaveBeenCalledWith({
-      security: { enable_encryption: true, session_timeout_minutes: 30, api_key: '**********' },
-    })
+    expect(api.updateSettings).toHaveBeenCalledWith({ security: { enable_encryption: true } })
   })
 
   it('shows every field of every section, including theme, llm and the voice settings', async () => {
@@ -67,9 +65,6 @@ describe('AutobotConfigSettings', () => {
       expect(wrapper.find(`[data-test="field-${name}"]`).exists()).toBe(true)
     }
     expect(wrapper.find('[data-test^="elsewhere-"]').exists()).toBe(false)
-    await wrapper.find('[data-test="save-ui"]').trigger('click')
-    await flushPromises()
-    expect(api.updateSettings).toHaveBeenCalledWith({ ui: CONFIG.ui })
   })
 
   it('disables save while a number field holds no valid number', async () => {
@@ -82,20 +77,40 @@ describe('AutobotConfigSettings', () => {
     expect(wrapper.find('[data-test="save-security"]').attributes('disabled')).toBeUndefined()
   })
 
-  it('renders a non-object value inside a section as JSON and sends it back unchanged', async () => {
+  it('sends nothing for an untouched section, including null and masked nested values', async () => {
     const wrapper = await mountView()
-    const area = wrapper.find('[data-test="field-note"] textarea')
-    expect((area.element as HTMLTextAreaElement).value).toBe('null')
-    await wrapper.find('[data-test="save-integrations"]').trigger('click')
+    for (const name of ['ui', 'integrations']) await wrapper.find(`[data-test="save-${name}"]`).trigger('click')
     await flushPromises()
-    expect(api.updateSettings.mock.calls[0][0].integrations.note).toBeNull()
+    expect(api.updateSettings).not.toHaveBeenCalled()
   })
 
-  it('sends a masked placeholder inside a nested JSON field back unchanged when it is not edited', async () => {
+  it('sends only newer edits on a second save, treating the first save as the baseline', async () => {
     const wrapper = await mountView()
-    await wrapper.find('[data-test="save-integrations"]').trigger('click')
+    await wrapper.find('[data-test="input-animations"]').trigger('click')
+    await wrapper.find('[data-test="save-ui"]').trigger('click')
     await flushPromises()
-    expect(api.updateSettings).toHaveBeenCalledWith({ integrations: CONFIG.integrations })
+    await wrapper.find('[data-test="save-ui"]').trigger('click')
+    await flushPromises()
+    expect(api.updateSettings).toHaveBeenCalledTimes(1)
+    await wrapper.find('[data-test="field-theme"] input').setValue('light')
+    await wrapper.find('[data-test="save-ui"]').trigger('click')
+    await flushPromises()
+    expect(api.updateSettings).toHaveBeenLastCalledWith({ ui: { theme: 'light' } })
+  })
+
+  it('does not show a section as saved when it was edited while the save was in flight', async () => {
+    let resolve: (v: unknown) => void = () => {}
+    api.updateSettings.mockReturnValueOnce(new Promise((r) => (resolve = r)))
+    const wrapper = await mountView()
+    await wrapper.find('[data-test="input-animations"]').trigger('click')
+    await wrapper.find('[data-test="save-ui"]').trigger('click')
+    await wrapper.find('[data-test="field-theme"] input').setValue('light')
+    resolve({ status: 'success' })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain(en.autobotConfigSettings.saved)
+    await wrapper.find('[data-test="save-ui"]').trigger('click')
+    await flushPromises()
+    expect(api.updateSettings).toHaveBeenLastCalledWith({ ui: { theme: 'light' } })
   })
 
   it('blocks a save while a JSON field is invalid and sends the parsed list once fixed', async () => {
@@ -107,9 +122,7 @@ describe('AutobotConfigSettings', () => {
     await area.setValue('["http://b.example"]')
     await wrapper.find('[data-test="save-backend"]').trigger('click')
     await flushPromises()
-    expect(api.updateSettings).toHaveBeenCalledWith({
-      backend: { cors_origins: ['http://b.example'], llm: CONFIG.backend.llm },
-    })
+    expect(api.updateSettings).toHaveBeenCalledWith({ backend: { cors_origins: ['http://b.example'] } })
   })
 
   it('shows the load error and a reload button when the config cannot be read', async () => {
@@ -125,6 +138,7 @@ describe('AutobotConfigSettings', () => {
   it('shows the save error and keeps the draft', async () => {
     api.updateSettings.mockRejectedValueOnce(new Error('conflict'))
     const wrapper = await mountView()
+    await wrapper.find('[data-test="input-animations"]').trigger('click')
     await wrapper.find('[data-test="save-ui"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-test="config-error"]').text()).toContain('conflict')
@@ -143,6 +157,15 @@ describe('autobotConfigSettings helpers', () => {
 
   it('lists the sections', () => {
     expect(sectionNames(CONFIG)).toEqual(['security', 'ui', 'backend', 'voice_interface', 'integrations'])
+  })
+
+  it('lists only changed leaves, keeping object nesting and comparing lists whole', () => {
+    const base = { a: 1, b: { c: 'x', d: [1] }, e: null }
+    expect(changedFields(base, structuredClone(base))).toEqual({})
+    expect(changedFields(base, { a: 1, b: { c: 'y', d: [1, 2] }, e: null, f: 0 })).toEqual({
+      b: { c: 'y', d: [1, 2] },
+      f: 0,
+    })
   })
 
   it('reads a number only when it is finite', () => {

@@ -6,9 +6,9 @@
 
 /**
  * AutobotConfigSettings - admin SLM view of the AutoBot config blob (`GET /api/settings/`), one form section
- * per top-level section (#19802). A save sends only that section; the backend merges it into the stored
- * config, so nothing is merged here. Secrets arrive masked, and a placeholder sent back unchanged keeps the
- * stored value.
+ * per top-level section (#19802). A save sends only the fields edited in this view since the last load or
+ * save; the backend deep-merges them into the stored config, so nothing is merged here and a field changed
+ * elsewhere is not reverted. Secrets arrive masked and are never re-sent unless edited.
  */
 
 import { BaseAlert, BaseButton, createLogger } from '@autobot/ui'
@@ -16,7 +16,7 @@ import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAutobotApi } from '@/composables/useAutobotApi'
 import AutobotConfigField from './AutobotConfigField.vue'
-import { cloneSection, isRecord, sectionNames } from './autobotConfigSettings'
+import { changedFields, cloneSection, isRecord, sectionNames } from './autobotConfigSettings'
 
 const logger = createLogger('AutobotConfigSettings')
 const { t, te } = useI18n()
@@ -30,6 +30,9 @@ const loading = ref(false)
 const savingSection = ref<string | null>(null)
 const savedSection = ref<string | null>(null)
 const error = ref<string | null>(null)
+// Not reactive: the values each section had when loaded or last saved, and how often it was edited.
+let baselines: Record<string, Record<string, unknown>> = {}
+const edits: Record<string, number> = {}
 
 function messageOf(e: unknown, fallbackKey: string): string {
   return e instanceof Error && e.message ? e.message : t(fallbackKey)
@@ -42,6 +45,7 @@ async function load(): Promise<void> {
     const config = await api.getSettings()
     names.value = sectionNames(config)
     drafts.value = Object.fromEntries(names.value.map((n) => [n, cloneSection(config[n] as Record<string, unknown>)]))
+    baselines = Object.fromEntries(names.value.map((n) => [n, cloneSection(config[n] as Record<string, unknown>)]))
     invalid.value = {}
     generation.value += 1
   } catch (e) {
@@ -53,12 +57,16 @@ async function load(): Promise<void> {
 }
 
 async function save(section: string): Promise<void> {
+  const patch = changedFields(baselines[section] ?? {}, drafts.value[section])
+  if (Object.keys(patch).length === 0) return
+  const snapshot = cloneSection(drafts.value[section])
+  const sent = { generation: generation.value, edits: edits[section] ?? 0, snapshot }
   savingSection.value = section
   savedSection.value = null
   error.value = null
   try {
-    await api.updateSettings({ [section]: drafts.value[section] })
-    savedSection.value = section
+    await api.updateSettings({ [section]: patch })
+    if (generation.value === sent.generation) markSaved(section, sent)
   } catch (e) {
     logger.error('Failed to save the AutoBot config section', e)
     error.value = messageOf(e, 'autobotConfigSettings.failedToSave')
@@ -67,7 +75,14 @@ async function save(section: string): Promise<void> {
   }
 }
 
+/** The sent values become the baseline; the section shows as saved only if nothing was edited meanwhile. */
+function markSaved(section: string, sent: { edits: number; snapshot: Record<string, unknown> }): void {
+  baselines[section] = sent.snapshot
+  if ((edits[section] ?? 0) === sent.edits) savedSection.value = section
+}
+
 function setField(section: string, field: string, value: unknown): void {
+  edits[section] = (edits[section] ?? 0) + 1
   savedSection.value = null
   const draft = drafts.value[section]
   if (isRecord(draft)) draft[field] = value

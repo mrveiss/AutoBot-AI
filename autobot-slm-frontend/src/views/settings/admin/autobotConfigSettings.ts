@@ -28,6 +28,28 @@ export function cloneSection(value: Record<string, unknown>): Record<string, unk
   return JSON.parse(JSON.stringify(value)) as Record<string, unknown>
 }
 
+function sameValue(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a) === JSON.stringify(b)
+}
+
+/**
+ * The leaf fields of `draft` that differ from `base`, keeping the nesting of objects so the backend's deep
+ * merge applies them; lists and scalars are compared whole. `{}` when nothing changed.
+ */
+export function changedFields(base: Record<string, unknown>, draft: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(draft)) {
+    const before = base[key]
+    if (isRecord(value) && isRecord(before)) {
+      const nested = changedFields(before, value)
+      if (Object.keys(nested).length > 0) out[key] = nested
+    } else if (!sameValue(before, value)) {
+      out[key] = value
+    }
+  }
+  return out
+}
+
 export function formatJson(value: unknown): string {
   return JSON.stringify(value, null, 2) ?? 'null'
 }
