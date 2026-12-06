@@ -5,6 +5,7 @@
     size="sm"
     :width="480"
     :scrollable="false"
+    class="pair-confirm-dialog"
     :close-label="t('ui.modal.closeDialog')"
     @close="cancel"
   >
@@ -66,8 +67,10 @@
           </div>
     </div>
     <template #actions>
-      <BaseButton variant="secondary" @click="cancel">{{ t('common.cancel') }}</BaseButton>
-      <BaseButton variant="primary" @click="confirm">Save profile</BaseButton>
+      <BaseButton class="pair-confirm-btn-cancel" variant="secondary" @click="cancel">
+        {{ t('common.cancel') }}
+      </BaseButton>
+      <BaseButton class="pair-confirm-btn-confirm" variant="primary" @click="confirm">Save profile</BaseButton>
     </template>
   </BaseModal>
 </template>
