@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 
 from repo_tests._paths import repo_root
@@ -62,3 +63,40 @@ def test_the_final_exit_code_passes_through(tmp_path) -> None:
 def test_a_non_matching_exit_code_passes_through(tmp_path) -> None:
     done, calls = _run(tmp_path, [(9, "no such thing")], attempts=2)
     assert (done.returncode, calls) == (9, 1)
+
+
+_CANCEL_RUN_ACTION = repo_root() / ".github" / "actions" / "cancel-run-on-cancelled-upstream" / "action.yml"
+
+
+def _cancel_run_transient_ere() -> str:
+    """The transient ERE the cancel-run action passes to retry_transient, read from its text (not executed).
+
+    The first `transient='...'` line seeds it; each `transient="${transient}|..."` line appends. The constructs
+    used (alternation, groups, `{n}`, `?`) mean the same in POSIX ERE and Python `re`."""
+    ere = ""
+    for line in _CANCEL_RUN_ACTION.read_text(encoding="utf-8").splitlines():
+        seed = re.match(r"\s*transient='(.*)'\s*$", line)
+        extra = re.match(r'\s*transient="\$\{transient\}(\|.*)"\s*$', line)
+        if seed:
+            ere = seed.group(1)
+        elif extra:
+            ere += extra.group(1)
+    return ere
+
+
+def test_issue_22803_cancel_run_retries_gh_connectivity_errors_as_transient() -> None:
+    ere = _cancel_run_transient_ere()
+    assert ere
+    for text in (
+        "HTTP 502",
+        "HTTP 429",
+        "error connecting to api.github.com",
+        "dial tcp: lookup api.github.com: no such host",
+        "server misbehaving",
+        "context deadline exceeded",
+        "connection reset by peer",
+        "TLS handshake timeout",
+    ):
+        assert re.search(ere, text), text
+    for text in ("HTTP 404: Not Found", "HTTP 403"):
+        assert not re.search(ere, text), text
