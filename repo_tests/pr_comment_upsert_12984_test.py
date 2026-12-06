@@ -59,6 +59,26 @@ helper = _load()
 _LIST_PATH = f"/repos/{_REPO}/issues/{_PR}/comments"
 
 
+def _send_json(handler: BaseHTTPRequestHandler, status: int, payload, link: str | None = None) -> None:
+    raw = json.dumps(payload).encode("utf-8")
+    handler.send_response(status)
+    handler.send_header("Content-Type", "application/json")
+    if link:
+        handler.send_header("Link", link)
+    handler.send_header("Content-Length", str(len(raw)))
+    handler.end_headers()
+    handler.wfile.write(raw)
+
+
+def _inject_502(fake: "FakeGitHub", handler: BaseHTTPRequestHandler) -> bool:
+    """Answer 502 while the fake has failures queued (#22800); True when it did."""
+    if fake.failing_reads <= 0:
+        return False
+    fake.failing_reads -= 1
+    _send_json(handler, 502, {"message": "Bad Gateway"})
+    return True
+
+
 class FakeGitHub:
     """A comments API: pages by `per_page`/`page`, `Link: rel="next"`, records writes."""
 
@@ -74,41 +94,30 @@ class FakeGitHub:
             def log_message(self, *args) -> None:
                 pass
 
-            def _reply(self, status: int, payload, link: str | None = None) -> None:
-                raw = json.dumps(payload).encode("utf-8")
-                self.send_response(status)
-                self.send_header("Content-Type", "application/json")
-                if link:
-                    self.send_header("Link", link)
-                self.send_header("Content-Length", str(len(raw)))
-                self.end_headers()
-                self.wfile.write(raw)
-
             def do_GET(self) -> None:
                 url = urlparse(self.path)
                 query = parse_qs(url.query)
                 page = int(query.get("page", ["1"])[0])
                 size = min(int(query.get("per_page", ["30"])[0]), fake.cap)
                 fake.reads.append(self.path)
-                if fake.failing_reads > 0:
-                    fake.failing_reads -= 1
-                    return self._reply(502, {"message": "Bad Gateway"})
+                if _inject_502(fake, self):
+                    return
                 chunk = fake.comments[(page - 1) * size : page * size]
                 more = page * size < len(fake.comments)
                 # The next-page link names the one listing route, never echoes the request path into a header.
                 link = f'<{fake.base}{_LIST_PATH}?per_page={size}&page={page + 1}>; rel="next"' if more else None
-                self._reply(200, chunk, link)
+                _send_json(self, 200, chunk, link)
 
             def _body(self) -> dict:
                 return json.loads(self.rfile.read(int(self.headers["Content-Length"])).decode("utf-8"))
 
             def do_POST(self) -> None:
                 fake.writes.append(("POST", self.path, self._body()))
-                self._reply(201, {"id": 9000})
+                _send_json(self, 201, {"id": 9000})
 
             def do_PATCH(self) -> None:
                 fake.writes.append(("PATCH", self.path, self._body()))
-                self._reply(200, {"id": 1})
+                _send_json(self, 200, {"id": 1})
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.base = f"http://127.0.0.1:{self.server.server_address[1]}"

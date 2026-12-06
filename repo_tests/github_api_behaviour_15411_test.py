@@ -233,4 +233,3 @@ def test_a_post_that_got_a_502_is_not_repeated(monkeypatch: pytest.MonkeyPatch) 
     slept = _sequence(monkeypatch, outcomes)
     assert ga.GitHubApi("t", "o/r").request("POST", "/x", {"a": 1})[0] == 502
     assert slept == [] and len(outcomes) == 1
-
