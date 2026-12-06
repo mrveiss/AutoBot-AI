@@ -102,8 +102,9 @@
 # still writing, and `previous` would stop being the bundle served before. Every mirror takes an exclusive
 # lock on `<publish dir>/.publish.lock` (the name services/deploy_artifacts.py declares) for the whole
 # build, flip, prune and legacy removal, and a run that cannot get it within
-# SLM_FRONTEND_PUBLISH_LOCK_WAIT_SECONDS (default 900, the same variable and default the shell and Python
-# mirrors read) fails with `current` untouched.
+# slm_frontend_publish_lock_wait_seconds (inventory/group_vars/all.yml, default 900; the shell and Python
+# mirrors read the same number as SLM_FRONTEND_PUBLISH_LOCK_WAIT_SECONDS, as with slm_frontend_release_keep)
+# fails with `current` untouched.
 #
 # An Ansible task is a separate process, so a lock taken inside one task is gone when it returns. The lock
 # is therefore held by a detached holder: the first task starts it, waits until it reports `held`, and
@@ -135,7 +136,7 @@
 #                                            user frontend, which bakes its
 #                                            backend URL from a deployed
 #                                            .env.production file instead.
-# Also read: slm_frontend_release_keep (inventory/group_vars/all.yml).
+# Also read: slm_frontend_release_keep, slm_frontend_publish_lock_wait_seconds (inventory/group_vars/all.yml).
 #
 # #15603: the two build_script/build_env variables generalize this file to the
 # user frontend (autobot-frontend) as well as SLM's own. The file keeps its
@@ -154,7 +155,7 @@
       set -eu
       cd "{{ slm_frontend_publish_dir }}"
       lock=".publish.lock"
-      wait="{{ lookup('ansible.builtin.env', 'SLM_FRONTEND_PUBLISH_LOCK_WAIT_SECONDS') | default(900, true) | int }}"
+      wait="{{ slm_frontend_publish_lock_wait_seconds | default(900) | int }}"
       hold="{{ slm_frontend_publish_lock_hold_seconds | default(3600) | int }}"
       [ -e "$lock" ] || : > "$lock"
       state_dir="$(mktemp -d "${TMPDIR:-/tmp}/slm-publish-lock.XXXXXX")"
@@ -226,7 +227,7 @@
         _slm_locales_root: "{{ slm_frontend_publish_dir | dirname }}"
       tags: ['slm', 'frontend', 'slm-frontend']
 
-    - name: "{{ slm_frontend_publish_label }} | Frontend: the SLM package dir must be named autobot-slm-frontend (#22744)"
+    - name: "{{ slm_frontend_publish_label }} | Frontend: the SLM package dir is named autobot-slm-frontend (#22744)"
       ansible.builtin.assert:
         that: slm_frontend_publish_dir | basename == 'autobot-slm-frontend'
         fail_msg: >-
@@ -356,7 +357,7 @@
     # trusted to fall inside the kept window — a rollback moves `current` to an
     # older bundle, and pruning the bundle being served is the outage this file
     # exists to prevent. The `dist-*` match never selects the lock file (#22819).
-    - name: "{{ slm_frontend_publish_label }} | Frontend: prune old bundles, keeping {{ slm_frontend_release_keep }} (#15610)"
+    - name: "{{ slm_frontend_publish_label }} | Frontend: prune old bundles (#15610)"
       ansible.builtin.shell:
         executable: /bin/bash
         cmd: |
@@ -397,7 +398,7 @@
     # services/slm_frontend_build.py and legacy_dist_is_removable in build-publish-slm-frontend.sh. The unit
     # directory is `slm_systemd_unit_dir` (inventory/group_vars/all.yml). A failed removal only warns: the
     # publish has already flipped.
-    - name: "{{ slm_frontend_publish_label }} | Frontend: remove the legacy dist/ once nothing serves or probes it (#15648)"
+    - name: "{{ slm_frontend_publish_label }} | Frontend: remove the legacy dist/ once unused (#15648)"
       ansible.builtin.shell:
         executable: /bin/bash
         cmd: |

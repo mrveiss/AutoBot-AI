@@ -620,6 +620,12 @@ slm_manager_node_id: >-
 # must be changed together.
 slm_frontend_release_keep: 3
 
+# #22819: seconds a publish of one frontend root waits for another publish of the same root before it
+# fails with `current` untouched. The shell and Python mirrors of the same publish read the same number
+# as SLM_FRONTEND_PUBLISH_LOCK_WAIT_SECONDS (default 900); like the release bound above, the halves
+# cannot share one source and must be changed together.
+slm_frontend_publish_lock_wait_seconds: 900
+
 # #15648: where installed systemd units live. The legacy-dist removal in
 # roles/_shared/tasks/build_publish_slm_frontend.yml reads every *.service here, and
 # roles/slm_manager/tasks/service_units.yml installs slm-admin-ui.service into it, so both name the
