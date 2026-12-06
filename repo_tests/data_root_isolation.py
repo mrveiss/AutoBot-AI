@@ -44,13 +44,25 @@ def _redirect_ssot(monkeypatch, root) -> None:
     monkeypatch.setitem(vars(PATH), "DATA_DIR", root)  # the frozen instance holds its own copy of the default
 
 
-def _reset_skills_engine(monkeypatch) -> None:
-    """``skills.db`` caches its engine at module level; a test must not inherit the first test's data root."""
+def _reset_skills_engine(monkeypatch):
+    """``skills.db`` caches its engine at module level; a test must not inherit the first test's data root.
+
+    Returns the manager (or None) so the fixture can dispose the engine the test created.
+    """
     skills_db = sys.modules.get("skills.db")
     manager = getattr(skills_db, "_manager", None)
     if manager is not None:
         monkeypatch.setattr(manager, "_engine", None)
         monkeypatch.setattr(manager, "_session_factory", None)
+    return manager
+
+
+def _dispose_skills_engine(manager) -> None:
+    """Dispose the engine a test created (sync: the async ``close`` cannot run from a finalizer)."""
+    engine = getattr(manager, "_engine", None)
+    if engine is not None:
+        engine.sync_engine.dispose()
+        manager._engine = None
 
 
 @pytest.fixture(autouse=True)
@@ -63,7 +75,10 @@ def isolate_data_root(monkeypatch, tmp_path):
     monkeypatch.setattr(runtime_data_paths, "REDIRECT", root)
     if _SSOT_AVAILABLE:
         _redirect_ssot(monkeypatch, root)
-    _reset_skills_engine(monkeypatch)
+    manager = _reset_skills_engine(monkeypatch)
+    yield
+    if manager is not None:
+        _dispose_skills_engine(manager)  # before monkeypatch restores the original engine
 
 
 # Session-wide redirect (#22259). The per-test fixture above cannot reach a write made OUTSIDE a test function:
