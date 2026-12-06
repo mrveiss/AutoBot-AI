@@ -43,6 +43,7 @@ from user_management.services.sso_service import (
     SSOService,
     SSOServiceError,
 )
+from user_management.services.vault_client import VaultClientError
 
 # Configurable look-back window for the health dashboard (no hard-coded literal).
 SSO_HEALTH_WINDOW_DAYS = env_int("SSO_HEALTH_WINDOW_DAYS", 7)
@@ -231,6 +232,12 @@ async def delete_provider(
         await sso_service.delete_provider(provider_id)
     except SSOProviderNotFoundError as e:
         raise fixed_refusal(status.HTTP_404_NOT_FOUND) from e
+    except slm_vault.SlmVaultError as e:
+        raise slm_vault.refusal_http(e) from e
+    except VaultClientError as e:  # an earlier main-backend copy could not be removed: the admin retries
+        logger.error("SSO provider delete refused: an earlier copy could not be removed (%s)", type(e).__name__)
+        detail = "an earlier copy of the secret could not be removed; retry"
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail) from e
 
 
 @router.get("/{provider_id}/test", response_model=SSOTestResponse)

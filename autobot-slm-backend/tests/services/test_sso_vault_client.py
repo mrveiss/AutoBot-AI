@@ -358,6 +358,19 @@ class TestRotateKEK:
             )
 
     @pytest.mark.asyncio
+    async def test_rotate_kek_raises_when_the_entry_vanishes_after_the_rewrap(self, monkeypatch):
+        slm = _slm_double.install(monkeypatch)
+        pid = uuid.uuid4()
+        monkeypatch.setattr(slm.module, "rewrap_secret", AsyncMock(return_value=True))
+        monkeypatch.setattr(slm.module, "get_entry", AsyncMock(return_value=None))
+        session = _make_session_with_provider(_mock_provider(pid, {}))
+
+        with _rotation_stubs(), pytest.raises(_sso_rotation_mod.SSORotationError, match="vanished"):
+            await _sso_rotation_mod.rotate_kek(
+                session, provider_id=pid, field="client_secret", new_root_key_b64=_NEW_ROOT_KEY
+            )
+
+    @pytest.mark.asyncio
     async def test_rotate_kek_rewraps_an_slm_vault_entry_without_a_vault_id(self, monkeypatch):
         """#22630: a field saved after the SLM vault holds no ``_vault_id``; its DEK is re-wrapped in the SLM vault."""
         slm = _slm_double.install(monkeypatch)

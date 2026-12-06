@@ -73,6 +73,8 @@ def _load_sso_module():
         "user_management.services": MagicMock(),
         "user_management.services.base_service": MagicMock(),
         "user_management.services.sso_service": MagicMock(),
+        # an `except` clause needs a real exception class
+        "user_management.services.vault_client": MagicMock(VaultClientError=type("VaultClientError", (Exception,), {})),
     }
     prev = {k: sys.modules.get(k) for k in stubs}
     sys.modules.update(stubs)
@@ -272,3 +274,21 @@ class TestSsoSaveVaultRefusal:
 
         assert caught.value.status_code == 503
         assert caught.value.detail == vault.ROOT_KEY_UNUSABLE_DETAIL and "root key" in caught.value.detail
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("failure", ["vault_client", "slm_vault"])
+    async def test_a_delete_the_vault_refuses_is_a_503_not_a_500(self, sso_api, monkeypatch, failure):
+        module, vault = sso_api
+        refused = (
+            module.VaultClientError("vault API DELETE returned 500")
+            if failure == "vault_client"
+            else vault.SlmVaultUnavailable("the SLM vault root key is not configured")
+        )
+        service = MagicMock()
+        service.delete_provider = AsyncMock(side_effect=refused)
+        monkeypatch.setattr(module, "SSOService", MagicMock(return_value=service))
+
+        with pytest.raises(module.HTTPException) as caught:
+            await module.delete_provider(uuid.uuid4(), {}, {}, MagicMock())
+
+        assert caught.value.status_code == 503

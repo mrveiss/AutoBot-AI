@@ -186,6 +186,16 @@ async def _backend_vault_id(session: AsyncSession, provider_id: uuid.UUID, field
     return uuid.UUID(vault_id_str)
 
 
+async def _slm_located(name: str) -> dict[str, Any]:
+    """Where a just-rewrapped SLM vault entry is held; the route answers with its id, as rotate_value does."""
+    from services import slm_vault
+
+    entry = await slm_vault.get_entry(None, name)
+    if entry is None:  # the entry went between the rewrap and this read
+        raise SSORotationError(f"KEK rotation: vault entry {name} vanished after the rewrap")
+    return {"vault_id": str(entry.secret_id), "vault_name": name}
+
+
 async def rotate_kek(
     session: AsyncSession,
     *,
@@ -206,10 +216,8 @@ async def rotate_kek(
     name = _vault_name(provider_id, field)
     try:
         if await slm_vault.rewrap_secret(None, name, new_root_key_b64, actor=actor_id or slm_vault.SERVICE_ACTOR):
-            entry = await slm_vault.get_entry(None, name)  # the route answers with the entry's id, as rotate_value does
-            return await _finish_rewrap(
-                session, provider_id, field, actor_id, {"vault_id": str(entry.secret_id), "vault_name": name}
-            )
+            located = await _slm_located(name)
+            return await _finish_rewrap(session, provider_id, field, actor_id, located)
         # Not in the SLM vault: an entry saved by an earlier version, held under an id in the main backend.
         vault_id = await _backend_vault_id(session, provider_id, field)
         meta = await vault_rewrap_kek(vault_id, new_root_key_b64)
