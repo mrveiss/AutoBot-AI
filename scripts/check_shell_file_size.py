@@ -45,7 +45,7 @@ logger = logging.getLogger(__name__)
 # git-env scrub is importable when this runs as a bare hook.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from tools.lint._file_size_guard import FileSizeGuard, git_tracked, load_known_large  # noqa: E402
+from tools.lint._file_size_guard import FileSizeGuard, git_tracked  # noqa: E402
 
 MAX_LINES = 600
 
@@ -74,7 +74,7 @@ MIN_TRACKED_SH_FILES = 180
 #: The file ``--repin-ceilings`` rewrites (#19673): the table is inline, so it is this script.
 KNOWN_LARGE_FILE = pathlib.Path(__file__).resolve()
 KNOWN_LARGE: dict[str, int] = {
-    "autobot-infrastructure/autobot-slm-backend/scripts/bootstrap-slm.sh": 651,
+    "autobot-infrastructure/autobot-slm-backend/scripts/bootstrap-slm.sh": 650,
     "autobot-infrastructure/shared/scripts/bulletproof-frontend/zero-downtime-update.sh": 614,
     "autobot-infrastructure/shared/scripts/cleanup-disk-space.sh": 838,
     "autobot-infrastructure/shared/scripts/deployment/validate_access_control.sh": 659,
@@ -87,7 +87,7 @@ KNOWN_LARGE: dict[str, int] = {
     # source a helper and cannot be split; the exemption's own reason still holds.
     "install.sh": 1168,  # #18653: the uninstaller moved to scripts/uninstall.sh; single-file installer cannot be split
     "scripts/lib/hardcoded-value-rules.sh": 842,
-    "scripts/pr-preflight.sh": 815,
+    "scripts/pr-preflight.sh": 811,
 }
 
 
