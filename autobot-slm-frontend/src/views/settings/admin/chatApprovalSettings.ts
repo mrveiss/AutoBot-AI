@@ -31,6 +31,7 @@ export const APPROVAL_CATEGORIES = [
   'writing data',
   'browser actions',
   'delegating work',
+  'desktop control',
 ] as const
 
 export type ApprovalCategory = (typeof APPROVAL_CATEGORIES)[number]
