@@ -40,7 +40,8 @@ sys.path.insert(0, str(backend_root))
 # #16483: both moved to testkit/module_stubs.py — reusable, not conftest-specific
 # (78 call sites across this file alone); keeps this file under the file-size
 # ratchet without a raised ceiling every time a new module needs real-loading.
-from testkit.data_tree_isolation import isolate_chat_data_paths, pytest_sessionfinish, pytest_sessionstart  # noqa: F401
+from testkit.data_tree_isolation import isolate_chat_data_paths  # noqa: F401 -- autouse
+from testkit.data_tree_isolation import register_data_tree_guard
 from testkit.llm_failover_modules import load_coordinator as _load_coordinator
 from testkit.module_stubs import make_pkg_stub as _make_pkg_stub
 from testkit.module_stubs import real_load_and_bind as _real_load_and_bind
@@ -1246,6 +1247,7 @@ def pytest_configure(config):  # noqa: ANN001
     Real-loading here ensures ``sys.modules["services.llm_cost_tracker"]`` is the
     same object as ``_check_pricing_staleness.__globals__`` so patch() is effective.
     """
+    register_data_tree_guard(config)  # #22259: snapshot the repo data trees; the finish hook fails on a leak
     # Window 2 of 4 (#13446): these modules import autobot_shared.redis_client at
     # module top — the paragraph above says so — and bind what they find there
     # for the rest of the session.

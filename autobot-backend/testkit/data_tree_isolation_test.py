@@ -2,81 +2,164 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The chat-data isolation fixture and the data-tree snapshot (#22259)."""
+"""The chat-data isolation fixture and the data-tree session guard (#22259)."""
 
+import importlib
+import subprocess
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from autobot_logging.terminal_logger import TerminalLogger  # in sys.modules so the wrapper applies
-from chat_history.base import ChatHistoryBase  # imported at collection so the autouse fixture sees it
+from autobot_shared.paths import scrubbed_git_env
 from testkit import data_tree_isolation as dti
 
 _ROOT = Path(dti.__file__).resolve().parent.parent.parent
 
 
+def _chat_base():
+    return importlib.import_module("chat_history.base")
+
+
 @pytest.mark.parametrize("cwd", [_ROOT, _ROOT / "autobot-backend"])
 def test_paths_under_tmp_path_whatever_the_cwd(monkeypatch, tmp_path, cwd):
     monkeypatch.chdir(cwd)
-    mgr = ChatHistoryBase(history_file=None, use_redis=False)
+    mgr = _chat_base().ChatHistoryBase(history_file=None, use_redis=False)
     assert Path(mgr._get_chats_directory()) == tmp_path / "chats"
     assert Path(mgr.history_file) == tmp_path / "data" / "chat_history.json"
     assert Path(mgr.history_file).parent.is_dir()
 
 
-def test_snapshot_reports_new_files_and_dirs(tmp_path):
-    tree = tmp_path / "data"
-    tree.mkdir()
-    (tree / "old.json").write_text("{}", encoding="utf-8")
-    before = dti.snapshot_data_trees((tree,))
-    (tree / "sub").mkdir()
-    (tree / "sub" / "new.json").write_text("{}", encoding="utf-8")
-    new = dti.snapshot_data_trees((tree,)) - before
-    assert new == {str(tree / "sub"), str(tree / "sub" / "new.json")}
+def test_a_store_imported_after_the_fixture_ran_is_isolated(monkeypatch, tmp_path):
+    """The fixture patches the sources, so a module first imported inside the test is covered too."""
+    import chat_history
 
-
-def test_missing_tree_is_empty(tmp_path):
-    assert dti.snapshot_data_trees((tmp_path / "absent",)) == frozenset()
-
-
-def test_workers_are_not_the_controller():
-    class _Worker:
-        workerinput = {}
-
-    assert dti._is_controller(object()) is True
-    assert dti._is_controller(_Worker()) is False
+    monkeypatch.setattr(chat_history, "base", chat_history.base)  # restores the package attribute
+    monkeypatch.delitem(sys.modules, "chat_history.base")
+    fresh = importlib.import_module("chat_history.base")
+    assert sys.modules["chat_history.base"] is fresh  # executed now, after the fixture
+    assert Path(fresh.ChatHistoryBase(use_redis=False)._get_chats_directory()) == tmp_path / "chats"
 
 
 def test_terminal_logger_relative_dir_goes_under_tmp_path(tmp_path):
+    from autobot_logging.terminal_logger import TerminalLogger
+
     assert TerminalLogger().data_dir == tmp_path / "data" / "chats"
     assert TerminalLogger(data_dir="other/dir").data_dir == tmp_path / "other" / "dir"
 
 
 def test_terminal_logger_absolute_dir_is_left_alone(tmp_path):
+    from autobot_logging.terminal_logger import TerminalLogger
+
     target = tmp_path / "elsewhere"
     assert TerminalLogger(data_dir=str(target)).data_dir == target
 
 
-class _RealManager:
-    marker = "real-attribute"
-
-    def get(self, key, default=None):
+def test_override_replaces_only_the_chat_paths():
+    def original(self, key, default=None):
         return {"data": {"keep": 1, "chats_directory": "x"}, "other": 7}.get(key, default)
 
-
-def test_proxy_overrides_only_the_chat_paths():
-    proxy = dti._DataConfigProxy(_RealManager(), {"chats_directory": "c", "chat_history_file": "h"})
-    assert proxy.get("data") == {"keep": 1, "chats_directory": "c", "chat_history_file": "h"}
-
-
-def test_proxy_passes_other_keys_and_attributes_through():
-    proxy = dti._DataConfigProxy(_RealManager(), {"chats_directory": "c"})
-    assert proxy.get("other") == 7
-    assert proxy.get("missing", "dflt") == "dflt"
-    assert proxy.marker == "real-attribute"
+    get = dti._overriding_get(original, {"chats_directory": "c"})
+    assert get(None, "data") == {"keep": 1, "chats_directory": "c"}
+    assert get(None, "other") == 7
+    assert get(None, "missing", "dflt") == "dflt"
 
 
-def test_proxy_without_a_real_manager_still_overrides():
-    proxy = dti._DataConfigProxy(None, {"chats_directory": "c"})
-    assert proxy.get("data") == {"chats_directory": "c"}
-    assert proxy.get("other", 3) == 3
+def test_override_without_a_data_section_still_overrides():
+    get = dti._overriding_get(lambda self, key, default=None: default, {"chats_directory": "c"})
+    assert get(None, "data", None) == {"chats_directory": "c"}
+
+
+def test_snapshot_reports_new_and_changed_files(tmp_path):
+    tree = tmp_path / "data"
+    tree.mkdir()
+    (tree / "s-alice_chat.json").write_text("{}", encoding="utf-8")
+    before = dti.snapshot_data_trees((tree,))
+    (tree / "s-alice_chat.json").write_text('{"stale": true}', encoding="utf-8")
+    (tree / "sub").mkdir()
+    (tree / "sub" / "new.json").write_text("{}", encoding="utf-8")
+    after = dti.snapshot_data_trees((tree,))
+    findings = dti.diff_states({"fs": before, "git": frozenset()}, {"fs": after, "git": frozenset()})
+    assert findings == [
+        f"new: {tree / 'sub'}",
+        f"new: {tree / 'sub' / 'new.json'}",
+        f"changed: {tree / 's-alice_chat.json'}",
+    ]
+
+
+def test_missing_tree_is_empty(tmp_path):
+    assert dti.snapshot_data_trees((tmp_path / "absent",)) == {}
+
+
+def test_git_unavailable_is_a_finding():
+    state = {"fs": {}, "git": None}
+    assert any("git status unavailable" in f for f in dti.diff_states(state, state))
+
+
+def test_new_untracked_entry_is_a_finding():
+    findings = dti.diff_states({"fs": {}, "git": frozenset()}, {"fs": {}, "git": frozenset({"?? a.txt"})})
+    assert findings == ["untracked: ?? a.txt"]
+
+
+def test_untracked_git_paths_in_a_repo_and_outside_one(tmp_path):
+    assert dti.untracked_git_paths(tmp_path) is None
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, env=scrubbed_git_env())  # nosec B603 B607
+    (tmp_path / "x.txt").write_text("x", encoding="utf-8")
+    assert dti.untracked_git_paths(tmp_path) == {"?? x.txt"}
+
+
+def test_workers_are_not_the_controller():
+    assert dti._is_controller(object()) is True
+    assert dti._is_controller(SimpleNamespace(workerinput={})) is False
+
+
+def _session(before=None):
+    stash = pytest.Stash()
+    if before is not None:
+        stash[dti._SNAPSHOT_KEY] = before
+    return SimpleNamespace(config=SimpleNamespace(stash=stash), exitstatus=pytest.ExitCode.OK)
+
+
+def _finish(monkeypatch, session, after):
+    monkeypatch.setattr(dti, "capture_state", lambda *a, **k: after)
+    dti._DataTreeGuard().pytest_sessionfinish(session, 0)
+    return session.exitstatus
+
+
+_CLEAN = {"fs": {"/d": ("d",)}, "git": frozenset()}
+
+
+def test_finish_passes_on_an_unchanged_state(monkeypatch):
+    assert _finish(monkeypatch, _session(_CLEAN), _CLEAN) == pytest.ExitCode.OK
+
+
+def test_finish_fails_on_a_leaked_file(monkeypatch, capsys):
+    after = {"fs": {**_CLEAN["fs"], "/d/leak.json": ("f", 1, 2)}, "git": frozenset()}
+    assert _finish(monkeypatch, _session(_CLEAN), after) == pytest.ExitCode.TESTS_FAILED
+    assert "new: /d/leak.json" in capsys.readouterr().err
+
+
+def test_finish_fails_on_a_rewritten_file(monkeypatch, capsys):
+    before = {"fs": {"/d/s-alice_chat.json": ("f", 1, 2)}, "git": frozenset()}
+    after = {"fs": {"/d/s-alice_chat.json": ("f", 9, 40)}, "git": frozenset()}
+    assert _finish(monkeypatch, _session(before), after) == pytest.ExitCode.TESTS_FAILED
+    assert "changed: /d/s-alice_chat.json" in capsys.readouterr().err
+
+
+def test_finish_fails_loudly_without_a_start_snapshot(monkeypatch, capsys):
+    assert _finish(monkeypatch, _session(None), _CLEAN) == pytest.ExitCode.TESTS_FAILED
+    assert "no start-of-session snapshot" in capsys.readouterr().err
+
+
+def test_register_skips_workers_and_registers_on_the_controller(monkeypatch):
+    monkeypatch.setattr(dti, "capture_state", lambda *a, **k: _CLEAN)
+    plugins = {}
+    pm = SimpleNamespace(register=lambda plugin, name: plugins.__setitem__(name, plugin))
+    worker = SimpleNamespace(workerinput={}, stash=pytest.Stash(), pluginmanager=pm)
+    dti.register_data_tree_guard(worker)
+    assert plugins == {}
+    controller = SimpleNamespace(stash=pytest.Stash(), pluginmanager=pm)
+    dti.register_data_tree_guard(controller)
+    assert controller.stash[dti._SNAPSHOT_KEY] == _CLEAN
+    assert isinstance(plugins["data-tree-guard"], dti._DataTreeGuard)

@@ -10,34 +10,79 @@ the cwd-relative ``data/chats`` / ``data/chat_history.json``. CI runs pytest fro
 from ``autobot-backend/``, so the relative default lands in a different tree each time. Two pieces:
 
 * ``isolate_chat_data_paths`` (autouse, per test) sets those config keys to absolute paths under
-  ``tmp_path``, so the location no longer depends on the cwd.
+  ``tmp_path``. It patches the SOURCES (the SSOT ``misc`` object and ``ConfigManager.get``) and imports
+  them inside the fixture, so it does not depend on which store module a test imported first.
   Relative ``TerminalLogger`` data dirs (``data/chats``, no config key) resolve under ``tmp_path`` too.
-* ``pytest_sessionstart`` / ``pytest_sessionfinish`` snapshot BOTH ``<repo>/data`` and
-  ``autobot-backend/data`` (files and directories) on the xdist controller only, and fail the session
-  with the new paths when the run left any. The check reads the filesystem, not ``git status``
-  (``.gitignore`` hides ``data/*``).
+* ``register_data_tree_guard`` (called from ``pytest_configure``, controller only) snapshots BOTH
+  ``<repo>/data`` and ``autobot-backend/data`` (path, mtime, size) plus the untracked ``git status``
+  entries, and ``pytest_sessionfinish`` fails the session on any new OR rewritten file, any new untracked
+  entry, a missing snapshot, or an unavailable git. ``.gitignore:78`` ``data/*`` is anchored to the repo
+  root, so ``<repo>/data`` is hidden from git (the filesystem snapshot is the only proof there) while
+  ``autobot-backend/data`` is not (the git snapshot covers it).
 """
 
 from __future__ import annotations
 
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
+from autobot_shared.paths import scrubbed_git_env
+
 _BACKEND_ROOT = Path(__file__).resolve().parent.parent
-_DATA_TREES = (_BACKEND_ROOT.parent / "data", _BACKEND_ROOT / "data")
-_SNAPSHOT_KEY = pytest.StashKey[frozenset]()
+_REPO_ROOT = _BACKEND_ROOT.parent
+_DATA_TREES = (_REPO_ROOT / "data", _BACKEND_ROOT / "data")
+_GIT_TIMEOUT_S = 60
+_SNAPSHOT_KEY = pytest.StashKey[dict]()
 
 
-def snapshot_data_trees(trees=_DATA_TREES) -> frozenset[str]:
-    """Every file and directory currently under the given data trees (the roots included)."""
-    found: set[str] = set()
+def snapshot_data_trees(trees=_DATA_TREES) -> dict[str, tuple]:
+    """``path -> ("d",)`` for directories and ``("f", mtime_ns, size)`` for files, roots included."""
+    found: dict[str, tuple] = {}
     for tree in trees:
-        if tree.is_dir():
-            found.add(str(tree))
-            found.update(str(p) for p in tree.rglob("*"))
-    return frozenset(found)
+        if not tree.is_dir():
+            continue
+        for path in (tree, *tree.rglob("*")):
+            try:
+                st = path.lstat()
+            except OSError:  # removed between listing and stat
+                continue
+            found[str(path)] = ("d",) if path.is_dir() else ("f", st.st_mtime_ns, st.st_size)
+    return found
+
+
+def untracked_git_paths(repo_root: Path = _REPO_ROOT) -> frozenset[str] | None:
+    """The ``??`` entries of ``git status --porcelain``; ``None`` when git cannot answer."""
+    try:
+        done = subprocess.run(  # nosec B603 B607 -- fixed argv, read-only git status
+            ["git", "status", "--porcelain", "--untracked-files=all"],
+            cwd=repo_root, capture_output=True, text=True, timeout=_GIT_TIMEOUT_S, check=False,
+            env=scrubbed_git_env(),
+        )  # fmt: skip
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if done.returncode != 0:
+        return None
+    return frozenset(line for line in done.stdout.splitlines() if line.startswith("??"))
+
+
+def capture_state(trees=_DATA_TREES, repo_root: Path = _REPO_ROOT) -> dict:
+    """Everything the session guard compares: the filesystem snapshot and the untracked git entries."""
+    return {"fs": snapshot_data_trees(trees), "git": untracked_git_paths(repo_root)}
+
+
+def diff_states(before: dict, after: dict) -> list[str]:
+    """Human-readable findings: new or changed paths, new untracked git entries, git unavailable."""
+    findings = [f"new: {p}" for p in sorted(after["fs"].keys() - before["fs"].keys())]
+    findings += [f"changed: {p}" for p in sorted(p for p in before["fs"].keys() & after["fs"].keys()
+                                                 if before["fs"][p] != after["fs"][p])]  # fmt: skip
+    if before["git"] is None or after["git"] is None:
+        findings.append("git status unavailable: cannot prove the work tree stayed clean (AC3)")
+    else:
+        findings += [f"untracked: {p}" for p in sorted(after["git"] - before["git"])]
+    return findings
 
 
 def _is_controller(config) -> bool:
@@ -45,67 +90,66 @@ def _is_controller(config) -> bool:
     return not hasattr(config, "workerinput")
 
 
-def pytest_sessionstart(session):
-    """Record the data trees before the first test (controller only)."""
-    if _is_controller(session.config):
-        session.config.stash[_SNAPSHOT_KEY] = snapshot_data_trees()
+def _report(session, findings: list[str]) -> None:
+    listing = "\n  ".join(findings[:20])
+    sys.stderr.write(f"\ntests changed the repo (isolate the store to tmp_path):\n  {listing}\n")
+    session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
-def pytest_sessionfinish(session, exitstatus):
-    """Fail the session when the run left new paths under a data tree (controller only)."""
-    before = session.config.stash.get(_SNAPSHOT_KEY, None)
-    if before is None or not _is_controller(session.config):
-        return
-    leaked = sorted(snapshot_data_trees() - before)
-    if leaked:
-        listing = "\n  ".join(leaked[:20])
-        sys.stderr.write(f"\ntests wrote into a repo data tree (isolate the store to tmp_path):\n  {listing}\n")
-        session.exitstatus = pytest.ExitCode.TESTS_FAILED
+def register_data_tree_guard(config) -> None:
+    """Snapshot now and register the finish check (controller only); call from ``pytest_configure``."""
+    if _is_controller(config):
+        config.stash[_SNAPSHOT_KEY] = capture_state()
+        config.pluginmanager.register(_DataTreeGuard(), "data-tree-guard")
 
 
-class _DataConfigProxy:
-    """The config manager, with ``data.*`` chat paths overridden."""
+class _DataTreeGuard:
+    """Plugin holding the ``pytest_sessionfinish`` hook, so it is registered by call, not by import side effect."""
 
-    def __init__(self, real, overrides: dict):
-        self._real = real
-        self._overrides = overrides
+    def pytest_sessionfinish(self, session, exitstatus):
+        before = session.config.stash.get(_SNAPSHOT_KEY, None)
+        if before is None:
+            _report(session, ["no start-of-session snapshot was taken: the data-tree guard did not run"])
+            return
+        findings = diff_states(before, capture_state())
+        if findings:
+            _report(session, findings)
+
+
+def _overriding_get(original, overrides: dict):
+    """``ConfigManager.get`` with the ``data`` section's chat paths replaced."""
 
     def get(self, key, default=None):
-        value = self._real.get(key, default) if self._real is not None else default
+        value = original(self, key, default)
         if key == "data":
-            return {**(value or {}), **self._overrides}
+            return {**(value or {}), **overrides}
         return value
 
-    def __getattr__(self, name):
-        return getattr(self._real, name)
+    return get
 
 
 def _isolate_terminal_logger(monkeypatch, root: Path) -> None:
     """Resolve a relative ``TerminalLogger`` data dir (callers pass ``"data/chats"``) under ``root``."""
-    module = sys.modules.get("autobot_logging.terminal_logger")
-    logger_cls = getattr(module, "TerminalLogger", None)
-    if not isinstance(logger_cls, type):
-        return
-    original = logger_cls.__init__
+    from autobot_logging.terminal_logger import TerminalLogger
+
+    original = TerminalLogger.__init__
 
     def _init(self, redis_client=None, data_dir="data/chats"):
         path = Path(data_dir)
         original(self, redis_client, str(path if path.is_absolute() else root / path))
 
-    monkeypatch.setattr(logger_cls, "__init__", _init)
+    monkeypatch.setattr(TerminalLogger, "__init__", _init)
 
 
 @pytest.fixture(autouse=True)
 def isolate_chat_data_paths(monkeypatch, tmp_path):
     """Point the chat history directory, file and data dir at absolute paths under ``tmp_path``."""
-    _isolate_terminal_logger(monkeypatch, tmp_path)
-    base_module = sys.modules.get("chat_history.base")
-    ssot = getattr(base_module, "_ssot_config", None)
-    if ssot is None:  # not imported (or stubbed) in this run: nothing can write there
-        return
+    from autobot_shared.ssot_config import config as ssot
+    from config.manager import ConfigManager
+
     chats, history = str(tmp_path / "chats"), str(tmp_path / "data" / "chat_history.json")
     monkeypatch.setattr(ssot.misc, "chats_directory", chats)
     monkeypatch.setattr(ssot.misc, "chat_history_file", history)
-    real_getter = base_module.get_config_manager
     overrides = {"chats_directory": chats, "chat_history_file": history}
-    monkeypatch.setattr(base_module, "get_config_manager", lambda: _DataConfigProxy(real_getter(), overrides))
+    monkeypatch.setattr(ConfigManager, "get", _overriding_get(ConfigManager.get, overrides))
+    _isolate_terminal_logger(monkeypatch, tmp_path)
