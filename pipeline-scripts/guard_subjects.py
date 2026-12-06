@@ -22,7 +22,11 @@ subject by where it lives, and any file names the subjects its module-level cons
 Only constants count, not every literal: they are what an importer can reach by name, where an emitter's
 templates and error messages describe output, not a read.
 
-KNOWN LIMIT: ``autobot_shared`` and other packages outside ``SCRIPT_DIRS``/``tools`` are not followed.
+``autobot_shared`` and ``tools`` modules are followed the same way. ``autobot_shared`` is a leaf, like a backend
+module: a test reads the module it imports, not the modules that one imports in turn.
+
+KNOWN LIMIT: third-party packages, and repo code reached only through a name this module cannot resolve (a path
+built at runtime), are not followed.
 
 The resolver maps changed paths to selected subjects. A path no subject root claims selects every
 subject (fail closed), as does an empty change list. This phase only REPORTS what a scoped run would skip.
@@ -278,9 +282,9 @@ SCRIPT_DIRS = (
     "autobot-frontend/scripts",
 )
 _IMPORT_BASES = ("autobot-backend", *SCRIPT_DIRS)
-_LOCAL_PACKAGES = ("tools",)
+_LOCAL_PACKAGES = ("tools", "autobot_shared")
 #: A followed file under one of these trees is read by location and not expanded (its own imports are not a read).
-_LEAF_TREES = ("autobot-backend/",)
+_LEAF_TREES = ("autobot-backend/", "autobot_shared/")
 
 
 def _import_names(tree: ast.AST) -> list[str]:

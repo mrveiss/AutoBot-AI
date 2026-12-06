@@ -156,6 +156,14 @@ class TestDeclarationAcceptance:
         assert any("backend" in p and "does not declare" in p for p in problems)
         assert not any("slm" in p for p in problems), "only module-level constants count, not every literal"
 
+    def test_an_autobot_shared_constant_naming_backend_is_seen_22805(self, tmp_path):
+        mod = tmp_path / "autobot_shared" / "paths_x.py"
+        mod.parent.mkdir(parents=True)
+        mod.write_text('ROOT = "autobot-backend/config"\n')
+        text = 'SUBJECTS = ("frontend",)\nA = "autobot-frontend"\nfrom autobot_shared.paths_x import ROOT\n'
+        source = _write(tmp_path, "m_test.py", text)
+        assert any("backend" in p and "does not declare" in p for p in gs.declaration_problems(tmp_path, source))
+
     def test_an_imported_backend_module_names_backend_by_location_22805(self, tmp_path):
         mod = tmp_path / "autobot-backend" / "api" / "files.py"
         mod.parent.mkdir(parents=True)
