@@ -14,7 +14,14 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from repo_tests._ratchet_base import BASE_REF_ENV, BaseUnavailable, base_commit, base_line_counts, growth_over_base
+from repo_tests._ratchet_base import (
+    BASE_REF_ENV,
+    BaseUnavailable,
+    base_commit,
+    base_line_counts,
+    growth_over_base,
+    stale_allowances,
+)
 
 from autobot_shared.isolated_git import git, make_repo
 
@@ -189,3 +196,41 @@ def test_grandfathered_growth_stays_blocked_above_the_limit(repo):
     base = _commit(root, "shrink, still over the limit")
     _write(root, F, 660)
     assert F in growth_over_base(root, {F: 700}, base, max_lines=LIMIT)
+
+
+_ALLOW = {F: (701, 700, "one canonical import (#22391)", "owner 2026-11-30")}
+
+
+def test_a_listed_file_may_reach_its_cap_and_no_further(repo):
+    root, base = repo
+    _write(root, F, 701)
+    assert growth_over_base(root, {F: 700}, base, _ALLOW, max_lines=LIMIT) == {}
+    _write(root, F, 702)
+    assert F in growth_over_base(root, {F: 700}, base, _ALLOW, max_lines=LIMIT)
+
+
+def test_an_unlisted_file_still_fails_on_one_extra_line(repo):
+    root, base = repo
+    _write(root, F, 701)
+    _write(root, G, 651)
+    found = growth_over_base(root, {F: 700, G: 650}, base, _ALLOW, max_lines=LIMIT)
+    assert list(found) == [G]
+
+
+def test_once_the_base_holds_the_cap_one_more_line_fails(repo):
+    """The allowance is absolute, not a delta: after the growth lands it licenses nothing further."""
+    root, _ = repo
+    _write(root, F, 701)
+    landed = _commit(root, "landed")
+    assert growth_over_base(root, {F: 700}, landed, _ALLOW, max_lines=LIMIT) == {}
+    _write(root, F, 702)
+    assert F in growth_over_base(root, {F: 700}, landed, _ALLOW, max_lines=LIMIT)
+
+
+def test_an_allowance_is_stale_only_once_ceiling_and_base_both_reach_the_cap():
+    """Cap 701: ceiling below it, or base below it (the real code_sync case), keeps the entry live."""
+    assert stale_allowances(_ALLOW, {F: 700}, {F: 700}) == []
+    assert stale_allowances(_ALLOW, {F: 701}, {F: 700}) == []
+    assert stale_allowances(_ALLOW, {F: 701}, {F: None}) == []
+    assert stale_allowances(_ALLOW, {F: 701}, {F: 701}) == [F]
+    assert stale_allowances(_ALLOW, {F: 800}, {F: 750}) == [F]

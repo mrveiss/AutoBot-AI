@@ -59,6 +59,12 @@ _A_TO_M: dict[str, tuple[str, str, str]] = {
         "Tracked code, config and env files by extension, minus docs/ and changelog/; the Markdown and "
         "asset share grows at its own rate, so a share of all tracked files would sink with nothing wrong.",
     ),
+    "ssh-default-port-single-home-scan": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Python, TypeScript and Vue sources under four trees (#22391); a subset of tracked files, and every new "
+        "module grows it while the rest of the tree grows at its own rate.",
+    ),
     "brand-mark-announcer-scan": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
