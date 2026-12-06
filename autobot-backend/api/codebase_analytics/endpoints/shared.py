@@ -28,6 +28,7 @@ from autobot_shared.code_graph import (
 )
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.path_http import require_contained_relative_path
+from autobot_shared.security.path_validator import validate_path
 from utils.file_categorization import SKIP_DIRS
 
 # Logger
@@ -285,9 +286,9 @@ async def bind_root_to_source(source_id: str, root_path: str | None) -> str:
     """The canonical index root: ``root_path`` if it is the source's checkout or inside it, else a 404 (#20402).
 
     Authorising ``source_id`` says nothing about ``root_path``; an indexer given any readable root would store
-    that root's files under the authorised source's keys. A missing root defaults to the source's own. Both
-    sides are realpath'd (symlinks and ``..`` resolved) and compared by ``commonpath``. A refusal is the same
-    404 ``authorize_source_access`` gives, never a 403, so it does not reveal which roots exist.
+    that root's files under the authorised source's keys. A missing root defaults to the source's own.
+    Containment is the canonical ``validate_path`` (symlinks, ``..``, null bytes, encoding); a refusal is the
+    same 404 ``authorize_source_access`` gives, never a 403, so it does not reveal which roots exist.
     """
     from api.codebase_analytics.source_storage import RegistryUnavailable
 
@@ -299,11 +300,13 @@ async def bind_root_to_source(source_id: str, root_path: str | None) -> str:
     if source_root is None:
         raise refusal
     base = os.path.realpath(source_root)
-    requested = os.path.realpath(os.path.join(base, root_path)) if root_path else base
-    if os.path.commonpath([base, requested]) != base:
+    if not root_path:
+        return base
+    try:
+        return str(validate_path(os.path.join(base, root_path), allowed_roots=[base]))
+    except ValueError:
         logger.warning("index root outside source %s refused", source_id)
-        raise refusal
-    return requested
+        raise refusal from None
 
 
 async def require_source_access(connection: HTTPConnection) -> None:

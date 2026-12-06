@@ -63,6 +63,24 @@ async def test_a_source_without_a_checkout_is_the_same_404() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_null_byte_root_is_the_404_not_a_500(source_root: Path) -> None:
+    for evil in ("pkg\x00/../../source-b", f"{source_root}\x00"):
+        with pytest.raises(HTTPException) as refused:
+            await shared.bind_root_to_source("src-a", evil)
+        assert refused.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_a_registry_fault_is_a_503_not_a_404() -> None:
+    from api.codebase_analytics.source_storage import RegistryUnavailable
+
+    with patch.object(shared, "resolve_source_root", AsyncMock(side_effect=RegistryUnavailable("down"))):
+        with pytest.raises(HTTPException) as refused:
+            await shared.bind_root_to_source("src-a", "pkg")
+    assert refused.value.status_code == 503
+
+
+@pytest.mark.asyncio
 async def test_the_index_route_refuses_before_indexing_and_indexes_the_bound_root(source_root: Path) -> None:
     indexed = AsyncMock(return_value={"status": "success", "indexed_files": 0, "execution_time": 0})
     with patch.object(mod, "authorize_source_access", AsyncMock()), patch.object(mod, "index_project", indexed):
