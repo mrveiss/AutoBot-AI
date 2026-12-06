@@ -21,7 +21,10 @@ const hit = (id: string, title: string, score: number, content = 'body text') =>
 const RESULTS = [hit('1', 'Alpha', 0.9), hit('2', 'Beta', 0.65)]
 
 const mountPanel = (props: Record<string, unknown> = {}) => {
-  const repository = { getDocument: vi.fn().mockResolvedValue({ content: 'the full alpha document' }) }
+  const repository = {
+    getDocument: vi.fn().mockResolvedValue({ content: 'the full alpha document' }),
+    getSimilarDocuments: vi.fn().mockResolvedValue([]),
+  }
   const w = mount(KBSearchResultPanel, {
     props: { results: RESULTS as never, query: 'alpha', loading: false, repository: repository as never, ...props },
     global: { plugins: [i18n] },

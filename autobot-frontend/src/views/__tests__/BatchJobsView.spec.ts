@@ -132,7 +132,7 @@ describe('BatchJobsView (#20644)', () => {
     expect(fake.clearFilter).toHaveBeenCalled()
   })
 
-  it('"Cancel and remove" on a running job deletes it and never calls the unserved cancel route', async () => {
+  it('"Cancel and remove" on a running job deletes it and does not call the non-destructive cancel', async () => {
     setState('ready', [job('r', 'running')])
     confirmMock.mockResolvedValue(true)
     const wrapper = mountView()
@@ -140,6 +140,45 @@ describe('BatchJobsView (#20644)', () => {
     await flushPromises()
     expect(fake.deleteJob).toHaveBeenCalledWith('r')
     expect(fake.cancelJob).not.toHaveBeenCalled()
+  })
+
+  it('"Cancel" on a running job calls cancelJob without a confirm and never deletes (#18751)', async () => {
+    setState('ready', [job('r', 'running')])
+    ;(fake.cancelJob as ReturnType<typeof vi.fn>).mockResolvedValue({ status: 'cancelled' })
+    const wrapper = mountView()
+    await wrapper.findAll('button').find((b) => b.text() === 'Cancel')!.trigger('click')
+    await flushPromises()
+    expect(fake.cancelJob).toHaveBeenCalledWith('r')
+    expect(fake.deleteJob).not.toHaveBeenCalled()
+    expect(confirmMock).not.toHaveBeenCalled()
+  })
+
+  it('offers Cancel on a pending job but not on a finished one (#18751)', () => {
+    setState('ready', [job('p', 'pending'), job('d', 'completed')])
+    const labels = mountView().findAll('button').map((b) => b.text())
+    expect(labels.filter((l) => l === 'Cancel')).toHaveLength(1)
+  })
+
+  it('disables the buttons while the cancel request is in flight, then re-enables them (#18751)', async () => {
+    setState('ready', [job('r', 'running')])
+    let finish!: (v: unknown) => void
+    ;(fake.cancelJob as ReturnType<typeof vi.fn>).mockReturnValue(new Promise((resolve) => (finish = resolve)))
+    const wrapper = mountView()
+    const cancel = () => wrapper.findAll('button').find((b) => b.text() === 'Cancel')!
+    await cancel().trigger('click')
+    expect(cancel().attributes('disabled')).toBeDefined()
+    finish({ status: 'cancelled' })
+    await flushPromises()
+    expect(cancel().attributes('disabled')).toBeUndefined()
+  })
+
+  it('a failed cancel is shown, not swallowed (#18751)', async () => {
+    setState('ready', [job('r', 'running')])
+    ;(fake.cancelJob as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('Job r not found'))
+    const wrapper = mountView()
+    await wrapper.findAll('button').find((b) => b.text() === 'Cancel')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="batch-action-error"]').text()).toBe('Job r not found')
   })
 
   it('a pending job offers Run, which queues it (#20644 review)', async () => {
