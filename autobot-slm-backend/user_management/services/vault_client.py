@@ -50,6 +50,7 @@ from autobot_shared import node_proxy
 from autobot_shared.env_utils import env_float
 from autobot_shared.http_client import get_http_client, sign_request
 from config import _get_ssot_backend_url
+from vault_copy_id import copy_id_or_none  # noqa: F401  (re-export: the ONE copy-id parser, stdlib-only)
 
 logger = logging.getLogger(__name__)
 
@@ -140,21 +141,6 @@ async def vault_create(name: str, secret_type: str, value: str) -> dict[str, Any
     # function also receives the secret `value`; the name is an identifier, not a value.
     logger.info("vault-client: creating system secret type=%s", secret_type)
     return await _request("POST", _SYSTEM_VAULT_PATH, json=payload)
-
-
-def copy_id_or_none(raw: object, *, label: str) -> uuid.UUID | None:
-    """The main-backend copy id a stored vault reference names, or None when it names no copy.
-
-    The ONE parser for a stored backend-copy id: empty is no copy, and a malformed value cannot reference
-    one, so it is treated as none. The warning carries *label* (what the id belongs to) and never the value.
-    """
-    if not raw:
-        return None
-    try:
-        return uuid.UUID(str(raw))
-    except (ValueError, TypeError, AttributeError):
-        logger.warning("vault-client: malformed backend copy id, treated as no copy (%s)", label)
-        return None
 
 
 async def vault_read(secret_id: uuid.UUID) -> str:

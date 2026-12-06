@@ -152,9 +152,11 @@ def _install_stubs(monkeypatch, vault: SimpleNamespace) -> None:
     _module(monkeypatch, "autobot_shared.ssot_config", config=SimpleNamespace(llm=SimpleNamespace(ollama_endpoint="")))
     _module(monkeypatch, "user_management")
     _module(monkeypatch, "user_management.services")
+    copy_id = _load_abs(monkeypatch, "_vault_copy_id_17826", _BACKEND / "vault_copy_id.py")
     _module(
         monkeypatch,
         "user_management.services.vault_client",
+        copy_id_or_none=copy_id.copy_id_or_none,
         VaultClientError=RuntimeError,
         VaultSecretNotFound=LookupError,
         is_configured=lambda: vault.configured,

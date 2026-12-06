@@ -85,8 +85,7 @@ def _stub_dependencies(monkeypatch, double_holder: list) -> None:
 
 
 def _real_copy_id_or_none():
-    path = _BACKEND / "user_management" / "services" / "vault_client.py"
-    spec = importlib.util.spec_from_file_location("_vault_client_copy_id", path)
+    spec = importlib.util.spec_from_file_location("_vault_copy_id", _BACKEND / "vault_copy_id.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module.copy_id_or_none
