@@ -17,10 +17,8 @@ python:
   # requires-python (`*pyproject.toml`), including the ones under libs/ and autobot-infrastructure/.
   - '**/pyproject.toml'
   - '.github/workflows/ci.yml'
-  # Read by repo_tests/duplication_guard_names_the_failing_scope_test.py.
-  # Without this the regression test for the attribution fix can itself be
-  # bypassed: a PR touching only this workflow computes `python != true`,
-  # python-suite reports green, and the test guarding it never runs.
+  # Read by repo_tests/duplication_guard_names_the_failing_scope_test.py. Without it a PR touching only this
+  # workflow computes `python != true`, python-suite reports green, and the guarding test never runs.
   - '.github/workflows/duplication-guard.yml'
   # #18559: the duplication-guard pins file, read by
   # duplication_guard_names_the_failing_scope_test.py and duplication_guard_scopes_18559_test.py.
@@ -67,6 +65,8 @@ python:
   - '.github/workflows/co-located-smoke.yml'
   # #21798: branch_cleanup_unlanded_changes_21798_test.py reads the cleanup workflow it guards.
   - '.github/workflows/branch-cleanup.yml'
+  # Read by repo_tests/size_ceiling_bot_workflow_test.py (#19677)
+  - '.github/workflows/repin-size-ceilings.yml'
   # #21325: apt_retry_one_mechanism_21325_test.py reads the apt policy and wrapper, and the three workflows it guards.
   - 'docker/apt/*'
   - '.github/workflows/clean-install.yml'
@@ -93,8 +93,7 @@ python:
   - 'autobot-backend/config/context_windows.yaml'
   - 'docs/developer/CLAUDE_WORKFLOW.md'
   - 'docs/api/USAGE_METERING_API.md'
-  # Read by repo_tests/env_registry_public_defaults_test.py: the generated env doc must carry no private address (#17440).
-  - 'docs/developer/ENV_VARS.md'
+  # retired #19674: 'docs/developer/ENV_VARS.md' (generated at docs build, no longer a committed file)
   # Read by repo_tests/slm_token_vocabulary_test.py: the SLM-only token table is the documented set (#17566).
   - 'docs/developer/DESIGN_SYSTEM.md'
   - 'autobot-infrastructure/shared/config/permission_rules.yaml'
@@ -304,11 +303,10 @@ python:
   # one decides whether its TESTS do, and they are not the same question.
   - 'scripts/lint-conventions.sh'
   - 'scripts/lib/commit-subject.ere'
-  # #17313: repo_tests/durations_are_landed_and_fresh_17313_test.py reads this
-  # workflow by concrete literal -- it asserts the landing job exists, runs on
-  # the cron, never holds a write token, and that its shell parses. Without an
-  # entry here a change confined to the workflow computes `python != 'true'`,
-  # the python-suite gate reports "not affected", and the guard never runs.
+  # #22743: repo_tests/durations_cache_save_and_restore_test.py reads this workflow and the restore
+  # action by concrete literal. Without an entry a change confined to either computes
+  # `python != 'true'` and the guard never runs.
+  - '.github/actions/restore-test-durations/action.yml'
   - '.github/workflows/test-durations.yml'
 
   # #15650: repo_tests/slm_frontend_shell_publish_test.py reads this script to
@@ -317,6 +315,9 @@ python:
   # is exactly the change that skips the suite guarding it -- the guard would be
   # bypassable by touching the one file it exists to watch.
   - 'sync-frontend.sh'
+  - '**/scripts/**/*locale*'  # #22744: the locale-input declaration + every shell reader (repo_tests guard)
+  # #18225: the guards that read `*.vue` (kit shadows, raw tables, hardcoded colours, v-html) run on a change.
+  - '**/*.vue'
   - '.github/workflows/wiki.yml'
   - '.github/actions/cancel-run-on-cancelled-upstream/action.yml'
   - 'autobot-slm-frontend/scripts/sync-to-admin.sh'
@@ -376,6 +377,9 @@ python:
   # #18060: the constraint-drift tests and several repo_tests read the shared pins; a PR that edits only
   # this file must still run the suite that guards it.
   - 'constraints/shared.txt'
+  # #22726: `schema_packages_exact_pinned_22726_test.py` globs every constraints file as a dependabot manifest; a
+  # new constraints file must run the suite that guards it.
+  - 'constraints/*.txt'
   # #16275: `no_tracked_key_material_test.py` asserts every entry in the
   # detect-secrets baseline carries an audited verdict and that its version
   # matches the hook and the CI install. Without an entry here, a change confined
@@ -490,9 +494,8 @@ python:
   - 'autobot-frontend/src/assets/css/design-tokens.css'
   - 'autobot-frontend/src/assets/css/themes/light.css'
   - 'autobot-frontend/src/assets/css/themes/dark.css'
-  # #17787: the shard balancer reads this file to weight modules, and
-  # repo_tests/stable_shard_test.py now reads it BY LITERAL PATH to assert the
-  # assignment lands within slack of the theoretical optimum. Since #17787 it
+  # #17787: the shard balancer reads this file to weight modules, and repo_tests/stable_shard_test.py reads
+  # it BY LITERAL PATH to assert the assignment lands within slack of the optimum. Since #17787 it
   # decides how CI cost is distributed across the twelve shards, so a change
   # confined to it must run the suite that measures the result -- otherwise the
   # one file that sets shard balance is the one file whose change is invisible
@@ -503,6 +506,8 @@ python:
   # it a change confined to this file (e.g. a bot refresh) ran nothing, so the
   # guard added to judge that file could not run on it.
   - '.test_durations_slm'
+  # Read by repo_tests/durations_cache_save_and_restore_test.py (#22743)
+  - '.gitignore'
   # #17798: the test-only dependencies the python suite installs (ci.yml reads
   # it in the gated job). A change to it alone -- e.g. an unpinned test dep --
   # alters how every test runs, so it must run the suite (#17839 was exactly
