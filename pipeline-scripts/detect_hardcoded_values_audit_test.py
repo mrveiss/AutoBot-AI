@@ -166,3 +166,60 @@ def test_a_scoped_audit_catches_a_new_value_in_a_changed_file(tmp_path):
 
     assert result.returncode == 1
     assert "not in pipeline-scripts/hardcoded_values_baseline.txt" in result.stdout
+
+
+# -- #18054: --prune-baseline keeps every comment that is not a pruned entry's own --
+
+_GONE = f"1|ssot|autobot-backend/gone.py|{_FLEET_IP}"
+_REASON = "# reviewed: #1 kept as a finding, the fallback is live when the env var is unset"
+_PRUNED_NOTE = "# reviewed: #2 reason that belongs to the entry below"
+_FREE_NOTE = "# section note, separated by a blank line, owned by no entry"
+
+
+def _commented_repo(tmp_path: Path) -> tuple[Path, Path, list[str]]:
+    """A fixture baseline (never the real one): header, a kept entry with its reason, a stale one with its own."""
+    root = _repo_claiming_two(tmp_path, 2)
+    path = root / "pipeline-scripts" / "hardcoded_values_baseline.txt"
+    header = [line for line in path.read_text(encoding="utf-8").splitlines() if line.startswith("#")]
+    body = [_REASON, f"2|{_KEY}", "", _FREE_NOTE, "", _PRUNED_NOTE, _GONE]
+    path.write_text("\n".join([*header, *body, ""]), encoding="utf-8")
+    return root, path, header
+
+
+def test_prune_keeps_the_header_and_a_kept_entrys_reason(tmp_path):
+    root, path, header = _commented_repo(tmp_path)
+
+    assert _run(root, "--prune-baseline").returncode == 0
+    lines = path.read_text(encoding="utf-8").splitlines()
+    assert lines[: len(header)] == header
+    assert lines[lines.index(f"2|{_KEY}") - 1] == _REASON
+    assert _FREE_NOTE in lines, "a blank-separated comment block belongs to no entry"
+
+
+def test_prune_removes_a_pruned_entrys_own_comment_with_it(tmp_path):
+    root, path, _ = _commented_repo(tmp_path)
+
+    assert _run(root, "--prune-baseline").returncode == 0
+    text = path.read_text(encoding="utf-8")
+    assert _GONE not in text and _PRUNED_NOTE not in text
+    assert _run(root, "--audit-baseline").returncode == 0
+
+
+def test_a_second_prune_changes_nothing(tmp_path):
+    root, path, _ = _commented_repo(tmp_path)
+
+    assert _run(root, "--prune-baseline").returncode == 0
+    once = path.read_bytes()
+    assert _run(root, "--prune-baseline").returncode == 0
+    assert path.read_bytes() == once
+
+
+def test_prune_lowers_a_count_in_place_without_touching_other_lines(tmp_path):
+    root, path, _ = _commented_repo(tmp_path)
+    (root / "autobot-backend" / "svc.py").write_text(f'HOST = "{_FLEET_IP}"\n', encoding="utf-8")
+    before = path.read_text(encoding="utf-8").splitlines()
+
+    assert _run(root, "--prune-baseline").returncode == 0
+    expected = [f"1|{_KEY}" if line == f"2|{_KEY}" else line for line in before]
+    expected = [line for line in expected if line not in (_GONE, _PRUNED_NOTE)]
+    assert path.read_text(encoding="utf-8").splitlines() == expected
