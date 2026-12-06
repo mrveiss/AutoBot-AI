@@ -68,6 +68,7 @@ from autobot_shared.env_utils import env_float, env_int, env_int_clamped
 from autobot_shared.fleet_constants import FLEET_INSTALL_ROOT
 from autobot_shared.secret_redaction import redact_mapping
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_ssh import effective_ssh_port
 from autobot_shared.time_utils import utc_timestamp
 from config import settings
 from models.database import CodeStatus
@@ -3642,7 +3643,7 @@ def _build_fleet_sync_job_from_nodes(nodes: List[Node], request: FleetSyncReques
             hostname=node.hostname,
             ip_address=node.ip_address,
             ssh_user=node.ssh_user or "autobot",
-            ssh_port=node.ssh_port or 22,
+            ssh_port=effective_ssh_port(node.ssh_port),
         )
     return job
 
@@ -4091,7 +4092,7 @@ def _create_fleet_sync_job(nodes: List[Node], schedule: UpdateSchedule) -> Fleet
             hostname=node.hostname,
             ip_address=node.ip_address,
             ssh_user=node.ssh_user or "autobot",
-            ssh_port=node.ssh_port or 22,
+            ssh_port=effective_ssh_port(node.ssh_port),
         )
 
     return job
