@@ -163,7 +163,8 @@ def _stub(name: str) -> MagicMock:
 
 # ── config ───────────────────────────────────────────────────────────────────
 # Settings() reads /etc/autobot/db-credentials.env at instantiation.
-_stub("config").settings = MagicMock()
+# ModuleStub: monkeypatch undo of raising=False delattr()s, which a bare MagicMock keeps as "deleted" (#19878).
+_stub("config").settings = ModuleStub()
 
 # ── sqlalchemy ────────────────────────────────────────────────────────────────
 for _m in [

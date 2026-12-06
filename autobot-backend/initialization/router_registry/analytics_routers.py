@@ -160,7 +160,7 @@ ANALYTICS_ROUTER_CONFIGS: List[Tuple[str, str, List[str], str]] = [
         "analytics_maintenance",
     ),
     # Issue #4252: Registered analytics routers (previously flagged as unregistered)
-    # Issue #4251: analytics_code moved to feature_routers.py
+    # analytics_code is mounted by api.analytics via include_router (#22364), not here or in feature_routers.py
     (
         "api.analytics_agents",
         "/analytics/agents",
