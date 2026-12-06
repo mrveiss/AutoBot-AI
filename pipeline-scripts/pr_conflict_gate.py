@@ -19,7 +19,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pr_conflict_gate_core as core  # noqa: E402
-from github_api import TRANSIENT_STATUSES, GitHubApi, WatchdogError, build_api  # noqa: E402
+from github_api import TRANSIENT_STATUSES, DeadlineExceeded, GitHubApi, WatchdogError, build_api  # noqa: E402
 
 from autobot_shared.env_utils import env_float_clamped, env_int_clamped  # noqa: E402
 from autobot_shared.logging_manager import get_logger  # noqa: E402
@@ -29,16 +29,13 @@ logger = get_logger(__name__)
 #: Bounded backoff while GitHub reports mergeable=null or a test merge older than the base tip.
 #: The default waits 255s in all, across the whole sweep.
 UNKNOWN_MAX_ATTEMPTS = env_int_clamped("PR_CONFLICT_GATE_MAX_ATTEMPTS", 8, 1, 10)
-#: Wall-clock budget for the whole settling loop, reads and sleeps together (#20573). The passes
-#: re-read every unsettled PR (up to 3 calls each), so counting only the sleeps let a sweep of many
-#: unsettled PRs outrun the job timeout before the final pass published its status.
-SETTLE_BUDGET_SECONDS = env_float_clamped("PR_CONFLICT_GATE_SETTLE_BUDGET_SECONDS", 360.0, 10.0, 3600.0)
-#: Hard stop inside a pass, past the budget (#20573): the deadline is checked between passes, so one
-#: pass over ~159 PRs on a degraded GitHub could outrun the job. Past ``deadline + grace`` a pass stops
-#: reading and fails the PRs it has not read. Worst case after the settling loop starts: budget 360 s
-#: + grace 240 s + one in-flight request (4 attempts x 30 s timeout + 7 s backoff = ~127 s) = ~727 s,
-#: about 12.1 min, which leaves ~2.9 min of the job's 15-minute timeout for setup and the PR listing.
-FINAL_GRACE_SECONDS = env_float_clamped("PR_CONFLICT_GATE_FINAL_GRACE_SECONDS", 240.0, 0.0, 600.0)
+#: The one wall-clock budget of a run, from before the PR listing to the last status (#20573). It is
+#: the GitHub client's ``deadline``: past it no request starts, every request timeout and backoff wait
+#: is capped at the time left, so nothing outlives it. The job's ``timeout-minutes`` is 15 (900 s):
+#: worst case = job setup (checkout, python) + 720 s + 0 in-flight remainder, leaving ~180 s of setup
+#: headroom; the clamp's 780 s ceiling still leaves 120 s. The settling loop forces its final pass
+#: (the one that publishes UNKNOWN as pending) while a whole pass still fits before this deadline.
+RUN_BUDGET_SECONDS = env_float_clamped("PR_CONFLICT_GATE_RUN_BUDGET_SECONDS", 720.0, 60.0, 780.0)
 UNKNOWN_BACKOFF_SECONDS = env_float_clamped("PR_CONFLICT_GATE_BACKOFF_SECONDS", 5.0, 0.0, 60.0)
 UNKNOWN_BACKOFF_FACTOR = 2.0
 UNKNOWN_BACKOFF_CAP_SECONDS = 60.0
@@ -138,9 +135,11 @@ def check_pull(
 def _read_once(
     api: GitHubApi, number: int, own_run_id: Optional[int], target_url: str, tips: Dict[str, str], final: bool
 ) -> tuple[Optional[core.Verdict], bool, bool]:
-    """``(verdict, unsettled, failed)`` for one PR on one pass; never raises a gate or client error."""
+    """``(verdict, unsettled, failed)`` for one PR on one pass; raises only ``DeadlineExceeded``."""
     try:
         verdict = check_pull(api, number, own_run_id, target_url, tips, final)
+    except DeadlineExceeded:
+        raise
     except ReadError as exc:
         # The client already retried; a read still failing transiently is re-read on the next pass
         # of the settling loop, and is a failure only once the passes are spent (#22803).
@@ -162,23 +161,21 @@ def settle_pulls(
     target_url: str,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
+    deadline: float = float("inf"),
 ) -> tuple[Dict[int, core.Verdict], int]:
-    """Read every PR, then re-read the unsettled within one wall-clock budget (#20573).
+    """Read every PR, then re-read the unsettled until ``deadline`` (#20573).
 
-    The final pass (last attempt, or no budget left for another pass) publishes UNKNOWN as pending.
+    The final pass (last attempt, or no time left for one more pass) publishes UNKNOWN as pending.
     """
     verdicts: Dict[int, core.Verdict] = {}
     failures, waiting, delay, pass_seconds = 0, list(numbers), UNKNOWN_BACKOFF_SECONDS, 0.0
-    deadline = clock() + SETTLE_BUDGET_SECONDS
     for attempt in range(UNKNOWN_MAX_ATTEMPTS):
         if attempt:
             sleep(max(0.0, min(delay, deadline - clock())))
             delay = min(delay * UNKNOWN_BACKOFF_FACTOR, UNKNOWN_BACKOFF_CAP_SECONDS)
         started = clock()
-        final = attempt == UNKNOWN_MAX_ATTEMPTS - 1 or started + pass_seconds >= deadline
-        waiting, failed = _read_pass(
-            api, waiting, own_run_id, target_url, final, verdicts, clock, deadline + FINAL_GRACE_SECONDS
-        )
+        final = attempt == UNKNOWN_MAX_ATTEMPTS - 1 or started + 2 * pass_seconds >= deadline
+        waiting, failed = _read_pass(api, waiting, own_run_id, target_url, final, verdicts)
         failures += failed
         pass_seconds = clock() - started
         logger.info("pass %s final=%s: %s unsettled, %.0fs", attempt + 1, final, len(waiting), pass_seconds)
@@ -194,22 +191,22 @@ def _read_pass(
     target_url: str,
     final: bool,
     verdicts: Dict[int, core.Verdict],
-    clock: Callable[[], float] = time.monotonic,
-    hard_stop: float = float("inf"),
 ) -> tuple[List[int], int]:
     """One pass over ``waiting``; records verdicts, returns the still-unsettled and the failure count.
 
-    Past ``hard_stop`` it reads no more: every unread PR is a failure and gets no status (#20573).
+    When the client's deadline passes it reads no more: the PR in flight, the unread and the
+    unsettled all fail with no status, in one log line, and nothing is left to re-read (#20573).
     """
     tips: Dict[str, str] = {}
     unsettled: List[int] = []
     failures = 0
     for index, number in enumerate(waiting):
-        if clock() >= hard_stop:
-            unread = list(waiting[index:])
-            logger.error("settle budget exhausted; not read: %s", ", ".join(f"#{n}" for n in unread))
-            return unsettled, failures + len(unread)
-        verdict, retry, failed = _read_once(api, number, own_run_id, target_url, tips, final)
+        try:
+            verdict, retry, failed = _read_once(api, number, own_run_id, target_url, tips, final)
+        except DeadlineExceeded:
+            lost = [*waiting[index:], *unsettled]
+            logger.error("run budget exhausted; not read: %s", ", ".join(f"#{n}" for n in lost))
+            return [], failures + len(lost)
         failures += failed
         if verdict is not None:
             verdicts[number] = verdict
@@ -231,12 +228,24 @@ def open_pull_numbers(api: GitHubApi, base: str) -> List[int]:
     raise GateError("more open PRs than the page bound")
 
 
-def run(api: GitHubApi, event: str, pr_number: str, base: str, own_run_id: Optional[int], target_url: str) -> int:
-    if event == "pull_request":
-        numbers = [int(pr_number)]
-    else:
-        numbers = open_pull_numbers(api, base)
-    verdicts, failures = settle_pulls(api, numbers, own_run_id, target_url)
+def run(
+    api: GitHubApi,
+    event: str,
+    pr_number: str,
+    base: str,
+    own_run_id: Optional[int],
+    target_url: str,
+    clock: Callable[[], float] = time.monotonic,
+) -> int:
+    """The one run: the budget starts here, before the PR listing, and bounds every request (#20573)."""
+    deadline = clock() + RUN_BUDGET_SECONDS
+    api.deadline = deadline
+    try:
+        numbers = [int(pr_number)] if event == "pull_request" else open_pull_numbers(api, base)
+    except DeadlineExceeded as exc:
+        logger.error("run budget exhausted before the open PR list was read, no PR checked: %s", exc)
+        return 1
+    verdicts, failures = settle_pulls(api, numbers, own_run_id, target_url, clock=clock, deadline=deadline)
     unknown = sum(verdict.kind == core.UNKNOWN for verdict in verdicts.values())
     if unknown:
         logger.warning("%s PR(s) still UNKNOWN after %s attempts", unknown, UNKNOWN_MAX_ATTEMPTS)

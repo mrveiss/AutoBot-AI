@@ -330,15 +330,21 @@ class _SlowApi(_UnsettledApi):
         return super().request(method, path, payload)
 
 
-def test_20573_the_settling_loop_stops_re_reading_at_the_wall_clock_budget() -> None:
+def test_20573_the_settling_loop_stops_re_reading_while_one_more_pass_still_fits_the_deadline() -> None:
     api = _SlowApi(cost=20.0)
     numbers = [1, 2, 3, 4, 5]
-    pass_seconds = api.cost * len(numbers)
+    deadline = 360.0
     verdicts, failures = gate.settle_pulls(
-        api, numbers, OWN_RUN, "", sleep=lambda s: setattr(api, "now", api.now + s), clock=lambda: api.now
+        api,
+        numbers,
+        OWN_RUN,
+        "",
+        sleep=lambda s: setattr(api, "now", api.now + s),
+        clock=lambda: api.now,
+        deadline=deadline,
     )
-    # Reads plus sleeps stay inside the budget plus the final pass.
-    assert api.now <= gate.SETTLE_BUDGET_SECONDS + 2 * pass_seconds
+    # The forced final pass publishes before the deadline: reads plus sleeps never pass it.
+    assert api.now <= deadline
     assert api.gets < gate.UNKNOWN_MAX_ATTEMPTS * len(numbers)
     # The sweep still reports: every PR got its one pending status and none counts as failed.
     assert failures == 0 and sorted(verdicts) == numbers
@@ -352,9 +358,9 @@ def test_20573_a_lasting_read_error_is_still_failed_when_the_budget_forces_the_f
 
     def sleep(seconds: float) -> None:
         sleeps.append(seconds)
-        now[0] += gate.SETTLE_BUDGET_SECONDS  # the one backoff spends the whole budget
+        now[0] += 100.0  # the one backoff spends the whole budget
 
-    verdicts, failures = gate.settle_pulls(api, [7], OWN_RUN, "", sleep=sleep, clock=lambda: now[0])
+    verdicts, failures = gate.settle_pulls(api, [7], OWN_RUN, "", sleep=sleep, clock=lambda: now[0], deadline=100.0)
     # Pass 1 starts inside the budget (not final, 502 is re-read); pass 2 is forced final and fails.
     assert len(sleeps) == 1 and (verdicts, failures) == ({}, 1)
 
@@ -372,21 +378,56 @@ class _Logged:
         return lambda *_a, **_k: None
 
 
-def test_20573_a_pass_past_the_hard_deadline_stops_reading_and_fails_the_unread(monkeypatch: Any) -> None:
-    api = _SlowApi(cost=100.0)  # the one GET per PR advances the fake clock by 100 s
+class _TimedClient(gate.GitHubApi):
+    """The real client's deadline over a scripted wire; every attempt costs ``cost`` s of a fake clock."""
+
+    def __init__(self, count: int, cost: float) -> None:
+        self.now = 0.0
+        super().__init__("t", REPO, clock=lambda: self.now)
+        self.count, self.cost, self.sent = count, cost, []
+
+    def _send(self, method: str, path: str, payload: Any = None) -> Tuple[int, Any, Any]:
+        self._within_deadline(self.timeout)  # the client's own pre-attempt check, then the wire
+        self.sent.append((self.now, method, path))
+        self.now += self.cost
+        repo = {"full_name": REPO}
+        if "state=open" in path:
+            return 200, [{"number": n, "head": {"repo": repo}} for n in range(1, self.count + 1)], None
+        if method == "POST":
+            return (201 if "/statuses/" in path else 202), {}, None
+        if "/actions/runs?" in path:
+            return 200, {"workflow_runs": [{"id": 1, "status": "queued"}]}, None
+        number = int(path.rsplit("/", 1)[1])
+        head = {"sha": str(number) * 40, "repo": repo}
+        return 200, {"head": head, "mergeable": False, "mergeable_state": "dirty"}, None
+
+    def posted(self, kind: str) -> List[str]:
+        return [path for _, method, path in self.sent if method == "POST" and kind in path]
+
+
+def test_20573_posts_that_push_past_the_run_deadline_stop_the_run_and_fail_the_unread(monkeypatch: Any) -> None:
     logged = _Logged()
     monkeypatch.setattr(gate, "logger", logged)
-    numbers = list(range(1, 21))
-    hard_stop = gate.SETTLE_BUDGET_SECONDS + gate.FINAL_GRACE_SECONDS
-    verdicts, failures = gate.settle_pulls(
-        api, numbers, OWN_RUN, "", sleep=lambda s: setattr(api, "now", api.now + s), clock=lambda: api.now
-    )
-    read = int(hard_stop // api.cost)  # pass 1 reads PRs 1..6, then the clock reaches the hard stop
-    assert api.gets == read and api.now == hard_stop  # no GET after the stop, in pass 2 either
-    # Pass 1 fails the 14 unread; pass 2 (the 6 left unsettled) starts past the stop and fails them too.
-    assert failures == len(numbers) and verdicts == {}
-    assert logged.errors == [
-        "settle budget exhausted; not read: " + ", ".join(f"#{n}" for n in numbers[read:]),
-        "settle budget exhausted; not read: " + ", ".join(f"#{n}" for n in numbers[:read]),
-    ]
-    assert api.statuses == [] and api.posts == []
+    monkeypatch.setattr(gate, "RUN_BUDGET_SECONDS", 100.0)
+    api = _TimedClient(count=8, cost=10.0)  # listing 10 s, then 4 requests (GET, status, runs, cancel) per PR
+    assert gate.run(api, "push", "", "main", OWN_RUN, "", clock=lambda: api.now) == 1
+    # PRs 1-2 finish at t=90; PR 3's read ends at t=100 and its status POST is refused: no request after it.
+    assert len(api.posted("/statuses/")) == 2 and len(api.posted("/cancel")) == 2
+    assert all(started < 100.0 for started, _, _ in api.sent) and api.now == 100.0
+    assert logged.errors == ["run budget exhausted; not read: " + ", ".join(f"#{n}" for n in range(3, 9))]
+
+
+def test_20573_the_pr_listing_hitting_the_deadline_is_a_red_run_with_a_clear_message(monkeypatch: Any) -> None:
+    logged = _Logged()
+    monkeypatch.setattr(gate, "logger", logged)
+    monkeypatch.setattr(gate, "RUN_BUDGET_SECONDS", 100.0)
+    api = _TimedClient(count=gate.PAGE_SIZE, cost=100.0)  # a full first page, so a second page is asked for
+    assert gate.run(api, "schedule", "", "main", OWN_RUN, "", clock=lambda: api.now) == 1
+    assert len(api.sent) == 1 and api.posted("/statuses/") == []
+    assert len(logged.errors) == 1 and "before the open PR list was read, no PR checked" in logged.errors[0]
+
+
+def test_20573_the_run_budget_is_the_clients_deadline_and_a_client_without_one_is_unbounded() -> None:
+    api = _TimedClient(count=1, cost=1.0)
+    assert api.deadline is None and api._within_deadline(30) == 30
+    assert 60.0 <= gate.RUN_BUDGET_SECONDS <= 780.0  # the clamp keeps setup + budget inside the 900 s job timeout
