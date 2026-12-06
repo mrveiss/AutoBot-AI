@@ -33,7 +33,7 @@ _HOOK_CALL = re.compile(r"\b(?:beforeEach|beforeAll|afterEach|afterAll)\(\s*")
 _EXPRESSION_ARROW = re.compile(r"(?:async\s*)?(?:\([^()]*\)|[\w$]+)\s*=>\s*(?!\{)")
 _MOCK_CALL = re.compile(r"\.mock[A-Z]\w*\(")
 _BARE_MOCK_REFERENCE = re.compile(r"[\w.$]+\.mock(?:Reset|Clear|Restore)\s*")
-_FLOOR = 830
+_FLOOR = 852
 
 
 def _skip_literal(text: str, i: int) -> int:
