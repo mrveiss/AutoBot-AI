@@ -127,6 +127,10 @@ async def test_a_partial_tree_removal_creates_a_proposal_and_deletes_nothing(tmp
     assert approval.context["sources"] == {"gone.md": ["f1", "f2"]}
     assert approval.requested_by_agent == "service:kb-sync"
     world.kb.delete_fact.assert_not_awaited()
+    ((operation, audit),) = world.audited
+    assert operation == "knowledge.sync_removal_proposed"
+    assert audit["resource"].startswith("kb-sync:") and audit["durable"] is True
+    assert audit["details"] == {"approval_id": str(approval.id)}
 
 
 @pytest.mark.asyncio

@@ -221,6 +221,7 @@ MIN_READS_FOUND = 40
 #: difference is four new keys, all in ``api/knowledge.py`` and all behind ``Depends(check_admin_permission)``,
 #: classified _SCOPED_ADMIN_ROUTER: ``get_knowledge_categories``, ``get_knowledge_entries``, ``get_detailed_stats``,
 #: ``get_man_pages_summary``. A measured widening, not new debt.
+#: Then 70 -> 72 (#20028): knowledge_sync_removal_proposals live_fact_ids and _remove_one, both NOT_USER_FACING.
 UNFILTERED_READ_CEILING = 72
 
 _REASON_PREFIXES = ("TRACKED_GAP #", "SCOPED: ", "NOT_USER_FACING: ", "IMPL: ", "ADMIN_ONLY: ")
