@@ -31,6 +31,8 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+from autobot_shared.testfile_names import is_test_filename
+
 from repo_tests._paths import repo_root
 from repo_tests._ratchet_base import base_file_present, base_table, raised_entries
 from repo_tests._reach import declare
@@ -61,8 +63,10 @@ BASELINE: dict[str, int] = {
 
 
 def _is_test_file(rel: str) -> bool:
-    name = rel.rsplit("/", 1)[-1]
-    return rel.endswith(".py") and (name.endswith("_test.py") or name.startswith("test_") or "/tests/" in rel)
+    """A ``.py`` test by name, or under ``tests/``; ``conftest.py`` outside ``tests/`` stays out of the 3289."""
+    if not rel.endswith(".py"):
+        return False
+    return is_test_filename(rel, include_js=False, include_conftest=False) or "/tests/" in rel
 
 
 def _router_names(tree: ast.AST) -> set[str]:
