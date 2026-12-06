@@ -33,6 +33,7 @@ import numpy as np
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from services.semantic_query_cache import delete_chroma_entry
 from utils.async_initializable import AsyncInitializable
 
 logger = get_logger(__name__)
@@ -326,10 +327,7 @@ class TopicRetrievalCache(AsyncInitializable):
 
     async def _delete_entry(self, entry_id: str) -> None:
         """Remove a stale entry from ChromaDB."""
-        try:
-            await self._collection.delete(ids=[entry_id])
-        except Exception as exc:
-            logger.debug("ChromaDB delete failed for %s: %s", entry_id, exc)
+        await delete_chroma_entry(self._collection, entry_id)
 
     async def _maybe_evict(self) -> None:
         """Evict oldest entries when collection exceeds max size."""

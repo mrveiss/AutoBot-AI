@@ -33,7 +33,7 @@ from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.ssot_constants import TimingConstants
-from services.remote_approval import DeliveredApproval, RemoteApprovalStore, embed_token
+from services.remote_approval import DeliveredApproval, RemoteApprovalStore, _decoded, embed_token
 
 logger = get_logger(__name__)
 
@@ -111,24 +111,15 @@ class RemoteApprovalRouting:
         except Exception as exc:  # noqa: BLE001
             logger.error("Failed to read remote routing for %s: %s", session_id, exc)
             return None
-        platform = _field(data, "platform")
-        channel_id = _field(data, "channel_id")
+        platform = _decoded(data, "platform")
+        channel_id = _decoded(data, "channel_id")
         if not platform or not channel_id:
             return None
         return RemoteTarget(
             platform=platform,
             channel_id=channel_id,
-            allowed_senders=tuple(part for part in _field(data, "allowed_senders").split(",") if part),
+            allowed_senders=tuple(part for part in _decoded(data, "allowed_senders").split(",") if part),
         )
-
-
-def _field(mapping: dict, key: str) -> str:
-    value = mapping.get(key)
-    if value is None:
-        value = mapping.get(key.encode("utf-8"))
-    if isinstance(value, bytes):
-        value = value.decode("utf-8", errors="replace")
-    return value if isinstance(value, str) else ""
 
 
 async def deliver_approval(
