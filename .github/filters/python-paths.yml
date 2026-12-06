@@ -303,11 +303,10 @@ python:
   # one decides whether its TESTS do, and they are not the same question.
   - 'scripts/lint-conventions.sh'
   - 'scripts/lib/commit-subject.ere'
-  # #17313: repo_tests/durations_are_landed_and_fresh_17313_test.py reads this
-  # workflow by concrete literal -- it asserts the landing job exists, runs on
-  # the cron, never holds a write token, and that its shell parses. Without an
-  # entry here a change confined to the workflow computes `python != 'true'`,
-  # the python-suite gate reports "not affected", and the guard never runs.
+  # #22743: repo_tests/durations_cache_save_and_restore_test.py reads this workflow and the restore
+  # action by concrete literal. Without an entry a change confined to either computes
+  # `python != 'true'` and the guard never runs.
+  - '.github/actions/restore-test-durations/action.yml'
   - '.github/workflows/test-durations.yml'
 
   # #15650: repo_tests/slm_frontend_shell_publish_test.py reads this script to
@@ -316,6 +315,9 @@ python:
   # is exactly the change that skips the suite guarding it -- the guard would be
   # bypassable by touching the one file it exists to watch.
   - 'sync-frontend.sh'
+  - '**/scripts/**/*locale*'  # #22744: the locale-input declaration + every shell reader (repo_tests guard)
+  # #18225: the guards that read `*.vue` (kit shadows, raw tables, hardcoded colours, v-html) run on a change.
+  - '**/*.vue'
   - '.github/workflows/wiki.yml'
   - '.github/actions/cancel-run-on-cancelled-upstream/action.yml'
   - 'autobot-slm-frontend/scripts/sync-to-admin.sh'
@@ -492,9 +494,8 @@ python:
   - 'autobot-frontend/src/assets/css/design-tokens.css'
   - 'autobot-frontend/src/assets/css/themes/light.css'
   - 'autobot-frontend/src/assets/css/themes/dark.css'
-  # #17787: the shard balancer reads this file to weight modules, and
-  # repo_tests/stable_shard_test.py now reads it BY LITERAL PATH to assert the
-  # assignment lands within slack of the theoretical optimum. Since #17787 it
+  # #17787: the shard balancer reads this file to weight modules, and repo_tests/stable_shard_test.py reads
+  # it BY LITERAL PATH to assert the assignment lands within slack of the optimum. Since #17787 it
   # decides how CI cost is distributed across the twelve shards, so a change
   # confined to it must run the suite that measures the result -- otherwise the
   # one file that sets shard balance is the one file whose change is invisible
@@ -505,6 +506,8 @@ python:
   # it a change confined to this file (e.g. a bot refresh) ran nothing, so the
   # guard added to judge that file could not run on it.
   - '.test_durations_slm'
+  # Read by repo_tests/durations_cache_save_and_restore_test.py (#22743)
+  - '.gitignore'
   # #17798: the test-only dependencies the python suite installs (ci.yml reads
   # it in the gated job). A change to it alone -- e.g. an unpinned test dep --
   # alters how every test runs, so it must run the suite (#17839 was exactly

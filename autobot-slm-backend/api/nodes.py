@@ -32,6 +32,7 @@ from api.node_ssh_helpers import (  # noqa: F401  # used by test-connection belo
 from autobot_shared.fleet_constants import FLEET_INSTALL_ROOT
 from autobot_shared.install_paths import safe_relative_dir
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_ssh import effective_ssh_port
 from models.database import (
     Certificate,
     CodeStatus,
@@ -2747,7 +2748,7 @@ async def exec_node_command(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Node not found")
 
     ssh_user = node.ssh_user or _DEFAULT_SSH_USER
-    ssh_port = node.ssh_port or 22
+    ssh_port = effective_ssh_port(node.ssh_port)
     cmd = build_ssh_base_cmd(node.ip_address, ssh_user, ssh_port, _DEFAULT_SSH_KEY)
     cmd.append(body.command)
 
