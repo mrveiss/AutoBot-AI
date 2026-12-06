@@ -58,16 +58,16 @@ removed is a separate question with its own evidence, and it is asked in
 ``llc.services.workspace_disposal``.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from celery import shared_task
-from sqlalchemy import func, select
+from sqlalchemy import select
 
-from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.worker_loop import run_in_worker_loop
 from llc.models.enums import LLCRunStatus, WorkItemStatus
 from llc.models.heartbeat_run import LLCHeartbeatRun
+from llc.scheduler.run_liveness import STALL_TIMEOUT_SECONDS, run_age_anchor, stall_cutoff
 from llc.services.run_checkouts import (
     NON_TERMINAL_STATUSES,
     ReleasedCheckout,
@@ -85,12 +85,6 @@ from utils.celery_reliability import (
 )
 
 logger = get_logger(__name__)
-
-# Env-var-backed, never a literal at the call site. Six hours is longer than any
-# adapter run observed to date and short enough that an abandoned run is noticed
-# the same working day. Lower it and long legitimate runs get killed; raise it and
-# the failure it exists to catch stays invisible for longer.
-STALL_TIMEOUT_SECONDS = env_int("LLC_RUN_STALL_TIMEOUT_SECONDS", 6 * 60 * 60)
 
 #: Written to ``error`` for the human-readable detail. It is no longer the only
 #: thing distinguishing a stall from an adapter timeout — ``STALLED`` is — so a
@@ -126,23 +120,6 @@ _STALL_RELEASE = ReleaseWhy(reason=STALL_CHECKOUT_REASON, source="stalled_run_sw
 def run_stalled_run_sweep(self: object) -> dict:  # type: ignore[type-arg]
     """Sync Celery entry point — closes out runs that stopped reporting."""
     return run_in_worker_loop(_async_sweep())
-
-
-def stall_cutoff(now: datetime | None = None) -> datetime:
-    """The instant before which a non-terminal run counts as stalled.
-
-    Public because ``run_status`` asks the same question (#19582 review): a run this
-    sweep would close out no longer counts as the agent being busy.
-    """
-    return (now or datetime.now(timezone.utc)) - timedelta(seconds=STALL_TIMEOUT_SECONDS)
-
-
-def run_age_anchor(entity=LLCHeartbeatRun):  # noqa: ANN001,ANN201 - an ORM entity or alias
-    """How old a run is: ``started_at``, else ``created_at`` for one never picked up.
-
-    One definition for this sweep and ``run_status``'s busy check (#19582 review).
-    """
-    return func.coalesce(entity.started_at, entity.created_at)
 
 
 def _stalled_candidates(cutoff: datetime):
