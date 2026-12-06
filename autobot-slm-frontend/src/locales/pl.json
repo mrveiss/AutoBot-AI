@@ -3727,6 +3727,10 @@
       "sso": "SSO / OIDC",
       "webResearch": "Badania Internetowe",
       "themes": "Themes"
+    },
+    "settingConflict": {
+      "message": "Te ustawienia zostały zmienione przez kogoś innego od chwili ich otwarcia. Załaduj ponownie, aby zobaczyć aktualne wartości; niezapisane zmiany zostaną odrzucone.",
+      "reload": "Załaduj ustawienia ponownie"
     }
   },
   "settingsView": {

@@ -2303,6 +2303,12 @@
       "defaultModel": "noklusējuma",
       "moreCount": "+{count} vēl",
       "summaryStats": "{backend} aizmugures • {specialized} specializētie aģenti"
+    },
+    "settings": {
+      "conflict": {
+        "message": "Šos iestatījumus kāds cits ir mainījis, kopš tos atvērāt. Pārlādējiet, lai redzētu pašreizējās vērtības; nesaglabātās izmaiņas tiks atmestas.",
+        "reload": "Pārlādēt iestatījumus"
+      }
     }
   },
   "errors": {
