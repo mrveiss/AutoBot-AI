@@ -48,6 +48,25 @@ export interface AgentConfigSummary {
 // Destinations are keyed by `name`; there is no id. Credentials are returned MASKED.
 // ---------------------------------------------------------------------------
 
+/** GET /api/agent_config/agents/{agent_id} (api/agent_config.py get_agent_config); generated schema. */
+export type AgentConfigDetail = backend['schemas']['AgentConfigDetailResponse']
+
+/** POST /api/mcp/bridges/{name}/enable|disable|reload; all three answer with the toggle response. */
+export type MCPBridgeActionResult = backend['schemas']['MCPBridgeToggleResponse']
+
+/**
+ * One of GET /api/monitoring/hardware/{gpu,npu,system}. The contract declares these bodies as
+ * open objects (no response model), so each part is an untyped record.
+ */
+export type HardwareSection = Record<string, unknown>
+
+/** getHardwareInfo(): the three served hardware routes, read together; no combined route exists. */
+export interface HardwareInfo {
+  gpu: HardwareSection
+  npu: HardwareSection
+  system: HardwareSection
+}
+
 type BackendSchemas = backend['schemas']
 
 /** GET /log-forwarding/destinations item (bare list); api_key/password are masked. */

@@ -37,7 +37,6 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/agents/man_page_knowledge_integrator.py": 696,
     "autobot-backend/agents/npu_code_search_agent.py": 1334,  # #16173: extracted helpers
     "autobot-backend/agents/overseer/step_executor_agent.py": 650,
-    "autobot-backend/agents/rag_agent.py": 602,
     "autobot-backend/agents/security_scanner_agent.py": 663,
     "autobot-backend/agents/system_command_agent.py": 903,
     "autobot-backend/agents/web_researcher.py": 1390,
@@ -102,7 +101,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/knowledge_connectors.py": 912,
     "autobot-backend/api/knowledge_maintenance.py": 1960,
     "autobot-backend/api/knowledge_mcp.py": 1440,
-    "autobot-backend/api/knowledge_population.py": 1238,
+    "autobot-backend/api/knowledge_population.py": 1146,
     "autobot-backend/api/knowledge_search.py": 808,  # #16665: analytics endpoints moved out
     "autobot-backend/api/knowledge_search_aggregator.py": 900,  # #16665: doc-search moved out
     "autobot-backend/api/knowledge_tags.py": 887,
@@ -215,7 +214,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/knowledge/categories.py": 965,
     "autobot-backend/knowledge/collections.py": 728,
     "autobot-backend/knowledge/connectors/base.py": 655,
-    "autobot-backend/knowledge/connectors/credential_store.py": 768,  # #16444: rotate() validates the merged bundle
+    "autobot-backend/knowledge/connectors/credential_store.py": 745,  # #16444: rotate() validates the merged bundle
     "autobot-backend/knowledge/connectors/gdrive.py": 660,
     "autobot-backend/knowledge/connectors/gitlab.py": 836,
     "autobot-backend/knowledge/connectors/tests/test_credential_store.py": 1021,
@@ -230,7 +229,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/knowledge/stats.py": 987,
     "autobot-backend/knowledge/suggestions.py": 680,
     "autobot-backend/knowledge/tags.py": 834,
-    "autobot-backend/knowledge_sync_incremental.py": 867,
+    "autobot-backend/knowledge_sync_incremental.py": 862,
     "autobot-backend/llc/adapters/tests/test_claude_code_adapter.py": 602,
     "autobot-backend/llc/api/companies.py": 1594,
     "autobot-backend/llc/api/roles.py": 713,
@@ -266,7 +265,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/monitoring/alertmanager_webhook_test.py": 782,
     "autobot-backend/multimodal_processor/multimodal_integration_test.py": 633,
     "autobot-backend/multimodal_processor/processor.py": 774,
-    "autobot-backend/npu_semantic_search.py": 1518,
+    "autobot-backend/npu_semantic_search.py": 1513,
     # 984 -> 978 (#14039): the single-use _build_slm_ssl_context wrapper was
     # inlined onto autobot_shared.tls.get_internal_tls_context, its only body.
     "autobot-backend/orchestration/dag_executor.py": 978,
@@ -386,7 +385,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/tests/unit/chat_workflow/test_code_exec.py": 1093,
     "autobot-backend/tests/unit/knowledge/connectors/test_web_crawler.py": 655,
     "autobot-backend/tests/utils/gpu_optimization/test_gpu_detection.py": 718,
-    "autobot-backend/tools/tool_registry.py": 809,
+    "autobot-backend/tools/tool_registry.py": 734,
     "autobot-backend/utils/advanced_cache_manager.py": 1213,
     "autobot-backend/utils/claude_api_integration.py": 917,
     "autobot-backend/utils/error_catalog.py": 774,
@@ -445,7 +444,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-backend/services/reconciler_remediation_tracker_expiry_14465_test.py": 783,
     "autobot-slm-backend/services/replication.py": 785,
     "autobot-slm-backend/services/role_registry.py": 617,
-    "autobot-slm-backend/services/service_orchestrator.py": 913,
+    "autobot-slm-backend/services/service_orchestrator.py": 911,
     "autobot-slm-backend/slm/agent/agent.py": 630,
     "autobot-slm-backend/tests/api/test_code_sync_deploy_bugs.py": 1990,  # #18052: resolver test moved out
     "autobot-slm-backend/tests/api/test_drift_resolve.py": 606,
@@ -468,8 +467,8 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot_shared/redis_client.py": 674,
     "autobot_shared/redis_management/connection_manager.py": 1290,
     "autobot_shared/security/ssrf_guard_test.py": 633,
-    "autobot_shared/ssot_config.py": 3201,  # splits: #19319, #15501, #19934, #18057
-    "autobot_shared/ssot_config_test.py": 776,
+    "autobot_shared/ssot_config.py": 3167,  # splits: #19319, #15501, #19934, #18057
+    "autobot_shared/ssot_config_test.py": 747,
     "autobot_shared/ssot_constants.py": 859,
     "autobot_shared/user_management/team_service.py": 659,
     "pipeline-scripts/check-pre-commit-hook-pr_test.py": 747,
@@ -493,4 +492,26 @@ KNOWN_LARGE: dict[str, int] = {
 ANNOTATED_AS_LIVE: dict[str, str] = {
     "autobot-backend/code_intelligence/testing_pattern_analyzer.py": "#14413",
     "autobot-slm-backend/services/reconciler_remediation_tracker_expiry_14465_test.py": "#14465/#14548",
+}
+
+
+#: One-time, owner-approved growth allowances (RATCHET_BASELINES.md, "One-time growth allowances").
+#: ``path: (max_lines, base_at_approval, reason, approver and date)``: an ABSOLUTE cap; at base == cap it
+#: freezes growth. Delete it only once min(KNOWN_LARGE[path], lines(F@base)) >= max_lines (see stale_allowances).
+_SSOT_SSH = "one canonical autobot_shared.ssot_ssh import (SSOT consolidation, no new logic), #22391"
+_OWNER = "owner 2026-11-30"
+GROWTH_ALLOWANCE: dict[str, tuple[int, int, str, str]] = {
+    "autobot-slm-backend/api/code_sync.py": (5761, 5760, _SSOT_SSH, _OWNER),
+    "autobot-slm-backend/api/monitoring.py": (1088, 1087, _SSOT_SSH, _OWNER),
+    "autobot-slm-backend/api/nodes.py": (2843, 2842, _SSOT_SSH, _OWNER),
+    "autobot-slm-backend/api/services.py": (1017, 1016, _SSOT_SSH, _OWNER),
+    "autobot-slm-backend/api/setup_wizard.py": (1328, 1327, _SSOT_SSH, _OWNER),
+    "autobot-slm-backend/api/stateful.py": (686, 685, _SSOT_SSH, _OWNER),
+    "autobot-slm-backend/main.py": (773, 772, _SSOT_SSH, _OWNER),
+    "autobot-slm-backend/models/database.py": (1142, 1140, _SSOT_SSH, _OWNER),
+    "autobot-slm-backend/services/backup.py": (775, 774, _SSOT_SSH, _OWNER),
+    "autobot-slm-backend/services/blue_green.py": (1244, 1243, _SSOT_SSH, _OWNER),
+    "autobot-slm-backend/services/deployment.py": (698, 697, _SSOT_SSH, _OWNER),
+    "autobot-slm-backend/services/inventory_builder.py": (634, 633, _SSOT_SSH, _OWNER),
+    "autobot-slm-backend/services/replication.py": (786, 785, _SSOT_SSH, _OWNER),
 }

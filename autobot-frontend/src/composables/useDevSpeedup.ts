@@ -9,12 +9,20 @@
  */
 
 import { ref, onMounted, getCurrentInstance } from 'vue'
+import { isHttpError } from '@autobot/ui'
+import i18n from '@/i18n'
 import ApiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { getApiBase } from '@/config/ssot-config'
 import { useLoadingState } from './useLoadingState'
 
 const logger = createLogger('useDevSpeedup')
+
+/** A 403 is the admin gate (#22378): show the i18n message, not the raw HTTP error. */
+function describeError(err: unknown, fallback: string): string {
+  if (isHttpError(err) && err.status === 403) return i18n.global.t('views.devSpeedup.adminRequired')
+  return err instanceof Error ? err.message : fallback
+}
 
 // ===== Type Definitions =====
 
@@ -62,7 +70,7 @@ export function useDevSpeedup(options: UseDevSpeedupOptions = {}) {
         templates.value = data.templates || []
         logger.debug('Fetched templates:', templates.value.length)
       } catch (err) {
-        const message = err instanceof Error ? err.message : 'Failed to fetch templates'
+        const message = describeError(err, 'Failed to fetch templates')
         logger.error('Failed to fetch templates:', err)
         error.value = message
       }
@@ -75,7 +83,7 @@ export function useDevSpeedup(options: UseDevSpeedupOptions = {}) {
       actionHistory.value = data.actions || []
       logger.debug('Fetched action history:', actionHistory.value.length)
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to fetch history'
+      const message = describeError(err, 'Failed to fetch history')
       logger.error('Failed to fetch history:', err)
       error.value = message
     }

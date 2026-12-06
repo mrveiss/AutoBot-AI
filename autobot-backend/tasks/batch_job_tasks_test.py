@@ -34,6 +34,7 @@ pytestmark = pytest.mark.skipif(not _FAKEREDIS_AVAILABLE, reason="fakeredis not 
 
 import tasks.batch_job_tasks as bjt  # noqa: E402
 from api.schemas_workflows import BatchJob, BatchJobStatus, BatchJobType, BatchSchedule  # noqa: E402
+from services.batch_job_store import get_logs_key  # noqa: E402
 
 
 @pytest.fixture
@@ -92,7 +93,7 @@ def test_run_batch_job_completes_via_noop_hook(fake_redis):
     assert persisted.progress == 100
     assert persisted.result["status"] == "no_op"
 
-    logs = fake_redis.lrange(bjt.get_logs_key("job-1"), 0, -1)
+    logs = fake_redis.lrange(get_logs_key("job-1"), 0, -1)
     assert len(logs) == 2  # started + completed
     assert b"started" in logs[0]
     assert b"completed" in logs[1]
@@ -110,7 +111,7 @@ def test_run_batch_job_marks_failed_on_exception(fake_redis, monkeypatch):
     assert persisted.error_message == "boom"
     assert persisted.completed_at is not None
 
-    logs = fake_redis.lrange(bjt.get_logs_key("job-2"), 0, -1)
+    logs = fake_redis.lrange(get_logs_key("job-2"), 0, -1)
     assert len(logs) == 2  # started + failed
     assert b"failed" in logs[1]
 
@@ -226,7 +227,13 @@ def test_dispatch_invalid_cron_expression_is_skipped_not_raised(fake_redis, monk
 def test_dispatch_no_redis_returns_zeroed_summary(monkeypatch):
     monkeypatch.setattr(bjt, "get_redis_client", lambda **_kw: None)
     result = bjt.dispatch_due_batch_schedules()
-    assert result == {"dispatched": 0, "skipped_disabled": 0, "skipped_running": 0, "not_due": 0}
+    assert result == {
+        "dispatched": 0,
+        "skipped_disabled": 0,
+        "skipped_running": 0,
+        "skipped_cancelled": 0,
+        "not_due": 0,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -248,7 +255,27 @@ def test_beat_schedule_entry_resolves_to_dispatcher_task():
     """celery_app.py's beat_schedule wires tasks.dispatch_due_batch_schedules
     on a distinct entry from the concurrent #12365 beat work (both entries
     coexist in the same beat_schedule dict)."""
-    from pathlib import Path
+    from testkit.beat_schedule import beat_schedule_entries
 
-    src = (Path(__file__).resolve().parents[1] / "celery_app.py").read_text(encoding="utf-8")
-    assert '"task": "tasks.dispatch_due_batch_schedules"' in src
+    entries = beat_schedule_entries()
+    assert entries["batch-schedules-tick"]["task"] == "tasks.dispatch_due_batch_schedules"
+    assert "analytics-cache-population-daily" in entries  # the #12365 entry is a separate key
+
+
+def test_dispatch_skips_and_logs_a_cancelled_job(fake_redis, monkeypatch):
+    """#18751: a schedule pointing at a cancelled job is not dispatched, and the skip is logged."""
+    from unittest.mock import MagicMock
+
+    _seed_job(fake_redis, job_id="job-1", status=BatchJobStatus.cancelled)
+    _seed_schedule(fake_redis, schedule_id="sched-1", job_id="job-1")
+    delayed = []
+    monkeypatch.setattr(bjt.run_batch_job, "delay", lambda job_id: delayed.append(job_id))
+    log = MagicMock()
+    monkeypatch.setattr(bjt, "logger", log)
+
+    result = bjt.dispatch_due_batch_schedules()
+
+    assert result["dispatched"] == 0 and result["skipped_cancelled"] == 1 and result["skipped_running"] == 0
+    assert delayed == []
+    skips = [c for c in log.info.call_args_list if "skipping schedule" in str(c.args[0])]
+    assert skips and "cancelled" in skips[0].args
