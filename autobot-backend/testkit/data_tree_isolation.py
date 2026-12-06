@@ -14,11 +14,12 @@ from ``autobot-backend/``, so the relative default lands in a different tree eac
   them inside the fixture, so it does not depend on which store module a test imported first.
   Relative ``TerminalLogger`` data dirs (``data/chats``, no config key) resolve under ``tmp_path`` too.
 * ``register_data_tree_guard`` (called from ``pytest_configure``, controller only) snapshots BOTH
-  ``<repo>/data`` and ``autobot-backend/data`` (path, mtime, size) plus the untracked ``git status``
-  entries, and ``pytest_sessionfinish`` fails the session on any new OR rewritten file, any new untracked
-  entry, a missing snapshot, or an unavailable git. ``.gitignore:78`` ``data/*`` is anchored to the repo
-  root, so ``<repo>/data`` is hidden from git (the filesystem snapshot is the only proof there) while
-  ``autobot-backend/data`` is not (the git snapshot covers it).
+  ``<repo>/data`` and ``autobot-backend/data`` (path, mtime, size) plus the full
+  ``git status --porcelain`` entries (modified-tracked and untracked), and ``pytest_sessionfinish`` fails the
+  session on any new OR rewritten file, any new or changed porcelain entry, a missing snapshot, or an
+  unavailable git. ``.gitignore:78`` ``data/*`` is anchored to the repo root, so ``<repo>/data`` is hidden
+  from git (the filesystem snapshot is the only proof there) while ``autobot-backend/data`` is not (the git
+  snapshot covers it).
 """
 
 from __future__ import annotations
@@ -53,8 +54,8 @@ def snapshot_data_trees(trees=_DATA_TREES) -> dict[str, tuple]:
     return found
 
 
-def untracked_git_paths(repo_root: Path = _REPO_ROOT) -> frozenset[str] | None:
-    """The ``??`` entries of ``git status --porcelain``; ``None`` when git cannot answer."""
+def git_status_entries(repo_root: Path = _REPO_ROOT) -> frozenset[str] | None:
+    """Every line of ``git status --porcelain`` (tracked changes and ``??``); ``None`` if git cannot answer."""
     try:
         done = subprocess.run(  # nosec B603 B607 -- fixed argv, read-only git status
             ["git", "status", "--porcelain", "--untracked-files=all"],
@@ -65,23 +66,23 @@ def untracked_git_paths(repo_root: Path = _REPO_ROOT) -> frozenset[str] | None:
         return None
     if done.returncode != 0:
         return None
-    return frozenset(line for line in done.stdout.splitlines() if line.startswith("??"))
+    return frozenset(done.stdout.splitlines())
 
 
 def capture_state(trees=_DATA_TREES, repo_root: Path = _REPO_ROOT) -> dict:
-    """Everything the session guard compares: the filesystem snapshot and the untracked git entries."""
-    return {"fs": snapshot_data_trees(trees), "git": untracked_git_paths(repo_root)}
+    """Everything the session guard compares: the filesystem snapshot and the porcelain entries."""
+    return {"fs": snapshot_data_trees(trees), "git": git_status_entries(repo_root)}
 
 
 def diff_states(before: dict, after: dict) -> list[str]:
-    """Human-readable findings: new or changed paths, new untracked git entries, git unavailable."""
+    """Human-readable findings: new or changed paths, new or changed git porcelain entries, git unavailable."""
     findings = [f"new: {p}" for p in sorted(after["fs"].keys() - before["fs"].keys())]
     findings += [f"changed: {p}" for p in sorted(p for p in before["fs"].keys() & after["fs"].keys()
                                                  if before["fs"][p] != after["fs"][p])]  # fmt: skip
     if before["git"] is None or after["git"] is None:
         findings.append("git status unavailable: cannot prove the work tree stayed clean (AC3)")
     else:
-        findings += [f"untracked: {p}" for p in sorted(after["git"] - before["git"])]
+        findings += [f"git status: {p}" for p in sorted(after["git"] - before["git"])]
     return findings
 
 

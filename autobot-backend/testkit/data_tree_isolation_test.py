@@ -99,14 +99,33 @@ def test_git_unavailable_is_a_finding():
 
 def test_new_untracked_entry_is_a_finding():
     findings = dti.diff_states({"fs": {}, "git": frozenset()}, {"fs": {}, "git": frozenset({"?? a.txt"})})
-    assert findings == ["untracked: ?? a.txt"]
+    assert findings == ["git status: ?? a.txt"]
 
 
-def test_untracked_git_paths_in_a_repo_and_outside_one(tmp_path):
-    assert dti.untracked_git_paths(tmp_path) is None
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, env=scrubbed_git_env())  # nosec B603 B607
+def test_modified_tracked_entry_is_a_finding():
+    before = {"fs": {}, "git": frozenset({" M a.py"})}
+    after = {"fs": {}, "git": frozenset({" M a.py", " M b.py", "MM c.py"})}
+    assert dti.diff_states(before, after) == ["git status: " + e for e in ("MM c.py", " M b.py")]
+
+
+def test_git_status_entries_outside_a_repo_is_none(monkeypatch, tmp_path):
+    """GIT_CEILING_DIRECTORIES stops git's upward search at ``tmp_path``, whatever encloses the temp dir."""
+    ceiling = {**scrubbed_git_env(), "GIT_CEILING_DIRECTORIES": str(tmp_path.parent)}
+    monkeypatch.setattr(dti, "scrubbed_git_env", lambda: ceiling)
+    assert dti.git_status_entries(tmp_path) is None
+
+
+def test_git_status_entries_reports_untracked_and_modified(tmp_path):
+    git = ["git", "-C", str(tmp_path)]
+    env = scrubbed_git_env()
+    subprocess.run([*git, "init", "-q"], check=True, env=env)  # nosec B603 B607
+    (tmp_path / "t.txt").write_text("1", encoding="utf-8")
+    subprocess.run([*git, "add", "t.txt"], check=True, env=env)
+    subprocess.run([*git, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "i"],
+                   check=True, env=env)  # nosec B603 B607  # fmt: skip
+    (tmp_path / "t.txt").write_text("2", encoding="utf-8")
     (tmp_path / "x.txt").write_text("x", encoding="utf-8")
-    assert dti.untracked_git_paths(tmp_path) == {"?? x.txt"}
+    assert dti.git_status_entries(tmp_path) == {" M t.txt", "?? x.txt"}
 
 
 def test_workers_are_not_the_controller():
@@ -163,3 +182,43 @@ def test_register_skips_workers_and_registers_on_the_controller(monkeypatch):
     dti.register_data_tree_guard(controller)
     assert controller.stash[dti._SNAPSHOT_KEY] == _CLEAN
     assert isinstance(plugins["data-tree-guard"], dti._DataTreeGuard)
+
+
+_INNER_CONFTEST = """
+import functools, os
+from pathlib import Path
+from testkit import data_tree_isolation as dti
+
+def pytest_configure(config):
+    tree = Path(os.environ["INNER_TREE"])
+    dti.capture_state = functools.partial(dti.capture_state, (tree,), tree.parent)
+    dti.register_data_tree_guard(config)
+"""
+
+
+def _inner_run(tmp_path, body):
+    """Run a real inner pytest (own rootdir, own conftest) that registers the guard; return the process."""
+    tree = tmp_path / "work" / "data"
+    tree.mkdir(parents=True)
+    paths = f"{_ROOT / 'autobot-backend'}:{_ROOT}"
+    env = {**scrubbed_git_env(), "INNER_TREE": str(tree), "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": paths}
+    subprocess.run(["git", "-C", str(tree.parent), "init", "-q"], check=True, env=env)  # nosec B603 B607
+    (tree.parent / "conftest.py").write_text(_INNER_CONFTEST, encoding="utf-8")
+    (tree.parent / "test_inner.py").write_text(body, encoding="utf-8")
+    return subprocess.run(  # nosec B603 -- fixed argv, throwaway project in tmp_path
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--rootdir", str(tree.parent)],
+        cwd=tree.parent, env=env, capture_output=True, text=True, timeout=120, check=False,
+    )  # fmt: skip
+
+
+def test_pytest_dispatches_the_guard_and_fails_the_session_on_a_leak(tmp_path):
+    leak = "import os\n\ndef test_leaks():\n    open(os.environ['INNER_TREE'] + '/leak.json', 'w').write('{}')\n"
+    done = _inner_run(tmp_path, leak)
+    assert "1 passed" in done.stdout  # the test itself passes; only the guard can fail the run
+    assert done.returncode != 0
+    assert "tests changed the repo" in done.stderr and "leak.json" in done.stderr
+
+
+def test_pytest_dispatches_the_guard_and_a_clean_run_exits_zero(tmp_path):
+    done = _inner_run(tmp_path, "def test_clean():\n    assert True\n")
+    assert done.returncode == 0, done.stderr
