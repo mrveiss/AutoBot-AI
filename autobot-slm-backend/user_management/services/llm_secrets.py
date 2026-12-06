@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import logging
 import re
-import uuid
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -110,9 +109,15 @@ async def retrieve_provider_api_key(provider_name: str, provider_dict: dict[str,
 
 async def _legacy_retrieve(provider_name: str, provider_dict: dict[str, Any]) -> str:
     """Read what an earlier version stored: a main-backend System vault copy, then the inline value."""
-    from user_management.services.vault_client import VaultClientError, VaultSecretNotFound, is_configured, vault_read
+    from user_management.services.vault_client import (
+        VaultClientError,
+        VaultSecretNotFound,
+        copy_id_or_none,
+        is_configured,
+        vault_read,
+    )
 
-    copy_id = _backend_copy_id(provider_name, provider_dict)
+    copy_id = copy_id_or_none(provider_dict.get(_VAULT_ID_KEY), label=f"provider={provider_name}")
     if copy_id and is_configured():
         try:
             return await vault_read(copy_id)
@@ -159,18 +164,6 @@ async def delete_provider_vault_row(
     return removed
 
 
-def _backend_copy_id(provider_name: str, provider_dict: dict[str, Any]) -> uuid.UUID | None:
-    """The stored backend-copy id, or None; a malformed id cannot reference a copy (never logged)."""
-    raw = provider_dict.get(_VAULT_ID_KEY)
-    if not raw:
-        return None
-    try:
-        return uuid.UUID(str(raw))
-    except ValueError:
-        logger.warning("slm-vault: malformed backend copy id, treated as no copy provider=%s", provider_name)
-        return None
-
-
 async def delete_provider_legacy_copy(
     provider_name: str,
     provider_dict: dict[str, Any],
@@ -187,10 +180,10 @@ async def delete_provider_legacy_copy(
     resurrect through the fallback read (#10337).
     """
     from services import slm_vault
-    from user_management.services.vault_client import delete_backend_copy, is_configured
+    from user_management.services.vault_client import copy_id_or_none, delete_backend_copy, is_configured
 
     legacy_removed = bool(provider_dict.get(_SENSITIVE_FIELD))
-    copy_id = _backend_copy_id(provider_name, provider_dict)
+    copy_id = copy_id_or_none(provider_dict.get(_VAULT_ID_KEY), label=f"provider={provider_name}")
     if copy_id and is_configured():
         legacy_removed = await delete_backend_copy(copy_id) or legacy_removed
     if legacy_removed and not vault_row_removed:  # only an earlier copy went: the vault wrote no entry

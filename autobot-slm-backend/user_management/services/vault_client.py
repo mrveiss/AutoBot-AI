@@ -142,6 +142,21 @@ async def vault_create(name: str, secret_type: str, value: str) -> dict[str, Any
     return await _request("POST", _SYSTEM_VAULT_PATH, json=payload)
 
 
+def copy_id_or_none(raw: object, *, label: str) -> uuid.UUID | None:
+    """The main-backend copy id a stored vault reference names, or None when it names no copy.
+
+    The ONE parser for a stored backend-copy id: empty is no copy, and a malformed value cannot reference
+    one, so it is treated as none. The warning carries *label* (what the id belongs to) and never the value.
+    """
+    if not raw:
+        return None
+    try:
+        return uuid.UUID(str(raw))
+    except (ValueError, TypeError, AttributeError):
+        logger.warning("vault-client: malformed backend copy id, treated as no copy (%s)", label)
+        return None
+
+
 async def vault_read(secret_id: uuid.UUID) -> str:
     """Read and return the plaintext value of a system-vault secret."""
     path = f"{_SYSTEM_VAULT_PATH}/{secret_id}"

@@ -347,6 +347,21 @@ class TestRotateKEK:
             )
 
     @pytest.mark.asyncio
+    async def test_rotate_kek_raises_when_the_stored_vault_id_is_malformed(self, monkeypatch):
+        _slm_double.install(monkeypatch)
+        pid = uuid.uuid4()
+        provider = _mock_provider(pid, {"client_secret_vault_id": "not-a-uuid"})
+        _sso_model_stub.SSOProvider = MagicMock()
+        session = _make_session_with_provider(provider)
+        _uvc_stub.vault_rewrap_kek = AsyncMock()
+
+        with _rotation_stubs(), pytest.raises(_sso_rotation_mod.SSORotationError, match="usable vault_id"):
+            await _sso_rotation_mod.rotate_kek(
+                session, provider_id=pid, field="client_secret", new_root_key_b64=_NEW_ROOT_KEY
+            )
+        _uvc_stub.vault_rewrap_kek.assert_not_awaited()
+
+    @pytest.mark.asyncio
     async def test_rotate_kek_raises_when_provider_not_found(self, monkeypatch):
         _slm_double.install(monkeypatch)
         _sso_model_stub.SSOProvider = MagicMock()

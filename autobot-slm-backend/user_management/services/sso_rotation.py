@@ -172,18 +172,20 @@ def check_staleness(provider_id: uuid.UUID, config: dict[str, Any], fields: list
 async def _backend_vault_id(session: AsyncSession, provider_id: uuid.UUID, field: str) -> uuid.UUID:
     """The main-backend vault id a provider's field is held under; ``SSORotationError`` when it holds none."""
     from user_management.models.sso import SSOProvider
+    from user_management.services.vault_client import copy_id_or_none
 
     row = await session.execute(select(SSOProvider).where(SSOProvider.id == provider_id))
     provider = row.scalar_one_or_none()
     if provider is None:
         raise SSORotationError(f"SSO provider {provider_id} not found")
-    vault_id_str = provider.config.get(_vault_id_key(field))
-    if not vault_id_str:
+    stored = provider.config.get(_vault_id_key(field))
+    copy_id = copy_id_or_none(stored, label=f"provider={provider_id} field={field}")
+    if copy_id is None:
         raise SSORotationError(
-            f"field {field!r} has no vault_id in config for provider {provider_id}: "
+            f"field {field!r} has no usable vault_id in config for provider {provider_id}: "
             "it is not held in the main backend's vault"
         )
-    return uuid.UUID(vault_id_str)
+    return copy_id
 
 
 async def _slm_located(name: str) -> dict[str, Any]:

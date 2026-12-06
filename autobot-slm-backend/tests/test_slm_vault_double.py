@@ -79,6 +79,17 @@ def _stub_dependencies(monkeypatch, double_holder: list) -> None:
         stub = vault_client or types.ModuleType("user_management.services.vault_client")
         stub.VaultClientError = type("VaultClientError", (Exception,), {})
         monkeypatch.setitem(sys.modules, "user_management.services.vault_client", stub)
+        vault_client = stub
+    if not hasattr(vault_client, "copy_id_or_none"):  # a stubbed client keeps the one real parser
+        vault_client.copy_id_or_none = _real_copy_id_or_none()
+
+
+def _real_copy_id_or_none():
+    path = _BACKEND / "user_management" / "services" / "vault_client.py"
+    spec = importlib.util.spec_from_file_location("_vault_client_copy_id", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.copy_id_or_none
 
 
 def _load_module():

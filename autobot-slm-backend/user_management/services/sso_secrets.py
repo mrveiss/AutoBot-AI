@@ -244,9 +244,11 @@ class SSOSecretsManager:
             provider = row.scalar_one_or_none()
             if provider is None:
                 return None
-            vault_id_str = provider.config.get(_vault_id_config_key(field))
-            if vault_id_str:
-                return uuid.UUID(vault_id_str)
+            from user_management.services.vault_client import copy_id_or_none
+
+            return copy_id_or_none(
+                provider.config.get(_vault_id_config_key(field)), label=f"provider={provider_id} field={field}"
+            )
         except Exception as exc:
             logger.warning(
                 "unified-vault: vault_id lookup failed field=%s provider=%s: %s",
