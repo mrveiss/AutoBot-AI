@@ -1,0 +1,26 @@
+# Generated and bot-maintained files (umbrella #22740, issue #22741).
+# linguist-generated=true collapses the file in PR diffs and drops it from language stats.
+# -diff only on machine timing data where a textual diff has no review value. api.ts and
+# openapi.json keep their diff: the drift gate is reviewed from it.
+# No merge= drivers on purpose: union corrupts the size ceilings, ENV_VARS.md and JSON, and a
+# custom driver needs client git config a repo file cannot enforce. See #22748 and #19674.
+# ENV_VARS.md is not listed: only the table between its markers is generated.
+
+autobot-frontend/src/types/generated/api.ts linguist-generated=true
+autobot-frontend/src/types/_generated/workflow.ts linguist-generated=true
+autobot-slm-frontend/src/types/generated/api.ts linguist-generated=true
+autobot-slm-frontend/openapi.json linguist-generated=true
+repo_tests/_reach_roots_record.py linguist-generated=true
+
+.test_durations linguist-generated=true -diff
+.test_durations_slm linguist-generated=true -diff
+
+# Lockfiles
+package-lock.json linguist-generated=true
+bun.lock linguist-generated=true
+uv.lock linguist-generated=true
+
+# Generated artifacts and ratchet baselines (#22741)
+autobot-infrastructure/shared/mcp/tools/context7/dxt/context7.dxt linguist-generated=true
+scripts/python_file_size_known_large.py linguist-generated=true
+scripts/frontend_file_size_known_large.py linguist-generated=true

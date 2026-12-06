@@ -236,8 +236,7 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     ),
     ("autobot-backend/mcp_server/autobot_server.py", "AutoBotMCPServer._kb_get_document"): _MCP_NON_PRIVATE,
     ("autobot-backend/mcp_server/autobot_server.py", "AutoBotMCPServer._kb_search"): _MCP_NON_PRIVATE,
-    ("autobot-backend/npu_semantic_search.py", "NPUSemanticSearch._handle_search_error"): _T2,
-    ("autobot-backend/npu_semantic_search.py", "NPUSemanticSearch._perform_vector_search"): _T2,
+    ("autobot-backend/npu_cpu_fallback.py", "cpu_search"): _T2,
     (
         "autobot-backend/services/claim_classifier.py",
         "ClaimClassifier._search_knowledge_base",

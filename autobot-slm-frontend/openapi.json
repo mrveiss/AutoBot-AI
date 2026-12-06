@@ -2479,6 +2479,7 @@
           },
           "package": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "Package",
             "type": "string"
           },
@@ -22822,7 +22823,7 @@
         ]
       },
       "get": {
-        "description": "Get a specific global default configuration.",
+        "description": "Get a specific global default configuration; its version is the ``ETag`` (#18493).",
         "operationId": "get_global_default_api_config_defaults__key__get",
         "parameters": [
           {
@@ -22868,7 +22869,7 @@
         ]
       },
       "put": {
-        "description": "Set a global default configuration.",
+        "description": "Set a global default configuration; a stale ``If-Match`` is a 409 that changes nothing (#18493).",
         "operationId": "set_global_default_api_config_defaults__key__put",
         "parameters": [
           {
@@ -28680,7 +28681,7 @@
         ]
       },
       "get": {
-        "description": "Get a specific config for a node (with fallback to global).",
+        "description": "Get a specific config for a node (with fallback to global).\n\nA node's own row carries its version as ``ETag``; a global fallback does not, since a write\nto the node would not be a write to that row (#18493).",
         "operationId": "get_node_config_key_api_nodes__node_id__config__key__get",
         "parameters": [
           {
@@ -28735,7 +28736,7 @@
         ]
       },
       "put": {
-        "description": "Set a config for a specific node.",
+        "description": "Set a config for a specific node; a stale ``If-Match`` is a 409 that changes nothing (#18493).",
         "operationId": "set_node_config_key_api_nodes__node_id__config__key__put",
         "parameters": [
           {
@@ -36743,7 +36744,7 @@
         ]
       },
       "get": {
-        "description": "Get a setting by key.",
+        "description": "Get a setting by key; its version is the ``ETag`` (#18493).",
         "operationId": "get_setting_api_settings__key__get",
         "parameters": [
           {
@@ -36789,7 +36790,7 @@
         ]
       },
       "post": {
-        "description": "Create a new setting (admin only).",
+        "description": "Create a new setting (admin only); its version is the ``ETag`` (#18493).",
         "operationId": "create_setting_api_settings__key__post",
         "parameters": [
           {
@@ -36845,7 +36846,7 @@
         ]
       },
       "put": {
-        "description": "Update a setting (admin only).",
+        "description": "Update a setting (admin only); a stale ``If-Match`` is a 409 that changes nothing (#18493).",
         "operationId": "update_setting_api_settings__key__put",
         "parameters": [
           {

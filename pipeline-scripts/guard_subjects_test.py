@@ -142,6 +142,70 @@ class TestDeclarationAcceptance:
         )
         assert any("slm" in p for p in gs.declaration_problems(tmp_path, source))
 
+    def test_a_generator_constant_naming_backend_is_seen_22805(self, tmp_path):
+        """A path-loaded generator whose constant names a backend file makes a frontend-only tag dishonest (#22805)."""
+        gen = tmp_path / "autobot-infrastructure" / "shared" / "scripts" / "gen_x.py"
+        gen.parent.mkdir(parents=True)
+        gen.write_text('SCHEMA = "autobot-backend/api/schema.py"\ndef f():\n    return "autobot-slm-backend/y"\n')
+        source = _write(
+            tmp_path,
+            "m_test.py",
+            'SUBJECTS = ("frontend",)\nA = "autobot-frontend/src"\nG = load(root / "gen_x.py")\n',
+        )
+        problems = gs.declaration_problems(tmp_path, source)
+        assert any("backend" in p and "does not declare" in p for p in problems)
+        assert not any("slm" in p for p in problems), "only module-level constants count, not every literal"
+
+    def test_an_autobot_shared_constant_naming_backend_is_seen_22805(self, tmp_path):
+        mod = tmp_path / "autobot_shared" / "paths_x.py"
+        mod.parent.mkdir(parents=True)
+        mod.write_text('ROOT = "autobot-backend/config"\n')
+        text = 'SUBJECTS = ("frontend",)\nA = "autobot-frontend"\nfrom autobot_shared.paths_x import ROOT\n'
+        source = _write(tmp_path, "m_test.py", text)
+        assert any("backend" in p and "does not declare" in p for p in gs.declaration_problems(tmp_path, source))
+
+    def test_an_imported_backend_module_names_backend_by_location_22805(self, tmp_path):
+        mod = tmp_path / "autobot-backend" / "api" / "files.py"
+        mod.parent.mkdir(parents=True)
+        mod.write_text("router = 1\n")
+        source = _write(
+            tmp_path, "m_test.py", 'SUBJECTS = ("backend",)\nA = "autobot-backend"\nfrom api.files import router\n'
+        )
+        assert gs.declaration_problems(tmp_path, source) == []
+        source = _write(
+            tmp_path, "n_test.py", 'SUBJECTS = ("frontend",)\nA = "autobot-frontend"\nfrom api.files import r\n'
+        )
+        assert any("backend" in p for p in gs.declaration_problems(tmp_path, source))
+
+    def test_a_package_init_constant_naming_backend_is_seen_22805(self, tmp_path):
+        init = tmp_path / "tools" / "pkgx" / "__init__.py"
+        init.parent.mkdir(parents=True)
+        init.write_text('ROOT = "autobot-backend/config"\n')
+        text = 'SUBJECTS = ("frontend",)\nA = "autobot-frontend"\nfrom tools.pkgx import ROOT\n'
+        source = _write(tmp_path, "m_test.py", text)
+        assert any("backend" in p and "does not declare" in p for p in gs.declaration_problems(tmp_path, source))
+
+    def test_an_absolute_path_literal_outside_the_repo_is_not_followed_22805(self, tmp_path):
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        outside = tmp_path / "outside_x.py"
+        outside.write_text('ROOT = "autobot-backend/config"\n')
+        head = 'SUBJECTS = ("frontend",)\nA = "autobot-frontend"\n'
+        text = head + f'G = load("{outside}")\nH = load("../outside_x.py")\n'
+        source = _write(repo, "m_test.py", text)
+        assert gs.script_closure(repo, [source]) == {}
+        assert gs.declaration_problems(repo, source) == []
+
+    def test_a_repo_root_named_with_percent_escape_still_follows_files_22805(self, tmp_path):
+        repo = tmp_path / "a%41b"
+        gen = repo / "autobot-infrastructure" / "shared" / "scripts" / "gen_x.py"
+        gen.parent.mkdir(parents=True)
+        gen.write_text('SCHEMA = "autobot-backend/api/schema.py"\n', encoding="utf-8")
+        head = 'SUBJECTS = ("frontend",)\nA = "autobot-frontend/src"\n'
+        source = _write(repo, "m_test.py", head + 'G = load(root / "gen_x.py")\n')
+        assert gs.script_closure(repo, [source]) != {}
+        assert any("backend" in p and "does not declare" in p for p in gs.declaration_problems(repo, source))
+
     def test_an_undeclared_module_has_no_problems(self, tmp_path):
         source = _write(tmp_path, "g_test.py", "list(R.rglob('*'))\n")
         assert gs.declaration_problems(tmp_path, source) == []
@@ -212,7 +276,7 @@ class TestReport:
         monkeypatch.setattr(report, "pr_changed_paths_for_subjects", lambda *_: ["autobot-backend/x.py"])
         plan = report.guard_subject_plan(tmp_path, "b", "h", "")
         assert plan["would_skip"] == ["repo_tests/fe_test.py"] and plan["would_skip_seconds"] == 2.5
-        assert plan["skips_nothing"] is True
+        assert plan["everything"] is False
 
     def test_the_full_label_skips_nothing(self, tmp_path, monkeypatch):
         self._repo(tmp_path)
@@ -231,3 +295,72 @@ class TestReport:
         names = [p.relative_to(tmp_path).as_posix() for p in gs.guard_modules(tmp_path)]
         assert names == ["repo_tests/sub/deep_test.py", "repo_tests/test_lead.py"]
         assert "repo_tests/sub/deep_test.py" in report.guard_subject_plan(tmp_path, "", "", "")["rejected_declarations"]
+
+
+class TestFrontendOnly:
+    """#22584 phase 2: a frontend-only pull request runs only the frontend-subject guards."""
+
+    def _repo(self, root: Path) -> None:
+        _write(root, "fe_test.py", 'SUBJECTS = ("frontend",)\nA = "autobot-frontend/src"\n')
+        _write(root, "be_test.py", 'SUBJECTS = ("backend",)\nA = "autobot-backend"\n')
+        _write(root, "plain_test.py", "x = 1\n")
+        _write(root, "bad_test.py", 'SUBJECTS = ("frontend",)\nA = "autobot-backend/x"\n')
+
+    def _plan(self, tmp_path, monkeypatch, paths, labels=""):
+        self._repo(tmp_path)
+        monkeypatch.setattr(report, "pr_changed_paths_for_subjects", lambda *_: paths)
+        return report.guard_subject_plan(tmp_path, "b", "h", labels)
+
+    def test_all_frontend_paths_are_frontend_only(self, tmp_path, monkeypatch):
+        paths = ["autobot-frontend/src/a.vue", "autobot-slm-frontend/src/b.ts", "autobot-frontend/src/c.ts"]
+        assert report.is_frontend_only(self._plan(tmp_path, monkeypatch, paths), "main")
+
+    def test_a_kit_path_is_not_frontend_only_because_libs_is_also_a_backend_root(self, tmp_path, monkeypatch):
+        plan = self._plan(tmp_path, monkeypatch, ["autobot-frontend/src/a.vue", "libs/autobot-ui/c.ts"])
+        assert plan["selected_subjects"] == ["backend", "frontend"]
+        assert not report.is_frontend_only(plan, "main")
+
+    def test_the_frontend_selection_keeps_frontend_and_untagged_guards(self, tmp_path):
+        self._repo(tmp_path)
+        assert report.modules_for_subject(tmp_path, "frontend") == [
+            "repo_tests/bad_test.py",  # a rejected declaration is untagged: it runs (fail closed)
+            "repo_tests/fe_test.py",
+            "repo_tests/plain_test.py",  # untagged = global: it always runs
+        ]
+
+    def test_a_backend_tagged_guard_is_left_out(self, tmp_path):
+        self._repo(tmp_path)
+        assert "repo_tests/be_test.py" not in report.modules_for_subject(tmp_path, "frontend")
+
+    @pytest.mark.parametrize(
+        "paths",
+        [
+            ["autobot-frontend/src/a.vue", "autobot-backend/x.py"],
+            ["autobot-backend/x.py"],
+            ["autobot-frontend/src/a.vue", ".github/workflows/ci.yml"],
+            ["autobot-frontend/package.json"],
+            ["autobot-frontend/vite.config.ts"],
+            [],
+        ],
+    )
+    def test_mixed_backend_unclaimed_or_empty_changes_run_the_full_suite(self, tmp_path, monkeypatch, paths):
+        assert not report.is_frontend_only(self._plan(tmp_path, monkeypatch, paths), "main")
+
+    def test_the_full_label_forces_the_full_suite(self, tmp_path, monkeypatch):
+        plan = self._plan(tmp_path, monkeypatch, ["autobot-frontend/src/a.vue"], labels="ci:full")
+        assert not report.is_frontend_only(plan, "main")
+
+    def test_a_run_without_a_base_is_never_frontend_only(self, tmp_path):
+        self._repo(tmp_path)
+        assert not report.is_frontend_only(report.guard_subject_plan(tmp_path, "", "", ""), "main")
+
+    @pytest.mark.parametrize("base_ref", ["release", ""])
+    def test_a_base_other_than_main_runs_the_full_suite(self, tmp_path, monkeypatch, base_ref):
+        plan = self._plan(tmp_path, monkeypatch, ["autobot-frontend/src/a.vue"])
+        assert not report.is_frontend_only(plan, base_ref)
+
+    def test_the_github_output_names_the_verdict(self, tmp_path, monkeypatch):
+        out = tmp_path / "out"
+        report.write_frontend_only_output(str(out), True)
+        report.write_frontend_only_output(str(out), False)
+        assert out.read_text(encoding="utf-8").splitlines() == ["frontend_only=true", "frontend_only=false"]
