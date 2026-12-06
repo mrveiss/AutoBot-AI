@@ -351,7 +351,11 @@
       },
       "saving": "Saving...",
       "resetDefaults": "Reset to Defaults",
-      "unsavedChanges": "You have unsaved changes"
+      "unsavedChanges": "You have unsaved changes",
+      "conflict": {
+        "message": "ההגדרות האלה שונו על ידי מישהו אחר מאז שפתחת אותן. טען מחדש כדי לראות את הערכים הנוכחיים; שינויים שלא נשמרו יימחקו.",
+        "reload": "טען מחדש את ההגדרות"
+      }
     },
     "title": "Agents",
     "orchestrator": "Orchestrator",
