@@ -93,6 +93,8 @@ jobs:
       # The facts of the pull request, looked up live by `pr-context` (empty on push / merge_group / manual runs).
       is_pr: ${{ steps.pr.outputs.is-pr }}
       pr_number: ${{ steps.pr.outputs.number }}
+      # #16320: the python-suite shard queue lane (pull request number mod 4); expressions have no `%`.
+      pr_lane: ${{ steps.lane.outputs.lane }}
       head_sha: ${{ steps.pr.outputs.head-sha }}
       base_sha: ${{ steps.pr.outputs.base-sha }}
       base_ref: ${{ steps.pr.outputs.base-ref }}
@@ -175,6 +177,16 @@ jobs:
           pr-number: ${{ inputs.pr_number }}
           head-sha: ${{ inputs.head_sha }}
           base-sha: ${{ inputs.base_sha }}
+
+      # #16320: one of four python-suite shard lanes per pull request. Fails open to lane 0 on a non-numeric number.
+      - name: Pick the python-suite shard lane
+        id: lane
+        env:
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+        run: |
+          lane=0
+          case "${PR_NUMBER}" in ''|*[!0-9]*) ;; *) lane=$(( 10#${PR_NUMBER} % 4 )) ;; esac
+          echo "lane=${lane}" >> "$GITHUB_OUTPUT"
 
       # #21490 / #21519: decide from facts of the PULL REQUEST (its author, its head and base) as `pr-context`
       # read them -- never `github.actor`, which is the coordinator's token owner on a dispatch. Labels are
@@ -556,6 +568,9 @@ jobs:
     #
     # - The shard number is in the key. One shared key would make a PR's own
     #   shards wait on each other.
+    # - Owner decision 2026-12-06: up to 4 PR lanes, FIFO within a lane. A pull
+    #   request's key carries `needs.changes.outputs.pr_lane` (PR number mod 4),
+    #   so up to four PR runs hold the same shard at once instead of one.
     # - Pushes and merge groups key on the ref as well, so a post-merge
     #   verification never queues behind PR work.
     # - `queue: max` can't be combined with cancel-in-progress, and doesn't need
@@ -565,7 +580,7 @@ jobs:
     #   line and isn't waiting for a runner. Watchdogs must not read it as an
     #   outage (#16309).
     concurrency:
-      group: ${{ inputs.pr_number != '' && format('python-suite-shard-{0}', matrix.shard) || format('python-suite-shard-{0}-{1}', matrix.shard, github.ref) }}
+      group: ${{ inputs.pr_number != '' && format('python-suite-shard-{0}-lane-{1}', matrix.shard, needs.changes.outputs.pr_lane) || format('python-suite-shard-{0}-{1}', matrix.shard, github.ref) }}
       queue: max
       cancel-in-progress: false
     # An eighth of a ~51-minute run, with generous headroom: observed runner
