@@ -59,8 +59,9 @@ def _install_fakes(monkeypatch, session, kb, audited, events):
     monkeypatch.setattr(approval_execution, "_REGISTRY", {})
     monkeypatch.setattr(approval_execution, "_PROPOSERS", {})
     monkeypatch.setattr(ApprovalGateService, "_notify", AsyncMock())
-    for target in (approval_execution, removals):
-        monkeypatch.setattr(target, "audit_log", _audit)
+    # Audit happens in these two modules (proposal rows, dispatcher failures); the removal rows go through
+    # ``services.audit.audit.record`` below, so the removals module itself has no ``audit_log`` to patch.
+    monkeypatch.setattr(approval_execution, "audit_log", _audit)
     monkeypatch.setattr("services.kb_cleanup_proposals.audit_log", _audit)
     monkeypatch.setattr("services.audit.audit.record", _record)
     monkeypatch.setattr("services.kb_cleanup_proposals.find_pending_proposal", _pending)

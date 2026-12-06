@@ -21,7 +21,6 @@ One open proposal per kind per project root (dedupe key ``scope``), so a repeate
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import uuid
 from pathlib import Path
@@ -29,6 +28,7 @@ from typing import TYPE_CHECKING, Any, Dict, Iterable, List
 
 from fastapi import HTTPException
 
+from autobot_shared.content_digest import content_digest
 from autobot_shared.logging_manager import get_logger
 from knowledge_sync_replacement import SYNC_AUDIT_ACTOR, SYNC_SERVICE_USER, _is_protected, record_fact_removal
 from models.approval import Approval
@@ -69,7 +69,7 @@ _SAMPLE = 10
 
 
 def _digest(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+    return content_digest(text, width=16)
 
 
 def _scope(kind: str, project_root: Any, fact_ids: Iterable[str]) -> str:
