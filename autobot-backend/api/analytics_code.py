@@ -180,6 +180,31 @@ async def get_code_quality_assessment(
     return quality_assessment
 
 
+def _build_quality_metrics(cached_analysis: dict) -> dict:
+    """Extract quality metrics from a cached analysis (split from get_code_quality_metrics, #22198)."""
+    quality_metrics = {
+        "analysis_timestamp": cached_analysis.get("timestamp"),
+        "codebase_metrics": cached_analysis.get("codebase_metrics", {}),
+        "quality_indicators": {},
+        "recommendations": [],
+    }
+
+    # Process code analysis results if available
+    if "code_analysis" in cached_analysis:
+        code_data = cached_analysis["code_analysis"]
+
+        quality_metrics["quality_indicators"] = {
+            "complexity_score": code_data.get("complexity", 0),
+            "maintainability": code_data.get("maintainability", "unknown"),
+            "test_coverage": code_data.get("test_coverage", 0),
+            "documentation_coverage": code_data.get("doc_coverage", 0),
+        }
+
+        quality_metrics["recommendations"].extend(quality_recommendations(code_data))
+
+    return quality_metrics
+
+
 @router.get("/code/quality-metrics", response_model=AnalyticsCodeQualityMetricsResponse, dependencies=SOURCE_SCOPED)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -204,28 +229,7 @@ async def get_code_quality_metrics(
             "suggestion": "POST /api/analytics/code/index with analysis_type='full'",
         }
 
-    # Extract quality metrics
-    quality_metrics = {
-        "analysis_timestamp": cached_analysis.get("timestamp"),
-        "codebase_metrics": cached_analysis.get("codebase_metrics", {}),
-        "quality_indicators": {},
-        "recommendations": [],
-    }
-
-    # Process code analysis results if available
-    if "code_analysis" in cached_analysis:
-        code_data = cached_analysis["code_analysis"]
-
-        quality_metrics["quality_indicators"] = {
-            "complexity_score": code_data.get("complexity", 0),
-            "maintainability": code_data.get("maintainability", "unknown"),
-            "test_coverage": code_data.get("test_coverage", 0),
-            "documentation_coverage": code_data.get("doc_coverage", 0),
-        }
-
-        quality_metrics["recommendations"].extend(quality_recommendations(code_data))
-
-    return quality_metrics
+    return _build_quality_metrics(cached_analysis)
 
 
 def _build_chain_correlation(static_endpoints: list, runtime_patterns: dict) -> dict:
@@ -338,6 +342,36 @@ def _build_endpoint_correlation_data(
     return correlation_data
 
 
+def _unused_endpoints_insight(static_patterns: dict, runtime_patterns: dict) -> list:
+    """Insight for static endpoints never seen at runtime (split from the insights builder, #22198)."""
+    unused_endpoints = [ep for ep in static_patterns.get("api_endpoints", []) if ep not in runtime_patterns]
+    if not unused_endpoints:
+        return []
+    return [
+        {
+            "type": "unused_endpoints",
+            "count": len(unused_endpoints),
+            "endpoints": unused_endpoints[:10],
+            "recommendation": "Consider removing unused endpoints or adding tests",
+        }
+    ]
+
+
+def _high_error_endpoints_insight(correlation_data: dict) -> list:
+    """Insight for endpoints with an error rate above 5% (split from the insights builder, #22198)."""
+    high_error_endpoints = [ep for ep, data in correlation_data.items() if data["error_rate"] > 5.0]
+    if not high_error_endpoints:
+        return []
+    return [
+        {
+            "type": "high_error_endpoints",
+            "count": len(high_error_endpoints),
+            "endpoints": high_error_endpoints,
+            "recommendation": "Investigate and fix endpoints with high error rates",
+        }
+    ]
+
+
 def _generate_communication_chain_insights(
     static_patterns: dict,
     runtime_patterns: dict,
@@ -357,31 +391,8 @@ def _generate_communication_chain_insights(
         List of insight dictionaries
     """
     insights = []
-
-    # Find unused endpoints
-    unused_endpoints = [ep for ep in static_patterns.get("api_endpoints", []) if ep not in runtime_patterns]
-    if unused_endpoints:
-        insights.append(
-            {
-                "type": "unused_endpoints",
-                "count": len(unused_endpoints),
-                "endpoints": unused_endpoints[:10],
-                "recommendation": "Consider removing unused endpoints or adding tests",
-            }
-        )
-
-    # Find high error rate endpoints
-    high_error_endpoints = [ep for ep, data in correlation_data.items() if data["error_rate"] > 5.0]
-    if high_error_endpoints:
-        insights.append(
-            {
-                "type": "high_error_endpoints",
-                "count": len(high_error_endpoints),
-                "endpoints": high_error_endpoints,
-                "recommendation": "Investigate and fix endpoints with high error rates",
-            }
-        )
-
+    insights.extend(_unused_endpoints_insight(static_patterns, runtime_patterns))
+    insights.extend(_high_error_endpoints_insight(correlation_data))
     return insights
 
 
@@ -425,6 +436,20 @@ async def analyze_communication_chains_detailed(
     return results
 
 
+def _security_issue_count(source_id: str) -> int | None:
+    """Count the source's security problems in ChromaDB; None when no collection exists (#22198)."""
+    from api.codebase_analytics.storage import get_code_collection
+
+    code_collection = get_code_collection()
+    if not code_collection:
+        return None
+    security_results = code_collection.get(
+        where=security_problem_filter(source_id),
+        include=["metadatas"],
+    )
+    return len(security_results.get("metadatas", []))
+
+
 def _calculate_security_score(cached_analysis: dict, source_id: str) -> float:
     """
     Calculate security score from ChromaDB problems (Issue #665: extracted).
@@ -441,19 +466,10 @@ def _calculate_security_score(cached_analysis: dict, source_id: str) -> float:
         Security score (0-100)
     """
     try:
-        from api.codebase_analytics.storage import get_code_collection
-
-        code_collection = get_code_collection()
-        if not code_collection:
+        security_issue_count = _security_issue_count(source_id)
+        if security_issue_count is None:
             return 0.0  # No data available
 
-        security_results = code_collection.get(
-            where=security_problem_filter(source_id),
-            include=["metadatas"],
-        )
-        security_issue_count = len(security_results.get("metadatas", []))
-
-        # Get total files from codebase_metrics
         total_files = cached_analysis.get("codebase_metrics", {}).get("total_files", 100)
 
         # Score: 100 - (issues per file * 100), min 0
@@ -464,6 +480,20 @@ def _calculate_security_score(cached_analysis: dict, source_id: str) -> float:
     except Exception as e:
         logger.warning("Failed to calculate security score: %s", e)
         return 0.0  # Unknown when can't calculate
+
+
+def _code_data_factors(code_data: dict) -> dict:
+    """The four quality factors read straight from code_analysis (split from _calculate_quality_factors, #22198)."""
+    # Complexity score (inverted - lower complexity is better)
+    complexity = code_data.get("complexity", 10)
+    # Maintainability (convert to numeric)
+    maintainability = code_data.get("maintainability", "poor")
+    return {
+        "complexity": max(0, (10 - complexity) * 10),
+        "test_coverage": code_data.get("test_coverage", 0),
+        "documentation": code_data.get("doc_coverage", 0),
+        "maintainability": MAINTAINABILITY_SCORES.get(maintainability, 40),
+    }
 
 
 def _calculate_quality_factors(cached_analysis: dict, source_id: str) -> dict:
@@ -488,21 +518,7 @@ def _calculate_quality_factors(cached_analysis: dict, source_id: str) -> dict:
     if "code_analysis" not in cached_analysis:
         return quality_factors
 
-    code_data = cached_analysis["code_analysis"]
-
-    # Complexity score (inverted - lower complexity is better)
-    complexity = code_data.get("complexity", 10)
-    quality_factors["complexity"] = max(0, (10 - complexity) * 10)
-
-    # Test coverage
-    quality_factors["test_coverage"] = code_data.get("test_coverage", 0)
-
-    # Documentation coverage
-    quality_factors["documentation"] = code_data.get("doc_coverage", 0)
-
-    # Maintainability (convert to numeric)
-    maintainability = code_data.get("maintainability", "poor")
-    quality_factors["maintainability"] = MAINTAINABILITY_SCORES.get(maintainability, 40)
+    quality_factors.update(_code_data_factors(cached_analysis["code_analysis"]))
 
     # Security score
     quality_factors["security"] = _calculate_security_score(cached_analysis, source_id)
