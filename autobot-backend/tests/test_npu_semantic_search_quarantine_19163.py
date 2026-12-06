@@ -86,30 +86,35 @@ def test_error_fallback_goes_through_kb_search_on_the_cpu_leg():
     assert obj.knowledge_base.search.await_args.kwargs == {"top_k": 5, "filters": None, "hardware_backend": "cpu"}
 
 
-def _unpinned_kb_search_calls(src: str) -> tuple:
-    """(all, unpinned) ``knowledge_base.search(...)`` calls in ``src``, read from the AST (#21794).
+def _is_kb_search(node: ast.AST) -> bool:
+    """True for a ``knowledge_base.search`` attribute reference (``self.`` or bare)."""
+    return (
+        isinstance(node, ast.Attribute)
+        and node.attr == "search"
+        and "knowledge_base" in (getattr(node.value, "attr", None), getattr(node.value, "id", None))
+    )
 
-    A call is pinned when it carries ``hardware_backend="cpu"`` as a keyword, wherever its
-    arguments wrap; a line-bound regex saw only calls written on one line.
+
+def _pins_cpu(call: ast.Call) -> bool:
+    return any(
+        k.arg == "hardware_backend" and isinstance(k.value, ast.Constant) and k.value.value == "cpu"
+        for k in call.keywords
+    )
+
+
+def _unpinned_kb_search_calls(src: str) -> tuple:
+    """(all, unpinned) KB.search uses in ``src``, read from the AST (#21794).
+
+    A use is a direct ``knowledge_base.search(...)`` call, or a call that takes
+    ``knowledge_base.search`` as a callable argument (a retry wrapper, #21799). It is pinned when
+    that call carries ``hardware_backend="cpu"`` as a keyword, wherever its arguments wrap.
     """
     calls = [
         n
         for n in ast.walk(ast.parse(src))
-        if isinstance(n, ast.Call)
-        and isinstance(n.func, ast.Attribute)
-        and n.func.attr == "search"
-        and "knowledge_base" in (getattr(n.func.value, "attr", None), getattr(n.func.value, "id", None))
+        if isinstance(n, ast.Call) and (_is_kb_search(n.func) or any(_is_kb_search(a) for a in n.args))
     ]
-    pinned = [
-        c
-        for c in calls
-        if any(
-            k.arg == "hardware_backend" and ast.literal_eval(k.value) == "cpu"
-            for k in c.keywords
-            if isinstance(k.value, ast.Constant)
-        )
-    ]
-    return calls, [c for c in calls if c not in pinned]
+    return calls, [c for c in calls if not _pins_cpu(c)]
 
 
 def test_the_detector_sees_wrapped_calls_and_flags_unpinned_ones():
@@ -119,15 +124,38 @@ def test_the_detector_sees_wrapped_calls_and_flags_unpinned_ones():
     assert [len(x) for x in _unpinned_kb_search_calls(wrapped_unpinned)] == [1, 1]
     assert [len(x) for x in _unpinned_kb_search_calls("self.knowledge_base.search(q, top_k=5)")] == [1, 1]
     assert [len(x) for x in _unpinned_kb_search_calls("knowledge_base.search(q, top_k=5)")] == [1, 1]
+    as_callable_pinned = 'await retry.execute_async(knowledge_base.search, q, top_k=5, hardware_backend="cpu")'
+    as_callable_unpinned = "await retry.execute_async(self.knowledge_base.search, q, top_k=5)"
+    assert [len(x) for x in _unpinned_kb_search_calls(as_callable_pinned)] == [1, 0]
+    assert [len(x) for x in _unpinned_kb_search_calls(as_callable_unpinned)] == [1, 1]
+    assert [len(x) for x in _unpinned_kb_search_calls("retry.execute_async(other.search, q)")] == [0, 0]
+
+
+def _helper_calls(src: str) -> int:
+    """Calls to the CPU-leg helpers ``cpu_search`` / ``cpu_search_or_error`` in ``src``."""
+    return sum(
+        1
+        for n in ast.walk(ast.parse(src))
+        if isinstance(n, ast.Call) and getattr(n.func, "id", None) in ("cpu_search", "cpu_search_or_error")
+    )
 
 
 def test_npu_module_calls_kb_search_only_on_the_cpu_leg():
-    """#20940: an unpinned ``KB.search`` dispatches back into this NPU engine and recurses."""
+    """#20940: an unpinned ``KB.search`` dispatches back into this NPU engine and recurses.
+
+    The KB.search references live in ``npu_cpu_fallback`` (#21799); the engine reaches them through
+    its two legs, so the guard follows the code: every reference in both modules is pinned to cpu.
+    """
     import inspect
 
+    import npu_cpu_fallback as fallback
     import npu_semantic_search as mod
 
-    calls, unpinned = _unpinned_kb_search_calls(inspect.getsource(mod))
-    # The module has two KB legs (primary and fallback); ">=" so a new pinned call does not break the floor.
-    assert len(calls) >= 2, f"{len(calls)} knowledge_base.search call(s) found: a leg vanished or the detector is blind"
-    assert unpinned == []
+    engine_src = inspect.getsource(mod)
+    engine_refs, engine_unpinned = _unpinned_kb_search_calls(engine_src)
+    # Two legs (primary and fallback); ">=" so a new leg does not break the floor.
+    assert _helper_calls(engine_src) >= 2, "an engine leg stopped going through the CPU helpers"
+    assert engine_refs == [], "the engine must reach KB.search only through npu_cpu_fallback"
+    refs, unpinned = _unpinned_kb_search_calls(inspect.getsource(fallback))
+    assert len(refs) >= 1, "the pinned KB.search reference vanished or the detector is blind"
+    assert engine_unpinned == [] and unpinned == []

@@ -63,7 +63,7 @@ class TestRootClutter:
         assert [path for path, _ in violations] == [name]
 
     def test_reason_points_at_the_destination(self) -> None:
-        (_, reason), = find_violations(["BUG_SWEEP_REPORT.md"])
+        ((_, reason),) = find_violations(["BUG_SWEEP_REPORT.md"])
         assert "docs/reports/" in reason
 
     def test_uppercase_extension_still_flagged(self) -> None:
