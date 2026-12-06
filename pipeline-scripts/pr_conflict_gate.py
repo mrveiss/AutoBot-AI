@@ -33,6 +33,12 @@ UNKNOWN_MAX_ATTEMPTS = env_int_clamped("PR_CONFLICT_GATE_MAX_ATTEMPTS", 8, 1, 10
 #: re-read every unsettled PR (up to 3 calls each), so counting only the sleeps let a sweep of many
 #: unsettled PRs outrun the job timeout before the final pass published its status.
 SETTLE_BUDGET_SECONDS = env_float_clamped("PR_CONFLICT_GATE_SETTLE_BUDGET_SECONDS", 360.0, 10.0, 3600.0)
+#: Hard stop inside a pass, past the budget (#20573): the deadline is checked between passes, so one
+#: pass over ~159 PRs on a degraded GitHub could outrun the job. Past ``deadline + grace`` a pass stops
+#: reading and fails the PRs it has not read. Worst case after the settling loop starts: budget 360 s
+#: + grace 240 s + one in-flight request (4 attempts x 30 s timeout + 7 s backoff = ~127 s) = ~727 s,
+#: about 12.1 min, which leaves ~2.9 min of the job's 15-minute timeout for setup and the PR listing.
+FINAL_GRACE_SECONDS = env_float_clamped("PR_CONFLICT_GATE_FINAL_GRACE_SECONDS", 240.0, 0.0, 600.0)
 UNKNOWN_BACKOFF_SECONDS = env_float_clamped("PR_CONFLICT_GATE_BACKOFF_SECONDS", 5.0, 0.0, 60.0)
 UNKNOWN_BACKOFF_FACTOR = 2.0
 UNKNOWN_BACKOFF_CAP_SECONDS = 60.0
@@ -170,7 +176,9 @@ def settle_pulls(
             delay = min(delay * UNKNOWN_BACKOFF_FACTOR, UNKNOWN_BACKOFF_CAP_SECONDS)
         started = clock()
         final = attempt == UNKNOWN_MAX_ATTEMPTS - 1 or started + pass_seconds >= deadline
-        waiting, failed = _read_pass(api, waiting, own_run_id, target_url, final, verdicts)
+        waiting, failed = _read_pass(
+            api, waiting, own_run_id, target_url, final, verdicts, clock, deadline + FINAL_GRACE_SECONDS
+        )
         failures += failed
         pass_seconds = clock() - started
         logger.info("pass %s final=%s: %s unsettled, %.0fs", attempt + 1, final, len(waiting), pass_seconds)
@@ -186,12 +194,21 @@ def _read_pass(
     target_url: str,
     final: bool,
     verdicts: Dict[int, core.Verdict],
+    clock: Callable[[], float] = time.monotonic,
+    hard_stop: float = float("inf"),
 ) -> tuple[List[int], int]:
-    """One pass over ``waiting``; records verdicts, returns the still-unsettled and the failure count."""
+    """One pass over ``waiting``; records verdicts, returns the still-unsettled and the failure count.
+
+    Past ``hard_stop`` it reads no more: every unread PR is a failure and gets no status (#20573).
+    """
     tips: Dict[str, str] = {}
     unsettled: List[int] = []
     failures = 0
-    for number in waiting:
+    for index, number in enumerate(waiting):
+        if clock() >= hard_stop:
+            unread = list(waiting[index:])
+            logger.error("settle budget exhausted; not read: %s", ", ".join(f"#{n}" for n in unread))
+            return unsettled, failures + len(unread)
         verdict, retry, failed = _read_once(api, number, own_run_id, target_url, tips, final)
         failures += failed
         if verdict is not None:

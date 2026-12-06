@@ -347,6 +347,46 @@ def test_20573_the_settling_loop_stops_re_reading_at_the_wall_clock_budget() -> 
 
 def test_20573_a_lasting_read_error_is_still_failed_when_the_budget_forces_the_final_pass() -> None:
     api = _FlakyClient(502, 10**6)
-    ticks = iter(range(0, 10**6, int(gate.SETTLE_BUDGET_SECONDS)))
-    verdicts, failures = gate.settle_pulls(api, [7], OWN_RUN, "", sleep=lambda _s: None, clock=lambda: next(ticks))
-    assert (verdicts, failures) == ({}, 1)
+    now = [0.0]
+    sleeps: List[float] = []
+
+    def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        now[0] += gate.SETTLE_BUDGET_SECONDS  # the one backoff spends the whole budget
+
+    verdicts, failures = gate.settle_pulls(api, [7], OWN_RUN, "", sleep=sleep, clock=lambda: now[0])
+    # Pass 1 starts inside the budget (not final, 502 is re-read); pass 2 is forced final and fails.
+    assert len(sleeps) == 1 and (verdicts, failures) == ({}, 1)
+
+
+class _Logged:
+    """Records the gate logger's error lines."""
+
+    def __init__(self) -> None:
+        self.errors: List[str] = []
+
+    def error(self, message: str, *args: Any) -> None:
+        self.errors.append(message % args)
+
+    def __getattr__(self, _name: str) -> Any:
+        return lambda *_a, **_k: None
+
+
+def test_20573_a_pass_past_the_hard_deadline_stops_reading_and_fails_the_unread(monkeypatch: Any) -> None:
+    api = _SlowApi(cost=100.0)  # the one GET per PR advances the fake clock by 100 s
+    logged = _Logged()
+    monkeypatch.setattr(gate, "logger", logged)
+    numbers = list(range(1, 21))
+    hard_stop = gate.SETTLE_BUDGET_SECONDS + gate.FINAL_GRACE_SECONDS
+    verdicts, failures = gate.settle_pulls(
+        api, numbers, OWN_RUN, "", sleep=lambda s: setattr(api, "now", api.now + s), clock=lambda: api.now
+    )
+    read = int(hard_stop // api.cost)  # pass 1 reads PRs 1..6, then the clock reaches the hard stop
+    assert api.gets == read and api.now == hard_stop  # no GET after the stop, in pass 2 either
+    # Pass 1 fails the 14 unread; pass 2 (the 6 left unsettled) starts past the stop and fails them too.
+    assert failures == len(numbers) and verdicts == {}
+    assert logged.errors == [
+        "settle budget exhausted; not read: " + ", ".join(f"#{n}" for n in numbers[read:]),
+        "settle budget exhausted; not read: " + ", ".join(f"#{n}" for n in numbers[:read]),
+    ]
+    assert api.statuses == [] and api.posts == []
