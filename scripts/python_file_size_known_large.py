@@ -37,7 +37,6 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/agents/man_page_knowledge_integrator.py": 696,
     "autobot-backend/agents/npu_code_search_agent.py": 1334,  # #16173: extracted helpers
     "autobot-backend/agents/overseer/step_executor_agent.py": 650,
-    "autobot-backend/agents/rag_agent.py": 602,
     "autobot-backend/agents/security_scanner_agent.py": 663,
     "autobot-backend/agents/system_command_agent.py": 903,
     "autobot-backend/agents/web_researcher.py": 1390,
@@ -468,8 +467,8 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot_shared/redis_client.py": 674,
     "autobot_shared/redis_management/connection_manager.py": 1290,
     "autobot_shared/security/ssrf_guard_test.py": 633,
-    "autobot_shared/ssot_config.py": 3201,  # splits: #19319, #15501, #19934, #18057
-    "autobot_shared/ssot_config_test.py": 776,
+    "autobot_shared/ssot_config.py": 3167,  # splits: #19319, #15501, #19934, #18057
+    "autobot_shared/ssot_config_test.py": 747,
     "autobot_shared/ssot_constants.py": 859,
     "autobot_shared/user_management/team_service.py": 659,
     "pipeline-scripts/check-pre-commit-hook-pr_test.py": 747,

@@ -63,7 +63,7 @@ jobs:
       - name: Fail closed unless admitted to a CI slot
         if: ${{ steps.pr.outputs.admitted != 'true' }}
         run: |
-          echo "::error title=not admitted::this pull request is not admitted to a CI slot (no land-next label)"
+          echo "::error title=not admitted::not admitted (land-next slot or main->release promotion)"
           exit 1
 
       - name: Check the milestone and phase label

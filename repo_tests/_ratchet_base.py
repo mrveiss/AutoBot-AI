@@ -28,7 +28,7 @@ A table that moved path is read from its first path present at each base, so a r
 the old path after the new one (``base_table(root, ("new.py", "old.py"), NAME)``).
 
 The size ratchets use it as a TIGHT gate, not only a tripwire (#19673): ``growth_over_base`` requires
-``lines(F@HEAD) <= min(KNOWN_LARGE[F], lines(F@base))``, with the base being the real merge base
+``lines(F@HEAD) <= max(MAX_LINES, min(KNOWN_LARGE[F], lines(F@base)))``, with the base being the real merge base
 above. A shrinking PR therefore never edits the shared ceiling table; a ceiling above the measured
 size is harmless, and each checker's ``--repin-ceilings`` is an optional manual tidy.
 
@@ -281,26 +281,32 @@ def base_line_counts(root: Path, rels: list[str], sha: str | None = None) -> dic
     return counts
 
 
-def growth_over_base(root: Path, ceilings: dict[str, int], sha: str | None = None) -> dict[str, str]:
-    """Files breaking ``lines(F@HEAD) <= min(ceiling[F], lines(F@base))``, ``{path: reason}`` (#19673).
+def growth_over_base(root: Path, ceilings: dict[str, int], sha: str | None = None, *, max_lines: int) -> dict[str, str]:
+    """Files breaking ``lines(F@HEAD) <= max(max_lines, min(ceiling[F], lines(F@base)))``, ``{path: reason}`` (#19673).
 
     The committed ceiling is a down-only upper bound; the base blob is the tight gate, so a PR that
     shrinks a grandfathered file needs no edit to the shared table. A file the base did not have is
     blocked outright (a new file never earns an exemption), and an unreadable head file is a finding,
-    not a skip. *root* is the checkout whose working tree is HEAD.
+    not a skip. An entry git no longer tracks (deleted or moved, #22759) is skipped: the bot drops it, and a
+    moved file's new path is not in the table, so it is ruled on as an unlisted file.
+    *root* is the checkout whose working tree is HEAD. *max_lines* is the calling gate's own
+    ``MAX_LINES``: a file at or under it is compliant whatever stale entry remains (#22748).
     """
-    from tools.lint._file_size_guard import count_lines  # noqa: PLC0415 - keeps this module import-light
+    from tools.lint._file_size_guard import count_lines, untracked_among  # noqa: PLC0415 - keeps this module light
 
     base = base_line_counts(root, sorted(ceilings), sha)
+    gone = untracked_among(root, sorted(ceilings))  # deleted or moved at HEAD: nothing to bound; the bot drops it
     found: dict[str, str] = {}
     for rel, ceiling in sorted(ceilings.items()):
         head, then = count_lines(root / rel), base[rel]
+        if rel in gone:
+            continue
         if then is None:
             found[rel] = (
                 "not at the base: a new file is never grandfathered -- split it (renamed? move its entry in the table)"
             )
         elif head is None:
             found[rel] = "could not be read at HEAD, so it was never measured"
-        elif head > min(ceiling, then):
-            found[rel] = f"{head} lines at HEAD, over min(ceiling {ceiling}, base {then})"
+        elif head > max(max_lines, min(ceiling, then)):
+            found[rel] = f"{head} lines at HEAD, over max(limit {max_lines}, min(ceiling {ceiling}, base {then}))"
     return found

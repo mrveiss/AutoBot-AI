@@ -4766,7 +4766,11 @@
       "loading": "Loading settings...",
       "resetDefaults": "Reset to Defaults",
       "saving": "Saving...",
-      "tabTitle": "Settings"
+      "tabTitle": "Settings",
+      "conflict": {
+        "message": "Otra persona modificó estos ajustes desde que los abriste. Recarga para ver los valores actuales; tus cambios sin guardar se descartarán.",
+        "reload": "Recargar ajustes"
+      }
     },
     "nav": {
       "label": "Agents navigation",
@@ -8227,6 +8231,7 @@
       "monthlyTokenLimit": "Límite mensual de tokens",
       "tokenLimitPlaceholder": "p. ej. 1000000",
       "tokenLimitHint": "Recomendado: 1M–5M para planes de suscripción, 100K para el plan gratuito",
+      "tokenLimitZeroHint": "This agent is blocked by a stored token limit of 0. Enter a limit of at least 1 that is also at least the tokens already spent to unblock it, because an agent stays blocked while its spend exceeds its limit; an empty field does not clear it.",
       "alertThreshold": "Umbral de alerta: {pct}%",
       "cancel": "Cancelar",
       "save": "Guardar",
