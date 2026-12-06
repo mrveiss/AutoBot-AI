@@ -43,7 +43,7 @@ from .graph_validation import validate_graph
 from .graphs import GraphService
 from .plan_convert_build import ConversionFacts, build_conversion
 from .plan_convert_lines import file_proposals
-from .plan_gate import Missing, evaluate_plan_gate
+from .plan_gate import blocker, evaluate_plan_gate
 from .plan_types import CompanyWorkflowPlan, ConversionStatus, PlanConversion, WorkflowPlanStatus
 from .processes import ProcessService
 from .role_skills import RoleSkillService
@@ -67,8 +67,8 @@ def _same_preview(a: Optional[PlanConversion], b: Optional[PlanConversion]) -> b
     return a.model_dump(exclude=_PREVIEW_ONLY) == b.model_dump(exclude=_PREVIEW_ONLY)
 
 
-def _blocked_g6(message: str, plan: CompanyWorkflowPlan) -> ConversionBlocked:
-    return ConversionBlocked([Missing("G6", message, plan.one_number.step_key if plan.one_number else None)])
+def _blocked_g6(code: str, plan: CompanyWorkflowPlan) -> ConversionBlocked:
+    return ConversionBlocked([blocker(code, plan.one_number.step_key if plan.one_number else None)])
 
 
 class PlanConversionService(LLCServiceBase):
@@ -166,9 +166,9 @@ class PlanConversionService(LLCServiceBase):
         row, plan = await self._locked(session, company_id, plan_key, actor)
         self._require_labeled(plan)
         if plan.conversion is None:
-            raise _blocked_g6("no conversion preview exists yet: request one", plan)
+            raise _blocked_g6("g6_no_preview", plan)
         if not _same_preview(await self.build_preview(session, company_id, plan), plan.conversion):
-            raise _blocked_g6("the preview is out of date: request a new one", plan)
+            raise _blocked_g6("g6_preview_stale", plan)
         plan.approved_at, plan.approved_by = datetime.now(timezone.utc), actor
         report = evaluate_plan_gate(plan)
         if report.status is not WorkflowPlanStatus.APPROVED:
@@ -185,9 +185,7 @@ class PlanConversionService(LLCServiceBase):
             raise ConversionBlocked(report.missing)
         fresh = await self.build_preview(session, company_id, plan)
         if fresh.contract_errors or fresh.preview_errors or not _same_preview(fresh, plan.conversion):
-            raise _blocked_g6(
-                "the approved preview no longer matches this company: request and approve a new one", plan
-            )
+            raise _blocked_g6("g6_preview_mismatch", plan)
         try:
             await self._create_rows(session, company_id, plan, fresh, actor)
             fresh.status, fresh.converted_at, fresh.converted_by = (

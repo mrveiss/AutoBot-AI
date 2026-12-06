@@ -130,3 +130,26 @@ describe('WorkflowPlanDetail edge cases', () => {
     })
   })
 })
+
+describe('WorkflowPlanDetail coded blockers (#20396)', () => {
+  const coded = { gate: 'G3', step: 'step-1', message: 'ENGLISH FALLBACK', code: 'g3_no_current_sub_step', params: { step_key: 'step-1' } }
+
+  async function openWith(item: Record<string, unknown>) {
+    const gate = { status: 'measured', next_status: 'labeled', missing: [item] }
+    get.mockImplementation((url: string) => Promise.resolve(url === `${BASE}/gate` ? gate : PLAN))
+    const w = mount(WorkflowPlanDetail, { props: { planKey: 'quote', api: useWorkflowPlans() }, global: { plugins: [i18n] } })
+    await flushPromises()
+    return w
+  }
+
+  it('renders the missing criterion from its code and params, not the English message', async () => {
+    const text = (await openWith(coded)).find('[data-testid="gate-missing"]').text()
+    expect(text).toContain('Step "step-1" has no current sub-step')
+    expect(text).not.toContain('ENGLISH FALLBACK')
+  })
+
+  it('falls back to the English message for a code with no key', async () => {
+    const text = (await openWith({ ...coded, code: 'g3_from_the_future' })).find('[data-testid="gate-missing"]').text()
+    expect(text).toContain('ENGLISH FALLBACK')
+  })
+})
