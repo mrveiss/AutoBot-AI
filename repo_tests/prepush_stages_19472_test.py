@@ -43,7 +43,7 @@ _STAGE_FNS = (
     "stage_cache_usable",
 )
 _STUBS = (
-    "RED=; CLR=; EXIT_CODE=0; ALLOW_UNRUNNABLE=0; ALLOW_TIMEOUT=0; STAGE_CLEAN=1\n"
+    "RED=; CLR=; EXIT_CODE=0; ALLOW_UNRUNNABLE=0; ALLOW_TIMEOUT=0; STRICT_TIMEOUT=0; STAGE_CLEAN=1\n"
     "STAGE_PIDS=(); STAGE_LOGS=(); STAGE_NAMES=(); STAGE_KEYS=(); STAGE_STARTS=(); MAX_BUDGET=60\n"
     'log() { echo "LOG $*" >&2; }\n'
     "machine_slot_wait() { :; }\n"
@@ -370,6 +370,7 @@ def _floors(
     decoy: str = "",
     changed_only: str = "",
     budget_arg: str = "",
+    strict: bool = False,
 ) -> tuple[subprocess.CompletedProcess[str], str]:
     """The hook's own run_reach_floor_check over a push that adds one .py file holding *source*.
 
@@ -391,6 +392,7 @@ def _floors(
     script = "\n".join(
         [
             _STUBS,
+            "STRICT_TIMEOUT=1" if strict else "STRICT_TIMEOUT=0",  # AUTOBOT_PREPUSH_STRICT_TIMEOUT (#21329)
             f"REPO_ROOT={repo}; PYTEST_PYTHON={sys.executable}; MAX_BUDGET=60; local_sha={head}",
             'timeout() { echo "$3" > budget.txt; shift 3; if grep -q TimeoutError scripts/repin_reach_floors.py; then return 124; fi; "$@"; }',
             _fn("did_not_run"),
@@ -535,9 +537,11 @@ class TestFastGate:
         done, _ = _floors(tmp_path, repin="print('STALE x')")
         assert "exit=1" in done.stdout and "reach floors are stale" in done.stderr
 
-    def test_a_repin_timeout_is_did_not_run(self, tmp_path: Path) -> None:
-        done, _ = _floors(tmp_path, repin="raise TimeoutError")
-        assert "exit=1 clean=0" in done.stdout and "DID NOT RUN" in done.stderr
+    def test_a_repin_timeout_warns_and_does_not_block_by_default(self, tmp_path: Path) -> None:
+        done, _ = _floors(tmp_path, repin="raise TimeoutError")  # #21329: CI enforces the pins; never cached
+        assert "exit=0 clean=0" in done.stdout and "CI is the gate" in done.stderr, done.stderr
+        strict, _ = _floors(tmp_path / "s", repin="raise TimeoutError", strict=True)
+        assert "exit=1 clean=0" in strict.stdout and "DID NOT RUN" in strict.stderr
 
     def test_the_floor_check_is_scoped_to_the_pushed_range_and_changed_guards(self, tmp_path: Path) -> None:
         """#21329: the base and the pushed sha reach the script, which then measures only the changed guards."""

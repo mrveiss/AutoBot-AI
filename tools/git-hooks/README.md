@@ -92,6 +92,19 @@ failures block the push with a clear "fix this" message.
 There is no open-PR cap (#19397, which retired #17006's): a new branch
 pushes at any number of open PRs.
 
+### A saturated machine or a timed-out stage never blocks (#21329)
+
+CI is the gate, so the hook never blocks a push for a reason that is only "the machine is busy":
+
+- **Capped slot wait.** The machine-slot queue (#20518/#21098) waits at most `AUTOBOT_PREPUSH_SLOT_MAX_WAIT`
+  seconds (default 120; `0` never waits). At the cap, with the load at or above `AUTOBOT_MACHINE_SLOT_MAX_LOAD` or
+  every slot held, the heavy stages are skipped (nothing cached, nothing failed) with one line:
+  `machine saturated (load X >= Y / waited Zs): heavy pre-push stages skipped; CI is the gate (#21329)`.
+- **A timeout warns.** A stage that times out (reach-floor `--check`, the opt-in guard leg, and the full-mode
+  stages) prints `DID NOT RUN ... NOT verified locally` as a warning and is never cached as a pass.
+  `AUTOBOT_PREPUSH_STRICT_TIMEOUT=1` restores blocking on a timeout (#15985).
+- **Real failures still block**: `STALE`/`PIN` reach-floor lines, failing tests and crashes.
+
 ## Which Python the hooks run (#21163)
 
 Every hook that runs Python gets its interpreter from one resolver,

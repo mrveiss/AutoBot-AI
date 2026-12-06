@@ -121,6 +121,10 @@ warn()  { printf "${YEL}[pre-push WARN]${CLR} %s\n" "$*" >&2; }
 # So a timeout fails the push. The opt-out names itself in the output, because an
 # escape hatch nobody can see in the transcript is indistinguishable from the bug.
 ALLOW_TIMEOUT="${AUTOBOT_PREPUSH_ALLOW_TIMEOUT:-0}"
+# #21329 (owner: CI is the gate): a stage that TIMED OUT warns by default and never blocks -- a saturated machine
+# made repin --check and the guard leg time out and cost ~25 min for nothing, and CI enforces the same checks.
+# A real failure (STALE/PIN lines, failing tests) still blocks. AUTOBOT_PREPUSH_STRICT_TIMEOUT=1 restores #15985.
+STRICT_TIMEOUT="${AUTOBOT_PREPUSH_STRICT_TIMEOUT:-0}"
 ALLOW_UNRUNNABLE="${AUTOBOT_PREPUSH_ALLOW_UNRUNNABLE:-0}"
 # #19472, owner decision 2026-10-25 ("when we run locally it's duplicate work"): GitHub's
 # runners run the full suites, so by default this hook runs only the FAST GATE -- the guard
@@ -133,6 +137,10 @@ did_not_run() {
     STAGE_CLEAN=0  # #19472: allowed or not, an unverified stage is never cached as a pass
     if [ "$ALLOW_TIMEOUT" = "1" ]; then
         warn "$1 DID NOT RUN (${3:-timed out after ${2}s}) — allowed by AUTOBOT_PREPUSH_ALLOW_TIMEOUT=1"
+        return 0
+    fi
+    if [ "$STRICT_TIMEOUT" != "1" ]; then
+        warn "$1 DID NOT RUN (${3:-timed out after ${2}s}) — this push is NOT verified locally; CI is the gate (#21329). AUTOBOT_PREPUSH_STRICT_TIMEOUT=1 blocks on this."
         return 0
     fi
     printf "${RED}[pre-push DID NOT RUN]${CLR} %s %s — this push is NOT verified.\n" "$1" "${3:-timed out after ${2}s}" >&2
@@ -298,6 +306,17 @@ machine_slot_load_high() {
   fi
   awk -v l="$load" -v m="$max" 'BEGIN { exit !(l < m) }' && return 1
   MACHINE_SLOT_LOAD_MSG="load $load is at or above $max (AUTOBOT_MACHINE_SLOT_MAX_LOAD), waiting for it to fall"
+  MACHINE_SLOT_SATURATION="load $load >= $max"
+}
+# #21329: the wait is capped (AUTOBOT_PREPUSH_SLOT_MAX_WAIT, seconds, default 120; 0 = never wait). At the cap the
+# heavy stages are skipped with one line and the push goes on: CI is the gate, and a push that queued 840 s at
+# load 23 then timed out its stages blocked for ~25 min for nothing. Each stage subshell asks machine_slot_skipped.
+machine_slot_saturated() {
+  MACHINE_SLOT_SKIPPED=1
+  warn "machine saturated (${MACHINE_SLOT_SATURATION:-all machine slots held} / waited ${1}s): heavy pre-push stages skipped; CI is the gate (#21329)"
+}
+machine_slot_skipped() {
+  [ -n "${MACHINE_SLOT_SKIPPED:-}" ]
 }
 # Takes the first free slot under $1 (the default size lives here, #21098) and returns 0, or returns 1.
 machine_slot_take() {
@@ -325,6 +344,7 @@ machine_slot_clock() {
 }
 machine_slot_wait() {
   [ -z "${CI:-}" ] && [ -z "${AUTOBOT_MACHINE_SLOT_HELD:-}" ] || return 0
+  machine_slot_skipped && return 0  # #21329: already gave up on this push; say it once
   command -v flock >/dev/null 2>&1 || { warn "flock is missing: this push did not queue for a machine slot"; return 0; }
   local dir="${AUTOBOT_MACHINE_SLOT_DIR:-${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/autobot-machine-slots-$(id -u)}"
   local start now next every="${AUTOBOT_MACHINE_SLOT_REPORT:-60}" why waited=0
@@ -344,8 +364,14 @@ machine_slot_wait() {
       return 0
     else
       why="waiting for a machine slot, held by: $(cat "$dir"/slot-* 2>/dev/null | tr '\n' ';')"
+      MACHINE_SLOT_SATURATION="all machine slots held"
     fi
     now=$(machine_slot_clock)
+    # #21329: capped wait; the skip is not a failure, so the push goes on.
+    if [ "$((now > start ? now - start : 0))" -ge "${AUTOBOT_PREPUSH_SLOT_MAX_WAIT:-120}" ]; then
+      machine_slot_saturated "$((now > start ? now - start : 0))"
+      return 0
+    fi
     if [ "$now" -ge "$next" ]; then
       log "queued $((now > start ? now - start : 0))s: $why"
       next=$((now + every))
@@ -993,6 +1019,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     stage_begin "vue-tsc ${project}" "$tsc_key"
     (
       ! stage_cached "vue-tsc ${project}" "$tsc_key" || exit 0  # the same tree passed while this one queued
+      ! machine_slot_skipped || exit 3  # #21329: saturated machine, stage skipped, nothing cached, push not blocked
     EXIT_CODE=0; STAGE_CLEAN=1
     log "${project}: frontend files changed — running vue-tsc (timeout ${TYPE_CHECK_TIMEOUT}s)"
     stage_budget "$TYPE_CHECK_TIMEOUT"
@@ -1112,6 +1139,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     stage_begin "vitest ${project}" "$vitest_key"
     (
       ! stage_cached "vitest ${project}" "$vitest_key" || exit 0  # the same tree passed while this one queued
+      ! machine_slot_skipped || exit 3  # #21329: saturated machine, stage skipped, nothing cached, push not blocked
     EXIT_CODE=0; STAGE_CLEAN=1
     if [ -n "$all_tests" ] && node_modules_usable "$project_dir"; then
       log "${project}: running vitest on relevant tests (timeout ${TEST_TIMEOUT}s):"
@@ -1161,6 +1189,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     stage_begin "vitest related ${project}" "$kit_key"
     (
       ! stage_cached "vitest related ${project}" "$kit_key" || exit 0  # the same tree passed while this one queued
+      ! machine_slot_skipped || exit 3  # #21329: saturated machine, stage skipped, nothing cached, push not blocked
     EXIT_CODE=0; STAGE_CLEAN=1
     if [ -n "$kit_changed" ] && node_modules_usable "$project_dir"; then
       kit_rel=$(echo "$kit_changed" | sed 's|^|../|')
@@ -1247,6 +1276,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
       stage_begin "fast guards" "$fast_key"
       ( EXIT_CODE=0; STAGE_CLEAN=1
         ! stage_cached "fast guards" "$fast_key" || exit 0  # the same tree passed while this one queued
+        ! machine_slot_skipped || exit 3  # #21329: saturated machine, stage skipped, nothing cached, push not blocked
         gate_start=$(machine_slot_clock)  # #17641: one shared MAX_BUDGET across the guard leg and the floor leg
         [ "$guards_here" != "1" ] || run_fast_guards
         run_reach_floor_check "${base:-origin/main}" "$changed" "$(reach_floor_budget "$gate_start")"; stage_exit ) </dev/null >"$STAGE_LOG" 2>&1 &
@@ -1279,6 +1309,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   stage_begin "pytest" "$pytest_key"
   (
     ! stage_cached "pytest" "$pytest_key" || exit 0  # the same tree passed while this one queued
+    ! machine_slot_skipped || exit 3  # #21329: saturated machine, stage skipped, nothing cached, push not blocked
   EXIT_CODE=0; STAGE_CLEAN=1
     # The selection can outgrow the changeset, so the budget follows it too (#15985).
     selected_count=$(printf '%s\n' "$all_py_tests" | grep -c . || true)

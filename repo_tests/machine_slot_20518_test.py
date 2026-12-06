@@ -103,6 +103,46 @@ def test_a_wall_clock_step_back_never_reports_a_negative_wait(tmp_path: Path) ->
     assert not re.search(r"(waited|queued) -\d", out), out
 
 
+def _capped_wait(env: dict) -> subprocess.CompletedProcess:
+    """The hook's own queue, then a second wait and the verdict a stage subshell reads (#21329)."""
+    tail = "machine_slot_wait; machine_slot_wait; machine_slot_skipped && echo SKIPPED; echo GOT"
+    script = f'log() {{ echo "$*"; }}; warn() {{ echo "$*"; }}\n{hook_functions()}\n{tail}\n'
+    return subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=60, check=False)
+
+
+def test_a_capped_wait_for_a_held_slot_skips_the_stages_and_does_not_block(tmp_path: Path) -> None:
+    """#21329: the cap is reached -> ONE saturation line, the stages are marked skipped, and the exit is 0."""
+    held = os.open(tmp_path / "slot-1", os.O_CREAT | os.O_WRONLY, 0o600)
+    fcntl.flock(held, fcntl.LOCK_EX)
+    try:
+        done = _capped_wait({**_env(tmp_path), "AUTOBOT_PREPUSH_SLOT_MAX_WAIT": "1"})
+    finally:
+        os.close(held)
+    assert done.returncode == 0 and "SKIPPED" in done.stdout and "GOT" in done.stdout, done.stdout
+    assert done.stdout.count("machine saturated") == 1, done.stdout
+    assert "heavy pre-push stages skipped; CI is the gate (#21329)" in done.stdout
+    assert "all machine slots held / waited" in done.stdout
+
+
+def test_a_load_above_the_ceiling_skips_at_once_with_the_load_in_the_line(tmp_path: Path) -> None:
+    env = {**_env(tmp_path), "AUTOBOT_PREPUSH_SLOT_MAX_WAIT": "0", "AUTOBOT_MACHINE_SLOT_MAX_LOAD": "14"}
+    env["AUTOBOT_MACHINE_SLOT_LOADAVG"] = str(fake_load(tmp_path / "hot", "23"))
+    done = _capped_wait(env)
+    assert done.returncode == 0 and "SKIPPED" in done.stdout, done.stdout
+    assert "machine saturated (load 23 >= 14 / waited 0s)" in done.stdout, done.stdout
+
+
+def test_an_unsaturated_machine_is_never_skipped(tmp_path: Path) -> None:
+    done = _capped_wait({**_env(tmp_path), "AUTOBOT_PREPUSH_SLOT_MAX_WAIT": "0"})
+    assert "GOT" in done.stdout and "SKIPPED" not in done.stdout and "saturated" not in done.stdout, done.stdout
+
+
+def test_every_stage_subshell_honours_the_skip_and_exits_unclean() -> None:
+    """exit 3 = ran, not clean: never recorded as a pass, never a failure."""
+    skips = re.findall(r"^\s*! machine_slot_skipped \|\| exit 3", _HOOK, re.MULTILINE)
+    assert len(skips) == len(set(re.findall(r'stage_begin "([^"]+)"', _HOOK))) == 5
+
+
 def test_the_hook_and_python_build_the_same_default_path(tmp_path: Path) -> None:
     env = {k: v for k, v in os.environ.items() if k not in _ENV_DROP + ("AUTOBOT_MACHINE_SLOT_DIR",)}
     env.update(XDG_RUNTIME_DIR=str(tmp_path), PATH=os.environ["PATH"])
