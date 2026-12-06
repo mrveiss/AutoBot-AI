@@ -315,7 +315,7 @@ python:
   # is exactly the change that skips the suite guarding it -- the guard would be
   # bypassable by touching the one file it exists to watch.
   - 'sync-frontend.sh'
-  - 'autobot-slm-frontend/scripts/*locale*'  # #22744: the locale-input declaration + its readers (repo_tests guard)
+  - '**/scripts/**/*locale*'  # #22744: the locale-input declaration + every shell reader (repo_tests guard)
   - '.github/workflows/wiki.yml'
   - '.github/actions/cancel-run-on-cancelled-upstream/action.yml'
   - 'autobot-slm-frontend/scripts/sync-to-admin.sh'
