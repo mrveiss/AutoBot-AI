@@ -6,16 +6,21 @@
 // a locale RENDERS must read the same effective catalogue: the locale's own
 // value laid over English, never the bare locale file (a pruned key is absent).
 
-/** Deep-merge `own` over `base`; a key `own` omits keeps the `base` value. */
-export const overlay = (base: unknown, own: unknown): unknown =>
-  base && own && typeof base === 'object' && typeof own === 'object'
-    ? Object.fromEntries(
-        [...new Set([...Object.keys(base), ...Object.keys(own)])].map((k) => [
-          k,
-          overlay((base as Record<string, unknown>)[k], (own as Record<string, unknown>)[k]),
-        ]),
-      )
-    : own ?? base
+const isPlain = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/**
+ * Deep-merge `own` over `base`; a key `own` omits keeps the `base` value. Only
+ * two plain objects merge: an array (or any other non-plain value) in `own`
+ * wins whole, as it does in vue-i18n's fallback (#22804).
+ */
+export const overlay = (base: unknown, own: unknown): unknown => {
+  if (own === undefined || own === null) return base
+  if (!isPlain(base) || !isPlain(own)) return own
+  return Object.fromEntries(
+    [...new Set([...Object.keys(base), ...Object.keys(own)])].map((k) => [k, overlay(base[k], own[k])]),
+  )
+}
 
 /** The catalogue `locale` renders: its own text over English. */
 export const effectiveCatalogue = <T>(en: T, locale: unknown): T => overlay(en, locale) as T
