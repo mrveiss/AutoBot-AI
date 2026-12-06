@@ -102,18 +102,38 @@ def _pins_cpu(call: ast.Call) -> bool:
     )
 
 
+def _kb_search_aliases(tree: ast.AST) -> set:
+    """Names bound to a ``knowledge_base.search`` reference (``fn = self.knowledge_base.search``, #22798)."""
+    return {
+        t.id
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Assign) and _is_kb_search(n.value)
+        for t in n.targets
+        if isinstance(t, ast.Name)
+    }
+
+
+def _refs_kb_search(node: ast.AST, aliases: set) -> bool:
+    return _is_kb_search(node) or (isinstance(node, ast.Name) and node.id in aliases)
+
+
+def _uses_kb_search(call: ast.Call, aliases: set) -> bool:
+    """A call to KB.search, or one handed it as a callable, positionally or by keyword (#22798)."""
+    handed = [*call.args, *(k.value for k in call.keywords)]
+    return _refs_kb_search(call.func, aliases) or any(_refs_kb_search(a, aliases) for a in handed)
+
+
 def _unpinned_kb_search_calls(src: str) -> tuple:
     """(all, unpinned) KB.search uses in ``src``, read from the AST (#21794).
 
-    A use is a direct ``knowledge_base.search(...)`` call, or a call that takes
-    ``knowledge_base.search`` as a callable argument (a retry wrapper, #21799). It is pinned when
-    that call carries ``hardware_backend="cpu"`` as a keyword, wherever its arguments wrap.
+    A use is a direct ``knowledge_base.search(...)`` call, a call that takes ``knowledge_base.search``
+    as a callable argument by position or keyword (a retry wrapper, #21799), or a call through a
+    local alias of it (#22798). It is pinned when that call carries ``hardware_backend="cpu"`` as a
+    keyword, wherever its arguments wrap.
     """
-    calls = [
-        n
-        for n in ast.walk(ast.parse(src))
-        if isinstance(n, ast.Call) and (_is_kb_search(n.func) or any(_is_kb_search(a) for a in n.args))
-    ]
+    tree = ast.parse(src)
+    aliases = _kb_search_aliases(tree)
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and _uses_kb_search(n, aliases)]
     return calls, [c for c in calls if not _pins_cpu(c)]
 
 
@@ -129,15 +149,52 @@ def test_the_detector_sees_wrapped_calls_and_flags_unpinned_ones():
     assert [len(x) for x in _unpinned_kb_search_calls(as_callable_pinned)] == [1, 0]
     assert [len(x) for x in _unpinned_kb_search_calls(as_callable_unpinned)] == [1, 1]
     assert [len(x) for x in _unpinned_kb_search_calls("retry.execute_async(other.search, q)")] == [0, 0]
+    by_kw_pinned = 'await retry.execute_async(func=self.knowledge_base.search, args=(q,), hardware_backend="cpu")'
+    by_kw_unpinned = "await retry.execute_async(func=self.knowledge_base.search, args=(q,))"
+    assert [len(x) for x in _unpinned_kb_search_calls(by_kw_pinned)] == [1, 0]
+    assert [len(x) for x in _unpinned_kb_search_calls(by_kw_unpinned)] == [1, 1]
+    aliased_pinned = 'fn = self.knowledge_base.search\nawait fn(q, top_k=5, hardware_backend="cpu")'
+    aliased_unpinned = "fn = knowledge_base.search\nawait fn(q, top_k=5)"
+    assert [len(x) for x in _unpinned_kb_search_calls(aliased_pinned)] == [1, 0]
+    assert [len(x) for x in _unpinned_kb_search_calls(aliased_unpinned)] == [1, 1]
+    aliased_handed = "fn = knowledge_base.search\nawait retry.execute_async(fn, q)"
+    assert [len(x) for x in _unpinned_kb_search_calls(aliased_handed)] == [1, 1]
+    assert [len(x) for x in _unpinned_kb_search_calls("fn = other.search\nfn(q)")] == [0, 0]
+
+
+_HELPERS = ("cpu_search", "cpu_search_or_error")
+
+
+def _helper_names(tree: ast.AST) -> set:
+    """The helper names, plus every ``import ... as`` alias of them (#22798)."""
+    names = set(_HELPERS)
+    names.update(
+        a.asname
+        for n in ast.walk(tree)
+        if isinstance(n, (ast.Import, ast.ImportFrom))
+        for a in n.names
+        if a.asname and a.name.split(".")[-1] in _HELPERS
+    )
+    return names
 
 
 def _helper_calls(src: str) -> int:
-    """Calls to the CPU-leg helpers ``cpu_search`` / ``cpu_search_or_error`` in ``src``."""
+    """Calls to the CPU-leg helpers (``cpu_search`` / ``cpu_search_or_error``, aliased or not) in ``src``."""
+    tree = ast.parse(src)
+    names = _helper_names(tree)
     return sum(
         1
-        for n in ast.walk(ast.parse(src))
-        if isinstance(n, ast.Call) and getattr(n.func, "id", None) in ("cpu_search", "cpu_search_or_error")
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call) and (getattr(n.func, "id", None) or getattr(n.func, "attr", None)) in names
     )
+
+
+def test_the_helper_floor_resolves_import_aliases():
+    plain = "from npu_cpu_fallback import cpu_search\nawait cpu_search(kb, q, 5, None)"
+    aliased = "from npu_cpu_fallback import cpu_search_or_error as cse\nawait cse(kb, q, 5, None, e)"
+    module = "import npu_cpu_fallback as fb\nawait fb.cpu_search(kb, q, 5, None)"
+    assert [_helper_calls(x) for x in (plain, aliased, module)] == [1, 1, 1]
+    assert _helper_calls("from other import cse\nawait cse(kb, q)") == 0
 
 
 def test_npu_module_calls_kb_search_only_on_the_cpu_leg():
