@@ -123,7 +123,7 @@ def test_the_workflow_reads_are_covered_by_a_restore() -> None:
     """A workflow that reads the files must be in READERS (and so restore), and every reader must still read."""
     readers = {
         p.name
-        for p in WORKFLOWS.glob("*.yml")
+        for p in ROOT.glob(".github/workflows/*.yml")
         if p.name != "test-durations.yml" and SPLIT.search(p.read_text(encoding="utf-8"))
     }
     assert readers == set(READERS), f"workflows reading the durations: {sorted(readers)}; guarded: {READERS}"

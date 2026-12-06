@@ -27,6 +27,7 @@ actionlint:
   - 'repo_tests/comment_line_number_citations_test.py'  # #20825
   - 'repo_tests/python_version_declaration_drift_test.py'  # #20825
   - 'repo_tests/workflow_rc_capture_test.py'  # #20825
+  - 'repo_tests/durations_cache_save_and_restore_test.py'  # #22743
 ansible-file-references:
   - '**/ansible/**/*.yml'
   - '**/ansible/**/*.yaml'
