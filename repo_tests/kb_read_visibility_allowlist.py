@@ -234,6 +234,14 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     ("autobot-backend/knowledge_sync_replacement.py", "_delete_one"): (
         "NOT_USER_FACING: the sync reads a fact it is replacing, to check it is untouched before deleting it"
     ),
+    ("autobot-backend/knowledge_sync_removal_proposals.py", "live_fact_ids"): (
+        "NOT_USER_FACING: the sync (a service user) checks which proposed fact ids still exist; "
+        "returns ids only, no content reaches a user or prompt (#20028)"
+    ),
+    ("autobot-backend/knowledge_sync_removal_proposals.py", "_remove_one"): (
+        "NOT_USER_FACING: the executor of a human-approved removal reads the fact to check protection "
+        "before deleting it; the content is never returned (#20028)"
+    ),
     ("autobot-backend/mcp_server/autobot_server.py", "AutoBotMCPServer._kb_get_document"): _MCP_NON_PRIVATE,
     ("autobot-backend/mcp_server/autobot_server.py", "AutoBotMCPServer._kb_search"): _MCP_NON_PRIVATE,
     ("autobot-backend/npu_cpu_fallback.py", "cpu_search"): _T2,
