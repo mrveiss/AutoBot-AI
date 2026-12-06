@@ -63,13 +63,13 @@ describe('CodebaseAnalysisHistoryPanel (#18748)', () => {
     await flushPromises()
     expect(client.getAnalysisHistory).toHaveBeenCalledTimes(1)
     expect(client.getTrends).toHaveBeenCalledTimes(1)
-    expect(wrapper.findAll('.history-item')).toHaveLength(2)
+    expect(wrapper.findAll('[data-testid="analysis-history-row"]')).toHaveLength(2)
     expect(wrapper.find('.history-score').classes()).toContain('score-high')
   })
 
   it('shows the empty state when nothing is stored', () => {
     const wrapper = mountPanel([])
-    expect(wrapper.findAll('.history-item')).toHaveLength(0)
+    expect(wrapper.findAll('[data-testid="analysis-history-row"]')).toHaveLength(0)
     expect(wrapper.html()).toContain(intel.analysisHistoryEmpty)
   })
 

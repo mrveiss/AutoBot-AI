@@ -26,7 +26,7 @@
       :description="$t('analytics.codebase.intelligence.analysisHistoryEmpty')"
     />
     <div v-else class="history-list">
-      <div v-for="entry in analysisHistory" :key="entry.id" class="history-item">
+      <div v-for="entry in analysisHistory" :key="entry.id" class="history-item" data-testid="analysis-history-row">
         <div class="history-meta">
           <span class="history-language">{{ entry.language }}</span>
           <span v-if="entry.filename" class="history-filename">{{ entry.filename }}</span>
@@ -49,12 +49,12 @@
 
     <div v-if="trends.length" class="history-list">
       <h5>{{ $t('analytics.codebase.intelligence.analysisTrendsTitle') }}</h5>
-      <div class="history-item">
+      <div class="history-item" data-testid="analysis-trend-header">
         <span class="history-meta">{{ $t('analytics.codebase.intelligence.analysisTrendsDate') }}</span>
         <span class="history-score">{{ $t('analytics.codebase.intelligence.analysisTrendsQuality') }}</span>
         <span class="history-time">{{ $t('analytics.codebase.intelligence.analysisTrendsIssues') }}</span>
       </div>
-      <div v-for="point in trends" :key="point.date" class="history-item">
+      <div v-for="point in trends" :key="point.date" class="history-item" data-testid="analysis-trend-row">
         <span class="history-meta">{{ point.date }}</span>
         <span class="history-score" :class="getScoreClass(point.quality_score)">{{ point.quality_score }}</span>
         <span class="history-time">{{ point.issues_count }}</span>
@@ -63,7 +63,7 @@
 
     <div v-if="filenames.length > 1" class="history-list">
       <h5>{{ $t('analytics.codebase.intelligence.analysisCompareTitle') }}</h5>
-      <div class="history-item">
+      <div class="history-item" data-testid="analysis-compare-row">
         <select v-model="file1" :aria-label="$t('analytics.codebase.intelligence.analysisCompareFirst')">
           <option v-for="name in filenames" :key="name" :value="name">{{ name }}</option>
         </select>
