@@ -29,6 +29,7 @@ from sqlalchemy import select
 
 from autobot_shared.logging_manager import get_logger
 from models.approval import Approval, ApprovalStatus
+from services.approval_execution import ActionRefused
 from services.audit.taxonomy import AuditAction
 from services.audit_logger import AuditResult
 
@@ -44,7 +45,7 @@ Audit = Callable[[AuditResult, dict], Awaitable[bool]]
 def require_approved(approval: "Approval", action: str, what: str) -> None:
     """Refuse an approval that is not an approved proposal of *action*."""
     if (approval.context or {}).get("action") != action or approval.status != ApprovalStatus.APPROVED.value:
-        raise ValueError(f"approval {approval.id} is not an approved {action} proposal; {what} is refused")
+        raise ActionRefused(f"approval {approval.id} is not an approved {action} proposal; {what} is refused")
 
 
 async def pending_approval(
@@ -111,7 +112,7 @@ async def refuse_more_than_approved(
     if isinstance(approved, int) and not isinstance(approved, bool) and found <= approved:
         return
     await audit("failed", {**refused_details(approved, found), "phase": "refused"})
-    raise ValueError(
+    raise ActionRefused(
         f"approval {approval.id} approved {approved} {unit} but {found} are in scope now; nothing was deleted. "
         "Re-propose."
     )

@@ -46,6 +46,25 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
+#: The one event published after an approved action ran (#21946). Payload: ``approval_id``, ``outcome``, ``reason``.
+COMPLETION_EVENT = "approval_action_completed"
+OUTCOME_DONE = "done"
+OUTCOME_REFUSED = "refused"
+OUTCOME_FAILED = "failed"
+#: Fixed reason codes -- the only explanation a client is given; the detail stays in the approval's comment trail.
+REASON_ACTION_NOT_ALLOWED = "action_not_allowed"
+REASON_NO_HANDLER = "no_handler"
+REASON_REFUSED = "refused"
+REASON_HANDLER_ERROR = "handler_error"
+
+
+class ActionRefused(ValueError):
+    """Raised by a handler that deliberately declined to act (scope, decider or count check), as opposed to failing.
+
+    A ``ValueError`` so every existing ``except ValueError`` keeps working; the dispatcher reports it as ``refused``.
+    """
+
+
 PostApprovalAction = Callable[["Approval", "AsyncSession"], Awaitable[None]]
 DecisionReview = Callable[["Approval", "AsyncSession"], Awaitable[bool]]
 
@@ -219,7 +238,7 @@ def registered_action_proposers() -> dict[str, str]:
 async def run_post_approval_actions(
     approval: "Approval", session: "AsyncSession", *, only: "frozenset[str] | None" = None
 ) -> None:
-    """Dispatch on ``approval.context["action"]``.
+    """Dispatch on ``approval.context["action"]``, then publish the one completion event (#21946).
 
     ``only`` restricts a CALLER to a named set of actions (#18430): an action outside it is not run and leaves a
     durable comment saying so. The LLC decide route passes it, because that route's approvals are self-created
@@ -230,16 +249,25 @@ async def run_post_approval_actions(
     back the approval decision itself. Every way execution can fail to reach
     a handler's own success recording is caught here and recorded as a
     durable anomaly instead (#17141) -- the caller of ``approve()`` never
-    sees this raised.
+    sees this raised. Every path that runs an action passes here, so the completion event is published from
+    this one place, after the action and its failure trail, never per action.
     """
     action = (approval.context or {}).get("action")
     if not action:
         return
+    outcome, reason = await _dispatch_action(approval, session, action, only)
+    await _publish_completion(approval, outcome, reason)
+
+
+async def _dispatch_action(
+    approval: "Approval", session: "AsyncSession", action: str, only: "frozenset[str] | None"
+) -> tuple[str, str | None]:
+    """Run the handler for *action*; returns ``(outcome, reason_code)`` and records any failure trail."""
     if only is not None and action not in only:
         await _record_dispatch_failure(
             approval, session, action=action, reason="this decision route runs only its allowed actions (#17161)"
         )
-        return
+        return OUTCOME_REFUSED, REASON_ACTION_NOT_ALLOWED
     handler = _REGISTRY.get(action)
     if handler is None:
         logger.error("Approved action %r has no registered handler for approval %s", action, approval.id)
@@ -249,12 +277,35 @@ async def run_post_approval_actions(
             action=action,
             reason=f"no handler registered for action {action!r} -- the module that registers it may not be loaded",
         )
-        return
+        return OUTCOME_FAILED, REASON_NO_HANDLER
     try:
         await handler(approval, session)
     except Exception as exc:
         logger.exception("Post-approval action %r failed for approval %s", action, approval.id)
         await _record_dispatch_failure(approval, session, action=action, reason=safe_error_reason(exc))
+        if isinstance(exc, ActionRefused):
+            return OUTCOME_REFUSED, REASON_REFUSED
+        return OUTCOME_FAILED, REASON_HANDLER_ERROR
+    return OUTCOME_DONE, None
+
+
+async def _publish_completion(approval: "Approval", outcome: str, reason: str | None) -> None:
+    """Tell every client the approved action finished: ``approval_id``, the outcome and a fixed reason code only.
+
+    Never carries exception text, paths or any id but ``approval_id``. A publish failure is logged, never raised: the
+    action already ran and its trail is recorded.
+    """
+    try:
+        from events.bus import PersistStrategy, publish_event
+
+        await publish_event(
+            "global",
+            event_type=COMPLETION_EVENT,
+            payload={"approval_id": str(approval.id), "outcome": outcome, "reason": reason},
+            persist=PersistStrategy.NONE,
+        )
+    except Exception as exc:
+        logger.warning("Failed to publish %s for approval %s: %s", COMPLETION_EVENT, approval.id, type(exc).__name__)
 
 
 async def resume_decided_approval(approval: "Approval", session: "AsyncSession") -> None:

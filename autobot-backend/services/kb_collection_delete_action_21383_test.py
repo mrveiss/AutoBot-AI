@@ -25,6 +25,7 @@ from services.approval_execution import (
     _ADMIN_ONLY,
     _REGISTRY,
     _SERVER_ONLY,
+    ActionRefused,
     set_verified_decider,
 )
 
@@ -321,7 +322,7 @@ async def test_a_malformed_fact_id_is_400_and_a_service_key_or_non_admin_is_403(
 
 @pytest.mark.asyncio
 async def test_an_unapproved_selected_delete_deletes_nothing(world):
-    with pytest.raises(ValueError):
+    with pytest.raises(ActionRefused):
         await _run(action.DOCUMENTS_DELETE, _selected(["f1", "loose"], status="pending"))
     assert world.kb.mutations == [] and world.kb.facts == {"f1", "f2", "f3", "g1", "loose"}
 
@@ -336,9 +337,9 @@ async def test_an_approved_selected_delete_removes_exactly_the_selected_facts_fr
 
 @pytest.mark.asyncio
 async def test_a_selected_delete_refuses_a_count_above_the_approved_one_and_facts_that_are_all_gone(world):
-    with pytest.raises(ValueError, match="are in scope now"):
+    with pytest.raises(ActionRefused, match="are in scope now"):
         await _run(action.DOCUMENTS_DELETE, _selected(["f1", "loose"], facts=1))
-    with pytest.raises(ValueError, match="none of the selected facts exist"):
+    with pytest.raises(ActionRefused, match="none of the selected facts exist"):
         await _run(action.DOCUMENTS_DELETE, _selected(["nope"], facts=1))
     assert world.kb.mutations == []
 
@@ -355,7 +356,7 @@ async def test_a_selected_delete_refuses_a_count_above_the_approved_one_and_fact
     ],
 )
 async def test_a_selected_delete_refuses_a_selector_this_module_does_not_build(world, selector):
-    with pytest.raises(ValueError, match="different selector"):
+    with pytest.raises(ActionRefused, match="different selector"):
         await _run(action.DOCUMENTS_DELETE, _approval(action.DOCUMENTS_DELETE, selector, 1, created_at=None))
     assert world.kb.mutations == []
 
@@ -408,7 +409,7 @@ async def test_a_failed_delete_is_audited_as_failed(world, monkeypatch):
 @pytest.mark.asyncio
 async def test_more_facts_than_approved_is_refused_audited_and_deletes_nothing(world):
     approval = _approval(action.BULK_DELETE, action.selector_for(action.BULK_DELETE, "c1"), 2)
-    with pytest.raises(ValueError, match="nothing was deleted"):
+    with pytest.raises(ActionRefused, match="nothing was deleted"):
         await _run(action.BULK_DELETE, approval)
     refusal = world.audit.await_args.kwargs
     assert world.kb.mutations == [] and refusal["details"]["phase"] == "refused"
@@ -459,7 +460,7 @@ async def test_a_pending_or_other_action_approval_is_refused(world):
     ],
 )
 async def test_a_selector_the_code_does_not_build_is_refused(world, selector):
-    with pytest.raises(ValueError, match="different selector"):
+    with pytest.raises(ActionRefused, match="different selector"):
         await _run(action.DELETE, _approval(action.DELETE, selector, 3))
     assert world.kb.mutations == []
 
@@ -476,7 +477,7 @@ async def test_a_collection_delete_without_facts_ignores_the_fact_count(world):
 
 @pytest.mark.asyncio
 async def test_a_collection_delete_with_facts_still_refuses_a_higher_count(world):
-    with pytest.raises(ValueError, match="nothing was deleted"):
+    with pytest.raises(ActionRefused, match="nothing was deleted"):
         await _run(action.DELETE, _approval(action.DELETE, action.selector_for(action.DELETE, "c1", True), 2))
     assert world.kb.mutations == []
 
@@ -486,7 +487,7 @@ async def test_a_collection_delete_with_facts_still_refuses_a_higher_count(world
 async def test_a_collection_recreated_under_the_same_id_is_refused(world, op):
     approval = _approval(op, action.selector_for(op, "c1", True), 3)
     world.kb.created["c1"] = "t-later"  # deleted and re-created after the approval
-    with pytest.raises(ValueError, match="changed since it was approved"):
+    with pytest.raises(ActionRefused, match="changed since it was approved"):
         await _run(op, approval)
     refusal = world.audit.await_args.kwargs["details"]
     assert world.kb.mutations == [] and refusal["phase"] == "refused" and refusal["found_created_at"] == "t-later"
@@ -495,7 +496,7 @@ async def test_a_collection_recreated_under_the_same_id_is_refused(world, op):
 @pytest.mark.asyncio
 async def test_a_plan_without_the_identity_marker_is_refused(world):
     approval = _approval(action.BULK_DELETE, action.selector_for(action.BULK_DELETE, "c1"), 3, created_at=None)
-    with pytest.raises(ValueError, match="changed since it was approved"):
+    with pytest.raises(ActionRefused, match="changed since it was approved"):
         await _run(action.BULK_DELETE, approval)
     assert world.kb.mutations == []
 
