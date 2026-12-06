@@ -1168,3 +1168,22 @@ Stay updated and join our community:
 ## 📄 License
 
 MIT
+
+## Packing the .dxt (AutoBot)
+
+`bun run pack-dxt` runs `scripts/pack-dxt.sh`. Prerequisites, installed outside this package and not
+managed by `bun install`: `bun` and the `dxt` CLI (the desktop-extension packer). The script moves
+`dxt/manifest.json` and `dxt/.dxtignore` to the package root for the pack, and an `EXIT` trap moves
+them back to `dxt/` on any failure.
+
+The sources under `src/lib/` are vendored from the upstream project (MIT, see `LICENSE` and
+`src/lib/NOTICE`); the only change is that `api.ts` reads its API base URL from the required
+`CONTEXT7_API_BASE_URL` environment variable. It is set in `dxt/manifest.json` (`.dxt`) and the
+`Dockerfile`; any other launch (`bun run start`, a custom MCP client entry) must export it.
+
+`src/lib/encryption.ts` reads `CLIENT_IP_ENCRYPTION_KEY` (64 hex characters) from the environment with
+no default. The key is required whenever a client IP is forwarded, and comes from the AutoBot secrets
+manager; it is never committed. The `.dxt` declares it as a sensitive `user_config` field, and the
+Docker image carries no value: inject it at container start from the secrets manager (for example
+`docker run -e CLIENT_IP_ENCRYPTION_KEY`). Without it, requests that carry a client IP fail with an
+error naming the variable.

@@ -24,6 +24,9 @@ lib/
 !scripts/lib/
 !autobot-infrastructure/shared/scripts/hooks/lib/
 !autobot-infrastructure/shared/scripts/lib/
+# Vendored MCP documentation tool source (third-party, MIT): `lib/` above would hide it (#22765)
+!autobot-infrastructure/shared/mcp/tools/context7/src/lib/
+!autobot-infrastructure/shared/mcp/tools/context7/src/lib/**
 lib64/
 include/
 share/
