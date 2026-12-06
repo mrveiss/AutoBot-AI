@@ -10,6 +10,7 @@ the right call, the right line, the standard comment, an expression floor left f
 from __future__ import annotations
 
 import importlib.util
+import re
 
 import pytest
 from repo_tests._paths import repo_root
@@ -337,3 +338,124 @@ def test_unpin_names_the_line_and_removes_the_literal_19676(monkeypatch, tmp_pat
     line = repin._unpin(reach)
     assert line == "UNPIN one: floor=100 removed, computed from the base in repo_tests/g_test.py:4", line
     assert "floor=" not in guard.read_text(encoding="utf-8")
+
+
+_NAMED = """\
+#: the sweep reaches this many files
+_FLOOR = 100  # mid-window: population 110, window (90, 110)
+OTHER = 7
+REACH = declare(
+    "the-scan",
+    discover=_d,
+    floor=_FLOOR,
+    growth=20,
+)
+"""
+
+
+def test_a_name_form_floor_is_re_pinned_by_editing_its_constant_22806() -> None:
+    new, status = repin.repin_source(_NAMED, "the-scan", mid=140, count=150, low=130, high=150)
+    assert status == "re-pinned"
+    assert "_FLOOR = 140  # mid-window: population 150, window (130, 150)\n" in new
+    assert "    floor=_FLOOR,\n" in new and "OTHER = 7\n" in new
+
+
+def test_a_name_form_floor_the_base_computes_is_unpinned_with_its_constant_22806() -> None:
+    new, status = repin.unpin_source(_NAMED, "the-scan")
+    assert status == "unpinned"
+    assert "floor=" not in new and "_FLOOR" not in new and "the sweep reaches" not in new
+    assert "OTHER = 7\n" in new and "    growth=20,\n" in new
+
+
+def test_an_unpinned_constant_is_kept_while_other_code_reads_it_22806() -> None:
+    read = _NAMED + "\n\ndef test_x(n):\n    assert n >= _FLOOR\n"
+    for keep, source in ((False, read), (True, _NAMED)):
+        new, status = repin.unpin_source(source, "the-scan", keep_constant=keep)
+        assert status == "unpinned" and "floor=_FLOOR" not in new
+        assert "_FLOOR = 100" in new
+
+
+def test_a_constant_sharing_its_line_is_kept_22806() -> None:
+    source = _NAMED.replace("_FLOOR = 100  # mid-window: population 110, window (90, 110)", "_FLOOR = 100; B = 2")
+    new, status = repin.unpin_source(source, "the-scan")
+    assert status.startswith("unpinned (NOTE:") and "_FLOOR" in status
+    assert "floor=" not in new and "_FLOOR = 100; B = 2\n" in new and "OTHER = 7\n" in new
+
+
+@pytest.mark.parametrize(
+    "source",
+    [_NAMED + "_FLOOR = 5\n", _NAMED.replace("_FLOOR = 100", "_FLOOR = 50 * 2")],
+    ids=["bound twice", "computed"],
+)
+def test_an_ambiguous_constant_is_a_note_not_a_rewrite_22806(source: str) -> None:
+    for new, status in (
+        repin.repin_source(source, "the-scan", mid=1, count=2, low=0, high=3),
+        repin.unpin_source(source, "the-scan"),
+    ):
+        assert new == source and status.startswith("floor is not a literal integer"), status
+
+
+def test_a_constant_shared_by_two_declarations_is_not_re_pinned_22806() -> None:
+    source = _NAMED + "B = declare('other', discover=_d, floor=_FLOOR)\n"
+    new, status = repin.repin_source(source, "the-scan", mid=1, count=2, low=0, high=3)
+    assert new == source and "several declarations" in status
+
+
+def test_an_unpin_note_never_fails_the_run_22806(monkeypatch, tmp_path) -> None:
+    from repo_tests import _reach_base
+    from repo_tests._reach import Reach
+
+    guard = tmp_path / "repo_tests" / "g_test.py"
+    guard.parent.mkdir()
+    guard.write_text(_NAMED.replace("_FLOOR = 100", "_FLOOR = 50 * 2"), encoding="utf-8")
+    reach = Reach(name="the-scan", discover=lambda _r: [], pinned_floor=100, what="x", growth=20)
+    monkeypatch.setattr(repin, "_ROOT", tmp_path)
+    monkeypatch.setattr(repin, "_source_file", lambda _r: guard)
+    monkeypatch.setattr(_reach_base, "base_population", lambda _reach: 150)
+    line = repin._unpin(reach)
+    assert line.startswith("NOTE  the-scan: floor is not a literal integer"), line
+
+
+def test_only_a_floor_still_stale_prints_a_stale_line_22806(monkeypatch, capsys) -> None:
+    monkeypatch.setattr(repin, "_declarations", lambda: ([_Reach("fixed", True), _Reach("fine", False)], {}))
+    monkeypatch.setattr(repin, "_unpin_all", lambda _declarations: set())
+    monkeypatch.setattr(repin, "_repin", lambda r: f"SKIP  {r.name}: an equality pin (g_test.py)")
+    assert repin.main([]) == 1
+    out = capsys.readouterr().out.splitlines()
+    expected = ["STALE fixed: [fixed] floor is stale -- an equality pin (g_test.py)"]
+    assert [ln for ln in out if ln.startswith("STALE")] == expected
+    monkeypatch.setattr(repin, "_declarations", lambda: ([_Reach("fine", False)], {}))
+    assert repin.main([]) == 0
+    assert "STALE" not in capsys.readouterr().out
+
+
+def test_the_workflow_fails_only_on_stale_lines_22806() -> None:
+    text = (repo_root() / ".github" / "workflows" / "repin-reach-floors.yml").read_text(encoding="utf-8")
+    assert "grep '^STALE ' repin.log" in text and "grep '^SKIP' repin.log" not in text
+
+
+def test_owns_its_lines_is_true_alone_and_false_when_a_statement_shares_the_line_22806() -> None:
+    alone = parse_cache.parse("X = 1\nY = 2\n").body[0]
+    assert repin._owns_its_lines("X = 1\nY = 2\n", alone)
+    shared = parse_cache.parse("X = 1; Y = 2\n").body[0]
+    assert not repin._owns_its_lines("X = 1; Y = 2\n", shared)
+
+
+def test_an_unused_line_owning_constant_is_removed_without_a_note_22806() -> None:
+    new, note = repin._drop_unused_constant("#: why\n_FLOOR = 100\nOTHER = 7\n", "_FLOOR")
+    assert note == "" and new == "OTHER = 7\n"
+
+
+def test_the_unpin_line_keeps_path_line_last_when_the_constant_stays_22806(monkeypatch, tmp_path) -> None:
+    from repo_tests import _reach_base
+    from repo_tests._reach import Reach
+
+    guard = tmp_path / "repo_tests" / "g_test.py"
+    guard.parent.mkdir()
+    guard.write_text("_F = 100; _G = 1\nX = declare(\n    'one',\n    floor=_F,\n    growth=40,\n)\n", encoding="utf-8")
+    reach = Reach(name="one", discover=lambda _r: [], pinned_floor=100, what="x", growth=40)
+    monkeypatch.setattr(repin, "_ROOT", tmp_path)
+    monkeypatch.setattr(repin, "_source_file", lambda _r: guard)
+    monkeypatch.setattr(_reach_base, "base_population", lambda _reach: 150)
+    line = repin._unpin(reach)
+    assert "(NOTE: " in line and re.search(r" in repo_tests/g_test\.py:4$", line), line

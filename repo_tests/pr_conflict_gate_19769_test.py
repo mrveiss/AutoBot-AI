@@ -35,6 +35,7 @@ def _load(name: str):
 
 core = _load("pr_conflict_gate_core")
 gate = _load("pr_conflict_gate")
+gate_api = sys.modules["github_api"]
 
 
 class FakeApi:
@@ -260,3 +261,57 @@ def test_fork_pr_on_the_pull_request_path_gets_no_status() -> None:
 def test_scheduled_sweeps_are_not_cancelled_by_the_next_tick() -> None:
     spec = yaml.safe_load((repo_root() / ".github/workflows/pr-merge-conflict-gate.yml").read_text(encoding="utf-8"))
     assert spec["concurrency"]["cancel-in-progress"] == "${{ github.event_name != 'schedule' }}"
+
+
+class _FlakyClient(gate.GitHubApi):
+    """The real client over a scripted wire: the commit read answers ``bad`` times with ``status`` first."""
+
+    def __init__(self, status: int, bad: int) -> None:
+        super().__init__("t", REPO)
+        self.fake, self.status, self.bad, self.slept = FakeApi([_pull(True, "clean")]), status, bad, []
+
+    def _send(self, method: str, path: str, payload: Any = None) -> Tuple[int, Any, Any]:
+        if "/commits/" in path and self.bad:
+            self.bad -= 1
+            return self.status, {"message": "Server Error"}, None
+        return (*self.fake.request(method, path, payload), None)
+
+    def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+
+    def set_status(self, sha: str, state: str, context: str, description: str, target_url: str) -> int:
+        self.fake.statuses.append((sha, state, context, description))
+        return 201
+
+
+def test_22803_a_502_then_200_test_merge_read_succeeds_through_the_client() -> None:
+    api = _FlakyClient(502, 1)
+    verdict = gate.settle_pulls(api, [7], OWN_RUN, "", sleep=lambda _s: None)[0][7]
+    assert verdict.state == "success" and api.slept == [gate_api.TRANSIENT_BACKOFF_SECONDS]
+
+
+def test_22803_a_read_still_502_after_the_client_budget_is_re_read_next_pass_not_fatal() -> None:
+    api = _FlakyClient(502, gate_api.TRANSIENT_RETRIES + 1)
+    verdicts, failures = gate.settle_pulls(api, [7], OWN_RUN, "", sleep=lambda _s: None)
+    assert failures == 0 and verdicts[7].state == "success"
+
+
+def test_22803_a_read_that_never_recovers_is_a_failure_only_after_every_pass() -> None:
+    api = _FlakyClient(502, 10**6)
+    waits: List[float] = []
+    verdicts, failures = gate.settle_pulls(api, [7], OWN_RUN, "", sleep=waits.append)
+    assert (verdicts, failures) == ({}, 1) and len(waits) == gate.UNKNOWN_MAX_ATTEMPTS - 1
+    assert api.fake.statuses == []
+
+
+def test_22803_a_lasting_read_error_is_not_re_read() -> None:
+    api = _FlakyClient(404, 10**6)
+    waits: List[float] = []
+    assert gate.settle_pulls(api, [7], OWN_RUN, "", sleep=waits.append)[1] == 1 and waits == []
+
+
+def test_22803_unknown_after_every_pass_is_pending_and_the_run_still_exits_zero() -> None:
+    api = FakeApi([_pull(None, "unknown")])
+    verdicts, failures = gate.settle_pulls(api, [7], OWN_RUN, "", sleep=lambda _s: None)
+    assert failures == 0 and verdicts[7].state == "pending"
+    assert [s[1] for s in api.statuses] == ["pending"]
