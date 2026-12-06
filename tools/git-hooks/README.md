@@ -79,7 +79,8 @@ runners do on every PR, so they no longer run locally unless you opt in.
 | **Phase 6 issue check** | branch matches `issue-NNNN` | warn if issue is CLOSED on GitHub OR if `origin/main` already has a commit citing `#NNNN` |
 | **Phase 7 PR body** | the branch has an open PR | `scripts/validate_pr_body.py --pr <branch>`; a failing body blocks |
 | **Hardcoded-values baseline** | any file changed | scoped `detect-hardcoded-values.sh --audit-baseline` over the changed paths (seconds) |
-| **Fast guards** | any file changed | the guard set listed in `tools/git-hooks/fast_guard_tests.txt`, read from the pushed commit (working-tree copy only if that commit lacks it; a listed path absent from the commit fails) — record / equivalence / ratchet tests, whole tree — + `scripts/repin_reach_floors.py --check`; a pass is cached per tree |
+| **Reach-floor pins** | a changed `.py` file contains `declare(` | `scripts/repin_reach_floors.py --check --changed-since <merge-base> --head <pushed sha> --changed-only`: only the guards the pushed range changed are measured; otherwise the check is skipped with one log line. Owner decision 2026-12-06 (#21329) |
+| **Fast guards** | only with `AUTOBOT_PREPUSH_GUARDS=1` | the guard set listed in `tools/git-hooks/fast_guard_tests.txt`, read from the pushed commit (working-tree copy only if that commit lacks it; a listed path absent from the commit fails). Opt-in since #21329 (owner decision 2026-12-06): CI's `short-check` job runs this same list on every PR, so the default push no longer repeats it (about 4 minutes saved per push) |
 | **Full suites** | only with `AUTOBOT_PREPUSH_FULL=1` | Phase 0c: vue-tsc and vitest per frontend app, the kit's `vitest related`, and the selected pytest run, in parallel. The sys.modules leak probe (#13337) runs with these, so by default it runs in CI only |
 
 The commit-msg checks (trailers) and the pre-commit protected-branch refusal live in
@@ -146,7 +147,7 @@ tracked hook and installer, so a hook cannot go inert this way again (#14909).
 
 ## Remote test node (#20935)
 
-The pre-push fast guards run on a dedicated remote test node when one is configured, and fall back to the local
+The pre-push fast guards (opt-in, `AUTOBOT_PREPUSH_GUARDS=1`) run on a dedicated remote test node when one is configured, and fall back to the local
 machine slot (#20518) when it is not configured, not provisioned or not reachable. The hook says which, on stderr.
 A failing remote test is a failure, never a fallback. A train's suite uses the same entry point:
 `python tools/remote_test_node/run.py --sha <sha> -- <command>` (exit 75 means "run it locally").

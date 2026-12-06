@@ -538,12 +538,10 @@ remote_guard_pytest() {
   rc=0
   return 1
 }
-# The guard tests, then the reach-floor pins (`repin_reach_floors.py --check`: 0 clean, 2 when
-# some guard modules cannot import locally -- both still judged by their STALE/PIN lines;
-# 124 is a timeout; any other exit is a crash and fails, never reads as clean).
+# The guard tests (fast_guard_tests.txt). OPT-IN since #21329 (AUTOBOT_PREPUSH_GUARDS=1): CI's `short-check`
+# job runs this same list on every PR, so the default push no longer repeats it (owner decision 2026-12-06).
 run_fast_guards() {
-  local guards missing guard_output out rc=0 gate_start leg2_budget
-  gate_start=$(machine_slot_clock)  # #17641: both legs share ONE MAX_BUDGET, not one each (worst case 2x)
+  local guards missing guard_output rc=0
   if ! guards=$(fast_guard_tests) || [ -z "$guards" ]; then
     fail "no fast guard list: ${FAST_GUARD_LIST} is in neither ${local_sha:0:10} nor the working tree"
     EXIT_CODE=1
@@ -571,13 +569,29 @@ run_fast_guards() {
   elif [ "$rc" = "124" ] || [ "$rc" = "137" ]; then did_not_run "fast guards" "$MAX_BUDGET" "$([ "$rc" = "137" ] && echo "timed out or was killed (rc 137)")"  # 137: timeout -k had to KILL it
   elif [ "$rc" != "0" ]; then fail "fast guards failed ${where}:"; failure_excerpt "$guard_output" >&2; EXIT_CODE=1
   else ok "fast guards ${where}: $(printf '%s\n' "$guards" | grep -c .) guard file(s) pass"; fi
-  rc=0
-  leg2_budget=$((MAX_BUDGET - ($(machine_slot_clock) - gate_start)))
-  [ "$leg2_budget" -ge 60 ] || leg2_budget=60  # a floor, so a slow first leg cannot starve the pins into an instant timeout
-  stage_budget "$leg2_budget"
-  out=$(cd "$REPO_ROOT" && exec 9>&- && timeout -k 10 "$leg2_budget" "$PYTEST_PYTHON" scripts/repin_reach_floors.py --check --changed-since origin/main 2>&1) || rc=$?
+}
+# #21329 (owner 2026-12-06): the reach-floor pins, change-selective. `repin_reach_floors.py --check` imports every
+# guard module and measures every floor, so it runs only when a changed .py declares a floor (`declare(`), and then
+# measures only the guards the pushed range changed (--changed-only). Ordinary PR CI does not enforce the pins
+# (merge groups and main do), which is why this check stays here. Exit codes of the script: 0 clean, 2 when some
+# guard modules cannot import locally (still judged by STALE/PIN lines), 124 timeout, anything else a crash.
+# Args: <base> <changed-file-list>.
+reach_floor_inputs_changed() {
+  local -a pys=()
+  mapfile -t pys < <(printf '%s\n' "$1" | grep -E '\.py$' || true)
+  [ "${#pys[@]}" -gt 0 ] || return 1
+  git grep -lq 'declare(' "$local_sha" -- "${pys[@]}" 2>/dev/null
+}
+run_reach_floor_check() {
+  local base_ref="${1:-origin/main}" out rc=0
+  if ! reach_floor_inputs_changed "$2"; then
+    ok "reach floors: skipped -- no changed .py file declares a floor (declare()), so no pin can have moved (#21329)"
+    return
+  fi
+  stage_budget "$MAX_BUDGET"
+  out=$(cd "$REPO_ROOT" && exec 9>&- && timeout -k 10 "$MAX_BUDGET" "$PYTEST_PYTHON" scripts/repin_reach_floors.py --check --changed-since "$base_ref" --head "$local_sha" --changed-only 2>&1) || rc=$?
   if [ "$rc" = "124" ] || [ "$rc" = "137" ]; then
-    did_not_run "repin_reach_floors.py --check" "$leg2_budget" "$([ "$rc" = "137" ] && echo "timed out or was killed (rc 137)")"
+    did_not_run "repin_reach_floors.py --check" "$MAX_BUDGET" "$([ "$rc" = "137" ] && echo "timed out or was killed (rc 137)")"
   elif grep -qE '^(STALE|PIN)' <<<"$out"; then
     fail "reach floors are stale -- run scripts/repin_reach_floors.py and commit:"
     printf '%s\n' "$out" | grep -E '^(STALE|PIN)' | head -20 >&2
@@ -1208,18 +1222,22 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   # ----- Backend (Python) -------------------------------------------------
   # #19472 fast gate (default): the guard set instead of the selected pytest run, which is CI's.
   if [ "$PREPUSH_FULL" != "1" ]; then
-    log "fast gate: $(fast_guard_tests | grep -c .) guard tests + reach-floor pins; the full vue-tsc / vitest / pytest suites run in CI (owner 2026-10-25) -- AUTOBOT_PREPUSH_FULL=1 runs them here"
+    # Owner decision 2026-12-06 (#21329): the guard pytest leg is CI-only (`short-check` runs fast_guard_tests.txt on every
+    # PR); the reach-floor check runs only when a changed .py declares a floor, over the guards the push changed.
+    guards_here="${AUTOBOT_PREPUSH_GUARDS:-0}"
+    log "fast gate: reach-floor pins for changed guards only; the guard tests ($(fast_guard_tests | grep -c .)) run in CI's short-check, the full vue-tsc / vitest / pytest suites in CI -- AUTOBOT_PREPUSH_GUARDS=1 runs the guard tests here, AUTOBOT_PREPUSH_FULL=1 the full suites"
     # The interpreter path alone would let an in-place venv upgrade reuse an old pass (#19550 review)
     # pytest's version is READ, not run as `-m pytest`: every `-m pytest` line here is a test run
     # that must deselect reach_floor (#17810), and a version probe is not one.
     py_env=$("$PYTEST_PYTHON" -VV 2>/dev/null | tr -d '\n'; "$PYTEST_PYTHON" -c 'import pytest; print("pytest", pytest.__version__)' 2>/dev/null | tr -d '\n')
     # origin/main too: the floor check judges against it, so a pass must not outlive a moved base.
-    fast_key=$(stage_key "fast guards|${PYTEST_PYTHON}|${py_env}|$(git rev-parse -q --verify origin/main)" "")
+    fast_key=$(stage_key "fast guards|${guards_here}|${PYTEST_PYTHON}|${py_env}|$(git rev-parse -q --verify origin/main)|${local_sha}" "")
     if ! stage_cached "fast guards" "$fast_key"; then
       stage_begin "fast guards" "$fast_key"
       ( EXIT_CODE=0; STAGE_CLEAN=1
         ! stage_cached "fast guards" "$fast_key" || exit 0  # the same tree passed while this one queued
-        run_fast_guards; stage_exit ) </dev/null >"$STAGE_LOG" 2>&1 &
+        [ "$guards_here" != "1" ] || run_fast_guards
+        run_reach_floor_check "${base:-origin/main}" "$changed"; stage_exit ) </dev/null >"$STAGE_LOG" 2>&1 &
       stage_track $!
     fi
     stage_wait_all
