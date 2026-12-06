@@ -37,7 +37,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -46,6 +45,7 @@ from autobot_shared.secrets_vault import VaultKind, VaultRef
 from autobot_shared.time_utils import parse_utc_iso
 from models.secret import Secret
 from models.secret_grant import SecretGrant
+from services.legacy_secrets_migrator import existing_markers
 
 if TYPE_CHECKING:  # typing only — avoid a hard cryptography import at module load
     from cryptography.fernet import Fernet, MultiFernet
@@ -84,9 +84,7 @@ def _decrypt(cipher: str, fernet: "Fernet | MultiFernet") -> bytes:
 
 async def _existing_markers(session: AsyncSession) -> set[str]:
     """Source ids already imported (so a re-run is idempotent)."""
-    marker = Secret.extra_data[_MARKER].astext
-    rows = (await session.execute(select(marker).where(marker.isnot(None)))).scalars().all()
-    return {r for r in rows if r}
+    return await existing_markers(session, _MARKER)
 
 
 def _parse_expires_at(value):
