@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 from api import code_intelligence_analysis as mod
 from api import code_intelligence_analysis_store as store
 from auth_middleware import check_admin_permission
+from autobot_shared.status_enums import Severity
 from testkit.fake_redis_pipeline import FakeAsyncPipeline
 from tests.conftest import load_real_auth_middleware
 
@@ -153,7 +154,7 @@ def _record(analysis_id, code="a = 1\n", quality=80.0, issues=0, filename="f.py"
         "filename": filename,
         "metrics": {"maintainability_index": quality},
         "quality_score": quality,
-        "issues": [{"severity": "low", "category": "quality", "message": "m"}] * issues,
+        "issues": [{"severity": Severity.LOW.value, "category": "quality", "message": "m"}] * issues,
         "suggestions": [],
         "timestamp": stamp,
     }
