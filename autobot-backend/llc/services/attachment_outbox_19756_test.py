@@ -29,7 +29,14 @@ from llc.services.attachment_test_support_19756 import (  # noqa: F401
     _write,
     attachment_root,
 )
+from llc.storage_root import LLC_ATTACHMENT_VOLUME_MARKER
 from testkit.fake_async_session import FakeAsyncSession, FakeResult
+
+
+def _mounted(root: Path) -> Path:
+    """Mark *root* as the mounted volume (#20226), as the first drain does for a root with content."""
+    (root / LLC_ATTACHMENT_VOLUME_MARKER).write_text(outbox.storage_root_id(root) + "\n", encoding="utf-8")
+    return root
 
 
 @pytest.mark.asyncio
@@ -144,6 +151,7 @@ async def test_the_claim_runs_on_sqlite_and_selects_only_what_this_node_may_drai
 async def test_a_stuck_entry_is_kept_marked_skipped_and_counted(root):
     from llc.storage_root import LLC_ATTACHMENT_REMOVAL_MAX_ATTEMPTS
 
+    _mounted(root)
     entry = _entry("/etc/passwd", root, attempts=LLC_ATTACHMENT_REMOVAL_MAX_ATTEMPTS - 1)
     session = FakeAsyncSession(results=[FakeResult([entry]), FakeResult([1]), FakeResult([0])])
     result = await AttachmentService().drain_removals(session)
@@ -166,6 +174,7 @@ async def test_a_failing_entry_does_not_stop_a_later_one_in_the_same_drain(root)
 @pytest.mark.asyncio
 async def test_a_missing_parent_directory_is_a_failure_and_the_entry_stays(root):
     """An unmounted volume looks like 'nothing there'; clearing the entry would strand the real file."""
+    _mounted(root)
     gone = root / _COMPANY / _ITEM / f"{uuid.uuid4()}.txt"  # tenant directory does not exist
     entry = _entry(gone, root)
     session = FakeAsyncSession(results=[FakeResult([entry]), FakeResult([0]), FakeResult([0])])
@@ -174,13 +183,47 @@ async def test_a_missing_parent_directory_is_a_failure_and_the_entry_stays(root)
 
 
 @pytest.mark.asyncio
-async def test_a_missing_root_is_a_failure_and_the_entry_stays(tmp_path):
+async def test_a_missing_root_leaves_the_entry_untouched(tmp_path, caplog):
+    """#20226: an absent root drains nothing; no attempt is recorded, so it never goes stuck."""
     absent = tmp_path / "unmounted"
     entry = _entry(absent / "t" / "a.txt", absent)
     session = FakeAsyncSession(results=[FakeResult([entry])])
-    with patch("llc.services.attachment_outbox.validate_path", return_value=absent / "t" / "a.txt"):
-        assert await outbox.drain_removals(session, absent, entry.root_id) == 0
-    assert entry not in session.deleted and "storage root is not present" in entry.last_error
+    assert await outbox.drain_removals(session, absent, entry.root_id) == 0
+    assert entry not in session.deleted and entry.attempts in (None, 0) and not session.statements
+    assert sum("not the mounted volume" in r.getMessage() and r.levelname == "WARNING" for r in caplog.records) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_detached_volume_keeps_every_owed_removal_and_clears_nothing(tmp_path):
+    """#20226: the bare mountpoint (empty, or with a recreated directory) is not the volume."""
+    mountpoint = tmp_path / "mnt"
+    (mountpoint / _COMPANY / _ITEM).mkdir(parents=True)  # an upload recreated the tree on the host
+    entries = [_entry(mountpoint / _COMPANY / _ITEM / f"{uuid.uuid4()}.txt", mountpoint) for _ in range(3)]
+    session = FakeAsyncSession(results=[FakeResult(entries)])
+    with patch("llc.services.attachment_outbox.LLC_ATTACHMENT_ROOT_ID_OVERRIDE", "the-volume"):
+        _write(mountpoint / LLC_ATTACHMENT_VOLUME_MARKER, b"another-volume\n")
+        assert await outbox.drain_removals(session, mountpoint, "the-volume") == 0
+    assert not session.deleted and all(e.attempts in (None, 0) and e.stuck_at is None for e in entries)
+
+
+@pytest.mark.asyncio
+async def test_a_matching_marker_drains_and_a_file_gone_on_that_volume_still_clears(root):
+    _mounted(root)
+    parent = root / _COMPANY / _ITEM
+    parent.mkdir(parents=True)
+    entry = _entry(parent / f"{uuid.uuid4()}.txt", root)
+    session = FakeAsyncSession(results=[FakeResult([entry])])
+    assert await outbox.drain_removals(session, root, entry.root_id) == 1 and entry in session.deleted
+
+
+def test_a_root_with_content_and_no_marker_is_adopted_but_an_empty_root_is_not(tmp_path):
+    legacy, empty = tmp_path / "legacy", tmp_path / "empty"
+    (legacy / "t").mkdir(parents=True)
+    empty.mkdir()
+    assert outbox.volume_present(legacy, "id-1")
+    assert (legacy / LLC_ATTACHMENT_VOLUME_MARKER).read_text(encoding="utf-8").strip() == "id-1"
+    assert not outbox.volume_present(empty, "id-1") and not (empty / LLC_ATTACHMENT_VOLUME_MARKER).exists()
+    assert not outbox.volume_present(tmp_path / "absent", "id-1")
 
 
 @pytest.mark.asyncio
@@ -221,6 +264,7 @@ def test_the_root_identity_follows_the_root_and_the_override(tmp_path):
 
 @pytest.mark.asyncio
 async def test_an_outbox_path_outside_the_root_is_refused_and_recorded(root, tmp_path_factory):
+    _mounted(root)
     outside = tmp_path_factory.mktemp("elsewhere") / "keep.txt"
     _write(outside, b"keep")
     entry = _entry(outside, root)
