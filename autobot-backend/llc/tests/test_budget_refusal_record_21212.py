@@ -34,8 +34,25 @@ class _Redis:
         self.data[key] = value
         return True
 
+    async def exists(self, key):
+        return int(key in self.data)
+
     async def delete(self, key):
         self.data.pop(key, None)
+
+
+class _Savepoint:
+    """``session.begin_nested()``: records whether the savepoint was rolled back by an exception."""
+
+    def __init__(self, env) -> None:
+        self.env = env
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        self.env.savepoint_failed = exc_type is not None
+        return False
 
 
 class _Env:
@@ -46,6 +63,8 @@ class _Env:
         self.session = MagicMock()
         self.session.commit = AsyncMock()
         self.session.rollback = AsyncMock()
+        self.savepoint_failed = False
+        self.session.begin_nested = MagicMock(return_value=_Savepoint(self))
         result = MagicMock()
         result.all.return_value = [(_NODE, _SLUG)]
         self.session.execute = AsyncMock(return_value=result)
@@ -127,14 +146,58 @@ async def test_other_refusal_reasons_stay_log_only(reason):
 
 
 @pytest.mark.asyncio
-async def test_a_failed_write_is_logged_and_retried_on_the_next_wake():
+async def test_a_failed_write_sets_no_mark_rolls_back_only_its_savepoint_and_is_retried():
     with _Env() as env:
         env.audit.side_effect = [RuntimeError("db down"), None]
         assert await env.refuse() is False
-        assert env.redis.data == {}  # the mark is cleared, so the retry is not deduplicated away
-        env.session.rollback.assert_awaited_once()
+        assert env.redis.data == {}  # no mark, so the retry is not deduplicated away
+        assert env.savepoint_failed is True  # the savepoint undid the write
+        env.session.rollback.assert_not_awaited()  # the caller's own pending work is untouched
         assert await env.refuse() is True
     assert env.audit.await_count == 2
+    assert len(env.redis.data) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_failure_after_the_write_but_before_the_mark_leaves_no_mark_and_the_next_wake_records():
+    with _Env() as env:
+        env.session.commit.side_effect = [RuntimeError("connection lost at commit"), None]
+        assert await env.refuse() is False
+        assert env.redis.data == {}
+        env.session.rollback.assert_awaited_once()  # a failed commit leaves the transaction unusable
+        assert await env.refuse() is True
+    assert env.audit.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_the_mark_is_set_only_after_the_commit():
+    with _Env() as env:
+        seen: list = []
+        env.session.commit.side_effect = lambda: seen.append(dict(env.redis.data))
+        assert await env.refuse() is True
+    assert seen == [{}]  # nothing marked at commit time
+    assert len(env.redis.data) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_failure_before_any_write_leaves_the_callers_session_untouched():
+    with _Env() as env:
+        env.redis.exists = AsyncMock(side_effect=ConnectionError("redis read error"))
+        env.session.execute = AsyncMock(side_effect=RuntimeError("node lookup failed"))
+        assert await env.refuse() is False
+    env.session.rollback.assert_not_awaited()
+    env.session.begin_nested.assert_not_called()
+    env.audit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_budget_read_failure_before_any_write_does_not_roll_back_the_caller():
+    with _Env() as env:
+        failing = MagicMock(return_value=MagicMock(check_budget=AsyncMock(side_effect=RuntimeError("no budget row"))))
+        with patch(f"{_GATE}.get_budget_service", failing):
+            assert await env.refuse() is False
+    env.session.rollback.assert_not_awaited()
+    env.audit.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -142,10 +205,11 @@ async def test_a_failed_write_is_logged_and_retried_on_the_next_wake():
 async def test_a_dedup_store_outage_still_writes_the_record(down):
     with _Env() as env:
         if down == "none":
-            env.patches[0] = patch(f"{_GATE}.get_async_redis_client", AsyncMock(return_value=None))
+            with patch(f"{_GATE}.get_async_redis_client", AsyncMock(return_value=None)):
+                assert await env.refuse() is True
         else:
-            env.redis.set = AsyncMock(side_effect=ConnectionError("redis down"))
-        assert await env.refuse() is True
+            env.redis.exists = AsyncMock(side_effect=ConnectionError("redis down"))
+            assert await env.refuse() is True
     env.audit.assert_awaited_once()
 
 
