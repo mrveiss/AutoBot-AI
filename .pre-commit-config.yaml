@@ -161,7 +161,7 @@ repos:
           opentelemetry-api,
           opentelemetry-sdk
         ]
-        # Informational: manual stage (pre-commit run --hook-stage manual mypy); CI's mypy job gates (#22807)
+        # Manual stage (pre-commit run --hook-stage manual mypy); CI runs backends mypy informationally (#22807)
         stages: [manual]
         verbose: true
 
