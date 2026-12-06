@@ -54,7 +54,13 @@ if str(Path(__file__).resolve().parents[2]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from autobot_shared.html_comments import HTML_COMMENT_PATTERN  # noqa: E402
-from autobot_shared.js_lexer import BLOCK_COMMENT, LINE_COMMENT, blank_block_comment, lex_js  # noqa: E402
+from autobot_shared.js_lexer import (  # noqa: E402
+    BLOCK_COMMENT,
+    LINE_COMMENT,
+    blank_block_comment,
+    is_closed_block_comment,
+    lex_js,
+)
 
 #: Comment markers by file suffix. Selected by file type rather than assumed,
 #: because the whole point is that the caller's file may not be Python.
@@ -227,6 +233,13 @@ class _FileScan(NamedTuple):
     unterminated: str | None
 
 
+def _scan_chunk(text: str, line_comments: bool) -> _FileScan:
+    """One ``_BlockScan`` run over *text*: the blanked text, its `//` offsets and what it ended inside."""
+    scan = _BlockScan(text, line_comments)
+    out = scan.run()
+    return _FileScan(out, scan.cuts, scan.unterminated)
+
+
 def _markup_spans(text: str) -> list[tuple[int, int]]:
     """The ``(start, end)`` of each markup span of a `.vue` text (see ``_SFC_MARKUP``): a template's body, a comment."""
     spans = []
@@ -235,6 +248,36 @@ def _markup_spans(text: str) -> list[tuple[int, int]]:
         if group:  # a script or style block is code: no span
             spans.append(found.span(group))
     return spans
+
+
+def _region_bounds(text: str) -> list[tuple[int, int, bool | None]]:
+    """The `.vue` regions scanned apart, in order: ``None`` is markup (kept verbatim), ``False`` a root ``<style>``
+    element, read for block comments only because CSS has no `//` comment (#22557)."""
+    bounds: list[tuple[int, int, bool | None]] = [(*span, None) for span in _markup_spans(text)]
+    for found in _SFC_MARKUP.finditer(text):
+        if found.group("code") is not None and (found.group("elem_tag") or "").lower() == "style":
+            bounds.append((*found.span("code"), False))
+    return sorted(bounds)
+
+
+class _ScanAcc:
+    """The pieces of one `.vue` file's scan: output text, `//` cut offsets (in output coordinates), what it ended in."""
+
+    def __init__(self) -> None:
+        self.out: list[str] = []
+        self.cuts: list[int] = []
+        self.size = 0
+        self.ended: str | None = None
+
+    def keep(self, chunk: str) -> None:
+        self.out.append(chunk)
+        self.size += len(chunk)
+
+    def scan(self, chunk: str, line_comments: bool) -> None:
+        scanned = _scan_chunk(chunk, line_comments)
+        self.cuts.extend(self.size + cut for cut in scanned.cuts)
+        self.keep(scanned.text)
+        self.ended = self.ended or scanned.unterminated
 
 
 def _scan_regions(text: str) -> _FileScan:
@@ -246,18 +289,18 @@ def _scan_regions(text: str) -> _FileScan:
     are left in the text on purpose -- ``strip_html_comments`` is the explicit call for a guard that wants them
     gone, and removing them here would move the count of every guard that reads a commented-out element. The pass
     does not carry its state across a markup span. A `/** */` header outside both is still read as the comment it is,
-    and text with no markup span (a snippet of script) is scanned whole.
+    and text with no markup span (a snippet of script) is scanned whole. A root ``<style>`` element has no `//`
+    comment, so ``url(//cdn/x)`` there is data (#22557).
     """
-    out: list[str] = []
-    cuts: list[int] = []
-    size, last, ended = 0, 0, None
-    for start, end in [*_markup_spans(text), (len(text), len(text))]:
-        scan = _BlockScan(text[last:start], True)
-        piece = scan.run()
-        cuts.extend(size + cut for cut in scan.cuts)
-        out += [piece, text[start:end]]
-        size, last, ended = size + len(piece) + end - start, end, ended or scan.unterminated
-    return _FileScan("".join(out), cuts, ended)
+    acc, last = _ScanAcc(), 0
+    for start, end, line_comments in [*_region_bounds(text), (len(text), len(text), None)]:
+        acc.scan(text[last:start], True)
+        if line_comments is None:
+            acc.keep(text[start:end])
+        else:
+            acc.scan(text[start:end], line_comments)
+        last = end
+    return _FileScan("".join(acc.out), acc.cuts, acc.ended)
 
 
 def _scan_file(text: str, suffix: str) -> _FileScan | None:
@@ -266,9 +309,7 @@ def _scan_file(text: str, suffix: str) -> _FileScan | None:
         return None
     if suffix == ".vue":
         return _scan_regions(text)
-    scan = _BlockScan(text, True)
-    out = scan.run()
-    return _FileScan(out, scan.cuts, scan.unterminated)
+    return _scan_chunk(text, True)
 
 
 #: Jinja's delimiters: a comment, and the two constructs whose body is Jinja code (strings live only there).
@@ -456,29 +497,54 @@ def strip_html_comments(text: str) -> str:
     return _HTML_SCRIPT_OR_COMMENT.sub(lambda m: m.group(1) or "\n" * m.group().count("\n"), text)
 
 
-_BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
-_HTML_OR_BLOCK_COMMENT = re.compile(rf"({SCRIPT_ELEMENT})|{HTML_COMMENT_PATTERN}|/\*.*?\*/", SCRIPT_ELEMENT_FLAGS)
+#: A tag: its attribute values are quoted strings, so a ``/*`` in ``placeholder="/logs/*"`` is data and a ``>`` in one
+#: does not end it. An opening quote with no closing one is no tag.
+_TAG = r"<[A-Za-z][^<>\"']*(?:(?:\"[^\"]*\"|'[^']*')[^<>\"']*)*>"
+
+#: One construct of markup, whichever starts first: a script or style element (strings live in its body), an HTML
+#: comment, a `/* */` comment, or a tag. Text between them is plain markup text, where a quote is just a character.
+_MARKUP_TOKEN = re.compile(
+    rf"(?P<elem>{SCRIPT_OR_STYLE_ELEMENT})|(?P<html>{HTML_COMMENT_PATTERN})|(?P<block>/\*.*?\*/)|(?P<tag>{_TAG})",
+    SCRIPT_ELEMENT_FLAGS,
+)
 
 
 def _blank(text: str) -> str:
-    """*text* with every character but its newlines turned into a space."""
+    """*text* with every character but its newlines turned into a space (its length kept, unlike a lexed comment's
+    ``blank_block_comment``, which drops the delimiters)."""
     return re.sub(r"[^\n]", " ", text)
 
 
-def _blank_comment(match: re.Match) -> str:
-    """One comment (or script element) match of ``_HTML_OR_BLOCK_COMMENT``, blanked."""
-    if match.group(1) is not None:
-        return _BLOCK_COMMENT.sub(lambda m: _blank(m.group()), match.group())
-    return _blank(match.group()) if match.group().startswith("/*") else "\n" * match.group().count("\n")
+def _blank_code_comments(code: str) -> str:
+    """The body of a ``<script>`` or ``<style>`` element with its closed `/* */` comments blanked, read by the
+    string-aware lexer, once for the body (#22557). An unclosed ``/*`` stays as text."""
+    lexed = lex_js(code, line_comments=False).pieces
+    return "".join(
+        _blank(piece) if kind == BLOCK_COMMENT and is_closed_block_comment(piece) else piece for kind, piece in lexed
+    )
+
+
+def _strip_markup_token(match: re.Match) -> str:
+    """One ``_MARKUP_TOKEN`` match with its comments removed: an HTML comment goes (newlines kept), a `/* */` comment
+    is blanked, a tag is data, and an element has its body read as code."""
+    if match.group("elem") is not None:
+        whole, start = match.group(), match.start()
+        body = slice(match.start("elem_body") - start, match.end("elem_body") - start)
+        return whole[: body.start] + _blank_code_comments(whole[body]) + whole[body.stop :]
+    if match.group("html") is not None:
+        return "\n" * match.group().count("\n")
+    return _blank(match.group()) if match.group("block") is not None else match.group()
 
 
 def strip_html_and_block_comments(text: str) -> str:
     """*text* with ``<!-- -->`` and ``/* */`` comments removed in ONE left-to-right pass, newlines kept.
 
     Whichever opener comes first wins, so ``/* <!-- */ live /* --> */`` keeps ``live``: two sequential passes would
-    let the HTML pair swallow it. A ``<script>`` element keeps its ``<!--`` text (a string there is data) but its
-    ``/* */`` comments are blanked. An unclosed opener stays as text."""
-    return _HTML_OR_BLOCK_COMMENT.sub(_blank_comment, text)
+    let the HTML pair swallow it. Quotes are strings only inside a tag (``placeholder="/logs/*"``) and in a
+    ``<script>`` or ``<style>`` body (``'./*.vue'``, where `/* */` comments are still blanked but ``'<!--'`` is data);
+    in plain markup text an apostrophe or a backtick is just a character, so ``Don't <!-- gone --> it's`` loses the
+    comment (#22557). An unclosed opener stays as text."""
+    return _MARKUP_TOKEN.sub(_strip_markup_token, text)
 
 
 def code_text(source: str | Path, **kwargs) -> str:
