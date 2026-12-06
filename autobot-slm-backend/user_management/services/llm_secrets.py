@@ -112,10 +112,10 @@ async def _legacy_retrieve(provider_name: str, provider_dict: dict[str, Any]) ->
     """Read what an earlier version stored: a main-backend System vault copy, then the inline value."""
     from user_management.services.vault_client import VaultClientError, VaultSecretNotFound, is_configured, vault_read
 
-    vault_id_str = provider_dict.get(_VAULT_ID_KEY)
-    if vault_id_str and is_configured():
+    copy_id = _backend_copy_id(provider_name, provider_dict)
+    if copy_id and is_configured():
         try:
-            return await vault_read(uuid.UUID(vault_id_str))
+            return await vault_read(copy_id)
         except VaultSecretNotFound:
             logger.warning("legacy LLM api_key copy not found provider=%s, falling back", provider_name)
         except VaultClientError as exc:
