@@ -78,6 +78,8 @@ UNSCOPED = frozenset(
         # #19523: items are (ecosystem, directory) pairs from every tracked file name, at any
         # depth -- a new package root can appear anywhere, so no roots= list could name it.
         "dependabot-package-roots",
+        # #14789: every tracked package.json at any depth -- an override can appear in a new manifest anywhere.
+        "npm-override-manifests",
         "ansible-inventory-shell-sweep",
         # #22247: every tracked shell script by suffix and shebang, so no prefix describes it.
         "shell-scripts-under-pipefail",
