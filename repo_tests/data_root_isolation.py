@@ -18,19 +18,33 @@ never sets any of it.
 
 from __future__ import annotations
 
+import importlib.util
+
 import pytest
+
+# ``autobot_shared.ssot_config`` imports pydantic. The ``short-check`` job (``.github/workflows/ci.yml``) runs the
+# fast guards in an interpreter with only pytest/pyyaml/jinja2, where no test can import the SSOT config and so
+# none can reach a writer that resolves its root through it. Only ``runtime_data_paths`` (stdlib-only) applies there.
+_SSOT_AVAILABLE = importlib.util.find_spec("pydantic") is not None
+
+
+def _redirect_ssot(monkeypatch, root) -> None:
+    """Point the SSOT data root (config object plus the frozen constants) at ``root``."""
+    from autobot_shared.ssot_config import config as ssot
+    from autobot_shared.ssot_constants import PATH, PathConstants
+
+    # ``raising=False`` keeps a test that stubbed the SSOT config with a spec'd mock working.
+    monkeypatch.setattr(ssot.path, "data_dir", str(root), raising=False)
+    monkeypatch.setattr(PathConstants, "DATA_DIR", root, raising=False)  # classmethods (``get_data_path``)
+    monkeypatch.setitem(vars(PATH), "DATA_DIR", root)  # the frozen instance holds its own copy of the default
 
 
 @pytest.fixture(autouse=True)
 def isolate_data_root(monkeypatch, tmp_path):
     """Point the one data root, and the runtime-data redirect, at ``tmp_path/data``."""
     from autobot_shared import runtime_data_paths
-    from autobot_shared.ssot_config import config as ssot
-    from autobot_shared.ssot_constants import PATH, PathConstants
 
     root = tmp_path / "data"
-    # ``raising=False`` keeps a test that stubbed the SSOT config with a spec'd mock working.
-    monkeypatch.setattr(ssot.path, "data_dir", str(root), raising=False)
-    monkeypatch.setattr(PathConstants, "DATA_DIR", root, raising=False)  # classmethods (``get_data_path``)
-    monkeypatch.setitem(vars(PATH), "DATA_DIR", root)  # the frozen instance holds its own copy of the default
     monkeypatch.setattr(runtime_data_paths, "REDIRECT", root)
+    if _SSOT_AVAILABLE:
+        _redirect_ssot(monkeypatch, root)
