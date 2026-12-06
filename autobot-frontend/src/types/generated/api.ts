@@ -20,7 +20,11 @@ export interface paths {
         post?: never;
         delete?: never;
         options?: never;
-        head?: never;
+        /**
+         * Root Health Check Head
+         * @description HEAD variant for liveness probes — FastAPI strips the body automatically.
+         */
+        head: operations["root_health_check_head"];
         patch?: never;
         trace?: never;
     };
@@ -39361,162 +39365,6 @@ export interface paths {
          * @description Persist a reviewer-curated strategy, sanitizing untrusted free-text first (GH#11151).
          */
         post: operations["import_agent_knowledge_api_agents__agent_id__knowledge_import_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/analytics/code/code/index": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Index Codebase
-         * @description Trigger codebase indexing and analysis
-         *
-         *     Issue #744: Requires admin authentication.
-         */
-        post: operations["index_codebase_api_analytics_code_code_index_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/analytics/code/code/status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Code Analysis Status
-         * @description Get current code analysis status and capabilities
-         *
-         *     Issue #744: Requires admin authentication.
-         */
-        get: operations["get_code_analysis_status_api_analytics_code_code_status_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/analytics/code/quality/assessment": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Code Quality Assessment
-         * @description Get comprehensive code quality assessment for frontend dashboard
-         *
-         *     Issue #744: Requires admin authentication.
-         */
-        get: operations["get_code_quality_assessment_api_analytics_code_quality_assessment_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/analytics/code/code/quality-metrics": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Code Quality Metrics
-         * @description Get code quality metrics from cached analysis
-         *
-         *     Issue #744: Requires admin authentication.
-         */
-        get: operations["get_code_quality_metrics_api_analytics_code_code_quality_metrics_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/analytics/code/code/communication-chains": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Communication Chains
-         * @description Get communication chain analysis from code analysis
-         *
-         *     Issue #744: Requires admin authentication.
-         */
-        get: operations["get_communication_chains_api_analytics_code_code_communication_chains_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/analytics/code/code/analyze/communication-chains": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Analyze Communication Chains Detailed
-         * @description Perform detailed communication chain analysis.
-         *
-         *     Issue #744: Requires admin authentication.
-         *     Issue #620: Refactored to use extracted helper methods.
-         */
-        post: operations["analyze_communication_chains_detailed_api_analytics_code_code_analyze_communication_chains_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/analytics/code/code/metrics/quality-score": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Code Quality Score
-         * @description Get comprehensive code quality score.
-         *
-         *     Issue #665: Refactored with extracted helper functions.
-         *     Issue #744: Requires admin authentication.
-         */
-        get: operations["get_code_quality_score_api_analytics_code_code_metrics_quality_score_get"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -110341,6 +110189,26 @@ export interface operations {
             };
         };
     };
+    root_health_check_head: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
     ai_stack_health_api_health_ai_stack_get: {
         parameters: {
             query?: never;
@@ -162812,159 +162680,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    index_codebase_api_analytics_code_code_index_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CodeAnalysisRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnalyticsCodeIndexResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_code_analysis_status_api_analytics_code_code_status_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnalyticsCodeStatusResponse"];
-                };
-            };
-        };
-    };
-    get_code_quality_assessment_api_analytics_code_quality_assessment_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnalyticsCodeQualityAssessmentResponse"];
-                };
-            };
-        };
-    };
-    get_code_quality_metrics_api_analytics_code_code_quality_metrics_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnalyticsCodeQualityMetricsResponse"];
-                };
-            };
-        };
-    };
-    get_communication_chains_api_analytics_code_code_communication_chains_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnalyticsCodeCommunicationChainsResponse"];
-                };
-            };
-        };
-    };
-    analyze_communication_chains_detailed_api_analytics_code_code_analyze_communication_chains_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnalyticsCodeCommunicationChainsResponse"];
-                };
-            };
-        };
-    };
-    get_code_quality_score_api_analytics_code_code_metrics_quality_score_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnalyticsCodeQualityScoreResponse"];
                 };
             };
         };
