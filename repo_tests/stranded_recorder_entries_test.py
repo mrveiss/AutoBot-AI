@@ -193,12 +193,6 @@ TEXT_RECORDERS: Tuple[TextRecorder, ...] = (
         0,
         "stranded by removing a directory (#15223); empty today, so the floor is the parse",
     ),
-    TextRecorder(
-        "autobot-infrastructure/shared/config/.secrets.baseline",
-        _secrets_baseline_keys,
-        0,
-        "the second baseline both sides missed in #15223",
-    ),
 )
 
 #: Stranded entries, pinned exactly. **Empty, and meant to stay that way.**

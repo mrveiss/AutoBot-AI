@@ -31,7 +31,6 @@ for _p in (_npu_root, _core_path, _workers_path):
         sys.path.insert(0, str(_p))
 
 from openvino_dispatch import (  # noqa: E402
-    ArchitectureFamily,
     InferenceEngine,
     UnsupportedArchitectureError,
     get_inference_config,

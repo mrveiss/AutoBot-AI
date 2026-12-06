@@ -14,9 +14,8 @@ Skip with: pytest -m "not integration"
 import os
 
 import pytest
-import pytest_asyncio
-
 from autobot_sdk import default_base_url
+
 from autobot_shared.live_service_probe import require_live_endpoint
 
 pytestmark = pytest.mark.integration
@@ -111,11 +110,9 @@ async def test_knowledge_stats(base_url: str) -> None:
 @pytest.mark.asyncio
 async def test_auth_token_injection(base_url: str) -> None:
     """SDK injects AUTOBOT_API_TOKEN as Bearer header when set."""
-    from unittest.mock import AsyncMock, patch
+    from unittest.mock import patch
 
     import httpx
-
-    captured: list[str] = []
 
     async def _mock_get(*_args, **_kwargs):
         resp = httpx.Response(200, json={"success": True, "data": {"sessions": [], "count": 0}})
@@ -152,7 +149,6 @@ async def test_no_sdk_request_reaches_a_missing_route(base_url: str) -> None:
     the request arrived at a route that exists and asked for credentials.
     """
     import httpx
-
     from autobot_sdk import AutoBot
 
     missing: list[str] = []
