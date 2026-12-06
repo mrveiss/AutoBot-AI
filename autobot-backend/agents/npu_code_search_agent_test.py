@@ -161,17 +161,12 @@ async def test_get_index_status_exposes_npu_fields():
     agent = _make_agent(npu_available=True)
     agent.stats.npu_acceleration_used = True
 
-    def _fake_thread_call(fn, *args, **kwargs):
-        # Return (file_count, language_stats, cache_count)
-        return fn()
-
-    def _fetch_status():
-        return 5, {"python": 3, "javascript": 2}, 1
-
     with patch(
-        "agents.npu_code_search_agent.asyncio.to_thread",
+        "agents.npu_code_search_agent.fetch_index_status",
         new=AsyncMock(return_value=(5, {"python": 3}, 1)),
     ):
+        agent.redis_async_client = MagicMock()
+        agent._npu_by_source["src-a"] = True
         status = await agent.get_index_status("src-a")
 
     assert "npu_acceleration_used" in status
@@ -187,9 +182,10 @@ async def test_get_index_status_last_device_cpu_when_not_npu():
     agent.stats.npu_acceleration_used = False
 
     with patch(
-        "agents.npu_code_search_agent.asyncio.to_thread",
+        "agents.npu_code_search_agent.fetch_index_status",
         new=AsyncMock(return_value=(0, {}, 0)),
     ):
+        agent.redis_async_client = MagicMock()
         status = await agent.get_index_status("src-a")
 
     assert status["last_search_device"] == "cpu"
@@ -293,6 +289,20 @@ class _FakeRedis:
         return [k for k in self.data if fnmatch.fnmatchcase(k, pattern)]
 
 
+class _AsyncView:
+    """The async client over a ``_FakeRedis``: SCAN-style key walks and awaited ``scard``."""
+
+    def __init__(self, fake):
+        self.fake = fake
+
+    async def scan_iter(self, match, count=None):
+        for key in self.fake.keys(match):
+            yield key
+
+    async def scard(self, key):
+        return self.fake.scard(key)
+
+
 def _two_roots(tmp_path):
     """Two roots holding the SAME relative path `pkg/mod.py` with different content."""
     roots = {}
@@ -366,10 +376,16 @@ def test_the_same_root_under_two_sources_has_two_index_keys():
 async def test_get_index_status_scopes_its_key_patterns_to_one_source():
     """The index status counts ONE source's keys; there is no cross-source aggregate (#20402)."""
     agent = _make_agent(npu_available=False)
-    agent.redis_client = MagicMock()
-    agent.redis_client.keys.return_value = []
+    seen = []
+
+    async def scan_iter(match, count=None):
+        seen.append(match)
+        return
+        yield  # an async generator that finds nothing
+
+    agent.redis_async_client = MagicMock(scan_iter=scan_iter)
     await agent.get_index_status("src-a")
-    patterns = [call.args[0] for call in agent.redis_client.keys.call_args_list]
+    patterns = seen
     assert any("src-a" in p for p in patterns if "file:" in p or "lang:" in p)
     assert not any("source_id:*" in p for p in patterns)
     assert all("src-a" in p for p in patterns)  # the search-cache count is the source's own too
@@ -426,6 +442,7 @@ async def test_a_cached_search_of_one_source_is_never_served_to_another():
 async def test_index_status_reports_only_its_own_sources_cache_and_device():
     agent = _make_agent()
     agent.redis_client = _FakeRedis()
+    agent.redis_async_client = _AsyncView(agent.redis_client)
 
     async def run(q, t, lang, n, sid):
         agent.stats.npu_acceleration_used = sid == "src-a"

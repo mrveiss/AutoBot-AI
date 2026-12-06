@@ -1292,9 +1292,9 @@ class NPUCodeSearchAgent(StandardizedAgent):
         """Get ONE source's indexing status; no cross-source aggregate exists (#20402)."""
         scope = self._scope(source_id)
         try:
-            file_count, language_stats, cache_count = await asyncio.to_thread(
-                fetch_index_status, self.redis_client, scope, self._source_cache_prefix(source_id)
-            )
+            await self._ensure_redis()
+            prefix = self._source_cache_prefix(source_id)
+            file_count, language_stats, cache_count = await fetch_index_status(self.redis_async_client, scope, prefix)
 
             return {
                 "total_files_indexed": file_count,

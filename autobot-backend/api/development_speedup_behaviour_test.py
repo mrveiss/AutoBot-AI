@@ -24,6 +24,7 @@ from fastapi.testclient import TestClient
 
 from api import dev_speedup_analysis as analysis
 from api import development_speedup as dev
+from autobot_shared.status_enums import Severity
 
 _LEAK = "internal-boom-detail"
 _BASE = "/api/dev-speedup"
@@ -229,20 +230,21 @@ def test_refactoring_filters_by_minimum_complexity(client, agent) -> None:
 
 
 def test_quality_filters_by_severity(client, agent) -> None:
-    found = {"quality_issues": [{"severity": "low"}, {"severity": "high"}]}
+    high, low = Severity.HIGH.value, Severity.LOW.value
+    found = {"quality_issues": [{"severity": low}, {"severity": high}]}
     response, _ = _get(
         client,
         agent,
-        "/quality?path=src&severity=high",
+        f"/quality?path=src&severity={high}",
         "agent",
         "analyze_code_quality_consistency",
         return_value=found,
     )
 
     results = response.json()["results"]
-    assert results["quality_issues"] == [{"severity": "high"}]
+    assert results["quality_issues"] == [{"severity": high}]
     assert results["total_issues"] == 1
-    assert results["filtered_by_severity"] == "high"
+    assert results["filtered_by_severity"] == high
 
 
 def test_recommendations_report_metrics_health_and_top_three_actions(client, agent) -> None:

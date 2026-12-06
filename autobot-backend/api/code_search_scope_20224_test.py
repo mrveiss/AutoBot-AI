@@ -182,7 +182,11 @@ async def test_dev_speedup_status_reads_the_scope_an_analysis_indexed_without_a_
     with (
         patch.object(dev, "authorize_source_access", _refusing_auth()),  # no registered source of that id
         patch("agents.npu_code_search_agent.get_npu_code_search", return_value=agent),
-        patch.object(dev, "get_dev_speedup_agent", return_value=AsyncMock(duplicate_threshold=1)),
+        patch.object(
+            dev,
+            "get_dev_speedup_agent",
+            return_value=AsyncMock(duplicate_threshold=1, min_duplicate_lines=1, complexity_threshold=1),
+        ),
     ):
         response = await dev.get_development_speedup_status(scope, {"u": 1})
         with pytest.raises(HTTPException) as foreign:
