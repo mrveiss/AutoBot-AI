@@ -246,6 +246,8 @@ _RUNNER_FILE = "autobot-backend/services/autoresearch/runner.py"
 _ALLOWED_CLI_SITES = {
     "autobot-infrastructure/shared/scripts/backup_manager.py": 1,
     "autobot-infrastructure/shared/scripts/zero_downtime_deploy.py": 1,
+    # documentation string in the man-page catalogue `_get_container_commands`; never executed
+    "autobot-backend/api/knowledge_population.py": 1,
 }
 
 
