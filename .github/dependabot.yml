@@ -1,6 +1,6 @@
 # Dependabot configuration — Issue #1938
 # Guards against incompatible major version bumps in pip and npm deps.
-#
+# #22777: version PRs paused (limit 0); to undo, restore prior limits from git history; security updates unaffected
 # Grouping (Issue #9755, widened #10146-followup): every entry batches ALL
 # update types — minor, patch AND major — into a single grouped PR per
 # ecosystem/directory, so a weekly run produces a handful of grouped PRs instead
@@ -42,7 +42,7 @@ updates:
     schedule:
       interval: "weekly"
       day: "monday"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "backend"
@@ -50,6 +50,15 @@ updates:
       opentelemetry:
         patterns:
           - "opentelemetry-*"
+      # #22726: the exact-pinned schema-shaping packages in constraints/shared.txt bump together in
+      # their own PR, which must carry the regenerated API types (run the generated-types autofix).
+      schema-types:
+        patterns:
+          - "fastapi"
+          - "pydantic"
+          - "pydantic-core"
+          - "python-multipart"
+          - "starlette"
       all-dependencies:
         patterns:
           - "*"
@@ -125,7 +134,7 @@ updates:
     schedule:
       interval: "weekly"
       day: "tuesday"
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "backend"
@@ -133,6 +142,15 @@ updates:
       opentelemetry:
         patterns:
           - "opentelemetry-*"
+      # #22726: the exact-pinned schema-shaping packages in constraints/shared.txt bump together in
+      # their own PR, which must carry the regenerated API types (run the generated-types autofix).
+      schema-types:
+        patterns:
+          - "fastapi"
+          - "pydantic"
+          - "pydantic-core"
+          - "python-multipart"
+          - "starlette"
       all-dependencies:
         patterns:
           - "*"
@@ -152,11 +170,20 @@ updates:
     schedule:
       interval: "weekly"
       day: "thursday"
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "backend"
     groups:
+      # #22726: the exact-pinned schema-shaping packages in constraints/shared.txt bump together in
+      # their own PR, which must carry the regenerated API types (run the generated-types autofix).
+      schema-types:
+        patterns:
+          - "fastapi"
+          - "pydantic"
+          - "pydantic-core"
+          - "python-multipart"
+          - "starlette"
       all-dependencies:
         patterns:
           - "*"
@@ -211,7 +238,7 @@ updates:
     schedule:
       interval: "weekly"
       day: "wednesday"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "frontend"
@@ -269,7 +296,7 @@ updates:
     schedule:
       interval: "weekly"
       day: "wednesday"
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "frontend"
@@ -291,7 +318,7 @@ updates:
     schedule:
       interval: "weekly"
       day: "friday"
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "devops"
@@ -312,7 +339,7 @@ updates:
     schedule:
       interval: "weekly"
       day: "friday"
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "devops"
@@ -333,7 +360,7 @@ updates:
     schedule:
       interval: "weekly"
       day: "friday"
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "devops"
@@ -354,7 +381,7 @@ updates:
     schedule:
       interval: "weekly"
       day: "friday"
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "devops"
@@ -378,7 +405,7 @@ updates:
     schedule:
       interval: "weekly"
       day: "friday"
-    open-pull-requests-limit: 2
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "devops"
@@ -399,7 +426,7 @@ updates:
     schedule:
       interval: "weekly"
       day: "friday"
-    open-pull-requests-limit: 2
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "devops"
@@ -421,7 +448,7 @@ updates:
     schedule:
       interval: "weekly"
       day: "wednesday"
-    open-pull-requests-limit: 2
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "devops"
@@ -440,11 +467,20 @@ updates:
     schedule:
       interval: "weekly"
       day: "monday"
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "backend"
     groups:
+      # #22726: the exact-pinned schema-shaping packages in constraints/shared.txt bump together in
+      # their own PR, which must carry the regenerated API types (run the generated-types autofix).
+      schema-types:
+        patterns:
+          - "fastapi"
+          - "pydantic"
+          - "pydantic-core"
+          - "python-multipart"
+          - "starlette"
       all-dependencies:
         patterns:
           - "*"
@@ -492,7 +528,7 @@ updates:
     schedule:
       interval: "weekly"
       day: "wednesday"
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "frontend"
@@ -507,11 +543,20 @@ updates:
     schedule:
       interval: "weekly"
       day: "tuesday"
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "backend"
     groups:
+      # #22726: the exact-pinned schema-shaping packages in constraints/shared.txt bump together in
+      # their own PR, which must carry the regenerated API types (run the generated-types autofix).
+      schema-types:
+        patterns:
+          - "fastapi"
+          - "pydantic"
+          - "pydantic-core"
+          - "python-multipart"
+          - "starlette"
       all-dependencies:
         patterns:
           - "*"
@@ -563,11 +608,20 @@ updates:
     schedule:
       interval: "weekly"
       day: "thursday"
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "backend"
     groups:
+      # #22726: the exact-pinned schema-shaping packages in constraints/shared.txt bump together in
+      # their own PR, which must carry the regenerated API types (run the generated-types autofix).
+      schema-types:
+        patterns:
+          - "fastapi"
+          - "pydantic"
+          - "pydantic-core"
+          - "python-multipart"
+          - "starlette"
       all-dependencies:
         patterns:
           - "*"
@@ -624,11 +678,20 @@ updates:
     schedule:
       interval: "weekly"
       day: "monday"
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "backend"
     groups:
+      # #22726: the exact-pinned schema-shaping packages in constraints/shared.txt bump together in
+      # their own PR, which must carry the regenerated API types (run the generated-types autofix).
+      schema-types:
+        patterns:
+          - "fastapi"
+          - "pydantic"
+          - "pydantic-core"
+          - "python-multipart"
+          - "starlette"
       all-dependencies:
         patterns:
           - "*"
@@ -701,11 +764,20 @@ updates:
     schedule:
       interval: "weekly"
       day: "tuesday"
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "backend"
     groups:
+      # #22726: the exact-pinned schema-shaping packages in constraints/shared.txt bump together in
+      # their own PR, which must carry the regenerated API types (run the generated-types autofix).
+      schema-types:
+        patterns:
+          - "fastapi"
+          - "pydantic"
+          - "pydantic-core"
+          - "python-multipart"
+          - "starlette"
       all-dependencies:
         patterns:
           - "*"
@@ -793,7 +865,7 @@ updates:
     schedule:
       interval: "weekly"
       day: "thursday"
-    open-pull-requests-limit: 2
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "backend"
@@ -852,7 +924,7 @@ updates:
     schedule:
       interval: "weekly"
       day: "monday"
-    open-pull-requests-limit: 2
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "devops"
@@ -904,7 +976,7 @@ updates:
     schedule:
       interval: "weekly"
       day: "tuesday"
-    open-pull-requests-limit: 2
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "backend"
@@ -964,6 +1036,15 @@ updates:
       - dependency-name: "numpy"
         update-types: ["version-update:semver-major"]
     groups:
+      # #22726: the exact-pinned schema-shaping packages in constraints/shared.txt bump together in
+      # their own PR, which must carry the regenerated API types (run the generated-types autofix).
+      schema-types:
+        patterns:
+          - "fastapi"
+          - "pydantic"
+          - "pydantic-core"
+          - "python-multipart"
+          - "starlette"
       all-dependencies:
         patterns:
           - "*"
@@ -978,7 +1059,7 @@ updates:
     schedule:
       interval: "weekly"
       day: "thursday"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "backend"
@@ -987,6 +1068,15 @@ updates:
       opentelemetry:
         patterns:
           - "opentelemetry-*"
+      # #22726: the exact-pinned schema-shaping packages in constraints/shared.txt bump together in
+      # their own PR, which must carry the regenerated API types (run the generated-types autofix).
+      schema-types:
+        patterns:
+          - "fastapi"
+          - "pydantic"
+          - "pydantic-core"
+          - "python-multipart"
+          - "starlette"
       all-dependencies:
         patterns:
           - "*"
@@ -1083,11 +1173,16 @@ updates:
     schedule:
       interval: "weekly"
       day: "monday"
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "backend"
     groups:
+      # #22726: pydantic and python-multipart are pinned exactly in the shared constraints; bump them together.
+      schema-types:
+        patterns:
+          - "pydantic"
+          - "python-multipart"
       all-dependencies:
         patterns:
           - "*"
