@@ -27,6 +27,7 @@ from autobot_shared.code_graph import (
     is_external_module,
 )
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.paths import project_root
 from autobot_shared.security.path_http import require_contained_relative_path
 from autobot_shared.security.path_validator import validate_path
 from utils.file_categorization import SKIP_DIRS
@@ -332,12 +333,12 @@ async def require_source_access(connection: HTTPConnection) -> None:
 # Project root helper
 def get_project_root() -> Path:
     """
-    Get the project root directory (4 levels up from this file).
+    Get the project root directory via the canonical resolver (#18101).
 
     Returns:
         Path: Project root directory
     """
-    return Path(__file__).resolve().parents[4]
+    return project_root()
 
 
 def resolve_git_repo_root() -> str:
