@@ -28,15 +28,14 @@ const page = (n: number, total: number) => ({
 })
 
 describe('useTechnicalDebtData ROI paging (#12741)', () => {
+  beforeEach(() => { mockFetch.mockReset() })
+
   it('sends the route source with every request (#22198)', async () => {
     mockFetch.mockResolvedValueOnce(page(10, 240))
     await useTechnicalDebtData().fetchRoiPriorities(10)
     expect(String(mockFetch.mock.calls[0][0])).toContain('source_id=src-a')
   })
 
-  beforeEach(() => {
-    mockFetch.mockReset()
-  })
 
   it('requests the given limit and exposes total_available', async () => {
     mockFetch.mockResolvedValueOnce(page(10, 240))

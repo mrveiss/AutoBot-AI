@@ -351,7 +351,11 @@
       },
       "saving": "Saving...",
       "resetDefaults": "Reset to Defaults",
-      "unsavedChanges": "You have unsaved changes"
+      "unsavedChanges": "You have unsaved changes",
+      "conflict": {
+        "message": "ההגדרות האלה שונו על ידי מישהו אחר מאז שפתחת אותן. טען מחדש כדי לראות את הערכים הנוכחיים; שינויים שלא נשמרו יימחקו.",
+        "reload": "טען מחדש את ההגדרות"
+      }
     },
     "title": "Agents",
     "orchestrator": "Orchestrator",
@@ -8227,6 +8231,7 @@
       "monthlyTokenLimit": "Monthly Token Limit",
       "tokenLimitPlaceholder": "e.g. 1000000",
       "tokenLimitHint": "Recommended: 1M–5M for subscription plans, 100K for free tier",
+      "tokenLimitZeroHint": "This agent is blocked by a stored token limit of 0. Enter a limit of at least 1 that is also at least the tokens already spent to unblock it, because an agent stays blocked while its spend exceeds its limit; an empty field does not clear it.",
       "alertThreshold": "Alert Threshold: {pct}%",
       "cancel": "Cancel",
       "save": "Save",

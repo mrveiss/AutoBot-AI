@@ -352,7 +352,7 @@ function getNodeHostname(nodeId: string): string {
               <th class="px-6 py-3 text-right text-xs font-medium text-autobot-text-tertiary uppercase">{{ $t('replicationView.actions') }}</th>
             </tr>
           </thead>
-          <tbody class="bg-white divide-y divide-autobot-border">
+          <tbody class="bg-autobot-bg-secondary divide-y divide-autobot-border">
             <tr v-for="replication in replications" :key="replication.replication_id" class="hover:bg-autobot-bg-hover">
               <td class="px-6 py-4 whitespace-nowrap">
                 <span :class="['px-2 py-1 text-xs font-medium rounded-full', getStatusClass(replication.status)]">
