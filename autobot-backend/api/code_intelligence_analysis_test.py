@@ -18,6 +18,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import api as api_pkg
 from api import code_intelligence_analysis as mod
 from api import code_intelligence_analysis_store as store
 from auth_middleware import check_admin_permission
@@ -378,6 +379,8 @@ def test_compare_of_a_file_with_itself_is_a_422(client):
 def test_an_unauthenticated_request_is_refused_without_the_admin_override(monkeypatch):
     real = load_real_auth_middleware()  # the suite stubs auth_middleware; the gate under test is the real one
     monkeypatch.setitem(sys.modules, "auth_middleware", real)
+    # import_module rebinds the package attribute too; record both so monkeypatch undo restores them
+    monkeypatch.setattr(api_pkg, "code_intelligence_analysis", mod, raising=False)
     monkeypatch.delitem(sys.modules, "api.code_intelligence_analysis", raising=False)
     route = importlib.import_module("api.code_intelligence_analysis")
     anonymous = AsyncMock(return_value=None)
