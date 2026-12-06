@@ -29,8 +29,15 @@ class ConversationNotOwnedError(PermissionError):
 
 
 async def conversation_owner(chat_history_manager: Any, conversation_id: Optional[str]) -> Optional[str]:
-    """The conversation's owner username, or None."""
+    """The conversation's owner username, or None.
+
+    With no history manager there is no owner record to read, and the Redis grant
+    proves nothing without it (#22664), so the session is admin-only (#17053).
+    """
     if not conversation_id:
+        return None
+    if not chat_history_manager:
+        logger.warning("No owner for conversation %s: no chat history manager", conversation_id[:8])
         return None
     return await _durable_owner(chat_history_manager, conversation_id) or await _granted_owner(conversation_id)
 
@@ -41,8 +48,12 @@ async def verified_conversation_owner(chat_history_manager: Any, conversation_id
     Unlike ``conversation_owner``, an owner record that cannot be read refuses
     rather than falling through to the Redis grant: the chat ownership gate
     grants a conversation whose file it cannot read to its next caller, so a
-    grant written then proves nothing about who owns it.
+    grant written then proves nothing about who owns it. A missing manager (#22605)
+    is the same case: nothing can be read, so it refuses without consulting the grant.
     """
+    if not chat_history_manager:
+        logger.warning("Refusing a claim on conversation %s: no chat history manager", conversation_id[:8])
+        raise ConversationNotOwnedError(conversation_id)
     try:
         durable = await _read_durable_owner(chat_history_manager, conversation_id)
     except Exception as exc:
