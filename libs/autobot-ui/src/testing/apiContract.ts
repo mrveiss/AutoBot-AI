@@ -134,8 +134,9 @@ function unresolvedFailure(input: ContractInput, unresolved: UnresolvedSite[]): 
   const sites = unresolved.map((site) => `  ${site.file}:${site.line}  ${site.text}`).join('\n')
   return [
     `UNRESOLVED call sites grew: found ${unresolved.length}, committed ${input.unresolvedCount}. ` +
-      `Make the new call's path statically resolvable (a literal, a same-file const or a base helper). ` +
-      `The count only shrinks; when you resolve a site, lower the committed number.\n${sites}`,
+      `Wire the call to a served route with a statically resolvable path (a literal, a same-file const or a ` +
+      `base helper), or remove it. Never raise UNRESOLVED_COUNT: it can only shrink against the merge base ` +
+      `(#22613); when you resolve a site, lower the committed number.\n${sites}`,
   ]
 }
 
