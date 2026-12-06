@@ -38,6 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from autobot_shared.auth.permissions import Permission
 from autobot_shared.network_utils import is_local_ip
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_ssh import effective_ssh_port
 from models.database import EventSeverity, Node, NodeEvent, NodeEventType, NodeStatus
 from services.auth import require_permission
 from services.database import get_db
@@ -664,21 +665,12 @@ async def execute_on_node(
         exit_code, stdout, stderr = await _run_command(tokens, body.timeout)
     else:
         ssh_user = node.ssh_user or "autobot"
-        ssh_port = int(node.ssh_port or 22)
+        ssh_port = effective_ssh_port(node.ssh_port)
         exit_code, stdout, stderr = await _run_via_ssh(node.ip_address, ssh_user, ssh_port, tokens, body.timeout)
     duration_ms = int((time.monotonic() - t0) * 1000)
 
     severity = EventSeverity.INFO if exit_code == 0 else EventSeverity.WARNING
-    await _audit_execute_event(
-        db,
-        node_id,
-        job_id,
-        body.command,
-        acting_user,
-        exit_code,
-        duration_ms,
-        severity,
-    )
+    await _audit_execute_event(db, node_id, job_id, body.command, acting_user, exit_code, duration_ms, severity)
 
     logger.info(
         "Remote execute done: node=%s job=%s exit=%d dur=%dms user=%s",

@@ -37,6 +37,8 @@ _SCAN = (
     "autobot_shared/*.py",
     "autobot-frontend/src/*.ts",
     "autobot-frontend/src/*.vue",
+    "autobot-slm-frontend/src/*.ts",
+    "autobot-slm-frontend/src/*.vue",
 )
 _TEST_PARTS = (
     "_test.py",
@@ -52,8 +54,6 @@ _TEST_PARTS = (
 #: Files an open PR owns; each still carries the literal and is left to that PR (shrink-only).
 _DEFERRED = frozenset(
     {
-        "autobot-slm-backend/api/nodes_execution.py",  # PR #22390
-        "autobot-slm-backend/services/sync_orchestrator.py",  # PR #22390
         "autobot-slm-backend/models/schemas.py",  # PR #22418
     }
 )
@@ -68,8 +68,9 @@ def _scanned(root: Path) -> list[str]:
     return [p for p in paths if not any(part in f"/{p}" for part in _TEST_PARTS)]
 
 
-#: Measured 4956 scanned sources (2026-12-06); growth 600 makes the pin mid-window (4956 - 300). A declaration new in
-#: this PR has no base declaration to compute a floor from, so it pins ``floor=`` until it lands (#19676).
+#: Measured 4956 scanned sources (2026-12-06), 5191 once autobot-slm-frontend joined (pin 4656, growth 600).
+#: A declaration new in this PR has no base declaration to compute a floor from, so it pins ``floor=`` until it
+#: lands (#19676).
 _SCANNED_FLOOR = 4656
 
 REACH = declare(

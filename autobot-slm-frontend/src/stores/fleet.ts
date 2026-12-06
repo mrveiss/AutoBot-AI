@@ -13,6 +13,7 @@
 
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
+import { DEFAULT_SSH_PORT } from '@autobot/ui'
 import type {
   SLMNode,
   NodeHealth,
@@ -464,7 +465,7 @@ export const useFleetStore = defineStore('fleet', () => {
       const result = await api.testConnection({
         ip_address: node.ip_address,
         ssh_user: node.ssh_user || 'root',
-        ssh_port: node.ssh_port || 22,
+        ssh_port: node.ssh_port || DEFAULT_SSH_PORT,
         auth_method: node.auth_method || 'password',
       })
       return result
