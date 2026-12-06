@@ -132,7 +132,13 @@ jobs:
             || steps.dk.outputs.docker == 'true' }}
       run_api_wiring: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.bp.outputs.wiring == 'true' }}
       # `!= 'false'`, not `== 'true'`: an empty output still RUNS the check (#13862).
-      run_migrations: ${{ steps.gp.outputs.self == 'true' || steps.gp.outputs.migrations != 'false' }}
+      # #22820: a pull request runs the ~19 min matrix only when `gate-paths.yml` `migrations` matched; a push to
+      # main and a merge group run it unconditionally (as run_docker_smoke does). Schedule: scheduled-migration.
+      run_migrations: >-
+        ${{ github.event_name == 'merge_group'
+            || (github.event_name == 'push' && github.ref_name == 'main')
+            || steps.gp.outputs.self == 'true'
+            || steps.gp.outputs.migrations != 'false' }}
       run_types: ${{ steps.gp.outputs.self == 'true' || steps.gp.outputs.types != 'false' }}
       run_slm_types: ${{ steps.gp.outputs.self == 'true' || steps.gp.outputs.slm_types != 'false' }}
       # verify-precommit-config is never filtered; only its repo-wide sweep is scoped.
