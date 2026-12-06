@@ -84,19 +84,47 @@ def _cancel_run_transient_ere() -> str:
     return ere
 
 
+def _top_level_alternatives(ere: str) -> list[str]:
+    """Split an ERE on `|` outside any `(...)` group, so `HTTP (5[0-9]{2}|429)` stays one alternative."""
+    parts, depth, start = [], 0, 0
+    for i, ch in enumerate(ere):
+        depth += (ch == "(") - (ch == ")")
+        if ch == "|" and depth == 0:
+            parts.append(ere[start:i])
+            start = i + 1
+    return [*parts, ere[start:]]
+
+
+_TRANSIENT_SAMPLES = (
+    "HTTP 502",
+    "HTTP 429",
+    "API rate limit exceeded",
+    "dial tcp: i/o timeout",
+    "request timed out",
+    "connection reset by peer",
+    "connection refused",
+    "unexpected EOF",
+    "TLS handshake timeout",
+    "Temporary failure in name resolution",
+    "could not resolve host: api.github.com",
+    "error connecting to api.github.com",
+    "dial tcp: lookup api.github.com: no such host",
+    "server misbehaving",
+    "context deadline exceeded",
+)
+
+
 def test_issue_22803_cancel_run_retries_gh_connectivity_errors_as_transient() -> None:
     ere = _cancel_run_transient_ere()
     assert ere
-    for text in (
-        "HTTP 502",
-        "HTTP 429",
-        "error connecting to api.github.com",
-        "dial tcp: lookup api.github.com: no such host",
-        "server misbehaving",
-        "context deadline exceeded",
-        "connection reset by peer",
-        "TLS handshake timeout",
-    ):
+    for text in _TRANSIENT_SAMPLES:
         assert re.search(ere, text), text
     for text in ("HTTP 404: Not Found", "HTTP 403"):
         assert not re.search(ere, text), text
+
+
+def test_issue_22803_every_cancel_run_transient_alternative_has_a_matching_sample() -> None:
+    alternatives = _top_level_alternatives(_cancel_run_transient_ere())
+    assert len(alternatives) >= 12
+    for alt in alternatives:
+        assert any(re.search(alt, text) for text in _TRANSIENT_SAMPLES), f"no sample matches {alt!r}"
