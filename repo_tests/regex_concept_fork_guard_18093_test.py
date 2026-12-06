@@ -74,6 +74,9 @@ class Concept:
         return set(self.canonical) | set(self.allowed)
 
 
+# The canonical's separator since #21891: `[^\w<mark ranges as \UXXXXXXXX>]`, alone or as `(?:_|...)+`.
+_MARK_KEEPING_SEPARATOR = r"^(?:\(\?:_\|)?\[\^\\w(?:\\U[0-9a-f]{8}(?:-\\U[0-9a-f]{8})?)+\](?:\))?\+$"
+
 CONCEPTS = (
     Concept(
         "ansi-escape",
@@ -132,18 +135,35 @@ CONCEPTS = (
     Concept(
         "word-tokenizer",
         # A bare `\\W` / `[\\W_]` run: the separator pattern of "lowercase and split into words".
-        r"^(?:\\W|\[\\W_\])\+$|^\\b\\w\+\\b$",
+        r"^(?:\\W|\[\\W_\])\+$|^\\b\\w\+\\b$|" + _MARK_KEEPING_SEPARATOR,
         # `autobot_shared/text_tokens.py` is the one tokenizer, but since #21891 it builds its
         # pattern with an f-string (marks kept inside the word), so it holds no literal for the
         # recognizer to find; `test_the_word_tokenizer_canonical_is_pinned` pins it instead.
         canonical={},
         allowed={},
-        matches=(r"[\W_]+", r"\W+", r"\b\w+\b"),
+        matches=(
+            r"[\W_]+",
+            r"\W+",
+            r"\b\w+\b",
+            r"(?:_|[^\w\U00000300-\U0000036f])+",
+            r"[^\w\U00000300]+",
+        ),
         # Near neighbours: a different separator class, a positive word class, and the
         # sanitiser shape that the other concept owns.
         # `\b\w+\b|[^\w\s]` is `training/data_loader.Tokenizer` -- a case-preserving code
         # tokenizer that also emits punctuation tokens to build a vocabulary; not word extraction.
-        rejects=(r"\s+", r"\w+", r"[\w_]+", r"[^a-z0-9]+", r"[\W_]", r"[\W_]+x", r"\b\w+\b|[^\w\s]", r"\bword\b"),
+        rejects=(
+            r"\s+",
+            r"\w+",
+            r"[\w_]+",
+            r"[^a-z0-9]+",
+            r"[\W_]",
+            r"[\W_]+x",
+            r"\b\w+\b|[^\w\s]",
+            r"\bword\b",
+            r"[^\w]+",
+            r"[^\w\s]+",
+        ),
     ),
     Concept(
         "char-sanitizer-class",
@@ -350,6 +370,20 @@ def test_the_word_tokenizer_canonical_is_pinned() -> None:
     literals, _ = _regex_literals()
     held = [pat for r, _, pat in literals if r == rel and concept.recognizer.search(pat)]
     assert not held, f"{rel} holds literal tokenizer patterns {held}; list it as canonical instead"
+
+
+@pytest.mark.parametrize("split_underscore", [True, False])
+def test_the_word_tokenizer_recognizer_matches_the_real_canonical_pattern(split_underscore: bool) -> None:
+    """The recognizer must match the pattern `word_token_list` really compiles, not a synthetic one.
+
+    The canonical holds no literal, so `test_each_concept_recognises_its_own_canonical` is
+    vacuous for it; without this a recognizer that stopped matching the real tokenizer passes.
+    """
+    from autobot_shared import text_tokens
+
+    concept = next(c for c in CONCEPTS if c.name == "word-tokenizer")
+    real = text_tokens._pattern(split_underscore).pattern
+    assert concept.recognizer.search(real), f"recognizer no longer matches the real pattern {real[:80]!r}"
 
 
 def test_the_blind_spots_are_recorded() -> None:
