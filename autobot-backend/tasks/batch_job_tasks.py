@@ -169,13 +169,15 @@ def run_batch_job(self, job_id: str) -> dict:
         result = _execute_batch_job(job)
     except Exception as exc:
         logger.error("run_batch_job(%s): failed: %s", job_id, exc, exc_info=True)
-        outcome = _finish_job(redis_client, job, BatchJobStatus.failed, "error", f"Job {job_id} failed: {exc}",
-                              error_message=str(exc))
+        outcome = _finish_job(
+            redis_client, job, BatchJobStatus.failed, "error", f"Job {job_id} failed: {exc}", error_message=str(exc)
+        )
         if outcome is not Transition.APPLIED:
             return _not_applied(outcome)
         return {"status": "failed", "error": str(exc)}
-    outcome = _finish_job(redis_client, job, BatchJobStatus.completed, "info", f"Job {job_id} completed",
-                          progress=100, result=result)
+    outcome = _finish_job(
+        redis_client, job, BatchJobStatus.completed, "info", f"Job {job_id} completed", progress=100, result=result
+    )
     if outcome is not Transition.APPLIED:
         return _not_applied(outcome)
     return {"status": "completed", "result": result}
