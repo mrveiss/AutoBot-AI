@@ -3829,6 +3829,8 @@
         "includePatterns": "Include Patterns",
         "excludePatterns": "Exclude Patterns",
         "commaSeparatedGlob": "Comma-separated glob patterns",
+        "includePatternsHint": "Comma-separated glob patterns. Leave empty to index the default text files; ** means all files.",
+        "excludePatternsHint": "Comma-separated glob patterns. Leave empty to use the default excludes (dependency folders, minified files).",
         "maxFileSize": "Max File Size (MB)",
         "urls": "URLs",
         "oneUrlPerLine": "One URL per line",
