@@ -30,7 +30,6 @@ from autobot_shared.redis_client import get_async_redis_client
 from models.approval import Approval
 from user_management.database import get_async_session_factory
 
-from ..models.budget import LLCAgentBudget
 from ..models.enums import ApprovalStatus
 from .heartbeat_tick import LAST_TICK_KEY
 
@@ -218,9 +217,16 @@ async def _scheduler_tick_age() -> float | None:
         return None
 
 
-# #22824: an agent that is paused, or whose per-agent budget is used up, stops running by design, so its
-# stale heartbeat is expected -- the used-up budget is graded once, via ``budget_exhausted_companies``.
-_OVERDUE_AGENTS_SQL = """
+# #22824: ONE mode-aware "this budget row is used up" predicate over an ``llc_agent_budgets`` row aliased ``b``.
+# Tokens mode with a token limit compares tokens; every other row compares dollars. Both the overdue-agent
+# exclusion and the ``budget_exhausted_companies`` grading below embed this fragment, so they cannot drift apart.
+_BUDGET_EXHAUSTED_PREDICATE = """(CASE WHEN b.budget_mode = 'tokens' AND b.token_limit IS NOT NULL
+                     THEN b.tokens_spent >= b.token_limit
+                     ELSE b.budget_spent >= b.budget_limit END)"""
+
+# An agent that is paused, or whose per-agent budget is used up, stops running by design, so its stale heartbeat
+# is expected -- the used-up budget is graded once, via ``budget_exhausted_companies`` (same predicate).
+_OVERDUE_AGENTS_SQL = f"""
     SELECT
         COUNT(*) FILTER (
             WHERE EXTRACT(EPOCH FROM (NOW() - n.last_heartbeat_at)) > :degraded_threshold
@@ -238,11 +244,20 @@ _OVERDUE_AGENTS_SQL = """
           SELECT 1 FROM llc_agent_budgets b
           WHERE b.agent_id = n.agent_id
             AND b.company_id = CAST(n.company_id AS TEXT)
-            AND CASE WHEN b.budget_mode = 'tokens' AND b.token_limit IS NOT NULL
-                     THEN b.tokens_spent >= b.token_limit
-                     ELSE b.budget_spent >= b.budget_limit END
+            AND {_BUDGET_EXHAUSTED_PREDICATE}
       )
-"""
+"""  # nosec B608 -- only module-level SQL constants are interpolated
+
+_BUDGET_COUNTS_SQL = f"""
+    SELECT
+        COUNT(*) FILTER (
+            WHERE NOT {_BUDGET_EXHAUSTED_PREDICATE}
+              AND b.budget_spent >= b.budget_limit * :warning_ratio
+              AND b.budget_spent < b.budget_limit
+        ) AS warning,
+        COUNT(*) FILTER (WHERE {_BUDGET_EXHAUSTED_PREDICATE}) AS exhausted
+    FROM llc_agent_budgets b
+"""  # nosec B608 -- only module-level SQL constants are interpolated
 
 
 async def _count_overdue_agents() -> tuple[int, int]:
@@ -273,31 +288,15 @@ async def _count_overdue_agents() -> tuple[int, int]:
 async def _budget_counts() -> tuple[int, int]:
     """Return (warning_company_count, exhausted_company_count).
 
-    warning  = ≥80% utilisation (budget_spent / budget_limit ≥ 0.80) but < 100%
-    exhausted = ≥100% utilisation
+    exhausted = the shared mode-aware predicate (dollars, or tokens when a token limit is set)
+    warning  = dollar utilisation >= 80% but < 100%, and not exhausted
     """
     try:
         factory = get_async_session_factory()
         async with factory() as session:
-            result = await session.execute(
-                select(
-                    func.count()
-                    .filter(
-                        LLCAgentBudget.budget_spent >= LLCAgentBudget.budget_limit * _BUDGET_WARNING_RATIO,
-                        LLCAgentBudget.budget_spent < LLCAgentBudget.budget_limit,
-                    )
-                    .label("warning"),
-                    func.count()
-                    .filter(
-                        LLCAgentBudget.budget_spent >= LLCAgentBudget.budget_limit,
-                    )
-                    .label("exhausted"),
-                )
-            )
+            result = await session.execute(text(_BUDGET_COUNTS_SQL).bindparams(warning_ratio=_BUDGET_WARNING_RATIO))
             row = result.fetchone()
-            if row:
-                return int(row[0]), int(row[1])
-            return 0, 0
+            return (int(row[0]), int(row[1])) if row else (0, 0)
     except Exception:
         logger.debug("Could not query budget counts", exc_info=True)
         return 0, 0
