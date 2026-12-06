@@ -281,8 +281,29 @@ def base_line_counts(root: Path, rels: list[str], sha: str | None = None) -> dic
     return counts
 
 
-def growth_over_base(root: Path, ceilings: dict[str, int], sha: str | None = None, *, max_lines: int) -> dict[str, str]:
-    """Files breaking ``lines(F@HEAD) <= max(max_lines, min(ceiling[F], lines(F@base)))``, ``{path: reason}`` (#19673).
+Allowances = dict[str, tuple[int, int, str, str]]  # path -> (max_lines, base_at_approval, reason, approver)
+
+
+def _growth_verdict(rel: str, head: int | None, then: int | None, ceiling: int, limit: int) -> str | None:
+    """Reason file *rel* breaks the growth gate (*limit* = ``max_lines`` or its allowance cap), or None."""
+    if then is None:
+        return "not at the base: a new file is never grandfathered -- split it (renamed? move its entry in the table)"
+    if head is None:
+        return "could not be read at HEAD, so it was never measured"
+    if head > max(limit, min(ceiling, then)):
+        return f"{head} lines at HEAD, over max(limit {limit}, min(ceiling {ceiling}, base {then}))"
+    return None
+
+
+def growth_over_base(
+    root: Path,
+    ceilings: dict[str, int],
+    sha: str | None = None,
+    allowances: Allowances | None = None,
+    *,
+    max_lines: int,
+) -> dict[str, str]:
+    """Files breaking ``lines(F@HEAD) <= max(max_lines, min(ceiling[F], lines(F@base)), allowance[F])`` (#19673).
 
     The committed ceiling is a down-only upper bound; the base blob is the tight gate, so a PR that
     shrinks a grandfathered file needs no edit to the shared table. A file the base did not have is
@@ -290,23 +311,27 @@ def growth_over_base(root: Path, ceilings: dict[str, int], sha: str | None = Non
     not a skip. An entry git no longer tracks (deleted or moved, #22759) is skipped: the bot drops it, and a
     moved file's new path is not in the table, so it is ruled on as an unlisted file.
     *root* is the checkout whose working tree is HEAD. *max_lines* is the calling gate's own
-    ``MAX_LINES``: a file at or under it is compliant whatever stale entry remains (#22748).
+    ``MAX_LINES``: a file at or under it is compliant whatever stale entry remains (#22748). *allowances*
+    (path -> (max_lines, base_at_approval, reason, approver)) is an ABSOLUTE cap for a listed file: the limit
+    is ``max(max_lines, min(ceiling, base), cap)``, so once the base reaches the cap nothing more may grow.
     """
     from tools.lint._file_size_guard import count_lines, untracked_among  # noqa: PLC0415 - keeps this module light
 
-    base = base_line_counts(root, sorted(ceilings), sha)
-    gone = untracked_among(root, sorted(ceilings))  # deleted or moved at HEAD: nothing to bound; the bot drops it
-    found: dict[str, str] = {}
-    for rel, ceiling in sorted(ceilings.items()):
-        head, then = count_lines(root / rel), base[rel]
-        if rel in gone:
-            continue
-        if then is None:
-            found[rel] = (
-                "not at the base: a new file is never grandfathered -- split it (renamed? move its entry in the table)"
-            )
-        elif head is None:
-            found[rel] = "could not be read at HEAD, so it was never measured"
-        elif head > max(max_lines, min(ceiling, then)):
-            found[rel] = f"{head} lines at HEAD, over max(limit {max_lines}, min(ceiling {ceiling}, base {then}))"
-    return found
+    names = sorted(ceilings)
+    base, gone = base_line_counts(root, names, sha), untracked_among(root, names)  # gone: bot drops the entry
+    cap = {rel: max(max_lines, (allowances or {}).get(rel, (0,))[0]) for rel in names}
+    live = [r for r in names if r not in gone]
+    verdicts = {r: _growth_verdict(r, count_lines(root / r), base[r], ceilings[r], cap[r]) for r in live}
+    return {rel: why for rel, why in verdicts.items() if why}
+
+
+def stale_allowances(allowances: Allowances, ceilings: dict[str, int], base_counts: dict[str, int | None]) -> list[str]:
+    """Allowance paths nothing needs any more: ``min(ceiling, lines(F@base)) >= cap`` (single-use).
+
+    Growth is bounded by ``min(ceiling, base)`` (#22760), so a ceiling at or above the cap does not
+    cover the entry while the base is still below the cap: deleting it would fail ``growth_over_base``.
+    Pre-commit's ``FileSizeGuard.verdict`` uses ``max(ceiling, cap)``, so the ceiling must reach the cap
+    too. *base_counts* is :func:`base_line_counts` (``None`` = absent at base, never stale). Advisory.
+    """
+    reach = {rel: min(ceilings.get(rel, 0), base_counts.get(rel) or 0) for rel in allowances}
+    return [rel for rel in sorted(allowances) if reach[rel] >= allowances[rel][0]]

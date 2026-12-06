@@ -65,8 +65,7 @@ python:
   - '.github/workflows/co-located-smoke.yml'
   # #21798: branch_cleanup_unlanded_changes_21798_test.py reads the cleanup workflow it guards.
   - '.github/workflows/branch-cleanup.yml'
-  # Read by repo_tests/size_ceiling_bot_workflow_test.py (#19677)
-  - '.github/workflows/repin-size-ceilings.yml'
+  - '.github/workflows/repin-*.yml'  # #19677 #22803 # retired #22803: '.github/workflows/repin-size-ceilings.yml'
   # #21325: apt_retry_one_mechanism_21325_test.py reads the apt policy and wrapper, and the three workflows it guards.
   - 'docker/apt/*'
   - '.github/workflows/clean-install.yml'
@@ -292,6 +291,7 @@ python:
   - 'scripts/lib/git-root.sh'
   - 'scripts/lib/git-scope.sh'
   - 'scripts/lib/hardcoded-value-rules.sh'
+  - 'scripts/lib/retry.sh'  # #22803: retry_transient_test.py
   # #15473: the same shape one level out. scripts/lint_conventions_test.py runs
   # lint-conventions.sh (34 tests) and scripts/validate_pr_body_test.py asserts
   # the script and the python gate read one shared rule -- and NEITHER file was
@@ -315,6 +315,9 @@ python:
   # is exactly the change that skips the suite guarding it -- the guard would be
   # bypassable by touching the one file it exists to watch.
   - 'sync-frontend.sh'
+  - '**/scripts/**/*locale*'  # #22744: the locale-input declaration + every shell reader (repo_tests guard)
+  # #18225: the guards that read `*.vue` (kit shadows, raw tables, hardcoded colours, v-html) run on a change.
+  - '**/*.vue'
   - '.github/workflows/wiki.yml'
   - '.github/actions/cancel-run-on-cancelled-upstream/action.yml'
   - 'autobot-slm-frontend/scripts/sync-to-admin.sh'
@@ -459,6 +462,9 @@ python:
   # skips `python_filter_covers_its_guards_test.py`'s own coverage check on
   # that citation, in addition to `Secret Detection`'s path-filter gap.
   - 'autobot-slm-frontend/src/locales/**'
+  # #22746: locale_english_copies_test.py globs the main app's locale JSON and holds each locale's
+  # English-copy count to its pruned state; an edit confined to a locale file must run it.
+  - 'autobot-frontend/src/i18n/locales/**'
   # #17528: `knowledge_upload_accept_matches_server_17528_test.py` compares the
   # upload picker's accepted extensions and size limit against
   # `autobot-backend/api/knowledge.py`, reading BOTH sides by concrete literal.
