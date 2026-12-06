@@ -407,6 +407,7 @@ def test_a_system_secret_delete_whose_earlier_copy_survives_is_a_rolled_back_503
     drop = AsyncMock(side_effect=_secrets_mod.VaultClientError("earlier copy stays readable"))
     monkeypatch.setattr(_secrets_mod, "delete_vault_copy", drop)
     db = FakeAsyncSession()
+    _run(_secrets_mod.create_secret(_secrets_mod.SecretCreate(key=_KEY, value="first-value-0123"), db, _ADMIN))
     db.commit = AsyncMock()
     db.rollback = AsyncMock()
 
