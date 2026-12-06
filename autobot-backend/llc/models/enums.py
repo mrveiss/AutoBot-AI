@@ -495,6 +495,21 @@ class ActivityEventType(str, Enum):
     TEMPLATE_PUBLISHED = "template.published"
     TEMPLATE_IMPORTED = "template.imported"
 
+    # Smaller services (#20101): API keys, routines, review gate policies, work products.
+    API_KEY_ISSUED = "api_key.issued"  # pragma: allowlist secret — event-name string, not a credential
+    API_KEY_REVOKED = "api_key.revoked"  # pragma: allowlist secret — event-name string, not a credential
+    ROUTINE_CREATED = "routine.created"
+    ROUTINE_UPDATED = "routine.updated"
+    ROUTINE_ARCHIVED = "routine.archived"
+    ROUTINE_RUN_RECORDED = "routine.run_recorded"
+    REVIEW_GATE_POLICY_CREATED = "review_gate_policy.created"
+    REVIEW_GATE_POLICY_UPDATED = "review_gate_policy.updated"
+    REVIEW_GATE_POLICY_DELETED = "review_gate_policy.deleted"
+    WORK_PRODUCT_CREATED = "work_product.created"
+    BACKLOG_REORDERED = "backlog.reordered"
+    BUDGET_PROVISIONED = "budget.provisioned"
+    BUDGET_LIMIT_UPDATED = "budget.limit_updated"
+
 
 class WorkflowStatus(str, Enum):
     """Lifecycle of a workflow *definition* (#14210).

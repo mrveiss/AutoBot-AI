@@ -20,8 +20,9 @@ from typing import Any, Optional
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..models.enums import RoutineStatus
+from ..models.enums import ActivityEventType, RoutineStatus
 from ..models.routine import LLCRoutine, LLCRoutineRun
+from .actor import audit, resolve_actor
 from .base import LLCServiceBase
 from .secret import SecretNotFound, SecretService
 
@@ -32,6 +33,46 @@ _SECRET_RE = re.compile(r"^secret:(.+)$")
 
 class RoutineService(LLCServiceBase):
     """CRUD + run-recording + env resolution for LLC routines."""
+
+    async def _audit(
+        self,
+        session: AsyncSession,
+        routine: LLCRoutine,
+        event: ActivityEventType,
+        actor_user_id: Optional[str],
+        actor_agent_id: Optional[str],
+        after: dict[str, Any],
+    ) -> None:
+        """Audit a routine change in the caller's transaction (#20101).
+
+        ``after`` never carries ``env``: its values may be plaintext, so only the field names go in.
+        """
+        actor = resolve_actor(actor_agent_id, actor_user_id)
+        await audit(
+            self.activity_log,
+            session,
+            company_id=str(routine.company_id),
+            actor_type=actor.type,
+            actor_id=actor.id,
+            event_type=event,
+            entity_type="llc_routine",
+            entity_id=str(routine.id),
+            after=after,
+            metadata=actor.metadata(),
+        )
+
+    async def _add_and_audit(
+        self, session: AsyncSession, routine: LLCRoutine, actor_user_id: Optional[str], actor_agent_id: Optional[str]
+    ) -> None:
+        """Persist a new routine, then audit its creation in the same transaction."""
+        session.add(routine)
+        await session.flush()
+        after = {
+            "name": routine.name,
+            "cron_schedule": routine.cron_schedule,
+            "produces": getattr(routine.produces, "value", routine.produces),
+        }
+        await self._audit(session, routine, ActivityEventType.ROUTINE_CREATED, actor_user_id, actor_agent_id, after)
 
     # ------------------------------------------------------------------
     # CRUD
@@ -50,6 +91,8 @@ class RoutineService(LLCServiceBase):
         description: Optional[str] = None,
         env: Optional[dict[str, Any]] = None,
         recurring_work_item_id: Optional[uuid.UUID] = None,
+        actor_user_id: Optional[str] = None,
+        actor_agent_id: Optional[str] = None,
     ) -> LLCRoutine:
         routine = LLCRoutine(
             company_id=company_id,
@@ -63,8 +106,7 @@ class RoutineService(LLCServiceBase):
             recurring_work_item_id=recurring_work_item_id,
             status=RoutineStatus.ACTIVE,
         )
-        session.add(routine)
-        await session.flush()
+        await self._add_and_audit(session, routine, actor_user_id, actor_agent_id)
         return routine
 
     async def get(
@@ -94,6 +136,9 @@ class RoutineService(LLCServiceBase):
         self,
         session: AsyncSession,
         routine_id: uuid.UUID,
+        *,
+        actor_user_id: Optional[str] = None,
+        actor_agent_id: Optional[str] = None,
         **kwargs: Any,
     ) -> LLCRoutine:
         routine = await self.get(session, routine_id)
@@ -102,18 +147,25 @@ class RoutineService(LLCServiceBase):
         for key, value in kwargs.items():
             setattr(routine, key, value)
         await session.flush()
+        after = {"changed_fields": sorted(kwargs)}
+        await self._audit(session, routine, ActivityEventType.ROUTINE_UPDATED, actor_user_id, actor_agent_id, after)
         return routine
 
     async def delete(
         self,
         session: AsyncSession,
         routine_id: uuid.UUID,
+        *,
+        actor_user_id: Optional[str] = None,
+        actor_agent_id: Optional[str] = None,
     ) -> None:
         routine = await self.get(session, routine_id)
         if routine is None:
             return
         routine.status = RoutineStatus.ARCHIVED
         await session.flush()
+        after = {"status": RoutineStatus.ARCHIVED.value}
+        await self._audit(session, routine, ActivityEventType.ROUTINE_ARCHIVED, actor_user_id, actor_agent_id, after)
         try:
             from autobot_shared.redis_client import get_async_redis_client
 
@@ -137,7 +189,10 @@ class RoutineService(LLCServiceBase):
         *,
         heartbeat_run_id: Optional[uuid.UUID] = None,
         work_item_id: Optional[uuid.UUID] = None,
+        actor_user_id: Optional[str] = None,
+        actor_agent_id: Optional[str] = None,
     ) -> LLCRoutineRun:
+        """Record a run, audited against its routine (none given: the scheduler's act, the system's)."""
         run = LLCRoutineRun(
             routine_id=routine_id,
             status=status,
@@ -146,6 +201,12 @@ class RoutineService(LLCServiceBase):
         )
         session.add(run)
         await session.flush()
+        routine = await self.get(session, routine_id)
+        if routine is not None:
+            after = {"run_id": str(run.id), "status": status}
+            await self._audit(
+                session, routine, ActivityEventType.ROUTINE_RUN_RECORDED, actor_user_id, actor_agent_id, after
+            )
         return run
 
     async def list_runs(
