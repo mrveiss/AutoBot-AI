@@ -319,9 +319,6 @@
  "autobot-frontend/src/components/chat/ChatBrowser.vue": [
   "e99a4961"
  ],
- "autobot-frontend/src/components/chat/ChatFilePanel.vue": [
-  "605c9515"
- ],
  "autobot-frontend/src/components/chat/ChatInterface.vue": [
   "0486524d",
   "bc15f868"
@@ -468,12 +465,6 @@
  ],
  "autobot-frontend/src/components/knowledge/KnowledgeSystemDocs.vue": [
   "0f22c973"
- ],
- "autobot-frontend/src/components/knowledge/KnowledgeUpload.vue": [
-  "0742c708",
-  "277b9f44",
-  "46a08ca4",
-  "9cb56f41"
  ],
  "autobot-frontend/src/components/knowledge/McpResourceBrowser.vue": [
   "2ba707ec",

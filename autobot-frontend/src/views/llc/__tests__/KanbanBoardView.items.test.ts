@@ -26,8 +26,14 @@ vi.mock('vue-router', () => ({
   useRouter: () => ({ push: vi.fn() }),
 }))
 
+const liveHandlers: Array<(ev: { payload: Record<string, unknown> }) => void> = []
 vi.mock('@/composables/useLiveEvents', () => ({
-  useLiveEvents: () => ({ subscribe: vi.fn(() => vi.fn()) }),
+  useLiveEvents: () => ({
+    subscribe: vi.fn((_channel: string, handler: (ev: { payload: Record<string, unknown> }) => void) => {
+      liveHandlers.push(handler)
+      return vi.fn()
+    }),
+  }),
 }))
 
 import KanbanBoardView from '../KanbanBoardView.vue'
@@ -254,6 +260,37 @@ describe('KanbanBoardView items wiring (GH#13993)', () => {
     await flushPromises()
 
     expect(vm.items.find(i => i.id === 'wi-1')?.column_id).toBe('col-ready')
+  })
+
+  it('keeps the card where a live update placed it in the attempted column, and in a third column after replacement (#21792)', async () => {
+    const wrapper = await mountView()
+    const vm = wrapper.vm as unknown as {
+      items: WorkItemLike[]
+      onDragStart(item: WorkItemLike): void
+      onDrop(col: string): Promise<void>
+      onItemUpdated(updated: { id: string; title: string; type: string; status: string; priority: string }): void
+    }
+    const live = liveHandlers.at(-1) as (ev: { payload: Record<string, unknown> }) => void
+    const rejects: Array<(err?: Error) => void> = []
+    post.mockImplementation(() => new Promise((_, reject) => { rejects.push(reject) }))
+
+    // Another actor committed the SAME column this move attempted: the card equals colId but is the server's.
+    vm.onDragStart(vm.items.find(i => i.id === 'wi-1') as WorkItemLike)
+    const same = vm.onDrop('col-progress')
+    live({ payload: { work_item_id: 'wi-1', column_id: 'col-progress' } })
+    rejects[0](new Error('refused'))
+    await same
+    expect(vm.items.find(i => i.id === 'wi-1')?.column_id).toBe('col-progress')
+
+    // A third column after the card object was replaced.
+    vm.onDragStart(vm.items.find(i => i.id === 'wi-1') as WorkItemLike)
+    const third = vm.onDrop('col-done')
+    vm.onItemUpdated({ id: 'wi-1', title: 'Renamed', type: 'task', status: 'ready', priority: 'medium' })
+    live({ payload: { work_item_id: 'wi-1', column_id: 'col-review' } })
+    rejects[1](new Error('refused'))
+    await third
+    await flushPromises()
+    expect(vm.items.find(i => i.id === 'wi-1')?.column_id).toBe('col-review')
   })
 
   const wipDetail = { detail: { code: 'WIP_LIMIT_EXCEEDED', column: 'Done', wip_limit: 1, current_count: 1 } }

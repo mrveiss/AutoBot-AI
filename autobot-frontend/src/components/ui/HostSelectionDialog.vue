@@ -100,7 +100,10 @@
                 </div>
                 <div class="host-details">
                   <span class="host-connection">
-                    <Icon name="user" size="xs" /> <router-link v-if="!host.username" to="/secrets" class="host-username-missing">{{ t('ui.hostSelection.usernameMissing') }}</router-link><template v-else>{{ host.username }}@{{ host.host }}:{{ host.ssh_port || 22 }}</template>
+                    <Icon name="user" size="xs" /> <router-link v-if="!host.username" to="/secrets"
+                      class="host-username-missing">{{
+                      t('ui.hostSelection.usernameMissing') }}</router-link><template v-else>{{
+                      host.username }}@{{ host.host }}:{{ host.ssh_port || DEFAULT_SSH_PORT }}</template>
                   </span>
                   <span v-if="host.capabilities?.includes('vnc')" class="host-capability">
                     <Icon name="desktop" size="xs" /> VNC
@@ -187,7 +190,9 @@ import { fetchWithAuth } from '@/utils/fetchWithAuth';
 import { createLogger } from '@/utils/debugUtils';
 import Icon, { type IconName } from '@/components/ui/Icon.vue';
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue';
-import { useFocusTrap, useFocusRestore, useInitialFocus, useBodyScrollLock, BaseButton } from '@autobot/ui';
+import {
+  useFocusTrap, useFocusRestore, useInitialFocus, useBodyScrollLock, BaseButton, DEFAULT_SSH_PORT,
+} from '@autobot/ui';
 
 const logger = createLogger('HostSelectionDialog');
 const { t } = useI18n();
@@ -313,7 +318,7 @@ const loadHosts = async () => {
         id: s.id,
         name: s.name,
         host: s.metadata?.host || '',
-        ssh_port: s.metadata?.ssh_port || 22,
+        ssh_port: s.metadata?.ssh_port || DEFAULT_SSH_PORT,
         username: s.metadata?.username || '',
         auth_type: s.metadata?.auth_type || 'password',
         capabilities: s.metadata?.capabilities || [],
@@ -328,7 +333,7 @@ const loadHosts = async () => {
       id: h.id,
       name: h.name,
       host: h.host,
-      ssh_port: h.ssh_port || 22,
+      ssh_port: h.ssh_port || DEFAULT_SSH_PORT,
       username: h.username || '',
       auth_type: h.auth_type || 'password',
       capabilities: h.capabilities || [],
@@ -368,7 +373,6 @@ const loadHosts = async () => {
   }
 };
 
-// Select a host
 const selectHost = (host: InfrastructureHost) => {
   if (!isProcessing.value) {
     selectedHostId.value = host.id;
@@ -393,7 +397,6 @@ const getHostIcon = (host: InfrastructureHost): IconName => {
 
 // Open secrets manager to add new host
 const openSecretsManager = () => {
-  // Navigate to secrets page
   window.location.href = '/secrets';
 };
 
@@ -435,19 +438,16 @@ const handleConfirm = async () => {
   }
 };
 
-// Handle cancel
 const handleCancel = () => {
   emit('cancelled');
   closeDialog();
 };
 
-// Close dialog
 const closeDialog = () => {
   showDialog.value = false;
   emit('close');
 };
 
-// Handle escape key
 const handleEscape = (event: KeyboardEvent) => {
   if (event.key === 'Escape' && showDialog.value && !isProcessing.value) {
     handleCancel();

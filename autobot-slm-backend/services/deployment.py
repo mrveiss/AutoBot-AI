@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.async_compat import retain_until_done
 from autobot_shared.ssot_config import config as ssot_config
+from autobot_shared.ssot_ssh import effective_ssh_port
 from config import settings
 from models.database import Deployment, DeploymentStatus, Node, NodeStatus
 from models.schemas import DeploymentCreate, DeploymentResponse
@@ -231,7 +232,7 @@ class DeploymentService:
             Tuple of (ssh_user, ssh_port, ssh_password)
         """
         ssh_user = node.ssh_user or "autobot"
-        ssh_port = node.ssh_port or 22
+        ssh_port = effective_ssh_port(node.ssh_port)
         ssh_password = None
         # #19483: a key-auth node keeps its stored password until a human removes it, but never logs in with it.
         if node.extra_data and node.auth_method != "key":
@@ -509,7 +510,7 @@ class DeploymentService:
                 node.ip_address,
                 node_id,
                 node.ssh_user or "autobot",
-                node.ssh_port or 22,
+                effective_ssh_port(node.ssh_port),
                 ssh_password=effective_password,
             )
 

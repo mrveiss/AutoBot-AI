@@ -35,7 +35,6 @@ from __future__ import annotations
 import functools
 
 import pytest
-
 from repo_tests.sdk_request_shared import SDK_REQUESTS
 from repo_tests.sdk_request_shared import _bodies as _shared_bodies
 from repo_tests.sdk_request_shared import _template_for
@@ -154,9 +153,9 @@ def test_every_sdk_body_matches_the_media_type_the_route_publishes(body_rows, ro
         if entry is None:
             continue
         (route_media, _declared, _required), template = entry
-        assert media == route_media, (
-            f"{name} sends {media} to {verb} {template}, which FastAPI publishes as {route_media}."
-        )
+        assert (
+            media == route_media
+        ), f"{name} sends {media} to {verb} {template}, which FastAPI publishes as {route_media}."
 
 
 def test_the_search_route_still_declares_the_offset_defaults_publishes(route_request_bodies):
@@ -185,9 +184,9 @@ def test_the_guard_flags_a_body_field_the_route_does_not_declare(route_request_b
     (_media, declared, _required), _template = _oracle_entry(
         "probe", "POST", "/api/knowledge_base/search", frozenset({"query"}), route_request_bodies
     )
-    assert declared and "limit" in declared and "max_results" not in declared, (
-        "FIX THE SWEEP: the search route's declared fields are not what this mutation stands on"
-    )
+    assert (
+        declared and "limit" in declared and "max_results" not in declared
+    ), "FIX THE SWEEP: the search route's declared fields are not what this mutation stands on"
     assert frozenset({"query", "max_results"}) - declared == frozenset({"max_results"})
     assert not frozenset({"query", "limit"}) - declared
 
