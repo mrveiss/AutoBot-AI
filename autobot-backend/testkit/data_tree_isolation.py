@@ -27,6 +27,7 @@ from ``autobot-backend/``, so the relative default lands in a different tree eac
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -121,6 +122,66 @@ def _is_controller(config) -> bool:
     return not hasattr(config, "workerinput")
 
 
+def _list_paths(trees=_DATA_TREES) -> frozenset[str]:
+    """Every path under the watched trees, roots included; names only (a ``scandir`` walk, no ``stat``)."""
+    found: set[str] = set()
+    stack = [str(t) for t in trees if t.is_dir()]
+    while stack:
+        top = stack.pop()
+        found.add(top)
+        try:
+            with os.scandir(top) as entries:
+                for entry in entries:
+                    found.add(entry.path)
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append(entry.path)
+        except OSError:  # removed between listing and scanning
+            continue
+    return frozenset(found)
+
+
+def annotate_findings(findings: list[str], first_seen: dict[str, str]) -> list[str]:
+    """``new: <path>`` becomes ``new: <path> (first seen after <nodeid>)`` when the path was attributed."""
+    out = []
+    for finding in findings:
+        path = finding[len("new: "):] if finding.startswith("new: ") else None
+        out.append(f"{finding} (first seen after {first_seen[path]})" if path in first_seen else finding)
+    return out
+
+
+class _Attribution:
+    """Names the test that first made each new watched path appear (the per-process half of the guard)."""
+
+    def __init__(self, config) -> None:
+        self._config = config
+        self._known = _list_paths()
+        self.first_seen: dict[str, str] = {}
+
+    def _scan(self, label: str) -> None:
+        current = _list_paths()
+        for path in current - self._known:
+            self.first_seen.setdefault(path, label)
+        self._known = current
+
+    def pytest_collection_finish(self, session):
+        self._scan("<collection>")
+
+    @pytest.hookimpl(hookwrapper=True)
+    def pytest_runtest_teardown(self, item, nextitem):
+        yield
+        self._scan(item.nodeid)
+
+    def pytest_sessionfinish(self, session, exitstatus):
+        self._scan("<session end>")
+        if hasattr(self._config, "workeroutput"):
+            self._config.workeroutput["data_tree_first_seen"] = self.first_seen
+
+    def pytest_testnodedown(self, node, error):
+        shipped = getattr(node, "workeroutput", None) or {}
+        for path, label in shipped.get("data_tree_first_seen", {}).items():
+            self.first_seen.setdefault(path, label)
+
+
 def _report(session, findings: list[str]) -> None:
     listing = "\n  ".join(findings[:20])
     sys.stderr.write(f"\ntests changed the repo (isolate the store to tmp_path):\n  {listing}\n")
@@ -128,7 +189,8 @@ def _report(session, findings: list[str]) -> None:
 
 
 def register_data_tree_guard(config) -> None:
-    """Snapshot now and register the finish check (controller only); call from ``pytest_configure``."""
+    """Register the attribution (every process) and the snapshot + finish check (controller only)."""
+    config.pluginmanager.register(_Attribution(config), "data-tree-attribution")
     if _is_controller(config):
         config.stash[_SNAPSHOT_KEY] = capture_state(ignore=pytest_output_paths(config))
         config.pluginmanager.register(_DataTreeGuard(), "data-tree-guard")
@@ -144,7 +206,8 @@ class _DataTreeGuard:
             return
         findings = diff_states(before, capture_state(ignore=pytest_output_paths(session.config)))
         if findings:
-            _report(session, findings)
+            attribution = session.config.pluginmanager.get_plugin("data-tree-attribution")
+            _report(session, annotate_findings(findings, attribution.first_seen if attribution else {}))
 
 
 def _overriding_get(original, overrides: dict):

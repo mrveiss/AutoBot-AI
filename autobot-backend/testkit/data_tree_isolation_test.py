@@ -225,17 +225,48 @@ def test_finish_fails_loudly_without_a_start_snapshot(monkeypatch, capsys):
     assert "no start-of-session snapshot" in capsys.readouterr().err
 
 
-def test_register_skips_workers_and_registers_on_the_controller(monkeypatch):
+def test_register_gives_workers_only_the_attribution_and_the_controller_both(monkeypatch):
     monkeypatch.setattr(dti, "capture_state", lambda *a, **k: _CLEAN)
     plugins = {}
     pm = SimpleNamespace(register=lambda plugin, name: plugins.__setitem__(name, plugin))
     worker = _fake_config(pytest.Stash(), workerinput={}, pluginmanager=pm)
     dti.register_data_tree_guard(worker)
-    assert plugins == {}
+    assert list(plugins) == ["data-tree-attribution"]
     controller = _fake_config(pytest.Stash(), pluginmanager=pm)
     dti.register_data_tree_guard(controller)
     assert controller.stash[dti._SNAPSHOT_KEY] == _CLEAN
     assert isinstance(plugins["data-tree-guard"], dti._DataTreeGuard)
+
+
+def _attribution(monkeypatch, listings, workeroutput=None):
+    """An attribution whose successive tree listings are ``listings`` (the first is the start of session)."""
+    queue = iter(listings)
+    monkeypatch.setattr(dti, "_list_paths", lambda *a, **k: frozenset(next(queue)))
+    config = SimpleNamespace(**({"workeroutput": workeroutput} if workeroutput is not None else {}))
+    return dti._Attribution(config)
+
+
+def test_attribution_names_the_first_test_after_which_a_path_appeared(monkeypatch):
+    attr = _attribution(monkeypatch, [{"/d"}, {"/d"}, {"/d", "/d/a.db"}, {"/d", "/d/a.db", "/d/b"}])
+    attr._scan("t::one")
+    attr._scan("t::two")
+    attr._scan("t::three")
+    assert attr.first_seen == {"/d/a.db": "t::two", "/d/b": "t::three"}
+
+
+def test_annotate_findings_only_decorates_attributed_new_paths():
+    out = dti.annotate_findings(["new: /d/a.db", "new: /d/x", "changed: /d/a.db"], {"/d/a.db": "t::two"})
+    assert out == ["new: /d/a.db (first seen after t::two)", "new: /d/x", "changed: /d/a.db"]
+
+
+def test_a_worker_ships_its_map_and_the_controller_merges_it(monkeypatch):
+    out: dict = {}
+    worker = _attribution(monkeypatch, [set(), {"/d/a"}], workeroutput=out)
+    worker.pytest_sessionfinish(None, 0)
+    assert out["data_tree_first_seen"] == {"/d/a": "<session end>"}
+    controller = _attribution(monkeypatch, [set()])
+    controller.pytest_testnodedown(SimpleNamespace(workeroutput=out), None)
+    assert controller.first_seen == {"/d/a": "<session end>"}
 
 
 _INNER_CONFTEST = """
