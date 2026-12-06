@@ -7,7 +7,9 @@
 from __future__ import annotations
 
 import asyncio
+import importlib
 import json
+import sys
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -20,6 +22,7 @@ from api import code_intelligence_analysis as mod
 from api import code_intelligence_analysis_store as store
 from auth_middleware import check_admin_permission
 from testkit.fake_redis_pipeline import FakeAsyncPipeline
+from tests.conftest import load_real_auth_middleware
 
 
 class _FakeRedis:
@@ -371,17 +374,18 @@ def test_compare_of_a_file_with_itself_is_a_422(client):
     assert client.post("/code-intelligence/compare", json=body).status_code == 422
 
 
-def test_an_unauthenticated_request_is_refused_without_the_admin_override(fake):
-    app = FastAPI()
-    app.include_router(mod.router, prefix="/code-intelligence")
+def test_an_unauthenticated_request_is_refused_without_the_admin_override(monkeypatch):
+    real = load_real_auth_middleware()  # the suite stubs auth_middleware; the gate under test is the real one
+    monkeypatch.setitem(sys.modules, "auth_middleware", real)
+    monkeypatch.delitem(sys.modules, "api.code_intelligence_analysis", raising=False)
+    route = importlib.import_module("api.code_intelligence_analysis")
     anonymous = AsyncMock(return_value=None)
-    with (
-        patch("auth_middleware.admit_opted_in_service", anonymous),
-        patch("auth_middleware.resolve_human_user", anonymous),
-        patch("auth_middleware.warn_if_key_without_session"),
-    ):
-        response = TestClient(app).get("/code-intelligence/history")
-    assert response.status_code in (401, 403)
+    monkeypatch.setattr(real, "admit_opted_in_service", anonymous)
+    monkeypatch.setattr(real, "resolve_human_user", anonymous)
+    monkeypatch.setattr(real, "warn_if_key_without_session", lambda _request: None)
+    app = FastAPI()
+    app.include_router(route.router, prefix="/code-intelligence")
+    assert TestClient(app).get("/code-intelligence/history").status_code in (401, 403)
 
 
 async def _asave(analysis_id, **kwargs):
@@ -526,6 +530,7 @@ def test_a_redis_command_failing_on_connection_or_timeout_answers_503(client, fa
     async def _boom(*_a, **_k):
         raise raised("lost")
 
+    _save("x")  # history reads records only for indexed ids, so one must exist for mget to be reached
     with patch.object(fake, "get", _boom), patch.object(fake, "mget", _boom):
         assert client.get("/code-intelligence/analysis/x").status_code == 503
         assert client.get("/code-intelligence/history").status_code == 503
