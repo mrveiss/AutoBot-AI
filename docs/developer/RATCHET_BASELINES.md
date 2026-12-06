@@ -659,8 +659,19 @@ folder cannot read as a clean 0.
   - The slack and floor-window checks fail only under `AUTOBOT_REACH_AUDIT` (trains, a push to main, a merge group); on an
     ordinary PR they only warn. A real loss below the floor fails everywhere.
   - Once a floor drifts into its band, later merge-group and train runs stay red until the re-pin PR lands.
-  - An equality pin (`growth=0`) cannot be re-pinned mid-window by the script. The re-pin workflow's failing last step,
-    with an `::error::` line naming the floor, is the signal that it needs a hand re-pin.
+  - An equality pin (`growth=0`, no skips) cannot be re-pinned mid-window by the script. The re-pin workflow's failing
+    last step, with an `::error::` line naming the floor, is the signal that it needs a hand re-pin: set the pinned
+    number to the live population and name in its comment the file that grew it (`env-alias-census` went 459 to 460
+    when `ssot_ssh.py` added `AUTOBOT_SSH_PORT`, #22391).
+  - **A floor named by a constant (#22806).** `declare(..., floor=NAME)` is the documented form when asserts reuse the
+    number. The script resolves `NAME` to its single module-level integer assignment and edits that line: a re-pin
+    rewrites the constant's value (its `# mid-window:` comment is refreshed as for a literal); an unpin removes the
+    `floor=NAME` line, and the constant with its `#:` comment when nothing else reads it (another reference in the
+    file, or another file that imports the module and names it, keeps it). Anything it cannot resolve to one integer
+    (a name bound twice or to a computation, shared as the floor of several declarations, `module.NAME` from another
+    module, a comprehension variable) prints `NOTE` and is left alone.
+  - **What fails the job (#22806).** Only a `STALE <name>: <reason>` line, printed for each floor still stale after the
+    re-pin. `SKIP` and `NOTE` lines are informational, so a green run's notes no longer read as errors.
 - **Re-pinning the floor:** `python scripts/repin_reach_floors.py` after the tree grows or shrinks
   past the window.
 - **A floor computed from the base (#19676):** a `declare()` without `floor=` gets
