@@ -27,7 +27,7 @@ const page = (n: number, total: number) => ({
 })
 
 describe('useTechnicalDebtData ROI paging (#12741)', () => {
-  beforeEach(() => mockFetch.mockReset())
+  beforeEach(() => { mockFetch.mockReset() })
 
   it('requests the given limit and exposes total_available', async () => {
     mockFetch.mockResolvedValueOnce(page(10, 240))
