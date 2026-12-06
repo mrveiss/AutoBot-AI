@@ -371,7 +371,7 @@ def probe_pid(pid: int) -> AdapterRunStatus:
 def _warn_identity_mismatch(log_name: str, run_id: str, pid: int, expected: float, actual: float | None) -> None:
     """Log the ONE warning for a run whose PID now carries a different identity stamp (#21069)."""
     _logger.warning(
-        "%s: run_id %s settled FAILED: PID %d identity mismatch (expected=%r actual=%r); not signalling it",
+        "%s: run_id %s: PID %d identity mismatch (expected=%r actual=%r); not signalling it",
         log_name,
         run_id,
         pid,

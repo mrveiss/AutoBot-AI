@@ -405,17 +405,20 @@ class ClaudeCodeAdapter(SubprocessLifecycleAdapter):
         so the standard exponential-backoff path applies (GH#8204).
         """
         base = await super()._status(agent_config, run_id)
-        if is_identity_mismatch(base):
+        mismatch = is_identity_mismatch(base)
+        if mismatch:
             base = self._settle_identity_mismatch(agent_config, run_id, base)
 
-        if base.status != LLCRunStatus.COMPLETED:
+        # A mismatch failure (no result event) still goes through the rate-limit and
+        # invalid-session handling below; any other non-COMPLETED status ends here.
+        if base.status != LLCRunStatus.COMPLETED and not mismatch:
             return base
 
         output_dir = agent_config.get("adapter_config", {}).get("output_dir", _DEFAULT_OUTPUT_DIR)
         state = self._load_state(self._state_path(output_dir, run_id), output_dir)
         output_file: Optional[str] = state.get("output_file") if state else None
         if not output_file:
-            return base
+            return self._log_mismatch_failure(run_id, base, mismatch)
 
         tail = read_output_tail(output_file)
         result_event, event_text = resolve_result_event(output_file, tail)
@@ -481,6 +484,13 @@ class ClaudeCodeAdapter(SubprocessLifecycleAdapter):
             reason = TURN_LIMIT_REASON if is_turn_limit_result(result_event) else ERROR_RESULT_REASON
             return self._failed_status(run_id, reason, result_event)
 
+        return self._log_mismatch_failure(run_id, base, mismatch)
+
+    @staticmethod
+    def _log_mismatch_failure(run_id: str, base: AdapterRunStatus, mismatch: bool) -> AdapterRunStatus:
+        """Log the identity-mismatch FAILED only once no result or recovery changed it (#21069)."""
+        if mismatch and base.status == LLCRunStatus.FAILED:
+            logger.error("ClaudeCodeAdapter: run %s failed: %s", run_id, base.error)
         return base
 
     def _settle_identity_mismatch(self, agent_config: dict, run_id: str, failed: AdapterRunStatus) -> AdapterRunStatus:
@@ -496,7 +506,6 @@ class ClaudeCodeAdapter(SubprocessLifecycleAdapter):
             result_event, _ = resolve_result_event(output_file, read_output_tail(output_file))
             if result_event is not None:
                 return AdapterRunStatus(status=LLCRunStatus.COMPLETED)
-        logger.error("ClaudeCodeAdapter: run %s failed: %s", run_id, failed.error)
         return failed
 
     @staticmethod

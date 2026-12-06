@@ -93,7 +93,7 @@ def test_init_line_longer_than_any_fixed_head_still_reads_billing(tmp_path) -> N
     assert run_billing(str(path)) == BILLING_SUBSCRIPTION
 
 
-async def _status_reused_pid(tmp_path, events: list[dict], adapter):
+async def _status_reused_pid(tmp_path, events: list[dict], adapter, stderr: str | None = None, redis=None):
     """Poll a run whose pid is alive but now belongs to another process (#21069)."""
     run_id = "4003/session-21069"
     output_file = _output_path(str(tmp_path), "agent-reuse", run_id)
@@ -101,14 +101,21 @@ async def _status_reused_pid(tmp_path, events: list[dict], adapter):
         fh.write("".join(json.dumps(e) + "\n" for e in events))
     state = {"pid": 4003, "session_id": "s", "agent_id": "agent-reuse", "output_file": output_file}
     state.update(started_at=time.time(), timeout_seconds=3600, create_time=100.0)
+    if stderr is not None:
+        state["stderr_file"] = str(tmp_path / "err.log")
+        with open(state["stderr_file"], "w", encoding="utf-8") as err_fh:
+            err_fh.write(stderr)
     with open(_state_path(str(tmp_path), run_id), "w", encoding="utf-8") as fh:
         json.dump(state, fh)
     cfg = {"agent_id": "agent-reuse", "adapter_config": {"output_dir": str(tmp_path)}}
     with (
+        scoped_os_kill(4003, side_effect=ProcessLookupError()) as kill,
         patch("llc.adapters.subprocess_support._start_stamp", return_value=200.0),
-        patch("llc.adapters.claude_code_adapter.get_async_redis_client", new_callable=AsyncMock, return_value=None),
+        patch("llc.adapters.claude_code_adapter.get_async_redis_client", new_callable=AsyncMock, return_value=redis),
     ):
-        return await adapter.status(cfg, run_id)
+        result = await adapter.status(cfg, run_id)
+    kill.assert_not_called()  # the reused pid is never signalled
+    return result
 
 
 @pytest.mark.asyncio
@@ -135,3 +142,21 @@ async def test_reused_pid_with_error_result_is_failed_by_the_normal_parse(tmp_pa
     result = await _status_reused_pid(tmp_path, [_init("none"), _TURN_LIMIT], ClaudeCodeAdapter())
     assert result.status == LLCRunStatus.FAILED
     assert result.error != IDENTITY_MISMATCH_REASON
+
+
+@pytest.mark.asyncio
+async def test_reused_pid_with_rate_limit_event_and_no_result_is_rate_limited(tmp_path) -> None:
+    """#21069: a recorded rate_limit_error without a result still reaches the backoff path."""
+    events = [_init("none"), {"type": "error", "error": {"type": "rate_limit_error"}}]
+    result = await _status_reused_pid(tmp_path, events, ClaudeCodeAdapter())
+    assert result.status == LLCRunStatus.RATE_LIMITED
+
+
+@pytest.mark.asyncio
+async def test_reused_pid_with_invalid_session_stderr_clears_session_and_stays_failed(tmp_path) -> None:
+    """#21069: the unresumable-session cleanup runs on the mismatch path; the run still ends FAILED."""
+    redis = AsyncMock()
+    stderr = "No conversation found with session ID: abc"
+    result = await _status_reused_pid(tmp_path, [_init("none")], ClaudeCodeAdapter(), stderr=stderr, redis=redis)
+    redis.delete.assert_awaited_once()
+    assert (result.status, result.error) == (LLCRunStatus.FAILED, IDENTITY_MISMATCH_REASON)
