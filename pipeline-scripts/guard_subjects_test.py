@@ -196,6 +196,16 @@ class TestDeclarationAcceptance:
         assert gs.script_closure(repo, [source]) == {}
         assert gs.declaration_problems(repo, source) == []
 
+    def test_a_repo_root_named_with_percent_escape_still_follows_files_22805(self, tmp_path):
+        repo = tmp_path / "a%41b"
+        gen = repo / "autobot-infrastructure" / "shared" / "scripts" / "gen_x.py"
+        gen.parent.mkdir(parents=True)
+        gen.write_text('SCHEMA = "autobot-backend/api/schema.py"\n', encoding="utf-8")
+        head = 'SUBJECTS = ("frontend",)\nA = "autobot-frontend/src"\n'
+        source = _write(repo, "m_test.py", head + 'G = load(root / "gen_x.py")\n')
+        assert gs.script_closure(repo, [source]) != {}
+        assert any("backend" in p and "does not declare" in p for p in gs.declaration_problems(repo, source))
+
     def test_an_undeclared_module_has_no_problems(self, tmp_path):
         source = _write(tmp_path, "g_test.py", "list(R.rglob('*'))\n")
         assert gs.declaration_problems(tmp_path, source) == []

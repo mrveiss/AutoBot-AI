@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import ast
 import fnmatch
+import os
 import re
 import sys
 from pathlib import Path, PurePosixPath
@@ -309,17 +310,30 @@ def _module_files(dotted: str) -> list[str]:
     return [f"{b}/{f}" if b else f for b in bases for f in (f"{stem}.py", f"{stem}/__init__.py")]
 
 
+#: A root that exists only as a name: ``validate_path`` decodes and normalises ``rel`` against it, never against
+#: the real checkout, whose own ``%XX`` or confusable characters it would otherwise rewrite (#22805).
+_NAME_ONLY_ROOT = "/guard-subjects-name-only-root"
+
+
 def _confined(root: Path, rel: str) -> str | None:
     """The repo-relative path of ``rel`` when it is an existing file inside ``root``, else ``None`` (#22805).
 
-    ``validate_path`` is the one path-confinement check: an absolute literal, ``..`` or a symlink out of the
-    tree resolves outside ``root`` and raises, and the file read is the one it resolved.
+    Only ``rel`` goes through ``validate_path`` (decoded, ``..`` and absolute literals dropped), against a
+    name-only root, so the checkout root is never decoded. The validated part is then joined onto the real
+    root and resolved again: a symlink out of the tree, or a missing file, is dropped there.
     """
+    if rel.startswith("/"):
+        return None
     try:
-        resolved = validate_path(str(root / rel), [str(root)], must_exist=True)
+        inside = validate_path(f"{_NAME_ONLY_ROOT}/{rel}", [_NAME_ONLY_ROOT])
     except ValueError:
         return None
-    return resolved.relative_to(Path(root).resolve()).as_posix() if resolved.is_file() else None
+    clean = inside.relative_to(os.path.realpath(_NAME_ONLY_ROOT))
+    real_root = Path(root).resolve()
+    target = (real_root / clean).resolve()
+    if not target.is_file() or not target.is_relative_to(real_root):
+        return None
+    return target.relative_to(real_root).as_posix()
 
 
 def _literal_files(literal: str) -> list[str]:
