@@ -39,6 +39,7 @@ served directory takes the site down, and a failed build behind an ungated
 publish leaves it down (#15430, #15462, #15557, #15610).
 """
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Tuple
@@ -72,6 +73,104 @@ IMPLEMENTATIONS: Dict[str, Path] = {
 #: Bound to implementations *discovered*, never to clauses violated -- a floor
 #: that tracked findings would relax itself as the code improved (#15762).
 MIN_IMPLEMENTATIONS = 3
+
+_SED_ESCAPE = re.escape(r"sed 's/[][\.*^$+?(){}|]/\\&/g'")
+
+#: Every safety condition on removing the legacy dist/ (#15648), one clause each, so deleting any single
+#: one from any mirror fails by name. The Python mirror also has behavioural tests; the shell and Ansible
+#: mirrors have only these. `test_each_legacy_dist_clause_detects_its_removal` plants the removal.
+LEGACY_DIST_CLAUSES: Tuple[Clause, ...] = (
+    Clause(
+        name="legacy dist: current and previous are both symlinks",
+        why="a real current/previous directory is a layout this helper has not migrated; dist may be live.",
+        patterns={
+            "ansible": r"\[ -L current \] && \[ -L previous \]",
+            "shell": r"\[\[ -L current && -L previous",
+            "python": r"current\.is_symlink\(\) or not previous\.is_symlink\(\):\s*\n\s*return False",
+        },
+    ),
+    Clause(
+        name="legacy dist: dist is a real directory, not a symlink",
+        why="rm -rf on a symlinked dist would act on whatever it points at.",
+        patterns={
+            "ansible": r"&& \[ -d dist \] && \[ ! -L dist \]",
+            "shell": r"&& -d dist && ! -L dist \]\]",
+            "python": r"legacy\.is_dir\(\) or legacy\.is_symlink\(\):\s*\n\s*return False",
+        },
+    ),
+    Clause(
+        name="legacy dist: neither current nor previous resolves to or inside dist",
+        why="a link resolving into dist/ means dist/ is still served or still the rollback target.",
+        patterns={
+            "ansible": r'for link in current previous; do\s*\n\s*case "\$\(realpath "\$link"\)/" in '
+            r'"\$\{real_dist\}/"\*\) exit 0 ;; esac',
+            "shell": r'case "\$\{real_current\}/" in "\$\{real_dist\}/"\*\) return 1 ;; esac\s*\n\s*'
+            r'case "\$\{real_previous\}/" in "\$\{real_dist\}/"\*\) return 1 ;; esac',
+            "python": r"for link in \(current, previous\):\s*\n\s*target = link\.resolve\(\)\s*\n\s*"
+            r"if target == real_legacy or real_legacy in target\.parents:\s*\n\s*return False",
+        },
+    ),
+    Clause(
+        name="legacy dist: current serves a non-empty index.html",
+        why="removing dist/ while current does not serve a working bundle leaves nothing to fall back on.",
+        patterns={
+            "ansible": r"\[ -s current/index\.html \] \|\| exit 0",
+            "shell": r"\[\[ -s current/index\.html \]\] \|\| return 1",
+            "python": r'if not _is_nonempty_file\(current / "index\.html"\):\s*\n\s*return False',
+        },
+    ),
+    Clause(
+        name="legacy dist: the unit directory must exist",
+        why="a mistyped unit dir reads as 'no unit names dist', which would let the removal through.",
+        patterns={
+            "ansible": r'\[ -d "\$\{unit_dir\}" \] \|\| exit 0',
+            "shell": r'\[\[ -d "\$\{unit_dir\}" \]\] \|\| return 1',
+            "python": r"if not _UNIT_DIR\.is_dir\(\):\s*\n\s*return True",
+        },
+    ),
+    Clause(
+        name="legacy dist: the unit grep refuses unless it found nothing",
+        why="grep exit 2 (unreadable unit) must refuse like exit 0 (a match); only exit 1 proves absence.",
+        patterns={
+            "ansible": r'\|\| grep_rc=\$\?\s*\n\s*\[ "\$\{grep_rc\}" -eq 1 \] \|\| exit 0\s*\n\s*fi\s*\n\s*nginx_dump',
+            "shell": r'"\$\{unit_dir\}"/\*\.service \|\| grep_rc=\$\?\s*\n\s*'
+            r'\[\[ "\$\{grep_rc\}" -eq 1 \]\] \|\| return 1',
+            "python": r'errors="replace"\)\s*\n\s*except OSError:\s*\n\s*return True\s*\n\s*'
+            r"if any\(needle in text for needle in needles\):\s*\n\s*return True",
+        },
+    ),
+    Clause(
+        name="legacy dist: the nginx reference match ends at a name boundary",
+        why="without the boundary dist-<id> and dist.previous would match and block the removal forever.",
+        patterns={
+            "ansible": r"\(\$\{pattern\}\)\(\[\^A-Za-z0-9_\.-\]\|\\\$\)",
+            "shell": r"\(\$\{pattern\}\)\(\[\^A-Za-z0-9_\.-\]\|\\\$\)",
+            "python": r"\(\?!\[A-Za-z0-9_\.\\\\-\]\)",
+        },
+    ),
+    Clause(
+        name="legacy dist: the root path is regex-escaped into the nginx pattern",
+        why="an unescaped root path makes '.' and '+' wildcards, so the match drifts from the real path.",
+        patterns={
+            "ansible": _SED_ESCAPE,
+            "shell": _SED_ESCAPE,
+            "python": r're\.escape\(f"\{p\}/\{_LEGACY_DIR\}"\)',
+        },
+    ),
+    Clause(
+        name="legacy dist: a failed removal only warns",
+        why="the publish has already flipped; failing here would report a good publish as failed.",
+        patterns={
+            "ansible": r'if rm -rf -- dist; then\s*\n\s*echo "REMOVED dist"\s*\n\s*else\s*\n\s*'
+            r'echo "WARNING: could not remove legacy dist"\s*\n\s*fi\s*\n'
+            r"(?:\s*(?:become|become_user|register|changed_when):[^\n]*\n)+\s*failed_when: false",
+            "shell": r'if rm -rf -- dist; then\s*\n\s*echo "Removed legacy dist \(#15648\)"\s*\n\s*else\s*\n\s*'
+            r'echo "WARNING: could not remove legacy dist" >&2',
+            "python": r"except OSError as exc:\s*\n\s*logger\.warning\("
+            r'"SLM self-sync: could not remove legacy %s: %s", _LEGACY_DIR, exc\)',
+        },
+    ),
+)
 
 CLAUSES: Tuple[Clause, ...] = (
     Clause(
@@ -178,4 +277,5 @@ CLAUSES: Tuple[Clause, ...] = (
             "python": r"not _nginx_serves_legacy_dist\(root\)",
         },
     ),
+    *LEGACY_DIST_CLAUSES,
 )

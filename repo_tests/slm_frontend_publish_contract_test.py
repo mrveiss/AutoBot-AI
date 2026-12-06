@@ -18,6 +18,7 @@ import pytest
 from repo_tests.slm_frontend_publish_contract import (
     CLAUSES,
     IMPLEMENTATIONS,
+    LEGACY_DIST_CLAUSES,
     MIN_IMPLEMENTATIONS,
     REPO_ROOT,
 )
@@ -375,3 +376,24 @@ def test_the_slm_publish_check_catches_a_flipped_call_site():
     wrong = _slm_sites_with_wrong_script(other_sites + [flipped])
 
     assert wrong == [flipped], f"flipping an SLM site's build_script to 'build' was not caught: {wrong}"
+
+
+_LEGACY_CASES = [(clause, impl) for clause in LEGACY_DIST_CLAUSES for impl in IMPLEMENTATIONS]
+
+
+@pytest.mark.parametrize("clause,impl", _LEGACY_CASES, ids=lambda v: v if isinstance(v, str) else v.name)
+def test_each_legacy_dist_clause_detects_its_removal(clause, impl) -> None:
+    """Planted negative (#15648): delete the condition from one mirror and that clause names it.
+
+    The clause must match the real source (else the deletion is a no-op and this proves nothing), and
+    after the match is cut out, `clause_violations` must report exactly this clause failing for exactly
+    this mirror -- not another clause, and not another mirror.
+    """
+    sources = _sources()
+    assert re.search(clause.patterns[impl], sources[impl]), f"{clause.name!r} does not match the real {impl} source"
+
+    planted = dict(sources)
+    planted[impl] = re.sub(clause.patterns[impl], "", sources[impl])
+
+    reported = [(name, failing) for name, _why, failing in clause_violations(planted) if name == clause.name]
+    assert reported == [(clause.name, [impl])], f"removing {clause.name!r} from {impl} was not caught: {reported}"
