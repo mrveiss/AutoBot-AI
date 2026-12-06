@@ -388,6 +388,14 @@ already-findings file produces no diff.
    > tmp && mv tmp .secrets.baseline`, then commit. Re-run this every time
    after step 1, since step 1 re-adds the field to every entry, not only the
    new ones.
+   Then run `python3 pipeline-scripts/normalize_secrets_baseline.py` (#22758):
+   detect-secrets stamps every rewrite with `generated_at`, so two PRs that each
+   touch the baseline conflict on that one line even when their entries do not
+   overlap. The script removes the stamp and keeps files and entries sorted (by
+   hashed secret, then type), so a rewrite produces a minimal diff. The same
+   script runs as the `normalize-secrets-baseline` pre-commit hook right after
+   `detect-secrets`, and `repo_tests/secrets_baseline_is_normalized_22758_test.py`
+   fails when the stamp is back or the entries are unsorted.
 
 **Traced, not run — what happens if `audit` is run directly on the committed,
 already-stripped baseline, with no prior scan.** Every entry in the committed
@@ -587,6 +595,31 @@ requires `now <= base`; it keeps no recorded number at all.
   keeps line endings. An entry whose file was deleted or moved is informational only (#22759): the
   base gate skips it and the bot drops it on its next run.
 - **Fail closed:** an unreadable base raises `BaseUnavailable`; it never reads as "nothing grew".
+
+## One-time growth allowances for the size ratchets (#22391)
+
+A grandfathered file may not grow (the section above). The one exception is a reasoned,
+owner-approved allowance in `GROWTH_ALLOWANCE`, in `scripts/python_file_size_known_large.py` beside
+`KNOWN_LARGE`: `path: (max_lines, base_at_approval, reason, approver)`. It exists for a change with no new logic,
+such as one canonical import line that consolidates a second home into the SSOT.
+
+- **Shape:** `path: (max_lines, base_at_approval, reason, approver)`. `max_lines` is an ABSOLUTE cap
+  (`base_at_approval` plus the approved 1 or 2 lines), never a delta, so an entry cannot license growth
+  twice: after the growth lands the base equals `max_lines` and a further line fails.
+- **Effect:** the file's limit becomes `max(min(ceiling, lines(F@base)), max_lines)`
+  (`_ratchet_base.growth_over_base(..., allowances=...)`), and the pre-commit and `--audit-ceilings`
+  verdict reads `max(ceiling, max_lines)`. Only listed files are lifted; an unlisted file still fails on +1.
+  `KNOWN_LARGE` ceilings are never raised, so `test_no_ceiling_may_exceed_its_baseline` is unaffected.
+- **Approval:** an entry needs the owner's approval, named and dated in the entry. An agent never
+  adds one on its own.
+- **Removal:** an entry may be deleted only when `min(KNOWN_LARGE[F], lines(F@base)) >= cap` (growth is
+  bounded by `min(ceiling, base)`, so a ceiling at the cap does not cover it while the base is below;
+  `_ratchet_base.stale_allowances(allowances, ceilings, base_counts)` lists these) or when the file has
+  been split below its ceiling. Pre-commit reads `max(ceiling, cap)`, so the ceiling must reach the cap
+  too, and a ceiling is never raised. The check is advisory: failing on it would turn main red on every
+  push after the growth lands.
+- **Shrink then regrow:** a file that later shrinks may regrow up to `max_lines`, never past it; that
+  is bounded at the approved +1 or +2 over `base_at_approval`.
 
 ## Local date and time formatters (#19905)
 
