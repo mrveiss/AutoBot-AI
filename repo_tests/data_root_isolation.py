@@ -18,6 +18,7 @@ never sets any of it.
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import os
 import shutil
@@ -145,6 +146,35 @@ def _restore_ssot_session() -> None:
         vars(PATH)["DATA_DIR"] = saved[2]
 
 
+def _pin_rebuilt_config(root: Path) -> None:
+    """Make an ``AutoBotConfig`` built later with ``AUTOBOT_DATA_DIR`` absent from the environment keep ``root``.
+
+    A test that runs under ``patch.dict(os.environ, {}, clear=True)`` or clears ``get_config``'s cache lets the next
+    lazily built config read the repo default ``data`` (``auth_middleware._jwt_key_file`` then writes the JWT key
+    under ``<repo>/data``). A build that sees the variable already honours it, so only the absent case is pinned.
+    """
+    from autobot_shared.ssot_config import AutoBotConfig
+
+    original = AutoBotConfig.__init__
+    _SESSION_STATE["ctor"] = original
+
+    @functools.wraps(original)
+    def _init(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        if _ENV not in os.environ:
+            self.path.data_dir = str(root)
+
+    AutoBotConfig.__init__ = _init
+
+
+def _unpin_rebuilt_config() -> None:
+    original = _SESSION_STATE.pop("ctor", None)
+    if original is not None:
+        from autobot_shared.ssot_config import AutoBotConfig
+
+        AutoBotConfig.__init__ = original
+
+
 def pytest_configure(config) -> None:
     """Point the data root of collection-time, session-scoped and child-process writers at a session tmp dir."""
     from autobot_shared import runtime_data_paths
@@ -156,6 +186,7 @@ def pytest_configure(config) -> None:
     runtime_data_paths.REDIRECT = root / "data"
     if _SSOT_AVAILABLE:
         _redirect_ssot_session(root)
+        _pin_rebuilt_config(root)
 
 
 def pytest_unconfigure(config) -> None:
@@ -164,6 +195,7 @@ def pytest_unconfigure(config) -> None:
 
     if "root" not in _SESSION_STATE:
         return
+    _unpin_rebuilt_config()
     _restore_ssot_session()
     old = _SESSION_STATE.pop("env")
     if old is None:
