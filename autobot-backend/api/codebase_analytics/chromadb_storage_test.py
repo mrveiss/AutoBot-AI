@@ -22,6 +22,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
+from autobot_shared.testfile_names import is_test_filename
 
 from api.codebase_analytics.chromadb_storage import (
     _delete_source_documents,
@@ -246,7 +247,7 @@ class TestEveryPreparerRoutesSourceIdThroughRequireSourceId:
     def test_derived_preparers_all_call_require_source_id(self):
         found, unrouted = [], []
         for path in sorted(_PACKAGE.glob("*.py")):
-            if path.name.endswith("_test.py") or path.name.startswith("test_"):
+            if is_test_filename(path.name):
                 continue
             source = path.read_text(encoding="utf-8")
             found += [
