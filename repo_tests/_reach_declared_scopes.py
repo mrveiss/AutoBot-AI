@@ -131,6 +131,7 @@ DECLARED_SCOPES = {
     "provider-key-env-read-scan": ("autobot-backend", "autobot_shared", "plugins"),
     "semantic-chunker-fork-scan": ("autobot-backend", "autobot_shared"),
     "migration-gate-test-import-sweep": ("autobot-backend/tests/migrations",),
+    "migration-gate-module-import-sweep": ("autobot-backend/migrations",),
     "paths-filter-workflow-sweep": (".github/workflows",),
     "parse-cache-direct-parse-scan": ("repo_tests",),
     "workflow-visible-name-sweep": (".github/workflows",),

@@ -45,15 +45,25 @@ _FILTER_KEY = "migrations"
 #: The narrower key the pure alembic/schema tests run on (#22820); the app-importing tests run on ``_FILTER_KEY``.
 _PURE_KEY = "migrations_pure"
 _CONFTEST = _TEST_DIR / "conftest.py"
+#: The alembic chain itself: it runs in every job of the gate, so what its modules import is under test (#22827).
+_MODULE_DIR = Path("autobot-backend/migrations")
 
 
-def _migration_test_files(root: Path) -> list[str]:
-    """Every tracked python file under the migration tests: the whole input of the import sweep."""
+def _tracked_python(root: Path, directory: Path) -> list[str]:
+    """Every tracked python file under ``directory``: the whole input of one import sweep."""
     try:
-        tracked = tracked_paths(root, _TEST_DIR.as_posix())
+        tracked = tracked_paths(root, directory.as_posix())
     except EmptyEnumeration:
         return []
     return [rel for rel in tracked if rel.endswith(".py")]
+
+
+def _migration_test_files(root: Path) -> list[str]:
+    return _tracked_python(root, _TEST_DIR)
+
+
+def _migration_module_files(root: Path) -> list[str]:
+    return _tracked_python(root, _MODULE_DIR)
 
 
 REACH = declare(
@@ -61,6 +71,14 @@ REACH = declare(
     discover=_migration_test_files,
     what="tracked migration test modules",
     roots=(_TEST_DIR.as_posix(),),
+    growth=6,
+)
+
+REACH_MODULES = declare(
+    "migration-gate-module-import-sweep",
+    discover=_migration_module_files,
+    what="tracked migration chain modules",
+    roots=(_MODULE_DIR.as_posix(),),
     growth=6,
 )
 
@@ -97,19 +115,35 @@ def _in_group(rel: str, pure: bool, names: frozenset[str]) -> bool:
     return (name in names or name == "conftest.py") == pure
 
 
+def _file_imports(root: Path, rel: str, submodules: bool = False) -> set[str]:
+    """Dotted module names one file imports; ``submodules`` also names ``from pkg import mod`` as ``pkg.mod``."""
+    found: set[str] = set()
+    module = parse_cache.parse((root / rel).read_text(encoding="utf-8", errors="replace"))
+    for node in ast.walk(module):
+        if isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            found.add(node.module)
+            if submodules:
+                found.update(f"{node.module}.{alias.name}" for alias in node.names)
+        elif isinstance(node, ast.Import):
+            found.update(alias.name for alias in node.names)
+    return found
+
+
 def _imported_modules(root: Path, pure: bool | None = None) -> set[str]:
     """First-party dotted module names imported by the migration tests (one group, or all when ``pure`` is None)."""
     found: set[str] = set()
     names = _pure_test_names(root)
     for rel in sorted(REACH.examined(root)):
-        if pure is not None and not _in_group(rel, pure, names):
-            continue
-        module = parse_cache.parse((root / rel).read_text(encoding="utf-8", errors="replace"))
-        for node in ast.walk(module):
-            if isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-                found.add(node.module)
-            elif isinstance(node, ast.Import):
-                found.update(alias.name for alias in node.names)
+        if pure is None or _in_group(rel, pure, names):
+            found |= _file_imports(root, rel)
+    return {m for m in found if m.split(".")[0] in _ROOTS}
+
+
+def _chain_imported_modules(root: Path) -> set[str]:
+    """First-party modules the alembic chain (``autobot-backend/migrations``) imports, ``from pkg import mod`` too."""
+    found: set[str] = set()
+    for rel in sorted(REACH_MODULES.examined(root)):
+        found |= _file_imports(root, rel, submodules=True)
     return {m for m in found if m.split(".")[0] in _ROOTS}
 
 
@@ -138,12 +172,15 @@ def _matches(rel: str, glob: str) -> bool:
     return re.fullmatch("".join(parts), rel) is not None
 
 
-def _covered_modules(pure: bool | None = None, key: str = _FILTER_KEY) -> tuple[list[str], list[str], int]:
-    """Modules imported by one test group (all when ``pure`` is None), split by coverage from filter ``key``."""
+def _covered_modules(
+    pure: bool | None = None, key: str = _FILTER_KEY, chain: bool = False
+) -> tuple[list[str], list[str], int]:
+    """Modules imported by one test group (all when ``pure`` is None; the migration chain when ``chain``), split
+    by coverage from filter ``key``."""
     root = repo_root()
     globs = _filter_globs((root / _FILTER_FILE).read_text(encoding="utf-8"), key)
     uncovered, covered = [], []
-    for module in sorted(_imported_modules(root, pure)):
+    for module in sorted(_chain_imported_modules(root) if chain else _imported_modules(root, pure)):
         rel = _module_to_path(module, root)
         if rel is None:
             continue  # a namespace package or a module that moved; not this guard's subject
@@ -198,6 +235,18 @@ def test_every_module_the_app_importing_migration_tests_import_is_covered_by_the
         uncovered
     )
     assert covered, "no first-party import of the app-importing group resolved"
+
+
+@pytest.mark.parametrize("key", [_FILTER_KEY, _PURE_KEY])
+def test_every_module_the_migration_chain_imports_is_covered_by_both_keys(key: str) -> None:
+    """Every test, pure or not, runs the chain, so a change to what it imports must trigger both groups (#22827)."""
+    covered, uncovered, _ = _covered_modules(key=key, chain=True)
+    assert not uncovered, (
+        f"a change to these will not run the `{key}` group, yet autobot-backend/migrations imports them:\n  "
+        + "\n  ".join(uncovered)
+        + f"\n\nAdd a glob to the `{_PURE_KEY}` AND `{_FILTER_KEY}` keys of .github/filters/gate-paths.yml."
+    )
+    assert len(covered) >= 5, f"only {len(covered)} chain import(s) resolved: the walk is broken, not the filter"
 
 
 def test_the_pure_key_is_a_subset_of_the_migrations_key() -> None:

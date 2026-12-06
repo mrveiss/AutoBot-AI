@@ -45,6 +45,13 @@ migrations:
   - 'autobot_shared/__init__.py'
   - 'autobot_shared/audit_chain*.py'
   - 'autobot_shared/secrets_envelope.py'
+  # #22827: what autobot-backend/migrations itself imports (db_url, env, baseline, secret_unique)
+  - 'autobot_shared/postgres_identity.py'
+  - 'autobot_shared/db_url.py'
+  - 'autobot_shared/async_compat.py'
+  - 'autobot_shared/env_utils.py'
+  - 'autobot_shared/logging_manager.py'
+  - 'autobot-backend/user_management/config.py'
   # #17219: the model and row builder the chain test inserts through
   - 'autobot_shared/user_management/**'
   # #17219: the verifier the chain test runs
@@ -121,6 +128,13 @@ migrations_pure:
   - 'autobot_shared/__init__.py'
   - 'autobot_shared/audit_chain*.py'
   - 'autobot_shared/secrets_envelope.py'
+  # #22827: what autobot-backend/migrations itself imports -- every pure test runs the chain
+  - 'autobot_shared/postgres_identity.py'
+  - 'autobot_shared/db_url.py'
+  - 'autobot_shared/async_compat.py'
+  - 'autobot_shared/env_utils.py'
+  - 'autobot_shared/logging_manager.py'
+  - 'autobot-backend/user_management/config.py'
 
 # ci.yml `verify-generated-types` gate (autobot-frontend). Run on `!= 'false'`.
 types:
