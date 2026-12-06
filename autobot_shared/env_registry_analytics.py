@@ -274,10 +274,11 @@ register_env_var(
         type=int,
         default=256,
         description=(
-            "Longest filename (characters) a code-intelligence analysis request may carry "
+            "Longest filename (characters) a code-intelligence analysis request may carry; never below 6, "
+            "the length of the stored name inline "
             "(code_intelligence_analysis_store.py, #18748)."
         ),
         component="analytics",
-        range=(1, 1024),
+        range=(6, 1024),
     )
 )

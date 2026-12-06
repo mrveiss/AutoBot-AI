@@ -37,6 +37,19 @@ ANALYSIS_INDEX_KEY = "code_intelligence:analysis_index"
 ANALYSIS_SUMMARY_KEY = "code_intelligence:analysis_summary"
 ANALYSIS_LATEST_KEY = "code_intelligence:analysis_latest"
 _AUX_KEYS = (ANALYSIS_INDEX_KEY, ANALYSIS_SUMMARY_KEY, ANALYSIS_LATEST_KEY)
+# Select-and-remove in one server-side step, so a concurrent delete cannot shift which ids are chosen.
+_TRIM_LUA = """
+local excess = redis.call('ZCARD', KEYS[1]) - tonumber(ARGV[1])
+if excess <= 0 then return {} end
+local ids = redis.call('ZRANGE', KEYS[1], 0, excess - 1)
+redis.call('ZREMRANGEBYRANK', KEYS[1], 0, excess - 1)
+return ids
+"""
+_EXPIRE_LUA = """
+local ids = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', ARGV[1])
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', ARGV[1])
+return ids
+"""
 ANALYSIS_REDIS_DATABASE = "analytics"
 # Every tunable is clamped: zero or a negative cap would store nothing, or drop every record on each save.
 ANALYSIS_RETENTION_SECONDS = env_int_clamped(
@@ -46,11 +59,12 @@ ANALYSIS_MAX_RECORDS = env_int_clamped("AUTOBOT_CODE_INTEL_ANALYSIS_MAX_RECORDS"
 ANALYSIS_MAX_CODE_CHARS = env_int_clamped(
     "AUTOBOT_CODE_INTEL_ANALYSIS_MAX_CODE_CHARS", 200_000, min_v=1, max_v=5_000_000
 )
+# An analysis sent without a filename is stored (and compared) as INLINE_FILENAME, so the cap can never be below it.
+INLINE_FILENAME = "inline"
 ANALYSIS_MAX_FILENAME_CHARS = env_int_clamped(
-    "AUTOBOT_CODE_INTEL_ANALYSIS_MAX_FILENAME_CHARS", 256, min_v=1, max_v=1024
+    "AUTOBOT_CODE_INTEL_ANALYSIS_MAX_FILENAME_CHARS", 256, min_v=len(INLINE_FILENAME), max_v=1024
 )
 AnalysisFilename = Annotated[str, Field(max_length=ANALYSIS_MAX_FILENAME_CHARS)]
-INLINE_FILENAME = "inline"
 
 
 def _key(analysis_id: str) -> str:
@@ -114,19 +128,22 @@ async def save_inline_analysis(response, code: str):
 async def _write_record(record: dict[str, Any], code: str) -> None:
     redis = await _require_redis()
     stored = {**record, "code": code[:ANALYSIS_MAX_CODE_CHARS]}
-    await redis.set(_key(record["id"]), json.dumps(stored), ex=ANALYSIS_RETENTION_SECONDS)
-    await _index_record(redis, summarize(record, _now()))
+    # One MULTI/EXEC: the record is never stored without its index entries, so retention always sees it.
+    async with redis.pipeline(transaction=True) as pipe:
+        pipe.set(_key(record["id"]), json.dumps(stored), ex=ANALYSIS_RETENTION_SECONDS)
+        _queue_index(pipe, summarize(record, _now()))
+        await pipe.execute()
     await _expire_old(redis)
     await _trim_index(redis)
 
 
-async def _index_record(redis, summary: dict[str, Any]) -> None:
-    """Add the id to the time index, its summary, and the filename -> newest id lookup."""
-    await redis.zadd(ANALYSIS_INDEX_KEY, {summary["id"]: summary["score"]})
-    await redis.hset(ANALYSIS_SUMMARY_KEY, summary["id"], json.dumps(summary))
-    await redis.hset(ANALYSIS_LATEST_KEY, summary["filename"], summary["id"])
+def _queue_index(pipe, summary: dict[str, Any]) -> None:
+    """Queue the id in the time index, its summary, and the filename -> newest id lookup."""
+    pipe.zadd(ANALYSIS_INDEX_KEY, {summary["id"]: summary["score"]})
+    pipe.hset(ANALYSIS_SUMMARY_KEY, summary["id"], json.dumps(summary))
+    pipe.hset(ANALYSIS_LATEST_KEY, summary["filename"], summary["id"])
     for key in _AUX_KEYS:
-        await redis.expire(key, ANALYSIS_RETENTION_SECONDS)
+        pipe.expire(key, ANALYSIS_RETENTION_SECONDS)
 
 
 async def _forget(redis, ids: list[str]) -> int:
@@ -171,19 +188,14 @@ async def _set_latest_unless_newer(redis, name: str, candidate: dict[str, Any], 
 async def _expire_old(redis) -> None:
     """Prune index, summary and filename entries whose record has aged out by TTL."""
     cutoff = _now() - ANALYSIS_RETENTION_SECONDS
-    ids = [_text(i) for i in await redis.zrangebyscore(ANALYSIS_INDEX_KEY, "-inf", cutoff)]
+    ids = [_text(i) for i in await redis.eval(_EXPIRE_LUA, 1, ANALYSIS_INDEX_KEY, cutoff)]
     await _forget(redis, ids)
-    await redis.zremrangebyscore(ANALYSIS_INDEX_KEY, "-inf", cutoff)
 
 
 async def _trim_index(redis) -> None:
     """Drop the oldest ids beyond the count cap, and everything stored for each."""
-    excess = await redis.zcard(ANALYSIS_INDEX_KEY) - ANALYSIS_MAX_RECORDS
-    if excess <= 0:
-        return
-    old_ids = [_text(i) for i in await redis.zrange(ANALYSIS_INDEX_KEY, 0, excess - 1)]
+    old_ids = [_text(i) for i in await redis.eval(_TRIM_LUA, 1, ANALYSIS_INDEX_KEY, ANALYSIS_MAX_RECORDS)]
     await _forget(redis, old_ids)
-    await redis.zrem(ANALYSIS_INDEX_KEY, *old_ids)
 
 
 async def _load(redis, ids: list[str]) -> list[dict[str, Any]]:

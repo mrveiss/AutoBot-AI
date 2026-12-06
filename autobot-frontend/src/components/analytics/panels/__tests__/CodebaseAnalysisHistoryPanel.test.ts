@@ -16,6 +16,7 @@ const client = vi.hoisted(() => ({
   getAnalysisHistory: vi.fn(),
   deleteAnalysis: vi.fn(),
   getTrends: vi.fn(),
+  clearErrors: vi.fn(),
   compareCode: vi.fn(),
   confirm: vi.fn(),
 }))
@@ -28,6 +29,7 @@ vi.mock('@/composables/useCodeIntelligence', () => ({
     getAnalysisHistory: client.getAnalysisHistory,
     deleteAnalysis: client.deleteAnalysis,
     getTrends: client.getTrends,
+    clearErrors: client.clearErrors,
     compareCode: client.compareCode,
   }),
 }))
@@ -82,6 +84,51 @@ describe('CodebaseAnalysisHistoryPanel (#18748)', () => {
     await wrapper.find(`button[aria-label="${intel.analysisHistoryDelete}"]`).trigger('click')
     await flushPromises()
     expect(client.deleteAnalysis).toHaveBeenCalledWith('a1')
+  })
+
+  it('refreshes the trends after a delete succeeds', async () => {
+    const wrapper = mountPanel([entry('a1', 'a.py', 90)])
+    await flushPromises()
+    client.getTrends.mockClear()
+    client.confirm.mockResolvedValueOnce(true)
+    await wrapper.find(`button[aria-label="${intel.analysisHistoryDelete}"]`).trigger('click')
+    await flushPromises()
+    expect(client.getTrends).toHaveBeenCalledTimes(1)
+  })
+
+  it('disables the delete button while a delete is in flight and sends only one DELETE', async () => {
+    let finish: (ok: boolean) => void = () => {}
+    client.deleteAnalysis.mockReturnValue(new Promise<boolean>(resolve => { finish = resolve }))
+    const wrapper = mountPanel([entry('a1', 'a.py', 90)])
+    const selector = `button[aria-label="${intel.analysisHistoryDelete}"]`
+    client.confirm.mockResolvedValue(true)
+    await wrapper.find(selector).trigger('click')
+    await flushPromises()
+    expect(wrapper.find(selector).attributes('disabled')).toBeDefined()
+    await wrapper.find(selector).trigger('click')
+    await flushPromises()
+    expect(client.deleteAnalysis).toHaveBeenCalledTimes(1)
+    finish(true)
+    await flushPromises()
+    expect(wrapper.find(selector).attributes('disabled')).toBeUndefined()
+  })
+
+  it('clears stale errors when it refreshes and resets the comparison when the files change', async () => {
+    client.compareCode.mockResolvedValue({ similarity_percent: 80, quality_change: -5 })
+    const wrapper = mountPanel([entry('a1', 'a.py', 90), entry('a2', 'b.py', 55)])
+    await flushPromises()
+    expect(client.clearErrors).toHaveBeenCalledTimes(1)
+    const [first, second] = wrapper.findAll('select')
+    await first.setValue('a.py')
+    await second.setValue('b.py')
+    await wrapper.findAll('button').find(b => b.text().includes(intel.analysisCompareAction))!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Similarity 80%')
+    const history = client.analysisHistory as { value: unknown[] }
+    history.value = [entry('a1', 'a.py', 90), entry('a3', 'c.py', 70)]
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('Similarity 80%')
+    expect((wrapper.findAll('select')[0].element as HTMLSelectElement).value).toBe('')
   })
 
   it('compares the two chosen files', async () => {

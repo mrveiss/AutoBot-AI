@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 from api import code_intelligence_analysis as mod
 from api import code_intelligence_analysis_store as store
 from auth_middleware import check_admin_permission
+from testkit.fake_redis_pipeline import FakeAsyncPipeline
 
 
 class _FakeRedis:
@@ -39,6 +40,23 @@ class _FakeRedis:
     @property
     def index(self):
         return self.data.get(store.ANALYSIS_INDEX_KEY, {})
+
+    def pipeline(self, transaction=True):
+        return FakeAsyncPipeline(self, transaction=transaction)
+
+    async def eval(self, script, numkeys, key, arg):
+        """Emulates the two store scripts (each atomic, as on the server)."""
+        z = self._of(key, dict)
+        ordered = sorted(z, key=z.get)
+        if script is store._TRIM_LUA:
+            picked = ordered[: max(len(z) - int(arg), 0)]
+        elif script is store._EXPIRE_LUA:
+            picked = [k for k in ordered if z[k] <= float(arg)]
+        else:
+            raise AssertionError("unexpected script")
+        for k in picked:
+            del z[k]
+        return picked
 
     async def set(self, key, value, ex=None):
         self.data[key], self.ttls[key] = value, ex
@@ -470,3 +488,44 @@ def test_compare_runs_the_diff_off_the_event_loop_on_capped_input(client, fake):
         body = client.post("/code-intelligence/compare", json={"file1": "n.py", "file2": "m.py"}).json()
     assert offloaded.call_args.args[0] is mod.compare_stored_analyses
     assert body["similarity_percent"] == 100.0 and body["differences"]["added_lines"] == 0
+
+
+def test_an_unnamed_analysis_can_be_compared_at_the_smallest_filename_cap(client):
+    assert store.ANALYSIS_MAX_FILENAME_CHARS >= len(store.INLINE_FILENAME)
+    _save("n", filename=store.INLINE_FILENAME)
+    _save("m", filename="m.py")
+    with patch.object(store, "ANALYSIS_MAX_FILENAME_CHARS", len(store.INLINE_FILENAME)):
+        body = {"file1": store.INLINE_FILENAME, "file2": "m.py"}
+        assert client.post("/code-intelligence/compare", json=body).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_a_failed_publish_leaves_no_orphan_record(fake):
+    failing = FakeAsyncPipeline(fake, execute_error=RuntimeError("exec failed"))
+    with patch.object(fake, "pipeline", lambda transaction=True: failing):
+        await store.save_analysis(_record("half"), "code")  # logged, not raised
+    assert store._key("half") not in fake.data and "half" not in fake.index
+
+
+@pytest.mark.asyncio
+async def test_the_trim_selects_and_removes_the_excess_in_one_step(fake):
+    for n in range(3):
+        await store.save_analysis(_record(f"t{n}", when=datetime.now(tz=timezone.utc) + timedelta(seconds=n)), "c")
+    await store.delete_analysis("t0")  # a concurrent delete already brought the index within a cap of two
+    with patch.object(store, "ANALYSIS_MAX_RECORDS", 2):
+        await store._trim_index(fake)
+    assert sorted(fake.index) == ["t1", "t2"]
+
+
+@pytest.mark.parametrize("error", [ConnectionError, TimeoutError])
+def test_a_redis_command_failing_on_connection_or_timeout_answers_503(client, fake, error):
+    from redis import exceptions as redis_exc
+
+    raised = {ConnectionError: redis_exc.ConnectionError, TimeoutError: redis_exc.TimeoutError}[error]
+
+    async def _boom(*_a, **_k):
+        raise raised("lost")
+
+    with patch.object(fake, "get", _boom), patch.object(fake, "mget", _boom):
+        assert client.get("/code-intelligence/analysis/x").status_code == 503
+        assert client.get("/code-intelligence/history").status_code == 503

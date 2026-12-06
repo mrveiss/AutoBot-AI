@@ -19,6 +19,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Iterator
 
 from fastapi import APIRouter, Depends, Path, Query
+from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import TimeoutError as RedisTimeoutError
 
 from api import code_intelligence_analysis_store as store
 from api.schemas_code_analysis import (
@@ -42,10 +44,13 @@ _ID_PATTERN = r"^[\w.\-]+$"
 
 @contextmanager
 def _store_available() -> Iterator[None]:
-    """Answer 503 (not 404 or an empty result) when the store cannot be reached, as sibling routes do."""
+    """Answer 503 (not 404, 500 or an empty result) when the store cannot be reached, as sibling routes do.
+
+    Covers both no client at all and a command that fails on a connection or timeout error.
+    """
     try:
         yield
-    except store.AnalysisStoreUnavailable:
+    except (store.AnalysisStoreUnavailable, RedisConnectionError, RedisTimeoutError):
         raise_service_unavailable("API_0005", "Analysis store unavailable")
 
 

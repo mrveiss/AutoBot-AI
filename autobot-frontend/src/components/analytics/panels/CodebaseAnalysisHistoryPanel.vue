@@ -39,6 +39,7 @@
           variant="ghost"
           size="sm"
           :aria-label="$t('analytics.codebase.intelligence.analysisHistoryDelete')"
+          :disabled="deletingId !== null"
           @click="removeEntry(entry.id)"
         >
           <Icon name="trash" />
@@ -48,6 +49,11 @@
 
     <div v-if="trends.length" class="history-list">
       <h5>{{ $t('analytics.codebase.intelligence.analysisTrendsTitle') }}</h5>
+      <div class="history-item">
+        <span class="history-meta">{{ $t('analytics.codebase.intelligence.analysisTrendsDate') }}</span>
+        <span class="history-score">{{ $t('analytics.codebase.intelligence.analysisTrendsQuality') }}</span>
+        <span class="history-time">{{ $t('analytics.codebase.intelligence.analysisTrendsIssues') }}</span>
+      </div>
       <div v-for="point in trends" :key="point.date" class="history-item">
         <span class="history-meta">{{ point.date }}</span>
         <span class="history-score" :class="getScoreClass(point.quality_score)">{{ point.quality_score }}</span>
@@ -81,7 +87,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/ui/Icon.vue'
 import { BaseAlert, BaseButton, EmptyState } from '@autobot/ui'
@@ -94,12 +100,13 @@ const { t } = useI18n()
 const { confirm } = useConfirmDialog()
 const {
   analysisHistory, trends, error,
-  getAnalysisHistory, deleteAnalysis, getTrends, compareCode,
+  getAnalysisHistory, deleteAnalysis, getTrends, compareCode, clearErrors,
 } = useCodeIntelligence()
 
 const file1 = ref('')
 const file2 = ref('')
 const comparison = ref<ComparisonResult | null>(null)
+const deletingId = ref<string | null>(null)
 
 const formatTimestamp = createDateFormatter({
   kind: 'date',
@@ -117,14 +124,28 @@ function getScoreClass(score: number): string {
 }
 
 async function refresh(): Promise<void> {
+  clearErrors()
   await Promise.all([getAnalysisHistory(), getTrends()])
 }
 
 async function removeEntry(id: string): Promise<void> {
   const message = t('analytics.codebase.intelligence.analysisHistoryConfirmDelete')
   if (!(await confirm({ title: t('common.confirm'), message }))) return
-  if (await deleteAnalysis(id)) await getTrends()
+  if (deletingId.value !== null) return
+  deletingId.value = id
+  try {
+    if (await deleteAnalysis(id)) await getTrends()
+  } finally {
+    deletingId.value = null
+  }
 }
+
+// A stale pick or result would name files that are no longer in the history (for example after a delete).
+watch(() => JSON.stringify(filenames.value), () => {
+  file1.value = ''
+  file2.value = ''
+  comparison.value = null
+})
 
 async function runCompare(): Promise<void> {
   comparison.value = await compareCode(file1.value, file2.value)
