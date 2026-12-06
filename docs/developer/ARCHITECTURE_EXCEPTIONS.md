@@ -723,3 +723,27 @@ truncates with an ellipsis. The selector uses the kit's stable `data-slot` attri
 **Removal condition:** the kit `BaseButton` gains a label layout/truncate prop (#22362); the rule is then deleted.
 
 **Grep check:** `git grep -n 'button-label' -- 'autobot-frontend/src/**/*.vue'` returns only this rule.
+
+---
+
+## SQL Column Default for the SSH Port (`DEFAULT 22`)
+
+**File:** `autobot-slm-backend/database/schemas/infrastructure_management_schema.sql` (line 40, `ssh_port INTEGER DEFAULT 22`)
+**Mirrors:** `autobot_shared/ssot_ssh.py` (`DEFAULT_SSH_PORT`)
+**Diverges from:** one home for the SSH port default, read from the SSOT by every code path
+**Issue:** #22391
+
+**Reason:** There is no code path from SQL DDL to the Python SSOT. The schema file is plain SQL applied by
+the database, so it cannot import `DEFAULT_SSH_PORT`; the literal is a mirrored copy. It is the only SQL
+site carrying the value. The Python sites import the SSOT, and the TypeScript sites read it through the
+generated `ssotConstants.ts`.
+
+**Sync cadence:** the literal must equal `DEFAULT_SSH_PORT`. When the SSOT value changes, change this line
+in the same PR.
+
+**Removal condition:** either (1) a schema generator or migration emits the DDL from
+`autobot_shared.ssot_ssh`, the way `gen_frontend_constants.py` emits the TypeScript constants, or (2) the
+column default is dropped so the API default (`effective_ssh_port`) is the only default applied. The entry
+is then deleted.
+
+**Grep check:** `git grep -n 'DEFAULT 22\b' -- '*.sql'` returns only the line above.
