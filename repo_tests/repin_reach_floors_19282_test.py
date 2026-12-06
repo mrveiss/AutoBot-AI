@@ -374,6 +374,13 @@ def test_an_unpinned_constant_is_kept_while_other_code_reads_it_22806() -> None:
         assert "_FLOOR = 100" in new
 
 
+def test_a_constant_sharing_its_line_is_kept_22806() -> None:
+    source = _NAMED.replace("_FLOOR = 100  # mid-window: population 110, window (90, 110)", "_FLOOR = 100; B = 2")
+    new, status = repin.unpin_source(source, "the-scan")
+    assert status.startswith("unpinned (NOTE:") and "_FLOOR" in status
+    assert "floor=" not in new and "_FLOOR = 100; B = 2\n" in new and "OTHER = 7\n" in new
+
+
 @pytest.mark.parametrize(
     "source",
     [_NAMED + "_FLOOR = 5\n", _NAMED.replace("_FLOOR = 100", "_FLOOR = 50 * 2")],

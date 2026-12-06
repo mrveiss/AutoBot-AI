@@ -188,20 +188,33 @@ def _own_line(lines: list[bytes], node: ast.AST, pattern: re.Pattern) -> bool:
     return node.lineno == node.end_lineno and bool(pattern.match(lines[node.lineno - 1].decode("utf-8").rstrip("\r\n")))
 
 
-def _drop_unused_constant(source: str, ref: str) -> str:
-    """*source* without the module-level ``ref = <int>`` (and the ``#:`` lines above it) once nothing reads it."""
+def _owns_its_lines(source: str, stmt: ast.stmt) -> bool:
+    """True when no other module-level statement starts or ends on the lines *stmt* spans (``A = 1; B = 2`` fails)."""
+    return not any(
+        o is not stmt and o.lineno <= stmt.end_lineno and stmt.lineno <= o.end_lineno
+        for o in ast.parse(source).body
+    )
+
+
+def _drop_unused_constant(source: str, ref: str) -> tuple[str, str]:
+    """*source* without the module-level ``ref = <int>`` (and the ``#:`` lines above it) once nothing reads it.
+
+    The second item is a note when the constant stays for a reason a human must settle, else ``""``.
+    """
     names = (n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load))
     if any(n.id == ref for n in names):
-        return source
+        return source, ""
     stmt, _ = _constant_stmt(source, ref)
     if stmt is None:
-        return source
+        return source, ""
+    if not _owns_its_lines(source, stmt):
+        return source, f"{ref} shares its line with other code and is kept -- remove it by hand"
     lines = source.encode("utf-8").splitlines(keepends=True)
     first = stmt.lineno - 1
     while first and lines[first - 1].lstrip().startswith(b"#:"):
         first -= 1
     del lines[first : stmt.end_lineno]
-    return b"".join(lines).decode("utf-8")
+    return b"".join(lines).decode("utf-8"), ""
 
 
 def unpin_source(source: str, name: str, *, keep_constant: bool = False) -> tuple[str, str]:
@@ -223,7 +236,10 @@ def unpin_source(source: str, name: str, *, keep_constant: bool = False) -> tupl
         return source, "floor= shares its line with other code -- unpin by hand"
     del lines[node.lineno - 1]
     new = b"".join(lines).decode("utf-8")
-    return (new if not ref or keep_constant else _drop_unused_constant(new, ref)), "unpinned"
+    if not ref or keep_constant:
+        return new, "unpinned"
+    new, note = _drop_unused_constant(new, ref)
+    return new, f"unpinned (NOTE: {note})" if note else "unpinned"
 
 
 def _imported_elsewhere(path: Path, source: str, name: str) -> bool:
@@ -263,12 +279,13 @@ def _unpin(reach) -> str | None:
     source = path.read_text(encoding="utf-8")
     new, status = unpin_source(source, reach.name, keep_constant=_imported_elsewhere(path, source, reach.name))
     where = path.relative_to(_ROOT)
-    if status != "unpinned":
+    if not status.startswith("unpinned"):
         # Not a failure: the floor stays pinned, and is reported (STALE) only if it is also stale.
         return f"NOTE  {reach.name}: {status} ({where})"
     line = _floor_node(source, reach.name).lineno
     path.write_text(new, encoding="utf-8")
-    return f"UNPIN {reach.name}: floor={reach.pinned_floor} removed, computed from the base in {where}:{line}"
+    note = status.removeprefix("unpinned")
+    return f"UNPIN {reach.name}: floor={reach.pinned_floor} removed, computed from the base in {where}:{line}{note}"
 
 
 def _unpin_all(declarations: list) -> set[str]:
@@ -369,6 +386,19 @@ def _report_import_failures(failures: dict[str, str]) -> None:
     )
 
 
+def _report_check(stale: list, changed_since: str | None) -> list:
+    """``--check``: print each stale floor (``BASE-STALE`` when the branch left the guard alone); return this branch's."""
+    changed = _changed_files(changed_since) if changed_since else None
+    mine = []
+    for reach, why in stale:
+        if _not_this_branch(reach, changed):
+            print(f"BASE-STALE {reach.name}: {why.splitlines()[0]}")
+        else:
+            print(f"STALE {reach.name}: {why.splitlines()[0]}")
+            mine.append((reach, why))
+    return mine
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--check", action="store_true", help="report stale floors; change nothing")
@@ -381,18 +411,7 @@ def main(argv: list[str] | None = None) -> int:
     if failures:
         _report_import_failures(failures)
     stale = _stale_floors(declarations, unpin=not args.check)
-    if args.check:
-        changed = _changed_files(args.changed_since) if args.changed_since else None
-        mine = []
-        for reach, why in stale:
-            if _not_this_branch(reach, changed):
-                print(f"BASE-STALE {reach.name}: {why.splitlines()[0]}")
-            else:
-                print(f"STALE {reach.name}: {why.splitlines()[0]}")
-                mine.append((reach, why))
-        stale = mine
-    else:
-        stale = _repin_all(stale)
+    stale = _report_check(stale, args.changed_since) if args.check else _repin_all(stale)
     if failures:
         return 2
     if stale:
