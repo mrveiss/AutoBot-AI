@@ -54,6 +54,13 @@ def _check_foreign_kill(pid: int, sig: int) -> None:
         raise AssertionError(f"scoped os.kill refused foreign non-child pid {pid} with signal {sig}")
 
 
+def _raises(side_effect) -> bool:
+    """True when ``side_effect`` is an exception class/instance, i.e. the fake can only model an OS refusal."""
+    return isinstance(side_effect, BaseException) or (
+        isinstance(side_effect, type) and issubclass(side_effect, BaseException)
+    )
+
+
 @contextmanager
 def scoped_os_kill(*pids: int, side_effect=None, return_value=None) -> Iterator[MagicMock]:
     """Patch ``os.kill`` for the given PID(s) only (GH#16920).
@@ -66,6 +73,10 @@ def scoped_os_kill(*pids: int, side_effect=None, return_value=None) -> Iterator[
     before patching, and is never recorded -- but only if it is a live child of
     this process (or the signal is 0); anything else raises ``AssertionError``.
 
+    PID <= 1 never gets simulated success: it is refused with ``AssertionError`` unless it is
+    one of ``pids`` AND ``side_effect`` is an exception (class or instance), which models the
+    kernel refusing the signal (e.g. ``PermissionError``) and always raises.
+
     This is the only place under llc/adapters/tests allowed to patch ``os.kill``
     (enforced by ``test_os_kill_patch_scope.py``).
     """
@@ -74,7 +85,7 @@ def scoped_os_kill(*pids: int, side_effect=None, return_value=None) -> Iterator[
     mock_kill = MagicMock(side_effect=side_effect, return_value=return_value)
 
     def _scoped(pid, sig):
-        if pid <= 1:
+        if pid <= 1 and not (pid in targeted and _raises(side_effect)):
             raise AssertionError(f"scoped os.kill refused protected pid {pid} with signal {sig}")
         if pid not in targeted:
             _check_foreign_kill(pid, sig)
