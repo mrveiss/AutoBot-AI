@@ -51,6 +51,7 @@ from services import batch_job_ownership as ownership
 from services.batch_job_store import UnreadableRecord, cancel_job
 from services.batch_job_store import deserialize_job as _deserialize_job
 from services.batch_job_store import get_job_key as _get_job_key
+from services.batch_job_store import get_job_record
 from services.batch_job_store import get_logs_key as _get_logs_key
 from services.batch_job_store import get_schedule_key as _get_schedule_key
 from services.batch_job_store import serialize_job as _serialize_job
@@ -89,12 +90,11 @@ def _owned(redis_client, found, namespace, label: str, entity_id: str, current_u
     ownership.require_access(redis_client, namespace, entity_id, current_user, label)
 
 
-def _read_job(job_key: str, job_data) -> BatchJob | None:
-    """The decoded job, or None when absent or (logged) unreadable (#18751)."""
-    if not job_data:
-        return None
+def _read_job(redis_client, job_key: str) -> BatchJob | None:
+    """The job, or None when absent or (logged) unreadable, bad utf-8 included (#18751)."""
     try:
-        return _deserialize_job(decode_redis_value(job_data))
+        job_data = get_job_record(redis_client, job_key)
+        return _deserialize_job(job_data) if job_data else None
     except UnreadableRecord:
         logger.error("batch job record %s is unreadable", job_key, exc_info=True)
         return None
@@ -103,7 +103,7 @@ def _read_job(job_key: str, job_data) -> BatchJob | None:
 def _load_owned_job(redis_client, job_id: str, current_user: dict):
     """The ``(key, BatchJob)`` of a job the caller may access (404 when absent or unreadable, ownership-checked)."""
     job_key = _get_job_key(job_id)
-    job = _read_job(job_key, redis_client.get(job_key))
+    job = _read_job(redis_client, job_key)
     _owned(redis_client, job, ownership.JOBS, "Job", job_id, current_user)  # unreadable: 404, as for a missing record
     return job_key, job
 
@@ -214,7 +214,7 @@ async def list_batch_jobs(
 
     for job_id in job_ids:
         job_key = _get_job_key(job_id)
-        job = _read_job(job_key, redis_client.get(job_key))
+        job = _read_job(redis_client, job_key)
         if job is None:  # absent or unreadable
             continue
         status_counts[job.status.value] = status_counts.get(job.status.value, 0) + 1
@@ -342,21 +342,12 @@ async def delete_batch_job(
     job_id: str,
     current_user: dict = Depends(get_current_user),
 ):
-    """
-    Cancel and delete a batch job.
-
-    Issue #744: Requires authenticated user.
-
-    Args:
-        job_id: Job ID
-
-    Returns:
-        dict: Success status
-    """
+    """Cancel and delete a batch job; an owner can delete an unreadable record too (#744, #18751)."""
     redis_client = _redis_or_503()
-
-    job_key, job = _load_owned_job(redis_client, job_id, current_user)
-    if job.status == BatchJobStatus.running:
+    job_key = _get_job_key(job_id)
+    _owned(redis_client, redis_client.exists(job_key), ownership.JOBS, "Job", job_id, current_user)  # no deserialising
+    job = _read_job(redis_client, job_key)  # None when unreadable: not provably running, so deleted as not running
+    if job is not None and job.status == BatchJobStatus.running:
         job.status = BatchJobStatus.cancelled
         redis_client.set(job_key, _serialize_job(job))
 

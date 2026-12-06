@@ -70,6 +70,14 @@ def deserialize_job(data: str | bytes) -> BatchJob:
         raise UnreadableRecord(f"unreadable batch job record: {exc}") from exc
 
 
+def get_job_record(redis_client, key: str):
+    """GET a job record; a decode_responses client's UnicodeDecodeError on bad utf-8 is UnreadableRecord (#18751)."""
+    try:
+        return redis_client.get(key)
+    except UnicodeDecodeError as exc:  # redis-py Encoder.decode, re-raised as is by read_response
+        raise UnreadableRecord(f"unreadable batch job record: {exc}") from exc
+
+
 def serialize_schedule(schedule: BatchSchedule) -> str:
     """Serialize a BatchSchedule to JSON string."""
     return schedule.model_dump_json()
@@ -107,10 +115,10 @@ def _set_if_status(redis_client, key: str, allowed_from, status: BatchJobStatus,
     """
     with redis_client.pipeline() as pipe:
         pipe.watch(key)
-        raw = pipe.get(key)
-        if not raw:
-            return Transition.MISSING, None
         try:
+            raw = get_job_record(pipe, key)
+            if not raw:
+                return Transition.MISSING, None
             current = deserialize_job(raw)
         except UnreadableRecord:  # a record that cannot be read is not transitionable
             logger.error("batch job record %s is corrupt; transition skipped", key, exc_info=True)
@@ -162,11 +170,9 @@ def cancel_job(redis_client, job: BatchJob) -> BatchJob | None:
     outcome = transition_job(redis_client, job, BatchJobStatus.cancelled, ACTIVE_STATUSES, entry, completed_at=now)
     if outcome is Transition.MISSING:
         return None
-    raw = redis_client.get(get_job_key(job.job_id))  # the stored record, not the caller's possibly stale copy
-    if not raw:
-        return None
     try:
-        return deserialize_job(raw)
+        raw = get_job_record(redis_client, get_job_key(job.job_id))  # the stored record, not the caller's stale copy
+        return deserialize_job(raw) if raw else None
     except UnreadableRecord:  # treated as gone, as in _set_if_status
         logger.error("batch job record %s is corrupt after cancel", job.job_id, exc_info=True)
         return None

@@ -353,7 +353,8 @@ def _similar_fetch_size(limit: int) -> int:
 
 def _is_other_document(result: dict, document_id: str) -> bool:
     """False for the document itself (any of its chunks), so it is never its own neighbour (#18751)."""
-    metadata = result.get("metadata") or {}
+    metadata = result.get("metadata")
+    metadata = metadata if isinstance(metadata, dict) else {}
     own_ids = (
         metadata.get("document_id"),  # ingested chunks: fact id "<doc>:chunk:<n>", metadata document_id "<doc>"
         metadata.get("fact_id"),

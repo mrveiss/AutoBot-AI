@@ -378,11 +378,82 @@ async def test_every_job_route_maps_an_unreadable_owned_record_to_404(monkeypatc
     redis.set(_bj._get_job_key("job-1"), raw)
     monkeypatch.setattr(_bj, "get_redis_client", lambda database: redis)
 
-    for route in (_bj.cancel_batch_job, _bj.get_batch_job, _bj.run_batch_job_now, _bj.delete_batch_job):
+    for route in (_bj.cancel_batch_job, _bj.get_batch_job, _bj.run_batch_job_now):
         with pytest.raises(HTTPException) as exc_info:
             await route("job-1", current_user=_USER)
         assert exc_info.value.status_code == 404, route.__name__
     assert redis.get(_bj._get_job_key("job-1")) == raw  # a refused route deletes nothing
+
+
+class _DecodingRedis(_LogRedis):
+    """A decode_responses=True client: GET on bad utf-8 raises UnicodeDecodeError inside the client itself."""
+
+    def get(self, key):
+        raw = super().get(key)
+        return raw.decode("utf-8") if isinstance(raw, bytes) else raw
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("redis_cls", [_LogRedis, _DecodingRedis])
+async def test_invalid_utf8_record_is_404_on_get_cancel_and_run_not_500(monkeypatch, redis_cls):
+    redis = redis_cls()
+    _seed_job(redis, job_id="job-1", status=BatchJobStatus.running)
+    redis.set(_bj._get_job_key("job-1"), b"\xff\xfe{")
+    monkeypatch.setattr(_bj, "get_redis_client", lambda database: redis)
+
+    for route in (_bj.get_batch_job, _bj.cancel_batch_job, _bj.run_batch_job_now):
+        with pytest.raises(HTTPException) as exc_info:
+            await route("job-1", current_user=_USER)
+        assert exc_info.value.status_code == 404, route.__name__
+
+
+def _seed_unreadable(redis, owner="test"):
+    _seed_job(redis, job_id="job-1", status=BatchJobStatus.running, owner=owner)
+    redis.set(_bj._get_job_key("job-1"), b"\xff\xfe{")
+    redis.set(_bj._get_logs_key("job-1"), "log")
+    redis.sadd("batch:jobs:all", "job-1")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("redis_cls", [_LogRedis, _DecodingRedis])
+async def test_owner_can_delete_an_unreadable_record(monkeypatch, redis_cls):
+    redis = redis_cls()
+    _seed_unreadable(redis)
+    monkeypatch.setattr(_bj, "get_redis_client", lambda database: redis)
+
+    result = await _bj.delete_batch_job("job-1", current_user=_USER)
+
+    assert result["status"] == "success"
+    assert redis.get(_bj._get_job_key("job-1")) is None
+    assert redis.get(_bj._get_logs_key("job-1")) is None
+    assert "job-1" not in redis.smembers("batch:jobs:all")
+    assert redis.hget(_bj.ownership.owners_key(_bj.ownership.JOBS), "job-1") is None
+
+
+@pytest.mark.asyncio
+async def test_non_owner_cannot_delete_an_unreadable_record(monkeypatch):
+    redis = _LogRedis()
+    _seed_unreadable(redis, owner="someone-else")
+    monkeypatch.setattr(_bj, "get_redis_client", lambda database: redis)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await _bj.delete_batch_job("job-1", current_user=_USER)
+
+    assert exc_info.value.status_code == 404
+    assert redis.get(_bj._get_job_key("job-1")) == b"\xff\xfe{"
+    assert redis.get(_bj._get_logs_key("job-1")) is not None
+    assert "job-1" in redis.smembers("batch:jobs:all")
+    assert redis.hget(_bj.ownership.owners_key(_bj.ownership.JOBS), "job-1") == "someone-else"
+
+
+@pytest.mark.asyncio
+async def test_delete_of_an_absent_job_is_404(monkeypatch):
+    monkeypatch.setattr(_bj, "get_redis_client", lambda database: _LogRedis())
+
+    with pytest.raises(HTTPException) as exc_info:
+        await _bj.delete_batch_job("nope", current_user=_USER)
+
+    assert exc_info.value.status_code == 404
 
 
 @pytest.mark.asyncio

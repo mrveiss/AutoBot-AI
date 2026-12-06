@@ -185,3 +185,11 @@ def test_similar_limits_env_is_clamped_and_default_never_exceeds_max(monkeypatch
 
     assert (probe._SIMILAR_MAX_LIMIT, probe._SIMILAR_DEFAULT_LIMIT, probe._SIMILAR_OVERFETCH_FACTOR) == (1, 1, 1)
     assert probe._SIMILAR_MAX_FETCH == 2
+
+
+@pytest.mark.parametrize("metadata", ["a string", ["x"], 7, None])
+def test_non_dict_metadata_is_kept_and_does_not_crash_the_self_filter(metadata):
+    hit = {"id": "f-other", "metadata": metadata}
+
+    assert knowledge_suggestions._is_other_document(hit, "f-a") is True
+    assert knowledge_suggestions._is_other_document({"id": "f-a", "metadata": metadata}, "f-a") is False

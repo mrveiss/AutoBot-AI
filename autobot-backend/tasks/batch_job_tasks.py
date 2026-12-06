@@ -55,6 +55,7 @@ from services.batch_job_store import (
     deserialize_job,
     deserialize_schedule,
     get_job_key,
+    get_job_record,
     get_schedule_key,
     serialize_schedule,
     transition_job,
@@ -99,11 +100,11 @@ def _log_entry(level: str, message: str) -> BatchLogEntry:
 
 def _load_job(redis_client, job_id: str):
     """Return (job, None) or (None, error_result) for a missing record."""
-    job_data = redis_client.get(get_job_key(job_id))
-    if not job_data:
-        logger.error("run_batch_job(%s): job not found", job_id)
-        return None, {"status": "error", "reason": "job_not_found"}
     try:
+        job_data = get_job_record(redis_client, get_job_key(job_id))
+        if not job_data:
+            logger.error("run_batch_job(%s): job not found", job_id)
+            return None, {"status": "error", "reason": "job_not_found"}
         return deserialize_job(job_data), None
     except UnreadableRecord:  # an unreadable record is as good as missing
         logger.error("run_batch_job(%s): job record unreadable", job_id, exc_info=True)
@@ -201,8 +202,8 @@ def _decode(value) -> str:
 
 def _blocking_status(redis_client, schedule_id: str, job_id: str):
     """The running/cancelled status that blocks dispatching *job_id* (logged), else None (#18751)."""
-    job_data = redis_client.get(get_job_key(job_id))
     try:
+        job_data = get_job_record(redis_client, get_job_key(job_id))
         status = deserialize_job(job_data).status if job_data else None
     except UnreadableRecord:  # an unreadable record blocks nothing, as if missing
         logger.error("dispatch_due_batch_schedules: job %s record unreadable", job_id, exc_info=True)
