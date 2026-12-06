@@ -46,7 +46,7 @@ from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.principal import resolve_principal_id
+from autobot_shared.principal import require_audit_actor_id
 from autobot_shared.time_utils import now_utc
 from llc.services.member_standing import display_name_of
 from models.heartbeat import (
@@ -287,9 +287,9 @@ async def trigger_manual(
 
 
 def _actor_id(user: Any) -> str:
-    """The verified caller's principal id, from the auth dependency only (#21136)."""
+    """The verified caller's audit actor id (human id or admitted service), 401 if none (#21136, #21368)."""
     claims = user if isinstance(user, dict) else vars(user)
-    return resolve_principal_id(claims) or str(claims.get("username") or "unknown")
+    return require_audit_actor_id(claims)
 
 
 @router.post("/{agent_id}/pause", response_model=HeartbeatConfigResponse)
