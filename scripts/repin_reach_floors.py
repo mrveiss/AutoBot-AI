@@ -190,8 +190,11 @@ def _own_line(lines: list[bytes], node: ast.AST, pattern: re.Pattern) -> bool:
 
 def _owns_its_lines(source: str, stmt: ast.stmt) -> bool:
     """True when no other module-level statement starts or ends on the lines *stmt* spans (``A = 1; B = 2`` fails)."""
+    where = (stmt.lineno, stmt.col_offset, stmt.end_lineno, stmt.end_col_offset)
     return not any(
-        o is not stmt and o.lineno <= stmt.end_lineno and stmt.lineno <= o.end_lineno
+        (o.lineno, o.col_offset, o.end_lineno, o.end_col_offset) != where
+        and o.lineno <= stmt.end_lineno
+        and stmt.lineno <= o.end_lineno
         for o in ast.parse(source).body
     )
 
@@ -285,7 +288,7 @@ def _unpin(reach) -> str | None:
     line = _floor_node(source, reach.name).lineno
     path.write_text(new, encoding="utf-8")
     note = status.removeprefix("unpinned")
-    return f"UNPIN {reach.name}: floor={reach.pinned_floor} removed, computed from the base in {where}:{line}{note}"
+    return f"UNPIN {reach.name}: floor={reach.pinned_floor} removed, computed from the base{note} in {where}:{line}"
 
 
 def _unpin_all(declarations: list) -> set[str]:

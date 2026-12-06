@@ -9,7 +9,9 @@ the right call, the right line, the standard comment, an expression floor left f
 
 from __future__ import annotations
 
+import ast
 import importlib.util
+import re
 
 import pytest
 from repo_tests._paths import repo_root
@@ -431,3 +433,30 @@ def test_only_a_floor_still_stale_prints_a_stale_line_22806(monkeypatch, capsys)
 def test_the_workflow_fails_only_on_stale_lines_22806() -> None:
     text = (repo_root() / ".github" / "workflows" / "repin-reach-floors.yml").read_text(encoding="utf-8")
     assert "grep '^STALE ' repin.log" in text and "grep '^SKIP' repin.log" not in text
+
+
+def test_owns_its_lines_is_true_alone_and_false_when_a_statement_shares_the_line_22806() -> None:
+    alone = ast.parse("X = 1\nY = 2\n").body[0]
+    assert repin._owns_its_lines("X = 1\nY = 2\n", alone)
+    shared = ast.parse("X = 1; Y = 2\n").body[0]
+    assert not repin._owns_its_lines("X = 1; Y = 2\n", shared)
+
+
+def test_an_unused_line_owning_constant_is_removed_without_a_note_22806() -> None:
+    new, note = repin._drop_unused_constant("#: why\n_FLOOR = 100\nOTHER = 7\n", "_FLOOR")
+    assert note == "" and new == "OTHER = 7\n"
+
+
+def test_the_unpin_line_keeps_path_line_last_when_the_constant_stays_22806(monkeypatch, tmp_path) -> None:
+    from repo_tests import _reach_base
+    from repo_tests._reach import Reach
+
+    guard = tmp_path / "repo_tests" / "g_test.py"
+    guard.parent.mkdir()
+    guard.write_text("_F = 100; _G = 1\nX = declare(\n    'one',\n    floor=_F,\n    growth=40,\n)\n", encoding="utf-8")
+    reach = Reach(name="one", discover=lambda _r: [], pinned_floor=100, what="x", growth=40)
+    monkeypatch.setattr(repin, "_ROOT", tmp_path)
+    monkeypatch.setattr(repin, "_source_file", lambda _r: guard)
+    monkeypatch.setattr(_reach_base, "base_population", lambda _reach: 150)
+    line = repin._unpin(reach)
+    assert "(NOTE: " in line and re.search(r" in repo_tests/g_test\.py:4$", line), line
