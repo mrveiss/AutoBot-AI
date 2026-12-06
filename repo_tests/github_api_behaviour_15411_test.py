@@ -77,6 +77,7 @@ def test_get_has_no_body_or_content_type(monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 def test_http_error_and_transport_failure_become_statuses(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ga.GitHubApi, "sleep", staticmethod(lambda _seconds: None))  # the failure is retried
     err = urllib.error.HTTPError("u", 403, "no", {}, io.BytesIO(b"not json"))  # type: ignore[arg-type]
     _fake(monkeypatch, err)
     assert ga.GitHubApi("t", "o/r").request("GET", "/x") == (403, {"message": "not json"})
@@ -177,3 +178,59 @@ def test_request_gives_up_after_the_retry_budget_and_caps_each_wait(monkeypatch:
     slept = _sequence(monkeypatch, outcomes)
     status, _ = ga.GitHubApi("t", "o/r").request("GET", "/x")
     assert status == 403 and slept == [ga.RATE_LIMIT_MAX_WAIT_SECONDS] * ga.RATE_LIMIT_RETRIES
+
+
+# ---- transient 5xx and transport failures (#22800) ------------------------------------------
+
+
+def _bad_gateway(status: int = 502) -> urllib.error.HTTPError:
+    body = io.BytesIO(b'{"message": "Bad Gateway"}')
+    return urllib.error.HTTPError("u", status, "bad", {}, body)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("status", [502, 503, 504])
+def test_a_transient_5xx_then_200_is_retried_and_succeeds(monkeypatch: pytest.MonkeyPatch, status: int) -> None:
+    slept = _sequence(monkeypatch, [_bad_gateway(status), _Response(200, {"ok": 1})])
+    assert ga.GitHubApi("t", "o/r").request("GET", "/x") == (200, {"ok": 1})
+    assert slept == [ga.TRANSIENT_BACKOFF_SECONDS]
+
+
+def test_a_persistent_502_returns_the_last_answer_after_the_bounded_attempts(monkeypatch: pytest.MonkeyPatch) -> None:
+    spare = 5
+    outcomes = [_bad_gateway() for _ in range(ga.TRANSIENT_RETRIES + 1 + spare)]
+    slept = _sequence(monkeypatch, outcomes)
+    status, body = ga.GitHubApi("t", "o/r").request("GET", "/x")
+    assert status == 502 and body == {"message": "Bad Gateway"}
+    assert len(outcomes) == spare, "exactly TRANSIENT_RETRIES + 1 attempts are made"
+    assert len(slept) == ga.TRANSIENT_RETRIES
+
+
+def test_a_transport_failure_is_retried_then_succeeds(monkeypatch: pytest.MonkeyPatch) -> None:
+    slept = _sequence(monkeypatch, [urllib.error.URLError("reset"), _Response(200, {"ok": 2})])
+    assert ga.GitHubApi("t", "o/r").request("GET", "/x") == (200, {"ok": 2})
+    assert len(slept) == 1
+
+
+def test_a_persistent_transport_failure_returns_no_response_after_the_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    slept = _sequence(monkeypatch, [urllib.error.URLError("dns") for _ in range(ga.TRANSIENT_RETRIES + 1)])
+    status, _ = ga.GitHubApi("t", "o/r").request("GET", "/x")
+    assert status == ga.NO_RESPONSE_STATUS and len(slept) == ga.TRANSIENT_RETRIES
+
+
+def test_the_backoff_doubles_and_is_capped() -> None:
+    waits = [ga.transient_wait("GET", 502, n) for n in range(ga.TRANSIENT_RETRIES)]
+    expected = [min(ga.TRANSIENT_BACKOFF_SECONDS * 2**n, ga.TRANSIENT_BACKOFF_MAX_SECONDS) for n in range(len(waits))]
+    assert waits == expected and ga.transient_wait("GET", 502, ga.TRANSIENT_RETRIES) is None
+
+
+@pytest.mark.parametrize(("method", "status"), [("GET", 404), ("GET", 500), ("GET", 200), ("POST", 502), ("POST", 0)])
+def test_only_a_transient_answer_on_an_idempotent_method_is_retried(method: str, status: int) -> None:
+    assert ga.transient_wait(method, status, 0) is None
+
+
+def test_a_post_that_got_a_502_is_not_repeated(monkeypatch: pytest.MonkeyPatch) -> None:
+    outcomes = [_bad_gateway(), _Response(201, {"id": 1})]
+    slept = _sequence(monkeypatch, outcomes)
+    assert ga.GitHubApi("t", "o/r").request("POST", "/x", {"a": 1})[0] == 502
+    assert slept == [] and len(outcomes) == 1
+

@@ -20,20 +20,26 @@ Contract:
     a data deletion and is proposed, never done here.
   * No match: a new comment is created.
   * The marker is prepended to the body when the body does not already carry it.
+  * Every call goes through `pipeline-scripts/github_api.GitHubApi`, the one GitHub client, which
+    retries a transient 502/503/504 or transport failure on an idempotent method (#22800); a
+    non-2xx answer raises `UpsertApiError`, never a raw `urllib.error.HTTPError`.
 """
 
 from __future__ import annotations
 
 import argparse
-import json
 import logging
 import math
 import os
 import re
 import sys
-import urllib.error
-import urllib.request
+from pathlib import Path
 from typing import Any, Iterator
+
+# The one GitHub REST client lives in pipeline-scripts (#15411). This file always runs from a checkout of
+# this repository (a local action, or run by path), so the sibling directory is reachable from here (#22800).
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "pipeline-scripts"))
+from github_api import GitHubApi  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -71,23 +77,22 @@ def next_page_url(link_header: str | None) -> str | None:
     return match.group(1) if match else None
 
 
+class UpsertApiError(RuntimeError):
+    """GitHub answered a comment call with a non-2xx status, or never answered."""
+
+
 def _call(method: str, url: str, token: str, payload: dict[str, Any] | None = None) -> tuple[Any, str | None]:
-    """One authenticated API call; returns the decoded JSON and the `Link` header."""
+    """One authenticated API call through the one client; returns the decoded JSON and the `Link` header.
+
+    Raises UpsertApiError on a non-2xx answer, after `GitHubApi.request` has retried a transient 5xx (#22800).
+    """
     if not url.startswith(("https://", "http://")):
         raise ValueError(f"refusing a non-http(s) API URL: {url!r}")
-    data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    request = urllib.request.Request(  # noqa: S310 -- scheme checked above; URL is the runner's own API root
-        url,
-        data=data,
-        method=method,
-        headers={
-            "Authorization": f"Bearer {token}",
-            "Accept": "application/vnd.github+json",
-            "Content-Type": "application/json",
-        },
-    )
-    with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:  # noqa: S310  # nosec B310
-        return json.loads(response.read().decode("utf-8")), response.headers.get("Link")
+    api = GitHubApi(token, "", url, TIMEOUT_SECONDS)
+    status, body = api.request(method, url, payload)
+    if not 200 <= status < 300:
+        raise UpsertApiError(f"{method} {url}: HTTP {status}: {body}")
+    return body, api.last_headers.get("link")
 
 
 def iter_comments(api_url: str, repo: str, number: int, token: str) -> Iterator[dict[str, Any]]:

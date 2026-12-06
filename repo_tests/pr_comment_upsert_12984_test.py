@@ -25,6 +25,7 @@ import functools
 import importlib.util
 import json
 import re
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -66,6 +67,7 @@ class FakeGitHub:
         self.cap = per_page_cap
         self.reads: list[str] = []
         self.writes: list[tuple[str, str, dict]] = []
+        self.failing_reads = 0  # the next N GETs answer 502 (#22800)
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -88,6 +90,9 @@ class FakeGitHub:
                 page = int(query.get("page", ["1"])[0])
                 size = min(int(query.get("per_page", ["30"])[0]), fake.cap)
                 fake.reads.append(self.path)
+                if fake.failing_reads > 0:
+                    fake.failing_reads -= 1
+                    return self._reply(502, {"message": "Bad Gateway"})
                 chunk = fake.comments[(page - 1) * size : page * size]
                 more = page * size < len(fake.comments)
                 # The next-page link names the one listing route, never echoes the request path into a header.
@@ -203,6 +208,75 @@ def test_next_page_url(header, expected) -> None:
 )
 def test_the_timeout_accepts_only_a_positive_finite_number(raw, expected) -> None:
     assert helper.read_timeout(raw) == expected
+
+
+# ---- one client, with bounded retry of a transient 5xx (#22800) --------------------------------
+
+
+@pytest.fixture
+def slept(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    waits: list[float] = []
+    monkeypatch.setattr(helper.GitHubApi, "sleep", staticmethod(waits.append))
+    return waits
+
+
+@pytest.fixture
+def flaky():
+    fake = FakeGitHub([_comment(1, f"{_MARK}\nold")] + _filler(2, 2))
+    yield fake
+    fake.close()
+
+
+def test_a_502_on_the_comment_list_is_retried_not_fatal(flaky, slept) -> None:
+    flaky.failing_reads = 1
+    assert _run(flaky) == ("updated", 1)
+    assert len(slept) == 1 and [w[0] for w in flaky.writes] == ["PATCH"]
+
+
+def test_a_persistent_502_raises_the_scripts_own_error_after_the_bounded_attempts(flaky, slept) -> None:
+    flaky.failing_reads = 1000
+    with pytest.raises(helper.UpsertApiError, match="HTTP 502"):
+        _run(flaky)
+    retries = sys.modules[helper.GitHubApi.__module__].TRANSIENT_RETRIES
+    assert len(slept) == retries and len(flaky.reads) == retries + 1
+    assert flaky.writes == []
+
+
+def test_the_upsert_goes_through_the_one_github_client(flaky, monkeypatch: pytest.MonkeyPatch) -> None:
+    import github_api
+
+    assert helper.GitHubApi is github_api.GitHubApi
+    seen: list[tuple[str, str]] = []
+    real = github_api.GitHubApi.request
+
+    def spy(self, method, path, payload=None):  # noqa: ANN001
+        seen.append((method, path))
+        return real(self, method, path, payload)
+
+    monkeypatch.setattr(github_api.GitHubApi, "request", spy)
+    assert _run(flaky) == ("updated", 1)
+    assert [m for m, _ in seen] == ["GET", "GET", "PATCH"] and seen[-1][1].endswith("/issues/comments/1")
+
+
+def test_the_action_module_holds_no_http_transport_of_its_own() -> None:
+    tree = parse_cache.parse((repo_root() / _HELPER).read_text(encoding="utf-8"))
+    imported: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported |= {alias.name.split(".")[0] for alias in node.names}
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imported.add(node.module.split(".")[0])
+    assert not imported & {"urllib", "requests", "http", "httpx"}, "a second GitHub client (#22800)"
+
+
+def test_issue_client_comments_reports_a_502_through_its_own_error_path(flaky, slept) -> None:
+    sys.path.insert(0, str(repo_root() / "pipeline-scripts"))
+    import issue_api
+
+    flaky.failing_reads = 1000
+    client = issue_api.IssueClient(helper.GitHubApi("tok", _REPO, flaky.base))
+    with pytest.raises(issue_api.IssueApiError, match="HTTP 502"):
+        client.comments(_PR)
 
 
 # ---- the guard: no second implementation ---------------------------------------------------
