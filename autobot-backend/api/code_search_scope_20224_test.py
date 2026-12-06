@@ -35,6 +35,7 @@ def _patched(search):
     return (
         (
             patch.object(mod, "authorize_source_access", allowed),
+            patch.object(mod, "bind_root_to_source", AsyncMock(side_effect=lambda _source, root: root)),
             patch.object(mod, "index_project", indexed),
             patch.object(mod, "search_codebase", search),
         ),
@@ -47,7 +48,7 @@ def _patched(search):
 async def test_declarations_index_and_search_only_the_requests_source() -> None:
     search = AsyncMock(return_value=[])
     patches, indexed, allowed = _patched(search)
-    with patches[0], patches[1], patches[2]:
+    with patches[0], patches[1], patches[2], patches[3]:
         response = await mod.analyze_declarations(CodeAnalyticsRequest(root_path="/p", source_id="src-a"), {"u": 1})
 
     allowed.assert_awaited_once_with("src-a", {"u": 1})
@@ -61,7 +62,7 @@ async def test_declarations_index_and_search_only_the_requests_source() -> None:
 async def test_duplicates_index_and_search_only_the_requests_source() -> None:
     search = AsyncMock(return_value=[])
     patches, indexed, allowed = _patched(search)
-    with patches[0], patches[1], patches[2]:
+    with patches[0], patches[1], patches[2], patches[3]:
         response = await mod.find_code_duplicates(CodeAnalyticsRequest(root_path="/p", source_id="src-b"), {"u": 1})
 
     allowed.assert_awaited_once_with("src-b", {"u": 1})

@@ -6,6 +6,7 @@
 Shared utilities and constants for codebase analytics endpoints
 """
 
+import os
 from pathlib import Path
 
 from fastapi import HTTPException, Response, status
@@ -46,6 +47,7 @@ __all__ = [
     "ImportContext",
     "is_external_module",
     "authorize_source_access",
+    "bind_root_to_source",
     "filter_problems_by_file_existence",
     "get_project_root",
     "require_source_access",
@@ -277,6 +279,31 @@ async def authorize_source_access(source_id: "str | None", user: "dict | None") 
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Code source not found",
         )
+
+
+async def bind_root_to_source(source_id: str, root_path: str | None) -> str:
+    """The canonical index root: ``root_path`` if it is the source's checkout or inside it, else a 404 (#20402).
+
+    Authorising ``source_id`` says nothing about ``root_path``; an indexer given any readable root would store
+    that root's files under the authorised source's keys. A missing root defaults to the source's own. Both
+    sides are realpath'd (symlinks and ``..`` resolved) and compared by ``commonpath``. A refusal is the same
+    404 ``authorize_source_access`` gives, never a 403, so it does not reveal which roots exist.
+    """
+    from api.codebase_analytics.source_storage import RegistryUnavailable
+
+    try:
+        source_root = await resolve_source_root(source_id)
+    except RegistryUnavailable:
+        raise _registry_unavailable_503() from None
+    refusal = HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Code source not found")
+    if source_root is None:
+        raise refusal
+    base = os.path.realpath(source_root)
+    requested = os.path.realpath(os.path.join(base, root_path)) if root_path else base
+    if os.path.commonpath([base, requested]) != base:
+        logger.warning("index root outside source %s refused", source_id)
+        raise refusal
+    return requested
 
 
 async def require_source_access(connection: HTTPConnection) -> None:

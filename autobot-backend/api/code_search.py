@@ -25,7 +25,7 @@ from agents.npu_code_search_agent import (
 from api.code_search_duplicates import build_duplicate_candidate, build_duplicates_response
 from api.code_search_examples import SEARCH_EXAMPLES_DATA
 from api.code_search_refactor import REFACTOR_SUGGESTIONS, build_refactor_response
-from api.codebase_analytics.endpoints.shared import authorize_source_access
+from api.codebase_analytics.endpoints.shared import authorize_source_access, bind_root_to_source
 from api.embedding_refusal import reraise_http_or_refusal
 from api.schemas_code import (
     CodeAnalyticsRequest,
@@ -138,10 +138,11 @@ async def index_codebase(
     creating optimized data structures for fast searching.
     """
     await authorize_source_access(request.source_id, user)  # outside the try: a 404 must stay a 404
+    root = await bind_root_to_source(request.source_id, request.root_path)  # the root must belong to the source
     try:
         logger.info("Starting codebase indexing: %s", request.root_path)
 
-        result = await index_project(request.root_path, request.force_reindex, source_id=request.source_id)
+        result = await index_project(root, request.force_reindex, source_id=request.source_id)
 
         return _index_response(result)
 
@@ -567,10 +568,11 @@ async def analyze_declarations(request: CodeAnalyticsRequest, user=Depends(get_c
     patterns across the codebase. Uses Redis caching for performance.
     """
     await authorize_source_access(request.source_id, user)  # outside the try: a 404 must stay a 404
+    root = await bind_root_to_source(request.source_id, request.root_path)  # the root must belong to the source
     try:
         logger.info("Starting declaration analysis for: %s", request.root_path)
 
-        index_result = await index_project(request.root_path, force_reindex=False, source_id=request.source_id)
+        index_result = await index_project(root, force_reindex=False, source_id=request.source_id)
         if index_result["status"] not in SUCCESSFUL_INDEX_STATUSES:
             raise HTTPException(status_code=500, detail="Failed to index codebase")
 
@@ -601,10 +603,11 @@ async def find_code_duplicates(request: CodeAnalyticsRequest, user=Depends(get_c
     into reusable functions or modules.
     """
     await authorize_source_access(request.source_id, user)  # outside the try: a 404 must stay a 404
+    root = await bind_root_to_source(request.source_id, request.root_path)  # the root must belong to the source
     try:
         logger.info("Starting duplicate detection for: %s", request.root_path)
 
-        index_result = await index_project(request.root_path, force_reindex=False, source_id=request.source_id)
+        index_result = await index_project(root, force_reindex=False, source_id=request.source_id)
         if index_result["status"] not in SUCCESSFUL_INDEX_STATUSES:
             raise HTTPException(status_code=500, detail="Failed to index codebase")
 
