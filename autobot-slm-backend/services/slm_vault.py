@@ -126,10 +126,11 @@ def root_key_usable() -> bool:
 
 
 def vault_readable() -> bool:
-    """Whether a reader may consult this vault; logs once per process when it cannot, then serves legacy copies.
+    """Whether a reader may consult this vault; logs once per process when it cannot.
 
-    A reader that skips an unusable vault serves whatever an earlier version stored, which may be older than
-    the vault's value. That is stale-read territory, so the fallback is said out loud once, never per read.
+    Readers of unmigrated names serve legacy copies; migrated entries refuse (503). A reader of an
+    unmigrated name that skips an unusable vault serves whatever an earlier version stored, which
+    may be older than the vault's value. That is stale-read territory, so the fallback is said out loud once.
     """
     if root_key_usable():
         return True
@@ -137,8 +138,8 @@ def vault_readable() -> bool:
         logger,
         logging.WARNING,
         "root-key-unusable",
-        "SLM vault root key is unset or unusable: readers serve legacy copies, which may be stale; "
-        "set the root key to read the vault",
+        "SLM vault root key is unset or unusable: readers of unmigrated names serve legacy copies; "
+        "migrated entries refuse (503); set the root key to read the vault",
     )
     return False
 
@@ -150,6 +151,8 @@ async def readable_or_refuse(db: AsyncSession | None, name: str) -> bool:
     migrated and the reader falls back to what an earlier version stored. An entry that exists but cannot be
     opened is the CURRENT value, so serving an earlier copy would serve a superseded one: that raises
     :class:`SlmVaultUnavailable` (``refusal_http`` maps it to 503). Nothing is read or opened to decide this.
+
+    A DB error while checking raises :class:`SlmVaultError`, so this fails closed even for unmigrated names.
     """
     if vault_readable():
         return True

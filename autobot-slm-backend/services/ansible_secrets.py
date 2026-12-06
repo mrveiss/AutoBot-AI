@@ -56,6 +56,17 @@ _SECRET_TO_DEPENDENT_ROLES: dict[str, list[str]] = {
 }
 
 
+class DeploySecretRefused(RuntimeError):
+    """A stored deploy secret exists but the vault refused to open it; the deploy must not run without it."""
+
+    def __init__(self, key: str, cause: Exception) -> None:
+        self.key = key
+        super().__init__(
+            f"deploy aborted: the SLM vault refused to read the secret '{key}' ({type(cause).__name__}); "
+            "fix the vault (root key) and retry"
+        )
+
+
 async def fetch_deploy_secrets() -> dict[str, str]:
     """Read stored SLM secrets and return them as Ansible extra_vars (#3519, #3778).
 
@@ -74,17 +85,28 @@ async def fetch_deploy_secrets() -> dict[str, str]:
     Returns an empty dict and logs a warning if the DB is unavailable — the
     deploy is allowed to proceed rather than being blocked by a secret-fetch
     failure.
+
+    A vault REFUSAL is different: a stored secret the vault cannot open (unusable root key, or a DB
+    error while checking whether an entry exists, which fails closed) raises
+    :class:`DeploySecretRefused` naming the key, so the deploy fails instead of rendering that secret
+    empty onto hosts. No partial dict is returned.
     """
     from services.database import db_service
+    from services.slm_vault import SlmVaultError
     from services.system_secrets_vault import retrieve_secret
 
     extra: dict[str, str] = {}
     try:
         async with db_service.session() as session:
             for key, ansible_var in _SECRET_TO_ANSIBLE_VAR.items():
-                value = await retrieve_secret(session, key)
+                try:
+                    value = await retrieve_secret(session, key)
+                except SlmVaultError as exc:
+                    raise DeploySecretRefused(key, exc) from exc
                 if value:
                     extra[ansible_var] = value
+    except DeploySecretRefused:
+        raise
     except Exception:
         logger.warning(
             "fetch_deploy_secrets: could not load SLM secrets — " "deploy will proceed without them (#3519)",

@@ -317,7 +317,8 @@ async def oauth_callback(
         await _audit_sso_login(audit_db, user, provider_id_str, client_ip)
 
         return await _redirect_with_session_code(user)
-    except (SSOAuthenticationError, SSOProviderNotFoundError) as e:
+    except (SSOAuthenticationError, SSOProviderNotFoundError, slm_vault.SlmVaultError) as e:
+        # a vault refusal (the provider's secret exists but cannot be opened) fails like any other login failure
         logger.error("OAuth callback failed: %s", e)
         try:
             await create_audit_log(
@@ -337,8 +338,6 @@ async def oauth_callback(
             url=_spa_url("login", "error=sso_failed"),
             status_code=status.HTTP_302_FOUND,
         )
-    except slm_vault.SlmVaultError as e:  # the provider's secret exists but the vault cannot open it
-        raise slm_vault.refusal_http(e) from e
 
 
 @router.post("/ldap/login", response_model=TokenResponse)
