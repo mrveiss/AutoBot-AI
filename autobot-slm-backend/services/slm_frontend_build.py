@@ -28,7 +28,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import shutil
+import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -55,6 +57,7 @@ _SLM_FRONTEND_DIR = get_release_component_dir("autobot-slm-frontend")
 # or a slower node legitimately needs longer than this default.
 _CHOWN_TIMEOUT_SECONDS = env_float("SLM_FRONTEND_CHOWN_TIMEOUT_SECONDS", 30)
 _NPM_TIMEOUT_SECONDS = env_float("SLM_FRONTEND_NPM_TIMEOUT_SECONDS", 300)
+_NGINX_DUMP_TIMEOUT_SECONDS = env_float("SLM_FRONTEND_NGINX_DUMP_TIMEOUT_SECONDS", 15)
 
 # The npm script the SLM frontend builds with: build:slm pins VITE_API_URL=/slm, and a plain `build`
 # bakes in the wrong API base. Callers publishing another frontend (the drift resolve's
@@ -182,11 +185,15 @@ def _unit_names_legacy_dist(root: Path) -> bool:
     The pre-#15610 slm-admin-ui health probe was ``test -f <root>/dist/index.html``;
     removing ``dist/`` under a unit that still runs it fails that unit at its next
     start. Every ``*.service`` is read rather than one named unit, so the check
-    carries no unit-name list to drift. A unit that cannot be read counts as a
-    reference: a removal that cannot be proven safe is refused.
+    carries no unit-name list to drift. A unit that cannot be read, or a unit
+    directory that does not exist (a mistyped ``SLM_SYSTEMD_UNIT_DIR`` would otherwise
+    read as "no unit names it"), counts as a reference: a removal that cannot be
+    proven safe is refused.
     """
     needles = {str(root / _LEGACY_DIR / "index.html"), str(root.resolve() / _LEGACY_DIR / "index.html")}
     try:
+        if not _UNIT_DIR.is_dir():
+            return True
         units = sorted(_UNIT_DIR.glob("*.service"))
     except OSError:
         return True
@@ -198,6 +205,53 @@ def _unit_names_legacy_dist(root: Path) -> bool:
         if any(needle in text for needle in needles):
             return True
     return False
+
+
+def _nginx_config_dump() -> str | None:
+    """The effective nginx configuration (``sudo -n nginx -T``), or None when it cannot be read.
+
+    ``nginx -T`` follows every ``include`` (sites-enabled and whatever else this host
+    wires in), so no site-config path is spelled here. It must open nginx's logs and
+    certificates, so it needs privilege: a backend running without passwordless sudo
+    gets None, and the caller refuses the removal. Refusing is the safe outcome.
+    """
+    try:
+        proc = subprocess.run(  # nosec B603 B607  # fixed sudo/nginx argv, no caller input
+            ["sudo", "-n", "nginx", "-T"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=_NGINX_DUMP_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return proc.stdout if proc.returncode == 0 else None
+
+
+def _nginx_serves_legacy_dist(root: Path) -> bool:
+    """True when the enabled nginx configuration references ``<root>/dist`` as a path component (#15648).
+
+    ``dist-<id>`` and ``dist.previous`` do not match: the name must not continue with a name
+    character. An unreadable configuration counts as a reference. This is what keeps the removal
+    from deleting a ``dist/`` nginx is still rooted at, e.g. a run that published but failed
+    before the site config was re-rendered.
+    """
+    dump = _nginx_config_dump()
+    if dump is None:
+        return True
+    prefixes = {str(root), str(root.resolve())}
+    pattern = "|".join(re.escape(f"{p}/{_LEGACY_DIR}") for p in sorted(prefixes))
+    return re.search(f"(?:{pattern})(?![A-Za-z0-9_.\\-])", dump) is not None
+
+
+def _is_nonempty_file(path: Path) -> bool:
+    """``test -s``: exists (through symlinks) with a size above zero, as the shell mirrors check."""
+    try:
+        return path.stat().st_size > 0
+    except OSError:
+        return False
 
 
 def _legacy_dist_is_removable(root: Path) -> bool:
@@ -212,7 +266,9 @@ def _legacy_dist_is_removable(root: Path) -> bool:
         target = link.resolve()
         if target == real_legacy or real_legacy in target.parents:
             return False
-    return (current / "index.html").is_file() and not _unit_names_legacy_dist(root)
+    if not _is_nonempty_file(current / "index.html"):
+        return False
+    return not _unit_names_legacy_dist(root) and not _nginx_serves_legacy_dist(root)
 
 
 def _remove_legacy_dist(root: Path) -> None:
@@ -220,11 +276,9 @@ def _remove_legacy_dist(root: Path) -> None:
 
     ``dist/`` is build output this publisher owns, the same as ``dist.previous`` and
     ``dist-<id>``. Removed only when ``current`` and ``previous`` are both symlinks that
-    resolve elsewhere, ``current`` serves an ``index.html``, ``dist`` is a real directory,
-    and no installed unit names it (``_legacy_dist_is_removable``). Whether the served
-    nginx root names ``current`` is not read here: the site config's location is not
-    declared anywhere this module can derive it from, and ``current`` serving a real bundle
-    is the same fact from the other side. A failure only warns -- the flip has already happened.
+    resolve elsewhere, ``current`` serves a non-empty ``index.html``, ``dist`` is a real directory,
+    no installed unit names it, and the enabled nginx configuration does not reference it
+    (``_legacy_dist_is_removable``). A failure only warns -- the flip has already happened.
     """
     try:
         if not _legacy_dist_is_removable(root):

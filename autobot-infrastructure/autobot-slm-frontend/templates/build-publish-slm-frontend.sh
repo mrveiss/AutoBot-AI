@@ -128,10 +128,25 @@ find . -maxdepth 1 -type d -name 'dist-*' -printf '%f\n' \
 
 # #15648: the pre-#15610 dist/ is build output this helper owns, like dist-<id>. Removed only once
 # nothing serves, rolls back to, or probes it: `current` and `previous` are both symlinks that resolve
-# outside dist/, `current` serves a non-empty index.html, dist/ is a real directory, and no installed
-# unit still names <dir>/dist/index.html (an unreadable unit counts as naming it). Whether the served
-# nginx root names `current` is not read: the site config's location is not declared anywhere this
-# script can derive it from, and `current` serving a real bundle is the same fact from the other side.
+# outside dist/, `current` serves a non-empty index.html, dist/ is a real directory, no installed unit
+# still names <dir>/dist/index.html (an unreadable unit, or a unit directory that does not exist, counts
+# as naming it), and the enabled nginx configuration does not reference <dir>/dist as a path component
+# (dist-<id> and dist.previous do not match). The configuration is read with `sudo -n nginx -T`, which
+# follows every include so no site-config path is spelled here; it needs privilege, and when it cannot be
+# read the removal is refused. Mirrors _remove_legacy_dist in services/slm_frontend_build.py.
+nginx_references_legacy_dist() {
+    local dump p esc pattern="" sep=""
+    dump="$(sudo -n nginx -T 2> /dev/null)" || return 0
+    for p in "$(pwd)" "$(pwd -P)"; do
+        esc="$(printf '%s' "${p}/dist" | sed 's/[][\.*^$+?(){}|]/\\&/g')"
+        pattern="${pattern}${sep}${esc}"
+        sep="|"
+    done
+    local grep_rc=0
+    grep -qE "(${pattern})([^A-Za-z0-9_.-]|\$)" <<< "${dump}" || grep_rc=$?
+    [[ "${grep_rc}" -ne 1 ]]
+}
+
 legacy_dist_is_removable() {
     [[ -L current && -L previous && -d dist && ! -L dist ]] || return 1
     local real_dist real_current real_previous
@@ -141,10 +156,13 @@ legacy_dist_is_removable() {
     case "${real_current}/" in "${real_dist}/"*) return 1 ;; esac
     case "${real_previous}/" in "${real_dist}/"*) return 1 ;; esac
     [[ -s current/index.html ]] || return 1
-    compgen -G "${unit_dir}/*.service" > /dev/null || return 0
-    local grep_rc=0
-    grep -qsF -e "$(pwd)/dist/index.html" -e "$(pwd -P)/dist/index.html" "${unit_dir}"/*.service || grep_rc=$?
-    [[ "${grep_rc}" -eq 1 ]]
+    [[ -d "${unit_dir}" ]] || return 1
+    if compgen -G "${unit_dir}/*.service" > /dev/null; then
+        local grep_rc=0
+        grep -qsF -e "$(pwd)/dist/index.html" -e "$(pwd -P)/dist/index.html" "${unit_dir}"/*.service || grep_rc=$?
+        [[ "${grep_rc}" -eq 1 ]] || return 1
+    fi
+    ! nginx_references_legacy_dist
 }
 
 # A failed removal only warns: the publish above has already flipped.

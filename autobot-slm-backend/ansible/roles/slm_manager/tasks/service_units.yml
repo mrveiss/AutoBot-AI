@@ -134,7 +134,7 @@
 - name: "SLM | Deploy slm-admin-ui health monitor service"
   ansible.builtin.template:
     src: slm-admin-ui.service.j2
-    dest: /etc/systemd/system/slm-admin-ui.service
+    dest: "{{ slm_systemd_unit_dir }}/slm-admin-ui.service"
     mode: "0644"
   become: true
   notify:

@@ -620,6 +620,12 @@ slm_manager_node_id: >-
 # must be changed together.
 slm_frontend_release_keep: 3
 
+# #15648: where installed systemd units live. The legacy-dist removal in
+# roles/_shared/tasks/build_publish_slm_frontend.yml reads every *.service here, and
+# roles/slm_manager/tasks/service_units.yml installs slm-admin-ui.service into it, so both name the
+# ONE directory. Python and the shell publisher read it as SLM_SYSTEMD_UNIT_DIR (same default).
+slm_systemd_unit_dir: /etc/systemd/system
+
 # #19317/#19366: the node's flat TLS directory (server-cert.pem, server-key.pem,
 # ca-cert.pem). Python's home is DEFAULT_TLS_REMOTE_CERT_DIR in
 # autobot_shared/env_registry_tls.py; this is the ONE Ansible spelling of it.

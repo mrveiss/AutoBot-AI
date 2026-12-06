@@ -327,32 +327,47 @@
 # #15648: the pre-#15610 `dist/` is build output this publish owns, like `dist-<id>` above, and nothing
 # else removes it -- the prune matches `dist-*` only. Removed once nothing serves, rolls back to, or probes
 # it: `current` and `previous` are both symlinks that resolve outside it, `current` serves a non-empty
-# index.html, `dist` is a real directory, and no installed unit still names `<dir>/dist/index.html` (an
-# unreadable unit counts as naming it). The SLM self-update path re-renders slm-admin-ui.service first
-# (roles/slm_manager/tasks/service_units.yml), which is what makes the unit check pass on a node whose
-# unit still probes `dist`. Whether the served nginx root names `current` is not read: the site config's
-# location is not declared anywhere this file can derive it from, and `current` serving a real bundle is
-# the same fact from the other side. Mirrors _remove_legacy_dist in services/slm_frontend_build.py and
-# legacy_dist_is_removable in build-publish-slm-frontend.sh. A failed removal only warns: the publish has
-# already flipped.
+# index.html, `dist` is a real directory, no installed unit still names `<dir>/dist/index.html` (an
+# unreadable unit, or a unit directory that does not exist, counts as naming it), and the enabled nginx
+# configuration does not reference `<dir>/dist` as a path component (`dist-<id>` and `dist.previous` do not
+# match). The configuration is read with `sudo -n nginx -T`, which follows every include so no site-config
+# path is spelled here; when it cannot be read the removal is refused. That check is what holds when this
+# publish ran but the site config was not re-rendered (a run that failed in between). The SLM self-update
+# path re-renders slm-admin-ui.service first (roles/slm_manager/tasks/service_units.yml), which is what
+# makes the unit check pass on a node whose unit still probes `dist`. Mirrors _remove_legacy_dist in
+# services/slm_frontend_build.py and legacy_dist_is_removable in build-publish-slm-frontend.sh. The unit
+# directory is `slm_systemd_unit_dir` (inventory/group_vars/all.yml). A failed removal only warns: the
+# publish has already flipped.
 - name: "{{ slm_frontend_publish_label }} | Frontend: remove the legacy dist/ once nothing serves or probes it (#15648)"
   ansible.builtin.shell:
     executable: /bin/bash
     cmd: |
       set -u
-      cd "{{ slm_frontend_publish_dir }}"
-      unit_dir="{{ slm_systemd_unit_dir | default('/etc/systemd/system') }}"
+      cd "{{ slm_frontend_publish_dir }}" || exit 0
+      unit_dir="{{ slm_systemd_unit_dir }}"
       [ -L current ] && [ -L previous ] && [ -d dist ] && [ ! -L dist ] || exit 0
       real_dist="$(realpath dist)" || exit 0
       for link in current previous; do
           case "$(realpath "$link")/" in "${real_dist}/"*) exit 0 ;; esac
       done
       [ -s current/index.html ] || exit 0
+      [ -d "${unit_dir}" ] || exit 0
       if compgen -G "${unit_dir}/*.service" > /dev/null; then
           grep_rc=0
           grep -qsF -e "$(pwd)/dist/index.html" -e "$(pwd -P)/dist/index.html" "${unit_dir}"/*.service || grep_rc=$?
           [ "${grep_rc}" -eq 1 ] || exit 0
       fi
+      nginx_dump="$(sudo -n nginx -T 2> /dev/null)" || exit 0
+      pattern=""
+      sep=""
+      for p in "$(pwd)" "$(pwd -P)"; do
+          esc="$(printf '%s' "${p}/dist" | sed 's/[][\.*^$+?(){}|]/\\&/g')"
+          pattern="${pattern}${sep}${esc}"
+          sep="|"
+      done
+      grep_rc=0
+      grep -qE "(${pattern})([^A-Za-z0-9_.-]|\$)" <<< "${nginx_dump}" || grep_rc=$?
+      [ "${grep_rc}" -eq 1 ] || exit 0
       if rm -rf -- dist; then
           echo "REMOVED dist"
       else

@@ -164,4 +164,18 @@ CLAUSES: Tuple[Clause, ...] = (
             "python": r"not _unit_names_legacy_dist\(root\)",
         },
     ),
+    Clause(
+        name="refuses to retire dist/ while the enabled nginx configuration references it",
+        why=(
+            "a run that published but failed before the site config was re-rendered leaves nginx rooted at "
+            "<dir>/dist, and the next publish would delete the directory it serves. The configuration is read "
+            "with `nginx -T` (no site path hardcoded), `dist-<id>` must not match, and an unreadable "
+            "configuration counts as a reference (#15648)."
+        ),
+        patterns={
+            "ansible": r"sudo -n nginx -T .*\|\| exit 0",
+            "shell": r"dump=\"\$\(sudo -n nginx -T .*\|\| return 0",
+            "python": r"not _nginx_serves_legacy_dist\(root\)",
+        },
+    ),
 )

@@ -20,6 +20,8 @@ import sys
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import services.slm_frontend_build as slm_frontend_build  # noqa: E402
@@ -28,6 +30,8 @@ from services.slm_frontend_build import (  # noqa: E402
     _remove_legacy_dist,
     publish_frontend_build,
 )
+
+_REAL_NGINX_DUMP = slm_frontend_build._nginx_config_dump  # captured before the autouse patch replaces it
 
 
 def _run(coro):
@@ -56,6 +60,14 @@ def _migrated(tmp_path: Path) -> tuple[Path, Path]:
     return root, units
 
 
+@pytest.fixture(autouse=True)
+def _nginx_serves_current(tmp_path):
+    """Default: the enabled nginx configuration serves ``current`` (the staged layout, #15610)."""
+    config = f"server {{ root {tmp_path}/autobot-slm-frontend/current; }}\n"
+    with patch.object(slm_frontend_build, "_nginx_config_dump", return_value=config) as dump:
+        yield dump
+
+
 def _remove(root: Path, units: Path) -> None:
     with patch.object(slm_frontend_build, "_UNIT_DIR", units):
         _remove_legacy_dist(root)
@@ -71,13 +83,91 @@ def test_dist_is_removed_when_nothing_serves_rolls_back_to_or_probes_it(tmp_path
     assert (root / "current" / "index.html").is_file(), "removal must never touch what is served"
 
 
-def test_dist_is_removed_when_there_is_no_unit_directory(tmp_path) -> None:
+def test_dist_survives_when_the_unit_directory_does_not_exist(tmp_path) -> None:
+    """A missing or mistyped unit directory must not read as "no unit names it"."""
     root, units = _migrated(tmp_path)
     units.rmdir()
 
     _remove(root, units)
 
+    assert (root / "dist").is_dir()
+
+
+def test_dist_survives_when_current_serves_an_empty_index(tmp_path) -> None:
+    """``test -s`` parity with the shell and Ansible mirrors: a zero-byte index is not a served bundle."""
+    root, units = _migrated(tmp_path)
+    (root / "dist-bbb" / "index.html").write_text("", encoding="utf-8")
+
+    _remove(root, units)
+
+    assert (root / "dist").is_dir()
+
+
+def test_dist_survives_while_nginx_still_roots_at_it(tmp_path, _nginx_serves_current) -> None:
+    """A publish that ran but failed before the site config was re-rendered (#15648)."""
+    root, units = _migrated(tmp_path)
+    _nginx_serves_current.return_value = f"server {{ root {root}/dist; }}\n"
+
+    _remove(root, units)
+
+    assert (root / "dist").is_dir()
+
+
+@pytest.mark.parametrize("tail", [";", "/;", '";', "/index.html;"])
+def test_dist_survives_for_every_spelling_of_the_dist_path_component(tmp_path, _nginx_serves_current, tail) -> None:
+    root, units = _migrated(tmp_path)
+    _nginx_serves_current.return_value = f"alias {root}/dist{tail}\n"
+
+    _remove(root, units)
+
+    assert (root / "dist").is_dir()
+
+
+def test_dist_survives_while_nginx_names_it_through_the_resolved_root(tmp_path, _nginx_serves_current) -> None:
+    root, units = _migrated(tmp_path)
+    link = tmp_path / "linked"
+    link.symlink_to(root)
+    _nginx_serves_current.return_value = f"root {link}/dist;\n"
+
+    _remove(link, units)
+
+    assert (root / "dist").is_dir()
+
+
+def test_dist_survives_when_the_nginx_configuration_cannot_be_read(tmp_path, _nginx_serves_current) -> None:
+    """No privilege, no nginx, or a failing ``nginx -T``: refusing is the safe outcome."""
+    root, units = _migrated(tmp_path)
+    _nginx_serves_current.return_value = None
+
+    _remove(root, units)
+
+    assert (root / "dist").is_dir()
+
+
+@pytest.mark.parametrize(
+    "config",
+    ["root {root}/current;", "root {root}/dist-20260101T000000Z;", "root {root}/dist.previous;"],
+)
+def test_dist_is_removed_when_nginx_names_only_current_or_a_build_directory(
+    tmp_path, _nginx_serves_current, config
+) -> None:
+    root, units = _migrated(tmp_path)
+    _nginx_serves_current.return_value = config.format(root=root)
+
+    _remove(root, units)
+
     assert not (root / "dist").exists()
+
+
+def test_nginx_config_dump_is_none_when_nginx_exits_nonzero_or_cannot_run() -> None:
+    failed = MagicMock(returncode=1, stdout="partial")
+    with patch.object(slm_frontend_build.subprocess, "run", return_value=failed):
+        assert _REAL_NGINX_DUMP() is None
+    with patch.object(slm_frontend_build.subprocess, "run", side_effect=FileNotFoundError("sudo")):
+        assert _REAL_NGINX_DUMP() is None
+    ok = MagicMock(returncode=0, stdout="server {}")
+    with patch.object(slm_frontend_build.subprocess, "run", return_value=ok):
+        assert _REAL_NGINX_DUMP() == "server {}"
 
 
 def test_dist_survives_while_previous_resolves_to_it(tmp_path) -> None:
