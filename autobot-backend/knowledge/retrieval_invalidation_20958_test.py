@@ -367,7 +367,10 @@ _VECTOR_WRITES: dict[tuple[str, str], str] = {
     ("knowledge/backends/async_memory_adapter.py", "upsert"): _BACKEND_ADAPTER,
     ("knowledge/backends/chromadb_adapter.py", "delete_collection"): _BACKEND_ADAPTER,
     ("knowledge/backends/chromadb_adapter.py", "upsert"): _BACKEND_ADAPTER,
-    ("knowledge/facts.py", "_delete_fact_from_vector_store"): "KnowledgeBase.delete_fact / delete_facts_by_session",
+    (
+        "knowledge/fact_delete.py",
+        "_delete_fact_from_vector_store",
+    ): "KnowledgeBase.delete_fact / delete_facts_by_session",
     ("knowledge/facts.py", "_revectorize_fact"): "KnowledgeBase.update_fact",
     ("knowledge/facts.py", "_write_vector"): "KnowledgeBase.store_fact / update_fact (+ write_buffer flush)",
     ("knowledge/index.py", "_prepare_target_collection"): "HNSW rebuild copies the same vectors: content is unchanged",
