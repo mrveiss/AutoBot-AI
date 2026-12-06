@@ -49,6 +49,8 @@ CHAT_LLM_CALL_TIMEOUT_SECONDS: float = env_float_clamped(
 
 REASON_DISCONNECT = "client_disconnect"
 REASON_CLIENT_CANCEL = "client_cancel"
+REASON_TIMEOUT = "timeout"
+REASON_ERROR = "error"
 CANCELLED_MESSAGE = "Generation stopped."
 TIMEOUT_MESSAGE = "The model is taking too long to respond. Please try again."
 ERROR_MESSAGE = "An unexpected error occurred. Please try again."
@@ -61,6 +63,8 @@ class _Turn:
     session_id: str
     task: "asyncio.Task[None] | None" = None
     reason: str = REASON_DISCONNECT
+    #: Stores what the turn ran when it ends unfinished (#22018); takes the ending's reason.
+    on_unfinished: "Callable[[str], Awaitable[None]] | None" = None
 
 
 @dataclass
@@ -111,8 +115,19 @@ async def _drop_checkpoint(session_id: str) -> None:
         logger.warning("Could not drop checkpoint for session %s: %s", session_id, exc)
 
 
+async def _record_unfinished(turn: _Turn, reason: str) -> None:
+    """Store the unfinished turn's steps (#22018). Shielded: a second cancel must not cut the write short."""
+    if turn.on_unfinished is None:
+        return
+    try:
+        await asyncio.shield(turn.on_unfinished(reason))
+    except Exception as exc:  # noqa: BLE001 - CancelledError is not an Exception: it still propagates
+        logger.error("Could not store the unfinished turn for session %s: %s", turn.session_id, exc, exc_info=True)
+
+
 async def _finish_cancelled(turn: _Turn, queue: asyncio.Queue) -> None:
     logger.info("Chat turn cancelled: session=%s reason=%s", turn.session_id, turn.reason)
+    await _record_unfinished(turn, turn.reason)
     await _drop_checkpoint(turn.session_id)
     queue.put_nowait({"type": "cancelled", "content": CANCELLED_MESSAGE, "metadata": {"reason": turn.reason}})
 
@@ -124,6 +139,7 @@ async def _finish_failed(turn: _Turn, queue: asyncio.Queue, exc: Exception, dead
         logger.error("Chat turn timed out: session=%s after %ss", turn.session_id, CHAT_TURN_TIMEOUT_SECONDS)
     else:
         logger.error("Graph execution error: %s", exc, exc_info=True)
+    await _record_unfinished(turn, REASON_TIMEOUT if timed_out else REASON_ERROR)
     await _drop_checkpoint(turn.session_id)
     # Issue #9410: never leak exception details in SSE streams.
     queue.put_nowait({"type": "error", "content": TIMEOUT_MESSAGE if timed_out else ERROR_MESSAGE})
@@ -178,7 +194,9 @@ def _to_message(data: Any) -> Any:
     )
 
 
-async def stream_turn(session_id: str, body: TurnBody) -> AsyncGenerator[Any, None]:
+async def stream_turn(
+    session_id: str, body: TurnBody, on_unfinished: Callable[[str], Awaitable[None]] | None = None
+) -> AsyncGenerator[Any, None]:
     """Run *body* as a registered turn and yield what it puts on the queue.
 
     Leaving the iterator for any reason -- normal end, an error, or the client
@@ -186,7 +204,7 @@ async def stream_turn(session_id: str, body: TurnBody) -> AsyncGenerator[Any, No
     listens for a cancel published by another worker (``turn_cancel_bus``).
     """
     queue: asyncio.Queue = asyncio.Queue()
-    turn = _Turn(session_id=session_id)
+    turn = _Turn(session_id=session_id, on_unfinished=on_unfinished)
     turn.task = asyncio.create_task(_run_turn(body, queue, turn))
     _REGISTRY.add(turn)
     try:
@@ -203,15 +221,24 @@ async def stream_turn(session_id: str, body: TurnBody) -> AsyncGenerator[Any, No
 
 def stream_graph_turn(manager, graph, session_id: str, graph_input: Any) -> AsyncGenerator[Any, None]:
     """A LangGraph run as a turn: *graph_input* is the initial state or a resume Command."""
+    from .unfinished_turn import previous_turn_id, record_unfinished_turn
+
+    new_turn = isinstance(graph_input, dict)
+    prior: Dict[str, str] = {}  # the turn id the thread carried before a NEW turn began (#22018)
 
     async def body(queue: asyncio.Queue) -> None:
+        if new_turn:
+            await previous_turn_id(graph, session_id, prior)
         config = {"configurable": {"thread_id": session_id, "manager": manager, "stream_callback": queue.put_nowait}}
         result = await graph.ainvoke(graph_input, config=config)
         # An interrupt (command approval needed) is the turn's last output.
         for intr in result.get("__interrupt__") or []:
             queue.put_nowait(intr.value)
 
-    return stream_turn(session_id, body)
+    def unfinished(reason: str) -> Awaitable[None]:
+        return record_unfinished_turn(manager, graph, session_id, reason, prior if new_turn else None)
+
+    return stream_turn(session_id, body, unfinished)
 
 
 def stream_legacy_turn(manager, session_id: str, message: str, context: Any) -> AsyncGenerator[Any, None]:
