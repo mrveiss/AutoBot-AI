@@ -96,12 +96,13 @@ def test_save_full_config_without_merge_replaces_the_file(service_on_disk):
     assert _disk(service_on_disk) == {"llm": {"model": "b"}}
 
 
-def test_rollback_deletes_a_key_the_revision_added(service_on_disk, monkeypatch):
-    before = {"llm": {"model": "a"}}
-    ConfigService.save_full_config({"llm": {"model": "a", "extra": "X"}})
+def test_rollback_deletes_a_key_the_revision_removed(service_on_disk, monkeypatch):
+    # rollback restores the revision's after state, so a key absent from it is deleted
+    before = {"llm": {"model": "a", "extra": "X"}}
+    ConfigService.save_full_config(before)
     assert _disk(service_on_disk)["llm"]["extra"] == "X"
     monkeypatch.setattr(ConfigService, "get_full_config", service_on_disk.to_dict)
-    apply_snapshot("system", "config", {"llm": {"model": "a", "extra": "X"}}, before)
+    apply_snapshot("system", "config", {"llm": {"model": "a"}}, before)
     assert "extra" not in _disk(service_on_disk)["llm"]
 
 
@@ -109,7 +110,7 @@ def test_rollback_keeps_persisted_sections_absent_from_get_full_config(service_o
     persisted = {"telemetry": {"enabled": False}, "timeouts": {"http": 7}, "llm": {"model": "a", "extra": "X"}}
     _write(service_on_disk.base_config_file, persisted)
     monkeypatch.setattr(ConfigService, "get_full_config", lambda: {"llm": {"model": "a", "extra": "X"}})
-    apply_snapshot("system", "config", {"llm": {"model": "a", "extra": "X"}}, {"llm": {"model": "a"}})
+    apply_snapshot("system", "config", {"llm": {"model": "a"}}, {"llm": {"model": "a", "extra": "X"}})
     disk = _disk(service_on_disk)
     assert disk["telemetry"] == {"enabled": False}
     assert disk["timeouts"] == {"http": 7}
