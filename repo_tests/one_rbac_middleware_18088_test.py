@@ -341,6 +341,7 @@ def _binds_the_one_gate(tree: ast.Module) -> bool:
         if not isinstance(node, ast.Assign) or len(node.targets) != 1 or not isinstance(node.targets[0], ast.Name):
             continue
         name, value = node.targets[0].id, node.value
+        bound = {b for b in bound if b[0] != name}  # a later assignment replaces an earlier binding
         if isinstance(value, ast.Call) and getattr(value.func, "id", None) == "PermissionGate":
             gates.add(name)
         elif isinstance(value, ast.Attribute) and isinstance(value.value, ast.Name) and value.value.id in gates:
@@ -423,6 +424,8 @@ def test_the_parity_detectors_have_contrast_pairs() -> None:
     assert _binds_the_one_gate(parse_cache.parse(gate))
     own = "def require_permission(p):\n    return p\nrequire_any_permission = require_permission\n"
     assert not _binds_the_one_gate(parse_cache.parse(own)), "a service-local factory is the fork"
+    rebound = gate + "require_permission = lambda permission: permission\n"
+    assert not _binds_the_one_gate(parse_cache.parse(rebound)), "a later reassignment drops the gate binding"
     src = "x = Depends(require_any_permission(Permission.A, Permission.B))\ny = Permission.C\n"
     assert _enforced_members(parse_cache.parse(src)) == {"A", "B"}, "only members named inside a gate call count"
     assert _enum_members(parse_cache.parse("class Permission(str, Enum):\n    A = 'a'\n    B = 'b'\n")) == {"A", "B"}
