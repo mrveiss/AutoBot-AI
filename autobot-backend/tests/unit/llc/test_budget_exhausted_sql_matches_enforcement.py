@@ -35,6 +35,7 @@ def test_dollars_mode_blocks_only_over_limit(spent):
     assert _sql_exhausted(**row) is (spent > 10)
 
 
-def test_tokens_mode_without_token_limit_falls_back_to_dollars():
-    row = dict(budget_mode="tokens", budget_limit=10, budget_spent=10, token_limit=None, tokens_spent=10**9)
-    assert _sql_exhausted(**row) is False
+@pytest.mark.parametrize(("spent", "expected"), [(10, False), (11, True)])
+def test_tokens_mode_without_token_limit_falls_back_to_dollars(spent, expected):
+    row = dict(budget_mode="tokens", budget_limit=10, budget_spent=spent, token_limit=None, tokens_spent=10**9)
+    assert _sql_exhausted(**row) is expected

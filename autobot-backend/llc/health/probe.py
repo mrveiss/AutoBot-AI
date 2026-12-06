@@ -21,6 +21,7 @@ from __future__ import annotations
 import logging
 import time
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 
 from fastapi import Request
 from sqlalchemy import func, select, text
@@ -46,8 +47,9 @@ _DEFAULT_CRON_INTERVAL_SECONDS = 3600  # fallback when cron can't be evaluated
 _DEGRADED_MULTIPLIER = 2.0
 _CRITICAL_MULTIPLIER = 3.0
 
-# Budget warning threshold (matches BudgetWatchdog._SOFT_THRESHOLD)
-_BUDGET_WARNING_RATIO = 0.80
+# Budget warning threshold (matches BudgetWatchdog._SOFT_THRESHOLD). Decimal, not float: it is bound to a
+# CAST AS NUMERIC, and a float 0.80 makes an exactly-80% row (800/1000) miss the >= comparison.
+_BUDGET_WARNING_RATIO = Decimal("0.80")
 
 # Pending approval staleness threshold
 _APPROVAL_CRITICAL_MINUTES = 5

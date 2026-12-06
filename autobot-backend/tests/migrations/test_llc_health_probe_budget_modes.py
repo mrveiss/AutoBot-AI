@@ -58,14 +58,14 @@ async def _seed_stale_agent(sessions, company: uuid.UUID, slug: str, **budget) -
 
 
 _EXHAUSTED_BUDGETS = {
-    "dollars": {"budget_mode": "dollars", "budget_limit": Decimal("10"), "budget_spent": Decimal("10")},
+    "dollars": {"budget_mode": "dollars", "budget_limit": Decimal("10"), "budget_spent": Decimal("11")},
     # Tokens exhausted while dollar spend stays under its limit: the case the old dollars-only grading missed.
     "tokens": {
         "budget_mode": "tokens",
         "budget_limit": Decimal("10"),
         "budget_spent": Decimal("1"),
         "token_limit": 1000,
-        "tokens_spent": 1000,
+        "tokens_spent": 1001,
     },
 }
 
@@ -94,13 +94,11 @@ async def test_stale_agent_with_budget_left_is_still_overdue_critical(probe_db, 
 
 @pytest.mark.parametrize("mode", sorted(_EXHAUSTED_BUDGETS))
 async def test_at_limit_is_not_exhausted_but_one_over_is(probe_db, mode):
-    """Boundary matches enforcement (``spent > limit`` blocks): equality is a warning, limit+1 is exhausted."""
+    """Boundary matches enforcement (``spent > limit`` blocks): equality is a warning, over the limit is exhausted."""
     from llc.health.probe import _budget_counts
 
-    at_limit = dict(_EXHAUSTED_BUDGETS[mode])
-    over = dict(at_limit, tokens_spent=1001) if mode == "tokens" else dict(at_limit, budget_spent=Decimal("10.000001"))
-    if mode == "tokens":
-        at_limit["budget_spent"] = over["budget_spent"] = Decimal("1")
+    over = dict(_EXHAUSTED_BUDGETS[mode])
+    at_limit = dict(over, budget_spent=Decimal("10")) if mode == "dollars" else dict(over, tokens_spent=1000)
     await _seed_stale_agent(probe_db, uuid.uuid4(), f"at-{mode}", **at_limit)
     assert await _budget_counts() == (1, 0)
     await _seed_stale_agent(probe_db, uuid.uuid4(), f"over-{mode}", **over)
@@ -123,3 +121,21 @@ async def test_tokens_mode_dollar_overspend_does_not_warn(probe_db):
     from llc.health.probe import _budget_counts
 
     assert await _budget_counts() == (0, 0)
+
+
+async def test_tokens_mode_exactly_80_percent_warns(probe_db):
+    """800/1000 tokens is exactly the 80% ratio and warns (>=); a float ratio bound to NUMERIC missed it."""
+    budget = dict(_EXHAUSTED_BUDGETS["tokens"], tokens_spent=800)
+    await _seed_stale_agent(probe_db, uuid.uuid4(), "warn-tokens-80", **budget)
+    from llc.health.probe import _budget_counts
+
+    assert await _budget_counts() == (1, 0)
+
+
+async def test_dollars_mode_exactly_80_percent_warns(probe_db):
+    """Dollars mode: 8 of 10 is exactly 80% and warns."""
+    budget = dict(_EXHAUSTED_BUDGETS["dollars"], budget_spent=Decimal("8"))
+    await _seed_stale_agent(probe_db, uuid.uuid4(), "warn-dollars-80", **budget)
+    from llc.health.probe import _budget_counts
+
+    assert await _budget_counts() == (1, 0)
