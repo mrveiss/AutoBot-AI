@@ -85,29 +85,46 @@ def isolate_data_root(monkeypatch, tmp_path_factory):
 
 
 # Session-wide redirect (#22259). The per-test fixture above cannot reach a write made OUTSIDE a test function:
-# at import/collection (a module-level ``get_workflow_scheduler()``), in a session/module fixture, or in a child
-# process a test spawns (``repo_tests/cross_service_permission_parity_18263_test.py`` runs the backend with
-# ``cwd=autobot-backend`` and the inherited env: its ``get_auth_middleware()`` wrote ``data/service-keys``).
-# ``pytest_configure`` runs before collection and in every xdist worker. ``AUTOBOT_DATA_DIR`` (the SSOT alias) is
-# inherited by children; ``REDIRECT`` is set in-process only, so no production-read env var can relocate it.
+# at import/collection (a module-level ``get_workflow_scheduler()``) or in a session/module fixture. The cause is
+# a pre-built in-process SSOT singleton (``get_config()``, cached) holding the repo default ``data``: a writer
+# outside a test function (``auth_middleware._jwt_key_file``) resolves through it. ``pytest_configure`` runs
+# before collection and in every xdist worker. A child process a test spawns inherits only ``AUTOBOT_DATA_DIR``
+# (the SSOT alias), NOT ``REDIRECT`` (in-process, so no production-read env var can relocate it): a child writer
+# going through ``runtime_data_dir`` resolves the cwd-relative ``data/``, which is why the guard
+# (``autobot-backend/testkit/data_tree_isolation.py``, ``_DATA_TREES``) watches ``autobot-backend/data`` and
+# the repo ``data/``. The session ``REDIRECT`` is ``root/data`` while the SSOT ``data_dir`` is ``root``: the
+# ``runtime_data_dir`` writers append their own ``data`` subdirectory to the redirect, the SSOT ones do not.
 _SESSION_STATE: dict = {}
 _ENV = "AUTOBOT_DATA_DIR"
+_ABSENT = object()
+
+
+def _built_singleton():
+    """The ``get_config()`` instance if one is already built, else None; never builds it.
+
+    Building at configure time would freeze an instance a test module that sets env at import expects to be built
+    later. A lazily built config reads ``AUTOBOT_DATA_DIR``, set before collection, so nothing needs mutating then.
+    """
+    from autobot_shared.ssot_config import get_config
+
+    return get_config() if get_config.cache_info().currsize else None
 
 
 def _redirect_ssot_session(root: Path) -> None:
     """Move the IN-PROCESS SSOT data root for the whole session.
 
-    The env var only reaches a config built after it is set. ``get_config()`` is a cached singleton that an
-    earlier plugin or conftest may already have built with the default ``data`` (the repo tree); a writer that runs
-    outside a test function (collection, a session/module fixture, an app built at import: the JWT key file written
-    by ``auth_middleware._jwt_key_file``) would keep resolving it there. The per-test fixture restores to these
-    values, not to the repo default.
+    Only an already-built singleton is mutated (see ``_built_singleton``). ``PathConstants`` / ``PATH`` are
+    always set: importing ``ssot_constants`` only imports ``ssot_config`` (no ``get_config()`` call at import), and
+    their import-frozen ``DATA_DIR`` would otherwise be the repo default for a later importer. The per-test fixture
+    restores to these values, not to the repo default.
     """
-    from autobot_shared.ssot_config import config as ssot
     from autobot_shared.ssot_constants import PATH, PathConstants
 
-    _SESSION_STATE["ssot"] = (ssot.path.data_dir, PathConstants.DATA_DIR, vars(PATH).get("DATA_DIR"))
-    ssot.path.data_dir = str(root)
+    built = _built_singleton()
+    old_dir = built.path.data_dir if built is not None else _ABSENT
+    _SESSION_STATE["ssot"] = (old_dir, PathConstants.DATA_DIR, vars(PATH).get("DATA_DIR", _ABSENT))
+    if built is not None:
+        built.path.data_dir = str(root)
     PathConstants.DATA_DIR = root
     vars(PATH)["DATA_DIR"] = root
 
@@ -116,11 +133,16 @@ def _restore_ssot_session() -> None:
     saved = _SESSION_STATE.pop("ssot", None)
     if saved is None:
         return
-    from autobot_shared.ssot_config import config as ssot
     from autobot_shared.ssot_constants import PATH, PathConstants
 
-    ssot.path.data_dir, PathConstants.DATA_DIR = saved[0], saved[1]
-    vars(PATH)["DATA_DIR"] = saved[2]
+    built = _built_singleton()
+    if built is not None and saved[0] is not _ABSENT:
+        built.path.data_dir = saved[0]
+    PathConstants.DATA_DIR = saved[1]
+    if saved[2] is _ABSENT:
+        vars(PATH).pop("DATA_DIR", None)
+    else:
+        vars(PATH)["DATA_DIR"] = saved[2]
 
 
 def pytest_configure(config) -> None:
