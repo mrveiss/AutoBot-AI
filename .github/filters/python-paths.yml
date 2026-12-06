@@ -65,9 +65,7 @@ python:
   - '.github/workflows/co-located-smoke.yml'
   # #21798: branch_cleanup_unlanded_changes_21798_test.py reads the cleanup workflow it guards.
   - '.github/workflows/branch-cleanup.yml'
-  # Read by repo_tests/size_ceiling_bot_workflow_test.py (#19677)
-  - '.github/workflows/repin-size-ceilings.yml'
-  - '.github/workflows/repin-reach-floors.yml'  # #22803: repin_reach_floors_19282_test.py
+  - '.github/workflows/repin-*.yml'  # #19677 #22803 # retired #22803: '.github/workflows/repin-size-ceilings.yml'
   # #21325: apt_retry_one_mechanism_21325_test.py reads the apt policy and wrapper, and the three workflows it guards.
   - 'docker/apt/*'
   - '.github/workflows/clean-install.yml'
