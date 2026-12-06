@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import argparse
 import logging
-import math
 import os
 import re
 import sys
@@ -41,6 +40,8 @@ from typing import Any, Iterator
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "pipeline-scripts"))
 from github_api import GitHubApi  # noqa: E402
 
+from autobot_shared.env_utils import env_float_clamped  # noqa: E402
+
 logger = logging.getLogger(__name__)
 
 PAGE_SIZE = 100
@@ -48,26 +49,16 @@ DEFAULT_TIMEOUT_SECONDS = 30.0
 TIMEOUT_ENV = "AUTOBOT_UPSERT_COMMENT_TIMEOUT"
 
 
-def read_timeout(raw: str | None) -> float:
-    """A positive finite number of seconds, else the default with a warning.
+def read_timeout() -> float:
+    """The comment-API timeout: a positive finite number of seconds, else the default with a warning.
 
-    Local on purpose: this file runs on a bare runner with only the standard library, so it
-    cannot import `autobot_shared.env_utils.env_float_clamped`. Same `positive_finite`
-    semantics: NaN, infinity, zero and negatives are rejected, not clamped.
+    The one parsing rule is `autobot_shared.env_utils.env_float_clamped(positive_finite=True)`, which
+    `github_api` already imports: NaN, infinity, zero, negatives and junk fall back, never clamp.
     """
-    if raw is None or not raw.strip():
-        return DEFAULT_TIMEOUT_SECONDS
-    try:
-        value = float(raw)
-    except ValueError:
-        value = math.nan
-    if not math.isfinite(value) or value <= 0:
-        logger.warning("%s=%r is not a positive finite number; using %s", TIMEOUT_ENV, raw, DEFAULT_TIMEOUT_SECONDS)
-        return DEFAULT_TIMEOUT_SECONDS
-    return value
+    return env_float_clamped(TIMEOUT_ENV, DEFAULT_TIMEOUT_SECONDS, positive_finite=True)
 
 
-TIMEOUT_SECONDS = read_timeout(os.environ.get(TIMEOUT_ENV))
+TIMEOUT_SECONDS = read_timeout()
 _NEXT_LINK = re.compile(r'<([^>]+)>\s*;\s*rel="next"')
 
 

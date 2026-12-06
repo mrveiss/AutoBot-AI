@@ -215,8 +215,12 @@ def test_next_page_url(header, expected) -> None:
     ("raw", "expected"),
     [(None, 30.0), ("", 30.0), ("12.5", 12.5), ("0", 30.0), ("-3", 30.0), ("nan", 30.0), ("inf", 30.0), ("abc", 30.0)],
 )
-def test_the_timeout_accepts_only_a_positive_finite_number(raw, expected) -> None:
-    assert helper.read_timeout(raw) == expected
+def test_the_timeout_accepts_only_a_positive_finite_number(raw, expected, monkeypatch: pytest.MonkeyPatch) -> None:
+    if raw is None:
+        monkeypatch.delenv(helper.TIMEOUT_ENV, raising=False)
+    else:
+        monkeypatch.setenv(helper.TIMEOUT_ENV, raw)
+    assert helper.read_timeout() == expected
 
 
 # ---- one client, with bounded retry of a transient 5xx (#22800) --------------------------------
