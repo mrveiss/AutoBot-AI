@@ -134,6 +134,17 @@ async def test_20402_a_source_without_a_checkout_is_the_same_404() -> None:
 
 
 @pytest.mark.asyncio
+async def test_20402_a_source_whose_checkout_directory_is_gone_is_the_same_404(tmp_path: Path) -> None:
+    gone = tmp_path / "deleted-checkout"
+    with patch.object(shared, "resolve_source_root", AsyncMock(return_value=gone)):
+        for root in ("", str(gone), "pkg"):
+            with pytest.raises(HTTPException) as refused:
+                await shared.bind_root_to_source("src-a", root)
+            assert refused.value.status_code == 404
+            assert refused.value.detail == "Code source not found"
+
+
+@pytest.mark.asyncio
 async def test_20402_a_null_byte_root_is_the_404_not_a_500(source_root: Path) -> None:
     for evil in ("pkg\x00/../../source-b", f"{source_root}\x00"):
         with pytest.raises(HTTPException) as refused:
@@ -172,4 +183,15 @@ async def test_20402_the_analytics_routes_refuse_a_foreign_root_before_indexing(
             with pytest.raises(HTTPException) as refused:
                 await route(request, {"u": 1})
             assert refused.value.status_code == 404
+    indexed.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_20402_refactor_suggestions_keep_the_refusal_a_404_not_a_500(source_root: Path) -> None:
+    indexed = AsyncMock()
+    request = CodeAnalyticsRequest(root_path=str(source_root.parent / "source-b"), source_id="src-a")
+    with patch.object(mod, "authorize_source_access", AsyncMock()), patch.object(mod, "index_project", indexed):
+        with pytest.raises(HTTPException) as refused:
+            await mod.get_refactor_suggestions(request, {"u": 1})
+    assert refused.value.status_code == 404
     indexed.assert_not_called()

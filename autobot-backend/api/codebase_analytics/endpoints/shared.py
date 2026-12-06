@@ -297,7 +297,7 @@ async def bind_root_to_source(source_id: str, root_path: str | None) -> str:
     except RegistryUnavailable:
         raise _registry_unavailable_503() from None
     refusal = HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Code source not found")
-    if source_root is None:
+    if source_root is None or not source_root.is_dir():  # a deleted checkout is no checkout (as resolve_scan_root)
         raise refusal
     base = os.path.realpath(source_root)
     if not root_path:

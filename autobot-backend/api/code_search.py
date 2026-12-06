@@ -729,6 +729,8 @@ async def get_refactor_suggestions(request: CodeAnalyticsRequest, user=Depends(g
         content = build_refactor_response(request.root_path, list(REFACTOR_SUGGESTIONS))
         return JSONResponse(status_code=200, content=content)
 
+    except HTTPException:
+        raise  # a root-binding 404 or registry 503 from the analyses below is the answer, not a 500
     except Exception as e:
         logger.error("Refactor suggestions error: %s", e)
         raise HTTPException(status_code=500, detail="Suggestions failed")
