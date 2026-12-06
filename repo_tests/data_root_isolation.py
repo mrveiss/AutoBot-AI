@@ -66,12 +66,15 @@ def _dispose_skills_engine(manager) -> None:
 
 
 @pytest.fixture(autouse=True)
-def isolate_data_root(monkeypatch, tmp_path):
-    """Point the one data root, and the runtime-data redirect, at ``tmp_path/data``."""
+def isolate_data_root(monkeypatch, tmp_path_factory):
+    """Point the one data root, and the runtime-data redirect, at a per-test dir that is NOT inside ``tmp_path``.
+
+    A sibling of ``tmp_path`` (not a child): tests list ``tmp_path`` (``iterdir``, ``ls``, a walker) and must see
+    only what they wrote.
+    """
     from autobot_shared import runtime_data_paths
 
-    root = tmp_path / "data"
-    root.mkdir(parents=True, exist_ok=True)  # SQLite does not create parent directories
+    root = tmp_path_factory.mktemp("data")  # exists already: SQLite does not create parent directories
     monkeypatch.setattr(runtime_data_paths, "REDIRECT", root)
     if _SSOT_AVAILABLE:
         _redirect_ssot(monkeypatch, root)
@@ -91,6 +94,35 @@ _SESSION_STATE: dict = {}
 _ENV = "AUTOBOT_DATA_DIR"
 
 
+def _redirect_ssot_session(root: Path) -> None:
+    """Move the IN-PROCESS SSOT data root for the whole session.
+
+    The env var only reaches a config built after it is set. ``get_config()`` is a cached singleton that an
+    earlier plugin or conftest may already have built with the default ``data`` (the repo tree); a writer that runs
+    outside a test function (collection, a session/module fixture, an app built at import: the JWT key file written
+    by ``auth_middleware._jwt_key_file``) would keep resolving it there. The per-test fixture restores to these
+    values, not to the repo default.
+    """
+    from autobot_shared.ssot_config import config as ssot
+    from autobot_shared.ssot_constants import PATH, PathConstants
+
+    _SESSION_STATE["ssot"] = (ssot.path.data_dir, PathConstants.DATA_DIR, vars(PATH).get("DATA_DIR"))
+    ssot.path.data_dir = str(root)
+    PathConstants.DATA_DIR = root
+    vars(PATH)["DATA_DIR"] = root
+
+
+def _restore_ssot_session() -> None:
+    saved = _SESSION_STATE.pop("ssot", None)
+    if saved is None:
+        return
+    from autobot_shared.ssot_config import config as ssot
+    from autobot_shared.ssot_constants import PATH, PathConstants
+
+    ssot.path.data_dir, PathConstants.DATA_DIR = saved[0], saved[1]
+    vars(PATH)["DATA_DIR"] = saved[2]
+
+
 def pytest_configure(config) -> None:
     """Point the data root of collection-time, session-scoped and child-process writers at a session tmp dir."""
     from autobot_shared import runtime_data_paths
@@ -100,6 +132,8 @@ def pytest_configure(config) -> None:
     _SESSION_STATE.update(root=root, env=os.environ.get(_ENV), redirect=runtime_data_paths.REDIRECT)
     os.environ[_ENV] = str(root)
     runtime_data_paths.REDIRECT = root / "data"
+    if _SSOT_AVAILABLE:
+        _redirect_ssot_session(root)
 
 
 def pytest_unconfigure(config) -> None:
@@ -108,6 +142,7 @@ def pytest_unconfigure(config) -> None:
 
     if "root" not in _SESSION_STATE:
         return
+    _restore_ssot_session()
     old = _SESSION_STATE.pop("env")
     if old is None:
         os.environ.pop(_ENV, None)
