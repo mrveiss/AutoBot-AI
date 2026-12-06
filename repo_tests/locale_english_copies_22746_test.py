@@ -61,12 +61,24 @@ def test_no_locale_holds_a_copy_of_the_english_text() -> None:
     assert not counts, f"English copies found {counts}; run python3 scripts/prune_locale_english_copies.py"
 
 
+def _extra_keys(locale: dict, english: dict) -> set[str]:
+    """Leaf paths the locale holds that English lacks -- the one comparison the guard makes."""
+    return _leaves(locale) - _leaves(english)
+
+
 def test_no_locale_has_a_key_absent_from_english() -> None:
     root = repo_root() / _REL
-    english = _leaves(json.loads((root / "en.json").read_text(encoding="utf-8")))
+    english = json.loads((root / "en.json").read_text(encoding="utf-8"))
     for path in _locale_files(repo_root()):
-        extra = _leaves(json.loads(path.read_text(encoding="utf-8"))) - english
+        extra = _extra_keys(json.loads(path.read_text(encoding="utf-8")), english)
         assert not extra, f"{path.name} has keys en.json lacks: {sorted(extra)[:10]}"
+
+
+def test_the_absent_key_detector_rejects_an_extra_leaf_and_accepts_a_subset() -> None:
+    english = {"a": {"b": "B", "c": "C"}, "d": "D"}
+    assert _extra_keys({"a": {"b": "x", "z": "y"}, "q": "r"}, english) == {"a.z", "q"}
+    assert _extra_keys({"a": {"c": "x"}}, english) == set()
+    assert _extra_keys({}, english) == set()
 
 
 def test_the_detector_flags_a_synthetic_copy_and_keeps_a_translation() -> None:
@@ -82,3 +94,10 @@ def test_an_emptied_object_is_dropped_and_a_shape_mismatch_kept() -> None:
     english = {"g": {"x": "Same"}, "s": "text"}
     assert prune({"g": {"x": "Same"}, "s": "text"}, english) == ({}, 2)
     assert prune({"g": "flat", "s": {"k": "v"}}, english)[1] == 0
+
+
+def test_an_array_is_a_copy_only_when_every_element_matches_in_type() -> None:
+    english = {"items": [1, "a"], "flags": [True]}
+    assert prune({"items": [1, "a"]}, english) == ({}, 1), "an identical array is pruned"
+    assert prune({"flags": [1]}, english) == ({"flags": [1]}, 0), "[1] is not [True]"
+    assert prune({"items": [1, "b"]}, english)[1] == 0 and prune({"items": [1]}, english)[1] == 0

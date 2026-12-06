@@ -31,9 +31,18 @@ LOCALES = Path(__file__).resolve().parent.parent / "autobot-frontend" / "src" / 
 KEEP_KEYS = frozenset({"_meta"})
 
 
+def _same(value: Any, other: Any) -> bool:
+    """Equal in type and value all the way down (``True == 1`` and ``[True] == [1]`` must not count)."""
+    if type(value) is not type(other):
+        return False
+    if isinstance(value, list):
+        return len(value) == len(other) and all(_same(a, b) for a, b in zip(value, other))
+    return value == other
+
+
 def _is_copy(present: bool, value: Any, en_value: Any) -> bool:
-    """A leaf of the same type and value as English (``True == 1`` must not count)."""
-    return present and not isinstance(value, dict) and type(value) is type(en_value) and value == en_value
+    """A leaf of the same type and value as English, arrays compared element by element."""
+    return present and not isinstance(value, dict) and _same(value, en_value)
 
 
 def prune(locale: dict, english: dict, top: bool = True) -> tuple[dict, int]:

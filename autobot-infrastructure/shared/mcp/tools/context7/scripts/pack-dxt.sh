@@ -38,7 +38,8 @@ stage_files() {
 
 restore_files() {
     local f
-    for f in "${MOVED[@]}"; do
+    # `${arr[@]+...}`: an empty array is "unbound" under `set -u` on Bash 4.3 and earlier.
+    for f in "${MOVED[@]+"${MOVED[@]}"}"; do
         if [[ -e "$f" ]]; then
             mv "$f" "dxt/$f"
         fi
