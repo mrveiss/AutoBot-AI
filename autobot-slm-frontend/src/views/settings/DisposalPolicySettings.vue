@@ -1,7 +1,7 @@
 <!-- Copyright 2025-2026 mrveiss -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
-import { BaseAlert, BaseSwitch } from '@autobot/ui'
+import { BaseAlert, BaseButton, BaseSwitch } from '@autobot/ui'
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 
@@ -25,7 +25,7 @@ interface DisposalPolicyPayload {
 
 const { t } = useI18n()
 const KEY = 'llc.project_disposal_policy'
-const { saving, saved, load: loadJson, save: saveJson } = useSlmJsonSetting<DisposalPolicyPayload>(KEY)
+const { saving, saved, conflict, load: loadJson, save: saveJson } = useSlmJsonSetting<DisposalPolicyPayload>(KEY)
 const policy = reactive({ retention_days: 0, require_approval: false })
 const error = ref<string | null>(null)
 
@@ -49,7 +49,7 @@ async function save(): Promise<void> {
       { retention_days: policy.retention_days, require_approval: policy.require_approval },
       'Company OS project disposal policy',
     )
-    if (!ok) {
+    if (!ok && !conflict.value) {
       error.value = t('settings.disposalPolicySettings.failedToSaveDisposalPolicy')
     }
   } catch (e) {
@@ -67,6 +67,11 @@ onMounted(load)
       <p class="text-sm text-autobot-text-tertiary mb-6">{{ $t('settings.disposalPolicySettings.controlsHowCompanyOSProjectsAre') }}</p>
 
       <BaseAlert v-if="error" variant="error" class="mb-4" :message="error" />
+      <BaseAlert v-if="conflict" variant="warning" class="mb-4" :message="$t('settings.settingConflict.message')">
+        <template #actions>
+          <BaseButton size="sm" data-test="reload-policy" @click="load">{{ $t('settings.settingConflict.reload') }}</BaseButton>
+        </template>
+      </BaseAlert>
       <BaseAlert v-if="saved" variant="success" class="mb-4" :message="$t('settings.disposalPolicySettings.policySavedSuccessfully')" />
 
       <div class="space-y-6">
@@ -80,7 +85,7 @@ onMounted(load)
             v-model.number="policy.retention_days"
             type="number"
             min="0"
-            class="w-32 px-3 py-2 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+            class="w-32 px-3 py-2 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-primary focus:border-autobot-primary"
           />
         </div>
 
@@ -99,7 +104,7 @@ onMounted(load)
         <button
           data-test="save-policy"
           :disabled="saving"
-          class="px-6 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition-colors flex items-center gap-2 disabled:opacity-50"
+          class="px-6 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover transition-colors flex items-center gap-2 disabled:opacity-50"
           @click="save"
         >
           <svg v-if="saving" class="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">

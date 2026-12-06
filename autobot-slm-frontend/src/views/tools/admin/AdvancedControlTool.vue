@@ -203,7 +203,7 @@ onMounted(loadAll)
         data-test="refresh"
         @click="loadAll"
         :disabled="loading"
-        class="px-4 py-2 text-sm font-medium rounded-lg bg-primary-100 text-primary-700 hover:bg-primary-200 disabled:opacity-50 transition-colors"
+        class="px-4 py-2 text-sm font-medium rounded-lg bg-autobot-primary-bg text-autobot-primary-hover hover:bg-(--color-primary-bg-hover) disabled:opacity-50 transition-colors"
       >
         {{ loading ? $t('tools.admin.advancedControlTool.refreshing') : $t('tools.admin.advancedControlTool.refresh') }}
       </button>
@@ -214,15 +214,15 @@ onMounted(loadAll)
 
     <!-- Stat cards -->
     <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-4">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
         <div class="text-xs text-autobot-text-tertiary uppercase tracking-wide">{{ $t('tools.admin.advancedControlTool.statStreaming') }}</div>
         <div class="text-2xl font-bold text-autobot-text-primary">{{ sessions.length }}</div>
       </div>
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-4">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
         <div class="text-xs text-autobot-text-tertiary uppercase tracking-wide">{{ $t('tools.admin.advancedControlTool.statPending') }}</div>
         <div class="text-2xl font-bold text-autobot-text-primary">{{ pending.length }}</div>
       </div>
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-4">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
         <div class="text-xs text-autobot-text-tertiary uppercase tracking-wide">{{ $t('tools.admin.advancedControlTool.statActive') }}</div>
         <div class="text-2xl font-bold text-autobot-text-primary">{{ active.length }}</div>
       </div>
@@ -234,7 +234,7 @@ onMounted(loadAll)
 
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <!-- Capabilities -->
-        <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-4">
+        <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
           <h4 class="text-sm font-medium text-autobot-text-primary mb-3">{{ $t('tools.admin.advancedControlTool.capabilitiesTitle') }}</h4>
           <dl v-if="capabilities" class="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
             <dt class="text-autobot-text-tertiary">{{ $t('tools.admin.advancedControlTool.capVnc') }}</dt>
@@ -252,28 +252,28 @@ onMounted(loadAll)
         </div>
 
         <!-- Create session -->
-        <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-4">
+        <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
           <h4 class="text-sm font-medium text-autobot-text-primary mb-3">{{ $t('tools.admin.advancedControlTool.createSessionTitle') }}</h4>
           <form class="space-y-3" @submit.prevent="onCreateSession">
             <div>
               <label class="block text-xs font-medium text-autobot-text-secondary mb-1">{{ $t('tools.admin.advancedControlTool.userId') }}</label>
               <input v-model.trim="createForm.user_id" required
-                class="w-full text-sm px-3 py-1.5 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-primary-500" />
+                class="w-full text-sm px-3 py-1.5 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-primary" />
             </div>
             <div class="grid grid-cols-2 gap-3">
               <div>
                 <label class="block text-xs font-medium text-autobot-text-secondary mb-1">{{ $t('tools.admin.advancedControlTool.resolution') }}</label>
                 <input v-model.trim="createForm.resolution" placeholder="1024x768"
-                  class="w-full text-sm px-3 py-1.5 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-primary-500" />
+                  class="w-full text-sm px-3 py-1.5 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-primary" />
               </div>
               <div>
                 <label class="block text-xs font-medium text-autobot-text-secondary mb-1">{{ $t('tools.admin.advancedControlTool.depth') }}</label>
                 <input v-model.number="createForm.depth" type="number" placeholder="24"
-                  class="w-full text-sm px-3 py-1.5 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-primary-500" />
+                  class="w-full text-sm px-3 py-1.5 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-primary" />
               </div>
             </div>
             <button data-test="create" type="submit" :disabled="busy.create || !createForm.user_id"
-              class="px-4 py-1.5 text-sm font-medium rounded-lg bg-primary-600 text-white hover:bg-primary-700 disabled:opacity-50 transition-colors">
+              class="px-4 py-1.5 text-sm font-medium rounded-lg bg-autobot-primary text-autobot-text-on-primary hover:bg-autobot-primary-hover disabled:opacity-50 transition-colors">
               {{ busy.create ? $t('tools.admin.advancedControlTool.creating') : $t('tools.admin.advancedControlTool.create') }}
             </button>
           </form>
@@ -281,7 +281,7 @@ onMounted(loadAll)
       </div>
 
       <!-- Sessions table -->
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border overflow-hidden">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border overflow-hidden">
         <div class="px-4 py-3 border-b border-autobot-border text-sm font-medium text-autobot-text-primary">
           {{ $t('tools.admin.advancedControlTool.sessionsTitle') }}
         </div>
@@ -313,7 +313,7 @@ onMounted(loadAll)
               <td class="px-4 py-2 text-right">
                 <button :data-test="`terminate-${s.session_id}`" :disabled="busy.terminate === s.session_id"
                   @click="onTerminate(s.session_id)"
-                  class="px-3 py-1 text-xs font-medium rounded-lg bg-autobot-pill-bad-bg text-autobot-pill-bad-fg hover:bg-autobot-pill-bad-bg disabled:opacity-50 transition-colors">
+                  class="px-3 py-1 text-xs font-medium rounded-lg bg-autobot-pill-bad-bg text-autobot-pill-bad-fg hover:bg-(--bad-bg-hover) disabled:opacity-50 transition-colors">
                   {{ $t('tools.admin.advancedControlTool.terminate') }}
                 </button>
               </td>
@@ -328,36 +328,36 @@ onMounted(loadAll)
       <h3 class="text-lg font-semibold text-autobot-text-primary">{{ $t('tools.admin.advancedControlTool.takeoverTitle') }}</h3>
 
       <!-- Request takeover -->
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-4">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
         <h4 class="text-sm font-medium text-autobot-text-primary mb-3">{{ $t('tools.admin.advancedControlTool.requestTitle') }}</h4>
         <form class="grid grid-cols-1 sm:grid-cols-2 gap-3" @submit.prevent="onRequestTakeover">
           <div>
             <label class="block text-xs font-medium text-autobot-text-secondary mb-1">{{ $t('tools.admin.advancedControlTool.trigger') }}</label>
             <select v-model="requestForm.trigger"
-              class="w-full text-sm px-3 py-1.5 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-primary-500">
+              class="w-full text-sm px-3 py-1.5 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-primary">
               <option v-for="trg in TRIGGERS" :key="trg" :value="trg">{{ trg }}</option>
             </select>
           </div>
           <div>
             <label class="block text-xs font-medium text-autobot-text-secondary mb-1">{{ $t('tools.admin.advancedControlTool.priority') }}</label>
             <select v-model="requestForm.priority"
-              class="w-full text-sm px-3 py-1.5 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-primary-500">
+              class="w-full text-sm px-3 py-1.5 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-primary">
               <option v-for="p in PRIORITIES" :key="p" :value="p">{{ p }}</option>
             </select>
           </div>
           <div>
             <label class="block text-xs font-medium text-autobot-text-secondary mb-1">{{ $t('tools.admin.advancedControlTool.reason') }}</label>
             <input v-model.trim="requestForm.reason" required
-              class="w-full text-sm px-3 py-1.5 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-primary-500" />
+              class="w-full text-sm px-3 py-1.5 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-primary" />
           </div>
           <div>
             <label class="block text-xs font-medium text-autobot-text-secondary mb-1">{{ $t('tools.admin.advancedControlTool.requestingAgent') }}</label>
             <input v-model.trim="requestForm.requesting_agent" :placeholder="$t('tools.admin.advancedControlTool.requestingAgentPlaceholder')"
-              class="w-full text-sm px-3 py-1.5 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-primary-500" />
+              class="w-full text-sm px-3 py-1.5 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-primary" />
           </div>
           <div class="sm:col-span-2">
             <button data-test="request" type="submit" :disabled="busy.request || !requestForm.reason"
-              class="px-4 py-1.5 text-sm font-medium rounded-lg bg-primary-600 text-white hover:bg-primary-700 disabled:opacity-50 transition-colors">
+              class="px-4 py-1.5 text-sm font-medium rounded-lg bg-autobot-primary text-autobot-text-on-primary hover:bg-autobot-primary-hover disabled:opacity-50 transition-colors">
               {{ busy.request ? $t('tools.admin.advancedControlTool.requesting') : $t('tools.admin.advancedControlTool.requestBtn') }}
             </button>
           </div>
@@ -365,7 +365,7 @@ onMounted(loadAll)
       </div>
 
       <!-- Pending requests -->
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border overflow-hidden">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border overflow-hidden">
         <div class="px-4 py-3 border-b border-autobot-border text-sm font-medium text-autobot-text-primary">
           {{ $t('tools.admin.advancedControlTool.pendingTitle') }}
         </div>
@@ -396,11 +396,11 @@ onMounted(loadAll)
                 <div class="flex items-center justify-end gap-2">
                   <input v-model.trim="operatorInputs[r.request_id]"
                     :placeholder="$t('tools.admin.advancedControlTool.operatorPlaceholder')"
-                    class="w-32 text-xs px-2 py-1 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-primary-500" />
+                    class="w-32 text-xs px-2 py-1 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-primary" />
                   <button :data-test="`approve-${r.request_id}`"
                     :disabled="busy.approve === r.request_id || !operatorInputs[r.request_id]"
                     @click="onApprove(r.request_id)"
-                    class="px-3 py-1 text-xs font-medium rounded-lg bg-autobot-pill-ok-bg text-autobot-pill-ok-fg hover:bg-autobot-pill-ok-bg disabled:opacity-50 transition-colors">
+                    class="px-3 py-1 text-xs font-medium rounded-lg bg-autobot-pill-ok-bg text-autobot-pill-ok-fg hover:bg-(--ok-bg-hover) disabled:opacity-50 transition-colors">
                     {{ $t('tools.admin.advancedControlTool.approve') }}
                   </button>
                 </div>
@@ -411,7 +411,7 @@ onMounted(loadAll)
       </div>
 
       <!-- Active takeover sessions -->
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border overflow-hidden">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border overflow-hidden">
         <div class="px-4 py-3 border-b border-autobot-border text-sm font-medium text-autobot-text-primary">
           {{ $t('tools.admin.advancedControlTool.activeTitle') }}
         </div>
@@ -439,13 +439,13 @@ onMounted(loadAll)
                   <button :data-test="`pause-${a.session_id}`"
                     :disabled="busy.session === a.session_id || a.status === 'paused'"
                     @click="onSessionAction(a.session_id, 'pause')"
-                    class="px-3 py-1 text-xs font-medium rounded-lg bg-autobot-pill-warn-bg text-autobot-pill-warn-fg hover:bg-autobot-pill-warn-bg disabled:opacity-50 transition-colors">
+                    class="px-3 py-1 text-xs font-medium rounded-lg bg-autobot-pill-warn-bg text-autobot-pill-warn-fg hover:bg-(--warn-bg-hover) disabled:opacity-50 transition-colors">
                     {{ $t('tools.admin.advancedControlTool.pause') }}
                   </button>
                   <button :data-test="`resume-${a.session_id}`"
                     :disabled="busy.session === a.session_id || a.status !== 'paused'"
                     @click="onSessionAction(a.session_id, 'resume')"
-                    class="px-3 py-1 text-xs font-medium rounded-lg bg-autobot-pill-ok-bg text-autobot-pill-ok-fg hover:bg-autobot-pill-ok-bg disabled:opacity-50 transition-colors">
+                    class="px-3 py-1 text-xs font-medium rounded-lg bg-autobot-pill-ok-bg text-autobot-pill-ok-fg hover:bg-(--ok-bg-hover) disabled:opacity-50 transition-colors">
                     {{ $t('tools.admin.advancedControlTool.resume') }}
                   </button>
                   <button :data-test="`complete-${a.session_id}`"
@@ -462,7 +462,7 @@ onMounted(loadAll)
       </div>
 
       <!-- Raw takeover system status -->
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-4">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
         <h4 class="text-sm font-medium text-autobot-text-primary mb-3">{{ $t('tools.admin.advancedControlTool.systemStatusTitle') }}</h4>
         <dl v-if="takeoverStatus && Object.keys(takeoverStatus).length > 0" class="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
           <template v-for="(value, key) in takeoverStatus" :key="key">

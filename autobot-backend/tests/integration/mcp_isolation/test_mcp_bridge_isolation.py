@@ -294,10 +294,6 @@ class TestWorkerRestartOnCrash:
     @pytest.mark.asyncio
     async def test_restart_count_increments_on_crash(self):
         """_restart_count increments each time a dead worker is detected."""
-        ok_resp = _success_line()
-        fake_proc = _make_fake_proc(response_lines=[ok_resp])
-        spawn = AsyncMock(return_value=fake_proc)
-
         client = IsolatedBridgeClient("filesystem_mcp", _make_policy(restart_max=10))
 
         for _ in range(3):

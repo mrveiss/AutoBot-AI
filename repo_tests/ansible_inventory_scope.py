@@ -12,6 +12,7 @@ It takes its documents as an argument rather than reading the tree itself, so
 the caller keeps one parse and this stays a pure function of it.
 """
 
+
 def inventory_globals(documents: tuple, inventory_prefix: str) -> dict[str, str]:
     """Inventory-wide vars, flattened to the dotted names a template writes.
 

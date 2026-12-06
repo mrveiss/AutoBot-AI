@@ -22,13 +22,15 @@ The ratchet turns one way only:
 
 * above its ceiling      -> fail; a grandfathered file may not grow
 * below its ceiling      -> pass (#19673); the merge-base gate in the ratchet test bounds it
-* at or below MAX_LINES  -> fail; delete the entry, the file is compliant
+* at or below MAX_LINES  -> pass (#22748); the post-merge bot drops the entry (``repin-size-ceilings.yml``)
 
 A shrink is locked in by the merge base, not by editing this table (#19673): the ratchet test
-requires ``lines(F@HEAD) <= min(ceiling, lines(F@base))``, so the lines a PR cut cannot be spent
-back. Nothing else needs to change for a file to shrink. ``--repin-ceilings`` is a manual tidy
-that rewrites the recorded ints to the files' current lengths (and drops entries at or under the
-limit); nothing runs it automatically. Locked in rather than left as headroom (#14498).
+requires ``lines(F@HEAD) <= max(MAX_LINES, min(ceiling, lines(F@base)))``, so the lines a PR cut cannot be spent
+back. Nothing else needs to change for a file to shrink. ``--repin-ceilings`` rewrites the recorded
+ints to the files' current lengths (and drops entries at or under the limit); after every merge to
+main the ``repin-size-ceilings.yml`` bot runs it; when something changed and no bot PR is open it opens
+one PR, otherwise it updates a marker comment on the open one or does nothing (#22748). Locked in rather than
+left as headroom (#14498).
 
 A file the hook cannot open is a violation too, not a skip (#14975). ``None``
 from ``count_lines`` means "never measured", which is a different thing from

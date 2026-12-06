@@ -374,7 +374,10 @@ def test_known_live_misses_are_now_found() -> None:
     found = scan_paths(repo_root(), ["autobot-backend/api/provider_auth.py", "autobot-backend/content_reach/_http.py"])
     # By kind, not line number: a line pin breaks on every unrelated edit to the file (#17576).
     assert [s.kind for s in found["autobot-backend/api/provider_auth.py"]] == ["session"]
-    assert 68 in {s.lineno for s in found["autobot-backend/content_reach/_http.py"]}
+    # The pinned client's call is located by its text, so an import added above it moves nothing here.
+    http_src = (repo_root() / "autobot-backend/content_reach/_http.py").read_text(encoding="utf-8").splitlines()
+    pinned_line = next(i for i, line in enumerate(http_src, 1) if "await c.get(pinned_url" in line)
+    assert pinned_line in {s.lineno for s in found["autobot-backend/content_reach/_http.py"]}
 
 
 def test_declared_registry_is_part_of_the_census() -> None:

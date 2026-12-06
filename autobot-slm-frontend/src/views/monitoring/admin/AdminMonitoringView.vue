@@ -223,7 +223,7 @@ onMounted(() => restartRefresh())
         <button
           @click="restartRefresh"
           :disabled="loading"
-          class="px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition-colors disabled:opacity-50 flex items-center gap-2"
+          class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover transition-colors disabled:opacity-50 flex items-center gap-2"
         >
           <svg class="w-4 h-4" :class="{ 'animate-spin': loading }" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
@@ -257,7 +257,7 @@ onMounted(() => restartRefresh())
     <!-- Stats Grid -->
     <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
       <!-- System Resources -->
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
         <div class="flex items-center justify-between mb-2">
           <span class="text-sm text-autobot-text-tertiary">{{ $t('monitoring.admin.adminMonitoringView.cPUUsage') }}</span>
           <span :class="[
@@ -280,7 +280,7 @@ onMounted(() => restartRefresh())
         </div>
       </div>
 
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
         <div class="flex items-center justify-between mb-2">
           <span class="text-sm text-autobot-text-tertiary">{{ $t('monitoring.admin.adminMonitoringView.memoryUsage') }}</span>
           <span :class="[
@@ -303,7 +303,7 @@ onMounted(() => restartRefresh())
         </div>
       </div>
 
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
         <div class="flex items-center justify-between mb-2">
           <span class="text-sm text-autobot-text-tertiary">{{ $t('monitoring.admin.adminMonitoringView.diskUsage') }}</span>
           <span :class="[
@@ -326,7 +326,7 @@ onMounted(() => restartRefresh())
         </div>
       </div>
 
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
         <div class="flex items-center justify-between">
           <div>
             <p class="text-sm text-autobot-text-tertiary">{{ $t('monitoring.admin.adminMonitoringView.totalErrors24h') }}</p>
@@ -344,7 +344,7 @@ onMounted(() => restartRefresh())
     <!-- Main Content Grid -->
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
       <!-- Recent Errors -->
-      <div class="lg:col-span-2 bg-white rounded-lg shadow-xs border border-autobot-border">
+      <div class="lg:col-span-2 bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border">
         <div class="px-6 py-4 border-b border-autobot-border">
           <h2 class="text-lg font-semibold text-autobot-text-primary flex items-center gap-2">
             <svg class="w-5 h-5 text-autobot-error" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -385,7 +385,7 @@ onMounted(() => restartRefresh())
       <!-- Error Stats & Services -->
       <div class="space-y-6">
         <!-- Error Breakdown -->
-        <div class="bg-white rounded-lg shadow-xs border border-autobot-border">
+        <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border">
           <div class="px-6 py-4 border-b border-autobot-border">
             <h2 class="text-lg font-semibold text-autobot-text-primary">{{ $t('monitoring.admin.adminMonitoringView.errorBreakdown') }}</h2>
           </div>
@@ -409,7 +409,7 @@ onMounted(() => restartRefresh())
         </div>
 
         <!-- Services Status -->
-        <div class="bg-white rounded-lg shadow-xs border border-autobot-border">
+        <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border">
           <div class="px-6 py-4 border-b border-autobot-border">
             <h2 class="text-lg font-semibold text-autobot-text-primary">{{ $t('monitoring.admin.adminMonitoringView.services') }}</h2>
           </div>

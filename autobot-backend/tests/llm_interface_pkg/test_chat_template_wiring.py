@@ -334,7 +334,7 @@ async def test_ollama_chat_completion_passes_through_without_template():
 
     mock_delegate = MagicMock()
     mock_delegate.chat_completion = AsyncMock(return_value=expected_response)
-    mock_delegate.ollama_host = "http://localhost:11434"  # canonical: ignore py-hardcoded-url — test fixture/mock URL, not an executable default
+    mock_delegate.ollama_host = "http://localhost:11434"  # canonical: ignore py-hardcoded-url — mock URL fixture
 
     with patch.object(provider, "_ensure_delegate", return_value=mock_delegate):
         response = await provider.chat_completion(request)
