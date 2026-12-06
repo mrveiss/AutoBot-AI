@@ -38,7 +38,6 @@ def write_atomically(file_path: Path, content: str) -> None:
     the same filesystem, and a crash before it leaves any pre-existing file
     untouched. An existing file keeps its mode; a new one gets 0o644.
     """
-    file_path.parent.mkdir(parents=True, exist_ok=True)
     original_mode = file_path.stat().st_mode if file_path.exists() else _NEW_FILE_MODE
     fd, tmp_name = tempfile.mkstemp(dir=file_path.parent, prefix=f".{file_path.name}.", suffix=".tmp")
     try:
