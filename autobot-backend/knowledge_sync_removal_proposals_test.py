@@ -91,8 +91,9 @@ def _approvals(world):
 
 async def _approve(world, approval):
     """Approve as a verified human decider, as the route does."""
-    approval_execution.set_verified_decider(approval, DECIDER)
-    await ApprovalGateService(world.session).approve(approval.id, decided_by="alice", author_type="human", comment=None)
+    await ApprovalGateService(world.session).approve(
+        approval.id, decided_by="alice", author_type="human", comment=None, decider_id=DECIDER
+    )
 
 
 def _write_state(root, *metas):
