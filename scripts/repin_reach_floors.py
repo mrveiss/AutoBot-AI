@@ -15,13 +15,17 @@ Exit codes:
   2  some guard failed to import, so its floor was NOT measured -- never reported as clean
 
 A literal floor the base can compute is removed instead of re-pinned (#19676): the guard is on the base now, so the
-floor is ``base population - skips - growth`` and has no constant to go stale again. Guards in
+floor is ``base population - skips - growth`` and has no constant to go stale again. For the ``NAME`` form the
+``floor=`` line goes, and the constant with it unless other code still reads it (#22806). Guards in
 ``repo_tests._reach_base.PINNED_BY_DESIGN`` keep theirs.
 
-Only literal integer floors are rewritten. A floor written as an expression is reported, not
-touched, so a human decides what it should derive from. An existing comment on the floor line is
-kept, except the measurement of a ``# mid-window: ...`` comment, which is refreshed; a note after its first
-``; `` is kept (#22197).
+A floor is a literal integer or a bare ``NAME`` bound once at module level to a literal integer; for the
+``NAME`` form the constant's own line is the one edited (#22806). Anything else (an expression, a name
+bound twice or to a computation, a name shared by several declarations, a constant in another module) is
+reported as a ``NOTE`` and left for a human; it fails the job only when that floor is stale.
+
+An existing comment on the floor line is kept, except the measurement of a ``# mid-window: ...`` comment,
+which is refreshed; a note after its first ``; `` is kept (#22197).
 
 Usage:
     python scripts/repin_reach_floors.py           # re-pin every stale floor
@@ -65,11 +69,15 @@ def _declarations() -> tuple[list, dict[str, str]]:
     return [r for r in meta._declarations() if r.min_fraction is None and not r.computed], failures
 
 
+def _is_declare(node: ast.AST) -> bool:
+    return isinstance(node, ast.Call) and getattr(node.func, "id", getattr(node.func, "attr", None)) == "declare"
+
+
 def _floor_node(source: str, name: str) -> ast.AST | None | bool:
     """The ``floor=`` value node of the ``declare("<name>", ...)`` call; None if no such call;
     False if the call has no ``floor=`` keyword."""
     for node in ast.walk(ast.parse(source)):
-        if not (isinstance(node, ast.Call) and getattr(node.func, "id", getattr(node.func, "attr", None)) == "declare"):
+        if not _is_declare(node):
             continue
         if not (node.args and isinstance(node.args[0], ast.Constant) and node.args[0].value == name):
             continue
@@ -78,15 +86,55 @@ def _floor_node(source: str, name: str) -> ast.AST | None | bool:
     return None
 
 
-def repin_source(source: str, name: str, mid: int, count: int, low: int, high: int) -> tuple[str, str]:
-    """*source* with *name*'s literal floor set to *mid*; returns (new source, status)."""
+_NOT_LITERAL = "floor is not a literal integer"
+
+
+def _assigns(stmt: ast.stmt, ref: str) -> bool:
+    targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target] if isinstance(stmt, ast.AnnAssign) else []
+    return len(targets) == 1 and isinstance(targets[0], ast.Name) and targets[0].id == ref
+
+
+def _constant_stmt(source: str, ref: str) -> tuple[ast.stmt | None, str]:
+    """The module-level ``ref = <int>`` statement; (None, why) unless there is exactly one, bound to an integer."""
+    found = [s for s in ast.parse(source).body if _assigns(s, ref)]
+    if len(found) != 1:
+        return None, f"{ref} has {len(found)} module-level assignments"
+    value = getattr(found[0], "value", None)
+    if not (isinstance(value, ast.Constant) and type(value.value) is int):
+        return None, f"{ref} is not bound to a literal integer"
+    return found[0], ""
+
+
+def _floor_users(source: str, ref: str) -> int:
+    """How many ``declare(...)`` calls take ``floor=<ref>``: more than one and a re-pin would move them all."""
+    floors = (k.value for n in ast.walk(ast.parse(source)) if _is_declare(n) for k in n.keywords if k.arg == "floor")
+    return sum(isinstance(v, ast.Name) and v.id == ref for v in floors)
+
+
+def _int_literal(source: str, name: str) -> tuple[ast.Constant | None, str]:
+    """The integer literal that holds *name*'s floor (the ``floor=`` value, or its constant's value); (None, why)."""
     node = _floor_node(source, name)
     if node is None:
-        return source, "declare() call not found"
+        return None, "declare() call not found"
     if node is False:
-        return source, "declare() call has no floor= keyword"
-    if not (isinstance(node, ast.Constant) and type(node.value) is int):
-        return source, "floor is not a literal integer -- re-pin by hand"
+        return None, "declare() call has no floor= keyword"
+    if isinstance(node, ast.Constant) and type(node.value) is int:
+        return node, ""
+    if not isinstance(node, ast.Name):
+        return None, f"{_NOT_LITERAL} -- re-pin by hand"
+    stmt, why = _constant_stmt(source, node.id)
+    if stmt is None:
+        return None, f"{_NOT_LITERAL}: {why} -- re-pin by hand"
+    if _floor_users(source, node.id) > 1:
+        return None, f"{_NOT_LITERAL}: {node.id} is the floor of several declarations -- re-pin by hand"
+    return stmt.value, ""
+
+
+def repin_source(source: str, name: str, mid: int, count: int, low: int, high: int) -> tuple[str, str]:
+    """*source* with *name*'s floor integer (the literal, or its constant's value) set to *mid*; (source, status)."""
+    node, why = _int_literal(source, name)
+    if node is None:
+        return source, why
     # ast columns are UTF-8 BYTE offsets, and only bytes.splitlines breaks lines where ast does (\n, \r, \r\n).
     lines = source.encode("utf-8").splitlines(keepends=True)
     row = node.lineno - 1
@@ -132,23 +180,87 @@ def _repin(reach) -> str:
 
 
 _FLOOR_LINE = re.compile(r"^\s*floor=\d+,?\s*(#.*)?$")
+_FLOOR_NAME_LINE = re.compile(r"^\s*floor=[A-Za-z_]\w*,?\s*(#.*)?$")
 
 
-def unpin_source(source: str, name: str) -> tuple[str, str]:
-    """*source* with the literal ``floor=`` line of *name*'s ``declare(...)`` call removed (#19676)."""
-    node = _floor_node(source, name)
-    if not (isinstance(node, ast.Constant) and type(node.value) is int):
-        return source, "floor is not a literal integer -- unpin by hand"
+def _own_line(lines: list[bytes], node: ast.AST, pattern: re.Pattern) -> bool:
+    """True when *node* is the whole ``floor=...`` line, so deleting the line deletes only the keyword."""
+    return node.lineno == node.end_lineno and bool(pattern.match(lines[node.lineno - 1].decode("utf-8").rstrip("\r\n")))
+
+
+def _owns_its_lines(source: str, stmt: ast.stmt) -> bool:
+    """True when no other module-level statement starts or ends on the lines *stmt* spans (``A = 1; B = 2`` fails)."""
+    where = (stmt.lineno, stmt.col_offset, stmt.end_lineno, stmt.end_col_offset)
+    return not any(
+        (o.lineno, o.col_offset, o.end_lineno, o.end_col_offset) != where
+        and o.lineno <= stmt.end_lineno
+        and stmt.lineno <= o.end_lineno
+        for o in ast.parse(source).body
+    )
+
+
+def _drop_unused_constant(source: str, ref: str) -> tuple[str, str]:
+    """*source* without the module-level ``ref = <int>`` (and the ``#:`` lines above it) once nothing reads it.
+
+    The second item is a note when the constant stays for a reason a human must settle, else ``""``.
+    """
+    names = (n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load))
+    if any(n.id == ref for n in names):
+        return source, ""
+    stmt, _ = _constant_stmt(source, ref)
+    if stmt is None:
+        return source, ""
+    if not _owns_its_lines(source, stmt):
+        return source, f"{ref} shares its line with other code and is kept -- remove it by hand"
     lines = source.encode("utf-8").splitlines(keepends=True)
-    row = node.lineno - 1
-    if node.lineno != node.end_lineno or not _FLOOR_LINE.match(lines[row].decode("utf-8").rstrip("\r\n")):
+    first = stmt.lineno - 1
+    while first and lines[first - 1].lstrip().startswith(b"#:"):
+        first -= 1
+    del lines[first : stmt.end_lineno]
+    return b"".join(lines).decode("utf-8"), ""
+
+
+def unpin_source(source: str, name: str, *, keep_constant: bool = False) -> tuple[str, str]:
+    """*source* with the ``floor=`` line of *name*'s ``declare(...)`` call removed (#19676).
+
+    For ``floor=NAME`` (#22806) the constant goes too unless code still reads it: another reference in the
+    file, or *keep_constant* (another module imports it).
+    """
+    node = _floor_node(source, name)
+    ref = node.id if isinstance(node, ast.Name) else None
+    if ref:
+        stmt, why = _constant_stmt(source, ref)
+        if stmt is None:
+            return source, f"{_NOT_LITERAL}: {why} -- unpin by hand"
+    elif not (isinstance(node, ast.Constant) and type(node.value) is int):
+        return source, f"{_NOT_LITERAL} -- unpin by hand"
+    lines = source.encode("utf-8").splitlines(keepends=True)
+    if not _own_line(lines, node, _FLOOR_NAME_LINE if ref else _FLOOR_LINE):
         return source, "floor= shares its line with other code -- unpin by hand"
-    del lines[row]
-    return b"".join(lines).decode("utf-8"), "unpinned"
+    del lines[node.lineno - 1]
+    new = b"".join(lines).decode("utf-8")
+    if not ref or keep_constant:
+        return new, "unpinned"
+    new, note = _drop_unused_constant(new, ref)
+    return new, f"unpinned (NOTE: {note})" if note else "unpinned"
+
+
+def _imported_elsewhere(path: Path, source: str, name: str) -> bool:
+    """True when a ``floor=NAME`` constant is named in another file that also names this module (an import)."""
+    node = _floor_node(source, name)
+    if not isinstance(node, ast.Name):
+        return False
+    word = re.compile(rf"\b{re.escape(node.id)}\b")
+    for top in ("repo_tests", "tools", "scripts"):
+        for other in (_ROOT / top).rglob("*.py"):
+            text = other.read_text(encoding="utf-8", errors="replace") if other != path else ""
+            if path.stem in text and word.search(text):
+                return True
+    return False
 
 
 def _unpin(reach) -> str | None:
-    """Drop a literal floor the base can compute (#19676); None when the pin stays.
+    """Drop a floor the base can compute (#19676); None when the pin stays.
 
     A pin is only ever there because the guard was new in its PR. Once the base declares it, the floor is
     ``base population - skips - growth`` and the literal can only go stale, which is what turned main red.
@@ -168,13 +280,14 @@ def _unpin(reach) -> str | None:
     if computed <= 0 or path is None:
         return None
     source = path.read_text(encoding="utf-8")
-    new, status = unpin_source(source, reach.name)
+    new, status = unpin_source(source, reach.name, keep_constant=_imported_elsewhere(path, source, reach.name))
     where = path.relative_to(_ROOT)
-    if status != "unpinned":
-        return f"SKIP  {reach.name}: {status} ({where})"
+    if not status.startswith("unpinned"):
+        return f"NOTE  {reach.name}: {status} ({where})"
     line = _floor_node(source, reach.name).lineno
     path.write_text(new, encoding="utf-8")
-    return f"UNPIN {reach.name}: floor={reach.pinned_floor} removed, computed from the base in {where}:{line}"
+    note = status.removeprefix("unpinned")
+    return f"UNPIN {reach.name}: floor={reach.pinned_floor} removed, computed from the base{note} in {where}:{line}"
 
 
 def _unpin_all(declarations: list) -> set[str]:
@@ -242,6 +355,19 @@ def _not_this_branch(reach, changed: set[str] | None) -> bool:
     return path is not None and path.relative_to(_ROOT).as_posix() not in changed
 
 
+def _repin_all(stale: list) -> list:
+    """Re-pin each stale floor; print one line each, then a ``STALE`` line for every floor still stale (#22806).
+
+    ``STALE`` is the only line the workflow turns into an error: a ``SKIP`` or ``NOTE`` alone never fails the job.
+    """
+    results = [_repin(r) for r, _ in stale]
+    print("\n".join(results))
+    left = [(s, line) for s, line in zip(stale, results) if not line.startswith("PIN")]
+    for (reach, why), line in left:
+        print(f"STALE {reach.name}: {why.splitlines()[0]} -- {line.partition(': ')[2]}")
+    return [s for s, _ in left]
+
+
 def _import_reason(error: object) -> str:
     lines = str(error).strip().splitlines()
     return lines[-1] if lines else "unknown"
@@ -262,6 +388,19 @@ def _report_import_failures(failures: dict[str, str]) -> None:
     )
 
 
+def _report_check(stale: list, changed_since: str | None) -> list:
+    """``--check``: print each stale floor (``BASE-STALE`` if the branch left the guard alone); return this branch's."""
+    changed = _changed_files(changed_since) if changed_since else None
+    mine = []
+    for reach, why in stale:
+        if _not_this_branch(reach, changed):
+            print(f"BASE-STALE {reach.name}: {why.splitlines()[0]}")
+        else:
+            print(f"STALE {reach.name}: {why.splitlines()[0]}")
+            mine.append((reach, why))
+    return mine
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--check", action="store_true", help="report stale floors; change nothing")
@@ -274,20 +413,7 @@ def main(argv: list[str] | None = None) -> int:
     if failures:
         _report_import_failures(failures)
     stale = _stale_floors(declarations, unpin=not args.check)
-    if args.check:
-        changed = _changed_files(args.changed_since) if args.changed_since else None
-        mine = []
-        for reach, why in stale:
-            if _not_this_branch(reach, changed):
-                print(f"BASE-STALE {reach.name}: {why.splitlines()[0]}")
-            else:
-                print(f"STALE {reach.name}: {why.splitlines()[0]}")
-                mine.append((reach, why))
-        stale = mine
-    else:
-        results = [_repin(r) for r, _ in stale]
-        print("\n".join(results))
-        stale = [s for s, line in zip(stale, results) if not line.startswith("PIN")]
+    stale = _report_check(stale, args.changed_since) if args.check else _repin_all(stale)
     if failures:
         return 2
     if stale:

@@ -1,0 +1,130 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+"""scripts/lib/retry.sh: retry_transient retries only a failure whose output is transient, within a bound (#22803)."""
+
+from __future__ import annotations
+
+import re
+import subprocess
+
+from repo_tests._paths import repo_root
+
+_LIB = repo_root() / "scripts" / "lib" / "retry.sh"
+_TRANSIENT = "HTTP 5[0-9]{2}"
+
+
+def _run(tmp_path, answers: list[tuple[int, str]], attempts: int = 3) -> tuple[subprocess.CompletedProcess, int]:
+    """Run retry_transient over a command whose n-th call exits and prints answers[n] (the last repeats).
+
+    Each answer is (exit code, text); the text goes to stderr, with `out:` lines going to stdout."""
+    lines = [f"{code}|{text}" for code, text in answers]
+    (tmp_path / "answers").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    cmd = tmp_path / "cmd.sh"
+    cmd.write_text(
+        f"""#!/bin/bash
+echo x >> {tmp_path}/calls
+n=$(wc -l < {tmp_path}/calls)
+line=$(sed -n "${{n}}p" {tmp_path}/answers); [ -n "$line" ] || line=$(tail -n 1 {tmp_path}/answers)
+code=${{line%%|*}}; text=${{line#*|}}
+case "$text" in out:*) echo "${{text#out:}}" ;; *) echo "$text" >&2 ;; esac
+exit "$code"
+""",
+        encoding="utf-8",
+    )
+    cmd.chmod(0o755)
+    call = f'retry_transient {attempts} 0 "{_TRANSIENT}" "{cmd}"'
+    script = f'set -euo pipefail; source "{_LIB}"; rc=0; {call} || rc=$?; exit $rc'
+    done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, cwd=tmp_path, check=False)
+    calls = len((tmp_path / "calls").read_text(encoding="utf-8").splitlines())
+    return done, calls
+
+
+def test_a_transient_failure_then_success_is_retried_and_passes(tmp_path) -> None:
+    done, calls = _run(tmp_path, [(1, "HTTP 502"), (0, "out:fine")])
+    assert (done.returncode, calls, done.stdout.strip()) == (0, 2, "fine")
+
+
+def test_a_non_matching_failure_returns_at_once_without_a_retry(tmp_path) -> None:
+    done, calls = _run(tmp_path, [(1, "HTTP 422"), (0, "out:fine")])
+    assert (done.returncode, calls) == (1, 1)
+    assert "HTTP 422" in done.stderr
+
+
+def test_a_persistent_transient_failure_stops_at_the_attempt_bound(tmp_path) -> None:
+    done, calls = _run(tmp_path, [(1, "HTTP 500")], attempts=4)
+    assert (done.returncode, calls) == (1, 4)
+
+
+def test_the_final_exit_code_passes_through(tmp_path) -> None:
+    done, calls = _run(tmp_path, [(7, "HTTP 503")], attempts=2)
+    assert (done.returncode, calls) == (7, 2)
+
+
+def test_a_non_matching_exit_code_passes_through(tmp_path) -> None:
+    done, calls = _run(tmp_path, [(9, "no such thing")], attempts=2)
+    assert (done.returncode, calls) == (9, 1)
+
+
+_CANCEL_RUN_ACTION = repo_root() / ".github" / "actions" / "cancel-run-on-cancelled-upstream" / "action.yml"
+
+
+def _cancel_run_transient_ere() -> str:
+    """The transient ERE the cancel-run action passes to retry_transient, read from its text (not executed).
+
+    The first `transient='...'` line seeds it; each `transient="${transient}|..."` line appends. The constructs
+    used (alternation, groups, `{n}`, `?`) mean the same in POSIX ERE and Python `re`."""
+    ere = ""
+    for line in _CANCEL_RUN_ACTION.read_text(encoding="utf-8").splitlines():
+        seed = re.match(r"\s*transient='(.*)'\s*$", line)
+        extra = re.match(r'\s*transient="\$\{transient\}(\|.*)"\s*$', line)
+        if seed:
+            ere = seed.group(1)
+        elif extra:
+            ere += extra.group(1)
+    return ere
+
+
+def _top_level_alternatives(ere: str) -> list[str]:
+    """Split an ERE on `|` outside any `(...)` group, so `HTTP (5[0-9]{2}|429)` stays one alternative."""
+    parts, depth, start = [], 0, 0
+    for i, ch in enumerate(ere):
+        depth += (ch == "(") - (ch == ")")
+        if ch == "|" and depth == 0:
+            parts.append(ere[start:i])
+            start = i + 1
+    return [*parts, ere[start:]]
+
+
+_TRANSIENT_SAMPLES = (
+    "HTTP 502",
+    "HTTP 429",
+    "API rate limit exceeded",
+    "dial tcp: i/o timeout",
+    "request timed out",
+    "connection reset by peer",
+    "connection refused",
+    "unexpected EOF",
+    "TLS handshake timeout",
+    "Temporary failure in name resolution",
+    "could not resolve host: api.github.com",
+    "error connecting to api.github.com",
+    "dial tcp: lookup api.github.com: no such host",
+    "server misbehaving",
+    "context deadline exceeded",
+)
+
+
+def test_issue_22803_cancel_run_retries_gh_connectivity_errors_as_transient() -> None:
+    ere = _cancel_run_transient_ere()
+    assert ere
+    for text in _TRANSIENT_SAMPLES:
+        assert re.search(ere, text), text
+    for text in ("HTTP 404: Not Found", "HTTP 403"):
+        assert not re.search(ere, text), text
+
+
+def test_issue_22803_every_cancel_run_transient_alternative_has_a_matching_sample() -> None:
+    alternatives = _top_level_alternatives(_cancel_run_transient_ere())
+    assert len(alternatives) >= 12
+    for alt in alternatives:
+        assert any(re.search(alt, text) for text in _TRANSIENT_SAMPLES), f"no sample matches {alt!r}"

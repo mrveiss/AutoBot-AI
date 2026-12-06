@@ -396,6 +396,12 @@ _A_TO_M: dict[str, tuple[str, str, str]] = {
         "FIXED_INVENTORY",
         "The requirements files and the root pyproject.toml: a small, deliberately enumerable set.",
     ),
+    "locale-english-copies": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Non-English main-app locale files under one directory; a new language is a new file, "
+        "so no tracked count moves with it.",
+    ),
     "kit-export-names-14908": (ABSOLUTE, "NOT_PATHS", "Names parsed out of the kit's index, not files."),
     "kit-shadow-ts-files-scanned-14908": (
         ABSOLUTE,
