@@ -4,7 +4,6 @@
 # Author: mrveiss
 """The first-admin link status is reported through the system health aggregator (#10200)."""
 
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -15,6 +14,7 @@ pytest.importorskip("fastapi")
 
 from api.system_health import _PROBES, KnownProbes  # noqa: E402
 from services import first_admin_link_probe as probe  # noqa: E402
+from testkit.isolated_child import isolated_child_env  # noqa: E402
 from user_management.services import person_link_service as link  # noqa: E402
 
 
@@ -52,7 +52,7 @@ def test_importing_the_service_registers_nothing(tmp_path):
     paths = [p for p in sys.path if backend not in Path(p or ".").resolve().parents]
     # The child builds import-time singletons (the memory manager) whose production default is the cwd-relative
     # ``data/``; it cannot see the in-process ``runtime_data_dir`` redirect, so it runs from a scratch cwd (#22259).
-    env = {**os.environ, "PYTHONPATH": os.pathsep.join(paths)}
+    env = isolated_child_env(tmp_path, [backend, *paths])
     subprocess.run([sys.executable, "-c", code], check=True, env=env, cwd=tmp_path)
 
 

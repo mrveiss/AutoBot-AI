@@ -20,14 +20,16 @@ lives here too, so the isolation the assertions depend on travels with them.
 """
 
 import json
-import os
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
 
 from autobot_shared.api_routing.mount_graph import build_graph
+from testkit.isolated_child import isolated_child_env
 
 # --- clean-interpreter route/dependency enumeration (#14998, #15087) ---
 #
@@ -95,16 +97,18 @@ def _run_terminal_route_dump() -> list:
     repo_root = backend_root.parent
     # autobot_shared/ is a sibling of autobot-backend/, not nested under it
     # (mirrors pytest.ini's `pythonpath = . autobot-backend autobot_shared ...`).
-    env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(repo_root), str(backend_root)]))
+    scratch = Path(tempfile.mkdtemp(prefix="terminal_route_dump_"))
+    env = isolated_child_env(scratch, [repo_root, backend_root])
     bootstrap = "import api.terminal_router_dependency_wiring_test as m; m._dump_routes_main()"
     result = subprocess.run(
         [sys.executable, "-c", bootstrap],
         capture_output=True,
         text=True,
-        cwd=str(backend_root),
+        cwd=scratch,
         env=env,
         timeout=60,
     )
+    shutil.rmtree(scratch, ignore_errors=True)
 
     def _fail(reason: str, spec_repr: str = "") -> None:
         raise _TerminalRouteDumpError(
