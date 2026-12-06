@@ -382,9 +382,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: |
-            scripts/ci
-            scripts/lib
+          sparse-checkout: "scripts/ci\nscripts/lib"
           persist-credentials: false
       - name: Dispatch the satellites whose paths changed
         env:
@@ -1030,9 +1028,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: |
-            .github/actions
-            scripts/lib
+          sparse-checkout: ".github/actions\nscripts/lib"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1216,9 +1212,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: |
-            .github/actions
-            scripts/lib
+          sparse-checkout: ".github/actions\nscripts/lib"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1257,9 +1251,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: |
-            .github/actions
-            scripts/lib
+          sparse-checkout: ".github/actions\nscripts/lib"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1299,9 +1291,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: |
-            .github/actions
-            scripts/lib
+          sparse-checkout: ".github/actions\nscripts/lib"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1341,9 +1331,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: |
-            .github/actions
-            scripts/lib
+          sparse-checkout: ".github/actions\nscripts/lib"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1382,9 +1370,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: |
-            .github/actions
-            scripts/lib
+          sparse-checkout: ".github/actions\nscripts/lib"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1424,9 +1410,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: |
-            .github/actions
-            scripts/lib
+          sparse-checkout: ".github/actions\nscripts/lib"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1486,9 +1470,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: |
-            .github/actions
-            scripts/lib
+          sparse-checkout: ".github/actions\nscripts/lib"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1534,9 +1516,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: |
-            .github/actions
-            scripts/lib
+          sparse-checkout: ".github/actions\nscripts/lib"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
