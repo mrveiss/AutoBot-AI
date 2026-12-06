@@ -1177,8 +1177,9 @@ managed by `bun install`: `bun` and the `dxt` CLI (the desktop-extension packer)
 them back to `dxt/` on any failure.
 
 The sources under `src/lib/` are vendored from the upstream project (MIT, see `LICENSE` and
-`src/lib/NOTICE`); the only change is that `api.ts` reads its API base URL from the required
-`CONTEXT7_API_BASE_URL` environment variable. It is set in `dxt/manifest.json` (`.dxt`) and the
+`src/lib/NOTICE`); there are two changes: `api.ts` reads its API base URL from the required
+`CONTEXT7_API_BASE_URL` environment variable, and `encryption.ts` reads its key from
+`CLIENT_IP_ENCRYPTION_KEY` (needed only when a client IP is forwarded over HTTP). The URL is set in `dxt/manifest.json` (`.dxt`) and the
 `Dockerfile`; any other launch (`bun run start`, a custom MCP client entry) must export it.
 
 `src/lib/encryption.ts` reads `CLIENT_IP_ENCRYPTION_KEY` (64 hex characters) from the environment with

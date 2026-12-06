@@ -31,8 +31,8 @@ require_tool() {
 stage_files() {
     local f
     for f in "${STAGED_FILES[@]}"; do
-        mv "dxt/$f" "$f"
         MOVED+=("$f")
+        mv "dxt/$f" "$f"
     done
 }
 

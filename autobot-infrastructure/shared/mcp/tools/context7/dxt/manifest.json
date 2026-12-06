@@ -28,9 +28,9 @@
     "client_ip_encryption_key": {
       "type": "string",
       "title": "Client IP encryption key",
-      "description": "64 hex characters (32 bytes), supplied from the secrets manager. Required when a client IP is forwarded.",
+      "description": "Hex key (32 bytes) from the secrets manager; needed only when a client IP is forwarded over HTTP.",
       "sensitive": true,
-      "required": true
+      "required": false
     }
   },
   "tools": [
