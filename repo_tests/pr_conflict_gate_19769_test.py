@@ -316,3 +316,37 @@ def test_22803_unknown_after_every_pass_is_pending_and_the_run_still_exits_zero(
     verdicts, failures = gate.settle_pulls(api, [7], OWN_RUN, "", sleep=lambda _s: None)
     assert failures == 0 and verdicts[7].state == "pending"
     assert [s[1] for s in api.statuses] == ["pending"]
+
+
+class _SlowApi(_UnsettledApi):
+    """Unsettled PRs whose every request costs ``cost`` seconds of a fake clock."""
+
+    def __init__(self, cost: float) -> None:
+        super().__init__()
+        self.now, self.cost = 0.0, cost
+
+    def request(self, method: str, path: str, payload: Any = None) -> Tuple[int, Any]:
+        self.now += self.cost
+        return super().request(method, path, payload)
+
+
+def test_20573_the_settling_loop_stops_re_reading_at_the_wall_clock_budget() -> None:
+    api = _SlowApi(cost=20.0)
+    numbers = [1, 2, 3, 4, 5]
+    pass_seconds = api.cost * len(numbers)
+    verdicts, failures = gate.settle_pulls(
+        api, numbers, OWN_RUN, "", sleep=lambda s: setattr(api, "now", api.now + s), clock=lambda: api.now
+    )
+    # Reads plus sleeps stay inside the budget plus the final pass.
+    assert api.now <= gate.SETTLE_BUDGET_SECONDS + 2 * pass_seconds
+    assert api.gets < gate.UNKNOWN_MAX_ATTEMPTS * len(numbers)
+    # The sweep still reports: every PR got its one pending status and none counts as failed.
+    assert failures == 0 and sorted(verdicts) == numbers
+    assert [s[1] for s in api.statuses] == ["pending"] * len(numbers)
+
+
+def test_20573_a_lasting_read_error_is_still_failed_when_the_budget_forces_the_final_pass() -> None:
+    api = _FlakyClient(502, 10**6)
+    ticks = iter(range(0, 10**6, int(gate.SETTLE_BUDGET_SECONDS)))
+    verdicts, failures = gate.settle_pulls(api, [7], OWN_RUN, "", sleep=lambda _s: None, clock=lambda: next(ticks))
+    assert (verdicts, failures) == ({}, 1)

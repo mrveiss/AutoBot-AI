@@ -29,6 +29,10 @@ logger = get_logger(__name__)
 #: Bounded backoff while GitHub reports mergeable=null or a test merge older than the base tip.
 #: The default waits 255s in all, across the whole sweep.
 UNKNOWN_MAX_ATTEMPTS = env_int_clamped("PR_CONFLICT_GATE_MAX_ATTEMPTS", 8, 1, 10)
+#: Wall-clock budget for the whole settling loop, reads and sleeps together (#20573). The passes
+#: re-read every unsettled PR (up to 3 calls each), so counting only the sleeps let a sweep of many
+#: unsettled PRs outrun the job timeout before the final pass published its status.
+SETTLE_BUDGET_SECONDS = env_float_clamped("PR_CONFLICT_GATE_SETTLE_BUDGET_SECONDS", 360.0, 10.0, 3600.0)
 UNKNOWN_BACKOFF_SECONDS = env_float_clamped("PR_CONFLICT_GATE_BACKOFF_SECONDS", 5.0, 0.0, 60.0)
 UNKNOWN_BACKOFF_FACTOR = 2.0
 UNKNOWN_BACKOFF_CAP_SECONDS = 60.0
@@ -151,28 +155,50 @@ def settle_pulls(
     own_run_id: Optional[int],
     target_url: str,
     sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
 ) -> tuple[Dict[int, core.Verdict], int]:
-    """Read every PR, then re-read only the unsettled: one backoff covers them all, not one each."""
+    """Read every PR, then re-read the unsettled within one wall-clock budget (#20573).
+
+    The final pass (last attempt, or no budget left for another pass) publishes UNKNOWN as pending.
+    """
     verdicts: Dict[int, core.Verdict] = {}
-    failures = 0
-    waiting = list(numbers)
-    delay = UNKNOWN_BACKOFF_SECONDS
+    failures, waiting, delay, pass_seconds = 0, list(numbers), UNKNOWN_BACKOFF_SECONDS, 0.0
+    deadline = clock() + SETTLE_BUDGET_SECONDS
     for attempt in range(UNKNOWN_MAX_ATTEMPTS):
         if attempt:
-            sleep(delay)
+            sleep(max(0.0, min(delay, deadline - clock())))
             delay = min(delay * UNKNOWN_BACKOFF_FACTOR, UNKNOWN_BACKOFF_CAP_SECONDS)
-        final, tips, unsettled = attempt == UNKNOWN_MAX_ATTEMPTS - 1, {}, []
-        for number in waiting:
-            verdict, retry, failed = _read_once(api, number, own_run_id, target_url, tips, final)
-            failures += failed
-            if verdict is not None:
-                verdicts[number] = verdict
-            if retry:
-                unsettled.append(number)
-        waiting = unsettled
+        started = clock()
+        final = attempt == UNKNOWN_MAX_ATTEMPTS - 1 or started + pass_seconds >= deadline
+        waiting, failed = _read_pass(api, waiting, own_run_id, target_url, final, verdicts)
+        failures += failed
+        pass_seconds = clock() - started
+        logger.info("pass %s final=%s: %s unsettled, %.0fs", attempt + 1, final, len(waiting), pass_seconds)
         if not waiting:
             break
     return verdicts, failures
+
+
+def _read_pass(
+    api: GitHubApi,
+    waiting: Sequence[int],
+    own_run_id: Optional[int],
+    target_url: str,
+    final: bool,
+    verdicts: Dict[int, core.Verdict],
+) -> tuple[List[int], int]:
+    """One pass over ``waiting``; records verdicts, returns the still-unsettled and the failure count."""
+    tips: Dict[str, str] = {}
+    unsettled: List[int] = []
+    failures = 0
+    for number in waiting:
+        verdict, retry, failed = _read_once(api, number, own_run_id, target_url, tips, final)
+        failures += failed
+        if verdict is not None:
+            verdicts[number] = verdict
+        if retry:
+            unsettled.append(number)
+    return unsettled, failures
 
 
 def open_pull_numbers(api: GitHubApi, base: str) -> List[int]:
