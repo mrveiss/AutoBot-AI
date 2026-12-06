@@ -271,6 +271,9 @@ def test_a_template_lookup_follows_a_literal_path_and_is_doubt_otherwise(monkeyp
     assert not _consumes(module, root, "t5.yml", msg("lookup('template', 'clean.j2', errors='ignore')"))
     assert _consumes(module, root, "t6.yml", msg("query('template', 'c.j2')"))
     assert _consumes(module, root, "t7.yml", msg("lookup('template', 'x-' + item + '.j2')"))
+    # An escaped quote does not close the string, so the comma after it is not an argument split: the
+    # first argument is the whole 'a\', clean.j2' string, not the literal 'a\' (doubt, so a consumer).
+    assert _consumes(module, root, "t8.yml", msg("lookup('template', 'a\\', clean.j2')"))
 
 
 def test_a_trailing_comment_with_a_colon_does_not_hide_a_bare_role_item(monkeypatch, tmp_path):

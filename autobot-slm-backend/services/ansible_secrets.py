@@ -295,11 +295,18 @@ def _resolve_ref(ref: str, path: Path, ansible_dir: Path) -> Path:
 
 
 def _first_arg(text: str, start: int) -> str:
-    """The call argument beginning at *start*, up to the first top-level comma or the call's closing bracket."""
-    depth, quote = 0, ""
+    """The call argument beginning at *start*, up to the first top-level comma or the call's closing bracket.
+
+    Inside a quoted string a backslash escapes the next character, so ``\\'`` never closes the string.
+    """
+    depth, quote, escaped = 0, "", False
     for i in range(start, len(text)):
         ch = text[i]
-        if quote:
+        if escaped:
+            escaped = False
+        elif quote and ch == "\\":
+            escaped = True
+        elif quote:
             quote = "" if ch == quote else quote
         elif ch in "'\"":
             quote = ch
