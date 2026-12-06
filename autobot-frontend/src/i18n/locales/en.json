@@ -5367,6 +5367,10 @@
         "parallelHint": "Allow multiple agents to execute tasks in parallel",
         "priorityLabel": "Priority Queue",
         "priorityHint": "Use priority-based task scheduling for agents"
+      },
+      "conflict": {
+        "message": "These settings were changed by someone else since you opened them. Reload to see the current values; your unsaved edits will be discarded.",
+        "reload": "Reload settings"
       }
     }
   },
