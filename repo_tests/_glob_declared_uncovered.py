@@ -316,25 +316,20 @@ GLOB_RUN_BY_A_DEDICATED_WORKFLOW: dict[str, tuple[set[str], str, str]] = {
         {
             "repo_tests/_pr_dispatch.py",
             "repo_tests/comment_line_number_citations_test.py",
+            "repo_tests/durations_cache_save_and_restore_test.py",
             "repo_tests/python_version_declaration_drift_test.py",
             "repo_tests/workflow_rc_capture_test.py",
         },
         ".github/workflows/actionlint.yml",
-        "the dispatch-only guards and the three workflow-tree guards read only workflow YAML and repo files; "
+        "the dispatch-only guards and the four workflow-tree guards read only workflow YAML and repo files; "
         "actionlint.yml fires on every workflow change, "
         "and covering `.github/workflows/**` in the python filter would run the twelve-shard suite on each one "
-        "(#20825)",
+        "(#20825; #22743 adds the durations-cache guard)",
     ),
     ".github/filters/*.yml": (
         {"repo_tests/_pr_dispatch.py"},
         ".github/workflows/actionlint.yml",
         "the dispatch contract guard reads only the satellite filter files; actionlint.yml fires on them, "
         "and covering `.github/filters/**` in the python filter would run the twelve-shard suite on each edit (#20825)",
-    ),
-    "scripts/*.sh": (
-        {"repo_tests/test_pr_issue_validation_14241.py"},
-        ".github/workflows/actionlint.yml",
-        "the guard reads only shell scripts and repo_tests imports; actionlint.yml is widened to "
-        "fire on scripts, rather than running the twelve-shard suite on each script edit (#22195)",
     ),
 }
