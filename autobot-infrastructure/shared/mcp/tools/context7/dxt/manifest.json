@@ -18,7 +18,19 @@
     "mcp_config": {
       "command": "node",
       "args": ["${__dirname}/dist/index.js"],
-      "env": {}
+      "env": {
+        "CONTEXT7_API_BASE_URL": "https://context7.com/api",
+        "CLIENT_IP_ENCRYPTION_KEY": "${user_config.client_ip_encryption_key}"
+      }
+    }
+  },
+  "user_config": {
+    "client_ip_encryption_key": {
+      "type": "string",
+      "title": "Client IP encryption key",
+      "description": "Hex key (32 bytes) from the secrets manager; needed only when a client IP is forwarded over HTTP.",
+      "sensitive": true,
+      "required": false
     }
   },
   "tools": [

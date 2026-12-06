@@ -43,6 +43,7 @@ if [ "$n" -lt {gh_fails} ]; then echo "gh: Server Error (HTTP 502)" >&2; exit 1;
         "WAIT_SECONDS": "0",
         "REPO": "o/r",
         "RUN_ID": "1",
+        "GITHUB_WORKSPACE": str(repo_root()),
     }
     return subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, cwd=tmp_path, check=False)
 
@@ -62,7 +63,7 @@ def test_github_staying_down_still_fails_closed_without_cancelling(tmp_path) -> 
     result = _run(tmp_path, gh_fails=100)
     assert result.returncode != 0
     assert _force_cancels(tmp_path) == 0
-    assert "attempt 4 failed" in result.stderr
+    assert "attempt 4/5 of 'gh' failed" in result.stderr
 
 
 def test_contrast_no_cancelled_upstream_touches_nothing(tmp_path) -> None:
@@ -172,6 +173,6 @@ def test_a_failed_annotation_read_fails_the_gate_red_and_does_not_cancel_the_run
     jobs = [{"id": 7, "name": "run-precommit / Pre-commit Configuration", "conclusion": "cancelled"}]
     result = _run_with_jobs(tmp_path, jobs, "", annotations_fail=True)
     assert result.returncode != 0, result.stdout + result.stderr
-    assert "attempt 4 failed" in result.stderr
+    assert "attempt 4/5 of 'gh' failed" in result.stderr
     assert "force-cancel" not in (tmp_path / "calls").read_text(encoding="utf-8")
     assert "did not stop this job" not in result.stdout
