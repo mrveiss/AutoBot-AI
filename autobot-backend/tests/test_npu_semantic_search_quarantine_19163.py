@@ -165,6 +165,11 @@ def test_the_detector_sees_wrapped_calls_and_flags_unpinned_ones():
 _HELPERS = ("cpu_search", "cpu_search_or_error")
 
 
+def _is_knowledge_base(node: ast.AST) -> bool:
+    """True for ``self.knowledge_base`` or a bare ``knowledge_base`` (the receiver a helper must be given)."""
+    return getattr(node, "attr", None) == "knowledge_base" or getattr(node, "id", None) == "knowledge_base"
+
+
 def _helper_names(tree: ast.AST) -> set:
     """The helper names, plus every ``import ... as`` alias of them (#22798)."""
     names = set(_HELPERS)
@@ -185,16 +190,21 @@ def _helper_calls(src: str) -> int:
     return sum(
         1
         for n in ast.walk(tree)
-        if isinstance(n, ast.Call) and (getattr(n.func, "id", None) or getattr(n.func, "attr", None)) in names
+        if isinstance(n, ast.Call)
+        and (getattr(n.func, "id", None) or getattr(n.func, "attr", None)) in names
+        and n.args
+        and _is_knowledge_base(n.args[0])
     )
 
 
 def test_the_helper_floor_resolves_import_aliases():
-    plain = "from npu_cpu_fallback import cpu_search\nawait cpu_search(kb, q, 5, None)"
-    aliased = "from npu_cpu_fallback import cpu_search_or_error as cse\nawait cse(kb, q, 5, None, e)"
-    module = "import npu_cpu_fallback as fb\nawait fb.cpu_search(kb, q, 5, None)"
+    plain = "from npu_cpu_fallback import cpu_search\nawait cpu_search(self.knowledge_base, q, 5, None)"
+    aliased = "from npu_cpu_fallback import cpu_search_or_error as cse\nawait cse(self.knowledge_base, q, 5, None, e)"
+    module = "import npu_cpu_fallback as fb\nawait fb.cpu_search(knowledge_base, q, 5, None)"
     assert [_helper_calls(x) for x in (plain, aliased, module)] == [1, 1, 1]
-    assert _helper_calls("from other import cse\nawait cse(kb, q)") == 0
+    assert _helper_calls("from other import cse\nawait cse(self.knowledge_base, q)") == 0
+    assert _helper_calls("await cpu_search(self.other_store, q, 5, None)") == 0
+    assert _helper_calls("await cpu_search(q, self.knowledge_base)") == 0
 
 
 def test_npu_module_calls_kb_search_only_on_the_cpu_leg():
