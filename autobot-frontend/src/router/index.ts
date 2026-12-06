@@ -507,7 +507,7 @@ export const routes: RouteRecordRaw[] = [
         component: () => import('@/views/DevSpeedupView.vue'),
         meta: {
           title: 'Dev Tools',
-          parent: 'analytics'
+          parent: 'analytics', admin: true // #22378: backend routes are admin-only
         }
       },
       // bug-prediction route removed — functionality in CodebaseBugPredictionPanel
