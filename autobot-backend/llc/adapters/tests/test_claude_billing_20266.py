@@ -7,7 +7,6 @@
 import json
 import time
 from unittest.mock import AsyncMock, patch
-from .conftest import scoped_os_kill
 
 import pytest
 
@@ -16,6 +15,8 @@ from llc.adapters.claude_code_adapter import ClaudeCodeAdapter, _output_path, _s
 from llc.adapters.claude_code_subscription_adapter import ClaudeCodeSubscriptionAdapter
 from llc.adapters.subprocess_support import IDENTITY_MISMATCH_REASON
 from llc.models.enums import LLCRunStatus
+
+from .conftest import scoped_os_kill
 
 
 def _init(source) -> dict:

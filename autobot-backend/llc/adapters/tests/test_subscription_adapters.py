@@ -7,7 +7,6 @@
 import os
 import tempfile
 from unittest.mock import AsyncMock, patch
-from .conftest import scoped_os_kill
 
 import pytest
 
@@ -18,6 +17,7 @@ from llc.adapters.copilot_subscription_adapter import CopilotSubscriptionAdapter
 from llc.models.enums import LLCRunStatus
 
 from .conftest import agent_cfg as _agent_cfg
+from .conftest import scoped_os_kill
 
 # ---------------------------------------------------------------------------
 # ClaudeCodeSubscriptionAdapter

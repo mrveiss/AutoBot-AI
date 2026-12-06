@@ -8,6 +8,7 @@ import json
 import logging
 import signal
 import tempfile
+import time
 from unittest.mock import AsyncMock, patch
 
 import psutil
@@ -16,6 +17,8 @@ from llc.adapters.process_adapter import LLCProcessAdapter
 from llc.adapters.subprocess_base import SubprocessLifecycleAdapter
 from llc.adapters.subprocess_support import probe_pid_identity, terminate_pid
 from llc.models.enums import LLCRunStatus
+
+from .conftest import scoped_os_kill
 
 _SRC = "llc.adapters.subprocess_support"
 
@@ -58,7 +61,7 @@ class _Adapter(SubprocessLifecycleAdapter):
 
 
 def _write_state(td: str, run_id: str, **extra) -> None:
-    state = {"pid": 4242, "create_time": 111.5, "started_at": 0.0, "timeout_seconds": 10**9, **extra}
+    state = {"pid": 4242, "create_time": 111.5, "started_at": time.time(), "timeout_seconds": 10**9, **extra}
     with open(_Adapter._state_path(td, run_id), "w", encoding="utf-8") as fh:
         json.dump(state, fh)
 
@@ -69,7 +72,7 @@ async def test_base_status_mismatch_logs_pid_and_run_id_and_never_signals(caplog
         cfg = {"adapter_config": {"output_dir": td}}
         with (
             patch(f"{_SRC}._start_stamp", return_value=222.5),
-            patch(f"{_SRC}.os.kill") as kill,
+            scoped_os_kill(4242) as kill,
             patch(f"{_SRC}.os.killpg") as killpg,
             caplog.at_level(logging.WARNING),
         ):
@@ -94,7 +97,7 @@ async def test_process_adapter_status_mismatch_logs_pid_and_run_id(caplog) -> No
 async def test_terminate_pid_never_signals_a_mismatched_identity() -> None:
     with (
         patch(f"{_SRC}._start_stamp", return_value=222.5),
-        patch(f"{_SRC}.os.kill") as kill,
+        scoped_os_kill(4242) as kill,
         patch(f"{_SRC}.os.killpg") as killpg,
     ):
         assert await terminate_pid(4242, 1, "t", 111.5) is True
@@ -123,7 +126,7 @@ async def test_terminate_pid_sends_sigterm_to_a_verified_identity() -> None:
         patch(f"{_SRC}._start_stamp", return_value=111.5),
         patch(f"{_SRC}.os.getpgid", return_value=4242),
         patch(f"{_SRC}.os.killpg") as killpg,
-        patch(f"{_SRC}.os.kill", side_effect=ProcessLookupError),
+        scoped_os_kill(4242, side_effect=ProcessLookupError),
     ):
         assert await terminate_pid(4242, 1, "t", 111.5) is False  # signalled, then seen gone
     killpg.assert_called_once_with(4242, signal.SIGTERM)

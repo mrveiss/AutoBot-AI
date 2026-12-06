@@ -74,6 +74,8 @@ def scoped_os_kill(*pids: int, side_effect=None, return_value=None) -> Iterator[
     mock_kill = MagicMock(side_effect=side_effect, return_value=return_value)
 
     def _scoped(pid, sig):
+        if pid <= 1:
+            raise AssertionError(f"scoped os.kill refused protected pid {pid} with signal {sig}")
         if pid not in targeted:
             _check_foreign_kill(pid, sig)
             return real_kill(pid, sig)

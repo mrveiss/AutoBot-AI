@@ -12,7 +12,6 @@ import json
 import logging
 import time
 from unittest.mock import AsyncMock, patch
-from .conftest import scoped_os_kill
 
 import pytest
 
@@ -26,6 +25,8 @@ from llc.adapters.claude_code_adapter import (
 )
 from llc.adapters.claude_code_subscription_adapter import ClaudeCodeSubscriptionAdapter
 from llc.models.enums import LLCRunStatus
+
+from .conftest import scoped_os_kill
 
 _AUTH_TEXT = "Failed to authenticate: OAuth session expired and could not be refreshed"
 _ASSISTANT_AUTH = {

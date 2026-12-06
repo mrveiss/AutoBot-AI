@@ -18,7 +18,6 @@ import signal
 import tempfile
 import time
 from unittest.mock import AsyncMock, patch
-from .conftest import scoped_os_kill
 
 import psutil
 import pytest
@@ -37,6 +36,8 @@ from llc.adapters.subprocess_base import (
 )
 from llc.adapters.subprocess_support import IDENTITY_MISMATCH_REASON, spawn_create_time
 from llc.models.enums import LLCRunStatus
+
+from .conftest import scoped_os_kill
 
 # ---------------------------------------------------------------------------
 # Minimal concrete adapter for exercising base-class paths

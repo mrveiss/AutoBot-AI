@@ -15,7 +15,6 @@ import json
 import os
 import tempfile
 from unittest.mock import AsyncMock, MagicMock, patch
-from .conftest import scoped_os_kill
 
 import pytest
 
@@ -27,6 +26,7 @@ from llc.adapters.copilot_local_adapter import (
 
 from .conftest import agent_cfg as _agent_cfg
 from .conftest import make_fake_proc as _make_fake_proc
+from .conftest import scoped_os_kill
 
 _PSUTIL_PROCESS = "llc.adapters.subprocess_support.psutil.Process"
 

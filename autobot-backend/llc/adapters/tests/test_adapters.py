@@ -6,7 +6,6 @@
 
 import signal
 from unittest.mock import AsyncMock, MagicMock, patch
-from .conftest import scoped_os_kill
 
 import pytest
 
@@ -15,6 +14,8 @@ from llc.adapters.base import LLCAdapter, _registry
 from llc.adapters.http_adapter import HttpAdapter
 from llc.adapters.process_adapter import LLCProcessAdapter
 from llc.models.enums import LLCRunStatus
+
+from .conftest import scoped_os_kill
 
 _PSUTIL_PROCESS = "llc.adapters.subprocess_support.psutil.Process"
 
