@@ -235,9 +235,7 @@ async def delete_provider(
     except slm_vault.SlmVaultError as e:
         raise slm_vault.refusal_http(e) from e
     except VaultClientError as e:  # an earlier main-backend copy could not be removed: the admin retries
-        logger.error("SSO provider delete refused: an earlier copy could not be removed (%s)", type(e).__name__)
-        detail = "an earlier copy of the secret could not be removed; retry"
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail) from e
+        raise slm_vault.earlier_copy_refusal(e) from e
 
 
 @router.get("/{provider_id}/test", response_model=SSOTestResponse)

@@ -339,9 +339,7 @@ async def _drop_earlier_copy(db: AsyncSession, key: str) -> None:
         await delete_vault_copy(key)
     except VaultClientError as exc:
         await db.rollback()
-        logger.error("System secret delete refused: an earlier copy could not be removed (%s)", type(exc).__name__)
-        detail = "an earlier copy of the secret could not be removed; retry"
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail) from exc
+        raise slm_vault.earlier_copy_refusal(exc) from exc
 
 
 async def _delete_legacy_row(db: AsyncSession, key: str, actor: str, *, audited: bool) -> None:
