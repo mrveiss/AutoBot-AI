@@ -485,6 +485,9 @@ async def build_slm_frontend() -> bool:
     """
     frontend_dir = _SLM_FRONTEND_DIR
     try:
+        # Before the lock, not under it: opening `.publish.lock` (O_CREAT) fails with EACCES on a
+        # root-owned tree until the chown repair (#1624) has run. `chown -R` to one owner is idempotent.
+        await _chown_slm_frontend(frontend_dir)
         async with _publish_lock(Path(frontend_dir)):
             if not await _install_build_publish_locked(frontend_dir):
                 return False
@@ -496,8 +499,7 @@ async def build_slm_frontend() -> bool:
 
 
 async def _install_build_publish_locked(frontend_dir: str) -> bool:
-    """The chown, install, build, flip, prune and removal run of ``build_slm_frontend``, under its lock (#22819)."""
-    await _chown_slm_frontend(frontend_dir)
+    """The install, build, flip, prune and removal run of ``build_slm_frontend``, under its lock (#22819)."""
     build_id = _build_id()
     await asyncio.to_thread(_seed_current_from_legacy_dist, Path(frontend_dir))
     if not await _npm_ci_slm_frontend(frontend_dir):

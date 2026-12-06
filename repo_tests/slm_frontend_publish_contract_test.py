@@ -424,11 +424,14 @@ def test_the_ansible_holder_marks_its_expiry_and_the_release_warns() -> None:
     assert re.search(r"\n  always:\n[\s\S]*warn that the publish lock hold expired", source)
 
 
-def test_the_python_chown_runs_inside_the_publish_lock() -> None:
-    """#22819: ownership is fixed under the lock, so a concurrent publish never sees a half-chowned tree."""
+def test_the_python_chown_runs_before_the_publish_lock_is_taken() -> None:
+    """#22819: the lock's O_CREAT open fails on a root-owned tree, so the chown repair must precede it."""
     source = _sources()["python"]
-    before_lock = re.search(r"async def build_slm_frontend\(\)[\s\S]*?async with _publish_lock", source)
-    assert before_lock and "_chown_slm_frontend(" not in before_lock.group(0), "chown runs before the lock is taken"
-    assert re.search(
-        r"async def _install_build_publish_locked[\s\S]*?await _chown_slm_frontend\(frontend_dir\)", source
-    ), "the locked install/build body no longer chowns the tree"
+    chown_then_lock = re.search(
+        r"async def build_slm_frontend\(\)[\s\S]*?await _chown_slm_frontend\(frontend_dir\)[\s\S]*?"
+        r"async with _publish_lock\(",
+        source,
+    )
+    assert chown_then_lock, "build_slm_frontend no longer chowns the tree before taking the publish lock"
+    locked_body = re.search(r"async def _install_build_publish_locked[\s\S]*?return await _publish_build\(", source)
+    assert locked_body and "_chown_slm_frontend(" not in locked_body.group(0), "the chown moved back under the lock"

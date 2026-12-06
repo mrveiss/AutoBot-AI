@@ -141,6 +141,9 @@
 # (inventory/group_vars/all.yml). Each is read with a `default(...)` equal to its group_vars value and to the
 # Python/shell default, because a play that does not load group_vars would otherwise fail templating, which
 # `failed_when: false` does not mask.
+# REQUIRED, with no default of its own: code_source_dir, or autobot.base_dir (inventory/group_vars/all.yml, the
+# SSOT) from which the code_source path is derived. `default(autobot.base_dir ~ ...)` evaluates its argument
+# eagerly, so without group_vars it raises on the undefined `autobot`; the first task asserts it instead.
 #
 # #15603: the two build_script/build_env variables generalize this file to the
 # user frontend (autobot-frontend) as well as SLM's own. The file keeps its
@@ -151,6 +154,15 @@
 # machinery (roughly 150 lines) for one npm-script-name difference was
 # rejected for the reason #15557's own header gives for the original
 # four-copy problem: a fix applied to one copy is not applied to the others.
+
+- name: "{{ slm_frontend_publish_label }} | Frontend: the code_source SSOT is loaded (#22819)"
+  ansible.builtin.assert:
+    that: code_source_dir is defined or (autobot is defined and autobot.base_dir is defined)
+    fail_msg: >-
+      code_source_dir is not set and autobot.base_dir is not defined: load inventory/group_vars/all.yml (the SSOT)
+      so the code_source path can be resolved; this publish has no path of its own to fall back to.
+    quiet: true
+  tags: ['slm', 'frontend', 'slm-frontend']
 
 - name: "{{ slm_frontend_publish_label }} | Frontend: take the per-root publish lock (#22819)"
   ansible.builtin.shell:

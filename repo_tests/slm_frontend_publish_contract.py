@@ -268,7 +268,7 @@ PUBLISH_LOCK_CLAUSES: Tuple[Clause, ...] = (
         patterns={
             "ansible": r"block:[\s\S]*rm -rf -- dist\b[\s\S]*\n  always:\n",
             "shell": r'flock -w "\$\{lock_wait\}" 9[\s\S]*rm -rf -- dist\b',
-            "python": r"_remove_legacy_dist\(root\)[\s\S]*?"
+            "python": r"async def _publish_build\b(?:(?!\n(?:async )?def )[\s\S])*?_remove_legacy_dist\(root\)[\s\S]*?"
             r"async with _publish_lock\(root\):\s*\n\s*return await _build_and_publish_locked\([\s\S]*?"
             r"async def _build_and_publish_locked[\s\S]*?return await _publish_build\([\s\S]*?"
             r"async with _publish_lock\(Path\(frontend_dir\)\):\s*\n\s*"
@@ -281,7 +281,7 @@ PUBLISH_LOCK_CLAUSES: Tuple[Clause, ...] = (
         why="a lock that survives a failed publish blocks every later publish until the hold expires.",
         patterns={
             "ansible": r'always:[\s\S]*rm -rf -- "\$state_dir"',
-            "shell": r'exec 9< "\$\{lock_file\}"',
+            "shell": r'exec 9< "\$\{lock_file\}"(?![\s\S]*(?:flock -u|exec 9[<>]&-))',
             "python": r"finally:\s*\n\s*os\.close\(fd\)",
         },
     ),

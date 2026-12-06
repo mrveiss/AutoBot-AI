@@ -172,3 +172,28 @@ def test_the_lock_is_released_after_a_publish_whose_build_fails(tmp_path) -> Non
         assert _run(publish_frontend_build(str(tmp_path))) is False
 
     assert _try_lock(tmp_path)
+
+
+def test_the_chown_repair_runs_before_the_lock_file_is_opened(tmp_path) -> None:
+    """#22819: on a root-owned tree the lock's O_CREAT open fails until the chown has run, so chown goes first."""
+    calls: list[str] = []
+
+    async def _chown(_frontend_dir: str) -> None:
+        assert not (tmp_path / SLM_FRONTEND_PUBLISH_LOCK).exists(), "the lock file was opened before the chown"
+        calls.append("chown")
+
+    real_lock = slm_frontend_build._publish_lock
+
+    def _recording_lock(root: Path):
+        calls.append("lock")
+        return real_lock(root)
+
+    with (
+        patch.object(slm_frontend_build, "_SLM_FRONTEND_DIR", str(tmp_path)),
+        patch.object(slm_frontend_build, "_chown_slm_frontend", new=_chown),
+        patch.object(slm_frontend_build, "_publish_lock", new=_recording_lock),
+        patch.object(slm_frontend_build, "_install_build_publish_locked", new=AsyncMock(return_value=True)),
+    ):
+        assert _run(slm_frontend_build.build_slm_frontend()) is True
+
+    assert calls == ["chown", "lock"]
