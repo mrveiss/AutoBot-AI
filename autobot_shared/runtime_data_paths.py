@@ -14,11 +14,17 @@ is returned unchanged; the test isolation fixture sets it to a ``tmp_path`` so n
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 REDIRECT: Path | None = None
+# The same redirect for a child process (a test that spawns the backend): REDIRECT cannot cross the exec.
+REDIRECT_ENV = "AUTOBOT_RUNTIME_DATA_REDIRECT"
 
 
 def runtime_data_dir(default: Path) -> Path:
     """``default`` unchanged, unless a test redirected the runtime data directory."""
-    return default if REDIRECT is None else REDIRECT
+    if REDIRECT is not None:
+        return REDIRECT
+    inherited = os.environ.get(REDIRECT_ENV)
+    return Path(inherited) if inherited else default

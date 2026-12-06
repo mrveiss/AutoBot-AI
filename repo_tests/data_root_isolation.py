@@ -19,6 +19,9 @@ never sets any of it.
 from __future__ import annotations
 
 import importlib.util
+import os
+import shutil
+import tempfile
 
 import pytest
 
@@ -48,3 +51,33 @@ def isolate_data_root(monkeypatch, tmp_path):
     monkeypatch.setattr(runtime_data_paths, "REDIRECT", root)
     if _SSOT_AVAILABLE:
         _redirect_ssot(monkeypatch, root)
+
+
+# Session-wide redirect (#22259). The per-test fixture above cannot reach a write made OUTSIDE a test function:
+# at import/collection (a module-level ``get_workflow_scheduler()``), in a session/module fixture, or in a child
+# process a test spawns (``repo_tests/cross_service_permission_parity_18263_test.py`` runs the backend with
+# ``cwd=autobot-backend`` and the inherited env: its ``get_auth_middleware()`` wrote ``data/service-keys``).
+# ``pytest_configure`` runs before collection and in every xdist worker; the env vars are inherited by children.
+_SESSION_ENV = ("AUTOBOT_DATA_DIR", "AUTOBOT_RUNTIME_DATA_REDIRECT")
+_SESSION_STATE: dict = {}
+
+
+def pytest_configure(config) -> None:
+    """Point the data root of collection-time, session-scoped and child-process writers at a session tmp dir."""
+    root = tempfile.mkdtemp(prefix="autobot-session-data-")
+    _SESSION_STATE["root"] = root
+    _SESSION_STATE["env"] = {name: os.environ.get(name) for name in _SESSION_ENV}
+    for name in _SESSION_ENV:
+        os.environ[name] = root
+
+
+def pytest_unconfigure(config) -> None:
+    """Restore the environment and remove the session tmp dir."""
+    for name, old in _SESSION_STATE.pop("env", {}).items():
+        if old is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = old
+    root = _SESSION_STATE.pop("root", None)
+    if root:
+        shutil.rmtree(root, ignore_errors=True)

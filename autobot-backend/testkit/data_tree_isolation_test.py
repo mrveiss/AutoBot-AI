@@ -158,11 +158,18 @@ def test_workers_are_not_the_controller():
     assert dti._is_controller(SimpleNamespace(workerinput={})) is False
 
 
+def _fake_config(stash, **extra):
+    """The slice of ``pytest.Config`` the guard reads: stash, ``option.xmlpath``, ``invocation_params.dir``."""
+    return SimpleNamespace(
+        stash=stash, option=SimpleNamespace(xmlpath=None), invocation_params=SimpleNamespace(dir="."), **extra
+    )
+
+
 def _session(before=None):
     stash = pytest.Stash()
     if before is not None:
         stash[dti._SNAPSHOT_KEY] = before
-    return SimpleNamespace(config=SimpleNamespace(stash=stash), exitstatus=pytest.ExitCode.OK)
+    return SimpleNamespace(config=_fake_config(stash), exitstatus=pytest.ExitCode.OK)
 
 
 def _finish(monkeypatch, session, after):
@@ -200,10 +207,10 @@ def test_register_skips_workers_and_registers_on_the_controller(monkeypatch):
     monkeypatch.setattr(dti, "capture_state", lambda *a, **k: _CLEAN)
     plugins = {}
     pm = SimpleNamespace(register=lambda plugin, name: plugins.__setitem__(name, plugin))
-    worker = SimpleNamespace(workerinput={}, stash=pytest.Stash(), pluginmanager=pm)
+    worker = _fake_config(pytest.Stash(), workerinput={}, pluginmanager=pm)
     dti.register_data_tree_guard(worker)
     assert plugins == {}
-    controller = SimpleNamespace(stash=pytest.Stash(), pluginmanager=pm)
+    controller = _fake_config(pytest.Stash(), pluginmanager=pm)
     dti.register_data_tree_guard(controller)
     assert controller.stash[dti._SNAPSHOT_KEY] == _CLEAN
     assert isinstance(plugins["data-tree-guard"], dti._DataTreeGuard)
