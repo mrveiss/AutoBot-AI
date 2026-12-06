@@ -227,10 +227,11 @@ def _list_directory_contents(target_path: Path) -> tuple:
     total_size = 0
     total_files = 0
     total_directories = 0
+    root = sandbox_root()
 
     for item in sorted(target_path.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower())):
         try:
-            relative_item_path = str(item.relative_to(sandbox_root()))
+            relative_item_path = str(item.relative_to(root))
             file_info = get_file_info(item, relative_item_path)
             files.append(file_info)
 

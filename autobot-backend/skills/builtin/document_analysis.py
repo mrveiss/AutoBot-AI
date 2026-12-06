@@ -21,7 +21,7 @@ detection and page structure rather than reimplementing either.
 ``_resolve_path`` validates against ``PROJECT_ALLOWED_ROOTS`` **and** the
 configured data root (#15293). ``_emit_document_uploaded``
 (``api/files.py``) always fires this trigger with a path under
-``SANDBOXED_ROOT``, a subdirectory of ``config.path.data_path`` — never under
+``sandbox_root()``, a subdirectory of ``config.path.data_path`` — never under
 the code tree. In a checkout the two coincide (``AUTOBOT_DATA_DIR`` unset, so
 ``data_path`` resolves under ``project_root()``), which is why the mismatch
 was invisible in development. The ansible-deployed layout sets

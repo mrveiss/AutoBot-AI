@@ -5,7 +5,7 @@
 # Author: mrveiss
 """Importing api/files.py must never touch the filesystem (#14217).
 
-``SANDBOXED_ROOT = get_data_path(...).resolve(); SANDBOXED_ROOT.mkdir(...)``
+A module-level sandbox root constant (`get_data_path(...).resolve()` then `.mkdir(...)`)
 ran at module import time, so merely importing this router created
 directories wherever the process CWD happened to be — before any request,
 before any error boundary existed to catch a bad value. Directory creation
@@ -19,7 +19,7 @@ first in the pytest session already bound its top-level
 *first* load. Each test here instead monkeypatches
 ``utils.paths_manager.config_manager`` directly — that reassigns
 the already-imported module's attribute regardless of import order — and
-clears its cache, so SANDBOXED_ROOT deterministically resolves under this
+clears its cache, so sandbox_root() deterministically resolves under this
 test's own tmp_path.
 """
 
