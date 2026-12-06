@@ -83,6 +83,9 @@ export class ApiClient extends ApiClientBase<RequestOptions, paths> {
   // BUG5: cache the /api/settings/ response for the session so it isn't
   // re-fetched (and re-timed-out) on every route navigation.
   private _apiSettingsCache: Record<string, unknown> | null = null;
+  // #18493: the ETag of the settings the cache holds; a save sends it as If-Match, so a save made
+  // against settings someone else has since changed is refused (409) instead of overwriting them.
+  private _apiSettingsVersion: string | null = null;
 
   constructor() {
     super(appConfig.getTimeout('default'), logger);
@@ -400,25 +403,40 @@ export class ApiClient extends ApiClientBase<RequestOptions, paths> {
 
     const timeout = options.timeout || appConfig.getTimeout('short');
     try {
-      const data = await this.get<Record<string, unknown>>(
-        `${getApiBase()}/settings/`,
-        // One attempt only, and don't emit console noise — failure falls back
-        // to built-in defaults that are cached for the rest of the session.
-        { ...options, timeout, maxRetries: 1, suppressErrorLog: true },
-      );
-      this._apiSettingsCache = data;
-      return data;
+      // One attempt only, and no console noise — failure falls back to built-in
+      // defaults that are cached for the rest of the session.
+      const response = await this.callRaw('get', '/api/settings/', { ...options, timeout });
+      if (!response.ok) throw await httpErrorFrom(response);
+      this._apiSettingsCache = (await response.json()) as Record<string, unknown>;
+      this._apiSettingsVersion = response.headers.get('ETag');
+      return this._apiSettingsCache;
     } catch {
       logger.debug('Settings unavailable on startup — using defaults for this session');
       this._apiSettingsCache = {};
+      this._apiSettingsVersion = null;
       return this._apiSettingsCache;
     }
   }
 
+  /** Drop the cached settings and read them again: what a user does after a save was refused as stale (#18493). */
+  async reloadSettings(options: RequestOptions = {}): Promise<Record<string, unknown>> {
+    this._apiSettingsCache = null;
+    this._apiSettingsVersion = null;
+    return this.getSettings(options);
+  }
+
+  /**
+   * Save settings. When the cache holds a version, the save is conditional on it: if someone else
+   * changed the settings since, this throws an HttpError with status 409 and nothing is written (#18493).
+   */
   async saveSettings(settings: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const saved = await this.post<Record<string, unknown>>(`${getApiBase()}/settings/`, settings);
+    const headers = this._apiSettingsVersion ? { 'If-Match': this._apiSettingsVersion } : undefined;
+    const response = await this.callRaw('post', '/api/settings/', { body: settings, headers });
+    if (!response.ok) throw await httpErrorFrom(response);
+    const saved = (await response.json()) as Record<string, unknown>;
     // Keep the session cache in sync with what we just persisted.
     this._apiSettingsCache = saved ?? settings;
+    this._apiSettingsVersion = response.headers.get('ETag');
     return saved;
   }
 

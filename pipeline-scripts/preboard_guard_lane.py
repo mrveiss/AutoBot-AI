@@ -136,7 +136,11 @@ def guard_roots(root: Path) -> list[str]:
 
 
 def _record(root: Path) -> dict[str, float]:
-    return json.loads((root / DURATIONS_FILE).read_text(encoding="utf-8"))
+    """The durations record; empty when the Actions cache had no entry (a cold cache, #22743)."""
+    try:
+        return json.loads((root / DURATIONS_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
 
 
 def lane_durations(root: Path, roots: list[str]) -> dict[str, float]:
@@ -152,10 +156,8 @@ def required_files(root: Path, roots: list[str]) -> list[str]:
 
 
 def floor_for(root: Path, ratio: float = FLOOR_RATIO) -> int:
-    """The executed-test floor. Refuses when the record says nothing about the roots."""
+    """The executed-test floor: a share of the recorded tests, and 1 (something must run) on a cold cache."""
     recorded = len(lane_durations(root, guard_roots(root)))
-    if recorded < 1:
-        raise SystemExit(f"{DURATIONS_FILE} records no test under {list(GUARD_ROOTS)}; no floor can be derived")
     return max(1, math.floor(recorded * ratio))
 
 

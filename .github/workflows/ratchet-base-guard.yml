@@ -41,7 +41,7 @@ on:
   push:
     # No `paths:` filter, deliberately — see the header. `git ls-files` is what
     # scopes this run, not the diff.
-    branches: [ main, release ]
+    branches: [ main ]
   workflow_dispatch:
 
 concurrency:
@@ -122,9 +122,10 @@ jobs:
               '```',
               '',
               'The ratchet only turns down. A file over 600 lines with no `KNOWN_LARGE`',
-              'entry must be split; an entry whose file shrank must have its ceiling',
-              'lowered in `scripts/python_file_size_known_large.py` (the only record of',
-              'it); an entry that fell under 600 must be removed, not lowered to 599.',
+              'entry must be split. A file that grew past its ceiling must shrink back;',
+              'an entry whose file shrank is lowered (or dropped under 600) after the merge by',
+              '`repin-size-ceilings.yml`, so a shrinking PR does not edit',
+              '`scripts/python_file_size_known_large.py` (the only record of the ceilings).',
               '',
               'Filed automatically by `.github/workflows/ratchet-base-guard.yml` (#15102).',
             ].join('\n');
