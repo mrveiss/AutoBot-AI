@@ -112,7 +112,7 @@ async def test_chroma_explorer_serves_nothing_when_the_audit_fails(failed_audit)
     client = _collection(["a", _HELD], [{}, {"collection": _RESEARCH}])
     with (
         patch.object(knowledge_chroma, "get_async_chromadb_client", AsyncMock(return_value=client)),
-        patch(_ADMIN_AUDIT, AsyncMock(return_value={"username": "root"})),
+        patch(_ADMIN_AUDIT, AsyncMock(return_value={"id": "u-root", "username": "root"})),
     ):
         with pytest.raises(QuarantineAuditFailed):
             await knowledge_chroma.list_documents("kb", MagicMock(), limit=10, offset=0, _=True)
@@ -133,7 +133,7 @@ async def test_lint_queues_no_scan_when_the_audit_fails(failed_audit):
             "get_or_create_knowledge_base",
             AsyncMock(return_value=SimpleNamespace(vector_store=store)),
         ),
-        patch(_ADMIN_AUDIT, AsyncMock(return_value={"username": "root"})),
+        patch(_ADMIN_AUDIT, AsyncMock(return_value={"id": "u-root", "username": "root"})),
         pytest.raises(HTTPException) as caught,
     ):
         await knowledge_maintenance.start_lint(tasks, MagicMock(), admin_check=True)
@@ -183,8 +183,8 @@ async def test_the_routes_pass_the_requesting_user_not_a_service_identity(route,
     )
     with (
         patch.object(knowledge_maintenance, "get_or_create_knowledge_base", AsyncMock(return_value=kb)),
-        patch(_ADMIN_AUDIT, AsyncMock(return_value={"username": "root"})),
+        patch(_ADMIN_AUDIT, AsyncMock(return_value={"id": "u-root", "username": "root"})),
     ):
         await getattr(knowledge_maintenance, route)(admin_check=True, request=request, req=MagicMock())
 
-    assert getattr(kb, method).await_args.kwargs["audit_actor"] == "root"
+    assert getattr(kb, method).await_args.kwargs["audit_actor"] == "u-root"

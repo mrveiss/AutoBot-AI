@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """No registry default and no generated env doc publishes a private address or internal hostname (#17440).
 
-``docs/developer/ENV_VARS.md`` is generated from the ``EnvVarSpec`` defaults and committed to a public repo, so a
+``docs/developer/ENV_VARS.md`` is generated from the ``EnvVarSpec`` defaults and published to a public wiki, so a
 default is an outward artifact. The fix lives at the declaration; the doc is checked too, so a value that arrives by
 another route is still caught.
 """
@@ -10,13 +10,16 @@ another route is still caught.
 from __future__ import annotations
 
 import re
+import sys
 
 from repo_tests._paths import repo_root
 
 from autobot_shared.env_registry import REGISTRY
 
 _ROOT = repo_root()
-_DOC = _ROOT / "docs" / "developer" / "ENV_VARS.md"
+sys.path.insert(0, str(_ROOT / "pipeline-scripts"))  # not a package
+
+from generate_env_docs import render_env_doc  # noqa: E402
 
 _PRIVATE_IP = re.compile(
     r"(?<![\d.])(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(?![\d])"
@@ -48,4 +51,5 @@ def test_no_registry_default_carries_a_private_address_or_internal_host() -> Non
 
 
 def test_the_generated_env_doc_carries_no_private_address_or_internal_host() -> None:
-    assert internal_values(_DOC.read_text(encoding="utf-8")) == []
+    # The table is not committed (#19674): scan what the docs build publishes, rendered from the registry.
+    assert internal_values(render_env_doc()) == []
