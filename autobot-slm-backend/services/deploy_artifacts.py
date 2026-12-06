@@ -104,6 +104,10 @@ SLM_FRONTEND_CURRENT_LINK = "current"
 SLM_FRONTEND_PREVIOUS_LINK = "previous"
 SLM_FRONTEND_LEGACY_DIR = "dist"
 SLM_FRONTEND_LEGACY_PREVIOUS_DIR = "dist.previous"
+# #22819: the per-frontend-root lock every staged publish holds from build to legacy removal. Not a `dist-*`
+# bundle, so the prune never matches it, and never named by the legacy-dist removal. The shell and Ansible
+# mirrors spell the same name; repo_tests/slm_frontend_publish_contract.py reads it from here.
+SLM_FRONTEND_PUBLISH_LOCK = ".publish.lock"
 # #15648: where the installed systemd units live. The legacy-`dist` removal refuses while one still names
 # `<root>/dist/index.html`, and role_delivery_probe reads its units from the same place -- one declaration.
 SYSTEMD_UNIT_DIR = Path(os.getenv("SLM_SYSTEMD_UNIT_DIR", "/etc/systemd/system"))
@@ -134,6 +138,7 @@ _STAGED_RELEASE_PATHS = frozenset(
         SLM_FRONTEND_PREVIOUS_LINK,
         SLM_FRONTEND_LEGACY_DIR,
         SLM_FRONTEND_LEGACY_PREVIOUS_DIR,
+        SLM_FRONTEND_PUBLISH_LOCK,
     }
 )
 

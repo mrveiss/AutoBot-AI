@@ -20,6 +20,7 @@ from repo_tests.slm_frontend_publish_contract import (
     IMPLEMENTATIONS,
     LEGACY_DIST_CLAUSES,
     MIN_IMPLEMENTATIONS,
+    PUBLISH_LOCK_CLAUSES,
     REPO_ROOT,
 )
 
@@ -389,6 +390,22 @@ def test_each_legacy_dist_clause_detects_its_removal(clause, impl) -> None:
     after the match is cut out, `clause_violations` must report exactly this clause failing for exactly
     this mirror -- not another clause, and not another mirror.
     """
+    sources = _sources()
+    assert re.search(clause.patterns[impl], sources[impl]), f"{clause.name!r} does not match the real {impl} source"
+
+    planted = dict(sources)
+    planted[impl] = re.sub(clause.patterns[impl], "", sources[impl])
+
+    reported = [(name, failing) for name, _why, failing in clause_violations(planted) if name == clause.name]
+    assert reported == [(clause.name, [impl])], f"removing {clause.name!r} from {impl} was not caught: {reported}"
+
+
+_LOCK_CASES = [(clause, impl) for clause in PUBLISH_LOCK_CLAUSES for impl in IMPLEMENTATIONS]
+
+
+@pytest.mark.parametrize("clause,impl", _LOCK_CASES, ids=lambda v: v if isinstance(v, str) else v.name)
+def test_each_publish_lock_clause_detects_its_removal(clause, impl) -> None:
+    """Planted negative (#22819): drop the lock from one mirror and that clause names exactly that mirror."""
     sources = _sources()
     assert re.search(clause.patterns[impl], sources[impl]), f"{clause.name!r} does not match the real {impl} source"
 

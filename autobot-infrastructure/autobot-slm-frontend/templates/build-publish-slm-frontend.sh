@@ -47,15 +47,33 @@
 #                              takes as slm_frontend_publish_build_script.
 #   SLM_SYSTEMD_UNIT_DIR       where installed units live (default /etc/systemd/system); the legacy
 #                              dist/ is kept while a unit there still names <dir>/dist/index.html (#15648).
+#   SLM_FRONTEND_PUBLISH_LOCK_WAIT_SECONDS  seconds to wait for another publish of this directory to finish
+#                              (default 900 -- same name and default as slm_frontend_build.py). On timeout
+#                              this exits non-zero with `current` untouched (#22819).
 
 set -euo pipefail
 
 release_keep="${SLM_FRONTEND_RELEASE_KEEP:-3}"
 build_script="${SLM_FRONTEND_BUILD_SCRIPT:-build:slm}"
 unit_dir="${SLM_SYSTEMD_UNIT_DIR:-/etc/systemd/system}"
+lock_wait="${SLM_FRONTEND_PUBLISH_LOCK_WAIT_SECONDS:-900}"
+# The per-root lock file (#22819): the same name services/deploy_artifacts.py declares, so this script,
+# the Ansible task and slm_frontend_build.py exclude one another. Not a `dist-*` directory, so the prune
+# below never matches it, and nothing below removes it.
+lock_file=".publish.lock"
 
 if [[ ! -f package.json ]]; then
     echo "FATAL: package.json not found in $(pwd) -- run this from the SLM frontend directory" >&2
+    exit 1
+fi
+
+# Held on fd 9 until this script exits, so it spans the seed, build, flip, prune and legacy removal below:
+# two publishes of one root never interleave (a prune cannot delete a build still being written).
+[[ -e "${lock_file}" ]] || : > "${lock_file}"
+exec 9< "${lock_file}"
+if ! flock -w "${lock_wait}" 9; then
+    echo "FATAL: could not take the publish lock ${lock_file} within ${lock_wait}s" \
+        "-- another publish of $(pwd) is running. current was NOT touched." >&2
     exit 1
 fi
 

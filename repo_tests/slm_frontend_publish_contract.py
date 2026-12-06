@@ -172,6 +172,60 @@ LEGACY_DIST_CLAUSES: Tuple[Clause, ...] = (
     ),
 )
 
+
+def _declared_lock_name() -> str:
+    """The lock file name, read from the one constant that declares it (#22819), never restated here."""
+    source = (REPO_ROOT / "autobot-slm-backend/services/deploy_artifacts.py").read_text(encoding="utf-8")
+    match = re.search(r'^SLM_FRONTEND_PUBLISH_LOCK = "([^"]+)"$', source, re.M)
+    assert match, "services/deploy_artifacts.py no longer declares SLM_FRONTEND_PUBLISH_LOCK"
+    return re.escape(match.group(1))
+
+
+_LOCK = _declared_lock_name()
+
+#: The per-root publish lock (#22819): every mirror takes the same exclusive lock for the whole build ->
+#: flip -> prune -> legacy-removal run, so two publishes of one root never interleave. One clause per
+#: property, so deleting any one from any mirror fails by name; `test_each_publish_lock_clause_detects_its_removal`
+#: plants the removal.
+PUBLISH_LOCK_CLAUSES: Tuple[Clause, ...] = (
+    Clause(
+        name="publish lock: the lock file is the one declared name",
+        why="mirrors that lock different files exclude nothing; the name is SLM_FRONTEND_PUBLISH_LOCK.",
+        patterns={
+            "ansible": rf'lock="{_LOCK}"',
+            "shell": rf'lock_file="{_LOCK}"',
+            "python": r"from services\.deploy_artifacts import SLM_FRONTEND_PUBLISH_LOCK as _PUBLISH_LOCK",
+        },
+    ),
+    Clause(
+        name="publish lock: taken exclusively with a bounded wait",
+        why="an unbounded wait hangs behind a stuck publish; no wait at all lets two publishes interleave.",
+        patterns={
+            "ansible": r'if flock -w "\$2" 9; then',
+            "shell": r'if ! flock -w "\$\{lock_wait\}" 9; then',
+            "python": r"fcntl\.flock\(fd, fcntl\.LOCK_EX \| fcntl\.LOCK_NB\)",
+        },
+    ),
+    Clause(
+        name="publish lock: a wait timeout fails loudly and leaves current untouched",
+        why="proceeding without the lock is the interleaving this clause exists to stop.",
+        patterns={
+            "ansible": r"FATAL: could not take the publish lock \$\{lock\} within \$\{wait\}s",
+            "shell": r"FATAL: could not take the publish lock \$\{lock_file\} within \$\{lock_wait\}s",
+            "python": r"raise PublishLockTimeout\(msg\) from None",
+        },
+    ),
+    Clause(
+        name="publish lock: held from before the first write to the end of the legacy removal",
+        why="a lock released early (per task, or before the prune and removal) leaves the interleaving window open.",
+        patterns={
+            "ansible": r'if flock -w "\$2" 9; then[\s\S]*rm -rf -- dist\b[\s\S]*\n  always:\n',
+            "shell": r'if ! flock -w "\$\{lock_wait\}" 9; then[\s\S]*rm -rf -- dist\b',
+            "python": r"async with _publish_lock\(root\):[\s\S]*async with _publish_lock\(Path\(frontend_dir\)\):",
+        },
+    ),
+)
+
 CLAUSES: Tuple[Clause, ...] = (
     Clause(
         name="builds with build:slm",
@@ -278,4 +332,5 @@ CLAUSES: Tuple[Clause, ...] = (
         },
     ),
     *LEGACY_DIST_CLAUSES,
+    *PUBLISH_LOCK_CLAUSES,
 )

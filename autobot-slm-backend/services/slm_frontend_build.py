@@ -26,13 +26,17 @@ never actually published.
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import logging
 import os
 import re
 import shutil
 import subprocess
+import time
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import AsyncIterator
 
 from autobot_shared.env_utils import env_float, env_int_clamped
 from services.deploy_artifacts import SLM_FRONTEND_BUILD_PREFIX as _BUILD_PREFIX
@@ -40,6 +44,7 @@ from services.deploy_artifacts import SLM_FRONTEND_CURRENT_LINK as _CURRENT_LINK
 from services.deploy_artifacts import SLM_FRONTEND_LEGACY_DIR as _LEGACY_DIR
 from services.deploy_artifacts import SLM_FRONTEND_LEGACY_PREVIOUS_DIR as _LEGACY_PREVIOUS_DIR
 from services.deploy_artifacts import SLM_FRONTEND_PREVIOUS_LINK as _PREVIOUS_LINK
+from services.deploy_artifacts import SLM_FRONTEND_PUBLISH_LOCK as _PUBLISH_LOCK
 from services.deploy_artifacts import SYSTEMD_UNIT_DIR as _UNIT_DIR
 from services.deployed_dir_resolver import get_release_component_dir
 
@@ -93,6 +98,52 @@ _SLM_BUILD_SCRIPT = "build:slm"
 # back to the default with a warning instead. A floor of 1 also refuses 0,
 # which would prune the bundle that was just published (#15610).
 _RELEASE_KEEP = env_int_clamped("SLM_FRONTEND_RELEASE_KEEP", 3, 1, 50)
+
+# #22819: seconds a publish waits for another publish of the same frontend root to finish before it
+# gives up. The shell and Ansible mirrors read the same variable with the same default. The default
+# covers a full `npm ci` plus build (_NPM_TIMEOUT_SECONDS each) running ahead of this one.
+_LOCK_WAIT_SECONDS = env_int_clamped("SLM_FRONTEND_PUBLISH_LOCK_WAIT_SECONDS", 900, 1, 3600)
+_LOCK_POLL_SECONDS = 0.5
+
+
+class PublishLockTimeout(RuntimeError):
+    """Another publish held the per-root lock for the whole bounded wait (#22819)."""
+
+
+async def _take_lock(fd: int, lock_path: Path) -> None:
+    """Take the exclusive ``flock`` on *fd*, polling ``LOCK_NB`` until ``_LOCK_WAIT_SECONDS`` elapse.
+
+    A blocking ``flock`` would pin a worker thread with no bound; polling keeps the event loop free and
+    gives the deadline. ``flock(1)`` in the shell and Ansible mirrors excludes this on the same file.
+    """
+    deadline = time.monotonic() + _LOCK_WAIT_SECONDS
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                msg = f"could not take the frontend publish lock {lock_path} within {_LOCK_WAIT_SECONDS}s"
+                logger.error("SLM publish: %s -- `current` untouched (#22819)", msg)
+                raise PublishLockTimeout(msg) from None
+        await asyncio.sleep(_LOCK_POLL_SECONDS)
+
+
+@asynccontextmanager
+async def _publish_lock(root: Path) -> AsyncIterator[None]:
+    """Hold the per-root publish lock for a whole build -> flip -> prune -> legacy-removal run (#22819).
+
+    One lock per frontend root, shared with the shell and Ansible mirrors, so two publishes never
+    interleave: a prune cannot delete a build another run is still writing, and ``previous`` stays the
+    bundle that was really served before. Closing the descriptor releases the lock, on every exit.
+    """
+    lock_path = root / _PUBLISH_LOCK
+    fd = os.open(lock_path, os.O_RDONLY | os.O_CREAT | os.O_CLOEXEC, 0o660)
+    try:
+        await _take_lock(fd, lock_path)
+        yield
+    finally:
+        os.close(fd)
 
 
 def _build_id() -> str:
@@ -399,15 +450,21 @@ async def publish_frontend_build(
     on any failure, never raising.
     """
     root = Path(frontend_dir)
-    build_id = _build_id()
     try:
-        await asyncio.to_thread(_seed_current_from_legacy_dist, root)
-        if not await _npm_build_slm(frontend_dir, build_id, build_script, timeout):
-            return False
-        return await _publish_build(frontend_dir, build_id)
+        async with _publish_lock(root):
+            return await _build_and_publish_locked(frontend_dir, build_script, timeout)
     except Exception as exc:
         logger.error("frontend build of %s failed: %s", frontend_dir, exc)
         return False
+
+
+async def _build_and_publish_locked(frontend_dir: str, build_script: str, timeout: float | None) -> bool:
+    """The build -> flip -> prune -> removal sequence of ``publish_frontend_build``, under its lock (#22819)."""
+    build_id = _build_id()
+    await asyncio.to_thread(_seed_current_from_legacy_dist, Path(frontend_dir))
+    if not await _npm_build_slm(frontend_dir, build_id, build_script, timeout):
+        return False
+    return await _publish_build(frontend_dir, build_id)
 
 
 async def build_slm_frontend() -> bool:
@@ -420,21 +477,27 @@ async def build_slm_frontend() -> bool:
     bundle that was never actually published.
     """
     frontend_dir = _SLM_FRONTEND_DIR
-    build_id = _build_id()
     try:
         await _chown_slm_frontend(frontend_dir)
-        await asyncio.to_thread(_seed_current_from_legacy_dist, Path(frontend_dir))
-        if not await _npm_ci_slm_frontend(frontend_dir):
-            return False
-        if not await _npm_build_slm(frontend_dir, build_id):
-            return False
-        if not await _publish_build(frontend_dir, build_id):
-            return False
+        async with _publish_lock(Path(frontend_dir)):
+            if not await _install_build_publish_locked(frontend_dir):
+                return False
         logger.info("SLM self-sync: frontend build published")
         return True
     except Exception as exc:
         logger.error("SLM self-sync: frontend build failed: %s", exc)
         return False
+
+
+async def _install_build_publish_locked(frontend_dir: str) -> bool:
+    """The install -> build -> flip -> prune -> removal sequence of ``build_slm_frontend``, under its lock (#22819)."""
+    build_id = _build_id()
+    await asyncio.to_thread(_seed_current_from_legacy_dist, Path(frontend_dir))
+    if not await _npm_ci_slm_frontend(frontend_dir):
+        return False
+    if not await _npm_build_slm(frontend_dir, build_id):
+        return False
+    return await _publish_build(frontend_dir, build_id)
 
 
 async def write_slm_deployed_commit_marker(commit: str) -> None:
