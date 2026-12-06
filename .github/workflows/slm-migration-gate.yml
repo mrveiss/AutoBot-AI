@@ -20,7 +20,7 @@ name: SLM Migration Gate
 
 on:
   push:
-    branches: [ release, main ]
+    branches: [ main ]
     paths:
       - 'autobot-slm-backend/migrations/**'
       - 'autobot-slm-backend/models/database.py'
@@ -43,6 +43,7 @@ on:
         required: false
         default: ''
         type: string
+run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || github.workflow }}"
 concurrency:
   group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.ref }}
   cancel-in-progress: ${{ inputs.pr_number != '' }}
@@ -180,6 +181,10 @@ jobs:
         # include autobot-slm-backend, so it cannot tell the two apart.
         env:
           DATABASE_URL: postgresql://slmtest:slmtest@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/slm
+          # models/database.py imports autobot_shared.ssot_ssh (#22391); the
+          # package lives at the repo root, above working-directory (same
+          # reason and same setting as the steps below).
+          PYTHONPATH: ${{ github.workspace }}
         working-directory: autobot-slm-backend
         run: |
           python3 - <<'PY'

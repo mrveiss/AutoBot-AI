@@ -16,8 +16,8 @@ name: Automated branch cleanup
 
 on:
   schedule:
-    # Run daily at 02:00 UTC
-    - cron: '0 2 * * *'
+    # Run daily at 02:40 UTC
+    - cron: '40 2 * * *'
   workflow_dispatch:
     inputs:
       dry_run:

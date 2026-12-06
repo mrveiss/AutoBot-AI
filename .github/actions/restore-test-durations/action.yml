@@ -1,0 +1,19 @@
+name: Restore the per-test durations
+description: >-
+  Restores .test_durations and .test_durations_slm from the Actions cache that test-durations.yml saves
+  (#22743). A miss is not an error: the splitters assign every test the mean duration, so a cold cache costs
+  balance, never correctness.
+runs:
+  using: composite
+  steps:
+    # The exact key never exists, so the restore falls through to the newest entry under the prefix. Keep the
+    # prefix in step with the save in test-durations.yml (repo_tests/durations_cache_save_and_restore_test.py).
+    - name: Restore the durations (a miss falls back to the mean duration)
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          .test_durations
+          .test_durations_slm
+        key: test-durations-restore-${{ github.run_id }}
+        restore-keys: |
+          test-durations-

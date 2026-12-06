@@ -5,8 +5,6 @@
 import ast
 from pathlib import Path
 
-import pytest
-
 from tools.lint.canonical.context import Context, file_in_targets
 
 
