@@ -618,10 +618,8 @@ async def find_code_duplicates(request: CodeAnalyticsRequest, user=Depends(get_c
             if candidate:
                 duplicate_candidates.append(candidate)
 
-        # Sort by refactor priority
         duplicate_candidates.sort(key=lambda x: x["refactor_priority"], reverse=True)
 
-        # Build response (Issue #665: uses helper)
         return JSONResponse(
             status_code=200,
             content=build_duplicates_response(
