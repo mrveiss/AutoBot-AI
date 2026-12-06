@@ -22,6 +22,7 @@ from pathlib import Path
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from tools.lint._comment_syntax import code_lines
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _REPO_ROOT = repo_root()
@@ -81,18 +82,20 @@ REACH = declare(
 )
 
 
-def literal_lines(text: str) -> list[str]:
-    """Lines of *text* that define a literal SSH-port default."""
-    return [
-        ln.strip() for ln in text.splitlines() if _LITERAL.search(ln) and not ln.lstrip().startswith(("#", "//", "*"))
-    ]
+def literal_lines(text: str, name: str = "x.py") -> list[str]:
+    """Lines of *text* that define a literal SSH-port default, comments excluded.
+
+    *name* picks the comment syntax (``tools.lint._comment_syntax``, #17941): ``#`` for Python, ``//`` and
+    ``/* */`` for TypeScript and Vue.
+    """
+    return [kept.text.strip() for kept in code_lines(text, name=name) if _LITERAL.search(kept.text)]
 
 
 def _offenders(root: Path) -> tuple[list[str], set[str]]:
     found, deferred_hit = [], set()
     for rel in _scanned(root):
         try:
-            hits = literal_lines((root / rel).read_text(encoding="utf-8"))
+            hits = literal_lines((root / rel).read_text(encoding="utf-8"), rel)
         except (OSError, UnicodeDecodeError):
             continue
         if rel in _DEFERRED and hits:
