@@ -42477,7 +42477,9 @@ export interface paths {
         };
         /**
          * Get Development Speedup Status
-         * @description Get development speedup system status; the search index is ONE source's (#20402).
+         * @description Get development speedup system status; the search index is ONE scope's (#20402).
+         *
+         *     The scope is a registered source (visibility-checked) or the root-derived scope an analysis indexed.
          *
          *     Returns information about NPU availability, Redis connection,
          *     and analysis capabilities.
