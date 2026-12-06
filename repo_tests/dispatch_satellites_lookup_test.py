@@ -1,6 +1,6 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-"""scripts/ci/dispatch_satellites.sh reads every page of dispatched runs before it dispatches again (#22542)."""
+"""dispatch_satellites.sh: reads every run page before dispatching (#22542); retries a 5xx dispatch (#22803)."""
 
 from __future__ import annotations
 
@@ -70,3 +70,47 @@ def test_a_failed_run_for_the_head_is_still_dispatched_again(tmp_path) -> None:
 def test_the_lookup_is_bounded_by_the_page_cap(tmp_path) -> None:
     calls = _run(tmp_path, {n: _filler(100) for n in range(1, 10)}, max_pages="3")
     assert sum(1 for c in calls if c.startswith("api")) == 3, calls
+
+
+def _dispatch(tmp_path, answers: list[str], attempts: str = "3") -> tuple[int, int]:
+    """Run the script with a `gh` whose n-th `workflow run` answers answers[n] ("ok" or an error text).
+
+    Returns (exit code, number of dispatch calls)."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (tmp_path / "answers").write_text("\n".join(answers) + "\n", encoding="utf-8")
+    (bin_dir / "gh").write_text(
+        f"""#!/bin/bash
+case "$1" in
+  api) echo '{{"workflow_runs": []}}' | jq -r "$4" ;;
+  workflow)
+    echo x >> {tmp_path}/dispatches
+    n=$(wc -l < {tmp_path}/dispatches)
+    line=$(sed -n "${{n}}p" {tmp_path}/answers); [ -n "$line" ] || line=$(tail -n 1 {tmp_path}/answers)
+    [ "$line" = ok ] && exit 0
+    echo "$line" >&2; exit 1 ;;
+esac
+""",
+        encoding="utf-8",
+    )
+    (bin_dir / "gh").chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "DISPATCH_RETRY_BACKOFF_SECONDS": "0"}
+    env.update(GITHUB_REPOSITORY="o/r", GITHUB_REF_NAME="main", SATELLITES='["test-durations"]', PR_NUMBER="7")
+    env.update(HEAD_SHA="abc123", BASE_SHA="b", BASE_REF="main", HEAD_REF="h", DISPATCH_MAX_ATTEMPTS=attempts)
+    done = subprocess.run([str(_SCRIPT)], env=env, capture_output=True, text=True, cwd=tmp_path, check=False)
+    return done.returncode, len((tmp_path / "dispatches").read_text(encoding="utf-8").splitlines())
+
+
+_HTTP_500 = "could not create workflow dispatch event: HTTP 500"
+
+
+def test_22803_a_dispatch_answered_500_then_success_is_retried_and_the_fan_out_passes(tmp_path) -> None:
+    assert _dispatch(tmp_path, [_HTTP_500, "ok"]) == (0, 2)
+
+
+def test_22803_a_4xx_dispatch_fails_at_once_without_a_retry(tmp_path) -> None:
+    assert _dispatch(tmp_path, ["could not create workflow dispatch event: HTTP 422", "ok"]) == (1, 1)
+
+
+def test_22803_a_persistent_5xx_fails_after_the_attempt_bound(tmp_path) -> None:
+    assert _dispatch(tmp_path, [_HTTP_500], attempts="3") == (1, 3)
