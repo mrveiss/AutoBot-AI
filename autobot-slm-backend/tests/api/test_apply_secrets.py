@@ -401,6 +401,25 @@ def test_a_secret_in_both_stores_audits_one_delete_not_two(vault_routes, monkeyp
     assert [e["operation"] for e in vault_routes.audit] == ["set", "delete"]
 
 
+def test_a_system_secret_delete_whose_earlier_copy_survives_is_a_rolled_back_503(vault_routes, monkeypatch):
+    from fastapi import HTTPException
+
+    drop = AsyncMock(side_effect=_secrets_mod.VaultClientError("earlier copy stays readable"))
+    monkeypatch.setattr(_secrets_mod, "delete_vault_copy", drop)
+    db = FakeAsyncSession()
+    db.commit = AsyncMock()
+    db.rollback = AsyncMock()
+
+    with pytest.raises(HTTPException) as refused:
+        _run(_secrets_mod.delete_secret(_KEY, db, _ADMIN))
+
+    drop.assert_awaited_once_with(_KEY)
+    assert refused.value.status_code == 503
+    assert refused.value.detail == vault_routes.module.EARLIER_COPY_DETAIL
+    db.rollback.assert_awaited()
+    db.commit.assert_not_awaited()
+
+
 def test_an_unusable_root_key_is_a_distinct_503_that_names_the_key_and_never_its_value(vault_routes, monkeypatch):
     from fastapi import HTTPException
 
