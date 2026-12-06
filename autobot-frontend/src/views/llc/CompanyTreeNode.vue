@@ -36,7 +36,7 @@ const budgetBarColor = (node: CompanyNode) => {
 <template>
   <div>
     <div
-      class="group flex items-center gap-3 bg-autobot-bg-card rounded-lg border border-autobot-border p-3 cursor-pointer hover:border-indigo-300 dark:hover:border-indigo-600 transition-colors"
+      class="group flex items-center gap-3 bg-autobot-bg-elevated rounded-lg border border-autobot-border p-3 cursor-pointer hover:border-indigo-300 dark:hover:border-indigo-600 transition-colors"
       :style="{ marginLeft: `${(depth ?? 0) * 24}px` }"
       @click="emit('navigate', node)"
     >

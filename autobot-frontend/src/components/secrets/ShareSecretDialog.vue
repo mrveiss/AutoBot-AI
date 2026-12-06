@@ -86,7 +86,7 @@ const closeDialog = () => {
         <div
           v-if="props.modelValue"
           ref="dialogRef"
-          class="bg-autobot-bg-card rounded-lg shadow-2xl w-full max-w-md border border-autobot-border"
+          class="bg-autobot-bg-elevated rounded-lg shadow-2xl w-full max-w-md border border-autobot-border"
           role="dialog"
           aria-modal="true"
           tabindex="-1"

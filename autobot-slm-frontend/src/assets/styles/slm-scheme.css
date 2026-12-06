@@ -484,7 +484,7 @@
 }
 
 /* ===== Tailwind aliases: the same --color-autobot-* names as autobot-frontend =====
-   A component written against bg-autobot-bg-card or text-autobot-error means the
+   A component written against bg-autobot-bg-secondary or text-autobot-error means the
    same thing in both apps; only the values differ. A test-time rule
    (scripts/canonical/rules/ds_theme_contract.mjs) fails when this set and the
    user frontend's drift apart (#14775). */
