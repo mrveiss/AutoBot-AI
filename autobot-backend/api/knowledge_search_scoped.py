@@ -16,9 +16,9 @@ from api.schemas_knowledge import (
     ScopedSearchRequest,
 )
 from auth_middleware import get_current_user
-from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from knowledge.root_read import AdminReadLedger, admin_read_audit
 from knowledge.search_filters import (
     augment_search_request_with_permissions,
     extract_user_context_from_request,
@@ -61,7 +61,12 @@ async def _resolve_search_context(request: Request, current_user: User, query: s
 
 
 async def _execute_permission_filtered_search(
-    kb, search_request: ScopedSearchRequest, user_id, user_org_id, user_group_ids, is_admin: bool = False
+    kb,
+    search_request: ScopedSearchRequest,
+    user_id,
+    user_org_id,
+    user_group_ids,
+    is_admin: bool | AdminReadLedger = False,
 ):
     """Helper for scoped_search. Ref: #1088.
 
@@ -93,7 +98,7 @@ async def _build_scoped_search_response(
     user_org_id,
     user_group_ids,
     ownership_manager,
-    is_admin: bool = False,
+    is_admin: bool | AdminReadLedger = False,
 ) -> dict:
     """Helper for scoped_search. Ref: #1088.
 
@@ -124,11 +129,13 @@ async def _build_scoped_search_response(
     }
 
 
-async def _scoped_search_results(search_request, request: Request, current_user, is_admin: bool) -> dict:
+async def _scoped_search_results(
+    search_request, request: Request, current_user, is_admin: bool | AdminReadLedger
+) -> dict:
     """Permission-filtered search shared by /scoped and /rag/scoped (#16662).
 
-    *is_admin* is always the caller's decision, never derived here: /scoped passes the caller's
-    role, /rag/scoped passes False.
+    *is_admin* is always the caller's decision, never derived here: /scoped passes the admin read
+    ledger (or False for a non-admin), /rag/scoped passes False.
     """
     kb, user_id, user_org_id, user_group_ids = await _resolve_search_context(
         request, current_user, search_request.query
@@ -167,9 +174,11 @@ async def scoped_search(
         Filtered search results respecting user's access permissions
     """
     try:
-        # #16662: plain scoped search is an explicit read API, so an admin reads every fact here
-        role = current_user.get("role") if isinstance(current_user, dict) else getattr(current_user, "role", None)
-        return await _scoped_search_results(search_request, request, current_user, is_admin=is_admin_role(role))
+        # #16662: plain scoped search is an explicit read API, so an admin reads every fact here;
+        # #20384: audited on return through the verified caller, a failed audit is a 503
+        user_id = extract_user_context_from_request(current_user)[0]
+        async with admin_read_audit(current_user, user_id, "kb.scoped_search") as is_admin:
+            return await _scoped_search_results(search_request, request, current_user, is_admin=is_admin)
 
     except HTTPException:
         # Deliberate status codes (503 "knowledge base not available",
