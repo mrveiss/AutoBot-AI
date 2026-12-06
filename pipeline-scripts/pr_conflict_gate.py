@@ -19,7 +19,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pr_conflict_gate_core as core  # noqa: E402
-from github_api import GitHubApi, WatchdogError, build_api  # noqa: E402
+from github_api import TRANSIENT_STATUSES, GitHubApi, WatchdogError, build_api  # noqa: E402
 
 from autobot_shared.env_utils import env_float_clamped, env_int_clamped  # noqa: E402
 from autobot_shared.logging_manager import get_logger  # noqa: E402
@@ -40,10 +40,18 @@ class GateError(RuntimeError):
     """A REST call failed in a way that means the gate could not do its job."""
 
 
+class ReadError(GateError):
+    """A read of GitHub state failed; ``status`` tells a transient answer from a lasting one (#22803)."""
+
+    def __init__(self, message: str, status: int) -> None:
+        super().__init__(message)
+        self.status = status
+
+
 def _get_pull(api: GitHubApi, number: int) -> Dict[str, Any]:
     status, body = api.request("GET", f"/repos/{api.repository}/pulls/{number}")
     if status != 200 or not isinstance(body, dict):
-        raise GateError(f"cannot read PR #{number} (HTTP {status}): {body}")
+        raise ReadError(f"cannot read PR #{number} (HTTP {status}): {body}", status)
     return body
 
 
@@ -56,7 +64,7 @@ def _test_merge_parents(api: GitHubApi, pull: Dict[str, Any]) -> List[str]:
     if status in (404, 422):
         return []
     if status != 200 or not isinstance(body, dict):
-        raise GateError(f"cannot read test merge {sha[:12]} (HTTP {status}): {body}")
+        raise ReadError(f"cannot read test merge {sha[:12]} (HTTP {status}): {body}", status)
     return [parent["sha"] for parent in body.get("parents", [])]
 
 
@@ -65,7 +73,7 @@ def _base_tip(api: GitHubApi, branch: str, tips: Dict[str, str]) -> str:
     if branch not in tips:
         status, body = api.request("GET", f"/repos/{api.repository}/git/ref/heads/{branch}")
         if status != 200 or not isinstance(body, dict):
-            raise GateError(f"cannot read {branch} (HTTP {status}): {body}")
+            raise ReadError(f"cannot read {branch} (HTTP {status}): {body}", status)
         tips[branch] = body["object"]["sha"]
     return tips[branch]
 
@@ -117,6 +125,26 @@ def check_pull(
     return verdict
 
 
+def _read_once(
+    api: GitHubApi, number: int, own_run_id: Optional[int], target_url: str, tips: Dict[str, str], final: bool
+) -> tuple[Optional[core.Verdict], bool, bool]:
+    """``(verdict, unsettled, failed)`` for one PR on one pass; never raises a gate or client error."""
+    try:
+        verdict = check_pull(api, number, own_run_id, target_url, tips, final)
+    except ReadError as exc:
+        # The client already retried; a read still failing transiently is re-read on the next pass
+        # of the settling loop, and is a failure only once the passes are spent (#22803).
+        if exc.status in TRANSIENT_STATUSES and not final:
+            logger.warning("PR #%s: %s; re-reading next pass", number, exc)
+            return None, True, False
+        logger.error("PR #%s: %s", number, exc)
+        return None, False, True
+    except (GateError, WatchdogError) as exc:
+        logger.error("PR #%s: %s", number, exc)
+        return None, False, True
+    return verdict, verdict is not None and verdict.kind == core.UNKNOWN and not final, False
+
+
 def settle_pulls(
     api: GitHubApi,
     numbers: Sequence[int],
@@ -135,16 +163,12 @@ def settle_pulls(
             delay = min(delay * UNKNOWN_BACKOFF_FACTOR, UNKNOWN_BACKOFF_CAP_SECONDS)
         final, tips, unsettled = attempt == UNKNOWN_MAX_ATTEMPTS - 1, {}, []
         for number in waiting:
-            try:
-                verdict = check_pull(api, number, own_run_id, target_url, tips, final)
-            except (GateError, WatchdogError) as exc:
-                logger.error("PR #%s: %s", number, exc)
-                failures += 1
-                continue
+            verdict, retry, failed = _read_once(api, number, own_run_id, target_url, tips, final)
+            failures += failed
             if verdict is not None:
                 verdicts[number] = verdict
-                if verdict.kind == core.UNKNOWN and not final:
-                    unsettled.append(number)
+            if retry:
+                unsettled.append(number)
         waiting = unsettled
         if not waiting:
             break
