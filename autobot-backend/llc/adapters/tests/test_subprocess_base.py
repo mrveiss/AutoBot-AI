@@ -35,7 +35,7 @@ from llc.adapters.subprocess_base import (
     resolve_stall_deadline,
     resolve_timeout,
 )
-from llc.adapters.subprocess_support import spawn_create_time
+from llc.adapters.subprocess_support import IDENTITY_MISMATCH_REASON, spawn_create_time
 from llc.models.enums import LLCRunStatus
 
 # ---------------------------------------------------------------------------
@@ -475,9 +475,9 @@ class TestDeadRunNeverReportsStalled:
 
         assert result.status == LLCRunStatus.COMPLETED
 
-    async def test_reused_pid_is_also_judged_completed_not_stalled(self) -> None:
+    async def test_reused_pid_is_judged_failed_not_stalled(self) -> None:
         """The same reorder covers PID reuse: a live process under a
-        DIFFERENT identity is not this run -- reported COMPLETED, and never
+        DIFFERENT identity is not this run -- reported FAILED (#21069), and never
         reaches the stall check that would otherwise try to signal it."""
         with tempfile.TemporaryDirectory() as td:
             output_file = os.path.join(td, "out.jsonl")
@@ -500,4 +500,5 @@ class TestDeadRunNeverReportsStalled:
                 mock_cls.return_value._ident = (0, 200.0)  # different process
                 result = await _DummyAdapter().status({"adapter_config": {"output_dir": td}}, run_id)
 
-        assert result.status == LLCRunStatus.COMPLETED
+        assert result.status == LLCRunStatus.FAILED
+        assert result.error == IDENTITY_MISMATCH_REASON

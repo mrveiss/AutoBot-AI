@@ -60,6 +60,7 @@ from .subprocess_base import resolve_timeout as _resolve_timeout
 from .subprocess_support import (
     extract_usage,
     inject_agent_credentials,
+    is_identity_mismatch,
     is_rate_limit_output,
     read_output_tail,
     serialize_invoke_context,
@@ -404,17 +405,14 @@ class ClaudeCodeAdapter(SubprocessLifecycleAdapter):
         so the standard exponential-backoff path applies (GH#8204).
         """
         base = await super()._status(agent_config, run_id)
+        if is_identity_mismatch(base):
+            base = self._settle_identity_mismatch(agent_config, run_id, base)
 
         if base.status != LLCRunStatus.COMPLETED:
             return base
 
-        state = self._load_state(
-            self._state_path(
-                agent_config.get("adapter_config", {}).get("output_dir", _DEFAULT_OUTPUT_DIR),
-                run_id,
-            ),
-            agent_config.get("adapter_config", {}).get("output_dir", _DEFAULT_OUTPUT_DIR),
-        )
+        output_dir = agent_config.get("adapter_config", {}).get("output_dir", _DEFAULT_OUTPUT_DIR)
+        state = self._load_state(self._state_path(output_dir, run_id), output_dir)
         output_file: Optional[str] = state.get("output_file") if state else None
         if not output_file:
             return base
@@ -484,6 +482,22 @@ class ClaudeCodeAdapter(SubprocessLifecycleAdapter):
             return self._failed_status(run_id, reason, result_event)
 
         return base
+
+    def _settle_identity_mismatch(self, agent_config: dict, run_id: str, failed: AdapterRunStatus) -> AdapterRunStatus:
+        """A reused PID ends the run FAILED unless its output holds a ``result`` event (#21069).
+
+        With a result the process did finish and only its PID was reused, so the
+        normal COMPLETED parse applies; without one, *failed* (FAILED, no usage) stands.
+        """
+        output_dir = agent_config.get("adapter_config", {}).get("output_dir", _DEFAULT_OUTPUT_DIR)
+        state = self._load_state(self._state_path(output_dir, run_id), output_dir)
+        output_file: Optional[str] = state.get("output_file") if state else None
+        if output_file:
+            result_event, _ = resolve_result_event(output_file, read_output_tail(output_file))
+            if result_event is not None:
+                return AdapterRunStatus(status=LLCRunStatus.COMPLETED)
+        logger.error("ClaudeCodeAdapter: run %s failed: %s", run_id, failed.error)
+        return failed
 
     @staticmethod
     def _failed_status(run_id: str, reason: str, result_event: dict | None) -> AdapterRunStatus:

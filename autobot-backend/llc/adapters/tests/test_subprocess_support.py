@@ -13,10 +13,12 @@ import pytest
 
 from llc.adapters.subprocess_support import (
     AGENT_API_KEY_PLACEHOLDER,
+    IDENTITY_MISMATCH_REASON,
     _identity_verified,
     _process_group_id,
     extract_usage,
     inject_agent_credentials,
+    is_identity_mismatch,
     probe_pid,
     probe_pid_identity,
     render_context_markdown,
@@ -311,12 +313,14 @@ class TestProbePidIdentity:
             result = probe_pid_identity(12345, 100.0)
         assert result.status is LLCRunStatus.RUNNING
 
-    def test_mismatched_create_time_is_completed(self) -> None:
-        """A pid alive under a DIFFERENT identity means THIS run is over."""
+    def test_mismatched_create_time_is_failed_with_fixed_reason(self) -> None:
+        """A pid alive under a DIFFERENT identity: THIS run is over, not as a success (#21069)."""
         with patch(_PSUTIL_PROCESS) as mock_cls:
             mock_cls.return_value._ident = (0, 200.0)
             result = probe_pid_identity(12345, 100.0)
-        assert result.status is LLCRunStatus.COMPLETED
+        assert result.status is LLCRunStatus.FAILED
+        assert result.error == IDENTITY_MISMATCH_REASON
+        assert is_identity_mismatch(result)
 
     def test_no_such_process_is_completed(self) -> None:
         with patch(_PSUTIL_PROCESS, side_effect=psutil.NoSuchProcess(12345)):
