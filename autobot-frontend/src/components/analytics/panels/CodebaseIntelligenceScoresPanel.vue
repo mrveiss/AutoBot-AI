@@ -513,36 +513,8 @@
       </div>
     </div>
 
-    <!-- Analysis History Section (#3073) -->
-    <div v-if="ANALYSIS_HISTORY_ENABLED && analysisHistory && analysisHistory.length > 0" class="analysis-history-section">
-      <h4>
-        <Icon name="history" />
-        {{ $t('analytics.codebase.intelligence.analysisHistoryTitle') }}
-        <button
-          @click="emit('load-analysis-history')"
-          class="card-refresh-btn"
-          style="margin-left: 8px;"
-        >
-          <Icon name="sync-alt" />
-        </button>
-      </h4>
-      <div class="history-list">
-        <div
-          v-for="entry in analysisHistory"
-          :key="entry.id"
-          class="history-item"
-        >
-          <div class="history-meta">
-            <span class="history-language">{{ entry.language }}</span>
-            <span v-if="entry.filename" class="history-filename">{{ entry.filename }}</span>
-          </div>
-          <div class="history-score" :class="getScoreClass(entry.quality_score)">
-            {{ entry.quality_score }}
-          </div>
-          <div class="history-time">{{ formatTimestamp(entry.timestamp) }}</div>
-        </div>
-      </div>
-    </div>
+    <!-- Analysis history: stored analyses, trends, compare (#18748) -->
+    <CodebaseAnalysisHistoryPanel />
 
     <EmptyState
       v-if="!rootPath && !securityScore && !performanceScore && !redisHealth"
@@ -557,6 +529,7 @@ import Icon from '@/components/ui/Icon.vue'
 import { ref } from 'vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import HealthScoreGauge from '@/components/analytics/HealthScoreGauge.vue'
+import CodebaseAnalysisHistoryPanel from './CodebaseAnalysisHistoryPanel.vue'
 import type {
   SecurityScoreResult,
   PerformanceScoreResult,
@@ -569,10 +542,6 @@ import type {
   CodeSuggestion,
   CodeAnalysisResult,
 } from './codebaseIntelligenceScoresTypes'
-import { createDateFormatter } from '@/utils/formatHelpers'
-
-// Analysis history returns with its route (#18748): GET /code-intelligence/history is not served.
-const ANALYSIS_HISTORY_ENABLED = false
 
 const props = defineProps<{
   rootPath: string
@@ -660,7 +629,6 @@ function getHealthGrade(score: number): string {
   return 'F'
 }
 
-const formatTimestamp = createDateFormatter({ kind: 'date', intl: { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' } })
 </script>
 
 <style scoped>
@@ -991,86 +959,6 @@ const formatTimestamp = createDateFormatter({ kind: 'date', intl: { month: 'shor
 .suggestion-impact i {
   color: var(--chart-green);
   margin-right: var(--spacing-1);
-}
-
-/* Analysis History Section (#3073) */
-.analysis-history-section {
-  margin-top: var(--spacing-6);
-  padding: var(--spacing-5);
-  background: rgba(30, 41, 59, 0.4);
-  border-radius: var(--radius-xl);
-  border: 1px solid rgba(71, 85, 105, 0.3);
-}
-
-.analysis-history-section h4 {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-  color: var(--text-primary);
-  margin-bottom: var(--spacing-4);
-  font-size: 1.05em;
-  font-weight: 600;
-}
-
-.analysis-history-section h4 i { color: var(--chart-blue); }
-
-.history-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-2);
-  max-height: 300px;
-  overflow-y: auto;
-}
-
-.history-item {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-3);
-  padding: var(--spacing-2-5) var(--spacing-3-5);
-  background: rgba(17, 24, 39, 0.5);
-  border-radius: var(--radius-md);
-  transition: background var(--duration-200) var(--ease-out);
-}
-
-.history-item:hover {
-  background: rgba(17, 24, 39, 0.8);
-}
-
-.history-meta {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-0-5);
-}
-
-.history-language {
-  font-size: 0.85em;
-  font-weight: 600;
-  color: var(--text-primary);
-  text-transform: capitalize;
-}
-
-.history-filename {
-  font-size: 0.75em;
-  color: var(--text-muted);
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
-}
-
-.history-score {
-  font-size: 1.2em;
-  font-weight: 700;
-  min-width: 40px;
-  text-align: center;
-}
-
-.history-score.score-high { color: var(--chart-green); }
-.history-score.score-medium { color: var(--color-warning); }
-.history-score.score-low { color: var(--color-error); }
-
-.history-time {
-  font-size: 0.75em;
-  color: var(--text-tertiary);
-  white-space: nowrap;
 }
 
 /* View Details Button */
