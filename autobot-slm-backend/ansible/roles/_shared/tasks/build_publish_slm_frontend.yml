@@ -111,8 +111,9 @@
 # returns the holder's state directory; the tasks below run inside one block; the block's `always` section
 # deletes the state directory, which ends the holder and frees the lock whether the block passed or failed.
 # The holder expires on its own after slm_frontend_publish_lock_hold_seconds (default 3600), so a killed
-# play cannot hold the lock forever. The prune matches `dist-*` only and the legacy removal names `dist`
-# only, so neither touches the lock file.
+# play cannot hold the lock forever; a holder that expires marks its state file `expired`, and the release
+# warns when it finds that mark (the lock was lost before the block ended). The prune matches `dist-*` only
+# and the legacy removal names `dist` only, so neither touches the lock file.
 #
 # Contract:
 #   slm_frontend_publish_label       (str) Display label for task names, e.g. "SLM".
@@ -136,7 +137,10 @@
 #                                            user frontend, which bakes its
 #                                            backend URL from a deployed
 #                                            .env.production file instead.
-# Also read: slm_frontend_release_keep, slm_frontend_publish_lock_wait_seconds (inventory/group_vars/all.yml).
+# Also read: slm_frontend_release_keep, slm_frontend_publish_lock_wait_seconds, slm_systemd_unit_dir
+# (inventory/group_vars/all.yml). Each is read with a `default(...)` equal to its group_vars value and to the
+# Python/shell default, because a play that does not load group_vars would otherwise fail templating, which
+# `failed_when: false` does not mask.
 #
 # #15603: the two build_script/build_env variables generalize this file to the
 # user frontend (autobot-frontend) as well as SLM's own. The file keeps its
@@ -164,6 +168,7 @@
         if flock -w "$2" 9; then echo held > "$3/state"; else echo timeout > "$3/state"; exit 0; fi
         end=$((SECONDS + $4))
         while [ -e "$3/state" ] && [ "$SECONDS" -lt "$end" ]; do sleep 1; done
+        [ -e "$3/state" ] && echo expired > "$3/state"
       ' _ "$lock" "$wait" "$state_dir" "$hold" > /dev/null 2>&1 < /dev/null &
       state=""
       for _ in $(seq 1 $((wait + 10))); do
@@ -371,7 +376,7 @@
           keep_previous=$(readlink previous || true)
           find . -maxdepth 1 -type d -name 'dist-*' -printf '%f\n' \
             | LC_ALL=C sort -r \
-            | tail -n +{{ (slm_frontend_release_keep | int) + 1 }} \
+            | tail -n +{{ (slm_frontend_release_keep | default(3) | int) + 1 }} \
             | while IFS= read -r bundle; do
                   if [ "$bundle" != "$keep_current" ] && [ "$bundle" != "$keep_previous" ]; then
                       rm -rf -- "$bundle"
@@ -404,7 +409,7 @@
         cmd: |
           set -u
           cd "{{ slm_frontend_publish_dir }}" || exit 0
-          unit_dir="{{ slm_systemd_unit_dir }}"
+          unit_dir="{{ slm_systemd_unit_dir | default('/etc/systemd/system') }}"
           [ -L current ] && [ -L previous ] && [ -d dist ] && [ ! -L dist ] || exit 0
           real_dist="$(realpath dist)" || exit 0
           for link in current previous; do
@@ -459,9 +464,22 @@
         cmd: |
           set -eu
           state_dir="{{ _slm_frontend_publish_lock.stdout | default('') }}"
-          case "$state_dir" in */slm-publish-lock.*) rm -rf -- "$state_dir" ;; esac
+          case "$state_dir" in
+              */slm-publish-lock.*)
+                  if [ "$(cat "$state_dir/state" 2> /dev/null || true)" = expired ]; then
+                      echo "WARNING: the publish lock hold expired before this release; a publish may have interleaved"
+                  fi
+                  rm -rf -- "$state_dir" ;;
+          esac
       become: true
       become_user: "{{ slm_frontend_publish_user }}"
+      register: _slm_frontend_publish_unlock
       changed_when: false
       when: (_slm_frontend_publish_lock.stdout | default('')) | length > 0
+      tags: ['slm', 'frontend', 'slm-frontend']
+
+    - name: "{{ slm_frontend_publish_label }} | Frontend: warn that the publish lock hold expired (#22819)"
+      ansible.builtin.debug:
+        msg: "{{ _slm_frontend_publish_unlock.stdout | default('') }}"
+      when: "'WARNING' in (_slm_frontend_publish_unlock.stdout | default(''))"
       tags: ['slm', 'frontend', 'slm-frontend']

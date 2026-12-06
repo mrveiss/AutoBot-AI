@@ -375,6 +375,19 @@ async def _npm_ci_slm_frontend(frontend_dir: str) -> bool:
     return True
 
 
+def _build_argv(build_script: str, build_id: str) -> list[str]:
+    """The ``npm run`` argv that builds into this build's own ``dist-<id>/`` directory (#15462)."""
+    return [
+        "npm",
+        "run",
+        build_script,
+        "--",
+        "--outDir",
+        f"{_BUILD_PREFIX}{build_id}",
+        "--emptyOutDir",
+    ]
+
+
 async def _npm_build_slm(
     frontend_dir: str, build_id: str, build_script: str = _SLM_BUILD_SCRIPT, timeout: float | None = None
 ) -> bool:
@@ -388,13 +401,7 @@ async def _npm_build_slm(
     `build` script this path used to run bakes in the wrong API base.
     """
     proc = await asyncio.create_subprocess_exec(
-        "npm",
-        "run",
-        build_script,
-        "--",
-        "--outDir",
-        f"{_BUILD_PREFIX}{build_id}",
-        "--emptyOutDir",
+        *_build_argv(build_script, build_id),
         cwd=frontend_dir,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
@@ -478,7 +485,6 @@ async def build_slm_frontend() -> bool:
     """
     frontend_dir = _SLM_FRONTEND_DIR
     try:
-        await _chown_slm_frontend(frontend_dir)
         async with _publish_lock(Path(frontend_dir)):
             if not await _install_build_publish_locked(frontend_dir):
                 return False
@@ -490,7 +496,8 @@ async def build_slm_frontend() -> bool:
 
 
 async def _install_build_publish_locked(frontend_dir: str) -> bool:
-    """The install -> build -> flip -> prune -> removal sequence of ``build_slm_frontend``, under its lock (#22819)."""
+    """The chown, install, build, flip, prune and removal run of ``build_slm_frontend``, under its lock (#22819)."""
+    await _chown_slm_frontend(frontend_dir)
     build_id = _build_id()
     await asyncio.to_thread(_seed_current_from_legacy_dist, Path(frontend_dir))
     if not await _npm_ci_slm_frontend(frontend_dir):

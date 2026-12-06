@@ -94,7 +94,9 @@ echo "Building the frontend into ${build_dir} (npm run ${build_script})..."
 # `npm run build` bakes in the wrong API base and the dashboard calls the
 # user backend's endpoints instead (#9563, #9710, #10435, #15650).
 build_rc=0
-npm run "${build_script}" -- --outDir "${build_dir}" --emptyOutDir || build_rc=$?
+# `9>&-`: the build and every process it leaves behind must not inherit the lock descriptor, or a
+# lingering child would keep the lock after this script exits.
+npm run "${build_script}" -- --outDir "${build_dir}" --emptyOutDir 9>&- || build_rc=$?
 if [[ "${build_rc}" -ne 0 ]]; then
     echo "FATAL: SLM frontend build failed (rc=${build_rc}). current was NOT touched -- the previous bundle is still being served." >&2
     exit 1

@@ -414,3 +414,21 @@ def test_each_publish_lock_clause_detects_its_removal(clause, impl) -> None:
 
     reported = [(name, failing) for name, _why, failing in clause_violations(planted) if name == clause.name]
     assert reported == [(clause.name, [impl])], f"removing {clause.name!r} from {impl} was not caught: {reported}"
+
+
+def test_the_ansible_holder_marks_its_expiry_and_the_release_warns() -> None:
+    """#22819: a holder that outlived its hold leaves `expired`; the release surfaces it instead of losing it."""
+    source = _sources()["ansible"]
+    assert re.search(r'\[ -e "\$3/state" \] && echo expired > "\$3/state"', source), "the holder does not mark expiry"
+    assert re.search(r'= expired \]; then\s*\n\s*echo "WARNING: the publish lock hold expired', source)
+    assert re.search(r"\n  always:\n[\s\S]*warn that the publish lock hold expired", source)
+
+
+def test_the_python_chown_runs_inside_the_publish_lock() -> None:
+    """#22819: ownership is fixed under the lock, so a concurrent publish never sees a half-chowned tree."""
+    source = _sources()["python"]
+    before_lock = re.search(r"async def build_slm_frontend\(\)[\s\S]*?async with _publish_lock", source)
+    assert before_lock and "_chown_slm_frontend(" not in before_lock.group(0), "chown runs before the lock is taken"
+    assert re.search(
+        r"async def _install_build_publish_locked[\s\S]*?await _chown_slm_frontend\(frontend_dir\)", source
+    ), "the locked install/build body no longer chowns the tree"

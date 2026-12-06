@@ -158,6 +158,43 @@ LEGACY_DIST_CLAUSES: Tuple[Clause, ...] = (
         },
     ),
     Clause(
+        name="legacy dist: an unreadable nginx configuration refuses the removal",
+        why="a configuration that cannot be read cannot be proven free of dist/, so the removal is refused.",
+        patterns={
+            "ansible": r'nginx_dump="\$\(sudo -n nginx -T',
+            "shell": r'dump="\$\(sudo -n nginx -T',
+            "python": r"if dump is None:\s*\n\s*return True",
+        },
+    ),
+    Clause(
+        name="legacy dist: only a zero exit counts as a readable nginx configuration",
+        why="a failed `nginx -T` can print partial output; reading it as the configuration reads as 'no reference'.",
+        patterns={
+            "ansible": r'-T 2> /dev/null\)" \|\| exit 0',
+            "shell": r'-T 2> /dev/null\)" \|\| return 0',
+            "python": r"proc\.returncode == 0 else None",
+        },
+    ),
+    Clause(
+        name="legacy dist: the nginx match covers the root as given and as resolved",
+        why="nginx may be rooted at the symlinked spelling or the real one; matching one lets the other be deleted.",
+        patterns={
+            "ansible": r'for p in "\$\(pwd\)" "\$\(pwd -P\)"; do',
+            "shell": r'for p in "\$\(pwd\)" "\$\(pwd -P\)"; do',
+            "python": r"prefixes = \{str\(root\), str\(root\.resolve\(\)\)\}",
+        },
+    ),
+    Clause(
+        name="legacy dist: the unit match covers the root as given and as resolved",
+        why="a unit may name the symlinked spelling or the real one; matching one lets the other be deleted.",
+        patterns={
+            "ansible": r'-e "\$\(pwd\)/dist/index\.html" -e "\$\(pwd -P\)/dist/index\.html"',
+            "shell": r'-e "\$\(pwd\)/dist/index\.html" -e "\$\(pwd -P\)/dist/index\.html"',
+            "python": r'needles = \{str\(root / _LEGACY_DIR / "index\.html"\), '
+            r'str\(root\.resolve\(\) / _LEGACY_DIR / "index\.html"\)\}',
+        },
+    ),
+    Clause(
         name="legacy dist: a failed removal only warns",
         why="the publish has already flipped; failing here would report a good publish as failed.",
         patterns={
@@ -203,7 +240,8 @@ PUBLISH_LOCK_CLAUSES: Tuple[Clause, ...] = (
         patterns={
             "ansible": r'if flock -w "\$2" 9; then',
             "shell": r'if ! flock -w "\$\{lock_wait\}" 9; then',
-            "python": r"fcntl\.flock\(fd, fcntl\.LOCK_EX \| fcntl\.LOCK_NB\)",
+            "python": r"deadline = time\.monotonic\(\) \+ _LOCK_WAIT_SECONDS[\s\S]*?"
+            r"fcntl\.flock\(fd, fcntl\.LOCK_EX \| fcntl\.LOCK_NB\)[\s\S]*?if time\.monotonic\(\) >= deadline:",
         },
     ),
     Clause(
@@ -222,6 +260,38 @@ PUBLISH_LOCK_CLAUSES: Tuple[Clause, ...] = (
             "ansible": r'if flock -w "\$2" 9; then[\s\S]*rm -rf -- dist\b[\s\S]*\n  always:\n',
             "shell": r'if ! flock -w "\$\{lock_wait\}" 9; then[\s\S]*rm -rf -- dist\b',
             "python": r"async with _publish_lock\(root\):[\s\S]*async with _publish_lock\(Path\(frontend_dir\)\):",
+        },
+    ),
+    Clause(
+        name="publish lock: the legacy removal runs inside the locked body",
+        why="a removal outside the lock races another publish's flip, the interleaving the lock exists to stop.",
+        patterns={
+            "ansible": r"block:[\s\S]*rm -rf -- dist\b[\s\S]*\n  always:\n",
+            "shell": r'flock -w "\$\{lock_wait\}" 9[\s\S]*rm -rf -- dist\b',
+            "python": r"_remove_legacy_dist\(root\)[\s\S]*?"
+            r"async with _publish_lock\(root\):\s*\n\s*return await _build_and_publish_locked\([\s\S]*?"
+            r"async def _build_and_publish_locked[\s\S]*?return await _publish_build\([\s\S]*?"
+            r"async with _publish_lock\(Path\(frontend_dir\)\):\s*\n\s*"
+            r"if not await _install_build_publish_locked\([\s\S]*?"
+            r"async def _install_build_publish_locked[\s\S]*?return await _publish_build\(",
+        },
+    ),
+    Clause(
+        name="publish lock: released on every exit, success or failure",
+        why="a lock that survives a failed publish blocks every later publish until the hold expires.",
+        patterns={
+            "ansible": r'always:[\s\S]*rm -rf -- "\$state_dir"',
+            "shell": r'exec 9< "\$\{lock_file\}"',
+            "python": r"finally:\s*\n\s*os\.close\(fd\)",
+        },
+    ),
+    Clause(
+        name="publish lock: the descriptor is not inherited by the build",
+        why="a build child that outlives the publisher and inherits the descriptor keeps the lock held.",
+        patterns={
+            "ansible": r"setsid bash -c '\s*\n\s*exec 9< \"\$1\"",
+            "shell": r"--emptyOutDir 9>&- \|\| build_rc=\$\?",
+            "python": r"os\.O_RDONLY \| os\.O_CREAT \| os\.O_CLOEXEC",
         },
     ),
 )
