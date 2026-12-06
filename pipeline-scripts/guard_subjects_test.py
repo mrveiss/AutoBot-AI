@@ -142,6 +142,33 @@ class TestDeclarationAcceptance:
         )
         assert any("slm" in p for p in gs.declaration_problems(tmp_path, source))
 
+    def test_a_generator_constant_naming_backend_is_seen_22805(self, tmp_path):
+        """A path-loaded generator whose constant names a backend file makes a frontend-only tag dishonest (#22805)."""
+        gen = tmp_path / "autobot-infrastructure" / "shared" / "scripts" / "gen_x.py"
+        gen.parent.mkdir(parents=True)
+        gen.write_text('SCHEMA = "autobot-backend/api/schema.py"\ndef f():\n    return "autobot-slm-backend/y"\n')
+        source = _write(
+            tmp_path,
+            "m_test.py",
+            'SUBJECTS = ("frontend",)\nA = "autobot-frontend/src"\nG = load(root / "gen_x.py")\n',
+        )
+        problems = gs.declaration_problems(tmp_path, source)
+        assert any("backend" in p and "does not declare" in p for p in problems)
+        assert not any("slm" in p for p in problems), "only module-level constants count, not every literal"
+
+    def test_an_imported_backend_module_names_backend_by_location_22805(self, tmp_path):
+        mod = tmp_path / "autobot-backend" / "api" / "files.py"
+        mod.parent.mkdir(parents=True)
+        mod.write_text("router = 1\n")
+        source = _write(
+            tmp_path, "m_test.py", 'SUBJECTS = ("backend",)\nA = "autobot-backend"\nfrom api.files import router\n'
+        )
+        assert gs.declaration_problems(tmp_path, source) == []
+        source = _write(
+            tmp_path, "n_test.py", 'SUBJECTS = ("frontend",)\nA = "autobot-frontend"\nfrom api.files import r\n'
+        )
+        assert any("backend" in p for p in gs.declaration_problems(tmp_path, source))
+
     def test_an_undeclared_module_has_no_problems(self, tmp_path):
         source = _write(tmp_path, "g_test.py", "list(R.rglob('*'))\n")
         assert gs.declaration_problems(tmp_path, source) == []

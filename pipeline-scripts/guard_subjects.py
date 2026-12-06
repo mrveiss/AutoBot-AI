@@ -15,8 +15,14 @@ A declaration is only as good as the module's own words, so it is accepted only 
   ``os.scandir``, ``os.listdir``, a non-literal ``glob``, ``git ls-files``, ``git grep``, a root-level
   ``iterdir``): a walker reads every component by construction.
 
-KNOWN LIMIT: a path reached only through a helper outside ``repo_tests`` (``tools``, ``autobot_shared``)
-is not seen by the literal check; a tag is reviewed against that when it is added.
+A test also reaches paths through repo-local code that is not a ``repo_tests`` helper (#22805): a generator it
+loads by path (``spec_from_file_location(... / "gen.py")``), a script it imports bare, a ``tools`` module, a
+backend module it imports. Those files are followed (``script_closure``): a file under a subject tree names that
+subject by where it lives, and any file names the subjects its module-level constants (``NAME = "path"``) hold.
+Only constants count, not every literal: they are what an importer can reach by name, where an emitter's
+templates and error messages describe output, not a read.
+
+KNOWN LIMIT: ``autobot_shared`` and other packages outside ``SCRIPT_DIRS``/``tools`` are not followed.
 
 The resolver maps changed paths to selected subjects. A path no subject root claims selects every
 subject (fail closed), as does an empty change list. This phase only REPORTS what a scoped run would skip.
@@ -36,6 +42,7 @@ for _entry in (str(Path(__file__).resolve().parent.parent), str(Path(__file__).r
 
 from preboard_guard_lane import OWN_TEST_ROOTS, SLM_ROOT  # noqa: E402
 from repo_tests._docstring_restatement import docstring_node_ids  # noqa: E402
+from tools.lint import _parse_cache as parse_cache  # noqa: E402
 
 #: The subjects a module may declare. Each maps to the roots whose change selects it. The backend and SLM
 #: roots are ``preboard_guard_lane``'s, so there is one copy of those lists.
@@ -110,10 +117,13 @@ def string_literals(tree: ast.AST) -> list[str]:
     ]
 
 
+def _subjects_named_by(literals: list[str]) -> frozenset[str]:
+    return frozenset(s for s, pat in SUBJECT_NAMES.items() if any(pat.search(t) for t in literals))
+
+
 def named_subjects(source: str) -> frozenset[str]:
     """The subjects whose trees the module's literals name."""
-    literals = string_literals(ast.parse(source))
-    return frozenset(s for s, pat in SUBJECT_NAMES.items() if any(pat.search(t) for t in literals))
+    return _subjects_named_by(string_literals(ast.parse(source)))
 
 
 def _is_root_receiver(node: ast.expr) -> bool:
@@ -258,6 +268,74 @@ def helper_closure(root: Path, source: str) -> dict[str, str]:
     return seen
 
 
+#: Where a test's bare imports and path-loaded scripts are looked for (#22805), repo-relative.
+SCRIPT_DIRS = (
+    "scripts",
+    "tools",
+    "pipeline-scripts",
+    "autobot-infrastructure/shared/scripts",
+    "autobot-frontend/scripts",
+)
+_IMPORT_BASES = ("autobot-backend", *SCRIPT_DIRS)
+_LOCAL_PACKAGES = ("tools",)
+#: A followed file under one of these trees is read by location and not expanded (its own imports are not a read).
+_LEAF_TREES = ("autobot-backend/",)
+
+
+def _import_names(tree: ast.AST) -> list[str]:
+    names: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.extend(a.name for a in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            names.append(node.module)
+            names.extend(f"{node.module}.{a.name}" for a in node.names)
+    return names
+
+
+def _module_files(dotted: str) -> list[str]:
+    rel = dotted.replace(".", "/") + ".py"
+    bases = [*_IMPORT_BASES, *([""] if dotted.split(".")[0] in _LOCAL_PACKAGES else [])]
+    return [f"{b}/{rel}" if b else rel for b in bases]
+
+
+def _literal_files(literal: str) -> list[str]:
+    return [literal] if "/" in literal else [f"{d}/{literal}" for d in SCRIPT_DIRS]
+
+
+def _reachable_files(root: Path, source: str) -> list[str]:
+    """Repo-relative files the source imports or names as a ``*.py`` path, that exist (#22805)."""
+    tree = parse_cache.parse(source)
+    found = [f for n in _import_names(tree) if not n.startswith(_HELPER_PREFIX) for f in _module_files(n)]
+    found += [f for t in string_literals(tree) if t.endswith(".py") and " " not in t for f in _literal_files(t)]
+    return [f for f in dict.fromkeys(found) if (root / f).is_file()]
+
+
+def script_closure(root: Path, sources: list[str]) -> dict[str, str]:
+    """``{repo-relative path: source}`` of the repo-local non-``repo_tests`` files the sources reach (#22805)."""
+    seen: dict[str, str] = {}
+    queue = [f for source in sources for f in _reachable_files(root, source)]
+    while queue:
+        rel = queue.pop()
+        if rel in seen:
+            continue
+        seen[rel] = (root / rel).read_text(encoding="utf-8")
+        if not rel.startswith(_LEAF_TREES):
+            queue.extend(_reachable_files(root, seen[rel]))
+    return seen
+
+
+def constant_literals(tree: ast.Module) -> list[str]:
+    """String literals held by module-level assignments: what an importer can reach by name (#22805)."""
+    values = [n.value for n in tree.body if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None]
+    return [c.value for v in values for c in ast.walk(v) if isinstance(c, ast.Constant) and isinstance(c.value, str)]
+
+
+def followed_subjects(rel: str, text: str) -> frozenset[str]:
+    """The subjects a followed file names: by where it lives, and by the paths its constants hold (#22805)."""
+    return _subjects_named_by([rel, *constant_literals(parse_cache.parse(text))])
+
+
 def guard_modules(root: Path) -> list[Path]:
     """Every ``repo_tests`` test module, nested ones included: the one list the report and the sweep share."""
     found = {p for pattern in _TEST_GLOBS for p in (root / _GUARD_DIR).rglob(pattern)}
@@ -273,10 +351,13 @@ def declaration_problems(root: Path, source: str) -> list[str]:
     if walks_repo(source):
         problems.append("the module walks the repository from a root")
     named = set(named_subjects(source))
-    for name, text in helper_closure(root, source).items():
+    helpers = helper_closure(root, source)
+    for name, text in helpers.items():
         if walks_repo(text):
             problems.append(f"helper {name} walks the repository from a root")
         named |= named_subjects(text)
+    for rel, text in script_closure(root, [source, *helpers.values()]).items():
+        named |= followed_subjects(rel, text)
     extra, missing = sorted(named - set(declared)), sorted(set(declared) - named)
     if extra:
         problems.append(f"names subject(s) {extra} it does not declare")

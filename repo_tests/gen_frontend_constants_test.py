@@ -27,9 +27,10 @@ from autobot_shared.ssot_config import PermissionAction, PermissionMode, PortCon
 from autobot_shared.ssot_ssh import DEFAULT_SSH_PORT
 from autobot_shared.tool_catalogue import ApprovalCategory
 
-# What this guard reads, declared for scoping (#22586): the generated frontend trees. A change to the Python sources or
+# What this guard reads, declared for scoping (#22586): the generated frontend trees and the backend schema the
+# generator reads (#22805). A change to the Python sources or
 # the generator is outside every subject root, so it selects every subject and this module still runs.
-SUBJECTS = ("frontend",)
+SUBJECTS = ("backend", "frontend")
 
 _ROOT = repo_root()
 _FRONTEND = "autobot-frontend/src/types/_generated/ssotConstants.ts"
