@@ -176,7 +176,7 @@ def _calculate_parent_path(path: str) -> str | None:
 # Path validation imported from utils.path_validation (Issue #328 - shared utility)
 
 
-def validate_and_resolve_path(path: str) -> Path:
+def validate_and_resolve_path(path: str, root: Path | None = None) -> Path:
     """
     Validate and resolve a path within the sandboxed directory.
 
@@ -185,7 +185,7 @@ def validate_and_resolve_path(path: str) -> Path:
     autobot_shared.security.path_validator.resolve_within_sandbox.
     """
     try:
-        return resolve_within_sandbox(path, sandbox_root())
+        return resolve_within_sandbox(path, root or sandbox_root())
     except SandboxPathError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -569,7 +569,8 @@ async def upload_file(
     _validate_upload_file(file, content)  # Issue #281
 
     # Validate and resolve target directory
-    target_dir = validate_and_resolve_path(path)
+    root = sandbox_root()  # resolved once: the data root is read per call
+    target_dir = validate_and_resolve_path(path, root)
     # Issue #358: mkdir in thread to avoid blocking
     await run_in_file_executor(lambda: target_dir.mkdir(parents=True, exist_ok=True))
 
@@ -590,7 +591,7 @@ async def upload_file(
     await _emit_document_uploaded(target_file)
 
     # Get file info for response
-    relative_path = str(target_file.relative_to(sandbox_root()))
+    relative_path = str(target_file.relative_to(root))
     file_info = get_file_info(target_file, relative_path)
 
     # Audit logging (Issue #281: uses helper)

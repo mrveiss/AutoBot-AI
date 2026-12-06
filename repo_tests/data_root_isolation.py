@@ -21,7 +21,9 @@ from __future__ import annotations
 import importlib.util
 import os
 import shutil
+import sys
 import tempfile
+from pathlib import Path
 
 import pytest
 
@@ -42,42 +44,59 @@ def _redirect_ssot(monkeypatch, root) -> None:
     monkeypatch.setitem(vars(PATH), "DATA_DIR", root)  # the frozen instance holds its own copy of the default
 
 
+def _reset_skills_engine(monkeypatch) -> None:
+    """``skills.db`` caches its engine at module level; a test must not inherit the first test's data root."""
+    skills_db = sys.modules.get("skills.db")
+    manager = getattr(skills_db, "_manager", None)
+    if manager is not None:
+        monkeypatch.setattr(manager, "_engine", None)
+        monkeypatch.setattr(manager, "_session_factory", None)
+
+
 @pytest.fixture(autouse=True)
 def isolate_data_root(monkeypatch, tmp_path):
     """Point the one data root, and the runtime-data redirect, at ``tmp_path/data``."""
     from autobot_shared import runtime_data_paths
 
     root = tmp_path / "data"
+    root.mkdir(parents=True, exist_ok=True)  # SQLite does not create parent directories
     monkeypatch.setattr(runtime_data_paths, "REDIRECT", root)
     if _SSOT_AVAILABLE:
         _redirect_ssot(monkeypatch, root)
+    _reset_skills_engine(monkeypatch)
 
 
 # Session-wide redirect (#22259). The per-test fixture above cannot reach a write made OUTSIDE a test function:
 # at import/collection (a module-level ``get_workflow_scheduler()``), in a session/module fixture, or in a child
 # process a test spawns (``repo_tests/cross_service_permission_parity_18263_test.py`` runs the backend with
 # ``cwd=autobot-backend`` and the inherited env: its ``get_auth_middleware()`` wrote ``data/service-keys``).
-# ``pytest_configure`` runs before collection and in every xdist worker; the env vars are inherited by children.
-_SESSION_ENV = ("AUTOBOT_DATA_DIR", "AUTOBOT_RUNTIME_DATA_REDIRECT")
+# ``pytest_configure`` runs before collection and in every xdist worker. ``AUTOBOT_DATA_DIR`` (the SSOT alias) is
+# inherited by children; ``REDIRECT`` is set in-process only, so no production-read env var can relocate it.
 _SESSION_STATE: dict = {}
+_ENV = "AUTOBOT_DATA_DIR"
 
 
 def pytest_configure(config) -> None:
     """Point the data root of collection-time, session-scoped and child-process writers at a session tmp dir."""
-    root = tempfile.mkdtemp(prefix="autobot-session-data-")
-    _SESSION_STATE["root"] = root
-    _SESSION_STATE["env"] = {name: os.environ.get(name) for name in _SESSION_ENV}
-    for name in _SESSION_ENV:
-        os.environ[name] = root
+    from autobot_shared import runtime_data_paths
+
+    root = Path(tempfile.mkdtemp(prefix="autobot-session-data-"))
+    (root / "data").mkdir(parents=True, exist_ok=True)
+    _SESSION_STATE.update(root=root, env=os.environ.get(_ENV), redirect=runtime_data_paths.REDIRECT)
+    os.environ[_ENV] = str(root)
+    runtime_data_paths.REDIRECT = root / "data"
 
 
 def pytest_unconfigure(config) -> None:
-    """Restore the environment and remove the session tmp dir."""
-    for name, old in _SESSION_STATE.pop("env", {}).items():
-        if old is None:
-            os.environ.pop(name, None)
-        else:
-            os.environ[name] = old
-    root = _SESSION_STATE.pop("root", None)
-    if root:
-        shutil.rmtree(root, ignore_errors=True)
+    """Restore the environment and the redirect, and remove the session tmp dir."""
+    from autobot_shared import runtime_data_paths
+
+    if "root" not in _SESSION_STATE:
+        return
+    old = _SESSION_STATE.pop("env")
+    if old is None:
+        os.environ.pop(_ENV, None)
+    else:
+        os.environ[_ENV] = old
+    runtime_data_paths.REDIRECT = _SESSION_STATE.pop("redirect")
+    shutil.rmtree(_SESSION_STATE.pop("root"), ignore_errors=True)

@@ -42,12 +42,15 @@ _GIT_TIMEOUT_S = 60
 _SNAPSHOT_KEY = pytest.StashKey[dict]()
 
 
-def pytest_output_paths(config) -> frozenset[Path]:
-    """Files pytest itself was told to write (``--junitxml``): run output, not a test leak."""
+def pytest_output_paths(config, trees=_DATA_TREES) -> frozenset[Path]:
+    """Paths pytest itself was told to write (``--junitxml``): the file and any directory made for it under a tree."""
     xmlpath = getattr(config.option, "xmlpath", None)
     if not xmlpath:
         return frozenset()
-    return frozenset({(Path(config.invocation_params.dir) / xmlpath).resolve()})
+    target = (Path(config.invocation_params.dir) / xmlpath).resolve()
+    watched = [tree.resolve() for tree in trees]
+    parents = {p for p in target.parents if any(p != tree and tree in p.parents for tree in watched)}
+    return frozenset({target, *parents})
 
 
 def snapshot_data_trees(trees=_DATA_TREES, ignore=frozenset()) -> dict[str, tuple]:

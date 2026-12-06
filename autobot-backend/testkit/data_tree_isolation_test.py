@@ -79,6 +79,15 @@ def test_pytest_output_paths_returns_the_resolved_junitxml_path(tmp_path):
     assert dti.pytest_output_paths(cfg) == frozenset()
 
 
+def test_pytest_output_paths_covers_directories_created_for_junitxml_under_a_tree(tmp_path):
+    tree = tmp_path / "data"
+    cfg = SimpleNamespace(
+        option=SimpleNamespace(xmlpath="data/reports/run.xml"), invocation_params=SimpleNamespace(dir=tmp_path)
+    )
+    found = dti.pytest_output_paths(cfg, trees=(tree,))
+    assert found == frozenset({(tree / "reports" / "run.xml").resolve(), (tree / "reports").resolve()})
+
+
 def test_overriding_get_nested_overrides_only_the_chat_keys():
     def original(self, path, default=None):
         return {"data.other": 5}.get(path, default)
