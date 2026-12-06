@@ -92,36 +92,6 @@ const FROZEN: FrozenEntry[] = [
   },
   {
     file: 'composables/useCodeIntelligence.ts',
-    method: 'get',
-    path: '/api/code-intelligence/history',
-    home: '#18748',
-  },
-  {
-    file: 'composables/useCodeIntelligence.ts',
-    method: 'get',
-    path: '/api/code-intelligence/analysis/{p}',
-    home: '#18751',
-  },
-  {
-    file: 'composables/useCodeIntelligence.ts',
-    method: 'get',
-    path: '/api/code-intelligence/trends',
-    home: '#18751',
-  },
-  {
-    file: 'composables/useCodeIntelligence.ts',
-    method: 'post',
-    path: '/api/code-intelligence/compare',
-    home: '#18751',
-  },
-  {
-    file: 'composables/useCodeIntelligence.ts',
-    method: 'delete',
-    path: '/api/code-intelligence/analysis/{p}',
-    home: '#18751',
-  },
-  {
-    file: 'composables/useCodeIntelligence.ts',
     method: 'post',
     path: '/api/code-intelligence/batch-analyze',
     home: '#18751',

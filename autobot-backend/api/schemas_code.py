@@ -2,9 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""
-Code review, git, skills, database, template, log, voice, access-control, MCP, and file-sandbox schemas.
-"""
+"""Code review, git, skills, database, template, log, voice, access-control, MCP, and file-sandbox schemas."""
 
 import re
 from enum import Enum
@@ -12,6 +10,7 @@ from typing import Any, Dict, List
 
 from pydantic import BaseModel, Field, field_validator
 
+from api.code_intelligence_analysis_store import AnalysisFilename
 from api.schemas_code_search import (  # noqa: F401 - re-exported for existing importers
     CodeAnalyticsRequest,
     CodeSearchIndexRequest,
@@ -2614,7 +2613,7 @@ class CodeIntelAnalysisRequest(BaseModel):
     path: str | None = Field(default=None, description="Directory path to analyze")
     code: str | None = Field(default=None, description="Inline code to analyze")
     language: str | None = Field(default=None, description="Language of the inline code")
-    filename: str | None = Field(default=None, description="Virtual filename for inline code")
+    filename: AnalysisFilename | None = Field(default=None, description="Virtual filename for inline code")
     include_suggestions: bool | None = Field(default=None, description="Whether to include improvement suggestions")
     exclude_dirs: list | None = Field(default=None, description="Directories to exclude from analysis")
     min_severity: str | None = Field(default=None, description="Minimum severity level to include")
