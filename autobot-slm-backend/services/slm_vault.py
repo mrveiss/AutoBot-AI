@@ -143,6 +143,21 @@ def vault_readable() -> bool:
     return False
 
 
+async def readable_or_refuse(db: AsyncSession | None, name: str) -> bool:
+    """Whether a reader may consult the vault for *name*; refuses when it cannot but holds an entry.
+
+    ``True``: the vault is readable. ``False``: it is not and holds no entry of that name, so the secret was never
+    migrated and the reader falls back to what an earlier version stored. An entry that exists but cannot be
+    opened is the CURRENT value, so serving an earlier copy would serve a superseded one: that raises
+    :class:`SlmVaultUnavailable` (``refusal_http`` maps it to 503). Nothing is read or opened to decide this.
+    """
+    if vault_readable():
+        return True
+    if await has_secret(db, name):
+        raise SlmVaultUnavailable("the vault holds this secret but its root key is not usable")
+    return False
+
+
 def _kek() -> bytes:
     try:
         return derive_vault_key(load_root_key(), VAULT.to_str())

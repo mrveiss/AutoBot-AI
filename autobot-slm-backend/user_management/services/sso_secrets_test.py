@@ -479,6 +479,41 @@ class TestSSOSecretsManagerLegacyReadFallback:
         assert decrypt_data(legacy.encrypted_value) == "stale-legacy", "the legacy row is neither rewritten nor deleted"
 
 
+class TestSSOSecretsManagerUnreadableVault:
+    """A vault entry the root key cannot open is the CURRENT value; a superseded legacy copy is never served."""
+
+    @pytest.mark.asyncio
+    async def test_an_unreadable_vault_entry_refuses_and_never_serves_the_legacy_row(
+        self, async_session, provider_id, oauth_config, slm, monkeypatch
+    ):
+        from services.encryption import encrypt_data
+
+        key = f"sso:provider:{provider_id}:client_secret"
+        async_session.add(SystemSecret(key=key, encrypted_value=encrypt_data("stale-legacy"), category="sso"))
+        manager = SSOSecretsManager(async_session)
+        await manager.store_secrets(provider_id, oauth_config)
+        monkeypatch.delenv("AUTOBOT_SECRETS_ROOT_KEY")
+
+        with pytest.raises(slm.module.SlmVaultUnavailable) as refused:
+            await manager.retrieve_secret(provider_id, "client_secret")
+
+        assert "stale-legacy" not in str(refused.value)
+        assert slm.module.refusal_http(refused.value).status_code == 503
+
+    @pytest.mark.asyncio
+    async def test_an_unmigrated_field_still_falls_back_when_the_root_key_is_unusable(
+        self, async_session, provider_id, slm, monkeypatch
+    ):
+        from services.encryption import encrypt_data
+
+        key = f"sso:provider:{provider_id}:client_secret"
+        async_session.add(SystemSecret(key=key, encrypted_value=encrypt_data("legacy-secret"), category="sso"))
+        await async_session.commit()
+        monkeypatch.delenv("AUTOBOT_SECRETS_ROOT_KEY")
+
+        assert await SSOSecretsManager(async_session).retrieve_secret(provider_id, "client_secret") == "legacy-secret"
+
+
 class TestSSOSecretsManagerEdgeCases:
     """Edge case tests for SSOSecretsManager."""
 

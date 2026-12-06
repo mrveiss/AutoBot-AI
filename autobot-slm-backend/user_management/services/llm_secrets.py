@@ -100,8 +100,9 @@ async def retrieve_provider_api_key(provider_name: str, provider_dict: dict[str,
     """
     from services import slm_vault
 
-    if slm_vault.vault_readable():
-        value = await slm_vault.get_secret(None, _vault_name(provider_name))
+    name = _vault_name(provider_name)
+    if await slm_vault.readable_or_refuse(None, name):  # raises when an entry exists the key cannot open
+        value = await slm_vault.get_secret(None, name)
         if value is not None:
             return value
     return await _legacy_retrieve(provider_name, provider_dict)

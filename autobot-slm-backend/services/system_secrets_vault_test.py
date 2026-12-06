@@ -233,6 +233,29 @@ class TestRetrieveSecret:
             assert await ssv.retrieve_secret(async_session, "hf_token") == "legacy-value"
 
     @pytest.mark.asyncio
+    async def test_an_unreadable_vault_entry_refuses_instead_of_serving_the_legacy_row(
+        self, async_session, fake_vault, monkeypatch
+    ):
+        with _real_modules_swapped():
+            slm = fake_vault.slm.module
+            await _add_legacy(async_session, "hf_token", "superseded-legacy")
+            await slm.set_secret(None, "hf_token", "current", secret_type=_TYPE_SYSTEM)
+            monkeypatch.delenv("AUTOBOT_SECRETS_ROOT_KEY")
+
+            with pytest.raises(slm.SlmVaultUnavailable):
+                await ssv.retrieve_secret(async_session, "hf_token")
+
+    @pytest.mark.asyncio
+    async def test_an_unmigrated_key_still_falls_back_when_the_root_key_is_unusable(
+        self, async_session, fake_vault, monkeypatch
+    ):
+        with _real_modules_swapped():
+            await _add_legacy(async_session, "hf_token", "legacy-value")
+            monkeypatch.delenv("AUTOBOT_SECRETS_ROOT_KEY")
+
+            assert await ssv.retrieve_secret(async_session, "hf_token") == "legacy-value"
+
+    @pytest.mark.asyncio
     async def test_falls_back_to_vault_when_legacy_absent(self, async_session, fake_vault):
         with _real_modules_swapped():
             await fake_vault.vault_create("hf_token", "system-secret", "vault-only-value")

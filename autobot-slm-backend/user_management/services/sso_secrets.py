@@ -143,8 +143,9 @@ class SSOSecretsManager:
         """Return the plaintext secret, resolved on every call: the SLM vault first, then the legacy reads."""
         from services import slm_vault
 
-        if slm_vault.vault_readable():
-            value = await slm_vault.get_secret(None, _vault_name(provider_id, field))
+        name = _vault_name(provider_id, field)
+        if await slm_vault.readable_or_refuse(None, name):  # raises when an entry exists the key cannot open
+            value = await slm_vault.get_secret(None, name)
             if value is not None:
                 return value
         return await self._retrieve_legacy(provider_id, field)

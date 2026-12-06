@@ -267,7 +267,10 @@ async def get_secret_value(
     The SLM vault first, then the legacy ``system_secrets`` row and any earlier main-backend copy
     until the key is migrated (#22630); resolved on each call, so a rotation is served at once.
     """
-    value = await retrieve_secret(db, key)
+    try:
+        value = await retrieve_secret(db, key)
+    except slm_vault.SlmVaultError as exc:  # the vault holds the key but cannot open it: never serve an older copy
+        raise slm_vault.refusal_http(exc) from exc
     if value is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

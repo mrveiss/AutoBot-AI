@@ -137,7 +137,7 @@ async def _slm_vault_get(session: AsyncSession, key: str) -> str | None:
         return None  # the auth-bootstrap key stays in system_secrets
     from services import slm_vault
 
-    if not slm_vault.vault_readable():
+    if not await slm_vault.readable_or_refuse(session, key):  # raises when an entry exists the key cannot open
         return None
     return await slm_vault.get_secret(session, key)
 

@@ -351,6 +351,17 @@ def test_a_rotation_through_the_update_route_is_what_the_consumer_resolves(vault
     assert vault_routes.names() == [_KEY], "a rotation must not create a second entry"
 
 
+def test_the_value_route_answers_503_when_the_vault_holds_the_key_but_cannot_open_it(vault_routes, monkeypatch):
+    db = FakeAsyncSession()
+    _run(_secrets_mod.create_secret(_secrets_mod.SecretCreate(key=_KEY, value="first-value-0123"), db, _ADMIN))
+    monkeypatch.delenv("AUTOBOT_SECRETS_ROOT_KEY")
+
+    with pytest.raises(_secrets_mod.HTTPException) as refused:
+        _run(_secrets_mod.get_secret_value(_KEY, db, _ADMIN))
+
+    assert refused.value.status_code == 503  # never a 200 carrying an older copy
+
+
 def test_each_route_write_audits_the_key_name_the_actor_and_the_operation_not_the_value(vault_routes):
     db = FakeAsyncSession()
     _run(_secrets_mod.create_secret(_secrets_mod.SecretCreate(key=_KEY, value="first-value-0123"), db, _ADMIN))

@@ -219,6 +219,22 @@ class TestRetrieveProviderApiKey:
         assert await _llm_sec.retrieve_provider_api_key("openai", d) == "my-secret"
 
     @pytest.mark.asyncio
+    async def test_an_unreadable_vault_entry_refuses_instead_of_serving_the_inline_copy(self, slm, uvc, monkeypatch):
+        await _store(slm, _NAME, "current-in-vault")
+        monkeypatch.delenv("AUTOBOT_SECRETS_ROOT_KEY")
+        monkeypatch.setattr(uvc, "is_configured", lambda: False)
+        d = {"name": "openai", "api_key": "ENC[superseded-inline]"}  # pragma: allowlist secret
+        with pytest.raises(slm.module.SlmVaultUnavailable):
+            await _llm_sec.retrieve_provider_api_key("openai", d)
+
+    @pytest.mark.asyncio
+    async def test_an_unmigrated_key_still_falls_back_when_the_root_key_is_unusable(self, slm, uvc, monkeypatch):
+        monkeypatch.delenv("AUTOBOT_SECRETS_ROOT_KEY")
+        monkeypatch.setattr(uvc, "is_configured", lambda: False)
+        d = {"name": "openai", "api_key": "ENC[inline-only]"}  # pragma: allowlist secret
+        assert await _llm_sec.retrieve_provider_api_key("openai", d) == "inline-only"
+
+    @pytest.mark.asyncio
     async def test_empty_string_when_no_key(self, slm, uvc, monkeypatch):
         monkeypatch.setattr(uvc, "is_configured", lambda: False)
         assert await _llm_sec.retrieve_provider_api_key("openai", {"name": "openai"}) == ""
