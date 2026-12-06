@@ -33,6 +33,10 @@ def token_limit_blocks(spent: int, limit: int | None) -> bool:
 #: makes an exactly-80% row (800/1000) miss the >= comparison.
 BUDGET_SOFT_WARNING_RATIO = Decimal("0.80")
 
+#: The one home of the per-budget alert-threshold default (#22824): the column default and the lazily created
+#: budget row both read it. Float because ``alert_threshold`` is a Float column.
+DEFAULT_BUDGET_ALERT_THRESHOLD = 0.8
+
 #: SQL twin of enforcement (#22824) over an ``llc_agent_budgets`` row aliased ``b``: "this budget is used up".
 #: Tokens mode with a token limit mirrors ``token_limit_blocks`` (``limit <= 0`` or ``spent > limit``); every other
 #: row mirrors the dollar rule ``LLCAgentBudget.is_over_limit`` (``budget_spent > budget_limit``). Change both together.
@@ -74,4 +78,4 @@ class LLCAgentBudget(Base):
     token_limit: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     tokens_spent: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
 
-    alert_threshold: Mapped[float] = mapped_column(Float, nullable=False, default=0.8)
+    alert_threshold: Mapped[float] = mapped_column(Float, nullable=False, default=DEFAULT_BUDGET_ALERT_THRESHOLD)
