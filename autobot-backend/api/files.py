@@ -88,30 +88,28 @@ _DANGEROUS_CONTENT_PATTERNS = (
     "shell_exec(",
 )
 
-# Configure sandboxed directory for file operations using centralized paths.
-# CRITICAL: Resolve to absolute path to prevent issues when CWD changes.
-# Computing the Path is side-effect-free (Path.resolve() with strict=False
-# never touches disk); only the directory *creation* is deferred (#14217).
-SANDBOXED_ROOT = get_data_path("file_manager_root").resolve()
 
-_sandbox_root_ready = False
+# Absolute (CWD-proof) and side-effect-free; resolved per call so a redirected data root applies (#22259).
+# Only directory *creation* is deferred off import (#14217).
+def sandbox_root() -> Path:
+    """Return the absolute file-manager sandbox root under the current data root."""
+    return get_data_path("file_manager_root").resolve()
+
+
+_sandbox_root_ready: Path | None = None
 
 
 def ensure_sandbox_root() -> None:
-    """Create the sandbox root directory on first use, not on import (#14217).
+    """Create the sandbox root on first use, never on import (#14217).
 
-    Importing this router for routing/type purposes must never touch the
-    filesystem: an import-time ``mkdir(parents=True)`` creates directories
-    wherever the process CWD happened to be, and — worse — if the resolved
-    path ever came from bad config, it would do so with no error boundary
-    in place. Registered as a router dependency so every request explicitly
-    ensures the directory (once) before using it.
+    A router dependency, so every request ensures the directory (once) before using it.
     """
     global _sandbox_root_ready
-    if not _sandbox_root_ready:
+    root = sandbox_root()
+    if _sandbox_root_ready != root:
         ensure_data_directory()
-        SANDBOXED_ROOT.mkdir(parents=True, exist_ok=True)
-        _sandbox_root_ready = True
+        root.mkdir(parents=True, exist_ok=True)
+        _sandbox_root_ready = root
 
 
 router = APIRouter(dependencies=[Depends(ensure_sandbox_root)])
@@ -187,7 +185,7 @@ def validate_and_resolve_path(path: str) -> Path:
     autobot_shared.security.path_validator.resolve_within_sandbox.
     """
     try:
-        return resolve_within_sandbox(path, SANDBOXED_ROOT)
+        return resolve_within_sandbox(path, sandbox_root())
     except SandboxPathError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -232,7 +230,7 @@ def _list_directory_contents(target_path: Path) -> tuple:
 
     for item in sorted(target_path.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower())):
         try:
-            relative_item_path = str(item.relative_to(SANDBOXED_ROOT))
+            relative_item_path = str(item.relative_to(sandbox_root()))
             file_info = get_file_info(item, relative_item_path)
             files.append(file_info)
 
@@ -591,7 +589,7 @@ async def upload_file(
     await _emit_document_uploaded(target_file)
 
     # Get file info for response
-    relative_path = str(target_file.relative_to(SANDBOXED_ROOT))
+    relative_path = str(target_file.relative_to(sandbox_root()))
     file_info = get_file_info(target_file, relative_path)
 
     # Audit logging (Issue #281: uses helper)
@@ -691,7 +689,7 @@ async def view_file(request: Request, path: str):
         raise HTTPException(status_code=400, detail="Path is not a file")
 
     # Issue #358: Get file info in thread to avoid blocking
-    relative_path = str(target_file.relative_to(SANDBOXED_ROOT))
+    relative_path = str(target_file.relative_to(sandbox_root()))
     file_info = await run_in_file_executor(get_file_info, target_file, relative_path)
 
     # Try to read content for text files
@@ -806,7 +804,7 @@ async def rename_file_or_directory(request: Request, path: str = Form(...), new_
     await run_in_file_executor(source_path.rename, target_path)
 
     # Issue #358/#620: Get info for the renamed item in thread
-    relative_path = str(target_path.relative_to(SANDBOXED_ROOT))
+    relative_path = str(target_path.relative_to(sandbox_root()))
     item_info = await run_in_file_executor(get_file_info, target_path, relative_path)
     is_directory = await run_in_file_executor(target_path.is_dir)
 
@@ -895,7 +893,7 @@ async def preview_file(request: Request, path: str):
         raise HTTPException(status_code=400, detail="Path is not a file")
 
     # Issue #358/#620: Get file info in thread to avoid blocking
-    relative_path = str(target_file.relative_to(SANDBOXED_ROOT))
+    relative_path = str(target_file.relative_to(sandbox_root()))
     file_info = await run_in_file_executor(get_file_info, target_file, relative_path)
 
     file_type = _determine_file_type(file_info.mime_type)
@@ -1012,7 +1010,7 @@ async def create_directory(request: Request, path: str = Form(...), name: str = 
     # Issue #358/#620: mkdir in thread to avoid blocking
     await run_in_file_executor(lambda: new_dir.mkdir(parents=True, exist_ok=False))
 
-    relative_path = str(new_dir.relative_to(SANDBOXED_ROOT))
+    relative_path = str(new_dir.relative_to(sandbox_root()))
     dir_info = await run_in_file_executor(get_file_info, new_dir, relative_path)
 
     _log_directory_create_audit(request, user_data, relative_path, name, path)
@@ -1093,7 +1091,7 @@ async def get_directory_tree(request: Request, path: str = ""):
         raise HTTPException(status_code=400, detail="Path is not a directory")
 
     # Issue #358: Run entire recursive tree building in thread to avoid blocking
-    tree_data = await run_in_file_executor(build_directory_tree, target_path, SANDBOXED_ROOT)
+    tree_data = await run_in_file_executor(build_directory_tree, target_path, sandbox_root())
 
     return {"path": path, "tree": tree_data}
 
@@ -1115,10 +1113,10 @@ async def get_file_stats(request: Request):
     request.state.user = user_data
 
     # Issue #358: Run stats collection in thread to avoid blocking event loop
-    total_files, total_directories, total_size = await run_in_file_executor(collect_directory_stats, SANDBOXED_ROOT)
+    total_files, total_directories, total_size = await run_in_file_executor(collect_directory_stats, sandbox_root())
 
     return {
-        "sandbox_root": str(SANDBOXED_ROOT),
+        "sandbox_root": str(sandbox_root()),
         "total_files": total_files,
         "total_directories": total_directories,
         "total_size": total_size,

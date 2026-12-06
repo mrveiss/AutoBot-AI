@@ -122,17 +122,17 @@ def test_import_alone_creates_nothing_on_disk(tmp_path, monkeypatch):
 
 
 def test_ensure_sandbox_root_creates_exactly_the_intended_root(tmp_path, monkeypatch):
-    """The explicit init call creates SANDBOXED_ROOT and nothing else."""
+    """The explicit init call creates the sandbox root and nothing else."""
     data_dir = tmp_path / "data"
     _point_paths_manager_at(monkeypatch, data_dir)
     mod = _load_module("_files_lazy_init_ensure_test", "api/files.py")
 
     mod.ensure_sandbox_root()
 
-    assert mod.SANDBOXED_ROOT.is_dir()
-    assert mod.SANDBOXED_ROOT == (data_dir / "file_manager_root").resolve()
+    assert mod.sandbox_root().is_dir()
+    assert mod.sandbox_root() == (data_dir / "file_manager_root").resolve()
     created = {p for p in tmp_path.rglob("*") if p.is_dir()}
-    assert created <= {data_dir, mod.SANDBOXED_ROOT}, f"unexpected paths created: {created}"
+    assert created <= {data_dir, mod.sandbox_root()}, f"unexpected paths created: {created}"
 
 
 def test_ensure_sandbox_root_is_idempotent(tmp_path, monkeypatch):
@@ -144,7 +144,7 @@ def test_ensure_sandbox_root_is_idempotent(tmp_path, monkeypatch):
     mod.ensure_sandbox_root()
     mod.ensure_sandbox_root()
 
-    assert mod.SANDBOXED_ROOT.is_dir()
+    assert mod.sandbox_root().is_dir()
 
 
 @pytest.mark.parametrize("evil", ["../../etc/passwd", "../etc/shadow"])
@@ -162,7 +162,7 @@ def test_relative_traversal_is_rejected_and_creates_nothing_outside_root(tmp_pat
     assert exc.value.status_code == 400
 
     created = {p for p in tmp_path.rglob("*") if p.is_dir()}
-    assert created <= {data_dir, mod.SANDBOXED_ROOT}, f"escaped the intended root: {created}"
+    assert created <= {data_dir, mod.sandbox_root()}, f"escaped the intended root: {created}"
 
 
 def test_an_absolute_path_is_contained_not_escaped(tmp_path, monkeypatch):
@@ -185,8 +185,8 @@ def test_an_absolute_path_is_contained_not_escaped(tmp_path, monkeypatch):
 
     resolved = mod.validate_and_resolve_path("/etc/passwd")
 
-    assert mod.SANDBOXED_ROOT in resolved.parents, f"escaped the sandbox: {resolved}"
+    assert mod.sandbox_root() in resolved.parents, f"escaped the sandbox: {resolved}"
     assert resolved != Path("/etc/passwd")
 
     created = {p for p in tmp_path.rglob("*") if p.is_dir()}
-    assert created <= {data_dir, mod.SANDBOXED_ROOT}, f"escaped the intended root: {created}"
+    assert created <= {data_dir, mod.sandbox_root()}, f"escaped the intended root: {created}"

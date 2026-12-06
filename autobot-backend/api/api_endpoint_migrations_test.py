@@ -4961,7 +4961,7 @@ class TestBatch30GetDirectoryTree:
 
         source = inspect.getsource(get_directory_tree)
         assert "def build_tree(directory: Path, relative_base: Path) -> dict:" in source
-        assert "build_tree(item, SANDBOXED_ROOT)" in source
+        assert "build_tree(item, sandbox_root())" in source
 
     def test_get_directory_tree_preserves_inner_try_catches(self):
         import inspect
@@ -5007,7 +5007,7 @@ class TestBatch30GetFileStats:
         from api.files import get_file_stats
 
         source = inspect.getsource(get_file_stats)
-        assert "for item in SANDBOXED_ROOT.rglob" in source
+        assert "for item in sandbox_root().rglob" in source
         assert "total_files" in source
         assert "total_directories" in source
 
