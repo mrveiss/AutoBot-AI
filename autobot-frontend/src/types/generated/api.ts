@@ -64719,6 +64719,18 @@ export interface components {
             [key: string]: unknown;
         };
         /**
+         * CapabilityAuditLogResponse
+         * @description GET /plugins/audit response: the entries plus how many were returned (#18809).
+         */
+        CapabilityAuditLogResponse: {
+            /** Entries */
+            entries: components["schemas"]["CapabilityAuditEntry"][];
+            /** Total */
+            total: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
          * CaptchaPendingData
          * @description Response data for GET /captcha/pending.
          */
@@ -135695,9 +135707,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: components["schemas"]["CapabilityAuditEntry"][];
-                    };
+                    "application/json": components["schemas"]["CapabilityAuditLogResponse"];
                 };
             };
             /** @description Validation Error */
