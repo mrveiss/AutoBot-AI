@@ -316,6 +316,8 @@ python:
   # bypassable by touching the one file it exists to watch.
   - 'sync-frontend.sh'
   - '**/scripts/**/*locale*'  # #22744: the locale-input declaration + every shell reader (repo_tests guard)
+  # #18225: the guards that read `*.vue` (kit-primitive shadows, raw tables, hardcoded colours, v-html) run when one changes.
+  - '**/*.vue'
   - '.github/workflows/wiki.yml'
   - '.github/actions/cancel-run-on-cancelled-upstream/action.yml'
   - 'autobot-slm-frontend/scripts/sync-to-admin.sh'

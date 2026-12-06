@@ -16,14 +16,12 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
-# #14041: capture what the operator actually exported for AUTOBOT_REDIS_HOST
-# *before* sourcing the SSOT library below, which -- now that it exists --
-# fills in a 127.0.0.1 default when the caller left it unset. Line ~406 below
-# depends on being able to tell "the operator set it" from "the library
-# defaulted it": #2224 made an unset AUTOBOT_REDIS_HOST fail loudly on purpose,
-# because this script bakes the value into a REMOTE node's generated .env, and
-# a loopback default there silently points a distributed Redis at the wrong
-# host. Do not fold this into the library's own defaulting.
+# #14041: capture what the operator actually exported for AUTOBOT_REDIS_HOST *before* sourcing the SSOT library below,
+# which -- now that it exists -- fills in a 127.0.0.1 default when the caller left it unset. Line ~406 below depends
+# on being able to tell "the operator set it" from "the library defaulted it": #2224 made an unset AUTOBOT_REDIS_HOST
+# fail loudly on purpose, because this script bakes the value into a REMOTE node's generated .env, and a loopback
+# default there silently points a distributed Redis at the wrong host. Do not fold this into the library's own
+# defaulting.
 _OPERATOR_REDIS_HOST="${AUTOBOT_REDIS_HOST:-}"
 # shellcheck source=/dev/null
 source "$PROJECT_ROOT/autobot-infrastructure/shared/scripts/lib/ssot-config.sh" || {
@@ -32,7 +30,9 @@ source "$PROJECT_ROOT/autobot-infrastructure/shared/scripts/lib/ssot-config.sh" 
 }
 INFRA_ROOT="${PROJECT_ROOT}/autobot-infrastructure"
 # shellcheck source=scripts/lib/slm_locale_inputs.sh
-source "${PROJECT_ROOT}/scripts/lib/slm_locale_inputs.sh"
+source "${PROJECT_ROOT}/scripts/lib/slm_locale_inputs.sh" || {
+    echo "FATAL: ${PROJECT_ROOT}/scripts/lib/slm_locale_inputs.sh could not be sourced (#14172)" >&2; exit 1
+}
 TIMESTAMP=$(date +%Y%m%d-%H%M%S)
 LOG_FILE="${PROJECT_ROOT}/bootstrap-slm-${TIMESTAMP}.log"
 

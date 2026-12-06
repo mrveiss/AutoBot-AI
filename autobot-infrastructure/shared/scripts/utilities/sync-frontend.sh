@@ -20,7 +20,10 @@ source "${SCRIPT_DIR}/../lib/ssot-config.sh" || {
 
 # #22744: the dev server's predev generates the untracked locales from inputs outside src/.
 # shellcheck source=scripts/lib/slm_locale_inputs.sh
-source "${PROJECT_ROOT}/scripts/lib/slm_locale_inputs.sh"
+source "${PROJECT_ROOT}/scripts/lib/slm_locale_inputs.sh" || {
+    echo "FATAL: ${PROJECT_ROOT}/scripts/lib/slm_locale_inputs.sh could not be sourced -- refusing to run without the locale input list (#14172)" >&2
+    return 1 2>/dev/null || exit 1
+}
 
 # Configuration - Using SSOT env vars with fallbacks
 REMOTE_HOST="${AUTOBOT_FRONTEND_HOST:-localhost}"

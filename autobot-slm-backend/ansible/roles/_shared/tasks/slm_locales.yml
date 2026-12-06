@@ -40,6 +40,16 @@
     rsync_opts:
       - "--chmod=o-w"  # #19503
       - "--mkpath"
+      # A directory entry syncs with delete, so it carries the same host-state and deletion-marker excludes as every
+      # other delete-style sync (HOST_STATE_EXCLUDES, #14231; tests/api/test_host_state_excludes_14231.py).
+      - "--exclude=.env"
+      - "--exclude=.env.*"
+      - "--exclude=data"
+      - "--exclude=logs"
+      - "--exclude=/config/"
+      - "--exclude=/.deployed_commit"
+      - "--exclude=/.autobot_sync_deletions_commit"
+      - "--exclude=/ansible/enroll.yml"
   loop: "{{ _slm_locales_declared.stdout_lines }}"
   become: true
   tags: ['slm', 'frontend', 'slm-frontend']

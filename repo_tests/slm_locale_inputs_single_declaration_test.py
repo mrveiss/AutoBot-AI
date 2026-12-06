@@ -17,6 +17,7 @@ import json
 from repo_tests._paths import repo_root
 
 from tools.lint import _parse_cache as parse_cache
+from tools.lint._comment_syntax import code_lines
 
 _ROOT = repo_root()
 _DECLARATION = "autobot-slm-frontend/scripts/locale-inputs.txt"
@@ -43,8 +44,8 @@ def _text(rel: str) -> str:
 
 
 def _declared() -> list[str]:
-    lines = (ln.strip() for ln in _text(_DECLARATION).splitlines())
-    return [ln for ln in lines if ln and not ln.startswith("#")]
+    lines = (cl.text.strip() for cl in code_lines(_text(_DECLARATION), name=_DECLARATION))
+    return [ln for ln in lines if ln]
 
 
 def test_every_declared_input_exists_in_the_repo() -> None:
@@ -70,7 +71,7 @@ def _code_text(rel: str, text: str) -> str:
             + [n.name for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
             + [n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)]
         )
-    return "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+    return "\n".join(cl.text for cl in code_lines(text, name=rel))
 
 
 def _reads_declaration(rel: str, text: str) -> bool:

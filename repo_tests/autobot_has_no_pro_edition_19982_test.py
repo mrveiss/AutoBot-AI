@@ -73,7 +73,9 @@ def _name_population(root: Path) -> list[str]:
 def _user_text_population(root: Path) -> list[str]:
     # Tracked files plus the generated SLM locales (#22744), which are untracked build output on disk.
     found = set(_tracked(root, *_FRONTEND_SRC))
-    found.update(p.relative_to(root).as_posix() for p in (root / _GENERATED_LOCALES).glob("*.json"))
+    generated = root / _GENERATED_LOCALES
+    if generated.is_dir():
+        found.update(p.relative_to(root).as_posix() for p in generated.iterdir() if p.suffix == ".json")
     return sorted(p for p in found if p.endswith(".vue") or (p.endswith(".json") and p.startswith(_LOCALE_DIRS)))
 
 
