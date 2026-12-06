@@ -30,6 +30,7 @@ from autobot_shared.redis_client import get_async_redis_client
 from models.approval import Approval
 from user_management.database import get_async_session_factory
 
+from ..models.budget import BUDGET_EXHAUSTED_SQL
 from ..models.enums import ApprovalStatus
 from .heartbeat_tick import LAST_TICK_KEY
 
@@ -217,12 +218,13 @@ async def _scheduler_tick_age() -> float | None:
         return None
 
 
-# #22824: ONE mode-aware "this budget row is used up" predicate over an ``llc_agent_budgets`` row aliased ``b``.
-# Tokens mode with a token limit compares tokens; every other row compares dollars. Both the overdue-agent
-# exclusion and the ``budget_exhausted_companies`` grading below embed this fragment, so they cannot drift apart.
-_BUDGET_EXHAUSTED_PREDICATE = """(CASE WHEN b.budget_mode = 'tokens' AND b.token_limit IS NOT NULL
-                     THEN b.tokens_spent >= b.token_limit
-                     ELSE b.budget_spent >= b.budget_limit END)"""
+# #22824: the "used up" predicate is defined once, beside the model's enforcement helpers (llc.models.budget).
+_BUDGET_EXHAUSTED_PREDICATE = BUDGET_EXHAUSTED_SQL
+
+# Mode-aware warning ratio: tokens when in tokens mode with a token limit, dollars otherwise (same CASE shape).
+_BUDGET_WARNING_PREDICATE = """(CASE WHEN b.budget_mode = 'tokens' AND b.token_limit IS NOT NULL
+                     THEN b.tokens_spent >= b.token_limit * CAST(:warning_ratio AS NUMERIC)
+                     ELSE b.budget_spent >= b.budget_limit * CAST(:warning_ratio AS NUMERIC) END)"""
 
 # An agent that is paused, or whose per-agent budget is used up, stops running by design, so its stale heartbeat
 # is expected -- the used-up budget is graded once, via ``budget_exhausted_companies`` (same predicate).
@@ -252,8 +254,7 @@ _BUDGET_COUNTS_SQL = f"""
     SELECT
         COUNT(*) FILTER (
             WHERE NOT {_BUDGET_EXHAUSTED_PREDICATE}
-              AND b.budget_spent >= b.budget_limit * :warning_ratio
-              AND b.budget_spent < b.budget_limit
+              AND {_BUDGET_WARNING_PREDICATE}
         ) AS warning,
         COUNT(*) FILTER (WHERE {_BUDGET_EXHAUSTED_PREDICATE}) AS exhausted
     FROM llc_agent_budgets b
@@ -289,7 +290,7 @@ async def _budget_counts() -> tuple[int, int]:
     """Return (warning_company_count, exhausted_company_count).
 
     exhausted = the shared mode-aware predicate (dollars, or tokens when a token limit is set)
-    warning  = dollar utilisation >= 80% but < 100%, and not exhausted
+    warning  = mode-aware utilisation >= 80% (tokens or dollars), and not exhausted
     """
     try:
         factory = get_async_session_factory()

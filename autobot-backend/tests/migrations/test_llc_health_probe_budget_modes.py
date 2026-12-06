@@ -90,3 +90,36 @@ async def test_stale_agent_with_budget_left_is_still_overdue_critical(probe_db, 
 
     assert await _count_overdue_agents() == (0, 2)
     assert await _budget_counts() == (0, 0)
+
+
+@pytest.mark.parametrize("mode", sorted(_EXHAUSTED_BUDGETS))
+async def test_at_limit_is_not_exhausted_but_one_over_is(probe_db, mode):
+    """Boundary matches enforcement (``spent > limit`` blocks): equality is a warning, limit+1 is exhausted."""
+    from llc.health.probe import _budget_counts
+
+    at_limit = dict(_EXHAUSTED_BUDGETS[mode])
+    over = dict(at_limit, tokens_spent=1001) if mode == "tokens" else dict(at_limit, budget_spent=Decimal("10.000001"))
+    if mode == "tokens":
+        at_limit["budget_spent"] = over["budget_spent"] = Decimal("1")
+    await _seed_stale_agent(probe_db, uuid.uuid4(), f"at-{mode}", **at_limit)
+    assert await _budget_counts() == (1, 0)
+    await _seed_stale_agent(probe_db, uuid.uuid4(), f"over-{mode}", **over)
+    assert await _budget_counts() == (1, 1)
+
+
+async def test_tokens_mode_warning_is_graded_on_tokens(probe_db):
+    """85% of tokens warns even though dollar spend is far below its limit."""
+    budget = dict(_EXHAUSTED_BUDGETS["tokens"], tokens_spent=850)
+    await _seed_stale_agent(probe_db, uuid.uuid4(), "warn-tokens", **budget)
+    from llc.health.probe import _budget_counts
+
+    assert await _budget_counts() == (1, 0)
+
+
+async def test_tokens_mode_dollar_overspend_does_not_warn(probe_db):
+    """In tokens mode with a token limit, dollars are not the grading unit."""
+    budget = dict(_EXHAUSTED_BUDGETS["tokens"], tokens_spent=1, budget_spent=Decimal("9"))
+    await _seed_stale_agent(probe_db, uuid.uuid4(), "dollars-high-tokens-low", **budget)
+    from llc.health.probe import _budget_counts
+
+    assert await _budget_counts() == (0, 0)

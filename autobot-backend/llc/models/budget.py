@@ -28,6 +28,14 @@ def token_limit_blocks(spent: int, limit: int | None) -> bool:
     return limit <= 0 or spent > limit
 
 
+#: SQL twin of enforcement (#22824) over an ``llc_agent_budgets`` row aliased ``b``: "this budget is used up".
+#: Tokens mode with a token limit mirrors ``token_limit_blocks`` (``limit <= 0`` or ``spent > limit``); every other
+#: row mirrors the dollar rule ``LLCAgentBudget.is_over_limit`` (``budget_spent > budget_limit``). Change both together.
+BUDGET_EXHAUSTED_SQL = """(CASE WHEN b.budget_mode = 'tokens' AND b.token_limit IS NOT NULL
+                     THEN (b.token_limit <= 0 OR b.tokens_spent > b.token_limit)
+                     ELSE b.budget_spent > b.budget_limit END)"""
+
+
 class LLCAgentBudget(Base):
     """Per-agent spend tracking with hard-stop and alert threshold.
 
