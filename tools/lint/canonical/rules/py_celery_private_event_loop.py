@@ -70,6 +70,9 @@ BANNED_DOTTED = frozenset(
 )
 BANNED_ATTR = "run_until_complete"
 _TASK_DECORATORS = ("shared_task", "celery_app.task", "app.task")
+# Resolved import origins a task decorator may come from: the celery package, or the project's
+# celery app module (``autobot-backend/celery_app.py``).
+_TASK_ORIGINS = ("celery", "celery_app")
 _WAIVER = re.compile(r"#\s*canonical:\s*ignore\s+py-celery-private-event-loop\b")
 
 
@@ -184,9 +187,9 @@ def _children(node: ast.AST, seen: dict[str, str], inherited: dict[str, str]) ->
         return [(h, seen, inherited) for h in head] + [(s, cls, inherited) for s in node.body]
     if isinstance(node, ast.Lambda):
         shadow = _param_names(node.args)
-        keep = {k: v for k, v in seen.items() if k not in shadow}
+        # The body is its own function scope: it never sees a class body's names (only ``inherited``).
         kept = {k: v for k, v in inherited.items() if k not in shadow}
-        return [(node.args, seen, inherited), (node.body, keep, kept)]
+        return [(node.args, seen, inherited), (node.body, kept, kept)]
     return [(c, seen, inherited) for c in ast.iter_child_nodes(node)]
 
 
@@ -216,8 +219,17 @@ def resolve(node: ast.AST, table: dict[str, str]) -> str | None:
 
 
 def _is_task_decorator(name: str) -> bool:
-    """Match whole dotted components, so ``webapp.task`` is not mistaken for ``app.task``."""
-    return any(name == d or name.endswith("." + d) for d in _TASK_DECORATORS)
+    """Match whole dotted components, so ``webapp.task`` is not mistaken for ``app.task``.
+
+    ``name`` is import-resolved, so a decorator whose origin is neither celery nor the project's
+    celery app (``from unrelated import shared_task as task``) is rejected. A name that is
+    still a bare, unimported identifier (a local ``app`` / ``celery_app`` variable) is kept.
+    """
+    if not any(name == d or name.endswith("." + d) for d in _TASK_DECORATORS):
+        return False
+    parts = name.split(".")
+    # ``startswith("app.")`` deliberately accepts the project's own ``app`` module.
+    return len(parts) == 1 or name.startswith("app.") or bool(set(parts[:-1]) & set(_TASK_ORIGINS))
 
 
 def task_functions(tree: ast.AST) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
