@@ -141,9 +141,10 @@ _FILE_REF = re.compile(
     r"""(?:"([^"\n]*)"|'([^'\n]*)'|([^\s#]+))""",
     re.M,
 )
-# Inline ``src=x.j2`` / ``file=x.yml`` module args, and ``lookup('file'|'template', <args>)``.
+# Inline ``src=x.j2`` / ``file=x.yml`` module args, and the head of a ``lookup|query|q('template', <args>)`` call
+# (its first argument is parsed by _first_arg, up to a top-level comma).
 _INLINE_ARG = re.compile(r"""\b(?:src|file)=(?:"([^"\n]*)"|'([^'\n]*)'|([^\s"']+))""")
-_LOOKUP = re.compile(r"""lookup\(\s*['"](?:file|template)['"]\s*,([^)]*)\)""")
+_LOOKUP = re.compile(r"""\b(?:lookup|query|q)\(\s*['"](?:ansible\.builtin\.)?template['"]\s*,""")
 _QUOTED = re.compile(r"""(?:"([^"\n]*)"|'([^'\n]*)')""")
 _VARS_FILES_ITEM = re.compile(r"""^\s*-\s*["']?([^\s"'#]+\.ya?ml)["']?\s*$""", re.M)
 _SUFFIX_ONLY = frozenset({"src", "file"})  # these keys are also used for non-file values
@@ -293,15 +294,37 @@ def _resolve_ref(ref: str, path: Path, ansible_dir: Path) -> Path:
     raise _Unresolved(ref)
 
 
-def _inline_refs(body: str) -> list[str]:
-    """Template / yaml paths named inline: ``src=x.j2`` / ``file=x.yml`` args and ``lookup('file'|'template', ...)``.
+def _first_arg(text: str, start: int) -> str:
+    """The call argument beginning at *start*, up to the first top-level comma or the call's closing bracket."""
+    depth, quote = 0, ""
+    for i in range(start, len(text)):
+        ch = text[i]
+        if quote:
+            quote = "" if ch == quote else quote
+        elif ch in "'\"":
+            quote = ch
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}" and depth == 0:
+            return text[start:i]
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            return text[start:i]
+    return text[start:]
 
-    A lookup whose path is not a quoted literal cannot be followed, so it raises _Unresolved.
+
+def _inline_refs(body: str) -> list[str]:
+    """Template / yaml paths named inline: ``src=x.j2`` / ``file=x.yml`` args and ``lookup('template', ...)``.
+
+    ``lookup('file', ...)`` returns raw file content: it renders no Jinja and no extra-var, so it can never consume
+    a deploy secret and is neither followed nor doubt. Only a ``template`` lookup renders variables; one whose path
+    is not a quoted literal cannot be followed, so it raises _Unresolved.
     """
     refs = [next(g for g in m.groups() if g is not None) for m in _INLINE_ARG.finditer(body)]
     refs = [r for r in refs if r.endswith(_FILE_SUFFIXES)]
     for call in _LOOKUP.finditer(body):
-        literal = _QUOTED.fullmatch(call.group(1).strip())
+        literal = _QUOTED.fullmatch(_first_arg(body, call.end()).strip())
         if literal is None:  # a variable or a concatenated path
             raise _Unresolved(call.group(0))
         path = literal.group(1) if literal.group(1) is not None else literal.group(2)

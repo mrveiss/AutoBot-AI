@@ -238,22 +238,39 @@ def test_inline_src_and_file_args_are_followed_to_their_files(monkeypatch, tmp_p
     _write(root, "c.yml", "k: '{{ tts_hf_token }}'\n")
     _write(root, "clean.j2", "nothing\n")
     assert _consumes(module, root, "i1.yml", _inline_playbook("template: src=c.j2 dest=/etc/x"))
-    assert _consumes(module, root, "i2.yml", _inline_playbook("include_tasks: file=c.yml"))
+    # a key _FILE_REF does not match, so only _INLINE_ARG can follow ``file=``
+    assert _consumes(module, root, "i2.yml", _inline_playbook("custom_module: file=c.yml"))
+    _write(root, "d.yml", "k: v\n")
+    assert not _consumes(module, root, "i2b.yml", _inline_playbook("custom_module: file=d.yml"))
     assert not _consumes(module, root, "i3.yml", _inline_playbook("template: src=clean.j2 dest=/etc/x"))
     assert not _consumes(module, root, "i4.yml", _inline_playbook("copy: src=/etc/hosts dest=/tmp/h"))
 
 
-def test_a_file_or_template_lookup_of_a_j2_or_yml_path_is_followed_or_doubt(monkeypatch, tmp_path):
+def test_a_raw_file_lookup_renders_no_variable_so_it_is_neither_followed_nor_doubt(monkeypatch, tmp_path):
     module = _load(monkeypatch)
     root = _tree(tmp_path)
     _write(root, "c.j2", "{{ tts_hf_token }}\n")
-    _write(root, "clean.yml", "k: v\n")
-    followed = "debug: msg=\"{{ lookup('template', 'c.j2') }}\""
-    assert _consumes(module, root, "l1.yml", _inline_playbook(followed))
-    assert not _consumes(module, root, "l2.yml", _inline_playbook("debug: msg=\"{{ lookup('file', 'clean.yml') }}\""))
-    templated = "debug: msg=\"{{ lookup('file', 'x-' + item + '.yml') }}\""
-    assert _consumes(module, root, "l3.yml", _inline_playbook(templated))
-    assert _consumes(module, root, "l4.yml", _inline_playbook("debug: msg=\"{{ lookup('file', some_var) }}\""))
+    for i, call in enumerate(("'c.j2'", "some_var", "'x-' + item + '.yml'", "role_path + '/c.j2'")):
+        playbook = _inline_playbook("debug: msg=\"{{ lookup('file', " + call + ') }}"')
+        assert not _consumes(module, root, f"f{i}.yml", playbook)
+
+
+def test_a_template_lookup_follows_a_literal_path_and_is_doubt_otherwise(monkeypatch, tmp_path):
+    module = _load(monkeypatch)
+    root = _tree(tmp_path)
+    _write(root, "c.j2", "{{ tts_hf_token }}\n")
+    _write(root, "clean.j2", "nothing\n")
+
+    def msg(call: str) -> str:
+        return _inline_playbook('debug: msg="{{ ' + call + ' }}"')
+
+    assert _consumes(module, root, "t1.yml", msg("lookup('template', 'c.j2')"))
+    assert not _consumes(module, root, "t2.yml", msg("lookup('template', 'clean.j2')"))
+    assert _consumes(module, root, "t3.yml", msg("lookup('template', some_var)"))
+    assert _consumes(module, root, "t4.yml", msg("lookup('template', 'c.j2', errors='ignore')"))
+    assert not _consumes(module, root, "t5.yml", msg("lookup('template', 'clean.j2', errors='ignore')"))
+    assert _consumes(module, root, "t6.yml", msg("query('template', 'c.j2')"))
+    assert _consumes(module, root, "t7.yml", msg("lookup('template', 'x-' + item + '.j2')"))
 
 
 def test_a_trailing_comment_with_a_colon_does_not_hide_a_bare_role_item(monkeypatch, tmp_path):
