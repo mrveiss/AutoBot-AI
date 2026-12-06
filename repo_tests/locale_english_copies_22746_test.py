@@ -43,6 +43,7 @@ REACH = declare(
     floor=10,
     growth=2,
     what="non-English main-app locale files",
+    roots=("autobot-frontend",),
 )
 
 
