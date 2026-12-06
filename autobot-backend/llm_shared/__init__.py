@@ -61,6 +61,7 @@ from .model_param_registry import (
     get_model_kwargs,
     get_prompt_prefix,
     get_provider_model_id,
+    is_reasoning_model,
     resolve_model_name,
 )
 
