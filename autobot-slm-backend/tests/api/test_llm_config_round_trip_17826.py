@@ -433,6 +433,24 @@ def test_a_failed_vault_delete_for_the_second_dropped_provider_calls_no_backend_
     assert (db.rollbacks, db.commits) == (1, 0)
 
 
+def test_a_phase_two_backend_failure_on_a_later_provider_is_a_503_and_rolls_back(client_for, slm, vault, monkeypatch):
+    uvc = sys.modules["user_management.services.vault_client"]
+    backend = AsyncMock(side_effect=[True, uvc.VaultClientError("down")])
+    monkeypatch.setattr(uvc, "delete_backend_copy", backend, raising=False)
+    monkeypatch.setattr(slm.module, "delete_secret", AsyncMock(side_effect=[True, True]))
+    stored = [{"name": "openai", "enabled": True}]
+    for name in ("one", "two"):
+        ref = f"llm:provider:{name}:api_key"  # pragma: allowlist secret
+        stored.append({"name": name, "api_key_ref": ref, "api_key_vault_id": str(uuid.uuid4())})
+    db = _Db({"llm_providers": json.dumps(stored)})
+
+    put = _put_providers(client_for(db), [{"name": "openai", "enabled": True}])
+
+    assert put.status_code == 503, put.text
+    assert put.json()["detail"] == slm.module.EARLIER_COPY_DETAIL
+    assert backend.await_count == 2 and (db.rollbacks, db.commits) == (1, 0)
+
+
 def test_a_rename_with_the_key_re_entered_replaces_the_old_key(client_for, slm):
     _seed(slm, _REF_NAME, _GONE_REF)
     db = _two_providers_db()

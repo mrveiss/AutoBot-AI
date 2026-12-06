@@ -159,6 +159,18 @@ async def delete_provider_vault_row(
     return removed
 
 
+def _backend_copy_id(provider_name: str, provider_dict: dict[str, Any]) -> uuid.UUID | None:
+    """The stored backend-copy id, or None; a malformed id cannot reference a copy (never logged)."""
+    raw = provider_dict.get(_VAULT_ID_KEY)
+    if not raw:
+        return None
+    try:
+        return uuid.UUID(str(raw))
+    except ValueError:
+        logger.warning("slm-vault: malformed backend copy id, treated as no copy provider=%s", provider_name)
+        return None
+
+
 async def delete_provider_legacy_copy(
     provider_name: str,
     provider_dict: dict[str, Any],
@@ -178,9 +190,9 @@ async def delete_provider_legacy_copy(
     from user_management.services.vault_client import delete_backend_copy, is_configured
 
     legacy_removed = bool(provider_dict.get(_SENSITIVE_FIELD))
-    vault_id_str = provider_dict.get(_VAULT_ID_KEY)
-    if vault_id_str and is_configured():
-        legacy_removed = await delete_backend_copy(uuid.UUID(vault_id_str)) or legacy_removed
+    copy_id = _backend_copy_id(provider_name, provider_dict)
+    if copy_id and is_configured():
+        legacy_removed = await delete_backend_copy(copy_id) or legacy_removed
     if legacy_removed and not vault_row_removed:  # only an earlier copy went: the vault wrote no entry
         who = actor or slm_vault.SERVICE_ACTOR
         await slm_vault.record_legacy_delete(_valid_ref(provider_dict) or _vault_name(provider_name), who)

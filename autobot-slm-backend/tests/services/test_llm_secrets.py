@@ -260,6 +260,16 @@ class TestDeleteProviderApiKey:
         assert await _llm_sec.retrieve_provider_api_key("openai", stored) == ""
 
     @pytest.mark.asyncio
+    async def test_a_malformed_backend_copy_id_is_no_copy_and_makes_no_backend_call(self, slm, uvc, monkeypatch):
+        removed = AsyncMock(return_value=True)
+        monkeypatch.setattr(uvc, "is_configured", lambda: True)
+        monkeypatch.setattr(uvc, "delete_backend_copy", removed, raising=False)
+        stored = _provider("openai", "", api_key_vault_id="not-a-uuid", keep="me")
+        await _llm_sec.delete_provider_legacy_copy("openai", stored, vault_row_removed=False, actor="admin-2")
+        removed.assert_not_awaited()
+        assert stored == {"name": "openai", "keep": "me"}
+
+    @pytest.mark.asyncio
     async def test_deleting_a_legacy_only_key_is_audited_with_its_store(self, slm):
         """No vault entry, only the inline value: the admin's delete still leaves one audit entry."""
         stored = _provider("openai", "ENC[sk-gone]", keep="me")

@@ -246,9 +246,10 @@ async def _delete_dropped_keys(
 
     An admin removing a provider is a human-initiated credential delete. Only what the entry references is
     deleted. Every dropped provider's vault row goes first (they roll back together); the external legacy
-    copies are deleted only after all of those succeed, so a failure never leaves a copy deleted for a save
-    that did not commit. A refusal rolls the session back and answers 503. Residual window: a commit failure
-    after the external deletes leaves the entry with its ref; the retry is idempotent, a 404 counts as removed.
+    copies are deleted only after all of those succeed, so a vault failure leaves no copy deleted. A refusal
+    rolls the session back and answers 503. Residual window: a phase-2 external delete failing on a later
+    provider, or a commit failure, leaves earlier providers' backend copies deleted while the save rolls back.
+    Their refs persist, so the retry is idempotent: a 404 counts as removed.
     """
     names = {p.name for p in providers}
     dropped = [(name, dict(entry)) for name, entry in stored.items() if name not in names]
