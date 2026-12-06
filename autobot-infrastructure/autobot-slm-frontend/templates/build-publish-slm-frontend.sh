@@ -41,10 +41,18 @@
 #                              same name and default as slm_frontend_build.py
 #                              and inventory/group_vars/all.yml's
 #                              slm_frontend_release_keep).
+#   SLM_FRONTEND_BUILD_SCRIPT  npm script to build with (default build:slm). The user frontend's
+#                              post-sync passes `build`: it has no dedicated production script
+#                              (#15889), the same override roles/_shared/tasks/build_publish_slm_frontend.yml
+#                              takes as slm_frontend_publish_build_script.
+#   SLM_SYSTEMD_UNIT_DIR       where installed units live (default /etc/systemd/system); the legacy
+#                              dist/ is kept while a unit there still names <dir>/dist/index.html (#15648).
 
 set -euo pipefail
 
 release_keep="${SLM_FRONTEND_RELEASE_KEEP:-3}"
+build_script="${SLM_FRONTEND_BUILD_SCRIPT:-build:slm}"
+unit_dir="${SLM_SYSTEMD_UNIT_DIR:-/etc/systemd/system}"
 
 if [[ ! -f package.json ]]; then
     echo "FATAL: package.json not found in $(pwd) -- run this from the SLM frontend directory" >&2
@@ -62,13 +70,13 @@ fi
 build_id="$(date -u +%Y%m%dT%H%M%S%3NZ)"
 build_dir="dist-${build_id}"
 
-echo "Building SLM frontend into ${build_dir} (npm run build:slm)..."
+echo "Building the frontend into ${build_dir} (npm run ${build_script})..."
 # build:slm = "VITE_API_URL=/slm vite build". The SLM UI is always served
 # under `location /slm/` and vite.config sets base /slm/; a plain
 # `npm run build` bakes in the wrong API base and the dashboard calls the
 # user backend's endpoints instead (#9563, #9710, #10435, #15650).
 build_rc=0
-npm run build:slm -- --outDir "${build_dir}" --emptyOutDir || build_rc=$?
+npm run "${build_script}" -- --outDir "${build_dir}" --emptyOutDir || build_rc=$?
 if [[ "${build_rc}" -ne 0 ]]; then
     echo "FATAL: SLM frontend build failed (rc=${build_rc}). current was NOT touched -- the previous bundle is still being served." >&2
     exit 1
@@ -117,3 +125,33 @@ find . -maxdepth 1 -type d -name 'dist-*' -printf '%f\n' \
             echo "Pruned ${bundle}"
         fi
     done
+
+# #15648: the pre-#15610 dist/ is build output this helper owns, like dist-<id>. Removed only once
+# nothing serves, rolls back to, or probes it: `current` and `previous` are both symlinks that resolve
+# outside dist/, `current` serves a non-empty index.html, dist/ is a real directory, and no installed
+# unit still names <dir>/dist/index.html (an unreadable unit counts as naming it). Whether the served
+# nginx root names `current` is not read: the site config's location is not declared anywhere this
+# script can derive it from, and `current` serving a real bundle is the same fact from the other side.
+legacy_dist_is_removable() {
+    [[ -L current && -L previous && -d dist && ! -L dist ]] || return 1
+    local real_dist real_current real_previous
+    real_dist="$(realpath dist)" || return 1
+    real_current="$(realpath current)" || return 1
+    real_previous="$(realpath previous)" || return 1
+    case "${real_current}/" in "${real_dist}/"*) return 1 ;; esac
+    case "${real_previous}/" in "${real_dist}/"*) return 1 ;; esac
+    [[ -s current/index.html ]] || return 1
+    compgen -G "${unit_dir}/*.service" > /dev/null || return 0
+    local grep_rc=0
+    grep -qsF -e "$(pwd)/dist/index.html" -e "$(pwd -P)/dist/index.html" "${unit_dir}"/*.service || grep_rc=$?
+    [[ "${grep_rc}" -eq 1 ]]
+}
+
+# A failed removal only warns: the publish above has already flipped.
+if legacy_dist_is_removable; then
+    if rm -rf -- dist; then
+        echo "Removed legacy dist (#15648)"
+    else
+        echo "WARNING: could not remove legacy dist" >&2
+    fi
+fi

@@ -87,8 +87,10 @@ CLAUSES: Tuple[Clause, ...] = (
             # the exact default idiom, not just the literal command, so this
             # clause still breaks if the default is ever changed away from it.
             "ansible": r"npm run \{\{ slm_frontend_publish_build_script \| default\('build:slm'\) \}\}",
-            "shell": r"npm run build:slm",
-            "python": r'"build:slm"',
+            # #15889: the script is the same override the ansible half takes (default build:slm), so
+            # the user frontend's post-sync publishes through this helper instead of an unstaged build.
+            "shell": r'build_script="\$\{SLM_FRONTEND_BUILD_SCRIPT:-build:slm\}"',
+            "python": r'_SLM_BUILD_SCRIPT = "build:slm"',
         },
     ),
     Clause(
@@ -138,6 +140,28 @@ CLAUSES: Tuple[Clause, ...] = (
             # clause is actually about. Matching the shell spelling here would
             # have exempted this implementation from the clause entirely.
             "python": r"os\.replace\(staged, root / link_name\)",
+        },
+    ),
+    Clause(
+        name="retires the legacy dist/ once nothing serves or probes it",
+        why=(
+            "the prune matches dist-* only, so the pre-#15610 dist/ outlived every publish (#15648). "
+            "Removing it is only safe while current and previous resolve elsewhere and no installed "
+            "unit still names <dir>/dist/index.html."
+        ),
+        patterns={
+            "ansible": r"rm -rf -- dist\b",
+            "shell": r"rm -rf -- dist\b",
+            "python": r"shutil\.rmtree\(root / _LEGACY_DIR\)",
+        },
+    ),
+    Clause(
+        name="refuses to retire dist/ while an installed unit names it",
+        why="a unit that still runs `test -f <dir>/dist/index.html` fails at its next start once dist/ is gone.",
+        patterns={
+            "ansible": r"grep -qsF -e .*/dist/index\.html",
+            "shell": r"grep -qsF -e .*/dist/index\.html",
+            "python": r"not _unit_names_legacy_dist\(root\)",
         },
     ),
 )

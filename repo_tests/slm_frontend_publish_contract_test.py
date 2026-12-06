@@ -44,15 +44,6 @@ _PUBLISHER_HINTS = (
     re.compile(r"os\.replace\(staged, root / link_name\)"),
 )
 
-#: A `build:slm` invocation that does not pass `--outDir` builds into vite's
-#: default `dist`. That is not an outage today, because `dist` is a sibling of
-#: `current` rather than `current` itself -- but it is one config change away
-#: from being one, which is why these are enumerated rather than ignored.
-_UNSTAGED_BUILDERS = {
-    "autobot-slm-backend/services/role_registry.py": "#15889 -- post_sync_cmd builds into dist/, which nothing serves",
-    "autobot-slm-backend/ansible/roles/slm_manager/templates/role.json.j2": "#15889 -- build_steps, same shape",
-}
-
 #: Files that legitimately mention the idiom without being publishers: the
 #: contract itself, the guards, and documentation. Listed by path with the
 #: reason, rather than inferred from context.

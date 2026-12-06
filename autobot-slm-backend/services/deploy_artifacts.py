@@ -23,6 +23,8 @@ Both consumers now derive from this module so they stay in lockstep (#11459):
 from __future__ import annotations
 
 import fnmatch
+import os
+from pathlib import Path
 
 # Exact directory names that are always build/deploy artifacts — never synced,
 # never drift-reported. VCS, Python/JS build caches, virtualenvs, bundler output.
@@ -102,6 +104,9 @@ SLM_FRONTEND_CURRENT_LINK = "current"
 SLM_FRONTEND_PREVIOUS_LINK = "previous"
 SLM_FRONTEND_LEGACY_DIR = "dist"
 SLM_FRONTEND_LEGACY_PREVIOUS_DIR = "dist.previous"
+# #15648: where the installed systemd units live. The legacy-`dist` removal refuses while one still names
+# `<root>/dist/index.html`, and role_delivery_probe reads its units from the same place -- one declaration.
+SYSTEMD_UNIT_DIR = Path(os.getenv("SLM_SYSTEMD_UNIT_DIR", "/etc/systemd/system"))
 _STAGED_RELEASE_PATHS = frozenset(
     {
         f"{SLM_FRONTEND_BUILD_PREFIX}*",

@@ -38,6 +38,7 @@ from services.deploy_artifacts import SLM_FRONTEND_CURRENT_LINK as _CURRENT_LINK
 from services.deploy_artifacts import SLM_FRONTEND_LEGACY_DIR as _LEGACY_DIR
 from services.deploy_artifacts import SLM_FRONTEND_LEGACY_PREVIOUS_DIR as _LEGACY_PREVIOUS_DIR
 from services.deploy_artifacts import SLM_FRONTEND_PREVIOUS_LINK as _PREVIOUS_LINK
+from services.deploy_artifacts import SYSTEMD_UNIT_DIR as _UNIT_DIR
 from services.deployed_dir_resolver import get_release_component_dir
 
 logger = logging.getLogger(__name__)
@@ -54,6 +55,11 @@ _SLM_FRONTEND_DIR = get_release_component_dir("autobot-slm-frontend")
 # or a slower node legitimately needs longer than this default.
 _CHOWN_TIMEOUT_SECONDS = env_float("SLM_FRONTEND_CHOWN_TIMEOUT_SECONDS", 30)
 _NPM_TIMEOUT_SECONDS = env_float("SLM_FRONTEND_NPM_TIMEOUT_SECONDS", 300)
+
+# The npm script the SLM frontend builds with: build:slm pins VITE_API_URL=/slm, and a plain `build`
+# bakes in the wrong API base. Callers publishing another frontend (the drift resolve's
+# user frontend) pass their own script to publish_frontend_build.
+_SLM_BUILD_SCRIPT = "build:slm"
 
 # The #15610 layout, spelled the same way on both halves of the publish:
 # `dist-<build-id>/` per build, `current` the served symlink, `previous` the
@@ -170,6 +176,65 @@ def _remove_legacy_previous(root: Path) -> None:
         logger.warning("SLM self-sync: could not remove legacy %s: %s", _LEGACY_PREVIOUS_DIR, exc)
 
 
+def _unit_names_legacy_dist(root: Path) -> bool:
+    """True when an installed systemd unit still names ``<root>/dist/index.html`` (#15648).
+
+    The pre-#15610 slm-admin-ui health probe was ``test -f <root>/dist/index.html``;
+    removing ``dist/`` under a unit that still runs it fails that unit at its next
+    start. Every ``*.service`` is read rather than one named unit, so the check
+    carries no unit-name list to drift. A unit that cannot be read counts as a
+    reference: a removal that cannot be proven safe is refused.
+    """
+    needles = {str(root / _LEGACY_DIR / "index.html"), str(root.resolve() / _LEGACY_DIR / "index.html")}
+    try:
+        units = sorted(_UNIT_DIR.glob("*.service"))
+    except OSError:
+        return True
+    for unit in units:
+        try:
+            text = unit.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return True
+        if any(needle in text for needle in needles):
+            return True
+    return False
+
+
+def _legacy_dist_is_removable(root: Path) -> bool:
+    """The state in which nothing can still resolve to the pre-#15610 ``dist/``."""
+    current, previous, legacy = root / _CURRENT_LINK, root / _PREVIOUS_LINK, root / _LEGACY_DIR
+    if not current.is_symlink() or not previous.is_symlink():
+        return False
+    if not legacy.is_dir() or legacy.is_symlink():
+        return False
+    real_legacy = legacy.resolve()
+    for link in (current, previous):
+        target = link.resolve()
+        if target == real_legacy or real_legacy in target.parents:
+            return False
+    return (current / "index.html").is_file() and not _unit_names_legacy_dist(root)
+
+
+def _remove_legacy_dist(root: Path) -> None:
+    """Remove the pre-#15610 ``dist/`` once nothing serves, rolls back to, or probes it (#15648).
+
+    ``dist/`` is build output this publisher owns, the same as ``dist.previous`` and
+    ``dist-<id>``. Removed only when ``current`` and ``previous`` are both symlinks that
+    resolve elsewhere, ``current`` serves an ``index.html``, ``dist`` is a real directory,
+    and no installed unit names it (``_legacy_dist_is_removable``). Whether the served
+    nginx root names ``current`` is not read here: the site config's location is not
+    declared anywhere this module can derive it from, and ``current`` serving a real bundle
+    is the same fact from the other side. A failure only warns -- the flip has already happened.
+    """
+    try:
+        if not _legacy_dist_is_removable(root):
+            return
+        shutil.rmtree(root / _LEGACY_DIR)
+        logger.info("SLM self-sync: removed legacy %s (#15648)", _LEGACY_DIR)
+    except OSError as exc:
+        logger.warning("SLM self-sync: could not remove legacy %s: %s", _LEGACY_DIR, exc)
+
+
 async def _chown_slm_frontend(frontend_dir: str) -> None:
     """Fix ownership before build — Ansible may have deployed as root (#1624)."""
     proc = await asyncio.create_subprocess_exec(
@@ -205,20 +270,22 @@ async def _npm_ci_slm_frontend(frontend_dir: str) -> bool:
     return True
 
 
-async def _npm_build_slm(frontend_dir: str, build_id: str) -> bool:
+async def _npm_build_slm(
+    frontend_dir: str, build_id: str, build_script: str = _SLM_BUILD_SCRIPT, timeout: float | None = None
+) -> bool:
     """Build into this build's own directory, never the served path (#15462).
 
     Mirrors the publish the shared Ansible task file performs (#15430,
     #15610): a build that fails or is interrupted leaves its own directory
     incomplete and `current` pointing exactly where it did, so the
-    previously-working bundle keeps serving. Uses build:slm (VITE_API_URL=/slm)
-    — the SLM UI is served under /slm, and the plain `build` script this path
-    used to run bakes in the wrong API base.
+    previously-working bundle keeps serving. Defaults to build:slm
+    (VITE_API_URL=/slm) — the SLM UI is served under /slm, and the plain
+    `build` script this path used to run bakes in the wrong API base.
     """
     proc = await asyncio.create_subprocess_exec(
         "npm",
         "run",
-        "build:slm",
+        build_script,
         "--",
         "--outDir",
         f"{_BUILD_PREFIX}{build_id}",
@@ -227,7 +294,7 @@ async def _npm_build_slm(frontend_dir: str, build_id: str) -> bool:
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
     )
-    stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=_NPM_TIMEOUT_SECONDS)
+    stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout or _NPM_TIMEOUT_SECONDS)
     if proc.returncode != 0:
         logger.error(
             "SLM self-sync: frontend build failed (%d) — `current` untouched: %s",
@@ -260,9 +327,33 @@ async def _publish_build(frontend_dir: str, build_id: str) -> bool:
             _flip(root, _PREVIOUS_LINK, replaced)
         _prune_old_builds(root)
         _remove_legacy_previous(root)
+        _remove_legacy_dist(root)
 
     await asyncio.to_thread(_swap)
     return True
+
+
+async def publish_frontend_build(
+    frontend_dir: str, build_script: str = _SLM_BUILD_SCRIPT, timeout: float | None = None
+) -> bool:
+    """Build *frontend_dir* into its own ``dist-<id>/`` and publish it by flipping ``current`` (#15889).
+
+    The one staged publish for every caller that builds a frontend after its dependencies are
+    installed: the self-sync's SLM build and the drift resolve's per-component rebuild. A build
+    with no outDir writes vite's default ``dist/`` -- a directory nothing serves -- so the
+    deploy would report success while the served bundle stayed old. False (loudly logged)
+    on any failure, never raising.
+    """
+    root = Path(frontend_dir)
+    build_id = _build_id()
+    try:
+        await asyncio.to_thread(_seed_current_from_legacy_dist, root)
+        if not await _npm_build_slm(frontend_dir, build_id, build_script, timeout):
+            return False
+        return await _publish_build(frontend_dir, build_id)
+    except Exception as exc:
+        logger.error("frontend build of %s failed: %s", frontend_dir, exc)
+        return False
 
 
 async def build_slm_frontend() -> bool:
