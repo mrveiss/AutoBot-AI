@@ -39,7 +39,7 @@ from plugin_enable_state import (
     clear_disabled_in_this_process,
     disabled_in_this_process,
 )
-from plugin_paths import plugin_search_dirs, trusted_plugin_roots
+from plugin_paths import is_shipped_core, plugin_search_dirs, shipped_names_by_root, trusted_plugin_roots
 from plugin_previous_start import previous_start
 from services.audit.taxonomy import AuditAction
 from services.provider_key_vault import plugin_credential_resolvers
@@ -122,12 +122,28 @@ async def record_bundled(store: PluginEnableStore, names: List[str]) -> None:
             logger.info("Plugin gate: enabled bundled plugin %s", name)
 
 
+def log_strays(
+    manifests: List[PluginManifest], bundled: List[PluginManifest], locations: Mapping[str, Path], roots: List[Path]
+) -> None:
+    """Warn for each plugin under a core root that the shipped list does not name (#21962)."""
+    for manifest in manifests:
+        if (
+            manifest not in bundled
+            and manifest.name in locations
+            and is_under_trusted_root(locations[manifest.name], roots)
+        ):
+            logger.warning(
+                "Plugin gate: '%s' is under the core root but not shipped as core; it waits for an admin", manifest.name
+            )
+
+
 class DatabaseEnableGate:
     """``EnableGate`` backed by ``plugin_enable_state``.
 
-    A plugin whose resolved directory is under a core-plugins root (``plugin_paths.trusted_plugin_roots``)
-    is bundled: enabled by default on every admit, unless an admin disabled it. Everything else needs the
-    grandfather rule or an admin.
+    A plugin whose resolved directory is a shipped one under a core-plugins root (``plugin_paths.is_shipped_core``:
+    the root is trusted AND the shipped list names it, #21962) is bundled: enabled by default on every admit,
+    unless an admin disabled it. Everything else, a stray under the core root included, needs the grandfather
+    rule or an admin.
     """
 
     def __init__(self, store: PluginEnableStore | None = None, core_roots: List[Path] | None = None) -> None:
@@ -137,7 +153,9 @@ class DatabaseEnableGate:
     async def admit(self, manifests: List[PluginManifest], locations: Mapping[str, Path]) -> List[PluginManifest]:
         clear_disabled_in_this_process()  # the table read below is the truth at boot start
         roots = self._core_roots if self._core_roots is not None else trusted_plugin_roots()
-        bundled = [m for m in manifests if m.name in locations and is_under_trusted_root(locations[m.name], roots)]
+        shipped = await asyncio.to_thread(shipped_names_by_root, roots)  # once per admit
+        bundled = [m for m in manifests if m.name in locations and is_shipped_core(locations[m.name], shipped)]
+        log_strays(manifests, bundled, locations, roots)
         if not manifests:
             logger.warning(
                 "Plugin gate: discovery found no plugins (directory missing or unmounted?); no baseline written"
