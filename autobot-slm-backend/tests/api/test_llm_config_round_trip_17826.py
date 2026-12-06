@@ -400,6 +400,39 @@ def test_a_rename_that_leaves_the_new_name_keyless_is_refused_and_nothing_is_del
     assert sorted(db.stored()) == ["gone", "openai"] and db.commits == 0
 
 
+def test_an_unrelated_keyless_provider_alongside_a_removal_is_refused_with_the_plain_text(client_for, slm):
+    """No provider type exists to narrow on, so the guard stays and says what to do."""
+    _seed(slm, _REF_NAME, _GONE_REF)
+    db = _two_providers_db()
+
+    put = _put_providers(client_for(db), [{"name": "openai"}, {"name": "ollama-local", "enabled": True}])
+
+    detail = put.json()["detail"]
+    assert put.status_code == 409 and "save the removal first" in detail and "enter the key again" in detail
+    assert slm.names() == sorted([_REF_NAME, _GONE_REF]) and db.commits == 0
+
+
+def test_a_failed_vault_delete_for_the_second_dropped_provider_calls_no_backend_delete(
+    client_for, slm, vault, monkeypatch
+):
+    uvc = sys.modules["user_management.services.vault_client"]
+    backend = AsyncMock(return_value=True)
+    monkeypatch.setattr(uvc, "delete_backend_copy", backend, raising=False)
+    fail = slm.module.SlmVaultError("down")
+    monkeypatch.setattr(slm.module, "delete_secret", AsyncMock(side_effect=[True, fail]))
+    stored = [{"name": "openai", "enabled": True}]
+    for name in ("one", "two"):
+        ref = f"llm:provider:{name}:api_key"  # pragma: allowlist secret
+        stored.append({"name": name, "api_key_ref": ref, "api_key_vault_id": str(uuid.uuid4())})
+    db = _Db({"llm_providers": json.dumps(stored)})
+
+    put = _put_providers(client_for(db), [{"name": "openai", "enabled": True}])
+
+    assert put.status_code == 503, put.text
+    backend.assert_not_called()
+    assert (db.rollbacks, db.commits) == (1, 0)
+
+
 def test_a_rename_with_the_key_re_entered_replaces_the_old_key(client_for, slm):
     _seed(slm, _REF_NAME, _GONE_REF)
     db = _two_providers_db()

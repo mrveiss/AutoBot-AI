@@ -131,6 +131,63 @@ def has_stored_key(provider_dict: dict[str, Any]) -> bool:
     return any(provider_dict.get(field) for field in _SECRET_REF_FIELDS)
 
 
+def _valid_ref(provider_dict: dict[str, Any]) -> str | None:
+    """The entry's ``api_key_ref`` when it is a well-formed SLM vault reference, else None."""
+    ref = provider_dict.get(_REF_KEY)
+    return ref if isinstance(ref, str) and ref.startswith(_REF_PREFIX) else None
+
+
+async def delete_provider_vault_row(
+    provider_name: str,
+    provider_dict: dict[str, Any],
+    *,
+    actor: str | None = None,
+    db: AsyncSession | None = None,
+) -> bool:
+    """Phase 1 of a key delete: the SLM vault entry named by the entry's ``api_key_ref`` (audited).
+
+    Never resolved from the provider's name. With *db* (the request's session) the delete commits or rolls
+    back with the caller's save. A delete needs no key: it works even when the root key is unusable.
+    Returns whether a vault entry was removed.
+    """
+    from services import slm_vault
+
+    ref = _valid_ref(provider_dict)
+    removed = bool(ref) and await slm_vault.delete_secret(db, ref, actor=actor or slm_vault.SERVICE_ACTOR)
+    if removed:
+        logger.info("slm-vault: deleted LLM api_key for provider=%s", provider_name)
+    return removed
+
+
+async def delete_provider_legacy_copy(
+    provider_name: str,
+    provider_dict: dict[str, Any],
+    *,
+    vault_row_removed: bool,
+    actor: str | None = None,
+) -> None:
+    """Phase 2 of a key delete: the earlier main-backend copy and the inline value and references.
+
+    *provider_dict* is edited in place so the caller persists it without them. The main-backend delete is an
+    external call a rollback cannot undo, so a caller deleting several providers runs every phase 1 first and
+    this only after all of them succeeded. Residual window: if the commit then fails, the stored entry keeps
+    its ref and the retry is idempotent, since a 404 counts as removed. Leaving a copy would let the key
+    resurrect through the fallback read (#10337).
+    """
+    from services import slm_vault
+    from user_management.services.vault_client import delete_backend_copy, is_configured
+
+    legacy_removed = bool(provider_dict.get(_SENSITIVE_FIELD))
+    vault_id_str = provider_dict.get(_VAULT_ID_KEY)
+    if vault_id_str and is_configured():
+        legacy_removed = await delete_backend_copy(uuid.UUID(vault_id_str)) or legacy_removed
+    if legacy_removed and not vault_row_removed:  # only an earlier copy went: the vault wrote no entry
+        who = actor or slm_vault.SERVICE_ACTOR
+        await slm_vault.record_legacy_delete(_valid_ref(provider_dict) or _vault_name(provider_name), who)
+    for field in _SECRET_REF_FIELDS:
+        provider_dict.pop(field, None)
+
+
 async def delete_provider_api_key(
     provider_name: str,
     provider_dict: dict[str, Any],
@@ -140,30 +197,12 @@ async def delete_provider_api_key(
 ) -> None:
     """Delete every copy of a provider's api_key because an admin asked: same rule as an SSO delete.
 
-    Exactly what the stored entry references and nothing else: the SLM vault entry named by its
-    ``api_key_ref`` (audited), the earlier main-backend copy named by ``api_key_vault_id``, and the inline value
-    and references in *provider_dict*, which is edited in place so the caller persists it without them. Never
-    resolved from the provider's name, so another row that shares it is never touched. Leaving a copy would let
-    the key resurrect through the fallback read (#10337). With *db* (the request's session) the vault delete
-    commits or rolls back with the caller's save.
+    Exactly what the stored entry references and nothing else: the vault entry (``delete_provider_vault_row``)
+    then the earlier copy and inline value (``delete_provider_legacy_copy``). Never resolved from the
+    provider's name, so another row that shares it is never touched.
     """
-    from services import slm_vault
-    from user_management.services.vault_client import delete_backend_copy, is_configured
-
-    who = actor or slm_vault.SERVICE_ACTOR
-    ref = provider_dict.get(_REF_KEY)
-    ref = ref if isinstance(ref, str) and ref.startswith(_REF_PREFIX) else None
-    removed = bool(ref) and await slm_vault.delete_secret(db, ref, actor=who)
-    if removed:  # a delete needs no key: it must remove the entry even when the root key is unusable
-        logger.info("slm-vault: deleted LLM api_key for provider=%s", provider_name)
-    legacy_removed = bool(provider_dict.get(_SENSITIVE_FIELD))
-    vault_id_str = provider_dict.get(_VAULT_ID_KEY)
-    if vault_id_str and is_configured():
-        legacy_removed = await delete_backend_copy(uuid.UUID(vault_id_str)) or legacy_removed
-    if legacy_removed and not removed:  # only an earlier copy went: the vault wrote no entry, so write this one
-        await slm_vault.record_legacy_delete(ref or _vault_name(provider_name), who)
-    for field in _SECRET_REF_FIELDS:
-        provider_dict.pop(field, None)
+    removed = await delete_provider_vault_row(provider_name, provider_dict, actor=actor, db=db)
+    await delete_provider_legacy_copy(provider_name, provider_dict, vault_row_removed=removed, actor=actor)
 
 
 # ---------------------------------------------------------------------------
