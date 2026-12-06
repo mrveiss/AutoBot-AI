@@ -580,18 +580,27 @@ reach_floor_inputs_changed() {
   local -a pys=()
   mapfile -t pys < <(printf '%s\n' "$1" | grep -E '\.py$' || true)
   [ "${#pys[@]}" -gt 0 ] || return 1
-  git grep -lq 'declare(' "$local_sha" -- "${pys[@]}" 2>/dev/null
+  # :(literal): a path is a path, never a glob -- `[`, `*` and `?` in a name must match only that file.
+  git grep -lq 'declare(' "$local_sha" -- "${pys[@]/#/:(literal)}" 2>/dev/null
+}
+# #17641: the opt-in guard leg and the reach-floor leg share ONE MAX_BUDGET, not one each (worst case 2x).
+# Arg: <clock at gate start>. The default path (no guard leg) has used nothing, so it gets the full budget.
+reach_floor_budget() {
+  local left=$((MAX_BUDGET - ($(machine_slot_clock) - $1)))
+  [ "$left" -ge 60 ] || left=60  # a floor, so a slow first leg cannot starve the pins into an instant timeout
+  [ "$left" -le "$MAX_BUDGET" ] || left=$MAX_BUDGET
+  printf '%s' "$left"
 }
 run_reach_floor_check() {
-  local base_ref="${1:-origin/main}" out rc=0
+  local base_ref="${1:-origin/main}" out rc=0 budget="${3:-$MAX_BUDGET}"
   if ! reach_floor_inputs_changed "$2"; then
     ok "reach floors: skipped -- no changed .py file declares a floor (declare()), so no pin can have moved (#21329)"
     return
   fi
-  stage_budget "$MAX_BUDGET"
-  out=$(cd "$REPO_ROOT" && exec 9>&- && timeout -k 10 "$MAX_BUDGET" "$PYTEST_PYTHON" scripts/repin_reach_floors.py --check --changed-since "$base_ref" --head "$local_sha" --changed-only 2>&1) || rc=$?
+  stage_budget "$budget"
+  out=$(cd "$REPO_ROOT" && exec 9>&- && timeout -k 10 "$budget" "$PYTEST_PYTHON" scripts/repin_reach_floors.py --check --changed-since "$base_ref" --head "$local_sha" --changed-only 2>&1) || rc=$?
   if [ "$rc" = "124" ] || [ "$rc" = "137" ]; then
-    did_not_run "repin_reach_floors.py --check" "$MAX_BUDGET" "$([ "$rc" = "137" ] && echo "timed out or was killed (rc 137)")"
+    did_not_run "repin_reach_floors.py --check" "$budget" "$([ "$rc" = "137" ] && echo "timed out or was killed (rc 137)")"
   elif grep -qE '^(STALE|PIN)' <<<"$out"; then
     fail "reach floors are stale -- run scripts/repin_reach_floors.py and commit:"
     printf '%s\n' "$out" | grep -E '^(STALE|PIN)' | head -20 >&2
@@ -875,7 +884,9 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   # #19312 review: a failed diff used to read as an empty changeset, so nothing ran and the
   # push passed. It blocks instead -- an unknown changeset is not an empty one.
   diff_err=$(mktemp)
-  changed=$(git diff --name-only "$diff_range" 2>"$diff_err") || {
+  # quotepath=false: a non-ASCII name arrives as itself, not as a quoted "\303..." string no path lookup matches.
+  # Newline-separated on purpose: every consumer of $changed reads it line-wise (grep, grep -c, prepush_selection).
+  changed=$(git -c core.quotepath=false diff --name-only "$diff_range" 2>"$diff_err") || {
     fail "git diff --name-only ${diff_range} failed, so the changeset is unknown and nothing was checked (#19312):"
     head -5 "$diff_err" >&2
     rm -f "$diff_err"
@@ -1236,8 +1247,9 @@ while read -r local_ref local_sha remote_ref remote_sha; do
       stage_begin "fast guards" "$fast_key"
       ( EXIT_CODE=0; STAGE_CLEAN=1
         ! stage_cached "fast guards" "$fast_key" || exit 0  # the same tree passed while this one queued
+        gate_start=$(machine_slot_clock)  # #17641: one shared MAX_BUDGET across the guard leg and the floor leg
         [ "$guards_here" != "1" ] || run_fast_guards
-        run_reach_floor_check "${base:-origin/main}" "$changed"; stage_exit ) </dev/null >"$STAGE_LOG" 2>&1 &
+        run_reach_floor_check "${base:-origin/main}" "$changed" "$(reach_floor_budget "$gate_start")"; stage_exit ) </dev/null >"$STAGE_LOG" 2>&1 &
       stage_track $!
     fi
     stage_wait_all

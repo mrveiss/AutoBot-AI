@@ -362,32 +362,43 @@ def _guards(
 
 
 def _floors(
-    tmp_path: Path, *, repin: str = "print('OK')", source: str = "declare(x)\n"
+    tmp_path: Path,
+    *,
+    repin: str = "print('OK')",
+    source: str = "declare(x)\n",
+    name: str = "g_guard.py",
+    decoy: str = "",
+    changed_only: str = "",
+    budget_arg: str = "",
 ) -> tuple[subprocess.CompletedProcess[str], str]:
     """The hook's own run_reach_floor_check over a push that adds one .py file holding *source*.
 
-    The stub script is `repin`; `timeout` answers 124 for one that says TimeoutError. Returns the run and the argv
-    the stub received ("" when it never ran).
+    The stub script is `repin`; `timeout` answers 124 for one that says TimeoutError and records the budget it was
+    given in budget.txt. *decoy* is a second file that declares a floor and is in the commit but not in the
+    changed list *changed_only* (when set); *budget_arg* is the third argument of the check. Returns the run and
+    the argv the stub received ("" when it never ran).
     """
     repo, base, _ = _gate_repo(tmp_path)
-    (repo / "g_guard.py").write_text(source, encoding="utf-8")
+    (repo / name).write_text(source, encoding="utf-8")
+    if decoy:
+        (repo / decoy).write_text("declare(y)\n", encoding="utf-8")
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "guard")
     head = git(repo, "rev-parse", "HEAD").stdout.strip()
-    changed = git(repo, "diff", "--name-only", f"{base}..{head}").stdout
+    changed = changed_only or git(repo, "diff", "--name-only", f"{base}..{head}").stdout
     stub = "import sys; open('argv.txt', 'w').write(' '.join(sys.argv[1:]))\n" + repin + "\n"
     (repo / "scripts" / "repin_reach_floors.py").write_text(stub, encoding="utf-8")
     script = "\n".join(
         [
             _STUBS,
             f"REPO_ROOT={repo}; PYTEST_PYTHON={sys.executable}; MAX_BUDGET=60; local_sha={head}",
-            'timeout() { shift 3; if grep -q TimeoutError scripts/repin_reach_floors.py; then return 124; fi; "$@"; }',
+            'timeout() { echo "$3" > budget.txt; shift 3; if grep -q TimeoutError scripts/repin_reach_floors.py; then return 124; fi; "$@"; }',
             _fn("did_not_run"),
             _fn("could_not_run"),
             _fn("stage_budget"),
             _fn("reach_floor_inputs_changed"),
             _fn("run_reach_floor_check"),
-            f'run_reach_floor_check {base} "{changed}"',
+            f'run_reach_floor_check {base} "{changed}" {budget_arg}',
             'echo "exit=$EXIT_CODE clean=$STAGE_CLEAN"',
         ]
     )
@@ -533,6 +544,51 @@ class TestFastGate:
         done, argv = _floors(tmp_path)
         assert "exit=0" in done.stdout, done.stderr
         assert re.fullmatch(r"--check --changed-since [0-9a-f]{40} --head [0-9a-f]{40} --changed-only", argv), argv
+
+    def test_a_path_with_glob_characters_is_matched_literally(self, tmp_path: Path) -> None:
+        """A changed `g[1].py` must not match the unchanged, floor-declaring `g1.py` as a glob pathspec would."""
+        done, argv = _floors(
+            tmp_path,
+            repin="print('STALE x')",
+            source="X = 1\n",
+            name="g[1].py",
+            decoy="g1.py",
+            changed_only="g[1].py\n",
+        )
+        assert argv == "", "the check ran: g[1].py was read as a glob and matched g1.py"
+        assert "exit=0" in done.stdout and "reach floors: skipped" in done.stderr, done.stderr
+
+    def test_a_literal_path_that_declares_a_floor_still_runs_the_check(self, tmp_path: Path) -> None:
+        done, argv = _floors(tmp_path, name="g[1].py")
+        assert argv.startswith("--check"), done.stderr
+
+    def test_the_floor_check_gets_the_full_budget_by_default(self, tmp_path: Path) -> None:
+        done, _ = _floors(tmp_path)
+        assert (tmp_path / "repo" / "budget.txt").read_text(encoding="utf-8").strip() == "60", done.stderr
+
+    def test_the_opt_in_path_gives_the_floor_check_the_remaining_budget(self, tmp_path: Path) -> None:
+        """#17641: the guard leg and the floor leg share one MAX_BUDGET; the caller passes what is left."""
+        done, _ = _floors(tmp_path, budget_arg="75")
+        assert (tmp_path / "repo" / "budget.txt").read_text(encoding="utf-8").strip() == "75", done.stderr
+
+    def test_the_remaining_budget_is_max_less_elapsed_with_a_floor_of_60s(self, tmp_path: Path) -> None:
+        def left(max_budget: int, start: int, now: int) -> str:
+            uptime = tmp_path / f"uptime_{max_budget}_{start}_{now}"
+            uptime.write_text(f"{now}.50 1.00\n", encoding="utf-8")
+            script = "\n".join(
+                [
+                    _fn("machine_slot_clock"),
+                    _fn("reach_floor_budget"),
+                    f"MAX_BUDGET={max_budget}",
+                    f"reach_floor_budget {start}",
+                ]
+            )
+            env = {**isolated_git_env(), "AUTOBOT_MACHINE_SLOT_UPTIME": str(uptime)}
+            return subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False, env=env).stdout
+
+        assert left(600, 1000, 1000) == "600"  # default path: nothing used
+        assert left(600, 1000, 1200) == "400"  # guard leg took 200 s
+        assert left(600, 1000, 1590) == "60"  # a slow first leg cannot starve the pins below the floor
 
     def test_a_push_changing_no_floor_declaring_file_skips_the_floor_check(self, tmp_path: Path) -> None:
         done, argv = _floors(tmp_path, repin="print('STALE x')", source="X = 1\n")
