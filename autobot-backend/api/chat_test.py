@@ -129,3 +129,110 @@ async def test_overflow_model_is_requested_then_answering_then_configured_never_
         await chat._apply_context_overflow(AsyncMock(), "s1", requested, response, [])
 
     assert handle.await_args.kwargs["model_name"] == expected
+
+
+# ---------------------------------------------------------------------------
+# Stored reply metadata: model and token usage on /chat and /chat/stream (#22123)
+# ---------------------------------------------------------------------------
+
+
+def _llm_reply(usage: dict):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(content="the answer", error=None, model="llama-test", usage=usage)
+
+
+async def _stored_metadata_via(entry, usage: dict) -> dict:
+    """Run *entry* (``/chat`` or ``/chat/stream`` machinery) and return the metadata the reply was stored with."""
+    manager = AsyncMock()
+    llm = AsyncMock()
+    llm.chat = AsyncMock(return_value=_llm_reply(usage))
+    del llm.stream_response  # LLMService has none: /chat/stream falls back to process_chat_message
+    message = ChatMessage(content="hi", session_id="s1")
+    stored = []
+
+    async def _capture(ai_response, *_args):
+        stored.append(ai_response)
+        return "msg-1"
+
+    with (
+        patch("api.chat._validate_session_id"),
+        patch("api.chat._validate_and_pin_provider"),
+        patch("api.chat._store_and_log_user_message", new=AsyncMock()),
+        patch("api.chat._get_chat_context", new=AsyncMock(return_value=[])),
+        patch("api.chat._build_llm_context", return_value=[]),
+        patch("api.chat._resolve_chat_reasoning_effort", new=AsyncMock(return_value="auto")),
+        patch("api.chat._store_and_log_ai_response", new=_capture),
+        patch("api.chat.retrieve_citations", new=AsyncMock(return_value=[])),
+        patch(
+            "api.chat.handle_message_completion",
+            new=AsyncMock(return_value={"summary_created": False, "warning_triggered": False}),
+        ),
+    ):
+        await entry(message, manager, llm)
+    return stored[0]["metadata"]
+
+
+async def _via_chat(message, manager, llm):
+    await process_chat_message(message, manager, llm, AsyncMock(), AsyncMock(), {}, "req-1")
+
+
+async def _via_chat_stream(message, manager, llm):
+    stream = await chat.stream_chat_response(message, manager, llm, "req-1")
+    async for _ in stream.body_iterator:
+        pass
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entry", [_via_chat, _via_chat_stream], ids=["chat", "chat_stream"])
+async def test_stored_reply_carries_model_and_usage_on_every_route(entry):
+    usage = {"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10}
+    metadata = await _stored_metadata_via(entry, usage)
+    assert metadata["model"] == "llama-test"
+    assert metadata["message_type"] == "llm_response"
+    assert metadata["usage"] == usage
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entry", [_via_chat, _via_chat_stream], ids=["chat", "chat_stream"])
+async def test_stored_reply_has_no_usage_key_when_the_provider_reports_none(entry):
+    metadata = await _stored_metadata_via(entry, {})
+    assert metadata["model"] == "llama-test"
+    assert "usage" not in metadata
+    assert "usage" not in await _stored_metadata_via(entry, None)
+
+
+# ---------------------------------------------------------------------------
+# AI-stack route stores model and usage too (#22123)
+# ---------------------------------------------------------------------------
+
+
+async def _ai_stack_reply(ai_stack_response: dict) -> dict:
+    client = AsyncMock()
+    client.chat_message = AsyncMock(return_value=ai_stack_response)
+    message = ChatMessage(content="hi", session_id="s1")
+    with (
+        patch("api.chat.get_ai_stack_client", new=AsyncMock(return_value=client)),
+        patch("api.chat._get_ai_stack_message_limit", return_value=10),
+    ):
+        return await chat._generate_ai_stack_chat_response(message, [], None, AsyncMock(), None)
+
+
+@pytest.mark.asyncio
+async def test_ai_stack_reply_keeps_source_and_stores_reported_model_and_usage():
+    usage = {"prompt_tokens": 4, "completion_tokens": 2, "total_tokens": 6}
+    reply = await _ai_stack_reply({"response": "ok", "agent": "chat", "model": "stack-model", "usage": usage})
+    metadata = reply["metadata"]
+    assert metadata["source"] == "ai_stack"
+    assert metadata["model"] == "stack-model"
+    assert metadata["message_type"] == "llm_response"
+    assert metadata["usage"] == usage
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reported", [{}, {"usage": None}, {"usage": {}}], ids=["absent", "none", "empty"])
+async def test_ai_stack_reply_has_no_usage_key_when_none_is_reported(reported):
+    metadata = (await _ai_stack_reply({"response": "ok", **reported}))["metadata"]
+    assert metadata["source"] == "ai_stack"
+    assert metadata["model"] == "unknown"
+    assert "usage" not in metadata
