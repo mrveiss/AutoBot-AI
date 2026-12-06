@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 from deep_translator import GoogleTranslator
-from prune_locale_english_copies import prune, render
+from prune_locale_english_copies import prune_english_copies, render
 
 LOCALES_DIR = Path(__file__).resolve().parent.parent / "autobot-frontend" / "src" / "i18n" / "locales"
 EN_FILE = LOCALES_DIR / "en.json"
@@ -154,7 +154,7 @@ def translate_locale(lang_code, lang_name, en_data):
             parent[key] = restored
 
     # A string the translator left unchanged falls back to English at runtime; do not store a copy (#22746).
-    data, _ = prune(data, en_data)
+    data, _ = prune_english_copies(data, en_data)
     output_file.write_text(render(data), encoding="utf-8")
 
     print(f"  Done! Wrote {output_file}", flush=True)  # noqa: print

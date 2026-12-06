@@ -15,7 +15,7 @@ untranslated, so pruning loses no information.
     python3 scripts/prune_locale_english_copies.py --check    # exit 1 if any file would change
 
 Idempotent, stdlib only. This is the ONE definition of "English copy":
-``repo_tests/locale_english_copies_22746_test.py`` calls ``prune`` too.
+``repo_tests/locale_english_copies_22746_test.py`` calls ``prune_english_copies`` too.
 The top-level ``_meta`` block is file metadata, not a message, and is kept.
 """
 
@@ -45,7 +45,7 @@ def _is_copy(present: bool, value: Any, en_value: Any) -> bool:
     return present and not isinstance(value, dict) and _same(value, en_value)
 
 
-def prune(locale: dict, english: dict, top: bool = True) -> tuple[dict, int]:
+def prune_english_copies(locale: dict, english: dict, top: bool = True) -> tuple[dict, int]:
     """Return *locale* without the leaves equal to English at the same path, and the count dropped."""
     out: dict[str, Any] = {}
     removed = 0
@@ -54,7 +54,7 @@ def prune(locale: dict, english: dict, top: bool = True) -> tuple[dict, int]:
         if top and key in KEEP_KEYS:
             out[key] = value
         elif isinstance(value, dict) and isinstance(en_value, dict):
-            child, dropped = prune(value, en_value, top=False)
+            child, dropped = prune_english_copies(value, en_value, top=False)
             removed += dropped
             if child:
                 out[key] = child
@@ -76,13 +76,13 @@ def english_copy_counts(locales: Path = LOCALES) -> dict[str, int]:
     counts: dict[str, int] = {}
     for path in sorted(locales.glob("*.json")):
         if path.stem != "en":
-            counts[path.stem] = prune(json.loads(path.read_text(encoding="utf-8")), english)[1]
+            counts[path.stem] = prune_english_copies(json.loads(path.read_text(encoding="utf-8")), english)[1]
     return counts
 
 
 def _process(path: Path, english: dict, check: bool) -> tuple[int, bool]:
     before = path.read_text(encoding="utf-8")
-    pruned, removed = prune(json.loads(before), english)
+    pruned, removed = prune_english_copies(json.loads(before), english)
     after = render(pruned)
     if after != before and not check:
         path.write_text(after, encoding="utf-8")

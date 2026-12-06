@@ -6,7 +6,7 @@
 
 ``fallbackLocale`` is ``en`` (``autobot-frontend/src/i18n/index.ts``), so an
 identical value renders what a missing key renders, and costs bytes and merge
-conflicts. The detector is ``scripts/prune_locale_english_copies.prune`` -- the
+conflicts. The detector is ``scripts/prune_locale_english_copies.prune_english_copies`` -- the
 same function the pruning script runs -- so the guard and the fix cannot
 disagree. Regenerate with ``python3 scripts/prune_locale_english_copies.py``.
 
@@ -23,7 +23,7 @@ from pathlib import Path
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
-from scripts.prune_locale_english_copies import english_copy_counts, prune
+from scripts.prune_locale_english_copies import english_copy_counts, prune_english_copies
 
 # What this guard reads, declared for scoping (#22586): only the frontend trees.
 SUBJECTS = ("frontend",)
@@ -84,20 +84,21 @@ def test_the_absent_key_detector_rejects_an_extra_leaf_and_accepts_a_subset() ->
 def test_the_detector_flags_a_synthetic_copy_and_keeps_a_translation() -> None:
     english = {"a": {"b": "Save changes", "c": "Cancel"}, "n": 1, "_meta": {"dir": "ltr"}}
     locale = {"a": {"b": "Save changes", "c": "Abbrechen"}, "n": True, "_meta": {"dir": "ltr"}}
-    pruned, removed = prune(locale, english)
+    pruned, removed = prune_english_copies(locale, english)
     assert removed == 1
     assert pruned == {"a": {"c": "Abbrechen"}, "n": True, "_meta": {"dir": "ltr"}}
-    assert prune(pruned, english)[1] == 0, "pruning must be idempotent"
+    assert prune_english_copies(pruned, english)[1] == 0, "pruning must be idempotent"
 
 
 def test_an_emptied_object_is_dropped_and_a_shape_mismatch_kept() -> None:
     english = {"g": {"x": "Same"}, "s": "text"}
-    assert prune({"g": {"x": "Same"}, "s": "text"}, english) == ({}, 2)
-    assert prune({"g": "flat", "s": {"k": "v"}}, english)[1] == 0
+    assert prune_english_copies({"g": {"x": "Same"}, "s": "text"}, english) == ({}, 2)
+    assert prune_english_copies({"g": "flat", "s": {"k": "v"}}, english)[1] == 0
 
 
 def test_an_array_is_a_copy_only_when_every_element_matches_in_type() -> None:
     english = {"items": [1, "a"], "flags": [True]}
-    assert prune({"items": [1, "a"]}, english) == ({}, 1), "an identical array is pruned"
-    assert prune({"flags": [1]}, english) == ({"flags": [1]}, 0), "[1] is not [True]"
-    assert prune({"items": [1, "b"]}, english)[1] == 0 and prune({"items": [1]}, english)[1] == 0
+    assert prune_english_copies({"items": [1, "a"]}, english) == ({}, 1), "an identical array is pruned"
+    assert prune_english_copies({"flags": [1]}, english) == ({"flags": [1]}, 0), "[1] is not [True]"
+    assert prune_english_copies({"items": [1, "b"]}, english)[1] == 0
+    assert prune_english_copies({"items": [1]}, english)[1] == 0

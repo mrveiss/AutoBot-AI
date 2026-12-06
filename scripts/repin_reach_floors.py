@@ -283,7 +283,6 @@ def _unpin(reach) -> str | None:
     new, status = unpin_source(source, reach.name, keep_constant=_imported_elsewhere(path, source, reach.name))
     where = path.relative_to(_ROOT)
     if not status.startswith("unpinned"):
-        # Not a failure: the floor stays pinned, and is reported (STALE) only if it is also stale.
         return f"NOTE  {reach.name}: {status} ({where})"
     line = _floor_node(source, reach.name).lineno
     path.write_text(new, encoding="utf-8")
