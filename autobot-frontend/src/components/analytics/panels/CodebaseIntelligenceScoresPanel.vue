@@ -540,7 +540,6 @@ import type {
   CodeHealthScore,
   QualityScore,
   CodeSuggestion,
-  CodeAnalysisResult,
 } from './codebaseIntelligenceScoresTypes'
 
 const props = defineProps<{
@@ -563,7 +562,6 @@ const props = defineProps<{
   healthScore: CodeHealthScore | null
   qualityScore: QualityScore | null
   suggestions: CodeSuggestion[]
-  analysisHistory: CodeAnalysisResult[]
 }>()
 
 const emit = defineEmits<{
@@ -576,7 +574,6 @@ const emit = defineEmits<{
   'load-redis-optimizations': []
   'load-health-score': []
   'load-quality-score': []
-  'load-analysis-history': []
 }>()
 
 const showSecurityDetails = ref(false)

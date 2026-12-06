@@ -272,7 +272,6 @@
         :health-score="codeIntelHealthScore"
         :quality-score="codeIntelQualityScore"
         :suggestions="codeIntelSuggestions"
-        :analysis-history="codeIntelAnalysisHistory"
         @refresh-all="() => { loadSecurityScore(); loadPerformanceScore(); loadRedisHealth() }"
         @refresh-security="loadSecurityScore"
         @refresh-performance="loadPerformanceScore"
@@ -282,7 +281,6 @@
         @load-redis-optimizations="loadRedisOptimizations"
         @load-health-score="codeIntelGetHealthScore"
         @load-quality-score="() => codeIntelGetQualityScore()"
-        @load-analysis-history="codeIntelGetAnalysisHistory"
       />
 
             <!-- Issue #538: Environment Analysis Section (#1469: extracted to CodebaseEnvironmentPanel) -->
@@ -627,11 +625,9 @@ const {
   codeIntelTotalFindings,
   codeIntelHealthScore,
   codeIntelQualityScore,
-  codeIntelAnalysisHistory,
   codeIntelSuggestions,
   codeIntelGetHealthScore,
   codeIntelGetQualityScore,
-  codeIntelGetAnalysisHistory,
   runCodeIntelligenceAnalysis,
   handleFileScan,
   codeHealthScore,
