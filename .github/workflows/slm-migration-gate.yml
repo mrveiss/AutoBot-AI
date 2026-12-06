@@ -181,6 +181,10 @@ jobs:
         # include autobot-slm-backend, so it cannot tell the two apart.
         env:
           DATABASE_URL: postgresql://slmtest:slmtest@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/slm
+          # models/database.py imports autobot_shared.ssot_ssh (#22391); the
+          # package lives at the repo root, above working-directory (same
+          # reason and same setting as the steps below).
+          PYTHONPATH: ${{ github.workspace }}
         working-directory: autobot-slm-backend
         run: |
           python3 - <<'PY'
