@@ -33,6 +33,7 @@ import importlib.util
 import json
 import sys
 import types
+import uuid
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -317,3 +318,95 @@ def test_a_vault_outage_is_a_503_not_a_bare_500(client_for, slm):
 
     assert put.status_code == 503, put.text
     assert "audit store down" not in put.text
+
+
+# ---------------------------------------------------------------------------
+# Removing or renaming a provider (#17858)
+# ---------------------------------------------------------------------------
+
+_GONE_REF = "llm:provider:old-gone:api_key"  # pragma: allowlist secret -- what the removed entry references
+_BY_NAME = "llm:provider:gone:api_key"  # pragma: allowlist secret -- a row that only shares the name
+
+
+def _seed(slm, *names: str) -> None:
+    for name in names:
+        value = f"sk-{name}"  # pragma: allowlist secret
+        kind = "llm-api-key"  # pragma: allowlist secret
+        asyncio.run(slm.module.set_secret(None, name, value, secret_type=kind, actor="seed"))
+
+
+def _two_providers_db() -> _Db:
+    stored = [
+        {"name": "openai", "enabled": True, "api_key_ref": _REF_NAME},
+        {"name": "gone", "enabled": True, "api_key_ref": _GONE_REF},
+    ]
+    return _Db({"llm_providers": json.dumps(stored)})
+
+
+def _put_providers(client: TestClient, providers: list[dict]):
+    body = client.get(_PATH).json()["config"]
+    body["providers"] = providers
+    return client.put(_PATH, json=body)
+
+
+def test_removing_a_provider_deletes_exactly_the_key_its_entry_references(client_for, slm):
+    _seed(slm, _REF_NAME, _GONE_REF, _BY_NAME)
+    db = _two_providers_db()
+
+    put = _put_providers(client_for(db), [{"name": "openai", "enabled": True}])
+
+    assert put.status_code == 200, put.text
+    assert slm.names() == sorted([_REF_NAME, _BY_NAME]), "only the referenced entry goes; a same-named row stays"
+    assert list(db.stored()) == ["openai"] and db.stored()["openai"]["api_key_ref"] == _REF_NAME
+    assert [(e["resource"], e["operation"]) for e in slm.audit][-1] == (_GONE_REF, "delete")
+    assert "sk-" not in repr(slm.audit[-1])
+
+
+def test_a_failed_key_delete_is_a_503_and_the_save_does_not_commit(client_for, slm, monkeypatch):
+    _seed(slm, _REF_NAME, _GONE_REF)
+    monkeypatch.setattr(slm.module, "delete_secret", AsyncMock(side_effect=slm.module.SlmVaultError("down")))
+    db = _two_providers_db()
+
+    put = _put_providers(client_for(db), [{"name": "openai", "enabled": True}])
+
+    assert put.status_code == 503, put.text
+    assert (db.rollbacks, db.commits) == (1, 0)
+    assert sorted(db.stored()) == ["gone", "openai"], "the stored list still holds the provider"
+    assert slm.names() == sorted([_REF_NAME, _GONE_REF])
+
+
+def test_a_failed_earlier_copy_delete_is_a_503_and_the_save_does_not_commit(client_for, slm, vault, monkeypatch):
+    uvc = sys.modules["user_management.services.vault_client"]
+    monkeypatch.setattr(uvc, "delete_backend_copy", AsyncMock(side_effect=uvc.VaultClientError("down")), raising=False)
+    stored = [{"name": "openai", "enabled": True}, {"name": "gone", "api_key_vault_id": str(uuid.uuid4())}]
+    db = _Db({"llm_providers": json.dumps(stored)})
+
+    put = _put_providers(client_for(db), [{"name": "openai", "enabled": True}])
+
+    assert put.status_code == 503, put.text
+    assert (db.rollbacks, db.commits) == (1, 0)
+
+
+def test_a_rename_that_leaves_the_new_name_keyless_is_refused_and_nothing_is_deleted(client_for, slm):
+    """The request has no stable id or previous name, so remove+add cannot be told from a rename: 409."""
+    _seed(slm, _REF_NAME, _GONE_REF)
+    db = _two_providers_db()
+
+    put = _put_providers(client_for(db), [{"name": "openai"}, {"name": "renamed", "enabled": True}])
+
+    assert put.status_code == 409, put.text
+    assert "enter the key again" in put.json()["detail"]
+    assert slm.names() == sorted([_REF_NAME, _GONE_REF])
+    assert sorted(db.stored()) == ["gone", "openai"] and db.commits == 0
+
+
+def test_a_rename_with_the_key_re_entered_replaces_the_old_key(client_for, slm):
+    _seed(slm, _REF_NAME, _GONE_REF)
+    db = _two_providers_db()
+
+    new = {"name": "renamed", "enabled": True, "api_key": "sk-renamed-0005"}  # pragma: allowlist secret
+    put = _put_providers(client_for(db), [{"name": "openai"}, new])
+
+    assert put.status_code == 200, put.text
+    assert slm.names() == sorted([_REF_NAME, "llm:provider:renamed:api_key"])
+    assert sorted(db.stored()) == ["openai", "renamed"]

@@ -36,6 +36,8 @@ logger = logging.getLogger(__name__)
 _SENSITIVE_FIELD = "api_key"
 _SECRET_TYPE = "llm-api-key"  # nosec B105  # type label, not a hardcoded secret
 _VAULT_ID_KEY = "api_key_vault_id"
+_REF_KEY = "api_key_ref"
+_REF_PREFIX = "llm:provider:"  # every entry this module seals is named under it (see _vault_name)
 
 
 def _vault_name(provider_name: str) -> str:
@@ -124,20 +126,34 @@ async def _legacy_retrieve(provider_name: str, provider_dict: dict[str, Any]) ->
     return _decrypt(raw) if raw else ""
 
 
+def has_stored_key(provider_dict: dict[str, Any]) -> bool:
+    """Whether a stored provider entry holds or references an api_key (any storage shape)."""
+    return any(provider_dict.get(field) for field in _SECRET_REF_FIELDS)
+
+
 async def delete_provider_api_key(
-    provider_name: str, provider_dict: dict[str, Any], *, actor: str | None = None
+    provider_name: str,
+    provider_dict: dict[str, Any],
+    *,
+    actor: str | None = None,
+    db: AsyncSession | None = None,
 ) -> None:
     """Delete every copy of a provider's api_key because an admin asked: same rule as an SSO delete.
 
-    The SLM vault entry (audited), the earlier main-backend copy, and the inline value and references in
-    *provider_dict*, which is edited in place so the caller persists it without them. Leaving any copy would
-    let the key resurrect through the fallback read (#10337).
+    Exactly what the stored entry references and nothing else: the SLM vault entry named by its
+    ``api_key_ref`` (audited), the earlier main-backend copy named by ``api_key_vault_id``, and the inline value
+    and references in *provider_dict*, which is edited in place so the caller persists it without them. Never
+    resolved from the provider's name, so another row that shares it is never touched. Leaving a copy would let
+    the key resurrect through the fallback read (#10337). With *db* (the request's session) the vault delete
+    commits or rolls back with the caller's save.
     """
     from services import slm_vault
     from user_management.services.vault_client import delete_backend_copy, is_configured
 
     who = actor or slm_vault.SERVICE_ACTOR
-    removed = await slm_vault.delete_secret(None, _vault_name(provider_name), actor=who)
+    ref = provider_dict.get(_REF_KEY)
+    ref = ref if isinstance(ref, str) and ref.startswith(_REF_PREFIX) else None
+    removed = bool(ref) and await slm_vault.delete_secret(db, ref, actor=who)
     if removed:  # a delete needs no key: it must remove the entry even when the root key is unusable
         logger.info("slm-vault: deleted LLM api_key for provider=%s", provider_name)
     legacy_removed = bool(provider_dict.get(_SENSITIVE_FIELD))
@@ -145,7 +161,7 @@ async def delete_provider_api_key(
     if vault_id_str and is_configured():
         legacy_removed = await delete_backend_copy(uuid.UUID(vault_id_str)) or legacy_removed
     if legacy_removed and not removed:  # only an earlier copy went: the vault wrote no entry, so write this one
-        await slm_vault.record_legacy_delete(_vault_name(provider_name), who)
+        await slm_vault.record_legacy_delete(ref or _vault_name(provider_name), who)
     for field in _SECRET_REF_FIELDS:
         provider_dict.pop(field, None)
 

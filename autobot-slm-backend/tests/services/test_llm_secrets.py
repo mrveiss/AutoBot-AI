@@ -240,7 +240,7 @@ class TestDeleteProviderApiKey:
     @pytest.mark.asyncio
     async def test_delete_removes_the_slm_vault_entry_and_audits_it(self, slm):
         await _store(slm, _NAME, "sk-gone")
-        await _llm_sec.delete_provider_api_key("openai", {}, actor="admin-2")
+        await _llm_sec.delete_provider_api_key("openai", {"api_key_ref": _NAME}, actor="admin-2")
         assert slm.names() == []
         assert [(e["actor"], e["operation"]) for e in slm.audit] == [("admin-1", "set"), ("admin-2", "delete")]
 
@@ -276,6 +276,22 @@ class TestDeleteProviderApiKey:
         assert [(e["actor"], e["operation"]) for e in slm.audit] == [("admin-1", "set"), ("admin-2", "delete")]
 
     @pytest.mark.asyncio
+    async def test_delete_removes_only_the_entry_the_stored_reference_names_never_one_found_by_name(self, slm):
+        """#17858: a row that merely carries the provider's name is not what the entry references."""
+        other = "llm:provider:renamed:api_key"  # pragma: allowlist secret
+        await _store(slm, _NAME, "sk-same-name")
+        await _store(slm, other, "sk-referenced")
+        await _llm_sec.delete_provider_api_key("openai", {"api_key_ref": other}, actor="admin-2")
+        assert slm.names() == [_NAME]
+        assert [(e["resource"], e["operation"]) for e in slm.audit][-1] == (other, "delete")
+
+    @pytest.mark.asyncio
+    async def test_an_entry_without_a_reference_deletes_no_vault_row(self, slm):
+        await _store(slm, _NAME, "sk-same-name")
+        await _llm_sec.delete_provider_api_key("openai", {"name": "openai"}, actor="admin-2")
+        assert slm.names() == [_NAME]
+
+    @pytest.mark.asyncio
     async def test_no_op_when_not_configured(self, slm, monkeypatch):
         monkeypatch.delenv("AUTOBOT_SECRETS_ROOT_KEY")
         await _llm_sec.delete_provider_api_key("openai", {})
@@ -286,7 +302,7 @@ class TestDeleteProviderApiKey:
         """#22630: a delete needs no key; skipping it would leave the entry to resurrect once the key returns."""
         await _store(slm, _NAME, "sk-gone")
         monkeypatch.delenv("AUTOBOT_SECRETS_ROOT_KEY")
-        await _llm_sec.delete_provider_api_key("openai", {}, actor="admin-2")
+        await _llm_sec.delete_provider_api_key("openai", {"api_key_ref": _NAME}, actor="admin-2")
         assert slm.names() == []
         assert [(e["actor"], e["operation"]) for e in slm.audit] == [("admin-1", "set"), ("admin-2", "delete")]
 
