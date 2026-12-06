@@ -34,6 +34,7 @@ pytestmark = pytest.mark.skipif(not _FAKEREDIS_AVAILABLE, reason="fakeredis not 
 
 import tasks.batch_job_tasks as bjt  # noqa: E402
 from api.schemas_workflows import BatchJob, BatchJobStatus, BatchJobType, BatchSchedule  # noqa: E402
+from services.batch_job_store import get_logs_key  # noqa: E402
 
 
 @pytest.fixture
@@ -92,7 +93,7 @@ def test_run_batch_job_completes_via_noop_hook(fake_redis):
     assert persisted.progress == 100
     assert persisted.result["status"] == "no_op"
 
-    logs = fake_redis.lrange(bjt.get_logs_key("job-1"), 0, -1)
+    logs = fake_redis.lrange(get_logs_key("job-1"), 0, -1)
     assert len(logs) == 2  # started + completed
     assert b"started" in logs[0]
     assert b"completed" in logs[1]
@@ -110,7 +111,7 @@ def test_run_batch_job_marks_failed_on_exception(fake_redis, monkeypatch):
     assert persisted.error_message == "boom"
     assert persisted.completed_at is not None
 
-    logs = fake_redis.lrange(bjt.get_logs_key("job-2"), 0, -1)
+    logs = fake_redis.lrange(get_logs_key("job-2"), 0, -1)
     assert len(logs) == 2  # started + failed
     assert b"failed" in logs[1]
 

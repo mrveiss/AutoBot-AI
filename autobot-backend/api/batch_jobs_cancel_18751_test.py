@@ -373,7 +373,7 @@ def test_deserialize_job_raises_one_error_type_for_any_unreadable_record(raw):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("raw", _UNREADABLE)
 async def test_every_job_route_maps_an_unreadable_owned_record_to_404(monkeypatch, raw):
-    redis = _LogRedis()
+    redis = _DecodingRedis()  # the real client decodes (decode_responses=True): GET returns str
     _seed_job(redis, job_id="job-1", status=BatchJobStatus.running)
     redis.set(_bj._get_job_key("job-1"), raw)
     monkeypatch.setattr(_bj, "get_redis_client", lambda database: redis)
@@ -386,10 +386,14 @@ async def test_every_job_route_maps_an_unreadable_owned_record_to_404(monkeypatc
 
 
 class _DecodingRedis(_LogRedis):
-    """A decode_responses=True client: GET on bad utf-8 raises UnicodeDecodeError inside the client itself."""
+    """A decode_responses=True client: GET and HGET return str, and GET on bad utf-8 raises UnicodeDecodeError."""
 
     def get(self, key):
         raw = super().get(key)
+        return raw.decode("utf-8") if isinstance(raw, bytes) else raw
+
+    def hget(self, key, field):
+        raw = super().hget(key, field)
         return raw.decode("utf-8") if isinstance(raw, bytes) else raw
 
 
@@ -443,7 +447,8 @@ async def test_non_owner_cannot_delete_an_unreadable_record(monkeypatch):
     assert redis.get(_bj._get_job_key("job-1")) == b"\xff\xfe{"
     assert redis.get(_bj._get_logs_key("job-1")) is not None
     assert "job-1" in redis.smembers("batch:jobs:all")
-    assert redis.hget(_bj.ownership.owners_key(_bj.ownership.JOBS), "job-1") == "someone-else"
+    owner = redis.hget(_bj.ownership.owners_key(_bj.ownership.JOBS), "job-1")
+    assert owner == b"someone-else"  # _LogRedis is a raw-bytes client, the only one that can hold bad utf-8
 
 
 @pytest.mark.asyncio

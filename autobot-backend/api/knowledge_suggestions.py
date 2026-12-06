@@ -20,10 +20,9 @@ Endpoints:
 - GET /documents/{document_id}/similar - Documents similar to a stored document (#18751)
 """
 
-import asyncio
-
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from api.knowledge_similar_source import authorize_similar_source
 from api.schemas_knowledge import (
     AutoApplySuggestionsRequest,
     ContextSuggestionsRequest,
@@ -42,7 +41,7 @@ from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from knowledge import get_knowledge_base
-from knowledge.search_filters import authorize_fact_read, caller_reader, filter_for_caller, scoped_reader
+from knowledge.search_filters import caller_reader, filter_for_caller, scoped_reader
 
 logger = get_logger(__name__)
 
@@ -357,33 +356,6 @@ def _is_other_document(result: dict, document_id: str) -> bool:
     return document_id not in own_ids
 
 
-async def _require_store_reachable(redis_client) -> None:
-    """503 unless the knowledge store answers a ping (#18751)."""
-    try:
-        await asyncio.to_thread(redis_client.ping)
-    except Exception:
-        logger.error("Similar documents: knowledge store unreachable", exc_info=True)
-        raise HTTPException(status_code=503, detail="Knowledge base not available")
-
-
-async def _authorize_similar_source(kb, document_id: str, current_user) -> dict:
-    """authorize_fact_read, but 503 instead of 404 when the 404 is really a Redis outage (#18751).
-
-    ``kb.get_fact`` swallows a Redis error and returns None, which reads as "absent"; a 404 is
-    re-checked against the store so an outage is not reported as an unknown document. When the
-    store answers, the read is retried once: the 404 may predate the store's recovery.
-    Refs #22373 (remove the ping and the retry once get_fact raises a typed error).
-    """
-    try:
-        return await authorize_fact_read(kb, document_id, current_user)
-    except HTTPException as exc:
-        redis_client = getattr(kb, "redis_client", None)
-        if exc.status_code != 404 or redis_client is None:
-            raise
-        await _require_store_reachable(redis_client)
-        return await authorize_fact_read(kb, document_id, current_user)
-
-
 @router.get("/documents/{document_id}/similar", response_model=KnowledgeSimilarDocumentsResponse)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -401,7 +373,7 @@ async def get_similar_documents(
     results are filtered to what the caller may read and never include the document itself.
     """
     kb = await get_knowledge_base()
-    fact = await _authorize_similar_source(kb, document_id, current_user)
+    fact = await authorize_similar_source(kb, document_id, current_user)
     hits = await kb.search(query=fact.get("content", ""), top_k=_similar_fetch_size(limit), mode="vector")
     hits = await filter_for_caller(hits, kb, current_user)
     results = [hit for hit in hits if _is_other_document(hit, document_id)][:limit]
