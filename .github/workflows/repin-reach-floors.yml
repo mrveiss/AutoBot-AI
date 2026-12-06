@@ -19,7 +19,7 @@ on:
     branches: [ main ]
   schedule:
     # Daily, off the top of the hour. GitHub dispatches `schedule` from the default branch only.
-    - cron: '17 4 * * *'
+    - cron: '20 4 * * *'
   workflow_dispatch:
 
 permissions:
@@ -85,7 +85,7 @@ jobs:
           set -uo pipefail
           # The script prints "... in <path>:<line>" for every floor it rewrote; no lookup here. An empty
           # list still yields a true, non-empty cell, and nothing in this step can fail the job.
-          lines="$(grep '^PIN' repin.log | sed -n 's/^.* in \([^ |]*:[0-9][0-9]*\)$/\1/p' | paste -sd ';' - | sed 's/;/; /g')" || true
+          lines="$(grep -E '^(UN)?PIN' repin.log | sed -n 's/^.* in \([^ |]*:[0-9][0-9]*\)$/\1/p' | paste -sd ';' - | sed 's/;/; /g')" || true
           echo "lines=${lines:-see repin.log (no PIN line)}" >> "$GITHUB_OUTPUT"
 
       - name: Open or update the re-pin PR
@@ -128,7 +128,7 @@ jobs:
             echo "## What Changed"
             echo
             echo '```'
-            grep '^PIN' repin.log || true
+            grep -E '^(UN)?PIN' repin.log || true
             echo '```'
             echo
             echo "## Verification"

@@ -60,11 +60,7 @@ def rejected_frontend_calls(
     def _matches(path: str, patterns: Iterable[str]) -> bool:
         return any(path.startswith(pattern) for pattern in patterns)
 
-    return {
-        path
-        for path in frontend_paths
-        if _matches(path, service_only_paths) and not _matches(path, exempt_paths)
-    }
+    return {path for path in frontend_paths if _matches(path, service_only_paths) and not _matches(path, exempt_paths)}
 
 
 def test_every_frontend_call_is_exempt_or_absent_from_service_only_paths() -> None:

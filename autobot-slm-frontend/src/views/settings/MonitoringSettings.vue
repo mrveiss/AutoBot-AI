@@ -136,7 +136,7 @@ onMounted(fetchSettings)
       <BaseAlert v-if="success" variant="success" class="mb-4" :message="success" />
 
       <!-- Settings Card -->
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6 mb-6">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6 mb-6">
         <h2 class="text-lg font-semibold mb-6">{{ $t('settings.monitoringSettings.monitoringConfiguration') }}</h2>
         <p class="text-sm text-autobot-text-tertiary mb-6">
           {{ $t('settings.monitoringSettings.configureWherePrometheusAnd') }}
@@ -268,7 +268,7 @@ onMounted(fetchSettings)
       </div>
 
       <!-- Deploy Card -->
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
         <h3 class="font-semibold text-autobot-text-primary mb-2">{{ $t('settings.monitoringSettings.deployMonitoringStack') }}</h3>
         <p class="text-sm text-autobot-text-tertiary mb-4">
           {{ $t('settings.monitoringSettings.useAnsibleToDeploy') }}
