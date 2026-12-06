@@ -102,6 +102,19 @@ async def test_preview_no_collision() -> None:
     assert result["warnings"] == []
 
 
+@pytest.mark.asyncio
+async def test_preview_counts_the_seed_items_a_template_export_imports() -> None:
+    """The preview counts what the import creates: ``select_items`` (#21345)."""
+    svc = _make_svc()
+    tmpl = _template(
+        export_kind="template",
+        seed_work_items=[{"title": "Seed", "is_seed": True}],
+        work_items=[{"title": "Plain"}],
+    )
+    result = await svc.preview_import(tmpl)
+    assert result["will_create"]["work_items"] == 1
+
+
 # ---------------------------------------------------------------------------
 # preview_import — with collisions
 # ---------------------------------------------------------------------------
