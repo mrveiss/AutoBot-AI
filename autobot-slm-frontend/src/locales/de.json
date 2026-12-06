@@ -3727,6 +3727,10 @@
       "sso": "SSO / OIDC",
       "webResearch": "Web-Recherche",
       "themes": "Themes"
+    },
+    "settingConflict": {
+      "message": "Diese Einstellungen wurden von jemand anderem geändert, seit Sie sie geöffnet haben. Laden Sie neu, um die aktuellen Werte zu sehen; Ihre ungespeicherten Änderungen gehen verloren.",
+      "reload": "Einstellungen neu laden"
     }
   },
   "settingsView": {
