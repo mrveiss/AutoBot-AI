@@ -680,8 +680,8 @@ async def view_file(request: Request, path: str):
 
     # Store user data in request state for audit logging
     request.state.user = user_data
-
-    target_file = validate_and_resolve_path(path)
+    root = sandbox_root()  # read once: the data root is resolved per call
+    target_file = validate_and_resolve_path(path, root)
 
     # Issue #358/#718: Use dedicated executor for non-blocking file I/O
     if not await run_in_file_executor(target_file.exists):
@@ -691,7 +691,7 @@ async def view_file(request: Request, path: str):
         raise HTTPException(status_code=400, detail="Path is not a file")
 
     # Issue #358: Get file info in thread to avoid blocking
-    relative_path = str(target_file.relative_to(sandbox_root()))
+    relative_path = str(target_file.relative_to(root))
     file_info = await run_in_file_executor(get_file_info, target_file, relative_path)
 
     # Try to read content for text files
@@ -798,15 +798,15 @@ async def rename_file_or_directory(request: Request, path: str = Form(...), new_
 
     if is_invalid_name(new_name):
         raise HTTPException(status_code=400, detail="Invalid file/directory name")
-
-    source_path = validate_and_resolve_path(path)
+    root = sandbox_root()  # read once: the data root is resolved per call
+    source_path = validate_and_resolve_path(path, root)
     target_path = await _validate_rename_paths(source_path, new_name)
 
     # Issue #358: Perform rename in thread to avoid blocking
     await run_in_file_executor(source_path.rename, target_path)
 
     # Issue #358/#620: Get info for the renamed item in thread
-    relative_path = str(target_path.relative_to(sandbox_root()))
+    relative_path = str(target_path.relative_to(root))
     item_info = await run_in_file_executor(get_file_info, target_path, relative_path)
     is_directory = await run_in_file_executor(target_path.is_dir)
 
@@ -885,8 +885,8 @@ async def preview_file(request: Request, path: str):
         Dict with type, url, and content for preview
     """
     await _check_file_permission(request, "view")
-    target_file = validate_and_resolve_path(path)
-
+    root = sandbox_root()  # read once: the data root is resolved per call
+    target_file = validate_and_resolve_path(path, root)
     # Issue #358/#718: Use dedicated executor for non-blocking file I/O
     if not await run_in_file_executor(target_file.exists):
         raise HTTPException(status_code=404, detail=ERR_FILE_NOT_FOUND)
@@ -895,7 +895,7 @@ async def preview_file(request: Request, path: str):
         raise HTTPException(status_code=400, detail="Path is not a file")
 
     # Issue #358/#620: Get file info in thread to avoid blocking
-    relative_path = str(target_file.relative_to(sandbox_root()))
+    relative_path = str(target_file.relative_to(root))
     file_info = await run_in_file_executor(get_file_info, target_file, relative_path)
 
     file_type = _determine_file_type(file_info.mime_type)
@@ -1001,8 +1001,8 @@ async def create_directory(request: Request, path: str = Form(...), name: str = 
 
     if is_invalid_name(name):
         raise HTTPException(status_code=400, detail="Invalid directory name")
-
-    parent_dir = validate_and_resolve_path(path)
+    root = sandbox_root()  # read once: the data root is resolved per call
+    parent_dir = validate_and_resolve_path(path, root)
     new_dir = parent_dir / name
 
     # Issue #358/#718: Use dedicated executor for non-blocking file I/O
@@ -1012,7 +1012,7 @@ async def create_directory(request: Request, path: str = Form(...), name: str = 
     # Issue #358/#620: mkdir in thread to avoid blocking
     await run_in_file_executor(lambda: new_dir.mkdir(parents=True, exist_ok=False))
 
-    relative_path = str(new_dir.relative_to(sandbox_root()))
+    relative_path = str(new_dir.relative_to(root))
     dir_info = await run_in_file_executor(get_file_info, new_dir, relative_path)
 
     _log_directory_create_audit(request, user_data, relative_path, name, path)

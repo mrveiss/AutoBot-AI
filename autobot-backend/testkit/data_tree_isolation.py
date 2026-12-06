@@ -71,10 +71,10 @@ def snapshot_data_trees(trees=_DATA_TREES, ignore=frozenset()) -> dict[str, tupl
 
 
 def git_status_entries(repo_root: Path = _REPO_ROOT, ignore=frozenset()) -> frozenset[str] | None:
-    """Every line of ``git status --porcelain`` (tracked changes and ``??``); ``None`` if git cannot answer."""
+    """Every ``git status --porcelain -z`` entry, paths unquoted; ``None`` if git cannot answer."""
     try:
         done = subprocess.run(  # nosec B603 B607 -- fixed argv, read-only git status
-            ["git", "status", "--porcelain", "--untracked-files=all"],
+            ["git", "-c", "core.quotepath=off", "status", "--porcelain", "-z", "--untracked-files=all"],
             cwd=repo_root, capture_output=True, text=True, timeout=_GIT_TIMEOUT_S, check=False,
             env=scrubbed_git_env(),
         )  # fmt: skip
@@ -82,7 +82,18 @@ def git_status_entries(repo_root: Path = _REPO_ROOT, ignore=frozenset()) -> froz
         return None
     if done.returncode != 0:
         return None
-    return frozenset(line for line in done.stdout.splitlines() if (repo_root / line[3:]).resolve() not in ignore)
+    return frozenset(e for e in _porcelain_z_entries(done.stdout) if (repo_root / e[3:]).resolve() not in ignore)
+
+
+def _porcelain_z_entries(out: str) -> list[str]:
+    """``XY path`` per NUL-separated porcelain entry; a rename/copy carries its source path in the next field."""
+    fields, entries, i = out.split("\0"), [], 0
+    while i < len(fields):
+        field = fields[i]
+        i += 2 if set(field[:2]) & set("RC") else 1  # skip the rename/copy source path
+        if field:
+            entries.append(field)
+    return entries
 
 
 def capture_state(trees=_DATA_TREES, repo_root: Path = _REPO_ROOT, ignore=frozenset()) -> dict:

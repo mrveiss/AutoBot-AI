@@ -162,6 +162,19 @@ def test_git_status_entries_reports_untracked_and_modified(tmp_path):
     assert dti.git_status_entries(tmp_path) == {" M t.txt", "?? x.txt"}
 
 
+def test_git_status_entries_unquotes_spaces_non_ascii_and_renames(tmp_path):
+    make_repo(tmp_path)
+    (tmp_path / "old.txt").write_text("1", encoding="utf-8")
+    git(tmp_path, "add", "old.txt")
+    git(tmp_path, "commit", "-qm", "i")
+    git(tmp_path, "mv", "old.txt", "new name.txt")
+    (tmp_path / "report dir").mkdir()
+    (tmp_path / "report dir" / "junit \u00e9.xml").write_text("x", encoding="utf-8")
+    assert dti.git_status_entries(tmp_path) == {"R  new name.txt", "?? report dir/junit \u00e9.xml"}
+    ignored = frozenset({(tmp_path / "report dir" / "junit \u00e9.xml").resolve()})
+    assert dti.git_status_entries(tmp_path, ignored) == {"R  new name.txt"}
+
+
 def test_workers_are_not_the_controller():
     assert dti._is_controller(object()) is True
     assert dti._is_controller(SimpleNamespace(workerinput={})) is False

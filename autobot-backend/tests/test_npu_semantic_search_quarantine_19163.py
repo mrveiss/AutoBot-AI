@@ -202,15 +202,22 @@ def _scope_calls(scope: ast.AST, inherited: frozenset = frozenset()) -> list:
     return calls
 
 
+def _shared_self_aliases(tree: ast.AST) -> set:
+    """``self.*`` names bound to KB.search anywhere in the file: instance state is shared by every method."""
+    return {n for n in _kb_search_aliases(list(ast.walk(tree))) if n.startswith("self.")}
+
+
 def _unpinned_kb_search_calls(src: str) -> tuple:
     """(all, unpinned) KB.search uses in ``src``, read from the AST (#21794).
 
     A use is a direct ``knowledge_base.search(...)`` call, a call that takes ``knowledge_base.search``
     as a callable argument by position or keyword (a retry wrapper, #21799), or a call through a
-    local alias of it, resolved within its own function scope (#22798). It is pinned when that call
+    local alias of it, resolved within its own function scope; a ``self.*`` alias is shared by every
+    method, since the attribute outlives the method that set it (#22798). It is pinned when that call
     carries ``hardware_backend="cpu"`` as a keyword, wherever its arguments wrap.
     """
-    calls = _scope_calls(ast.parse(src))
+    tree = ast.parse(src)
+    calls = _scope_calls(tree, frozenset(_shared_self_aliases(tree)))
     return calls, [c for c in calls if not _pins_cpu(c)]
 
 
@@ -271,6 +278,17 @@ def test_an_alias_binds_only_within_its_own_function_scope():
     assert [len(x) for x in _unpinned_kb_search_calls(nested)] == [1, 1]
     chained = "async def a(self, q):\n    fn = knowledge_base.search\n    g = fn\n    await g(q)\n"
     assert [len(x) for x in _unpinned_kb_search_calls(chained)] == [1, 1]
+
+
+def test_a_self_attribute_alias_binds_across_methods():
+    src = (
+        "class C:\n    def __init__(self):\n        self.fn = self.knowledge_base.search\n"
+        "    async def run(self, q):\n        await self.fn(q{})\n"
+    )
+    assert [len(x) for x in _unpinned_kb_search_calls(src.format(""))] == [1, 1]
+    assert [len(x) for x in _unpinned_kb_search_calls(src.format(', hardware_backend="cpu"'))] == [1, 0]
+    local = "class C:\n    def a(self):\n        fn = self.knowledge_base.search\n    def b(self, q):\n        fn(q)\n"
+    assert [len(x) for x in _unpinned_kb_search_calls(local)] == [0, 0]
 
 
 def test_the_detector_follows_unpacking_and_attribute_aliases():
