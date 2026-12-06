@@ -27,6 +27,7 @@ from autobot_shared.ssot_config import get_config as get_ssot_config
 
 # Legacy import for backward compatibility - these now read from SSOT
 from constants.network_constants import NetworkConstants
+from services.config_merge import merge_into_persisted
 from services.config_save_normalize import normalize_logging_for_save
 from services.config_write_lock import CONFIG_WRITE_LOCK, locked_config_write
 from type_defs.common import Metadata
@@ -495,12 +496,10 @@ class ConfigService:
 
     @staticmethod
     @locked_config_write
-    def save_full_config(config_data: Metadata, expected_version: Optional[str] = None) -> Dict[str, str]:
-        """Save complete application configuration to config.yaml and reload.
-
-        ``expected_version`` is the ``If-Match`` token of the config the caller read; a stale one
-        raises ``StaleSettingsVersion`` and writes nothing (#18493).
-        """
+    def save_full_config(
+        config_data: Metadata, expected_version: Optional[str] = None, *, merge: bool = True
+    ) -> Dict[str, str]:
+        """Save the config and reload: merged over the file (#19802), or replacing it if ``merge=False`` (rollback)."""
         try:
             with exclusive_file_lock(config_manager.base_config_file):
                 ConfigService._ensure_current_version(expected_version, ConfigService.get_full_config)
@@ -509,7 +508,7 @@ class ConfigService:
                 ConfigService._keep_persisted_bind_host(filtered_config)
                 if "logging" in filtered_config:  # Issue #594: frontend field names -> config format
                     filtered_config["logging"] = normalize_logging_for_save(filtered_config["logging"])
-                ConfigService._save_config_to_file(filtered_config)
+                ConfigService._save_config_to_file(merge_into_persisted(filtered_config) if merge else filtered_config)
             config_manager.reload()  # pick up the saved file
             ConfigService.clear_cache()
             logger.info("Full configuration saved and reloaded successfully (prompts excluded)")
