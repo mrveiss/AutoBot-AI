@@ -16,6 +16,8 @@ import json
 
 from repo_tests._paths import repo_root
 
+from tools.lint import _parse_cache as parse_cache
+
 _ROOT = repo_root()
 _DECLARATION = "autobot-slm-frontend/scripts/locale-inputs.txt"
 #: Each reads the declaration instead of naming a path.
@@ -54,7 +56,7 @@ def test_every_declared_input_exists_in_the_repo() -> None:
 def _code_text(rel: str, text: str) -> str:
     """*text* without comments and docstrings, so a mention in prose never counts as reading the declaration."""
     if rel.endswith(".py"):
-        tree = ast.parse(text)
+        tree = parse_cache.parse(text)
         docstrings = {
             id(node.body[0].value)
             for node in ast.walk(tree)

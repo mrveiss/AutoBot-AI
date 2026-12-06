@@ -28,7 +28,6 @@ import pytest
 from repo_tests._paths import repo_root
 
 from autobot_shared.api_routing import router_prefixes as routing
-from testkit.module_stubs import StubSet
 
 #: Backend modules serving the paths ``SDK_REQUESTS`` (``sdk_request_shared.py``)
 #: names. Only these are imported, so the oracle costs one small app rather
@@ -191,20 +190,25 @@ def route_request_bodies() -> dict[tuple[str, str], tuple[str, frozenset[str] | 
 _SLM_LOCALES = Path("autobot-slm-frontend") / "src" / "locales"
 
 
-# Every sys.modules change the locale lifter's load makes goes through StubSet and is undone in
-# pytest_unconfigure (#13596).
-_stubs = StubSet()
+# Every sys.modules change the locale lifter's load makes goes through a StubSet and is undone in
+# pytest_unconfigure (#13596). Created lazily: testkit is not importable by a bare-pytest runner.
+_stubs = None
 
 
 def _lift_main():
     """`scripts/lift_locale_translations.py`'s `main`, loaded by path (it is a script, not a package)."""
+    global _stubs
+    from testkit.module_stubs import StubSet
+
+    _stubs = StubSet()
     script = repo_root() / "scripts" / "lift_locale_translations.py"
     return _stubs.real_load("lift_locale_translations", script).main
 
 
 def pytest_unconfigure(config) -> None:  # noqa: ARG001
-    """Undo the lifter module registration."""
-    _stubs.restore()
+    """Undo the lifter module registration, if it was ever made."""
+    if _stubs is not None:
+        _stubs.restore()
 
 
 @pytest.fixture(scope="session", autouse=True)
