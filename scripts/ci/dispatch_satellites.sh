@@ -9,12 +9,16 @@
 # satellite is `PR #<n> @ <head sha>`, which is what the listing matches on.
 #
 # A dispatch answered with a server error (`HTTP 5xx`, e.g. "could not create workflow dispatch event: HTTP 500")
-# is retried up to DISPATCH_MAX_ATTEMPTS times, waiting DISPATCH_RETRY_BACKOFF_SECONDS * attempt between tries; a
-# 4xx or any other failure fails at once (#22803). `gh` exits 1 for every error, so the class is read off its message.
+# is retried up to DISPATCH_MAX_ATTEMPTS times, waiting DISPATCH_RETRY_BACKOFF_SECONDS * attempt between tries
+# (the shared scripts/lib/retry.sh); a 4xx or any other failure fails at once (#22803). `gh` exits 1 for every
+# error, so the class is read off its message.
 #
 # Env: GH_TOKEN, GITHUB_REPOSITORY, GITHUB_REF_NAME, SATELLITES (json array), PR_NUMBER, HEAD_SHA, BASE_SHA,
 #      BASE_REF, HEAD_REF. GITHUB_STEP_SUMMARY is optional.
 set -euo pipefail
+
+# shellcheck source=scripts/lib/retry.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/retry.sh"
 
 # The branch conditions the satellites' old `pull_request` blocks carried (`branches:`), kept here in one place.
 main_only=" co-located-smoke hardened-smoke-test import-hermeticity-sweep train-content-gate "
@@ -73,21 +77,9 @@ DISPATCH_RETRY_BACKOFF_SECONDS="${DISPATCH_RETRY_BACKOFF_SECONDS:-5}"
 
 # One dispatch of satellite $1; retries only an answer that names `HTTP 5xx`, every other failure returns at once.
 dispatch_one() {
-  local key="$1" attempt=1 out
-  while true; do
-    if out=$(gh workflow run "${key}.yml" --repo "${GITHUB_REPOSITORY}" --ref "${GITHUB_REF_NAME}" \
-      -f pr_number="${PR_NUMBER}" -f head_sha="${HEAD_SHA}" -f base_sha="${BASE_SHA}" 2>&1); then
-      [ -z "${out}" ] || echo "${out}"
-      return 0
-    fi
-    echo "${out}" >&2
-    if [ "${attempt}" -ge "${DISPATCH_MAX_ATTEMPTS}" ] || ! grep -Eq 'HTTP 5[0-9]{2}' <<<"${out}"; then
-      return 1
-    fi
-    echo "dispatch ${key}.yml: server error, retry $((attempt + 1)) of ${DISPATCH_MAX_ATTEMPTS}" >&2
-    sleep "$((attempt * DISPATCH_RETRY_BACKOFF_SECONDS))"
-    attempt=$((attempt + 1))
-  done
+  retry_transient "${DISPATCH_MAX_ATTEMPTS}" "${DISPATCH_RETRY_BACKOFF_SECONDS}" 'HTTP 5[0-9]{2}' \
+    gh workflow run "$1.yml" --repo "${GITHUB_REPOSITORY}" --ref "${GITHUB_REF_NAME}" \
+    -f pr_number="${PR_NUMBER}" -f head_sha="${HEAD_SHA}" -f base_sha="${BASE_SHA}"
 }
 
 main() {

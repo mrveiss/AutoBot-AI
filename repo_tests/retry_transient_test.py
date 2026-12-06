@@ -1,0 +1,64 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+"""scripts/lib/retry.sh: retry_transient retries only a failure whose output is transient, within a bound (#22803)."""
+
+from __future__ import annotations
+
+import subprocess
+
+from repo_tests._paths import repo_root
+
+_LIB = repo_root() / "scripts" / "lib" / "retry.sh"
+_TRANSIENT = "HTTP 5[0-9]{2}"
+
+
+def _run(tmp_path, answers: list[tuple[int, str]], attempts: int = 3) -> tuple[subprocess.CompletedProcess, int]:
+    """Run retry_transient over a command whose n-th call exits and prints answers[n] (the last repeats).
+
+    Each answer is (exit code, text); the text goes to stderr, with `out:` lines going to stdout."""
+    lines = [f"{code}|{text}" for code, text in answers]
+    (tmp_path / "answers").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    cmd = tmp_path / "cmd.sh"
+    cmd.write_text(
+        f"""#!/bin/bash
+echo x >> {tmp_path}/calls
+n=$(wc -l < {tmp_path}/calls)
+line=$(sed -n "${{n}}p" {tmp_path}/answers); [ -n "$line" ] || line=$(tail -n 1 {tmp_path}/answers)
+code=${{line%%|*}}; text=${{line#*|}}
+case "$text" in out:*) echo "${{text#out:}}" ;; *) echo "$text" >&2 ;; esac
+exit "$code"
+""",
+        encoding="utf-8",
+    )
+    cmd.chmod(0o755)
+    call = f'retry_transient {attempts} 0 "{_TRANSIENT}" "{cmd}"'
+    script = f'set -euo pipefail; source "{_LIB}"; rc=0; {call} || rc=$?; exit $rc'
+    done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, cwd=tmp_path, check=False)
+    calls = len((tmp_path / "calls").read_text(encoding="utf-8").splitlines())
+    return done, calls
+
+
+def test_a_transient_failure_then_success_is_retried_and_passes(tmp_path) -> None:
+    done, calls = _run(tmp_path, [(1, "HTTP 502"), (0, "out:fine")])
+    assert (done.returncode, calls, done.stdout.strip()) == (0, 2, "fine")
+
+
+def test_a_non_matching_failure_returns_at_once_without_a_retry(tmp_path) -> None:
+    done, calls = _run(tmp_path, [(1, "HTTP 422"), (0, "out:fine")])
+    assert (done.returncode, calls) == (1, 1)
+    assert "HTTP 422" in done.stderr
+
+
+def test_a_persistent_transient_failure_stops_at_the_attempt_bound(tmp_path) -> None:
+    done, calls = _run(tmp_path, [(1, "HTTP 500")], attempts=4)
+    assert (done.returncode, calls) == (1, 4)
+
+
+def test_the_final_exit_code_passes_through(tmp_path) -> None:
+    done, calls = _run(tmp_path, [(7, "HTTP 503")], attempts=2)
+    assert (done.returncode, calls) == (7, 2)
+
+
+def test_a_non_matching_exit_code_passes_through(tmp_path) -> None:
+    done, calls = _run(tmp_path, [(9, "no such thing")], attempts=2)
+    assert (done.returncode, calls) == (9, 1)
