@@ -10,8 +10,9 @@ the cwd-relative ``data/chats`` / ``data/chat_history.json``. CI runs pytest fro
 from ``autobot-backend/``, so the relative default lands in a different tree each time. Two pieces:
 
 * ``isolate_chat_data_paths`` (autouse, per test) sets those config keys to absolute paths under
-  ``tmp_path``, and the single data root (``ssot.path.data_dir``, ``PathConstants.DATA_DIR``) to ``tmp_path/data``
-  so every writer deriving from it is isolated together (#22259). It patches the SOURCES (the SSOT ``misc``
+  ``tmp_path``. The data root itself is isolated by ``repo_tests/data_root_isolation.py``, a root-conftest plugin,
+  because this conftest only covers tests under ``autobot-backend/`` while the guard watches the whole session
+  (#22259). It patches the SOURCES (the SSOT ``misc``
   object and ``ConfigManager.get``) and imports
   them inside the fixture, so it does not depend on which store module a test imported first.
   Relative ``TerminalLogger`` data dirs (``data/chats``, no config key) resolve under ``tmp_path`` too.
@@ -169,25 +170,6 @@ def _isolate_terminal_logger(monkeypatch, root: Path) -> None:
     monkeypatch.setattr(TerminalLogger, "__init__", _init)
 
 
-def _isolate_data_root(monkeypatch, root: Path) -> None:
-    """Point the ONE data root at ``root``: every writer deriving from it lands under ``tmp_path`` together.
-
-    ``ssot.path.data_dir`` (``AUTOBOT_DATA_DIR``) feeds ``data_path`` and ``PathsManager``; ``PathConstants.DATA_DIR``
-    is the second, import-frozen spelling of the same directory. ``raising=False`` keeps a test that stubbed the SSOT
-    config with a spec'd mock working: a source that lacks the attribute is skipped, the real one is patched.
-    """
-    from autobot_shared import runtime_data_paths
-    from autobot_shared.ssot_config import config as ssot
-    from autobot_shared.ssot_constants import PATH, PathConstants
-
-    monkeypatch.setattr(ssot.path, "data_dir", str(root), raising=False)
-    monkeypatch.setattr(PathConstants, "DATA_DIR", root, raising=False)  # classmethods (``get_data_path``)
-    monkeypatch.setitem(vars(PATH), "DATA_DIR", root)  # the frozen instance holds its own copy of the default
-    # Writers whose production default is NOT the data root (cwd ``data/``, ``<backend>/data``) keep it and
-    # route through this one redirect, so their production paths are untouched (#22259, consolidation #18308).
-    monkeypatch.setattr(runtime_data_paths, "REDIRECT", root)
-
-
 @pytest.fixture(autouse=True)
 def isolate_chat_data_paths(monkeypatch, tmp_path):
     """Point the data root, chat history directory, file and data dir at absolute paths under ``tmp_path``."""
@@ -195,7 +177,6 @@ def isolate_chat_data_paths(monkeypatch, tmp_path):
     from config.manager import ConfigManager
 
     chats, history = str(tmp_path / "chats"), str(tmp_path / "data" / "chat_history.json")
-    _isolate_data_root(monkeypatch, tmp_path / "data")
     monkeypatch.setattr(ssot.misc, "chats_directory", chats, raising=False)
     monkeypatch.setattr(ssot.misc, "chat_history_file", history, raising=False)
     overrides = {"chats_directory": chats, "chat_history_file": history}
