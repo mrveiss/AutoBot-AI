@@ -5,6 +5,7 @@
     :model-value="open"
     title="Export Canvas"
     size="sm"
+    sheet
     :close-label="t('ui.modal.closeDialog')"
     data-testid="canvas-export-modal"
     @close="$emit('close')"
@@ -58,17 +59,17 @@
     <div class="flex gap-3">
       <button
         class="flex-1 px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded hover:opacity-90 font-medium"
-        aria-label="Export canvas"
+        :aria-label="t('common.export')"
         @click="doExport"
       >
-        Export
+        {{ t('common.export') }}
       </button>
       <button
         class="px-4 py-2 border border-border-default rounded hover:bg-bg-hover"
-        aria-label="Cancel export"
+        :aria-label="t('common.cancel')"
         @click="$emit('close')"
       >
-        Cancel
+        {{ t('common.cancel') }}
       </button>
     </div>
   </BaseModal>
