@@ -387,7 +387,7 @@ def _report_import_failures(failures: dict[str, str]) -> None:
 
 
 def _report_check(stale: list, changed_since: str | None) -> list:
-    """``--check``: print each stale floor (``BASE-STALE`` when the branch left the guard alone); return this branch's."""
+    """``--check``: print each stale floor (``BASE-STALE`` if the branch left the guard alone); return this branch's."""
     changed = _changed_files(changed_since) if changed_since else None
     mine = []
     for reach, why in stale:
