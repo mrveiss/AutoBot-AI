@@ -1892,12 +1892,12 @@ export interface paths {
         };
         /**
          * Get Global Default
-         * @description Get a specific global default configuration.
+         * @description Get a specific global default configuration; its version is the ``ETag`` (#18493).
          */
         get: operations["get_global_default_api_config_defaults__key__get"];
         /**
          * Set Global Default
-         * @description Set a global default configuration.
+         * @description Set a global default configuration; a stale ``If-Match`` is a 409 that changes nothing (#18493).
          */
         put: operations["set_global_default_api_config_defaults__key__put"];
         post?: never;
@@ -3925,11 +3925,14 @@ export interface paths {
         /**
          * Get Node Config Key
          * @description Get a specific config for a node (with fallback to global).
+         *
+         *     A node's own row carries its version as ``ETag``; a global fallback does not, since a write
+         *     to the node would not be a write to that row (#18493).
          */
         get: operations["get_node_config_key_api_nodes__node_id__config__key__get"];
         /**
          * Set Node Config Key
-         * @description Set a config for a specific node.
+         * @description Set a config for a specific node; a stale ``If-Match`` is a 409 that changes nothing (#18493).
          */
         put: operations["set_node_config_key_api_nodes__node_id__config__key__put"];
         post?: never;
@@ -5516,6 +5519,158 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/personality/active": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Personality Active
+         * @description The active personality profile.
+         */
+        get: operations["personality_active_api_personality_active_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/personality/profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Personality List Profiles
+         * @description Forward the profile-listing request to the main backend personality service.
+         */
+        get: operations["personality_list_profiles_api_personality_profiles_get"];
+        put?: never;
+        /**
+         * Personality Create Profile
+         * @description Create a personality profile (admin).
+         */
+        post: operations["personality_create_profile_api_personality_profiles_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/personality/profiles/{profile_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Personality Get Profile
+         * @description Fetch one personality profile.
+         */
+        get: operations["personality_get_profile_api_personality_profiles__profile_id__get"];
+        /**
+         * Personality Update Profile
+         * @description Update a personality profile (admin).
+         */
+        put: operations["personality_update_profile_api_personality_profiles__profile_id__put"];
+        post?: never;
+        /**
+         * Personality Delete Profile
+         * @description Delete a personality profile (admin).
+         */
+        delete: operations["personality_delete_profile_api_personality_profiles__profile_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/personality/profiles/{profile_id}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Personality Activate Profile
+         * @description Activate a personality profile (admin).
+         */
+        post: operations["personality_activate_profile_api_personality_profiles__profile_id__activate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/personality/profiles/{profile_id}/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Personality Reset Profile
+         * @description Reset a personality profile to its defaults (admin).
+         */
+        post: operations["personality_reset_profile_api_personality_profiles__profile_id__reset_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/personality/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Personality Status
+         * @description Personality enabled flag and active profile id.
+         */
+        get: operations["personality_status_api_personality_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/personality/toggle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Personality Toggle
+         * @description Enable or disable personality (admin).
+         */
+        post: operations["personality_toggle_api_personality_toggle_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/rdp/credentials/{credential_id}": {
         parameters: {
             query?: never;
@@ -6402,17 +6557,17 @@ export interface paths {
         };
         /**
          * Get Setting
-         * @description Get a setting by key.
+         * @description Get a setting by key; its version is the ``ETag`` (#18493).
          */
         get: operations["get_setting_api_settings__key__get"];
         /**
          * Update Setting
-         * @description Update a setting (admin only).
+         * @description Update a setting (admin only); a stale ``If-Match`` is a 409 that changes nothing (#18493).
          */
         put: operations["update_setting_api_settings__key__put"];
         /**
          * Create Setting
-         * @description Create a new setting (admin only).
+         * @description Create a new setting (admin only); its version is the ``ETag`` (#18493).
          */
         post: operations["create_setting_api_settings__key__post"];
         /**
@@ -7565,6 +7720,26 @@ export interface paths {
          * @description Exchange a connection token for the VNC password (one-time use).
          */
         post: operations["exchange_connection_token_api_vnc_exchange_token_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/voice/voices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Voice List Voices
+         * @description List the voices available for personality voice assignment.
+         */
+        get: operations["voice_list_voices_api_voice_voices_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -8740,7 +8915,10 @@ export interface components {
         Body_upload_package_api_code_source_upload_package_post: {
             /** Commit Hash */
             commit_hash: string;
-            /** Package */
+            /**
+             * Package
+             * Format: binary
+             */
             package: string;
             /** Role Name */
             role_name: string;
@@ -25144,6 +25322,261 @@ export interface operations {
             };
         };
     };
+    personality_active_api_personality_active_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    personality_list_profiles_api_personality_profiles_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    personality_create_profile_api_personality_profiles_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    personality_get_profile_api_personality_profiles__profile_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    personality_update_profile_api_personality_profiles__profile_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    personality_delete_profile_api_personality_profiles__profile_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    personality_activate_profile_api_personality_profiles__profile_id__activate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    personality_reset_profile_api_personality_profiles__profile_id__reset_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    personality_status_api_personality_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    personality_toggle_api_personality_toggle_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
     get_rdp_credential_api_rdp_credentials__credential_id__get: {
         parameters: {
             query?: never;
@@ -28963,6 +29396,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    voice_list_voices_api_voice_voices_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
         };

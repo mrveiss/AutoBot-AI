@@ -163,7 +163,8 @@ def _stub(name: str) -> MagicMock:
 
 # ── config ───────────────────────────────────────────────────────────────────
 # Settings() reads /etc/autobot/db-credentials.env at instantiation.
-_stub("config").settings = MagicMock()
+# ModuleStub: monkeypatch undo of raising=False delattr()s, which a bare MagicMock keeps as "deleted" (#19878).
+_stub("config").settings = ModuleStub()
 
 # ── sqlalchemy ────────────────────────────────────────────────────────────────
 for _m in [
@@ -457,13 +458,13 @@ _REAL_SERVICE_MODULES = (
     # _collect_outdated_node_ids (tests/api/test_collect_outdated_node_ids.py, the Co-located Smoke job)
     # would assert against a stub.
     "collection_errors",
-    # #17421: api/code_sync.py binds `record_backend_start` from it at import and awaits it on every
-    # restart chain; the AST-derived stub would hand back a MagicMock that cannot be awaited. It imports
-    # secrets_store_snapshot (BACKEND_DATA_DIR), so that loads first.
+    # #17421: api/code_sync.py binds `record_backend_start` from it at import and awaits it on every restart chain
+    # (a MagicMock stub cannot be awaited). It imports secrets_store_snapshot (BACKEND_DATA_DIR), so that loads first.
     "secrets_store_snapshot",
     "sync_restart",
     # #22277: the pure self-model reconcile; its co-located test imports it directly.
     "self_model_reconcile",
+    "slm_locale_inputs",  # #22744: code_sync awaits it in the self-sync path; its test imports it
 )
 
 # The placeholder a failed real-load falls back to (#15563). Loaded by path for

@@ -58,9 +58,7 @@ def load_durations(path: Path) -> dict[str, float]:
     return {str(k): float(v) for k, v in data.items()}
 
 
-def chunk_by_duration(
-    durations: dict[str, float], splits: int
-) -> list[tuple[int, float]]:
+def chunk_by_duration(durations: dict[str, float], splits: int) -> list[tuple[int, float]]:
     """Replicate pytest-split's ``duration_based_chunks`` grouping.
 
     Returns one ``(test_count, seconds)`` pair per group.
@@ -95,10 +93,7 @@ def _format_invocation(path: Path, groups: list[tuple[int, float]]) -> list[str]
         "| group | tests | projected |",
         "| --- | --- | --- |",
     ]
-    lines += [
-        f"| {idx} | {count} | {seconds / 60:.1f} min |"
-        for idx, (count, seconds) in enumerate(groups, start=1)
-    ]
+    lines += [f"| {idx} | {count} | {seconds / 60:.1f} min |" for idx, (count, seconds) in enumerate(groups, start=1)]
     return lines
 
 
