@@ -84,6 +84,60 @@ class AutomationWorkflowListResponse(BaseModel):
     count: int
 
 
+class WorkflowVersionSummary(BaseModel):
+    """One entry of ``GET /workflow_versions/{id}`` (no payload)."""
+
+    workflow_id: str
+    version: int
+    created_at: str
+    notes: str = ""
+
+
+class WorkflowVersionListResponse(BaseModel):
+    """``GET /workflow_versions/{id}``: newest first, ``total`` counts every version."""
+
+    success: bool
+    workflow_id: str
+    total: int
+    versions: List[WorkflowVersionSummary]
+    restorable: bool  # False once the workflow has started a run: a restore would be refused (409)
+
+
+class WorkflowVersionDiffResponse(BaseModel):
+    """``GET /workflow_versions/{id}/diff``: step changes plus changed top-level fields."""
+
+    success: bool
+    workflow_id: str
+    from_version: int
+    to_version: int
+    added: List[Dict[str, Any]]
+    removed: List[Dict[str, Any]]
+    modified: List[Dict[str, Any]]
+    changed_fields: Dict[str, Dict[str, Any]]
+
+
+class WorkflowVersionRestoreResponse(BaseModel):
+    """``POST /workflow_versions/{id}/restore/{version}``: the NEW version that equals the old one."""
+
+    success: bool
+    workflow_id: str
+    restored_from: int
+    new_version: int
+
+
+class WorkflowRestoreRefusal(BaseModel):
+    """The coded ``detail`` of a refused restore: ``WORKFLOW_RESTORE_RUNNING`` or ``..._FINISHED``."""
+
+    code: str
+    message: str
+
+
+class WorkflowRestoreRefusedResponse(BaseModel):
+    """The 409 body of ``POST /workflow_versions/{id}/restore/{version}``."""
+
+    detail: WorkflowRestoreRefusal
+
+
 class WorkflowErrorResponse(BaseModel):
     """The ``HTTPException`` body the routes raise for 403, 404, 409 and 500."""
 
@@ -102,3 +156,8 @@ START_ERRORS = _errors(401, 403, 404, 500)
 CONTROL_ERRORS = _errors(401, 403, 404, 409, 500)
 STATUS_ERRORS = _errors(401, 403, 404, 500)
 LIST_ERRORS = _errors(401, 403, 500)
+VERSION_ERRORS = _errors(401, 403, 404, 500)
+VERSION_RESTORE_ERRORS = {
+    **_errors(401, 403, 404, 422, 503, 500),
+    409: {"model": WorkflowRestoreRefusedResponse},
+}
