@@ -25,6 +25,7 @@ vi.mock('@/composables/usePollingJob', () => ({
 
 import { useSystemStatus } from '../useSystemStatus'
 import i18n from '@/i18n'
+import { effectiveCatalogue } from '@/test/utils/i18n-overlay'
 
 const files = import.meta.glob('@/i18n/locales/*.json', { eager: true, import: 'default' }) as Record<
   string,
@@ -36,20 +37,8 @@ const locales = Object.fromEntries(
 for (const [code, messages] of Object.entries(locales)) i18n.global.setLocaleMessage(code, messages as never)
 
 type Catalogue = (typeof locales)[string]
-/**
- * Fallback contract (#22746): a non-English file stores only what differs from English
- * (`fallbackLocale: 'en'`), so the text a locale RENDERS is its own value over English.
- */
-const overlay = (base: unknown, own: unknown): unknown =>
-  base && own && typeof base === 'object' && typeof own === 'object'
-    ? Object.fromEntries(
-        [...new Set([...Object.keys(base), ...Object.keys(own)])].map((k) => [
-          k,
-          overlay((base as Record<string, unknown>)[k], (own as Record<string, unknown>)[k]),
-        ]),
-      )
-    : own ?? base
-const effective = (code: string) => overlay(locales.en, locales[code]) as Catalogue
+// Fallback contract (#22746): a locale renders its own value over English (shared overlay helper).
+const effective = (code: string) => effectiveCatalogue(locales.en, locales[code]) as Catalogue
 
 const jsonOk = (body: unknown) => ({ ok: true, status: 200, fallback: false, json: async () => body })
 
