@@ -43,9 +43,10 @@ pytestmark = pytest.mark.migration_gate
 
 #: Test files that import no first-party code beyond what this conftest already needs (the models, the
 #: migration chain, the root-key helpers): they exercise alembic up/down and the schema alone. They carry
-#: ``migration_pure`` and the Migration Gate runs them only when the ``migrations`` filter key matched
-#: (#22820). Every other file is app-importing and runs when ``migrations`` OR ``migrations_app`` matched --
-#: so a new file is app-importing until it is listed here, the direction that runs more, never less.
+#: ``migration_pure`` and the Migration Gate runs them only when the ``migrations_pure`` filter key matched or
+#: the event is not a PR (#22820). Every other file is app-importing and runs whenever the gate runs (the
+#: ``migrations`` key) -- so a new file is app-importing until it is listed here, the direction that runs more,
+#: never less.
 #: repo_tests/migration_gate_filter_covers_what_its_tests_import_test.py reads this set and checks each
 #: group's imports against its own filter key.
 PURE_MIGRATION_TESTS = frozenset(

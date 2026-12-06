@@ -155,12 +155,15 @@ jobs:
           AUTOBOT_MIGRATION_TEST_ADMIN_URL: postgresql+asyncpg://migtest:migtest@127.0.0.1:5432/postgres
           AUTOBOT_MIGRATION_TEST_REQUIRE_DB: "1"  # #20080: a missing URL fails, never skips
         run: |
+          # Both groups always report: a failing pure group must not hide the app-importing group's results.
+          rc=0
           if [ "$PURE" = "true" ]; then
             python -m pytest autobot-backend/tests/migrations/ \
-              -m "migration_gate and migration_pure" -v --tb=short -p no:cacheprovider --durations=15
+              -m "migration_gate and migration_pure" -v --tb=short -p no:cacheprovider --durations=15 || rc=1
           fi
           python -m pytest autobot-backend/tests/migrations/ \
-            -m "migration_gate and not migration_pure" -v --tb=short -p no:cacheprovider --durations=15
+            -m "migration_gate and not migration_pure" -v --tb=short -p no:cacheprovider --durations=15 || rc=1
+          exit "$rc"
 
       - name: Run static gates (no database)
         run: |
