@@ -22,6 +22,7 @@ from api.source_scope import (
     source_scoped_prefix,
 )
 from auth_middleware import get_current_user
+from autobot_shared.code_graph import import_from_targets, module_path_from_rel_path
 from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from tasks.analytics_tasks import run_dependency_analysis
@@ -42,8 +43,17 @@ DEPENDENCIES_TASK_PREFIX = "dep_task:"
 _EXTERNAL_MODULES = STDLIB_MODULES | COMMON_THIRD_PARTY
 
 
-def _extract_imports_from_ast(tree: ast.AST, stdlib_modules: set) -> tuple:
-    """Extract import names and external dependencies from AST (Issue #315)."""
+def _importer_module_path(rel_path: str) -> str:
+    """Dotted path of the importing file, hyphens normalised as in ``_build_module_index`` (#17583)."""
+    return module_path_from_rel_path(rel_path).replace("-", "_")
+
+
+def _extract_imports_from_ast(tree: ast.AST, stdlib_modules: set, module_path: str | None = None) -> tuple:
+    """Extract import names and external dependencies from AST (Issue #315).
+
+    ``module_path`` is the importing file's dotted path; relative imports resolve
+    against it, count as project-internal and never as external deps (#17583).
+    """
     file_imports = []
     external_deps = {}
 
@@ -54,11 +64,12 @@ def _extract_imports_from_ast(tree: ast.AST, stdlib_modules: set) -> tuple:
                 file_imports.append(module_name)
                 if module_name not in stdlib_modules:
                     external_deps[module_name] = external_deps.get(module_name, 0) + 1
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            module_name = node.module.split(".")[0]
-            file_imports.append(node.module)
-            if module_name not in stdlib_modules:
-                external_deps[module_name] = external_deps.get(module_name, 0) + 1
+        elif isinstance(node, ast.ImportFrom):
+            for target in import_from_targets(node, module_path):
+                module_name = target.split(".")[0]
+                file_imports.append(target)
+                if not node.level and module_name not in stdlib_modules:
+                    external_deps[module_name] = external_deps.get(module_name, 0) + 1
 
     return list(set(file_imports)), external_deps
 
@@ -85,7 +96,7 @@ def _get_type_checking_lines(tree: ast.AST) -> Set[int]:
     return tc_lines
 
 
-def _extract_runtime_imports(tree: ast.AST) -> List[str]:
+def _extract_runtime_imports(tree: ast.AST, module_path: str | None = None) -> List[str]:
     """Extract module-level imports only, excluding deferred/function-scoped.
 
     Walks the AST but skips FunctionDef/AsyncFunctionDef bodies, since
@@ -104,10 +115,11 @@ def _extract_runtime_imports(tree: ast.AST) -> List[str]:
                     top = alias.name.split(".")[0]
                     if child.lineno not in tc_lines and top not in _EXTERNAL_MODULES:
                         imports.append(alias.name)
-            elif isinstance(child, ast.ImportFrom) and child.module:
-                top = child.module.split(".")[0]
-                if child.lineno not in tc_lines and top not in _EXTERNAL_MODULES:
-                    imports.append(child.module)
+            elif isinstance(child, ast.ImportFrom):
+                for target in import_from_targets(child, module_path):
+                    top = target.split(".")[0]
+                    if child.lineno not in tc_lines and (child.level or top not in _EXTERNAL_MODULES):
+                        imports.append(target)
             else:
                 _walk_module_level(child)
 
@@ -307,10 +319,10 @@ async def _analyze_file_imports(
         logger.debug("Syntax error parsing %s", py_file)
         return
 
-    file_imports, file_ext_deps = _extract_imports_from_ast(tree, STDLIB_MODULES)
+    module_path = _importer_module_path(rel_path)
+    file_imports, file_ext_deps = _extract_imports_from_ast(tree, STDLIB_MODULES, module_path)
     modules[rel_path]["imports"] = file_imports
 
-    # Merge external dependencies
     for pkg, count in file_ext_deps.items():
         external_deps[pkg] = external_deps.get(pkg, 0) + count
 
@@ -319,7 +331,7 @@ async def _analyze_file_imports(
         import_relationships.append({"source": rel_path, "target": imp, "type": "import"})
 
     # Runtime-only imports for circular detection (#1197)
-    for imp in _extract_runtime_imports(tree):
+    for imp in _extract_runtime_imports(tree, module_path):
         runtime_rels.append({"source": rel_path, "target": imp})
 
 
