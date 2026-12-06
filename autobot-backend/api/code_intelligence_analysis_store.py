@@ -25,6 +25,7 @@ from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.store_authority import system_of_record
 from constants.ttl_constants import TTL_30_DAYS, TTL_365_DAYS
 
@@ -70,10 +71,6 @@ AnalysisFilename = Annotated[str, Field(max_length=ANALYSIS_MAX_FILENAME_CHARS)]
 
 def _key(analysis_id: str) -> str:
     return f"{ANALYSIS_KEY_PREFIX}{analysis_id}"
-
-
-def _text(value: Any) -> str:
-    return value.decode("utf-8") if isinstance(value, bytes) else str(value)
 
 
 def _now() -> float:
@@ -165,7 +162,11 @@ async def _forget(redis, ids: list[str]) -> int:
 
 async def _repoint_latest(redis, names: set[str | None], gone: set[str]) -> None:
     """Point each filename in *names* whose newest id is in *gone* at its next newest, or drop it."""
-    stale = [n for n in names if n and _text(await redis.hget(ANALYSIS_LATEST_KEY, n) or "") in gone]
+    stale = []
+    for name in names:
+        newest = decode_redis_value(await redis.hget(ANALYSIS_LATEST_KEY, name)) if name else None
+        if newest in gone:
+            stale.append(name)
     if not stale:
         return
     summaries = [json.loads(v) for v in await redis.hvals(ANALYSIS_SUMMARY_KEY)]
@@ -183,7 +184,7 @@ async def _set_latest_unless_newer(redis, name: str, candidate: dict[str, Any], 
     The current id is re-read right before the write; a concurrent save that landed one in between is kept.
     A residual window is closed by ``get_latest_for_file`` healing a dangling id.
     """
-    current = _text(await redis.hget(ANALYSIS_LATEST_KEY, name) or "")
+    current = decode_redis_value(await redis.hget(ANALYSIS_LATEST_KEY, name)) or ""
     raw = await redis.hget(ANALYSIS_SUMMARY_KEY, current) if current and current not in gone else None
     if raw and json.loads(raw)["score"] >= candidate["score"]:
         return
@@ -193,13 +194,14 @@ async def _set_latest_unless_newer(redis, name: str, candidate: dict[str, Any], 
 async def _expire_old(redis) -> None:
     """Prune index, summary and filename entries whose record has aged out by TTL."""
     cutoff = _now() - ANALYSIS_RETENTION_SECONDS
-    ids = [_text(i) for i in await redis.eval(_EXPIRE_LUA, 1, ANALYSIS_INDEX_KEY, cutoff)]
+    ids = [decode_redis_value(i) or "" for i in await redis.eval(_EXPIRE_LUA, 1, ANALYSIS_INDEX_KEY, cutoff)]
     await _forget(redis, ids)
 
 
 async def _trim_index(redis) -> None:
     """Drop the oldest ids beyond the count cap, and everything stored for each."""
-    old_ids = [_text(i) for i in await redis.eval(_TRIM_LUA, 1, ANALYSIS_INDEX_KEY, ANALYSIS_MAX_RECORDS)]
+    trimmed = await redis.eval(_TRIM_LUA, 1, ANALYSIS_INDEX_KEY, ANALYSIS_MAX_RECORDS)
+    old_ids = [decode_redis_value(i) or "" for i in trimmed]
     await _forget(redis, old_ids)
 
 
@@ -222,7 +224,7 @@ async def get_latest_for_file(filename: str) -> dict[str, Any] | None:
     latest = await redis.hget(ANALYSIS_LATEST_KEY, filename)
     if not latest:
         return None
-    found = await _load(redis, [_text(latest)])
+    found = await _load(redis, [decode_redis_value(latest) or ""])
     return found[0] if found else await _heal_latest(redis, filename)
 
 
@@ -255,7 +257,7 @@ async def _recent_ids(redis, limit: int, since: float | None) -> list[str]:
         ids = await redis.zrevrange(ANALYSIS_INDEX_KEY, 0, limit - 1)
     else:
         ids = await redis.zrevrangebyscore(ANALYSIS_INDEX_KEY, "+inf", since, start=0, num=limit)
-    return [_text(i) for i in ids]
+    return [decode_redis_value(i) or "" for i in ids]
 
 
 async def list_analyses(limit: int, since: float | None = None) -> list[dict[str, Any]]:

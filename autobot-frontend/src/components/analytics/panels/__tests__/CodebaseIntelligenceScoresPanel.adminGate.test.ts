@@ -29,7 +29,10 @@ const props = {
 function mountPanel() {
   return mount(CodebaseIntelligenceScoresPanel, {
     props,
-    global: { plugins: [i18n], stubs: { Icon: true, HealthScoreGauge: true, CodebaseAnalysisHistoryPanel: HistoryStub } },
+    global: {
+      plugins: [i18n],
+      stubs: { Icon: true, HealthScoreGauge: true, CodebaseAnalysisHistoryPanel: HistoryStub },
+    },
   })
 }
 

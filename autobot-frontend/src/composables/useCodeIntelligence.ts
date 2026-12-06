@@ -302,21 +302,6 @@ export function useCodeIntelligence(options: UseCodeIntelligenceOptions = {}) {
     }
   }
 
-  async function getTrends(days: number = 30): Promise<void> {
-    startLoading()
-    try {
-      const data = await ApiClient.get<{ trends?: AnalysisTrend[] }>(`${getApiBase()}/code-intelligence/trends?days=${days}`)
-      trends.value = data.trends || []
-      logger.debug('Fetched trends:', trends.value)
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to fetch trends'
-      logger.error('Failed to fetch trends:', err)
-      errors.value = [...errors.value, message]
-    } finally {
-      stopLoading()
-    }
-  }
-
   async function compareCode(file1: string, file2: string): Promise<ComparisonResult | null> {
     startLoading()
     try {
@@ -328,6 +313,27 @@ export function useCodeIntelligence(options: UseCodeIntelligenceOptions = {}) {
       logger.error('Failed to compare code:', err)
       errors.value = [...errors.value, message]
       return null
+    } finally {
+      stopLoading()
+    }
+  }
+
+  // Same ownership rule as the history list: the newest request writes, and a delete revokes older ones.
+  const trendsLatest = useLatestRequest()
+
+  async function getTrends(days: number = 30): Promise<void> {
+    startLoading()
+    const token = trendsLatest.begin()
+    try {
+      const url = `${getApiBase()}/code-intelligence/trends?days=${days}`
+      const data = await ApiClient.get<{ trends?: AnalysisTrend[] }>(url)
+      if (!trendsLatest.isCurrent(token)) return
+      trends.value = data.trends || []
+      logger.debug('Fetched trends:', trends.value)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to fetch trends'
+      logger.error('Failed to fetch trends:', err)
+      errors.value = [...errors.value, message]
     } finally {
       stopLoading()
     }
@@ -358,6 +364,7 @@ export function useCodeIntelligence(options: UseCodeIntelligenceOptions = {}) {
     try {
       await ApiClient.delete<unknown>(`${getApiBase()}/code-intelligence/analysis/${analysisId}`)
       historyLatest.invalidate()
+      trendsLatest.invalidate()
       analysisHistory.value = analysisHistory.value.filter(a => a.id !== analysisId)
       logger.debug('Deleted analysis:', analysisId)
       return true

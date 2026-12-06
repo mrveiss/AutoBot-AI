@@ -52,4 +52,28 @@ describe('useCodeIntelligence history ordering (#18748)', () => {
     await first
     expect(ci.analysisHistory.value.map(a => a.id)).toEqual(['n1'])
   })
+
+  it('does not let a trends response sent before a delete overwrite the newer trends', async () => {
+    const slow = deferred<{ trends: unknown[] }>()
+    api.get.mockReturnValueOnce(slow.promise).mockResolvedValueOnce({ trends: [{ day: 'new' }] })
+    api.delete.mockResolvedValue({})
+    const ci = useCodeIntelligence()
+    const stale = ci.getTrends()
+    await ci.deleteAnalysis('a1')
+    await ci.getTrends()
+    slow.resolve({ trends: [{ day: 'old' }] })
+    await stale
+    expect(ci.trends.value).toEqual([{ day: 'new' }])
+  })
+
+  it('lets only the newest of two overlapping trends requests write the trends', async () => {
+    const older = deferred<{ trends: unknown[] }>()
+    api.get.mockReturnValueOnce(older.promise).mockResolvedValueOnce({ trends: [{ day: 'new' }] })
+    const ci = useCodeIntelligence()
+    const first = ci.getTrends()
+    await ci.getTrends()
+    older.resolve({ trends: [{ day: 'old' }] })
+    await first
+    expect(ci.trends.value).toEqual([{ day: 'new' }])
+  })
 })
