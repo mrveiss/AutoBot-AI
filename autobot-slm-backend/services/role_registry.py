@@ -77,7 +77,7 @@ _SLM_ROLES = [
         "auto_restart": False,
         "post_sync_cmd": (
             f"cd {_BASE_DIR}/autobot-slm-frontend && npm install && npm run build:slm"
-        ),  # #10435: VITE_API_URL=/slm
+        ),  # #10435: VITE_API_URL=/slm; #22744: the build entry point copies its inputs from code_source
         "required": True,
         "degraded_without": [],
         # #12083: see slm-backend comment above — same path-prefix fix.

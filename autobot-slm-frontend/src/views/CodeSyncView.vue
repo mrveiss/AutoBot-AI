@@ -1717,7 +1717,7 @@ onUnmounted(() => {
             <th class="px-6 py-3 text-left text-xs font-medium text-autobot-text-tertiary uppercase">{{ $t('codeSyncView.actions') }}</th>
           </tr>
         </thead>
-        <tbody class="bg-white divide-y divide-autobot-border">
+        <tbody class="bg-autobot-bg-secondary divide-y divide-autobot-border">
           <tr
             v-for="node in codeSync.pendingNodes.value"
             :key="node.node_id"
@@ -1869,7 +1869,7 @@ onUnmounted(() => {
             <th class="px-6 py-3 text-left text-xs font-medium text-autobot-text-tertiary uppercase">{{ $t('codeSyncView.actions') }}</th>
           </tr>
         </thead>
-        <tbody class="bg-white divide-y divide-autobot-border">
+        <tbody class="bg-autobot-bg-secondary divide-y divide-autobot-border">
           <tr v-for="schedule in codeSync.schedules.value" :key="schedule.id">
             <td class="px-6 py-4 whitespace-nowrap">
               <div class="text-sm font-medium text-autobot-text-primary">{{ schedule.name }}</div>

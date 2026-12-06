@@ -35,3 +35,15 @@ export function tokenLimitInvalid(form: BudgetLimitForm): boolean {
   const v = form.token_limit
   return v !== null && v !== '' && !(v >= TOKEN_LIMIT_MIN)
 }
+
+/** Gauge percent for a token limit: a stored limit <= 0 BLOCKS the agent (`token_limit_blocks`, #20930), so 100. */
+export function tokenLimitPct(spent: number, limit: number): number {
+  return limit <= 0 ? 100 : (spent / limit) * 100
+}
+
+/** The i18n key for the token-limit hint: only a budget SAVED in token mode with a stored 0 gets the
+ * legacy-zero explanation (#21312); a dollar-mode budget ignores its token limit, so it is not blocked. */
+export function limitHintKey(saved: { budget_mode?: string; token_limit?: number | null } | null | undefined): string {
+  const blockedByZero = saved?.budget_mode === 'tokens' && saved.token_limit === 0
+  return blockedByZero ? 'llc.cost.tokenLimitZeroHint' : 'llc.cost.tokenLimitHint'
+}
