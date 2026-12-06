@@ -107,13 +107,13 @@ async def test_latency_excludes_semaphore_wait_and_queue_wait_includes_it(observ
     provider = _TimedProvider(clock)
     request = LLMRequest(messages=[{"role": "user", "content": "hi"}])
 
-    await provider._concurrency_semaphore.acquire()  # another call holds the only slot
+    await provider._admission.acquire()  # another call holds the only slot
     call = asyncio.create_task(provider.chat_completion(request))
     await asyncio.sleep(0)  # let the call reach the semaphore and queue
     assert not call.done()
 
     clock.now += HOLD_S  # the other call holds the slot for a known delay
-    provider._concurrency_semaphore.release()
+    provider._admission.release()
     response = await call
 
     assert len(seen) == 1
@@ -154,7 +154,7 @@ async def test_cancellation_while_queued_notifies_error_once(observed):
     clock, seen, errors = observed
     provider = _TimedProvider(clock)
 
-    await provider._concurrency_semaphore.acquire()  # the only slot is held
+    await provider._admission.acquire()  # the only slot is held
     call = asyncio.create_task(provider.chat_completion(LLMRequest(messages=[{"role": "user", "content": "hi"}])))
     await asyncio.sleep(0)  # the call is now queued on the semaphore
     call.cancel()
@@ -165,7 +165,7 @@ async def test_cancellation_while_queued_notifies_error_once(observed):
     assert len(errors) == 1
     assert isinstance(errors[0], asyncio.CancelledError)
     assert seen == []
-    provider._concurrency_semaphore.release()
+    provider._admission.release()
 
 
 class _RateLimitedOnceProvider(_TimedProvider):
