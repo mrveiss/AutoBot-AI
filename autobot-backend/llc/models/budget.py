@@ -28,6 +28,11 @@ def token_limit_blocks(spent: int, limit: int | None) -> bool:
     return limit <= 0 or spent > limit
 
 
+#: The one home of the budget soft-warning ratio (#22824): the watchdog's warning event and the health probe's
+#: ``budget_warning`` grade both read it. Decimal, not float: the probe binds it to a CAST AS NUMERIC, and a float 0.80
+#: makes an exactly-80% row (800/1000) miss the >= comparison.
+BUDGET_SOFT_WARNING_RATIO = Decimal("0.80")
+
 #: SQL twin of enforcement (#22824) over an ``llc_agent_budgets`` row aliased ``b``: "this budget is used up".
 #: Tokens mode with a token limit mirrors ``token_limit_blocks`` (``limit <= 0`` or ``spent > limit``); every other
 #: row mirrors the dollar rule ``LLCAgentBudget.is_over_limit`` (``budget_spent > budget_limit``). Change both together.

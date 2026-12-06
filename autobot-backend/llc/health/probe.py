@@ -21,7 +21,6 @@ from __future__ import annotations
 import logging
 import time
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
 
 from fastapi import Request
 from sqlalchemy import func, select, text
@@ -31,7 +30,7 @@ from autobot_shared.redis_client import get_async_redis_client
 from models.approval import Approval
 from user_management.database import get_async_session_factory
 
-from ..models.budget import BUDGET_EXHAUSTED_SQL
+from ..models.budget import BUDGET_EXHAUSTED_SQL, BUDGET_SOFT_WARNING_RATIO
 from ..models.enums import ApprovalStatus
 from .heartbeat_tick import LAST_TICK_KEY
 
@@ -46,10 +45,6 @@ _PROBE_NAME = KnownProbes.LLC
 _DEFAULT_CRON_INTERVAL_SECONDS = 3600  # fallback when cron can't be evaluated
 _DEGRADED_MULTIPLIER = 2.0
 _CRITICAL_MULTIPLIER = 3.0
-
-# Budget warning threshold (matches BudgetWatchdog._SOFT_THRESHOLD). Decimal, not float: it is bound to a
-# CAST AS NUMERIC, and a float 0.80 makes an exactly-80% row (800/1000) miss the >= comparison.
-_BUDGET_WARNING_RATIO = Decimal("0.80")
 
 # Pending approval staleness threshold
 _APPROVAL_CRITICAL_MINUTES = 5
@@ -297,7 +292,7 @@ async def _budget_counts() -> tuple[int, int]:
     try:
         factory = get_async_session_factory()
         async with factory() as session:
-            result = await session.execute(text(_BUDGET_COUNTS_SQL).bindparams(warning_ratio=_BUDGET_WARNING_RATIO))
+            result = await session.execute(text(_BUDGET_COUNTS_SQL).bindparams(warning_ratio=BUDGET_SOFT_WARNING_RATIO))
             row = result.fetchone()
             return (int(row[0]), int(row[1])) if row else (0, 0)
     except Exception:
