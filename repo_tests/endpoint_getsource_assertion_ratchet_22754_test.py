@@ -31,12 +31,11 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from autobot_shared.testfile_names import is_test_filename
-
 from repo_tests._paths import repo_root
 from repo_tests._ratchet_base import base_file_present, base_table, raised_entries
 from repo_tests._reach import declare
 
+from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
