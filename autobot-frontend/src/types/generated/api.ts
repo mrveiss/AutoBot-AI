@@ -20,7 +20,11 @@ export interface paths {
         post?: never;
         delete?: never;
         options?: never;
-        head?: never;
+        /**
+         * Root Health Check Head
+         * @description HEAD variant for liveness probes — FastAPI strips the body automatically.
+         */
+        head: operations["root_health_check_head"];
         patch?: never;
         trace?: never;
     };
@@ -541,7 +545,7 @@ export interface paths {
          * @description Get audit trail for a specific user
          *
          *     Requires admin permission. Returns all audit entries for the specified
-         *     user within the requested time period.
+         *     user within the requested time period; ``user_id`` is an id or a username (``_actor_filter``).
          */
         get: operations["get_user_audit_trail_api_audit_user__user_id__get"];
         put?: never;
@@ -4307,6 +4311,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat-company-proposals/propose": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Propose Assignments
+         * @description Raise a proposal for each unassigned legacy CEO chat; counts say what was found and what was filed.
+         */
+        post: operations["propose_assignments_api_chat_company_proposals_propose_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/prompts/": {
         parameters: {
             query?: never;
@@ -5117,6 +5141,9 @@ export interface paths {
          *
          *     Issue #744: Requires admin authentication.
          *     Issue #5248: response typed as Pydantic model so OpenAPI captures schema.
+         *     Issue #17530: ``size_metrics`` sizes are the content field's byte length (``HSTRLEN``), read without the
+         *     content text; they were character counts of the full content before. ``degraded`` is true when the fact store
+         *     could not be read, so empty breakdowns are not mistaken for an empty KB.
          */
         get: operations["get_detailed_stats_api_knowledge_base_detailed_stats_get"];
         put?: never;
@@ -30486,6 +30513,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/capability-audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Capability Audit
+         * @description Return the manifest audit report: agent count, error/warning counts and findings.
+         */
+        get: operations["get_capability_audit_api_capability_audit_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/integrations/cloud/providers": {
         parameters: {
             query?: never;
@@ -39008,6 +39055,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflow-permissions/subject-remap-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Propose rewriting username-keyed workflow grants to user ids
+         * @description PROPOSE the rewrite -- a request, not a rewrite. Rows that cannot be mapped are reported and left alone.
+         */
+        post: operations["propose_grant_subject_remap_api_workflow_permissions_subject_remap_requests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/personality/profiles": {
         parameters: {
             query?: never;
@@ -39298,162 +39365,6 @@ export interface paths {
          * @description Persist a reviewer-curated strategy, sanitizing untrusted free-text first (GH#11151).
          */
         post: operations["import_agent_knowledge_api_agents__agent_id__knowledge_import_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/analytics/code/code/index": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Index Codebase
-         * @description Trigger codebase indexing and analysis
-         *
-         *     Issue #744: Requires admin authentication.
-         */
-        post: operations["index_codebase_api_analytics_code_code_index_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/analytics/code/code/status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Code Analysis Status
-         * @description Get current code analysis status and capabilities
-         *
-         *     Issue #744: Requires admin authentication.
-         */
-        get: operations["get_code_analysis_status_api_analytics_code_code_status_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/analytics/code/quality/assessment": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Code Quality Assessment
-         * @description Get comprehensive code quality assessment for frontend dashboard
-         *
-         *     Issue #744: Requires admin authentication.
-         */
-        get: operations["get_code_quality_assessment_api_analytics_code_quality_assessment_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/analytics/code/code/quality-metrics": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Code Quality Metrics
-         * @description Get code quality metrics from cached analysis
-         *
-         *     Issue #744: Requires admin authentication.
-         */
-        get: operations["get_code_quality_metrics_api_analytics_code_code_quality_metrics_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/analytics/code/code/communication-chains": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Communication Chains
-         * @description Get communication chain analysis from code analysis
-         *
-         *     Issue #744: Requires admin authentication.
-         */
-        get: operations["get_communication_chains_api_analytics_code_code_communication_chains_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/analytics/code/code/analyze/communication-chains": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Analyze Communication Chains Detailed
-         * @description Perform detailed communication chain analysis.
-         *
-         *     Issue #744: Requires admin authentication.
-         *     Issue #620: Refactored to use extracted helper methods.
-         */
-        post: operations["analyze_communication_chains_detailed_api_analytics_code_code_analyze_communication_chains_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/analytics/code/code/metrics/quality-score": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Code Quality Score
-         * @description Get comprehensive code quality score.
-         *
-         *     Issue #665: Refactored with extracted helper functions.
-         *     Issue #744: Requires admin authentication.
-         */
-        get: operations["get_code_quality_score_api_analytics_code_code_metrics_quality_score_get"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -41711,7 +41622,7 @@ export interface paths {
         put?: never;
         /**
          * Clear Cache Type
-         * @description Clear specific backend cache type.
+         * @description Clear one backend cache type through its canonical cache; the response says what was cleared (#19801).
          */
         post: operations["clear_cache_type_api_cache_clear__cache_type__post"];
         delete?: never;
@@ -41755,7 +41666,9 @@ export interface paths {
         put?: never;
         /**
          * Warmup Caches
-         * @description Warm up commonly used caches.
+         * @description Admin-only: warm the caches that have a real strategy (the ones ``POST /cache/warm`` warms).
+         *
+         *     Each entry reports whether that cache was actually populated; nothing is simulated (#19801).
          */
         post: operations["warmup_caches_api_cache_warmup_post"];
         delete?: never;
@@ -49657,7 +49570,7 @@ export interface paths {
         post?: never;
         /**
          * Unshare Workflow
-         * @description Revoke a workflow share.
+         * @description Revoke a workflow share: only the share's stored owner, or an admin (#22181).
          */
         delete: operations["unshare_workflow_api_workflow_export_share__share_id__delete"];
         options?: never;
@@ -60947,6 +60860,8 @@ export interface components {
             status: string;
             /** Requested By Agent */
             requested_by_agent?: string | null;
+            /** Requested By Name */
+            requested_by_name?: string | null;
             /** Decided By User */
             decided_by_user?: string | null;
             /** Workflow Id */
@@ -61529,6 +61444,9 @@ export interface components {
          *     an open string: operation rows say success/denied/failed/error/attempted, identity
          *     rows add verified/backup-code and more. It is never narrowed to a Literal, which
          *     would turn one off-vocabulary row into a 500 for the whole query.
+         *
+         *     ``user_id`` is the stored actor (a user id, ``service:<caller>`` or ``system``); ``user_name`` is that user's
+         *     display name resolved at read time, absent when the actor is not a user row (#22338).
          */
         AuditEntryResponse: {
             /** Id */
@@ -61543,6 +61461,8 @@ export interface components {
             result: string;
             /** User Id */
             user_id?: string | null;
+            /** User Name */
+            user_name?: string | null;
             /** Ip Address */
             ip_address?: string | null;
             /** Session Id */
@@ -62622,7 +62542,10 @@ export interface components {
         };
         /** Body_agent_upload_attachment_api_llc_agent_attachments_post */
         Body_agent_upload_attachment_api_llc_agent_attachments_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         } & {
             [key: string]: unknown;
@@ -62688,6 +62611,7 @@ export interface components {
         Body_install_plugin_zip_api_plugins_install_upload_post: {
             /**
              * File
+             * Format: binary
              * @description Plugin ZIP archive
              */
             file: string;
@@ -62696,14 +62620,20 @@ export interface components {
         };
         /** Body_install_theme_api_themes_post */
         Body_install_theme_api_themes_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         } & {
             [key: string]: unknown;
         };
         /** Body_process_audio_api_multimodal_process_audio_post */
         Body_process_audio_api_multimodal_process_audio_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /**
              * Intent
@@ -62715,7 +62645,10 @@ export interface components {
         };
         /** Body_process_image_api_multimodal_process_image_post */
         Body_process_image_api_multimodal_process_image_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /**
              * Intent
@@ -62789,14 +62722,20 @@ export interface components {
         };
         /** Body_upload_attachment_api_llc_work_items__work_item_id__attachments_post */
         Body_upload_attachment_api_llc_work_items__work_item_id__attachments_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         } & {
             [key: string]: unknown;
         };
         /** Body_upload_conversation_file_api_conversation_files_conversation__session_id__upload_post */
         Body_upload_conversation_file_api_conversation_files_conversation__session_id__upload_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /** Description */
             description?: string | null;
@@ -62805,7 +62744,10 @@ export interface components {
         };
         /** Body_upload_file_api_files_upload_post */
         Body_upload_file_api_files_upload_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /**
              * Path
@@ -62822,7 +62764,10 @@ export interface components {
         };
         /** Body_upload_file_to_chat_api_chat_knowledge_files_upload__chat_id__post */
         Body_upload_file_to_chat_api_chat_knowledge_files_upload__chat_id__post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /**
              * Association Type
@@ -62834,7 +62779,10 @@ export interface components {
         };
         /** Body_upload_recording_api_transcriber_projects__project_id__recordings_post */
         Body_upload_recording_api_transcriber_projects__project_id__recordings_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         } & {
             [key: string]: unknown;
@@ -62843,7 +62791,10 @@ export interface components {
         Body_voice_clone_api_api_voice_clone_voice_post: {
             /** Text */
             text: string;
-            /** Reference Audio */
+            /**
+             * Reference Audio
+             * Format: binary
+             */
             reference_audio: string;
         } & {
             [key: string]: unknown;
@@ -62852,7 +62803,10 @@ export interface components {
         Body_voice_create_api_api_voice_voices_create_post: {
             /** Name */
             name: string;
-            /** Audio */
+            /**
+             * Audio
+             * Format: binary
+             */
             audio: string;
         } & {
             [key: string]: unknown;
@@ -62908,7 +62862,10 @@ export interface components {
         };
         /** Body_voice_transcribe_api_api_voice_transcribe_post */
         Body_voice_transcribe_api_api_voice_transcribe_post: {
-            /** Audio */
+            /**
+             * Audio
+             * Format: binary
+             */
             audio: string;
             /**
              * Language
@@ -64527,6 +64484,10 @@ export interface components {
             message: string;
             /** Cache Type */
             cache_type: string;
+            /** Cleared */
+            cleared: {
+                [key: string]: number;
+            };
         } & {
             [key: string]: unknown;
         };
@@ -75020,6 +74981,12 @@ export interface components {
             rag_available: boolean;
             /** Message */
             message?: string | null;
+            /**
+             * Degraded
+             * @description True when the fact store could not be read; breakdowns are then empty, not zero
+             * @default false
+             */
+            degraded: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -80039,6 +80006,24 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /**
+         * GrantRemapProposalResponse
+         * @description The approval a proposal created, and what it leaves out.
+         */
+        GrantRemapProposalResponse: {
+            /** Approval Id */
+            approval_id: string;
+            /** Status */
+            status: string;
+            /** Action */
+            action: string;
+            /** Mapped */
+            mapped: number;
+            /** Unmapped */
+            unmapped: components["schemas"]["UnmappedGrant"][];
+        } & {
+            [key: string]: unknown;
+        };
         /** GrantResponse */
         GrantResponse: {
             /**
@@ -82786,6 +82771,12 @@ export interface components {
              * @default 0
              */
             total: number;
+            /**
+             * Degraded
+             * @description True when the fact store could not be read; counts are then unknown, not zero
+             * @default false
+             */
+            degraded: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -83282,7 +83273,9 @@ export interface components {
          * KnowledgeEntriesResponse
          * @description Shape of ``GET /api/knowledge_base/entries``.
          *
-         *     Cursor-paginated list. ``next_cursor`` is a stringified integer;
+         *     Cursor-paginated list. A page returns every fact the underlying SCAN step
+         *     yielded, so it may exceed ``limit`` (``limit`` is the SCAN count hint);
+         *     ``next_cursor`` is a stringified integer;
          *     ``has_more`` flips to False when the SCAN cursor wraps to 0.
          *     Error branches populate ``error`` instead of raising.
          */
@@ -83314,10 +83307,13 @@ export interface components {
         /**
          * KnowledgeEntry
          * @description Single row inside ``KnowledgeEntriesResponse.entries``.
+         *
+         *     Mirrors ``api.knowledge._format_knowledge_entry`` exactly: ``id`` is the
+         *     server identity (the Redis hash field), there is no ``key`` (#17530).
          */
         KnowledgeEntry: {
-            /** Key */
-            key: string;
+            /** Id */
+            id: string;
             /**
              * Title
              * @default Untitled
@@ -83329,13 +83325,18 @@ export interface components {
              */
             content: string;
             /**
+             * Source
+             * @default unknown
+             */
+            source: string;
+            /**
              * Category
-             * @default
+             * @default general
              */
             category: string;
             /**
              * Type
-             * @default unknown
+             * @default document
              */
             type: string;
             /** Created At */
@@ -106073,6 +106074,18 @@ export interface components {
          * @enum {string}
          */
         Unit: "per_week" | "minutes" | "hours" | "days" | "percent" | "count" | "currency";
+        /**
+         * UnmappedGrant
+         * @description A grant row whose subject names no active user; left untouched.
+         */
+        UnmappedGrant: {
+            /** Workflow Id */
+            workflow_id: string;
+            /** Subject */
+            subject: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** UnsubscribeRequest */
         UnsubscribeRequest: {
             /** Endpoint */
@@ -108778,6 +108791,8 @@ export interface components {
             filter_adult_content: boolean;
             /** Anonymize Requests */
             anonymize_requests: boolean;
+            /** Third Party Fast Paths Enabled */
+            third_party_fast_paths_enabled: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -108825,6 +108840,8 @@ export interface components {
             filter_adult_content?: boolean | null;
             /** Anonymize Requests */
             anonymize_requests?: boolean | null;
+            /** Third Party Fast Paths Enabled */
+            third_party_fast_paths_enabled?: boolean | null;
         } & {
             [key: string]: unknown;
         };
@@ -110172,6 +110189,26 @@ export interface operations {
             };
         };
     };
+    root_health_check_head: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
     ai_stack_health_api_health_ai_stack_get: {
         parameters: {
             query?: never;
@@ -110763,7 +110800,7 @@ export interface operations {
                 end_time?: string | null;
                 /** @description Operation filter */
                 operation?: string | null;
-                /** @description User filter */
+                /** @description User filter: a user id, a username or service:<caller> */
                 user_id?: string | null;
                 /** @description Session filter */
                 session_id?: string | null;
@@ -116466,6 +116503,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    propose_assignments_api_chat_company_proposals_propose_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };
@@ -149870,6 +149929,28 @@ export interface operations {
             };
         };
     };
+    get_capability_audit_api_capability_audit_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
     list_providers_api_integrations_cloud_providers_get: {
         parameters: {
             query?: never;
@@ -162074,6 +162155,26 @@ export interface operations {
             };
         };
     };
+    propose_grant_subject_remap_api_workflow_permissions_subject_remap_requests_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GrantRemapProposalResponse"];
+                };
+            };
+        };
+    };
     list_profiles_api_personality_profiles_get: {
         parameters: {
             query?: never;
@@ -162579,159 +162680,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    index_codebase_api_analytics_code_code_index_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CodeAnalysisRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnalyticsCodeIndexResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_code_analysis_status_api_analytics_code_code_status_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnalyticsCodeStatusResponse"];
-                };
-            };
-        };
-    };
-    get_code_quality_assessment_api_analytics_code_quality_assessment_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnalyticsCodeQualityAssessmentResponse"];
-                };
-            };
-        };
-    };
-    get_code_quality_metrics_api_analytics_code_code_quality_metrics_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnalyticsCodeQualityMetricsResponse"];
-                };
-            };
-        };
-    };
-    get_communication_chains_api_analytics_code_code_communication_chains_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnalyticsCodeCommunicationChainsResponse"];
-                };
-            };
-        };
-    };
-    analyze_communication_chains_detailed_api_analytics_code_code_analyze_communication_chains_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnalyticsCodeCommunicationChainsResponse"];
-                };
-            };
-        };
-    };
-    get_code_quality_score_api_analytics_code_code_metrics_quality_score_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnalyticsCodeQualityScoreResponse"];
                 };
             };
         };

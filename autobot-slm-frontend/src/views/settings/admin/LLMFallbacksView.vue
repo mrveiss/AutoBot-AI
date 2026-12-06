@@ -88,7 +88,7 @@ onMounted(() => statusPoller.start(''))
         </p>
       </div>
       <button
-        class="px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+        class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
         :disabled="loading"
         @click="statusPoller.start('')"
       >
@@ -119,7 +119,7 @@ onMounted(() => statusPoller.start(''))
       <h2 class="text-xl font-semibold text-autobot-text-primary mb-4">
         {{ $t('llmFallbacks.configuredChains') }}
       </h2>
-      <div class="bg-white rounded-lg shadow overflow-x-auto">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow overflow-x-auto">
         <table class="w-full text-sm">
           <thead class="bg-autobot-bg-secondary text-autobot-text-tertiary uppercase text-xs">
             <tr>
@@ -169,7 +169,7 @@ onMounted(() => statusPoller.start(''))
           {{ $t('llmFallbacks.autoRefresh') }}
         </span>
       </div>
-      <div class="bg-white rounded-lg shadow overflow-x-auto">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow overflow-x-auto">
         <table class="w-full text-sm">
           <thead class="bg-autobot-bg-secondary text-autobot-text-tertiary uppercase text-xs">
             <tr>

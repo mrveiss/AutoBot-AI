@@ -45,11 +45,7 @@ def _tracked_manifests() -> set[str]:
         check=True,
         env=scrubbed_git_env(),
     ).stdout
-    return {
-        rel
-        for rel in out.split("\0")
-        if rel and not any(part in SKIP_PARTS for part in Path(rel).parts)
-    }
+    return {rel for rel in out.split("\0") if rel and not any(part in SKIP_PARTS for part in Path(rel).parts)}
 
 
 def test_the_oracle_reads_every_tracked_manifest() -> None:
@@ -64,8 +60,7 @@ def test_the_oracle_reads_every_tracked_manifest() -> None:
     assert not missed, (
         "these manifests are tracked but the declaration oracle never reads "
         "them, so every distribution declared only there reads as declared "
-        "nowhere and becomes a false finding in three guards (#15518):\n  "
-        + "\n  ".join(missed)
+        "nowhere and becomes a false finding in three guards (#15518):\n  " + "\n  ".join(missed)
     )
 
 
@@ -88,8 +83,7 @@ def test_the_declaration_floors_hold() -> None:
     """
     names, files = declared_distributions(_REPO_ROOT)
     assert files >= 30, (
-        f"only read {files} manifests, floor 30 (37 measured) — FIX THE SWEEP, "
-        "the oracle has gone blind"
+        f"only read {files} manifests, floor 30 (37 measured) — FIX THE SWEEP, " "the oracle has gone blind"
     )
     assert len(names) >= 180, (
         f"only {len(names)} distributions declared, floor 180 (197 measured) — "

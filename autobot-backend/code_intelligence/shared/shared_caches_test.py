@@ -98,16 +98,19 @@ class TestFileListCache:
         # Should have 2 additional misses (one for each extension set)
         assert stats["misses"] >= initial_misses + 2
 
-    @pytest.mark.asyncio
-    async def test_custom_root_path(self, tmp_path):
-        """Test cache with custom root path."""
-        # Create test files
+    @pytest.fixture
+    def custom_root(self, tmp_path):
+        """Build a tree of three .py files (sync IO, outside the async test)."""
         (tmp_path / "test1.py").write_text("# test")
         (tmp_path / "test2.py").write_text("# test")
         (tmp_path / "sub").mkdir()
         (tmp_path / "sub" / "test3.py").write_text("# test")
+        return tmp_path
 
-        files = await get_python_files(tmp_path)
+    @pytest.mark.asyncio
+    async def test_custom_root_path(self, custom_root):
+        """Test cache with custom root path."""
+        files = await get_python_files(custom_root)
         assert len(files) == 3
 
     def test_singleton_pattern(self):
@@ -276,13 +279,18 @@ class TestIntegration:
         FileListCache.reset_instance()
         ASTCache.reset_instance()
 
-    @pytest.mark.asyncio
-    async def test_analyze_files_with_both_caches(self, tmp_path):
-        """Test using both caches together like an analyzer would."""
-        # Create test files
+    @pytest.fixture
+    def analyzer_root(self, tmp_path):
+        """Build three module files (sync IO, outside the async test)."""
         (tmp_path / "module1.py").write_text("def func1(): pass\n")
         (tmp_path / "module2.py").write_text("class Class1: pass\n")
         (tmp_path / "module3.py").write_text("x = 1\n")
+        return tmp_path
+
+    @pytest.mark.asyncio
+    async def test_analyze_files_with_both_caches(self, analyzer_root):
+        """Test using both caches together like an analyzer would."""
+        tmp_path = analyzer_root
 
         # Get initial stats for relative comparison
         initial_file_stats = get_file_cache_stats()
@@ -327,6 +335,50 @@ class TestIntegration:
 
         assert file_stats2["hits"] == initial_file_hits + 1  # One file list hit
         assert ast_stats2["hits"] == initial_ast_hits + 3  # Three AST hits
+
+
+def test_nothing_is_cached_for_a_file_that_fails_containment(tmp_path):
+    """#21289: a directory swapped for an out-of-root link after discovery is refused; no AST or content is cached."""
+    import shutil
+
+    from code_intelligence.python_files import discover_files
+
+    ASTCache.reset_instance()
+    root, outside = tmp_path / "project", tmp_path / "outside"
+    (root / "pkg").mkdir(parents=True)
+    outside.mkdir()
+    (root / "pkg" / "mod.py").write_text("inside = 1\n", encoding="utf-8")
+    (outside / "mod.py").write_text("SECRET = 1\n", encoding="utf-8")
+    found = str(discover_files(root)[0])
+    shutil.rmtree(root / "pkg")
+    (root / "pkg").symlink_to(outside, target_is_directory=True)
+    tree, content = get_ast_with_content(found)
+    cache = get_ast_cache()
+    assert (tree, content) == (None, "")
+    assert found not in cache._content_cache
+    assert found not in cache._ast_cache
+    ASTCache.reset_instance()
+
+
+def test_nothing_is_cached_for_a_leaf_swapped_for_an_outside_link(tmp_path):
+    """#21289: a LEAF swapped for an out-of-root link after discovery is refused as OSError; nothing is cached."""
+    from code_intelligence.python_files import discover_files
+
+    ASTCache.reset_instance()
+    root, outside = tmp_path / "project", tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    (root / "mod.py").write_text("inside = 1\n", encoding="utf-8")
+    (outside / "mod.py").write_text("SECRET = 1\n", encoding="utf-8")
+    found = str(discover_files(root)[0])
+    (root / "mod.py").unlink()
+    (root / "mod.py").symlink_to(outside / "mod.py")
+    tree, content = get_ast_with_content(found)
+    cache = get_ast_cache()
+    assert (tree, content) == (None, "")
+    assert found not in cache._content_cache
+    assert found not in cache._ast_cache
+    ASTCache.reset_instance()
 
 
 if __name__ == "__main__":

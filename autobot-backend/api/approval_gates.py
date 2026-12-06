@@ -15,7 +15,13 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.approval_gates_approver import require_action_approver_role
-from api.approval_gates_requester import stamped_requester, with_requested_label
+from api.approval_gates_requester import (
+    display_requester,
+    requester_is_caller,
+    requester_names,
+    stamped_requester,
+    with_requested_label,
+)
 from api.schemas_approvals import (
     ApprovalAddCommentRequest,
     ApprovalCommentResponse,
@@ -39,6 +45,7 @@ from models.approval import ApprovalSource, ApprovalStatus, ApprovalType
 from services.ai_line_change_action import register_ai_line_change_action
 from services.approval_execution import context_change_violation, is_registered_action, is_server_only_action
 from services.approval_gate_service import ApprovalGateService
+from services.chat_company_assignment_action import register_chat_company_assignment_action
 from services.claude_md_reindex_action import register_claude_md_reindex_action
 from services.conversation_file_cleanup_action import register_conversation_file_cleanup_action
 from services.kb_collection_delete_action import register_collection_delete_actions
@@ -52,6 +59,7 @@ router = APIRouter()
 register_stamp_action()  # registered with the router so the handler exists before any approve()
 register_ai_line_change_action()  # #18430: a person's approval is what changes an AI line
 register_project_backfill_action()  # #18978: a person's approval is what back-fills work item projects
+register_chat_company_assignment_action()  # #16905: approving a legacy chat's company needs its handler
 register_conversation_file_cleanup_action()  # approving a pending file cleanup after a restart needs its handler
 register_source_run_record_cleanup_action()  # same, for a deleted source's run record (#21417)
 register_claude_md_reindex_action()  # #21383: approving the CLAUDE.md chunk deletion after a restart needs its handler
@@ -94,7 +102,7 @@ def _build_task_links(approval) -> List[TaskApprovalLinkResponse]:
     return task_links
 
 
-def _to_response(approval) -> ApprovalGateResponse:
+def _to_response(approval, names: dict[str, str] | None = None) -> ApprovalGateResponse:
     """Convert an Approval ORM object to a response dict."""
     return ApprovalGateResponse(
         id=str(approval.id),
@@ -103,6 +111,7 @@ def _to_response(approval) -> ApprovalGateResponse:
         approval_type=approval.approval_type,
         status=approval.status,
         requested_by_agent=approval.requested_by_agent,
+        requested_by_name=display_requester(approval, names or {}),
         decided_by_user=approval.decided_by_user,
         workflow_id=approval.workflow_id,
         workflow_step=approval.workflow_step,
@@ -118,6 +127,16 @@ def _to_response(approval) -> ApprovalGateResponse:
         comments=_build_comments(approval),
         task_links=_build_task_links(approval),
     )
+
+
+async def _respond(session: AsyncSession, approvals: list) -> list[ApprovalGateResponse]:
+    """The responses for *approvals*, each carrying its requester's name resolved at read time (#22222)."""
+    names = await requester_names(session, approvals)
+    return [_to_response(a, names) for a in approvals]
+
+
+async def _respond_one(session: AsyncSession, approval) -> ApprovalGateResponse:
+    return (await _respond(session, [approval]))[0]
 
 
 def _user_uuid(current_user: dict) -> uuid.UUID | None:
@@ -165,14 +184,13 @@ def _requester_matches(approval, current_user: dict) -> bool:
     """Whether the AUTHENTICATED caller is the person who made this request (#17349).
 
     ``requested_by_agent`` is ``<kind>:<user id>`` for server-made proposals and free text elsewhere; either the
-    whole value or the part after the last colon must equal the caller's verified id or username. A request with
-    no recorded requester can be resubmitted by nobody.
+    whole value or the part after the last colon must equal the caller's verified id, or their username when the
+    value is not an id. A request with no recorded requester can be resubmitted by nobody.
     """
     requester = str(approval.requested_by_agent or "").strip()
     if not requester:
         return False
-    mine = {str(v) for v in (current_user.get("id"), current_user.get("user_id"), current_user.get("username")) if v}
-    return requester in mine or requester.rsplit(":", 1)[-1] in mine
+    return requester_is_caller(requester, current_user)
 
 
 def _guard_resubmit(approval, new_context: dict | None, current_user: dict) -> None:
@@ -237,7 +255,7 @@ async def create_approval(
         context=with_requested_label(body.context, body.requested_by_agent),
         task_ids=body.task_ids,
     )
-    return _to_response(approval)
+    return await _respond_one(session, approval)
 
 
 @router.get(
@@ -273,7 +291,7 @@ async def list_approvals(
         risk_tier=risk_tier.value if risk_tier else None,
         extra_where=svc.visibility(current_user.get("username"), is_admin_role(current_user.get("role"))),
     )
-    return [_to_response(a) for a in approvals]
+    return await _respond(session, approvals)
 
 
 # Declared before ``/approval-gates/{approval_id}`` so "pending" is never parsed as a UUID.
@@ -303,7 +321,7 @@ async def list_pending_approvals(
         limit=pagination.limit,
         offset=pagination.offset,
     )
-    return [_to_response(a) for a in approvals]
+    return await _respond(session, approvals)
 
 
 @router.get(
@@ -330,7 +348,7 @@ async def get_approval(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Approval {approval_id} not found",
         )
-    return _to_response(approval)
+    return await _respond_one(session, approval)
 
 
 @router.post(
@@ -364,7 +382,7 @@ async def approve(
         )
     except ValueError:
         raise fixed_refusal(status.HTTP_400_BAD_REQUEST)
-    return _to_response(approval)
+    return await _respond_one(session, approval)
 
 
 @router.post(
@@ -396,7 +414,7 @@ async def reject(
         )
     except ValueError:
         raise fixed_refusal(status.HTTP_400_BAD_REQUEST)
-    return _to_response(approval)
+    return await _respond_one(session, approval)
 
 
 @router.post(
@@ -428,7 +446,7 @@ async def request_revision(
         )
     except ValueError:
         raise fixed_refusal(status.HTTP_400_BAD_REQUEST)
-    return _to_response(approval)
+    return await _respond_one(session, approval)
 
 
 @router.post(
@@ -458,7 +476,7 @@ async def resubmit(
         )
     except ValueError:
         raise fixed_refusal(status.HTTP_400_BAD_REQUEST)
-    return _to_response(approval)
+    return await _respond_one(session, approval)
 
 
 @router.post(

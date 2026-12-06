@@ -251,7 +251,7 @@ onMounted(async () => {
         <select
           v-model="selectedNodeFilter"
           class="px-3 py-2 border border-autobot-border-strong rounded-lg text-sm
-                 bg-white focus:ring-2 focus:ring-primary-500"
+                 bg-autobot-bg-input focus:ring-2 focus:ring-autobot-primary"
         >
           <option value="">{{ $t('systemUpdatesTab.allNodes') }}</option>
           <option
@@ -316,7 +316,7 @@ onMounted(async () => {
     <!-- Discovery Progress -->
     <div
       v-if="systemUpdates.isDiscovering.value && systemUpdates.discoverStatus.value"
-      class="mb-6 bg-white rounded-lg border p-4"
+      class="mb-6 bg-autobot-bg-secondary rounded-lg border p-4"
     >
       <div class="flex items-center justify-between mb-2">
         <span class="text-sm font-medium text-autobot-text-secondary">
@@ -340,25 +340,25 @@ onMounted(async () => {
 
     <!-- Summary Stats -->
     <div class="grid grid-cols-4 gap-4 mb-6">
-      <div class="bg-white rounded-lg border p-4">
+      <div class="bg-autobot-bg-secondary rounded-lg border p-4">
         <p class="text-sm text-autobot-text-tertiary">{{ $t('systemUpdatesTab.totalUpgradable') }}</p>
         <p class="text-2xl font-bold">
           {{ systemUpdates.updateCount.value }}
         </p>
       </div>
-      <div class="bg-white rounded-lg border p-4">
+      <div class="bg-autobot-bg-secondary rounded-lg border p-4">
         <p class="text-sm text-autobot-text-tertiary">{{ $t('systemUpdatesTab.securityUpdates') }}</p>
         <p class="text-2xl font-bold text-autobot-warning">
           {{ systemUpdates.securityCount.value }}
         </p>
       </div>
-      <div class="bg-white rounded-lg border p-4">
+      <div class="bg-autobot-bg-secondary rounded-lg border p-4">
         <p class="text-sm text-autobot-text-tertiary">{{ $t('systemUpdatesTab.nodesWithUpdates') }}</p>
         <p class="text-2xl font-bold text-autobot-text-link">
           {{ systemUpdates.nodesWithUpdates.value }}
         </p>
       </div>
-      <div class="bg-white rounded-lg border p-4">
+      <div class="bg-autobot-bg-secondary rounded-lg border p-4">
         <p class="text-sm text-autobot-text-tertiary">{{ $t('systemUpdatesTab.lastChecked') }}</p>
         <p class="text-sm font-medium mt-1">
           {{ formatFleetDateTime(systemUpdates.lastChecked.value, '-') }}
@@ -369,7 +369,7 @@ onMounted(async () => {
     <!-- Available Packages -->
     <div
       v-if="filteredPackages.length > 0"
-      class="bg-white rounded-lg border mb-6"
+      class="bg-autobot-bg-secondary rounded-lg border mb-6"
     >
       <div
         class="px-4 py-3 bg-autobot-bg-secondary border-b
@@ -406,7 +406,7 @@ onMounted(async () => {
             @click="handleUpgradeAllForNode(group.node_id)"
             :disabled="systemUpdates.loading.value"
             class="px-2 py-1 text-xs bg-autobot-pill-warn-bg text-autobot-pill-warn-fg
-                   rounded hover:bg-autobot-pill-warn-bg disabled:opacity-50"
+                   rounded hover:bg-(--warn-bg-hover) disabled:opacity-50"
           >
             {{ $t('systemUpdatesTab.upgradeAll') }}
           </button>
@@ -470,7 +470,7 @@ onMounted(async () => {
         !systemUpdates.loading.value &&
         !systemUpdates.isDiscovering.value
       "
-      class="bg-white rounded-lg border mb-6 p-8 text-center
+      class="bg-autobot-bg-secondary rounded-lg border mb-6 p-8 text-center
              text-autobot-text-tertiary"
     >
       <p>
@@ -494,7 +494,7 @@ onMounted(async () => {
     </div>
 
     <!-- Update Jobs -->
-    <div class="bg-white rounded-lg border">
+    <div class="bg-autobot-bg-secondary rounded-lg border">
       <div
         class="px-4 py-3 bg-autobot-bg-secondary border-b
                flex items-center justify-between"
@@ -598,7 +598,7 @@ onMounted(async () => {
                 @click="handleCancelJob(job.job_id)"
                 :disabled="cancellingJobId === job.job_id"
                 class="px-2 py-1 text-xs bg-autobot-pill-bad-bg text-autobot-pill-bad-fg
-                       rounded hover:bg-autobot-pill-bad-bg disabled:opacity-50"
+                       rounded hover:bg-(--bad-bg-hover) disabled:opacity-50"
               >
                 {{
                   cancellingJobId === job.job_id

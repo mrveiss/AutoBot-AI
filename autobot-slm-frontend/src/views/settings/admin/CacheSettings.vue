@@ -3,7 +3,7 @@
 // Author: mrveiss
 
 <script setup lang="ts">
-import { BaseAlert, BaseSwitch, formatBytes } from '@autobot/ui'
+import { BaseAlert, BaseButton, BaseSwitch, formatBytes, isHttpError } from '@autobot/ui'
 /**
  * CacheSettings - Cache Management Component
  *
@@ -60,6 +60,19 @@ const hitRate = computed(() => {
   return (cacheStats.value.hits / total) * 100
 })
 
+// HTTP status -> specific localized cause; any other status keeps the generic message.
+const CACHE_ERROR_KEYS: Record<number, string> = {
+  403: 'errorForbidden',
+  503: 'errorUnavailable',
+}
+// 400 means "unsupported cache type" only for POST /cache/clear/{cache_type}.
+const CLEAR_ERROR_KEYS: Record<number, string> = { ...CACHE_ERROR_KEYS, 400: 'errorUnsupportedType' }
+
+function cacheErrorMessage(e: unknown, fallbackKey: string, keys = CACHE_ERROR_KEYS): string {
+  const specific = isHttpError(e) ? keys[e.status] : undefined
+  return t(`settings.admin.cacheSettings.${specific ?? fallbackKey}`)
+}
+
 // Methods - API returns data directly, not wrapped in response (Issue #729)
 async function checkCacheApiAvailability(): Promise<void> {
   try {
@@ -111,13 +124,13 @@ async function saveCacheConfig(): Promise<void> {
     success.value = t('settings.admin.cacheSettings.configurationSaved')
     setTimeout(() => { success.value = null }, 3000)
   } catch (e) {
-    error.value = e instanceof Error ? e.message : t('settings.admin.cacheSettings.failedToSaveCacheConfiguration')
+    error.value = cacheErrorMessage(e, 'failedToSaveCacheConfiguration')
   } finally {
     saving.value = false
   }
 }
 
-async function clearCache(type: string = 'all'): Promise<void> {
+async function clearCache(type: string): Promise<void> {
   if (!confirm(t('settings.admin.cacheSettings.confirmClearCache', { type }))) return
 
   clearing.value = true
@@ -129,7 +142,8 @@ async function clearCache(type: string = 'all'): Promise<void> {
     await fetchCacheStats()
     setTimeout(() => { success.value = null }, 3000)
   } catch (e) {
-    error.value = e instanceof Error ? e.message : t('settings.admin.cacheSettings.failedToClearCache')
+    // The backend detail is English; show the localized text instead.
+    error.value = cacheErrorMessage(e, 'failedToClearCache', CLEAR_ERROR_KEYS)
   } finally {
     clearing.value = false
   }
@@ -161,12 +175,21 @@ async function warmupCaches(): Promise<void> {
   error.value = null
 
   try {
-    await api.warmupCache()
-    success.value = t('settings.admin.cacheSettings.warmupCompleted')
+    const result = await api.warmupCache()
+    if (result.status === 'success') {
+      success.value = t('settings.admin.cacheSettings.warmupCompleted')
+      setTimeout(() => { success.value = null }, 3000)
+    } else {
+      const warmed = result.warmed_caches ?? []
+      error.value = t('settings.admin.cacheSettings.warmupPartial', {
+        warmed: warmed.filter((w) => w.status === 'warmed').length,
+        total: warmed.length,
+      })
+    }
     await fetchCacheStats()
-    setTimeout(() => { success.value = null }, 3000)
   } catch (e) {
-    error.value = e instanceof Error ? e.message : t('settings.admin.cacheSettings.failedToWarmUpCaches')
+    // 503 (nothing warmed) carries backend English in its detail; show the localized text instead.
+    error.value = cacheErrorMessage(e, 'failedToWarmUpCaches')
   } finally {
     clearing.value = false
   }
@@ -224,7 +247,7 @@ onMounted(async () => {
 
     <!-- Loading -->
     <div v-if="loading" class="flex items-center justify-center py-12">
-      <svg class="animate-spin w-8 h-8 text-primary-600" fill="none" viewBox="0 0 24 24">
+      <svg class="animate-spin w-8 h-8 text-autobot-primary" fill="none" viewBox="0 0 24 24">
         <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
         <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
       </svg>
@@ -256,7 +279,7 @@ onMounted(async () => {
               type="number"
               min="10"
               max="86400"
-              class="w-32 px-3 py-2 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-primary-500"
+              class="w-32 px-3 py-2 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-primary"
             />
           </div>
 
@@ -271,7 +294,7 @@ onMounted(async () => {
               type="number"
               min="10"
               max="1000"
-              class="w-32 px-3 py-2 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-primary-500"
+              class="w-32 px-3 py-2 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-primary"
             />
           </div>
 
@@ -283,7 +306,7 @@ onMounted(async () => {
             </div>
             <select
               v-model="cacheConfig.eviction_policy"
-              class="w-40 px-3 py-2 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-primary-500"
+              class="w-40 px-3 py-2 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-primary"
             >
               <option value="lru">{{ $t('settings.admin.cacheSettings.lRULeastRecentlyUsed') }}</option>
               <option value="lfu">{{ $t('settings.admin.cacheSettings.lFULeastFrequentlyUsed') }}</option>
@@ -293,20 +316,14 @@ onMounted(async () => {
         </div>
 
         <div class="mt-6 flex justify-end">
-          <button
-            @click="saveCacheConfig"
-            :disabled="saving"
-            class="px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 disabled:opacity-50 flex items-center gap-2"
-          >
-            <svg v-if="saving" class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
-              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-            </svg>
-            <svg v-else class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
-            </svg>
+          <BaseButton :disabled="saving" :loading="saving" @click="saveCacheConfig">
+            <template #icon-left>
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
+              </svg>
+            </template>
             {{ $t('settings.admin.cacheSettings.saveConfiguration') }}
-          </button>
+          </BaseButton>
         </div>
       </div>
 
@@ -342,7 +359,7 @@ onMounted(async () => {
           </div>
           <div class="p-4 bg-autobot-bg-secondary rounded-lg">
             <p class="text-sm text-autobot-text-tertiary">{{ $t('settings.admin.cacheSettings.cacheHits') }}</p>
-            <p class="text-2xl font-semibold text-primary-600">{{ cacheStats.hits || 0 }}</p>
+            <p class="text-2xl font-semibold text-autobot-primary">{{ cacheStats.hits || 0 }}</p>
           </div>
         </div>
 
@@ -472,7 +489,7 @@ onMounted(async () => {
             <button
               @click="warmupCaches"
               :disabled="clearing"
-              class="px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 disabled:opacity-50 flex items-center gap-2"
+              class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover disabled:opacity-50 flex items-center gap-2"
             >
               <svg v-if="clearing" class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
                 <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />

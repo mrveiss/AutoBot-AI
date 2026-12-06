@@ -68,7 +68,7 @@ function navigateTo(path: string): void {
     <PollingPausedAlert v-if="notice" :poller="notice.alertSource" :message="t('common.polling.paused')" :retry-label="t('common.polling.retry')" class="mx-6 mt-4" @retry="notice.retry" />
     <PollingPausedAlert v-else-if="!hasOuterNotice" :poller="poller" :message="t('common.polling.paused')" :retry-label="t('common.polling.retry')" class="mx-6 mt-4" @retry="poller.start('')" />
     <!-- Header -->
-    <div :class="['bg-white border-b border-autobot-border px-6', nested ? 'py-2' : 'py-4']">
+    <div :class="['bg-autobot-bg-secondary border-b border-autobot-border px-6', nested ? 'py-2' : 'py-4']">
       <div :class="['flex items-center', nested ? 'justify-end' : 'justify-between']">
         <div v-if="!nested" class="flex items-center gap-4">
           <h1 class="text-2xl font-bold text-autobot-text-primary">{{ title }}</h1>
@@ -93,7 +93,7 @@ function navigateTo(path: string): void {
           :class="[
             'px-4 py-2.5 text-sm font-medium rounded-t-lg transition-colors flex items-center gap-2 whitespace-nowrap',
             activeTab === tab.id
-              ? 'bg-autobot-bg-secondary text-primary-600 border-t border-x border-autobot-border -mb-px'
+              ? 'bg-autobot-bg-secondary text-autobot-primary border-t border-x border-autobot-border -mb-px'
               : 'text-autobot-text-secondary hover:text-autobot-text-primary hover:bg-autobot-bg-hover'
           ]"
         >

@@ -39,6 +39,9 @@ import re
 import pytest
 from repo_tests._paths import repo_root
 
+# What this guard reads, declared for scoping (#22586): only the frontend trees.
+SUBJECTS = ("frontend",)
+
 # The two packages whose minors must agree, and the manifest that pins them.
 _OXLINT = "oxlint"
 _PLUGIN = "eslint-plugin-oxlint"
