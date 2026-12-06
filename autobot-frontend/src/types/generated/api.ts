@@ -32535,15 +32535,7 @@ export interface paths {
         post?: never;
         /**
          * Delete Batch Job
-         * @description Cancel and delete a batch job.
-         *
-         *     Issue #744: Requires authenticated user.
-         *
-         *     Args:
-         *         job_id: Job ID
-         *
-         *     Returns:
-         *         dict: Success status
+         * @description Cancel and delete a batch job; an owner can delete an unreadable record too (#744, #18751).
          */
         delete: operations["delete_batch_job_api_batch_jobs__job_id__delete"];
         options?: never;
