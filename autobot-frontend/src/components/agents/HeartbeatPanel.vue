@@ -188,6 +188,8 @@
 
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { heartbeatFailureText } from './heartbeatFailureText'
 
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
@@ -198,6 +200,7 @@ import { createDateFormatter } from '@/utils/formatHelpers'
 import { actorLabel } from '@/utils/displayName'
 import { MANUAL_PAUSE_BODY, MANUAL_WAKEUP_BODY, useHeartbeatReasons } from '@/composables/useHeartbeatReasons'
 const logger = createLogger('HeartbeatPanel')
+const { t } = useI18n()
 const { reasonLabel } = useHeartbeatReasons()
 const { subscribe, unsubscribe } = useEventBus()
 interface HeartbeatConfig {
@@ -314,21 +317,13 @@ onUnmounted(() => {
 
 const API_BASE = '/api/heartbeat'
 
-// Base URL + auth resolved by apiClient (#12363). rawRequest preserves the exact
-// status/text error shape and 204→null contract the panel relies on.
-async function apiFetch(
-  path: string,
-  init?: { method?: string; body?: unknown },
-): Promise<unknown> {
-  const resp = await apiClient.rawRequest(`${API_BASE}${path}`, {
-    method: init?.method ?? 'GET',
-    body: init?.body,
-  })
-  if (!resp.ok) {
-    const text = await resp.text()
-    throw new Error(`${resp.status}: ${text}`)
-  }
-  return resp.status === 204 ? null : resp.json()
+// Base URL, auth and the typed HttpError (status + the server's `detail`) come from the canonical apiClient (#12363, #22186).
+function url(path: string): string {
+  return `${API_BASE}/${agentId.value}${path}`
+}
+
+function failureText(err: unknown): string {
+  return heartbeatFailureText(err, t)
 }
 
 async function loadData(): Promise<void> {
@@ -337,9 +332,9 @@ async function loadData(): Promise<void> {
   error.value = null
   try {
     const [cfgRes, runsRes, wakeupsRes] = await Promise.all([
-      apiFetch(`/${agentId.value}/config`),
-      apiFetch(`/${agentId.value}/runs?limit=20`),
-      apiFetch(`/${agentId.value}/wakeup`),
+      apiClient.get(url('/config')),
+      apiClient.get(url('/runs?limit=20')),
+      apiClient.get(url('/wakeup')),
     ])
     config.value = cfgRes as HeartbeatConfig
     runs.value = runsRes as HeartbeatRun[]
@@ -348,7 +343,7 @@ async function loadData(): Promise<void> {
     editInterval.value = config.value.heartbeat_interval_seconds
     editMaxDuration.value = config.value.max_run_duration_seconds
   } catch (err) {
-    error.value = String(err)
+    error.value = failureText(err)
     logger.error('Failed to load heartbeat data', err)
   } finally {
     loading.value = false
@@ -360,17 +355,14 @@ async function saveConfig(): Promise<void> {
   saving.value = true
   error.value = null
   try {
-    const updated = await apiFetch(`/${agentId.value}/config`, {
-      method: 'PUT',
-      body: {
-        heartbeat_enabled: editEnabled.value,
-        heartbeat_interval_seconds: editInterval.value,
-        max_run_duration_seconds: editMaxDuration.value,
-      },
+    const updated = await apiClient.put(url('/config'), {
+      heartbeat_enabled: editEnabled.value,
+      heartbeat_interval_seconds: editInterval.value,
+      max_run_duration_seconds: editMaxDuration.value,
     })
     config.value = updated as HeartbeatConfig
   } catch (err) {
-    error.value = String(err)
+    error.value = failureText(err)
   } finally {
     saving.value = false
   }
@@ -381,12 +373,12 @@ async function triggerManual(): Promise<void> {
   triggering.value = true
   error.value = null
   try {
-    await apiFetch(`/${agentId.value}/trigger`, { method: 'POST' })
+    await apiClient.post(url('/trigger'))
     // Refresh will happen automatically via heartbeat_run_started live event;
     // load immediately to reflect the queued status while we wait.
     void loadData()
   } catch (err) {
-    error.value = String(err)
+    error.value = failureText(err)
   } finally {
     triggering.value = false
   }
@@ -397,11 +389,11 @@ async function queueWakeup(): Promise<void> {
   queueing.value = true
   error.value = null
   try {
-    await apiFetch(`/${agentId.value}/wakeup`, { method: 'POST', body: MANUAL_WAKEUP_BODY })
-    const wakeupsRes = await apiFetch(`/${agentId.value}/wakeup`)
+    await apiClient.post(url('/wakeup'), MANUAL_WAKEUP_BODY)
+    const wakeupsRes = await apiClient.get(url('/wakeup'))
     pendingWakeups.value = wakeupsRes as WakeupRequest[]
   } catch (err) {
-    error.value = String(err)
+    error.value = failureText(err)
   } finally {
     queueing.value = false
   }
@@ -412,10 +404,10 @@ async function pauseAgent(): Promise<void> {
   pausing.value = true
   error.value = null
   try {
-    const updated = await apiFetch(`/${agentId.value}/pause`, { method: 'POST', body: MANUAL_PAUSE_BODY })
+    const updated = await apiClient.post(url('/pause'), MANUAL_PAUSE_BODY)
     config.value = updated as HeartbeatConfig
   } catch (err) {
-    error.value = String(err)
+    error.value = failureText(err)
   } finally {
     pausing.value = false
   }
@@ -426,10 +418,10 @@ async function resumeAgent(): Promise<void> {
   resuming.value = true
   error.value = null
   try {
-    const updated = await apiFetch(`/${agentId.value}/resume`, { method: 'POST' })
+    const updated = await apiClient.post(url('/resume'))
     config.value = updated as HeartbeatConfig
   } catch (err) {
-    error.value = String(err)
+    error.value = failureText(err)
   } finally {
     resuming.value = false
   }
