@@ -832,7 +832,6 @@
       "methodApiBased": "API-based"
     },
     "apiKeys": {
-      "enterKey": "Enter API key...",
       "stepSummary": "Summary",
       "next": "Next",
       "configureKeysDescription": "Configure required API keys below. Click the license link to accept any required model agreements.",
@@ -841,7 +840,6 @@
       "statusReady": "Ready",
       "manageInSecrets": "Manage all secrets in Settings",
       "required": "Required",
-      "save": "Save Keys",
       "acceptLicense": "Accept license / Get key",
       "stepRoles": "Roles",
       "optional": "Optional",
