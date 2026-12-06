@@ -22,6 +22,13 @@ name: Migration Gate (reusable body)
 
 on:
   workflow_call:
+    inputs:
+      pure:
+        description: >-
+          Run the pure alembic/schema tests (marker migration_pure, #22820). False when only app code
+          the app-importing tests import changed; the default is the fail-safe, run everything.
+        type: boolean
+        default: true
     outputs:
       ok:
         description: "'true' only when every step of the migration matrix passed"
@@ -139,13 +146,21 @@ jobs:
             cryptography fastapi structlog aiohttp prometheus_client cachetools \
             pytest pytest-asyncio "fakeredis[lua]"
 
+      # #22820: one marker split. The pure alembic/schema tests run only when a path they depend on changed
+      # (inputs.pure); the tests that import app code run whenever this job runs. An unmarked test file is
+      # app-importing (PURE_MIGRATION_TESTS in the tests' conftest), so a new file runs more, never less.
       - name: Run migration matrix
         env:
+          PURE: ${{ inputs.pure }}
           AUTOBOT_MIGRATION_TEST_ADMIN_URL: postgresql+asyncpg://migtest:migtest@127.0.0.1:5432/postgres
           AUTOBOT_MIGRATION_TEST_REQUIRE_DB: "1"  # #20080: a missing URL fails, never skips
         run: |
+          if [ "$PURE" = "true" ]; then
+            python -m pytest autobot-backend/tests/migrations/ \
+              -m "migration_gate and migration_pure" -v --tb=short -p no:cacheprovider --durations=15
+          fi
           python -m pytest autobot-backend/tests/migrations/ \
-            -m migration_gate -v --tb=short -p no:cacheprovider
+            -m "migration_gate and not migration_pure" -v --tb=short -p no:cacheprovider --durations=15
 
       - name: Run static gates (no database)
         run: |

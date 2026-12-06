@@ -42,6 +42,9 @@ _WORKFLOW = Path(".github/workflows/_gate-migration.yml")
 _CI = Path(".github/workflows/ci.yml")
 _TEST_DIR = Path("autobot-backend/tests/migrations")
 _FILTER_KEY = "migrations"
+#: The narrower key the pure alembic/schema tests run on (#22820); the app-importing tests run on ``_FILTER_KEY``.
+_PURE_KEY = "migrations_pure"
+_CONFTEST = _TEST_DIR / "conftest.py"
 
 
 def _migration_test_files(root: Path) -> list[str]:
@@ -74,15 +77,33 @@ _ROOTS = {
 }
 
 
-def _filter_globs(source: str) -> list[str]:
-    """The ``migrations`` globs in the filter file the ``changes`` job loads."""
-    return list(yaml.safe_load(source)[_FILTER_KEY])
+def _filter_globs(source: str, key: str = _FILTER_KEY) -> list[str]:
+    """The globs of one key in the filter file the ``changes`` job loads."""
+    return list(yaml.safe_load(source)[key])
 
 
-def _imported_modules(root: Path) -> set[str]:
-    """First-party dotted module names imported by the migration tests."""
+def _pure_test_names(root: Path) -> frozenset[str]:
+    """``PURE_MIGRATION_TESTS`` read from the conftest source: the files the gate runs on ``migrations_pure``."""
+    tree = parse_cache.parse((root / _CONFTEST).read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "PURE_MIGRATION_TESTS" for t in node.targets):
+            return frozenset(ast.literal_eval(node.value.args[0]))
+    raise AssertionError(f"{_CONFTEST} no longer defines PURE_MIGRATION_TESTS")
+
+
+def _in_group(rel: str, pure: bool, names: frozenset[str]) -> bool:
+    """P = the listed pure files plus the conftest every test loads; A = every other file."""
+    name = Path(rel).name
+    return (name in names or name == "conftest.py") == pure
+
+
+def _imported_modules(root: Path, pure: bool | None = None) -> set[str]:
+    """First-party dotted module names imported by the migration tests (one group, or all when ``pure`` is None)."""
     found: set[str] = set()
+    names = _pure_test_names(root)
     for rel in sorted(REACH.examined(root)):
+        if pure is not None and not _in_group(rel, pure, names):
+            continue
         module = parse_cache.parse((root / rel).read_text(encoding="utf-8", errors="replace"))
         for node in ast.walk(module):
             if isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
@@ -117,11 +138,12 @@ def _matches(rel: str, glob: str) -> bool:
     return re.fullmatch("".join(parts), rel) is not None
 
 
-def _covered_modules() -> tuple[list[str], list[str], int]:
+def _covered_modules(pure: bool | None = None, key: str = _FILTER_KEY) -> tuple[list[str], list[str], int]:
+    """Modules imported by one test group (all when ``pure`` is None), split by coverage from filter ``key``."""
     root = repo_root()
-    globs = _filter_globs((root / _FILTER_FILE).read_text(encoding="utf-8"))
+    globs = _filter_globs((root / _FILTER_FILE).read_text(encoding="utf-8"), key)
     uncovered, covered = [], []
-    for module in sorted(_imported_modules(root)):
+    for module in sorted(_imported_modules(root, pure)):
         rel = _module_to_path(module, root)
         if rel is None:
             continue  # a namespace package or a module that moved; not this guard's subject
@@ -156,6 +178,42 @@ def test_every_module_the_migration_tests_import_is_covered_by_the_filter() -> N
         "A gate that skips on the code under test reports success without running (#17822)."
     )
     assert covered, "no first-party import resolved at all — the resolver is broken, not the filter"
+
+
+def test_every_module_the_pure_migration_tests_import_is_covered_by_the_pure_key() -> None:
+    """The pure group runs on ``migrations_pure`` alone (#22820): its imports, and the conftest's, must match it."""
+    covered, uncovered, _ = _covered_modules(pure=True, key=_PURE_KEY)
+    assert not uncovered, (
+        "the pure migration tests will NOT run when these change, yet they (or the conftest) import them:\n  "
+        + "\n  ".join(uncovered)
+        + f"\n\nAdd a glob to the `{_PURE_KEY}` AND `{_FILTER_KEY}` keys of .github/filters/gate-paths.yml, or move "
+        "the importing test out of PURE_MIGRATION_TESTS."
+    )
+    assert covered, "no first-party import of the pure group resolved: the resolver is broken, not the filter"
+
+
+def test_every_module_the_app_importing_migration_tests_import_is_covered_by_the_migrations_key() -> None:
+    covered, uncovered, _ = _covered_modules(pure=False, key=_FILTER_KEY)
+    assert not uncovered, "app-importing migration tests import, uncovered by `migrations`:\n  " + "\n  ".join(
+        uncovered
+    )
+    assert covered, "no first-party import of the app-importing group resolved"
+
+
+def test_the_pure_key_is_a_subset_of_the_migrations_key() -> None:
+    """A hit on ``migrations_pure`` must also hit ``migrations``, or the job would be skipped around it."""
+    source = (repo_root() / _FILTER_FILE).read_text(encoding="utf-8")
+    missing = set(_filter_globs(source, _PURE_KEY)) - set(_filter_globs(source))
+    assert not missing, f"`{_PURE_KEY}` globs absent from `{_FILTER_KEY}`: {sorted(missing)}"
+
+
+def test_every_pure_test_name_is_a_tracked_migration_test_and_both_groups_are_populated() -> None:
+    root = repo_root()
+    names = _pure_test_names(root)
+    tracked = {Path(rel).name for rel in REACH.examined(root)}
+    assert names <= tracked, f"PURE_MIGRATION_TESTS names files that do not exist: {sorted(names - tracked)}"
+    assert names, "no pure test listed: the split would run everything as app-importing"
+    assert any(not _in_group(rel, True, names) for rel in REACH.examined(root)), "no app-importing test left"
 
 
 def test_the_coverage_check_is_not_vacuous() -> None:

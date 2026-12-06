@@ -133,6 +133,9 @@ jobs:
       run_api_wiring: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.bp.outputs.wiring == 'true' }}
       # `!= 'false'`, not `== 'true'`: an empty output still RUNS the check (#13862).
       run_migrations: ${{ steps.gp.outputs.self == 'true' || steps.gp.outputs.migrations != 'false' }}
+      # #22820: the pure alembic/schema tests of the matrix. The app-importing ones run on `run_migrations`.
+      # A push or merge_group has no PR-sized diff to narrow by, so it runs both groups.
+      run_migrations_pure: ${{ steps.pr.outputs.is-pr != 'true' || steps.gp.outputs.self == 'true' || steps.gp.outputs.migrations_pure != 'false' }}
       run_types: ${{ steps.gp.outputs.self == 'true' || steps.gp.outputs.types != 'false' }}
       run_slm_types: ${{ steps.gp.outputs.self == 'true' || steps.gp.outputs.slm_types != 'false' }}
       # verify-precommit-config is never filtered; only its repo-wide sweep is scoped.
@@ -1392,6 +1395,8 @@ jobs:
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.run_migrations == 'true' }}
     uses: ./.github/workflows/_gate-migration.yml
+    with:
+      pure: ${{ needs.changes.outputs.run_migrations_pure == 'true' }}
     permissions:
       contents: read
       packages: read

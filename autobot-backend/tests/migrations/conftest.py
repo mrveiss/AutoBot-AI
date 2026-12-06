@@ -41,6 +41,41 @@ REPO_ROOT = BACKEND_ROOT.parent
 
 pytestmark = pytest.mark.migration_gate
 
+#: Test files that import no first-party code beyond what this conftest already needs (the models, the
+#: migration chain, the root-key helpers): they exercise alembic up/down and the schema alone. They carry
+#: ``migration_pure`` and the Migration Gate runs them only when the ``migrations`` filter key matched
+#: (#22820). Every other file is app-importing and runs when ``migrations`` OR ``migrations_app`` matched --
+#: so a new file is app-importing until it is listed here, the direction that runs more, never less.
+#: repo_tests/migration_gate_filter_covers_what_its_tests_import_test.py reads this set and checks each
+#: group's imports against its own filter key.
+PURE_MIGRATION_TESTS = frozenset(
+    {
+        "test_approval_record_columns_099.py",
+        "test_baseline_states.py",
+        "test_cascade_delete_orphaned_tables_16464.py",
+        "test_company_ceo_backfill.py",
+        "test_company_os_model_18390.py",
+        "test_downgrade_roundtrip.py",
+        "test_guards.py",
+        "test_legacy_timestamptz_conversion.py",
+        "test_llc_activity_log_orm_flush_20150.py",
+        "test_llc_agent_wiki_company_fk_20156.py",
+        "test_llc_api_key_timestamptz_20149.py",
+        "test_llc_approvals_unification.py",
+        "test_organizations_pm_columns.py",
+        "test_secrets_envelope_store.py",
+        "test_unstamped_stranding.py",
+        "test_workflows_company_scoped_unique.py",
+    }
+)
+
+
+def pytest_collection_modifyitems(items):
+    """Mark the pure files ``migration_pure`` so the gate can select either group with ``-m``."""
+    for item in items:
+        if Path(str(item.fspath)).name in PURE_MIGRATION_TESTS:
+            item.add_marker(pytest.mark.migration_pure)
+
 
 def _admin_url() -> str | None:
     return os.environ.get(ADMIN_URL_ENV)
