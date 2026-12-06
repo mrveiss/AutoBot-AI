@@ -25,6 +25,9 @@ COPY package.json ./
 # Install only production dependencies
 RUN npm install --production --ignore-scripts
 
+# API base URL is config, not code (read by src/lib/api.ts)
+ENV CONTEXT7_API_BASE_URL=https://context7.com/api
+
 # Expose HTTP port
 EXPOSE 8080
 

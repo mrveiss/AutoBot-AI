@@ -698,7 +698,7 @@ const scoreColor = computed(() => {
             </p>
             <details v-if="tlsEnableResult.details" class="mt-2">
               <summary class="text-sm text-autobot-text-secondary cursor-pointer">{{ $t('securityView.showDetails') }}</summary>
-              <pre class="mt-2 text-xs bg-white p-3 rounded-sm border overflow-x-auto max-h-48">{{ tlsEnableResult.details }}</pre>
+              <pre class="mt-2 text-xs bg-autobot-bg-secondary p-3 rounded-sm border overflow-x-auto max-h-48">{{ tlsEnableResult.details }}</pre>
             </details>
           </div>
           <button @click="tlsEnableResult = null" class="ml-auto text-autobot-text-tertiary hover:text-autobot-text-secondary" :aria-label="$t('securityView.dismissTLSResult')">
@@ -838,7 +838,7 @@ const scoreColor = computed(() => {
               <th scope="col" class="px-4 py-2 text-left font-medium text-autobot-text-tertiary">{{ $t('securityView.status') }}</th>
             </tr>
           </thead>
-          <tbody class="bg-white divide-y divide-autobot-border-subtle">
+          <tbody class="bg-autobot-bg-secondary divide-y divide-autobot-border-subtle">
             <tr v-for="cert in fleetCerts" :key="cert.cert_id">
               <td class="px-4 py-2 font-mono text-xs">{{ cert.node_id }}</td>
               <td class="px-4 py-2 text-autobot-text-secondary truncate max-w-xs">{{ cert.subject || '—' }}</td>
@@ -917,7 +917,7 @@ const scoreColor = computed(() => {
               <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-autobot-text-tertiary uppercase">{{ $t('securityView.actions') }}</th>
             </tr>
           </thead>
-          <tbody class="bg-white divide-y divide-autobot-border">
+          <tbody class="bg-autobot-bg-secondary divide-y divide-autobot-border">
             <tr v-for="endpoint in tlsEndpoints" :key="endpoint.credential_id">
               <td class="px-6 py-4 whitespace-nowrap">
                 <div class="text-sm font-medium text-autobot-text-primary">{{ endpoint.hostname }}</div>
@@ -1028,7 +1028,7 @@ const scoreColor = computed(() => {
               <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-autobot-text-tertiary uppercase">{{ $t('securityView.status') }}</th>
             </tr>
           </thead>
-          <tbody class="bg-white divide-y divide-autobot-border">
+          <tbody class="bg-autobot-bg-secondary divide-y divide-autobot-border">
             <tr v-for="log in auditLogs" :key="log.log_id">
               <td class="px-6 py-4 whitespace-nowrap text-sm text-autobot-text-tertiary">
                 {{ formatCompactRelativeTime(log.timestamp) }}

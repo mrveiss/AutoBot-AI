@@ -8,6 +8,7 @@
  * The payload is invalid UTF-8, so any text decode on the way changes it.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { HttpError } from '@autobot/ui'
 import { DOWNLOAD_UNAUTHORIZED_KEY, downloadAdminFile, downloadErrorKey } from '@/composables/adminFileDownload'
 
 const PAYLOAD = new Uint8Array([0xff, 0xd8, 0x00, 0x80, 0x89, 0x50, 0x4e, 0x47])
@@ -66,6 +67,34 @@ describe('downloadAdminFile (#21029)', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('nope', { status: 404, statusText: 'Not Found' })))
     await expect(downloadAdminFile('/home/autobot/x', 'x')).rejects.toThrow('404')
     expect(saved).toBeNull()
+  })
+
+  it('surfaces the backend JSON detail on a non-2xx answer (#21141)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ detail: 'File was removed' }), {
+          status: 404,
+          statusText: 'Not Found',
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    )
+    const failure = await downloadAdminFile('/home/autobot/x', 'x').catch((e: unknown) => e)
+    expect(failure).toBeInstanceOf(HttpError)
+    expect((failure as HttpError).status).toBe(404)
+    expect((failure as HttpError).detail).toBe('File was removed')
+    expect((failure as HttpError).message).toContain('File was removed')
+  })
+
+  it('falls back to the status text for a non-JSON or empty body (#21141)', async () => {
+    for (const body of ['<html>boom</html>', '']) {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body, { status: 500, statusText: 'Server Error' })))
+      const failure = (await downloadAdminFile('/home/autobot/x', 'x').catch((e: unknown) => e)) as HttpError
+      expect(failure.status).toBe(500)
+      expect(failure.detail).toBeNull()
+      expect(failure.message).toBe('HTTP 500: Server Error')
+    }
   })
 
   it('a 401 saves nothing and maps to the i18n key; other errors do not', async () => {
