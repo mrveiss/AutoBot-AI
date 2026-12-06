@@ -25,9 +25,6 @@ from repo_tests._reach import declare
 
 from scripts.prune_locale_english_copies import english_copy_counts, prune_english_copies
 
-# What this guard reads, declared for scoping (#22586): only the frontend trees.
-SUBJECTS = ("frontend",)
-
 _REL = Path("autobot-frontend/src/i18n/locales")
 
 

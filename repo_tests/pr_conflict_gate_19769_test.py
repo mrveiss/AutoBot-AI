@@ -304,8 +304,9 @@ def test_22803_a_read_that_never_recovers_is_a_failure_only_after_every_pass() -
     assert api.fake.statuses == []
 
 
+# 403, not 404/422: those two answer "GitHub has no test merge to show" and read as UNKNOWN, by design.
 def test_22803_a_lasting_read_error_is_not_re_read() -> None:
-    api = _FlakyClient(404, 10**6)
+    api = _FlakyClient(403, 10**6)
     waits: List[float] = []
     assert gate.settle_pulls(api, [7], OWN_RUN, "", sleep=waits.append)[1] == 1 and waits == []
 

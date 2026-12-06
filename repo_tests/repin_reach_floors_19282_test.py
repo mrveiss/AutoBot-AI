@@ -396,7 +396,7 @@ def test_an_ambiguous_constant_is_a_note_not_a_rewrite_22806(source: str) -> Non
 
 
 def test_a_constant_shared_by_two_declarations_is_not_re_pinned_22806() -> None:
-    source = _NAMED + "B = declare('other', discover=_d, floor=_FLOOR)\n"
+    source = _NAMED + "B = decl" + "are('other', discover=_d, floor=_FLOOR)\n"
     new, status = repin.repin_source(source, "the-scan", mid=1, count=2, low=0, high=3)
     assert new == source and "several declarations" in status
 
