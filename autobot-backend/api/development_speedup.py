@@ -37,7 +37,7 @@ from api.schemas_code import (
     DevSpeedupTemplatesResponse,
 )
 from api.schemas_common import DataResponse
-from api.source_scope import SourceIdQuery
+from api.source_scope import SourceIdQuery, is_analysis_scope
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
@@ -451,12 +451,15 @@ async def get_recommendations_endpoint(path: str = Query(..., description="Root 
 )
 async def get_development_speedup_status(source_id: SourceIdQuery, user=Depends(get_current_user)):
     """
-    Get development speedup system status; the search index is ONE source's (#20402).
+    Get development speedup system status; the search index is ONE scope's (#20402).
+
+    The scope is a registered source (visibility-checked) or the root-derived scope an analysis indexed.
 
     Returns information about NPU availability, Redis connection,
     and analysis capabilities.
     """
-    await authorize_source_access(source_id, user)  # outside the try: a 404 must stay a 404
+    if not is_analysis_scope(source_id):  # the admin gate covers analysis scopes; a source must be visible
+        await authorize_source_access(source_id, user)  # outside the try: a 404 must stay a 404
     try:
         from agents.npu_code_search_agent import get_npu_code_search
 

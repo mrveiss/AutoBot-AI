@@ -24,6 +24,7 @@ from typing import Any, Dict, List, Tuple
 import aiofiles
 
 from agents.npu_code_search_agent import get_npu_code_search
+from api.source_scope import analysis_scope
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
 from autobot_shared.singleton_factory import lazy_singleton
@@ -138,7 +139,7 @@ class DevelopmentSpeedupAgent:
 
     async def _search_root(self, root_path: str, *args: Any, **kwargs: Any) -> List[Any]:
         """Search the index of ``root_path`` alone, indexing it first; this tool has no code source (#20402)."""
-        scope = "root-" + hashlib.md5(root_path.encode(), usedforsecurity=False).hexdigest()[:16]
+        scope = analysis_scope(root_path)
         await self.npu_code_search.index_codebase(root_path, force_reindex=False, source_id=scope)
         return await self.npu_code_search.search_code(*args, source_id=scope, **kwargs)
 

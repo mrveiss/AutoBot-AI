@@ -20,7 +20,7 @@ from typing import Any, Dict, List
 
 import aiofiles
 
-from api.source_scope import source_scoped_prefix
+from api.source_scope import require_source_id, source_scoped_prefix
 from autobot_shared.embedding_model import EmbeddingUnavailableError, raise_if_embedding_refused
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client, get_redis_client
@@ -38,6 +38,7 @@ from .npu_code_search_patterns import (
     extract_code_elements,
     extract_element_code,
     language_name_for_extension,
+    source_kb_filters,
 )
 from .npu_code_search_status import fetch_index_status
 from .standardized_agent import ActionHandler, StandardizedAgent
@@ -139,13 +140,13 @@ class NPUCodeSearchAgent(StandardizedAgent):
         return {
             "search_code": ActionHandler(
                 handler_method="handle_search_code",
-                required_params=["query"],
+                required_params=["query", "source_id"],
                 optional_params=["max_results", "file_patterns"],
                 description="Search for code using NPU-accelerated semantic search",
             ),
             "index_directory": ActionHandler(
                 handler_method="handle_index_directory",
-                required_params=["directory"],
+                required_params=["directory", "source_id"],
                 optional_params=["force_reindex"],
                 description="Index a directory for code search",
             ),
@@ -193,6 +194,7 @@ class NPUCodeSearchAgent(StandardizedAgent):
         self.search_cache_prefix = "autobot:search:cache:"
         self.cache_ttl = TTL_1_HOUR
         self._index_locks: dict[str, asyncio.Lock] = {}  # one per source id (#20402)
+        self._npu_by_source: dict[str, bool] = {}  # did a source's last search use the NPU (#20402)
         # NPU optimization
         self.npu_available = False
         self.openvino_core = None
@@ -482,7 +484,7 @@ class NPUCodeSearchAgent(StandardizedAgent):
         element: Dict,
         element_type: str,
         content: str,
-        relative_path: str,
+        file_path: str,
         language: str,
         embedding_generator: Any,
         source_id: str | None = None,
@@ -499,7 +501,7 @@ class NPUCodeSearchAgent(StandardizedAgent):
         doc_id = await self.npu_search_engine.store_code_embedding(
             embedding=result.embedding,
             code_content=element_code,
-            file_path=relative_path,
+            file_path=file_path,
             line_number=element["line_number"],
             element_type=singular_type,
             element_name=element["name"],
@@ -516,7 +518,7 @@ class NPUCodeSearchAgent(StandardizedAgent):
     async def _generate_and_store_embeddings(
         self,
         content: str,
-        relative_path: str,
+        file_path: str,
         language: str,
         elements: Dict[str, List[Dict]],
         source_id: str | None = None,
@@ -527,18 +529,18 @@ class NPUCodeSearchAgent(StandardizedAgent):
             await self._ensure_search_engine_initialized()
 
             return await self._store_element_embeddings(
-                elements, content, relative_path, language, embedding_generator, source_id
+                elements, content, file_path, language, embedding_generator, source_id
             )
 
         except Exception as e:
-            self.logger.warning("Failed to generate embeddings for %s: %s", relative_path, e)
+            self.logger.warning("Failed to generate embeddings for %s: %s", file_path, e)
             return 0
 
     async def _store_element_embeddings(
         self,
         elements: Dict[str, List[Dict]],
         content: str,
-        relative_path: str,
+        file_path: str,
         language: str,
         embedding_generator: Any,
         source_id: str | None,
@@ -548,7 +550,7 @@ class NPUCodeSearchAgent(StandardizedAgent):
         for element_type in ["functions", "classes"]:
             for element in elements.get(element_type, []):
                 if await self._store_single_element_embedding(
-                    element, element_type, content, relative_path, language, embedding_generator, source_id
+                    element, element_type, content, file_path, language, embedding_generator, source_id
                 ):
                     stored_count += 1
         return stored_count
@@ -567,8 +569,9 @@ class NPUCodeSearchAgent(StandardizedAgent):
             language = language_name_for_extension(file_ext)
             elements = extract_code_elements(content, language, self.language_patterns)
 
+            # the absolute path, the identity every other search returns: hybrid merges on (path, line) (#20402)
             embedding_count = await self._generate_and_store_embeddings(
-                content, relative_path, language, elements, source_id
+                content, file_path, language, elements, source_id
             )
 
             if embedding_count > 0:
@@ -606,9 +609,14 @@ class NPUCodeSearchAgent(StandardizedAgent):
         )
 
     def _get_search_cache_key(self, query: str, search_type: str, language: str | None, source_id: str | None) -> str:
-        """Generate search cache key, per source (Issue #398, #20402)."""
-        cache_input = query + search_type + str(language) + str(source_id)
-        return f"{self.search_cache_prefix}{hashlib.md5(cache_input.encode(), usedforsecurity=False).hexdigest()}"
+        """Search cache key under the source's own prefix; JSON-encoded fields cannot run together (#398, #20402)."""
+        cache_input = json.dumps([query, search_type, language, source_id])
+        digest = hashlib.md5(cache_input.encode(), usedforsecurity=False).hexdigest()
+        return f"{self._source_cache_prefix(source_id)}{digest}"
+
+    def _source_cache_prefix(self, source_id: str | None) -> str:
+        """The cache-key prefix of ONE source; ``source_id`` is validated to hold no ``:`` (#20402)."""
+        return f"{self.search_cache_prefix}{require_source_id(source_id, 'search cache')}:"
 
     def _serialize_results(self, results: List[NpuCodeSearchResult]) -> List[Dict[str, Any]]:
         """Serialize results for caching (Issue #398: extracted)."""
@@ -630,13 +638,7 @@ class NPUCodeSearchAgent(StandardizedAgent):
         merged: Dict[tuple, NpuCodeSearchResult],
         semantic_weight: float,
     ) -> None:
-        """Merge a semantic result into the combined results dict. Issue #620.
-
-        Args:
-            result: Semantic search result to merge
-            merged: Dictionary of merged results keyed by (file_path, line_number)
-            semantic_weight: Weight multiplier for semantic scores
-        """
+        """Merge a semantic result into ``merged``, keyed by (file_path, line_number); score x weight. #620."""
         key = (result.file_path, result.line_number)
         weighted_score = result.confidence * semantic_weight
         merged[key] = NpuCodeSearchResult(
@@ -658,13 +660,7 @@ class NPUCodeSearchAgent(StandardizedAgent):
         merged: Dict[tuple, NpuCodeSearchResult],
         keyword_weight: float,
     ) -> None:
-        """Merge a keyword result into the combined results dict. Issue #620.
-
-        Args:
-            result: Keyword search result to merge
-            merged: Dictionary of merged results keyed by (file_path, line_number)
-            keyword_weight: Weight multiplier for keyword scores
-        """
+        """Merge a keyword result into ``merged``, keyed by (file_path, line_number); score x weight. #620."""
         key = (result.file_path, result.line_number)
         keyword_score = result.confidence * keyword_weight
 
@@ -790,6 +786,7 @@ class NPUCodeSearchAgent(StandardizedAgent):
 
             results = await self._execute_search_by_type(query, search_type, language, max_results, source_id)
             await self._cache_and_record(cache_key, results, start_time)
+            self._npu_by_source[source_id] = self.stats.npu_acceleration_used
             return results
 
         except EmbeddingUnavailableError:
@@ -1070,14 +1067,14 @@ class NPUCodeSearchAgent(StandardizedAgent):
         )
 
     async def _run_npu_semantic_search(
-        self, query: str, language: str | None, max_results: int
+        self, query: str, language: str | None, max_results: int, source_id: str
     ) -> List[NpuCodeSearchResult]:
-        """Run NPU-accelerated semantic search (Issue #398: extracted)."""
+        """Run NPU-accelerated semantic search over ONE source's documents (Issue #398, #20402)."""
         await self._ensure_search_engine_initialized()
         search_results, metrics = await self.npu_search_engine.search(
             query=query,
             similarity_top_k=max_results,
-            filters={"language": language} if language else None,
+            filters=source_kb_filters(language, source_id),
             enable_npu_acceleration=self.npu_available,
         )
         raise_if_embedding_refused(metrics)  # an outage is not "no matches" (#18185)
@@ -1226,7 +1223,7 @@ class NPUCodeSearchAgent(StandardizedAgent):
             self.logger.warning("Code embedding search failed: %s, trying NPU search", e)
 
         try:
-            return await self._run_npu_semantic_search(query, language, max_results)
+            return await self._run_npu_semantic_search(query, language, max_results, source_id)
         except EmbeddingUnavailableError:
             raise
         except Exception as e:
@@ -1296,7 +1293,7 @@ class NPUCodeSearchAgent(StandardizedAgent):
         scope = self._scope(source_id)
         try:
             file_count, language_stats, cache_count = await asyncio.to_thread(
-                fetch_index_status, self.redis_client, scope, self.search_cache_prefix
+                fetch_index_status, self.redis_client, scope, self._source_cache_prefix(source_id)
             )
 
             return {
@@ -1305,8 +1302,8 @@ class NPUCodeSearchAgent(StandardizedAgent):
                 "npu_available": self.npu_available,
                 "cache_keys": cache_count,
                 # Issue #3290: surface NPU utilisation so it can be monitored
-                "npu_acceleration_used": self.stats.npu_acceleration_used,
-                "last_search_device": ("npu" if self.stats.npu_acceleration_used else "cpu"),
+                "npu_acceleration_used": self._npu_by_source.get(source_id, False),
+                "last_search_device": ("npu" if self._npu_by_source.get(source_id) else "cpu"),
             }
 
         except Exception as e:

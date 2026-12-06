@@ -166,3 +166,24 @@ async def test_dev_speedup_status_resolves_the_search_agent_without_import_error
         response = await dev.get_development_speedup_status("src-a", {"u": 1})
     assert response.status_code == 200
     agent.get_index_status.assert_awaited_once_with("src-a")
+
+
+@pytest.mark.asyncio
+async def test_dev_speedup_status_reads_the_scope_an_analysis_indexed_without_a_registered_source() -> None:
+    """Status reads the scope an analysis indexed a root under, not an unrelated source (#20402)."""
+    from api import development_speedup as dev
+    from api.source_scope import analysis_scope
+
+    scope = analysis_scope("/some/root")
+    agent = AsyncMock()
+    agent.get_index_status.return_value = {"npu_available": False}
+    with (
+        patch.object(dev, "authorize_source_access", _refusing_auth()),  # no registered source of that id
+        patch("agents.npu_code_search_agent.get_npu_code_search", return_value=agent),
+        patch.object(dev, "get_dev_speedup_agent", return_value=AsyncMock(duplicate_threshold=1)),
+    ):
+        response = await dev.get_development_speedup_status(scope, {"u": 1})
+        with pytest.raises(Exception):
+            await dev.get_development_speedup_status("src-foreign", {"u": 1})  # a source stays visibility-checked
+    assert response.status_code == 200
+    agent.get_index_status.assert_awaited_once_with(scope)

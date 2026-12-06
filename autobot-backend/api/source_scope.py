@@ -27,6 +27,7 @@ it.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from typing import Annotated
 
@@ -116,6 +117,19 @@ def scoped_prefix(prefix: str, scope: "str | None", scope_name: str = "source_id
     if not scope:
         raise ValueError(f"a task-result prefix requires a {scope_name} (#17758); refusing to build a global key")
     return f"{prefix}{scope_name}:{scope}:"
+
+
+_ANALYSIS_SCOPE = re.compile(r"^root-[0-9a-f]{16}$")
+
+
+def analysis_scope(root_path: str) -> str:
+    """The code-index source id an analysed root is indexed under; the tool has no registered source (#20402)."""
+    return "root-" + hashlib.md5(root_path.encode(), usedforsecurity=False).hexdigest()[:16]
+
+
+def is_analysis_scope(source_id: str) -> bool:
+    """Whether *source_id* is a root-derived analysis scope; registered sources are UUIDs and never match."""
+    return bool(_ANALYSIS_SCOPE.match(source_id))
 
 
 def source_scoped_prefix(prefix: str, source_id: "str | None") -> str:

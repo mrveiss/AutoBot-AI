@@ -40,7 +40,7 @@ def _agent(engine_search=None):
 
     agent = NPUCodeSearchAgent.__new__(NPUCodeSearchAgent)
     agent.logger, agent.cache_ttl, agent.search_cache_prefix = MagicMock(), 60, "p:"
-    agent.index_prefix = "autobot:code:index:"
+    agent.index_prefix, agent._npu_by_source = "autobot:code:index:", {}
     agent.redis_client = MagicMock(get=MagicMock(return_value=None))
     agent._ensure_search_engine_initialized = AsyncMock()
     agent.npu_available = True

@@ -49,6 +49,7 @@ def _make_agent(npu_available: bool = True) -> NPUCodeSearchAgent:
             agent.search_cache_prefix = "autobot:search:cache:"
             agent.cache_ttl = 3600
             agent._index_locks = {}
+            agent._npu_by_source = {}
             agent.stats = SearchStats(0, 0.0, False, False, 0)
             agent.supported_extensions = NPUCodeSearchAgent._get_supported_extensions()
             agent.language_patterns = NPUCodeSearchAgent._get_language_patterns()
@@ -283,6 +284,9 @@ class _FakeRedis:
     def expire(self, key, ttl):
         pass
 
+    def scard(self, key):
+        return len(self.data.get(key, ()))
+
     def keys(self, pattern):
         import fnmatch
 
@@ -368,6 +372,7 @@ async def test_get_index_status_scopes_its_key_patterns_to_one_source():
     patterns = [call.args[0] for call in agent.redis_client.keys.call_args_list]
     assert any("src-a" in p for p in patterns if "file:" in p or "lang:" in p)
     assert not any("source_id:*" in p for p in patterns)
+    assert all("src-a" in p for p in patterns)  # the search-cache count is the source's own too
     with pytest.raises(TypeError):
         await agent.get_index_status()
 
@@ -396,3 +401,79 @@ async def test_concurrent_index_runs_of_one_source_walk_the_tree_once(tmp_path):
     assert sorted(r["status"] for r in same) == ["already_indexed"] * 4 + ["success"]
     assert walks == [(roots["a"], "src-a"), (roots["b"], "src-b")]
     assert other["status"] == "success"
+
+
+def test_cache_keys_do_not_run_fields_together_across_sources():
+    """(java, scriptsrc) and (javascript, src) concatenate to the same text; their keys must differ (#20402)."""
+    agent = _make_agent()
+    first = agent._get_search_cache_key("q", "exact", "java", "scriptsrc")
+    second = agent._get_search_cache_key("q", "exact", "javascript", "src")
+    assert first != second
+    assert first == agent._get_search_cache_key("q", "exact", "java", "scriptsrc")
+
+
+@pytest.mark.asyncio
+async def test_a_cached_search_of_one_source_is_never_served_to_another():
+    agent = _make_agent()
+    agent.redis_client = _FakeRedis()
+    agent._execute_search_by_type = AsyncMock(side_effect=lambda q, t, lang, n, sid: [_make_code_result(f"{sid}.py")])
+    await agent.search_code("q", "exact", "java", source_id="scriptsrc")
+    served = await agent.search_code("q", "exact", "javascript", source_id="src")
+    assert [r.file_path for r in served] == ["src.py"]
+
+
+@pytest.mark.asyncio
+async def test_index_status_reports_only_its_own_sources_cache_and_device():
+    agent = _make_agent()
+    agent.redis_client = _FakeRedis()
+
+    async def run(q, t, lang, n, sid):
+        agent.stats.npu_acceleration_used = sid == "src-a"
+        return []
+
+    agent._execute_search_by_type = run
+    await agent.search_code("q", "exact", source_id="src-b")
+    assert (await agent.get_index_status("src-a"))["cache_keys"] == 0  # b's cached search is not a's
+    await agent.search_code("q", "exact", source_id="src-a")
+    await agent.search_code("other", "exact", source_id="src-b")  # the CPU search that ran last
+    status = await agent.get_index_status("src-a")
+    assert (status["cache_keys"], status["last_search_device"]) == (1, "npu")
+    assert (await agent.get_index_status("src-b"))["last_search_device"] == "cpu"
+
+
+def _knowledge_base_engine(documents):
+    """A search engine that honours the ``source_id`` where-filter and returns everything when given none."""
+
+    async def search(query, similarity_top_k, filters, enable_npu_acceleration):
+        conditions = (filters or {}).get("$and", [filters or {}])
+        wanted = next((c["source_id"] for c in conditions if "source_id" in c), None)
+        hits = [path for source, path in documents if wanted is None or source == wanted]
+        return hits, MagicMock(total_search_time_ms=1.0, device_used="knowledge_base")
+
+    return MagicMock(search=search)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("language", [None, "python"])
+async def test_a_scoped_search_on_the_fallback_tier_never_returns_another_sources_results(language):
+    """The general-KB tier is limited to the source; it cannot hand back another source's hits (#20402)."""
+    agent = _make_agent()
+    agent._search_code_embeddings = AsyncMock(side_effect=RuntimeError("code index down"))
+    agent._ensure_search_engine_initialized = AsyncMock()
+    agent.npu_search_engine = _knowledge_base_engine([("src-a", "a.py"), ("src-b", "b.py")])
+    agent._convert_npu_result = AsyncMock(side_effect=lambda path: _make_code_result(path))
+    with patch("agents.npu_code_search_agent.raise_if_embedding_refused"):
+        found = await agent._search_semantic("q", language, 10, "src-a")
+    assert [r.file_path for r in found] == ["a.py"]
+
+
+@pytest.mark.asyncio
+async def test_embeddings_are_stored_under_the_path_the_exact_search_returns(tmp_path):
+    """Hybrid search merges on (file_path, line): both halves must name a file the same way (#20402)."""
+    agent = _make_agent()
+    agent.redis_client = _FakeRedis()
+    agent._generate_and_store_embeddings = AsyncMock(return_value=0)
+    root = _two_roots(tmp_path)["a"]
+    with patch("agents.npu_code_search_agent.validate_path", lambda path, allowed_roots=None: path):
+        await agent._index_file(f"{root}/pkg/mod.py", "pkg/mod.py", root, "src-a")
+    assert agent._generate_and_store_embeddings.call_args.args[1] == f"{root}/pkg/mod.py"

@@ -16,7 +16,7 @@ envelope, success shape).
 generated file -- are not counted: 46 test files repo-wide use ``inspect.getsource`` for
 that legitimately, so this is a down-only count scoped to router modules, not a blanket ban.
 ``api_endpoint_migrations_test.py`` holds nearly the whole count; each batch of #22754 lowers
-``PIN`` and the file leaves the count when its last assertion is converted.
+``BASELINE`` and the file leaves the count when its last assertion is converted.
 
 **Not detected.** An argument reached through an alias of an alias or built dynamically
 (``getattr(mod, name)``); ``from api import *``. The control tests below pin what is seen.
@@ -28,7 +28,7 @@ import ast
 from pathlib import Path
 
 from repo_tests._paths import repo_root
-from repo_tests._ratchet_base import base_file_present, base_table
+from repo_tests._ratchet_base import base_file_present, base_table, raised_entries
 from repo_tests._reach import declare
 
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
@@ -36,7 +36,23 @@ from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 _ROOTS = ("autobot-backend", "autobot-slm-backend")
 _ROUTER_PACKAGES = frozenset({"api", "routers"})
 
-PIN = 1770  # measured on this tree: 1747 in api_endpoint_migrations_test.py, 23 in 12 other files; down-only (#22754)
+#: Per-file router-handler ``getsource`` assertions on this tree; down-only (#22754). A new file or a rise fails,
+#: and a fall must lower its entry here, so one removal cannot pay for one addition elsewhere.
+BASELINE: dict[str, int] = {
+    "autobot-backend/api/api_endpoint_migrations_test.py": 1747,
+    "autobot-backend/api/codebase_analytics/endpoints/duplicates_source_resolution_17982_test.py": 1,
+    "autobot-backend/api/developer_test.py": 10,
+    "autobot-backend/api/embeddings_switch_19379_test.py": 1,
+    "autobot-backend/api/long_running_operations_17017_test.py": 2,
+    "autobot-backend/api/memory_lifecycle_test.py": 1,
+    "autobot-backend/api/multimodal_persistence_test.py": 1,
+    "autobot-backend/api/session_delete_legacy_transcript_18293_test.py": 2,
+    "autobot-backend/integrations/egress_policy_integrations_17576_test.py": 1,
+    "autobot-backend/services/kb_wipe_request_21048_test.py": 1,
+    "autobot-slm-backend/tests/api/test_memory_lifecycle_proxy_12632_test.py": 1,
+    "autobot-slm-backend/tests/api/test_sync_status_outdated_signal.py": 1,
+    "autobot-slm-backend/tests/api/test_worker_component_resolve_12450.py": 1,
+}
 
 
 def _is_test_file(rel: str) -> bool:
@@ -108,11 +124,16 @@ def measure(root: Path) -> dict[str, int]:
     return found
 
 
+#: Backend test files this scan reads (3289 measured). A declaration new in this PR has no base declaration to compute
+#: a floor from, so it pins ``floor=`` mid-window (3289 - 200 // 2) until it lands; the pin can go after merge (#19676).
+_FLOOR = 3189
+
 # The scan must reach the population, or a moved folder reads as a clean 0.
 REACH = declare(
     "endpoint-getsource-assertion-scan",
     discover=_population,
     growth=200,
+    floor=_FLOOR,
     what="backend test files",
     roots=_ROOTS,
 )
@@ -148,34 +169,39 @@ class TestTheDetectorWorksBeforeItsOutputIsRead:
         assert count_router_getsource("import inspect\nsource = inspect.getsource(thing)\n") == 0
 
 
-def violations(now: int, pin: int) -> list[str]:
-    """What is wrong with the measured total against *pin*; empty when exact."""
-    if now > pin:
-        return [
-            f"{now} getsource assertions on router handlers, pin allows {pin} (#22754). "
-            "Assert the endpoint's behaviour with TestClient (status, error envelope, shape)."
-        ]
-    if now < pin:
-        return [f"{now} getsource assertions on router handlers, pin says {pin}: lower PIN to {now} (#22754)."]
-    return []
+def violations(now: dict[str, int], baseline: dict[str, int]) -> list[str]:
+    """What is wrong with the measured per-file counts against *baseline*; empty when exact."""
+    problems = [
+        f"{rel}: {count} getsource assertions on router handlers, baseline allows {baseline.get(rel, 0)} (#22754). "
+        "Assert the endpoint's behaviour with TestClient (status, error envelope, shape)."
+        for rel, count in sorted(now.items())
+        if count > baseline.get(rel, 0)
+    ]
+    problems += [
+        f"{rel}: {now.get(rel, 0)} getsource assertions, baseline says {allowed}: lower its BASELINE entry (#22754)."
+        for rel, allowed in sorted(baseline.items())
+        if now.get(rel, 0) < allowed
+    ]
+    return problems
 
 
-def test_the_pin_check_fails_on_a_planted_assertion() -> None:
-    assert violations(4, 3)  # over the pin
-    assert violations(2, 3)  # under: lower it
-    assert not violations(3, 3)
+def test_the_baseline_check_fails_on_a_planted_assertion() -> None:
+    assert violations({"a": 4}, {"a": 3})  # over the baseline
+    assert violations({"a": 2}, {"a": 3})  # under: lower it
+    assert violations({"b": 1}, {"a": 1})  # one removed, one added elsewhere: both reported
+    assert not violations({"a": 3}, {"a": 3})
 
 
 def test_tests_do_not_assert_on_endpoints_by_reading_their_source() -> None:
     root = repo_root()
     for rel in _ROOTS:
         assert (root / rel).is_dir(), f"{rel} has moved; this guard reads it by path"
-    found = measure(root)
-    assert not violations(sum(found.values()), PIN), sorted(found.items(), key=lambda kv: -kv[1])[:5]
+    assert not violations(measure(root), BASELINE)
 
 
-def test_the_pin_was_not_raised_against_the_base() -> None:
+def test_the_baseline_was_not_raised_against_the_base() -> None:
     this = ("repo_tests/endpoint_getsource_assertion_ratchet_22754_test.py",)
     if not base_file_present(repo_root(), this):
         return  # the guard is new at this base; nothing to compare against yet
-    assert PIN <= base_table(repo_root(), this, "PIN"), "PIN rose against the base (#22754); it only goes down."
+    raised = raised_entries(BASELINE, base_table(repo_root(), this, "BASELINE"))
+    assert not raised, f"BASELINE rose against the base (#22754); it only goes down: {raised}"
