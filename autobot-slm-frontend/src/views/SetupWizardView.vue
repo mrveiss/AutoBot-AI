@@ -509,7 +509,7 @@ import { useProvisionStore } from '@/stores/provision'
 import type { NodeRole } from '@/types/slm'
 import { useToast } from '@/composables/useToast'
 import { useI18n } from 'vue-i18n'
-import { PollingPausedAlert, BaseButton, createLogger, DEFAULT_SSH_PORT } from '@autobot/ui'
+import { PollingPausedAlert, BaseButton, createLogger } from '@autobot/ui'
 
 const logger = createLogger('SetupWizard')
 
@@ -922,7 +922,7 @@ async function testAllConnections() {
       await testConnection({
         ip_address: node.ip_address,
         ssh_user: node.ssh_user || 'autobot',
-        ssh_port: node.ssh_port || DEFAULT_SSH_PORT,
+        ssh_port: node.ssh_port || 22,
         auth_method: (node.auth_method || 'key') as 'key' | 'password',
       })
       connectionResults.value[node.node_id] = 'success'

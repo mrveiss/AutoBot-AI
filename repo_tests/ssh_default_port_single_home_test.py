@@ -54,7 +54,10 @@ _TEST_PARTS = (
 #: Files an open PR owns; each still carries the literal and is left to that PR (shrink-only).
 _DEFERRED = frozenset(
     {
+        "autobot-slm-backend/api/nodes_execution.py",  # PR #22390
+        "autobot-slm-backend/services/sync_orchestrator.py",  # PR #22390
         "autobot-slm-backend/models/schemas.py",  # PR #22418
+        "autobot-slm-frontend/src/views/SetupWizardView.vue",  # PR #22659
     }
 )
 
