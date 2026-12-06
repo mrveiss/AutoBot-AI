@@ -103,3 +103,14 @@ def test_rollback_deletes_a_key_the_revision_added(service_on_disk, monkeypatch)
     monkeypatch.setattr(ConfigService, "get_full_config", service_on_disk.to_dict)
     apply_snapshot("system", "config", {"llm": {"model": "a", "extra": "X"}}, before)
     assert "extra" not in _disk(service_on_disk)["llm"]
+
+
+def test_rollback_keeps_persisted_sections_absent_from_get_full_config(service_on_disk, monkeypatch):
+    persisted = {"telemetry": {"enabled": False}, "timeouts": {"http": 7}, "llm": {"model": "a", "extra": "X"}}
+    _write(service_on_disk.base_config_file, persisted)
+    monkeypatch.setattr(ConfigService, "get_full_config", lambda: {"llm": {"model": "a", "extra": "X"}})
+    apply_snapshot("system", "config", {"llm": {"model": "a", "extra": "X"}}, {"llm": {"model": "a"}})
+    disk = _disk(service_on_disk)
+    assert disk["telemetry"] == {"enabled": False}
+    assert disk["timeouts"] == {"http": 7}
+    assert disk["llm"] == {"model": "a"}

@@ -51,6 +51,7 @@ def live(monkeypatch):
         "clear_cache",
     ):
         monkeypatch.setattr(config_rollback.ConfigService, name, getattr(store, name))
+    monkeypatch.setattr(config_rollback, "merge_into_persisted", lambda live_view: live_view)  # no disk in this stub
     return store
 
 
