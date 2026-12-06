@@ -154,7 +154,7 @@ def annotate_findings(findings: list[str], first_seen: dict[str, str]) -> list[s
     """``new: <path>`` becomes ``new: <path> (first seen after <nodeid>)`` when the path was attributed."""
     out = []
     for finding in findings:
-        path = finding[len("new: "):] if finding.startswith("new: ") else None
+        path = finding[len("new: ") :] if finding.startswith("new: ") else None
         out.append(f"{finding} ({_attribution_note(first_seen[path])})" if path in first_seen else finding)
     return out
 

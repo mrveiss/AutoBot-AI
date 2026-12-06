@@ -191,7 +191,8 @@ def _session(before=None):
     stash = pytest.Stash()
     if before is not None:
         stash[dti._SNAPSHOT_KEY] = before
-    return SimpleNamespace(config=_fake_config(stash), exitstatus=pytest.ExitCode.OK)
+    pm = SimpleNamespace(get_plugin=lambda name: None)
+    return SimpleNamespace(config=_fake_config(stash, pluginmanager=pm), exitstatus=pytest.ExitCode.OK)
 
 
 def _finish(monkeypatch, session, after):
