@@ -133,9 +133,10 @@ CONCEPTS = (
         "word-tokenizer",
         # A bare `\\W` / `[\\W_]` run: the separator pattern of "lowercase and split into words".
         r"^(?:\\W|\[\\W_\])\+$|^\\b\\w\+\\b$",
-        canonical={
-            "autobot_shared/text_tokens.py": "the one tokenizer; replaced identical copies in prepared_facts and skill_router"
-        },
+        # `autobot_shared/text_tokens.py` is the one tokenizer, but since #21891 it builds its
+        # pattern with an f-string (marks kept inside the word), so it holds no literal for the
+        # recognizer to find; `test_the_word_tokenizer_canonical_is_pinned` pins it instead.
+        canonical={},
         allowed={},
         matches=(r"[\W_]+", r"\W+", r"\b\w+\b"),
         # Near neighbours: a different separator class, a positive word class, and the
@@ -168,10 +169,6 @@ CONCEPTS = (
                 "re-derivation cannot match only to ask whether the REST of a literal would have matched, "
                 "so a parser/regex difference is explained by position rather than waved through; no "
                 "output string is built or shown (#12732)"
-            ),
-            "autobot_shared/text_tokens.py": (
-                "the one word tokenizer (`tokenize`): a split into tokens, not a sanitiser; has its own "
-                "`word-tokenizer` concept below"
             ),
             "autobot-slm-backend/api/setup_wizard.py": (
                 '`_sanitize_ansible_name` fits `sanitize_token(allowed="a-zA-Z0-9_", replacement="_", '
@@ -337,6 +334,22 @@ def test_the_sanitizer_concept_is_not_vacuous() -> None:
     assert seen == set(concept.allowed), f"sanitizer literals: {sorted(seen)} vs allowed {sorted(concept.allowed)}"
     source = (repo_root() / "autobot_shared/slug.py").read_text(encoding="utf-8")
     assert "def sanitize_token(" in source
+
+
+def test_the_word_tokenizer_canonical_is_pinned() -> None:
+    """The canonical builds its pattern with an f-string, so the literal sweep cannot see it.
+
+    Pin that it is still the one home (defines the entry points, composes the pattern) and
+    that no literal separator pattern crept in beside it, so a fork added there is not exempt.
+    """
+    rel = "autobot_shared/text_tokens.py"
+    source = (repo_root() / rel).read_text(encoding="utf-8")
+    assert "def word_token_list(" in source and "def _pattern(" in source
+    assert 'separator = f"' in source, f"{rel} no longer composes its pattern -- recognise it by literal again"
+    concept = next(c for c in CONCEPTS if c.name == "word-tokenizer")
+    literals, _ = _regex_literals()
+    held = [pat for r, _, pat in literals if r == rel and concept.recognizer.search(pat)]
+    assert not held, f"{rel} holds literal tokenizer patterns {held}; list it as canonical instead"
 
 
 def test_the_blind_spots_are_recorded() -> None:
