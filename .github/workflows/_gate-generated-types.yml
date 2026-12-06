@@ -128,12 +128,15 @@ jobs:
         run: python autobot-infrastructure/shared/scripts/gen_frontend_types.py
 
       - name: Fail if workflow.ts drifted (#16568)
+        # One diff command per file, each ended by a semicolon: the coverage test reads the paths off
+        # each such line, so a backslash continuation would be parsed as a path (#22750).
         run: |
-          if ! git diff --exit-code \
-            autobot-frontend/src/types/_generated/workflow.ts \
-            autobot-frontend/src/types/_generated/ssotConstants.ts \
-            autobot-slm-frontend/src/types/_generated/ssotConstants.ts \
-            libs/autobot-ui/src/utils/sshPort.ts; then
+          drifted=0
+          if ! git diff --exit-code autobot-frontend/src/types/_generated/workflow.ts; then drifted=1; fi
+          if ! git diff --exit-code autobot-frontend/src/types/_generated/ssotConstants.ts; then drifted=1; fi
+          if ! git diff --exit-code autobot-slm-frontend/src/types/_generated/ssotConstants.ts; then drifted=1; fi
+          if ! git diff --exit-code libs/autobot-ui/src/utils/sshPort.ts; then drifted=1; fi
+          if [ "$drifted" = 1 ]; then
             echo "::error::a generated TS file (workflow.ts, ssotConstants.ts or sshPort.ts) is stale (#22750)."
             echo "A Python source of the generator (an enum or type it emits) changed but the committed file was not regenerated."
             echo "Fix: run 'python3 autobot-infrastructure/shared/scripts/gen_frontend_types.py' and commit the result."
