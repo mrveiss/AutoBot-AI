@@ -25,6 +25,9 @@ templates and error messages describe output, not a read.
 ``autobot_shared`` and ``tools`` modules are followed the same way. ``autobot_shared`` is a leaf, like a backend
 module: a test reads the module it imports, not the modules that one imports in turn.
 
+A dotted import resolves to ``x.py`` or to ``x/__init__.py`` (a package). Every followed path is confined to the
+repository (``validate_path``): an absolute or ``..`` literal, or a symlink out of the tree, is dropped.
+
 KNOWN LIMIT: third-party packages, and repo code reached only through a name this module cannot resolve (a path
 built at runtime), are not followed.
 
@@ -47,6 +50,7 @@ for _entry in (str(Path(__file__).resolve().parent.parent), str(Path(__file__).r
 from preboard_guard_lane import OWN_TEST_ROOTS, SLM_ROOT  # noqa: E402
 from repo_tests._docstring_restatement import docstring_node_ids  # noqa: E402
 
+from autobot_shared.security.path_validator import validate_path  # noqa: E402
 from tools.lint import _parse_cache as parse_cache  # noqa: E402
 
 #: The subjects a module may declare. Each maps to the roots whose change selects it. The backend and SLM
@@ -299,9 +303,23 @@ def _import_names(tree: ast.AST) -> list[str]:
 
 
 def _module_files(dotted: str) -> list[str]:
-    rel = dotted.replace(".", "/") + ".py"
+    """Candidate files of a dotted import: ``x.py``, and ``x/__init__.py`` for a package (#22805)."""
+    stem = dotted.replace(".", "/")
     bases = [*_IMPORT_BASES, *([""] if dotted.split(".")[0] in _LOCAL_PACKAGES else [])]
-    return [f"{b}/{rel}" if b else rel for b in bases]
+    return [f"{b}/{f}" if b else f for b in bases for f in (f"{stem}.py", f"{stem}/__init__.py")]
+
+
+def _confined(root: Path, rel: str) -> str | None:
+    """The repo-relative path of ``rel`` when it is an existing file inside ``root``, else ``None`` (#22805).
+
+    ``validate_path`` is the one path-confinement check: an absolute literal, ``..`` or a symlink out of the
+    tree resolves outside ``root`` and raises, and the file read is the one it resolved.
+    """
+    try:
+        resolved = validate_path(str(root / rel), [str(root)], must_exist=True)
+    except ValueError:
+        return None
+    return resolved.relative_to(Path(root).resolve()).as_posix() if resolved.is_file() else None
 
 
 def _literal_files(literal: str) -> list[str]:
@@ -313,7 +331,7 @@ def _reachable_files(root: Path, source: str) -> list[str]:
     tree = parse_cache.parse(source)
     found = [f for n in _import_names(tree) if not n.startswith(_HELPER_PREFIX) for f in _module_files(n)]
     found += [f for t in string_literals(tree) if t.endswith(".py") and " " not in t for f in _literal_files(t)]
-    return [f for f in dict.fromkeys(found) if (root / f).is_file()]
+    return [c for c in dict.fromkeys(_confined(root, f) for f in dict.fromkeys(found)) if c]
 
 
 def script_closure(root: Path, sources: list[str]) -> dict[str, str]:

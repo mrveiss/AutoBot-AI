@@ -177,6 +177,25 @@ class TestDeclarationAcceptance:
         )
         assert any("backend" in p for p in gs.declaration_problems(tmp_path, source))
 
+    def test_a_package_init_constant_naming_backend_is_seen_22805(self, tmp_path):
+        init = tmp_path / "tools" / "pkgx" / "__init__.py"
+        init.parent.mkdir(parents=True)
+        init.write_text('ROOT = "autobot-backend/config"\n')
+        text = 'SUBJECTS = ("frontend",)\nA = "autobot-frontend"\nfrom tools.pkgx import ROOT\n'
+        source = _write(tmp_path, "m_test.py", text)
+        assert any("backend" in p and "does not declare" in p for p in gs.declaration_problems(tmp_path, source))
+
+    def test_an_absolute_path_literal_outside_the_repo_is_not_followed_22805(self, tmp_path):
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        outside = tmp_path / "outside_x.py"
+        outside.write_text('ROOT = "autobot-backend/config"\n')
+        head = 'SUBJECTS = ("frontend",)\nA = "autobot-frontend"\n'
+        text = head + f'G = load("{outside}")\nH = load("../outside_x.py")\n'
+        source = _write(repo, "m_test.py", text)
+        assert gs.script_closure(repo, [source]) == {}
+        assert gs.declaration_problems(repo, source) == []
+
     def test_an_undeclared_module_has_no_problems(self, tmp_path):
         source = _write(tmp_path, "g_test.py", "list(R.rglob('*'))\n")
         assert gs.declaration_problems(tmp_path, source) == []
