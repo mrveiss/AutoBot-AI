@@ -140,12 +140,22 @@ def _list_paths(trees=_DATA_TREES) -> frozenset[str]:
     return frozenset(found)
 
 
+_WINDOW_NOTES = {
+    "<collection>": "appeared before the first test",
+    "<session end>": "appeared after the last scanned test, or in a crashed worker",
+}
+
+
+def _attribution_note(label: str) -> str:
+    return _WINDOW_NOTES[label] if label in _WINDOW_NOTES else f"first seen after {label}"
+
+
 def annotate_findings(findings: list[str], first_seen: dict[str, str]) -> list[str]:
     """``new: <path>`` becomes ``new: <path> (first seen after <nodeid>)`` when the path was attributed."""
     out = []
     for finding in findings:
         path = finding[len("new: "):] if finding.startswith("new: ") else None
-        out.append(f"{finding} (first seen after {first_seen[path]})" if path in first_seen else finding)
+        out.append(f"{finding} ({_attribution_note(first_seen[path])})" if path in first_seen else finding)
     return out
 
 
@@ -176,6 +186,7 @@ class _Attribution:
         if hasattr(self._config, "workeroutput"):
             self._config.workeroutput["data_tree_first_seen"] = self.first_seen
 
+    @pytest.hookimpl(optionalhook=True)  # xdist hook: unknown (and fatal to validate) when xdist is not loaded
     def pytest_testnodedown(self, node, error):
         shipped = getattr(node, "workeroutput", None) or {}
         for path, label in shipped.get("data_tree_first_seen", {}).items():

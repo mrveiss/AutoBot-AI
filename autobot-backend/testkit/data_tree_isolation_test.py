@@ -259,6 +259,12 @@ def test_annotate_findings_only_decorates_attributed_new_paths():
     assert out == ["new: /d/a.db (first seen after t::two)", "new: /d/x", "changed: /d/a.db"]
 
 
+def test_window_labels_read_as_windows_not_tests():
+    out = dti.annotate_findings(["new: /a", "new: /b"], {"/a": "<collection>", "/b": "<session end>"})
+    assert out == ["new: /a (appeared before the first test)",
+                   "new: /b (appeared after the last scanned test, or in a crashed worker)"]  # fmt: skip
+
+
 def test_a_worker_ships_its_map_and_the_controller_merges_it(monkeypatch):
     out: dict = {}
     worker = _attribution(monkeypatch, [set(), {"/d/a"}], workeroutput=out)
@@ -277,11 +283,13 @@ from testkit import data_tree_isolation as dti
 def pytest_configure(config):
     tree = Path(os.environ["INNER_TREE"])
     dti.capture_state = functools.partial(dti.capture_state, (tree,), tree.parent)
+    real = dti._list_paths
+    dti._list_paths = lambda trees=(tree,): real(trees)
     dti.register_data_tree_guard(config)
 """
 
 
-def _inner_run(tmp_path, body):
+def _inner_run(tmp_path, body, *extra_args):
     """Run a real inner pytest (own rootdir, own conftest) that registers the guard; return the process."""
     tree = tmp_path / "work" / "data"
     tree.mkdir(parents=True)
@@ -292,7 +300,7 @@ def _inner_run(tmp_path, body):
     (tree.parent / "conftest.py").write_text(_INNER_CONFTEST, encoding="utf-8")
     (tree.parent / "test_inner.py").write_text(body, encoding="utf-8")
     return subprocess.run(  # nosec B603 -- fixed argv, throwaway project in tmp_path
-        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--rootdir", str(tree.parent)],
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--rootdir", str(tree.parent), *extra_args],
         cwd=tree.parent, env=env, capture_output=True, text=True, timeout=120, check=False,
     )  # fmt: skip
 
@@ -303,6 +311,14 @@ def test_pytest_dispatches_the_guard_and_fails_the_session_on_a_leak(tmp_path):
     assert "1 passed" in done.stdout  # the test itself passes; only the guard can fail the run
     assert done.returncode != 0
     assert "tests changed the repo" in done.stderr and "leak.json" in done.stderr
+
+
+def test_leak_is_attributed_to_the_test_without_xdist(tmp_path):
+    """Covers the runtime_teardown wiring and that the xdist-only hook registers with xdist disabled."""
+    leak = "import os\n\ndef test_leaks():\n    open(os.environ['INNER_TREE'] + '/leak.json', 'w').write('{}')\n"
+    done = _inner_run(tmp_path, leak, "-p", "no:xdist")
+    assert "PluginValidationError" not in done.stderr
+    assert "leak.json" in done.stderr and "(first seen after test_inner.py::test_leaks)" in done.stderr
 
 
 def test_pytest_dispatches_the_guard_and_a_clean_run_exits_zero(tmp_path):
