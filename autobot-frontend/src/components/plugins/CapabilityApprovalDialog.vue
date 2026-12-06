@@ -4,33 +4,14 @@
 <!-- Issue #9049 - Plugin capability approval dialog -->
 
 <template>
-  <div
-    v-if="open"
-    class="capability-approval-overlay"
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="capability-dialog-title"
-    @click.self="handleCancel"
+  <BaseModal
+    :model-value="open"
+    :title="$t('plugins.capabilities.approvalTitle')"
+    size="sm"
+    :width="600"
+    :close-label="$t('common.close')"
+    @close="handleCancel"
   >
-    <div class="capability-approval-dialog">
-      <div class="dialog-header">
-        <h2 id="capability-dialog-title">{{ $t('plugins.capabilities.approvalTitle') }}</h2>
-        <button
-          class="close-btn"
-          @click="handleCancel"
-          :aria-label="$t('common.close')"
-        >
-          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              stroke-width="2"
-              d="M6 18L18 6M6 6l12 12"
-            />
-          </svg>
-        </button>
-      </div>
-
       <div v-if="loading" class="dialog-loading">
         <BaseSpinner size="md" />
         <span>{{ $t('plugins.capabilities.loading') }}</span>
@@ -80,36 +61,30 @@
         </div>
       </div>
 
-      <div class="dialog-actions">
-        <button
-          class="btn btn-secondary"
-          @click="handleCancel"
-        >
-          {{ $t('common.cancel') }}
-        </button>
-        <button
-          v-if="capabilityInfo && capabilityInfo.pending_approval.length > 0"
-          class="btn btn-primary"
-          @click="handleApproveSelected"
-          :disabled="selectedCapabilities.length === 0 || approving"
-        >
-          {{ approving ? $t('plugins.capabilities.approving') : $t('plugins.capabilities.approveSelected') }}
-        </button>
-        <button
-          v-if="capabilityInfo && capabilityInfo.pending_approval.length > 0"
-          class="btn btn-primary"
-          @click="handleApproveAll"
-          :disabled="approving"
-        >
-          {{ approving ? $t('plugins.capabilities.approving') : $t('plugins.capabilities.approveAll') }}
-        </button>
-      </div>
-    </div>
-  </div>
+    <template #actions>
+      <BaseButton variant="secondary" @click="handleCancel">
+        {{ $t('common.cancel') }}
+      </BaseButton>
+      <BaseButton
+        v-if="capabilityInfo && capabilityInfo.pending_approval.length > 0"
+        :disabled="selectedCapabilities.length === 0 || approving"
+        @click="handleApproveSelected"
+      >
+        {{ approving ? $t('plugins.capabilities.approving') : $t('plugins.capabilities.approveSelected') }}
+      </BaseButton>
+      <BaseButton
+        v-if="capabilityInfo && capabilityInfo.pending_approval.length > 0"
+        :disabled="approving"
+        @click="handleApproveAll"
+      >
+        {{ approving ? $t('plugins.capabilities.approving') : $t('plugins.capabilities.approveAll') }}
+      </BaseButton>
+    </template>
+  </BaseModal>
 </template>
 
 <script setup lang="ts">
-import { BaseSpinner } from '@autobot/ui'
+import { BaseButton, BaseModal, BaseSpinner } from '@autobot/ui'
 import { ref, watch } from 'vue'
 import { usePlugins, type CapabilityInfo } from '@/composables/usePlugins'
 
@@ -235,64 +210,6 @@ watch(() => props.open, (isOpen) => {
 </script>
 
 <style scoped>
-.capability-approval-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background-color: rgba(0, 0, 0, 0.5);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: var(--z-modal);
-}
-
-.capability-approval-dialog {
-  background: var(--bg-primary);
-  border-radius: 8px;
-  max-width: 600px;
-  width: 90%;
-  max-height: 80vh;
-  display: flex;
-  flex-direction: column;
-  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
-}
-
-.dialog-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 1.5rem;
-  border-bottom: 1px solid var(--border-default);
-}
-
-.dialog-header h2 {
-  margin: 0;
-  font-size: var(--text-xl);
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.close-btn {
-  background: none;
-  border: none;
-  padding: 0.5rem;
-  cursor: pointer;
-  color: var(--text-secondary);
-  border-radius: 4px;
-  transition: background-color 0.2s;
-}
-
-.close-btn:hover {
-  background-color: var(--color-background-hover);
-}
-
-.close-btn svg {
-  width: 20px;
-  height: 20px;
-}
-
 .dialog-loading,
 .dialog-error {
   display: flex;
@@ -305,12 +222,6 @@ watch(() => props.open, (isOpen) => {
 
 .dialog-error {
   color: var(--color-error);
-}
-
-.dialog-body {
-  flex: 1;
-  overflow-y: auto;
-  padding: 1.5rem;
 }
 
 .plugin-info {
@@ -409,46 +320,5 @@ watch(() => props.open, (isOpen) => {
   text-align: center;
   padding: 2rem;
   color: var(--text-secondary);
-}
-
-.dialog-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 0.75rem;
-  padding: 1.5rem;
-  border-top: 1px solid var(--border-default);
-}
-
-.btn {
-  padding: 0.5rem 1rem;
-  border-radius: 6px;
-  font-weight: 500;
-  font-size: var(--text-sm);
-  cursor: pointer;
-  transition: all 0.2s;
-  border: none;
-}
-
-.btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.btn-secondary {
-  background-color: var(--color-background-secondary);
-  color: var(--text-primary);
-}
-
-.btn-secondary:hover:not(:disabled) {
-  background-color: var(--color-background-hover);
-}
-
-.btn-primary {
-  background-color: var(--color-primary);
-  color: var(--text-on-primary);
-}
-
-.btn-primary:hover:not(:disabled) {
-  opacity: 0.9;
 }
 </style>
