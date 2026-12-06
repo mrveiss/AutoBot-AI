@@ -71,10 +71,10 @@ def _scanned(root: Path) -> list[str]:
     return [p for p in paths if not any(part in f"/{p}" for part in _TEST_PARTS)]
 
 
-#: Measured 4956 scanned sources (2026-12-06), 5191 once autobot-slm-frontend joined (pin 4656, growth 600).
-#: A declaration new in this PR has no base declaration to compute a floor from, so it pins ``floor=`` until it
-#: lands (#19676).
-_SCANNED_FLOOR = 4656
+#: Measured 5197 scanned sources after merging main (2026-12-06; git ls-files over _SCAN minus _TEST_PARTS);
+#: pinned mid-window at 5197 - growth/2 = 4897 (#17356). A declaration new in this PR has no base declaration to
+#: compute a floor from, so it pins ``floor=`` until it lands (#19676).
+_SCANNED_FLOOR = 4897
 
 REACH = declare(
     "ssh-default-port-single-home-scan",
