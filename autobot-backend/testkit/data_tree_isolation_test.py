@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from autobot_shared.isolated_git import git, isolated_git_env, make_repo
 from autobot_shared.paths import scrubbed_git_env
 from testkit import data_tree_isolation as dti
 
@@ -105,7 +106,7 @@ def test_new_untracked_entry_is_a_finding():
 def test_modified_tracked_entry_is_a_finding():
     before = {"fs": {}, "git": frozenset({" M a.py"})}
     after = {"fs": {}, "git": frozenset({" M a.py", " M b.py", "MM c.py"})}
-    assert dti.diff_states(before, after) == ["git status: " + e for e in ("MM c.py", " M b.py")]
+    assert dti.diff_states(before, after) == ["git status:  M b.py", "git status: MM c.py"]  # sorted
 
 
 def test_git_status_entries_outside_a_repo_is_none(monkeypatch, tmp_path):
@@ -116,13 +117,10 @@ def test_git_status_entries_outside_a_repo_is_none(monkeypatch, tmp_path):
 
 
 def test_git_status_entries_reports_untracked_and_modified(tmp_path):
-    git = ["git", "-C", str(tmp_path)]
-    env = scrubbed_git_env()
-    subprocess.run([*git, "init", "-q"], check=True, env=env)  # nosec B603 B607
+    make_repo(tmp_path)
     (tmp_path / "t.txt").write_text("1", encoding="utf-8")
-    subprocess.run([*git, "add", "t.txt"], check=True, env=env)
-    subprocess.run([*git, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "i"],
-                   check=True, env=env)  # nosec B603 B607  # fmt: skip
+    git(tmp_path, "add", "t.txt")
+    git(tmp_path, "commit", "-qm", "i")
     (tmp_path / "t.txt").write_text("2", encoding="utf-8")
     (tmp_path / "x.txt").write_text("x", encoding="utf-8")
     assert dti.git_status_entries(tmp_path) == {" M t.txt", "?? x.txt"}
@@ -201,8 +199,8 @@ def _inner_run(tmp_path, body):
     tree = tmp_path / "work" / "data"
     tree.mkdir(parents=True)
     paths = f"{_ROOT / 'autobot-backend'}:{_ROOT}"
-    env = {**scrubbed_git_env(), "INNER_TREE": str(tree), "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": paths}
-    subprocess.run(["git", "-C", str(tree.parent), "init", "-q"], check=True, env=env)  # nosec B603 B607
+    env = {**isolated_git_env(), "INNER_TREE": str(tree), "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": paths}
+    make_repo(tree.parent)
     (tree.parent / "conftest.py").write_text(_INNER_CONFTEST, encoding="utf-8")
     (tree.parent / "test_inner.py").write_text(body, encoding="utf-8")
     return subprocess.run(  # nosec B603 -- fixed argv, throwaway project in tmp_path

@@ -77,8 +77,8 @@ class ConversationFileManager(ConversationFileRouteApi):
     @staticmethod
     def _get_default_paths() -> tuple:
         """Get default storage directory and database path from environment or defaults."""
-        storage = Path(getattr(config, "storage_dir", None) or str(_PROJECT_ROOT / "data" / "conversation_files"))
-        db = Path(config.data_db or str(_PROJECT_ROOT / "data" / "conversation_files.db"))
+        storage = Path(getattr(config, "storage_dir", None) or str(config.path.data_path / "conversation_files"))
+        db = Path(config.data_db or str(config.path.data_path / "conversation_files.db"))
         return storage, db
 
     def _init_redis_config(self, redis_host: str | None, redis_port: int | None) -> None:

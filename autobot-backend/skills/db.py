@@ -10,7 +10,6 @@ the separate ``autobot_data.db`` SQLite store, whose path is ``config.data_db``
 -- the same key ``nl_database_service`` and ``conversation_file_manager`` read.
 """
 
-import os
 import threading
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
@@ -42,7 +41,7 @@ class _SkillsEngineManager:
                     # `conversation_file_manager.py:128` already read
                     # `config.data_db`; this module hand-built the same path and
                     # so could not be repointed with the others.
-                    db_path = config.data_db or os.path.join(config.base_dir, "data", "autobot_data.db")
+                    db_path = config.data_db or str(config.path.data_path / "autobot_data.db")
                     self._engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
         return self._engine
 

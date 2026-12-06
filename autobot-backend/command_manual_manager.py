@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Tuple
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_config import config as ssot_config
 from constants.threshold_constants import CategoryDefaults
 
 logger = get_logger(__name__)
@@ -51,13 +52,9 @@ class CommandManual:
 class CommandManualManager:
     """Manages command manuals in the knowledge base."""
 
-    def __init__(self, db_path: str = "data/knowledge_base.db"):
-        """Initialize the Command Manual Manager.
-
-        Args:
-            db_path: Path to the SQLite database
-        """
-        self.db_path = db_path
+    def __init__(self, db_path: str | None = None):
+        """Initialize the manager; ``db_path`` defaults to ``knowledge_base.db`` under the SSOT data root."""
+        self.db_path = db_path or str(ssot_config.path.data_path / "knowledge_base.db")
         self.risk_patterns = self._load_risk_patterns()
         self.category_patterns = self._load_category_patterns()
         self._initialize_database()

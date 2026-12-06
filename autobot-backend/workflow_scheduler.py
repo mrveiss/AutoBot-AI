@@ -27,6 +27,8 @@ from typing import Any, Callable, Dict, List
 from uuid import uuid4
 
 from autobot_shared.singleton_factory import lazy_singleton
+from autobot_shared.ssot_config import config as ssot_config
+from autobot_shared.status_enums import WorkflowStatus  # #6973 consolidation
 from autobot_shared.time_utils import parse_utc_iso
 from autobot_types import TaskComplexity
 from constants.threshold_constants import RetryConfig, WorkflowConfig
@@ -57,9 +59,6 @@ class WorkflowPriority(Enum):
     HIGH = 3
     URGENT = 4
     CRITICAL = 5
-
-
-from autobot_shared.status_enums import WorkflowStatus  # #6973 consolidation
 
 
 @dataclass
@@ -426,9 +425,9 @@ class WorkflowQueue:
 class WorkflowScheduler:
     """Main workflow scheduler with persistent storage (thread-safe)"""
 
-    def __init__(self, storage_path: str = "data/scheduled_workflows.json"):
+    def __init__(self, storage_path: str | None = None):
         """Initialize workflow scheduler with persistent storage and queue management."""
-        self.storage_path = storage_path
+        self.storage_path = storage_path or str(ssot_config.path.data_path / "scheduled_workflows.json")
         self.scheduled_workflows: Dict[str, ScheduledWorkflow] = {}
         self.completed_workflows: Dict[str, ScheduledWorkflow] = {}
         # Pass completed_workflows by reference so the queue always sees live state (#2180)

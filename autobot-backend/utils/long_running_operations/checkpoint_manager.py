@@ -45,7 +45,7 @@ class OperationCheckpointManager:
     def __init__(self, redis_client: redis.Redis | None = None):
         """Initialize checkpoint manager with optional Redis client."""
         self.redis_client = redis_client
-        self.checkpoint_dir = PATH.PROJECT_ROOT / "data" / "operation_checkpoints"
+        self.checkpoint_dir = PATH.get_data_path("operation_checkpoints")
         self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
 
     def _create_checkpoint_data(self, checkpoint: OperationCheckpoint) -> Dict[str, Any]:

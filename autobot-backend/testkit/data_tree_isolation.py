@@ -10,7 +10,9 @@ the cwd-relative ``data/chats`` / ``data/chat_history.json``. CI runs pytest fro
 from ``autobot-backend/``, so the relative default lands in a different tree each time. Two pieces:
 
 * ``isolate_chat_data_paths`` (autouse, per test) sets those config keys to absolute paths under
-  ``tmp_path``. It patches the SOURCES (the SSOT ``misc`` object and ``ConfigManager.get``) and imports
+  ``tmp_path``, and the single data root (``ssot.path.data_dir``, ``PathConstants.DATA_DIR``) to ``tmp_path/data``
+  so every writer deriving from it is isolated together (#22259). It patches the SOURCES (the SSOT ``misc``
+  object and ``ConfigManager.get``) and imports
   them inside the fixture, so it does not depend on which store module a test imported first.
   Relative ``TerminalLogger`` data dirs (``data/chats``, no config key) resolve under ``tmp_path`` too.
 * ``register_data_tree_guard`` (called from ``pytest_configure``, controller only) snapshots BOTH
@@ -142,15 +144,31 @@ def _isolate_terminal_logger(monkeypatch, root: Path) -> None:
     monkeypatch.setattr(TerminalLogger, "__init__", _init)
 
 
+def _isolate_data_root(monkeypatch, root: Path) -> None:
+    """Point the ONE data root at ``root``: every writer deriving from it lands under ``tmp_path`` together.
+
+    ``ssot.path.data_dir`` (``AUTOBOT_DATA_DIR``) feeds ``data_path`` and ``PathsManager``; ``PathConstants.DATA_DIR``
+    is the second, import-frozen spelling of the same directory. ``raising=False`` keeps a test that stubbed the SSOT
+    config with a spec'd mock working: a source that lacks the attribute is skipped, the real one is patched.
+    """
+    from autobot_shared.ssot_config import config as ssot
+    from autobot_shared.ssot_constants import PATH, PathConstants
+
+    monkeypatch.setattr(ssot.path, "data_dir", str(root), raising=False)
+    monkeypatch.setattr(PathConstants, "DATA_DIR", root, raising=False)  # classmethods (``get_data_path``)
+    monkeypatch.setitem(vars(PATH), "DATA_DIR", root)  # the frozen instance holds its own copy of the default
+
+
 @pytest.fixture(autouse=True)
 def isolate_chat_data_paths(monkeypatch, tmp_path):
-    """Point the chat history directory, file and data dir at absolute paths under ``tmp_path``."""
+    """Point the data root, chat history directory, file and data dir at absolute paths under ``tmp_path``."""
     from autobot_shared.ssot_config import config as ssot
     from config.manager import ConfigManager
 
     chats, history = str(tmp_path / "chats"), str(tmp_path / "data" / "chat_history.json")
-    monkeypatch.setattr(ssot.misc, "chats_directory", chats)
-    monkeypatch.setattr(ssot.misc, "chat_history_file", history)
+    _isolate_data_root(monkeypatch, tmp_path / "data")
+    monkeypatch.setattr(ssot.misc, "chats_directory", chats, raising=False)
+    monkeypatch.setattr(ssot.misc, "chat_history_file", history, raising=False)
     overrides = {"chats_directory": chats, "chat_history_file": history}
     monkeypatch.setattr(ConfigManager, "get", _overriding_get(ConfigManager.get, overrides))
     _isolate_terminal_logger(monkeypatch, tmp_path)
