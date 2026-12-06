@@ -10,6 +10,7 @@
     size="sm"
     :width="600"
     :close-label="$t('common.close')"
+    :locked="approving"
     @close="handleCancel"
   >
       <div v-if="loading" class="dialog-loading">

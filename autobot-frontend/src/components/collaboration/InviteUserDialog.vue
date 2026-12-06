@@ -162,7 +162,7 @@ const roleOptions = computed(() => [
     :title="t('collaboration.invite.title')"
     size="sm"
     :width="448"
-    :close-label="t('collaboration.invite.closeDialog')"
+    :close-label="t('ui.modal.closeDialog')"
     @close="closeDialog"
   >
           <div class="space-y-4">

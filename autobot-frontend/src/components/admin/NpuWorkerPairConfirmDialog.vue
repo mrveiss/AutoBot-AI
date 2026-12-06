@@ -67,7 +67,12 @@
           </div>
     </div>
     <template #actions>
-      <BaseButton class="pair-confirm-btn-cancel" variant="secondary" @click="cancel">
+      <BaseButton
+        class="pair-confirm-btn-cancel"
+        variant="secondary"
+        data-autofocus
+        @click="cancel"
+      >
         {{ t('common.cancel') }}
       </BaseButton>
       <BaseButton class="pair-confirm-btn-confirm" variant="primary" @click="confirm">Save profile</BaseButton>
