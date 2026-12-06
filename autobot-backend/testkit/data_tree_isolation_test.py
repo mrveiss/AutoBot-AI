@@ -72,6 +72,33 @@ def test_override_without_a_data_section_still_overrides():
     assert get(None, "data", None) == {"chats_directory": "c"}
 
 
+def test_pytest_output_paths_returns_the_resolved_junitxml_path(tmp_path):
+    cfg = SimpleNamespace(option=SimpleNamespace(xmlpath="out/r.xml"), invocation_params=SimpleNamespace(dir=tmp_path))
+    assert dti.pytest_output_paths(cfg) == frozenset({(tmp_path / "out" / "r.xml").resolve()})
+    cfg.option.xmlpath = None
+    assert dti.pytest_output_paths(cfg) == frozenset()
+
+
+def test_overriding_get_nested_overrides_only_the_chat_keys():
+    def original(self, path, default=None):
+        return {"data.other": 5}.get(path, default)
+
+    get = dti._overriding_get_nested(original, {"chat_history_file": "h", "chats_directory": "c"})
+    assert get(None, "data.chat_history_file") == "h"
+    assert get(None, "data.chats_directory") == "c"
+    assert get(None, "data.other") == 5
+    assert get(None, "misc.chats_directory", "dflt") == "dflt"
+
+
+def test_runtime_data_dir_returns_default_unless_redirected(monkeypatch, tmp_path):
+    from autobot_shared import runtime_data_paths as rdp
+
+    monkeypatch.setattr(rdp, "REDIRECT", None)
+    assert rdp.runtime_data_dir(Path("data")) == Path("data")
+    monkeypatch.setattr(rdp, "REDIRECT", tmp_path)
+    assert rdp.runtime_data_dir(Path("data")) == tmp_path
+
+
 def test_snapshot_reports_new_and_changed_files(tmp_path):
     tree = tmp_path / "data"
     tree.mkdir()

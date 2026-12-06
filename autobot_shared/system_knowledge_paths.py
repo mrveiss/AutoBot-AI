@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from autobot_shared.paths import project_root
-from autobot_shared.ssot_constants import PATH
+from autobot_shared.runtime_data_paths import runtime_data_dir
 
 SYSTEM_KNOWLEDGE_TEMPLATES_REL = Path("autobot-backend") / "resources" / "knowledge"
 SYSTEM_KNOWLEDGE_RUNTIME_REL = Path("data") / "system_knowledge"
@@ -37,11 +37,11 @@ def system_knowledge_dirs(root: Path | None = None) -> SystemKnowledgeDirs:
             runtime=root / SYSTEM_KNOWLEDGE_RUNTIME_REL,
             backup=root / SYSTEM_KNOWLEDGE_BACKUP_REL,
         )
-    # Runtime copies and backups live under the ONE data root (``PATH.DATA_DIR`` = ``<project root>/data``), so a
-    # test that repoints it isolates them; the tracked templates stay under the project root (#22259).
-    data = PATH.get_data_path()
+    # Production default is ``project_root()/data`` (call-time); tests redirect it via ``runtime_data_dir`` (#22259).
+    base = project_root()
+    data = runtime_data_dir(base / "data")
     return SystemKnowledgeDirs(
-        templates=project_root() / SYSTEM_KNOWLEDGE_TEMPLATES_REL,
+        templates=base / SYSTEM_KNOWLEDGE_TEMPLATES_REL,
         runtime=data / SYSTEM_KNOWLEDGE_RUNTIME_REL.name,
         backup=data / SYSTEM_KNOWLEDGE_BACKUP_REL.name,
     )
