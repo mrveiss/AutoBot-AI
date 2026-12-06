@@ -324,11 +324,17 @@ def test_every_growth_allowance_is_reasoned_and_small(hook):
         assert 1 <= max_lines - approved_at <= 2 and reason.strip() and approver.strip(), f"{rel}: bad allowance"
 
 
+def _effective_limit(hook, rel: str, ceiling: int) -> int:
+    """What ``verdict`` holds *rel* to: its ceiling, or the cap of its growth allowance when that is higher."""
+    return max(ceiling, hook.GROWTH_ALLOWANCE.get(rel, (0,))[0])
+
+
 def test_growing_past_the_ceiling_fails(hook):
     for rel, ceiling in hook.KNOWN_LARGE.items():
-        message = hook.verdict(rel, ceiling + 1)
-        assert message is not None, f"{rel} may grow past {ceiling} unchallenged"
-        assert str(ceiling) in message
+        limit = _effective_limit(hook, rel, ceiling)
+        message = hook.verdict(rel, limit + 1)
+        assert message is not None, f"{rel} may grow past {limit} unchallenged"
+        assert str(limit) in message
 
 
 def test_a_file_at_its_ceiling_passes(hook):
@@ -421,7 +427,8 @@ def test_unlisted_files_keep_the_plain_limit(hook):
 
 def test_windows_separators_still_match_an_entry(hook):
     for rel, ceiling in hook.KNOWN_LARGE.items():
-        assert hook.verdict(rel.replace("/", "\\"), ceiling + 1) is not None
+        limit = _effective_limit(hook, rel, ceiling)
+        assert hook.verdict(rel.replace("/", "\\"), limit + 1) is not None
 
 
 # --------------------------------------------------------------------------
