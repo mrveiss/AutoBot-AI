@@ -8,9 +8,17 @@
 # dispatched again: one listing call replaces up to 25 redundant dispatches on a re-run. The run-name of every
 # satellite is `PR #<n> @ <head sha>`, which is what the listing matches on.
 #
+# A dispatch answered with a server error (`HTTP 5xx`, e.g. "could not create workflow dispatch event: HTTP 500")
+# is retried up to DISPATCH_MAX_ATTEMPTS times, waiting DISPATCH_RETRY_BACKOFF_SECONDS * attempt between tries
+# (the shared scripts/lib/retry.sh); a 4xx or any other failure fails at once (#22803). `gh` exits 1 for every
+# error, so the class is read off its message.
+#
 # Env: GH_TOKEN, GITHUB_REPOSITORY, GITHUB_REF_NAME, SATELLITES (json array), PR_NUMBER, HEAD_SHA, BASE_SHA,
 #      BASE_REF, HEAD_REF. GITHUB_STEP_SUMMARY is optional.
 set -euo pipefail
+
+# shellcheck source=scripts/lib/retry.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/retry.sh"
 
 # The branch conditions the satellites' old `pull_request` blocks carried (`branches:`), kept here in one place.
 main_only=" co-located-smoke hardened-smoke-test import-hermeticity-sweep train-content-gate "
@@ -63,6 +71,17 @@ already_dispatched() {
   done
 }
 
+# Attempts per dispatch and the base wait between them (a 5xx on the dispatch call is transient, #22803).
+DISPATCH_MAX_ATTEMPTS="${DISPATCH_MAX_ATTEMPTS:-3}"
+DISPATCH_RETRY_BACKOFF_SECONDS="${DISPATCH_RETRY_BACKOFF_SECONDS:-5}"
+
+# One dispatch of satellite $1; retries only an answer that names `HTTP 5xx`, every other failure returns at once.
+dispatch_one() {
+  retry_transient "${DISPATCH_MAX_ATTEMPTS}" "${DISPATCH_RETRY_BACKOFF_SECONDS}" 'HTTP 5[0-9]{2}' \
+    gh workflow run "$1.yml" --repo "${GITHUB_REPOSITORY}" --ref "${GITHUB_REF_NAME}" \
+    -f pr_number="${PR_NUMBER}" -f head_sha="${HEAD_SHA}" -f base_sha="${BASE_SHA}"
+}
+
 main() {
   local failed=0 failed_keys="" key reason existing
   existing=$(already_dispatched)
@@ -74,8 +93,7 @@ main() {
       continue
     fi
     echo "dispatch ${key}.yml for #${PR_NUMBER} at ${HEAD_SHA}"
-    if ! gh workflow run "${key}.yml" --repo "${GITHUB_REPOSITORY}" --ref "${GITHUB_REF_NAME}" \
-      -f pr_number="${PR_NUMBER}" -f head_sha="${HEAD_SHA}" -f base_sha="${BASE_SHA}"; then
+    if ! dispatch_one "${key}"; then
       failed=1
       failed_keys="${failed_keys} ${key}"
     fi

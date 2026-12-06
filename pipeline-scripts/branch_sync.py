@@ -209,7 +209,7 @@ class SyncApi:
     def upsert_comment(self, pr: int, marker: str, body: str) -> None:
         try:
             self._upsert(self.api.api_root, self.repo, pr, self.api.token, marker, body)
-        except (urllib.error.URLError, OSError, ValueError, KeyError) as exc:
+        except (urllib.error.URLError, OSError, ValueError, KeyError, load_upsert().UpsertApiError) as exc:
             raise SyncApiError(f"cannot upsert the sync comment on #{pr}: {exc}") from exc
 
     def add_label(self, pr: int, name: str) -> None:

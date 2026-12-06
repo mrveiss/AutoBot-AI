@@ -193,11 +193,12 @@ _RUNNER_SHELL = ["bash", "-e", "-c"]
 
 
 def _run_step(step: dict, tmp_path: Path, exit_code: int) -> subprocess.CompletedProcess:
-    """Run a workflow step's shell with a stub ``python`` that exits *exit_code* after a SKIP line."""
+    """Run a workflow step's shell with a stub ``python`` that exits *exit_code* after a SKIP and a STALE line."""
     make_repo(tmp_path, default_branch="main")
     stub = tmp_path / "bin"
     stub.mkdir(exist_ok=True)
-    (stub / "python").write_text(f'#!/bin/sh\necho "SKIP  floor-x: reason"\nexit {exit_code}\n', encoding="utf-8")
+    script = f'#!/bin/sh\necho "SKIP  floor-y: informational"\necho "STALE floor-x: reason"\nexit {exit_code}\n'
+    (stub / "python").write_text(script, encoding="utf-8")
     (stub / "python").chmod(0o755)
     out = tmp_path / "out"
     out.touch()

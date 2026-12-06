@@ -115,6 +115,12 @@ jobs:
         with:
           persist-credentials: false
 
+      # The ask step below runs upsert_pr_comment.py, which imports autobot_shared (#22800).
+      - name: Set up Python from .python-version
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        with:
+          python-version-file: '.python-version'
+
       - name: Triage issue
         id: triage
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3  # v9.0.0
@@ -255,6 +261,8 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/lib
+            pipeline-scripts
+            autobot_shared
             .github/actions/upsert-pr-comment
 
       # #20903: the repo scripts import autobot_shared, which refuses an interpreter
