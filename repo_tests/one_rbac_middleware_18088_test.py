@@ -27,6 +27,7 @@ import ast
 import pytest
 from repo_tests._paths import repo_root
 
+from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 
 CANONICAL = "autobot_shared/user_management/middleware/rbac_middleware.py"
@@ -193,7 +194,7 @@ def test_no_third_copy_of_the_middleware_has_appeared() -> None:
     for rel in tracked_paths(root, "*.py"):
         if rel in (CANONICAL, CANONICAL_DECORATORS) or rel in SHIMS:
             continue
-        if rel.endswith("_test.py") or rel.rsplit("/", 1)[-1].startswith("test_") or "/tests/" in rel:
+        if is_test_filename(rel, include_js=False, include_conftest=False) or "/tests/" in rel:
             continue
         try:
             source = (root / rel).read_text(encoding="utf-8")
@@ -378,8 +379,8 @@ def _sweep_enforced() -> tuple[dict[str, set[str]], dict[str, int]]:
     enforced: dict[str, set[str]] = {service: set() for service in _GATE_BINDINGS}
     examined: dict[str, int] = {service: 0 for service in _GATE_BINDINGS}
     for rel in tracked_paths(root, *_GATE_BINDINGS):
-        name = rel.rsplit("/", 1)[-1]
-        if not rel.endswith(".py") or name.endswith("_test.py") or name.startswith("test_") or "/tests/" in rel:
+        is_test = is_test_filename(rel, include_js=False, include_conftest=False)
+        if not rel.endswith(".py") or is_test or "/tests/" in rel:
             continue
         service = rel.split("/", 1)[0]
         examined[service] += 1
