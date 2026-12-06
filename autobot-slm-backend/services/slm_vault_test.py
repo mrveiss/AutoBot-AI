@@ -154,7 +154,8 @@ def test_an_unusable_root_key_is_said_once_when_readers_fall_back_never_per_read
     with caplog.at_level("WARNING"):
         assert [vault.module.vault_readable() for _ in range(3)] == [False, False, False]
     assert caplog.text.count("root key is unset or unusable") == 1
-    assert ROOT_KEY_ENV not in caplog.text
+    fallback = [r.getMessage() for r in caplog.records if "legacy copies" in r.getMessage()]
+    assert len(fallback) == 1 and ROOT_KEY_ENV not in fallback[0]  # the envelope's own diagnostic may name the variable
 
 
 def test_a_legacy_only_delete_is_audited_with_its_store(vault):

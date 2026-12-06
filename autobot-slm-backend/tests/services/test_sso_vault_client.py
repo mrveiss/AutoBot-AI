@@ -301,6 +301,10 @@ def _make_session_with_provider(provider):
     return session
 
 
+# A valid new root key (url-safe base64 of 32 bytes): the SLM vault derives its KEK from it before any lookup.
+_NEW_ROOT_KEY = base64.urlsafe_b64encode(b"k" * 32).decode()
+
+
 class TestRotateKEK:
     @pytest.mark.asyncio
     async def test_rotate_kek_calls_vault_rewrap_and_returns_result(self, monkeypatch):
@@ -321,7 +325,7 @@ class TestRotateKEK:
                 session,
                 provider_id=pid,
                 field="client_secret",
-                new_root_key_b64="dGVzdGtleXRlc3RrZXl0ZXN0a2V5dGVzdGtleQ==",
+                new_root_key_b64=_NEW_ROOT_KEY,
                 actor_id="admin",
             )
 
@@ -339,7 +343,7 @@ class TestRotateKEK:
 
         with _rotation_stubs(), pytest.raises(_sso_rotation_mod.SSORotationError, match="vault_id"):
             await _sso_rotation_mod.rotate_kek(
-                session, provider_id=pid, field="client_secret", new_root_key_b64="dGVzdA=="
+                session, provider_id=pid, field="client_secret", new_root_key_b64=_NEW_ROOT_KEY
             )
 
     @pytest.mark.asyncio
@@ -350,7 +354,7 @@ class TestRotateKEK:
 
         with _rotation_stubs(), pytest.raises(_sso_rotation_mod.SSORotationError, match="not found"):
             await _sso_rotation_mod.rotate_kek(
-                session, provider_id=uuid.uuid4(), field="client_secret", new_root_key_b64="dGVzdA=="
+                session, provider_id=uuid.uuid4(), field="client_secret", new_root_key_b64=_NEW_ROOT_KEY
             )
 
     @pytest.mark.asyncio
@@ -371,6 +375,7 @@ class TestRotateKEK:
             )
 
         assert result["action"] == "rotate_kek" and result["vault_name"] == name
+        assert result["vault_id"] == str(slm.rows[name].secret_id)  # the route answers with it
         _uvc_stub.vault_rewrap_kek.assert_not_awaited()
         assert slm.rows[name].wrapped_dek != before
         assert [(e["actor"], e["operation"]) for e in slm.audit] == [("admin", "set"), ("admin-2", "rewrap")]

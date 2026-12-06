@@ -75,7 +75,8 @@ async def _apply_claimed(
     try:
         copied, skipped = await _copy_all(db, keys, actor)
         await db.commit()
-    except IntegrityError as exc:  # set_secret flushes, so a same-key race can surface in the copy or the commit
+    # set_secret flushes, so a same-key race can surface in the copy (SlmVaultConflict) or the commit
+    except (IntegrityError, slm_vault.SlmVaultConflict) as exc:
         await db.rollback()
         await report(SLM_SECRET_MIGRATE.name, approval_id, subject, False, "conflict")
         raise ApprovalRefused(409, "a key in this set was added to the vault by another run") from exc

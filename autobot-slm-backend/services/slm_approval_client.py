@@ -65,6 +65,8 @@ async def report(action: str, approval_id: uuid.UUID, body: dict[str, Any], appl
     """Tell the queue how applying went, for the approval's audit trail; best-effort, the change stands."""
     outcome = {"action": action, **body, "result": "applied" if applied else "apply_failed", "detail": detail}
     try:
-        await post_to_queue(outcome_path(str(approval_id)), outcome)
+        response = await post_to_queue(outcome_path(str(approval_id)), outcome)
+        if response.status_code >= 400:
+            logger.error("Outcome for approval %s was rejected: HTTP %s", approval_id, response.status_code)
     except ApprovalRefused as exc:
         logger.error("Outcome for approval %s was not reported: %s", approval_id, exc.reason)

@@ -185,7 +185,7 @@ async def retrieve_secret(session: AsyncSession, key: str) -> str | None:
 
 
 async def delete_vault_copy(key: str) -> None:
-    """Delete *key*'s vault entry, if any (best-effort, never raises).
+    """Delete *key*'s earlier main-backend copy, if any; raises ``VaultClientError`` when it cannot be removed.
 
     Called whenever the legacy row is deleted (``api/secrets.py``) so a
     revoked/deleted secret can never resurrect through the vault-fallback
@@ -228,6 +228,27 @@ async def mirror_secret_to_vault(key: str, plaintext: str, *, actor: str | None 
     return True
 
 
+async def _create_in_vault(session: AsyncSession, key: str, plaintext: str, actor: str | None) -> bool:
+    """Create *key*'s vault entry from its legacy value, never replacing one: ``False`` when it already exists."""
+    from services import slm_vault
+
+    secret_type, category = _vault_kind(key)
+    try:
+        await slm_vault.set_secret(
+            session,
+            key,
+            plaintext,
+            secret_type=secret_type,
+            category=category,
+            actor=actor or slm_vault.SERVICE_ACTOR,
+            operation=slm_vault.OP_MIGRATE,
+            create_only=True,  # a value written after the caller's absence check is newer
+        )
+    except slm_vault.SlmVaultEntryExists:
+        return False
+    return True
+
+
 async def migrate_key_to_vault(session: AsyncSession, key: str, *, actor: str | None = None) -> bool:
     """Copy one ``system_secrets`` row into the SLM vault (idempotent). ONLY the approved path calls this.
 
@@ -245,15 +266,7 @@ async def migrate_key_to_vault(session: AsyncSession, key: str, *, actor: str | 
     plaintext = await _legacy_get(session, key)
     if plaintext is None:
         return False
-    secret_type, category = _vault_kind(key)
-    await slm_vault.set_secret(
-        session,
-        key,
-        plaintext,
-        secret_type=secret_type,
-        category=category,
-        actor=actor or slm_vault.SERVICE_ACTOR,
-        operation=slm_vault.OP_MIGRATE,
-    )
+    if not await _create_in_vault(session, key, plaintext, actor):
+        return False
     logger.info("system-secrets-vault: migrated key=%s", key)
     return True

@@ -247,6 +247,8 @@ class TestSsoSaveVaultRefusal:
             ("HTTPException", fastapi.HTTPException),
             ("status", fastapi.status),
             ("fixed_refusal", lambda status_code: fastapi.HTTPException(status_code)),
+            # the service module is a MagicMock here; an `except` clause needs a real exception class
+            ("SSOProviderNotFoundError", type("SSOProviderNotFoundError", (Exception,), {})),
         ):
             monkeypatch.setattr(module, name, value)
         return module, double.module

@@ -290,6 +290,17 @@ class TestMigrateKeyToVault:
             assert len(fake_vault.slm.audit) == 1
 
     @pytest.mark.asyncio
+    async def test_a_value_written_after_the_absence_check_is_never_replaced(self, async_session, fake_vault):
+        """The vault already holds a newer value when the copy writes: create-only leaves it alone."""
+        with _real_modules_swapped():
+            await _add_legacy(async_session, "hf_token", "the-hf-token")
+            await fake_vault.slm.module.set_secret(
+                None, "hf_token", "newer", secret_type="system-secret"  # pragma: allowlist secret
+            )
+            assert await ssv._create_in_vault(async_session, "hf_token", "the-hf-token", None) is False
+            assert await fake_vault.slm.module.get_secret(None, "hf_token") == "newer"
+
+    @pytest.mark.asyncio
     async def test_skips_irreducible_key(self, async_session, fake_vault):
         with _real_modules_swapped():
             await _add_legacy(async_session, "autobot_internal_api_key", "the-internal-key")
@@ -337,6 +348,20 @@ class TestDeleteVaultCopy:
             await ssv.delete_vault_copy("hf_token")
 
             assert await ssv.retrieve_secret(async_session, "hf_token") is None
+
+    @pytest.mark.asyncio
+    async def test_a_copy_that_cannot_be_removed_fails_the_delete(self, fake_vault, monkeypatch):
+        """A backend failure other than 404 must not read as "deleted": the caller keeps its references."""
+        with _real_modules_swapped():
+            await fake_vault.vault_create("hf_token", "system-secret", "the-hf-token")
+
+            async def refused(secret_id):
+                raise _real_vc.VaultClientError("HTTP 500")
+
+            monkeypatch.setattr(_real_vc, "vault_delete", refused)
+            with pytest.raises(_real_vc.VaultClientError):
+                await ssv.delete_vault_copy("hf_token")
+            assert len(fake_vault.entries) == 1
 
     @pytest.mark.asyncio
     async def test_delete_vault_copy_is_idempotent(self, fake_vault):

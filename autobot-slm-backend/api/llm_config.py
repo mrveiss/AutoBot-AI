@@ -190,7 +190,11 @@ async def _merge_providers(
     result = await db.execute(select(Setting).where(Setting.key == "llm_providers"))
     stored = _stored_providers({s.key: s.value for s in result.scalars().all()})
     try:
-        return [await merge_provider_secret(p.name, p.model_dump(), stored.get(p.name), actor=actor) for p in providers]
+        # the request's session: every provider's key commits or rolls back with the save, never one by one
+        return [
+            await merge_provider_secret(p.name, p.model_dump(), stored.get(p.name), actor=actor, db=db)
+            for p in providers
+        ]
     except MaskedKeySubmitted as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
     except VaultClientError as exc:

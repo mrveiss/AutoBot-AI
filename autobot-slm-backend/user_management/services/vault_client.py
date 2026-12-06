@@ -166,11 +166,13 @@ async def vault_delete(secret_id: uuid.UUID) -> None:
 
 
 async def delete_backend_copy(secret_id: uuid.UUID) -> bool:
-    """Remove an earlier main-backend copy because an admin asked to delete the secret (best-effort).
+    """Remove an earlier main-backend copy because an admin asked to delete the secret.
 
     The ONE rule for every admin-requested delete (SSO provider, LLM key, system secret): every copy goes,
-    so a deleted secret cannot resurrect through the fallback read (#10337). Already gone counts as removed;
-    a failure is logged by exception type only and returns ``False``. Never raises, never logs a value.
+    so a deleted secret cannot resurrect through the fallback read (#10337). Already gone (404) counts as
+    removed and returns ``True``. Any other failure is logged by exception type only and RAISES
+    ``VaultClientError``: the caller keeps its references and the admin retries, so a copy that is still
+    readable is never reported as deleted. Never logs a value.
     """
     try:
         await vault_delete(secret_id)
@@ -178,7 +180,7 @@ async def delete_backend_copy(secret_id: uuid.UUID) -> bool:
         return True
     except VaultClientError as exc:
         logger.warning("vault-client: deleting the earlier copy id=%s failed: %s", secret_id, type(exc).__name__)
-        return False
+        raise
     return True
 
 

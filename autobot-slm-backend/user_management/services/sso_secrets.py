@@ -89,8 +89,9 @@ async def _legacy_retrieve(
 class SSOSecretsManager:
     """Manage SSO provider secrets in the SLM's own vault.
 
-    Constructed with an ``AsyncSession`` for the legacy fallback read path only.
-    The primary store is the SLM vault; the session is never used for vault writes.
+    Constructed with the request's ``AsyncSession``. The primary store is the SLM vault: ``store_secrets``
+    writes every field through that session, so the fields and the provider row commit or roll back together
+    (the caller commits). Reads and deletes open their own short sessions.
     """
 
     def __init__(self, session: AsyncSession) -> None:
@@ -122,7 +123,7 @@ class SSOSecretsManager:
         name = _vault_name(provider_id, field)
         try:
             operation = await slm_vault.set_secret(
-                None,
+                self._session,  # the request's session: every field of a save commits or rolls back together
                 name,
                 value,
                 secret_type=_SECRET_TYPE,

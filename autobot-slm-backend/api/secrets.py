@@ -40,6 +40,7 @@ from services.hf_token_validator import probe_hf_token
 from services.slm_approval_client import ApprovalRefused
 from services.slm_secret_migration import apply_migration, propose_migration
 from services.system_secrets_vault import SECRET_TYPE, delete_vault_copy, retrieve_secret
+from user_management.services.vault_client import VaultClientError
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/secrets", tags=["secrets"])
@@ -323,10 +324,24 @@ async def delete_secret(
         await db.rollback()
         raise slm_vault.refusal_http(exc) from exc
     await _delete_legacy_row(db, key, _actor_of(user), audited=in_vault)
+    await _drop_earlier_copy(db, key)
     await db.commit()
     _drop_pepper_cache_for(key)
-    await delete_vault_copy(key)
     logger.info("System secret deleted: %s", key)
+
+
+async def _drop_earlier_copy(db: AsyncSession, key: str) -> None:
+    """Remove the main backend's earlier copy before the delete commits; one that stays readable fails the delete.
+
+    A retry then finishes the removal, so the deleted secret cannot resurrect through the fallback read.
+    """
+    try:
+        await delete_vault_copy(key)
+    except VaultClientError as exc:
+        await db.rollback()
+        logger.error("System secret delete refused: an earlier copy could not be removed (%s)", type(exc).__name__)
+        detail = "an earlier copy of the secret could not be removed; retry"
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail) from exc
 
 
 async def _delete_legacy_row(db: AsyncSession, key: str, actor: str, *, audited: bool) -> None:

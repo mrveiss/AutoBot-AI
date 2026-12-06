@@ -38,6 +38,7 @@ from typing import AsyncIterator
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.logging_manager import get_logger
@@ -76,6 +77,14 @@ OP_SET, OP_ROTATE, OP_DELETE, OP_MIGRATE, OP_REWRAP = "set", "rotate", "delete",
 
 class SlmVaultError(VaultClientError):
     """The SLM vault could not do what was asked (a subclass, so existing 503 handlers still catch it)."""
+
+
+class SlmVaultEntryExists(SlmVaultError):
+    """A create-only write found the entry already there, so it left the stored value alone."""
+
+
+class SlmVaultConflict(SlmVaultError):
+    """A concurrent write to the same entry won (a unique-name violation); the caller rolls back."""
 
 
 class SlmVaultUnavailable(SlmVaultError):
@@ -134,14 +143,24 @@ def _kek() -> bytes:
 
 @asynccontextmanager
 async def _scoped(db: AsyncSession | None) -> AsyncIterator[AsyncSession]:
-    """The caller's session (it commits), or a short one of our own that commits on exit."""
-    if db is not None:
-        yield db
-        return
-    from services.database import db_service
+    """The caller's session (it commits), or a short one of our own that commits on exit.
 
-    async with db_service.session() as session:
-        yield session
+    A database failure inside the scope, including the owned session's commit on exit, leaves as
+    ``SlmVaultError``, so every API's 503 handler and every best-effort caller sees one failure type.
+    """
+    try:
+        if db is not None:
+            yield db
+            return
+        from services.database import db_service
+
+        async with db_service.session() as session:
+            yield session
+    except IntegrityError as exc:
+        raise SlmVaultConflict("a concurrent write to this vault entry won") from exc
+    except SQLAlchemyError as exc:
+        logger.error("the SLM vault database operation failed (%s)", type(exc).__name__)
+        raise SlmVaultError("the SLM vault database operation failed") from exc
 
 
 async def _find(db: AsyncSession, name: str) -> SlmVaultSecret | None:
@@ -212,6 +231,20 @@ async def list_secrets(db: AsyncSession | None) -> list[SlmVaultSecret]:
         return await _list(session)
 
 
+async def _row_for_write(
+    session: AsyncSession, name: str, secret_type: str, create_only: bool
+) -> tuple[SlmVaultSecret, str]:
+    """The entry to seal into and the verb to audit: the stored row (a rotation) or a new one (a set)."""
+    row = await _find(session, name)
+    if row is not None:
+        if create_only:
+            raise SlmVaultEntryExists("the vault already holds this entry")
+        return row, OP_ROTATE
+    row = SlmVaultSecret(secret_id=str(uuid.uuid4()), name=name, secret_type=secret_type)
+    _add(session, row)
+    return row, OP_SET
+
+
 async def set_secret(
     db: AsyncSession | None,
     name: str,
@@ -222,18 +255,16 @@ async def set_secret(
     category: str | None = None,
     description: str | None = None,
     operation: str | None = None,
+    create_only: bool = False,
 ) -> str:
     """Store *value* under *name*: a create, or a rotation when the name exists. Returns the operation audited.
 
     *operation* overrides the audited verb (an approved migration audits ``migrate``). *secret_type* labels a
-    new entry; a rotation keeps the type the entry already has.
+    new entry; a rotation keeps the type the entry already has. *create_only* never replaces a stored value:
+    an entry found there raises ``SlmVaultEntryExists`` (a write that landed after the caller's own check).
     """
     async with _scoped(db) as session:
-        row = await _find(session, name)
-        verb = OP_SET if row is None else OP_ROTATE
-        if row is None:
-            row = SlmVaultSecret(secret_id=str(uuid.uuid4()), name=name, secret_type=secret_type)
-            _add(session, row)
+        row, verb = await _row_for_write(session, name, secret_type, create_only)
         row.category = category or row.category or "system"
         row.description = description if description is not None else row.description
         _seal_into(row, value)

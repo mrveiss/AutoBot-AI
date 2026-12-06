@@ -39,7 +39,7 @@ import pytest
 
 from testkit.fake_async_session import FakeAsyncSession
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import test_slm_vault_double as _slm_double  # noqa: E402
 
 _BACKEND_ROOT = Path(__file__).resolve().parents[2]

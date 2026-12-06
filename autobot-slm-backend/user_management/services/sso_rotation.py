@@ -206,7 +206,10 @@ async def rotate_kek(
     name = _vault_name(provider_id, field)
     try:
         if await slm_vault.rewrap_secret(None, name, new_root_key_b64, actor=actor_id or slm_vault.SERVICE_ACTOR):
-            return await _finish_rewrap(session, provider_id, field, actor_id, {"vault_name": name})
+            entry = await slm_vault.get_entry(None, name)  # the route answers with the entry's id, as rotate_value does
+            return await _finish_rewrap(
+                session, provider_id, field, actor_id, {"vault_id": str(entry.secret_id), "vault_name": name}
+            )
         # Not in the SLM vault: an entry saved by an earlier version, held under an id in the main backend.
         vault_id = await _backend_vault_id(session, provider_id, field)
         meta = await vault_rewrap_kek(vault_id, new_root_key_b64)

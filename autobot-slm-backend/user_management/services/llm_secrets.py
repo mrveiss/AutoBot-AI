@@ -26,6 +26,8 @@ import re
 import uuid
 from typing import Any
 
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from autobot_shared.secret_redaction import LEGACY_PLACEHOLDERS, LOG_MASK, REDACTED_PLACEHOLDER
 
 logger = logging.getLogger(__name__)
@@ -58,13 +60,14 @@ def _decrypt(encrypted: str) -> str:
 
 
 async def store_provider_api_key(
-    provider_name: str, provider_dict: dict[str, Any], *, actor: str | None = None
+    provider_name: str, provider_dict: dict[str, Any], *, actor: str | None = None, db: AsyncSession | None = None
 ) -> dict[str, Any]:
     """Extract ``api_key`` from *provider_dict*, seal it in the SLM vault, return a sanitized copy.
 
     The returned dict has ``api_key`` removed and ``api_key_ref`` set to the canonical vault name.
-    Idempotent: a stored key is rotated in place. Raises ``VaultClientError`` (a subclass) when the
-    vault cannot be used; nothing is written inline.
+    Idempotent: a stored key is rotated in place. With *db* (the request's session) the write commits or rolls
+    back with the caller's save, so a save that fails later leaves no earlier provider's key replaced.
+    Raises ``VaultClientError`` (a subclass) when the vault cannot be used; nothing is written inline.
     """
     from services import slm_vault
 
@@ -75,7 +78,7 @@ async def store_provider_api_key(
     name = _vault_name(provider_name)
     try:
         operation = await slm_vault.set_secret(
-            None, name, api_key, secret_type=_SECRET_TYPE, actor=actor or slm_vault.SERVICE_ACTOR
+            db, name, api_key, secret_type=_SECRET_TYPE, actor=actor or slm_vault.SERVICE_ACTOR
         )
     except slm_vault.SlmVaultError as exc:
         logger.error("slm-vault: failed to store LLM api_key provider=%s: %s", provider_name, type(exc).__name__)
@@ -179,14 +182,19 @@ def public_provider_view(provider_dict: dict[str, Any]) -> dict[str, Any]:
 
 
 async def merge_provider_secret(
-    provider_name: str, incoming: dict[str, Any], stored: dict[str, Any] | None, *, actor: str | None = None
+    provider_name: str,
+    incoming: dict[str, Any],
+    stored: dict[str, Any] | None,
+    *,
+    actor: str | None = None,
+    db: AsyncSession | None = None,
 ) -> dict[str, Any]:
     """Resolve a client-submitted provider entry against what is stored.
 
     No ``api_key`` submitted: the stored secret reference is carried forward unchanged -- the vault is
     not touched. A new key: sealed into the SLM vault, which rotates the entry of that name in place;
     the references an earlier version stored are dropped. Raises :class:`MaskedKeySubmitted` for a
-    display mask.
+    display mask. *db* is the request's session (see :func:`store_provider_api_key`).
     """
     merged = public_provider_view(incoming)
     prior = {k: v for k, v in (stored or {}).items() if k in _SECRET_REF_FIELDS}
@@ -195,4 +203,4 @@ async def merge_provider_secret(
         return {**merged, **prior}
     if _DISPLAY_MASK.fullmatch(new_key) or new_key in _REDACTED_VALUES:
         raise MaskedKeySubmitted(f"api_key for provider {provider_name!r} is a display mask; reload and re-enter it")
-    return await store_provider_api_key(provider_name, {**merged, _SENSITIVE_FIELD: new_key}, actor=actor)
+    return await store_provider_api_key(provider_name, {**merged, _SENSITIVE_FIELD: new_key}, actor=actor, db=db)
