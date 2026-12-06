@@ -227,6 +227,53 @@ def test_readmes_and_tests_dirs_of_a_role_are_not_scanned(monkeypatch, tmp_path)
     assert not module.consumes_deploy_secrets(root, root / "dynamic-role.yml")
 
 
+def _inline_playbook(task: str) -> str:
+    return f"- hosts: all\n  tasks:\n    - {task}\n"
+
+
+def test_inline_src_and_file_args_are_followed_to_their_files(monkeypatch, tmp_path):
+    module = _load(monkeypatch)
+    root = _tree(tmp_path)
+    _write(root, "c.j2", "{{ tts_hf_token }}\n")
+    _write(root, "c.yml", "k: '{{ tts_hf_token }}'\n")
+    _write(root, "clean.j2", "nothing\n")
+    assert _consumes(module, root, "i1.yml", _inline_playbook("template: src=c.j2 dest=/etc/x"))
+    assert _consumes(module, root, "i2.yml", _inline_playbook("include_tasks: file=c.yml"))
+    assert not _consumes(module, root, "i3.yml", _inline_playbook("template: src=clean.j2 dest=/etc/x"))
+    assert not _consumes(module, root, "i4.yml", _inline_playbook("copy: src=/etc/hosts dest=/tmp/h"))
+
+
+def test_a_file_or_template_lookup_of_a_j2_or_yml_path_is_followed_or_doubt(monkeypatch, tmp_path):
+    module = _load(monkeypatch)
+    root = _tree(tmp_path)
+    _write(root, "c.j2", "{{ tts_hf_token }}\n")
+    _write(root, "clean.yml", "k: v\n")
+    followed = "debug: msg=\"{{ lookup('template', 'c.j2') }}\""
+    assert _consumes(module, root, "l1.yml", _inline_playbook(followed))
+    assert not _consumes(module, root, "l2.yml", _inline_playbook("debug: msg=\"{{ lookup('file', 'clean.yml') }}\""))
+    templated = "debug: msg=\"{{ lookup('file', 'x-' + item + '.yml') }}\""
+    assert _consumes(module, root, "l3.yml", _inline_playbook(templated))
+    assert _consumes(module, root, "l4.yml", _inline_playbook("debug: msg=\"{{ lookup('file', some_var) }}\""))
+
+
+def test_a_trailing_comment_with_a_colon_does_not_hide_a_bare_role_item(monkeypatch, tmp_path):
+    module = _load(monkeypatch)
+    root = _tree(tmp_path)
+    assert _consumes(module, root, "cm.yml", "- hosts: all\n  roles:\n    - tts-worker  # x: y\n")
+
+
+def test_an_unexpected_scan_error_is_a_consumer_and_never_raises(monkeypatch, tmp_path, caplog):
+    module = _load(monkeypatch)
+    root = _tree(tmp_path)
+
+    def boom(*_args):
+        raise ValueError(_VALUE)
+
+    monkeypatch.setattr(module, "_referenced_files", boom)
+    assert _consumes(module, root, "boom.yml", "- hosts: all\n")
+    assert caplog.text.count("unexpected ValueError") == 1 and _VALUE not in caplog.text
+
+
 def test_a_reference_resolving_outside_the_ansible_tree_is_doubt_and_so_a_consumer(monkeypatch, tmp_path):
     module = _load(monkeypatch)
     root = tmp_path / "ansible"

@@ -161,7 +161,11 @@ async def retrieve_secret(session: AsyncSession, key: str) -> str | None:
 
     if key in IRREDUCIBLE_KEYS:
         return None  # never consult the vault for the auth-bootstrap key
+    return await _fallback_vault_read(key)
 
+
+async def _fallback_vault_read(key: str) -> str | None:
+    """*key*'s copy in the main backend's System vault; ``SlmVaultError`` when it exists but cannot be read."""
     from user_management.services.vault_client import (
         VaultClientError,
         VaultSecretNotFound,

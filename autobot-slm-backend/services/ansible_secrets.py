@@ -84,49 +84,41 @@ class DeploySecretRefused(DeploySecretUnavailable):
         )
 
 
-async def fetch_deploy_secrets() -> dict[str, str]:
-    """Read stored SLM secrets and return them as Ansible extra_vars (#3519, #3778).
-
-    Single source of truth used by setup_wizard, playbook_executor, and
-    infrastructure — any deploy path that needs to inject stored secrets as
-    Ansible extra_vars should call this function.
-
-    Each key is resolved via ``system_secrets_vault.retrieve_secret``
-    (#10088 Task 6a): legacy ``system_secrets`` first, unified System vault
-    fallback. ``autobot_internal_api_key`` never reaches the vault path —
-    it is the auth-bootstrap credential ``vault_client`` uses to reach the
-    vault in the first place (confused-deputy guard; see
-    ``system_secrets_vault`` module docstring), and its legacy row is never
-    pruned, so the fallback is never exercised for it in practice.
-
-    ANY failure to obtain the secrets raises, so the deploy never renders a secret empty onto hosts and no
-    partial dict is returned. A vault REFUSAL (any ``SlmVaultError``: an unusable root key, a DB error inside
-    the vault, a failed fallback read) raises :class:`DeploySecretRefused` naming the key; any other error
-    (e.g. the session cannot be opened) raises :class:`DeploySecretUnavailable`, naming the key when one was
-    being read. Callers that run playbooks use :func:`resolve_deploy_secrets`, which fails only the consumers.
-    """
-    from services.database import db_service
+async def _read_deploy_secrets(session) -> dict[str, str]:
+    """Each stored secret as its Ansible var; a vault refusal raises DeploySecretRefused naming the key."""
     from services.slm_vault import SlmVaultError
     from services.system_secrets_vault import retrieve_secret
 
     extra: dict[str, str] = {}
-    current: str | None = None
+    for key, ansible_var in _SECRET_TO_ANSIBLE_VAR.items():
+        try:
+            value = await retrieve_secret(session, key)
+        except SlmVaultError as exc:
+            raise DeploySecretRefused(key, exc) from exc
+        except Exception as exc:
+            raise DeploySecretUnavailable(key, exc) from exc
+        if value:
+            extra[ansible_var] = value
+    return extra
+
+
+async def fetch_deploy_secrets() -> dict[str, str]:
+    """Read stored SLM secrets and return them as Ansible extra_vars (#3519, #3778).
+
+    Single source of truth for every deploy path that injects stored secrets (``retrieve_secret`` per key).
+    ANY failure raises, so no secret is rendered empty and no partial dict is returned: a vault refusal
+    raises :class:`DeploySecretRefused` naming the key; any other error :class:`DeploySecretUnavailable`.
+    Playbook runs use :func:`resolve_deploy_secrets`, which fails only the consumers.
+    """
+    from services.database import db_service
+
     try:
         async with db_service.session() as session:
-            for key, ansible_var in _SECRET_TO_ANSIBLE_VAR.items():
-                current = key
-                try:
-                    value = await retrieve_secret(session, key)
-                except SlmVaultError as exc:
-                    raise DeploySecretRefused(key, exc) from exc
-                if value:
-                    extra[ansible_var] = value
-            current = None
+            return await _read_deploy_secrets(session)
     except DeploySecretUnavailable:
         raise
     except Exception as exc:
-        raise DeploySecretUnavailable(current, exc) from exc
-    return extra
+        raise DeploySecretUnavailable(None, exc) from exc
 
 
 # --- Which playbooks consume the deploy secrets (#22630) -------------------------------------------------
@@ -149,6 +141,10 @@ _FILE_REF = re.compile(
     r"""(?:"([^"\n]*)"|'([^'\n]*)'|([^\s#]+))""",
     re.M,
 )
+# Inline ``src=x.j2`` / ``file=x.yml`` module args, and ``lookup('file'|'template', <args>)``.
+_INLINE_ARG = re.compile(r"""\b(?:src|file)=(?:"([^"\n]*)"|'([^'\n]*)'|([^\s"']+))""")
+_LOOKUP = re.compile(r"""lookup\(\s*['"](?:file|template)['"]\s*,([^)]*)\)""")
+_QUOTED = re.compile(r"""(?:"([^"\n]*)"|'([^'\n]*)')""")
 _VARS_FILES_ITEM = re.compile(r"""^\s*-\s*["']?([^\s"'#]+\.ya?ml)["']?\s*$""", re.M)
 _SUFFIX_ONLY = frozenset({"src", "file"})  # these keys are also used for non-file values
 _FILE_SUFFIXES = (".yml", ".yaml", ".j2")
@@ -212,7 +208,7 @@ def _roles_from_block(block: list[str]) -> set[str]:
         keyed, bare = _ROLE_KEYED.search(line), _BARE_ITEM.match(line)
         if keyed:
             raw.append(keyed.group(1))
-        elif bare and _indent(line) == item_indent and ":" not in bare.group(1):
+        elif bare and _indent(line) == item_indent and ":" not in _clean(bare.group(1)):
             raw.append(bare.group(1))
     names: set[str] = set()
     for value in (_clean(re.split(r"[,}]", r)[0]) for r in raw):
@@ -297,6 +293,23 @@ def _resolve_ref(ref: str, path: Path, ansible_dir: Path) -> Path:
     raise _Unresolved(ref)
 
 
+def _inline_refs(body: str) -> list[str]:
+    """Template / yaml paths named inline: ``src=x.j2`` / ``file=x.yml`` args and ``lookup('file'|'template', ...)``.
+
+    A lookup whose path is not a quoted literal cannot be followed, so it raises _Unresolved.
+    """
+    refs = [next(g for g in m.groups() if g is not None) for m in _INLINE_ARG.finditer(body)]
+    refs = [r for r in refs if r.endswith(_FILE_SUFFIXES)]
+    for call in _LOOKUP.finditer(body):
+        literal = _QUOTED.fullmatch(call.group(1).strip())
+        if literal is None:  # a variable or a concatenated path
+            raise _Unresolved(call.group(0))
+        path = literal.group(1) if literal.group(1) is not None else literal.group(2)
+        if path.endswith(_FILE_SUFFIXES) or _templated(path):
+            refs.append(path)
+    return refs
+
+
 def _referenced_files(text: str, path: Path, ansible_dir: Path) -> list[Path]:
     """Every file *text* (the content of *path*) pulls in; raises _Unresolved on a reference it cannot follow."""
     body = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
@@ -307,6 +320,7 @@ def _referenced_files(text: str, path: Path, ansible_dir: Path) -> list[Path]:
         key, value = match.group(1), "".join(g for g in match.groups()[1:] if g)
         if key not in _SUFFIX_ONLY or value.endswith(_FILE_SUFFIXES):
             found.append(_resolve_ref(value, path, ansible_dir))
+    found += [_resolve_ref(v, path, ansible_dir) for v in _inline_refs(body)]
     return found + [_resolve_ref(v, path, ansible_dir) for v in _VARS_FILES_ITEM.findall(body)]
 
 
@@ -330,6 +344,9 @@ def consumes_deploy_secrets(ansible_dir: Path, playbook: Path) -> bool:
             todo.extend(_referenced_files(text, path, ansible_dir))
     except (OSError, _Unresolved) as exc:
         logger.warning("consumes_deploy_secrets: cannot rule out a consumer (%s) -- treated as one", exc)
+        return True
+    except Exception as exc:  # an unforeseen scan failure must not escape resolve_deploy_secrets: fail closed
+        logger.warning("consumes_deploy_secrets: unexpected %s -- treated as a consumer", type(exc).__name__)
         return True
     return False
 
