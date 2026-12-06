@@ -87,13 +87,14 @@ _NAMED_MAPS = frozenset(
     }
 )
 
-#: Keywords holding caller data (a default or example may itself have a ``description`` key).
+#: Keywords holding caller data (a default or example may itself have a ``description`` key). Every
+#: ``x-*`` OpenAPI extension is opaque vendor data too, see ``_strip_value``.
 _OPAQUE_KEYS = frozenset({"default", "example", "examples", "enum", "const"})
 
 
 def _strip_value(key: str, value: Any) -> Any:
-    """Strip prose below one keyword, honouring the name-map and opaque-data keywords."""
-    if key in _OPAQUE_KEYS:
+    """Strip prose below one keyword, honouring the name-map, opaque-data and ``x-*`` extension keywords."""
+    if key in _OPAQUE_KEYS or key.startswith("x-"):
         return value
     if key in _NAMED_MAPS and isinstance(value, dict):
         return {name: strip_prose(child) for name, child in value.items()}

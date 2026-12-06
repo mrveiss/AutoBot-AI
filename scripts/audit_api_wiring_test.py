@@ -450,3 +450,11 @@ def test_property_named_description_survives_strip():
         "properties": {"description": {"type": "string", "default": {"description": "kept"}}},
         "required": ["description"],
     }
+
+
+def test_extension_values_stay_opaque_while_prose_is_stripped():
+    from autobot_shared.openapi_schema import strip_prose
+
+    schema = {"description": "prose", "x-audit": {"description": "machine-value"}, "type": "object"}
+    assert strip_prose(schema) == {"x-audit": {"description": "machine-value"}, "type": "object"}
+    assert strip_prose({"x-audit": {"description": "machine-value"}}) == {"x-audit": {"description": "machine-value"}}
