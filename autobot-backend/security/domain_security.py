@@ -23,11 +23,9 @@ from autobot_shared.config_file_loading import load_config_file
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_constants import PATH
 from constants.security_constants import SecurityConstants
-from security.threat_intelligence import (
-    ThreatIntelligenceService,
-    get_threat_intelligence_service,
-)
+from security.threat_intelligence import ThreatIntelligenceService, get_threat_intelligence_service
 
 logger = get_logger(__name__)
 
@@ -41,7 +39,7 @@ class DomainSecurityConfig:
 
     def __init__(self, config_path: str | None = None):
         """Initialize domain security config with optional custom path."""
-        self.config_path = config_path or "config/security/domain_security.yaml"
+        self.config_path = config_path or str(PATH.get_config_path("security", "domain_security.yaml"))  # #22623
         self.config = self._load_config()
 
     def _load_config(self) -> Dict[str, Any]:
