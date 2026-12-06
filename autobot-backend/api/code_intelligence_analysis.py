@@ -19,9 +19,16 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Iterator
 
 from fastapi import APIRouter, Depends, Path, Query
-from pydantic import BaseModel, Field, model_validator
 
 from api import code_intelligence_analysis_store as store
+from api.schemas_code_analysis import (
+    AnalysisCompareRequest,
+    AnalysisCompareResponse,
+    AnalysisDeleteResponse,
+    AnalysisHistoryResponse,
+    AnalysisTrendsResponse,
+    CodeAnalysisRecord,
+)
 from auth_middleware import check_admin_permission
 from autobot_shared.logging_manager import get_logger
 from utils.catalog_http_exceptions import raise_not_found, raise_service_unavailable
@@ -40,71 +47,6 @@ def _store_available() -> Iterator[None]:
         yield
     except store.AnalysisStoreUnavailable:
         raise_service_unavailable("API_0005", "Analysis store unavailable")
-
-
-class CodeAnalysisRecord(BaseModel):
-    """One stored analysis; the frontend ``CodeAnalysisResult``."""
-
-    id: str
-    code: str = ""
-    language: str = "python"
-    filename: str | None = None
-    metrics: dict[str, Any] = Field(default_factory=dict)
-    quality_score: float = 0.0
-    issues: list[dict[str, Any]] = Field(default_factory=list)
-    suggestions: list[dict[str, Any]] = Field(default_factory=list)
-    timestamp: str = ""
-
-
-class AnalysisHistoryResponse(BaseModel):
-    analyses: list[CodeAnalysisRecord]
-
-
-class AnalysisTrendPoint(BaseModel):
-    date: str
-    quality_score: float
-    health_score: float
-    issues_count: int
-
-
-class AnalysisTrendsResponse(BaseModel):
-    trends: list[AnalysisTrendPoint]
-
-
-class AnalysisDeleteResponse(BaseModel):
-    status: str
-    id: str
-
-
-class AnalysisCompareRequest(BaseModel):
-    """Filenames, as ``compareCode`` sends them; each resolves to its newest stored analysis.
-
-    Inline analyses without a filename are all stored as ``inline``, so ``inline`` names only the newest of
-    them; comparing a file with itself would compare that record with itself, so equal names are a 422.
-    """
-
-    file1: str = Field(min_length=1, max_length=store.ANALYSIS_MAX_FILENAME_CHARS)
-    file2: str = Field(min_length=1, max_length=store.ANALYSIS_MAX_FILENAME_CHARS)
-
-    @model_validator(mode="after")
-    def _names_differ(self) -> "AnalysisCompareRequest":
-        if self.file1 == self.file2:
-            raise ValueError("file1 and file2 must name different files")
-        return self
-
-
-class AnalysisCompareDifferences(BaseModel):
-    added_lines: int
-    removed_lines: int
-    modified_lines: int
-
-
-class AnalysisCompareResponse(BaseModel):
-    file1: str
-    file2: str
-    similarity_percent: float
-    differences: AnalysisCompareDifferences
-    quality_change: float
 
 
 @router.get("/history", response_model=AnalysisHistoryResponse)
