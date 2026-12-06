@@ -359,3 +359,20 @@ def test_a_real_jwt_meets_a_real_epoch_at_the_admin_gate(monkeypatch, epochs, ep
     assert response.status_code == expected, response.text
     if expected == 401:
         assert "password was changed" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("module_name", ["api.secrets", "api.knowledge_chunked_upload"])
+def test_every_route_that_reads_the_caller_directly_sits_behind_the_revocation_gate(module_name):
+    """#22622: these handlers read ``get_user_from_request`` (ungated) only AFTER ``check_admin_permission`` ran.
+
+    That dependency resolves through ``resolve_human_user``, which refuses a revoked JWT (the parametrized cases
+    above). A route here without it would admit a revoked token, so the dependency is pinned per route.
+    """
+    module = importlib.import_module(module_name)
+    bare = [
+        route.path
+        for route in module.router.routes
+        if getattr(route, "dependant", None)
+        and module.check_admin_permission not in {dep.call for dep in route.dependant.dependencies}
+    ]
+    assert bare == []

@@ -59,7 +59,6 @@ round 2).
 
 from __future__ import annotations
 
-
 import pytest
 from repo_tests._paths import repo_root
 
