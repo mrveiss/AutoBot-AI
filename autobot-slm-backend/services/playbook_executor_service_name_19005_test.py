@@ -94,7 +94,9 @@ class _Run:
         monkeypatch.setattr(self.executor, "_run_subprocess", self.run_subprocess)
         monkeypatch.setattr(self.executor, "_find_ansible_playbook", lambda: "ansible-playbook")
         monkeypatch.setattr(self.executor, "_build_ansible_env", dict)
-        monkeypatch.setattr(playbook_executor, "fetch_deploy_secrets", AsyncMock(return_value={"hf_token": _SECRET}))
+        monkeypatch.setattr(
+            playbook_executor, "resolve_deploy_secrets", AsyncMock(return_value=({"hf_token": _SECRET}, None))
+        )
 
     def run_playbook(self, extra_vars):
         with patch.object(asyncio, "create_subprocess_exec", new=AsyncMock()) as spawn:

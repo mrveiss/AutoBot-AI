@@ -12,6 +12,9 @@ from here.
 """
 
 import logging
+import os
+import re
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +66,7 @@ class DeploySecretRefused(RuntimeError):
         self.key = key
         super().__init__(
             f"deploy aborted: the SLM vault refused to read the secret '{key}' ({type(cause).__name__}); "
-            "fix the vault (root key) and retry"
+            "fix the vault (root key or database) and retry"
         )
 
 
@@ -82,14 +85,14 @@ async def fetch_deploy_secrets() -> dict[str, str]:
     ``system_secrets_vault`` module docstring), and its legacy row is never
     pruned, so the fallback is never exercised for it in practice.
 
-    Returns an empty dict and logs a warning if the DB is unavailable — the
-    deploy is allowed to proceed rather than being blocked by a secret-fetch
-    failure.
+    A vault REFUSAL raises :class:`DeploySecretRefused` naming the key, so the deploy fails instead of
+    rendering that secret empty onto hosts; no partial dict is returned. A refusal is any
+    ``SlmVaultError``: an unusable root key, and also a DB error inside the vault (``_scoped`` maps
+    ``SQLAlchemyError`` to ``SlmVaultError``) -- both REFUSE, i.e. fail closed.
 
-    A vault REFUSAL is different: a stored secret the vault cannot open (unusable root key, or a DB
-    error while checking whether an entry exists, which fails closed) raises
-    :class:`DeploySecretRefused` naming the key, so the deploy fails instead of rendering that secret
-    empty onto hosts. No partial dict is returned.
+    Only a NON-vault error (e.g. the session cannot be opened) returns an empty dict and logs a
+    warning -- the deploy is allowed to proceed rather than being blocked by a secret-fetch failure.
+    Callers that run playbooks use :func:`resolve_deploy_secrets`, which fails only the consumers.
     """
     from services.database import db_service
     from services.slm_vault import SlmVaultError
@@ -113,3 +116,121 @@ async def fetch_deploy_secrets() -> dict[str, str]:
             exc_info=True,
         )
     return extra
+
+
+# --- Which playbooks consume the deploy secrets (#22630) -------------------------------------------------
+# DERIVED, never listed: a playbook consumes a secret when the playbook, or any file it reaches (roles it
+# names, include_tasks / import_playbook / vars_files / template sources, dynamic include_role targets),
+# mentions one of the Ansible variable names in _SECRET_TO_ANSIBLE_VAR. Any doubt -- an unreadable file, a
+# reference the scan cannot follow to a file -- counts as a consumer (fail closed). Run only on a refusal.
+
+
+class _Unresolved(Exception):
+    """A reference the scan cannot follow to a file, so it cannot rule out a consumer."""
+
+
+_FILE_REF = re.compile(
+    r"\b(import_playbook|include_tasks|import_tasks|include_vars|include|src|file)\b[ \t]*:[ \t]*"
+    r"""(?:"([^"\n]*)"|'([^'\n]*)'|([^\s#]+))"""
+)
+_VARS_FILES_ITEM = re.compile(r"""^\s*-\s*["']?([^\s"'#]+\.ya?ml)["']?\s*$""", re.M)
+_SUFFIX_ONLY = frozenset({"src", "file"})  # these keys are also used for non-file values
+_FILE_SUFFIXES = (".yml", ".yaml", ".j2")
+_ROLE_REFS = (
+    re.compile(r"roles/([\w-]+)/"),
+    re.compile(r"""^\s*-\s*(?:role:\s*)?["']?([\w-]+)["']?\s*$""", re.M),
+    re.compile(r"""\b(?:role|name)[ \t]*:[ \t]*["']?([\w-]+)["']?[ \t]*$""", re.M),
+)
+_ROLE_CALL = re.compile(r"^(\s*)(?:-\s+)?[\w.]*(?:include|import)_role\s*:\s*$")
+
+
+def _role_call_blocks(body: str):
+    """Yield the argument block of every include_role / import_role call."""
+    lines = body.splitlines()
+    for i, line in enumerate(lines):
+        call = _ROLE_CALL.match(line)
+        if not call:
+            continue
+        block: list[str] = []
+        for nxt in lines[i + 1 :]:
+            if nxt.strip() and len(nxt) - len(nxt.lstrip()) <= len(call.group(1)):
+                break
+            block.append(nxt)
+        yield "\n".join(block)
+
+
+def _dynamic_role_files(body: str, roles_dir: Path) -> list[Path]:
+    """Files a templated include_role name can reach: every role's ``tasks_from`` file (default main)."""
+    files: list[Path] = []
+    for block in _role_call_blocks(body):
+        name = re.search(r"\bname[ \t]*:[ \t]*(.+)", block)
+        if not name or "{{" not in name.group(1):
+            continue
+        tasks_from = re.search(r"""\btasks_from[ \t]*:[ \t]*["']?([^\s"']+)""", block)
+        stem = tasks_from.group(1) if tasks_from else "main"
+        stem = "*" if "{" in stem else stem
+        files += [*roles_dir.glob(f"*/tasks/{stem}.y*ml"), *roles_dir.glob("*/meta/main.y*ml")]
+    return files
+
+
+def _resolve_ref(ref: str, path: Path, ansible_dir: Path) -> Path:
+    """The file *ref* names, relative to the referencing file, its parents, or the ansible tree."""
+    ref = re.sub(r"^\{\{[^}]*\}\}/?", "", ref.strip())  # a leading {{ playbook_dir }}/ is the tree itself
+    if re.search(r"[{$]", ref):
+        raise _Unresolved(ref)
+    bases = [p for p in (path.parent, *path.parents) if p == ansible_dir or ansible_dir in p.parents]
+    for base in [*bases, ansible_dir / "playbooks"]:
+        for sub in ("", "templates", "tasks", "vars"):
+            candidate = Path(os.path.normpath(base / sub / ref))
+            if candidate.is_file():
+                return candidate
+    raise _Unresolved(ref)
+
+
+def _referenced_files(text: str, path: Path, ansible_dir: Path) -> list[Path]:
+    """Every file *text* (the content of *path*) pulls in; raises _Unresolved on a reference it cannot follow."""
+    body = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+    roles_dir = ansible_dir / "roles"
+    names = {n for rx in _ROLE_REFS for n in rx.findall(body) if (roles_dir / n).is_dir()}
+    found = [f for n in sorted(names) for f in (roles_dir / n).rglob("*") if f.is_file()]
+    found += _dynamic_role_files(body, roles_dir)
+    for match in _FILE_REF.finditer(body):
+        key, value = match.group(1), "".join(g for g in match.groups()[1:] if g)
+        if key not in _SUFFIX_ONLY or value.endswith(_FILE_SUFFIXES):
+            found.append(_resolve_ref(value, path, ansible_dir))
+    return found + [_resolve_ref(v, path, ansible_dir) for v in _VARS_FILES_ITEM.findall(body)]
+
+
+def consumes_deploy_secrets(ansible_dir: Path, playbook: Path) -> bool:
+    """True when *playbook* (or anything it reaches) references a deploy-secret Ansible variable, or on doubt."""
+    names = tuple(_SECRET_TO_ANSIBLE_VAR.values())
+    todo, seen = [playbook], set()
+    try:
+        while todo:
+            path = todo.pop()
+            if path in seen:
+                continue
+            seen.add(path)
+            text = path.read_text(encoding="utf-8", errors="replace")
+            if any(name in text for name in names):
+                return True
+            todo.extend(_referenced_files(text, path, ansible_dir))
+    except (OSError, _Unresolved) as exc:
+        logger.warning("consumes_deploy_secrets: cannot rule out a consumer (%s) -- treated as one", exc)
+        return True
+    return False
+
+
+async def resolve_deploy_secrets(ansible_dir: Path, playbook_name: str) -> tuple[dict[str, str], dict | None]:
+    """The secrets to pass a playbook run, and the failure result to return instead when it must not run (#22630).
+
+    A vault refusal fails only a playbook that consumes the secrets (a named-key failure result, never a raise);
+    any other playbook runs with no secret extra vars. Blank secrets are never rendered onto a host.
+    """
+    try:
+        return await fetch_deploy_secrets(), None
+    except DeploySecretRefused as exc:
+        if consumes_deploy_secrets(ansible_dir, ansible_dir / playbook_name):
+            return {}, {"success": False, "output": f"Error: {exc}", "returncode": -1, "timed_out": False}
+        logger.warning("%s: %s does not consume the deploy secrets, so it runs without them", exc.key, playbook_name)
+        return {}, None
