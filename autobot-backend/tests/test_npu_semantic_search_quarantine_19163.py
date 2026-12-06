@@ -102,19 +102,43 @@ def _pins_cpu(call: ast.Call) -> bool:
     )
 
 
+def _is_getattr_search(node: ast.AST) -> bool:
+    """True for ``getattr(<knowledge_base>, "search")`` (#22798)."""
+    return (
+        isinstance(node, ast.Call)
+        and getattr(node.func, "id", None) == "getattr"
+        and len(node.args) >= 2
+        and _is_knowledge_base(node.args[0])
+        and isinstance(node.args[1], ast.Constant)
+        and node.args[1].value == "search"
+    )
+
+
+def _bindings(tree: ast.AST) -> list:
+    """(name, value) for every ``x = v``, ``x: T = v`` and ``(x := v)`` in ``tree`` (#22798)."""
+    pairs = []
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Assign):
+            pairs += [(t.id, n.value) for t in n.targets if isinstance(t, ast.Name)]
+        elif isinstance(n, (ast.AnnAssign, ast.NamedExpr)) and isinstance(n.target, ast.Name) and n.value:
+            pairs.append((n.target.id, n.value))
+    return pairs
+
+
 def _kb_search_aliases(tree: ast.AST) -> set:
-    """Names bound to a ``knowledge_base.search`` reference (``fn = self.knowledge_base.search``, #22798)."""
-    return {
-        t.id
-        for n in ast.walk(tree)
-        if isinstance(n, ast.Assign) and _is_kb_search(n.value)
-        for t in n.targets
-        if isinstance(t, ast.Name)
-    }
+    """Names bound to a KB.search reference, directly or through other aliases, to a fixed point (#22798)."""
+    pairs, aliases = _bindings(tree), set()
+    grew = True
+    while grew:
+        found = {name for name, value in pairs if _refs_kb_search(value, aliases)}
+        grew, aliases = not found <= aliases, aliases | found
+    return aliases
 
 
 def _refs_kb_search(node: ast.AST, aliases: set) -> bool:
-    return _is_kb_search(node) or (isinstance(node, ast.Name) and node.id in aliases)
+    if isinstance(node, ast.NamedExpr):
+        return _refs_kb_search(node.value, aliases)
+    return _is_kb_search(node) or _is_getattr_search(node) or (isinstance(node, ast.Name) and node.id in aliases)
 
 
 def _uses_kb_search(call: ast.Call, aliases: set) -> bool:
@@ -160,6 +184,30 @@ def test_the_detector_sees_wrapped_calls_and_flags_unpinned_ones():
     aliased_handed = "fn = knowledge_base.search\nawait retry.execute_async(fn, q)"
     assert [len(x) for x in _unpinned_kb_search_calls(aliased_handed)] == [1, 1]
     assert [len(x) for x in _unpinned_kb_search_calls("fn = other.search\nfn(q)")] == [0, 0]
+
+
+def test_the_detector_follows_alias_forms_and_getattr():
+    forms = {
+        "annotated": "fn: Callable = self.knowledge_base.search\nawait fn(q{})",
+        "walrus": "if (fn := self.knowledge_base.search):\n    await fn(q{})",
+        "chained": "fn = knowledge_base.search\ng = fn\nawait g(q{})",
+        "chained_deep": "a = knowledge_base.search\nb = a\nc = b\nawait c(q{})",
+        "getattr": 'await getattr(self.knowledge_base, "search")(q{})',
+        "getattr_alias": 'fn = getattr(knowledge_base, "search")\nawait fn(q{})',
+    }
+    for name, form in forms.items():
+        pinned = _unpinned_kb_search_calls(form.format(', hardware_backend="cpu"'))
+        unpinned = _unpinned_kb_search_calls(form.format(""))
+        assert [len(x) for x in pinned] == [1, 0], name
+        assert [len(x) for x in unpinned] == [1, 1], name
+    for negative in (
+        "fn: Callable = other.search\nawait fn(q)",
+        "if (fn := other.search):\n    await fn(q)",
+        "fn = other.search\ng = fn\nawait g(q)",
+        'await getattr(self.other, "search")(q)',
+        'await getattr(self.knowledge_base, "add")(q)',
+    ):
+        assert [len(x) for x in _unpinned_kb_search_calls(negative)] == [0, 0], negative
 
 
 _HELPERS = ("cpu_search", "cpu_search_or_error")
