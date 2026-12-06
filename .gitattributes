@@ -33,6 +33,5 @@ bun.lock linguist-generated=true
 uv.lock linguist-generated=true
 
 # Generated artifacts and ratchet baselines (#22741)
-autobot-infrastructure/shared/mcp/tools/context7/dxt/context7.dxt linguist-generated=true
 scripts/python_file_size_known_large.py linguist-generated=true
 scripts/frontend_file_size_known_large.py linguist-generated=true

@@ -621,7 +621,7 @@ If you prefer to run the MCP server in a Docker container:
 <details>
 <summary><b>Install Using the Desktop Extension</b></summary>
 
-Install the [context7.dxt](dxt/context7.dxt) file under the dxt folder and add it to your client. For more information please check out [the desktop extensions docs](https://github.com/anthropics/dxt#desktop-extensions-dxt).
+Build the package with `bun run pack-dxt` (see "Packing the .dxt (AutoBot)" above), then install the [context7.dxt](dxt/context7.dxt) file it writes under the dxt folder and add it to your client. For more information please check out [the desktop extensions docs](https://github.com/anthropics/dxt#desktop-extensions-dxt).
 
 </details>
 
@@ -1171,7 +1171,8 @@ MIT
 
 ## Packing the .dxt (AutoBot)
 
-`bun run pack-dxt` runs `scripts/pack-dxt.sh`. Prerequisites, installed outside this package and not
+`dxt/context7.dxt` is a build artifact: it is not committed (gitignored) and `bun run pack-dxt` is how you get it; the
+command writes it to `dxt/context7.dxt`. `bun run pack-dxt` runs `scripts/pack-dxt.sh`. Prerequisites, installed outside this package and not
 managed by `bun install`: `bun` and the `dxt` CLI (the desktop-extension packer). The script moves
 `dxt/manifest.json` and `dxt/.dxtignore` to the package root for the pack, and an `EXIT` trap moves
 them back to `dxt/` on any failure.
