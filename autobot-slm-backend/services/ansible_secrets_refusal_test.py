@@ -69,9 +69,28 @@ def test_a_refusal_on_a_later_key_discards_the_secrets_already_read(monkeypatch)
     assert caught.value.key == "prometheus_scrape_token"
 
 
-def test_any_other_failure_still_degrades_to_no_secrets(monkeypatch):
+def test_any_other_failure_raises_naming_the_key_never_an_empty_dict(monkeypatch):
     async def retrieve(_session, _key):
-        raise ConnectionError("database down")
+        raise ConnectionError(f"database down {_VALUE}")
 
     module = _load(monkeypatch, retrieve)
-    assert asyncio.run(module.fetch_deploy_secrets()) == {}
+    with pytest.raises(module.DeploySecretUnavailable) as caught:
+        asyncio.run(module.fetch_deploy_secrets())
+    assert not isinstance(caught.value, module.DeploySecretRefused)
+    assert caught.value.key == "hf_token" and "'hf_token'" in str(caught.value)
+    assert "ConnectionError" in str(caught.value) and _VALUE not in str(caught.value)
+
+
+def test_a_session_that_cannot_open_raises_unavailable_with_the_exception_type(monkeypatch):
+    module = _load(monkeypatch, None)
+
+    @contextlib.asynccontextmanager
+    async def broken():
+        raise ConnectionError("no database")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(sys.modules["services.database"].db_service, "session", broken)
+    with pytest.raises(module.DeploySecretUnavailable) as caught:
+        asyncio.run(module.fetch_deploy_secrets())
+    assert caught.value.key is None
+    assert "deploy secrets unavailable" in str(caught.value) and "ConnectionError" in str(caught.value)

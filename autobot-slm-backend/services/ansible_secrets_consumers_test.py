@@ -34,7 +34,7 @@ def _load(monkeypatch, retrieve=None):
     }
     for name, module in fakes.items():
         monkeypatch.setitem(sys.modules, name, module)
-    spec = importlib.util.spec_from_file_location("_ansible_secrets_consumers_22630", _SOURCE)
+    spec = importlib.util.spec_from_file_location("_ansible_secrets_consumers", _SOURCE)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -135,3 +135,102 @@ def test_a_database_error_inside_the_vault_refuses_rather_than_degrading(monkeyp
     module = _load(monkeypatch, retrieve)
     secrets, failure = asyncio.run(module.resolve_deploy_secrets(_tree(tmp_path), "via-role.yml"))
     assert secrets == {} and failure is not None and "database" in failure["output"]
+
+
+def _unavailable(module, monkeypatch, key="hf_token"):
+    async def fail():
+        raise module.DeploySecretUnavailable(key, ConnectionError(_VALUE))
+
+    monkeypatch.setattr(module, "fetch_deploy_secrets", fail)
+
+
+def test_consumer_plus_a_non_vault_error_is_a_failure_naming_the_key_never_empty_secrets(monkeypatch, tmp_path):
+    module = _load(monkeypatch)
+    _unavailable(module, monkeypatch)
+    secrets, failure = asyncio.run(module.resolve_deploy_secrets(_tree(tmp_path), "direct.yml"))
+    assert secrets == {} and failure["success"] is False and failure["returncode"] == -1
+    assert "'hf_token'" in failure["output"] and "ConnectionError" in failure["output"]
+    assert _VALUE not in failure["output"]
+
+
+def test_consumer_plus_an_error_before_any_key_says_the_secrets_are_unavailable(monkeypatch, tmp_path):
+    module = _load(monkeypatch)
+    _unavailable(module, monkeypatch, key=None)
+    _secrets, failure = asyncio.run(module.resolve_deploy_secrets(_tree(tmp_path), "direct.yml"))
+    assert "deploy secrets unavailable" in failure["output"] and "ConnectionError" in failure["output"]
+
+
+def test_non_consumer_plus_a_non_vault_error_runs_with_no_secrets_and_one_warning(monkeypatch, tmp_path, caplog):
+    module = _load(monkeypatch)
+    _unavailable(module, monkeypatch)
+    with caplog.at_level("WARNING"):
+        assert asyncio.run(module.resolve_deploy_secrets(_tree(tmp_path), "reboot.yml")) == ({}, None)
+    assert len([r for r in caplog.records if r.levelname == "WARNING"]) == 1
+    assert _VALUE not in caplog.text
+
+
+def _consumes(module, root: Path, playbook: str, text: str) -> bool:
+    _write(root, playbook, text)
+    return module.consumes_deploy_secrets(root, root / playbook)
+
+
+_TAGS_LIST = "- hosts: all\n  roles:\n    - role: other\n  tags:\n    - tts-worker\n"
+_ROLES_DICT = "- hosts: all\n  roles:\n    - role: tts-worker\n      tags:\n        - x\n"
+_ROLES_FLOW = "- hosts: all\n  roles:\n    - { role: tts-worker, tags: [x] }\n"
+_ROLES_NAME = "- hosts: all\n  roles:\n    - name: tts-worker\n"
+_CALL_BLOCK = "- hosts: all\n  tasks:\n    - ansible.builtin.import_role:\n        name: tts-worker  # w\n"
+_CALL_INLINE = "- hosts: all\n  tasks:\n    - include_role: name=tts-worker tasks_from=main\n"
+
+
+def test_a_list_item_equal_to_a_role_name_outside_a_roles_block_is_not_a_role_reference(monkeypatch, tmp_path):
+    module = _load(monkeypatch)
+    root = _tree(tmp_path)
+    _write(root, "roles/other/tasks/main.yml", "- debug: msg=x\n")
+    assert not _consumes(module, root, "tags.yml", _TAGS_LIST)
+    loop = "- hosts: all\n  tasks:\n    - debug: msg={{ item }}\n      loop:\n        - tts-worker\n"
+    assert not _consumes(module, root, "loop.yml", loop)
+
+
+def test_every_roles_block_and_include_role_form_is_a_role_reference(monkeypatch, tmp_path):
+    module = _load(monkeypatch)
+    root = _tree(tmp_path)
+    for i, text in enumerate((_ROLES_DICT, _ROLES_FLOW, _ROLES_NAME, _CALL_BLOCK, _CALL_INLINE)):
+        assert _consumes(module, root, f"form{i}.yml", text), text
+
+
+def test_a_templated_roles_item_is_doubt_and_so_a_consumer(monkeypatch, tmp_path):
+    module = _load(monkeypatch)
+    root = _tree(tmp_path)
+    assert _consumes(module, root, "tpl.yml", "- hosts: all\n  roles:\n    - role: '{{ which }}'\n")
+
+
+def test_a_key_must_start_the_line_prose_mentioning_it_is_not_a_file_reference(monkeypatch, tmp_path):
+    module = _load(monkeypatch)
+    root = _tree(tmp_path)
+    prose = "- hosts: all\n  tasks:\n    - debug:\n        msg: 'file: x.yml'\n"
+    assert not _consumes(module, root, "prose.yml", prose)
+
+
+def test_a_templated_dynamic_role_scans_the_whole_role_dir_including_defaults(monkeypatch, tmp_path):
+    module = _load(monkeypatch)
+    root = _tree(tmp_path)
+    _write(root, "roles/vnc/defaults/main.yml", "k: '{{ tts_hf_token }}'\n")
+    assert module.consumes_deploy_secrets(root, root / "dynamic-role.yml")
+
+
+def test_readmes_and_tests_dirs_of_a_role_are_not_scanned(monkeypatch, tmp_path):
+    module = _load(monkeypatch)
+    root = _tree(tmp_path)
+    _write(root, "roles/vnc/README.md", "uses tts_hf_token\n")
+    _write(root, "roles/vnc/tests/test.yml", "k: '{{ tts_hf_token }}'\n")
+    _write(root, "roles/vnc/files/notes.txt", "tts_hf_token\n")
+    assert not module.consumes_deploy_secrets(root, root / "dynamic-role.yml")
+
+
+def test_a_reference_resolving_outside_the_ansible_tree_is_doubt_and_so_a_consumer(monkeypatch, tmp_path):
+    module = _load(monkeypatch)
+    root = tmp_path / "ansible"
+    root.mkdir()
+    (tmp_path / "outside.yml").write_text("- debug: msg=fine\n", encoding="utf-8")
+    assert _consumes(module, root, "escape.yml", "- hosts: all\n  tasks:\n    - include_tasks: ../outside.yml\n")
+    assert module.consumes_deploy_secrets(root, root / ".." / "outside.yml")  # the playbook itself is outside

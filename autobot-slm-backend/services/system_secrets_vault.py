@@ -147,7 +147,9 @@ async def retrieve_secret(session: AsyncSession, key: str) -> str | None:
 
     A key not yet migrated is read from its legacy ``system_secrets`` row, and one the earlier mirror
     left only in the main backend's System vault from there. Resolved on every call, so a rotation in the
-    SLM vault is served at once. Returns ``None`` when the key exists nowhere.
+    SLM vault is served at once. Returns ``None`` when the key exists nowhere; raises ``SlmVaultError`` when a
+    copy exists but cannot be read (including a failed read of the main backend's System vault copy), never
+    ``None``, so a caller cannot take an unreadable secret for an absent one (#22630).
     """
     vault_value = await _slm_vault_get(session, key)
     if vault_value is not None:
@@ -180,8 +182,12 @@ async def retrieve_secret(session: AsyncSession, key: str) -> str | None:
     except VaultClientError as exc:
         # The key is NOT logged: _find_vault_id_by_name withholds the same value as a CodeQL-traced
         # secret source. The caller knows which key it asked for; the exception type is the diagnostic.
+        # A copy that exists but cannot be read is a REFUSAL, never "not found": the caller must not treat
+        # it as an absent secret and render it blank (#22630).
         logger.warning("system-secrets-vault: read failed (%s)", type(exc).__name__)
-        return None
+        from services import slm_vault
+
+        raise slm_vault.SlmVaultError(f"the fallback vault read failed ({type(exc).__name__})") from exc
 
 
 async def delete_vault_copy(key: str) -> None:
