@@ -155,8 +155,10 @@ def _pin_rebuilt_config(root: Path) -> None:
     """
     from autobot_shared.ssot_config import AutoBotConfig
 
+    if "ctor" in _SESSION_STATE:
+        return
     original = AutoBotConfig.__init__
-    _SESSION_STATE["ctor"] = original
+    _SESSION_STATE["ctor"] = (original, "__init__" in vars(AutoBotConfig))
 
     @functools.wraps(original)
     def _init(self, *args, **kwargs):
@@ -168,11 +170,15 @@ def _pin_rebuilt_config(root: Path) -> None:
 
 
 def _unpin_rebuilt_config() -> None:
-    original = _SESSION_STATE.pop("ctor", None)
-    if original is not None:
+    saved = _SESSION_STATE.pop("ctor", None)
+    if saved is not None:
         from autobot_shared.ssot_config import AutoBotConfig
 
-        AutoBotConfig.__init__ = original
+        original, was_own = saved
+        if was_own:
+            AutoBotConfig.__init__ = original
+        else:
+            delattr(AutoBotConfig, "__init__")
 
 
 def pytest_configure(config) -> None:

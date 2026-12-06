@@ -72,8 +72,10 @@ def _dump_slm(root: Path) -> dict[str, Any]:
     # Throwaway keys: config.py would otherwise write data/.slm_keys into the checkout at import.
     os.environ.setdefault("SLM_SECRET_KEY", "route-dump-not-a-secret")
     os.environ.setdefault("SLM_ENCRYPTION_KEY", "route-dump-not-a-secret")
-    os.chdir(root / "autobot-slm-backend")
-    sys.path.insert(0, os.getcwd())
+    # The child keeps the scratch cwd it was spawned in (a chdir into the checkout would let a relative ``data/`` write
+    # land in the repo); the SLM data dir is __file__-relative, so redirect it, and import by explicit path.
+    os.environ.setdefault("SLM_DATA_DIR", os.environ.get("AUTOBOT_DATA_DIR") or str(Path.cwd() / "data"))
+    sys.path.insert(0, str(root / "autobot-slm-backend"))
     import main
 
     routes: list[list[str]] = []
