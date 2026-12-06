@@ -8880,6 +8880,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/knowledge_base/documents/{document_id}/similar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Similar Documents
+         * @description Documents most similar to a stored document, by vector search on its embedded content (#18751).
+         *
+         *     404 for an unknown document or one the caller may not read (identical, so ids cannot be probed);
+         *     results are filtered to what the caller may read and never include the document itself.
+         */
+        get: operations["get_similar_documents_api_knowledge_base_documents__document_id__similar_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/knowledge_base/facts/{fact_id}/auto-apply": {
         parameters: {
             query?: never;
@@ -32512,15 +32535,7 @@ export interface paths {
         post?: never;
         /**
          * Delete Batch Job
-         * @description Cancel and delete a batch job.
-         *
-         *     Issue #744: Requires authenticated user.
-         *
-         *     Args:
-         *         job_id: Job ID
-         *
-         *     Returns:
-         *         dict: Success status
+         * @description Cancel and delete a batch job; an owner can delete an unreadable record too (#744, #18751).
          */
         delete: operations["delete_batch_job_api_batch_jobs__job_id__delete"];
         options?: never;
@@ -32543,7 +32558,7 @@ export interface paths {
          *
          *     Issue #12439: shares the exact same Celery entry point
          *     (``tasks.run_batch_job``) as the scheduled dispatcher, so manual "run
-         *     now" and cron-driven execution go through one execution path.
+         *     now" and cron-driven execution go through one execution path. 409 for a running or cancelled job (#18751).
          *
          *     Args:
          *         job_id: Job ID
@@ -32553,6 +32568,26 @@ export interface paths {
          *         picks up the task and transitions it to running).
          */
         post: operations["run_batch_job_now_api_batch_jobs__job_id__run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/batch-jobs/{job_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Batch Job
+         * @description Mark a job cancelled and stop further processing; the job and its logs are kept (#18751).
+         */
+        post: operations["cancel_batch_job_api_batch_jobs__job_id__cancel_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -84284,6 +84319,18 @@ export interface components {
             [key: string]: unknown;
         };
         /**
+         * KnowledgeSimilarDocumentsResponse
+         * @description Response for GET /documents/{document_id}/similar: search-result shaped, like POST /search.
+         */
+        KnowledgeSimilarDocumentsResponse: {
+            /** Success */
+            success: boolean;
+            /** Results */
+            results: unknown[];
+        } & {
+            [key: string]: unknown;
+        };
+        /**
          * KnowledgeStatsBasic
          * @description Shape of ``GET /api/knowledge_base/stats/basic``.
          *
@@ -121893,6 +121940,39 @@ export interface operations {
             };
         };
     };
+    get_similar_documents_api_knowledge_base_documents__document_id__similar_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeSimilarDocumentsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     auto_apply_suggestions_api_knowledge_base_facts__fact_id__auto_apply_post: {
         parameters: {
             query?: never;
@@ -152849,6 +152929,37 @@ export interface operations {
         };
     };
     run_batch_job_now_api_batch_jobs__job_id__run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchJob"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_batch_job_api_batch_jobs__job_id__cancel_post: {
         parameters: {
             query?: never;
             header?: never;
