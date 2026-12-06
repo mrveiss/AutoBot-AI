@@ -139,6 +139,7 @@ def test_fallback_recovers_when_the_first_cpu_embedding_fails_transiently(monkey
     import npu_cpu_fallback
 
     monkeypatch.setattr(npu_cpu_fallback._POLICY, "base_delay", 0)
+    monkeypatch.setattr(npu_cpu_fallback._POLICY, "max_attempts", 2)
     search = AsyncMock(side_effect=[ConnectionError("embed blip"), []])
     results, metrics = asyncio.run(
         _fallback_engine(search)._handle_search_error(RuntimeError("primary"), "q", 5, None, time.time())
@@ -170,6 +171,7 @@ def test_fallback_recovers_when_the_first_cpu_embedding_is_refused_then_recovers
     from autobot_shared.embedding_model import EmbeddingUnavailableError
 
     monkeypatch.setattr(npu_cpu_fallback._POLICY, "base_delay", 0)
+    monkeypatch.setattr(npu_cpu_fallback._POLICY, "max_attempts", 2)
     search = AsyncMock(side_effect=[EmbeddingUnavailableError("model produced no vector"), []])
     results, metrics = asyncio.run(
         _fallback_engine(search)._handle_search_error(RuntimeError("primary"), "q", 5, None, time.time())
@@ -203,6 +205,7 @@ def test_a_non_retryable_failure_after_retries_does_not_start_a_second_cpu_cycle
     import npu_cpu_fallback
 
     monkeypatch.setattr(npu_cpu_fallback._POLICY, "base_delay", 0)
+    monkeypatch.setattr(npu_cpu_fallback._POLICY, "max_attempts", 3)
     search = AsyncMock(side_effect=[TimeoutError("a"), TimeoutError("b"), ValueError("bad"), []])
     obj = _fallback_engine(search)
     obj.knowledge_base.vector_store = obj.knowledge_base.vector_index = None

@@ -158,8 +158,8 @@ register_env_var(
         type=float,
         default=0.5,
         description=(
-            "Seconds between CPU embedding fallback tries; clamped to the range, NaN and inf included "
-            "(autobot-backend/npu_cpu_fallback.py)."
+            "Base delay in seconds before the first CPU embedding fallback retry; it doubles per retry, with jitter, "
+            "capped at 60 s. Clamped to the range, NaN and inf included (autobot-backend/npu_cpu_fallback.py)."
         ),
         component="npu",
         range=(0.0, 60.0),
