@@ -247,3 +247,58 @@ def test_the_coverage_check_is_not_vacuous() -> None:
 def test_the_glob_matcher_itself(rel: str, glob: str, expected: bool) -> None:
     """The contrast pairs. A matcher that always returns True would pass the test above."""
     assert _matches(rel, glob) is expected
+
+
+#: Test files that carry no ``migration_gate`` marker ON PURPOSE (#22826): the Migration Gate selects with
+#: ``-m migration_gate``, so an unmarked file is never run by it. Each runs in another named job instead, and
+#: the checks below prove that job still names it. A new unmarked file fails here until it is marked or listed.
+_STATIC_GATE_STEP = "the `Run static gates (no database)` step of _gate-migration.yml, which names the file by path"
+_PYTHON_SUITE = "the python-suite shards of ci.yml (`autobot-backend` is a pytest path there), no database needed"
+_RUNS_ELSEWHERE = {
+    "test_ansible_migration_contract.py": _STATIC_GATE_STEP,
+    "test_probe_ladder_selfcheck.py": _STATIC_GATE_STEP,
+    "test_schema_authority.py": _STATIC_GATE_STEP,
+    "test_attachment_sha256_outbox_19756.py": _PYTHON_SUITE,  # recording `op`, no database
+    "test_company_os_cost_events_16016.py": _PYTHON_SUITE,  # in-memory sqlite
+    "test_db_url.py": _PYTHON_SUITE,  # string assembly only
+    "test_index_marker_adoption_20992.py": _PYTHON_SUITE,  # static facts against the revision chain
+}
+
+
+def _is_gate_marked(source: str) -> bool:
+    """True when a module-level ``pytestmark`` mentions ``migration_gate``."""
+    for node in parse_cache.parse(source).body:
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "pytestmark" for t in node.targets):
+            return any(getattr(n, "attr", "") == "migration_gate" for n in ast.walk(node.value))
+    return False
+
+
+def _unmarked_test_files(root: Path) -> dict[str, str]:
+    """Every ``test_*.py`` of the migration tests without the gate marker, name -> source."""
+    files = {Path(rel).name: (root / rel).read_text(encoding="utf-8") for rel in REACH.examined(root)}
+    return {n: s for n, s in files.items() if n.startswith("test_") and not _is_gate_marked(s)}
+
+
+def test_every_migration_test_file_is_gate_marked_or_runs_in_a_named_job() -> None:
+    unmarked = _unmarked_test_files(repo_root())
+    unlisted = sorted(set(unmarked) - set(_RUNS_ELSEWHERE))
+    assert not unlisted, (
+        f"these migration tests carry no `migration_gate` marker, so `pytest -m migration_gate` skips them: {unlisted}"
+        "\n\nAdd `pytestmark = [pytest.mark.migration_gate, requires_postgres]` (the Postgres tests), or list the file "
+        "in _RUNS_ELSEWHERE with the job that runs it (#22826)."
+    )
+    stale = sorted(set(_RUNS_ELSEWHERE) - set(unmarked))
+    assert not stale, f"_RUNS_ELSEWHERE lists files that are marked or gone, drop them: {stale}"
+
+
+def test_the_jobs_named_in_the_allowlist_still_run_their_files() -> None:
+    root = repo_root()
+    gate = (root / _WORKFLOW).read_text(encoding="utf-8")
+    ci = (root / _CI).read_text(encoding="utf-8")
+    unmarked = _unmarked_test_files(root)
+    for name, job in _RUNS_ELSEWHERE.items():
+        if job == _STATIC_GATE_STEP:
+            assert f"{_TEST_DIR.as_posix()}/{name}" in gate, f"{_WORKFLOW.name} no longer names {name}"
+        else:
+            assert "requires_postgres" not in unmarked[name], f"{name} needs Postgres: mark it migration_gate"
+            assert re.search(r"^\s+autobot-backend autobot_shared ", ci, re.M), "python-suite lost autobot-backend"
