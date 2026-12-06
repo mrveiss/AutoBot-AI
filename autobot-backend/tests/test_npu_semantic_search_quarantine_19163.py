@@ -326,3 +326,45 @@ def test_npu_module_calls_kb_search_only_on_the_cpu_leg():
     refs, unpinned = _unpinned_kb_search_calls(inspect.getsource(fallback))
     assert len(refs) >= 1, "the pinned KB.search reference vanished or the detector is blind"
     assert engine_unpinned == [] and unpinned == []
+
+
+class _SearchSpy:
+    """A knowledge_base whose ``search`` records every call; fails ``fail_first`` times before answering."""
+
+    vector_store = None
+    vector_index = None
+
+    def __init__(self, fail_first: int = 0):
+        self.calls, self._fail_first = [], fail_first
+
+    async def search(self, *args, **kwargs):
+        self.calls.append((args, kwargs))
+        if len(self.calls) <= self._fail_first:
+            raise ConnectionError("transient")
+        return []
+
+
+def _drive_unavailable(obj):
+    asyncio.run(obj._perform_vector_search("q", 4, {"a": 1}))
+
+
+def _drive_error_fallback(obj):
+    asyncio.run(obj._handle_search_error(RuntimeError("npu"), "q", 4, None, 0.0))
+
+
+def test_runtime_spy_pins_every_kb_search_call_to_the_cpu_leg(monkeypatch):
+    """Runtime twin of the static detector: covers every binding shape by construction. #22798."""
+    import npu_cpu_fallback as fallback
+
+    policy = fallback.RetryPolicy(max_attempts=3, base_delay=0, retryable_exceptions=fallback.RETRYABLE_EXCEPTIONS)
+    monkeypatch.setattr(fallback, "_POLICY", policy)
+    paths = [(_drive_unavailable, 0, 1), (_drive_error_fallback, 0, 1), (_drive_error_fallback, 1, 2)]
+    total = 0
+    for drive, fail_first, expected in paths:
+        obj, spy = _engine(), _SearchSpy(fail_first)
+        obj.knowledge_base = spy
+        drive(obj)
+        assert len(spy.calls) == expected, (drive.__name__, fail_first)
+        assert all(kw.get("hardware_backend") == "cpu" for _, kw in spy.calls), (drive.__name__, fail_first)
+        total += len(spy.calls)
+    assert total >= 1, "an empty run must not pass"
