@@ -7,8 +7,7 @@
  * Fleet Store
  *
  * Pinia store for global fleet state management.
- * Provides comprehensive node management including CRUD operations,
- * enrollment, certificates, events, and updates.
+ * Node management: CRUD operations, enrollment, certificates, events and updates.
  */
 
 import { defineStore } from 'pinia'
