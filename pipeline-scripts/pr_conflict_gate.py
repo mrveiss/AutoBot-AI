@@ -235,17 +235,19 @@ def run(
     base: str,
     own_run_id: Optional[int],
     target_url: str,
-    clock: Callable[[], float] = time.monotonic,
 ) -> int:
-    """The one run: the budget starts here, before the PR listing, and bounds every request (#20573)."""
-    deadline = clock() + RUN_BUDGET_SECONDS
+    """The one run: the budget starts here, before the PR listing, and bounds every request (#20573).
+
+    The client's own ``api.clock`` is the single time source for the deadline and the settling loop.
+    """
+    deadline = api.clock() + RUN_BUDGET_SECONDS
     api.deadline = deadline
     try:
         numbers = [int(pr_number)] if event == "pull_request" else open_pull_numbers(api, base)
     except DeadlineExceeded as exc:
         logger.error("run budget exhausted before the open PR list was read, no PR checked: %s", exc)
         return 1
-    verdicts, failures = settle_pulls(api, numbers, own_run_id, target_url, clock=clock, deadline=deadline)
+    verdicts, failures = settle_pulls(api, numbers, own_run_id, target_url, clock=api.clock, deadline=deadline)
     unknown = sum(verdict.kind == core.UNKNOWN for verdict in verdicts.values())
     if unknown:
         logger.warning("%s PR(s) still UNKNOWN after %s attempts", unknown, UNKNOWN_MAX_ATTEMPTS)

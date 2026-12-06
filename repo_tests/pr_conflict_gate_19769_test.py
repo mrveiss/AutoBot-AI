@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
@@ -42,6 +43,7 @@ class FakeApi:
     """Answers GETs of one PR from a queue of bodies; records every mutation."""
 
     repository = REPO
+    clock = staticmethod(time.monotonic)  # the client's clock, which run() reads
 
     def __init__(self, pulls: List[Dict[str, Any]], runs: Optional[List[Dict[str, Any]]] = None) -> None:
         self.pulls, self.runs, self.posts, self.statuses, self.gets = list(pulls), runs or [], [], [], 0
@@ -410,7 +412,7 @@ def test_20573_posts_that_push_past_the_run_deadline_stop_the_run_and_fail_the_u
     monkeypatch.setattr(gate, "logger", logged)
     monkeypatch.setattr(gate, "RUN_BUDGET_SECONDS", 100.0)
     api = _TimedClient(count=8, cost=10.0)  # listing 10 s, then 4 requests (GET, status, runs, cancel) per PR
-    assert gate.run(api, "push", "", "main", OWN_RUN, "", clock=lambda: api.now) == 1
+    assert gate.run(api, "push", "", "main", OWN_RUN, "") == 1
     # PRs 1-2 finish at t=90; PR 3's read ends at t=100 and its status POST is refused: no request after it.
     assert len(api.posted("/statuses/")) == 2 and len(api.posted("/cancel")) == 2
     assert all(started < 100.0 for started, _, _ in api.sent) and api.now == 100.0
@@ -422,7 +424,7 @@ def test_20573_the_pr_listing_hitting_the_deadline_is_a_red_run_with_a_clear_mes
     monkeypatch.setattr(gate, "logger", logged)
     monkeypatch.setattr(gate, "RUN_BUDGET_SECONDS", 100.0)
     api = _TimedClient(count=gate.PAGE_SIZE, cost=100.0)  # a full first page, so a second page is asked for
-    assert gate.run(api, "schedule", "", "main", OWN_RUN, "", clock=lambda: api.now) == 1
+    assert gate.run(api, "schedule", "", "main", OWN_RUN, "") == 1
     assert len(api.sent) == 1 and api.posted("/statuses/") == []
     assert len(logged.errors) == 1 and "before the open PR list was read, no PR checked" in logged.errors[0]
 
