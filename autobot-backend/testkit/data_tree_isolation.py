@@ -41,13 +41,23 @@ _GIT_TIMEOUT_S = 60
 _SNAPSHOT_KEY = pytest.StashKey[dict]()
 
 
-def snapshot_data_trees(trees=_DATA_TREES) -> dict[str, tuple]:
+def pytest_output_paths(config) -> frozenset[Path]:
+    """Files pytest itself was told to write (``--junitxml``): run output, not a test leak."""
+    xmlpath = getattr(config.option, "xmlpath", None)
+    if not xmlpath:
+        return frozenset()
+    return frozenset({(Path(config.invocation_params.dir) / xmlpath).resolve()})
+
+
+def snapshot_data_trees(trees=_DATA_TREES, ignore=frozenset()) -> dict[str, tuple]:
     """``path -> ("d",)`` for directories and ``("f", mtime_ns, size)`` for files, roots included."""
     found: dict[str, tuple] = {}
     for tree in trees:
         if not tree.is_dir():
             continue
         for path in (tree, *tree.rglob("*")):
+            if ignore and path.resolve() in ignore:
+                continue
             try:
                 st = path.lstat()
             except OSError:  # removed between listing and stat
@@ -56,7 +66,7 @@ def snapshot_data_trees(trees=_DATA_TREES) -> dict[str, tuple]:
     return found
 
 
-def git_status_entries(repo_root: Path = _REPO_ROOT) -> frozenset[str] | None:
+def git_status_entries(repo_root: Path = _REPO_ROOT, ignore=frozenset()) -> frozenset[str] | None:
     """Every line of ``git status --porcelain`` (tracked changes and ``??``); ``None`` if git cannot answer."""
     try:
         done = subprocess.run(  # nosec B603 B607 -- fixed argv, read-only git status
@@ -68,12 +78,15 @@ def git_status_entries(repo_root: Path = _REPO_ROOT) -> frozenset[str] | None:
         return None
     if done.returncode != 0:
         return None
-    return frozenset(done.stdout.splitlines())
+    return frozenset(line for line in done.stdout.splitlines() if (repo_root / line[3:]).resolve() not in ignore)
 
 
-def capture_state(trees=_DATA_TREES, repo_root: Path = _REPO_ROOT) -> dict:
-    """Everything the session guard compares: the filesystem snapshot and the porcelain entries."""
-    return {"fs": snapshot_data_trees(trees), "git": git_status_entries(repo_root)}
+def capture_state(trees=_DATA_TREES, repo_root: Path = _REPO_ROOT, ignore=frozenset()) -> dict:
+    """Everything the session guard compares: the filesystem snapshot and the porcelain entries.
+
+    ``ignore`` holds resolved paths pytest was told to write itself (see ``pytest_output_paths``).
+    """
+    return {"fs": snapshot_data_trees(trees, ignore), "git": git_status_entries(repo_root, ignore)}
 
 
 def diff_states(before: dict, after: dict) -> list[str]:
@@ -102,7 +115,7 @@ def _report(session, findings: list[str]) -> None:
 def register_data_tree_guard(config) -> None:
     """Snapshot now and register the finish check (controller only); call from ``pytest_configure``."""
     if _is_controller(config):
-        config.stash[_SNAPSHOT_KEY] = capture_state()
+        config.stash[_SNAPSHOT_KEY] = capture_state(ignore=pytest_output_paths(config))
         config.pluginmanager.register(_DataTreeGuard(), "data-tree-guard")
 
 
@@ -114,7 +127,7 @@ class _DataTreeGuard:
         if before is None:
             _report(session, ["no start-of-session snapshot was taken: the data-tree guard did not run"])
             return
-        findings = diff_states(before, capture_state())
+        findings = diff_states(before, capture_state(ignore=pytest_output_paths(session.config)))
         if findings:
             _report(session, findings)
 
@@ -129,6 +142,18 @@ def _overriding_get(original, overrides: dict):
         return value
 
     return get
+
+
+def _overriding_get_nested(original, overrides: dict):
+    """``ConfigManager.get_nested`` (reads ``_config``, bypassing ``get``) with the ``data.*`` keys replaced."""
+
+    def get_nested(self, path, default=None):
+        section, _, key = path.partition(".")
+        if section == "data" and key in overrides:
+            return overrides[key]
+        return original(self, path, default)
+
+    return get_nested
 
 
 def _isolate_terminal_logger(monkeypatch, root: Path) -> None:
@@ -151,12 +176,16 @@ def _isolate_data_root(monkeypatch, root: Path) -> None:
     is the second, import-frozen spelling of the same directory. ``raising=False`` keeps a test that stubbed the SSOT
     config with a spec'd mock working: a source that lacks the attribute is skipped, the real one is patched.
     """
+    from autobot_shared import runtime_data_paths
     from autobot_shared.ssot_config import config as ssot
     from autobot_shared.ssot_constants import PATH, PathConstants
 
     monkeypatch.setattr(ssot.path, "data_dir", str(root), raising=False)
     monkeypatch.setattr(PathConstants, "DATA_DIR", root, raising=False)  # classmethods (``get_data_path``)
     monkeypatch.setitem(vars(PATH), "DATA_DIR", root)  # the frozen instance holds its own copy of the default
+    # Writers whose production default is NOT the data root (cwd ``data/``, ``<backend>/data``) keep it and
+    # route through this one redirect, so their production paths are untouched (#22259, consolidation #18308).
+    monkeypatch.setattr(runtime_data_paths, "REDIRECT", root)
 
 
 @pytest.fixture(autouse=True)
@@ -171,4 +200,5 @@ def isolate_chat_data_paths(monkeypatch, tmp_path):
     monkeypatch.setattr(ssot.misc, "chat_history_file", history, raising=False)
     overrides = {"chats_directory": chats, "chat_history_file": history}
     monkeypatch.setattr(ConfigManager, "get", _overriding_get(ConfigManager.get, overrides))
+    monkeypatch.setattr(ConfigManager, "get_nested", _overriding_get_nested(ConfigManager.get_nested, overrides))
     _isolate_terminal_logger(monkeypatch, tmp_path)

@@ -14,10 +14,11 @@ import re
 import sqlite3
 import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Dict, List, Tuple
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.ssot_config import config as ssot_config
+from autobot_shared.runtime_data_paths import runtime_data_dir
 from constants.threshold_constants import CategoryDefaults
 
 logger = get_logger(__name__)
@@ -53,8 +54,8 @@ class CommandManualManager:
     """Manages command manuals in the knowledge base."""
 
     def __init__(self, db_path: str | None = None):
-        """Initialize the manager; ``db_path`` defaults to ``knowledge_base.db`` under the SSOT data root."""
-        self.db_path = db_path or str(ssot_config.path.data_path / "knowledge_base.db")
+        """Initialize the manager; ``db_path`` defaults to ``data/knowledge_base.db`` relative to the cwd."""
+        self.db_path = db_path or str(runtime_data_dir(Path("data")) / "knowledge_base.db")
         self.risk_patterns = self._load_risk_patterns()
         self.category_patterns = self._load_category_patterns()
         self._initialize_database()

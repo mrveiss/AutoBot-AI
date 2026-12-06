@@ -14,12 +14,13 @@ Issue #357: Wrapped blocking SQLite operations with asyncio.to_thread().
 import asyncio
 import json
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
-from autobot_shared.ssot_config import config as ssot_config
+from autobot_shared.runtime_data_paths import runtime_data_dir
 from autobot_shared.status_enums import Severity
 from constants.path_constants import PATH
 from constants.threshold_constants import TimingConstants
@@ -85,7 +86,7 @@ class ProjectStateTracker:
 
     def __init__(self, db_path: str | None = None):
         """Initialize project state tracker with database and validators."""
-        self.db_path = db_path or str(ssot_config.path.data_path / "project_state_tracking.db")
+        self.db_path = db_path or str(runtime_data_dir(Path("data")) / "project_state_tracking.db")
         # Use centralized PathConstants (Issue #380)
         self.project_root = PATH.PROJECT_ROOT
 

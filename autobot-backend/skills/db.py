@@ -12,10 +12,12 @@ the separate ``autobot_data.db`` SQLite store, whose path is ``config.data_db``
 
 import threading
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import AsyncGenerator
 
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
+from autobot_shared.runtime_data_paths import runtime_data_dir
 from autobot_shared.ssot_config import config
 
 
@@ -41,7 +43,8 @@ class _SkillsEngineManager:
                     # `conversation_file_manager.py:128` already read
                     # `config.data_db`; this module hand-built the same path and
                     # so could not be repointed with the others.
-                    db_path = config.data_db or str(config.path.data_path / "autobot_data.db")
+                    data_dir = runtime_data_dir(Path(config.base_dir) / "data")
+                    db_path = config.data_db or str(data_dir / "autobot_data.db")
                     self._engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
         return self._engine
 

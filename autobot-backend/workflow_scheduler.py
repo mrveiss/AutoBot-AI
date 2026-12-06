@@ -23,11 +23,12 @@ import json
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from enum import Enum
+from pathlib import Path
 from typing import Any, Callable, Dict, List
 from uuid import uuid4
 
+from autobot_shared.runtime_data_paths import runtime_data_dir
 from autobot_shared.singleton_factory import lazy_singleton
-from autobot_shared.ssot_config import config as ssot_config
 from autobot_shared.status_enums import WorkflowStatus  # #6973 consolidation
 from autobot_shared.time_utils import parse_utc_iso
 from autobot_types import TaskComplexity
@@ -427,7 +428,7 @@ class WorkflowScheduler:
 
     def __init__(self, storage_path: str | None = None):
         """Initialize workflow scheduler with persistent storage and queue management."""
-        self.storage_path = storage_path or str(ssot_config.path.data_path / "scheduled_workflows.json")
+        self.storage_path = storage_path or str(runtime_data_dir(Path("data")) / "scheduled_workflows.json")
         self.scheduled_workflows: Dict[str, ScheduledWorkflow] = {}
         self.completed_workflows: Dict[str, ScheduledWorkflow] = {}
         # Pass completed_workflows by reference so the queue always sees live state (#2180)
