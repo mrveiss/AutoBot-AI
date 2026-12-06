@@ -88,7 +88,7 @@ def _real_copy_id_or_none():
     spec = importlib.util.spec_from_file_location("_vault_copy_id", _BACKEND / "vault_copy_id.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.copy_id_or_none
+    return lambda raw, *, label: module.parse_copy_id(raw, label=label)
 
 
 def _load_module():

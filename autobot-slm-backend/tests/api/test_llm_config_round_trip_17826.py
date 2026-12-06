@@ -156,7 +156,7 @@ def _install_stubs(monkeypatch, vault: SimpleNamespace) -> None:
     _module(
         monkeypatch,
         "user_management.services.vault_client",
-        copy_id_or_none=copy_id.copy_id_or_none,
+        copy_id_or_none=lambda raw, *, label: copy_id.parse_copy_id(raw, label=label),
         VaultClientError=RuntimeError,
         VaultSecretNotFound=LookupError,
         is_configured=lambda: vault.configured,

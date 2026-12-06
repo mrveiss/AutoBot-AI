@@ -50,9 +50,14 @@ from autobot_shared import node_proxy
 from autobot_shared.env_utils import env_float
 from autobot_shared.http_client import get_http_client, sign_request
 from config import _get_ssot_backend_url
-from vault_copy_id import copy_id_or_none  # noqa: F401  (re-export: the ONE copy-id parser, stdlib-only)
+from vault_copy_id import parse_copy_id
 
 logger = logging.getLogger(__name__)
+
+
+def copy_id_or_none(raw: object, *, label: str) -> uuid.UUID | None:
+    """The backend copy id a stored vault reference names, or None; a malformed one warns with *label* only."""
+    return parse_copy_id(raw, label=label, warn=logger.warning)
 
 
 # ---------------------------------------------------------------------------
