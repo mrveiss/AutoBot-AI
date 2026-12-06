@@ -1,7 +1,7 @@
 <template>
   <BaseModal
     :model-value="modelValue"
-    title="Confirm NPU Worker Profile"
+    :title="t('admin.npuWorkerPair.title')"
     size="sm"
     :width="480"
     :scrollable="false"
@@ -11,12 +11,14 @@
   >
     <div class="pair-confirm-body">
           <p class="pair-confirm-worker-id">
-            Worker <code>{{ pairResult.worker_id }}</code> paired successfully.
+            <i18n-t keypath="admin.npuWorkerPair.pairedSuccessfully" tag="span">
+              <template #workerId><code>{{ pairResult.worker_id }}</code></template>
+            </i18n-t>
           </p>
 
           <div class="pair-confirm-profile-section">
             <div class="pair-confirm-label-row">
-              <label :for="selectId" class="pair-confirm-label">Worker profile</label>
+              <label :for="selectId" class="pair-confirm-label">{{ t('admin.npuWorkerPair.workerProfile') }}</label>
               <div
                 v-if="pairResult.capabilities_summary"
                 class="pair-confirm-tooltip-wrap"
@@ -30,7 +32,7 @@
                   @focus="tooltipVisible = true"
                   @blur="tooltipVisible = false"
                 >
-                  Why?
+                  {{ t('admin.npuWorkerPair.why') }}
                 </button>
                 <div
                   v-if="tooltipVisible"
@@ -54,7 +56,7 @@
                 :value="option.value"
               >
                 {{ option.label }}
-                <template v-if="option.value === pairResult.recommended_profile"> (recommended)</template>
+                <template v-if="option.value === pairResult.recommended_profile"> {{ t('admin.npuWorkerPair.recommended') }}</template>
               </option>
             </select>
 
@@ -62,7 +64,7 @@
               v-if="isManualOverride"
               class="pair-confirm-override-note"
             >
-              Manual override — your choice will be saved.
+              {{ t('admin.npuWorkerPair.manualOverride') }}
             </p>
           </div>
     </div>
@@ -75,7 +77,7 @@
       >
         {{ t('common.cancel') }}
       </BaseButton>
-      <BaseButton class="pair-confirm-btn-confirm" variant="primary" @click="confirm">Save profile</BaseButton>
+      <BaseButton class="pair-confirm-btn-confirm" variant="primary" @click="confirm">{{ t('admin.npuWorkerPair.saveProfile') }}</BaseButton>
     </template>
   </BaseModal>
 </template>
@@ -85,17 +87,6 @@ import { ref, computed, watch, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { BaseButton, BaseModal } from '@autobot/ui'
 import type { NpuWorkerPairResult, NpuWorkerProfile } from '@/composables/useNpuWorkers'
-
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
-
-const PROFILE_OPTIONS: Array<{ value: NpuWorkerProfile; label: string }> = [
-  { value: 'inference', label: 'Inference' },
-  { value: 'embedding', label: 'Embedding' },
-  { value: 'mixed', label: 'Mixed (inference + embedding)' },
-  { value: 'relay', label: 'Relay (CPU-only forwarding)' },
-]
 
 // ---------------------------------------------------------------------------
 // Props / Emits
@@ -117,6 +108,14 @@ const emit = defineEmits<{
 // ---------------------------------------------------------------------------
 
 const { t } = useI18n()
+
+const PROFILE_OPTIONS = computed<Array<{ value: NpuWorkerProfile; label: string }>>(() => [
+  { value: 'inference', label: t('admin.npuWorkerPair.profiles.inference') },
+  { value: 'embedding', label: t('admin.npuWorkerPair.profiles.embedding') },
+  { value: 'mixed', label: t('admin.npuWorkerPair.profiles.mixed') },
+  { value: 'relay', label: t('admin.npuWorkerPair.profiles.relay') },
+])
+
 const _uid = useId()
 const selectId = `npu-pair-profile-${_uid}`
 const tooltipId = `npu-pair-tooltip-${_uid}`

@@ -3,7 +3,7 @@
 <template>
   <BaseModal
     :model-value="open"
-    title="Export Canvas"
+    :title="t('canvasExport.title')"
     size="sm"
     sheet
     :close-label="t('ui.modal.closeDialog')"
@@ -12,7 +12,7 @@
   >
     <!-- Format selection -->
     <fieldset class="mb-4">
-      <legend class="text-sm font-medium text-text-secondary mb-2">Format</legend>
+      <legend class="text-sm font-medium text-text-secondary mb-2">{{ t('canvasExport.format') }}</legend>
       <div class="grid grid-cols-2 gap-2">
         <label
           v-for="fmt in formats"
@@ -38,7 +38,7 @@
 
     <!-- Cell type toggles -->
     <fieldset class="mb-6">
-      <legend class="text-sm font-medium text-text-secondary mb-2">Include cell types</legend>
+      <legend class="text-sm font-medium text-text-secondary mb-2">{{ t('canvasExport.includeCellTypes') }}</legend>
       <div class="space-y-2">
         <label
           v-for="toggle in cellTypeToggles"
@@ -76,7 +76,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { BaseModal } from '@autobot/ui'
 
@@ -87,18 +87,18 @@ const emit = defineEmits<{
   export: [format: string, includedTypes: string[]]
 }>()
 
-const formats = [
-  { id: 'markdown', label: 'Markdown', icon: '📝' },
-  { id: 'pdf', label: 'PDF', icon: '📄' },
-  { id: 'html', label: 'HTML', icon: '🌐' },
-  { id: 'json', label: 'JSON', icon: '{ }' },
-]
+const formats = computed(() => [
+  { id: 'markdown', label: t('canvasExport.formats.markdown'), icon: '📝' },
+  { id: 'pdf', label: t('canvasExport.formats.pdf'), icon: '📄' },
+  { id: 'html', label: t('canvasExport.formats.html'), icon: '🌐' },
+  { id: 'json', label: t('canvasExport.formats.json'), icon: '{ }' },
+])
 
-const cellTypeToggles = [
-  { id: 'markdown', label: 'Markdown cells' },
-  { id: 'chart', label: 'Chart cells' },
-  { id: 'code', label: 'Code cells' },
-]
+const cellTypeToggles = computed(() => [
+  { id: 'markdown', label: t('canvasExport.markdownCells') },
+  { id: 'chart', label: t('canvasExport.chartCells') },
+  { id: 'code', label: t('canvasExport.codeCells') },
+])
 
 const selectedFormat = ref('markdown')
 const includedTypes = ref(['markdown', 'chart', 'code'])
