@@ -5,14 +5,14 @@
 
 /**
  * #19802 - the AutoBot config view: loads the whole blob, one section per top-level key, saves only the
- * edited section, records fields edited elsewhere, and surfaces load and save errors.
+ * edited section, shows every field, and surfaces load and save errors.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import AutobotConfigSettings from './AutobotConfigSettings.vue'
-import { editableFields, fieldKind, parseNumber, sectionNames } from './autobotConfigSettings'
+import { fieldKind, parseNumber, sectionNames } from './autobotConfigSettings'
 import en from '@/locales/en.json'
 
 const api = vi.hoisted(() => ({ getSettings: vi.fn(), updateSettings: vi.fn() }))
@@ -26,6 +26,7 @@ const CONFIG = {
   ui: { theme: 'dark', font_size: 'medium', animations: true },
   backend: { cors_origins: ['http://a.example'], llm: { provider: 'x' } },
   voice_interface: { enabled: true, voice: 'default', speech_rate: 1 },
+  integrations: { providers: { token: '**********', retries: 3 }, note: null },
   version: '1.0',
 }
 
@@ -43,7 +44,7 @@ describe('AutobotConfigSettings', () => {
 
   it('renders one section per object key and skips scalar top-level values', async () => {
     const wrapper = await mountView()
-    for (const name of ['security', 'ui', 'backend', 'voice_interface']) {
+    for (const name of ['security', 'ui', 'backend', 'voice_interface', 'integrations']) {
       expect(wrapper.find(`[data-test="section-${name}"]`).exists()).toBe(true)
     }
     expect(wrapper.find('[data-test="section-version"]').exists()).toBe(false)
@@ -60,14 +61,41 @@ describe('AutobotConfigSettings', () => {
     })
   })
 
-  it('records fields edited elsewhere, hides them, and still sends them back unchanged', async () => {
+  it('shows every field of every section, including theme, llm and the voice settings', async () => {
     const wrapper = await mountView()
-    expect(wrapper.find('[data-test="field-theme"]').exists()).toBe(false)
-    expect(wrapper.find('[data-test="elsewhere-ui"]').text()).toContain('/settings')
-    expect(wrapper.find('[data-test="elsewhere-voice_interface"]').text()).toContain('main AutoBot app')
+    for (const name of ['theme', 'llm', 'voice', 'speech_rate']) {
+      expect(wrapper.find(`[data-test="field-${name}"]`).exists()).toBe(true)
+    }
+    expect(wrapper.find('[data-test^="elsewhere-"]').exists()).toBe(false)
     await wrapper.find('[data-test="save-ui"]').trigger('click')
     await flushPromises()
     expect(api.updateSettings).toHaveBeenCalledWith({ ui: CONFIG.ui })
+  })
+
+  it('disables save while a number field holds no valid number', async () => {
+    const wrapper = await mountView()
+    const input = wrapper.find('[data-test="section-security"] input[type="number"]')
+    await input.setValue('')
+    expect(wrapper.find('[data-test="save-security"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).toContain(en.autobotConfigSettings.invalidNumber)
+    await input.setValue('45')
+    expect(wrapper.find('[data-test="save-security"]').attributes('disabled')).toBeUndefined()
+  })
+
+  it('renders a non-object value inside a section as JSON and sends it back unchanged', async () => {
+    const wrapper = await mountView()
+    const area = wrapper.find('[data-test="field-note"] textarea')
+    expect((area.element as HTMLTextAreaElement).value).toBe('null')
+    await wrapper.find('[data-test="save-integrations"]').trigger('click')
+    await flushPromises()
+    expect(api.updateSettings.mock.calls[0][0].integrations.note).toBeNull()
+  })
+
+  it('sends a masked placeholder inside a nested JSON field back unchanged when it is not edited', async () => {
+    const wrapper = await mountView()
+    await wrapper.find('[data-test="save-integrations"]').trigger('click')
+    await flushPromises()
+    expect(api.updateSettings).toHaveBeenCalledWith({ integrations: CONFIG.integrations })
   })
 
   it('blocks a save while a JSON field is invalid and sends the parsed list once fixed', async () => {
@@ -113,9 +141,8 @@ describe('autobotConfigSettings helpers', () => {
     expect(fieldKind(null)).toBe('json')
   })
 
-  it('lists sections and editable fields', () => {
-    expect(sectionNames(CONFIG)).toEqual(['security', 'ui', 'backend', 'voice_interface'])
-    expect(editableFields('voice_interface', CONFIG.voice_interface)).toEqual(['enabled'])
+  it('lists the sections', () => {
+    expect(sectionNames(CONFIG)).toEqual(['security', 'ui', 'backend', 'voice_interface', 'integrations'])
   })
 
   it('reads a number only when it is finite', () => {

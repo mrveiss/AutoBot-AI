@@ -4505,8 +4505,6 @@
   },
   "autobotConfigSettings": {
     "description": "Every section of the AutoBot configuration. Each section saves on its own.",
-    "elsewhereMain": "{fields}: set per person in the main AutoBot app, not here.",
-    "elsewhereSlm": "{fields}: edited at {path}, not here.",
     "failedToLoad": "Could not load the AutoBot configuration",
     "failedToSave": "Could not save this section",
     "invalidJson": "Not valid JSON",

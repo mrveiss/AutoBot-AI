@@ -8,7 +8,7 @@
  * AutobotConfigSettings - admin SLM view of the AutoBot config blob (`GET /api/settings/`), one form section
  * per top-level section (#19802). A save sends only that section; the backend merges it into the stored
  * config, so nothing is merged here. Secrets arrive masked, and a placeholder sent back unchanged keeps the
- * stored value. Fields another surface owns are recorded in `autobotConfigSettings.ts` and shown as a note.
+ * stored value.
  */
 
 import { BaseAlert, BaseButton, createLogger } from '@autobot/ui'
@@ -16,13 +16,7 @@ import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAutobotApi } from '@/composables/useAutobotApi'
 import AutobotConfigField from './AutobotConfigField.vue'
-import {
-  EDITED_ELSEWHERE,
-  cloneSection,
-  editableFields,
-  isRecord,
-  sectionNames,
-} from './autobotConfigSettings'
+import { cloneSection, isRecord, sectionNames } from './autobotConfigSettings'
 
 const logger = createLogger('AutobotConfigSettings')
 const { t, te } = useI18n()
@@ -93,10 +87,6 @@ function sectionTitle(section: string): string {
   return te(key) ? t(key) : section
 }
 
-function elsewhere(section: string): Array<{ fields: string; path?: string }> {
-  return (EDITED_ELSEWHERE[section] ?? []).map((r) => ({ fields: r.fields.join(', '), path: r.path }))
-}
-
 onMounted(load)
 </script>
 
@@ -122,19 +112,6 @@ onMounted(load)
     >
       <h2 class="text-lg font-semibold text-(--aui-color-text) mb-2">{{ sectionTitle(section) }}</h2>
 
-      <p
-        v-for="note in elsewhere(section)"
-        :key="note.fields"
-        class="text-sm text-(--aui-color-text-muted) mb-2"
-        :data-test="`elsewhere-${section}`"
-      >
-        {{
-          note.path
-            ? $t('autobotConfigSettings.elsewhereSlm', { fields: note.fields, path: note.path })
-            : $t('autobotConfigSettings.elsewhereMain', { fields: note.fields })
-        }}
-      </p>
-
       <BaseAlert
         v-if="savedSection === section"
         variant="success"
@@ -143,7 +120,7 @@ onMounted(load)
       />
 
       <AutobotConfigField
-        v-for="field in editableFields(section, drafts[section])"
+        v-for="field in Object.keys(drafts[section])"
         :key="`${generation}-${field}`"
         :name="field"
         :model-value="drafts[section][field]"
