@@ -125,11 +125,14 @@ def _parse_rsync_deletions(output: str) -> List[str]:
 
 
 async def _ensure_dist_writable(frontend_dir: str, steps: List[str]) -> None:
-    """Chown dist/ to the running service user so vite's emptyOutDir can rimraf it (#11364).
+    """Chown the legacy dist/ to the running service user (#11364, #15648).
 
-    Root-owned files (from a prior Ansible build) cause EACCES; chown normalises
-    ownership without destroying the live bundle.  Service user = getpass.getuser()
-    (never hardcoded). Failure is non-fatal — step recorded, build still attempted.
+    The build no longer writes dist/: it goes into its own ``dist-<id>/`` and is published by
+    flipping ``current`` (#15889). What still touches dist/ is the publish's removal of the
+    pre-#15610 directory (``_remove_legacy_dist``), and root-owned files left by a prior
+    Ansible build make that removal fail with EACCES; chown normalises ownership without
+    destroying a bundle that may still be served. Service user = getpass.getuser() (never
+    hardcoded). Failure is non-fatal -- step recorded, build still attempted.
     """
     dist_dir = Path(frontend_dir) / "dist"
     if not dist_dir.exists():

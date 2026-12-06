@@ -107,6 +107,26 @@ SLM_FRONTEND_LEGACY_PREVIOUS_DIR = "dist.previous"
 # #15648: where the installed systemd units live. The legacy-`dist` removal refuses while one still names
 # `<root>/dist/index.html`, and role_delivery_probe reads its units from the same place -- one declaration.
 SYSTEMD_UNIT_DIR = Path(os.getenv("SLM_SYSTEMD_UNIT_DIR", "/etc/systemd/system"))
+# #15889: the shell half of the staged frontend publish, relative to the repo root. A frontend role's
+# post-sync command runs it from the node's code source (`staged_frontend_publish`), and api/roles.py
+# classifies that command as a build by this file name.
+STAGED_PUBLISH_HELPER = "autobot-infrastructure/autobot-slm-frontend/templates/build-publish-slm-frontend.sh"
+
+
+def staged_frontend_publish(base_dir: str, workdir: str, build_script: str = "") -> str:
+    """The post-sync command of a frontend role: build and publish through the one staged helper (#15889).
+
+    A bare ``npm run build`` writes vite's default ``dist/`` -- a directory nothing serves, since nginx
+    serves ``current`` (#15610) -- so the sync exited 0 and the served bundle stayed old, and the next
+    such build recreated the legacy ``dist/`` the staged publish removes (#15648). Runs the shell
+    publisher from the node's code source, as ``_filtered_pip_install`` runs
+    ``build-filtered-requirements.sh``. ``build_script`` is the helper's ``SLM_FRONTEND_BUILD_SCRIPT``
+    override; empty keeps the SLM frontend's own ``build:slm``.
+    """
+    env = f"SLM_FRONTEND_BUILD_SCRIPT={build_script} " if build_script else ""
+    return f"cd {base_dir}/{workdir} && npm install && {env}bash {base_dir}/code_source/{STAGED_PUBLISH_HELPER}"
+
+
 _STAGED_RELEASE_PATHS = frozenset(
     {
         f"{SLM_FRONTEND_BUILD_PREFIX}*",
