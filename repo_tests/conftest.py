@@ -21,7 +21,6 @@ from __future__ import annotations
 import fcntl
 import hashlib
 import importlib
-import importlib.util
 import tempfile
 from pathlib import Path
 
@@ -29,6 +28,7 @@ import pytest
 from repo_tests._paths import repo_root
 
 from autobot_shared.api_routing import router_prefixes as routing
+from testkit.module_stubs import StubSet
 
 #: Backend modules serving the paths ``SDK_REQUESTS`` (``sdk_request_shared.py``)
 #: names. Only these are imported, so the oracle costs one small app rather
@@ -191,14 +191,20 @@ def route_request_bodies() -> dict[tuple[str, str], tuple[str, frozenset[str] | 
 _SLM_LOCALES = Path("autobot-slm-frontend") / "src" / "locales"
 
 
+# Every sys.modules change the locale lifter's load makes goes through StubSet and is undone in
+# pytest_unconfigure (#13596).
+_stubs = StubSet()
+
+
 def _lift_main():
     """`scripts/lift_locale_translations.py`'s `main`, loaded by path (it is a script, not a package)."""
     script = repo_root() / "scripts" / "lift_locale_translations.py"
-    spec = importlib.util.spec_from_file_location("lift_locale_translations", script)
-    assert spec is not None and spec.loader is not None
-    lift = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(lift)
-    return lift.main
+    return _stubs.real_load("lift_locale_translations", script).main
+
+
+def pytest_unconfigure(config) -> None:  # noqa: ARG001
+    """Undo the lifter module registration."""
+    _stubs.restore()
 
 
 @pytest.fixture(scope="session", autouse=True)
