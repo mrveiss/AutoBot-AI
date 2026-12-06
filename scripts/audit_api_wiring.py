@@ -64,7 +64,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 from autobot_shared.api_routing import frontend_call_paths as _fcp  # noqa: E402
 from autobot_shared.api_routing import router_prefixes as _routing  # noqa: E402
-from autobot_shared.openapi_schema import normalize_pattern_anchors  # noqa: E402
+from autobot_shared.openapi_schema import normalize_pattern_anchors, strip_prose  # noqa: E402
 from autobot_shared.testfile_names import is_test_filename as _is_test_name  # noqa: E402
 
 BACKEND = REPO_ROOT / "autobot-backend"
@@ -149,7 +149,7 @@ def dump_openapi(out_path: str, include_websocket_paths: bool = True) -> int:
         # Same anchor normalisation as the SLM path below — the main backend has
         # no Field(pattern=…) today, so this is prophylactic, not a fix. It is
         # here so the first one added does not silently publish `\z`.
-        spec = normalize_pattern_anchors(app.openapi())
+        spec = strip_prose(normalize_pattern_anchors(app.openapi()))  # codegen dump only (#22742)
         # FastAPI omits WebSocket routes from OpenAPI — record them in a
         # custom key so the audit can verify /api/ws* style frontend calls
         # against the real route table instead of flagging them (GH#9864).
