@@ -114,19 +114,44 @@ def _is_getattr_search(node: ast.AST) -> bool:
     )
 
 
+def _dotted(node: ast.AST):
+    """``self.fn`` / ``fn`` as text for a Name or Attribute chain, else None (#22798)."""
+    if isinstance(node, ast.Name) or (isinstance(node, ast.Attribute) and _dotted(node.value)):
+        return ast.unparse(node)
+    return None
+
+
+def _target_pairs(target: ast.AST, value: ast.AST) -> list:
+    """(dotted name, value) for every leaf of an assignment target, recursing into Tuple/List/Starred.
+
+    A same-length Tuple/List pair is matched element-wise; any other shape binds each leaf to the
+    whole value, which over-flags rather than lets a form slip through (#22798).
+    """
+    if isinstance(target, ast.Starred):
+        return _target_pairs(target.value, value)
+    if isinstance(target, (ast.Tuple, ast.List)):
+        elts = target.elts
+        starred = any(isinstance(e, ast.Starred) for e in elts)
+        if isinstance(value, (ast.Tuple, ast.List)) and len(value.elts) == len(elts) and not starred:
+            return [p for t, v in zip(elts, value.elts) for p in _target_pairs(t, v)]
+        return [p for t in elts for p in _target_pairs(t, value)]
+    name = _dotted(target)
+    return [(name, value)] if name else []
+
+
 def _bindings(tree: ast.AST) -> list:
-    """(name, value) for every ``x = v``, ``x: T = v`` and ``(x := v)`` in ``tree`` (#22798)."""
+    """(dotted name, value) for every ``x = v``, ``x: T = v``, ``(x := v)``, unpacking and attribute target."""
     pairs = []
     for n in ast.walk(tree):
         if isinstance(n, ast.Assign):
-            pairs += [(t.id, n.value) for t in n.targets if isinstance(t, ast.Name)]
-        elif isinstance(n, (ast.AnnAssign, ast.NamedExpr)) and isinstance(n.target, ast.Name) and n.value:
-            pairs.append((n.target.id, n.value))
+            pairs += [p for t in n.targets for p in _target_pairs(t, n.value)]
+        elif isinstance(n, (ast.AnnAssign, ast.NamedExpr)) and n.value:
+            pairs += _target_pairs(n.target, n.value)
     return pairs
 
 
 def _kb_search_aliases(tree: ast.AST) -> set:
-    """Names bound to a KB.search reference, directly or through other aliases, to a fixed point (#22798)."""
+    """Dotted names bound to a KB.search reference, directly or through other aliases, to a fixed point."""
     pairs, aliases = _bindings(tree), set()
     grew = True
     while grew:
@@ -138,7 +163,9 @@ def _kb_search_aliases(tree: ast.AST) -> set:
 def _refs_kb_search(node: ast.AST, aliases: set) -> bool:
     if isinstance(node, ast.NamedExpr):
         return _refs_kb_search(node.value, aliases)
-    return _is_kb_search(node) or _is_getattr_search(node) or (isinstance(node, ast.Name) and node.id in aliases)
+    if isinstance(node, (ast.Tuple, ast.List)):
+        return any(_refs_kb_search(e, aliases) for e in node.elts)
+    return _is_kb_search(node) or _is_getattr_search(node) or (_dotted(node) in aliases)
 
 
 def _uses_kb_search(call: ast.Call, aliases: set) -> bool:
@@ -206,6 +233,31 @@ def test_the_detector_follows_alias_forms_and_getattr():
         "fn = other.search\ng = fn\nawait g(q)",
         'await getattr(self.other, "search")(q)',
         'await getattr(self.knowledge_base, "add")(q)',
+    ):
+        assert [len(x) for x in _unpinned_kb_search_calls(negative)] == [0, 0], negative
+
+
+def test_the_detector_follows_unpacking_and_attribute_aliases():
+    forms = {
+        "tuple": "a, b = self.knowledge_base.search, x\nawait a(q{})",
+        "tuple_second": "a, b = x, knowledge_base.search\nawait b(q{})",
+        "nested": "(a, (b, c)) = (x, (y, knowledge_base.search))\nawait c(q{})",
+        "starred": "a, *b = knowledge_base.search, x, y\nawait a(q{})",
+        "attribute": "self.fn = self.knowledge_base.search\nawait self.fn(q{})",
+        "attribute_chain": "self.fn = knowledge_base.search\ng = self.fn\nawait g(q{})",
+        "attribute_handed": "self.fn = knowledge_base.search\nawait retry.execute_async(self.fn, q{})",
+    }
+    for name, form in forms.items():
+        pinned = _unpinned_kb_search_calls(form.format(', hardware_backend="cpu"'))
+        unpinned = _unpinned_kb_search_calls(form.format(""))
+        assert [len(x) for x in pinned] == [1, 0], name
+        assert [len(x) for x in unpinned] == [1, 1], name
+    for negative in (
+        "a, b = self.knowledge_base.search, x\nawait b(q)",
+        "a, b = x, knowledge_base.search\nawait a(q)",
+        "self.fn = other.search\nawait self.fn(q)",
+        "self.fn = knowledge_base.search\nawait self.other(q)",
+        "a, b = other.search, y\nawait a(q)",
     ):
         assert [len(x) for x in _unpinned_kb_search_calls(negative)] == [0, 0], negative
 
