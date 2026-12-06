@@ -44,5 +44,4 @@ autobot-frontend/src/views/AdminPermissionScopesView.vue
 autobot-frontend/src/views/AdvancedControlView.vue
 autobot-frontend/src/views/BusinessIntelligenceView.vue
 autobot-frontend/src/views/llc/AgentLedgerView.vue
-autobot-slm-frontend/src/App.vue
 autobot-slm-frontend/src/components/common/Sidebar.vue

@@ -116,7 +116,7 @@ jobs:
 
       - name: Generate the non-English locales (#22744)
         if: inputs.slm_frontend == 'true'
-        run: npm run gen:locales && ls src/locales/*.json | wc -l
+        run: npm run gen:locales && find src/locales -maxdepth 1 -name '*.json' | wc -l
 
       - name: Type-check (vue-tsc)
         if: inputs.slm_frontend == 'true'
