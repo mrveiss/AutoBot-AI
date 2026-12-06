@@ -104,6 +104,9 @@ CI is the gate, so the hook never blocks a push for a reason that is only "the m
 - **A timeout warns.** A stage that times out (reach-floor `--check`, the opt-in guard leg, and the full-mode
   stages) prints `DID NOT RUN ... NOT verified locally` as a warning and is never cached as a pass.
   `AUTOBOT_PREPUSH_STRICT_TIMEOUT=1` restores blocking on a timeout (#15985).
+- **Strict mode also blocks a saturation skip.** Under `AUTOBOT_PREPUSH_STRICT_TIMEOUT=1` a skip for a saturated
+  machine fails the push once (`machine saturated: heavy pre-push stages did not run and
+  AUTOBOT_PREPUSH_STRICT_TIMEOUT=1 forbids an unverified push (#21329)`); `AUTOBOT_PREPUSH_ALLOW_TIMEOUT=1` accepts it.
 - **Real failures still block**: `STALE`/`PIN` reach-floor lines, failing tests and crashes.
 
 ## Which Python the hooks run (#21163)

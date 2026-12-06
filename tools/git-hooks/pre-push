@@ -301,7 +301,8 @@ machine_slot_load_high() {
   local max="${AUTOBOT_MACHINE_SLOT_MAX_LOAD:-14}" src="${AUTOBOT_MACHINE_SLOT_LOADAVG:-/proc/loadavg}" load
   load=$(awk '{print $1; exit}' "$src" 2>/dev/null)
   if [ -z "$load" ]; then
-    [ -n "${MACHINE_SLOT_LOAD_WARNED:-}" ] || warn "the load average is unreadable ($src): this push does not wait for load"
+    [ -n "${MACHINE_SLOT_LOAD_WARNED:-}" ] \
+      || warn "the load average is unreadable ($src): this push does not wait for load"
     MACHINE_SLOT_LOAD_WARNED=1
     return 1
   fi
@@ -314,7 +315,14 @@ machine_slot_load_high() {
 # load 23 then timed out its stages blocked for ~25 min for nothing. Each stage subshell asks machine_slot_skipped.
 machine_slot_saturated() {
   MACHINE_SLOT_SKIPPED=1
-  warn "machine saturated (${MACHINE_SLOT_SATURATION:-all machine slots held} / waited ${1}s): heavy pre-push stages skipped; CI is the gate (#21329)"
+  warn "machine saturated (${MACHINE_SLOT_SATURATION:-all machine slots held} / waited ${1}s):" \
+    "heavy pre-push stages skipped; CI is the gate (#21329)"
+  # Strict opt-in: the skipped stages are an unverified push, so it fails (EXIT_CODE), once:
+  # the next wait returns early.
+  [ "${AUTOBOT_PREPUSH_STRICT_TIMEOUT:-0}" = "1" ] && [ "${AUTOBOT_PREPUSH_ALLOW_TIMEOUT:-0}" != "1" ] || return 0
+  printf "${RED:-}[pre-push DID NOT RUN]${CLR:-} machine saturated: heavy pre-push stages did not run and " >&2
+  printf "AUTOBOT_PREPUSH_STRICT_TIMEOUT=1 forbids an unverified push (#21329).\n" >&2
+  EXIT_CODE=1
 }
 machine_slot_skipped() {
   [ -n "${MACHINE_SLOT_SKIPPED:-}" ]
@@ -340,47 +348,63 @@ machine_slot_take() {
 # The uptime file is monotonic; the fallback clamps so a duration is never negative. Tests point the file at a fake.
 machine_slot_clock() {
   local up
-  read -r up _ 2>/dev/null < "${AUTOBOT_MACHINE_SLOT_UPTIME:-/proc/uptime}" && [ -n "$up" ] && { echo "${up%.*}"; return; }
+  read -r up _ 2>/dev/null < "${AUTOBOT_MACHINE_SLOT_UPTIME:-/proc/uptime}" \
+    && [ -n "$up" ] && { echo "${up%.*}"; return; }
   echo "$SECONDS"
+}
+# $1 = the clock at the start of the wait: whole seconds since, never negative.
+machine_slot_elapsed() {
+  local now
+  now=$(machine_slot_clock)
+  echo "$((now > $1 ? now - $1 : 0))"
+}
+# The wait cap in seconds; a bad value never makes the wait unbounded.
+machine_slot_cap() {
+  local cap="${AUTOBOT_PREPUSH_SLOT_MAX_WAIT:-120}"
+  case "$cap" in ''|*[!0-9]*) cap=120 ;; esac
+  echo "$cap"
+}
+# Returns 0 after skipping the stages once the wait ($1 = start clock) reached the cap ($2).
+machine_slot_capped() {
+  local waited
+  waited=$(machine_slot_elapsed "$1")
+  [ "$waited" -ge "$2" ] || return 1
+  machine_slot_saturated "$waited"
+}
+# A slot was taken. $1 = waited (1 once the loop ran before), $2 = the start clock.
+machine_slot_took() {
+  # #21225: a wait is an earlier iteration of the loop (waited=1), not elapsed clock time:
+  # a first-attempt take is silent.
+  [ "$1" = 1 ] || return 0
+  log "waited $(machine_slot_elapsed "$2")s for a machine slot"
+  # #20260: the queue has no time limit, so the marker set before it may be about to expire.
+  [ -z "${branch_name:-}" ] || push_marker_set "$branch_name" "${remote_sha:-$ZERO}"
 }
 machine_slot_wait() {
   [ -z "${CI:-}" ] && [ -z "${AUTOBOT_MACHINE_SLOT_HELD:-}" ] || return 0
   machine_slot_skipped && return 0  # #21329: already gave up on this push; say it once
   command -v flock >/dev/null 2>&1 || { warn "flock is missing: this push did not queue for a machine slot"; return 0; }
   local dir="${AUTOBOT_MACHINE_SLOT_DIR:-${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/autobot-machine-slots-$(id -u)}"
-  local start now next every="${AUTOBOT_MACHINE_SLOT_REPORT:-60}" why waited=0
-  local cap="${AUTOBOT_PREPUSH_SLOT_MAX_WAIT:-120}"
-  case "$cap" in ''|*[!0-9]*) cap=120 ;; esac  # a bad value never makes the wait unbounded
+  local start now next every="${AUTOBOT_MACHINE_SLOT_REPORT:-60}" why waited=0 cap
+  cap=$(machine_slot_cap)
   start=$(machine_slot_clock) next=$start
   mkdir -p "$dir"
   while :; do
     # A slot is taken only while the 1-minute load is under the ceiling.
     if machine_slot_load_high; then
-      # #21329: already saturated when the hook starts: skip at once, no idle wait. Load that rises mid-wait still gets the cap.
+      # #21329: saturated when the hook starts: skip at once, no idle wait. Load rising mid-wait gets the cap.
       [ "$waited" = 1 ] || { machine_slot_saturated 0; return 0; }
       why="$MACHINE_SLOT_LOAD_MSG"
     elif machine_slot_take "$dir"; then
-      # #21225: a wait is an earlier iteration of this loop (waited=1), not elapsed clock time: a first-attempt take returns silently.
-      [ "$waited" = 1 ] || return 0
-      now=$(machine_slot_clock)
-      log "waited $((now > start ? now - start : 0))s for a machine slot"
-      # #20260: the queue has no time limit, so the marker set before it may be about to expire.
-      [ -z "${branch_name:-}" ] || push_marker_set "$branch_name" "${remote_sha:-$ZERO}"
-      return 0
+      machine_slot_took "$waited" "$start"; return 0
     else
       why="waiting for a machine slot, held by: $(cat "$dir"/slot-* 2>/dev/null | tr '\n' ';')"
       MACHINE_SLOT_SATURATION="all machine slots held"
     fi
     now=$(machine_slot_clock)
-    # #21329: capped wait; the skip is not a failure, so the push goes on.
-    if [ "$((now > start ? now - start : 0))" -ge "$cap" ]; then
-      machine_slot_saturated "$((now > start ? now - start : 0))"
-      return 0
-    fi
-    if [ "$now" -ge "$next" ]; then
-      log "queued $((now > start ? now - start : 0))s: $why"
-      next=$((now + every))
-    fi
+    # #21329: capped wait; the skip is not a failure unless strict, so the push goes on.
+    machine_slot_capped "$start" "$cap" && return 0
+    [ "$now" -lt "$next" ] || { log "queued $(machine_slot_elapsed "$start")s: $why"; next=$((now + every)); }
     waited=1
     sleep "${AUTOBOT_MACHINE_SLOT_POLL:-5}"
   done
