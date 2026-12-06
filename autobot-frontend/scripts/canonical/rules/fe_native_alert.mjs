@@ -13,7 +13,7 @@ export const TARGETS = ["autobot-frontend/src", "autobot-slm-frontend/src"];
 export const DESCRIPTION =
   "a native alert() in either app -- it blocks the thread, cannot be themed, translated or dismissed, and is invisible to the toast stack";
 export const FIX_HINT =
-  "Use useToast().showToast(message, type) from @/composables/useToast, or the app's confirm dialog where the alert gated an irreversible action";
+  "Use useToast().showToast(message, type) from @autobot/ui, or the app's confirm dialog where the alert gated an irreversible action";
 
 //: `\balert(` exactly as the issue's acceptance grep spells it, so window.alert(
 //: is caught and showAlert( / dismissAlert( are not.
