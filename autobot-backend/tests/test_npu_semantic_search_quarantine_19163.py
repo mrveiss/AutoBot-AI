@@ -139,10 +139,24 @@ def _target_pairs(target: ast.AST, value: ast.AST) -> list:
     return [(name, value)] if name else []
 
 
-def _bindings(tree: ast.AST) -> list:
+_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef)
+
+
+def _scope_nodes(scope: ast.AST) -> list:
+    """Every node of one lexical scope; a nested function is listed but not entered (it is its own scope)."""
+    out, stack = [], list(ast.iter_child_nodes(scope))
+    while stack:
+        node = stack.pop()
+        out.append(node)
+        if not isinstance(node, _SCOPES):
+            stack.extend(ast.iter_child_nodes(node))
+    return out
+
+
+def _bindings(nodes: list) -> list:
     """(dotted name, value) for every ``x = v``, ``x: T = v``, ``(x := v)``, unpacking and attribute target."""
     pairs = []
-    for n in ast.walk(tree):
+    for n in nodes:
         if isinstance(n, ast.Assign):
             pairs += [p for t in n.targets for p in _target_pairs(t, n.value)]
         elif isinstance(n, (ast.AnnAssign, ast.NamedExpr)) and n.value:
@@ -150,9 +164,12 @@ def _bindings(tree: ast.AST) -> list:
     return pairs
 
 
-def _kb_search_aliases(tree: ast.AST) -> set:
-    """Dotted names bound to a KB.search reference, directly or through other aliases, to a fixed point."""
-    pairs, aliases = _bindings(tree), set()
+def _kb_search_aliases(nodes: list, inherited: frozenset = frozenset()) -> set:
+    """Dotted names bound to a KB.search reference in one scope, directly or through aliases, to a fixed point.
+
+    ``inherited`` is what the enclosing scopes bound: a nested function sees it, a sibling function does not.
+    """
+    pairs, aliases = _bindings(nodes), set(inherited)
     grew = True
     while grew:
         found = {name for name, value in pairs if _refs_kb_search(value, aliases)}
@@ -174,17 +191,26 @@ def _uses_kb_search(call: ast.Call, aliases: set) -> bool:
     return _refs_kb_search(call.func, aliases) or any(_refs_kb_search(a, aliases) for a in handed)
 
 
+def _scope_calls(scope: ast.AST, inherited: frozenset = frozenset()) -> list:
+    """KB.search uses in ``scope``, then in each nested function with the aliases this scope bound (#22798)."""
+    nodes = _scope_nodes(scope)
+    aliases = frozenset(_kb_search_aliases(nodes, inherited))
+    calls = [n for n in nodes if isinstance(n, ast.Call) and _uses_kb_search(n, aliases)]
+    for n in nodes:
+        if isinstance(n, _SCOPES):
+            calls += _scope_calls(n, aliases)
+    return calls
+
+
 def _unpinned_kb_search_calls(src: str) -> tuple:
     """(all, unpinned) KB.search uses in ``src``, read from the AST (#21794).
 
     A use is a direct ``knowledge_base.search(...)`` call, a call that takes ``knowledge_base.search``
     as a callable argument by position or keyword (a retry wrapper, #21799), or a call through a
-    local alias of it (#22798). It is pinned when that call carries ``hardware_backend="cpu"`` as a
-    keyword, wherever its arguments wrap.
+    local alias of it, resolved within its own function scope (#22798). It is pinned when that call
+    carries ``hardware_backend="cpu"`` as a keyword, wherever its arguments wrap.
     """
-    tree = ast.parse(src)
-    aliases = _kb_search_aliases(tree)
-    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and _uses_kb_search(n, aliases)]
+    calls = _scope_calls(ast.parse(src))
     return calls, [c for c in calls if not _pins_cpu(c)]
 
 
@@ -237,6 +263,16 @@ def test_the_detector_follows_alias_forms_and_getattr():
         assert [len(x) for x in _unpinned_kb_search_calls(negative)] == [0, 0], negative
 
 
+def test_an_alias_binds_only_within_its_own_function_scope():
+    pinned = 'async def a(self, q):\n    fn = self.knowledge_base.search\n    await fn(q, hardware_backend="cpu")\n'
+    sibling = "async def b(fn, q):\n    await fn(q)\n"
+    assert [len(x) for x in _unpinned_kb_search_calls(pinned + sibling)] == [1, 0]
+    nested = "async def a(self, q):\n    fn = self.knowledge_base.search\n    async def inner():\n        await fn(q)\n"
+    assert [len(x) for x in _unpinned_kb_search_calls(nested)] == [1, 1]
+    chained = "async def a(self, q):\n    fn = knowledge_base.search\n    g = fn\n    await g(q)\n"
+    assert [len(x) for x in _unpinned_kb_search_calls(chained)] == [1, 1]
+
+
 def test_the_detector_follows_unpacking_and_attribute_aliases():
     forms = {
         "tuple": "a, b = self.knowledge_base.search, x\nawait a(q{})",
@@ -270,31 +306,44 @@ def _is_knowledge_base(node: ast.AST) -> bool:
     return getattr(node, "attr", None) == "knowledge_base" or getattr(node, "id", None) == "knowledge_base"
 
 
-def _helper_names(tree: ast.AST) -> set:
-    """The helper names, plus every ``import ... as`` alias of them (#22798)."""
-    names = set(_HELPERS)
-    names.update(
-        a.asname
-        for n in ast.walk(tree)
-        if isinstance(n, (ast.Import, ast.ImportFrom))
-        for a in n.names
-        if a.asname and a.name.split(".")[-1] in _HELPERS
-    )
-    return names
+_HELPER_MODULE = "npu_cpu_fallback"
+
+
+def _helper_scope(tree: ast.AST) -> tuple:
+    """(function names, module aliases) through which ``npu_cpu_fallback``'s helpers are reachable (#22798).
+
+    A bare helper name counts unless it was imported from another module; ``from npu_cpu_fallback import x as y``
+    adds ``y``; ``import npu_cpu_fallback as m`` (or ``from pkg import npu_cpu_fallback as m``) adds ``m``.
+    """
+    funcs, mods, foreign = set(_HELPERS), {_HELPER_MODULE}, set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import):
+            mods.update(a.asname for a in n.names if a.asname and a.name.split(".")[-1] == _HELPER_MODULE)
+        elif isinstance(n, ast.ImportFrom):
+            home = (n.module or "").split(".")[-1] == _HELPER_MODULE
+            for a in n.names:
+                if a.name == _HELPER_MODULE and a.asname:
+                    mods.add(a.asname)
+                elif a.name in _HELPERS:
+                    (funcs if home else foreign).add(a.asname or a.name)
+    return funcs - foreign, mods
+
+
+def _is_helper_call(call: ast.Call, funcs: set, mods: set) -> bool:
+    f = call.func
+    if isinstance(f, ast.Name):
+        named = f.id in funcs
+    else:
+        named = isinstance(f, ast.Attribute) and f.attr in _HELPERS and getattr(f.value, "id", None) in mods
+    given = bool(call.args) and _is_knowledge_base(call.args[0])
+    return named and (given or any(k.arg == "knowledge_base" and _is_knowledge_base(k.value) for k in call.keywords))
 
 
 def _helper_calls(src: str) -> int:
-    """Calls to the CPU-leg helpers (``cpu_search`` / ``cpu_search_or_error``, aliased or not) in ``src``."""
+    """Calls to the CPU-leg helpers (``cpu_search`` / ``cpu_search_or_error``, resolved to their module) in ``src``."""
     tree = ast.parse(src)
-    names = _helper_names(tree)
-    return sum(
-        1
-        for n in ast.walk(tree)
-        if isinstance(n, ast.Call)
-        and (getattr(n.func, "id", None) or getattr(n.func, "attr", None)) in names
-        and n.args
-        and _is_knowledge_base(n.args[0])
-    )
+    funcs, mods = _helper_scope(tree)
+    return sum(1 for n in ast.walk(tree) if isinstance(n, ast.Call) and _is_helper_call(n, funcs, mods))
 
 
 def test_the_helper_floor_resolves_import_aliases():
@@ -305,6 +354,22 @@ def test_the_helper_floor_resolves_import_aliases():
     assert _helper_calls("from other import cse\nawait cse(self.knowledge_base, q)") == 0
     assert _helper_calls("await cpu_search(self.other_store, q, 5, None)") == 0
     assert _helper_calls("await cpu_search(q, self.knowledge_base)") == 0
+
+
+def test_the_helper_floor_resolves_the_imported_module():
+    other_mod = "import other as fb\nawait fb.cpu_search(self.knowledge_base, q, 5, None)"
+    other_fn = "from other import cpu_search as cse\nawait cse(self.knowledge_base, q, 5, None)"
+    other_bare = "from other import cpu_search\nawait cpu_search(self.knowledge_base, q, 5, None)"
+    pkg_mod = "from pkg import npu_cpu_fallback as fb\nawait fb.cpu_search(self.knowledge_base, q, 5, None)"
+    assert [_helper_calls(x) for x in (other_mod, other_fn, other_bare, pkg_mod)] == [0, 0, 0, 1]
+
+
+def test_the_helper_floor_counts_the_keyword_form():
+    kw = "await cpu_search(knowledge_base=self.knowledge_base, query=q, top_k=5, filters=None)"
+    kw_late = "await cpu_search_or_error(q, 5, None, knowledge_base=knowledge_base)"
+    assert [_helper_calls(kw), _helper_calls(kw_late)] == [1, 1]
+    assert _helper_calls("await cpu_search(knowledge_base=self.other_store, query=q)") == 0
+    assert _helper_calls("await cpu_search(q, 5, None, other=self.knowledge_base)") == 0
 
 
 def test_npu_module_calls_kb_search_only_on_the_cpu_leg():

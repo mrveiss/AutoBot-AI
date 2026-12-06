@@ -243,6 +243,7 @@ def _inner_run(tmp_path, body):
     tree.mkdir(parents=True)
     paths = f"{_ROOT / 'autobot-backend'}:{_ROOT}"
     env = {**isolated_git_env(), "INNER_TREE": str(tree), "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": paths}
+    env.pop("PYTEST_ADDOPTS", None)  # the child runs only its explicit arguments, not the outer run's selection
     make_repo(tree.parent)
     (tree.parent / "conftest.py").write_text(_INNER_CONFTEST, encoding="utf-8")
     (tree.parent / "test_inner.py").write_text(body, encoding="utf-8")

@@ -18,6 +18,7 @@ never sets any of it.
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import importlib.util
 import os
@@ -45,25 +46,38 @@ def _redirect_ssot(monkeypatch, root) -> None:
     monkeypatch.setitem(vars(PATH), "DATA_DIR", root)  # the frozen instance holds its own copy of the default
 
 
-def _reset_skills_engine(monkeypatch):
-    """``skills.db`` caches its engine at module level; a test must not inherit the first test's data root.
+def _skills_manager():
+    """The ``skills.db`` engine manager, or None while the module has not been imported."""
+    return getattr(sys.modules.get("skills.db"), "_manager", None)
 
-    Returns the manager (or None) so the fixture can dispose the engine the test created.
-    """
-    skills_db = sys.modules.get("skills.db")
-    manager = getattr(skills_db, "_manager", None)
+
+def _reset_skills_engine(monkeypatch):
+    """``skills.db`` caches its engine at module level; a test must not inherit the first test's data root."""
+    manager = _skills_manager()
     if manager is not None:
         monkeypatch.setattr(manager, "_engine", None)
         monkeypatch.setattr(manager, "_session_factory", None)
-    return manager
 
 
-def _dispose_skills_engine(manager) -> None:
-    """Dispose the engine a test created (sync: the async ``close`` cannot run from a finalizer)."""
+def _dispose_skills_engine() -> None:
+    """Close the pooled connections of the engine a test created, from an awaitable context.
+
+    A synchronous ``dispose()`` outside a greenlet cannot await the aiosqlite driver close, so the connection's
+    worker thread would survive. A private loop (not ``asyncio.run``) leaves the current event loop policy alone.
+    Reads the manager afresh: a test that first imported ``skills.db`` was not patched at setup, and its engine
+    must not outlive it either.
+    """
+    manager = _skills_manager()
     engine = getattr(manager, "_engine", None)
-    if engine is not None:
-        engine.sync_engine.dispose()
-        manager._engine = None
+    if engine is None:
+        return
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(engine.dispose())
+    finally:
+        loop.close()
+    manager._engine = None
+    manager._session_factory = None
 
 
 @pytest.fixture(autouse=True)
@@ -79,10 +93,9 @@ def isolate_data_root(monkeypatch, tmp_path_factory):
     monkeypatch.setattr(runtime_data_paths, "REDIRECT", root)
     if _SSOT_AVAILABLE:
         _redirect_ssot(monkeypatch, root)
-    manager = _reset_skills_engine(monkeypatch)
+    _reset_skills_engine(monkeypatch)
     yield
-    if manager is not None:
-        _dispose_skills_engine(manager)  # before monkeypatch restores the original engine
+    _dispose_skills_engine()  # before monkeypatch restores the original engine
 
 
 # Session-wide redirect (#22259). The per-test fixture above cannot reach a write made OUTSIDE a test function:
@@ -139,6 +152,10 @@ def _restore_ssot_session() -> None:
     built = _built_singleton()
     if built is not None and saved[0] is not _ABSENT:
         built.path.data_dir = saved[0]
+    elif built is not None:
+        from autobot_shared.ssot_config import get_config
+
+        get_config.cache_clear()  # built during the session, so it holds the session dir deleted at unconfigure
     PathConstants.DATA_DIR = saved[1]
     if saved[2] is _ABSENT:
         vars(PATH).pop("DATA_DIR", None)
