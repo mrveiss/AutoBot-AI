@@ -27,6 +27,8 @@ from pathlib import Path
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from tools.lint._comment_syntax import code_text
+
 _ROOTS = ("autobot-frontend/src", "autobot-slm-frontend/src")
 _TEST_FILE = re.compile(r"\.(?:test|spec)\.(?:ts|tsx|js)$")
 _HOOK_CALL = re.compile(r"\b(?:beforeEach|beforeAll|afterEach|afterAll)\(\s*")
@@ -37,19 +39,13 @@ _FLOOR = 852
 
 
 def _skip_literal(text: str, i: int) -> int:
-    """Index just past the string, template literal or comment starting at *i*; *i* itself if none."""
+    """Index just past the string or template literal starting at *i*; *i* itself if none (comments are gone)."""
     ch = text[i]
     if ch in "'\"`":
         j = i + 1
         while j < len(text) and text[j] != ch:
             j += 2 if text[j] == "\\" else 1
         return j + 1
-    if text.startswith("//", i):
-        end = text.find("\n", i)
-        return len(text) if end < 0 else end
-    if text.startswith("/*", i):
-        end = text.find("*/", i + 2)
-        return len(text) if end < 0 else end + 2
     return i
 
 
@@ -92,7 +88,11 @@ def _returns_mock(argument: str) -> bool:
 
 
 def offending(text: str) -> int:
-    """Count hooks whose expression-bodied arrow, or bare mock method, returns a mock."""
+    """Count hooks whose expression-bodied arrow, or bare mock method, returns a mock.
+
+    Comments are removed first through the shared helper (#17941), which is string- and template-aware.
+    """
+    text = code_text(text, name="source.ts", strip_trailing=True)
     return sum(_returns_mock(_argument(text, m.end())) for m in _HOOK_CALL.finditer(text))
 
 
