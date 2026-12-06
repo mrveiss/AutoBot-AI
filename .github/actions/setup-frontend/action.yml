@@ -5,7 +5,9 @@
 # and the dependency install of each named package. Used by ci.yml (frontend-tests, frontend-related-specs) and
 # dispatch-preboard-guards.yml (own-specs); it used to be written inline in each. The caller checks the repository out first.
 name: Set up the frontend toolchain
-description: setup-node on .nvmrc with the npm cache, then install each package's dependencies
+description: >-
+  setup-node on .nvmrc with the npm cache, install each package's dependencies,
+  and build autobot-slm-frontend's generated locales
 
 inputs:
   cache-dependency-path:
@@ -52,3 +54,17 @@ runs:
           echo "::error::dependency install failed in:$failed"
           exit 1
         fi
+
+    # #22744: the SLM console's ten non-English locales are untracked build output, and `npx vitest` run directly
+    # (ci.yml related-specs, dispatch-preboard-guards own-specs) bypasses the npm pre-hooks that build them. The
+    # generator needs the Python in .python-version (autobot_shared.locale_tree), so it is set up here, once.
+    - name: Set up Python for the SLM locale generator
+      if: contains(inputs.package-dirs, 'autobot-slm-frontend')
+      uses: actions/setup-python@v7
+      with:
+        python-version-file: .python-version
+
+    - name: Generate the SLM locales
+      if: contains(inputs.package-dirs, 'autobot-slm-frontend')
+      shell: bash
+      run: npm run gen:locales --prefix autobot-slm-frontend
