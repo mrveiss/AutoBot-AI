@@ -462,6 +462,9 @@ python:
   # skips `python_filter_covers_its_guards_test.py`'s own coverage check on
   # that citation, in addition to `Secret Detection`'s path-filter gap.
   - 'autobot-slm-frontend/src/locales/**'
+  # #22746: locale_english_copies_test.py globs the main app's locale JSON and holds each locale's
+  # English-copy count to its pruned state; an edit confined to a locale file must run it.
+  - 'autobot-frontend/src/i18n/locales/**'
   # #17528: `knowledge_upload_accept_matches_server_17528_test.py` compares the
   # upload picker's accepted extensions and size limit against
   # `autobot-backend/api/knowledge.py`, reading BOTH sides by concrete literal.

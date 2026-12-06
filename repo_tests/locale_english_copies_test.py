@@ -26,10 +26,12 @@ from repo_tests._reach import declare
 from scripts.prune_locale_english_copies import english_copy_counts, prune_english_copies
 
 _REL = Path("autobot-frontend/src/i18n/locales")
+#: The tree this guard reads, spelled as the glob it is so the filter-coverage guards see it.
+_LOCALE_GLOB = "autobot-frontend/src/i18n/locales/*.json"
 
 
 def _locale_files(root: Path) -> list[Path]:
-    return sorted(p for p in (root / _REL).glob("*.json") if p.stem != "en")
+    return sorted(p for p in root.glob(_LOCALE_GLOB) if p.stem != "en")
 
 
 #: MEASURED 2026-12-05: 10 non-English locale files. growth=2 admits a new language
