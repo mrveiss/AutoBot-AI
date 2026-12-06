@@ -32,6 +32,7 @@ from user_management.database import get_async_session_factory
 
 from ..models.budget import LLCAgentBudget
 from ..models.enums import ApprovalStatus
+from .heartbeat_tick import LAST_TICK_KEY
 
 # LLCHeartbeatScheduler import is lazy (inside _collect_metrics) to avoid circular-import
 # chains when the probe module is loaded in test environments.
@@ -200,26 +201,54 @@ async def _session_recovery_available() -> bool:
 async def _scheduler_tick_age() -> float | None:
     """Return seconds since the heartbeat scheduler last polled the sorted set.
 
-    The scheduler stores a ``llc:heartbeat:last_tick`` key (epoch float) in Redis
+    The scheduler stores a ``LAST_TICK_KEY`` key (epoch float) in Redis
     each poll cycle.  If the key is absent, return None.
     """
     redis = await get_async_redis_client()
     if redis is None:
         return None
     try:
-        raw = await redis.get("llc:heartbeat:last_tick")
+        raw = await redis.get(LAST_TICK_KEY)
         if raw is None:
             return None
         last_tick = float(raw)
         return round(time.time() - last_tick, 1)
     except Exception:
-        logger.debug("Could not read llc:heartbeat:last_tick", exc_info=True)
+        logger.debug("Could not read %s", LAST_TICK_KEY, exc_info=True)
         return None
 
 
-async def _count_overdue_agents() -> tuple[int, int]:
-    """Return (degraded_count, critical_count) of enabled agents with stale heartbeats.
+# #22824: an agent that is paused, or whose per-agent budget is used up, stops running by design, so its
+# stale heartbeat is expected -- the used-up budget is graded once, via ``budget_exhausted_companies``.
+_OVERDUE_AGENTS_SQL = """
+    SELECT
+        COUNT(*) FILTER (
+            WHERE EXTRACT(EPOCH FROM (NOW() - n.last_heartbeat_at)) > :degraded_threshold
+              AND EXTRACT(EPOCH FROM (NOW() - n.last_heartbeat_at)) <= :critical_threshold
+        ) AS degraded_count,
+        COUNT(*) FILTER (
+            WHERE EXTRACT(EPOCH FROM (NOW() - n.last_heartbeat_at)) > :critical_threshold
+        ) AS critical_count
+    FROM agent_org_nodes n
+    WHERE n.heartbeat_enabled = true
+      AND n.heartbeat_cron IS NOT NULL
+      AND n.last_heartbeat_at IS NOT NULL
+      AND n.status <> 'paused'
+      AND NOT EXISTS (
+          SELECT 1 FROM llc_agent_budgets b
+          WHERE b.agent_id = n.agent_id
+            AND b.company_id = CAST(n.company_id AS TEXT)
+            AND CASE WHEN b.budget_mode = 'tokens' AND b.token_limit IS NOT NULL
+                     THEN b.tokens_spent >= b.token_limit
+                     ELSE b.budget_spent >= b.budget_limit END
+      )
+"""
 
+
+async def _count_overdue_agents() -> tuple[int, int]:
+    """Return (degraded_count, critical_count) of running agents with stale heartbeats.
+
+    Paused, heartbeat-disabled and budget-blocked agents are excluded (#22824).
     degraded = lag > _DEGRADED_MULTIPLIER * _DEFAULT_CRON_INTERVAL_SECONDS
                and lag <= _CRITICAL_MULTIPLIER * _DEFAULT_CRON_INTERVAL_SECONDS
     critical = lag > _CRITICAL_MULTIPLIER * _DEFAULT_CRON_INTERVAL_SECONDS
@@ -229,31 +258,13 @@ async def _count_overdue_agents() -> tuple[int, int]:
         factory = get_async_session_factory()
         async with factory() as session:
             result = await session.execute(
-                text("""
-                    SELECT
-                        COUNT(*) FILTER (
-                            WHERE EXTRACT(EPOCH FROM (NOW() - last_heartbeat_at)) >
-                                  :degraded_threshold
-                              AND EXTRACT(EPOCH FROM (NOW() - last_heartbeat_at)) <=
-                                  :critical_threshold
-                        ) AS degraded_count,
-                        COUNT(*) FILTER (
-                            WHERE EXTRACT(EPOCH FROM (NOW() - last_heartbeat_at)) >
-                                  :critical_threshold
-                        ) AS critical_count
-                    FROM agent_org_nodes
-                    WHERE heartbeat_enabled = true
-                      AND heartbeat_cron IS NOT NULL
-                      AND last_heartbeat_at IS NOT NULL
-                """).bindparams(
+                text(_OVERDUE_AGENTS_SQL).bindparams(
                     degraded_threshold=_DEGRADED_MULTIPLIER * _DEFAULT_CRON_INTERVAL_SECONDS,
                     critical_threshold=_CRITICAL_MULTIPLIER * _DEFAULT_CRON_INTERVAL_SECONDS,
                 )
             )
             row = result.fetchone()
-            if row:
-                return int(row[0]), int(row[1])
-            return 0, 0
+            return (int(row[0]), int(row[1])) if row else (0, 0)
     except Exception:
         logger.debug("Could not query overdue agents", exc_info=True)
         return 0, 0
