@@ -961,6 +961,86 @@ function getHealthGrade(score: number): string {
   margin-right: var(--spacing-1);
 }
 
+/* Analysis History Section (#3073, #18748) */
+.analysis-history-section {
+  margin-top: var(--spacing-6);
+  padding: var(--spacing-5);
+  background: rgba(30, 41, 59, 0.4);
+  border-radius: var(--radius-xl);
+  border: 1px solid rgba(71, 85, 105, 0.3);
+}
+
+.analysis-history-section :deep(h4) {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  color: var(--text-primary);
+  margin-bottom: var(--spacing-4);
+  font-size: 1.05em;
+  font-weight: 600;
+}
+
+.analysis-history-section :deep(h4 i) { color: var(--chart-blue); }
+
+.analysis-history-section :deep(.history-list) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.analysis-history-section :deep(.history-item) {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  padding: var(--spacing-2-5) var(--spacing-3-5);
+  background: rgba(17, 24, 39, 0.5);
+  border-radius: var(--radius-md);
+  transition: background var(--duration-200) var(--ease-out);
+}
+
+.analysis-history-section :deep(.history-item:hover) {
+  background: rgba(17, 24, 39, 0.8);
+}
+
+.analysis-history-section :deep(.history-meta) {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-0-5);
+}
+
+.analysis-history-section :deep(.history-language) {
+  font-size: 0.85em;
+  font-weight: 600;
+  color: var(--text-primary);
+  text-transform: capitalize;
+}
+
+.analysis-history-section :deep(.history-filename) {
+  font-size: 0.75em;
+  color: var(--text-muted);
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+}
+
+.analysis-history-section :deep(.history-score) {
+  font-size: 1.2em;
+  font-weight: 700;
+  min-width: 40px;
+  text-align: center;
+}
+
+.analysis-history-section :deep(.history-score.score-high) { color: var(--chart-green); }
+.analysis-history-section :deep(.history-score.score-medium) { color: var(--color-warning); }
+.analysis-history-section :deep(.history-score.score-low) { color: var(--color-error); }
+
+.analysis-history-section :deep(.history-time) {
+  font-size: 0.75em;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
 /* View Details Button */
 .view-details-btn {
   width: 100%;
