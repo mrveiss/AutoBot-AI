@@ -120,21 +120,6 @@ GLOB_DECLARED_UNCOVERED: dict[str, tuple[set[str], str]] = {
         {"repo_tests/primary_fill_label_reads_text_on_primary_20425_test.py"},
         "root-relative `*.css` sweep; the matching files live outside the python filter's trees (#20425).",
     ),
-    "*.vue": (
-        {
-            "repo_tests/primary_fill_label_reads_text_on_primary_20425_test.py",
-            "repo_tests/_hardcoded_colour_detect.py",
-            "repo_tests/_hardcoded_ui_literal_detect.py",
-            "repo_tests/_raw_palette_detect.py",
-            "repo_tests/dead_icon_selector_ratchet_19491_test.py",
-            "repo_tests/icon_rule_sets_font_size_only_19875_test.py",
-            "repo_tests/slm_frontend_bare_ui_literals_test.py",
-            "repo_tests/raw_table_ratchet_17562_test.py",
-            "repo_tests/slm_frontend_calls_reach_served_routes_test.py",
-            "repo_tests/v_html_sanitiser_guard_19118_test.py",
-        },
-        "root-relative `*.vue` sweep; the matching files live outside the python filter's trees",
-    ),
     "*.yaml": (
         {
             "repo_tests/browser_port_single_home_19324_test.py",
