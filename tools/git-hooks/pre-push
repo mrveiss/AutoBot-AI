@@ -118,7 +118,8 @@ warn()  { printf "${YEL}[pre-push WARN]${CLR} %s\n" "$*" >&2; }
 # change was verified and a 162-file change was not, and `WARN ... skipping` reads
 # as a note rather than as "this was never tested" (#15985).
 #
-# So a timeout fails the push. The opt-out names itself in the output, because an
+# So a timeout fails the push only under AUTOBOT_PREPUSH_STRICT_TIMEOUT=1; by default it warns and CI is the
+# gate (#21329). The opt-out names itself in the output, because an
 # escape hatch nobody can see in the transcript is indistinguishable from the bug.
 ALLOW_TIMEOUT="${AUTOBOT_PREPUSH_ALLOW_TIMEOUT:-0}"
 # #21329 (owner: CI is the gate): a stage that TIMED OUT warns by default and never blocks -- a saturated machine
@@ -348,11 +349,15 @@ machine_slot_wait() {
   command -v flock >/dev/null 2>&1 || { warn "flock is missing: this push did not queue for a machine slot"; return 0; }
   local dir="${AUTOBOT_MACHINE_SLOT_DIR:-${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/autobot-machine-slots-$(id -u)}"
   local start now next every="${AUTOBOT_MACHINE_SLOT_REPORT:-60}" why waited=0
+  local cap="${AUTOBOT_PREPUSH_SLOT_MAX_WAIT:-120}"
+  case "$cap" in ''|*[!0-9]*) cap=120 ;; esac  # a bad value never makes the wait unbounded
   start=$(machine_slot_clock) next=$start
   mkdir -p "$dir"
   while :; do
     # A slot is taken only while the 1-minute load is under the ceiling.
     if machine_slot_load_high; then
+      # #21329: already saturated when the hook starts: skip at once, no idle wait. Load that rises mid-wait still gets the cap.
+      [ "$waited" = 1 ] || { machine_slot_saturated 0; return 0; }
       why="$MACHINE_SLOT_LOAD_MSG"
     elif machine_slot_take "$dir"; then
       # #21225: a wait is an earlier iteration of this loop (waited=1), not elapsed clock time: a first-attempt take returns silently.
@@ -368,7 +373,7 @@ machine_slot_wait() {
     fi
     now=$(machine_slot_clock)
     # #21329: capped wait; the skip is not a failure, so the push goes on.
-    if [ "$((now > start ? now - start : 0))" -ge "${AUTOBOT_PREPUSH_SLOT_MAX_WAIT:-120}" ]; then
+    if [ "$((now > start ? now - start : 0))" -ge "$cap" ]; then
       machine_slot_saturated "$((now > start ? now - start : 0))"
       return 0
     fi

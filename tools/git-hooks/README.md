@@ -96,9 +96,10 @@ pushes at any number of open PRs.
 
 CI is the gate, so the hook never blocks a push for a reason that is only "the machine is busy":
 
-- **Capped slot wait.** The machine-slot queue (#20518/#21098) waits at most `AUTOBOT_PREPUSH_SLOT_MAX_WAIT`
-  seconds (default 120; `0` never waits). At the cap, with the load at or above `AUTOBOT_MACHINE_SLOT_MAX_LOAD` or
-  every slot held, the heavy stages are skipped (nothing cached, nothing failed) with one line:
+- **Capped slot wait.** A machine already at or above `AUTOBOT_MACHINE_SLOT_MAX_LOAD` when the hook starts skips the
+  heavy stages at once (`waited 0s`), no idle wait. Otherwise the machine-slot queue (#20518/#21098) waits at most
+  `AUTOBOT_PREPUSH_SLOT_MAX_WAIT` seconds (default 120; `0` never waits; a non-numeric value means 120). At the cap,
+  with every slot held or the load risen mid-wait, the heavy stages are skipped (nothing cached, nothing failed) with one line:
   `machine saturated (load X >= Y / waited Zs): heavy pre-push stages skipped; CI is the gate (#21329)`.
 - **A timeout warns.** A stage that times out (reach-floor `--check`, the opt-in guard leg, and the full-mode
   stages) prints `DID NOT RUN ... NOT verified locally` as a warning and is never cached as a pass.

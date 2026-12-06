@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""A pre-push check that times out must FAIL the push, not warn and exit zero (#15985).
+"""Under AUTOBOT_PREPUSH_STRICT_TIMEOUT=1 a timed-out check FAILS the push (default: warn, CI is the gate, #21329) (#15985).
 
 The gate's coverage used to be inversely proportional to the risk of the push: a
 fixed 120s budget meant a two-file change was verified and a 162-file change timed
