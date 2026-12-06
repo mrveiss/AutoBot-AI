@@ -57,7 +57,7 @@ from ..models.work_item import LLCWorkItem, LLCWorkItemRelation
 from ..services.agent_scorecard import AgentScorecardService
 from ..services.approval import ApprovalNotFoundError, ApprovalService, ApprovalStateError
 from ..services.disposal_policy import get_disposal_policy
-from ..services.project_disposal import dispose
+from ..services.project_disposal import commit_and_drain, dispose
 from ..services.sprint_autoclose import SprintAutoCloseService
 from ..services.sprint_planning import SprintNotFound, SprintPlanningService
 from ..services.timeline import compute_critical_path, duration_days
@@ -773,8 +773,8 @@ async def _apply_disposal(project: LLCProject, session: AsyncSession, ctx: Tenan
         project.disposal_scheduled_at = datetime.now(timezone.utc) + timedelta(days=policy.retention_days)
         await session.commit()
         return {"result": "scheduled", "disposal_scheduled_at": project.disposal_scheduled_at.isoformat()}
-    await dispose(project, session)
-    await session.commit()
+    removals = await dispose(project, session)
+    await commit_and_drain(session, [removals])  # #20160: unlink only after the commit
     return {"result": "disposed"}
 
 
