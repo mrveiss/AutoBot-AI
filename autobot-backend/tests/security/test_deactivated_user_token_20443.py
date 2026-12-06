@@ -49,7 +49,7 @@ class _Bound(UserService):
 
 
 def _user(**state):
-    return SimpleNamespace(id=uuid.uuid4(), username="alice", is_active=True, deleted_at=None, **state)
+    return SimpleNamespace(id=uuid.uuid4(), username="alice", is_active=True, deleted_at=None, org_id=None, **state)
 
 
 def _service(user):
@@ -59,6 +59,7 @@ def _service(user):
     svc.get_user = AsyncMock(return_value=user)
     svc._audit_log = AsyncMock()
     svc._queue_membership_epoch_bumps = AsyncMock()  # #19670's subject, tested there
+    svc._queue_team_cache_drop = MagicMock()  # so is the soft-delete and deactivation bump
     return svc
 
 
