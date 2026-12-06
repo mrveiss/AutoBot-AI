@@ -245,7 +245,7 @@ def test_tests_do_not_assert_on_endpoints_by_reading_their_source() -> None:
 
 
 def test_the_baseline_was_not_raised_against_the_base() -> None:
-    this = ("repo_tests/endpoint_getsource_assertion_ratchet_22754_test.py",)
+    this = ("repo_tests/endpoint_getsource_assertion_ratchet_test.py",)
     if not base_file_present(repo_root(), this):
         return  # the guard is new at this base; nothing to compare against yet
     raised = raised_entries(BASELINE, base_table(repo_root(), this, "BASELINE"))
