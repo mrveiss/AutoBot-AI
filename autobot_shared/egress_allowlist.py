@@ -185,6 +185,17 @@ def static_internal_origins() -> frozenset[str]:
     return _normalized(_ssot_service_urls())
 
 
+def internal_origins_snapshot() -> frozenset[str]:
+    """Static SSOT origins plus the last cached provider origins, without awaiting (#20144).
+
+    For a synchronous send-time check running on a client library's own thread, where the async
+    provider refresh cannot be driven. A stale cache entry is used as-is (never refreshed here);
+    an empty cache means no provider origins are known yet, so only the static set is returned.
+    """
+    cached = _cache[1] if _cache is not None else frozenset()
+    return static_internal_origins() | cached
+
+
 def register_internal_origin_provider(provider: OriginProvider) -> None:
     """Add an async callable yielding extra internal URLs/origins (e.g. SLM nodes).
 

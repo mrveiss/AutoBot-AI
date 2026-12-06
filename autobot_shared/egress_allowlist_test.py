@@ -296,6 +296,17 @@ async def test_provider_origins_are_allowed_and_cached_for_the_ttl(pinned_intern
 
 
 @pytest.mark.asyncio
+async def test_snapshot_has_static_origins_and_only_the_cached_provider_origins(pinned_internal):
+    """#20144: the sync snapshot never awaits a provider; it reflects what the last refresh cached."""
+    provider = AsyncMock(return_value=["http://10.9.9.9:8095"])
+    al.register_internal_origin_provider(provider)
+    assert al.internal_origins_snapshot() == al.static_internal_origins()
+    await al.internal_origins()
+    assert "http://10.9.9.9:8095" in al.internal_origins_snapshot()
+    assert provider.await_count == 1
+
+
+@pytest.mark.asyncio
 async def test_slow_provider_is_abandoned_after_the_timeout(pinned_internal, monkeypatch):
     import asyncio
 
