@@ -15,6 +15,7 @@
       <button
         class="card-refresh-btn"
         :aria-label="$t('common.refresh')"
+        :disabled="deletingId !== null"
         @click="refresh"
       >
         <Icon name="sync-alt" />
@@ -94,6 +95,7 @@ import { BaseAlert, BaseButton, EmptyState } from '@autobot/ui'
 import { useCodeIntelligence } from '@/composables/useCodeIntelligence'
 import type { ComparisonResult } from '@/composables/useCodeIntelligence'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
+import { useLatestRequest } from '@/composables/useLatestRequest'
 import { createDateFormatter } from '@/utils/formatHelpers'
 
 const { t } = useI18n()
@@ -107,6 +109,7 @@ const file1 = ref('')
 const file2 = ref('')
 const comparison = ref<ComparisonResult | null>(null)
 const deletingId = ref<string | null>(null)
+const latestCompare = useLatestRequest()
 
 const formatTimestamp = createDateFormatter({
   kind: 'date',
@@ -144,11 +147,18 @@ async function removeEntry(id: string): Promise<void> {
 watch(() => JSON.stringify(filenames.value), () => {
   file1.value = ''
   file2.value = ''
+})
+
+// A result belongs to the pair it was requested for: a changed pick drops it and revokes a request in flight.
+watch([file1, file2], () => {
+  latestCompare.invalidate()
   comparison.value = null
 })
 
 async function runCompare(): Promise<void> {
-  comparison.value = await compareCode(file1.value, file2.value)
+  const token = latestCompare.begin()
+  const result = await compareCode(file1.value, file2.value)
+  if (latestCompare.isCurrent(token)) comparison.value = result
 }
 
 onMounted(refresh)

@@ -21,6 +21,7 @@ from typing import Annotated, Any
 
 from pydantic import Field
 
+from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
@@ -120,8 +121,12 @@ async def save_analysis(record: dict[str, Any], code: str) -> None:
 
 
 async def save_inline_analysis(response, code: str):
-    """Store the analyze *response* (a JSONResponse) with its *code*, and hand the response back unchanged."""
-    await save_analysis(json.loads(response.body), code)
+    """Schedule the store of the analyze *response* (a JSONResponse) and hand the response back unchanged.
+
+    The write is retained and its failure logged by ``fire_and_forget``; it is not awaited, because an
+    unreachable store retries with backoff for far longer than the caller's own deadline.
+    """
+    fire_and_forget(save_analysis(json.loads(response.body), code), name="code-intel-analysis-save")
     return response
 
 

@@ -512,9 +512,7 @@
         </div>
       </div>
     </div>
-
-    <!-- Analysis history: stored analyses, trends, compare (#18748) -->
-    <CodebaseAnalysisHistoryPanel />
+    <CodebaseAnalysisHistoryPanel v-if="userStore.isAdmin" />
 
     <EmptyState
       v-if="!rootPath && !securityScore && !performanceScore && !redisHealth"
@@ -530,6 +528,7 @@ import { ref } from 'vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import HealthScoreGauge from '@/components/analytics/HealthScoreGauge.vue'
 import CodebaseAnalysisHistoryPanel from './CodebaseAnalysisHistoryPanel.vue'
+import { useUserStore } from '@/stores/useUserStore'
 import type {
   SecurityScoreResult,
   PerformanceScoreResult,
@@ -576,6 +575,7 @@ const emit = defineEmits<{
   'load-quality-score': []
 }>()
 
+const userStore = useUserStore() // the history routes are admin-only (#18748)
 const showSecurityDetails = ref(false)
 const showPerformanceDetails = ref(false)
 const showRedisDetails = ref(false)

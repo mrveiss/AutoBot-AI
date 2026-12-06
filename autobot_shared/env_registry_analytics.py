@@ -260,7 +260,8 @@ register_env_var(
         type=int,
         default=200000,
         description=(
-            "Longest code snippet (characters) one code-intelligence analysis request may carry "
+            "Longest code snippet (characters) kept in a stored code-intelligence analysis record; "
+            "longer code is truncated in the stored copy only, the analysis itself sees all of it "
             "(code_intelligence_analysis_store.py, #18748)."
         ),
         component="analytics",

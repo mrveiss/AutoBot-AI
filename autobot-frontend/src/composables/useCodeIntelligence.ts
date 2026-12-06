@@ -15,6 +15,7 @@ import { useCachedSecurityScore } from '@/composables/analytics/useCachedSecurit
 import type { CachedSecurityScoreRaw } from '@/composables/analytics/codeIntelTypes'
 import { createLogger } from '@/utils/debugUtils'
 import { getApiBase } from '@/config/ssot-config'
+import { useLatestRequest } from '@/composables/useLatestRequest'
 
 const logger = createLogger('useCodeIntelligence')
 
@@ -332,10 +333,15 @@ export function useCodeIntelligence(options: UseCodeIntelligenceOptions = {}) {
     }
   }
 
+  // Only the newest list request may write the list, and a delete revokes every list request sent before it.
+  const historyLatest = useLatestRequest()
+
   async function getAnalysisHistory(limit: number = 50): Promise<void> {
     startLoading()
+    const token = historyLatest.begin()
     try {
       const data = await ApiClient.get<{ analyses?: CodeAnalysisResult[] }>(`${getApiBase()}/code-intelligence/history?limit=${limit}`)
+      if (!historyLatest.isCurrent(token)) return
       analysisHistory.value = data.analyses || []
       logger.debug('Fetched analysis history:', analysisHistory.value.length)
     } catch (err) {
@@ -351,6 +357,7 @@ export function useCodeIntelligence(options: UseCodeIntelligenceOptions = {}) {
     startLoading()
     try {
       await ApiClient.delete<unknown>(`${getApiBase()}/code-intelligence/analysis/${analysisId}`)
+      historyLatest.invalidate()
       analysisHistory.value = analysisHistory.value.filter(a => a.id !== analysisId)
       logger.debug('Deleted analysis:', analysisId)
       return true

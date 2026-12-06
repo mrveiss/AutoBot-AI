@@ -22,6 +22,7 @@ import api as api_pkg
 from api import code_intelligence_analysis as mod
 from api import code_intelligence_analysis_store as store
 from auth_middleware import check_admin_permission
+from autobot_shared.async_compat import pending_background_tasks
 from autobot_shared.status_enums import Severity
 from testkit.fake_redis_pipeline import FakeAsyncPipeline
 from tests.conftest import load_real_auth_middleware
@@ -172,10 +173,38 @@ async def test_analyze_records_the_inline_result_in_the_store(fake):
 
     request = SimpleNamespace(code="def f():\n    pass\n", language=None, filename="x.py")
     response = await code_intelligence.analyze_code_anti_patterns(request, admin_check=True)
+    await asyncio.gather(*pending_background_tasks())  # the history write is scheduled, not awaited
     body = json.loads(response.body)
     stored = await store.get_analysis(body["id"])
     assert stored["code"] == request.code and stored["quality_score"] == body["quality_score"]
     assert fake.ttls[store._key(body["id"])] == store.ANALYSIS_RETENTION_SECONDS
+
+
+@pytest.mark.asyncio
+async def test_a_hanging_history_write_does_not_delay_the_analyze_response():
+    release = asyncio.Event()
+
+    async def _hang(record, code):
+        await release.wait()
+
+    response = SimpleNamespace(body=json.dumps(_record("slow")).encode("utf-8"))
+    with patch.object(store, "_write_record", _hang):
+        returned = await asyncio.wait_for(store.save_inline_analysis(response, "code"), timeout=1)
+        assert returned is response and pending_background_tasks()
+        release.set()
+        await asyncio.gather(*pending_background_tasks())
+
+
+@pytest.mark.asyncio
+async def test_a_failing_history_write_neither_fails_the_response_nor_leaks_the_task():
+    async def _boom(record, code):
+        raise RuntimeError("redis down")
+
+    response = SimpleNamespace(body=json.dumps(_record("bad")).encode("utf-8"))
+    with patch.object(store, "_write_record", _boom):
+        assert await store.save_inline_analysis(response, "code") is response
+        await asyncio.gather(*pending_background_tasks())
+    assert not pending_background_tasks()
 
 
 @pytest.mark.asyncio

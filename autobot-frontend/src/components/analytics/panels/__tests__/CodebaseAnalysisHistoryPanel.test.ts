@@ -143,4 +143,51 @@ describe('CodebaseAnalysisHistoryPanel (#18748)', () => {
     expect(client.compareCode).toHaveBeenCalledWith('a.py', 'b.py')
     expect(wrapper.text()).toContain('Similarity 80%')
   })
+
+  it('disables the refresh button while a delete is in flight', async () => {
+    const wrapper = mountPanel([entry('a1', 'a.py', 90)])
+    await flushPromises()
+    const refresh = wrapper.find('button.card-refresh-btn')
+    let finish: (ok: boolean) => void = () => {}
+    client.deleteAnalysis.mockReturnValue(new Promise<boolean>(resolve => { finish = resolve }))
+    client.confirm.mockResolvedValue(true)
+    await wrapper.find(`button[aria-label="${intel.analysisHistoryDelete}"]`).trigger('click')
+    await flushPromises()
+    expect(refresh.attributes('disabled')).toBeDefined()
+    finish(true)
+    await flushPromises()
+    expect(refresh.attributes('disabled')).toBeUndefined()
+  })
+
+  it('drops a compare result that finishes after the selection changed', async () => {
+    const pending: Array<(r: unknown) => void> = []
+    client.compareCode.mockImplementation(() => new Promise(resolve => { pending.push(resolve) }))
+    const wrapper = mountPanel([entry('a1', 'a.py', 90), entry('a2', 'b.py', 55), entry('a3', 'c.py', 70)])
+    const compare = () => wrapper.findAll('button').find(b => b.text().includes(intel.analysisCompareAction))!
+    const [first, second] = wrapper.findAll('select')
+    await first.setValue('a.py')
+    await second.setValue('b.py')
+    await compare().trigger('click')
+    await second.setValue('c.py')
+    await compare().trigger('click')
+    pending[1]({ similarity_percent: 70, quality_change: 1 })
+    await flushPromises()
+    pending[0]({ similarity_percent: 10, quality_change: 2 })
+    await flushPromises()
+    expect(wrapper.text()).toContain('Similarity 70%')
+    expect(wrapper.text()).not.toContain('Similarity 10%')
+  })
+
+  it('clears a finished comparison as soon as either pick changes', async () => {
+    client.compareCode.mockResolvedValue({ similarity_percent: 80, quality_change: -5 })
+    const wrapper = mountPanel([entry('a1', 'a.py', 90), entry('a2', 'b.py', 55), entry('a3', 'c.py', 70)])
+    const [first, second] = wrapper.findAll('select')
+    await first.setValue('a.py')
+    await second.setValue('b.py')
+    await wrapper.findAll('button').find(b => b.text().includes(intel.analysisCompareAction))!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Similarity 80%')
+    await second.setValue('c.py')
+    expect(wrapper.text()).not.toContain('Similarity 80%')
+  })
 })
