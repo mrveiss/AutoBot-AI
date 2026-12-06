@@ -53,11 +53,21 @@ def serialize_job(job: BatchJob) -> str:
     return job.model_dump_json()
 
 
+class UnreadableRecord(ValueError):
+    """A stored job record that cannot be decoded into a BatchJob: callers treat it as missing (#18751)."""
+
+
 def deserialize_job(data: str | bytes) -> BatchJob:
-    """Deserialize a BatchJob from a JSON string or bytes (raw Redis GET)."""
-    if isinstance(data, bytes):
-        data = data.decode("utf-8")
-    return BatchJob(**json.loads(data))
+    """Deserialize a BatchJob from a JSON string or bytes (raw Redis GET).
+
+    Raises ``UnreadableRecord`` for bad utf-8, malformed JSON, a non-object value or a schema mismatch.
+    """
+    try:
+        if isinstance(data, bytes):
+            data = data.decode("utf-8")
+        return BatchJob(**json.loads(data))
+    except (ValueError, TypeError) as exc:  # JSONDecodeError, UnicodeDecodeError, ValidationError are ValueErrors
+        raise UnreadableRecord(f"unreadable batch job record: {exc}") from exc
 
 
 def serialize_schedule(schedule: BatchSchedule) -> str:
@@ -87,11 +97,12 @@ class Transition(str, Enum):
     MISSING = "missing"
 
 
-def _set_if_status(redis_client, key: str, allowed_from, status: BatchJobStatus, fields: dict):
+def _set_if_status(redis_client, key: str, allowed_from, status: BatchJobStatus, fields: dict, log_entry=None):
     """One WATCH/MULTI attempt: move the STORED record to *status* only while its status is in *allowed_from*.
 
     Returns ``(Transition, record)``; *record* is the record written (or the one that refused). The write
     is built from the record read inside the WATCH, so a concurrent change to another field is kept.
+    *log_entry* is appended to the job's log in the same MULTI: both the status and its log land, or neither.
     Raises ``WatchError`` when the record changed between the read and the write.
     """
     with redis_client.pipeline() as pipe:
@@ -101,7 +112,7 @@ def _set_if_status(redis_client, key: str, allowed_from, status: BatchJobStatus,
             return Transition.MISSING, None
         try:
             current = deserialize_job(raw)
-        except ValueError:  # json / pydantic validation / utf-8: a record that cannot be read is not transitionable
+        except UnreadableRecord:  # a record that cannot be read is not transitionable
             logger.error("batch job record %s is corrupt; transition skipped", key, exc_info=True)
             return Transition.MISSING, None
         if current.status not in allowed_from:
@@ -109,12 +120,18 @@ def _set_if_status(redis_client, key: str, allowed_from, status: BatchJobStatus,
         updated = current.model_copy(update={"status": status, **fields})
         pipe.multi()
         pipe.set(key, serialize_job(updated))
+        if log_entry is not None:
+            pipe.rpush(get_logs_key(current.job_id), log_entry.model_dump_json())
         pipe.execute()
     return Transition.APPLIED, updated
 
 
-def transition_job(redis_client, job: BatchJob, status: BatchJobStatus, allowed_from, **fields) -> Transition:
+def transition_job(
+    redis_client, job: BatchJob, status: BatchJobStatus, allowed_from, log_entry: BatchLogEntry | None = None, **fields
+) -> Transition:
     """Atomically move *job* to *status* only if its STORED status is in *allowed_from* (#18751).
+
+    *log_entry*, when given, is committed in the same transaction as the status change.
 
     The one compare-and-set for every status write, so a cancel and the executor cannot overwrite
     each other between a read and a write. On APPLIED *job* carries the new state; on REFUSED or
@@ -122,7 +139,9 @@ def transition_job(redis_client, job: BatchJob, status: BatchJobStatus, allowed_
     """
     for _ in range(_CAS_ATTEMPTS):
         try:
-            outcome, written = _set_if_status(redis_client, get_job_key(job.job_id), allowed_from, status, fields)
+            outcome, written = _set_if_status(
+                redis_client, get_job_key(job.job_id), allowed_from, status, fields, log_entry
+            )
         except WatchError:
             continue
         if outcome is Transition.APPLIED:
@@ -139,17 +158,15 @@ def cancel_job(redis_client, job: BatchJob) -> BatchJob | None:
     store is returned as stored, unchanged. ``None`` means the record no longer exists.
     """
     now = datetime.now(tz=timezone.utc)
-    outcome = transition_job(redis_client, job, BatchJobStatus.cancelled, ACTIVE_STATUSES, completed_at=now)
+    entry = BatchLogEntry(timestamp=now, level="info", message=f"Job {job.job_id} cancelled")
+    outcome = transition_job(redis_client, job, BatchJobStatus.cancelled, ACTIVE_STATUSES, entry, completed_at=now)
     if outcome is Transition.MISSING:
         return None
-    if outcome is Transition.APPLIED:
-        entry = BatchLogEntry(timestamp=now, level="info", message=f"Job {job.job_id} cancelled")
-        redis_client.rpush(get_logs_key(job.job_id), entry.model_dump_json())
     raw = redis_client.get(get_job_key(job.job_id))  # the stored record, not the caller's possibly stale copy
     if not raw:
         return None
     try:
         return deserialize_job(raw)
-    except ValueError:  # a record that cannot be read is treated as gone, as in _set_if_status
+    except UnreadableRecord:  # treated as gone, as in _set_if_status
         logger.error("batch job record %s is corrupt after cancel", job.job_id, exc_info=True)
         return None

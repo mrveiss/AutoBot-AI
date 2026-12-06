@@ -51,10 +51,10 @@ from services.batch_job_store import (
     NOT_CANCELLED_STATUSES,
     SCHEDULES_ALL_KEY,
     Transition,
+    UnreadableRecord,
     deserialize_job,
     deserialize_schedule,
     get_job_key,
-    get_logs_key,
     get_schedule_key,
     serialize_schedule,
     transition_job,
@@ -92,10 +92,9 @@ def _execute_batch_job(job: BatchJob) -> dict:
 # =============================================================================
 
 
-def _append_log(redis_client, job_id: str, level: str, message: str) -> None:
-    """Append a BatchLogEntry to batch:logs:{job_id} (RPUSH — read in order)."""
-    entry = BatchLogEntry(timestamp=datetime.now(tz=timezone.utc), level=level, message=message)
-    redis_client.rpush(get_logs_key(job_id), entry.model_dump_json())
+def _log_entry(level: str, message: str) -> BatchLogEntry:
+    """A BatchLogEntry stamped now; committed with its status change by ``transition_job`` (#18751)."""
+    return BatchLogEntry(timestamp=datetime.now(tz=timezone.utc), level=level, message=message)
 
 
 def _load_job(redis_client, job_id: str):
@@ -104,7 +103,11 @@ def _load_job(redis_client, job_id: str):
     if not job_data:
         logger.error("run_batch_job(%s): job not found", job_id)
         return None, {"status": "error", "reason": "job_not_found"}
-    return deserialize_job(job_data), None
+    try:
+        return deserialize_job(job_data), None
+    except UnreadableRecord:  # an unreadable record is as good as missing
+        logger.error("run_batch_job(%s): job record unreadable", job_id, exc_info=True)
+        return None, {"status": "error", "reason": "job_not_found"}
 
 
 # What run_batch_job returns when a transition did not apply (#18751).
@@ -119,14 +122,16 @@ def _not_applied(outcome: Transition) -> dict:
 def _start_job(redis_client, job: BatchJob) -> Transition:
     """Transition to running unless cancelled (atomic, #18751); anything but APPLIED means not started."""
     started_at = datetime.now(tz=timezone.utc)
-    outcome = transition_job(redis_client, job, BatchJobStatus.running, NOT_CANCELLED_STATUSES, started_at=started_at)
+    entry = _log_entry("info", f"Job {job.job_id} started (job_type={job.job_type.value})")
+    outcome = transition_job(
+        redis_client, job, BatchJobStatus.running, NOT_CANCELLED_STATUSES, entry, started_at=started_at
+    )
     if outcome is Transition.MISSING:
         logger.warning("run_batch_job(%s): record deleted, not started", job.job_id)
         return outcome
     if outcome is Transition.REFUSED:
         logger.info("run_batch_job(%s): cancelled, not started", job.job_id)
         return outcome
-    _append_log(redis_client, job.job_id, "info", f"Job {job.job_id} started (job_type={job.job_type.value})")
     logger.info("run_batch_job(%s): started (job_type=%s)", job.job_id, job.job_type.value)
     return outcome
 
@@ -137,12 +142,14 @@ def _finish_job(redis_client, job: BatchJob, status: BatchJobStatus, level: str,
     Atomic: writes nothing and returns REFUSED when the stored record is ``cancelled``, MISSING when deleted.
     """
     completed_at = datetime.now(tz=timezone.utc)
-    outcome = transition_job(redis_client, job, status, NOT_CANCELLED_STATUSES, completed_at=completed_at, **fields)
+    entry = _log_entry(level, message)
+    outcome = transition_job(
+        redis_client, job, status, NOT_CANCELLED_STATUSES, entry, completed_at=completed_at, **fields
+    )
     if outcome is not Transition.APPLIED:
         reason = "record deleted" if outcome is Transition.MISSING else "cancelled while running"
         logger.info("run_batch_job(%s): %s, %s discarded", job.job_id, reason, status.value)
         return outcome
-    _append_log(redis_client, job.job_id, level, message)
     logger.info("run_batch_job(%s): %s", job.job_id, status.value)
     return outcome
 
@@ -195,7 +202,11 @@ def _decode(value) -> str:
 def _blocking_status(redis_client, schedule_id: str, job_id: str):
     """The running/cancelled status that blocks dispatching *job_id* (logged), else None (#18751)."""
     job_data = redis_client.get(get_job_key(job_id))
-    status = deserialize_job(job_data).status if job_data else None
+    try:
+        status = deserialize_job(job_data).status if job_data else None
+    except UnreadableRecord:  # an unreadable record blocks nothing, as if missing
+        logger.error("dispatch_due_batch_schedules: job %s record unreadable", job_id, exc_info=True)
+        status = None
     if status in (BatchJobStatus.running, BatchJobStatus.cancelled):
         logger.info(
             "dispatch_due_batch_schedules: skipping schedule %s - job %s is %s", schedule_id, job_id, status.value

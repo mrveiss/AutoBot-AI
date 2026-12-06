@@ -124,6 +124,55 @@ def test_similar_404_when_the_store_is_up_and_the_document_is_absent():
     assert _get(ALICE, "f-a/similar", _OutageKB(reachable=True)).status_code == 404
 
 
+class _ChunkedKB(FakeKB):
+    """Ingestion's layout: chunk fact ids are "<doc>:chunk:<n>", every chunk carries metadata.document_id."""
+
+    async def search(self, *args, **kwargs):
+        chunks = [
+            _fact(f"f-a:chunk:{i}", PRIVATE_A, owner_id="alice", visibility="private", document_id="f-a")
+            for i in (1, 2)
+        ]
+        shared = [_fact("f-s", SHARED, owner_id="admin", visibility="system", document_id="f-s")]
+        return chunks + shared
+
+
+def test_similar_excludes_the_documents_own_chunks_by_metadata_document_id():
+    response = _get(ALICE, "f-a/similar?limit=5", _ChunkedKB())
+
+    assert response.status_code == 200
+    assert [r["id"] for r in response.json()["results"]] == ["f-s"]  # no "f-a:chunk:N" leaks back
+
+
+class _RecoveringKB(FakeKB):
+    """The first read fails (get_fact answers None on a Redis error); the store is back before the ping."""
+
+    def __init__(self):
+        super().__init__()
+        self.reads = 0
+        self.redis_client = type("R", (), {"ping": staticmethod(lambda: True)})()
+
+    def get_fact(self, fact_id):
+        self.reads += 1
+        return None if self.reads == 1 else super().get_fact(fact_id)
+
+
+def test_similar_retries_the_read_once_after_a_successful_ping():
+    kb = _RecoveringKB()
+    response = _get(ALICE, "f-a/similar", kb)
+
+    assert response.status_code == 200
+    assert kb.reads == 2
+
+
+def test_similar_retry_is_bounded_when_the_document_is_really_absent():
+    kb = _RecoveringKB()
+    kb.get_fact = lambda fact_id: setattr(kb, "reads", kb.reads + 1)  # always None
+    response = _get(ALICE, "f-a/similar", kb)
+
+    assert response.status_code == 404
+    assert kb.reads == 2  # one read, one retry, no more
+
+
 @pytest.mark.parametrize("raw", ["0", "-1"])
 def test_similar_limits_env_is_clamped_and_default_never_exceeds_max(monkeypatch, raw):
     import importlib.util

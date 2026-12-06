@@ -6,6 +6,7 @@
 
 import json
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
@@ -352,3 +353,112 @@ def test_cas_attempts_env_is_clamped_to_at_least_one(monkeypatch, raw):
     spec.loader.exec_module(probe)
 
     assert probe._CAS_ATTEMPTS == 1
+
+
+_UNREADABLE = ["{not json", "null", "[]", '"a string"', "42", '{"job_id": 1}']
+
+
+@pytest.mark.parametrize("raw", _UNREADABLE)
+def test_deserialize_job_raises_one_error_type_for_any_unreadable_record(raw):
+    from services.batch_job_store import UnreadableRecord, deserialize_job
+
+    with pytest.raises(UnreadableRecord):
+        deserialize_job(raw)
+    with pytest.raises(UnreadableRecord):
+        deserialize_job(raw.encode("utf-8"))
+    with pytest.raises(UnreadableRecord):
+        deserialize_job(b"\xff\xfe")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("raw", _UNREADABLE)
+async def test_every_job_route_maps_an_unreadable_owned_record_to_404(monkeypatch, raw):
+    redis = _LogRedis()
+    _seed_job(redis, job_id="job-1", status=BatchJobStatus.running)
+    redis.set(_bj._get_job_key("job-1"), raw)
+    monkeypatch.setattr(_bj, "get_redis_client", lambda database: redis)
+
+    for route in (_bj.cancel_batch_job, _bj.get_batch_job, _bj.run_batch_job_now, _bj.delete_batch_job):
+        with pytest.raises(HTTPException) as exc_info:
+            await route("job-1", current_user=_USER)
+        assert exc_info.value.status_code == 404, route.__name__
+    assert redis.get(_bj._get_job_key("job-1")) == raw  # a refused route deletes nothing
+
+
+@pytest.mark.asyncio
+async def test_list_skips_an_unreadable_record_instead_of_failing(monkeypatch):
+    redis = _LogRedis()
+    _seed_job(redis, job_id="job-1", status=BatchJobStatus.running)
+    _seed_job(redis, job_id="job-2", status=BatchJobStatus.running)
+    redis.set(_bj._get_job_key("job-1"), "null")
+    monkeypatch.setattr(_bj, "get_redis_client", lambda database: redis)
+
+    page = SimpleNamespace(offset=0, limit=50)
+    result = await _bj.list_batch_jobs(status=None, job_type=None, pagination=page, current_user=_USER)
+
+    assert [j.job_id for j in result.jobs] == ["job-2"]
+
+
+@pytest.mark.parametrize("raw", _UNREADABLE)
+def test_executor_and_dispatcher_treat_an_unreadable_record_as_missing(monkeypatch, raw):
+    import tasks.batch_job_tasks as bjt
+
+    redis = _LogRedis()
+    _seed_job(redis, job_id="job-1", status=BatchJobStatus.pending)
+    redis.set(_bj._get_job_key("job-1"), raw)
+    monkeypatch.setattr(bjt, "get_redis_client", lambda database: redis)
+
+    assert bjt.run_batch_job.run("job-1") == {"status": "error", "reason": "job_not_found"}
+    assert bjt._blocking_status(redis, "sched-1", "job-1") is None
+
+
+@pytest.mark.parametrize("raw", ["null", "[]"])
+def test_cancel_treats_a_non_object_record_as_missing(raw):
+    redis = _LogRedis()
+    _seed_job(redis, job_id="job-1", status=BatchJobStatus.running)
+    stale = _stored_job(redis)
+    redis.set(_bj._get_job_key("job-1"), raw)
+
+    assert _bj.cancel_job(redis, stale) is None
+
+
+class _FailingExecRedis(_LogRedis):
+    """The first EXEC fails as a whole (a dropped connection); later ones apply."""
+
+    def pipeline(self, transaction=True):
+        self.pipes = getattr(self, "pipes", [])
+        errors = [ConnectionError("exec failed")] if not self.pipes else []
+        self.pipes.append(FakePipeline(self, transaction=transaction, execute_errors=errors))
+        return self.pipes[-1]
+
+
+def test_cancel_log_commits_in_the_same_transaction_as_the_status():
+    redis = _FailingExecRedis()
+    _seed_job(redis, job_id="job-1", status=BatchJobStatus.running)
+
+    with pytest.raises(ConnectionError):
+        _bj.cancel_job(redis, _stored_job(redis))
+
+    assert _stored_status(redis, "job-1") == "running"  # a failure at commit leaves neither ...
+    assert redis.lrange(_bj._get_logs_key("job-1"), 0, -1) == []
+
+    assert _bj.cancel_job(redis, _stored_job(redis)).status == BatchJobStatus.cancelled  # ... so a retry does both
+    assert [c[0] for c in redis.pipes[-1].executed[0]] == ["set", "rpush"]  # one EXEC carries the pair
+    assert len(redis.lrange(_bj._get_logs_key("job-1"), 0, -1)) == 1
+    _bj.cancel_job(redis, _stored_job(redis))
+    assert len(redis.lrange(_bj._get_logs_key("job-1"), 0, -1)) == 1  # a repeat cancel adds no second entry
+
+
+def test_executor_start_and_finish_logs_commit_with_their_status_change():
+    import tasks.batch_job_tasks as bjt
+
+    redis = _LogRedis()
+    job = _seed_job(redis, job_id="job-1", status=BatchJobStatus.pending)
+    redis.pipes = []
+    real = redis.pipeline
+    redis.pipeline = lambda transaction=True: redis.pipes.append(real(transaction)) or redis.pipes[-1]
+
+    assert bjt._start_job(redis, job) is Transition.APPLIED
+    assert bjt._finish_job(redis, job, BatchJobStatus.completed, "info", "done") is Transition.APPLIED
+
+    assert [[c[0] for c in p.executed[0]] for p in redis.pipes] == [["set", "rpush"], ["set", "rpush"]]

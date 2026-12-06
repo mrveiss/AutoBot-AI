@@ -48,7 +48,7 @@ from autobot_shared.redis_client import get_async_redis_client, get_redis_client
 from autobot_shared.redis_utils import decode_redis_value
 from security.session_company import resolve_company_scope
 from services import batch_job_ownership as ownership
-from services.batch_job_store import cancel_job
+from services.batch_job_store import UnreadableRecord, cancel_job
 from services.batch_job_store import deserialize_job as _deserialize_job
 from services.batch_job_store import get_job_key as _get_job_key
 from services.batch_job_store import get_logs_key as _get_logs_key
@@ -89,12 +89,23 @@ def _owned(redis_client, found, namespace, label: str, entity_id: str, current_u
     ownership.require_access(redis_client, namespace, entity_id, current_user, label)
 
 
+def _read_job(job_key: str, job_data) -> BatchJob | None:
+    """The decoded job, or None when absent or (logged) unreadable (#18751)."""
+    if not job_data:
+        return None
+    try:
+        return _deserialize_job(decode_redis_value(job_data))
+    except UnreadableRecord:
+        logger.error("batch job record %s is unreadable", job_key, exc_info=True)
+        return None
+
+
 def _load_owned_job(redis_client, job_id: str, current_user: dict):
-    """The ``(key, raw record)`` of a job the caller may access (404 when absent, ownership-checked)."""
+    """The ``(key, BatchJob)`` of a job the caller may access (404 when absent or unreadable, ownership-checked)."""
     job_key = _get_job_key(job_id)
-    job_data = redis_client.get(job_key)
-    _owned(redis_client, job_data, ownership.JOBS, "Job", job_id, current_user)
-    return job_key, job_data
+    job = _read_job(job_key, redis_client.get(job_key))
+    _owned(redis_client, job, ownership.JOBS, "Job", job_id, current_user)  # unreadable: 404, as for a missing record
+    return job_key, job
 
 
 def _get_template_key(template_id: str) -> str:
@@ -203,13 +214,9 @@ async def list_batch_jobs(
 
     for job_id in job_ids:
         job_key = _get_job_key(job_id)
-        job_data = redis_client.get(job_key)
-
-        if not job_data:
+        job = _read_job(job_key, redis_client.get(job_key))
+        if job is None:  # absent or unreadable
             continue
-
-        job = _deserialize_job(decode_redis_value(job_data))
-
         status_counts[job.status.value] = status_counts.get(job.status.value, 0) + 1
 
         if status and job.status != status:
@@ -322,8 +329,7 @@ async def get_batch_job(
     """
     redis_client = _redis_or_503()
 
-    job_key, job_data = _load_owned_job(redis_client, job_id, current_user)
-    return _deserialize_job(decode_redis_value(job_data))
+    return _load_owned_job(redis_client, job_id, current_user)[1]
 
 
 @router.delete("/{job_id}", response_model=BatchJobDeleteResponse)
@@ -349,10 +355,7 @@ async def delete_batch_job(
     """
     redis_client = _redis_or_503()
 
-    job_key, job_data = _load_owned_job(redis_client, job_id, current_user)
-
-    job = _deserialize_job(decode_redis_value(job_data))
-
+    job_key, job = _load_owned_job(redis_client, job_id, current_user)
     if job.status == BatchJobStatus.running:
         job.status = BatchJobStatus.cancelled
         redis_client.set(job_key, _serialize_job(job))
@@ -394,9 +397,7 @@ async def run_batch_job_now(
     """
     redis_client = _redis_or_503()
 
-    job_key, job_data = _load_owned_job(redis_client, job_id, current_user)
-
-    job = _deserialize_job(decode_redis_value(job_data))
+    _, job = _load_owned_job(redis_client, job_id, current_user)
     if job.status in (BatchJobStatus.running, BatchJobStatus.cancelled):
         raise HTTPException(status_code=409, detail=f"Job {job_id} is already {job.status.value}")
 
@@ -421,8 +422,7 @@ async def run_batch_job_now(
 async def cancel_batch_job(job_id: str, current_user: dict = Depends(get_current_user)):
     """Mark a job cancelled and stop further processing; the job and its logs are kept (#18751)."""
     redis_client = _redis_or_503()
-    _, job_data = _load_owned_job(redis_client, job_id, current_user)
-    job = cancel_job(redis_client, _deserialize_job(decode_redis_value(job_data)))
+    job = cancel_job(redis_client, _load_owned_job(redis_client, job_id, current_user)[1])
     _owned(redis_client, job, ownership.JOBS, "Job", job_id, current_user)  # None: record deleted mid-cancel -> 404
     return job
 
