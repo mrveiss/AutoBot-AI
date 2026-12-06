@@ -87,7 +87,9 @@ class CodeVerifier(BaseVerifier):
         entities = []
 
         # Extract class-like names (PascalCase with known suffixes)
-        class_pattern = r"\b([A-Z][a-zA-Z]+(?:Client|Service|Manager|Handler|Controller|Router|Repository|Factory|Builder))\b"
+        class_pattern = (
+            r"\b([A-Z][a-zA-Z]+(?:Client|Service|Manager|Handler|Controller|Router|Repository|Factory|Builder))\b"
+        )
         entities.extend(re.findall(class_pattern, text))
 
         # Extract module names (snake_case or dots)

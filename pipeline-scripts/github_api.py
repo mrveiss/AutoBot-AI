@@ -25,7 +25,10 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from header_safe_secret import require_header_safe  # noqa: E402  # #15204
+
+from autobot_shared.env_utils import env_float_clamped, env_int_clamped  # noqa: E402  # stdlib-only env reader
 
 # Transport failure -- no HTTP status was ever received.
 NO_RESPONSE_STATUS = 0
@@ -39,6 +42,15 @@ DEFAULT_REQUEST_TIMEOUT_SECONDS = 30
 RATE_LIMIT_RETRIES = 2
 RATE_LIMIT_MAX_WAIT_SECONDS = 90.0
 SECONDARY_LIMIT_WAIT_SECONDS = 60.0
+
+# Transient-failure backoff (#22800): a 502/503/504, or a transport failure with no answer at all, on an
+# idempotent method is retried TRANSIENT_RETRIES times, waiting BACKOFF * 2**n (capped) between attempts.
+# POST is never retried here: a 502 may arrive after GitHub acted, and a repeat would duplicate the write.
+TRANSIENT_RETRIES = env_int_clamped("AUTOBOT_GITHUB_API_TRANSIENT_RETRIES", 3, 0, 10)
+TRANSIENT_BACKOFF_SECONDS = env_float_clamped("AUTOBOT_GITHUB_API_TRANSIENT_BACKOFF_SECONDS", 1.0, 0.0, 30.0)
+TRANSIENT_BACKOFF_MAX_SECONDS = 30.0
+TRANSIENT_STATUSES = frozenset({NO_RESPONSE_STATUS, 502, 503, 504})
+IDEMPOTENT_METHODS = frozenset({"GET", "HEAD", "PUT", "PATCH", "DELETE"})
 
 # The author_association values that mean a maintainer of the repository (#19520, #19522).
 TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
@@ -59,7 +71,13 @@ class WatchdogApiError(WatchdogError):
     This is deliberately distinct from "the API answered and said there are no
     runs". Conflating the two is how a single rate-limit window turns into
     "CI never dispatched" printed against every open pull request.
+
+    ``status`` is the HTTP status when the failure was a refusal, so a caller can tell a quota refusal apart.
     """
+
+    def __init__(self, message: str = "", status: Optional[int] = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 def _decode_error_body(exc: urllib.error.HTTPError) -> Any:
@@ -95,6 +113,18 @@ def rate_limit_wait(status: int, body: Any, headers: Any, now: float) -> Optiona
     return SECONDARY_LIMIT_WAIT_SECONDS
 
 
+def transient_wait(method: str, status: int, attempt: int) -> Optional[float]:
+    """Seconds to wait before retry number ``attempt`` (from 0) of a transient failure, else None.
+
+    None when the answer is not transient, the method is not idempotent, or the budget is spent.
+    """
+    if status not in TRANSIENT_STATUSES or method.upper() not in IDEMPOTENT_METHODS:
+        return None
+    if attempt >= TRANSIENT_RETRIES:
+        return None
+    return min(TRANSIENT_BACKOFF_SECONDS * (2**attempt), TRANSIENT_BACKOFF_MAX_SECONDS)
+
+
 class GitHubApi:
     """Minimal GitHub REST client — stdlib only, no extra CI dependency."""
 
@@ -127,15 +157,21 @@ class GitHubApi:
         different condition, reported with no remediation text.
 
         A rate-limited answer is retried after the wait GitHub asks for (see
-        ``rate_limit_wait``); the last answer is returned when retries run out.
+        ``rate_limit_wait``), and a transient 502/503/504 or transport failure on an idempotent
+        method is retried with exponential backoff (``transient_wait``, #22800). Each kind has its
+        own bounded budget; the last answer is returned when retries run out.
         """
-        for attempt in range(RATE_LIMIT_RETRIES + 1):
+        rate_retries = transient_retries = 0
+        while True:
             status, body, headers = self._send(method, path, payload)
             wait = rate_limit_wait(status, body, headers, time.time())
-            if wait is None or attempt == RATE_LIMIT_RETRIES:
+            if wait is not None and rate_retries < RATE_LIMIT_RETRIES:
+                rate_retries += 1
+            elif (wait := transient_wait(method, status, transient_retries)) is not None:
+                transient_retries += 1
+            else:
                 return status, body
             self.sleep(min(wait, RATE_LIMIT_MAX_WAIT_SECONDS))
-        return status, body
 
     @staticmethod
     def sleep(seconds: float) -> None:
@@ -198,7 +234,7 @@ class GitHubApi:
         query = urllib.parse.urlencode({"per_page": "100"})
         status, body = self.request("GET", f"/repos/{self.repository}/actions/runs/{run_id}/jobs?{query}")
         if status != 200 or not isinstance(body, dict):
-            raise WatchdogApiError(f"cannot list jobs for run {run_id} (HTTP {status}): {body}")
+            raise WatchdogApiError(f"cannot list jobs for run {run_id} (HTTP {status}): {body}", status)
         return list(body.get("jobs") or [])
 
     def approve_run(self, run_id: int) -> Tuple[int, str]:

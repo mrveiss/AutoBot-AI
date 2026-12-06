@@ -6,19 +6,20 @@ Log Viewer - Real-time Log Display
 
 import logging
 from pathlib import Path
-from PySide6.QtWidgets import (
-    QWidget,
-    QVBoxLayout,
-    QHBoxLayout,
-    QTextEdit,
-    QPushButton,
-    QComboBox,
-    QLabel,
-    QCheckBox,
-    QFileDialog,
-)
-from PySide6.QtCore import Signal, Slot, QThread, QTimer
+
+from PySide6.QtCore import QThread, QTimer, Signal, Slot
 from PySide6.QtGui import QFont, QTextCursor
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
+)
 
 logger = logging.getLogger(__name__)
 
