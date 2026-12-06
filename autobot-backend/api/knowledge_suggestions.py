@@ -21,10 +21,8 @@ Endpoints:
 """
 
 import asyncio
-from typing import Any, List
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
 
 from api.schemas_knowledge import (
     AutoApplySuggestionsRequest,
@@ -38,6 +36,7 @@ from api.schemas_knowledge import (
     SuggestCategoriesRequest,
     SuggestTagsRequest,
 )
+from api.schemas_knowledge_suggestions import KnowledgeSimilarDocumentsResponse
 from auth_middleware import get_current_user
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
@@ -58,13 +57,6 @@ _SIMILAR_DEFAULT_LIMIT = env_int_clamped("AUTOBOT_KB_SIMILAR_DEFAULT_LIMIT", 5, 
 # Hits fetched per result wanted, capped: the document's own chunks and hits the caller cannot read are dropped after.
 _SIMILAR_OVERFETCH_FACTOR = env_int_clamped("AUTOBOT_KB_SIMILAR_OVERFETCH_FACTOR", 4, 1, 20)
 _SIMILAR_MAX_FETCH = env_int_clamped("AUTOBOT_KB_SIMILAR_MAX_FETCH", 200, 2, 1000)
-
-
-class KnowledgeSimilarDocumentsResponse(BaseModel):
-    """Response for GET /documents/{document_id}/similar: search-result shaped, like POST /search."""
-
-    success: bool
-    results: List[Any]
 
 
 @router.post("/suggestions/tags", response_model=KnowledgeSuggestionsTagsResponse)
