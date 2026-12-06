@@ -5,6 +5,7 @@
 """The chat-data isolation fixture and the data-tree session guard (#22259)."""
 
 import importlib
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -255,25 +256,62 @@ def test_attribution_names_the_first_test_after_which_a_path_appeared(monkeypatc
     assert attr.first_seen == {"/d/a.db": "t::two", "/d/b": "t::three"}
 
 
-def test_annotate_findings_only_decorates_attributed_new_paths():
-    out = dti.annotate_findings(["new: /d/a.db", "new: /d/x", "changed: /d/a.db"], {"/d/a.db": "t::two"})
-    assert out == ["new: /d/a.db (first seen after t::two)", "new: /d/x", "changed: /d/a.db"]
+_GONE = "mtime unavailable: path no longer exists"
+
+
+def test_annotate_findings_only_decorates_new_and_changed_paths():
+    out = dti.annotate_findings(
+        ["new: /d/a.db", "new: /d/x", "changed: /d/a.db", "git status: ?? /d/a"], {"/d/a.db": "t::two"}
+    )
+    assert out == [f"new: /d/a.db (first seen after t::two; {_GONE})", f"new: /d/x ({_GONE})",
+                   f"changed: /d/a.db ({_GONE})", "git status: ?? /d/a"]  # fmt: skip
 
 
 def test_window_labels_read_as_windows_not_tests():
     out = dti.annotate_findings(["new: /a", "new: /b"], {"/a": "<collection>", "/b": "<session end>"})
-    assert out == ["new: /a (appeared before the first test)",
-                   "new: /b (appeared after the last scanned test, or in a crashed worker)"]  # fmt: skip
+    assert out == [f"new: /a (appeared before the first test; {_GONE})",
+                   f"new: /b (appeared after the last scanned test, or in a crashed worker; {_GONE})"]  # fmt: skip
 
 
-def test_a_worker_ships_its_map_and_the_controller_merges_it(monkeypatch):
+def _stamped(tmp_path, mtime_ns):
+    path = tmp_path / "leak.pem"
+    path.write_text("x", encoding="utf-8")
+    os.utime(path, ns=(mtime_ns, mtime_ns))
+    return str(path)
+
+
+def test_the_window_holding_the_mtime_is_named_across_workers(tmp_path):
+    windows = [["t::a", "gw0", 100_000_000_000, 200_000_000_000], ["t::b", "gw1", 150_000_000_000, 250_000_000_000]]
+    path = _stamped(tmp_path, 160_000_000_000)
+    note = dti.windows_mod.describe_writer(path, windows)
+    assert "written during t::a [gw0], t::b [gw1]" in note
+
+
+def test_a_write_in_no_window_is_reported_as_outside_with_the_last_test_to_end(tmp_path):
+    windows = [["t::a", "gw0", 100_000_000_000, 200_000_000_000], ["t::b", "gw1", 100_000_000_000, 210_000_000_000]]
+    note = dti.windows_mod.describe_writer(_stamped(tmp_path, 300_000_000_000), windows)
+    assert "outside any test window" in note and "t::b [gw1] ended 90.000s earlier" in note
+
+
+def test_a_window_is_recorded_per_test_with_the_worker_id():
+    windows: list = []
+    dti.windows_mod.record_window(
+        windows, "t::a", dti.windows_mod.worker_id(SimpleNamespace(workerinput={"workerid": "gw3"})), 1
+    )
+    assert windows[0][:3] == ["t::a", "gw3", 1] and windows[0][3] >= 1
+    assert dti.windows_mod.worker_id(SimpleNamespace()) == "main"
+
+
+def test_a_worker_ships_its_map_and_windows_and_the_controller_merges_them(monkeypatch):
     out: dict = {}
     worker = _attribution(monkeypatch, [set(), {"/d/a"}], workeroutput=out)
+    worker.windows.append(["t::a", "gw0", 1, 2])
     worker.pytest_sessionfinish(None, 0)
     assert out["data_tree_first_seen"] == {"/d/a": "<session end>"}
     controller = _attribution(monkeypatch, [set()])
     controller.pytest_testnodedown(SimpleNamespace(workeroutput=out), None)
     assert controller.first_seen == {"/d/a": "<session end>"}
+    assert controller.windows == [["t::a", "gw0", 1, 2]]
 
 
 _INNER_CONFTEST = """
@@ -319,7 +357,8 @@ def test_leak_is_attributed_to_the_test_without_xdist(tmp_path):
     leak = "import os\n\ndef test_leaks():\n    open(os.environ['INNER_TREE'] + '/leak.json', 'w').write('{}')\n"
     done = _inner_run(tmp_path, leak, "-p", "no:xdist")
     assert "PluginValidationError" not in done.stderr
-    assert "leak.json" in done.stderr and "(first seen after test_inner.py::test_leaks)" in done.stderr
+    assert "leak.json" in done.stderr and "first seen after test_inner.py::test_leaks;" in done.stderr
+    assert "written during test_inner.py::test_leaks [main]" in done.stderr
 
 
 def test_pytest_dispatches_the_guard_and_a_clean_run_exits_zero(tmp_path):

@@ -30,11 +30,13 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
 from autobot_shared.paths import scrubbed_git_env
+from testkit import data_tree_windows as windows_mod
 
 _BACKEND_ROOT = Path(__file__).resolve().parent.parent
 _REPO_ROOT = _BACKEND_ROOT.parent
@@ -150,12 +152,17 @@ def _attribution_note(label: str) -> str:
     return _WINDOW_NOTES[label] if label in _WINDOW_NOTES else f"first seen after {label}"
 
 
-def annotate_findings(findings: list[str], first_seen: dict[str, str]) -> list[str]:
-    """``new: <path>`` becomes ``new: <path> (first seen after <nodeid>)`` when the path was attributed."""
+def annotate_findings(findings: list[str], first_seen: dict[str, str], windows=()) -> list[str]:
+    """Decorate each new or changed path: who first saw it, and which test's window holds its mtime."""
     out = []
     for finding in findings:
-        path = finding[len("new: ") :] if finding.startswith("new: ") else None
-        out.append(f"{finding} ({_attribution_note(first_seen[path])})" if path in first_seen else finding)
+        kind, _, path = finding.partition(": ")
+        if kind not in ("new", "changed"):
+            out.append(finding)
+            continue
+        notes = [_attribution_note(first_seen[path])] if path in first_seen else []
+        notes.append(windows_mod.describe_writer(path, windows))
+        out.append(f"{finding} ({'; '.join(notes)})")
     return out
 
 
@@ -166,6 +173,7 @@ class _Attribution:
         self._config = config
         self._known = _list_paths()
         self.first_seen: dict[str, str] = {}
+        self.windows: list[list] = []
 
     def _scan(self, label: str) -> None:
         current = _list_paths()
@@ -177,6 +185,12 @@ class _Attribution:
         self._scan("<collection>")
 
     @pytest.hookimpl(hookwrapper=True)
+    def pytest_runtest_protocol(self, item, nextitem):
+        start_ns = time.time_ns()
+        yield
+        windows_mod.record_window(self.windows, item.nodeid, windows_mod.worker_id(self._config), start_ns)
+
+    @pytest.hookimpl(hookwrapper=True)
     def pytest_runtest_teardown(self, item, nextitem):
         yield
         self._scan(item.nodeid)
@@ -185,12 +199,14 @@ class _Attribution:
         self._scan("<session end>")
         if hasattr(self._config, "workeroutput"):
             self._config.workeroutput["data_tree_first_seen"] = self.first_seen
+            self._config.workeroutput[windows_mod.WORKEROUTPUT_KEY] = self.windows
 
     @pytest.hookimpl(optionalhook=True)  # xdist hook: unknown (and fatal to validate) when xdist is not loaded
     def pytest_testnodedown(self, node, error):
         shipped = getattr(node, "workeroutput", None) or {}
         for path, label in shipped.get("data_tree_first_seen", {}).items():
             self.first_seen.setdefault(path, label)
+        self.windows.extend(shipped.get(windows_mod.WORKEROUTPUT_KEY, []))
 
 
 def _report(session, findings: list[str]) -> None:
@@ -218,7 +234,10 @@ class _DataTreeGuard:
         findings = diff_states(before, capture_state(ignore=pytest_output_paths(session.config)))
         if findings:
             attribution = session.config.pluginmanager.get_plugin("data-tree-attribution")
-            _report(session, annotate_findings(findings, attribution.first_seen if attribution else {}))
+            _report(
+                session,
+                annotate_findings(findings, attribution.first_seen, attribution.windows) if attribution else findings,
+            )
 
 
 def _overriding_get(original, overrides: dict):
