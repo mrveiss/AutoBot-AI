@@ -382,83 +382,87 @@ class ClaudeCodeAdapter(SubprocessLifecycleAdapter):
         return replace(result, billing=run_billing(output_file)) if output_file else result
 
     async def _status(self, agent_config: dict, run_id: str) -> AdapterRunStatus:
-        """Extend base status to detect provider rate-limiting on process exit (GH#9773).
-
-        When the process is gone (base returns COMPLETED), read the tail of the
-        output JSONL and gate on the final result event before scanning for
-        rate-limit markers:
-
-        * A ``{"type": "result", "subtype": "success"}`` event with falsy
-          ``is_error`` → clean success; return COMPLETED unconditionally without
-          keyword scanning.  This prevents successful runs whose summary happens
-          to mention "rate limit", issue numbers containing "429", or SHA-like
-          tokens from being wrongly reclassified.
-        * No result event present → process was killed mid-stream (the real
-          rate-limit-kill signature); keyword-scan the tail.
-        * Result event present but ``is_error`` is truthy or subtype is not
-          "success" → explicit failure result; keyword-scan the tail.
-
-        Detection is conservative: only the shared ``_RL_KEYWORDS`` set triggers
-        reclassification; every other exit is left as COMPLETED.
-        RATE_LIMITED is a terminal state — ``_await_adapter_completion`` in the
-        heartbeat scheduler will translate it into a raised ``ProviderRateLimited``
-        so the standard exponential-backoff path applies (GH#8204).
-        """
+        """Detect provider rate-limiting on process exit (GH#9773); see ``_classify_exit``."""
         base = await super()._status(agent_config, run_id)
         mismatch = is_identity_mismatch(base)
         if mismatch:
             base = self._settle_identity_mismatch(agent_config, run_id, base)
-
-        # A mismatch failure (no result event) still goes through the rate-limit and
-        # invalid-session handling below; any other non-COMPLETED status ends here.
         if base.status != LLCRunStatus.COMPLETED and not mismatch:
             return base
+        state, output_file = self._load_output_state(agent_config, run_id)
+        if not output_file:
+            return self._log_mismatch_failure(run_id, base, mismatch)
+        return await self._classify_exit(agent_config, run_id, base, mismatch, state, output_file)
 
+    def _load_output_state(self, agent_config: dict, run_id: str) -> tuple:
+        """Return ``(state, output_file)`` for a run; ``output_file`` is None when unknown."""
         output_dir = agent_config.get("adapter_config", {}).get("output_dir", _DEFAULT_OUTPUT_DIR)
         state = self._load_state(self._state_path(output_dir, run_id), output_dir)
         output_file: Optional[str] = state.get("output_file") if state else None
-        if not output_file:
-            return self._log_mismatch_failure(run_id, base, mismatch)
+        return state, output_file
 
+    async def _classify_exit(
+        self,
+        agent_config: dict,
+        run_id: str,
+        base: AdapterRunStatus,
+        mismatch: bool,
+        state: dict,
+        output_file: str,
+    ) -> AdapterRunStatus:
+        """RATE_LIMITED is terminal; ``_await_adapter_completion`` raises ProviderRateLimited (GH#8204).
+
+        A mismatch failure (no result event) still gets the rate-limit and invalid-session handling.
+        Order: result -> rate-limit -> invalid-session -> error result -> mismatch fallback."""
         tail = read_output_tail(output_file)
         result_event, event_text = resolve_result_event(output_file, tail)
+        early = self._result_status(run_id, base, result_event, event_text)
+        if early is not None:
+            return early
+        # GH#9992: some CLI rate-limit errors only reach the stderr sidecar.
+        stderr_file: Optional[str] = state.get("stderr_file") if state else None
+        stderr_tail = read_output_tail(stderr_file) if stderr_file else ""
+        limited = self._scan_rate_limit(run_id, tail, event_text, stderr_tail)
+        if limited is not None:
+            return limited
+        await self._maybe_clear_session(agent_config, run_id, tail, stderr_tail)
+        return self._failed_result_or_base(run_id, base, mismatch, result_event)
 
+    def _result_status(
+        self, run_id: str, base: AdapterRunStatus, result_event: Optional[dict], event_text: str
+    ) -> Optional[AdapterRunStatus]:
+        """Clean success and auth-failure branches; None when the exit needs scanning."""
         # Clean success: skip keyword scan entirely to avoid false-positive
-        # reclassification of completed runs whose transcript mentions rate-limit
-        # terms incidentally (e.g. in tool output, issue numbers, SHAs).
-        # GH#10220: attach parsed token usage so the scheduler can bill it.
+        # reclassification of runs whose transcript mentions rate-limit terms
+        # incidentally (tool output, issue numbers, SHAs). GH#10220: attach token usage.
         if result_event is not None and not result_event.get("is_error") and result_event.get("subtype") == "success":
             tokens_in, tokens_out = extract_usage(result_event)
             return replace(base, tokens_in=tokens_in, tokens_out=tokens_out)
-
-        # #20202: an expired/revoked login fails every run the same way and no retry
-        # helps. The CLI marks it with structured fields (not just message text).
+        # #20202: an expired/revoked login fails every run the same way; no retry helps.
         if is_failed_result_event(result_event) and is_auth_failure_output(event_text, result_event):
             return self._failed_status(run_id, AUTH_FAILED_REASON, result_event)
+        return None
 
-        # Either no result event (mid-stream kill) or an error/non-success result:
-        # scan the stdout tail AND the stderr sidecar for rate-limit markers —
-        # some CLI rate-limit errors only reach stderr, never the stream-json
-        # stdout file (GH#9992).
-        stderr_file: Optional[str] = state.get("stderr_file") if state else None
-        stderr_tail = read_output_tail(stderr_file) if stderr_file else ""
+    @staticmethod
+    def _scan_rate_limit(run_id: str, tail: str, event_text: str, stderr_tail: str) -> Optional[AdapterRunStatus]:
+        """RATE_LIMITED when stdout tail, wide result text or stderr carry a rate-limit marker."""
         # event_text is the wide re-read when an oversized result line needed one: a marker
         # near the start of that line, or an error event before it, is outside the 4 KB tail.
         # Tool output in it cannot match: JSONL events count only through their error fields.
-        if is_rate_limit_output(tail) or is_rate_limit_output(event_text) or is_rate_limit_output(stderr_tail):
-            logger.warning(
-                "ClaudeCodeAdapter: rate-limit markers in output/stderr for run %s — signalling RATE_LIMITED",
-                run_id,
-            )
-            return AdapterRunStatus(
-                status=LLCRunStatus.RATE_LIMITED,
-                error="provider rate-limited (detected in CLI output)",
-            )
+        if not (is_rate_limit_output(tail) or is_rate_limit_output(event_text) or is_rate_limit_output(stderr_tail)):
+            return None
+        logger.warning(
+            "ClaudeCodeAdapter: rate-limit markers in output/stderr for run %s — signalling RATE_LIMITED",
+            run_id,
+        )
+        return AdapterRunStatus(
+            status=LLCRunStatus.RATE_LIMITED,
+            error="provider rate-limited (detected in CLI output)",
+        )
 
-        # #12683: a stored session id the CLI cannot resume ("No conversation
-        # found with session ID: ...") otherwise fails EVERY subsequent
-        # heartbeat — the same bad id is replayed forever with no way out.
-        # Dropping it degrades the next run to a fresh session instead.
+    async def _maybe_clear_session(self, agent_config: dict, run_id: str, tail: str, stderr_tail: str) -> None:
+        """Drop an unresumable stored session id (#12683) and surface non-empty stderr."""
+        # Dropping it degrades the next run to a fresh session instead of replaying a bad id.
         if _is_unresumable_session_output(stderr_tail) or _is_unresumable_session_output(tail):
             agent_id_for_clear: str = agent_config.get("agent_id", "")
             logger.warning(
@@ -468,22 +472,17 @@ class ClaudeCodeAdapter(SubprocessLifecycleAdapter):
                 run_id,
             )
             await self._clear_session(agent_id_for_clear)
-
-        # Surface non-rate-limit stderr so a failed/killed run is diagnosable
-        # instead of silent (the PIPE was previously never drained).
+        # The stderr PIPE was previously never drained; keep failed runs diagnosable.
         if stderr_tail.strip():
-            logger.warning(
-                "ClaudeCodeAdapter: run %s stderr tail: %s",
-                run_id,
-                stderr_tail.strip()[-1000:],
-            )
+            logger.warning("ClaudeCodeAdapter: run %s stderr tail: %s", run_id, stderr_tail.strip()[-1000:])
 
-        # #20202: ``is_error`` marks a failed run even when ``subtype`` says
-        # "success"; reading it as COMPLETED hid every error result.
+    def _failed_result_or_base(
+        self, run_id: str, base: AdapterRunStatus, mismatch: bool, result_event: Optional[dict]
+    ) -> AdapterRunStatus:
+        """#20202: ``is_error`` marks failure even when ``subtype`` says "success"."""
         if is_failed_result_event(result_event):
             reason = TURN_LIMIT_REASON if is_turn_limit_result(result_event) else ERROR_RESULT_REASON
             return self._failed_status(run_id, reason, result_event)
-
         return self._log_mismatch_failure(run_id, base, mismatch)
 
     @staticmethod
