@@ -13,6 +13,7 @@ import pytest
 from llc.adapters.base import BILLING_API, BILLING_SUBSCRIPTION
 from llc.adapters.claude_code_adapter import ClaudeCodeAdapter, _output_path, _state_path
 from llc.adapters.claude_code_subscription_adapter import ClaudeCodeSubscriptionAdapter
+from llc.adapters.subprocess_support import IDENTITY_MISMATCH_REASON
 from llc.models.enums import LLCRunStatus
 
 
@@ -88,3 +89,47 @@ def test_init_line_longer_than_any_fixed_head_still_reads_billing(tmp_path) -> N
     event = dict(_init("none"), tools=["t" * 100] * 5000)  # ~500 KB first line
     path.write_text(json.dumps(event) + "\n" + json.dumps(_SUCCESS) + "\n", encoding="utf-8")
     assert run_billing(str(path)) == BILLING_SUBSCRIPTION
+
+
+async def _status_reused_pid(tmp_path, events: list[dict], adapter):
+    """Poll a run whose pid is alive but now belongs to another process (#21069)."""
+    run_id = "4003/session-21069"
+    output_file = _output_path(str(tmp_path), "agent-reuse", run_id)
+    with open(output_file, "w", encoding="utf-8") as fh:
+        fh.write("".join(json.dumps(e) + "\n" for e in events))
+    state = {"pid": 4003, "session_id": "s", "agent_id": "agent-reuse", "output_file": output_file}
+    state.update(started_at=time.time(), timeout_seconds=3600, create_time=100.0)
+    with open(_state_path(str(tmp_path), run_id), "w", encoding="utf-8") as fh:
+        json.dump(state, fh)
+    cfg = {"agent_id": "agent-reuse", "adapter_config": {"output_dir": str(tmp_path)}}
+    with (
+        patch("llc.adapters.subprocess_support._start_stamp", return_value=200.0),
+        patch("llc.adapters.claude_code_adapter.get_async_redis_client", new_callable=AsyncMock, return_value=None),
+    ):
+        return await adapter.status(cfg, run_id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("adapter_cls", [ClaudeCodeAdapter, ClaudeCodeSubscriptionAdapter])
+async def test_reused_pid_without_result_is_failed_and_bills_nothing(tmp_path, adapter_cls) -> None:
+    """#21069: identity mismatch + no result event -> FAILED, fixed reason, no usage to ingest."""
+    result = await _status_reused_pid(tmp_path, [_init("none")], adapter_cls())
+    assert result.status == LLCRunStatus.FAILED
+    assert result.error == IDENTITY_MISMATCH_REASON
+    assert (result.tokens_in, result.tokens_out) == (None, None)
+
+
+@pytest.mark.asyncio
+async def test_reused_pid_with_result_keeps_the_normal_parse(tmp_path) -> None:
+    """#21069: the process finished and only its pid was reused -> COMPLETED with its usage."""
+    result = await _status_reused_pid(tmp_path, [_init("none"), _SUCCESS], ClaudeCodeAdapter())
+    assert result.status == LLCRunStatus.COMPLETED
+    assert (result.tokens_in, result.tokens_out) == (100, 5)
+
+
+@pytest.mark.asyncio
+async def test_reused_pid_with_error_result_is_failed_by_the_normal_parse(tmp_path) -> None:
+    """#21069: a recorded failing result still takes today's parse (its own reason, not the mismatch one)."""
+    result = await _status_reused_pid(tmp_path, [_init("none"), _TURN_LIMIT], ClaudeCodeAdapter())
+    assert result.status == LLCRunStatus.FAILED
+    assert result.error != IDENTITY_MISMATCH_REASON
