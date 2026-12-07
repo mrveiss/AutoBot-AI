@@ -70,7 +70,14 @@ def test_every_committed_output_is_what_the_generator_emits():
 
 def test_the_gate_control_a_changed_python_value_changes_the_output(tmp_path):
     """Control: the same render over a copy whose Python value changed differs from the committed file."""
-    sources = (_GEN.SSOT_CONFIG, _GEN.TOOL_CATALOGUE, _GEN.CATEGORY_DEFAULTS_SRC, _GEN.SSOT_SSH, _GEN.DASHBOARD_SCHEMA)
+    sources = (
+        _GEN.SSOT_CONFIG,
+        _GEN.TOOL_CATALOGUE,
+        _GEN.CATEGORY_DEFAULTS_SRC,
+        _GEN.SSOT_SSH,
+        _GEN.DASHBOARD_SCHEMA,
+        _GEN.LLC_BUDGET,
+    )
     for rel in sources:
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(_ROOT / rel, tmp_path / rel)

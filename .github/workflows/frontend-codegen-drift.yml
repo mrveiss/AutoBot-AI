@@ -44,6 +44,7 @@ on:
       - 'autobot_shared/tool_catalogue.py'
       - 'autobot_shared/ssot_ssh.py'
       - 'autobot-backend/api/schemas_users_dashboard_layouts.py'
+      - 'autobot-backend/llc/models/budget.py'
       - 'requirements-ci/framework.txt'
       - 'constraints/shared.txt'  # #21471: CI-plane versions live here
 

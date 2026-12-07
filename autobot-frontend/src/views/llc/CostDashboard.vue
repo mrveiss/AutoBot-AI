@@ -301,6 +301,7 @@ import { useI18n } from 'vue-i18n'
 import type { components } from '@/types/generated/api'
 import { isPendingApproval } from '@/utils/pendingApproval'
 import { limitPatchBody, limitHintKey, tokenLimitInvalid, tokenLimitPct, TOKEN_LIMIT_MIN } from './budgetLimitRequest'
+import { defaultBudgetForm } from './budgetLimitRequest'
 
 const logger = createLogger('CostDashboard')
 const api = useApiClient()
@@ -381,12 +382,7 @@ const settingsModal = reactive({
   notice: '',
 })
 
-const settingsForm = reactive({
-  budget_mode: 'dollars' as 'dollars' | 'tokens',
-  budget_limit: 0,
-  token_limit: null as number | null | '',
-  alert_threshold_pct: 80,
-})
+const settingsForm = reactive(defaultBudgetForm())
 
 function budgetPct(b: BudgetEntry): number {
   if (b.budget_mode === 'tokens' && b.token_limit !== null) return tokenLimitPct(b.tokens_spent, b.token_limit)

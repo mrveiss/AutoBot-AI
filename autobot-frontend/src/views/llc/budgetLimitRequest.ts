@@ -3,6 +3,11 @@
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 
+import { DEFAULT_BUDGET_ALERT_THRESHOLD } from '@/types/_generated/ssotConstants'
+
+/** The alert threshold a new budget form starts at, in percent: the generated backend default (0-1) x 100 (#22824). */
+export const DEFAULT_ALERT_THRESHOLD_PCT = Math.round(DEFAULT_BUDGET_ALERT_THRESHOLD * 100)
+
 /** The least a token limit may be on a write. Mirrors `TOKEN_LIMIT_MIN` (autobot-backend/llc/models/budget.py, #20930). */
 export const TOKEN_LIMIT_MIN = 1
 
@@ -13,6 +18,12 @@ export interface BudgetLimitForm {
   /** null (or an emptied field) is dropped by the backend (the stored limit is unchanged, not removed); a typed value must be >= TOKEN_LIMIT_MIN. */
   token_limit: number | null | ''
   alert_threshold_pct: number
+}
+
+/** The budget settings form before a budget is opened: dollars mode, no limits, the shared alert default. */
+export function defaultBudgetForm(): BudgetLimitForm {
+  const alert_threshold_pct = DEFAULT_ALERT_THRESHOLD_PCT
+  return { budget_mode: 'dollars', budget_limit: 0, token_limit: null, alert_threshold_pct }
 }
 
 /** The PATCH /budget/{agent}/limit body: the mode, the one limit that mode uses, and the alert threshold. */

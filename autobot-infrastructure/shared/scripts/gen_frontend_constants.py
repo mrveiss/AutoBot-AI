@@ -35,6 +35,7 @@ SSOT_CONFIG = "autobot_shared/ssot_config.py"
 CATEGORY_DEFAULTS_SRC = "autobot_shared/category_defaults.py"
 TOOL_CATALOGUE = "autobot_shared/tool_catalogue.py"
 SSOT_SSH = "autobot_shared/ssot_ssh.py"
+LLC_BUDGET = "autobot-backend/llc/models/budget.py"
 DASHBOARD_SCHEMA = "autobot-backend/api/schemas_users_dashboard_layouts.py"
 
 # The ports a frontend reads; the rest of PortConfig is backend-only (ssot-parity.spec.ts lists why).
@@ -195,11 +196,18 @@ def emit_ssh_port(root: Path) -> str:
     return f"{doc}\nexport const DEFAULT_SSH_PORT = {port}\n"
 
 
-def _module_assign(tree: ast.Module, name: str) -> ast.expr:
+def emit_budget_alert_threshold(root: Path) -> str:
+    node = _module_assign(_parse(root, LLC_BUDGET), "DEFAULT_BUDGET_ALERT_THRESHOLD", LLC_BUDGET)
+    value = _literal(node, "DEFAULT_BUDGET_ALERT_THRESHOLD")
+    doc = f"/** Generated from `{LLC_BUDGET}::DEFAULT_BUDGET_ALERT_THRESHOLD`: the ratio (0-1) new budgets warn at. */"
+    return f"{doc}\nexport const DEFAULT_BUDGET_ALERT_THRESHOLD = {value}\n"
+
+
+def _module_assign(tree: ast.Module, name: str, rel: str = SSOT_SSH) -> ast.expr:
     for node in tree.body:
         if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == name:
             return node.value
-    raise SystemExit(f"{SSOT_SSH}::{name} not found")
+    raise SystemExit(f"{rel}::{name} not found")
 
 
 Emitter = Callable[[Path], str]
@@ -214,7 +222,13 @@ class Output(NamedTuple):
 OUTPUTS: Tuple[Output, ...] = (
     Output(
         "autobot-frontend/src/types/_generated/ssotConstants.ts",
-        (emit_ports, emit_permission_vocabularies, emit_category_defaults, emit_dashboard_limits),
+        (
+            emit_ports,
+            emit_permission_vocabularies,
+            emit_category_defaults,
+            emit_dashboard_limits,
+            emit_budget_alert_threshold,
+        ),
     ),
     Output("autobot-slm-frontend/src/types/_generated/ssotConstants.ts", (emit_slm_ports, emit_approval_categories)),
     Output("libs/autobot-ui/src/utils/sshPort.ts", (emit_ssh_port,)),
