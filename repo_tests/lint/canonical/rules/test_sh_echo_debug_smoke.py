@@ -4,8 +4,6 @@
 
 from pathlib import Path
 
-import pytest
-
 from tools.lint.canonical.infra_rules import sh_echo_debug_smoke
 
 FIXTURES = Path(__file__).parent.parent / "fixtures" / "sh_echo_debug_smoke"
