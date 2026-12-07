@@ -357,7 +357,7 @@ async def test_a_heal_never_overwrites_a_newer_concurrent_save(fake):
     assert fake.data[store.ANALYSIS_LATEST_KEY]["v.py"] == "v_racing"
 
 
-async def test_history_reads_the_page_with_one_mget_and_one_client_acquisition(fake):
+async def test_history_reads_summaries_with_one_client_and_no_payload_mget(fake):
     for i in range(3):
         await _asave(f"h{i}")
     fake.mget_calls = 0
