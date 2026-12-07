@@ -178,3 +178,14 @@ def test_a_bad_retry_variable_falls_back_to_the_shell_default(monkeypatch: pytes
         run_gh(["issue", "view", "1"], runner=fake, sleep=pauses.append)
     assert len(fake.calls) == gh_retry.DEFAULT_ATTEMPTS == 5
     assert pauses[0] == gh_retry.DEFAULT_BACKOFF_SECONDS == 5.0
+
+
+@pytest.mark.parametrize("backoff", ["inf", "nan", "-3"])
+def test_a_non_finite_or_negative_backoff_falls_back_to_the_shell_default(
+    monkeypatch: pytest.MonkeyPatch, backoff: str
+) -> None:
+    """`inf` would hang the wait between attempts; `nan` and a negative wait are not waits either."""
+    monkeypatch.setenv("GH_RETRY_BACKOFF_SECONDS", backoff)
+    fake, pauses = _Gh(_TRANSIENT, None), []
+    run_gh(["issue", "view", "1"], runner=fake, sleep=pauses.append)
+    assert pauses == [gh_retry.DEFAULT_BACKOFF_SECONDS]

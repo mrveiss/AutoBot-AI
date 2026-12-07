@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import functools
 import logging
+import math
 import os
 import re
 import subprocess
@@ -60,10 +61,13 @@ def _env_number(name: str, default: float, kind: Callable[[str], float]) -> floa
     if not raw:
         return default
     try:
-        return kind(raw)
+        value = kind(raw)
     except ValueError:
-        logger.warning("gh retry: %s=%r is not a number; using %s", name, raw, default)
+        value = math.nan
+    if not math.isfinite(value) or value < 0:  # `inf` would hang the backoff, `nan` and negatives misbehave
+        logger.warning("gh retry: %s=%r is not a usable number; using %s", name, raw, default)
         return default
+    return value
 
 
 def is_transient(output: str) -> bool:
@@ -95,7 +99,7 @@ def _reads_transient(error: subprocess.CalledProcessError) -> bool:
     """Whether *error* is transient; False when the pattern cannot be loaded, so the original failure surfaces."""
     try:
         return is_transient(f"{error.stdout or ''}\n{error.stderr or ''}")
-    except (RuntimeError, OSError) as exc:
+    except (RuntimeError, OSError, ValueError, re.error) as exc:  # missing, unreadable or corrupt retry.sh
         logger.error("gh retry: transient pattern unavailable (%r); not retrying, surfacing the gh failure", exc)
         return False
 
