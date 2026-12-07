@@ -472,8 +472,9 @@ jobs:
               echo
               echo "Refs #16324"
             } > "$BODY_FILE"
-            # GitHub refuses a second open PR for one head and base, so a repeat after a 502 cannot duplicate it.
-            retry_gh pr create --base main --head "$BRANCH" \
+            # A repeat after a 502 cannot duplicate the PR (one open PR per head and base); retry_gh_pr_create reads the
+            # resulting "already exists" as success.
+            retry_gh_pr_create "$BRANCH" --base main \
               --title "ci(duplication-guard): lower the pins main has moved under (#16324)" \
               --body-file "$BODY_FILE"
             rm -f "$BODY_FILE"

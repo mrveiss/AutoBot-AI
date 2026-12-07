@@ -22,9 +22,14 @@
 #   so `out=$(retry_transient ...)` holds only the command's stdout.
 #   Exit status: the final attempt's own exit status. Safe under `set -euo pipefail`: call it in an `if` or
 #   as the right side of an assignment, as for any command that may fail.
+#   RETRY_LANDED_FN (optional, for a command that is NOT idempotent, such as a workflow dispatch): the name of a
+#   function that returns 0 when the earlier attempt's effect is already in place. It runs after the wait and
+#   before each repeat; on 0 the repeat is skipped and retry_transient returns 0. Set it on the call
+#   (`RETRY_LANDED_FN=fn retry_transient ...`); it is not passed on to the commands the function itself runs.
 
 retry_transient() {
-  local max="$1" backoff="$2" pattern="$3" attempt=1 out err rc err_file
+  local max="$1" backoff="$2" pattern="$3" attempt=1 out err rc err_file landed_fn="${RETRY_LANDED_FN:-}"
+  local RETRY_LANDED_FN=""
   shift 3
   err_file=$(mktemp)
   while true; do
@@ -35,6 +40,11 @@ retry_transient() {
       [ -z "${err}" ] || echo "${err}" >&2
       echo "retry_transient: attempt ${attempt}/${max} of '$1' failed (exit ${rc}, transient); retrying" >&2
       sleep "$((attempt * backoff))"
+      if [ -n "${landed_fn}" ] && "${landed_fn}"; then
+        echo "retry_transient: the failed attempt had taken effect (${landed_fn}); not repeating it" >&2
+        rc=0 out="" err=""
+        break
+      fi
       attempt=$((attempt + 1))
       continue
     fi
@@ -49,7 +59,8 @@ retry_transient() {
 # GH_TRANSIENT_ERE: the ONE definition of what a transient `gh` failure looks like (#22828): a server error or
 # rate limit (HTTP 5xx / 429), a timeout, or a network, DNS or TLS failure. `gh` exits 1 for every error, so the
 # class is read off its message. No other file may carry a copy of this pattern.
-GH_TRANSIENT_ERE='HTTP (5[0-9]{2}|429)|rate limit|timed? ?out|connection (reset|refused)|EOF|TLS'
+GH_TRANSIENT_ERE='HTTP (5[0-9]{2}|429)|rate limit|timed? ?out|connection (reset|refused)|unexpected EOF|: EOF$'
+GH_TRANSIENT_ERE="${GH_TRANSIENT_ERE}|TLS handshake|tls: "
 GH_TRANSIENT_ERE="${GH_TRANSIENT_ERE}|Temporary failure|could not resolve|error connecting|no such host"
 GH_TRANSIENT_ERE="${GH_TRANSIENT_ERE}|server misbehaving|deadline exceeded"
 
@@ -61,3 +72,24 @@ GH_TRANSIENT_ERE="${GH_TRANSIENT_ERE}|server misbehaving|deadline exceeded"
 #   comment, so a 502 that arrives after the server acted would duplicate it) stays bare and carries a
 #   `# gh-no-retry: <reason>` comment. Same streams and exit status as retry_transient.
 retry_gh() { retry_transient "${GH_RETRY_ATTEMPTS:-5}" "${GH_RETRY_BACKOFF_SECONDS:-5}" "${GH_TRANSIENT_ERE}" gh "$@"; }
+
+# retry_gh_pr_create HEAD [GH_PR_CREATE_ARGS...]
+#   `gh pr create --head HEAD ...` through retry_gh, safe to repeat: when an earlier attempt created the pull
+#   request but its 502 reply was lost, the repeat fails with "a pull request for branch ... already exists",
+#   which is not transient. That failure is read as success: the existing pull request's URL is printed on stdout
+#   and the exit status is 0, so a caller's `pr merge --auto` or green job is not lost. Any other failure keeps
+#   its stderr and exit status. Same streams as `gh pr create` otherwise (the URL on stdout).
+retry_gh_pr_create() {
+  local head="$1" out url rc=0 err_file recovered=0
+  shift
+  err_file=$(mktemp)
+  out=$(retry_gh pr create --head "${head}" "$@" 2>"${err_file}") || rc=$?
+  if [ "${rc}" -ne 0 ] && grep -q 'already exists' "${err_file}" && url=$(retry_gh pr view "${head}" --json url --jq .url); then
+    echo "retry_gh_pr_create: a pull request for '${head}' already exists (an earlier attempt created it); using it" >&2
+    out="${url}" rc=0 recovered=1
+  fi
+  [ "${recovered}" -eq 1 ] || cat "${err_file}" >&2
+  rm -f "${err_file}"
+  [ -z "${out}" ] || printf '%s\n' "${out}"
+  return "${rc}"
+}

@@ -9,19 +9,24 @@ on PR #22481). `scripts/lib/retry.sh` is the ONE retry for a transient GitHub fa
 (or `retry_transient ... gh ...` when a caller needs its own attempt count) with the pattern defined once as
 `GH_TRANSIENT_ERE`. This guard fails on:
 
-* a `gh` invocation in `.github/workflows`, `.github/actions` or `scripts/ci` that is neither wrapped nor carries a
-  `# gh-no-retry: <reason>` comment (same logical command, or the line before it) with a non-empty reason. The
-  exception is for a call that is not safe to repeat, such as one that creates a comment: a 502 can arrive after
-  the server acted, and a retry would post it twice;
+* a `gh` invocation that is neither wrapped nor carries a `# gh-no-retry: <reason>` comment (same logical command,
+  or the line before it) with a non-empty reason. The exception is for a call that is not safe to repeat, such as
+  one that creates a comment: a 502 can arrive after the server acted, and a retry would post it twice. Scanned:
+  the shell inside every `run:` of a workflow or composite action (never its `name:` or `description:` prose),
+  `scripts/ci`, `scripts/lib`, and every `.sh` file a workflow or action run script invokes (derived from them);
+* a script or `run:` step that calls `retry_gh`, `retry_gh_pr_create` or `retry_transient` without sourcing
+  `scripts/lib/retry.sh` itself (a step is a fresh shell: the call would exit 127);
 * the transient pattern appearing in more than one file.
 
 Comments and string literals are not invocations (`MANUAL="Open it by hand: gh pr create ..."`), but a
-`$(...)` inside a double-quoted string is code, so `x="$(gh api ...)"` is.
+`$(...)` inside a double-quoted string is code, so `x="$(gh api ...)"` is. Python scripts that shell out to `gh`
+are not read here.
 """
 
 from __future__ import annotations
 
 import os
+import posixpath
 import re
 from pathlib import Path
 
@@ -32,9 +37,11 @@ _SCANNED_TREES = ((".github", "workflows"), (".github", "actions"), ("scripts", 
 _SUFFIXES = {(".github", "workflows"): {".yml", ".yaml"}, (".github", "actions"): {".yml", ".yaml", ".sh"}}
 _CI_SCRIPT_SUFFIXES = {".sh"}
 _RETRY_LIB = "scripts/lib/retry.sh"
-#: Scripts outside the scanned trees that a workflow runs (`branch-cleanup.yml` runs cleanup-worktrees.sh). The other
-#: `scripts/*.sh` are developer-run tools no workflow executes, so they are not scanned.
-_CI_RUN_SCRIPTS = (("scripts", "cleanup-worktrees.sh"),)
+#: Scripts a workflow or action runs outside the scanned trees are DERIVED from the `.sh` paths in their `run:`
+#: steps (`_invoked_scripts`), so the list cannot go stale. A bare name (`cd scripts && ./lint-conventions.sh`) is
+#: looked up by file name in these trees.
+_SCRIPT_INDEX_TREES = ("scripts", "pipeline-scripts", "docker", ".claude", ".github", "tools")
+_SH_TOKEN = re.compile(r"[\w./$-]*[\w-]\.sh\b")
 #: Wrapped `gh` calls counted by reading each file: branch-guards.sh has 3, cleanup-worktrees.sh has 4.
 _BRANCH_PRUNING_WRAPPED = {"scripts/lib/branch-guards.sh": 3, "scripts/cleanup-worktrees.sh": 4}
 #: Two alternatives of the pattern that exist together nowhere but in the one definition. Built from pieces so this
@@ -44,9 +51,16 @@ _PATTERN_SEARCH_TREES = (".github", "scripts", "pipeline-scripts", "docker", "re
 _PATTERN_SEARCH_SUFFIXES = {".sh", ".yml", ".yaml", ".py", ".md", ".ere"}
 
 #: `gh` as a command word with a subcommand: not `retry_gh`, `$GH`, `./gh`, `command -v gh &>/dev/null`.
-_GH_CALL = re.compile(r"(?<![\w./$-])gh[ \t]+[a-z]")
+#: A flag may come first (`gh -R x pr view`, `gh --repo x api ...`).
+_GH_CALL = re.compile(r"(?<![\w./$-])gh[ \t]+[a-z-]")
 _NO_RETRY = re.compile(r"#\s*gh-no-retry:\s*\S")
-_RETRY_GH_CALL = re.compile(r"\bretry_gh[ \t]+[a-z]")
+_RETRY_GH_CALL = re.compile(r"\bretry_gh(?:[ \t]+[a-z-]|_pr_create[ \t]+\S)")
+#: A call of the retry helpers, and the line that makes them exist in the shell that calls them.
+_USES_RETRY = re.compile(r"(?<![\w./$-])retry_(?:gh_pr_create|gh|transient)\b")
+_SOURCES_RETRY = re.compile(r"^[ \t]*(?:source|\.)[ \t]+.*(?:retry|branch-guards)\.sh", re.M)
+_RUN_KEY = re.compile(r"^(\s*(?:-\s+)?)run:[ \t]*(.*)$")
+_BLOCK_SCALAR = re.compile(r"^[|>][+-]?\d*[ \t]*(?:#.*)?$")
+_YAML_SUFFIXES = {".yml", ".yaml"}
 
 
 def _mask(line: str) -> str:
@@ -82,7 +96,7 @@ def _mask(line: str) -> str:
                 out.append(line[i : i + 2])
                 i += 2
                 continue
-            if ch == "'":
+            if ch == "'" and "'" in line[i + 1 :]:
                 stack.append(["sq", 0])
             elif ch == '"':
                 stack.append(["dq", 0])
@@ -99,6 +113,11 @@ def _mask(line: str) -> str:
             out.append(ch)
         i += 1
     return "".join(out)
+
+
+def _joined(lines: list[str]) -> str:
+    """The masked *lines* of one command as a single line, each continuation backslash dropped."""
+    return " ".join(_mask(line).rstrip().removesuffix("\\") for line in lines)
 
 
 def _logical_commands(lines: list[str]) -> list[tuple[int, int]]:
@@ -119,7 +138,7 @@ def bare_gh_calls(text: str) -> tuple[list[tuple[int, str]], int]:
     bare: list[tuple[int, str]] = []
     covered = 0
     for first, last in _logical_commands(lines):
-        joined = " ".join(_mask(line) for line in lines[first : last + 1])
+        joined = _joined(lines[first : last + 1])
         covered += len(_RETRY_GH_CALL.findall(joined))
         for call in _GH_CALL.finditer(joined):
             command = re.split(r"[;|&(]", joined[: call.start()])[-1]
@@ -131,31 +150,125 @@ def bare_gh_calls(text: str) -> tuple[list[tuple[int, str]], int]:
     return bare, covered
 
 
+def run_blocks(text: str) -> list[tuple[int, list[str]]]:
+    """(index of first line, lines) of each `run:` script in a workflow or action file; no other YAML is shell.
+
+    A block scalar (`run: |`, `run: >-`) is every following line indented deeper than the key; an inline
+    `run: cmd` is its one line, with the key and any surrounding quotes dropped."""
+    lines = text.splitlines()
+    blocks: list[tuple[int, list[str]]] = []
+    i = 0
+    while i < len(lines):
+        match = _RUN_KEY.match(lines[i])
+        i += 1
+        if not match:
+            continue
+        key_col, rest = len(match.group(1)), match.group(2)
+        if not _BLOCK_SCALAR.match(rest):
+            quoted = len(rest) > 1 and rest[0] in "'\"" and rest[-1] == rest[0]
+            blocks.append((i - 1, [rest[1:-1] if quoted else rest]))
+            continue
+        start = i
+        while i < len(lines) and (not lines[i].strip() or len(lines[i]) - len(lines[i].lstrip()) > key_col):
+            i += 1
+        blocks.append((start, lines[start:i]))
+    return blocks
+
+
+def run_script_lines(text: str) -> list[str]:
+    """*text* with every line outside a `run:` script blanked, so line numbers still point into the file."""
+    out = [""] * len(text.splitlines())
+    for start, lines in run_blocks(text):
+        out[start : start + len(lines)] = lines
+    return out
+
+
+def unsourced_retry_uses(text: str, yaml: bool) -> list[int]:
+    """Line numbers of the first retry call in each script unit that never sources retry.sh (exit 127 at run time).
+
+    A unit is a whole `.sh` file, or one `run:` step of a workflow or action (each step is a fresh shell)."""
+    units = run_blocks(text) if yaml else [(0, text.splitlines())]
+    found = []
+    for start, lines in units:
+        hits = [n for n, line in enumerate(lines) if _USES_RETRY.search(_mask(line))]
+        if hits and not _SOURCES_RETRY.search("\n".join(lines)):
+            found.append(start + hits[0] + 1)
+    return found
+
+
+def _script_view(path: Path, text: str) -> str:
+    """The shell of a CI file: the `run:` scripts of a workflow or action file, the whole of a `.sh` file."""
+    return "\n".join(run_script_lines(text)) if path.suffix in _YAML_SUFFIXES else text
+
+
+def _yaml_files() -> list[Path]:
+    """Every workflow and composite-action YAML file."""
+    found: list[Path] = []
+    for tree in (_ROOT / ".github" / "workflows", _ROOT / ".github" / "actions"):
+        for folder, _dirs, names in os.walk(tree):
+            found += [Path(folder) / name for name in names if Path(name).suffix in _YAML_SUFFIXES]
+    return found
+
+
+def _script_index() -> dict[str, list[Path]]:
+    """Every `.sh` file under `_SCRIPT_INDEX_TREES`, by file name."""
+    index: dict[str, list[Path]] = {}
+    for tree in _SCRIPT_INDEX_TREES:
+        for folder, dirs, names in os.walk(_ROOT / tree):
+            dirs[:] = [d for d in dirs if d != "node_modules"]
+            for name in names:
+                if name.endswith(".sh"):
+                    index.setdefault(name, []).append(Path(folder) / name)
+    return index
+
+
+def _invoked_scripts() -> set[Path]:
+    """The `.sh` files named in a workflow or action `run:` step (comment lines aside), resolved to repo files.
+
+    `$GITHUB_WORKSPACE/`, `./` and `../` prefixes are stripped; a path that is no repo file falls back to every
+    indexed script of that file name."""
+    index: dict[str, list[Path]] = _script_index()
+    found: set[Path] = set()
+    for yaml_path in _yaml_files():
+        for line in run_script_lines(yaml_path.read_text(encoding="utf-8")):
+            if line.lstrip().startswith("#"):
+                continue
+            for token in _SH_TOKEN.findall(line):
+                rel = re.sub(r"^(?:\.{1,2}/|/)+", "", posixpath.normpath(re.sub(r"^\$\w+/", "", token)))
+                if (_ROOT / rel).is_file():
+                    found.add(_ROOT / rel)
+                else:
+                    found.update(index.get(posixpath.basename(rel), []))
+    return found
+
+
 def _ci_files() -> list[Path]:
     """Every workflow, composite-action and CI-script file the guard reads."""
-    found: list[Path] = []
+    found: set[Path] = set(_yaml_files()) | _invoked_scripts()
     for tree in _SCANNED_TREES:
         suffixes = _SUFFIXES.get(tree, _CI_SCRIPT_SUFFIXES)
         for folder, _dirs, names in os.walk(_ROOT.joinpath(*tree)):
-            found += [Path(folder) / name for name in names if Path(name).suffix in suffixes]
-    found += [_ROOT.joinpath(*parts) for parts in _CI_RUN_SCRIPTS]
+            found.update(Path(folder) / name for name in names if Path(name).suffix in suffixes)
     # retry.sh DEFINES retry_gh and so contains the one `gh "$@"`; it is the wrapper, not a caller.
     return sorted(path for path in found if path.relative_to(_ROOT).as_posix() != _RETRY_LIB)
 
 
-def _scan_repo() -> tuple[list[str], int]:
-    """(violations as `path:line: text`, count of wrapped or excused invocations) over the CI files."""
+def _scan_repo() -> tuple[list[str], int, list[str]]:
+    """(bare-call violations as `path:line: text`, count of wrapped or excused calls, unsourced retry uses)."""
     violations: list[str] = []
+    unsourced: list[str] = []
     covered = 0
     for path in _ci_files():
-        bare, ok = bare_gh_calls(path.read_text(encoding="utf-8"))
+        text, name = path.read_text(encoding="utf-8"), path.relative_to(_ROOT).as_posix()
+        bare, ok = bare_gh_calls(_script_view(path, text))
         covered += ok
-        violations += [f"{path.relative_to(_ROOT).as_posix()}:{number}: {text}" for number, text in bare]
-    return violations, covered
+        violations += [f"{name}:{number}: {line}" for number, line in bare]
+        unsourced += [f"{name}:{n}" for n in unsourced_retry_uses(text, path.suffix in _YAML_SUFFIXES)]
+    return violations, covered, unsourced
 
 
 def test_every_gh_call_in_ci_goes_through_retry_gh_or_says_why_not() -> None:
-    violations, covered = _scan_repo()
+    violations, covered, _unsourced = _scan_repo()
     assert not violations, (
         "a bare `gh` call fails the job on one GitHub 502 (#22828). Use `retry_gh <subcommand> ...` after "
         'source "$GITHUB_WORKSPACE/scripts/lib/retry.sh" (the job must check out scripts/lib), or, for a call '
@@ -165,9 +278,18 @@ def test_every_gh_call_in_ci_goes_through_retry_gh_or_says_why_not() -> None:
     assert covered >= 20, f"only {covered} wrapped gh calls seen: the scan looks at nothing (instrument check)"
 
 
+def test_every_script_that_calls_a_retry_helper_sources_retry_sh() -> None:
+    """Each `run:` step is a fresh shell: a `retry_gh` without `source .../retry.sh` in the same step exits 127."""
+    _violations, _covered, unsourced = _scan_repo()
+    message = "calls a retry helper without sourcing scripts/lib/retry.sh in the same script or step:\n"
+    assert not unsourced, message + "\n".join(unsourced)
+
+
 def test_the_scan_reads_the_trees_it_claims_to() -> None:
     names = {path.relative_to(_ROOT).as_posix() for path in _ci_files()}
     assert len(names) >= 40, f"only {len(names)} CI files scanned"
+    assert "pipeline-scripts/check_codeql_alert_ceiling.sh" in names, "derived from _gate-code-quality.yml"
+    assert "pipeline-scripts/pr-queue-open-list.sh" in names, "derived from pr-queue-gate.yml"
     assert ".github/workflows/ci.yml" in names
     assert ".github/actions/pr-context/pr_context.sh" in names
     assert "scripts/ci/dispatch_satellites.sh" in names
@@ -256,3 +378,60 @@ def test_self_test_an_exception_without_a_reason_is_flagged() -> None:
 
 def test_self_test_messages_comments_and_other_words_are_not_invocations() -> None:
     assert bare_gh_calls(_PLANTED_MESSAGES) == ([], 0)
+
+
+_PLANTED_FLAG_FIRST = "  gh -R x/y pr view 1\n  gh --repo x/y api repos/x/y\n"
+_PLANTED_SPLIT_AFTER_GH = "  gh \\\n    pr list\n"
+_PLANTED_WRAPPED_SPLIT = "  retry_gh \\\n    pr list\n"
+_PLANTED_APOSTROPHE = "  echo it's; gh api repos/x/y\n"
+_PLANTED_WRAPPED_PR_CREATE = '  retry_gh_pr_create "$BRANCH" --base main\n'
+_PLANTED_YAML = (
+    "steps:\n"
+    "  - name: Every gh call goes through retry_gh\n"
+    "    description: gh pr list is prose here\n"
+    "    run: |\n"
+    "      gh pr list\n"
+    "  - name: gh api inline\n"
+    "    run: gh pr view 1\n"
+    "    env:\n"
+    "      X: gh pr list\n"
+    "  - run: 'gh api repos/x/y'\n"
+)
+_PLANTED_YAML_STEPS = (
+    "steps:\n"
+    "  - run: |\n"
+    '      source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"\n'
+    "      retry_gh pr list\n"
+    "  - run: |\n"
+    "      retry_gh pr view 1\n"
+    "  - run: |\n"
+    "      # retry_gh is only named in a comment\n"
+    '      echo "retry_gh"\n'
+)
+
+
+def test_self_test_a_flag_before_the_subcommand_is_flagged() -> None:
+    assert [n for n, _t in bare_gh_calls(_PLANTED_FLAG_FIRST)[0]] == [1, 2]
+
+
+def test_self_test_a_subcommand_on_the_next_line_is_flagged_or_wrapped() -> None:
+    assert [n for n, _t in bare_gh_calls(_PLANTED_SPLIT_AFTER_GH)[0]] == [1]
+    assert bare_gh_calls(_PLANTED_WRAPPED_SPLIT) == ([], 1)
+    assert bare_gh_calls(_PLANTED_WRAPPED_PR_CREATE) == ([], 1)
+
+
+def test_self_test_a_lone_apostrophe_does_not_hide_the_rest_of_the_line() -> None:
+    assert len(bare_gh_calls(_PLANTED_APOSTROPHE)[0]) == 1
+
+
+def test_self_test_only_run_scripts_of_a_yaml_file_are_shell() -> None:
+    shell = "\n".join(run_script_lines(_PLANTED_YAML))
+    # `name:`, `description:` and `env:` prose (lines 2, 3, 6, 9) is not shell; the three `run:` forms are.
+    assert [n for n, _t in bare_gh_calls(shell)[0]] == [5, 7, 10]
+
+
+def test_self_test_a_retry_call_without_a_source_in_its_own_step_is_flagged() -> None:
+    assert unsourced_retry_uses(_PLANTED_YAML_STEPS, yaml=True) == [6]
+    assert unsourced_retry_uses(_PLANTED_YAML_STEPS.split("  - run: |\n      retry_gh pr view 1")[0], yaml=True) == []
+    assert unsourced_retry_uses("retry_gh pr list\n", yaml=False) == [1]
+    assert unsourced_retry_uses('source "$(dirname "$0")/../lib/retry.sh"\nretry_gh pr list\n', yaml=False) == []

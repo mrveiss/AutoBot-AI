@@ -104,7 +104,9 @@ _TRANSIENT_SAMPLES = (
     "connection reset by peer",
     "connection refused",
     "unexpected EOF",
+    'Get "https://api.github.com/repos/x/y": EOF',
     "TLS handshake timeout",
+    "remote error: tls: internal error",
     "Temporary failure in name resolution",
     "could not resolve host: api.github.com",
     "error connecting to api.github.com",
@@ -119,7 +121,8 @@ def test_issue_22803_cancel_run_retries_gh_connectivity_errors_as_transient() ->
     assert ere
     for text in _TRANSIENT_SAMPLES:
         assert re.search(ere, text), text
-    for text in ("HTTP 404: Not Found", "HTTP 403"):
+    # A bare EOF or TLS in a title or body (gh prints stdout too) is not a network failure.
+    for text in ("HTTP 404: Not Found", "HTTP 403", "fix(ci): EOF and TLS handling in the heredoc"):
         assert not re.search(ere, text), text
 
 

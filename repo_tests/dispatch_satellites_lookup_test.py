@@ -72,8 +72,11 @@ def test_the_lookup_is_bounded_by_the_page_cap(tmp_path) -> None:
     assert sum(1 for c in calls if c.startswith("api")) == 3, calls
 
 
-def _dispatch(tmp_path, answers: list[str], attempts: str = "3") -> tuple[int, int]:
+def _dispatch(tmp_path, answers: list[str], attempts: str = "3", landed: bool = False) -> tuple[int, int]:
     """Run the script with a `gh` whose n-th `workflow run` answers answers[n] ("ok" or an error text).
+
+    With *landed*, the run listing shows the satellite's run once a dispatch call has been made (a dispatch that
+    GitHub accepted although its reply was lost).
 
     Returns (exit code, number of dispatch calls)."""
     bin_dir = tmp_path / "bin"
@@ -82,7 +85,12 @@ def _dispatch(tmp_path, answers: list[str], attempts: str = "3") -> tuple[int, i
     (bin_dir / "gh").write_text(
         f"""#!/bin/bash
 case "$1" in
-  api) echo '{{"workflow_runs": []}}' | jq -r "$4" ;;
+  api)
+    if [ "{int(landed)}" = 1 ] && [ -s {tmp_path}/dispatches ]; then
+      printf '.github/workflows/test-durations.yml\\n1\\n'
+    else
+      echo '{{"workflow_runs": []}}' | jq -r "$4"
+    fi ;;
   workflow)
     echo x >> {tmp_path}/dispatches
     n=$(wc -l < {tmp_path}/dispatches)
@@ -114,3 +122,7 @@ def test_22803_a_4xx_dispatch_fails_at_once_without_a_retry(tmp_path) -> None:
 
 def test_22803_a_persistent_5xx_fails_after_the_attempt_bound(tmp_path) -> None:
     assert _dispatch(tmp_path, [_HTTP_500], attempts="3") == (1, 3)
+
+
+def test_22828_a_dispatch_that_timed_out_after_it_took_effect_is_not_sent_twice(tmp_path) -> None:
+    assert _dispatch(tmp_path, ["Post https://api.github.com/x: i/o timeout", "ok"], landed=True) == (0, 1)

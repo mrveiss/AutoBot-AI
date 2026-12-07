@@ -171,8 +171,9 @@ jobs:
           LABEL_ARGS=()
           IFS=',' read -r -a LABELS <<< "$PR_LABELS"
           for label in "${LABELS[@]}"; do LABEL_ARGS+=(--label "$label"); done
-          # GitHub refuses a second open PR for one head and base, so a repeat after a 502 cannot duplicate it.
-          retry_gh pr create --base main --head "$BRANCH" \
+          # A repeat after a 502 cannot duplicate the PR (one open PR per head and base); retry_gh_pr_create reads the
+          # resulting "already exists" as success.
+          retry_gh_pr_create "$BRANCH" --base main \
             --milestone "$PR_MILESTONE" "${LABEL_ARGS[@]}" \
             --title "ci(guards): lower the file-size ceilings main has moved under (#22748)" \
             --body-file "$BODY_FILE"

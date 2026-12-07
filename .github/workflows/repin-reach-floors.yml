@@ -150,8 +150,9 @@ jobs:
             echo
             echo "Refs #22110"
           } > "$BODY_FILE"
-          # GitHub refuses a second open PR for one head and base, so a repeat after a 502 cannot duplicate it.
-          retry_gh pr create --base main --head "$BRANCH" \
+          # A repeat after a 502 cannot duplicate the PR (one open PR per head and base); retry_gh_pr_create reads the
+          # resulting "already exists" as success.
+          retry_gh_pr_create "$BRANCH" --base main \
             --milestone "$PR_MILESTONE" --label "$PR_PHASE_LABEL" \
             --title "ci(guards): re-pin the reach floors main has outgrown (#22110)" \
             --body-file "$BODY_FILE"

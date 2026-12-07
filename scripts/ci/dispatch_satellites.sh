@@ -11,7 +11,8 @@
 # A dispatch answered with a transient error (GH_TRANSIENT_ERE, e.g. "could not create workflow dispatch event: HTTP 500")
 # is retried up to DISPATCH_MAX_ATTEMPTS times, waiting DISPATCH_RETRY_BACKOFF_SECONDS * attempt between tries
 # (the shared scripts/lib/retry.sh); a 4xx or any other failure fails at once (#22803). `gh` exits 1 for every
-# error, so the class is read off its message.
+# error, so the class is read off its message. A dispatch is not idempotent (a timeout can follow an accepted
+# dispatch), so before each repeat the run listing is read again and a satellite that now has a run is not resent.
 #
 # Env: GH_TOKEN, GITHUB_REPOSITORY, GITHUB_REF_NAME, SATELLITES (json array), PR_NUMBER, HEAD_SHA, BASE_SHA,
 #      BASE_REF, HEAD_REF. GITHUB_STEP_SUMMARY is optional.
@@ -75,9 +76,20 @@ already_dispatched() {
 DISPATCH_MAX_ATTEMPTS="${DISPATCH_MAX_ATTEMPTS:-3}"
 DISPATCH_RETRY_BACKOFF_SECONDS="${DISPATCH_RETRY_BACKOFF_SECONDS:-5}"
 
-# One dispatch of satellite $1; retries only a transient answer (GH_TRANSIENT_ERE, #22828), every other failure returns at once.
+# True when the satellite being dispatched (DISPATCH_KEY) already has a run for this head. A dispatch is NOT
+# idempotent: a timeout can arrive after GitHub accepted it, and a repeat would dispatch the satellite twice.
+dispatch_landed() {
+  local existing
+  existing=$(already_dispatched)
+  grep -qx ".github/workflows/${DISPATCH_KEY}.yml" <<<"${existing}"
+}
+
+# One dispatch of satellite $1; retries only a transient answer (GH_TRANSIENT_ERE, #22828), every other failure
+# returns at once, and before each repeat the run lookup is read again (dispatch_landed): a dispatch that took
+# effect is not sent twice.
 dispatch_one() {
-  retry_transient "${DISPATCH_MAX_ATTEMPTS}" "${DISPATCH_RETRY_BACKOFF_SECONDS}" "${GH_TRANSIENT_ERE}" \
+  DISPATCH_KEY="$1"
+  RETRY_LANDED_FN=dispatch_landed retry_transient "${DISPATCH_MAX_ATTEMPTS}" "${DISPATCH_RETRY_BACKOFF_SECONDS}" "${GH_TRANSIENT_ERE}" \
     gh workflow run "$1.yml" --repo "${GITHUB_REPOSITORY}" --ref "${GITHUB_REF_NAME}" \
     -f pr_number="${PR_NUMBER}" -f head_sha="${HEAD_SHA}" -f base_sha="${BASE_SHA}"
 }
