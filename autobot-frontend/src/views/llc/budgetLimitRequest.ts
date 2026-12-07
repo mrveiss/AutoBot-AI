@@ -5,17 +5,26 @@
 
 import { DEFAULT_BUDGET_ALERT_THRESHOLD } from '@/types/_generated/ssotConstants'
 
-/** The alert threshold a new budget form starts at, in percent: the generated backend default (0-1) x 100 (#22824). */
+/**
+ * The alert threshold a new budget form starts at, in percent:
+ * the generated backend default (0-1) x 100 (#22824).
+ */
 export const DEFAULT_ALERT_THRESHOLD_PCT = Math.round(DEFAULT_BUDGET_ALERT_THRESHOLD * 100)
 
-/** The least a token limit may be on a write. Mirrors `TOKEN_LIMIT_MIN` (autobot-backend/llc/models/budget.py, #20930). */
+/**
+ * The least a token limit may be on a write.
+ * Mirrors `TOKEN_LIMIT_MIN` (autobot-backend/llc/models/budget.py, #20930).
+ */
 export const TOKEN_LIMIT_MIN = 1
 
 /** The cost dashboard's budget settings form, as far as the limit request is concerned. */
 export interface BudgetLimitForm {
   budget_mode: 'dollars' | 'tokens'
   budget_limit: number
-  /** null (or an emptied field) is dropped by the backend (the stored limit is unchanged, not removed); a typed value must be >= TOKEN_LIMIT_MIN. */
+  /**
+   * null (or an emptied field) is dropped by the backend (the stored limit is
+   * unchanged, not removed); a typed value must be >= TOKEN_LIMIT_MIN.
+   */
   token_limit: number | null | ''
   alert_threshold_pct: number
 }

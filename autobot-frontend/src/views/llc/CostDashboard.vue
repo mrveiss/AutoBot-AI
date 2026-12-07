@@ -300,8 +300,8 @@ import { BaseModal } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 import type { components } from '@/types/generated/api'
 import { isPendingApproval } from '@/utils/pendingApproval'
-import { limitPatchBody, limitHintKey, tokenLimitInvalid, tokenLimitPct, TOKEN_LIMIT_MIN } from './budgetLimitRequest'
-import { defaultBudgetForm } from './budgetLimitRequest'
+import { limitPatchBody, limitHintKey, tokenLimitInvalid, tokenLimitPct,
+  TOKEN_LIMIT_MIN, defaultBudgetForm } from './budgetLimitRequest'
 
 const logger = createLogger('CostDashboard')
 const api = useApiClient()
