@@ -39,7 +39,9 @@ def _is_live_child(pid: int) -> bool:
     """True if ``pid`` is a live descendant of this process (psutil; no reaping)."""
     if pid <= 1:
         return False
-    return any(c.pid == pid for c in _REAL_PSUTIL_PROCESS(os.getpid()).children(recursive=True))
+    # children() resolves psutil.Process through the module, so restore the real class for the whole call.
+    with patch.object(psutil, "Process", _REAL_PSUTIL_PROCESS):
+        return any(c.pid == pid for c in _REAL_PSUTIL_PROCESS(os.getpid()).children(recursive=True))
 
 
 def _check_foreign_kill(pid: int, sig: int) -> None:

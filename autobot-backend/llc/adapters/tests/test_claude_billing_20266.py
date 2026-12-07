@@ -160,3 +160,13 @@ async def test_reused_pid_with_invalid_session_stderr_clears_session_and_stays_f
     result = await _status_reused_pid(tmp_path, [_init("none")], ClaudeCodeAdapter(), stderr=stderr, redis=redis)
     redis.delete.assert_awaited_once()
     assert (result.status, result.error) == (LLCRunStatus.FAILED, IDENTITY_MISMATCH_REASON)
+
+
+@pytest.mark.asyncio
+async def test_result_written_after_settlement_does_not_turn_a_mismatch_failure_into_usage(tmp_path) -> None:
+    """#21069: settlement saw no result; one appearing before classification must not attach usage to FAILED."""
+    reads = iter([(None, ""), (_SUCCESS, "done"), (_SUCCESS, "done")])
+    with patch("llc.adapters.claude_code_adapter.resolve_result_event", side_effect=lambda *_: next(reads)):
+        result = await _status_reused_pid(tmp_path, [_init("none")], ClaudeCodeAdapter())
+    assert (result.status, result.error) == (LLCRunStatus.FAILED, IDENTITY_MISMATCH_REASON)
+    assert (result.tokens_in, result.tokens_out) == (None, None)

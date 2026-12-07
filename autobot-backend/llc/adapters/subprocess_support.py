@@ -395,6 +395,10 @@ def probe_pid_identity(
     Rule (#22555): never signal a process whose identity is unverified -- a drifted-stamp
     process of ours cannot be told apart from PID reuse. This probe only reports; signalling is
     gated by :func:`_identity_verified` in :func:`terminate_pid`. A mismatch logs ONE warning.
+
+    Documented exception (#22555, open): a drifted-stamp child of ours is settled FAILED with no
+    owner tracking it afterwards. Nothing here may signal it; who owns that child is #22555's
+    decision, and this change does not close that issue.
     """
     if expected_create_time is None:
         return probe_pid(pid)

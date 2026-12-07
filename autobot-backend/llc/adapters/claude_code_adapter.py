@@ -416,6 +416,9 @@ class ClaudeCodeAdapter(SubprocessLifecycleAdapter):
         Order: result -> rate-limit -> invalid-session -> error result -> mismatch fallback."""
         tail = read_output_tail(output_file)
         result_event, event_text = resolve_result_event(output_file, tail)
+        if mismatch and base.status == LLCRunStatus.FAILED:
+            # Settlement saw no result; one written since is not part of that observation (#21069).
+            result_event, event_text = None, ""
         early = self._result_status(run_id, base, result_event, event_text)
         if early is not None:
             return early
