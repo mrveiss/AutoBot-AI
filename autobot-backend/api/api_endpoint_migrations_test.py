@@ -27,8 +27,7 @@ Tests validated in Phase 2a migrations:
 
 When reviving a class: remove its per-class skip + add behavior coverage
 elsewhere first, OR convert the class to exercise the endpoint via TestClient.
-Converted tests go into a separate module without the blanket pytestmark skip, so they
-run as soon as they are converted. Do not restore the file-level skip without updating #22754.
+Converted tests go to a module without this skip; do not restore the file-level skip without updating #22754.
 """
 
 import inspect
@@ -38,9 +37,8 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
-# Skipped at collection ON PURPOSE -- #22754 converts it to TestClient behaviour tests one router module at a time
-# (owner decision: converted, not deleted). collection_coverage_test.py only checks that the top-level directory
-# `autobot-backend` is in BACKEND_RUN; it does not detect this single file being dropped.
+# Skipped ON PURPOSE -- #22754 converts it to TestClient behaviour tests per router module (owner: convert,
+# not delete). collection_coverage_test.py checks only that `autobot-backend` is in BACKEND_RUN, not this file.
 pytestmark = pytest.mark.skip(
     reason="#22754 -- PARKED, not passing. 164 classes of inspect.getsource() assertions on the "
     "@with_error_handling Phase 2a migration. Source text, not behaviour, so they rot on refactors; "
