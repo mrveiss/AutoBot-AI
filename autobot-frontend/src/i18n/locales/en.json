@@ -10759,6 +10759,7 @@
   "chat.modelPicker.auto": "Auto (default model)",
   "chat.modelPicker.title": "Choose the model and provider for this conversation",
   "chat.modelPicker.unavailable": "unavailable",
+  "chat.modelPicker.error": "Model list unavailable",
   "budgetPolicies": {
     "title": "Budget Policies",
     "subtitle": "Manage spend thresholds and auto-pause rules for agents",

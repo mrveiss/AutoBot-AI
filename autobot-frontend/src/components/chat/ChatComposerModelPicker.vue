@@ -6,13 +6,17 @@
   live models. A native select on the kit tokens (the Chat mockup's `Model` control); advanced (`.adv`).
 -->
 <template>
-  <label class="adv flex max-w-56 shrink-0 items-center gap-2 text-sm text-[var(--aui-color-text-muted)]" :title="error || $t('chat.modelPicker.title')">
+  <label
+    class="adv flex max-w-56 shrink-0 items-center gap-2 text-sm text-[var(--aui-color-text-muted)]"
+    :title="error ? $t('chat.modelPicker.error') : $t('chat.modelPicker.title')"
+  >
     <span>{{ $t('chat.modelPicker.label') }}</span>
     <select
       :value="modelValue"
       class="h-8 min-w-0 cursor-pointer rounded-[var(--aui-radius-md)] border border-[var(--aui-input-border)] bg-[var(--aui-input-bg)] px-2 text-sm text-[var(--aui-color-text)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--aui-color-focus-ring)] disabled:cursor-not-allowed disabled:opacity-55"
       :disabled="disabled"
       :aria-label="$t('chat.modelPicker.label')"
+      :aria-describedby="error ? errorId : undefined"
       @change="emit('update:modelValue', ($event.target as HTMLSelectElement).value)"
     >
       <option value="">{{ $t('chat.modelPicker.auto') }}</option>
@@ -20,10 +24,12 @@
         {{ optionLabel(m) }}
       </option>
     </select>
+    <span v-if="error" :id="errorId" class="sr-only" role="status">{{ $t('chat.modelPicker.error') }}</span>
   </label>
 </template>
 
 <script setup lang="ts">
+import { useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 type PickerModel = { name: string; provider?: string; available?: boolean }
@@ -32,12 +38,13 @@ defineProps<{
   modelValue: string
   models: PickerModel[]
   disabled?: boolean
-  /** Failed model-list fetch (#22896): shown as the control's tooltip. */
+  /** Failed model-list fetch (#22896): any truthy value shows the localized notice, never the raw text. */
   error?: string | null
 }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 
 const { t } = useI18n()
+const errorId = useId()
 
 /** "name · provider", suffixed when the model is flagged unavailable (#22896). */
 function optionLabel(m: PickerModel): string {

@@ -95,13 +95,12 @@ function initSelection(): void {
 }
 
 export function useChatModelSelection() {
-  const { models, availableModelNames, isLoading, error, fetchModels } = useAvailableModels()
+  const { models, availableModelNames, isLoading, error, hasFetched, fetchModels } = useAvailableModels()
   initSelection()
 
-  // Loading with no models yet: nothing says the choice is invalid, so keep it.
-  const state = computed(() =>
-    selectionState(selectedModel.value, availableModelNames.value, isLoading.value && models.value.length === 0),
-  )
+  // Before the first fetch settles, or loading with no models yet: nothing says the choice is invalid, so keep it.
+  const pending = computed(() => !hasFetched.value || (isLoading.value && models.value.length === 0))
+  const state = computed(() => selectionState(selectedModel.value, availableModelNames.value, pending.value))
   const pickerModels = computed(() =>
     buildPickerModels(models.value, availableModelNames.value, selectedModel.value, state.value),
   )

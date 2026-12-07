@@ -13,6 +13,7 @@ import type { AvailableModel } from '../../useAvailableModels'
 const mockModels = ref<AvailableModel[]>([])
 const mockLoading = ref(false)
 const mockError = ref<string | null>(null)
+const mockFetched = ref(true)
 
 vi.mock('../../useAvailableModels', () => ({
   useAvailableModels: () => ({
@@ -20,6 +21,7 @@ vi.mock('../../useAvailableModels', () => ({
     availableModelNames: computed(() => mockModels.value.filter((m) => m.available).map((m) => m.name)),
     isLoading: mockLoading,
     error: mockError,
+    hasFetched: mockFetched,
     fetchModels: vi.fn().mockResolvedValue(undefined),
   }),
 }))
@@ -35,6 +37,7 @@ describe('useChatModelSelection', () => {
     localStorage.clear()
     mockLoading.value = false
     mockError.value = null
+    mockFetched.value = true
     mockModels.value = [makeModel('llama3.2:3b', 'ollama'), makeModel('gpt-4o', 'openai')]
     const { selectedModel } = useChatModelSelection()
     selectedModel.value = ''
@@ -97,6 +100,15 @@ describe('useChatModelSelection', () => {
   it('keeps sending a persisted choice, unlabelled, while the model list is loading', () => {
     mockModels.value = []
     mockLoading.value = true
+    const { selectedModel, pickerModels, overrideFields } = useChatModelSelection()
+    selectedModel.value = 'gpt-4o'
+    expect(overrideFields.value).toEqual({ model: 'gpt-4o' })
+    expect(pickerModels.value).toMatchObject([{ name: 'gpt-4o', available: true }])
+  })
+
+  it('keeps sending a persisted choice, unlabelled, before the first fetch has started', () => {
+    mockModels.value = []
+    mockFetched.value = false
     const { selectedModel, pickerModels, overrideFields } = useChatModelSelection()
     selectedModel.value = 'gpt-4o'
     expect(overrideFields.value).toEqual({ model: 'gpt-4o' })
