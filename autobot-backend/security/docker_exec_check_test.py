@@ -35,6 +35,10 @@ def test_nsenter_as_plain_data_is_not_flagged(cmd):
         "docker run -m 512m alpine nsenter -t 1 -m -u -n -i sh",
         "docker run --hostname h alpine nsenter -t 1 -m -u -n -i sh",
         'docker run alpine bash -c "id; nsenter -t 1 sh"',
+        "docker run alpine sh -c 'x=1;nsenter -t 1 sh'",
+        'docker run alpine bash -c "id&&nsenter -t 1 sh"',
+        'docker run alpine sh -c "(nsenter -t 1 sh)"',
+        "docker run alpine sh -c '$(echo nsenter) -t 1'",
         # Deliberate fail-closed false positive: nsenter as a plain argument is flagged.
         "docker run alpine echo nsenter",
     ],

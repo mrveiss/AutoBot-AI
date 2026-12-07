@@ -34,10 +34,17 @@ def _entrypoint_is_nsenter(tokens: List[str]) -> bool:
 
 
 def _shell_payload_has_nsenter(tokens: List[str]) -> bool:
-    """True when anything after ``<shell> -c`` has nsenter as a whitespace-separated word."""
+    """True when the text after ``<shell> -c`` contains ``nsenter`` ANYWHERE.
+
+    Shell syntax (``;``, ``&&``, ``(...)``, ``$(...)``) hides the word from a
+    whitespace split and shell cannot be parsed statically, so this is a
+    substring test that fails closed. Runtime construction (``n=nsent; ${n}er``)
+    cannot be caught statically; the command-risk layer's other checks
+    (privileged / cap-add / escape flags) are the backstop.
+    """
     for i in range(len(tokens) - 2):
         if os.path.basename(tokens[i]) in _SHELLS and tokens[i + 1] == "-c":
-            if any(_is_nsenter(w) for t in tokens[i + 2 :] for w in t.split()):
+            if any("nsenter" in t for t in tokens[i + 2 :]):
                 return True
     return False
 
