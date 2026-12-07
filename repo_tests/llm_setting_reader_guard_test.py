@@ -31,6 +31,14 @@ UNREAD = {
     "llm_active_provider": "read only by the SLM config loader that stores it",
     "llm_ollama_host": "read only by the SLM config loader that stores it",
     "llm_ollama_port": "read only by the SLM config loader that stores it",
+    "llm_providers": "stored and listed by the SLM config loader; no inference path reads the row (#22809)",
+    "quantization_type": "declared in the defaults only; hf_quantizer keeps its own attribute, nothing reads misc (#22809)",
+}
+#: setting -> a precise caveat on a reader that exists but does not yet cover every consumer.
+READ_WITH_CAVEAT = {
+    "llm_keep_alive": "read by the llm role (OLLAMA_KEEP_ALIVE) only: the backend request path "
+    "(chat_keep_alive_field, AUTOBOT_LLM_KEEP_ALIVE) is inert until the apply flow renders that variable into the "
+    "backend env (#22809 follow-up)",
 }
 
 
@@ -40,8 +48,18 @@ def _declared() -> set[str]:
     block = defaults[start : defaults.index("\n    }", start)]
     names = set(re.findall(r'^\s{8}"(\w+)":', block, re.M))
     slm = (ROOT / "autobot-slm-backend/api/llm_config.py").read_text(encoding="utf-8")
-    names |= set(re.findall(r'"(llm_\w+)": \(', slm[slm.index("settings_map = {") :][:1500]))
+    start = slm.index("settings_map = {")
+    names |= set(re.findall(r'"(llm_\w+)": \(', slm[start : slm.index("\n    }", start)]))
     return names
+
+
+def _is_read(name: str, rel: str, text: str) -> bool:
+    """A real read: a word-bounded access in Python, or the variable/key used in an Ansible role or template."""
+    n = re.escape(name)
+    if rel.endswith(".py"):
+        access = rf'\bmisc\.{n}\b|\[["\']{n}["\']\]|\.get\(\s*["\']{n}["\']|getattr\([^)]*["\']{n}["\']'
+        return re.search(access, text) is not None
+    return re.search(rf"(?<![\w.]){n}\b", text) is not None
 
 
 def _sources() -> dict[str, str]:
@@ -54,11 +72,17 @@ def _sources() -> dict[str, str]:
     return out
 
 
+def test_matcher_rejects_a_bare_substring():
+    assert not _is_read("quantization_type", "a.py", "hnsw_quantization_type = 1; self.quantization_type")
+    assert _is_read("quantization_type", "a.py", "config.misc.quantization_type")
+    assert _is_read("llm_x", "a.py", 'row.get("llm_x")') and _is_read("llm_x", "r.yml", "v: {{ llm_x }}")
+
+
 def test_declared_set_is_not_empty():
     assert len(_declared()) >= 15  # an empty scan would pass the guard below for nothing
 
 
 def test_every_llm_setting_has_a_reader():
     sources = _sources()
-    unread = {n for n in _declared() if not any(n in text for text in sources.values())}
+    unread = {n for n in _declared() if not any(_is_read(n, rel, text) for rel, text in sources.items())}
     assert unread == set(UNREAD), f"unread settings differ from the frozen list: {sorted(unread ^ set(UNREAD))}"

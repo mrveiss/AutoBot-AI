@@ -14,7 +14,10 @@ from __future__ import annotations
 from typing import Any, Dict
 
 from autobot_shared.env_utils import truthy
+from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
+
+logger = get_logger(__name__)
 
 #: Drafted tokens per step when ``AUTOBOT_SPECULATION_NUM_TOKENS`` is blank (the optimization API's own default).
 DEFAULT_SPECULATION_NUM_TOKENS = 5
@@ -31,6 +34,15 @@ def prefix_caching_enabled(provider_config: Dict[str, Any]) -> bool:
     return _flag(config.misc.vllm_prefix_caching)
 
 
+def _num_tokens(tokens: Any) -> int:
+    """The drafted-token count; a non-digit value falls back to the default, loudly."""
+    if str(tokens).strip().isdigit():
+        return int(tokens)
+    if str(tokens).strip():
+        logger.warning("speculation_num_tokens %r is not a number; using %d", tokens, DEFAULT_SPECULATION_NUM_TOKENS)
+    return DEFAULT_SPECULATION_NUM_TOKENS
+
+
 def speculative_config(provider_config: Dict[str, Any]) -> Dict[str, Any] | None:
     """The engine's ``speculative_config`` when speculation is on, else None.
 
@@ -41,7 +53,7 @@ def speculative_config(provider_config: Dict[str, Any]) -> Dict[str, Any] | None
     if not _flag(provider_config.get("speculation_enabled", misc.speculation_enabled)):
         return None
     tokens = provider_config.get("speculation_num_tokens") or misc.speculation_num_tokens
-    num_tokens = int(tokens) if str(tokens).strip().isdigit() else DEFAULT_SPECULATION_NUM_TOKENS
+    num_tokens = _num_tokens(tokens)
     draft = provider_config.get("speculation_draft_model", misc.speculation_draft_model)
     if draft:
         return {"model": draft, "num_speculative_tokens": num_tokens}
