@@ -180,7 +180,9 @@ jobs:
           }
           posted=0
           marker_posted || posted=$?
-          if [ "${posted}" -eq 0 ]; then exit 0; fi
+          # Post only on a clean "not there" (1): on 2 the marker may already be posted, and a missed note is
+          # harmless where a duplicate is noise. Exiting 0 is not a failure: the stale-floor step below still runs.
+          if [ "${posted}" -ne 1 ]; then exit 0; fi
           RETRY_LANDED_FN=marker_posted retry_gh pr comment "${OPEN}" --body "${MARKER}
           Main no longer has a stale reach floor, so this re-pin is not needed. It is left open for a person to close or merge."
 

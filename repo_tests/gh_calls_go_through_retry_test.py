@@ -211,12 +211,29 @@ def run_script_lines(text: str) -> list[str]:
 
 
 _HEREDOC_START = re.compile(r"<<(-?)[ \t]*(?:'([^']+)'|\"([^\"]+)\"|\\?(\w+))")
-_ARITHMETIC = re.compile(r"\$\(\((?:[^()]|\([^()]*\))*\)\)")
+_LET = re.compile(r"^\s*let\s")
+
+
+def _without_arithmetic(line: str) -> str:
+    """*line* with every `$((...))` / `((...))` span removed, nesting counted, so a shift in one is not a heredoc."""
+    out, depth, i = [], 0, 0
+    while i < len(line):
+        if line.startswith("((", i) and (depth or i == 0 or line[i - 1] in "$ \t;&|"):
+            depth, i = depth + 2, i + 2
+            continue
+        if depth and line[i] in "()":
+            depth += 1 if line[i] == "(" else -1
+        elif not depth:
+            out.append(line[i])
+        i += 1
+    return "".join(out)
 
 
 def _heredoc_closers(line: str) -> list[str]:
-    """The delimiter of every heredoc *line* opens, in order; `<<<` and `<<` inside `$((...))` open none."""
-    plain = _ARITHMETIC.sub("", line).replace("<<<", "")
+    """The delimiter of every heredoc *line* opens, in order; `<<<`, `let`, and `<<` inside `((...))` open none."""
+    if _LET.match(line):
+        return []
+    plain = _without_arithmetic(line).replace("<<<", "")
     return [next(g for g in m.groups()[1:] if g) for m in _HEREDOC_START.finditer(plain)]
 
 
@@ -520,6 +537,12 @@ def test_self_test_a_shift_inside_arithmetic_opens_no_heredoc() -> None:
     """Contrast pair: `$((1<<2))` is arithmetic, so the real source after it counts; a real heredoc still hides one."""
     assert unsourced_retry_uses(_PLANTED_ARITHMETIC_SHIFT, yaml=False) == []
     assert unsourced_retry_uses(_PLANTED_HEREDOC_SOURCE, yaml=False) == [4]
+
+
+def test_self_test_nested_arithmetic_and_let_open_no_heredoc() -> None:
+    """Nested parentheses, a bare `((...))` and `let` are arithmetic: the source after each still counts."""
+    for opener in ("x=$(( (1<<2) + (3*(4)) ))", "((x<<2))", "let 'y = 1 << 3'"):
+        assert unsourced_retry_uses(f"{opener}\nsource scripts/lib/retry.sh\nretry_gh pr list\n", yaml=False) == []
 
 
 def test_self_test_every_heredoc_on_a_line_is_read_in_order() -> None:
