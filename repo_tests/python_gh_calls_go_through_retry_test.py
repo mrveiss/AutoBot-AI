@@ -32,7 +32,10 @@ _MODULE_DIRS = (("scripts", "lib"), ("pipeline-scripts",), ("scripts",))
 _HELPER = ("scripts", "lib", "gh_retry.py")
 #: Developer-run (not reached from a workflow) but held to the same rule, as the issue lists them.
 _ALSO_SCANNED = (("scripts", "pr_required_gate.py"), ("scripts", "post_health_check.py"))
-_PYTHON_RUN = re.compile(r"\bpython3?\s+(?:-[A-Za-z]\S*\s+)*[\"']?([\w$./{}-]+\.py)\b")
+#: Where a `python`/`python3` command starts; its arguments are then read word by word (`_script_arg`), not by a
+#: repeated flag group, which backtracks exponentially (CodeQL py/redos).
+_PYTHON_RUN = re.compile(r"\bpython3?\s+")
+_SCRIPT_PATH = re.compile(r"[\"']?([\w$./{}-]+\.py)\b")
 _SHELL_GH = re.compile(r"^\s*gh(\s|$)")
 _SUBPROCESS_FUNCS = {"run", "check_output", "check_call", "call", "Popen", "getoutput", "getstatusoutput", "system"}
 
@@ -70,11 +73,21 @@ def _workflow_texts() -> list[str]:
     return texts
 
 
+def _script_arg(arguments: str) -> str | None:
+    """The first non-flag word of a python command's *arguments*, when it names a `.py` file (`-u` etc. skipped)."""
+    for word in arguments.split():
+        if not word.startswith("-"):
+            found = _SCRIPT_PATH.match(word)
+            return found.group(1) if found else None
+    return None
+
+
 def run_scripts(workflow_text: str) -> set[str]:
     """Repo-relative `.py` paths a workflow text runs as `python3 <path>`, comments ignored."""
     found = set()
     for code in code_lines(workflow_text, name="run.sh", strip_trailing=True):
-        for token in _PYTHON_RUN.findall(code.text):
+        scripts = (_script_arg(code.text[start.end() :]) for start in _PYTHON_RUN.finditer(code.text))
+        for token in filter(None, scripts):
             relative = token.replace("${GITHUB_WORKSPACE}/", "").replace("$GITHUB_WORKSPACE/", "").removeprefix("./")
             if (_ROOT / relative).is_file():
                 found.add(relative)
@@ -184,3 +197,5 @@ def test_self_test_a_workflow_python_step_is_found() -> None:
     assert run_scripts(quoted) == {"scripts/validate_pr_body.py"}
     assert run_scripts("run: python3 'scripts/validate_pr_body.py'\n") == {"scripts/validate_pr_body.py"}
     assert run_scripts("run: python3 -m pytest scripts/validate_pr_body_test.py\n") == set()
+    two = "run: python3 -u -B scripts/validate_pr_body.py && python pipeline-scripts/audit_unwired_trackers.py\n"
+    assert run_scripts(two) == {"scripts/validate_pr_body.py", "pipeline-scripts/audit_unwired_trackers.py"}
