@@ -1177,6 +1177,8 @@ managed by `bun install`: `bun` and the `dxt` CLI (the desktop-extension packer)
 `dxt/manifest.json` and `dxt/.dxtignore` to the package root for the pack, and an `EXIT` trap moves
 them back to `dxt/` on any failure.
 
+Refreshing `bun.lock`: dispatch the `context7-lock-refresh` workflow (it runs `bun update` within the current majors and proves the result with `bun install --frozen-lockfile`), download its `context7-lock` artifact, and commit `bun.lock` and `package.json` in a pull request.
+
 The sources under `src/lib/` are vendored from the upstream project (MIT, see `LICENSE` and
 `src/lib/NOTICE`); there are two changes: `api.ts` reads its API base URL from the required
 `CONTEXT7_API_BASE_URL` environment variable, and `encryption.ts` reads its key from
