@@ -13,7 +13,7 @@ _UNCONFINED_RE = re.compile(
 # Host paths that are root-equivalent; /var, /var/run and /run are ancestors of the docker socket.
 _FORBIDDEN_PREFIXES = ("/proc", "/sys", "/dev", "/var/run/docker.sock", "/run/docker.sock", "/var/lib/docker")
 _FORBIDDEN_EXACT = frozenset({"/etc", "/root"})  # exact only: /etc/localtime stays allowed
-_FORBIDDEN_ANCESTORS = frozenset({"/", "/var", "/var/run", "/run"})
+_FORBIDDEN_ANCESTORS = frozenset({"/", "/var", "/var/lib", "/var/run", "/run"})
 _SHORT_VOLUME_RE = re.compile(r"^-[A-Za-z]*?v(=?)(.*)$")
 
 

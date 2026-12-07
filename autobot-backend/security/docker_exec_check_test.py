@@ -168,6 +168,7 @@ def test_escape_flags_are_matched_on_tokens(cmd):
         "docker run --mount type=volume,dst=/h,volume-opt=type=none,volume-opt=device=/,volume-opt=o=bind alpine true",
         "docker run -v /var/lib/docker:/h alpine true",
         "docker run -v /etc:/h alpine true",
+        "docker run -v /var/lib:/h alpine true",
         "docker run -v /root:/h alpine true",
     ],
 )
@@ -181,6 +182,7 @@ def test_root_equivalent_mounts_are_forbidden(cmd):
         "sudo --unknown-flag docker run --privileged alpine true",
         "sudo -Z docker run --privileged alpine true",
         "sudo --bogus=x docker run --privileged alpine true",
+        "D=docker env -S '${D} run --privileged alpine true'",
         "sudo -nu root docker run --privileged alpine true",
         "sudo -g wheel docker run --privileged alpine true",
         "sudo --user root docker run --privileged alpine true",
@@ -232,6 +234,7 @@ def test_short_name_flags_exempt_only_for_run_create(cmd):
         "docker run alpine /usr/bin/nsent?r -t 1",
         "docker run alpine /usr/bin/NS[e]nter",
         "docker run alpine sh -c 'ns$@enter -t 1 sh'",
+        "docker run alpine sh -c 'ns$Xenter -t 1 sh'",
     ],
 )
 def test_runtime_built_commands_are_forbidden(cmd):
@@ -247,6 +250,9 @@ def test_runtime_built_commands_are_forbidden(cmd):
         "docker run --name web nginx",
         "docker run -v /etc/localtime:/etc/localtime:ro alpine true",
         "docker run -v /var/lib/app:/app alpine true",
+        "docker ps",
+        "docker compose up",
+        "FOO=1 docker ps",
     ],
 )
 def test_ordinary_docker_commands_are_not_flagged(cmd):

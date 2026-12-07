@@ -129,6 +129,8 @@ def _scan(toks: List[str]) -> Optional[List[str]]:
         rest, from_split = _after_wrapper(toks)
         if not rest:
             return _find_binary(toks[1:])
+        if from_split and any("$" in t for t in rest):
+            return _find_binary(rest) or ["docker"] + rest[1:]  # -S payload expands at run time: treat as docker
         if from_split and _head_base(rest) not in _KNOWN_HEADS:
             return _find_binary(rest)  # unparseable -S payload: fail closed
         toks = rest

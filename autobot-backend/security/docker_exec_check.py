@@ -22,7 +22,7 @@ _GLOBAL_VALUE_FLAGS = frozenset(
 )
 _GLOBAL_BOOL_FLAGS = frozenset({"--debug", "-D", "--tls", "--tlsverify", "-v", "--version"})
 _EXPANSIONS = ("$(", "${", "$'", "`")
-_DOLLAR_RE = re.compile(r"\$[@*#?$!0-9-]")  # special / positional parameters expand to anything
+_DOLLAR_RE = re.compile(r"\$[A-Za-z_@*#?$!0-9-]")  # any parameter (named, special, positional) expands to anything
 _GLOB_CHARS = "*?["
 
 
