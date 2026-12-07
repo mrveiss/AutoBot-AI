@@ -28,6 +28,8 @@ actionlint:
   - 'repo_tests/python_version_declaration_drift_test.py'  # #20825
   - 'repo_tests/workflow_rc_capture_test.py'  # #20825
   - 'repo_tests/durations_cache_save_and_restore_test.py'  # #22743
+  - '.github/actions/**'  # #22828: the gh-retry guard reads every composite action
+  - 'repo_tests/gh_calls_go_through_retry_test.py'  # #22828
 ansible-file-references:
   - '**/ansible/**/*.yml'
   - '**/ansible/**/*.yaml'
