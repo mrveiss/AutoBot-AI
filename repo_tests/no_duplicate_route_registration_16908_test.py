@@ -28,6 +28,7 @@ import functools
 import json
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -66,8 +67,16 @@ def registered_routes(entries: list[tuple[Any, str, Any, str]]) -> tuple[list[Or
 def _dumps(root: Path) -> dict[str, dict[str, Any]]:
     """Both apps' JSON, dumped by two child interpreters running at once (the backend import dominates).
 
-    A failed child fails the guard loudly; it never reads as an empty app.
+    A failed child fails the guard loudly; it never reads as an empty app. The children run in a scratch working
+    directory: importing the backend builds import-time singletons (``computer_vision``'s memory manager) whose
+    production default is the cwd-relative ``data/``, and a child cannot see the in-process ``runtime_data_dir``
+    redirect, so under the repo root it would write ``<repo>/data/unified_memory.db`` (#22259).
     """
+    with tempfile.TemporaryDirectory(prefix="route-dump-cwd-") as scratch:
+        return _run_dumps(root, scratch)
+
+
+def _run_dumps(root: Path, scratch: str) -> dict[str, dict[str, Any]]:
     script = str(root / "repo_tests" / "_dump_real_routes.py")
     kinds = {_BACKEND: "backend", _SLM: "slm"}
     procs = {
@@ -77,6 +86,7 @@ def _dumps(root: Path) -> dict[str, dict[str, Any]]:
             stderr=subprocess.PIPE,
             text=True,
             encoding="utf-8",
+            cwd=scratch,
         )
         for app, kind in kinds.items()
     }
