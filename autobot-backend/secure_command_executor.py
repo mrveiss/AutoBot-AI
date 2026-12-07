@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Tuple
 
 from autobot_shared.async_compat import run_or_schedule
+from autobot_shared.container_hardening import execution_hardening_cli_flags
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.regex_whitespace import NOT_WS, WS, WS_CHARS
 from autobot_shared.status_enums import CommandRisk
@@ -732,11 +733,7 @@ class SecureCommandExecutor(CommandResultBuilders):
             "docker",
             "run",
             "--rm",  # Remove container after execution
-            "--read-only",  # Read-only root filesystem
-            "--network",
-            "none",  # No network access
-            "--memory",
-            "512m",  # Memory limit
+            *execution_hardening_cli_flags(memory_limit="512m"),  # none-network, read-only, caps dropped
             "--cpus",
             "1.0",  # CPU limit
             "--user",
@@ -750,7 +747,7 @@ class SecureCommandExecutor(CommandResultBuilders):
             "-c",
             command,
         ]
-        return " ".join(docker_cmd)
+        return shlex.join(docker_cmd)
 
     async def _handle_forbidden_command(
         self,
