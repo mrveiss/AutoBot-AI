@@ -117,6 +117,18 @@ def legacy_claude_model(value: str) -> str | None:
 #: is rejected with HTTP 400 on every current 5.x model and on Opus 4.7 / 4.8, and deprecated on Opus 4.6 /
 #: Sonnet 4.6, so the default is inverted: any other Claude ID (future, dated, cloud-hosted spelling) is adaptive.
 _PRE_ADAPTIVE_RE = re.compile(r"^claude-(?:3(?:-\d+)?-(?:opus|sonnet|haiku)|(?:opus|sonnet|haiku)-4(?:-[015])?)$")
+#: Geo / global segments a Bedrock inference-profile ID may lead with (``us.anthropic.claude-...``).
+BEDROCK_PROFILE_GEO_PREFIXES = ("us.", "eu.", "apac.", "global.")
+
+
+def strip_bedrock_profile_prefix(model_id: str) -> str:
+    """*model_id* without a leading geo / global inference-profile segment; any other ID unchanged."""
+    for prefix in BEDROCK_PROFILE_GEO_PREFIXES:
+        if model_id.startswith(prefix):
+            return model_id[len(prefix) :]
+    return model_id
+
+
 _DATE_SUFFIX_RE = re.compile(r"-(?:\d{8}|latest)$")
 _BEDROCK_SUFFIX_RE = re.compile(r"-v\d+(?::\d+)?$")
 
@@ -126,7 +138,7 @@ def _normalise_claude_id(model: str) -> str:
     value = (resolve_claude_model(model) or "").strip().lower()
     value = value.split("@", 1)[0]
     value = value.rsplit("/", 1)[-1]  # Vertex / gateway path spellings
-    if value.startswith(("anthropic.", "us.anthropic.", "eu.anthropic.", "global.anthropic.")):
+    if value.startswith(("anthropic.", *(f"{geo}anthropic." for geo in BEDROCK_PROFILE_GEO_PREFIXES))):
         value = value.split("anthropic.", 1)[1]
     value = _BEDROCK_SUFFIX_RE.sub("", value)
     return _DATE_SUFFIX_RE.sub("", value)
@@ -161,9 +173,8 @@ def current_claude_model(value: str | None) -> str | None:
     if legacy is not None:
         return legacy
     bare = _normalise_claude_id(resolved)
-    legacy = legacy_claude_model(
-        bare
-    )  # dated / cloud spellings of a legacy name (``global.anthropic.claude-fable-5-1``)
+    # dated / cloud spellings of a legacy name (``global.anthropic.claude-fable-5-1``)
+    legacy = legacy_claude_model(bare)
     if legacy is not None:
         return legacy
     match = _LEGACY_ID_RE.match(bare)

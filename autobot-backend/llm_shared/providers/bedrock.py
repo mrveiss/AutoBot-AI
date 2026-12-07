@@ -26,7 +26,7 @@ from typing import Any, AsyncIterator, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.redaction import redact_provider_error
-from autobot_shared.ssot_claude_models import CLAUDE_BEDROCK_IDS
+from autobot_shared.ssot_claude_models import CLAUDE_BEDROCK_IDS, strip_bedrock_profile_prefix
 from autobot_shared.ssot_hosted_models import hosted_default_model
 from llm_shared.models import LLMRequest, LLMResponse, ToolCall
 from llm_shared.types import ProviderType
@@ -136,7 +136,7 @@ class BedrockProvider(BaseProvider):
         known = await self.list_models()
         raise ValueError(
             f"Unknown Bedrock model {model_name!r}: use a model or inference-profile ID. "
-            f"Available to this account: {', '.join(known) or 'none discovered'}"
+            f"Available to this account: {', '.join(known) or 'discovery failed or returned no models'}"
         )
 
     def _build_request_body(self, model_id: str, request: LLMRequest) -> Dict[str, Any]:
@@ -145,7 +145,8 @@ class BedrockProvider(BaseProvider):
 
         Different model families have different request formats.
         """
-        # Determine model family from ID prefix
+        # Determine model family from ID prefix; a profile ID's geo segment is not part of the family
+        model_id = strip_bedrock_profile_prefix(model_id)
         if model_id.startswith("anthropic.claude"):
             return self._build_claude_request(request)
         elif model_id.startswith("meta.llama"):
@@ -270,15 +271,16 @@ class BedrockProvider(BaseProvider):
 
     def _parse_response(self, model_id: str, response_body: Dict[str, Any], start_time: float) -> LLMResponse:
         """Parse Bedrock response into LLMResponse format."""
-        if model_id.startswith("anthropic.claude"):
+        family_id = strip_bedrock_profile_prefix(model_id)
+        if family_id.startswith("anthropic.claude"):
             return self._parse_claude_response(model_id, response_body, start_time)
-        elif model_id.startswith("meta.llama"):
+        elif family_id.startswith("meta.llama"):
             return self._parse_llama_response(model_id, response_body, start_time)
-        elif model_id.startswith("mistral."):
+        elif family_id.startswith("mistral."):
             return self._parse_mistral_response(model_id, response_body, start_time)
-        elif model_id.startswith("amazon.titan"):
+        elif family_id.startswith("amazon.titan"):
             return self._parse_titan_response(model_id, response_body, start_time)
-        elif model_id.startswith("amazon.nova"):
+        elif family_id.startswith("amazon.nova"):
             return self._parse_nova_response(model_id, response_body, start_time)
         else:
             raise ValueError(f"Unsupported model family: {model_id}")
@@ -434,9 +436,10 @@ class BedrockProvider(BaseProvider):
         self._total_requests += 1
         start = time.time()
         model_name = request.model_name or self._get_setting("default_model", hosted_default_model("bedrock"))
-        model_id = await self._resolve_model_id(model_name)
+        model_id = model_name
 
         try:
+            model_id = await self._resolve_model_id(model_name)
             client = self._ensure_runtime_client()
             request_body = self._build_request_body(model_id, request)
 
@@ -459,14 +462,31 @@ class BedrockProvider(BaseProvider):
             # the caller verbatim.
             safe = redact_provider_error(exc)
             logger.error("Bedrock chat_completion error for model %s: %s", model_id, safe)
-            return LLMResponse(
-                content="",
-                model=model_id,
-                provider=self.provider_name,
-                processing_time=time.time() - start,
-                request_id="",
-                error=safe,
-            )
+            return self._error_response(model_id, safe, start)
+
+    def _error_response(self, model_id: str, safe_error: str, start: float) -> LLMResponse:
+        """The ``LLMResponse`` a failed completion returns; *safe_error* is already redacted."""
+        return LLMResponse(
+            content="",
+            model=model_id,
+            provider=self.provider_name,
+            processing_time=time.time() - start,
+            request_id="",
+            error=safe_error,
+        )
+
+    @staticmethod
+    def _stream_chunk_text(family_id: str, chunk_data: Dict[str, Any]) -> str:
+        """The text carried by one streamed chunk; Claude and Nova use different shapes."""
+        if family_id.startswith("anthropic.claude"):
+            delta = chunk_data.get("delta", {})
+            if chunk_data.get("type") == "content_block_delta" and delta.get("type") == "text_delta":
+                return delta.get("text", "")
+        elif family_id.startswith("amazon.nova"):
+            delta = (chunk_data.get("contentBlockDelta") or {}).get("delta")
+            if delta and delta.get("text"):
+                return delta.get("text", "")
+        return ""
 
     async def stream_completion(self, request: LLMRequest) -> AsyncIterator[str]:
         """
@@ -477,9 +497,11 @@ class BedrockProvider(BaseProvider):
         """
         self._total_requests += 1
         model_name = request.model_name or self._get_setting("default_model", hosted_default_model("bedrock"))
-        model_id = await self._resolve_model_id(model_name)
+        model_id = model_name
 
         try:
+            model_id = await self._resolve_model_id(model_name)
+            family_id = strip_bedrock_profile_prefix(model_id)
             client = self._ensure_runtime_client()
             request_body = self._build_request_body(model_id, request)
 
@@ -499,20 +521,9 @@ class BedrockProvider(BaseProvider):
                     if chunk:
                         chunk_data = json.loads(chunk.get("bytes").decode())
 
-                        # Parse based on model family
-                        if model_id.startswith("anthropic.claude"):
-                            # Claude streaming format
-                            if chunk_data.get("type") == "content_block_delta":
-                                delta = chunk_data.get("delta", {})
-                                if delta.get("type") == "text_delta":
-                                    yield delta.get("text", "")
-                        elif model_id.startswith("amazon.nova"):
-                            # Nova streaming format
-                            content_block_delta = chunk_data.get("contentBlockDelta")
-                            if content_block_delta:
-                                delta = content_block_delta.get("delta")
-                                if delta and delta.get("text"):
-                                    yield delta.get("text", "")
+                        text = self._stream_chunk_text(family_id, chunk_data)
+                        if text:
+                            yield text
 
         except Exception as exc:
             self._total_errors += 1

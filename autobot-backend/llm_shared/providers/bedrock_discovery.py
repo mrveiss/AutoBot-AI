@@ -26,14 +26,22 @@ def _foundation_model_ids(client: Any) -> list[str]:
     return [m["modelId"] for m in response.get("modelSummaries", []) if m.get("modelId")]
 
 
-def _inference_profile_ids(client: Any) -> list[str]:
-    """Active inference profiles, following the pagination token to the end."""
+def _profile_has_text_model(summary: dict[str, Any], text_model_ids: set[str]) -> bool:
+    """True when a profile routes to at least one of the text, on-demand foundation models."""
+    arns = (m.get("modelArn", "") for m in summary.get("models", []))
+    return any(arn.rsplit("/", 1)[-1] in text_model_ids for arn in arns)
+
+
+def _inference_profile_ids(client: Any, text_model_ids: set[str]) -> list[str]:
+    """Active inference profiles backed by a text model, following the pagination token to the end."""
     ids: list[str] = []
     kwargs: dict[str, Any] = {}
     while True:
         response = client.list_inference_profiles(**kwargs)
         for summary in response.get("inferenceProfileSummaries", []):
-            if summary.get("status", _PROFILE_ACTIVE) == _PROFILE_ACTIVE and summary.get("inferenceProfileId"):
+            if summary.get("status", _PROFILE_ACTIVE) != _PROFILE_ACTIVE or not summary.get("inferenceProfileId"):
+                continue
+            if _profile_has_text_model(summary, text_model_ids):
                 ids.append(summary["inferenceProfileId"])
         token = response.get("nextToken")
         if not token:
@@ -42,8 +50,12 @@ def _inference_profile_ids(client: Any) -> list[str]:
 
 
 def discover_model_ids(client: Any) -> list[str]:
-    """Model IDs then profile IDs the account can invoke, de-duplicated, order kept."""
-    return list(dict.fromkeys(_foundation_model_ids(client) + _inference_profile_ids(client)))
+    """Model IDs then profile IDs the account can invoke, de-duplicated, order kept.
+
+    A profile with no text model behind it (an image or embedding profile) is not listed.
+    """
+    models = _foundation_model_ids(client)
+    return list(dict.fromkeys(models + _inference_profile_ids(client, set(models))))
 
 
 def default_is_missing(default: str, discovered: list[str]) -> bool:

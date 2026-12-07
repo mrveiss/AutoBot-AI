@@ -17,6 +17,7 @@ import pytest
 
 from autobot_shared.ssot_claude_models import CLAUDE_BEDROCK_IDS, CLAUDE_SONNET
 from autobot_shared.ssot_hosted_models import hosted_default_model
+from llm_shared.models import LLMRequest
 from llm_shared.providers.bedrock import BedrockProvider
 
 _PROVIDER_GLOBALS = BedrockProvider._resolve_credentials.__globals__
@@ -24,6 +25,12 @@ _PROVIDER_GLOBALS = BedrockProvider._resolve_credentials.__globals__
 _TEXT_MODEL = "amazon.nova-lite-v1:0"
 _PROFILE_PAGE_1 = "us.anthropic.claude-profile-a"
 _PROFILE_PAGE_2 = "global.anthropic.claude-profile-b"
+_IMAGE_PROFILE = "us.amazon.nova-canvas-v1:0"
+_ARN = "arn:aws:bedrock:us-east-1::foundation-model/"
+
+
+def _profile(profile_id: str, model_id: str, status: str = "ACTIVE") -> dict:
+    return {"inferenceProfileId": profile_id, "status": status, "models": [{"modelArn": _ARN + model_id}]}
 
 
 @pytest.fixture(autouse=True)
@@ -38,11 +45,12 @@ def _control_plane(monkeypatch, **overrides) -> MagicMock:
     client = MagicMock()
     client.list_foundation_models.return_value = {"modelSummaries": [{"modelId": _TEXT_MODEL}]}
     client.list_inference_profiles.side_effect = [
-        {"inferenceProfileSummaries": [{"inferenceProfileId": _PROFILE_PAGE_1, "status": "ACTIVE"}], "nextToken": "t"},
+        {"inferenceProfileSummaries": [_profile(_PROFILE_PAGE_1, _TEXT_MODEL)], "nextToken": "t"},
         {
             "inferenceProfileSummaries": [
-                {"inferenceProfileId": _PROFILE_PAGE_2, "status": "ACTIVE"},
-                {"inferenceProfileId": "us.retired", "status": "INACTIVE"},
+                _profile(_PROFILE_PAGE_2, _TEXT_MODEL),
+                _profile("us.retired", _TEXT_MODEL, "INACTIVE"),
+                _profile(_IMAGE_PROFILE, "amazon.nova-canvas-v1:0"),
             ]
         },
     ]
@@ -62,6 +70,14 @@ async def test_list_models_returns_text_on_demand_models_and_every_profile_page(
     assert models == [_TEXT_MODEL, _PROFILE_PAGE_1, _PROFILE_PAGE_2]
     client.list_foundation_models.assert_called_once_with(byOutputModality="TEXT", byInferenceType="ON_DEMAND")
     assert client.list_inference_profiles.call_args_list[1].kwargs == {"nextToken": "t"}
+
+
+async def test_a_profile_with_no_text_model_behind_it_is_not_listed(monkeypatch):
+    _control_plane(monkeypatch)
+
+    models = await BedrockProvider(settings={}).list_models()
+
+    assert _IMAGE_PROFILE not in models
 
 
 async def test_an_unreachable_or_unconfigured_account_lists_nothing(monkeypatch):
@@ -110,3 +126,28 @@ async def test_a_short_alias_from_the_retired_table_is_rejected_naming_the_disco
 
 def test_the_hosted_default_is_a_real_id_not_an_alias():
     assert "." in hosted_default_model("bedrock")
+
+
+async def test_an_unknown_alias_returns_an_error_response_not_a_raise(monkeypatch):
+    _control_plane(monkeypatch)
+    request = LLMRequest(messages=[{"role": "user", "content": "hi"}], model_name="claude-3-haiku")
+
+    response = await BedrockProvider(settings={})._chat_completion_impl(request)
+
+    assert response.content == "" and "claude-3-haiku" in response.error
+
+
+async def test_an_empty_discovery_message_blames_discovery_not_the_alias(monkeypatch):
+    _control_plane(monkeypatch, list_foundation_models=MagicMock(side_effect=RuntimeError("down")))
+
+    with pytest.raises(ValueError, match="discovery failed or returned no models"):
+        await BedrockProvider(settings={})._resolve_model_id("claude-3-haiku")
+
+
+async def test_an_unknown_alias_in_a_stream_raises_the_redacted_runtime_error(monkeypatch):
+    _control_plane(monkeypatch)
+    request = LLMRequest(messages=[{"role": "user", "content": "hi"}], model_name="claude-3-haiku")
+
+    with pytest.raises(RuntimeError, match="claude-3-haiku"):
+        async for _ in BedrockProvider(settings={}).stream_completion(request):
+            pass
