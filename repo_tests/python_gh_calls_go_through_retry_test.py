@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import ast
 import re
-from pathlib import Path
 
 from repo_tests._paths import repo_root
 

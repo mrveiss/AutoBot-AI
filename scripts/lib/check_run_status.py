@@ -235,9 +235,7 @@ def _short_read_retry_delay() -> float:
 
 
 def _read_check_runs_once(repository: str, sha: str) -> list[dict]:
-    pages = json.loads(
-        run_gh(["api", "--paginate", "--slurp", check_runs_endpoint(repository, sha)]).stdout
-    )
+    pages = json.loads(run_gh(["api", "--paginate", "--slurp", check_runs_endpoint(repository, sha)]).stdout)
     runs = [run for page in pages for run in page.get("check_runs", [])]
     totals = {page.get("total_count") for page in pages}
     if not pages or len(totals) != 1 or not all(isinstance(t, int) for t in totals) or totals != {len(runs)}:
