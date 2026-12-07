@@ -43,6 +43,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
         run: |
+          # retry_gh (#22828); an absent tree (the checkout above may have blipped) degrades to the quiet path below.
+          source "$GITHUB_WORKSPACE/scripts/lib/retry.sh" || retry_gh() { return 1; }
           # There is no cap on open PRs (#19397, owner rule): the former
           # pre-push open-PR cap (#17006) is retired, and nothing limits how
           # many PRs are open. Landing throughput is governed by merge trains
@@ -71,7 +73,7 @@ jobs:
           # The search API total is exact in one call. `gh pr list` returns at
           # most 30 rows unless given `--limit`, so counting its rows made the
           # notice read "29 open PRs" while about 150 were open (#22625).
-          TOTAL=$(gh api "search/issues?q=repo:${REPO}+is:pr+is:open&per_page=1" \
+          TOTAL=$(retry_gh api "search/issues?q=repo:${REPO}+is:pr+is:open&per_page=1" \
             --jq 'if .incomplete_results then error("incomplete search results") else .total_count end') \
             || { echo "Could not count open PRs — continuing, this gate never blocks."; TOTAL=0; }
           EXISTING="$TOTAL"

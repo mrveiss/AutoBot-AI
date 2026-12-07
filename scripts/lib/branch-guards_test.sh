@@ -79,6 +79,14 @@ branch_has_open_pr with-pr && r=yes || r=no
 check "open PR detected"            "yes" "$r"
 branch_has_open_pr no-pr && r=yes || r=no
 check "no open PR"                  "no"  "$r"
+# A lookup that keeps failing with a 502 is "unknown", never "no PR": the branch is kept (return 0, treated as
+# open) and the failure is loud (#22828). The backoff is 0 so the retries do not sleep.
+gh() { echo "HTTP 502: Bad Gateway" >&2; return 1; }
+GH_RETRY_ATTEMPTS=2 GH_RETRY_BACKOFF_SECONDS=0 branch_has_open_pr flaky >/dev/null 2>&1 && r=yes || r=no
+check "failing lookup is treated as open" "yes" "$r"
+err=$(GH_RETRY_ATTEMPTS=2 GH_RETRY_BACKOFF_SECONDS=0 branch_has_open_pr flaky 2>&1 >/dev/null)
+case "$err" in *"::error::branch_has_open_pr"*) r=yes ;; *) r=no ;; esac
+check "failing lookup prints ::error::" "yes" "$r"
 unset -f gh
 
 echo "== branch_is_archival =="
