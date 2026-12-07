@@ -295,7 +295,7 @@ python:
   - 'scripts/lib/git-root.sh'
   - 'scripts/lib/git-scope.sh'
   - 'scripts/lib/hardcoded-value-rules.sh'
-  - 'scripts/lib/retry.sh'  # #22803: retry_transient_test.py
+  - 'scripts/lib/retry.sh'  # #22803: retry_transient_test.py; #22828: gh_calls_go_through_retry_test.py
   # #15473: the same shape one level out. scripts/lint_conventions_test.py runs
   # lint-conventions.sh (34 tests) and scripts/validate_pr_body_test.py asserts
   # the script and the python gate read one shared rule -- and NEITHER file was
@@ -312,6 +312,7 @@ python:
   # `python != 'true'` and the guard never runs.
   - '.github/actions/restore-test-durations/action.yml'
   - '.github/workflows/test-durations.yml'
+  - 'scripts/ci/durations_age.py'  # #22743: repo_tests/durations_staleness_test.py runs it with a pinned clock
 
   # #15650: repo_tests/slm_frontend_shell_publish_test.py reads this script to
   # prove the SLM frontend build-and-publish cannot drift back to the shape that
