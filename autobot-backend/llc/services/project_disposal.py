@@ -20,8 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from llc.models.sprint import LLCProject, LLCSprint
 from llc.models.work_item import LLCWorkItem
+from llc.services.accessors import get_attachment_service
 from llc.services.after_commit import defer_until_commit
-from llc.services.attachment_service import AttachmentService
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +50,7 @@ async def dispose(project: LLCProject, session: AsyncSession) -> tuple[Path, lis
     # be stranded with no entity to trace them back to.
     child_work_items, child_sprints = await _child_ids(session, project_id)
 
-    root, entry_ids = await AttachmentService().record_removals_for_work_items(
+    root, entry_ids = await get_attachment_service().record_removals_for_work_items(
         session, str(project.company_id), list(child_work_items)
     )
     await session.execute(delete(LLCWorkItem).where(LLCWorkItem.project_id == project_id))
@@ -71,7 +71,7 @@ async def commit_and_drain(session: AsyncSession, removals: list[tuple[Path, lis
     A failed commit raises before any unlink; the outbox rows roll back with it."""
     await session.commit()
     for root, entry_ids in removals:
-        await AttachmentService().drain_after_work_item_delete(session, root, entry_ids)
+        await get_attachment_service().drain_after_work_item_delete(session, root, entry_ids)
 
 
 def _drop_kb_after_commit(session: AsyncSession, project_id, work_item_ids, sprint_ids) -> None:

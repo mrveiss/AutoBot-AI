@@ -107,12 +107,12 @@ async def test_dispose_records_one_removal_per_attachment_of_every_disposed_item
     handle = ("root", ["e1", "e2", "e3"])
     with (
         patch("llc.services.project_disposal.select"),
-        patch("llc.services.project_disposal.AttachmentService") as svc_cls,
+        patch("llc.services.project_disposal.get_attachment_service") as get_svc,
     ):
         _result.scalars.return_value.all.side_effect = [item_ids, []]
-        svc_cls.return_value.record_removals_for_work_items = AsyncMock(return_value=handle)
+        get_svc.return_value.record_removals_for_work_items = AsyncMock(return_value=handle)
         out = await dispose(project, session)
-    svc_cls.return_value.record_removals_for_work_items.assert_awaited_once_with(
+    get_svc.return_value.record_removals_for_work_items.assert_awaited_once_with(
         session, str(project.company_id), item_ids
     )
     assert out == handle
@@ -128,24 +128,24 @@ async def test_commit_and_drain_drains_only_after_a_successful_commit():
     async def drain(*_args):
         order.append("drain")
 
-    with patch("llc.services.project_disposal.AttachmentService") as svc_cls:
-        svc_cls.return_value.drain_after_work_item_delete = AsyncMock(side_effect=drain)
+    with patch("llc.services.project_disposal.get_attachment_service") as get_svc:
+        get_svc.return_value.drain_after_work_item_delete = AsyncMock(side_effect=drain)
         await commit_and_drain(session, [("root", ["e1"])])
         assert order == ["commit", "drain"]
         session.commit = AsyncMock(side_effect=RuntimeError("commit failed"))
-        svc_cls.return_value.drain_after_work_item_delete.reset_mock()
+        get_svc.return_value.drain_after_work_item_delete.reset_mock()
         with pytest.raises(RuntimeError):
             await commit_and_drain(session, [("root", ["e1"])])
-        svc_cls.return_value.drain_after_work_item_delete.assert_not_awaited()
+        get_svc.return_value.drain_after_work_item_delete.assert_not_awaited()
 
 
 def _async_attachment_service() -> MagicMock:
-    """An ``AttachmentService`` class mock whose awaited methods are AsyncMock, as ``dispose`` awaits them."""
-    svc_cls = MagicMock()
-    svc = svc_cls.return_value
+    """A ``get_attachment_service`` mock: its service's awaited methods are AsyncMock, as ``dispose`` awaits them."""
+    get_svc = MagicMock()
+    svc = get_svc.return_value
     svc.record_removals_for_work_items = AsyncMock(return_value=("root", []))
     svc.drain_after_work_item_delete = AsyncMock()
-    return svc_cls
+    return get_svc
 
 
 def _real_session_failing_commit(fail: bool):
@@ -204,7 +204,7 @@ async def test_successful_commit_drops_source_inline_and_kb_after_commit():
         patch("api.codebase_analytics.source_storage.get_source", AsyncMock(return_value=source)),
         patch("api.codebase_analytics.source_service.delete_source_and_cleanup", AsyncMock()) as del_src,
         patch("llc.kb.collections.KbCollectionManager.drop_collection", AsyncMock()) as drop,
-        patch("llc.services.project_disposal.AttachmentService", _async_attachment_service()),
+        patch("llc.services.project_disposal.get_attachment_service", _async_attachment_service()),
     ):
         removals = await dispose(project, session)
         del_src.assert_awaited_once_with("src-1")
@@ -228,7 +228,7 @@ async def test_source_drop_failure_raises_and_registers_no_kb_drop():
             AsyncMock(side_effect=RuntimeError("clone busy")),
         ),
         patch("llc.kb.collections.KbCollectionManager.drop_collection", AsyncMock()) as drop,
-        patch("llc.services.project_disposal.AttachmentService", _async_attachment_service()),
+        patch("llc.services.project_disposal.get_attachment_service", _async_attachment_service()),
     ):
         with pytest.raises(RuntimeError):
             await dispose(project, session)
