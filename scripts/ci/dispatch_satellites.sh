@@ -78,13 +78,16 @@ DISPATCH_MAX_ATTEMPTS="${DISPATCH_MAX_ATTEMPTS:-3}"
 DISPATCH_RETRY_BACKOFF_SECONDS="${DISPATCH_RETRY_BACKOFF_SECONDS:-5}"
 
 # RETRY_LANDED_FN of dispatch_one: 0 when the satellite being dispatched (DISPATCH_KEY) already has a run for this
-# head, 1 when the lookup read every page and found none, 2 when the lookup itself failed. A dispatch is NOT
+# head, 1 when the lookup read every page and found none, 2 when a page failed and no run was seen (a run seen on
+# an earlier page still counts as landed: the failure cannot undo it). A dispatch is NOT
 # idempotent: a timeout can arrive after GitHub accepted it, and a repeat would dispatch the satellite twice, so
 # retry_transient repeats it only on a 1 and stops on a 2.
 dispatch_landed() {
-  local existing
-  existing=$(already_dispatched) || return 2
-  grep -qx ".github/workflows/${DISPATCH_KEY}.yml" <<<"${existing}"
+  local existing rc=0
+  existing=$(already_dispatched) || rc=$?
+  if grep -qx ".github/workflows/${DISPATCH_KEY}.yml" <<<"${existing}"; then return 0; fi
+  [ "${rc}" -eq 0 ] || return 2
+  return 1
 }
 
 # One dispatch of satellite $1; retries only a transient answer (GH_TRANSIENT_ERE, #22828), every other failure

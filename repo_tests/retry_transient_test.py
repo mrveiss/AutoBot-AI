@@ -13,7 +13,9 @@ _LIB = repo_root() / "scripts" / "lib" / "retry.sh"
 _TRANSIENT = "HTTP 5[0-9]{2}"
 
 
-def _run(tmp_path, answers: list[tuple[int, str]], attempts: int = 3) -> tuple[subprocess.CompletedProcess, int]:
+def _run(
+    tmp_path, answers: list[tuple[int, str]], attempts: int = 3, landed_body: str = ""
+) -> tuple[subprocess.CompletedProcess, int]:
     """Run retry_transient over a command whose n-th call exits and prints answers[n] (the last repeats).
 
     Each answer is (exit code, text); the text goes to stderr, with `out:` lines going to stdout."""
@@ -33,7 +35,10 @@ exit "$code"
     )
     cmd.chmod(0o755)
     call = f'retry_transient {attempts} 0 "{_TRANSIENT}" "{cmd}"'
-    script = f'set -euo pipefail; source "{_LIB}"; rc=0; {call} || rc=$?; exit $rc'
+    if landed_body:
+        call = f"RETRY_LANDED_FN=landed {call}"
+    define = f"landed() {{ {landed_body}; }}; " if landed_body else ""
+    script = f'set -euo pipefail; source "{_LIB}"; {define}rc=0; {call} || rc=$?; exit $rc'
     done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, cwd=tmp_path, check=False)
     calls = len((tmp_path / "calls").read_text(encoding="utf-8").splitlines())
     return done, calls
@@ -53,6 +58,19 @@ def test_a_non_matching_failure_returns_at_once_without_a_retry(tmp_path) -> Non
 def test_a_persistent_transient_failure_stops_at_the_attempt_bound(tmp_path) -> None:
     done, calls = _run(tmp_path, [(1, "HTTP 500")], attempts=4)
     assert (done.returncode, calls) == (1, 4)
+
+
+def test_a_landed_fn_that_cannot_tell_stops_the_retry_and_keeps_the_attempts_status(tmp_path) -> None:
+    """RETRY_LANDED_FN exit 2 means "cannot tell": no repeat (it could duplicate), and the status is the attempt's, not 2."""
+    done, calls = _run(tmp_path, [(7, "HTTP 503"), (0, "out:fine")], landed_body="return 2")
+    assert (done.returncode, calls) == (7, 1)
+    assert "HTTP 503" in done.stderr
+
+
+def test_a_landed_fn_that_says_not_landed_still_repeats(tmp_path) -> None:
+    """Contrast to the exit-2 case: a 1 ("not in place") repeats the attempt."""
+    done, calls = _run(tmp_path, [(7, "HTTP 503"), (0, "out:fine")], landed_body="return 1")
+    assert (done.returncode, calls) == (0, 2)
 
 
 def test_the_final_exit_code_passes_through(tmp_path) -> None:

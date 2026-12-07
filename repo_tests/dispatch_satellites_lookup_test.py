@@ -73,13 +73,19 @@ def test_the_lookup_is_bounded_by_the_page_cap(tmp_path) -> None:
 
 
 def _dispatch(
-    tmp_path, answers: list[str], attempts: str = "3", landed: bool = False, lookup_fails: bool = False
+    tmp_path,
+    answers: list[str],
+    attempts: str = "3",
+    landed: bool = False,
+    lookup_fails: bool = False,
+    page2_fails: bool = False,
 ) -> tuple[int, int]:
     """Run the script with a `gh` whose n-th `workflow run` answers answers[n] ("ok" or an error text).
 
     With *landed*, the run listing shows the satellite's run once a dispatch call has been made (a dispatch that
     GitHub accepted although its reply was lost). With *lookup_fails*, the run listing errors once a dispatch call
-    has been made (the lookup that decides whether to repeat is down).
+    has been made (the lookup that decides whether to repeat is down). With *page2_fails*, page 1 of the listing
+    shows the satellite's run and is full (100 runs) but page 2 errors, once a dispatch call has been made.
 
     Returns (exit code, number of dispatch calls)."""
     bin_dir = tmp_path / "bin"
@@ -89,7 +95,10 @@ def _dispatch(
         f"""#!/bin/bash
 case "$1" in
   api)
-    if [ "{int(lookup_fails)}" = 1 ] && [ -s {tmp_path}/dispatches ]; then
+    if [ "{int(page2_fails)}" = 1 ] && [ -s {tmp_path}/dispatches ]; then
+      case "$2" in *page=2*) echo "HTTP 502" >&2; exit 1 ;; esac
+      printf '.github/workflows/test-durations.yml\\n100\\n'
+    elif [ "{int(lookup_fails)}" = 1 ] && [ -s {tmp_path}/dispatches ]; then
       echo "HTTP 502" >&2; exit 1
     elif [ "{int(landed)}" = 1 ] && [ -s {tmp_path}/dispatches ]; then
       printf '.github/workflows/test-durations.yml\\n1\\n'
@@ -138,3 +147,9 @@ def test_a_failed_run_lookup_stops_the_retry_instead_of_dispatching_twice(tmp_pa
     """Contrast to the 500-then-success case above: there the lookup works and finds no run, so it repeats."""
     answers = ["Post https://api.github.com/x: i/o timeout", "ok"]
     assert _dispatch(tmp_path, answers, lookup_fails=True) == (1, 1)
+
+
+def test_a_match_seen_on_page_one_counts_as_landed_when_page_two_fails(tmp_path) -> None:
+    """The match already found is kept: the dispatch landed, so it is not repeated. Contrast: no match, lookup down."""
+    answers = ["Post https://api.github.com/x: i/o timeout", "ok"]
+    assert _dispatch(tmp_path, answers, page2_fails=True) == (0, 1)

@@ -211,21 +211,26 @@ def run_script_lines(text: str) -> list[str]:
 
 
 _HEREDOC_START = re.compile(r"<<(-?)[ \t]*(?:'([^']+)'|\"([^\"]+)\"|\\?(\w+))")
+_ARITHMETIC = re.compile(r"\$\(\((?:[^()]|\([^()]*\))*\)\)")
+
+
+def _heredoc_closers(line: str) -> list[str]:
+    """The delimiter of every heredoc *line* opens, in order; `<<<` and `<<` inside `$((...))` open none."""
+    plain = _ARITHMETIC.sub("", line).replace("<<<", "")
+    return [next(g for g in m.groups()[1:] if g) for m in _HEREDOC_START.finditer(plain)]
 
 
 def _outside_heredocs(lines: list[str]) -> list[str]:
     """*lines* with each heredoc body blanked (line numbers kept): the body is data a command reads, not shell."""
-    out, closer = [], ""
+    out, closers = [], []
     for line in lines:
-        if closer:
+        if closers:
             out.append("")
-            if line.strip() == closer:  # a run: block is indented, `<<-` strips tabs: compare the stripped line
-                closer = ""
+            if line.strip() == closers[0]:  # a run: block is indented, `<<-` strips tabs: compare the stripped line
+                closers.pop(0)
             continue
         out.append(line)
-        start = _HEREDOC_START.search(line.replace("<<<", ""))
-        if start:
-            closer = next(g for g in start.groups()[1:] if g)
+        closers = _heredoc_closers(line)
     return out
 
 
@@ -505,3 +510,18 @@ def test_self_test_a_source_line_inside_a_heredoc_is_data_not_a_source() -> None
     assert unsourced_retry_uses(_PLANTED_HEREDOC_SOURCE, yaml=False) == [4]
     assert unsourced_retry_uses(_PLANTED_HEREDOC_THEN_SOURCE, yaml=False) == []
     assert unsourced_retry_uses(_PLANTED_HERESTRING_SOURCE, yaml=False) == []
+
+
+_PLANTED_ARITHMETIC_SHIFT = "x=$((1<<2))\nsource scripts/lib/retry.sh\nretry_gh pr list\n"
+_PLANTED_TWO_HEREDOCS = "cat <<A <<'B'\na\nA\nsource scripts/lib/retry.sh\nB\nretry_gh pr list\n"
+
+
+def test_self_test_a_shift_inside_arithmetic_opens_no_heredoc() -> None:
+    """Contrast pair: `$((1<<2))` is arithmetic, so the real source after it counts; a real heredoc still hides one."""
+    assert unsourced_retry_uses(_PLANTED_ARITHMETIC_SHIFT, yaml=False) == []
+    assert unsourced_retry_uses(_PLANTED_HEREDOC_SOURCE, yaml=False) == [4]
+
+
+def test_self_test_every_heredoc_on_a_line_is_read_in_order() -> None:
+    """Both bodies of `cat <<A <<'B'` are data: the source line inside B is not a source, so the call is unsourced."""
+    assert unsourced_retry_uses(_PLANTED_TWO_HEREDOCS, yaml=False) == [6]
