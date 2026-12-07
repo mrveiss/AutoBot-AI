@@ -35,7 +35,7 @@ from security.command_patterns import (
     check_dangerous_patterns,
 )
 from security.command_segments import command_segments, unparsed_segment_reasons
-from security.docker_exec_check import docker_args, docker_escape_pairs, docker_runs_nsenter, split_or_fallback
+from security.docker_exec_check import docker_args, docker_escape_findings, split_or_fallback
 from services.tool_output_filter import get_tool_output_filter
 from utils.command_utils import execute_shell_command
 
@@ -92,21 +92,6 @@ _DANGEROUS_ENV_VARS = frozenset(
 # Same family as #7375 (env-var prefix) — the base command (`docker`,
 # `find`, `dig`) lookup says SAFE/MODERATE, but specific argument shapes
 # turn them into container-escape, SUID-recon, or DNS-tunneling vectors.
-_DOCKER_ESCAPE_FLAGS = (
-    "--privileged",
-    "--net=host",
-    "--network=host",
-    "--pid=host",
-    "--ipc=host",
-    "--uts=host",
-    "--userns=host",
-    "--cap-add",
-    "-v /:",
-    "--volume=/:",
-    "--device=",
-    "--security-opt=seccomp=unconfined",
-    "--security-opt=apparmor=unconfined",
-)
 # `find` argument shapes that signal SUID / setgid recon — used to locate
 # privilege-escalation primitives. The wrapped `find` itself is benign
 # (allowlisted MODERATE); these argument shapes elevate to HIGH.
@@ -147,10 +132,7 @@ def _check_argument_aware_risk(command: str) -> Tuple["CommandRisk", List[str]] 
     # 1. Docker escape flags — `docker run --privileged …` etc.
     docker_tokens = docker_args(tokens)
     if docker_tokens is not None:
-        flagged_docker = [flag for flag in _DOCKER_ESCAPE_FLAGS if flag in command]
-        flagged_docker += docker_escape_pairs(docker_tokens)
-        if docker_runs_nsenter(docker_tokens):
-            flagged_docker.append("nsenter")
+        flagged_docker = docker_escape_findings(docker_tokens, command)
         if flagged_docker:
             return (
                 CommandRisk.FORBIDDEN,

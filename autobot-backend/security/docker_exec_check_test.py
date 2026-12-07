@@ -80,6 +80,8 @@ def test_nsenter_as_plain_data_is_not_flagged(cmd):
         "podman run alpine nsenter -t 1",
         # Malformed quoting must not skip the check.
         "docker run alpine nsenter -t 1 'unterminated",
+        # Round 3: -c is not a known name flag, so the later --env is not exempt (fail closed).
+        "docker run --name sh -c 2 --env MSG=nsenter alpine env",
         # Deliberate fail-closed false positive: nsenter as a plain argument is flagged.
         "docker run alpine echo nsenter",
     ],
@@ -107,3 +109,130 @@ def test_executed_nsenter_is_forbidden(cmd):
 )
 def test_spaced_escape_flags_are_forbidden(cmd, needle):
     assert _forbidden(cmd, needle)
+
+
+_GENERIC = "Docker escape flag"
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "docker run --priv''ileged alpine true",
+        'docker run --cap-ad"d" SYS_ADMIN alpine true',
+        'docker run --net=ho"st" alpine true',
+        "docker run --privileged=true alpine true",
+        "docker run --cap-add=ALL alpine true",
+        "docker run --cap-add SYS_PTRACE alpine true",
+        "docker run --cap-add=DAC_READ_SEARCH alpine true",
+        "docker run --device=/dev/sda alpine true",
+        "docker run --pid=host alpine true",
+        "docker run --ipc=host alpine true",
+        "docker run --uts=host alpine true",
+        "docker run --userns=host alpine true",
+        "docker run --network=host alpine true",
+        "docker run --net=host alpine true",
+        "docker run --security-opt seccomp=unconfined alpine true",
+        "docker run --security-opt=apparmor=unconfined alpine true",
+        "docker run --security-opt seccomp:unconfined alpine true",
+        "docker run --security-opt systempaths=unconfined alpine true",
+        "docker run --security-opt label=disable alpine true",
+        "docker run --security-opt=label:disable alpine true",
+    ],
+)
+def test_escape_flags_are_matched_on_tokens(cmd):
+    assert _forbidden(cmd, _GENERIC)
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "docker run -v /:/h alpine true",
+        "docker run -v=/:/h alpine true",
+        "docker run -v/:/h alpine true",
+        "docker run -itv /:/h alpine true",
+        "docker run --volume /:/h alpine true",
+        "docker run --volume=/:/h alpine true",
+        "docker run -v //:/h alpine true",
+        "docker run -v /./:/h alpine true",
+        "docker run -v /etc/..:/h alpine true",
+        "docker run -v /proc:/h alpine true",
+        "docker run -v /sys/kernel:/h alpine true",
+        "docker run -v /dev/sda:/h alpine true",
+        "docker run -v //var/run/docker.sock:/s alpine true",
+        "docker run -v /run/./docker.sock:/s alpine true",
+        "docker run -v /var/run:/s alpine true",
+        "docker run --mount type=bind,src=/,dst=/h alpine true",
+        "docker run --mount=type=bind,source=/proc,target=/h alpine true",
+        "docker run --mount type=bind,dst=/h,src=/var/run/docker.sock alpine true",
+    ],
+)
+def test_root_equivalent_mounts_are_forbidden(cmd):
+    assert _forbidden(cmd, _GENERIC)
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "sudo --unknown-flag docker run --privileged alpine true",
+        "sudo -Z docker run --privileged alpine true",
+        "sudo --bogus=x docker run --privileged alpine true",
+        "sudo -nu root docker run --privileged alpine true",
+        "sudo -g wheel docker run --privileged alpine true",
+        "sudo --user root docker run --privileged alpine true",
+        "sudo -D /tmp docker run --privileged alpine true",
+        "env -u FOO docker run --privileged alpine true",
+        "env --unset FOO docker run --privileged alpine true",
+        "env -C /tmp docker run --privileged alpine true",
+        "env -S 'docker run --privileged alpine true'",
+        "env -S 'docker run alpine nsenter -t 1'",
+        "exec -a x docker run --privileged alpine true",
+        "docker-compose run svc nsenter -t 1",
+        "docker-compose exec svc sh -c 'nsenter -t 1'",
+        "sudo env -S 'docker run --privileged alpine true'",
+    ],
+)
+def test_wrapper_unwrap_fails_closed(cmd):
+    assert _forbidden(cmd, "")
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "docker exec -l nsenter c true",
+        "docker exec -h nsenter c true",
+        "podman exec -l nsenter c true",
+        "podman run -l nsenter alpine true",
+        "docker exec -l c nsenter -t 1 sh",
+    ],
+)
+def test_short_name_flags_exempt_only_for_run_create(cmd):
+    assert _forbidden(cmd)
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "docker run alpine sh -c 'echo $(id)'",
+        "docker run alpine sh -c 'echo ${HOME}'",
+        "docker run alpine sh -c 'echo `id`'",
+        "docker run alpine sh -c $'ns\\x65nter -t 1'",
+        "docker run alpine /usr/bin/ns*",
+        "docker run alpine /usr/bin/nsent?r -t 1",
+        "docker run alpine /usr/bin/NS[e]nter",
+    ],
+)
+def test_runtime_built_commands_are_forbidden(cmd):
+    assert _forbidden(cmd)
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "docker run -v /data:/data alpine true",
+        "docker run --mount type=bind,src=/srv/app,dst=/app alpine true",
+        "sudo -u deploy docker ps",
+        "docker run --name web nginx",
+    ],
+)
+def test_ordinary_docker_commands_are_not_flagged(cmd):
+    assert _check_argument_aware_risk(cmd) is None

@@ -1,74 +1,27 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-"""#22844: detect docker-escape shapes (nsenter execution, spaced host-namespace flags)."""
+"""#22844: detect docker-escape shapes (nsenter execution, escape flags, root-equivalent mounts)."""
 
 import os
-import shlex
 from typing import List, Optional
 
+from security.docker_escape_flags import escape_flag_findings, volume_findings
+from security.docker_unwrap import docker_args, split_or_fallback
+
+__all__ = ["docker_args", "docker_escape_findings", "docker_runs_nsenter", "split_or_fallback"]
+
 # Flags whose value is an identifier docker never executes (only valid BEFORE the image).
-_NAME_FLAGS = frozenset({"--name", "-e", "--env", "--label", "-l", "--hostname", "-h"})
-_NAME_EQ_PREFIXES = ("--name=", "--env=", "-e=", "--label=", "--hostname=", "-l=", "-h=")
+_NAME_FLAGS = frozenset({"--name", "-e", "--env", "--label", "--hostname"})
+_NAME_EQ_PREFIXES = ("--name=", "--env=", "-e=", "--label=", "--hostname=")
 _VERBS = ("run", "create", "exec")
 _GROUPS = ("container", "compose")
-_DOCKER_BINARIES = frozenset({"docker", "podman"})
-# Wrapper commands unwrapped to find docker, with the flags that take a separate value.
-_WRAPPER_VALUE_FLAGS = {
-    "sudo": frozenset({"-u", "-g", "-h", "-p", "-r", "-t", "-C", "-U", "-D", "-R", "-T"}),
-    "env": frozenset({"-u", "-C", "-S"}),
-    "exec": frozenset(),
-    "command": frozenset(),
-}
 # Docker global options that take a separate value / take none. Anything else fails closed.
 _GLOBAL_VALUE_FLAGS = frozenset(
     {"--log-level", "-H", "--host", "-c", "--context", "--config", "--tlscacert", "--tlscert", "--tlskey", "-l"}
 )
 _GLOBAL_BOOL_FLAGS = frozenset({"--debug", "-D", "--tls", "--tlsverify", "-v", "--version"})
-# Spaced forms (flag, value) the substring list in the caller cannot see.
-_HOST_NS_FLAGS = frozenset({"--pid", "--ipc", "--uts", "--userns", "--network", "--net"})
-_UNCONFINED = frozenset({"seccomp=unconfined", "apparmor=unconfined"})
-
-
-def split_or_fallback(command: str) -> List[str]:
-    """``shlex.split``; on malformed quoting a whitespace split, so risk checks still run."""
-    try:
-        return shlex.split(command)
-    except ValueError:
-        return command.split()
-
-
-def _normalise(token: str) -> str:
-    """Delete quote and backslash characters (shell removes them, so ``ns''enter`` is nsenter)."""
-    return token.replace("'", "").replace('"', "").replace("\\", "")
-
-
-def _past_wrapper(tokens: List[str], i: int) -> int:
-    """Index of the command a wrapper (sudo/env/exec/command) at ``i`` runs."""
-    base = os.path.basename(tokens[i])
-    j = i + 1
-    while j < len(tokens):
-        tok = tokens[j]
-        if tok.startswith("-"):
-            j += 2 if tok in _WRAPPER_VALUE_FLAGS[base] else 1
-        elif base == "env" and "=" in tok:
-            j += 1
-        else:
-            break
-    return j
-
-
-def docker_args(tokens: List[str]) -> Optional[List[str]]:
-    """Normalised tokens starting at the docker/podman binary, or None if not a docker command."""
-    toks = [_normalise(t) for t in tokens]
-    i = 0
-    while i < len(toks):
-        base = os.path.basename(toks[i])
-        if base in _DOCKER_BINARIES:
-            return toks[i:]
-        if base not in _WRAPPER_VALUE_FLAGS:
-            return None
-        i = _past_wrapper(toks, i)
-    return None
+_EXPANSIONS = ("$(", "${", "$'", "`")
+_GLOB_CHARS = "*?["
 
 
 def _verb_index(tokens: List[str]) -> int:
@@ -97,16 +50,31 @@ def _verb_index(tokens: List[str]) -> int:
     return -1
 
 
+def _name_flags(tokens: List[str], verb: int) -> tuple:
+    """``(flags, eq_prefixes)`` whose values are data. ``-l``/``-h`` only for run/create.
+
+    For exec (any binary) ``-l``/``-h`` are not name flags, and for podman ``-l`` is a bool
+    flag (``--latest``): the next token is the executed command, so no exemption.
+    """
+    flags, prefixes = set(_NAME_FLAGS), list(_NAME_EQ_PREFIXES)
+    if tokens[verb] in ("run", "create"):
+        short = ["-h"] if os.path.basename(tokens[0]) == "podman" else ["-l", "-h"]
+        flags.update(short)
+        prefixes.extend(f"{s}=" for s in short)
+    return flags, tuple(prefixes)
+
+
 def _exempt_indexes(tokens: List[str], verb: int) -> set:
     """Indexes of name-like flag values sitting before the image (data, never executed)."""
+    flags, prefixes = _name_flags(tokens, verb)
     exempt: set = set()
     i = verb + 1
     while i < len(tokens):
         tok = tokens[i]
-        if tok in _NAME_FLAGS and i + 1 < len(tokens):
+        if tok in flags and i + 1 < len(tokens):
             exempt.add(i + 1)
             i += 2
-        elif tok.startswith(_NAME_EQ_PREFIXES):
+        elif tok.startswith(prefixes):
             exempt.add(i)
             i += 1
         elif tok.startswith("-"):
@@ -116,7 +84,19 @@ def _exempt_indexes(tokens: List[str], verb: int) -> set:
     return exempt
 
 
-def docker_runs_nsenter(tokens: List[str]) -> bool:
+def _obfuscated(tokens: List[str], verb: int, command: str) -> bool:
+    """Expansion or glob shapes whose runtime value cannot be bounded statically."""
+    if "$'" in command:  # shlex consumes the quote of ANSI-C quoting, so check the raw string
+        return True
+    for tok in tokens[max(verb, 0) + 1 :]:
+        if any(marker in tok for marker in _EXPANSIONS):
+            return True
+        if any(ch in tok for ch in _GLOB_CHARS) and "ns" in tok.lower():
+            return True
+    return False
+
+
+def docker_runs_nsenter(tokens: List[str], command: str = "") -> bool:
     """#22844: True when any token after the binary mentions ``nsenter``. Fails CLOSED.
 
     ``tokens`` come from ``docker_args`` (quotes/backslashes already removed). A token
@@ -124,23 +104,23 @@ def docker_runs_nsenter(tokens: List[str]) -> bool:
     ``--label``/``-l``, ``--hostname``/``-h``, spaced or ``=``) located before the image,
     and only when the run|create|exec verb was positively identified; any unrecognised
     shape gets no exemption. Deliberate false positive: ``docker run alpine echo nsenter``.
-    Runtime construction (``n=nsent; ${n}er``) cannot be seen statically; the escape-flag
-    checks are the backstop.
+
+    Argument shapes that build a command at runtime are treated as the forbidden shape
+    too: a token after the verb containing ``$(``, ``${``, ``$'`` (also checked on the raw
+    ``command``, as shlex eats that quote) or a backtick; and a glob character (``*?[``)
+    in a token that also contains ``ns``. A glob that avoids the letters ``ns``
+    (``n[s]enter``) is not detectable here; the escape-flag checks are the backstop.
     """
     verb = _verb_index(tokens)
+    if _obfuscated(tokens, verb, command):
+        return True
     exempt = _exempt_indexes(tokens, verb) if verb > 0 else set()
     return any("nsenter" in tok.lower() for i, tok in enumerate(tokens) if i > 0 and i not in exempt)
 
 
-def docker_escape_pairs(tokens: List[str]) -> List[str]:
-    """Spaced/attached escape flags the caller's substring list misses (``--pid host``, ``-v /:/x``)."""
-    found = []
-    for flag, val in zip(tokens, tokens[1:]):
-        if flag in _HOST_NS_FLAGS and val == "host":
-            found.append(f"{flag} host")
-        elif flag in ("-v", "--volume") and val.startswith("/:"):
-            found.append(f"{flag} /:")
-        elif flag == "--device" or (flag == "--security-opt" and val in _UNCONFINED):
-            found.append(f"{flag} {val}")
-    found.extend("-v /:" for tok in tokens if tok.startswith("-v/:"))
-    return found
+def docker_escape_findings(tokens: List[str], command: str = "") -> List[str]:
+    """Every escape finding for a docker command (``tokens`` from ``docker_args``)."""
+    found: List[Optional[str]] = [*escape_flag_findings(tokens), *volume_findings(tokens)]
+    if docker_runs_nsenter(tokens, command):
+        found.append("nsenter")
+    return [f for f in found if f]

@@ -1,0 +1,89 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+"""#22844: token-based docker escape flags and root-equivalent bind mounts (never raw substrings)."""
+
+import posixpath
+import re
+from typing import List, Optional
+
+_HOST_NS_FLAGS = frozenset({"--pid", "--ipc", "--uts", "--userns", "--network", "--net"})
+_UNCONFINED_RE = re.compile(r"^(?:(?:seccomp|apparmor|systempaths)[=:]unconfined|label[=:]disable)$", re.I)
+# Host paths that are root-equivalent; /var, /var/run and /run are ancestors of the docker socket.
+_FORBIDDEN_PREFIXES = ("/proc", "/sys", "/dev", "/var/run/docker.sock", "/run/docker.sock")
+_FORBIDDEN_ANCESTORS = frozenset({"/", "/var", "/var/run", "/run"})
+_SHORT_VOLUME_RE = re.compile(r"^-[A-Za-z]*?v(=?)(.*)$")
+
+
+def _flag_value(tok: str, nxt: Optional[str], name: str) -> Optional[str]:
+    """Value of ``name`` as ``name value`` or ``name=value`` ("" if absent), None if tok is not it."""
+    if tok == name:
+        return nxt or ""
+    if tok.startswith(name + "="):
+        return tok[len(name) + 1 :]
+    return None
+
+
+def _one_flag(tok: str, nxt: Optional[str]) -> Optional[str]:
+    if tok == "--privileged" or tok.startswith("--privileged="):
+        return "--privileged"
+    for name in ("--cap-add", "--device"):
+        if _flag_value(tok, nxt, name) is not None:
+            return name
+    for name in _HOST_NS_FLAGS:
+        if (_flag_value(tok, nxt, name) or "").lower() == "host":
+            return f"{name} host"
+    opt = _flag_value(tok, nxt, "--security-opt")
+    if opt is not None and _UNCONFINED_RE.match(opt):
+        return f"--security-opt {opt}"
+    return None
+
+
+def escape_flag_findings(tokens: List[str]) -> List[str]:
+    """Privilege / namespace / device / security-opt escape flags, spaced or ``=`` form."""
+    nxts = tokens[2:] + [None, None]
+    pairs = zip(tokens[1:], nxts)
+    return [hit for hit in (_one_flag(tok, nxt) for tok, nxt in pairs) if hit]
+
+
+def _forbidden_host(path: str) -> bool:
+    """True when a normalised absolute host path is root-equivalent (or an ancestor of one)."""
+    if not path.startswith("/"):
+        return False  # a named volume, not a host path
+    norm = "/" + posixpath.normpath(path).lstrip("/")
+    if norm in _FORBIDDEN_ANCESTORS:
+        return True
+    return any(norm == p or norm.startswith(p + "/") for p in _FORBIDDEN_PREFIXES)
+
+
+def _volume_spec(tok: str, nxt: Optional[str]) -> Optional[tuple]:
+    """``(label, spec)`` when tok is a volume flag in any spelling, else None."""
+    val = _flag_value(tok, nxt, "--volume")
+    if val is not None:
+        return "--volume", val
+    if tok.startswith("--"):
+        return None
+    match = _SHORT_VOLUME_RE.match(tok)
+    if not match:
+        return None
+    return "-v", match.group(2) or ("" if match.group(1) else (nxt or ""))
+
+
+def _mount_source(spec: str) -> str:
+    for part in spec.split(","):
+        key, _, val = part.partition("=")
+        if key.strip().lower() in ("src", "source"):
+            return val
+    return ""
+
+
+def volume_findings(tokens: List[str]) -> List[str]:
+    """Bind mounts (``-v``/``--volume``/``--mount``) whose host side is root-equivalent."""
+    found = []
+    for tok, nxt in zip(tokens[1:], tokens[2:] + [None]):
+        spec = _volume_spec(tok, nxt)
+        if spec and ":" in spec[1] and _forbidden_host(spec[1].split(":", 1)[0]):
+            found.append(f"{spec[0]} {spec[1]}")
+        mount = _flag_value(tok, nxt, "--mount")
+        if mount is not None and _forbidden_host(_mount_source(mount)):
+            found.append(f"--mount {mount}")
+    return found
