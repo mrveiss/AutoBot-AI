@@ -10,11 +10,15 @@ removing the need for components to directly import and use config_manager.
 """
 
 import threading
+from typing import TYPE_CHECKING
 
 from fastapi import Depends, HTTPException, Request
 
 from autobot_shared.logging_manager import get_logger
 from config.manager import ConfigManager, get_config_manager
+
+if TYPE_CHECKING:
+    from security_layer import SecurityLayer
 
 logger = get_logger(__name__)
 
@@ -120,7 +124,7 @@ def provide_orchestrator(
     return Orchestrator(config_manager=config)
 
 
-def provide_security_layer(request: Request):
+def provide_security_layer(request: Request) -> "SecurityLayer":
     """
     Dependency injection provider for the security layer (#18705).
 
