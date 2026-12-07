@@ -621,7 +621,7 @@ If you prefer to run the MCP server in a Docker container:
 <details>
 <summary><b>Install Using the Desktop Extension</b></summary>
 
-Build the package with `bun run pack-dxt` (see "Packing the .dxt (AutoBot)" above), then install the [context7.dxt](dxt/context7.dxt) file it writes under the dxt folder and add it to your client. For more information please check out [the desktop extensions docs](https://github.com/anthropics/dxt#desktop-extensions-dxt).
+Build the package with `bun run pack-dxt` (see "Packing the .dxt (AutoBot)" above), then install the `dxt/context7.dxt` file it writes (built, not tracked: #22747) and add it to your client. For more information please check out [the desktop extensions docs](https://github.com/anthropics/dxt#desktop-extensions-dxt).
 
 </details>
 
