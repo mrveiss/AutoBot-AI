@@ -2,13 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The context7 lock-refresh workflow is manual, read-only and stays inside the current majors (#22892).
+"""The context7 lock-refresh workflow is manual, read-only and stays inside the current majors (#22892, #22894).
 
 ``context7-lock-refresh.yml`` is the only thing that moves ``bun.lock`` while the Dependabot version-update pause
 (#22777) holds. The properties that keep it safe are read statically: it starts only by hand, its token can read and
-nothing else, ``bun update`` never gets ``--latest`` (which is what crosses majors), the update runs before the
-frozen install in the package directory, a guard fails the run if a declared range changed major, the lock is
-uploaded after that guard, and no step writes to the repository or GitHub.
+nothing else, no step passes ``--latest`` (which is what crosses majors), every ``bun install``/``update``/``add``
+passes ``--ignore-scripts``, the lock is deleted and re-resolved before the frozen install in the package directory,
+a guard fails the run if a declared range changed major, the lock is uploaded after that guard, and no step writes
+to the repository or GitHub.
 """
 
 from __future__ import annotations
@@ -21,6 +22,9 @@ from repo_tests._pr_dispatch import WORKFLOWS, load, triggers
 
 _NAME = "context7-lock-refresh.yml"
 _TOOL = "autobot-infrastructure/shared/mcp/tools/context7"
+# A bun command that installs packages (and so could run their lifecycle scripts); `npm install --global "bun@…"`
+# installs bun itself and is not matched (no whitespace after `bun`).
+_BUN_INSTALLS = re.compile(r"\bbun\s+(install|i|update|add)\b")
 _WRITES = re.compile(r"\bgit\s+(push|commit|tag)\b|\bgh\s+(pr|api|issue|release)\b|\bcurl\b.*\bapi\.github\.com\b")
 
 
@@ -54,13 +58,16 @@ def _problems(doc: Dict[Any, Any]) -> List[str]:
         found.append("a step passes --latest, which crosses majors")
     if any(_WRITES.search(run) for run in runs):
         found.append("a step writes to the repository or GitHub")
+    installs = [line for run in runs for line in run.splitlines() if _BUN_INSTALLS.search(line)]
+    if not installs or any("--ignore-scripts" not in line for line in installs):
+        found.append(f"a bun install/update/add runs lifecycle scripts (no --ignore-scripts): {installs}")
     return found
 
 
 def _kind(doc: Dict[Any, Any], step: Dict[str, Any]) -> str:
     run = str(step.get("run", ""))
-    if _in_tool_dir(doc, step) and re.search(r"\bbun update\b", run):
-        return "update"
+    if _in_tool_dir(doc, step) and re.search(r"\brm -f bun\.lock\n\s*bun install --ignore-scripts\s*$", run):
+        return "re-resolve"
     if _in_tool_dir(doc, step) and re.search(r"\bbun install --frozen-lockfile\b", run):
         return "frozen-install"
     if "majors-before" in run and "majors-after" in run and re.search(r"\bexit 1\b", run):
@@ -84,8 +91,8 @@ def test_it_starts_by_hand_only_with_read_only_permissions_and_no_write_step() -
     assert triggers(_doc()) == {"workflow_dispatch": None}
 
 
-def test_update_install_major_guard_and_upload_run_in_that_order() -> None:
-    assert _order(_doc()) == ["update", "frozen-install", "major-guard", "upload"]
+def test_re_resolve_install_major_guard_and_upload_run_in_that_order() -> None:
+    assert _order(_doc()) == ["re-resolve", "frozen-install", "major-guard", "upload"]
 
 
 def test_the_checkout_keeps_no_credentials_and_bun_is_pinned() -> None:
@@ -114,7 +121,7 @@ def test_control_a_doctored_copy_is_flagged() -> None:
     """Non-vacuity: the detector reports each defect it exists to catch, so a clean result is not an empty scan."""
     assert len(_steps(_doc())) >= 7, "the scan found almost no steps"
     latest = copy.deepcopy(_doc())
-    _named(latest, "Update the lock")["run"] = "bun update --latest"
+    _named(latest, "Re-resolve the lock")["run"] = "bun update --latest --ignore-scripts"
     assert any("--latest" in p for p in _problems(latest))
     writer = copy.deepcopy(_doc())
     writer["permissions"] = {"contents": "write"}
@@ -134,9 +141,12 @@ def test_control_a_doctored_copy_is_flagged() -> None:
 def test_control_a_reordered_or_neutered_step_breaks_the_order() -> None:
     swapped = copy.deepcopy(_doc())
     steps = swapped["jobs"]["refresh"]["steps"]
-    update, install = steps.index(_named(swapped, "Update the lock")), steps.index(_named(swapped, "Install from"))
-    steps[update], steps[install] = steps[install], steps[update]
-    assert _order(swapped)[:2] == ["frozen-install", "update"]
+    resolve, install = steps.index(_named(swapped, "Re-resolve the lock")), steps.index(_named(swapped, "Install from"))
+    steps[resolve], steps[install] = steps[install], steps[resolve]
+    assert _order(swapped)[:2] == ["frozen-install", "re-resolve"]
+    kept_lock = copy.deepcopy(_doc())
+    _named(kept_lock, "Re-resolve the lock")["run"] = "bun install --ignore-scripts\n"
+    assert "re-resolve" not in _order(kept_lock)
     neutered = copy.deepcopy(_doc())
     guard = _named(neutered, "Confirm no declared range")
     guard["run"] = guard["run"].replace("exit 1", "true")
@@ -144,3 +154,17 @@ def test_control_a_reordered_or_neutered_step_breaks_the_order() -> None:
     removed = copy.deepcopy(_doc())
     removed["jobs"]["refresh"]["steps"].remove(_named(removed, "Confirm no declared range"))
     assert "major-guard" not in _order(removed)
+
+
+def test_control_dropping_ignore_scripts_from_either_install_is_flagged() -> None:
+    """Coordinator review of #22895: the flag cannot silently go away from either install step."""
+    for prefix in ("Re-resolve the lock", "Install from"):
+        dropped = copy.deepcopy(_doc())
+        step = _named(dropped, prefix)
+        assert "--ignore-scripts" in step["run"], prefix
+        step["run"] = step["run"].replace(" --ignore-scripts", "")
+        assert any("--ignore-scripts" in p for p in _problems(dropped)), prefix
+    no_install = copy.deepcopy(_doc())
+    for prefix in ("Re-resolve the lock", "Install from"):
+        no_install["jobs"]["refresh"]["steps"].remove(_named(no_install, prefix))
+    assert any("--ignore-scripts" in p for p in _problems(no_install)), "an install-free copy must not pass vacuously"

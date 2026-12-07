@@ -5,10 +5,14 @@
 #
 # `context7` is the only bun.lock in the repo; GitHub raises no alerts for it, and the Dependabot version-update pause
 # (#22777) stays fully intact, so nothing else moves its locked versions. This is a MANUAL, read-only refresh:
-#   1. `bun update` (no `--latest`: it stays inside the ranges package.json declares, so no major is crossed);
+#   1. the lock is re-resolved from scratch (`rm -f bun.lock`, then `bun install`): every package, transitive ones
+#      included, goes to the newest version inside the ranges that request it, so no major is crossed. A plain
+#      `bun update` kept every transitive version its parent's range still allowed (run 47943568303: five
+#      patched-in-major advisories stayed, #22894);
 #   2. `bun install --frozen-lockfile` proves the refreshed lock and package.json agree;
 #   3. a guard fails the run when any declared range moved to another major;
-#   4. bun.lock and package.json (bun raises the range floors it keeps) are uploaded as the `context7-lock` artifact.
+#   4. bun.lock and package.json are uploaded as the `context7-lock` artifact.
+# Both installs pass `--ignore-scripts`: no lifecycle script of the package or a dependency runs in this job.
 # It pushes nothing and opens nothing (`contents: read` only): download the artifact and commit it in a pull request.
 #
 # bun is installed from npm at the version pinned in `env` below (no unpinned third-party action).
@@ -47,12 +51,14 @@ jobs:
           node-version-file: .nvmrc
       - name: Install bun
         run: npm install --global "bun@${BUN_VERSION}"
-      - name: Update the lock within the declared ranges
+      - name: Re-resolve the lock within the declared ranges
         working-directory: ${{ env.TOOL_DIR }}
-        run: bun update
+        run: |
+          rm -f bun.lock
+          bun install --ignore-scripts
       - name: Install from the refreshed frozen lockfile
         working-directory: ${{ env.TOOL_DIR }}
-        run: bun install --frozen-lockfile
+        run: bun install --frozen-lockfile --ignore-scripts
       - name: Confirm no declared range moved to another major
         run: |
           # A 0.x range compares major.minor, since a 0.x minor is breaking; the names are sorted so order is irrelevant.

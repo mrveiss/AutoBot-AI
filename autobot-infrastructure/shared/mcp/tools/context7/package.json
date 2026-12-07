@@ -34,20 +34,20 @@
   },
   "homepage": "https://github.com/upstash/context7#readme",
   "dependencies": {
-    "undici": "^6.6.3",
-    "@modelcontextprotocol/sdk": "^1.13.2",
-    "commander": "^14.0.0",
-    "zod": "^3.24.2"
+    "undici": "^6.29.2",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "commander": "^14.0.3",
+    "zod": "^3.25.76"
   },
   "devDependencies": {
-    "@types/node": "^22.13.14",
-    "@typescript-eslint/eslint-plugin": "^8.28.0",
-    "@typescript-eslint/parser": "^8.28.0",
-    "eslint": "^9.34.0",
-    "eslint-config-prettier": "^10.1.1",
-    "eslint-plugin-prettier": "^5.2.5",
-    "prettier": "^3.6.2",
-    "typescript": "^5.8.2",
-    "typescript-eslint": "^8.28.0"
+    "@types/node": "^22.20.7",
+    "@typescript-eslint/eslint-plugin": "^8.75.0",
+    "@typescript-eslint/parser": "^8.75.0",
+    "eslint": "^9.39.5",
+    "eslint-config-prettier": "^10.1.9",
+    "eslint-plugin-prettier": "^5.5.7",
+    "prettier": "^3.10.2",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.75.0"
   }
 }
