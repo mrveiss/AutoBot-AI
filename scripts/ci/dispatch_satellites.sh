@@ -14,6 +14,12 @@
 # error, so the class is read off its message. A dispatch is not idempotent (a timeout can follow an accepted
 # dispatch), so before each repeat the run listing is read again and a satellite that now has a run is not resent.
 #
+# GitHub dispatches a workflow only from the default branch, so a satellite this pull request adds answers
+# "HTTP 404: workflow ... not found on the default branch" until it is merged (#22885). Each satellite that would be
+# dispatched is therefore looked up first (one more REST call per satellite per run): a 404 skips it with a notice
+# and does not fail the fan-out (it first runs on main's push after the merge); a lookup that fails any other way
+# (after the retry above) fails closed, counted like a failed dispatch.
+#
 # Env: GH_TOKEN, GITHUB_REPOSITORY, GITHUB_REF_NAME, SATELLITES (json array), PR_NUMBER, HEAD_SHA, BASE_SHA,
 #      BASE_REF, HEAD_REF. GITHUB_STEP_SUMMARY is optional.
 set -euo pipefail
@@ -100,6 +106,41 @@ dispatch_one() {
     -f pr_number="${PR_NUMBER}" -f head_sha="${HEAD_SHA}" -f base_sha="${BASE_SHA}"
 }
 
+# Looks up satellite $1's workflow on the default branch (#22885). Exit 0 when it is there, 1 when GitHub answers
+# HTTP 404 (not on the default branch yet), 2 for any other failure; LOOKUP_ERROR holds the lookup's message. `gh`
+# exits 1 for every error, so the 404 is read off the message; retry_gh repeats a transient 5xx and returns a 404 at once.
+workflow_on_default_branch() {
+  local err_file rc=0
+  err_file=$(mktemp)
+  retry_gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/$1.yml" --jq .id >/dev/null 2>"${err_file}" || rc=$?
+  LOOKUP_ERROR=$(cat "${err_file}")
+  rm -f "${err_file}"
+  [ "${rc}" -eq 0 ] && return 0
+  if grep -q 'HTTP 404' <<<"${LOOKUP_ERROR}"; then return 1; fi
+  return 2
+}
+
+# Dispatches satellite $1 when its workflow is on the default branch. A workflow this pull request adds is not (404):
+# it is skipped, not failed, and first runs on main's push after the merge (#22885). A lookup that fails otherwise
+# fails closed: returns 1 like a failed dispatch.
+dispatch_or_skip() {
+  local key="$1" rc=0
+  workflow_on_default_branch "${key}" || rc=$?
+  if [ "${rc}" -eq 1 ]; then
+    echo "skip ${key}: new in this pull request — GitHub dispatches a workflow only once it is on the default branch; it first runs on main's push after the merge (#22885)"
+    echo "::notice title=satellite-not-dispatchable::${key}.yml is new in #${PR_NUMBER}; it first runs on main's push after the merge"
+    # Where the coordinator reads: a 404 for a satellite that should already be on main looks the same here.
+    echo "satellite-not-on-default-branch pr=#${PR_NUMBER} head=${HEAD_SHA} workflow=${key}" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+    return 0
+  fi
+  if [ "${rc}" -ne 0 ]; then
+    echo "workflow lookup failed for ${key}.yml (not dispatched): ${LOOKUP_ERROR}" >&2
+    return 1
+  fi
+  echo "dispatch ${key}.yml for #${PR_NUMBER} at ${HEAD_SHA}"
+  dispatch_one "${key}"
+}
+
 main() {
   local failed=0 failed_keys="" key reason existing
   existing=$(already_dispatched) || echo "run lookup failed: dispatching every applicable satellite" >&2
@@ -110,8 +151,7 @@ main() {
       echo "skip ${key}: already dispatched for #${PR_NUMBER} at ${HEAD_SHA}"
       continue
     fi
-    echo "dispatch ${key}.yml for #${PR_NUMBER} at ${HEAD_SHA}"
-    if ! dispatch_one "${key}"; then
+    if ! dispatch_or_skip "${key}"; then
       failed=1
       failed_keys="${failed_keys} ${key}"
     fi
