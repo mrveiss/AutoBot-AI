@@ -35,7 +35,7 @@ from security.command_patterns import (
     check_dangerous_patterns,
 )
 from security.command_segments import command_segments, unparsed_segment_reasons
-from security.docker_exec_check import docker_runs_nsenter
+from security.docker_exec_check import docker_args, docker_escape_pairs, docker_runs_nsenter, split_or_fallback
 from services.tool_output_filter import get_tool_output_filter
 from utils.command_utils import execute_shell_command
 
@@ -140,19 +140,16 @@ def _check_argument_aware_risk(command: str) -> Tuple["CommandRisk", List[str]] 
     """
     # Tokenise once; we use string membership for flag checks but a
     # token list for first-token (DNS) detection.
-    try:
-        tokens = shlex.split(command)
-    except ValueError:
-        # Malformed quoting; let the standard path handle it.
-        return None
+    tokens = split_or_fallback(command)  # malformed quoting still gets the risk checks
     if not tokens:
         return None
 
     # 1. Docker escape flags — `docker run --privileged …` etc.
-    if tokens[0] == "docker":
-        flagged_docker: List[str] = []
-        flagged_docker.extend(flag for flag in _DOCKER_ESCAPE_FLAGS if flag in command)
-        if docker_runs_nsenter(tokens):
+    docker_tokens = docker_args(tokens)
+    if docker_tokens is not None:
+        flagged_docker = [flag for flag in _DOCKER_ESCAPE_FLAGS if flag in command]
+        flagged_docker += docker_escape_pairs(docker_tokens)
+        if docker_runs_nsenter(docker_tokens):
             flagged_docker.append("nsenter")
         if flagged_docker:
             return (
