@@ -139,6 +139,15 @@ async def test_commit_and_drain_drains_only_after_a_successful_commit():
         svc_cls.return_value.drain_after_work_item_delete.assert_not_awaited()
 
 
+def _async_attachment_service() -> MagicMock:
+    """An ``AttachmentService`` class mock whose awaited methods are AsyncMock, as ``dispose`` awaits them."""
+    svc_cls = MagicMock()
+    svc = svc_cls.return_value
+    svc.record_removals_for_work_items = AsyncMock(return_value=("root", []))
+    svc.drain_after_work_item_delete = AsyncMock()
+    return svc_cls
+
+
 def _real_session_failing_commit(fail: bool):
     """A session whose ``sync_session`` is a real SQLAlchemy ``Session``, so the after-commit hooks apply.
 
@@ -195,7 +204,7 @@ async def test_successful_commit_drops_source_inline_and_kb_after_commit():
         patch("api.codebase_analytics.source_storage.get_source", AsyncMock(return_value=source)),
         patch("api.codebase_analytics.source_service.delete_source_and_cleanup", AsyncMock()) as del_src,
         patch("llc.kb.collections.KbCollectionManager.drop_collection", AsyncMock()) as drop,
-        patch("llc.services.project_disposal.AttachmentService"),
+        patch("llc.services.project_disposal.AttachmentService", _async_attachment_service()),
     ):
         removals = await dispose(project, session)
         del_src.assert_awaited_once_with("src-1")
@@ -219,7 +228,7 @@ async def test_source_drop_failure_raises_and_registers_no_kb_drop():
             AsyncMock(side_effect=RuntimeError("clone busy")),
         ),
         patch("llc.kb.collections.KbCollectionManager.drop_collection", AsyncMock()) as drop,
-        patch("llc.services.project_disposal.AttachmentService"),
+        patch("llc.services.project_disposal.AttachmentService", _async_attachment_service()),
     ):
         with pytest.raises(RuntimeError):
             await dispose(project, session)

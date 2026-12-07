@@ -11,6 +11,7 @@ import pytest
 
 from llc.health import probe
 from llc.health.heartbeat_tick import LAST_TICK_KEY
+from llc.models.budget import BUDGET_EXHAUSTED_SQL
 from llc.scheduler.schedule_members import record_tick
 
 
@@ -54,8 +55,7 @@ async def test_overdue_query_excludes_paused_and_budget_blocked_agents():
     assert "n.heartbeat_enabled = true" in sql
     assert "n.status <> 'paused'" in sql
     assert "NOT EXISTS" in sql and "llc_agent_budgets" in sql
-    assert "b.budget_spent >= b.budget_limit" in sql
-    assert "b.tokens_spent >= b.token_limit" in sql
+    assert BUDGET_EXHAUSTED_SQL in sql  # the probe embeds the one clause verbatim
 
 
 def test_budget_blocked_stale_agent_is_degraded_at_most_never_down():
