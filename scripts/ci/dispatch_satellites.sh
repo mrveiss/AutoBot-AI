@@ -60,11 +60,12 @@ dispatched_page() {
 }
 
 # Workflow paths that already have a queued, running or green dispatched run for this head. Newest runs come first,
-# so reading stops at the first short page or after LOOKUP_MAX_PAGES, whichever is sooner.
+# so reading stops at the first short page or after LOOKUP_MAX_PAGES, whichever is sooner. Exit status 1 when a page
+# could not be read: what was printed is then incomplete, so "not listed" does not mean "not dispatched".
 already_dispatched() {
   local page=1 out count
   while [ "${page}" -le "${LOOKUP_MAX_PAGES}" ]; do
-    out=$(dispatched_page "${page}" 2>/dev/null) || break
+    out=$(dispatched_page "${page}" 2>/dev/null) || return 1
     count=$(tail -n 1 <<<"${out}")
     sed '$d' <<<"${out}"
     [ "${count}" -ge 100 ] || break
@@ -76,11 +77,13 @@ already_dispatched() {
 DISPATCH_MAX_ATTEMPTS="${DISPATCH_MAX_ATTEMPTS:-3}"
 DISPATCH_RETRY_BACKOFF_SECONDS="${DISPATCH_RETRY_BACKOFF_SECONDS:-5}"
 
-# True when the satellite being dispatched (DISPATCH_KEY) already has a run for this head. A dispatch is NOT
-# idempotent: a timeout can arrive after GitHub accepted it, and a repeat would dispatch the satellite twice.
+# RETRY_LANDED_FN of dispatch_one: 0 when the satellite being dispatched (DISPATCH_KEY) already has a run for this
+# head, 1 when the lookup read every page and found none, 2 when the lookup itself failed. A dispatch is NOT
+# idempotent: a timeout can arrive after GitHub accepted it, and a repeat would dispatch the satellite twice, so
+# retry_transient repeats it only on a 1 and stops on a 2.
 dispatch_landed() {
   local existing
-  existing=$(already_dispatched)
+  existing=$(already_dispatched) || return 2
   grep -qx ".github/workflows/${DISPATCH_KEY}.yml" <<<"${existing}"
 }
 
@@ -96,7 +99,7 @@ dispatch_one() {
 
 main() {
   local failed=0 failed_keys="" key reason existing
-  existing=$(already_dispatched)
+  existing=$(already_dispatched) || echo "run lookup failed: dispatching every applicable satellite" >&2
   for key in $(jq -r '.[]' <<<"${SATELLITES}"); do
     reason=$(skip_reason "${key}")
     if [ -n "${reason}" ]; then echo "skip ${key}: ${reason}"; continue; fi

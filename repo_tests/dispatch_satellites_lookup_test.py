@@ -72,11 +72,14 @@ def test_the_lookup_is_bounded_by_the_page_cap(tmp_path) -> None:
     assert sum(1 for c in calls if c.startswith("api")) == 3, calls
 
 
-def _dispatch(tmp_path, answers: list[str], attempts: str = "3", landed: bool = False) -> tuple[int, int]:
+def _dispatch(
+    tmp_path, answers: list[str], attempts: str = "3", landed: bool = False, lookup_fails: bool = False
+) -> tuple[int, int]:
     """Run the script with a `gh` whose n-th `workflow run` answers answers[n] ("ok" or an error text).
 
     With *landed*, the run listing shows the satellite's run once a dispatch call has been made (a dispatch that
-    GitHub accepted although its reply was lost).
+    GitHub accepted although its reply was lost). With *lookup_fails*, the run listing errors once a dispatch call
+    has been made (the lookup that decides whether to repeat is down).
 
     Returns (exit code, number of dispatch calls)."""
     bin_dir = tmp_path / "bin"
@@ -86,7 +89,9 @@ def _dispatch(tmp_path, answers: list[str], attempts: str = "3", landed: bool = 
         f"""#!/bin/bash
 case "$1" in
   api)
-    if [ "{int(landed)}" = 1 ] && [ -s {tmp_path}/dispatches ]; then
+    if [ "{int(lookup_fails)}" = 1 ] && [ -s {tmp_path}/dispatches ]; then
+      echo "HTTP 502" >&2; exit 1
+    elif [ "{int(landed)}" = 1 ] && [ -s {tmp_path}/dispatches ]; then
       printf '.github/workflows/test-durations.yml\\n1\\n'
     else
       echo '{{"workflow_runs": []}}' | jq -r "$4"
@@ -103,6 +108,7 @@ esac
     )
     (bin_dir / "gh").chmod(0o755)
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "DISPATCH_RETRY_BACKOFF_SECONDS": "0"}
+    env["GH_RETRY_BACKOFF_SECONDS"] = "0"
     env.update(GITHUB_REPOSITORY="o/r", GITHUB_REF_NAME="main", SATELLITES='["test-durations"]', PR_NUMBER="7")
     env.update(HEAD_SHA="abc123", BASE_SHA="b", BASE_REF="main", HEAD_REF="h", DISPATCH_MAX_ATTEMPTS=attempts)
     done = subprocess.run([str(_SCRIPT)], env=env, capture_output=True, text=True, cwd=tmp_path, check=False)
@@ -126,3 +132,9 @@ def test_22803_a_persistent_5xx_fails_after_the_attempt_bound(tmp_path) -> None:
 
 def test_22828_a_dispatch_that_timed_out_after_it_took_effect_is_not_sent_twice(tmp_path) -> None:
     assert _dispatch(tmp_path, ["Post https://api.github.com/x: i/o timeout", "ok"], landed=True) == (0, 1)
+
+
+def test_a_failed_run_lookup_stops_the_retry_instead_of_dispatching_twice(tmp_path) -> None:
+    """Contrast to the 500-then-success case above: there the lookup works and finds no run, so it repeats."""
+    answers = ["Post https://api.github.com/x: i/o timeout", "ok"]
+    assert _dispatch(tmp_path, answers, lookup_fails=True) == (1, 1)

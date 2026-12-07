@@ -23,12 +23,14 @@
 #   Exit status: the final attempt's own exit status. Safe under `set -euo pipefail`: call it in an `if` or
 #   as the right side of an assignment, as for any command that may fail.
 #   RETRY_LANDED_FN (optional, for a command that is NOT idempotent, such as a workflow dispatch): the name of a
-#   function that returns 0 when the earlier attempt's effect is already in place. It runs after the wait and
-#   before each repeat; on 0 the repeat is skipped and retry_transient returns 0. Set it on the call
+#   function that returns 0 when the earlier attempt's effect is already in place, 1 when it is not, and 2 or more
+#   when it cannot tell (its own lookup failed). It runs after the wait and before each repeat; on 0 the repeat is
+#   skipped and retry_transient returns 0; on 2 or more the repeat is skipped too, as it could duplicate the
+#   effect, and retry_transient returns the failed attempt's own status. Set it on the call
 #   (`RETRY_LANDED_FN=fn retry_transient ...`); it is not passed on to the commands the function itself runs.
 
 retry_transient() {
-  local max="$1" backoff="$2" pattern="$3" attempt=1 out err rc err_file landed_fn="${RETRY_LANDED_FN:-}"
+  local max="$1" backoff="$2" pattern="$3" attempt=1 out err rc err_file landed_fn="${RETRY_LANDED_FN:-}" landed_rc
   local RETRY_LANDED_FN=""
   shift 3
   err_file=$(mktemp)
@@ -40,10 +42,18 @@ retry_transient() {
       [ -z "${err}" ] || echo "${err}" >&2
       echo "retry_transient: attempt ${attempt}/${max} of '$1' failed (exit ${rc}, transient); retrying" >&2
       sleep "$((attempt * backoff))"
-      if [ -n "${landed_fn}" ] && "${landed_fn}"; then
-        echo "retry_transient: the failed attempt had taken effect (${landed_fn}); not repeating it" >&2
-        rc=0 out="" err=""
-        break
+      if [ -n "${landed_fn}" ]; then
+        landed_rc=0
+        "${landed_fn}" || landed_rc=$?
+        if [ "${landed_rc}" -eq 0 ]; then
+          echo "retry_transient: the failed attempt had taken effect (${landed_fn}); not repeating it" >&2
+          rc=0 out="" err=""
+          break
+        elif [ "${landed_rc}" -ge 2 ]; then
+          echo "retry_transient: cannot tell whether the failed attempt took effect (${landed_fn} failed); not repeating it" >&2
+          err=""
+          break
+        fi
       fi
       attempt=$((attempt + 1))
       continue
@@ -87,27 +97,52 @@ _pr_create_edit_args() {
   done
 }
 
+# Prints the --base/-B value found in "$@" (`--base value` or `--base=value`), or nothing (the repository default).
+_pr_create_base() {
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --base=*) echo "${1#--base=}"; return ;;
+      --base | -B) [ "$#" -ge 2 ] && echo "$2"; return ;;
+    esac
+    shift
+  done
+}
+
+# _open_pr_for HEAD [BASE]: prints "<number> <url>" of the open pull request from HEAD into BASE (any base when
+# BASE is empty: `gh pr create` then targets the repository default). Fails when none matches, so a
+# pull request of the same head into ANOTHER base is never taken for the one the failed create would have made.
+_open_pr_for() {
+  local found base_args=()
+  [ -z "${2:-}" ] || base_args=(--base "$2")
+  found=$(retry_gh pr list --head "$1" ${base_args[@]+"${base_args[@]}"} --state open --json number,url \
+    --jq '.[0] // empty | "\(.number) \(.url)"') || return 1
+  [ -n "${found}" ] && echo "${found}"
+}
+
 # retry_gh_pr_create HEAD [GH_PR_CREATE_ARGS...]
 #   `gh pr create --head HEAD ...` through retry_gh, safe to repeat: when an earlier attempt created the pull
 #   request but its 502 reply was lost, the repeat fails with "a pull request for branch ... already exists",
-#   which is not transient. That failure is read as success: the existing pull request's URL is printed on stdout
-#   and the exit status is 0, so a caller's `pr merge --auto` or green job is not lost. Any other failure keeps
+#   which is not transient. That failure is read as success only for the open pull request from HEAD into the
+#   requested --base (any base when none was given); a pull request of the same head into another base does not
+#   count. Its URL is printed on stdout and the exit status is 0, so a caller's `pr merge --auto` or green job is not lost. Any other failure keeps
 #   its stderr and exit status. Same streams as `gh pr create` otherwise (the URL on stdout).
 #   `gh pr create` applies --label and --milestone as follow-up calls after the pull request exists, so an attempt
 #   that was cut off may have left it without them. On the "already exists" path they are applied again from the
 #   caller's own arguments (`gh pr edit --add-label ... --milestone ...`, idempotent); only --label/-l and
 #   --milestone/-m are read, in `--flag value` or `--flag=value` form. A failed re-apply is a non-zero status.
 retry_gh_pr_create() {
-  local head="$1" out url rc=0 err_file recovered=0 edit_args=()
+  local head="$1" out url number found base rc=0 err_file recovered=0 edit_args=()
   shift
+  base=$(_pr_create_base "$@")
   err_file=$(mktemp)
   out=$(retry_gh pr create --head "${head}" "$@" 2>"${err_file}") || rc=$?
-  if [ "${rc}" -ne 0 ] && grep -q 'already exists' "${err_file}" && url=$(retry_gh pr view "${head}" --json url --jq .url); then
-    echo "retry_gh_pr_create: a pull request for '${head}' already exists (created earlier or by this call's lost attempt); using it" >&2
+  if [ "${rc}" -ne 0 ] && grep -q 'already exists' "${err_file}" && found=$(_open_pr_for "${head}" "${base}"); then
+    number="${found%% *}" url="${found#* }"
+    echo "retry_gh_pr_create: pull request #${number} for '${head}' already exists (created earlier or by this call's lost attempt); using it" >&2
     out="${url}" rc=0 recovered=1
     _pr_create_edit_args "$@"
-    if [ "${#edit_args[@]}" -gt 0 ] && ! retry_gh pr edit "${head}" "${edit_args[@]}" >&2; then
-      echo "retry_gh_pr_create: could not apply the requested labels or milestone to '${head}'" >&2
+    if [ "${#edit_args[@]}" -gt 0 ] && ! retry_gh pr edit "${number}" "${edit_args[@]}" >&2; then
+      echo "retry_gh_pr_create: could not apply the requested labels or milestone to #${number}" >&2
       rc=1
     fi
   fi

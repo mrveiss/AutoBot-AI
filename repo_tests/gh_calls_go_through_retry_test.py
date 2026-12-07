@@ -53,7 +53,7 @@ _PATTERN_SEARCH_SUFFIXES = {".sh", ".yml", ".yaml", ".py", ".md", ".ere"}
 #: `gh` as a command word with a subcommand: not `retry_gh`, `$GH`, `./gh`, `command -v gh &>/dev/null`.
 #: A flag may come first (`gh -R x pr view`, `gh --repo x api ...`).
 _GH_CALL = re.compile(r"(?<![\w./$-])gh[ \t]+[a-z-]")
-_NO_RETRY = re.compile(r"#\s*gh-no-retry:\s*\S")
+_NO_RETRY = re.compile(r"#\s*gh-no-retry:\s*\S")  # matched against a line's real shell comment only
 _RETRY_GH_CALL = re.compile(r"\bretry_gh(?:[ \t]+[a-z-]|_pr_create[ \t]+\S)")
 #: A call of the retry helpers, and the line that makes them exist in the shell that calls them.
 _USES_RETRY = re.compile(r"(?<![\w./$-])retry_(?:gh_pr_create|gh|transient)\b")
@@ -116,11 +116,14 @@ def _mask_code(line: str, i: int, stack: list[list], out: list[str]) -> int:
     return 1
 
 
-def _mask(line: str) -> str:
-    """*line* with comments and string literals blanked, keeping `$(...)` inside double quotes as code."""
+def _scan(line: str) -> tuple[str, str]:
+    """(*line* with comments and string literals blanked, the shell comment on it or "").
+
+    A `$(...)` inside double quotes stays code. The comment is read here, where `#` is known to open one: a `#`
+    inside a string is not a comment, so `echo "# gh-no-retry: x"; gh pr list` has none."""
     out: list[str] = []
     stack: list[list] = [["code", 0]]
-    i = 0
+    i, comment = 0, ""
     while i < len(line):
         kind = stack[-1][0]
         if kind == "sq":
@@ -128,8 +131,15 @@ def _mask(line: str) -> str:
         elif kind == "dq":
             i += _mask_double_quoted(line, i, stack, out)
         else:
+            if kind == "code" and line[i] == "#" and (i == 0 or line[i - 1].isspace()):
+                comment = line[i:]
             i += _mask_code(line, i, stack, out)
-    return "".join(out)
+    return "".join(out), comment
+
+
+def _mask(line: str) -> str:
+    """*line* with comments and string literals blanked, keeping `$(...)` inside double quotes as code."""
+    return _scan(line)[0]
 
 
 def _joined(lines: list[str]) -> str:
@@ -160,7 +170,7 @@ def bare_gh_calls(text: str) -> tuple[list[tuple[int, str]], int]:
         for call in _GH_CALL.finditer(joined):
             command = re.split(r"[;|&(]", joined[: call.start()])[-1]
             window = lines[max(first - 1, 0) : last + 1]
-            if re.search(r"\bretry_transient\b", command) or any(_NO_RETRY.search(line) for line in window):
+            if re.search(r"\bretry_transient\b", command) or any(_NO_RETRY.match(_scan(line)[1]) for line in window):
                 covered += 1
             else:
                 bare.append((first + 1, lines[first].strip()))
@@ -200,13 +210,33 @@ def run_script_lines(text: str) -> list[str]:
     return out
 
 
+_HEREDOC_START = re.compile(r"<<(-?)[ \t]*(?:'([^']+)'|\"([^\"]+)\"|\\?(\w+))")
+
+
+def _outside_heredocs(lines: list[str]) -> list[str]:
+    """*lines* with each heredoc body blanked (line numbers kept): the body is data a command reads, not shell."""
+    out, closer = [], ""
+    for line in lines:
+        if closer:
+            out.append("")
+            if line.strip() == closer:  # a run: block is indented, `<<-` strips tabs: compare the stripped line
+                closer = ""
+            continue
+        out.append(line)
+        start = _HEREDOC_START.search(line.replace("<<<", ""))
+        if start:
+            closer = next(g for g in start.groups()[1:] if g)
+    return out
+
+
 def unsourced_retry_uses(text: str, yaml: bool) -> list[int]:
     """Line numbers of the first retry call in each script unit that never sources retry.sh (exit 127 at run time).
 
     A unit is a whole `.sh` file, or one `run:` step of a workflow or action (each step is a fresh shell)."""
     units = run_blocks(text) if yaml else [(0, text.splitlines())]
     found = []
-    for start, lines in units:
+    for start, unit in units:
+        lines = _outside_heredocs(unit)
         hits = [n for n, line in enumerate(lines) if _USES_RETRY.search(_mask(line))]
         if hits and not _SOURCES_RETRY.search("\n".join(lines)):
             found.append(start + hits[0] + 1)
@@ -452,3 +482,26 @@ def test_self_test_a_retry_call_without_a_source_in_its_own_step_is_flagged() ->
     assert unsourced_retry_uses(_PLANTED_YAML_STEPS.split("  - run: |\n      retry_gh pr view 1")[0], yaml=True) == []
     assert unsourced_retry_uses("retry_gh pr list\n", yaml=False) == [1]
     assert unsourced_retry_uses('source "$(dirname "$0")/../lib/retry.sh"\nretry_gh pr list\n', yaml=False) == []
+
+
+_PLANTED_QUOTED_MARKER = '  echo "# gh-no-retry: example"; gh pr list\n'
+_PLANTED_QUOTED_MARKER_PREVIOUS = '  echo "# gh-no-retry: example"\n  gh pr list\n'
+
+
+def test_self_test_a_marker_inside_a_string_is_not_an_exemption() -> None:
+    """Negative control: the marker text in a string literal excuses nothing; a real comment (above) still does."""
+    assert len(bare_gh_calls(_PLANTED_QUOTED_MARKER)[0]) == 1
+    assert len(bare_gh_calls(_PLANTED_QUOTED_MARKER_PREVIOUS)[0]) == 1
+    assert bare_gh_calls(_PLANTED_EXCUSED_SAME_LINE) == ([], 1)
+
+
+_PLANTED_HEREDOC_SOURCE = "cat <<'TEXT'\nsource scripts/lib/retry.sh\nTEXT\nretry_gh pr list\n"
+_PLANTED_HEREDOC_THEN_SOURCE = "cat <<-EOF\n\tdata\n\tEOF\nsource scripts/lib/retry.sh\nretry_gh pr list\n"
+_PLANTED_HERESTRING_SOURCE = 'cat <<< "x"\nsource scripts/lib/retry.sh\nretry_gh pr list\n'
+
+
+def test_self_test_a_source_line_inside_a_heredoc_is_data_not_a_source() -> None:
+    """Contrast pair: the heredoc body never sources the helper (exit 127); a real source after it does."""
+    assert unsourced_retry_uses(_PLANTED_HEREDOC_SOURCE, yaml=False) == [4]
+    assert unsourced_retry_uses(_PLANTED_HEREDOC_THEN_SOURCE, yaml=False) == []
+    assert unsourced_retry_uses(_PLANTED_HERESTRING_SOURCE, yaml=False) == []

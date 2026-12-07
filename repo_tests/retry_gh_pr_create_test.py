@@ -15,9 +15,10 @@ _ARGS = "--base main --label alpha --label=beta --milestone M1 --title t --body 
 
 
 def _fake_gh(tmp_path, creates: list[str], view_fails: bool = False) -> None:
-    """A `gh` on PATH: the n-th `pr create` exits 1 printing creates[n] on stderr; `pr view` prints a URL."""
+    """A `gh` on PATH: the n-th `pr create` exits 1 printing creates[n] on stderr; `pr list` prints the open pull
+    request of the requested base (number 9) and nothing for any other base."""
     (tmp_path / "creates").write_text("\n".join(creates) + "\n", encoding="utf-8")
-    view = 'echo "no pull requests found" >&2; exit 1' if view_fails else f"echo {_URL}"
+    view = "exit 1" if view_fails else f'case "$*" in *"--base main"*) echo "9 {_URL}" ;; esac'
     gh = tmp_path / "bin" / "gh"
     gh.parent.mkdir()
     gh.write_text(
@@ -25,7 +26,7 @@ def _fake_gh(tmp_path, creates: list[str], view_fails: bool = False) -> None:
 echo "$*" >> {tmp_path}/calls
 case "$1 $2" in
   "pr create") n=$(grep -c '^pr create' {tmp_path}/calls); sed -n "${{n}}p" {tmp_path}/creates >&2; exit 1 ;;
-  "pr view") {view} ;;
+  "pr list") {view} ;;
   "pr edit") exit 0 ;;
 esac
 """,
@@ -48,7 +49,7 @@ def test_a_lost_attempt_then_already_exists_succeeds_prints_the_url_and_reapplie
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == _URL
     assert "already exists (created earlier or by this call's lost attempt)" in done.stderr
-    assert "pr edit feat --add-label alpha --add-label beta --milestone M1" in calls
+    assert "pr edit 9 --add-label alpha --add-label beta --milestone M1" in calls
     assert sum(c.startswith("pr create") for c in calls) == 2
 
 
@@ -56,6 +57,19 @@ def test_already_exists_with_a_failing_pr_view_keeps_the_failure(tmp_path) -> No
     done, calls = _run(tmp_path, [_EXISTS], view_fails=True)
     assert done.returncode != 0
     assert "already exists" in done.stderr
+    assert not any(c.startswith("pr edit") for c in calls), calls
+
+
+def test_a_pull_request_of_the_same_head_into_another_base_is_not_taken_for_this_one(tmp_path) -> None:
+    """Contrast: the lookup carries the requested base; only another base has a pull request, so recovery fails."""
+    _fake_gh(tmp_path, [_EXISTS])
+    script = f'source "{_LIB}"; rc=0; retry_gh_pr_create feat --base release --label a --title t || rc=$?; exit $rc'
+    env = {"PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin", "GH_RETRY_ATTEMPTS": "1", "GH_RETRY_BACKOFF_SECONDS": "0"}
+    done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, cwd=tmp_path, env=env, check=False)
+    calls = (tmp_path / "calls").read_text(encoding="utf-8").splitlines()
+    assert done.returncode != 0
+    assert "already exists" in done.stderr
+    assert any(c.startswith("pr list --head feat --base release") for c in calls), calls
     assert not any(c.startswith("pr edit") for c in calls), calls
 
 
