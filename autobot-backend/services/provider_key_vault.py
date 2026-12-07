@@ -543,7 +543,7 @@ async def _hydrate_all(session: AsyncSession, root_key: bytes | None) -> list[st
         else:
             keys[name] = value
     if any_dependency_registered:
-        await session.commit()
+        await _staged(_STAGE_REGISTER, session.commit())  # the edge is only durable once committed (#21156)
     _hydrated_keys, _unreadable_keys = keys, unreadable
     return list(keys)
 
