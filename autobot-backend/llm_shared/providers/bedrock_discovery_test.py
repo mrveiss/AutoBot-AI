@@ -25,6 +25,8 @@ _PROVIDER_GLOBALS = BedrockProvider._resolve_credentials.__globals__
 _TEXT_MODEL = "amazon.nova-lite-v1:0"
 _PROFILE_PAGE_1 = "us.anthropic.claude-profile-a"
 _PROFILE_PAGE_2 = "global.anthropic.claude-profile-b"
+_PROFILE_ONLY_MODEL = "anthropic.claude-profile-only-v1:0"
+_PROFILE_ONLY_PROFILE = "us.anthropic.claude-profile-only-v1:0"
 _IMAGE_PROFILE = "us.amazon.nova-canvas-v1:0"
 _ARN = "arn:aws:bedrock:us-east-1::foundation-model/"
 
@@ -43,12 +45,18 @@ def _no_aws_environment(monkeypatch):
 def _control_plane(monkeypatch, **overrides) -> MagicMock:
     """A stub boto3 whose ``bedrock`` client answers like the control plane."""
     client = MagicMock()
-    client.list_foundation_models.return_value = {"modelSummaries": [{"modelId": _TEXT_MODEL}]}
+    client.list_foundation_models.return_value = {
+        "modelSummaries": [
+            {"modelId": _TEXT_MODEL, "inferenceTypesSupported": ["ON_DEMAND"]},
+            {"modelId": _PROFILE_ONLY_MODEL, "inferenceTypesSupported": ["INFERENCE_PROFILE"]},
+        ]
+    }
     client.list_inference_profiles.side_effect = [
         {"inferenceProfileSummaries": [_profile(_PROFILE_PAGE_1, _TEXT_MODEL)], "nextToken": "t"},
         {
             "inferenceProfileSummaries": [
                 _profile(_PROFILE_PAGE_2, _TEXT_MODEL),
+                _profile(_PROFILE_ONLY_PROFILE, _PROFILE_ONLY_MODEL),
                 _profile("us.retired", _TEXT_MODEL, "INACTIVE"),
                 _profile(_IMAGE_PROFILE, "amazon.nova-canvas-v1:0"),
             ]
@@ -67,8 +75,8 @@ async def test_list_models_returns_text_on_demand_models_and_every_profile_page(
 
     models = await BedrockProvider(settings={}).list_models()
 
-    assert models == [_TEXT_MODEL, _PROFILE_PAGE_1, _PROFILE_PAGE_2]
-    client.list_foundation_models.assert_called_once_with(byOutputModality="TEXT", byInferenceType="ON_DEMAND")
+    assert models == [_TEXT_MODEL, _PROFILE_PAGE_1, _PROFILE_PAGE_2, _PROFILE_ONLY_PROFILE]
+    client.list_foundation_models.assert_called_once_with(byOutputModality="TEXT")
     assert client.list_inference_profiles.call_args_list[1].kwargs == {"nextToken": "t"}
 
 
@@ -78,6 +86,18 @@ async def test_a_profile_with_no_text_model_behind_it_is_not_listed(monkeypatch)
     models = await BedrockProvider(settings={}).list_models()
 
     assert _IMAGE_PROFILE not in models
+
+
+async def test_a_profile_whose_model_is_inference_profile_only_is_kept(monkeypatch):
+    _control_plane(monkeypatch)
+
+    assert _PROFILE_ONLY_PROFILE in await BedrockProvider(settings={}).list_models()
+
+
+async def test_an_inference_profile_only_model_is_not_listed_as_a_bare_id(monkeypatch):
+    _control_plane(monkeypatch)
+
+    assert _PROFILE_ONLY_MODEL not in await BedrockProvider(settings={}).list_models()
 
 
 async def test_an_unreachable_or_unconfigured_account_lists_nothing(monkeypatch):
