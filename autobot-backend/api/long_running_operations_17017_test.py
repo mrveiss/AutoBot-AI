@@ -243,6 +243,16 @@ def test_a_non_admin_cannot_start_work(integration):
     assert _client(integration, ALICE).post("/testing/comprehensive", json={"test_path": "."}).status_code == 403
 
 
+def test_a_non_admin_cannot_migrate_an_existing_operation(integration):
+    """#17343 review: `/migrate/existing` also has the user gate, so only a 403 proves the admin gate stays."""
+    response = _client(integration, ALICE).post(
+        "/migrate/existing", params={"operation_name": "legacy-job", "timeout_seconds": 60}
+    )
+
+    assert response.status_code == 403
+    assert not integration.operation_manager.operations
+
+
 def test_a_non_admin_lists_only_their_own_and_an_admin_lists_all(integration):
     _operation(integration, "a-1", "alice")
     _operation(integration, "b-1", "bob")
