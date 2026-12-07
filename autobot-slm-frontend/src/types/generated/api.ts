@@ -1892,12 +1892,12 @@ export interface paths {
         };
         /**
          * Get Global Default
-         * @description Get a specific global default configuration.
+         * @description Get a specific global default configuration; its version is the ``ETag`` (#18493).
          */
         get: operations["get_global_default_api_config_defaults__key__get"];
         /**
          * Set Global Default
-         * @description Set a global default configuration.
+         * @description Set a global default configuration; a stale ``If-Match`` is a 409 that changes nothing (#18493).
          */
         put: operations["set_global_default_api_config_defaults__key__put"];
         post?: never;
@@ -3925,11 +3925,14 @@ export interface paths {
         /**
          * Get Node Config Key
          * @description Get a specific config for a node (with fallback to global).
+         *
+         *     A node's own row carries its version as ``ETag``; a global fallback does not, since a write
+         *     to the node would not be a write to that row (#18493).
          */
         get: operations["get_node_config_key_api_nodes__node_id__config__key__get"];
         /**
          * Set Node Config Key
-         * @description Set a config for a specific node.
+         * @description Set a config for a specific node; a stale ``If-Match`` is a 409 that changes nothing (#18493).
          */
         put: operations["set_node_config_key_api_nodes__node_id__config__key__put"];
         post?: never;
@@ -6554,17 +6557,17 @@ export interface paths {
         };
         /**
          * Get Setting
-         * @description Get a setting by key.
+         * @description Get a setting by key; its version is the ``ETag`` (#18493).
          */
         get: operations["get_setting_api_settings__key__get"];
         /**
          * Update Setting
-         * @description Update a setting (admin only).
+         * @description Update a setting (admin only); a stale ``If-Match`` is a 409 that changes nothing (#18493).
          */
         put: operations["update_setting_api_settings__key__put"];
         /**
          * Create Setting
-         * @description Create a new setting (admin only).
+         * @description Create a new setting (admin only); its version is the ``ETag`` (#18493).
          */
         post: operations["create_setting_api_settings__key__post"];
         /**
@@ -8912,7 +8915,10 @@ export interface components {
         Body_upload_package_api_code_source_upload_package_post: {
             /** Commit Hash */
             commit_hash: string;
-            /** Package */
+            /**
+             * Package
+             * Format: binary
+             */
             package: string;
             /** Role Name */
             role_name: string;

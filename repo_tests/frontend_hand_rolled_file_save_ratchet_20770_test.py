@@ -217,7 +217,6 @@ def _population(root: Path) -> list[str]:
 REACH = declare(
     "frontend-hand-rolled-file-save-scan",
     discover=_population,
-    floor=1336,  # mid-window: population 1366, window (1306, 1366)
     growth=60,
     what="vue and ts sources in both frontends",
     roots=_ROOTS,

@@ -470,8 +470,6 @@ route:autobot-backend/api/knowledge_ai_stack.py:POST /search/rag	#10603
 route:autobot-backend/api/knowledge_audit.py:GET /fact/{fact_id}/access-log	#10603
 route:autobot-backend/api/knowledge_audit.py:GET /organization/audit-log	#10603
 route:autobot-backend/api/knowledge_boards.py:DELETE /boards/{board_id}	#10603
-route:autobot-backend/api/knowledge_categories.py:GET /categories/{category_id}/ancestors	#10603
-route:autobot-backend/api/knowledge_categories.py:GET /categories/{category_id}/children	#10603
 route:autobot-backend/api/knowledge_categories.py:POST /facts/{fact_id}/category	#10603
 route:autobot-backend/api/knowledge_chroma.py:GET /collections/{name}	#10603
 route:autobot-backend/api/knowledge_claude_memory.py:GET /import_claude_memory/status/{task_id}	#10603
@@ -545,7 +543,6 @@ route:autobot-backend/api/knowledge_source_liveness.py:GET 	#10603
 route:autobot-backend/api/knowledge_suggestions.py:POST /facts/{fact_id}/auto-apply	#10603
 route:autobot-backend/api/knowledge_suggestions.py:POST /suggestions/all	#10603
 route:autobot-backend/api/knowledge_suggestions.py:POST /suggestions/categories	#10603
-route:autobot-backend/api/knowledge_suggestions.py:POST /suggestions/context	#10603
 route:autobot-backend/api/knowledge_suggestions.py:POST /suggestions/tags	#10603
 route:autobot-backend/api/knowledge_sync_queue.py:POST /sync-queue/prune	#10603
 route:autobot-backend/api/knowledge_tags.py:DELETE /fact/{fact_id}/tags	#10603
@@ -600,9 +597,6 @@ route:autobot-backend/api/manual_mcp.py:POST /mcp/get_doc_index	#10603
 route:autobot-backend/api/manual_mcp.py:POST /mcp/lookup_man_page	#10603
 route:autobot-backend/api/manual_mcp.py:POST /mcp/search_man_pages	#10603
 route:autobot-backend/api/marketplace.py:GET /catalog/{plugin_name}	#10603
-route:autobot-backend/api/mcp_registry.py:POST /bridges/{name}/disable	#10603
-route:autobot-backend/api/mcp_registry.py:POST /bridges/{name}/enable	#10603
-route:autobot-backend/api/mcp_registry.py:POST /bridges/{name}/reload	#10603
 route:autobot-backend/api/mcp_registry.py:POST /cache/invalidate	#10603
 route:autobot-backend/api/mcp_token_admin.py:DELETE /tokens/{token_id}	#10603
 route:autobot-backend/api/memory.py:PATCH /entities/{entity_id}/invalidate	#10603
@@ -864,8 +858,6 @@ route:autobot-backend/api/admin_oauth_bundle_strip.py:GET /oauth-bundle-strip	#2
 route:autobot-backend/api/admin_retention_policies.py:GET /retention-policies	#20971
 route:autobot-backend/api/admin_retention_policies.py:GET /retention-settings	#20971
 route:autobot-backend/api/admin_retention_policies.py:POST /retention-policies	#20971
-route:autobot-backend/api/agent_config.py:GET /agents/specialized	#20970
-route:autobot-backend/api/agent_config.py:GET /agents/usage	#20970
 route:autobot-backend/api/agent_terminal_host_selection.py:GET /host-selection	#20970
 route:autobot-backend/api/ai_stack_integration.py:GET /agents	#20970
 route:autobot-backend/api/ai_stack_integration.py:POST /chat	#20970

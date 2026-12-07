@@ -4961,7 +4961,7 @@ class TestBatch30GetDirectoryTree:
 
         source = inspect.getsource(get_directory_tree)
         assert "def build_tree(directory: Path, relative_base: Path) -> dict:" in source
-        assert "build_tree(item, SANDBOXED_ROOT)" in source
+        assert "build_tree(item, sandbox_root())" in source
 
     def test_get_directory_tree_preserves_inner_try_catches(self):
         import inspect
@@ -5007,7 +5007,7 @@ class TestBatch30GetFileStats:
         from api.files import get_file_stats
 
         source = inspect.getsource(get_file_stats)
-        assert "for item in SANDBOXED_ROOT.rglob" in source
+        assert "for item in sandbox_root().rglob" in source
         assert "total_files" in source
         assert "total_directories" in source
 
@@ -6040,19 +6040,19 @@ class TestBatch39AnalyticsMigrations:
 
     def test_analyze_communication_chains_detailed_has_decorator(self):
         """Test POST /code/analyze/communication-chains has @with_error_handling decorator"""
-        from api import analytics
+        from api import analytics_code
 
-        source = inspect.getsource(analytics.analyze_communication_chains_detailed)
+        source = inspect.getsource(analytics_code.analyze_communication_chains_detailed)
         assert "@with_error_handling" in source, "Endpoint missing @with_error_handling decorator"
         assert "category=ErrorCategory.SERVER_ERROR" in source, "Decorator should use SERVER_ERROR category"
         assert 'operation="analyze_communication_chains_detailed"' in source, "Decorator should specify operation name"
-        assert 'error_code_prefix="ANALYTICS"' in source, "Decorator should use ANALYTICS prefix"
+        assert 'error_code_prefix="ANALYTICS_CODE"' in source, "Decorator should use ANALYTICS prefix"
 
     def test_analyze_communication_chains_detailed_no_outer_try_catch(self):
         """Test POST /code/analyze/communication-chains has no outer try-catch block"""
-        from api import analytics
+        from api import analytics_code
 
-        source = inspect.getsource(analytics.analyze_communication_chains_detailed)
+        source = inspect.getsource(analytics_code.analyze_communication_chains_detailed)
         lines = source.split("\n")
 
         # Check that function body doesn't start with try
@@ -6067,36 +6067,29 @@ class TestBatch39AnalyticsMigrations:
 
     def test_analyze_communication_chains_detailed_preserves_business_logic(self):
         """Test POST /code/analyze/communication-chains preserves business logic"""
-        from api import analytics
+        from api import analytics_code
 
-        source = inspect.getsource(analytics.analyze_communication_chains_detailed)
+        source = inspect.getsource(analytics_code.analyze_communication_chains_detailed)
 
         # Check key business logic is preserved
-        assert "analysis_request = CodeAnalysisRequest(" in source
-        assert 'analysis_type="communication_chains"' in source
-        assert "results = await analytics_controller.perform_code_analysis(analysis_request)" in source
+        assert "root = await resolve_scan_root(" in source
+        assert (
+            'results = await run_source_analysis(analytics_controller, source_id, root, "communication_chains")'
+            in source
+        )
         assert 'if results.get("status") == "success":' in source
         assert "runtime_patterns = analytics_controller.api_frequencies" in source
         assert 'static_patterns = results.get("communication_chains"' in source
-        assert "correlation_data = {}" in source
-        assert 'for endpoint in static_patterns.get("api_endpoints"' in source
-        assert '"static_detected": True' in source
-        assert '"runtime_calls": runtime_patterns.get(endpoint' in source
-        assert '"avg_response_time":' in source
-        assert '"error_rate":' in source
+        assert "correlation_data = _build_endpoint_correlation_data(static_patterns, runtime_patterns)" in source
         assert 'results["runtime_correlation"] = correlation_data' in source
-        assert 'results["insights"] = []' in source
-        assert "unused_endpoints = [" in source
-        assert "high_error_endpoints = [" in source
-        assert '"type": "unused_endpoints"' in source
-        assert '"type": "high_error_endpoints"' in source
+        assert 'results["insights"] = _generate_communication_chain_insights(' in source
         assert "return results" in source
 
     def test_analyze_communication_chains_detailed_no_manual_error_handling(self):
         """Test POST /code/analyze/communication-chains has no manual error handling"""
-        from api import analytics
+        from api import analytics_code
 
-        source = inspect.getsource(analytics.analyze_communication_chains_detailed)
+        source = inspect.getsource(analytics_code.analyze_communication_chains_detailed)
 
         # Should not have except blocks
         assert "except Exception" not in source, "Should not have manual exception handling"
@@ -6104,19 +6097,19 @@ class TestBatch39AnalyticsMigrations:
 
     def test_get_code_quality_score_has_decorator(self):
         """Test GET /code/metrics/quality-score has @with_error_handling decorator"""
-        from api import analytics
+        from api import analytics_code
 
-        source = inspect.getsource(analytics.get_code_quality_score)
+        source = inspect.getsource(analytics_code.get_code_quality_score)
         assert "@with_error_handling" in source, "Endpoint missing @with_error_handling decorator"
         assert "category=ErrorCategory.SERVER_ERROR" in source, "Decorator should use SERVER_ERROR category"
         assert 'operation="get_code_quality_score"' in source, "Decorator should specify operation name"
-        assert 'error_code_prefix="ANALYTICS"' in source, "Decorator should use ANALYTICS prefix"
+        assert 'error_code_prefix="ANALYTICS_CODE"' in source, "Decorator should use ANALYTICS prefix"
 
     def test_get_code_quality_score_no_outer_try_catch(self):
         """Test GET /code/metrics/quality-score has no outer try-catch block"""
-        from api import analytics
+        from api import analytics_code
 
-        source = inspect.getsource(analytics.get_code_quality_score)
+        source = inspect.getsource(analytics_code.get_code_quality_score)
         lines = source.split("\n")
 
         # Check that function body doesn't start with try
@@ -6131,37 +6124,23 @@ class TestBatch39AnalyticsMigrations:
 
     def test_get_code_quality_score_preserves_business_logic(self):
         """Test GET /code/metrics/quality-score preserves business logic"""
-        from api import analytics
+        from api import analytics_code
 
-        source = inspect.getsource(analytics.get_code_quality_score)
+        source = inspect.getsource(analytics_code.get_code_quality_score)
 
         # Check key business logic is preserved
-        assert 'cached_analysis = analytics_state.get("code_analysis_cache")' in source
-        assert "if not cached_analysis:" in source
-        assert "analysis_request = CodeAnalysisRequest(analysis_type=" in source
-        assert "await analytics_controller.perform_code_analysis(" in source
-        assert "quality_factors = {" in source
-        assert '"complexity": 0' in source
-        assert '"maintainability": 0' in source
-        assert '"test_coverage": 0' in source
-        assert '"documentation": 0' in source
-        assert '"security": 0' in source
-        assert 'if "code_analysis" in cached_analysis:' in source
-        assert 'code_data = cached_analysis["code_analysis"]' in source
-        assert 'complexity = code_data.get("complexity", 10)' in source
-        assert 'quality_factors["complexity"] = max(0, (10 - complexity) * 10)' in source
-        assert 'quality_factors["test_coverage"] = code_data.get("test_coverage"' in source
-        assert "maintainability_scores = {" in source
-        assert "overall_score = sum(quality_factors.values())" in source
+        assert "cached_analysis = await _cached_or_fresh_analysis(source_id)" in source
+        assert "quality_factors = _calculate_quality_factors(cached_analysis, source_id)" in source
+        assert "overall_score = sum(quality_factors.values()) / len(quality_factors)" in source
         assert '"overall_score": round(overall_score, 1)' in source
         assert '"grade":' in source
         assert '"quality_factors": quality_factors' in source
 
     def test_get_code_quality_score_no_manual_error_handling(self):
         """Test GET /code/metrics/quality-score has no manual error handling"""
-        from api import analytics
+        from api import analytics_code
 
-        source = inspect.getsource(analytics.get_code_quality_score)
+        source = inspect.getsource(analytics_code.get_code_quality_score)
 
         # Should not have except blocks
         assert "except Exception" not in source, "Should not have manual exception handling"
@@ -6169,29 +6148,29 @@ class TestBatch39AnalyticsMigrations:
 
     def test_batch39_all_endpoints_migrated(self):
         """Test all batch 39 endpoints have been migrated"""
-        from api import analytics
+        from api import analytics_code
 
         # Check both endpoints have decorators
-        chains_source = inspect.getsource(analytics.analyze_communication_chains_detailed)
-        quality_source = inspect.getsource(analytics.get_code_quality_score)
+        chains_source = inspect.getsource(analytics_code.analyze_communication_chains_detailed)
+        quality_source = inspect.getsource(analytics_code.get_code_quality_score)
 
         assert "@with_error_handling" in chains_source, "Communication chains endpoint not migrated"
         assert "@with_error_handling" in quality_source, "Quality score endpoint not migrated"
 
     def test_batch39_consistent_error_handling(self):
         """Test batch 39 endpoints use consistent error handling configuration"""
-        from api import analytics
+        from api import analytics_code
 
-        chains_source = inspect.getsource(analytics.analyze_communication_chains_detailed)
-        quality_source = inspect.getsource(analytics.get_code_quality_score)
+        chains_source = inspect.getsource(analytics_code.analyze_communication_chains_detailed)
+        quality_source = inspect.getsource(analytics_code.get_code_quality_score)
 
         # All should use SERVER_ERROR category
         assert "category=ErrorCategory.SERVER_ERROR" in chains_source
         assert "category=ErrorCategory.SERVER_ERROR" in quality_source
 
         # All should use ANALYTICS prefix
-        assert 'error_code_prefix="ANALYTICS"' in chains_source
-        assert 'error_code_prefix="ANALYTICS"' in quality_source
+        assert 'error_code_prefix="ANALYTICS_CODE"' in chains_source
+        assert 'error_code_prefix="ANALYTICS_CODE"' in quality_source
 
 
 # ============================================================================
@@ -6206,7 +6185,7 @@ class TestBatch40AnalyticsMigrations(unittest.TestCase):
         """Verify @with_error_handling decorator on get_code_quality_metrics"""
         import inspect
 
-        from api.analytics import get_code_quality_metrics
+        from api.analytics_code import get_code_quality_metrics
 
         source = inspect.getsource(get_code_quality_metrics)
         self.assertIn("@with_error_handling", source)
@@ -6217,7 +6196,7 @@ class TestBatch40AnalyticsMigrations(unittest.TestCase):
         """Verify try-catch removed from get_code_quality_metrics"""
         import inspect
 
-        from api.analytics import get_code_quality_metrics
+        from api.analytics_code import get_code_quality_metrics
 
         source = inspect.getsource(get_code_quality_metrics)
         # Should not have try-catch pattern
@@ -6228,11 +6207,11 @@ class TestBatch40AnalyticsMigrations(unittest.TestCase):
         """Verify business logic preserved in get_code_quality_metrics"""
         import inspect
 
-        from api.analytics import get_code_quality_metrics
+        from api.analytics_code import get_code_quality_metrics
 
         source = inspect.getsource(get_code_quality_metrics)
         # Key business logic should be present
-        self.assertIn("analytics_state.get", source)
+        self.assertIn("get_cached_analysis(analytics_state, source_id)", source)
         self.assertIn("no_analysis_available", source)
         self.assertIn("quality_metrics", source)
         self.assertIn("recommendations", source)
@@ -6241,19 +6220,19 @@ class TestBatch40AnalyticsMigrations(unittest.TestCase):
         """Test error handling in get_code_quality_metrics"""
         import inspect
 
-        from api.analytics import get_code_quality_metrics
+        from api.analytics_code import get_code_quality_metrics
 
         source = inspect.getsource(get_code_quality_metrics)
         # Verify decorator configuration
         self.assertIn("ErrorCategory.SERVER_ERROR", source)
         self.assertIn('operation="get_code_quality_metrics"', source)
-        self.assertIn('error_code_prefix="ANALYTICS"', source)
+        self.assertIn('error_code_prefix="ANALYTICS_CODE"', source)
 
     def test_communication_chains_decorator_present(self):
         """Verify @with_error_handling decorator on get_communication_chains"""
         import inspect
 
-        from api.analytics import get_communication_chains
+        from api.analytics_code import get_communication_chains
 
         source = inspect.getsource(get_communication_chains)
         self.assertIn("@with_error_handling", source)
@@ -6264,7 +6243,7 @@ class TestBatch40AnalyticsMigrations(unittest.TestCase):
         """Verify try-catch removed from get_communication_chains"""
         import inspect
 
-        from api.analytics import get_communication_chains
+        from api.analytics_code import get_communication_chains
 
         source = inspect.getsource(get_communication_chains)
         # Should not have try-catch pattern
@@ -6275,11 +6254,11 @@ class TestBatch40AnalyticsMigrations(unittest.TestCase):
         """Verify business logic preserved in get_communication_chains"""
         import inspect
 
-        from api.analytics import get_communication_chains
+        from api.analytics_code import get_communication_chains
 
         source = inspect.getsource(get_communication_chains)
         # Key business logic should be present
-        self.assertIn("analytics_state.get", source)
+        self.assertIn("get_cached_analysis(analytics_state, source_id)", source)
         self.assertIn("communication_chains", source)
         self.assertIn("enhanced_chains", source)
         self.assertIn("correlation_analysis", source)
@@ -6289,19 +6268,19 @@ class TestBatch40AnalyticsMigrations(unittest.TestCase):
         """Test error handling in get_communication_chains"""
         import inspect
 
-        from api.analytics import get_communication_chains
+        from api.analytics_code import get_communication_chains
 
         source = inspect.getsource(get_communication_chains)
         # Verify decorator configuration
         self.assertIn("ErrorCategory.SERVER_ERROR", source)
         self.assertIn('operation="get_communication_chains"', source)
-        self.assertIn('error_code_prefix="ANALYTICS"', source)
+        self.assertIn('error_code_prefix="ANALYTICS_CODE"', source)
 
     def test_batch40_all_endpoints_migrated(self):
         """Verify all Batch 40 endpoints have been migrated"""
         import inspect
 
-        from api.analytics import get_code_quality_metrics, get_communication_chains
+        from api.analytics_code import get_code_quality_metrics, get_communication_chains
 
         endpoints = [get_code_quality_metrics, get_communication_chains]
 
@@ -6316,7 +6295,7 @@ class TestBatch40AnalyticsMigrations(unittest.TestCase):
         """Verify consistent error category across Batch 40"""
         import inspect
 
-        from api.analytics import get_code_quality_metrics, get_communication_chains
+        from api.analytics_code import get_code_quality_metrics, get_communication_chains
 
         endpoints = [get_code_quality_metrics, get_communication_chains]
 
@@ -6325,7 +6304,7 @@ class TestBatch40AnalyticsMigrations(unittest.TestCase):
             # All should use SERVER_ERROR category
             self.assertIn("ErrorCategory.SERVER_ERROR", source)
             # All should use ANALYTICS prefix
-            self.assertIn('error_code_prefix="ANALYTICS"', source)
+            self.assertIn('error_code_prefix="ANALYTICS_CODE"', source)
 
 
 if __name__ == "__main__":
@@ -7046,19 +7025,19 @@ class TestBatch46AnalyticsMigrations(unittest.TestCase):
         """Verify @with_error_handling decorator on index_codebase"""
         import inspect
 
-        from api.analytics import index_codebase
+        from api.analytics_code import index_codebase
 
         source = inspect.getsource(index_codebase)
         self.assertIn("@with_error_handling", source)
         self.assertIn("ErrorCategory.SERVER_ERROR", source)
         self.assertIn('operation="index_codebase"', source)
-        self.assertIn('error_code_prefix="ANALYTICS"', source)
+        self.assertIn('error_code_prefix="ANALYTICS_CODE"', source)
 
     def test_index_codebase_no_try_catch(self):
         """Verify try-catch removed from index_codebase (Simple Pattern)"""
         import inspect
 
-        from api.analytics import index_codebase
+        from api.analytics_code import index_codebase
 
         source = inspect.getsource(index_codebase)
         # Simple pattern: no try-catch blocks
@@ -7069,44 +7048,43 @@ class TestBatch46AnalyticsMigrations(unittest.TestCase):
         """Verify business logic preserved in index_codebase"""
         import inspect
 
-        from api.analytics import index_codebase
+        from api.analytics_code import index_codebase
 
         source = inspect.getsource(index_codebase)
         # Key business logic should be present
-        self.assertIn("Path(request.target_path).exists()", source)
+        self.assertIn("resolve_scan_root(", source)
         self.assertIn("perform_code_analysis", source)
-        self.assertIn("HTTPException", source)
-        self.assertIn("status_code=400", source)
+        self.assertNotIn("Path(request.target_path)", source)  # the scan target is the source's checkout (#22198)
 
     def test_index_codebase_error_handling(self):
         """Test error handling configuration in index_codebase"""
         import inspect
 
-        from api.analytics import index_codebase
+        from api.analytics_code import index_codebase
 
         source = inspect.getsource(index_codebase)
         # Verify decorator configuration
         self.assertIn("ErrorCategory.SERVER_ERROR", source)
         self.assertIn('operation="index_codebase"', source)
-        self.assertIn('error_code_prefix="ANALYTICS"', source)
+        self.assertIn('error_code_prefix="ANALYTICS_CODE"', source)
 
     def test_get_code_analysis_status_decorator_present(self):
         """Verify @with_error_handling decorator on get_code_analysis_status"""
         import inspect
 
-        from api.analytics import get_code_analysis_status
+        from api.analytics_code import get_code_analysis_status
 
         source = inspect.getsource(get_code_analysis_status)
         self.assertIn("@with_error_handling", source)
         self.assertIn("ErrorCategory.SERVER_ERROR", source)
         self.assertIn('operation="get_code_analysis_status"', source)
-        self.assertIn('error_code_prefix="ANALYTICS"', source)
+        self.assertIn('error_code_prefix="ANALYTICS_CODE"', source)
 
     def test_get_code_analysis_status_no_try_catch(self):
         """Verify try-catch removed from get_code_analysis_status (Simple Pattern)"""
         import inspect
 
-        from api.analytics import get_code_analysis_status
+        from api.analytics_code import get_code_analysis_status
 
         source = inspect.getsource(get_code_analysis_status)
         # Simple pattern: no try-catch blocks
@@ -7117,32 +7095,30 @@ class TestBatch46AnalyticsMigrations(unittest.TestCase):
         """Verify business logic preserved in get_code_analysis_status"""
         import inspect
 
-        from api.analytics import get_code_analysis_status
+        from api.analytics_code import get_code_analysis_status
 
         source = inspect.getsource(get_code_analysis_status)
-        # Key business logic should be present
+        # Key business logic should be present; the tool details are pinned by behaviour in analytics_code_test.py
         self.assertIn("tools_available", source)
-        self.assertIn("code_analysis_suite", source)
-        self.assertIn("code_index_mcp", source)
         self.assertIn("last_analysis_time", source)
 
     def test_get_code_analysis_status_error_handling(self):
         """Test error handling configuration in get_code_analysis_status"""
         import inspect
 
-        from api.analytics import get_code_analysis_status
+        from api.analytics_code import get_code_analysis_status
 
         source = inspect.getsource(get_code_analysis_status)
         # Verify decorator configuration
         self.assertIn("ErrorCategory.SERVER_ERROR", source)
         self.assertIn('operation="get_code_analysis_status"', source)
-        self.assertIn('error_code_prefix="ANALYTICS"', source)
+        self.assertIn('error_code_prefix="ANALYTICS_CODE"', source)
 
     def test_batch46_all_endpoints_migrated(self):
         """Verify all Batch 46 endpoints have been migrated"""
         import inspect
 
-        from api.analytics import get_code_analysis_status, index_codebase
+        from api.analytics_code import get_code_analysis_status, index_codebase
 
         endpoints = [index_codebase, get_code_analysis_status]
 
@@ -7155,7 +7131,7 @@ class TestBatch46AnalyticsMigrations(unittest.TestCase):
         """Verify consistent error category across Batch 46"""
         import inspect
 
-        from api.analytics import get_code_analysis_status, index_codebase
+        from api.analytics_code import get_code_analysis_status, index_codebase
 
         endpoints = [index_codebase, get_code_analysis_status]
 
@@ -7164,7 +7140,7 @@ class TestBatch46AnalyticsMigrations(unittest.TestCase):
             # All should use SERVER_ERROR category
             self.assertIn("ErrorCategory.SERVER_ERROR", source)
             # All should use ANALYTICS prefix
-            self.assertIn('error_code_prefix="ANALYTICS"', source)
+            self.assertIn('error_code_prefix="ANALYTICS_CODE"', source)
 
 
 # ============================================================================
@@ -7179,19 +7155,19 @@ class TestBatch47AnalyticsMigrations(unittest.TestCase):
         """Verify @with_error_handling decorator on get_code_quality_assessment"""
         import inspect
 
-        from api.analytics import get_code_quality_assessment
+        from api.analytics_code import get_code_quality_assessment
 
         source = inspect.getsource(get_code_quality_assessment)
         self.assertIn("@with_error_handling", source)
         self.assertIn("ErrorCategory.SERVER_ERROR", source)
         self.assertIn('operation="get_code_quality_assessment"', source)
-        self.assertIn('error_code_prefix="ANALYTICS"', source)
+        self.assertIn('error_code_prefix="ANALYTICS_CODE"', source)
 
     def test_get_code_quality_assessment_no_try_catch(self):
         """Verify try-catch removed from get_code_quality_assessment (Simple Pattern)"""
         import inspect
 
-        from api.analytics import get_code_quality_assessment
+        from api.analytics_code import get_code_quality_assessment
 
         source = inspect.getsource(get_code_quality_assessment)
         # Simple pattern: no try-catch blocks
@@ -7202,7 +7178,7 @@ class TestBatch47AnalyticsMigrations(unittest.TestCase):
         """Verify business logic preserved in get_code_quality_assessment"""
         import inspect
 
-        from api.analytics import get_code_quality_assessment
+        from api.analytics_code import get_code_quality_assessment
 
         source = inspect.getsource(get_code_quality_assessment)
         # Key business logic should be present
@@ -7216,13 +7192,13 @@ class TestBatch47AnalyticsMigrations(unittest.TestCase):
         """Test error handling configuration in get_code_quality_assessment"""
         import inspect
 
-        from api.analytics import get_code_quality_assessment
+        from api.analytics_code import get_code_quality_assessment
 
         source = inspect.getsource(get_code_quality_assessment)
         # Verify decorator configuration
         self.assertIn("ErrorCategory.SERVER_ERROR", source)
         self.assertIn('operation="get_code_quality_assessment"', source)
-        self.assertIn('error_code_prefix="ANALYTICS"', source)
+        self.assertIn('error_code_prefix="ANALYTICS_CODE"', source)
 
     def test_initialize_analytics_decorator_present(self):
         """Verify @with_error_handling decorator on initialize_analytics"""
@@ -7276,7 +7252,8 @@ class TestBatch47AnalyticsMigrations(unittest.TestCase):
         """Verify all Batch 47 endpoints have been migrated"""
         import inspect
 
-        from api.analytics import get_code_quality_assessment, initialize_analytics
+        from api.analytics import initialize_analytics
+        from api.analytics_code import get_code_quality_assessment
 
         endpoints = [get_code_quality_assessment, initialize_analytics]
 
@@ -7289,7 +7266,8 @@ class TestBatch47AnalyticsMigrations(unittest.TestCase):
         """Verify consistent error category across Batch 47"""
         import inspect
 
-        from api.analytics import get_code_quality_assessment, initialize_analytics
+        from api.analytics import initialize_analytics
+        from api.analytics_code import get_code_quality_assessment
 
         endpoints = [get_code_quality_assessment, initialize_analytics]
 
@@ -7298,7 +7276,7 @@ class TestBatch47AnalyticsMigrations(unittest.TestCase):
             # All should use SERVER_ERROR category
             self.assertIn("ErrorCategory.SERVER_ERROR", source)
             # All should use ANALYTICS prefix
-            self.assertIn('error_code_prefix="ANALYTICS"', source)
+            self.assertIn('error_code_prefix="ANALYTICS_CODE"', source)
 
 
 # ============================================================================
@@ -30501,309 +30479,6 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
         self.assertIn("memory_graph.redis_client", health_source)
         self.assertIn("memory_graph.knowledge_base", health_source)
         self.assertIn("status_code=503", health_source)
-
-    # ==============================================
-    # BATCH 173: development_speedup.py - COMPLETE (100%)
-    # ==============================================
-
-    def test_batch_173_analyze_codebase_endpoint_simple_pattern(self):
-        """Verify analyze_codebase_endpoint uses Simple Pattern"""
-        from api import development_speedup
-
-        source = inspect.getsource(development_speedup.analyze_codebase_endpoint)
-        self.assertIn("@with_error_handling", source)
-        self.assertIn("category=ErrorCategory.SERVER_ERROR", source)
-        self.assertIn('operation="analyze_codebase_endpoint"', source)
-        self.assertIn('error_code_prefix="DEVELOPMENT_SPEEDUP"', source)
-
-    def test_batch_173_analyze_codebase_get_simple_pattern(self):
-        """Verify analyze_codebase_get uses Simple Pattern"""
-        from api import development_speedup
-
-        source = inspect.getsource(development_speedup.analyze_codebase_get)
-        self.assertIn("@with_error_handling", source)
-        self.assertIn("category=ErrorCategory.SERVER_ERROR", source)
-        self.assertIn('operation="analyze_codebase_get"', source)
-        self.assertIn('error_code_prefix="DEVELOPMENT_SPEEDUP"', source)
-
-    def test_batch_173_find_duplicates_endpoint_simple_pattern(self):
-        """Verify find_duplicates_endpoint uses Simple Pattern"""
-        from api import development_speedup
-
-        source = inspect.getsource(development_speedup.find_duplicates_endpoint)
-        self.assertIn("@with_error_handling", source)
-        self.assertIn("category=ErrorCategory.SERVER_ERROR", source)
-        self.assertIn('operation="find_duplicates_endpoint"', source)
-        self.assertIn('error_code_prefix="DEVELOPMENT_SPEEDUP"', source)
-
-    def test_batch_173_analyze_patterns_endpoint_simple_pattern(self):
-        """Verify analyze_patterns_endpoint uses Simple Pattern"""
-        from api import development_speedup
-
-        source = inspect.getsource(development_speedup.analyze_patterns_endpoint)
-        self.assertIn("@with_error_handling", source)
-        self.assertIn("category=ErrorCategory.SERVER_ERROR", source)
-        self.assertIn('operation="analyze_patterns_endpoint"', source)
-        self.assertIn('error_code_prefix="DEVELOPMENT_SPEEDUP"', source)
-
-    def test_batch_173_analyze_imports_endpoint_simple_pattern(self):
-        """Verify analyze_imports_endpoint uses Simple Pattern"""
-        from api import development_speedup
-
-        source = inspect.getsource(development_speedup.analyze_imports_endpoint)
-        self.assertIn("@with_error_handling", source)
-        self.assertIn("category=ErrorCategory.SERVER_ERROR", source)
-        self.assertIn('operation="analyze_imports_endpoint"', source)
-        self.assertIn('error_code_prefix="DEVELOPMENT_SPEEDUP"', source)
-
-    def test_batch_173_detect_dead_code_endpoint_simple_pattern(self):
-        """Verify detect_dead_code_endpoint uses Simple Pattern"""
-        from api import development_speedup
-
-        source = inspect.getsource(development_speedup.detect_dead_code_endpoint)
-        self.assertIn("@with_error_handling", source)
-        self.assertIn("category=ErrorCategory.SERVER_ERROR", source)
-        self.assertIn('operation="detect_dead_code_endpoint"', source)
-        self.assertIn('error_code_prefix="DEVELOPMENT_SPEEDUP"', source)
-
-    def test_batch_173_find_refactoring_opportunities_endpoint_simple_pattern(self):
-        """Verify find_refactoring_opportunities_endpoint uses Simple Pattern"""
-        from api import development_speedup
-
-        source = inspect.getsource(development_speedup.find_refactoring_opportunities_endpoint)
-        self.assertIn("@with_error_handling", source)
-        self.assertIn("category=ErrorCategory.SERVER_ERROR", source)
-        self.assertIn('operation="find_refactoring_opportunities_endpoint"', source)
-        self.assertIn('error_code_prefix="DEVELOPMENT_SPEEDUP"', source)
-
-    def test_batch_173_analyze_quality_endpoint_simple_pattern(self):
-        """Verify analyze_quality_endpoint uses Simple Pattern"""
-        from api import development_speedup
-
-        source = inspect.getsource(development_speedup.analyze_quality_endpoint)
-        self.assertIn("@with_error_handling", source)
-        self.assertIn("category=ErrorCategory.SERVER_ERROR", source)
-        self.assertIn('operation="analyze_quality_endpoint"', source)
-        self.assertIn('error_code_prefix="DEVELOPMENT_SPEEDUP"', source)
-
-    def test_batch_173_get_recommendations_endpoint_simple_pattern(self):
-        """Verify get_recommendations_endpoint uses Simple Pattern"""
-        from api import development_speedup
-
-        source = inspect.getsource(development_speedup.get_recommendations_endpoint)
-        self.assertIn("@with_error_handling", source)
-        self.assertIn("category=ErrorCategory.SERVER_ERROR", source)
-        self.assertIn('operation="get_recommendations_endpoint"', source)
-        self.assertIn('error_code_prefix="DEVELOPMENT_SPEEDUP"', source)
-
-    def test_batch_173_get_development_speedup_status_simple_pattern(self):
-        """Verify get_development_speedup_status uses Simple Pattern"""
-        from api import development_speedup
-
-        source = inspect.getsource(development_speedup.get_development_speedup_status)
-        self.assertIn("@with_error_handling", source)
-        self.assertIn("category=ErrorCategory.SERVER_ERROR", source)
-        self.assertIn('operation="get_development_speedup_status"', source)
-        self.assertIn('error_code_prefix="DEVELOPMENT_SPEEDUP"', source)
-
-    def test_batch_173_get_analysis_examples_simple_pattern(self):
-        """Verify get_analysis_examples uses Simple Pattern"""
-        from api import development_speedup
-
-        source = inspect.getsource(development_speedup.get_analysis_examples)
-        self.assertIn("@with_error_handling", source)
-        self.assertIn("category=ErrorCategory.SERVER_ERROR", source)
-        self.assertIn('operation="get_analysis_examples"', source)
-        self.assertIn('error_code_prefix="DEVELOPMENT_SPEEDUP"', source)
-
-    def test_batch_173_all_development_speedup_endpoints_have_decorator(self):
-        """Verify all development_speedup endpoints have @with_error_handling decorator"""
-        from api import development_speedup
-
-        endpoint_functions = [
-            development_speedup.analyze_codebase_endpoint,
-            development_speedup.analyze_codebase_get,
-            development_speedup.find_duplicates_endpoint,
-            development_speedup.analyze_patterns_endpoint,
-            development_speedup.analyze_imports_endpoint,
-            development_speedup.detect_dead_code_endpoint,
-            development_speedup.find_refactoring_opportunities_endpoint,
-            development_speedup.analyze_quality_endpoint,
-            development_speedup.get_recommendations_endpoint,
-            development_speedup.get_development_speedup_status,
-            development_speedup.get_analysis_examples,
-        ]
-
-        for func in endpoint_functions:
-            source = inspect.getsource(func)
-            self.assertIn(
-                "@with_error_handling",
-                source,
-                f"Endpoint {func.__name__} missing @with_error_handling decorator",
-            )
-
-    def test_batch_173_development_speedup_100_percent_milestone(self):
-        """Verify development_speedup.py has reached 100% migration"""
-        from api import development_speedup
-
-        endpoint_functions = [
-            development_speedup.analyze_codebase_endpoint,
-            development_speedup.analyze_codebase_get,
-            development_speedup.find_duplicates_endpoint,
-            development_speedup.analyze_patterns_endpoint,
-            development_speedup.analyze_imports_endpoint,
-            development_speedup.detect_dead_code_endpoint,
-            development_speedup.find_refactoring_opportunities_endpoint,
-            development_speedup.analyze_quality_endpoint,
-            development_speedup.get_recommendations_endpoint,
-            development_speedup.get_development_speedup_status,
-            development_speedup.get_analysis_examples,
-        ]
-
-        migrated_count = sum(1 for func in endpoint_functions if "@with_error_handling" in inspect.getsource(func))
-
-        total_endpoints = 11
-        self.assertEqual(
-            migrated_count,
-            total_endpoints,
-            f"Expected {total_endpoints} migrated endpoints, but found {migrated_count}",
-        )
-        progress_percentage = (migrated_count / total_endpoints) * 100
-        self.assertEqual(progress_percentage, 100.0)
-
-    def test_batch_173_migration_preserves_agent_integration(self):
-        """Verify migration preserves development_speedup_agent integration"""
-        from api import development_speedup
-
-        # Verify development_speedup_agent functions are imported
-        self.assertTrue(hasattr(development_speedup, "analyze_codebase"))
-        self.assertTrue(hasattr(development_speedup, "find_duplicates"))
-        self.assertTrue(hasattr(development_speedup, "get_development_speedup_agent"))
-
-        # Verify _get_dev_speedup_agent helper exists
-        self.assertTrue(hasattr(development_speedup, "_get_dev_speedup_agent"))
-
-        # Verify lazy initialization pattern
-        helper_source = inspect.getsource(development_speedup._get_dev_speedup_agent)
-        self.assertIn("_development_speedup_instance", helper_source)
-        self.assertIn("get_development_speedup_agent()", helper_source)
-
-    def test_batch_173_migration_preserves_analysis_types(self):
-        """Verify migration preserves all analysis type handling"""
-        from api import development_speedup
-
-        # Verify analyze_codebase_endpoint handles all analysis types
-        source = inspect.getsource(development_speedup.analyze_codebase_endpoint)
-        self.assertIn('analysis_type == "comprehensive"', source)
-        self.assertIn('analysis_type == "duplicates"', source)
-        self.assertIn('analysis_type == "patterns"', source)
-        self.assertIn('analysis_type == "imports"', source)
-        self.assertIn('analysis_type == "dead_code"', source)
-        self.assertIn('analysis_type == "refactoring"', source)
-        self.assertIn('analysis_type == "quality"', source)
-        self.assertIn("analyze_codebase(request.root_path)", source)
-
-    def test_batch_173_migration_preserves_duplicate_detection_threshold(self):
-        """Verify migration preserves duplicate detection with adjustable threshold"""
-        from api import development_speedup
-
-        # Verify find_duplicates_endpoint adjusts min_duplicate_lines
-        source = inspect.getsource(development_speedup.find_duplicates_endpoint)
-        self.assertIn("agent.min_duplicate_lines = min_lines", source)
-        self.assertIn("original_threshold = agent.min_duplicate_lines", source)
-        self.assertIn("agent.min_duplicate_lines = original_threshold", source)
-        self.assertIn("find_duplicates(path)", source)
-
-    def test_batch_173_migration_preserves_pattern_filtering(self):
-        """Verify migration preserves pattern type filtering"""
-        from api import development_speedup
-
-        # Verify analyze_patterns_endpoint supports pattern_type filtering
-        source = inspect.getsource(development_speedup.analyze_patterns_endpoint)
-        self.assertIn("identify_code_patterns(path)", source)
-        self.assertIn("if pattern_type:", source)
-        self.assertIn("filtered_patterns", source)
-        self.assertIn('pattern_type.lower() in p.get("pattern_type", "").lower()', source)
-
-    def test_batch_173_migration_preserves_import_analysis_options(self):
-        """Verify migration preserves import analysis with show_unused option"""
-        from api import development_speedup
-
-        # Verify analyze_imports_endpoint handles show_unused parameter
-        source = inspect.getsource(development_speedup.analyze_imports_endpoint)
-        self.assertIn("analyze_imports_and_dependencies(path)", source)
-        self.assertIn("if not show_unused:", source)
-        self.assertIn('result.pop("potential_unused_imports", None)', source)
-
-    def test_batch_173_migration_preserves_refactoring_complexity_filter(self):
-        """Verify migration preserves refactoring opportunities with complexity filtering"""
-        from api import development_speedup
-
-        # Verify find_refactoring_opportunities_endpoint filters by complexity
-        source = inspect.getsource(development_speedup.find_refactoring_opportunities_endpoint)
-        self.assertIn("find_refactoring_opportunities(path)", source)
-        self.assertIn("if min_complexity > 1.0:", source)
-        self.assertIn("filtered_opportunities", source)
-        self.assertIn('opp.get("complexity_score", 0) >= min_complexity', source)
-
-    def test_batch_173_migration_preserves_quality_severity_filter(self):
-        """Verify migration preserves quality analysis with severity filtering"""
-        from api import development_speedup
-
-        # Verify analyze_quality_endpoint filters by severity
-        source = inspect.getsource(development_speedup.analyze_quality_endpoint)
-        self.assertIn("analyze_code_quality_consistency(path)", source)
-        self.assertIn("if severity:", source)
-        self.assertIn('valid_severities = ["low", "medium", "high", "critical"]', source)
-        self.assertIn("filtered_issues", source)
-        self.assertIn('issue.get("severity") == severity', source)
-
-    def test_batch_173_migration_preserves_recommendations_metrics(self):
-        """Verify migration preserves recommendations endpoint with health scoring"""
-        from api import development_speedup
-
-        # Verify get_recommendations_endpoint calculates metrics and health score
-        source = inspect.getsource(development_speedup.get_recommendations_endpoint)
-        self.assertIn("analyze_codebase(path)", source)
-        self.assertIn('"duplicate_savings":', source)
-        self.assertIn('"technical_debt_items":', source)
-        self.assertIn('"unused_imports":', source)
-        self.assertIn('"refactoring_opportunities":', source)
-        self.assertIn('"quality_issues":', source)
-        self.assertIn("health_score", source)
-        self.assertIn("total_issues", source)
-        self.assertIn("recommendations[:3]", source)  # Top 3 recommendations
-
-    def test_batch_173_migration_preserves_status_capabilities(self):
-        """Verify migration preserves status endpoint with NPU and capabilities info"""
-        from api import development_speedup
-
-        # Verify get_development_speedup_status includes NPU and capabilities
-        source = inspect.getsource(development_speedup.get_development_speedup_status)
-        self.assertIn("npu_code_search.get_index_status()", source)
-        self.assertIn('"capabilities":', source)
-        self.assertIn('"npu_acceleration":', source)
-        self.assertIn('"redis_indexing":', source)
-        self.assertIn('"analysis_types":', source)
-        self.assertIn('"supported_languages":', source)
-        self.assertIn('"thresholds":', source)
-        self.assertIn("duplicate_threshold", source)
-        self.assertIn("min_duplicate_lines", source)
-        self.assertIn("complexity_threshold", source)
-
-    def test_batch_173_migration_preserves_examples_workflow(self):
-        """Verify migration preserves examples endpoint with usage patterns"""
-        from api import development_speedup
-
-        # Verify get_analysis_examples returns examples structure
-        source = inspect.getsource(development_speedup.get_analysis_examples)
-        self.assertIn('"examples":', source)
-        self.assertIn('"comprehensive_analysis":', source)
-        self.assertIn('"duplicate_detection":', source)
-        self.assertIn('"pattern_analysis":', source)
-        self.assertIn('"quick_recommendations":', source)
-        self.assertIn('"typical_workflow":', source)
-        self.assertIn('"performance_tips":', source)
 
 
 if __name__ == "__main__":

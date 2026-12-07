@@ -11,6 +11,13 @@ actionlint:
   - '.github/actions/release-promotion-base/**'
   - 'repo_tests/release_promotion_base_wiring_21713_test.py'
   - 'scripts/**'
+  - '**/*.sh'  # #22195: the pipefail guard reads every tracked shell script (the extensionless ones below)
+  - 'tools/git-hooks/**'
+  - 'autobot-infrastructure/shared/scripts/hooks/**'
+  - 'docker/apt/**'
+  - 'autobot'
+  - 'autobot-infrastructure/shared/scripts/setup/system/**'
+  - '**/*.sh.j2'
   - 'repo_tests/test_pr_issue_validation_14241.py'
   - '.github/filters/**'  # #20825
   - 'repo_tests/_pr_dispatch.py'  # #20825: the dispatch guards
@@ -20,6 +27,7 @@ actionlint:
   - 'repo_tests/comment_line_number_citations_test.py'  # #20825
   - 'repo_tests/python_version_declaration_drift_test.py'  # #20825
   - 'repo_tests/workflow_rc_capture_test.py'  # #20825
+  - 'repo_tests/durations_cache_save_and_restore_test.py'  # #22743
 ansible-file-references:
   - '**/ansible/**/*.yml'
   - '**/ansible/**/*.yaml'

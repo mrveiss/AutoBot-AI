@@ -5367,6 +5367,10 @@
         "parallelHint": "Allow multiple agents to execute tasks in parallel",
         "priorityLabel": "Priority Queue",
         "priorityHint": "Use priority-based task scheduling for agents"
+      },
+      "conflict": {
+        "message": "These settings were changed by someone else since you opened them. Reload to see the current values; your unsaved edits will be discarded.",
+        "reload": "Reload settings"
       }
     }
   },
@@ -6867,7 +6871,8 @@
       "allCategories": "All Categories",
       "refresh": "Refresh",
       "variables": "Variables",
-      "noTemplates": "No templates available"
+      "noTemplates": "No templates available",
+      "adminRequired": "Developer tools require an administrator account"
     },
     "plugins": {
       "title": "Plugin Manager",
@@ -8390,7 +8395,7 @@
       "failed": "Failed",
       "error": "Error",
       "attempted": "Attempted",
-      "userPlaceholder": "Filter by user...",
+      "userPlaceholder": "Filter by username or user ID...",
       "sessionPlaceholder": "Filter by session...",
       "vmPlaceholder": "Filter by VM...",
       "applyFilters": "Apply Filters",
@@ -9099,6 +9104,7 @@
       "monthlyTokenLimit": "Monthly Token Limit",
       "tokenLimitPlaceholder": "e.g. 1000000",
       "tokenLimitHint": "Recommended: 1M–5M for subscription plans, 100K for free tier",
+      "tokenLimitZeroHint": "This agent is blocked by a stored token limit of 0. Enter a limit of at least 1 that is also at least the tokens already spent to unblock it, because an agent stays blocked while its spend exceeds its limit; an empty field does not clear it.",
       "tokenLimitMin": "The token limit must be at least {min}. An empty field leaves the stored token limit unchanged; it does not remove it.",
       "alertThreshold": "Alert Threshold: {pct}%",
       "cancel": "Cancel",
@@ -10229,6 +10235,20 @@
     "generating": "Generating video…",
     "placeholder": "Video"
   },
+  "canvasExport": {
+    "title": "Export Canvas",
+    "format": "Format",
+    "includeCellTypes": "Include cell types",
+    "markdownCells": "Markdown cells",
+    "chartCells": "Chart cells",
+    "codeCells": "Code cells",
+    "formats": {
+      "markdown": "Markdown",
+      "pdf": "PDF",
+      "html": "HTML",
+      "json": "JSON"
+    }
+  },
   "plugins": {
     "capabilities": {
       "approvalDescription": "Approval description",
@@ -10704,6 +10724,21 @@
       "proposed": "Proposal pending approval",
       "refusedConflict": "That session is no longer ownerless or already has a pending proposal.",
       "refusedOwner": "That owner is not an active user."
+    },
+    "npuWorkerPair": {
+      "title": "Confirm NPU Worker Profile",
+      "pairedSuccessfully": "Worker {workerId} paired successfully.",
+      "workerProfile": "Worker profile",
+      "why": "Why?",
+      "recommended": "(recommended)",
+      "manualOverride": "Manual override — your choice will be saved.",
+      "saveProfile": "Save profile",
+      "profiles": {
+        "inference": "Inference",
+        "embedding": "Embedding",
+        "mixed": "Mixed (inference + embedding)",
+        "relay": "Relay (CPU-only forwarding)"
+      }
     }
   },
   "components": {

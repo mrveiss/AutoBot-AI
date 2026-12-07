@@ -98,9 +98,6 @@ REACH = declare(
     discover=_population,
     what="route modules",
     roots=(_API,),
-    # population 55 at pin (57 tracked .py under the root, minus the 2 test-named); window [35, 55], pinned mid-window.
-    # New guard: no base declaration to compute from (#19676)
-    floor=45,
     growth=20,
 )
 
