@@ -276,7 +276,7 @@ marker-tests:
   - '.github/workflows/marker-tests.yml'
   - '.github/actions/setup-python-suite/ci-config.yaml'  # #22841
 mcp-dxt-pack:
-  - 'autobot-infrastructure/shared/mcp/tools/context7/package.json'
+  - 'autobot-infrastructure/shared/mcp/tools/context7/package.json'  # #22747
   - 'autobot-infrastructure/shared/mcp/tools/context7/bun.lock'
   - 'autobot-infrastructure/shared/mcp/tools/context7/tsconfig.json'
   - 'autobot-infrastructure/shared/mcp/tools/context7/scripts/pack-dxt.sh'
