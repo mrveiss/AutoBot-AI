@@ -20,7 +20,8 @@
 #
 # Two separate levers: grouping reduces how many PRs EXIST, spreading reduces
 # how many arrive AT ONCE -- and arrival-at-once is what starves the shared
-# cross-PR CI queue (`python-suite-shard-N`, FIFO by push time, #16320).
+# cross-PR CI queue (`python-suite-shard-N-lane-L` on PRs, one lane per PR, FIFO by push time
+# within a lane; `python-suite-shard-N-<ref>` on main and trains, #16320).
 # Only the second is applied here. Peak day goes 20 -> 6.
 #
 #     mon  pip + uv    tue  pip    wed  npm    thu  pip    fri  docker + actions

@@ -32,6 +32,8 @@ Usage:
     python scripts/repin_reach_floors.py --check   # report only
     python scripts/repin_reach_floors.py --check --changed-since origin/main
         # a stale floor in a guard this branch did not touch reads BASE-STALE and does not fail (#20050)
+    python scripts/repin_reach_floors.py --check --changed-since origin/main --head <sha> --changed-only
+        # the pre-push form (#21329): only guards changed in origin/main...<sha> are measured at all
 """
 
 from __future__ import annotations
@@ -309,8 +311,8 @@ def only_floor_lines(diff: str) -> bool:
     return bool(changed) and all(_FLOOR_LINE.match(line) for line in changed)
 
 
-def _changed_files(ref: str) -> set[str] | None:
-    """Paths this branch changed since it left *ref*, not counting a change only to floor pins.
+def _changed_files(ref: str, head: str = "HEAD") -> set[str] | None:
+    """Paths *head* (default HEAD) changed since it left *ref*, not counting a change only to floor pins.
 
     None if git could not say. A repin alone doesn't make a guard the branch's (#19673): counted, one
     repin put the file in the diff, the next growth on the base read as this branch's, and the gate
@@ -319,7 +321,7 @@ def _changed_files(ref: str) -> set[str] | None:
     from autobot_shared.paths import scrubbed_git_env  # noqa: PLC0415 - _ROOT is on the path only from here
 
     done = subprocess.run(
-        ["git", "diff", "--name-only", f"{ref}...HEAD"],
+        ["git", "diff", "--name-only", f"{ref}...{head}"],
         cwd=_ROOT,
         capture_output=True,
         text=True,
@@ -331,7 +333,7 @@ def _changed_files(ref: str) -> set[str] | None:
     changed = set(done.stdout.split())
     for path in sorted(p for p in changed if p.startswith("repo_tests/")):
         one = subprocess.run(
-            ["git", "diff", "-U0", f"{ref}...HEAD", "--", path],
+            ["git", "diff", "-U0", f"{ref}...{head}", "--", path],
             cwd=_ROOT,
             capture_output=True,
             text=True,
@@ -388,9 +390,13 @@ def _report_import_failures(failures: dict[str, str]) -> None:
     )
 
 
-def _report_check(stale: list, changed_since: str | None) -> list:
+def _only_changed(declarations: list, changed: set[str] | None) -> list:
+    """The guards the branch changed, so the others are never measured (#21329); all of them when git cannot say."""
+    return [r for r in declarations if not _not_this_branch(r, changed)]
+
+
+def _report_check(stale: list, changed: set[str] | None) -> list:
     """``--check``: print each stale floor (``BASE-STALE`` if the branch left the guard alone); return this branch's."""
-    changed = _changed_files(changed_since) if changed_since else None
     mine = []
     for reach, why in stale:
         if _not_this_branch(reach, changed):
@@ -401,19 +407,31 @@ def _report_check(stale: list, changed_since: str | None) -> list:
     return mine
 
 
-def main(argv: list[str] | None = None) -> int:
+def _parse(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--check", action="store_true", help="report stale floors; change nothing")
     parser.add_argument("--changed-since", metavar="REF", help="with --check: judge only guards changed since REF")
+    parser.add_argument("--head", default="HEAD", metavar="REF", help="with --changed-since: the tip (default HEAD)")
+    parser.add_argument("--changed-only", action="store_true", help="with --check --changed-since: measure only those")
     args = parser.parse_args(argv)
+    if args.changed_only and not (args.check and args.changed_since):
+        parser.error("--changed-only needs --check and --changed-since")
+    return args
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parse(argv)
     from repo_tests.machine_slot import acquire  # noqa: PLC0415 - _ROOT is on the path only from here
 
     acquire()
     declarations, failures = _declarations()
     if failures:
         _report_import_failures(failures)
+    changed = _changed_files(args.changed_since, args.head) if args.check and args.changed_since else None
+    if args.changed_only:
+        declarations = _only_changed(declarations, changed)
     stale = _stale_floors(declarations, unpin=not args.check)
-    stale = _report_check(stale, args.changed_since) if args.check else _repin_all(stale)
+    stale = _report_check(stale, changed) if args.check else _repin_all(stale)
     if failures:
         return 2
     if stale:

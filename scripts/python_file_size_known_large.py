@@ -54,7 +54,6 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/analytics_continuous_learning.py": 1170,
     "autobot-backend/api/analytics_conversation.py": 988,
     "autobot-backend/api/analytics_cost.py": 616,
-    "autobot-backend/api/analytics_debt.py": 800,
     "autobot-backend/api/analytics_dfa.py": 1219,
     "autobot-backend/api/analytics_embedding_patterns.py": 603,
     "autobot-backend/api/analytics_evolution.py": 1202,
@@ -501,9 +500,7 @@ ANNOTATED_AS_LIVE: dict[str, str] = {
 _SSOT_SSH = "one canonical autobot_shared.ssot_ssh import (SSOT consolidation, no new logic), #22391"
 _OWNER = "owner 2026-11-30"
 GROWTH_ALLOWANCE: dict[str, tuple[int, int, str, str]] = {
-    "autobot-slm-backend/api/code_sync.py": (5761, 5760, _SSOT_SSH, _OWNER),
     "autobot-slm-backend/api/monitoring.py": (1088, 1087, _SSOT_SSH, _OWNER),
-    "autobot-slm-backend/api/nodes.py": (2843, 2842, _SSOT_SSH, _OWNER),
     "autobot-slm-backend/api/services.py": (1017, 1016, _SSOT_SSH, _OWNER),
     "autobot-slm-backend/api/setup_wizard.py": (1328, 1327, _SSOT_SSH, _OWNER),
     "autobot-slm-backend/api/stateful.py": (686, 685, _SSOT_SSH, _OWNER),
@@ -511,7 +508,6 @@ GROWTH_ALLOWANCE: dict[str, tuple[int, int, str, str]] = {
     "autobot-slm-backend/models/database.py": (1142, 1140, _SSOT_SSH, _OWNER),
     "autobot-slm-backend/services/backup.py": (775, 774, _SSOT_SSH, _OWNER),
     "autobot-slm-backend/services/blue_green.py": (1244, 1243, _SSOT_SSH, _OWNER),
-    "autobot-slm-backend/services/deployment.py": (698, 697, _SSOT_SSH, _OWNER),
     "autobot-slm-backend/services/inventory_builder.py": (634, 633, _SSOT_SSH, _OWNER),
     "autobot-slm-backend/services/replication.py": (786, 785, _SSOT_SSH, _OWNER),
 }

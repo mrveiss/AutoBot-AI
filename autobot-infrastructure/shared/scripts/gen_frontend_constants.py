@@ -36,6 +36,7 @@ CATEGORY_DEFAULTS_SRC = "autobot_shared/category_defaults.py"
 TOOL_CATALOGUE = "autobot_shared/tool_catalogue.py"
 SSOT_SSH = "autobot_shared/ssot_ssh.py"
 LLC_BUDGET = "autobot-backend/llc/models/budget.py"
+SSOT_TLS = "autobot_shared/ssot_tls.py"
 DASHBOARD_SCHEMA = "autobot-backend/api/schemas_users_dashboard_layouts.py"
 
 # The ports a frontend reads; the rest of PortConfig is backend-only (ssot-parity.spec.ts lists why).
@@ -53,6 +54,7 @@ MIRRORED_PORTS = (
     "slm",
 )
 SLM_PORTS = ("backend", "frontend", "slm", "grafana", "prometheus", "redis", "vnc", "ollama")
+TLS_PORTS = ("redis_tls_port", "backend_tls_port", "frontend_tls_port")  # what the SLM console dials
 MIRRORED_CATEGORY_DEFAULTS = ("GENERAL", "SEARCH_MODE_HYBRID")
 
 
@@ -129,6 +131,11 @@ def emit_ports(root: Path, names: Tuple[str, ...] = MIRRORED_PORTS, ts_name: str
 
 def emit_slm_ports(root: Path) -> str:
     return emit_ports(root, SLM_PORTS)
+
+
+def emit_tls_ports(root: Path) -> str:
+    ports = _named(root, SSOT_TLS, "TLSConfig", TLS_PORTS)
+    return _ts_object("SSOT_TLS_PORT_DEFAULTS", ports, f"{SSOT_TLS}::TLSConfig", " defaults")
 
 
 def emit_permission_vocabularies(root: Path) -> str:
@@ -230,7 +237,7 @@ OUTPUTS: Tuple[Output, ...] = (
             emit_budget_alert_threshold,
         ),
     ),
-    Output("autobot-slm-frontend/src/types/_generated/ssotConstants.ts", (emit_slm_ports, emit_approval_categories)),
+    Output("autobot-slm-frontend/src/types/_generated/ssotConstants.ts", (emit_slm_ports, emit_tls_ports, emit_approval_categories)),
     Output("libs/autobot-ui/src/utils/sshPort.ts", (emit_ssh_port,)),
 )
 
