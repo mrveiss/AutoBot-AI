@@ -32,7 +32,6 @@ describe it.
 
 from __future__ import annotations
 
-
 import pytest
 from repo_tests._paths import repo_root
 
@@ -150,11 +149,7 @@ def test_every_pip_module_task_targets_a_virtualenv():
 
 def test_every_raw_pip_command_runs_inside_a_virtualenv():
     """A bare `pip install` in a shell block reaches the system interpreter."""
-    offenders = [
-        (where, name)
-        for where, name, is_scoped in _collect_raw_pip_commands()
-        if not is_scoped
-    ]
+    offenders = [(where, name) for where, name, is_scoped in _collect_raw_pip_commands() if not is_scoped]
 
     assert not offenders, "raw pip commands are not venv-scoped (#15417):\n" + "\n".join(
         f"  {where}\n     task: {name}\n     use `.../venv/bin/pip`, or `source .../venv/bin/activate` first"

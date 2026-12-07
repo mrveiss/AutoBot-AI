@@ -23,7 +23,7 @@ def client(monkeypatch, tmp_path):
     async def _no_emit(_target):
         return None
 
-    monkeypatch.setattr(files_api, "SANDBOXED_ROOT", tmp_path)
+    monkeypatch.setattr(files_api, "sandbox_root", lambda: tmp_path)
     monkeypatch.setattr(files_api, "get_auth_middleware", lambda: SimpleNamespace(check_file_permissions=_allowed))
     monkeypatch.setattr(files_api, "_emit_document_uploaded", _no_emit)
     app = FastAPI()

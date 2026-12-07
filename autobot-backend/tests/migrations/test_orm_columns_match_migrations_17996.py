@@ -22,6 +22,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from autobot_shared.time_utils import now_utc
 from tests.migrations.conftest import requires_postgres, run_alembic
 
+# The whole file runs in the Migration Gate (#22826): the drift helper's own tests need no database, the rest
+# carry ``requires_postgres`` and use the gate's disposable Postgres.
+pytestmark = pytest.mark.migration_gate
+
 
 def orm_column_drift(tables, migrated: dict[str, set[str]]) -> tuple[dict[str, list[str]], list[str]]:
     """Return ({table: ORM columns the migrated table lacks}, names of the tables compared)."""
@@ -78,7 +82,6 @@ async def _migrated_columns(engine) -> dict[str, set[str]]:
     return columns
 
 
-@pytest.mark.migration_gate
 @requires_postgres
 async def test_every_orm_column_exists_in_the_migrated_schema(fresh_db_url):
     """Any ORM column the migration chain lacks is a query that fails in production."""
@@ -96,7 +99,6 @@ async def test_every_orm_column_exists_in_the_migrated_schema(fresh_db_url):
     assert not drift, f"ORM columns absent from the migrated schema: {drift}"
 
 
-@pytest.mark.migration_gate
 @requires_postgres
 async def test_release_for_run_runs_against_a_migrated_schema(fresh_db_url):
     """The query that failed on 2026-10-03: ``release_for_run`` on a migration-built table."""
@@ -126,7 +128,6 @@ async def test_release_for_run_runs_against_a_migrated_schema(fresh_db_url):
         await engine.dispose()
 
 
-@pytest.mark.migration_gate
 @requires_postgres
 async def test_downgrade_keeps_columns_that_predate_the_revision(fresh_db_url):
     """A create_all-built table already had both columns; downgrading 103 must not drop them."""
