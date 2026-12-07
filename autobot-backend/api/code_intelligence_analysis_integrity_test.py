@@ -10,6 +10,8 @@ Count cap, latest-pointer healing, retried deletes, and history/trends agreeing 
 from __future__ import annotations
 
 import asyncio
+import itertools
+import time
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
@@ -33,6 +35,14 @@ def fake():
 
     with patch.object(store, "_redis", _redis):
         yield redis
+
+
+@pytest.fixture(autouse=True)
+def _clock():
+    """A strictly increasing store clock, so back-to-back saves never share a score."""
+    ticks = itertools.count(int(time.time()))
+    with patch.object(store, "_now", lambda: float(next(ticks))):
+        yield
 
 
 @pytest.fixture
@@ -74,17 +84,27 @@ async def test_a_read_finishes_a_trim_a_lowered_cap_left_undone(fake):
 async def test_a_heal_with_no_survivor_keeps_the_pointer_a_concurrent_save_set(fake):
     await _save("v_dead", filename="v.py", when=_later(0))
     del fake.data[store._key("v_dead")]
-    real_load = store._load
+    real_hvals = fake.hvals
 
-    async def _load_with_racing_save(redis, ids):
-        if ids == ["v_dead"]:  # a save lands after the heal read the summaries, before it drops the pointer
-            await _save("v_racing", filename="v.py", when=_later(5))
-        return await real_load(redis, ids)
+    async def _hvals_then_racing_save(key):
+        snapshot = await real_hvals(key)  # the heal sees only v_dead's summary
+        await _save("v_racing", filename="v.py", when=_later(5))  # lands before the heal drops the pointer
+        return snapshot
 
-    with patch.object(store, "_load", _load_with_racing_save):
-        assert await store.get_latest_for_file("v.py") is None
+    with patch.object(fake, "hvals", _hvals_then_racing_save):
+        assert await store.get_latest_for_file("v.py") is None  # the snapshot had no survivor
     assert fake.data[store.ANALYSIS_LATEST_KEY]["v.py"] == "v_racing"
     assert (await store.get_latest_for_file("v.py"))["id"] == "v_racing"
+
+
+@pytest.mark.asyncio
+async def test_a_read_removes_an_orphan_so_the_next_page_is_full(fake):
+    for name in ("a", "b", "c"):
+        await _save(name, filename=f"{name}.py")
+    del fake.data[store._key("c")]  # the newest id lost its payload; index and summary entries remain
+    assert [s["id"] for s in await store.list_summaries(limit=2)] == ["b"]  # short page, orphan cleaned
+    assert "c" not in fake.index and "c" not in fake.data[store.ANALYSIS_SUMMARY_KEY]
+    assert [s["id"] for s in await store.list_summaries(limit=2)] == ["b", "a"]
 
 
 @pytest.mark.asyncio

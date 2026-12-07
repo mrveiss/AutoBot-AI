@@ -268,7 +268,11 @@ async def _heal_latest(redis, filename: str, dangling: str) -> dict[str, Any] | 
 
 
 async def delete_analysis(analysis_id: str) -> bool:
-    """Remove a record and its index, summary and filename entries; False when there was no such record."""
+    """Remove a record and its index, summary and filename entries; False when there was no such record.
+
+    A record whose payload has expired but which still has a summary or index entry returns True (the delete
+    is a cleanup, so the route answers 200), while ``GET /analysis/{id}`` answers 404 for it.
+    """
     redis = await _require_redis()
     removed = await _forget(redis, [analysis_id])
     unindexed = await redis.zrem(ANALYSIS_INDEX_KEY, analysis_id)
@@ -286,25 +290,21 @@ async def _recent_ids(redis, limit: int, since: float | None) -> list[str]:
     return [decode_redis_value(i) or "" for i in ids]
 
 
-async def list_analyses(limit: int, since: float | None = None) -> list[dict[str, Any]]:
-    """Newest-first records, at most *limit*, optionally only those stored at or after *since* (epoch).
-
-    An id whose record is gone is skipped.
-    """
-    redis = await _require_redis()
-    return await _load(redis, await _recent_ids(redis, limit, since))
-
-
 async def list_summaries(limit: int, since: float | None = None) -> list[dict[str, Any]]:
-    """Newest-first per-record summaries (never the snippet bodies) with the same window as list_analyses.
+    """Newest-first per-record summaries (never the snippet bodies) within the newest *limit* ids.
 
     A summary whose record is gone (expired, or evicted under a maxmemory policy) is skipped, so history and
-    trends agree on what exists.
+    trends agree on what exists, and its index and summary entries are removed in the same read so the next
+    page is full instead of staying short until the TTL.
     """
     redis = await _require_redis()
     ids = await _recent_ids(redis, limit, since)
     raw = await redis.hmget(ANALYSIS_SUMMARY_KEY, ids) if ids else []
     present = await _present(redis, ids)
+    orphans = [i for i, here in zip(ids, present) if not here]
+    if orphans:
+        await _forget(redis, orphans)
+        await redis.zrem(ANALYSIS_INDEX_KEY, *orphans)
     return [json.loads(r) for r, here in zip(raw, present) if r and here]
 
 

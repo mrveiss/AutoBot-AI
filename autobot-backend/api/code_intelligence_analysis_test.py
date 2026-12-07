@@ -242,7 +242,7 @@ def test_compare_does_one_filename_lookup_per_side_without_listing_records(clien
     async def _no_listing(*args, **kwargs):
         raise AssertionError("compare must not scan the stored records")
 
-    with patch.object(store, "list_analyses", _no_listing):
+    with patch.object(store, "list_summaries", _no_listing):
         assert client.post("/code-intelligence/compare", json={"file1": "a.py", "file2": "b.py"}).status_code == 200
 
 
@@ -369,8 +369,8 @@ async def test_history_reads_the_page_with_one_mget_and_one_client_acquisition(f
         return await real()
 
     with patch.object(store, "_redis", counting):
-        assert len(await store.list_analyses(limit=10)) == 3
-    assert fake.mget_calls == 1 and len(acquired) == 1
+        assert len(await store.list_summaries(limit=10)) == 3
+    assert fake.mget_calls == 0 and len(acquired) == 1
 
 
 @pytest.fixture
