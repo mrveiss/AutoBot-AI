@@ -62648,7 +62648,6 @@ export interface components {
              * @default 0
              */
             costUsd: number;
-             * Format: binary
             /**
              * Latencyms
              * @description Response latency in milliseconds
