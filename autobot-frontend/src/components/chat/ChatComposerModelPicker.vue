@@ -17,17 +17,29 @@
     >
       <option value="">{{ $t('chat.modelPicker.auto') }}</option>
       <option v-for="m in models" :key="m.name" :value="m.name">
-        {{ m.provider ? `${m.name} · ${m.provider}` : m.name }}
+        {{ optionLabel(m) }}
       </option>
     </select>
   </label>
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
+
+type PickerModel = { name: string; provider?: string; available?: boolean }
+
 defineProps<{
   modelValue: string
-  models: { name: string; provider?: string }[]
+  models: PickerModel[]
   disabled?: boolean
 }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
+
+const { t } = useI18n()
+
+/** "name · provider", suffixed when the model is flagged unavailable (#22896). */
+function optionLabel(m: PickerModel): string {
+  const base = m.provider ? `${m.name} · ${m.provider}` : m.name
+  return m.available === false ? `${base} (${t('chat.modelPicker.unavailable')})` : base
+}
 </script>

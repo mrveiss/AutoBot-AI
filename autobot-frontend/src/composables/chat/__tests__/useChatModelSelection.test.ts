@@ -7,7 +7,7 @@
 // model & provider override picker).
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { nextTick, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import type { AvailableModel } from '../../useAvailableModels'
 
 const mockModels = ref<AvailableModel[]>([])
@@ -15,6 +15,7 @@ const mockModels = ref<AvailableModel[]>([])
 vi.mock('../../useAvailableModels', () => ({
   useAvailableModels: () => ({
     models: mockModels,
+    availableModelNames: computed(() => mockModels.value.filter((m) => m.available).map((m) => m.name)),
     isLoading: ref(false),
     error: ref(null),
     fetchModels: vi.fn().mockResolvedValue(undefined),
@@ -23,8 +24,8 @@ vi.mock('../../useAvailableModels', () => ({
 
 import { useChatModelSelection } from '../useChatModelSelection'
 
-function makeModel(name: string, provider: string): AvailableModel {
-  return { name, provider, available: true, context_window: 8192, capabilities: [] }
+function makeModel(name: string, provider: string, available = true): AvailableModel {
+  return { name, provider, available, context_window: 8192, capabilities: [] }
 }
 
 describe('useChatModelSelection', () => {
@@ -47,10 +48,10 @@ describe('useChatModelSelection', () => {
     expect(overrideFields.value).toEqual({ model: 'gpt-4o', provider: 'openai' })
   })
 
-  it('omits provider when the selected model has no live metadata', () => {
+  it('sends no override for a selected model absent from live metadata', () => {
     const { selectedModel, overrideFields } = useChatModelSelection()
     selectedModel.value = 'vanished-model'
-    expect(overrideFields.value).toEqual({ model: 'vanished-model' })
+    expect(overrideFields.value).toEqual({})
   })
 
   it('keeps a persisted selection visible in picker options when not in the live list', () => {
@@ -63,6 +64,30 @@ describe('useChatModelSelection', () => {
     const { selectedModel, pickerModels } = useChatModelSelection()
     selectedModel.value = 'llama3.2:3b'
     expect(pickerModels.value).toHaveLength(2)
+  })
+
+  it('lists only available models in the picker (#22896)', () => {
+    mockModels.value = [makeModel('llama3.2:3b', 'ollama'), makeModel('claude-x', 'bedrock', false)]
+    const { pickerModels } = useChatModelSelection()
+    expect(pickerModels.value.map((m) => m.name)).toEqual(['llama3.2:3b'])
+  })
+
+  it('shows a persisted unavailable choice flagged unavailable but does not send it', () => {
+    mockModels.value = [makeModel('llama3.2:3b', 'ollama'), makeModel('claude-x', 'bedrock', false)]
+    const { selectedModel, pickerModels, overrideFields } = useChatModelSelection()
+    selectedModel.value = 'claude-x'
+    const entry = pickerModels.value.find((m) => m.name === 'claude-x')
+    expect(entry).toMatchObject({ provider: 'bedrock', available: false })
+    expect(overrideFields.value).toEqual({})
+  })
+
+  it('sends the override again once the persisted choice becomes available', () => {
+    mockModels.value = [makeModel('claude-x', 'bedrock', false)]
+    const { selectedModel, overrideFields } = useChatModelSelection()
+    selectedModel.value = 'claude-x'
+    expect(overrideFields.value).toEqual({})
+    mockModels.value = [makeModel('claude-x', 'bedrock', true)]
+    expect(overrideFields.value).toEqual({ model: 'claude-x', provider: 'bedrock' })
   })
 
   it('persists the selection to localStorage and clears it on auto', async () => {

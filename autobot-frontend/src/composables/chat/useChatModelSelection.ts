@@ -55,7 +55,7 @@ export interface ModelOverrideFields {
 }
 
 export function useChatModelSelection() {
-  const { models, isLoading, error, fetchModels } = useAvailableModels()
+  const { models, availableModelNames, isLoading, error, fetchModels } = useAvailableModels()
 
   if (!_initialized) {
     _initialized = true
@@ -66,15 +66,22 @@ export function useChatModelSelection() {
     })
   }
 
-  /** Picker options: live models plus the persisted choice (stays selectable
-   *  even if its provider is briefly down — mirrors useModelPicker). */
+  /** True when the selected model is a live, available model (#22896). */
+  const isSelectionAvailable = computed<boolean>(() =>
+    availableModelNames.value.includes(selectedModel.value),
+  )
+
+  /** Picker options: only available models, plus a persisted choice that is no
+   *  longer available — kept visible, flagged `available: false`, never sent. */
   const pickerModels = computed<AvailableModel[]>(() => {
-    if (!selectedModel.value || models.value.some((m) => m.name === selectedModel.value)) {
-      return models.value
-    }
+    const live = models.value.filter((m) => availableModelNames.value.includes(m.name))
+    if (!selectedModel.value || isSelectionAvailable.value) return live
+    const known = models.value.find((m) => m.name === selectedModel.value)
     return [
-      ...models.value,
-      { name: selectedModel.value, provider: '', available: false, context_window: 0, capabilities: [] },
+      ...live,
+      known
+        ? { ...known, available: false }
+        : { name: selectedModel.value, provider: '', available: false, context_window: 0, capabilities: [] },
     ]
   })
 
@@ -84,9 +91,10 @@ export function useChatModelSelection() {
     return models.value.find((m) => m.name === selectedModel.value)?.provider ?? ''
   })
 
-  /** Request fields to spread into sendMessage options — empty when auto. */
+  /** Request fields to spread into sendMessage options — empty when auto or
+   *  when the persisted choice is not available (falls back to the default). */
   const overrideFields = computed<ModelOverrideFields>(() => {
-    if (!selectedModel.value) return {}
+    if (!selectedModel.value || !isSelectionAvailable.value) return {}
     const fields: ModelOverrideFields = { model: selectedModel.value }
     if (selectedProvider.value) fields.provider = selectedProvider.value
     return fields
