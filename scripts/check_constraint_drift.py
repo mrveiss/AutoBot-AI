@@ -38,7 +38,9 @@ inside ansible ``pip: name:`` lists and Dockerfile / shell ``pip install`` lines
 additionally guarded by ``repo_tests/autobot_shared_restates_no_constrained_floor_20092_test.py``.
 
 Runs from any directory: the scan is anchored to the repo root (``autobot_shared.paths.project_root``), so the
-examined set never depends on the invoking CWD.  python3 scripts/check_constraint_drift.py
+examined set never depends on the invoking CWD.
+
+Usage: python3 scripts/check_constraint_drift.py
 """
 
 import pathlib
@@ -49,9 +51,10 @@ import sys
 # resolver is importable when this runs as a bare script (same bootstrap as check_python_file_size.py).
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from autobot_shared.paths import project_root  # noqa: E402
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion, Version
+
+from autobot_shared.paths import project_root  # noqa: E402
 
 ROOT = project_root()
 # Repo-relative (it is printed in messages); every read goes through ROOT so the CWD never matters.
