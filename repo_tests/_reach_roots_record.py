@@ -273,7 +273,10 @@ REACH_ROOTS = {
         "autobot-backend/rlm",
     ),
     "repo_tests/locale_english_copies_test.py": ("autobot-frontend",),
-    "repo_tests/migration_gate_filter_covers_what_its_tests_import_test.py": ("autobot-backend/tests/migrations",),
+    "repo_tests/migration_gate_filter_covers_what_its_tests_import_test.py": (
+        "autobot-backend/migrations",
+        "autobot-backend/tests/migrations",
+    ),
     "repo_tests/model_revision_pinning_enforced_17804_test.py": (
         "autobot-backend",
         "autobot-slm-backend",
