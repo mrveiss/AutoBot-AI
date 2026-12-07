@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "pipeline-scripts")
 
 import audit_issue_lookup as lookup  # noqa: E402
 import gh_retry  # noqa: E402
-from gh_retry import is_transient, run_gh  # noqa: E402
+from gh_retry import is_transient_gh_failure, run_gh  # noqa: E402
 
 _TRANSIENT = "HTTP 502: Bad Gateway (https://api.github.com/graphql)"
 _PERMANENT = "HTTP 404: Not Found (https://api.github.com/repos/x/y)"
@@ -47,9 +47,9 @@ def test_the_pattern_is_read_from_retry_sh_and_matches_what_the_shell_matches() 
     assert gh_retry.RETRY_LIB.name == "retry.sh"
     transient = (_TRANSIENT, "HTTP 429", "rate limit exceeded", "dial tcp: no such host", "connection reset by peer")
     for text in transient:
-        assert is_transient(text), text
+        assert is_transient_gh_failure(text), text
     for text in (_PERMANENT, "HTTP 403: Forbidden", "could not find issue"):
-        assert not is_transient(text), text
+        assert not is_transient_gh_failure(text), text
 
 
 def test_a_transient_failure_is_retried_until_it_succeeds() -> None:

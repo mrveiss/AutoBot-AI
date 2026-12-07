@@ -70,7 +70,7 @@ def _env_number(name: str, default: float, kind: Callable[[str], float]) -> floa
     return value
 
 
-def is_transient(output: str) -> bool:
+def is_transient_gh_failure(output: str) -> bool:
     """True when *output* (a failed ``gh`` call's stdout and stderr) reads as a transient failure."""
     return transient_pattern().search(output) is not None
 
@@ -98,7 +98,7 @@ def _attempt(
 def _reads_transient(error: subprocess.CalledProcessError) -> bool:
     """Whether *error* is transient; False when the pattern cannot be loaded, so the original failure surfaces."""
     try:
-        return is_transient(f"{error.stdout or ''}\n{error.stderr or ''}")
+        return is_transient_gh_failure(f"{error.stdout or ''}\n{error.stderr or ''}")
     except (RuntimeError, OSError, ValueError, re.error) as exc:  # missing, unreadable or corrupt retry.sh
         logger.error("gh retry: transient pattern unavailable (%r); not retrying, surfacing the gh failure", exc)
         return False
