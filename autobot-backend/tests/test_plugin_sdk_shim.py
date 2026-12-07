@@ -11,10 +11,8 @@ there is exactly ONE PluginRegistry / CapabilityChecker singleton at runtime.
 """
 
 from autobot_shared.plugin_sdk import base as shared_base
-from autobot_shared.plugin_sdk import capabilities as shared_capabilities
 from autobot_shared.plugin_sdk import loader as shared_loader
 from plugin_sdk import base as shim_base
-from plugin_sdk import capabilities as shim_capabilities
 from plugin_sdk import loader as shim_loader
 
 
@@ -23,13 +21,6 @@ def test_base_classes_are_identical():
     assert shim_base.PluginManifest is shared_base.PluginManifest
     assert shim_base.BasePlugin is shared_base.BasePlugin
     assert shim_base.PluginLoadError is shared_base.PluginLoadError
-
-
-def test_capability_classes_are_identical():
-    assert shim_capabilities.CapabilityChecker is shared_capabilities.CapabilityChecker
-    assert shim_capabilities.PluginCapability is shared_capabilities.PluginCapability
-    assert shim_capabilities.TrustTier is shared_capabilities.TrustTier
-    assert shim_capabilities.CapabilityError is shared_capabilities.CapabilityError
 
 
 def test_loader_is_identical():
@@ -42,12 +33,6 @@ def test_registry_singleton_shared_across_import_paths():
     shim_registry = shim_base.PluginRegistry()
     shared_registry = shared_base.PluginRegistry()
     assert shim_registry is shared_registry
-
-
-def test_capability_checker_singleton_shared_across_import_paths():
-    shim_checker = shim_capabilities.CapabilityChecker()
-    shared_checker = shared_capabilities.CapabilityChecker()
-    assert shim_checker is shared_checker
 
 
 def test_hooks_module_identical():

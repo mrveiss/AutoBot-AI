@@ -47,11 +47,6 @@ module:autobot-backend/media/manager.py	#10603
 module:autobot-backend/models/document_version.py	#10603
 module:autobot-backend/models/settings.py	#10603
 module:autobot-backend/operator_dashboard/gmail_service.py	#10603
-module:autobot-backend/plugin_sdk/capabilities.py	#10603
-module:autobot-backend/plugin_sdk/extension_manifest.py	#10603
-module:autobot-backend/plugin_sdk/manifest_contract.py	#10603
-module:autobot-backend/plugin_sdk/plugin_manager.py	#10603
-module:autobot-backend/plugin_sdk/registry.py	#10603
 module:autobot-backend/resources/prompts/default/agent.system.tool.call_sub.py	#10603
 module:autobot-backend/services/agent_session_service.py	#10603
 module:autobot-backend/services/claim_classifier.py	#10603
