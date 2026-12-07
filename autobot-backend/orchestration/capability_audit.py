@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from typing import List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.status_enums import Severity
 from orchestration.agent_registry import (
     _INFRA_AND_SHELL_TOOLS,
     AgentCapabilityRegistry,
@@ -128,8 +129,8 @@ def build_audit_report() -> dict:
     return {
         "agent_count": len(profiles),
         "audited_agents": sorted(p.agent_id for p in profiles),
-        "error_count": sum(1 for f in findings if f.severity == "error"),
-        "warning_count": sum(1 for f in findings if f.severity == "warning"),
+        "error_count": sum(1 for f in findings if f.severity == Severity.ERROR.value),
+        "warning_count": sum(1 for f in findings if f.severity == Severity.WARNING.value),
         "findings": [
             {"agent_id": f.agent_id, "severity": f.severity, "code": f.code, "message": f.message} for f in findings
         ],
@@ -144,7 +145,7 @@ def run_capability_audit() -> dict:
     """
     report = build_audit_report()
     for finding in report["findings"]:
-        log = logger.error if finding["severity"] == "error" else logger.warning
+        log = logger.error if finding["severity"] == Severity.ERROR.value else logger.warning
         log("Capability audit [%s] %s: %s", finding["agent_id"], finding["code"], finding["message"])
     logger.info(
         "Capability audit complete: %d agents, %d error(s), %d warning(s)",

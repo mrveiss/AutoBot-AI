@@ -6,6 +6,8 @@
 
 import datetime
 
+from autobot_shared.status_enums import Severity
+
 from services.self_model_producer import _from_record, _service_observations, health_observations
 
 
@@ -61,8 +63,8 @@ def test_audit_verdicts_feed_agent_observations_and_leave_the_rest_declared():
     """#22271: an error finding fails the agent, a clean audited agent is probed_ok, an unaudited one stays declared."""
     from services.self_model_producer import apply_audit
 
-    error = {"agent_id": "bad", "severity": "error", "code": "manifest_overlap", "message": "x"}
-    warning = {"agent_id": "warn", "severity": "warning", "code": "duplicate_entries", "message": "y"}
+    error = {"agent_id": "bad", "severity": Severity.ERROR.value, "code": "manifest_overlap", "message": "x"}
+    warning = {"agent_id": "warn", "severity": Severity.WARNING.value, "code": "duplicate_entries", "message": "y"}
     report = {"audited_agents": ["bad", "good", "warn"], "findings": [error, warning]}
     tool = {"kind": "tool", "name": "bad", "status": "declared", "attrs": {}}
     out = apply_audit([_agent_obs(n) for n in ("bad", "good", "warn", "other")] + [tool], report)

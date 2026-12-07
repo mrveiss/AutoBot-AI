@@ -23,6 +23,7 @@ from agents.agent_client import get_agent_client
 from api.self_capabilities import route_records
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.self_model_constants import CATALOGUE_SOURCE, HEALTH_SOURCE, MODEL_SOURCE, PUSH_INTERVAL_S
+from autobot_shared.status_enums import Severity
 from events.bus import PersistStrategy, get_event_bus, publish_event
 from events.event_types import SELF_MODEL_CHANGED
 from orchestration.agent_record import agent_records
@@ -41,7 +42,7 @@ _NAME_MAX = 255  # the SLM entity name column
 _EVENT_CHANNEL = "global"
 _PROBED_FAILED = ("unhealthy", "circuit_open", "degraded")
 _AGENT = "agent"
-_AUDIT_ERROR = "error"
+_AUDIT_ERROR = Severity.ERROR.value
 
 
 def _from_record(record: Dict[str, Any]) -> Dict[str, Any]:
