@@ -15,6 +15,7 @@ import { useCachedSecurityScore } from '@/composables/analytics/useCachedSecurit
 import type { CachedSecurityScoreRaw } from '@/composables/analytics/codeIntelTypes'
 import { createLogger } from '@/utils/debugUtils'
 import { getApiBase } from '@/config/ssot-config'
+import { sourceIdInUrl } from '@/utils/sourceIdInUrl'
 
 const logger = createLogger('useCodeIntelligence')
 
@@ -226,10 +227,15 @@ export function useCodeIntelligence(options: UseCodeIntelligenceOptions = {}) {
       logger.debug('Quality score skipped: no withSourceId supplied')
       return null
     }
+    const sourceId = sourceIdInUrl(withSourceId('/'))
+    if (!sourceId) {
+      logger.debug('Quality score skipped: no source selected')
+      return null
+    }
     startLoading()
     try {
       const raw = await ApiClient.get<CodebaseQualityScoreResponse>(
-        withSourceId('/api/analytics/code/metrics/quality-score')
+        `/api/analytics/code/metrics/quality-score?source_id=${encodeURIComponent(sourceId)}`
       )
       const data = toQualityScore(raw)
       qualityScore.value = data

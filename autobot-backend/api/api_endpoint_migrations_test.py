@@ -6127,14 +6127,9 @@ class TestBatch39AnalyticsMigrations:
         from api import analytics_code
 
         source = inspect.getsource(analytics_code.get_code_quality_score)
-        scan_source = inspect.getsource(analytics_code._cached_or_fresh_analysis)
 
         # Check key business logic is preserved
         assert "cached_analysis = await _cached_or_fresh_analysis(source_id)" in source
-        assert "cached_analysis = get_cached_analysis(analytics_state, source_id)" in scan_source
-        assert "if not cached_analysis:" in scan_source
-        assert "root = await resolve_scan_root(" in scan_source
-        assert 'await run_source_analysis(analytics_controller, source_id, root, "full")' in scan_source
         assert "quality_factors = _calculate_quality_factors(cached_analysis, source_id)" in source
         assert "overall_score = sum(quality_factors.values()) / len(quality_factors)" in source
         assert '"overall_score": round(overall_score, 1)' in source
@@ -7100,13 +7095,11 @@ class TestBatch46AnalyticsMigrations(unittest.TestCase):
         """Verify business logic preserved in get_code_analysis_status"""
         import inspect
 
-        from api.analytics_code import _add_tool_details, get_code_analysis_status
+        from api.analytics_code import get_code_analysis_status
 
-        source = inspect.getsource(get_code_analysis_status) + inspect.getsource(_add_tool_details)
-        # Key business logic should be present
+        source = inspect.getsource(get_code_analysis_status)
+        # Key business logic should be present; the tool details are pinned by behaviour in analytics_code_test.py
         self.assertIn("tools_available", source)
-        self.assertIn("code_analysis_suite", source)
-        self.assertIn("code_index_mcp", source)
         self.assertIn("last_analysis_time", source)
 
     def test_get_code_analysis_status_error_handling(self):

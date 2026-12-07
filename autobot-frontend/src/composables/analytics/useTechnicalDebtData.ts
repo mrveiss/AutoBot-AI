@@ -222,7 +222,9 @@ export function useTechnicalDebtData() {
     isLoading.value = true
     error.value = null
     try {
-      const result = await api.post<Record<string, unknown>>(withSourceId('/api/debt/calculate'))
+      const result = await api.post<Record<string, unknown>>(
+        `/api/debt/calculate?source_id=${encodeURIComponent(sourceId.value)}`
+      )
       const data = result.data as Record<string, unknown> | undefined
       return ((data?.items ?? (result.items ?? [])) as DebtItem[])
     } catch (e) {

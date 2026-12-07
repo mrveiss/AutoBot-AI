@@ -155,12 +155,12 @@ def test_all_slots_held_below_the_load_ceiling_waits_until_the_cap(tmp_path: Pat
     """#21329: only a load already over the ceiling skips at once; a held slot still waits for the cap."""
     held = os.open(tmp_path / "slot-1", os.O_CREAT | os.O_WRONLY, 0o600)
     fcntl.flock(held, fcntl.LOCK_EX)
-    start = time.monotonic()
     try:
         done = _capped_wait({**_env(tmp_path), "AUTOBOT_PREPUSH_SLOT_MAX_WAIT": "1"})
     finally:
         os.close(held)
-    assert time.monotonic() - start >= 1.0, "it skipped at once instead of waiting for the cap"
+    # The cap counts whole uptime seconds, so wall time is not the measure: an at-once skip reports "waited 0s".
+    assert "waited 0s" not in done.stdout, "it skipped at once instead of waiting for the cap"
     assert "SKIPPED" in done.stdout and "all machine slots held" in done.stdout, done.stdout
 
 

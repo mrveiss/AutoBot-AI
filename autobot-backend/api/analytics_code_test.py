@@ -128,3 +128,21 @@ def test_the_production_cache_writer_keeps_each_source_entry_separate():
         asyncio.run(write(None, "src-a", {"v": "a2"}))
     assert state["code_analysis_cache"] == {"src-a": {"v": "a2"}, "src-b": {"v": "b1"}}
     assert state["last_analysis_time"] is not None
+
+
+def test_the_status_lists_the_details_of_each_available_analysis_tool(tmp_path):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    suite, index = tmp_path / "suite", tmp_path / "index"
+    (suite / "scripts").mkdir(parents=True)
+    (suite / "scripts" / "scan.py").write_text("", encoding="utf-8")
+    index.mkdir()
+    (index / "pyproject.toml").write_text("", encoding="utf-8")
+    controller = MagicMock(code_analysis_path=suite, code_index_path=index)
+    controller.code_tools_available = AsyncMock(return_value={"code_analysis_suite": True, "code_index_mcp": True})
+    with patch.object(mod, "analytics_state", {}), patch.object(mod, "analytics_controller", controller):
+        status = asyncio.run(mod.get_code_analysis_status(admin_check=True))
+    assert status["code_analysis_suite"]["path"] == str(suite)
+    assert [p.name for p in status["code_analysis_suite"]["scripts_available"]] == ["scan.py"]
+    assert status["code_index_mcp"] == {"path": str(index), "config_available": True}

@@ -234,9 +234,7 @@ def _process_complexity(complexity_data: Dict[str, Any]) -> List[DebtItem]:
             severity = (
                 DebtSeverity.CRITICAL
                 if complexity > 20
-                else DebtSeverity.HIGH
-                if complexity > 15
-                else DebtSeverity.MEDIUM
+                else DebtSeverity.HIGH if complexity > 15 else DebtSeverity.MEDIUM
             )
             debt_items.append(
                 DebtItem(

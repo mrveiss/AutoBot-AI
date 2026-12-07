@@ -14,6 +14,8 @@ from __future__ import annotations
 import yaml
 from repo_tests._paths import repo_root
 
+from tools.lint._comment_syntax import code_lines
+
 _API_TS = (
     "autobot-frontend/src/types/generated/api.ts",
     "autobot-slm-frontend/src/types/generated/api.ts",
@@ -24,9 +26,9 @@ _JOBS = {"verify-types-run": _API_TS[0], "verify-generated-types-slm": _API_TS[1
 
 def _attributes() -> dict[str, list[str]]:
     rules: dict[str, list[str]] = {}
-    for line in (repo_root() / ".gitattributes").read_text(encoding="utf-8").splitlines():
-        parts = line.split()
-        if parts and not parts[0].startswith("#"):
+    for line in code_lines(repo_root() / ".gitattributes"):
+        parts = line.text.split()
+        if parts:
             rules[parts[0]] = parts[1:]
     return rules
 
