@@ -24,6 +24,7 @@ import re
 
 from repo_tests._paths import repo_root
 
+from tools.lint import _parse_cache as parse_cache
 from tools.lint._comment_syntax import code_lines
 
 _ROOT = repo_root()
@@ -56,7 +57,7 @@ def _is_gh_string(node: ast.AST) -> bool:
 def bare_gh_calls(source: str) -> list[int]:
     """Line numbers of the `gh` commands *source* builds itself instead of handing to `run_gh`."""
     lines = []
-    for node in ast.walk(ast.parse(source)):
+    for node in ast.walk(parse_cache.parse(source)):
         if isinstance(node, (ast.List, ast.Tuple)) and node.elts and _is_gh(node.elts[0]):
             lines.append(node.lineno)
         elif isinstance(node, ast.Call) and _is_process_call(node) and node.args and _is_gh_string(node.args[0]):
@@ -97,7 +98,7 @@ def run_scripts(workflow_text: str) -> set[str]:
 def imported_modules(source: str) -> set[str]:
     """Top-level names a module imports (`import a.b`, `from a import b` -> a)."""
     names = set()
-    for node in ast.walk(ast.parse(source)):
+    for node in ast.walk(parse_cache.parse(source)):
         if isinstance(node, ast.Import):
             names.update(alias.name.split(".")[0] for alias in node.names)
         elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
