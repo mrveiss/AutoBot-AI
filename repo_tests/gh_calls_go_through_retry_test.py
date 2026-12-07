@@ -32,7 +32,7 @@ from pathlib import Path
 
 from repo_tests._paths import repo_root
 
-from tools.lint._comment_syntax import code_lines
+from tools.lint._comment_syntax import code_lines, markers_for, strip_trailing_comment
 
 _ROOT = repo_root()
 _SCANNED_TREES = ((".github", "workflows"), (".github", "actions"), ("scripts", "ci"), ("scripts", "lib"))
@@ -61,7 +61,7 @@ _RETRY_GH_CALL = re.compile(r"\bretry_gh(?:[ \t]+[a-z-]|_pr_create[ \t]+\S)")
 _USES_RETRY = re.compile(r"(?<![\w./$-])retry_(?:gh_pr_create|gh|transient)\b")
 _SOURCES_RETRY = re.compile(r"^[ \t]*(?:source|\.)[ \t]+.*(?:retry|branch-guards)\.sh", re.M)
 _RUN_KEY = re.compile(r"^(\s*(?:-\s+)?)run:[ \t]*(.*)$")
-_BLOCK_SCALAR = re.compile(r"^[|>][+-]?\d*[ \t]*(?:#.*)?$")
+_BLOCK_SCALAR = re.compile(r"^[|>][+-]?\d*$")  # matched after the shared stripper cuts the header's YAML comment
 _YAML_SUFFIXES = {".yml", ".yaml"}
 
 
@@ -193,7 +193,7 @@ def run_blocks(text: str) -> list[tuple[int, list[str]]]:
         if not match:
             continue
         key_col, rest = len(match.group(1)), match.group(2)
-        if not _BLOCK_SCALAR.match(rest):
+        if not _BLOCK_SCALAR.match(strip_trailing_comment(rest, markers_for("run.yml")).rstrip()):
             quoted = len(rest) > 1 and rest[0] in "'\"" and rest[-1] == rest[0]
             blocks.append((i - 1, [rest[1:-1] if quoted else rest]))
             continue
