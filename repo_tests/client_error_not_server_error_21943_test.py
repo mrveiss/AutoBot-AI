@@ -52,11 +52,9 @@ def _modules(root: Path) -> list[Path]:
     return found
 
 
-#: Measured 3775 non-test modules in the three roots (2026-11-21); growth 300 puts the pin mid-window (3775 - 150).
 REACH = declare(
     "client-error-detail-sweep-21943",
     discover=_modules,
-    floor=3625,
     growth=300,
     roots=_ROOTS,
     what="non-test backend, SLM and shared modules scanned for a 4xx answered 'Internal server error'",

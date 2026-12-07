@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
@@ -35,12 +36,14 @@ def _load(name: str):
 
 core = _load("pr_conflict_gate_core")
 gate = _load("pr_conflict_gate")
+gate_api = sys.modules["github_api"]
 
 
 class FakeApi:
     """Answers GETs of one PR from a queue of bodies; records every mutation."""
 
     repository = REPO
+    clock = staticmethod(time.monotonic)  # the client's clock, which run() reads
 
     def __init__(self, pulls: List[Dict[str, Any]], runs: Optional[List[Dict[str, Any]]] = None) -> None:
         self.pulls, self.runs, self.posts, self.statuses, self.gets = list(pulls), runs or [], [], [], 0
@@ -192,7 +195,12 @@ def test_workflow_triggers_permissions_and_no_pat() -> None:
     assert triggers["push"]["branches"] == ["main"]
     assert triggers["schedule"] == [{"cron": "*/10 * * * *"}]
     assert "workflow_dispatch" in triggers
-    assert triggers["pull_request"]["types"] == ["opened", "reopened", "synchronize", "ready_for_review"]
+    assert set(triggers) == {
+        "push",
+        "schedule",
+        "workflow_dispatch",
+    }, "no pull_request trigger since #20825: the sweeps cover every open PR"
+    assert "if" not in spec["jobs"]["gate"], "no event filter is left to skip the gate"
     assert spec["jobs"]["gate"]["permissions"] == {
         "contents": "read",
         "statuses": "write",
@@ -255,3 +263,173 @@ def test_fork_pr_on_the_pull_request_path_gets_no_status() -> None:
 def test_scheduled_sweeps_are_not_cancelled_by_the_next_tick() -> None:
     spec = yaml.safe_load((repo_root() / ".github/workflows/pr-merge-conflict-gate.yml").read_text(encoding="utf-8"))
     assert spec["concurrency"]["cancel-in-progress"] == "${{ github.event_name != 'schedule' }}"
+
+
+class _FlakyClient(gate.GitHubApi):
+    """The real client over a scripted wire: the commit read answers ``bad`` times with ``status`` first."""
+
+    def __init__(self, status: int, bad: int) -> None:
+        super().__init__("t", REPO)
+        self.fake, self.status, self.bad, self.slept = FakeApi([_pull(True, "clean")]), status, bad, []
+
+    def _send(self, method: str, path: str, payload: Any = None) -> Tuple[int, Any, Any]:
+        if "/commits/" in path and self.bad:
+            self.bad -= 1
+            return self.status, {"message": "Server Error"}, None
+        return (*self.fake.request(method, path, payload), None)
+
+    def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+
+    def set_status(self, sha: str, state: str, context: str, description: str, target_url: str) -> int:
+        self.fake.statuses.append((sha, state, context, description))
+        return 201
+
+
+def test_22803_a_502_then_200_test_merge_read_succeeds_through_the_client() -> None:
+    api = _FlakyClient(502, 1)
+    verdict = gate.settle_pulls(api, [7], OWN_RUN, "", sleep=lambda _s: None)[0][7]
+    assert verdict.state == "success" and api.slept == [gate_api.TRANSIENT_BACKOFF_SECONDS]
+
+
+def test_22803_a_read_still_502_after_the_client_budget_is_re_read_next_pass_not_fatal() -> None:
+    api = _FlakyClient(502, gate_api.TRANSIENT_RETRIES + 1)
+    verdicts, failures = gate.settle_pulls(api, [7], OWN_RUN, "", sleep=lambda _s: None)
+    assert failures == 0 and verdicts[7].state == "success"
+
+
+def test_22803_a_read_that_never_recovers_is_a_failure_only_after_every_pass() -> None:
+    api = _FlakyClient(502, 10**6)
+    waits: List[float] = []
+    verdicts, failures = gate.settle_pulls(api, [7], OWN_RUN, "", sleep=waits.append)
+    assert (verdicts, failures) == ({}, 1) and len(waits) == gate.UNKNOWN_MAX_ATTEMPTS - 1
+    assert api.fake.statuses == []
+
+
+# 403, not 404/422: those two answer "GitHub has no test merge to show" and read as UNKNOWN, by design.
+def test_22803_a_lasting_read_error_is_not_re_read() -> None:
+    api = _FlakyClient(403, 10**6)
+    waits: List[float] = []
+    assert gate.settle_pulls(api, [7], OWN_RUN, "", sleep=waits.append)[1] == 1 and waits == []
+
+
+def test_22803_unknown_after_every_pass_is_pending_and_the_run_still_exits_zero() -> None:
+    api = FakeApi([_pull(None, "unknown")])
+    verdicts, failures = gate.settle_pulls(api, [7], OWN_RUN, "", sleep=lambda _s: None)
+    assert failures == 0 and verdicts[7].state == "pending"
+    assert [s[1] for s in api.statuses] == ["pending"]
+
+
+class _SlowApi(_UnsettledApi):
+    """Unsettled PRs whose every request costs ``cost`` seconds of a fake clock."""
+
+    def __init__(self, cost: float) -> None:
+        super().__init__()
+        self.now, self.cost = 0.0, cost
+
+    def request(self, method: str, path: str, payload: Any = None) -> Tuple[int, Any]:
+        self.now += self.cost
+        return super().request(method, path, payload)
+
+
+def test_20573_the_settling_loop_stops_re_reading_while_one_more_pass_still_fits_the_deadline() -> None:
+    api = _SlowApi(cost=20.0)
+    numbers = [1, 2, 3, 4, 5]
+    deadline = 360.0
+    verdicts, failures = gate.settle_pulls(
+        api,
+        numbers,
+        OWN_RUN,
+        "",
+        sleep=lambda s: setattr(api, "now", api.now + s),
+        clock=lambda: api.now,
+        deadline=deadline,
+    )
+    # The forced final pass publishes before the deadline: reads plus sleeps never pass it.
+    assert api.now <= deadline
+    assert api.gets < gate.UNKNOWN_MAX_ATTEMPTS * len(numbers)
+    # The sweep still reports: every PR got its one pending status and none counts as failed.
+    assert failures == 0 and sorted(verdicts) == numbers
+    assert [s[1] for s in api.statuses] == ["pending"] * len(numbers)
+
+
+def test_20573_a_lasting_read_error_is_still_failed_when_the_budget_forces_the_final_pass() -> None:
+    api = _FlakyClient(502, 10**6)
+    now = [0.0]
+    sleeps: List[float] = []
+
+    def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        now[0] += 100.0  # the one backoff spends the whole budget
+
+    verdicts, failures = gate.settle_pulls(api, [7], OWN_RUN, "", sleep=sleep, clock=lambda: now[0], deadline=100.0)
+    # Pass 1 starts inside the budget (not final, 502 is re-read); pass 2 is forced final and fails.
+    assert len(sleeps) == 1 and (verdicts, failures) == ({}, 1)
+
+
+class _Logged:
+    """Records the gate logger's error lines."""
+
+    def __init__(self) -> None:
+        self.errors: List[str] = []
+
+    def error(self, message: str, *args: Any) -> None:
+        self.errors.append(message % args)
+
+    def __getattr__(self, _name: str) -> Any:
+        return lambda *_a, **_k: None
+
+
+class _TimedClient(gate.GitHubApi):
+    """The real client's deadline over a scripted wire; every attempt costs ``cost`` s of a fake clock."""
+
+    def __init__(self, count: int, cost: float) -> None:
+        self.now = 0.0
+        super().__init__("t", REPO, clock=lambda: self.now)
+        self.count, self.cost, self.sent = count, cost, []
+
+    def _send(self, method: str, path: str, payload: Any = None) -> Tuple[int, Any, Any]:
+        self._within_deadline(self.timeout)  # the client's own pre-attempt check, then the wire
+        self.sent.append((self.now, method, path))
+        self.now += self.cost
+        repo = {"full_name": REPO}
+        if "state=open" in path:
+            return 200, [{"number": n, "head": {"repo": repo}} for n in range(1, self.count + 1)], None
+        if method == "POST":
+            return (201 if "/statuses/" in path else 202), {}, None
+        if "/actions/runs?" in path:
+            return 200, {"workflow_runs": [{"id": 1, "status": "queued"}]}, None
+        number = int(path.rsplit("/", 1)[1])
+        head = {"sha": str(number) * 40, "repo": repo}
+        return 200, {"head": head, "mergeable": False, "mergeable_state": "dirty"}, None
+
+    def posted(self, kind: str) -> List[str]:
+        return [path for _, method, path in self.sent if method == "POST" and kind in path]
+
+
+def test_20573_posts_that_push_past_the_run_deadline_stop_the_run_and_fail_the_unread(monkeypatch: Any) -> None:
+    logged = _Logged()
+    monkeypatch.setattr(gate, "logger", logged)
+    monkeypatch.setattr(gate, "RUN_BUDGET_SECONDS", 100.0)
+    api = _TimedClient(count=8, cost=10.0)  # listing 10 s, then 4 requests (GET, status, runs, cancel) per PR
+    assert gate.run(api, "push", "", "main", OWN_RUN, "") == 1
+    # PRs 1-2 finish at t=90; PR 3's read ends at t=100 and its status POST is refused: no request after it.
+    assert len(api.posted("/statuses/")) == 2 and len(api.posted("/cancel")) == 2
+    assert all(started < 100.0 for started, _, _ in api.sent) and api.now == 100.0
+    assert logged.errors == ["run budget exhausted; not read: " + ", ".join(f"#{n}" for n in range(3, 9))]
+
+
+def test_20573_the_pr_listing_hitting_the_deadline_is_a_red_run_with_a_clear_message(monkeypatch: Any) -> None:
+    logged = _Logged()
+    monkeypatch.setattr(gate, "logger", logged)
+    monkeypatch.setattr(gate, "RUN_BUDGET_SECONDS", 100.0)
+    api = _TimedClient(count=gate.PAGE_SIZE, cost=100.0)  # a full first page, so a second page is asked for
+    assert gate.run(api, "schedule", "", "main", OWN_RUN, "") == 1
+    assert len(api.sent) == 1 and api.posted("/statuses/") == []
+    assert len(logged.errors) == 1 and "before the open PR list was read, no PR checked" in logged.errors[0]
+
+
+def test_20573_the_run_budget_is_the_clients_deadline_and_a_client_without_one_is_unbounded() -> None:
+    api = _TimedClient(count=1, cost=1.0)
+    assert api.deadline is None and api._within_deadline(30) == 30
+    assert 60.0 <= gate.RUN_BUDGET_SECONDS <= 780.0  # the clamp keeps setup + budget inside the 900 s job timeout

@@ -134,7 +134,13 @@ runs:
       run: |
         rm -f openapi.raw.json openapi.json slm_openapi.raw.json
         rm -rf .venv-slm
-        GENERATED="autobot-frontend/src/types/generated/api.ts autobot-frontend/src/types/_generated/workflow.ts autobot-slm-frontend/openapi.json autobot-slm-frontend/src/types/generated/api.ts"
+        GENERATED="autobot-frontend/src/types/generated/api.ts
+          autobot-frontend/src/types/_generated/workflow.ts
+          autobot-frontend/src/types/_generated/ssotConstants.ts
+          autobot-slm-frontend/src/types/_generated/ssotConstants.ts
+          libs/autobot-ui/src/utils/sshPort.ts
+          autobot-slm-frontend/openapi.json
+          autobot-slm-frontend/src/types/generated/api.ts"
         # shellcheck disable=SC2086  # deliberate word splitting over the path list
         if git diff --quiet -- $GENERATED; then
           echo "Generated types already fresh - nothing to report."

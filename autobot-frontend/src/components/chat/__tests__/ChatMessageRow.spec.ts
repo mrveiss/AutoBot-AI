@@ -10,7 +10,10 @@ import { createI18n } from 'vue-i18n'
 import en from '@/i18n/locales/en.json'
 const save = vi.hoisted(() => vi.fn())
 const toast = vi.hoisted(() => vi.fn())
-vi.mock('@/composables/useToast', () => ({ useToast: () => ({ showToast: toast }) }))
+vi.mock('@autobot/ui', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@autobot/ui')>()),
+  useToast: () => ({ showToast: toast }),
+}))
 vi.mock('@/composables/useAIDocument', () => ({ useAIDocument: () => ({ saveMessageAsDocument: save }) }))
 import ChatMessageRow from '../ChatMessageRow.vue'
 import type { ChatMessage } from '@/stores/useChatStore'

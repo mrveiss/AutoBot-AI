@@ -19,7 +19,7 @@ on:
     branches: [ main ]
   schedule:
     # Daily, off the top of the hour. GitHub dispatches `schedule` from the default branch only.
-    - cron: '17 4 * * *'
+    - cron: '20 4 * * *'
   workflow_dispatch:
 
 permissions:
@@ -68,7 +68,7 @@ jobs:
             echo "::error::a guard failed to import, so some floors were not measured"
             exit 2
           fi
-          # Exit 1 means a floor stays stale after the re-pin (a SKIP: an expression floor, or an equality
+          # Exit 1 means a floor stays stale after the re-pin (a STALE line: an expression floor, or an equality
           # pin with growth=0). The PR for the rest still opens; the last step fails the job, so main
           # stays red with the reason surfaced rather than silent.
           if [ "$code" = "1" ]; then echo "stale_left=true" >> "$GITHUB_OUTPUT"; fi
@@ -85,7 +85,7 @@ jobs:
           set -uo pipefail
           # The script prints "... in <path>:<line>" for every floor it rewrote; no lookup here. An empty
           # list still yields a true, non-empty cell, and nothing in this step can fail the job.
-          lines="$(grep '^PIN' repin.log | sed -n 's/^.* in \([^ |]*:[0-9][0-9]*\)$/\1/p' | paste -sd ';' - | sed 's/;/; /g')" || true
+          lines="$(grep -E '^(UN)?PIN' repin.log | sed -n 's/^.* in \([^ |]*:[0-9][0-9]*\)$/\1/p' | paste -sd ';' - | sed 's/;/; /g')" || true
           echo "lines=${lines:-see repin.log (no PIN line)}" >> "$GITHUB_OUTPUT"
 
       - name: Open or update the re-pin PR
@@ -128,7 +128,7 @@ jobs:
             echo "## What Changed"
             echo
             echo '```'
-            grep '^PIN' repin.log || true
+            grep -E '^(UN)?PIN' repin.log || true
             echo '```'
             echo
             echo "## Verification"
@@ -173,6 +173,10 @@ jobs:
       - name: Fail while a floor stays stale
         if: always() && steps.repin.outputs.stale_left == 'true'
         run: |
-          grep '^SKIP' repin.log | while IFS= read -r line; do echo "::error::reach floor needs a hand re-pin: ${line#SKIP  }"; done
+          # Only a STALE line is an error: it names a floor that is still stale after the re-pin, with the reason
+          # (an equality pin, or a constant the script could not resolve). SKIP and NOTE lines are informational.
+          grep '^STALE ' repin.log | while IFS= read -r line; do
+            echo "::error::reach floor needs a hand re-pin: ${line#STALE }"
+          done
           echo "::error::stale reach floors remain after the re-pin; an equality pin (growth=0) is re-pinned by hand"
           exit 1
