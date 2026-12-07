@@ -14,7 +14,8 @@ const mockShowToast = vi.fn()
 const mockFetchVoices = vi.fn()
 const voicesRef = ref<Array<{ id: string }>>([])
 
-vi.mock('@/composables/useToast', () => ({
+vi.mock('@autobot/ui', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@autobot/ui')>()),
   useToast: () => ({
     showToast: mockShowToast,
     toasts: { value: [] },

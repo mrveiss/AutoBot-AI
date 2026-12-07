@@ -175,14 +175,14 @@ def test_ci_enforces_staleness_on_merge_trains() -> None:
 # ---------------------------------------- #20050: a floor stale on the base, a branch that did not cause it
 
 
-def _base_stale(monkeypatch, tmp_path, changed):
+def _base_stale(monkeypatch, tmp_path, changed, *extra):
     guard = tmp_path / "repo_tests" / "g_test.py"
     guard.parent.mkdir()
     guard.write_text("", encoding="utf-8")
     monkeypatch.setattr(repin, "_ROOT", tmp_path)
     monkeypatch.setattr(repin, "_source_file", lambda _r: guard)
-    monkeypatch.setattr(repin, "_changed_files", lambda _ref: changed)
-    return _main(monkeypatch, [_Reach("a", True)], {}, "--check", "--changed-since", "origin/main")
+    monkeypatch.setattr(repin, "_changed_files", lambda _ref, _head="HEAD": changed)
+    return _main(monkeypatch, [_Reach("a", True)], {}, "--check", "--changed-since", "origin/main", *extra)
 
 
 def test_a_floor_stale_from_the_base_does_not_fail_a_branch_that_left_it_alone(monkeypatch, tmp_path, capsys) -> None:
@@ -198,6 +198,41 @@ def test_a_branch_that_touched_the_guard_still_answers_for_its_floor(monkeypatch
 def test_when_git_cannot_say_what_changed_the_floor_still_blocks(monkeypatch, tmp_path, capsys) -> None:
     assert _base_stale(monkeypatch, tmp_path, None) == 1
     assert capsys.readouterr().out.startswith("STALE a:")
+
+
+def test_changed_only_never_measures_a_guard_the_push_left_alone(monkeypatch, tmp_path, capsys) -> None:
+    """#21329: the pre-push form filters declarations BEFORE staleness, so an untouched guard prints nothing."""
+    assert _base_stale(monkeypatch, tmp_path, {"docs/x.md"}, "--changed-only") == 0
+    out = capsys.readouterr().out
+    assert "STALE" not in out and "No stale reach floors." in out
+
+
+def test_changed_only_still_judges_a_guard_the_push_changed(monkeypatch, tmp_path, capsys) -> None:
+    assert _base_stale(monkeypatch, tmp_path, {"repo_tests/g_test.py"}, "--changed-only") == 1
+    assert capsys.readouterr().out.startswith("STALE a:")
+
+
+def test_changed_only_keeps_every_guard_when_git_cannot_say(monkeypatch, tmp_path, capsys) -> None:
+    assert _base_stale(monkeypatch, tmp_path, None, "--changed-only") == 1
+    assert capsys.readouterr().out.startswith("STALE a:")
+
+
+def test_changed_only_needs_a_range(monkeypatch) -> None:
+    with pytest.raises(SystemExit):
+        _main(monkeypatch, [], {}, "--check", "--changed-only")
+
+
+def test_changed_files_diffs_the_head_it_is_given(monkeypatch, tmp_path) -> None:
+    make_repo(tmp_path, default_branch="main")
+    (tmp_path / "a.txt").write_text("a", encoding="utf-8")
+    git(tmp_path, "add", "."), git(tmp_path, "commit", "-qm", "one")
+    git(tmp_path, "switch", "-qc", "branch")
+    (tmp_path / "mine.txt").write_text("b", encoding="utf-8")
+    git(tmp_path, "add", "."), git(tmp_path, "commit", "-qm", "two")
+    git(tmp_path, "switch", "-q", "main")  # HEAD is main; the pushed sha is the branch tip
+    monkeypatch.setattr(repin, "_ROOT", tmp_path)
+    assert repin._changed_files("main", "branch") == {"mine.txt"}
+    assert repin._changed_files("main") == set()
 
 
 def test_without_the_option_every_stale_floor_still_fails(monkeypatch, capsys) -> None:
