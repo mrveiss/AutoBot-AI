@@ -105,6 +105,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # #22821: a hand-merged api.ts can carry conflict markers; name that before any compile or regenerate step.
+      - name: Fail if api.ts carries conflict markers (#22821)
+        run: |
+          if grep -nE '^(<<<<<<< |=======$|>>>>>>> )' autobot-frontend/src/types/generated/api.ts; then
+            echo "::error::stale generated api.ts - it carries merge conflict markers. Regenerate with 'npm run gen:types' in autobot-frontend and commit the result; never hand-merge it."
+            exit 1
+          fi
+
       - name: Set up Python 3.14
         uses: actions/setup-python@v7
         with:
@@ -221,6 +229,14 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+
+      # #22821: same marker check as verify-types-run, for the SLM api.ts.
+      - name: Fail if api.ts carries conflict markers (#22821)
+        run: |
+          if grep -nE '^(<<<<<<< |=======$|>>>>>>> )' autobot-slm-frontend/src/types/generated/api.ts; then
+            echo "::error::stale generated api.ts - it carries merge conflict markers. Regenerate with 'npm run gen:types:openapi && npm run gen:types' in autobot-slm-frontend and commit the result; never hand-merge it."
+            exit 1
+          fi
 
       - name: Set up Python 3.14
         uses: actions/setup-python@v7
