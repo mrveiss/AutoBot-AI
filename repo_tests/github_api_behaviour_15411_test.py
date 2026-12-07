@@ -228,6 +228,40 @@ def test_only_a_transient_answer_on_an_idempotent_method_is_retried(method: str,
     assert ga.transient_wait(method, status, 0) is None
 
 
+def test_20573_past_the_deadline_the_client_raises_at_once_and_sends_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = _fake(monkeypatch, _Response(200, {}))
+    api = ga.GitHubApi("t", "o/r", deadline=100.0, clock=lambda: 100.0)
+    with pytest.raises(ga.DeadlineExceeded):
+        api.request("GET", "/x")
+    assert seen == [] and issubclass(ga.DeadlineExceeded, ga.WatchdogError)
+
+
+def test_20573_each_attempts_timeout_is_capped_at_the_time_left(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = _fake(monkeypatch, _Response(200, {}))
+    ga.GitHubApi("t", "o/r", timeout=30, deadline=100.0, clock=lambda: 90.0).request("GET", "/x")
+    ga.GitHubApi("t", "o/r", timeout=30, deadline=500.0, clock=lambda: 90.0).request("GET", "/x")
+    assert [s.timeout for s in seen] == [10.0, 30]
+
+
+def test_20573_a_backoff_wait_is_capped_at_the_time_left_and_the_next_attempt_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    outcomes = [_bad_gateway(), _bad_gateway()]
+    _sequence(monkeypatch, outcomes)
+    now, slept = [0.0], []
+    deadline = ga.TRANSIENT_BACKOFF_SECONDS / 2
+
+    def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        now[0] += seconds
+
+    monkeypatch.setattr(ga.GitHubApi, "sleep", staticmethod(sleep))
+    api = ga.GitHubApi("t", "o/r", deadline=deadline, clock=lambda: now[0])
+    with pytest.raises(ga.DeadlineExceeded):
+        api.request("GET", "/x")
+    assert slept == [deadline] and len(outcomes) == 1
+
+
 def test_a_post_that_got_a_502_is_not_repeated(monkeypatch: pytest.MonkeyPatch) -> None:
     outcomes = [_bad_gateway(), _Response(201, {"id": 1})]
     slept = _sequence(monkeypatch, outcomes)

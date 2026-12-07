@@ -19,7 +19,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pr_conflict_gate_core as core  # noqa: E402
-from github_api import TRANSIENT_STATUSES, GitHubApi, WatchdogError, build_api  # noqa: E402
+from github_api import TRANSIENT_STATUSES, DeadlineExceeded, GitHubApi, WatchdogError, build_api  # noqa: E402
 
 from autobot_shared.env_utils import env_float_clamped, env_int_clamped  # noqa: E402
 from autobot_shared.logging_manager import get_logger  # noqa: E402
@@ -29,6 +29,13 @@ logger = get_logger(__name__)
 #: Bounded backoff while GitHub reports mergeable=null or a test merge older than the base tip.
 #: The default waits 255s in all, across the whole sweep.
 UNKNOWN_MAX_ATTEMPTS = env_int_clamped("PR_CONFLICT_GATE_MAX_ATTEMPTS", 8, 1, 10)
+#: The one wall-clock budget of a run, from before the PR listing to the last status (#20573). It is
+#: the GitHub client's ``deadline``: past it no request starts, every request timeout and backoff wait
+#: is capped at the time left, so nothing outlives it. The job's ``timeout-minutes`` is 15 (900 s):
+#: worst case = job setup (checkout, python) + 720 s + 0 in-flight remainder, leaving ~180 s of setup
+#: headroom; the clamp's 780 s ceiling still leaves 120 s. The settling loop forces its final pass
+#: (the one that publishes UNKNOWN as pending) while a whole pass still fits before this deadline.
+RUN_BUDGET_SECONDS = env_float_clamped("PR_CONFLICT_GATE_RUN_BUDGET_SECONDS", 720.0, 60.0, 780.0)
 UNKNOWN_BACKOFF_SECONDS = env_float_clamped("PR_CONFLICT_GATE_BACKOFF_SECONDS", 5.0, 0.0, 60.0)
 UNKNOWN_BACKOFF_FACTOR = 2.0
 UNKNOWN_BACKOFF_CAP_SECONDS = 60.0
@@ -128,9 +135,11 @@ def check_pull(
 def _read_once(
     api: GitHubApi, number: int, own_run_id: Optional[int], target_url: str, tips: Dict[str, str], final: bool
 ) -> tuple[Optional[core.Verdict], bool, bool]:
-    """``(verdict, unsettled, failed)`` for one PR on one pass; never raises a gate or client error."""
+    """``(verdict, unsettled, failed)`` for one PR on one pass; raises only ``DeadlineExceeded``."""
     try:
         verdict = check_pull(api, number, own_run_id, target_url, tips, final)
+    except DeadlineExceeded:
+        raise
     except ReadError as exc:
         # The client already retried; a read still failing transiently is re-read on the next pass
         # of the settling loop, and is a failure only once the passes are spent (#22803).
@@ -151,28 +160,59 @@ def settle_pulls(
     own_run_id: Optional[int],
     target_url: str,
     sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+    deadline: float = float("inf"),
 ) -> tuple[Dict[int, core.Verdict], int]:
-    """Read every PR, then re-read only the unsettled: one backoff covers them all, not one each."""
+    """Read every PR, then re-read the unsettled until ``deadline`` (#20573).
+
+    The final pass (last attempt, or no time left for one more pass) publishes UNKNOWN as pending.
+    """
     verdicts: Dict[int, core.Verdict] = {}
-    failures = 0
-    waiting = list(numbers)
-    delay = UNKNOWN_BACKOFF_SECONDS
+    failures, waiting, delay, pass_seconds = 0, list(numbers), UNKNOWN_BACKOFF_SECONDS, 0.0
     for attempt in range(UNKNOWN_MAX_ATTEMPTS):
         if attempt:
-            sleep(delay)
+            sleep(max(0.0, min(delay, deadline - clock())))
             delay = min(delay * UNKNOWN_BACKOFF_FACTOR, UNKNOWN_BACKOFF_CAP_SECONDS)
-        final, tips, unsettled = attempt == UNKNOWN_MAX_ATTEMPTS - 1, {}, []
-        for number in waiting:
-            verdict, retry, failed = _read_once(api, number, own_run_id, target_url, tips, final)
-            failures += failed
-            if verdict is not None:
-                verdicts[number] = verdict
-            if retry:
-                unsettled.append(number)
-        waiting = unsettled
+        started = clock()
+        final = attempt == UNKNOWN_MAX_ATTEMPTS - 1 or started + 2 * pass_seconds >= deadline
+        waiting, failed = _read_pass(api, waiting, own_run_id, target_url, final, verdicts)
+        failures += failed
+        pass_seconds = clock() - started
+        logger.info("pass %s final=%s: %s unsettled, %.0fs", attempt + 1, final, len(waiting), pass_seconds)
         if not waiting:
             break
     return verdicts, failures
+
+
+def _read_pass(
+    api: GitHubApi,
+    waiting: Sequence[int],
+    own_run_id: Optional[int],
+    target_url: str,
+    final: bool,
+    verdicts: Dict[int, core.Verdict],
+) -> tuple[List[int], int]:
+    """One pass over ``waiting``; records verdicts, returns the still-unsettled and the failure count.
+
+    When the client's deadline passes it reads no more: the PR in flight, the unread and the
+    unsettled all fail with no status, in one log line, and nothing is left to re-read (#20573).
+    """
+    tips: Dict[str, str] = {}
+    unsettled: List[int] = []
+    failures = 0
+    for index, number in enumerate(waiting):
+        try:
+            verdict, retry, failed = _read_once(api, number, own_run_id, target_url, tips, final)
+        except DeadlineExceeded:
+            lost = [*waiting[index:], *unsettled]
+            logger.error("run budget exhausted; not read: %s", ", ".join(f"#{n}" for n in lost))
+            return [], failures + len(lost)
+        failures += failed
+        if verdict is not None:
+            verdicts[number] = verdict
+        if retry:
+            unsettled.append(number)
+    return unsettled, failures
 
 
 def open_pull_numbers(api: GitHubApi, base: str) -> List[int]:
@@ -188,12 +228,26 @@ def open_pull_numbers(api: GitHubApi, base: str) -> List[int]:
     raise GateError("more open PRs than the page bound")
 
 
-def run(api: GitHubApi, event: str, pr_number: str, base: str, own_run_id: Optional[int], target_url: str) -> int:
-    if event == "pull_request":
-        numbers = [int(pr_number)]
-    else:
-        numbers = open_pull_numbers(api, base)
-    verdicts, failures = settle_pulls(api, numbers, own_run_id, target_url)
+def run(
+    api: GitHubApi,
+    event: str,
+    pr_number: str,
+    base: str,
+    own_run_id: Optional[int],
+    target_url: str,
+) -> int:
+    """The one run: the budget starts here, before the PR listing, and bounds every request (#20573).
+
+    The client's own ``api.clock`` is the single time source for the deadline and the settling loop.
+    """
+    deadline = api.clock() + RUN_BUDGET_SECONDS
+    api.deadline = deadline
+    try:
+        numbers = [int(pr_number)] if event == "pull_request" else open_pull_numbers(api, base)
+    except DeadlineExceeded as exc:
+        logger.error("run budget exhausted before the open PR list was read, no PR checked: %s", exc)
+        return 1
+    verdicts, failures = settle_pulls(api, numbers, own_run_id, target_url, clock=api.clock, deadline=deadline)
     unknown = sum(verdict.kind == core.UNKNOWN for verdict in verdicts.values())
     if unknown:
         logger.warning("%s PR(s) still UNKNOWN after %s attempts", unknown, UNKNOWN_MAX_ATTEMPTS)
