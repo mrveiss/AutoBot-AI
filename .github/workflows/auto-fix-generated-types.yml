@@ -182,4 +182,5 @@ jobs:
         run: |
           echo "::error title=Parked-run approval was cancelled::PR #${{ inputs.pr_number }} may still have runs awaiting approval; dispatching the CI Dispatch Watchdog sweep (#16360)."
           echo "Approval sweep cancelled before it finished; CI Dispatch Watchdog dispatched to finish it (#16360)." >> "$GITHUB_STEP_SUMMARY"
-          gh workflow run ci-dispatch-watchdog.yml --repo "${{ github.repository }}" --ref "$WATCHDOG_BASE_BRANCH"
+          source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
+          retry_gh workflow run ci-dispatch-watchdog.yml --repo "${{ github.repository }}" --ref "$WATCHDOG_BASE_BRANCH"

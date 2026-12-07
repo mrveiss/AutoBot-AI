@@ -60,6 +60,7 @@ jobs:
           # the toplevel is the unscrubbed-GIT_DIR hazard of #15176/#15245.
           # shellcheck source=scripts/lib/branch-guards.sh
           source scripts/lib/branch-guards.sh
+          source scripts/lib/retry.sh   # retry_gh (#22828)
 
           # The PR base for this repository, which is not the GitHub default branch.
           BASE_REF=origin/main
@@ -121,7 +122,7 @@ jobs:
           # Count open PRs
           open_prs=unknown
           if command -v gh &>/dev/null; then
-            open_prs=$(gh api "search/issues?q=repo:${GITHUB_REPOSITORY}+is:pr+is:open&per_page=1" \
+            open_prs=$(retry_gh api "search/issues?q=repo:${GITHUB_REPOSITORY}+is:pr+is:open&per_page=1" \
               --jq 'if .incomplete_results then error("incomplete search results") else .total_count end' \
               2>/dev/null || echo "unknown")
           fi
@@ -129,7 +130,7 @@ jobs:
           # Count open issues
           open_issues=0
           if command -v gh &>/dev/null; then
-            open_issues=$(gh issue list --state open --json number -q 'length' 2>/dev/null || echo "0")
+            open_issues=$(retry_gh issue list --state open --json number -q 'length' 2>/dev/null || echo "0")
           fi
 
           {

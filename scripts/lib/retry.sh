@@ -45,3 +45,19 @@ retry_transient() {
   [ -z "${err}" ] || echo "${err}" >&2
   return "${rc}"
 }
+
+# GH_TRANSIENT_ERE: the ONE definition of what a transient `gh` failure looks like (#22828): a server error or
+# rate limit (HTTP 5xx / 429), a timeout, or a network, DNS or TLS failure. `gh` exits 1 for every error, so the
+# class is read off its message. No other file may carry a copy of this pattern.
+GH_TRANSIENT_ERE='HTTP (5[0-9]{2}|429)|rate limit|timed? ?out|connection (reset|refused)|EOF|TLS'
+GH_TRANSIENT_ERE="${GH_TRANSIENT_ERE}|Temporary failure|could not resolve|error connecting|no such host"
+GH_TRANSIENT_ERE="${GH_TRANSIENT_ERE}|server misbehaving|deadline exceeded"
+
+# retry_gh GH_ARGS...
+#   `gh GH_ARGS...` through retry_transient with GH_TRANSIENT_ERE: GH_RETRY_ATTEMPTS tries (default 5), waiting
+#   GH_RETRY_BACKOFF_SECONDS * attempt between them (default 5; a test that fakes a 502 sets it to 0). EVERY `gh`
+#   call in a workflow, composite action or CI script goes through this, so one GitHub 502 does not fail a job
+#   (repo_tests/gh_calls_go_through_retry_test.py enforces it). A call that is NOT safe to repeat (it creates a
+#   comment, so a 502 that arrives after the server acted would duplicate it) stays bare and carries a
+#   `# gh-no-retry: <reason>` comment. Same streams and exit status as retry_transient.
+retry_gh() { retry_transient "${GH_RETRY_ATTEMPTS:-5}" "${GH_RETRY_BACKOFF_SECONDS:-5}" "${GH_TRANSIENT_ERE}" gh "$@"; }

@@ -65,18 +65,18 @@ def test_a_non_matching_exit_code_passes_through(tmp_path) -> None:
     assert (done.returncode, calls) == (9, 1)
 
 
-_CANCEL_RUN_ACTION = repo_root() / ".github" / "actions" / "cancel-run-on-cancelled-upstream" / "action.yml"
+_CANCEL_RUN_ACTION = _LIB  # #22828: the pattern lives in retry.sh as GH_TRANSIENT_ERE, not in the cancel-run action
 
 
 def _cancel_run_transient_ere() -> str:
-    """The transient ERE the cancel-run action passes to retry_transient, read from its text (not executed).
+    """GH_TRANSIENT_ERE, read from scripts/lib/retry.sh as text (not executed).
 
-    The first `transient='...'` line seeds it; each `transient="${transient}|..."` line appends. The constructs
-    used (alternation, groups, `{n}`, `?`) mean the same in POSIX ERE and Python `re`."""
+    The first `GH_TRANSIENT_ERE='...'` line seeds it; each `GH_TRANSIENT_ERE="${GH_TRANSIENT_ERE}|..."` line
+    appends. The constructs used (alternation, groups, `{n}`, `?`) mean the same in POSIX ERE and Python `re`."""
     ere = ""
     for line in _CANCEL_RUN_ACTION.read_text(encoding="utf-8").splitlines():
-        seed = re.match(r"\s*transient='(.*)'\s*$", line)
-        extra = re.match(r'\s*transient="\$\{transient\}(\|.*)"\s*$', line)
+        seed = re.match(r"GH_TRANSIENT_ERE='(.*)'\s*$", line)
+        extra = re.match(r'GH_TRANSIENT_ERE="\$\{GH_TRANSIENT_ERE\}(\|.*)"\s*$', line)
         if seed:
             ere = seed.group(1)
         elif extra:

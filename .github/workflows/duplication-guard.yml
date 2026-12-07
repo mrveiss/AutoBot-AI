@@ -126,7 +126,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib"   # + scripts/lib: pr-context sources retry_gh (#22828)
           persist-credentials: false
       - uses: ./.github/actions/pr-context
         with:
@@ -420,6 +420,7 @@ jobs:
         run: |
           set -euo pipefail
           SHORT_SHA="$(git rev-parse --short=10 HEAD)"
+          source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
           CHANGES="$(python3 scripts/duplication_pin_lowering.py "${PINS}" dup-logs)"
           if [ -z "${CHANGES}" ]; then
             echo "::notice::no pin sits above its measured count -- nothing to lower"
@@ -442,7 +443,7 @@ jobs:
           REMOTE_HEAD="$(git ls-remote "${REMOTE}" "refs/heads/${BRANCH}" | cut -f1)"
           git push --force-with-lease="${BRANCH}:${REMOTE_HEAD}" "${REMOTE}" "$BRANCH"
 
-          if gh pr view "$BRANCH" --json number >/dev/null 2>&1; then
+          if retry_gh pr view "$BRANCH" --json number >/dev/null 2>&1; then
             echo "::notice::updated the existing pin-lowering PR"
           else
             BODY_FILE="$(mktemp)"
@@ -471,7 +472,8 @@ jobs:
               echo
               echo "Refs #16324"
             } > "$BODY_FILE"
-            gh pr create --base main --head "$BRANCH" \
+            # GitHub refuses a second open PR for one head and base, so a repeat after a 502 cannot duplicate it.
+            retry_gh pr create --base main --head "$BRANCH" \
               --title "ci(duplication-guard): lower the pins main has moved under (#16324)" \
               --body-file "$BODY_FILE"
             rm -f "$BODY_FILE"

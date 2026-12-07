@@ -142,6 +142,7 @@ jobs:
           set -euo pipefail
           # Shared safe-pruning guards -- see #10035.
           source scripts/lib/branch-guards.sh
+          source scripts/lib/retry.sh   # retry_gh (#22828)
           deleted_count=0
           skipped_count=0
           errors=0
@@ -177,7 +178,7 @@ jobs:
               fi
 
               # Check issue state
-              issue_state=$(gh issue view "$issue_number" --json state --jq '.state' 2>/dev/null || echo "")
+              issue_state=$(retry_gh issue view "$issue_number" --json state --jq '.state' 2>/dev/null || echo "")
 
               if [ "$issue_state" = "CLOSED" ]; then
                 # Verify a merged PR actually closes this issue (#10114)

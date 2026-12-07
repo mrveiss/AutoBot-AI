@@ -8,7 +8,7 @@
 # dispatched again: one listing call replaces up to 25 redundant dispatches on a re-run. The run-name of every
 # satellite is `PR #<n> @ <head sha>`, which is what the listing matches on.
 #
-# A dispatch answered with a server error (`HTTP 5xx`, e.g. "could not create workflow dispatch event: HTTP 500")
+# A dispatch answered with a transient error (GH_TRANSIENT_ERE, e.g. "could not create workflow dispatch event: HTTP 500")
 # is retried up to DISPATCH_MAX_ATTEMPTS times, waiting DISPATCH_RETRY_BACKOFF_SECONDS * attempt between tries
 # (the shared scripts/lib/retry.sh); a 4xx or any other failure fails at once (#22803). `gh` exits 1 for every
 # error, so the class is read off its message.
@@ -53,7 +53,7 @@ LOOKUP_MAX_PAGES="${DISPATCH_LOOKUP_MAX_PAGES:-5}"
 # the page's run count on the last line.
 dispatched_page() {
   local q="event=workflow_dispatch&branch=${GITHUB_REF_NAME}&per_page=100&page=$1"
-  gh api "repos/${GITHUB_REPOSITORY}/actions/runs?${q}" \
+  retry_gh api "repos/${GITHUB_REPOSITORY}/actions/runs?${q}" \
     --jq ".workflow_runs as \$runs | (\$runs[] | select(.display_title == \"PR #${PR_NUMBER} @ ${HEAD_SHA}\")
       | select(.conclusion == null or .conclusion == \"success\") | .path), (\$runs | length)"
 }
@@ -75,9 +75,9 @@ already_dispatched() {
 DISPATCH_MAX_ATTEMPTS="${DISPATCH_MAX_ATTEMPTS:-3}"
 DISPATCH_RETRY_BACKOFF_SECONDS="${DISPATCH_RETRY_BACKOFF_SECONDS:-5}"
 
-# One dispatch of satellite $1; retries only an answer that names `HTTP 5xx`, every other failure returns at once.
+# One dispatch of satellite $1; retries only a transient answer (GH_TRANSIENT_ERE, #22828), every other failure returns at once.
 dispatch_one() {
-  retry_transient "${DISPATCH_MAX_ATTEMPTS}" "${DISPATCH_RETRY_BACKOFF_SECONDS}" 'HTTP 5[0-9]{2}' \
+  retry_transient "${DISPATCH_MAX_ATTEMPTS}" "${DISPATCH_RETRY_BACKOFF_SECONDS}" "${GH_TRANSIENT_ERE}" \
     gh workflow run "$1.yml" --repo "${GITHUB_REPOSITORY}" --ref "${GITHUB_REF_NAME}" \
     -f pr_number="${PR_NUMBER}" -f head_sha="${HEAD_SHA}" -f base_sha="${BASE_SHA}"
 }
