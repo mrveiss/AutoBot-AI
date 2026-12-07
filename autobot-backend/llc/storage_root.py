@@ -63,9 +63,16 @@ def company_confined_path(raw: str, company_id: object, root: Path) -> Path:
     Raises:
         ValueError: *company_id* is not a UUID, or the path is outside the company tree.
     """
-    company_dir = root.resolve() / str(uuid.UUID(str(company_id)))
+    real_root = root.resolve()
+    company_dir = (real_root / str(uuid.UUID(str(company_id)))).resolve()
+    # A company dir symlinked outside the root would make `validate_path` treat the link target as the
+    # allowed root, so the shared-root boundary is checked on the resolved company dir and on the target.
+    if not company_dir.is_relative_to(real_root):
+        raise ValueError("company storage directory resolves outside the shared storage root")
     target = validate_path(raw, allowed_roots=(str(company_dir),))
-    if target == company_dir.resolve():
+    if not target.is_relative_to(real_root):
+        raise ValueError("storage path is outside the shared storage root")
+    if target == company_dir:
         raise ValueError("storage path is the company directory, not a file")
     return target
 
