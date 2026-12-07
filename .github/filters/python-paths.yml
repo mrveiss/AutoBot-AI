@@ -312,6 +312,7 @@ python:
   # `python != 'true'` and the guard never runs.
   - '.github/actions/restore-test-durations/action.yml'
   - '.github/workflows/test-durations.yml'
+  - 'scripts/ci/durations_age.py'  # #22743: repo_tests/durations_staleness_test.py runs it with a pinned clock
 
   # #15650: repo_tests/slm_frontend_shell_publish_test.py reads this script to
   # prove the SLM frontend build-and-publish cannot drift back to the shape that
