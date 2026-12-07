@@ -281,6 +281,60 @@ def test_an_up_to_date_branch_without_sync_labels_costs_no_api_call() -> None:
     assert _sync(_git(behind="0"), api, _target(labels=("ci",)))[0] == core.CURRENT and not api.calls
 
 
+# ------------------------------------------- skip a head whose ci.yml is green or running (#22884)
+
+
+def _run(status: str, conclusion: Optional[str] = None, created: str = "2026-12-07T10:00:00Z", rid: int = 1) -> dict:
+    return {"id": rid, "status": status, "conclusion": conclusion, "created_at": created}
+
+
+def _ci_api(*runs: Dict[str, Any]) -> Api:
+    return Api([("GET", f"/repos/{REPO}/actions/workflows/ci.yml/runs", (200, {"workflow_runs": list(runs)}))])
+
+
+@pytest.mark.parametrize("run", [_run("queued"), _run("in_progress"), _run("completed", "success")])
+def test_a_land_next_pr_with_a_running_or_green_ci_run_at_its_head_is_not_synced(run: Dict[str, Any]) -> None:
+    runner, api = _git(), _ci_api(run)
+    outcome, detail = _sync(runner, api, _target(labels=(core.LABEL_LAND_NEXT,)))
+    assert outcome == core.CI_HELD and "ci.yml run" in detail
+    assert not runner.ran("checkout") and not runner.ran("merge") and not runner.ran("push") and not api.writes()
+    assert f"head_sha={HEAD_SHA}" in api.calls[0][1], "the lookup is by the PR's current head SHA"
+
+
+@pytest.mark.parametrize(
+    "runs",
+    [
+        [],
+        [_run("completed", "failure")],
+        [_run("completed", "cancelled")],
+        [
+            _run("completed", "success", "2026-12-07T09:00:00Z", 1),
+            _run("completed", "failure", "2026-12-07T11:00:00Z", 2),
+        ],
+    ],
+)
+def test_no_failed_or_cancelled_latest_run_at_the_head_still_syncs(runs: List[Dict[str, Any]]) -> None:
+    runner = _git()
+    assert _sync(runner, _ci_api(*runs), _target(labels=(core.LABEL_LAND_NEXT,)))[0] == core.SYNCED
+    assert runner.ran("push")
+
+
+def test_the_latest_run_decides_when_a_head_has_several() -> None:
+    older_red = _run("completed", "failure", "2026-12-07T09:00:00Z", 1)
+    assert core.ci_hold_reason([older_red, _run("in_progress", None, "2026-12-07T11:00:00Z", 2)])
+    assert not core.ci_hold_reason([older_red])
+
+
+def test_a_failed_run_lookup_is_an_error_not_a_blind_sync() -> None:
+    api = Api([("GET", f"/repos/{REPO}/actions/workflows/ci.yml/runs", (403, {"message": "denied"}))])
+    runner = _git()
+    assert _sync(runner, api, _target(labels=(core.LABEL_LAND_NEXT,)))[0] == core.ERROR and not runner.ran("merge")
+
+
+def test_the_summary_names_the_ci_held_outcome() -> None:
+    assert f"| {core.CI_HELD} |" in bs.render_summary({}, dry_run=False)
+
+
 # --------------------------------------------------------------- dedupe
 
 
