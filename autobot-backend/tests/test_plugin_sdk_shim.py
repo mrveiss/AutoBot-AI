@@ -7,7 +7,7 @@
 The backend-local ``plugin_sdk`` package was a stale fork of
 ``autobot_shared.plugin_sdk``. It is now a re-export shim; these tests pin
 the invariant that both import paths resolve to the SAME class objects, so
-there is exactly ONE PluginRegistry / CapabilityChecker singleton at runtime.
+there is exactly ONE PluginRegistry singleton at runtime.
 """
 
 from autobot_shared.plugin_sdk import base as shared_base
