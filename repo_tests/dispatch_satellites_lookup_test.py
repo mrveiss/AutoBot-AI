@@ -99,6 +99,7 @@ def _dispatch_run(
     page2_fails: bool = False,
     satellites: str = '["test-durations"]',
     workflow_errors: dict[str, str] | None = None,
+    base_answers: dict[str, str] | None = None,
 ) -> tuple[subprocess.CompletedProcess, list[str]]:
     """Run the script with a `gh` whose n-th `workflow run` answers answers[n] ("ok" or an error text).
 
@@ -110,6 +111,9 @@ def _dispatch_run(
     *workflow_errors* maps a satellite key to the error its workflow lookup (#22885) answers; any other satellite's
     lookup succeeds.
 
+    *base_answers* maps a satellite key to what the base-commit file check (#22888, asked only after a 404) answers:
+    "present" (the file exists at BASE_SHA) or an error text; any other satellite's file is absent (HTTP 404).
+
     Returns (the finished process, the workflow files the dispatch calls named)."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -118,6 +122,10 @@ def _dispatch_run(
         f'      */actions/workflows/{key}.yml) echo "{text}" >&2; exit 1 ;;\n'
         for key, text in (workflow_errors or {}).items()
     )
+    for key, text in (base_answers or {}).items():
+        action = "echo .github; exit 0" if text == "present" else f'echo "{text}" >&2; exit 1'
+        lookup_cases += f"      */contents/.github/workflows/{key}.yml*) {action} ;;\n"
+    lookup_cases += '      */contents/*) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;\n'
     (bin_dir / "gh").write_text(
         f"""#!/bin/bash
 case "$1" in
@@ -198,6 +206,36 @@ def test_22885_a_satellite_new_in_the_pull_request_is_skipped_and_the_rest_are_d
     assert "skip mcp-dxt-pack: new in this pull request" in done.stdout
     assert "::notice" in done.stdout
     assert "satellite-dispatch-failed" not in done.stdout
+
+
+def test_22888_a_404_for_a_file_present_at_the_base_fails_that_satellite_closed(tmp_path) -> None:
+    done, keys = _dispatch_run(
+        tmp_path,
+        ["ok"],
+        satellites=_TWO,
+        workflow_errors={"mcp-dxt-pack": _NOT_FOUND},
+        base_answers={"mcp-dxt-pack": "present"},
+    )
+    assert done.returncode == 1
+    assert keys == ["test-durations.yml"], keys
+    assert "satellite-dispatch-failed pr=#7 head=abc123 workflows=mcp-dxt-pack" in done.stdout
+    assert "mcp-dxt-pack.yml exists at the base" in done.stderr
+    assert "skip mcp-dxt-pack" not in done.stdout
+
+
+def test_22888_a_404_with_an_undeterminable_base_check_fails_closed(tmp_path) -> None:
+    done, keys = _dispatch_run(
+        tmp_path,
+        ["ok"],
+        satellites=_TWO,
+        workflow_errors={"mcp-dxt-pack": _NOT_FOUND},
+        base_answers={"mcp-dxt-pack": "gh: Resource not accessible (HTTP 403)"},
+    )
+    assert done.returncode == 1
+    assert keys == ["test-durations.yml"], keys
+    assert "workflows=mcp-dxt-pack" in done.stdout
+    assert "base check failed for mcp-dxt-pack.yml" in done.stderr
+    assert "skip mcp-dxt-pack" not in done.stdout
 
 
 def test_22885_a_lookup_failing_with_a_403_fails_that_satellite_closed(tmp_path) -> None:
