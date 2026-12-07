@@ -13,7 +13,9 @@ _LIB = repo_root() / "scripts" / "lib" / "retry.sh"
 _TRANSIENT = "HTTP 5[0-9]{2}"
 
 
-def _run(tmp_path, answers: list[tuple[int, str]], attempts: int = 3) -> tuple[subprocess.CompletedProcess, int]:
+def _run(
+    tmp_path, answers: list[tuple[int, str]], attempts: int = 3, landed_body: str = ""
+) -> tuple[subprocess.CompletedProcess, int]:
     """Run retry_transient over a command whose n-th call exits and prints answers[n] (the last repeats).
 
     Each answer is (exit code, text); the text goes to stderr, with `out:` lines going to stdout."""
@@ -33,7 +35,10 @@ exit "$code"
     )
     cmd.chmod(0o755)
     call = f'retry_transient {attempts} 0 "{_TRANSIENT}" "{cmd}"'
-    script = f'set -euo pipefail; source "{_LIB}"; rc=0; {call} || rc=$?; exit $rc'
+    if landed_body:
+        call = f"RETRY_LANDED_FN=landed {call}"
+    define = f"landed() {{ {landed_body}; }}; " if landed_body else ""
+    script = f'set -euo pipefail; source "{_LIB}"; {define}rc=0; {call} || rc=$?; exit $rc'
     done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, cwd=tmp_path, check=False)
     calls = len((tmp_path / "calls").read_text(encoding="utf-8").splitlines())
     return done, calls
@@ -55,6 +60,19 @@ def test_a_persistent_transient_failure_stops_at_the_attempt_bound(tmp_path) -> 
     assert (done.returncode, calls) == (1, 4)
 
 
+def test_a_landed_fn_that_cannot_tell_stops_the_retry_and_keeps_the_attempts_status(tmp_path) -> None:
+    """RETRY_LANDED_FN exit 2 means "cannot tell": no repeat (it could duplicate), and the status is the attempt's, not 2."""
+    done, calls = _run(tmp_path, [(7, "HTTP 503"), (0, "out:fine")], landed_body="return 2")
+    assert (done.returncode, calls) == (7, 1)
+    assert "HTTP 503" in done.stderr
+
+
+def test_a_landed_fn_that_says_not_landed_still_repeats(tmp_path) -> None:
+    """Contrast to the exit-2 case: a 1 ("not in place") repeats the attempt."""
+    done, calls = _run(tmp_path, [(7, "HTTP 503"), (0, "out:fine")], landed_body="return 1")
+    assert (done.returncode, calls) == (0, 2)
+
+
 def test_the_final_exit_code_passes_through(tmp_path) -> None:
     done, calls = _run(tmp_path, [(7, "HTTP 503")], attempts=2)
     assert (done.returncode, calls) == (7, 2)
@@ -65,18 +83,18 @@ def test_a_non_matching_exit_code_passes_through(tmp_path) -> None:
     assert (done.returncode, calls) == (9, 1)
 
 
-_CANCEL_RUN_ACTION = repo_root() / ".github" / "actions" / "cancel-run-on-cancelled-upstream" / "action.yml"
+_CANCEL_RUN_ACTION = _LIB  # #22828: the pattern lives in retry.sh as GH_TRANSIENT_ERE, not in the cancel-run action
 
 
 def _cancel_run_transient_ere() -> str:
-    """The transient ERE the cancel-run action passes to retry_transient, read from its text (not executed).
+    """GH_TRANSIENT_ERE, read from scripts/lib/retry.sh as text (not executed).
 
-    The first `transient='...'` line seeds it; each `transient="${transient}|..."` line appends. The constructs
-    used (alternation, groups, `{n}`, `?`) mean the same in POSIX ERE and Python `re`."""
+    The first `GH_TRANSIENT_ERE='...'` line seeds it; each `GH_TRANSIENT_ERE="${GH_TRANSIENT_ERE}|..."` line
+    appends. The constructs used (alternation, groups, `{n}`, `?`) mean the same in POSIX ERE and Python `re`."""
     ere = ""
     for line in _CANCEL_RUN_ACTION.read_text(encoding="utf-8").splitlines():
-        seed = re.match(r"\s*transient='(.*)'\s*$", line)
-        extra = re.match(r'\s*transient="\$\{transient\}(\|.*)"\s*$', line)
+        seed = re.match(r"GH_TRANSIENT_ERE='(.*)'\s*$", line)
+        extra = re.match(r'GH_TRANSIENT_ERE="\$\{GH_TRANSIENT_ERE\}(\|.*)"\s*$', line)
         if seed:
             ere = seed.group(1)
         elif extra:
@@ -104,7 +122,9 @@ _TRANSIENT_SAMPLES = (
     "connection reset by peer",
     "connection refused",
     "unexpected EOF",
+    'Get "https://api.github.com/repos/x/y": EOF',
     "TLS handshake timeout",
+    "remote error: tls: internal error",
     "Temporary failure in name resolution",
     "could not resolve host: api.github.com",
     "error connecting to api.github.com",
@@ -119,7 +139,8 @@ def test_issue_22803_cancel_run_retries_gh_connectivity_errors_as_transient() ->
     assert ere
     for text in _TRANSIENT_SAMPLES:
         assert re.search(ere, text), text
-    for text in ("HTTP 404: Not Found", "HTTP 403"):
+    # A bare EOF or TLS in a title or body (gh prints stdout too) is not a network failure.
+    for text in ("HTTP 404: Not Found", "HTTP 403", "fix(ci): EOF and TLS handling in the heredoc"):
         assert not re.search(ere, text), text
 
 
