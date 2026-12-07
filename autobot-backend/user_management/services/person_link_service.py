@@ -144,8 +144,9 @@ async def _create_linked_admin(session: AsyncSession, person: SlmPerson) -> User
 async def link_first_slm_admin(session: AsyncSession, person: SlmPerson | None) -> str:
     """Create and link the main-app user for *person*; returns the status to report.
 
-    ``LINK_OK`` covers linked, already linked and left for a person to match. ``LINK_NO_HASH`` is the one
-    skip that leaves the admin unlinked through no one's decision, so health must not report it as ok.
+    ``LINK_OK`` covers linked, already linked and left for a person to match. ``LINK_NO_HASH`` and
+    ``LINK_RESERVED_USERNAME`` are the skips that leave the admin unlinked through no one's decision, so health
+    must not report them as ok.
     Re-running creates nothing.
     """
     if person is None or (await session.execute(select(PersonLink.id).limit(1))).first() is not None:

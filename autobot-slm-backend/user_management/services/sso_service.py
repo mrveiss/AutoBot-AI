@@ -640,8 +640,10 @@ class SSOService(BaseService):
 
     async def _find_user_by_email(self, email: str) -> User | None:
         """Find user by email address, ignoring case so a case variant links to the account instead of cloning it."""
-        result = await self.session.execute(select(User).where(func.lower(User.email) == email.lower()).limit(1))
-        return result.scalars().first()
+        result = await self.session.execute(select(User).where(func.lower(User.email) == email.lower()).limit(2))
+        rows = result.scalars().all()
+        _refuse_if(account_policy.ambiguous_email_refusal(rows))  # never guess which duplicate to sign in to
+        return next(iter(rows), None)
 
     async def _create_sso_user(self, provider: SSOProvider, user_data: dict[str, Any]) -> User:
         """Create new user from SSO authentication."""
@@ -662,11 +664,7 @@ class SSOService(BaseService):
         return user
 
     async def _create_sso_link(
-        self,
-        user: User,
-        provider: SSOProvider,
-        external_id: str,
-        metadata: dict[str, Any],
+        self, user: User, provider: SSOProvider, external_id: str, metadata: dict[str, Any]
     ) -> UserSSOLink:
         """Create SSO link between user and provider."""
         link = UserSSOLink(

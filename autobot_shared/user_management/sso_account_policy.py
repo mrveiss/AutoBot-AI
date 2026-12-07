@@ -51,6 +51,13 @@ def reserved_username_refusal(user_data: dict[str, Any]) -> str | None:
     return None
 
 
+def ambiguous_email_refusal(matches: Any) -> str | None:
+    """Why an email match may not be used, or None: several accounts differing only in case share it."""
+    if len(matches) > 1:
+        return "ambiguous email: more than one account matches it"
+    return None
+
+
 def email_link_refusal(provider: Any, user_data: dict[str, Any], existing: Any) -> str | None:
     """Why an unlinked identity may not be linked to *existing* by email, or None."""
     if existing.is_platform_admin:

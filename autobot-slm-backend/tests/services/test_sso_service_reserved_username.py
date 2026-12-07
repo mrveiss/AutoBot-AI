@@ -51,3 +51,45 @@ class TestJitProvisioningRefusesReservedUsernames:
         assert user is user_cls.return_value
         session.add.assert_called_once()
         service._create_sso_link.assert_awaited_once()
+
+
+class TestJitVerifiedFlagFollowsTheIdpClaim:
+    """The JIT account's ``is_verified`` is the IdP's ``email_verified`` assertion, absent meaning false."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("claims", "expected"),
+        [({"email_verified": True}, True), ({"email_verified": False}, False), ({}, False)],
+        ids=["true", "false", "absent"],
+    )
+    async def test_is_verified_follows_email_verified(self, claims, expected):
+        session = MagicMock(add=MagicMock(), flush=AsyncMock())
+        service = SSOService(session=session)
+        provider = _make_full_provider({}, uuid.uuid4())
+        with patch.object(_sso_mod, "User") as user_cls:
+            await service._create_sso_user(provider, {"email": "u@corp.com", "username": "u@corp.com", **claims})
+        assert user_cls.call_args.kwargs["is_verified"] is expected
+
+
+class TestAmbiguousEmailIsRefused:
+    """Case-variant duplicate emails must never pick an arbitrary account to sign in to."""
+
+    @staticmethod
+    def _service(rows: list) -> tuple[SSOService, MagicMock]:
+        session = MagicMock()
+        session.execute = AsyncMock(
+            return_value=MagicMock(scalars=MagicMock(return_value=MagicMock(all=MagicMock(return_value=rows))))
+        )
+        return SSOService(session=session), session
+
+    @pytest.mark.asyncio
+    async def test_two_matches_are_refused(self):
+        service, _ = self._service([MagicMock(), MagicMock()])
+        with pytest.raises(SSOAuthenticationError, match="ambiguous email"):
+            await service._find_user_by_email("A@b.com")
+
+    @pytest.mark.asyncio
+    async def test_one_match_is_returned_and_none_is_none(self):
+        only = MagicMock()
+        assert await self._service([only])[0]._find_user_by_email("a@b.com") is only
+        assert await self._service([])[0]._find_user_by_email("a@b.com") is None
