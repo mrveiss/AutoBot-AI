@@ -6,7 +6,7 @@
   live models. A native select on the kit tokens (the Chat mockup's `Model` control); advanced (`.adv`).
 -->
 <template>
-  <label class="adv flex max-w-56 shrink-0 items-center gap-2 text-sm text-[var(--aui-color-text-muted)]" :title="$t('chat.modelPicker.title')">
+  <label class="adv flex max-w-56 shrink-0 items-center gap-2 text-sm text-[var(--aui-color-text-muted)]" :title="error || $t('chat.modelPicker.title')">
     <span>{{ $t('chat.modelPicker.label') }}</span>
     <select
       :value="modelValue"
@@ -32,6 +32,8 @@ defineProps<{
   modelValue: string
   models: PickerModel[]
   disabled?: boolean
+  /** Failed model-list fetch (#22896): shown as the control's tooltip. */
+  error?: string | null
 }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 

@@ -13,10 +13,6 @@ const mountPicker = (models: { name: string; provider?: string; available?: bool
   mount(ChatComposerModelPicker, { props: { modelValue: '', models }, global: { plugins: [i18n] } })
 
 describe('ChatComposerModelPicker', () => {
-  it('defines the unavailable label as an i18n key', () => {
-    expect((en as Record<string, string>)['chat.modelPicker.unavailable']).toBe('unavailable')
-  })
-
   it('labels an unavailable option and leaves available ones plain', () => {
     const w = mountPicker([
       { name: 'llama3.2:3b', provider: 'ollama', available: true },
@@ -25,5 +21,13 @@ describe('ChatComposerModelPicker', () => {
     const texts = w.findAll('option').map((o) => o.text())
     expect(texts).toContain('llama3.2:3b · ollama')
     expect(texts).toContain('claude-x · bedrock (unavailable)')
+  })
+
+  it('shows the fetch error as the control tooltip', () => {
+    const w = mount(ChatComposerModelPicker, {
+      props: { modelValue: '', models: [], error: 'Network Error' },
+      global: { plugins: [i18n] },
+    })
+    expect(w.find('label').attributes('title')).toBe('Network Error')
   })
 })

@@ -11,13 +11,15 @@ import { computed, nextTick, ref } from 'vue'
 import type { AvailableModel } from '../../useAvailableModels'
 
 const mockModels = ref<AvailableModel[]>([])
+const mockLoading = ref(false)
+const mockError = ref<string | null>(null)
 
 vi.mock('../../useAvailableModels', () => ({
   useAvailableModels: () => ({
     models: mockModels,
     availableModelNames: computed(() => mockModels.value.filter((m) => m.available).map((m) => m.name)),
-    isLoading: ref(false),
-    error: ref(null),
+    isLoading: mockLoading,
+    error: mockError,
     fetchModels: vi.fn().mockResolvedValue(undefined),
   }),
 }))
@@ -31,6 +33,8 @@ function makeModel(name: string, provider: string, available = true): AvailableM
 describe('useChatModelSelection', () => {
   beforeEach(() => {
     localStorage.clear()
+    mockLoading.value = false
+    mockError.value = null
     mockModels.value = [makeModel('llama3.2:3b', 'ollama'), makeModel('gpt-4o', 'openai')]
     const { selectedModel } = useChatModelSelection()
     selectedModel.value = ''
@@ -88,6 +92,32 @@ describe('useChatModelSelection', () => {
     expect(overrideFields.value).toEqual({})
     mockModels.value = [makeModel('claude-x', 'bedrock', true)]
     expect(overrideFields.value).toEqual({ model: 'claude-x', provider: 'bedrock' })
+  })
+
+  it('keeps sending a persisted choice, unlabelled, while the model list is loading', () => {
+    mockModels.value = []
+    mockLoading.value = true
+    const { selectedModel, pickerModels, overrideFields } = useChatModelSelection()
+    selectedModel.value = 'gpt-4o'
+    expect(overrideFields.value).toEqual({ model: 'gpt-4o' })
+    expect(pickerModels.value).toMatchObject([{ name: 'gpt-4o', available: true }])
+  })
+
+  it('sends nothing and flags the choice when the list loaded empty', () => {
+    mockModels.value = []
+    const { selectedModel, pickerModels, overrideFields } = useChatModelSelection()
+    selectedModel.value = 'gpt-4o'
+    expect(overrideFields.value).toEqual({})
+    expect(pickerModels.value).toMatchObject([{ name: 'gpt-4o', available: false }])
+  })
+
+  it('sends nothing and exposes the error when the model fetch failed', () => {
+    mockModels.value = []
+    mockError.value = 'Network Error'
+    const { selectedModel, overrideFields, error } = useChatModelSelection()
+    selectedModel.value = 'gpt-4o'
+    expect(overrideFields.value).toEqual({})
+    expect(error.value).toBe('Network Error')
   })
 
   it('persists the selection to localStorage and clears it on auto', async () => {
