@@ -22,7 +22,6 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
-from autobot_shared.testfile_names import is_test_filename
 
 from api.codebase_analytics.chromadb_storage import (
     _delete_source_documents,
@@ -31,6 +30,7 @@ from api.codebase_analytics.chromadb_storage import (
     _prepare_imports_batch,
     _prepare_stats_document,
 )
+from autobot_shared.testfile_names import is_test_filename
 
 
 class TestDeleteSourceDocuments:
