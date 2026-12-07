@@ -344,8 +344,8 @@ def test_the_import_detector_and_coverage_split_contrast(tmp_path: Path) -> None
     (tmp_path / "autobot_shared/db_errors.py").write_text("", encoding="utf-8")
     (tmp_path / "t.py").write_text("from autobot_shared import db_errors\nimport os\n", encoding="utf-8")
     assert _file_imports(tmp_path, "t.py") == {"autobot_shared", "os"}
-    named = _file_imports(tmp_path, "t.py", submodules=True)
-    assert "autobot_shared.db_errors" in named
+    named = {m for m in _file_imports(tmp_path, "t.py", submodules=True) if m.split(".")[0] in _ROOTS}
+    assert named == {"autobot_shared", "autobot_shared.db_errors"}, "first-party filter, as the real scans apply it"
     package_only, with_module = ["autobot_shared/__init__.py"], ["autobot_shared/__init__.py", "autobot_shared/db_*.py"]
     assert _split_coverage(named, package_only, tmp_path) == (["autobot_shared"], ["autobot_shared.db_errors"])
     assert _split_coverage(named, with_module, tmp_path) == (["autobot_shared", "autobot_shared.db_errors"], [])

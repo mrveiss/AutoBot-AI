@@ -41,6 +41,8 @@ migrations:
   - 'autobot-backend/llc/services/workspace_lease.py'
   - 'autobot-backend/services/__init__.py'
   - 'autobot-backend/services/approval_gate_service.py'
+  # #22827: `from services import approval_execution` (test_workflow_step_approval_20917, test_approval_inbox_query_13421)
+  - 'autobot-backend/services/approval_execution.py'
   # #17219: the audit-chain test imports the chain, its writer, the row builder, the model and the verifier
   - 'autobot_shared/__init__.py'
   - 'autobot_shared/audit_chain*.py'
