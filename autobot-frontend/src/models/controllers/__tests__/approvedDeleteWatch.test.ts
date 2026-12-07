@@ -51,6 +51,19 @@ describe('watchApprovedDelete (#21946)', () => {
     expect(unsubscribe).not.toHaveBeenCalled()
   })
 
+  it('approval_approved at the edge of the TTL re-arms the deadline so the completion still arrives', () => {
+    const onDone = vi.fn()
+    const onNotDone = vi.fn()
+    watchApprovedDelete('a1', onDone, onNotDone)
+    vi.advanceTimersByTime(WATCH_TTL_MS - 1000)
+    emit('approval_approved', 'a1')
+    vi.advanceTimersByTime(2000) // past the ORIGINAL deadline
+    expect(onNotDone).not.toHaveBeenCalled()
+    emit('approval_action_completed', 'a1', { outcome: 'done', reason: null })
+    expect(onDone).toHaveBeenCalledTimes(1)
+    expect(onNotDone).not.toHaveBeenCalled()
+  })
+
   it('a done completion runs onDone once, with no re-read, and ends the watch', async () => {
     const onDone = vi.fn()
     const onNotDone = vi.fn()

@@ -51,9 +51,17 @@ class MaintenanceActor:
 
 
 async def audited_maintenance(
-    operation: str, secret_id: uuid.UUID, actor: MaintenanceActor, run: Callable[[], Awaitable[_T]]
+    operation: str,
+    secret_id: uuid.UUID,
+    actor: MaintenanceActor,
+    run: Callable[[], Awaitable[_T]],
+    *,
+    settle: Callable[[], Awaitable[object]] | None = None,
 ) -> _T:
     """Commit the ``attempted`` entry for *operation* on *secret_id*, run it, then record how it ended.
+
+    ``settle`` makes the work durable (the commit) and runs before the outcome: a ``SUCCESS`` row never claims work
+    that can still roll back, and a settle that fails is recorded as ``FAILED``.
 
     Raises :class:`MaintenanceAuditError` without running *run* when the attempt cannot be written.
     """
@@ -67,6 +75,8 @@ async def audited_maintenance(
         raise MaintenanceAuditError(f"the audit entry for maintenance {operation} could not be written")
     try:
         result = await run()
+        if settle is not None:
+            await settle()
     except BaseException as exc:  # a cancelled operation is an outcome too; the error that raised stays the one raised
         await record_control_outcome(attempt, FAILED, type(exc).__name__)
         raise

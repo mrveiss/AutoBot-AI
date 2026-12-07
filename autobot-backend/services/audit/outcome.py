@@ -112,12 +112,13 @@ async def record_audit_outcome(
     written = await _written(replace(event, id=str(uuid.uuid4()), outcome=outcome, metadata=metadata))
     if not written:
         logger.error(
-            "%s attempt_id=%s control=%s agent=%s outcome=%s: the attempt row has no outcome row",
+            "%s attempt_id=%s control=%s agent=%s outcome=%s approval_id=%s: the attempt row has no outcome row",
             OUTCOME_MISSING_MARKER,
             link,
             event.action,
             event.resource_id,
             outcome,
+            (event.metadata or {}).get("details", {}).get("approval_id"),  # the approval an operator traces it to
         )
     return written
 

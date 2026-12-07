@@ -4,6 +4,7 @@
 # Author: mrveiss
 """Tests for the post-approval execution registry itself (#17038, #17043, #17141)."""
 
+import asyncio
 import uuid
 from types import SimpleNamespace
 
@@ -226,6 +227,24 @@ class TestCompletionEvent:
             )
         ]
         assert "secret" not in repr(_published)
+
+    async def test_a_cancelled_action_publishes_one_failed_completion_and_still_cancels(self, _published):
+        async def handler(approval, session):
+            raise asyncio.CancelledError
+
+        approval_execution.register_post_approval_action("act", handler, proposed_by="services.approval_execution_test")
+        approval = _approval({"action": "act"})
+
+        with pytest.raises(asyncio.CancelledError):
+            await approval_execution.run_post_approval_actions(approval, FakeAsyncSession())
+
+        assert _published == [
+            (
+                "global",
+                "approval_action_completed",
+                {"approval_id": str(approval.id), "outcome": "failed", "reason": "cancelled"},
+            )
+        ]
 
     async def test_a_deliberate_refusal_is_reported_refused(self, _published):
         async def handler(approval, session):

@@ -484,11 +484,18 @@ class SecretsCoordinator:
         )
 
     async def maintenance_delete(self, session: AsyncSession, *, actor: MaintenanceActor, secret_id: uuid.UUID) -> None:
-        """Delete *secret_id* for an administrator's approved maintenance action (call inside ``guarded_delete``)."""
+        """Delete *secret_id* for an administrator's approved maintenance action (call inside ``guarded_delete``).
+
+        Commits the delete itself, before the ``SUCCESS`` outcome row: a failed commit is a ``FAILED`` outcome.
+        """
         await self._load_maintenance_actor(session, actor)
         await self._owner_vault(session, secret_id)  # absent or legacy row: not found
         await audited_maintenance(
-            "delete", secret_id, actor, lambda: self._service.delete(session, secret_id=secret_id)
+            "delete",
+            secret_id,
+            actor,
+            lambda: self._service.delete(session, secret_id=secret_id),
+            settle=session.commit,  # the outcome row is written only once the delete is durable
         )
 
     # ------------------------------------------------------------------

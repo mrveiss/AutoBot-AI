@@ -55,10 +55,20 @@ async def test_a_maintenance_delete_is_audited_before_the_delete_runs(monkeypatc
     order: list[str] = []
     audit.side_effect = lambda *a, **k: order.append("audit") or True
     service.delete.side_effect = lambda *a, **k: order.append("delete")
-    await coordinator.maintenance_delete(MagicMock(), actor=_ACTOR, secret_id=_SECRET)
-    assert order == ["audit", "delete", "audit"]  # the attempt, the delete, then its outcome
+    session = MagicMock(commit=AsyncMock(side_effect=lambda: order.append("commit")))
+    await coordinator.maintenance_delete(session, actor=_ACTOR, secret_id=_SECRET)
+    assert order == ["audit", "delete", "commit", "audit"]  # the attempt, the delete, its commit, then its outcome
     assert audit.await_args.kwargs["details"]["operation"] == "maintenance_delete"
     assert audit.await_args.kwargs["result"] == "success"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_commit_is_a_failed_outcome_never_a_success_row(monkeypatch):
+    coordinator, _, audit = _coordinator(monkeypatch)
+    session = MagicMock(commit=AsyncMock(side_effect=RuntimeError("commit lost")))
+    with pytest.raises(RuntimeError):
+        await coordinator.maintenance_delete(session, actor=_ACTOR, secret_id=_SECRET)
+    assert [c.kwargs["result"] for c in audit.await_args_list] == ["attempted", "failed"]
 
 
 @pytest.mark.asyncio

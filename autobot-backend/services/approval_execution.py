@@ -30,6 +30,7 @@ registered by someone else inherits this without having to remember it.
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING, Awaitable, Callable
 
 from autobot_shared.logging_manager import get_logger
@@ -56,6 +57,7 @@ REASON_ACTION_NOT_ALLOWED = "action_not_allowed"
 REASON_NO_HANDLER = "no_handler"
 REASON_REFUSED = "refused"
 REASON_HANDLER_ERROR = "handler_error"
+REASON_CANCELLED = "cancelled"
 
 
 class ActionRefused(ValueError):
@@ -255,7 +257,12 @@ async def run_post_approval_actions(
     action = (approval.context or {}).get("action")
     if not action:
         return
-    outcome, reason = await _dispatch_action(approval, session, action, only)
+    try:
+        outcome, reason = await _dispatch_action(approval, session, action, only)
+    except asyncio.CancelledError:
+        # a cancelled action is a failed one to every client waiting on it; the cancel still propagates
+        await asyncio.shield(_publish_completion(approval, OUTCOME_FAILED, REASON_CANCELLED))
+        raise
     await _publish_completion(approval, outcome, reason)
 
 

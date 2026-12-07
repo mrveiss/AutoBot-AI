@@ -294,7 +294,7 @@ def _fail_the_failure_entry(world, how):
 async def test_a_lost_failure_entry_is_logged_under_the_missing_marker_and_never_replaces_the_original_error(
     world, caplog, how, reason
 ):
-    """The one outcome writer logs it: the marker, the attempt it links to and the control; the type, never the text."""
+    """The one outcome writer logs it: the marker, attempt, control and approval id; the type only."""
     world.redis.fail_unlink_on = "tag:"
     approval = _ready(await _planned(world))
     _fail_the_failure_entry(world, how)
@@ -306,7 +306,7 @@ async def test_a_lost_failure_entry_is_logged_under_the_missing_marker_and_never
     errors = [r.getMessage() for r in caplog.records if r.name == outcome_mod.logger.name and r.levelname == "ERROR"]
     missing = [m for m in errors if m.startswith(outcome_mod.OUTCOME_MISSING_MARKER)]
     assert len(missing) == 1 and "control=knowledge.wipe" in missing[0] and "outcome=failed" in missing[0]
-    assert "attempt_id=" in missing[0]
+    assert "attempt_id=" in missing[0] and f"approval_id={approval.id}" in missing[0]  # traceable to the approval
     assert reason is None or any(reason in m for m in errors)
     assert not any("audit store down" in m for m in errors)  # the type only, never the message or any content
 

@@ -4,7 +4,7 @@
  * "Delete selected" in the knowledge list (#21886, #21383): propose the deletion of exactly the selected documents.
  *
  * The backend only files a proposal for approval; the rows stay until a human approves it and the approved action's
- * completion event reports `done`, then the list drops them (see `approvedDeleteWatch`). Split out of
+ * completion event reports `done`, then the list drops them and re-reads once (see `approvedDeleteWatch`). Split out of
  * `KnowledgeController`, a grandfathered file that may not grow.
  */
 import i18n from '@/i18n'
@@ -34,7 +34,12 @@ export async function proposeSelectedDelete(documentIds: string[], hooks: Select
     const reply = await knowledgeRepository.bulkDeleteDocuments(documentIds)
     watchApprovedDelete(
       reply.approval_id,
-      () => hooks.dropRows(documentIds),
+      () => {
+        hooks.dropRows(documentIds)
+        // A list read already in flight when the rows went may carry them: the controller queues this one re-read
+        // behind it, so the deleted rows cannot reappear.
+        void hooks.resync()
+      },
       () => void hooks.resync(),
     )
     hooks.notify(i18n.global.t('knowledge.entries.deleteProposed'))
