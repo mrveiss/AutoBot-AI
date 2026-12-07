@@ -44,6 +44,9 @@ def _redirect_ssot(monkeypatch, root) -> None:
     monkeypatch.setattr(ssot.path, "data_dir", str(root), raising=False)
     monkeypatch.setattr(PathConstants, "DATA_DIR", root, raising=False)  # classmethods (``get_data_path``)
     monkeypatch.setitem(vars(PATH), "DATA_DIR", root)  # the frozen instance holds its own copy of the default
+    # TEMP_DIR is derived from DATA_DIR at class definition, so it does not follow (#22829).
+    monkeypatch.setattr(PathConstants, "TEMP_DIR", Path(root) / "temp", raising=False)
+    monkeypatch.setitem(vars(PATH), "TEMP_DIR", Path(root) / "temp")
 
 
 def _skills_manager():
@@ -137,10 +140,13 @@ def _redirect_ssot_session(root: Path) -> None:
     built = _built_singleton()
     old_dir = built.path.data_dir if built is not None else _ABSENT
     _SESSION_STATE["ssot"] = (old_dir, PathConstants.DATA_DIR, vars(PATH).get("DATA_DIR", _ABSENT))
+    _SESSION_STATE["ssot_temp"] = (PathConstants.TEMP_DIR, vars(PATH).get("TEMP_DIR", _ABSENT))
     if built is not None:
         built.path.data_dir = str(root)
     PathConstants.DATA_DIR = root
     vars(PATH)["DATA_DIR"] = root
+    PathConstants.TEMP_DIR = root / "temp"  # derived from DATA_DIR at class definition (#22829)
+    vars(PATH)["TEMP_DIR"] = root / "temp"
 
 
 def _restore_ssot_session() -> None:
@@ -161,6 +167,18 @@ def _restore_ssot_session() -> None:
         vars(PATH).pop("DATA_DIR", None)
     else:
         vars(PATH)["DATA_DIR"] = saved[2]
+    _restore_temp_dir(PATH, PathConstants, _SESSION_STATE.pop("ssot_temp", None))
+
+
+def _restore_temp_dir(path, constants, saved) -> None:  # noqa: ANN001
+    """Put back the ``TEMP_DIR`` the session redirect replaced (#22829)."""
+    if saved is None:
+        return
+    constants.TEMP_DIR = saved[0]
+    if saved[1] is _ABSENT:
+        vars(path).pop("TEMP_DIR", None)
+    else:
+        vars(path)["TEMP_DIR"] = saved[1]
 
 
 def _pin_rebuilt_config(root: Path) -> None:
