@@ -219,8 +219,14 @@ def install_base_dir(when_undeterminable: str | None = None) -> Path:
 
 
 def chromadb_data_dir() -> Path:
-    """The local ChromaDB store, ``<project root>/data/chromadb``: the one spelling of that directory (#18143)."""
-    return project_root() / "data" / "chromadb"
+    """The local ChromaDB store, ``<project root>/data/chromadb``: the one spelling of that directory (#18143).
+
+    Resolved through ``runtime_data_dir``, so production keeps this exact default and a test that redirects the
+    runtime data directory moves the store with it (#22829).
+    """
+    from autobot_shared.runtime_data_paths import runtime_data_dir
+
+    return runtime_data_dir(project_root() / "data") / "chromadb"
 
 
 def resolve_project_root(start: Path) -> Path:

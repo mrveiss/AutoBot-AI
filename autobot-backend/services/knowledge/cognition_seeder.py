@@ -149,10 +149,11 @@ class CognitionSeeder:
             from llama_index.embeddings.ollama import OllamaEmbedding
 
             from autobot_shared.embedding_model import active_embedding_model
+            from autobot_shared.paths import chromadb_data_dir
             from autobot_shared.ssot_config import get_ollama_url
             from knowledge.backends import get_default_client
 
-            chromadb_path = self._root_dir / "data" / "chromadb"
+            chromadb_path = chromadb_data_dir()  # the one spelling (#18143), test-redirectable (#22829)
             self._client = await asyncio.to_thread(get_default_client, db_path=str(chromadb_path))
             ollama_url = get_ollama_url()
             self._model_name = active_embedding_model()
