@@ -160,7 +160,7 @@ def annotate_findings(findings: list[str], first_seen: dict[str, str], windows=(
         if kind not in ("new", "changed"):
             out.append(finding)
             continue
-        notes = [_attribution_note(first_seen[path])] if path in first_seen else []
+        notes = [_attribution_note(first_seen[path])] if kind == "new" and path in first_seen else []
         notes.append(windows_mod.describe_writer(path, windows))
         out.append(f"{finding} ({'; '.join(notes)})")
     return out

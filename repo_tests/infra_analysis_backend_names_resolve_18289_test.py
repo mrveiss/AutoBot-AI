@@ -19,6 +19,7 @@ import functools
 import json
 import subprocess
 import sys
+import tempfile
 import textwrap
 from pathlib import Path
 
@@ -26,6 +27,7 @@ import pytest
 from repo_tests._infra_backend_names import backend_only_names
 from repo_tests._paths import repo_root
 
+from testkit.isolated_child import isolated_child_env
 from tools.lint import _parse_cache as parse_cache
 
 SCRIPTS = "autobot-infrastructure/shared/scripts"
@@ -117,14 +119,18 @@ def backend_from_imports(source: str, backend: frozenset[str]) -> dict[str, list
 
 def unresolved(wanted: dict[str, dict[str, list[str]]], root: Path) -> dict[str, list[str]]:
     """Per label, the ``module.name`` strings that do not resolve (one interpreter for all, for speed)."""
-    done = subprocess.run(  # noqa: S603 - fixed argv, our own interpreter
-        [sys.executable, "-I", "-c", _RESOLVE, str(root), json.dumps(wanted)],
-        capture_output=True,
-        text=True,
-        cwd=root,
-        timeout=240,
-        check=False,
-    )
+    # Importing the backend builds import-time singletons (a memory manager) whose production default is the
+    # cwd-relative ``data/``; a child cannot see the in-process redirect, so it runs in a scratch dir (#22259).
+    with tempfile.TemporaryDirectory(prefix="names-resolve-cwd-") as scratch:
+        done = subprocess.run(  # noqa: S603 - fixed argv, our own interpreter
+            [sys.executable, "-I", "-c", _RESOLVE, str(root), json.dumps(wanted)],
+            capture_output=True,
+            text=True,
+            cwd=scratch,
+            env=isolated_child_env(Path(scratch), ()),
+            timeout=240,
+            check=False,
+        )
     assert done.returncode == 0, done.stderr[-800:]
     return json.loads(done.stdout.strip().splitlines()[-1])
 
