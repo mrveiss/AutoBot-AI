@@ -53,6 +53,7 @@ from constants.error_constants import (
     ERR_FILE_OR_DIR_NOT_FOUND,
     ERR_PATH_NOT_FOUND,
 )
+from dependencies import provide_security_layer as get_security_layer  # #18705: fail-closed 503 accessor
 from security.upload_filename_policy import (  # noqa: F401 -- re-exported for api.sandbox_files and tests
     _DANGEROUS_EXTENSIONS,
     _DANGEROUS_FILENAME_CHARS,
@@ -60,7 +61,6 @@ from security.upload_filename_policy import (  # noqa: F401 -- re-exported for a
     ALLOWED_EXTENSIONS,
     is_safe_file,
 )
-from security_layer import SecurityLayer
 from utils.io_executor import run_in_file_executor
 from utils.path_validation import is_invalid_name
 from utils.paths_manager import ensure_data_directory, get_data_path
@@ -122,11 +122,6 @@ MAX_FILE_SIZE = 50 * 1024 * 1024
 # Canonical set lives in autobot_shared.security.path_validator (#11844); this
 # alias preserves the public name that api.sandbox_files historically imported.
 INVALID_PATH_CHARACTERS = SANDBOX_INVALID_PATH_CHARACTERS
-
-
-def get_security_layer(request: Request) -> SecurityLayer:
-    """Get security layer from app state"""
-    return request.app.state.security_layer
 
 
 async def _check_file_permission(request: Request, permission: str) -> dict:
@@ -435,6 +430,7 @@ async def _write_upload_file(target_file: Path, content: bytes, overwrite: bool)
 
 def _log_upload_audit(
     request: Request,
+    security_layer,
     user_data: dict,
     file: UploadFile,
     relative_path: str,
@@ -454,7 +450,6 @@ def _log_upload_audit(
         content_size: Size of uploaded content
         overwrite: Whether overwrite was used
     """
-    security_layer = get_security_layer(request)
     security_layer.audit_log(
         "file.upload",
         user_data.get("username", "unknown"),
@@ -543,6 +538,7 @@ async def upload_file(
     file: UploadFile = File(...),
     path: str = Form(""),
     overwrite: bool = Form(False),
+    security_layer=Depends(get_security_layer),
 ):
     """
     Upload a file to the specified directory within the sandbox.
@@ -595,7 +591,7 @@ async def upload_file(
     file_info = get_file_info(target_file, relative_path)
 
     # Audit logging (Issue #281: uses helper)
-    _log_upload_audit(request, user_data, file, relative_path, len(content), overwrite)
+    _log_upload_audit(request, security_layer, user_data, file, relative_path, len(content), overwrite)
 
     return FilesAPIUploadResponse(
         success=True,
@@ -611,7 +607,7 @@ async def upload_file(
     operation="download_file",
     error_code_prefix="FILES",
 )
-async def download_file(request: Request, path: str):
+async def download_file(request: Request, path: str, security_layer=Depends(get_security_layer)):
     """
     Download a file from the sandbox.
 
@@ -639,7 +635,6 @@ async def download_file(request: Request, path: str):
     file_stat = await run_in_file_executor(target_file.stat)
 
     # Enhanced audit logging with authenticated user
-    security_layer = get_security_layer(request)
     security_layer.audit_log(
         "file.download",
         user_data.get("username", "unknown"),
@@ -713,6 +708,7 @@ async def view_file(request: Request, path: str):
 
 def _log_rename_audit(
     request: Request,
+    security_layer,
     user_data: dict,
     old_path: str,
     new_name: str,
@@ -732,7 +728,6 @@ def _log_rename_audit(
 
     Issue #620.
     """
-    security_layer = get_security_layer(request)
     security_layer.audit_log(
         "file_rename",
         user_data.get("username", "unknown"),
@@ -784,7 +779,9 @@ async def _validate_rename_paths(source_path: Path, new_name: str) -> Path:
     operation="rename_file_or_directory",
     error_code_prefix="FILES",
 )
-async def rename_file_or_directory(request: Request, path: str = Form(...), new_name: str = Form(...)):
+async def rename_file_or_directory(
+    request: Request, path: str = Form(...), new_name: str = Form(...), security_layer=Depends(get_security_layer)
+):
     """
     Rename a file or directory within the sandbox.
 
@@ -810,7 +807,7 @@ async def rename_file_or_directory(request: Request, path: str = Form(...), new_
     item_info = await run_in_file_executor(get_file_info, target_path, relative_path)
     is_directory = await run_in_file_executor(target_path.is_dir)
 
-    _log_rename_audit(request, user_data, path, new_name, relative_path, is_directory)
+    _log_rename_audit(request, security_layer, user_data, path, new_name, relative_path, is_directory)
 
     return {
         "message": f"Successfully renamed to '{new_name}'",
@@ -920,7 +917,7 @@ async def preview_file(request: Request, path: str):
     operation="delete_file",
     error_code_prefix="FILES",
 )
-async def delete_file(request: Request, path: str):
+async def delete_file(request: Request, path: str, security_layer=Depends(get_security_layer)):
     """
     Delete a file or directory within the sandbox.
 
@@ -939,7 +936,6 @@ async def delete_file(request: Request, path: str):
     if not await run_in_file_executor(target_path.exists):
         raise HTTPException(status_code=404, detail=ERR_FILE_OR_DIR_NOT_FOUND)
 
-    security_layer = get_security_layer(request)
     is_file = await run_in_file_executor(target_path.is_file)
 
     if is_file:
@@ -949,6 +945,7 @@ async def delete_file(request: Request, path: str):
 
 def _log_directory_create_audit(
     request: Request,
+    security_layer,
     user_data: dict,
     relative_path: str,
     name: str,
@@ -966,7 +963,6 @@ def _log_directory_create_audit(
 
     Issue #620.
     """
-    security_layer = get_security_layer(request)
     security_layer.audit_log(
         "directory_create",
         user_data.get("username", "unknown"),
@@ -987,7 +983,9 @@ def _log_directory_create_audit(
     operation="create_directory",
     error_code_prefix="FILES",
 )
-async def create_directory(request: Request, path: str = Form(...), name: str = Form(...)):
+async def create_directory(
+    request: Request, path: str = Form(...), name: str = Form(...), security_layer=Depends(get_security_layer)
+):
     """
     Create a new directory within the sandbox.
 
@@ -1015,7 +1013,7 @@ async def create_directory(request: Request, path: str = Form(...), name: str = 
     relative_path = str(new_dir.relative_to(root))
     dir_info = await run_in_file_executor(get_file_info, new_dir, relative_path)
 
-    _log_directory_create_audit(request, user_data, relative_path, name, path)
+    _log_directory_create_audit(request, security_layer, user_data, relative_path, name, path)
 
     return {
         "message": f"Directory '{name}' created successfully",
