@@ -211,18 +211,10 @@ class TestSystemResilience:
         """Test system graceful degradation when components fail"""
         # Test that API endpoints still respond even if some components fail
 
-        # Try to break the security layer and see if system still responds
-        if hasattr(self.app.state, "security_layer"):
-            # Temporarily break audit logging
-            original_audit_file = self.app.state.security_layer.audit_log_file
-            self.app.state.security_layer.audit_log_file = "/invalid/path/audit.log"
-
-            # System should still respond
-            response = self.client.get("/api/security/status")
-            assert response.status_code == 200
-
-            # Restore original path
-            self.app.state.security_layer.audit_log_file = original_audit_file
+        # The security audit goes through the canonical audit service (#17225), not a file the
+        # security layer holds, so there is no audit path to break: the status route must respond.
+        response = self.client.get("/api/security/status")
+        assert response.status_code == 200
 
     def test_concurrent_request_handling(self):
         """Test system handles concurrent requests properly"""

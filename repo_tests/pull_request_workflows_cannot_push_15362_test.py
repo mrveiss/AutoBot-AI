@@ -45,11 +45,6 @@ WORKFLOWS_DIR = repo_root() / ".github" / "workflows"
 #: Adding an entry is a deliberate act that has to carry its reason; the test below asserts the
 #: reason is non-empty, so an entry cannot be added as a bare silencer.
 ALLOWED: dict[tuple[str, str | None], str] = {
-    ("test-durations.yml", "land"): (
-        "pushes the refreshed split durations to its own `automation/test-durations` branch and "
-        "opens a PR from it -- never to the branch under review, so no in-flight check is "
-        "invalidated"
-    ),
     ("duplication-guard.yml", "lower-pins"): (
         "runs only on a push to main (`github.event_name == 'push'`), never on the pull_request "
         "trigger, and pushes its own `automation/duplication-pins` branch to open a PR (#16324) -- "

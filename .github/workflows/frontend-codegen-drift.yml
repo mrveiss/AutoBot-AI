@@ -35,6 +35,16 @@ on:
       - 'autobot-backend/services/workflow_automation/models.py'
       - 'autobot-frontend/src/types/_generated/**'
       - 'autobot-infrastructure/shared/scripts/gen_frontend_types.py'
+      # #22750: the constant mirrors (ports, permission vocabularies, categories, dashboard bounds, SSH port)
+      - 'autobot-infrastructure/shared/scripts/gen_frontend_constants.py'
+      - 'autobot-slm-frontend/src/types/_generated/**'
+      - 'libs/autobot-ui/src/utils/sshPort.ts'
+      - 'autobot_shared/ssot_config.py'
+      - 'autobot_shared/category_defaults.py'
+      - 'autobot_shared/tool_catalogue.py'
+      - 'autobot_shared/ssot_ssh.py'
+      - 'autobot_shared/ssot_tls.py'
+      - 'autobot-backend/api/schemas_users_dashboard_layouts.py'
       - 'requirements-ci/framework.txt'
       - 'constraints/shared.txt'  # #21471: CI-plane versions live here
 

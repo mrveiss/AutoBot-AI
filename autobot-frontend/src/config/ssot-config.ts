@@ -36,6 +36,15 @@
  */
 
 import { getEnvPositiveInt } from '@autobot/ui';
+import {
+  CATEGORY_DEFAULTS,
+  PERMISSION_ACTIONS,
+  PERMISSION_MODES,
+  SSOT_PORT_DEFAULTS,
+} from '@/types/_generated/ssotConstants';
+
+// Generated from the Python source (#22750); re-exported so existing consumers keep this path.
+export { CATEGORY_DEFAULTS, PERMISSION_ACTIONS, PERMISSION_MODES };
 
 // =============================================================================
 // Type Definitions
@@ -88,25 +97,13 @@ export interface PortConfig {
 /**
  * Literal fallback port values, used when no `VITE_*_PORT` env var is set.
  *
- * These are hand-mirrored from `PortConfig` in `autobot_shared/ssot_config.py`
- * and there is no schema to generate them from (ports never appear in any
- * OpenAPI response), so `src/config/__tests__/ssot-parity.spec.ts` parses the
- * Python source and asserts this table still matches it (#13074).
- * A runtime value, so that parity test has something env-independent to compare.
+ * The Python-backed ports are generated from `PortConfig` in `autobot_shared/ssot_config.py`
+ * (ports never appear in any OpenAPI response, #22750); `slmAdmin` is frontend-only and
+ * `src/config/__tests__/ssot-parity.spec.ts` keeps every one-sided port deliberate (#13074).
  */
 export const PORT_DEFAULTS = {
-  backend: 8001,
-  frontend: 5173,
-  frontendServed: 5173,
-  redis: 6379,
-  ollama: 11434,
-  vnc: 6080,
-  browser: 9001,
-  aistack: 8080,
-  npu: 8081,
-  prometheus: 9090,
-  grafana: 3000,
-  slm: 8000,
+  ...SSOT_PORT_DEFAULTS,
+  frontendServed: SSOT_PORT_DEFAULTS.frontend,
   slmAdmin: 5174,
 } as const satisfies PortConfig;
 
@@ -162,39 +159,11 @@ export interface FeatureConfig {
 // Issue: Permission System v2 - Claude Code Style
 // =============================================================================
 
-/**
- * Permission modes matching backend PermissionMode enum.
- */
-export const PERMISSION_MODES = [
-  'default',
-  'acceptEdits',
-  'plan',
-  'dontAsk',
-  'bypassPermissions',
-] as const;
-
+/** Permission modes: `PERMISSION_MODES` is generated from the backend PermissionMode enum (#22750). */
 export type PermissionMode = (typeof PERMISSION_MODES)[number];
 
-/**
- * Permission actions matching backend PermissionAction enum.
- *
- * Order-significant: both tables are asserted against the Python enums by
- * `src/config/__tests__/ssot-parity.spec.ts` (#13073).
- */
-export const PERMISSION_ACTIONS = ['allow', 'ask', 'deny'] as const;
-
+/** Permission actions: `PERMISSION_ACTIONS` is generated from the backend PermissionAction enum (#22750). */
 export type PermissionAction = (typeof PERMISSION_ACTIONS)[number];
-
-/**
- * Category/mode default values matching backend `CategoryDefaults`
- * (`autobot_shared/ssot_constants.py`). Only the values consumed on the
- * frontend today are mirrored here — asserted value-for-value against the
- * Python source by `src/config/__tests__/ssot-parity.spec.ts` (#14047).
- */
-export const CATEGORY_DEFAULTS = {
-  GENERAL: 'general',
-  SEARCH_MODE_HYBRID: 'hybrid',
-} as const;
 
 /**
  * Permission rule: the kit declares it once for both apps (#19910).

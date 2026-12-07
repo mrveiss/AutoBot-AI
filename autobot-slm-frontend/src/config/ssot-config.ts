@@ -11,6 +11,7 @@
  */
 
 import { getEnvPositiveInt } from '@autobot/ui'
+import { SSOT_PORT_DEFAULTS as PORTS, SSOT_TLS_PORT_DEFAULTS as TLS_PORTS } from '@/types/_generated/ssotConstants'
 
 export interface SLMConfig {
   httpProtocol: 'http' | 'https'
@@ -65,7 +66,7 @@ const isSecure = typeof window !== 'undefined' && window.location.protocol === '
 // Build WebSocket URL using current host (nginx proxy handles routing)
 // This ensures wss:// is used when page is served over https://
 function getWsBaseUrl(): string {
-  if (typeof window === 'undefined') return 'ws://localhost:8000'
+  if (typeof window === 'undefined') return `ws://localhost:${PORTS.slm}`
   const wsProtocol = isSecure ? 'wss:' : 'ws:'
   // Use current host (nginx) - nginx proxies /api/ws to backend
   return `${wsProtocol}//${window.location.host}`
@@ -95,24 +96,25 @@ const config: SLMConfig = {
   wsBaseUrl: import.meta.env.VITE_WS_URL || getWsBaseUrl(),
   vm,
   port: {
-    backend: getEnvPositiveInt(import.meta.env, 'VITE_BACKEND_PORT', 8001),
-    frontend: getEnvPositiveInt(import.meta.env, 'VITE_FRONTEND_PORT', 5173),
+    backend: getEnvPositiveInt(import.meta.env, 'VITE_BACKEND_PORT', PORTS.backend),
+    frontend: getEnvPositiveInt(import.meta.env, 'VITE_FRONTEND_PORT', PORTS.frontend),
     // #20058: nginx's port on a nginx host, else the dev port
     frontendServed: getEnvPositiveInt(
       import.meta.env,
       'VITE_FRONTEND_SERVED_PORT',
-      getEnvPositiveInt(import.meta.env, 'VITE_FRONTEND_PORT', 5173),
+      getEnvPositiveInt(import.meta.env, 'VITE_FRONTEND_PORT', PORTS.frontend),
     ),
-    slmApi: getEnvPositiveInt(import.meta.env, 'VITE_SLM_PORT', 8000),
-    grafana: getEnvPositiveInt(import.meta.env, 'VITE_GRAFANA_PORT', 3000),
-    prometheus: getEnvPositiveInt(import.meta.env, 'VITE_PROMETHEUS_PORT', 9090),
-    redis: getEnvPositiveInt(import.meta.env, 'VITE_REDIS_PORT', 6379),
-    vnc: getEnvPositiveInt(import.meta.env, 'VITE_DESKTOP_VNC_PORT', 6080), // DORMANT: VNC replaced by screenshot panel (#1130); see #5136
-    ollama: getEnvPositiveInt(import.meta.env, 'VITE_OLLAMA_PORT', 11434),
+    slmApi: getEnvPositiveInt(import.meta.env, 'VITE_SLM_PORT', PORTS.slm),
+    grafana: getEnvPositiveInt(import.meta.env, 'VITE_GRAFANA_PORT', PORTS.grafana),
+    prometheus: getEnvPositiveInt(import.meta.env, 'VITE_PROMETHEUS_PORT', PORTS.prometheus),
+    redis: getEnvPositiveInt(import.meta.env, 'VITE_REDIS_PORT', PORTS.redis),
+    // DORMANT: VNC replaced by screenshot panel (#1130); see #5136
+    vnc: getEnvPositiveInt(import.meta.env, 'VITE_DESKTOP_VNC_PORT', PORTS.vnc),
+    ollama: getEnvPositiveInt(import.meta.env, 'VITE_OLLAMA_PORT', PORTS.ollama),
     elasticsearch: getEnvPositiveInt(import.meta.env, 'VITE_ELASTICSEARCH_PORT', 9200),
-    tlsFrontend: getEnvPositiveInt(import.meta.env, 'VITE_TLS_FRONTEND_PORT', 443),
-    tlsBackend: getEnvPositiveInt(import.meta.env, 'VITE_TLS_BACKEND_PORT', 8443),
-    tlsRedis: getEnvPositiveInt(import.meta.env, 'VITE_TLS_REDIS_PORT', 6380),
+    tlsFrontend: getEnvPositiveInt(import.meta.env, 'VITE_TLS_FRONTEND_PORT', TLS_PORTS.frontend_tls_port),
+    tlsBackend: getEnvPositiveInt(import.meta.env, 'VITE_TLS_BACKEND_PORT', TLS_PORTS.backend_tls_port),
+    tlsRedis: getEnvPositiveInt(import.meta.env, 'VITE_TLS_REDIS_PORT', TLS_PORTS.redis_tls_port),
   },
 }
 
