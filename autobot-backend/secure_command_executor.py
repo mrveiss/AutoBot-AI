@@ -150,15 +150,11 @@ def _check_argument_aware_risk(command: str) -> Tuple["CommandRisk", List[str]] 
     # 1. Docker escape flags — `docker run --privileged …` etc.
     if tokens[0] == "docker":
         flagged_docker: List[str] = []
-        # Cheap substring check for compound flags (`-v /:`, `--cap-add SYS_ADMIN`).
-        for flag in _DOCKER_ESCAPE_FLAGS:
-            if flag in command:
-                flagged_docker.append(flag)
-        # `--cap-add` may appear with `=` or as a separate arg — if any
-        # token equals it AND a sibling token is supplied, count as flag.
-        if "--cap-add" in tokens or any(t.startswith("--cap-add=") for t in tokens):
-            if "--cap-add" not in flagged_docker:
-                flagged_docker.append("--cap-add")
+        # Substring check for compound flags (`-v /:`); `nsenter` joins host namespaces with no flag at all.
+        flagged_docker.extend(flag for flag in _DOCKER_ESCAPE_FLAGS if flag in command)
+        flagged_docker.extend(t for t in ("--cap-add", "nsenter") if t in tokens and t not in flagged_docker)
+        if any(t.startswith("--cap-add=") for t in tokens) and "--cap-add" not in flagged_docker:
+            flagged_docker.append("--cap-add")
         if flagged_docker:
             return (
                 CommandRisk.FORBIDDEN,
