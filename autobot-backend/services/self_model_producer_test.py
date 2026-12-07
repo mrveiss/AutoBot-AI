@@ -7,7 +7,6 @@
 import datetime
 
 from autobot_shared.status_enums import Severity
-
 from services.self_model_producer import _from_record, _service_observations, health_observations
 
 
