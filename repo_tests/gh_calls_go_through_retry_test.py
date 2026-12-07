@@ -28,10 +28,15 @@ from pathlib import Path
 from repo_tests._paths import repo_root
 
 _ROOT = repo_root()
-_SCANNED_TREES = ((".github", "workflows"), (".github", "actions"), ("scripts", "ci"))
+_SCANNED_TREES = ((".github", "workflows"), (".github", "actions"), ("scripts", "ci"), ("scripts", "lib"))
 _SUFFIXES = {(".github", "workflows"): {".yml", ".yaml"}, (".github", "actions"): {".yml", ".yaml", ".sh"}}
 _CI_SCRIPT_SUFFIXES = {".sh"}
 _RETRY_LIB = "scripts/lib/retry.sh"
+#: Scripts outside the scanned trees that a workflow runs (`branch-cleanup.yml` runs cleanup-worktrees.sh). The other
+#: `scripts/*.sh` are developer-run tools no workflow executes, so they are not scanned.
+_CI_RUN_SCRIPTS = (("scripts", "cleanup-worktrees.sh"),)
+#: Wrapped `gh` calls counted by reading each file: branch-guards.sh has 3, cleanup-worktrees.sh has 4.
+_BRANCH_PRUNING_WRAPPED = {"scripts/lib/branch-guards.sh": 3, "scripts/cleanup-worktrees.sh": 4}
 #: Two alternatives of the pattern that exist together nowhere but in the one definition. Built from pieces so this
 #: file does not itself carry the text it counts.
 _PATTERN_MARKER = "server misbehaving" + "|" + "deadline exceeded"
@@ -133,7 +138,9 @@ def _ci_files() -> list[Path]:
         suffixes = _SUFFIXES.get(tree, _CI_SCRIPT_SUFFIXES)
         for folder, _dirs, names in os.walk(_ROOT.joinpath(*tree)):
             found += [Path(folder) / name for name in names if Path(name).suffix in suffixes]
-    return sorted(found)
+    found += [_ROOT.joinpath(*parts) for parts in _CI_RUN_SCRIPTS]
+    # retry.sh DEFINES retry_gh and so contains the one `gh "$@"`; it is the wrapper, not a caller.
+    return sorted(path for path in found if path.relative_to(_ROOT).as_posix() != _RETRY_LIB)
 
 
 def _scan_repo() -> tuple[list[str], int]:
@@ -164,6 +171,17 @@ def test_the_scan_reads_the_trees_it_claims_to() -> None:
     assert ".github/workflows/ci.yml" in names
     assert ".github/actions/pr-context/pr_context.sh" in names
     assert "scripts/ci/dispatch_satellites.sh" in names
+    assert "scripts/lib/branch-guards.sh" in names
+    assert "scripts/cleanup-worktrees.sh" in names
+    assert _RETRY_LIB not in names
+
+
+def test_the_branch_pruning_scripts_wrap_every_gh_call() -> None:
+    """A `gh` failure read as "no PR" licenses a branch deletion, so these two files are held to their counts."""
+    for relative, wrapped in _BRANCH_PRUNING_WRAPPED.items():
+        bare, covered = bare_gh_calls((_ROOT / relative).read_text(encoding="utf-8"))
+        assert not bare, f"{relative} has a bare gh call: {bare}"
+        assert covered == wrapped, f"{relative}: {covered} wrapped gh calls seen, {wrapped} counted by reading"
 
 
 def test_the_transient_pattern_has_one_home() -> None:
