@@ -35,6 +35,7 @@ from security.command_patterns import (
     check_dangerous_patterns,
 )
 from security.command_segments import command_segments, unparsed_segment_reasons
+from security.docker_exec_check import docker_runs_nsenter
 from services.tool_output_filter import get_tool_output_filter
 from utils.command_utils import execute_shell_command
 
@@ -150,11 +151,9 @@ def _check_argument_aware_risk(command: str) -> Tuple["CommandRisk", List[str]] 
     # 1. Docker escape flags — `docker run --privileged …` etc.
     if tokens[0] == "docker":
         flagged_docker: List[str] = []
-        # Substring check for compound flags (`-v /:`); `nsenter` joins host namespaces with no flag at all.
         flagged_docker.extend(flag for flag in _DOCKER_ESCAPE_FLAGS if flag in command)
-        flagged_docker.extend(t for t in ("--cap-add", "nsenter") if t in tokens and t not in flagged_docker)
-        if any(t.startswith("--cap-add=") for t in tokens) and "--cap-add" not in flagged_docker:
-            flagged_docker.append("--cap-add")
+        if docker_runs_nsenter(tokens):
+            flagged_docker.append("nsenter")
         if flagged_docker:
             return (
                 CommandRisk.FORBIDDEN,
