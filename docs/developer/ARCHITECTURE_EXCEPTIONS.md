@@ -747,3 +747,35 @@ column default is dropped so the API default (`effective_ssh_port`) is the only 
 is then deleted.
 
 **Grep check:** `git grep -n 'DEFAULT 22\b' -- '*.sql'` returns only the line above.
+
+---
+
+## Chat Import — Two Accepted Existence Signals
+
+**File:** `autobot-backend/services/conversation_export.py` (`_recorded_owner`, `_ownerless_refusal`)
+**Mirrors:** `autobot-backend/security/session_posture.py` (`deny_unreadable_owner`)
+**Diverges from:** #21731, where a free id and a foreign id answer an import identically (no existence oracle)
+**Issue:** #21766
+
+Two residual signals remain after #21731. Neither is closed, because each follows a decision that outranks
+the oracle.
+
+1. **Unreadable owner answers 403 while a free id answers 200.**
+   - *Observable:* the import of an existing session whose stored owner cannot be read is refused by
+     `_recorded_owner` (via `deny_unreadable_owner`).
+   - *Who can observe it:* any authenticated importer, but only for a session whose owner record is damaged.
+   - *Kept by:* #14033, an owner that cannot be read fails closed and is never treated as "unowned".
+   - *Why accepted:* answering like a free id would let the import write into a session whose owner is
+     unknown. A damaged record is a defect to repair, not a state to hide.
+
+2. **Admin over an ownerless existing session answers a conflict while a free id succeeds.**
+   - *Observable:* `_ownerless_refusal` returns the conflict result for an existing session with no owner.
+   - *Who can observe it:* an admin only; a non-admin importer gets a fresh id like any foreign id.
+   - *Kept by:* #17038, owners are assigned only through the human approval queue, so an import never claims one.
+   - *Why accepted:* the admin role already reads session existence; the refusal protects the approval rule.
+
+**Removal condition:** the owner record is repaired or assigned through the approval queue (signal 1 and 2
+disappear for that session), or an owner-recovery path replaces the fail-closed refusal. A change to either
+function is checked against this entry.
+
+**Grep check:** `git grep -n 'deny_unreadable_owner\|_ownerless_refusal' -- autobot-backend/services/conversation_export.py`

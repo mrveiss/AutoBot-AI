@@ -27,6 +27,8 @@ from autobot_shared.verifier_model import model_listed
 logger = logging.getLogger(__name__)
 
 CHAT_NUM_GPU_ENV = "AUTOBOT_CHAT_NUM_GPU"
+#: The model idle timeout the SLM LLM settings page stores as ``llm_keep_alive`` (#22809); unset = the server default.
+CHAT_KEEP_ALIVE_ENV = "AUTOBOT_LLM_KEEP_ALIVE"
 
 #: The model THIS request's chat turn runs with (a user may select another than the configured default). Ollama keeps
 #: that one resident, so it is the one a side call must not reload. A context variable, not a process global: it is
@@ -134,6 +136,16 @@ def chat_context_options(model: str | None, *, reuses_chat: bool = False) -> dic
     if (num_gpu := chat_num_gpu()) is not None:
         options["num_gpu"] = num_gpu
     return options
+
+
+def chat_keep_alive_field(model: str | None, *, reuses_chat: bool = False) -> dict[str, str]:
+    """Ollama's top-level ``keep_alive`` (NOT an ``options`` key) for a request to the chat model, else ``{}`` (#22809).
+
+    Same gate as ``chat_context_options``: every caller of the chat model sends the same value, otherwise a call with
+    its own idle timeout changes when the resident model is unloaded. Unset leaves the server's default in force.
+    """
+    value = env_raw(CHAT_KEEP_ALIVE_ENV)
+    return {"keep_alive": value} if value and (reuses_chat or is_chat_model(model)) else {}
 
 
 #: Per-session thinking preference (the conversation's toggle), kept for the calls of that session that carry no

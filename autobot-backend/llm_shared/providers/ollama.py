@@ -19,6 +19,7 @@ from typing import AsyncGenerator
 
 import aiohttp
 
+from autobot_shared.chat_model_context import chat_keep_alive_field
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_chat_url
@@ -57,6 +58,15 @@ _OLLAMA_TOOL_CAPABLE_MODELS: frozenset[str] = frozenset(
 def _model_supports_tools(model: str) -> bool:
     model_lower = model.lower()
     return any(capable in model_lower for capable in _OLLAMA_TOOL_CAPABLE_MODELS)
+
+
+def _apply_chat_fields(data: dict, request: LLMRequest, model: str) -> None:
+    """The chat turn's num_gpu (#22257), top-level ``think`` (#22258) and ``keep_alive`` (#22809), as every chat caller."""
+    if "num_gpu" in request.metadata:
+        data["options"]["num_gpu"] = request.metadata["num_gpu"]
+    if "think" in request.metadata:  # Ollama's top-level thinking switch, not an option
+        data["think"] = request.metadata["think"]
+    data.update(chat_keep_alive_field(model))
 
 
 class OllamaRequestExecutor:
@@ -133,10 +143,7 @@ class OllamaRequestExecutor:
                 "num_ctx": request.metadata.get("num_ctx", self.settings.num_ctx),
             },
         }
-        if "num_gpu" in request.metadata:  # the chat model's layer count, same as every chat caller (#22257)
-            data["options"]["num_gpu"] = request.metadata["num_gpu"]
-        if "think" in request.metadata:  # Ollama's top-level thinking switch, not an option (#22258)
-            data["think"] = request.metadata["think"]
+        _apply_chat_fields(data, request, model)
         if tools_will_be_sent:
             data["tools"] = openai_function_tool_schemas(request.tools or [])
             if request.tool_choice:
