@@ -20,10 +20,10 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import plugin_enable_gate as peg
 import plugin_enable_state as pes
-from plugin_enable_state_testdb import file_db_url
 import plugin_previous_start as pps
 from autobot_shared import backend_start_marker as marker
 from autobot_shared.plugin_sdk import PluginLoader
+from testkit.sqlite_file_db import file_db_url
 from user_management.models.base import Base
 from user_management.models.plugin_enable_state import PluginEnableState
 

@@ -21,7 +21,6 @@ import pytest_asyncio
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import plugin_enable_state as pes
-from plugin_enable_state_testdb import file_db_url
 from autobot_shared.plugin_attribution import scope_for
 from autobot_shared.plugin_sdk import PluginLoader
 from autobot_shared.plugin_sdk.base import BasePlugin, PluginManifest, PluginRegistry, PluginStatus
@@ -29,6 +28,7 @@ from autobot_shared.plugin_sdk.hooks import HookRegistry, set_activity_refresher
 from autobot_shared.tool_sdk.base import ToolPermission
 from autobot_shared.tool_sdk.registry import ToolNotFoundError, ToolSDKRegistry
 from plugin_content_checksum import content_checksum
+from testkit.sqlite_file_db import file_db_url
 from user_management.models.base import Base
 from user_management.models.plugin_enable_state import PluginEnableState
 

@@ -23,7 +23,6 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import plugin_enable_gate as peg
 import plugin_enable_state as pes
-from plugin_enable_state_testdb import file_db_url
 import plugin_manager as plugin_routes
 from auth_middleware import check_admin_permission
 from autobot_shared.eventually import eventually
@@ -31,6 +30,7 @@ from autobot_shared.plugin_sdk import PluginLoader, PluginManager
 from autobot_shared.plugin_sdk.base import PluginRegistry
 from autobot_shared.plugin_sdk.hooks import HookRegistry
 from services.audit.taxonomy import AuditAction
+from testkit.sqlite_file_db import file_db_url
 from user_management.models.base import Base
 from user_management.models.plugin_enable_state import PluginEnableState
 
@@ -248,7 +248,7 @@ async def test_empty_discovery_writes_no_baseline(store, audit, tmp_path):
 async def test_two_concurrent_first_boots_grandfather_once(plugin_root, audit, tmp_path):
     root, names = plugin_root
     _add_plugin(root, names, "gate_old_a")
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'gate.db'}")  # canonical: ignore py-adhoc-db-engine
+    engine = create_async_engine(file_db_url(tmp_path, "gate.db"))  # canonical: ignore py-adhoc-db-engine
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all, tables=[PluginEnableState.__table__])
     factory = async_sessionmaker(engine, expire_on_commit=False)  # canonical: ignore py-adhoc-db-engine
