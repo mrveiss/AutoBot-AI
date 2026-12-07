@@ -63,6 +63,8 @@ migrations:
   # #20168: the cost event foreign key test
   - 'autobot-backend/llc/services/budget.py'
   - 'autobot-backend/llc/exceptions.py'
+  # #22824: the health probe budget-mode test
+  - 'autobot-backend/llc/health/**'
   # #21056: the two-session pause test
   - 'autobot-backend/llc/services/controls_service.py'
   # #19582: the concurrent-claim test

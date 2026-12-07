@@ -60,3 +60,6 @@ export const DASHBOARD_LIMITS = {
   HEIGHT_MIN: 160,
   HEIGHT_MAX: 960,
 } as const
+
+/** Generated from `autobot-backend/llc/models/budget.py::DEFAULT_BUDGET_ALERT_THRESHOLD`: the ratio (0-1) new budgets warn at. */
+export const DEFAULT_BUDGET_ALERT_THRESHOLD = 0.8
