@@ -227,14 +227,10 @@ _CLAUDE_BASELINE: dict[str, tuple[int, str]] = {
         "Vertex versioned ids; the 5.x Vertex ids are not known",
     ),
     "autobot-backend/llm_shared/providers/vertexai.py": (5, "Vertex versioned ids; the 5.x Vertex ids are not known"),
-    "autobot-backend/llm_shared/providers/bedrock.py": (
-        9,
-        "Bedrock's own ids (anthropic.claude-3-...), a catalogue of that vendor",
-    ),
     "autobot-backend/migrations/versions/20260525_042_agent_org_nodes_haiku_tier.py": (2, "migration history, frozen"),
     "autobot_shared/ssot_hosted_models.py": (
-        4,
-        "Bedrock's own ids (anthropic.claude-...-v1:0), not the first-party ids",
+        1,
+        "module docstring names the retired Bedrock default (claude-3-5-sonnet)",
     ),
     "autobot-frontend/src/types/generated/api.ts": (2, "generated from the OpenAPI text; regenerated, not edited"),
     # Version-first (Claude 3.x) ids, counted since the matcher learned that order (#20884 review); each is a follow-up.
