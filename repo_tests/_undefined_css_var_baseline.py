@@ -99,4 +99,6 @@ UNDEFINED_CSS_VAR_NAMES: dict[str, int] = {
 }
 
 #: Frozen total, asserted separately so a per-name edit cannot drift it unseen.
-TOTAL_SITES = 108  # #22198: -5 (--bg-backdrop, --color-background-secondary cleared); #18244: -6 (three vars cleared); #18819: -5 (ErrorBanner, ui/BaseAlert)
+# History: #18244 -6 (three vars cleared); #18819 -5 (ErrorBanner, ui/BaseAlert);
+# #22198 -5 (--bg-backdrop, --color-background-secondary cleared).
+TOTAL_SITES = 108

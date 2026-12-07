@@ -235,7 +235,7 @@ export function useCodeIntelligence(options: UseCodeIntelligenceOptions = {}) {
     startLoading()
     try {
       const raw = await ApiClient.get<CodebaseQualityScoreResponse>(
-        `/api/analytics/code/metrics/quality-score?source_id=${encodeURIComponent(sourceId)}`
+        `${getApiBase()}/analytics/code/metrics/quality-score?source_id=${encodeURIComponent(sourceId)}`
       )
       const data = toQualityScore(raw)
       qualityScore.value = data
