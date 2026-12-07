@@ -20,10 +20,10 @@ import pytest_asyncio
 from fastapi import HTTPException
 from fastapi.routing import APIRoute
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlalchemy.pool import StaticPool
 
 import plugin_enable_gate as peg
 import plugin_enable_state as pes
+from plugin_enable_state_testdb import file_db_url
 import plugin_manager as plugin_routes
 from auth_middleware import check_admin_permission
 from autobot_shared.eventually import eventually
@@ -63,8 +63,8 @@ class RecordingAudit:
 
 
 @pytest_asyncio.fixture
-async def store():
-    engine = create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool)  # canonical: ignore py-adhoc-db-engine
+async def store(tmp_path):
+    engine = create_async_engine(file_db_url(tmp_path))  # canonical: ignore py-adhoc-db-engine
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all, tables=[PluginEnableState.__table__])
     factory = async_sessionmaker(engine, expire_on_commit=False)  # canonical: ignore py-adhoc-db-engine
