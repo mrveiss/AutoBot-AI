@@ -12,7 +12,8 @@ of silent assertion-rot were caught in rapid succession (#5338, #5336) because
 production refactors (#5252 kb.aioredis_client→kb.redis(), #620 helper
 extraction) invalidated substring matches without failing any behavior test.
 
-The assertions verify source-code structure, not runtime correctness. Per
+The classes are mixed: most are source-inspection, but some call endpoints directly
+(TestChatHealthEndpoint) or assert arithmetic (TestMigrationProgressTracking). Per
 #5359's Option C, the whole file is skipped at collection until a per-class
 audit decides:
 - Replace with TestClient-based behavior tests, OR
@@ -26,7 +27,8 @@ Tests validated in Phase 2a migrations:
 
 When reviving a class: remove its per-class skip + add behavior coverage
 elsewhere first, OR convert the class to exercise the endpoint via TestClient.
-Do not restore the file-level skip without updating #22754.
+Converted tests go into a separate module without the blanket pytestmark skip, so they
+run as soon as they are converted. Do not restore the file-level skip without updating #22754.
 """
 
 import inspect
@@ -37,8 +39,8 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 
 # Skipped at collection ON PURPOSE -- #22754 converts it to TestClient behaviour tests one router module at a time
-# (owner decision: converted, not deleted). Not silently uncollected: `autobot-backend` is in BACKEND_RUN in
-# repo_tests/collection_coverage_test.py.
+# (owner decision: converted, not deleted). collection_coverage_test.py only checks that the top-level directory
+# `autobot-backend` is in BACKEND_RUN; it does not detect this single file being dropped.
 pytestmark = pytest.mark.skip(
     reason="#22754 -- PARKED, not passing. 164 classes of inspect.getsource() assertions on the "
     "@with_error_handling Phase 2a migration. Source text, not behaviour, so they rot on refactors; "

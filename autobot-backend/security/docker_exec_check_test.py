@@ -84,6 +84,8 @@ def test_nsenter_as_plain_data_is_not_flagged(cmd):
         "docker run --name sh -c 2 --env MSG=nsenter alpine env",
         # Deliberate fail-closed false positive: nsenter as a plain argument is flagged.
         "docker run alpine echo nsenter",
+        # --entrypoint value is a shell; the nsenter inside its -c string still executes.
+        "docker run --entrypoint=sh alpine -c 'id; nsenter -t 1 sh'",
     ],
 )
 def test_executed_nsenter_is_forbidden(cmd):
@@ -137,6 +139,10 @@ _GENERIC = "Docker escape flag"
         "docker run --security-opt systempaths=unconfined alpine true",
         "docker run --security-opt label=disable alpine true",
         "docker run --security-opt=label:disable alpine true",
+        # env long options match by unambiguous prefix; the -S payload is split with its own quotes.
+        "env --split 'docker run --privileged alpine true'",
+        "env --split-str 'docker run --privileged alpine true'",
+        "env -S 'env -C \"/srv/work dir\" docker run --privileged alpine true'",
     ],
 )
 def test_escape_flags_are_matched_on_tokens(cmd):
