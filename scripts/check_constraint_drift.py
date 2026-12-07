@@ -55,6 +55,7 @@ from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion, Version
 
 from autobot_shared.paths import project_root  # noqa: E402
+from tools.lint._scan_helpers import tracked_paths  # noqa: E402
 
 ROOT = project_root()
 # Repo-relative (it is printed in messages); every read goes through ROOT so the CWD never matters.
@@ -106,8 +107,12 @@ def constrained_packages() -> set[str]:
 
 
 def _scan(pattern: str) -> list[pathlib.Path]:
-    """Repo-relative paths under ROOT matching *pattern*, independent of the process CWD."""
-    return [p.relative_to(ROOT) for p in ROOT.rglob(pattern)]
+    """Repo-relative tracked paths matching *pattern* at any depth, from the git index (#17404).
+
+    Reads the index, not the filesystem, so a worktree nested inside the checkout is never entered (#15955);
+    ``tracked_paths`` anchors to ROOT (CWD-independent) and raises on a failed or empty enumeration.
+    """
+    return [pathlib.Path(p) for p in tracked_paths(ROOT, f":(glob)**/{pattern}")]
 
 
 def requirement_files() -> list[pathlib.Path]:
