@@ -362,7 +362,7 @@ class DocIndexerService:
 
             from llama_index.embeddings.ollama import OllamaEmbedding
 
-            from autobot_shared.paths import chromadb_data_dir
+            from autobot_shared.runtime_data_paths import chromadb_data_dir
             from knowledge.backends import get_default_client
             from utils.chromadb_client import chromadb_endpoint
 

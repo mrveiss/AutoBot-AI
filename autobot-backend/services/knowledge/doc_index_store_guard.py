@@ -151,7 +151,7 @@ async def open_store_for_adoption(collection_name: str) -> tuple[str, Any]:
     Unlike service initialisation this probes no embedding dimension and can neither create nor
     recreate a collection, so adopting a store never changes what it holds.
     """
-    from autobot_shared.paths import chromadb_data_dir
+    from autobot_shared.runtime_data_paths import chromadb_data_dir
     from knowledge.backends import get_default_client
     from utils.chromadb_client import chromadb_endpoint
 

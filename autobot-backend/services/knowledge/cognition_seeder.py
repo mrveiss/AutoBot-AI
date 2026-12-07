@@ -149,7 +149,7 @@ class CognitionSeeder:
             from llama_index.embeddings.ollama import OllamaEmbedding
 
             from autobot_shared.embedding_model import active_embedding_model
-            from autobot_shared.paths import chromadb_data_dir
+            from autobot_shared.runtime_data_paths import chromadb_data_dir
             from autobot_shared.ssot_config import get_ollama_url
             from knowledge.backends import get_default_client
 
