@@ -33,8 +33,8 @@ RAW_PALETTE_CLASSES: dict[str, int] = {
     "bg-blue-500": 7,
     "bg-blue-500/10": 3,
     "bg-blue-500/20": 5,
-    "bg-blue-600": 5,  # #14780 BaseAvatar (10 -> 7); #16253 SystemStatusNotification severities (7 -> 6)
-    "bg-blue-700": 2,  # #16253 SystemStatusNotification severities onto theme tokens (4 -> 3)
+    "bg-blue-600": 5,  # #14780 BaseAvatar (10 -> 7); #16253 severities (7 -> 6); #22851 (6 -> 5)
+    "bg-blue-700": 2,  # #16253 SystemStatusNotification severities onto theme tokens (4 -> 3); #22851 (3 -> 2)
     "bg-blue-900": 3,
     "bg-blue-900/20": 1,
     "bg-cyan-100": 1,
@@ -89,7 +89,7 @@ RAW_PALETTE_CLASSES: dict[str, int] = {
     "bg-yellow-900/20": 1,
     "bg-yellow-900/30": 1,
     "border-blue-300": 1,
-    "border-blue-500": 2,
+    "border-blue-500": 2,  # #22851 deleted replaced UI (4 -> 2)
     "border-blue-500/20": 2,
     "border-blue-500/30": 4,
     "border-blue-500/50": 1,
@@ -115,7 +115,7 @@ RAW_PALETTE_CLASSES: dict[str, int] = {
     "border-yellow-300": 1,
     "border-yellow-700": 1,
     "ring-amber-950/50": 1,
-    "ring-blue-500": 3,  # #16253 SystemStatusNotification severities onto theme tokens (5 -> 4)
+    "ring-blue-500": 3,  # #16253 SystemStatusNotification severities onto theme tokens (5 -> 4); #22851 (4 -> 3)
     "ring-green-500": 1,  # #16253 SystemStatusNotification severities onto theme tokens (2 -> 1)
     "ring-indigo-500": 1,  # #16253 SystemStatusNotification severities onto theme tokens (2 -> 1)
     "ring-purple-500": 1,
