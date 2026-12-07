@@ -9,7 +9,8 @@ import { useNotificationBus } from '../useNotificationBus'
 const mockShowToast = vi.fn()
 const mockExtractApiErrorMessage = vi.fn()
 
-vi.mock('@/composables/useToast', () => ({
+vi.mock('@autobot/ui', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@autobot/ui')>()),
   useToast: () => ({
     showToast: mockShowToast,
     toasts: { value: [] },

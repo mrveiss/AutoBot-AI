@@ -37,6 +37,8 @@ _SCAN = (
     "autobot_shared/*.py",
     "autobot-frontend/src/*.ts",
     "autobot-frontend/src/*.vue",
+    "autobot-slm-frontend/src/*.ts",
+    "autobot-slm-frontend/src/*.vue",
 )
 _TEST_PARTS = (
     "_test.py",
@@ -55,6 +57,7 @@ _DEFERRED = frozenset(
         "autobot-slm-backend/api/nodes_execution.py",  # PR #22390
         "autobot-slm-backend/services/sync_orchestrator.py",  # PR #22390
         "autobot-slm-backend/models/schemas.py",  # PR #22418
+        "autobot-slm-frontend/src/views/SetupWizardView.vue",  # PR #22659
     }
 )
 
@@ -68,9 +71,10 @@ def _scanned(root: Path) -> list[str]:
     return [p for p in paths if not any(part in f"/{p}" for part in _TEST_PARTS)]
 
 
-#: Measured 4956 scanned sources (2026-12-06); growth 600 makes the pin mid-window (4956 - 300). A declaration new in
-#: this PR has no base declaration to compute a floor from, so it pins ``floor=`` until it lands (#19676).
-_SCANNED_FLOOR = 4656
+#: Measured 5197 scanned sources after merging main (2026-12-06; git ls-files over _SCAN minus _TEST_PARTS);
+#: pinned mid-window at 5197 - growth/2 = 4897 (#17356). A declaration new in this PR has no base declaration to
+#: compute a floor from, so it pins ``floor=`` until it lands (#19676).
+_SCANNED_FLOOR = 4897
 
 REACH = declare(
     "ssh-default-port-single-home-scan",
