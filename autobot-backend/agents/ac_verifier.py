@@ -198,14 +198,21 @@ def _partition_citations(
     return verified, rejected
 
 
+def _nothing_cited_reason(evidence: str) -> str:
+    """Why a verdict with no citation at all is rejected; empty evidence is marked not-checkable too (#17412)."""
+    if evidence.strip():
+        return "no file:line was cited"
+    return "no file:line was cited, and no evidence was shown to check one against (not citation-checkable)"
+
+
 def _downgrade_unverifiable(
-    criterion: Criterion, verdict: Verdict, rejected: Sequence[str], reasoning: str, probability: float
+    criterion: Criterion, verdict: Verdict, rejected: Sequence[str], reasoning: str, probability: float, evidence: str
 ) -> CriterionResult:
     """A verdict with no surviving citation becomes can't tell, remembering what it was."""
     return CriterionResult(
         criterion=criterion,
         verdict=Verdict.CANT_TELL,
-        rejected_citations=tuple(rejected) or ("no file:line was cited",),
+        rejected_citations=tuple(rejected) or (_nothing_cited_reason(evidence),),
         reasoning=reasoning,
         probability=probability,
         downgraded_from=verdict.value,
@@ -230,7 +237,7 @@ def _validated(
     opened, rejected = verify_citations(parse_citations(reasoning), read)
     verified, rejected = _partition_citations(opened, rejected, evidence)
     if not verified:
-        return _downgrade_unverifiable(criterion, verdict, rejected, reasoning, probability)
+        return _downgrade_unverifiable(criterion, verdict, rejected, reasoning, probability, evidence)
     return CriterionResult(
         criterion=criterion,
         verdict=verdict,

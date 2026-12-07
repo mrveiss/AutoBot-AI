@@ -297,6 +297,18 @@ class TestEmptyEvidenceNeverVerifiesACitation:
         assert any("not citation-checkable" in reason for reason in result.rejected_citations)
 
     @pytest.mark.asyncio
+    async def test_a_prose_criterion_with_no_citation_is_marked_not_checkable(self, decided):
+        decided["box"]["result"] = _answer(Verdict.MET.value, "it is obviously done")
+
+        result = await verify_criterion(_criterion("the design is tasteful"), search=lambda _t: "", read=_read)
+
+        assert result.verdict is Verdict.CANT_TELL
+        assert len(result.rejected_citations) == 1
+        assert "no file:line was cited" in result.rejected_citations[0]
+        assert "no evidence was shown" in result.rejected_citations[0]
+        assert "not citation-checkable" in result.rejected_citations[0]
+
+    @pytest.mark.asyncio
     async def test_a_backticked_criterion_quoted_in_evidence_still_verifies(self, decided):
         decided["box"]["result"] = _answer(Verdict.MET.value, f"see {_FILE}:2")
 
