@@ -10,9 +10,9 @@ for: ``get_current_user`` and ``check_admin_permission`` are overridden per test
 """
 
 import json
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -22,6 +22,7 @@ from fastapi.testclient import TestClient
 
 from api import long_running_operations as lro
 from auth_middleware import check_admin_permission, get_current_user
+from testkit.canonical_gate import no_user_middleware, real_admin_gate
 from utils.long_running_operations_framework import (
     LongRunningOperation,
     LongRunningOperationManager,
@@ -354,32 +355,28 @@ def test_a_resumed_operation_keeps_its_original_creator(integration, caller, own
 # `testkit/auth_middleware_stub.py`, whose `check_admin_permission` takes no request
 # and refuses nothing, so a test left on the stub would get 501 from the route body
 # and prove nothing (#17343). The tests below swap in the real functions through
-# `real_auth_middleware` (tests/conftest.py), for their own test only.
+# `testkit.canonical_gate.real_admin_gate` (which loads the real module via
+# `load_real_auth_middleware`), for their own test only.
 
 _PREFIX = "/api/long-running"
 _SAMPLE_ID = "op-1"
 _REFUSED = {401, 403}
+_GATES = ("get_current_user", "check_admin_permission")
 
 
-def _real_gate_client(real, routers, monkeypatch) -> TestClient:
+@contextmanager
+def _real_gate_client(routers):
     """Routers mounted behind the REAL `get_current_user` / `check_admin_permission`.
 
     The routes depend on the stub's functions, so those are the override keys; what
     answers is the real code. The only thing stood in for is the identity it reads:
     nobody. A route with no gate never consults either, so it is not refused.
     """
-    middleware = SimpleNamespace(
-        get_user_from_request=lambda _request: None,
-        _extract_user_from_run_jwt=AsyncMock(return_value=None),
-        _extract_user_from_device_jwt=AsyncMock(return_value=None),
-    )
-    monkeypatch.setattr(real, "get_auth_middleware", lambda: middleware)
     app = FastAPI()
     for router in routers:
         app.include_router(router, prefix=_PREFIX)
-    app.dependency_overrides[get_current_user] = real.get_current_user
-    app.dependency_overrides[check_admin_permission] = real.check_admin_permission
-    return TestClient(app, raise_server_exceptions=False)
+    with real_admin_gate(no_user_middleware(), gates=_GATES) as wire:
+        yield wire(TestClient(app, raise_server_exceptions=False))
 
 
 def _http_routes(router) -> list:
@@ -414,16 +411,15 @@ def test_the_route_walk_reaches_every_http_route_on_the_router():
 
 
 @pytest.mark.parametrize(("method", "path"), _http_routes(lro.router), ids=lambda value: str(value))
-def test_an_unauthenticated_request_is_refused_by_the_real_gate(real_auth_middleware, monkeypatch, method, path):
+def test_an_unauthenticated_request_is_refused_by_the_real_gate(method, path):
     """#17010 (4th criterion), #17343: 401/403 -- NOT the 501 the route body answers for an unrelated reason."""
-    client = _real_gate_client(real_auth_middleware, [lro.router], monkeypatch)
-
-    response = _anonymous(client, method, path)
+    with _real_gate_client([lro.router]) as client:
+        response = _anonymous(client, method, path)
 
     assert response.status_code in _REFUSED, f"{method} {path} answered {response.status_code}: {response.text}"
 
 
-def test_the_refusal_test_tells_a_gated_route_from_an_ungated_one(real_auth_middleware, monkeypatch):
+def test_the_refusal_test_tells_a_gated_route_from_an_ungated_one():
     """Contrast: the same harness must NOT refuse a route with no gate, or it proves nothing (#17343).
 
     Deleting the gate from a real route turns that route's case above red for the same reason this
@@ -443,11 +439,10 @@ def test_the_refusal_test_tells_a_gated_route_from_an_ungated_one(real_auth_midd
     async def admin_gated():
         return {"reached": True}
 
-    client = _real_gate_client(real_auth_middleware, [probe], monkeypatch)
-
-    assert _anonymous(client, "GET", "/ungated").status_code == 200
-    assert _anonymous(client, "GET", "/gated").status_code in _REFUSED
-    assert _anonymous(client, "POST", "/admin-gated").status_code in _REFUSED
+    with _real_gate_client([probe]) as client:
+        assert _anonymous(client, "GET", "/ungated").status_code == 200
+        assert _anonymous(client, "GET", "/gated").status_code in _REFUSED
+        assert _anonymous(client, "POST", "/admin-gated").status_code in _REFUSED
 
 
 def test_every_route_on_this_router_declares_a_gate():
