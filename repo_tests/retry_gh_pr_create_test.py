@@ -14,7 +14,7 @@ _EXISTS = 'a pull request for branch "feat" into branch "main" already exists:'
 _ARGS = "--base main --label alpha --label=beta --milestone M1 --title t --body b"
 
 
-def _fake_gh(tmp_path, creates: list[str], view_fails: bool = False) -> None:
+def _fake_gh(tmp_path, creates: list[str], view_fails: bool = False, default_branch: str = "main") -> None:
     """A `gh` on PATH: the n-th `pr create` exits 1 printing creates[n] on stderr; `pr list` prints the open pull
     request of the requested base (number 9) and nothing for any other base."""
     (tmp_path / "creates").write_text("\n".join(creates) + "\n", encoding="utf-8")
@@ -28,6 +28,7 @@ case "$1 $2" in
   "pr create") n=$(grep -c '^pr create' {tmp_path}/calls); sed -n "${{n}}p" {tmp_path}/creates >&2; exit 1 ;;
   "pr list") {view} ;;
   "pr edit") exit 0 ;;
+  "repo view") [ -n "{default_branch}" ] && echo "{default_branch}" || exit 1 ;;
 esac
 """,
         encoding="utf-8",
@@ -78,3 +79,35 @@ def test_a_non_transient_failure_returns_non_zero_after_one_attempt(tmp_path) ->
     assert done.returncode != 0
     assert "base branch does not exist" in done.stderr
     assert [c.split()[1] for c in calls] == ["create"], calls
+
+
+def _run_no_base(tmp_path, default_branch: str) -> tuple[subprocess.CompletedProcess, list[str]]:
+    _fake_gh(tmp_path, [_EXISTS], default_branch=default_branch)
+    script = f'source "{_LIB}"; rc=0; retry_gh_pr_create feat --label a --title t || rc=$?; exit $rc'
+    env = {"PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin", "GH_RETRY_ATTEMPTS": "1", "GH_RETRY_BACKOFF_SECONDS": "0"}
+    done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, cwd=tmp_path, env=env, check=False)
+    return done, (tmp_path / "calls").read_text(encoding="utf-8").splitlines()
+
+
+def test_without_a_base_the_repository_default_is_resolved_and_a_pull_request_into_it_is_taken(tmp_path) -> None:
+    done, calls = _run_no_base(tmp_path, "main")
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == _URL
+    assert any(c.startswith("repo view") for c in calls), calls
+    assert any(c.startswith("pr list --head feat --base main") for c in calls), calls
+
+
+def test_without_a_base_a_same_head_pull_request_on_a_non_default_base_is_not_taken(tmp_path) -> None:
+    """Contrast: the default is `trunk`, only a `main` pull request exists, so recovery must fail."""
+    done, calls = _run_no_base(tmp_path, "trunk")
+    assert done.returncode != 0
+    assert "already exists" in done.stderr
+    assert any(c.startswith("pr list --head feat --base trunk") for c in calls), calls
+    assert not any(c.startswith("pr edit") for c in calls), calls
+
+
+def test_without_a_base_an_unresolvable_default_returns_the_create_failure(tmp_path) -> None:
+    done, calls = _run_no_base(tmp_path, "")
+    assert done.returncode != 0
+    assert "already exists" in done.stderr
+    assert not any(c.startswith(("pr list", "pr edit")) for c in calls), calls

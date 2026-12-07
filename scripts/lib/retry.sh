@@ -108,13 +108,22 @@ _pr_create_base() {
   done
 }
 
-# _open_pr_for HEAD [BASE]: prints "<number> <url>" of the open pull request from HEAD into BASE (any base when
-# BASE is empty: `gh pr create` then targets the repository default). Fails when none matches, so a
-# pull request of the same head into ANOTHER base is never taken for the one the failed create would have made.
+# _pr_recovery_base "$@": prints the base `gh pr create "$@"` targets: the --base/-B value, else the repository
+# default branch resolved explicitly (`gh repo view`). Fails, printing nothing, when it cannot be resolved, so the
+# recovery never guesses a base.
+_pr_recovery_base() {
+  local base
+  base=$(_pr_create_base "$@")
+  [ -n "${base}" ] || base=$(retry_gh repo view --json defaultBranchRef --jq .defaultBranchRef.name) || return 1
+  [ -n "${base}" ] && echo "${base}"
+}
+
+# _open_pr_for HEAD BASE: prints "<number> <url>" of the open pull request from HEAD into BASE. Fails when none
+# matches, so a pull request of the same head into ANOTHER base is never taken for the one the failed create
+# would have made.
 _open_pr_for() {
-  local found base_args=()
-  [ -z "${2:-}" ] || base_args=(--base "$2")
-  found=$(retry_gh pr list --head "$1" ${base_args[@]+"${base_args[@]}"} --state open --json number,url \
+  local found
+  found=$(retry_gh pr list --head "$1" --base "$2" --state open --json number,url \
     --jq '.[0] // empty | "\(.number) \(.url)"') || return 1
   [ -n "${found}" ] && echo "${found}"
 }
@@ -123,7 +132,8 @@ _open_pr_for() {
 #   `gh pr create --head HEAD ...` through retry_gh, safe to repeat: when an earlier attempt created the pull
 #   request but its 502 reply was lost, the repeat fails with "a pull request for branch ... already exists",
 #   which is not transient. That failure is read as success only for the open pull request from HEAD into the
-#   requested --base (any base when none was given); a pull request of the same head into another base does not
+#   requested --base (the repository default branch, resolved through `gh repo view`, when none was given; unresolved
+#   means no recovery); a pull request of the same head into another base does not
 #   count. Its URL is printed on stdout and the exit status is 0, so a caller's `pr merge --auto` or green job is not lost. Any other failure keeps
 #   its stderr and exit status. Same streams as `gh pr create` otherwise (the URL on stdout).
 #   `gh pr create` applies --label and --milestone as follow-up calls after the pull request exists, so an attempt
@@ -133,10 +143,10 @@ _open_pr_for() {
 retry_gh_pr_create() {
   local head="$1" out url number found base rc=0 err_file recovered=0 edit_args=()
   shift
-  base=$(_pr_create_base "$@")
   err_file=$(mktemp)
   out=$(retry_gh pr create --head "${head}" "$@" 2>"${err_file}") || rc=$?
-  if [ "${rc}" -ne 0 ] && grep -q 'already exists' "${err_file}" && found=$(_open_pr_for "${head}" "${base}"); then
+  if [ "${rc}" -ne 0 ] && grep -q 'already exists' "${err_file}" \
+    && base=$(_pr_recovery_base "$@") && found=$(_open_pr_for "${head}" "${base}"); then
     number="${found%% *}" url="${found#* }"
     echo "retry_gh_pr_create: pull request #${number} for '${head}' already exists (created earlier or by this call's lost attempt); using it" >&2
     out="${url}" rc=0 recovered=1
