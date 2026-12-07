@@ -58,12 +58,10 @@ async def audited_maintenance(
     *,
     settle: Callable[[], Awaitable[object]] | None = None,
 ) -> _T:
-    """Commit the ``attempted`` entry for *operation* on *secret_id*, run it, then record how it ended.
+    """Commit the ``attempted`` entry, run *operation*, ``settle`` it (the commit), then record how it ended.
 
-    ``settle`` makes the work durable (the commit) and runs before the outcome: a ``SUCCESS`` row never claims work
-    that can still roll back, and a settle that fails is recorded as ``FAILED``.
-
-    Raises :class:`MaintenanceAuditError` without running *run* when the attempt cannot be written.
+    A ``SUCCESS`` row never claims work that can still roll back; a failed settle is ``FAILED``. Raises
+    :class:`MaintenanceAuditError` without running *run* when the attempt cannot be written.
     """
     attempt = await record_control_attempt(
         AuditAction.SECRET_ACCESS.value,

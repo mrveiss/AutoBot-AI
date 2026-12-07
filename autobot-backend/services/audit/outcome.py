@@ -118,7 +118,7 @@ async def record_audit_outcome(
             event.action,
             event.resource_id,
             outcome,
-            (event.metadata or {}).get("details", {}).get("approval_id"),  # the approval an operator traces it to
+            ((event.metadata or {}).get("details") or {}).get("approval_id"),  # the approval an operator traces it to
         )
     return written
 

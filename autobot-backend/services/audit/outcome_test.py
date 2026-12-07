@@ -216,3 +216,17 @@ async def test_an_unwritable_outcome_is_logged_not_raised(caplog) -> None:
         assert await record_control_outcome(attempt, FAILED, "ValueError") is False
     assert OUTCOME_MISSING_MARKER in caplog.text
     assert audit.events[-1].metadata["failure"] == "ValueError"
+
+
+async def test_an_unwritable_outcome_with_null_details_is_still_logged_not_raised(caplog) -> None:
+    from services.audit.outcome import FAILED, OUTCOME_MISSING_MARKER, record_control_attempt, record_control_outcome
+    from tests.helpers.audit_double import AuditDouble
+
+    audit = AuditDouble()
+    with audit.patch():
+        attempt = await record_control_attempt("session.owner_assign", user_id="alice")
+    attempt.metadata = {**(attempt.metadata or {}), "details": None}  # a stored attempt with null details
+    audit.written = False
+    with audit.patch(), caplog.at_level("ERROR"):
+        assert await record_control_outcome(attempt, FAILED, "ValueError") is False
+    assert OUTCOME_MISSING_MARKER in caplog.text and "approval_id=None" in caplog.text

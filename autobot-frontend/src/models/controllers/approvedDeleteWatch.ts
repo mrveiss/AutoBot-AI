@@ -9,11 +9,11 @@
  * nothing else: `done` runs `onDone` (the rows really are gone), `refused` / `failed` run `onNotDone` (the rows
  * still exist, so the list is re-read). `approval_approved` never completes a watch -- it is published BEFORE the
  * action runs and says nothing about whether it finished -- but it re-arms the watch's deadline, so an approval at
- * the edge of the TTL still waits a full TTL for the action to complete. A rejected, withdrawn or expired approval drops the watch
- * without touching the list. A watch also expires after `WATCH_TTL_MS`, so no entry outlives a page that never
- * receives the event (navigation, a missed WebSocket). The completion event is not replayed on a reconnect
- * (`PersistStrategy.NONE`), so expiry runs `onNotDone` ONCE -- a single bounded re-read, never a retry loop -- before
- * the watch is forgotten.
+ * the edge of the TTL still waits a full TTL for the action to complete. A rejected, withdrawn or expired approval
+ * drops the watch without touching the list. A watch also expires after `WATCH_TTL_MS`, so no entry outlives a
+ * page that never receives the event (navigation, a missed WebSocket). The completion event is not replayed on a
+ * reconnect (`PersistStrategy.NONE`), so expiry runs `onNotDone` ONCE -- a single bounded re-read, never a retry
+ * loop -- before the watch is forgotten.
  */
 import liveEventService, { type LiveEvent } from '@/services/LiveEventService'
 
