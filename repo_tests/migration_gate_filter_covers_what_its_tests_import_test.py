@@ -226,6 +226,17 @@ def test_a_pull_request_is_filtered_and_main_merge_group_and_schedule_are_not() 
     assert "if" not in job, "a scheduled run has no diff: it must run the matrix unconditionally"
 
 
+def test_the_pure_group_runs_on_every_non_pr_event_and_on_a_pr_only_when_its_key_matched() -> None:
+    """#22820: a push or merge group has no PR-sized diff, so both groups run; the gate reads the pure output."""
+    ci = yaml.safe_load((repo_root() / _CI).read_text(encoding="utf-8"))
+    expr = " ".join(str(ci["jobs"]["changes"]["outputs"]["run_migrations_pure"]).split())
+    assert "steps.pr.outputs.is-pr != 'true'" in expr
+    assert "steps.gp.outputs.self == 'true'" in expr
+    assert "steps.gp.outputs.migrations_pure != 'false'" in expr
+    pure = str(ci["jobs"]["run-migration-gate"]["with"]["pure"])
+    assert "needs.changes.outputs.run_migrations_pure" in pure, "the gate no longer reads the pure group's output"
+
+
 def test_every_module_the_migration_tests_import_is_covered_by_the_filter() -> None:
     covered, uncovered, _ = _covered_modules()
     assert not uncovered, (
