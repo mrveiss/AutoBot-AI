@@ -38,6 +38,7 @@
 import { getEnvPositiveInt } from '@autobot/ui';
 import {
   CATEGORY_DEFAULTS,
+  MATCH_RESULTS,
   PERMISSION_ACTIONS,
   PERMISSION_MODES,
   SSOT_PORT_DEFAULTS,
@@ -218,10 +219,8 @@ export interface PermissionConfig {
   adminOnlyModes: PermissionMode[];
 }
 
-/**
- * Match result from permission checker.
- */
-export type MatchResult = 'allow' | 'ask' | 'deny' | 'default';
+/** Match result from permission checker; `MATCH_RESULTS` is generated from the backend MatchResult enum (#22750). */
+export type MatchResult = (typeof MATCH_RESULTS)[number];
 
 /**
  * Complete AutoBot configuration.
