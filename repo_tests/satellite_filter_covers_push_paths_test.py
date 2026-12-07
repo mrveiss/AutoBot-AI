@@ -20,9 +20,9 @@ from typing import Any, Dict, List, Set, Tuple
 
 from repo_tests._pr_dispatch import FILTERS, WORKFLOWS, load, triggers
 
-#: Compared keys on the tree when this guard was written (#22841). It may only grow: a lower count means the sweep
+#: Compared keys on the tree today (17 when this guard was written, #22841; 18 with mcp-dxt-pack, #22747). It may only grow: a lower count means the sweep
 #: stopped reading workflows, and an empty comparison would pass for any filter.
-MIN_COMPARED_KEYS = 17
+MIN_COMPARED_KEYS = 18
 
 
 def _norm(glob: Any) -> str:
