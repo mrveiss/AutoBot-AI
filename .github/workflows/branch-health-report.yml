@@ -33,14 +33,15 @@ concurrency:
 jobs:
   generate-report:
     runs-on: ubuntu-latest
+    # Normal runs take 0-4 min; this caps a GitHub outage where every gh call retries (#22828).
+    timeout-minutes: 30
     permissions:
       contents: read
       issues: write
       # branch_landing_evidence asks whether a merged PR had this branch as its head.
       pull-requests: read
     env:
-      # No timeout-minutes (default 360): a per-branch gh loop at 5 attempts (up to 50 s of backoff per call) would
-      # pass it in an outage; 3 attempts waits 15 s per call (#22828).
+      # 3 attempts keep the per-call wait at 15 s of backoff during a GitHub outage; timeout-minutes above caps the job (#22828).
       GH_RETRY_ATTEMPTS: "3"
 
     steps:
