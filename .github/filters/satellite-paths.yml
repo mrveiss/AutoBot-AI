@@ -24,6 +24,7 @@ actionlint:
   - 'repo_tests/pr_workflows_are_dispatch_only_test.py'
   - 'repo_tests/pr_event_fields_are_gone_test.py'
   - 'repo_tests/pr_dispatch_contract_test.py'
+  - 'repo_tests/satellite_filter_covers_push_paths_test.py'  # #22841
   - 'repo_tests/comment_line_number_citations_test.py'  # #20825
   - 'repo_tests/python_version_declaration_drift_test.py'  # #20825
   - 'repo_tests/workflow_rc_capture_test.py'  # #20825
@@ -176,6 +177,18 @@ frontend-codegen-drift:
   - 'autobot-backend/services/workflow_automation/models.py'
   - 'autobot-frontend/src/types/_generated/**'
   - 'autobot-infrastructure/shared/scripts/gen_frontend_types.py'
+  # #22841: the constant mirrors, as in the workflow's own push.paths (#22750)
+  - 'autobot-infrastructure/shared/scripts/gen_frontend_constants.py'
+  - 'autobot-slm-frontend/src/types/_generated/**'
+  - 'libs/autobot-ui/src/utils/sshPort.ts'
+  - 'autobot_shared/ssot_config.py'
+  - 'autobot_shared/category_defaults.py'
+  - 'autobot_shared/tool_catalogue.py'
+  - 'autobot_shared/ssot_ssh.py'
+  - 'autobot_shared/ssot_tls.py'
+  - 'autobot-backend/api/schemas_users_dashboard_layouts.py'
+  - 'autobot-backend/llc/models/budget.py'
+  - 'autobot-backend/services/permission_matcher.py'
   - '.github/workflows/frontend-codegen-drift.yml'
   - 'requirements-ci/framework.txt'
   - 'constraints/shared.txt'
@@ -261,6 +274,15 @@ llm-optimization-real-torch:
   - '.github/workflows/llm-optimization-real-torch.yml'
 marker-tests:
   - '.github/workflows/marker-tests.yml'
+  - '.github/actions/setup-python-suite/ci-config.yaml'  # #22841
+mcp-dxt-pack:
+  - 'autobot-infrastructure/shared/mcp/tools/context7/package.json'  # #22747
+  - 'autobot-infrastructure/shared/mcp/tools/context7/bun.lock'
+  - 'autobot-infrastructure/shared/mcp/tools/context7/tsconfig.json'
+  - 'autobot-infrastructure/shared/mcp/tools/context7/scripts/pack-dxt.sh'
+  - 'autobot-infrastructure/shared/mcp/tools/context7/dxt/**'
+  - 'autobot-infrastructure/shared/mcp/tools/context7/src/**'
+  - '.github/workflows/mcp-dxt-pack.yml'
 phase_validation:
   - 'autobot-backend/**/*.py'
   - 'autobot-slm-backend/**/*.py'
