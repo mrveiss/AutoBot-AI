@@ -29,12 +29,11 @@ from autobot_shared.time_utils import now_utc
 from autobot_shared.user_management.models.audit import AuditResourceType, IdentityAuditAction
 from autobot_shared.user_management.models.role import UserRole
 from autobot_shared.user_management.models.user import UserCore
-from autobot_shared.user_management.schemas.user import RESERVED_USERNAMES
+from autobot_shared.user_management.schemas.user import refuse_reserved_username
 from autobot_shared.user_management.user_service_access import UserAccessMixin
 from autobot_shared.user_management.user_service_conflict import insert_user_or_raise_duplicate
 from autobot_shared.user_management.user_service_errors import (
     DuplicateUserError,
-    ReservedUsernameError,
     UserNotFoundError,
 )
 from autobot_shared.user_management.user_service_lifecycle import UserLifecycleMixin
@@ -42,12 +41,6 @@ from autobot_shared.user_management.user_service_lifecycle import UserLifecycleM
 logger = get_logger(__name__)
 
 UserLookup = Callable[[str], Awaitable[UserCore | None]]
-
-
-def refuse_reserved_username(username: str) -> None:
-    """Refuse a reserved name for every writer, SCIM included (#22420); the pattern is not applied here."""
-    if username.lower() in RESERVED_USERNAMES:
-        raise ReservedUsernameError(f"Username '{username.lower()}' is reserved")
 
 
 def refuse_reserved_rename(username: str | None, current: str) -> None:

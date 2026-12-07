@@ -17,7 +17,7 @@ import secrets
 import uuid
 from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.ssot_constants import TTL_10_MINUTES
@@ -639,9 +639,9 @@ class SSOService(BaseService):
         return result.scalar_one_or_none()
 
     async def _find_user_by_email(self, email: str) -> User | None:
-        """Find user by email address."""
-        result = await self.session.execute(select(User).where(User.email == email))
-        return result.scalar_one_or_none()
+        """Find user by email address, ignoring case so a case variant links to the account instead of cloning it."""
+        result = await self.session.execute(select(User).where(func.lower(User.email) == email.lower()).limit(1))
+        return result.scalars().first()
 
     async def _create_sso_user(self, provider: SSOProvider, user_data: dict[str, Any]) -> User:
         """Create new user from SSO authentication."""
@@ -653,12 +653,12 @@ class SSOService(BaseService):
             avatar_url=user_data.get("avatar_url"),
             org_id=provider.org_id,
             is_active=True,
-            is_verified=True,
+            is_verified=account_policy.asserted_email_verified(user_data),  # the IdP's claim, not a given
             password_hash=None,
         )
         self.session.add(user)
         await self.session.flush()
-        logger.info("Created SSO user: %s", user.email)
+        logger.info("Created SSO user: %s", user.id)
         return user
 
     async def _create_sso_link(

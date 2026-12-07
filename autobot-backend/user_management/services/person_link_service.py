@@ -21,7 +21,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from autobot_shared.http_egress_guard import assert_egress_policy
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.node_proxy import internal_api_key
-from autobot_shared.user_management.user_service_errors import DuplicateUserError
+from autobot_shared.user_management.schemas.user import refuse_reserved_username
+from autobot_shared.user_management.user_service_errors import DuplicateUserError, ReservedUsernameError
 from user_management.models import User
 from user_management.models.person_link import PersonLink
 from user_management.services.base_service import TenantContext
@@ -37,6 +38,7 @@ LINK_FAILED = "failed"  # the SLM could not be read; the admin is NOT linked and
 LINK_KEY_MISSING = "internal_key_missing"  # no internal API key configured; nothing was sent
 LINK_REFUSED = "slm_refused_internal_key"  # the SLM answered 403: its key differs from ours
 LINK_NO_HASH = "slm_admin_has_no_password_hash"  # the SLM's admin has no hash; left unlinked, seeding follows
+LINK_RESERVED_USERNAME = "slm_admin_username_reserved"  # the SLM admin's name is reserved; left unlinked (#22420)
 
 last_link_status: str | None = None  # read by callers and the admin UI; None until startup ran
 
@@ -113,6 +115,15 @@ async def _main_store_may_hold_them(session: AsyncSession, person: SlmPerson) ->
     return (await session.execute(query.limit(1))).first() is not None
 
 
+def _reserved_username_reason(person: SlmPerson) -> str | None:
+    """Why the main app refuses this admin's username, or None: the writer's own reserved-name rule (#22420)."""
+    try:
+        refuse_reserved_username(person.username)
+    except ReservedUsernameError as exc:
+        return str(exc)
+    return None
+
+
 async def _create_linked_admin(session: AsyncSession, person: SlmPerson) -> User:
     """Create the main-app user with the SLM's hash, so this person keeps their password."""
     role_id = await find_admin_role_id(session)  # the seeded system role, found once in seed.py
@@ -148,6 +159,10 @@ async def link_first_slm_admin(session: AsyncSession, person: SlmPerson | None) 
             person.username,
         )
         return LINK_NO_HASH
+    reserved = _reserved_username_reason(person)
+    if reserved:  # create_user would refuse it; say why here rather than fail the whole startup link
+        logger.error("Person link: SLM admin cannot be linked, so seeding keeps a usable admin: %s", reserved)
+        return LINK_RESERVED_USERNAME
     user = await _create_linked_admin(session, person)
     logger.info("Person link: SLM admin %s linked to main-app user %s", person.username, user.id)
     return LINK_OK

@@ -24,7 +24,7 @@ had never issued a token; no working login is taken away.
 from typing import Any
 
 from autobot_shared.user_management.login_eligibility import login_refusal
-from autobot_shared.user_management.user_service import refuse_reserved_username
+from autobot_shared.user_management.schemas.user import refuse_reserved_username
 from autobot_shared.user_management.user_service_errors import ReservedUsernameError
 
 #: Provider ``config`` key that opts in to linking an existing account by verified email.

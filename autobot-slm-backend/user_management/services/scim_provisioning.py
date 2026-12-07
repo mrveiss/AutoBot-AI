@@ -5,13 +5,13 @@
 """SCIM user provisioning: create the user an IdP push describes, refusals as SCIM errors (#22420)."""
 
 import logging
-from typing import Any
 
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.user_management.revocation_outcome import RevocationIncompleteError, commit_reporting_revocation
 from autobot_shared.user_management.user_service_errors import DuplicateUserError, ReservedUsernameError
+from user_management.models import User
 from user_management.services.base_service import TenantContext
 from user_management.services.user_service import UserService
 
@@ -20,7 +20,9 @@ logger = logging.getLogger(__name__)
 SCIM_ERROR_SCHEMA = "urn:ietf:params:scim:api:messages:2.0:Error"
 
 
-def scim_error(detail: str, scim_type: str | None = "invalidValue", status_code: int = 400) -> dict:
+def scim_error(
+    detail: str, scim_type: str | None = "invalidValue", status_code: int = status.HTTP_400_BAD_REQUEST
+) -> dict:
     """A SCIM error body; ``scimType`` is left out for a server error, which RFC 7644 gives none."""
     error = {"schemas": [SCIM_ERROR_SCHEMA], "detail": detail, "status": str(status_code)}
     return {**error, "scimType": scim_type} if scim_type else error
@@ -34,7 +36,7 @@ async def commit_new_user(db: AsyncSession) -> None:
         logger.warning("Marker not recorded for a user created inactive; it has no sessions yet (#20443)")
 
 
-async def provision_user(db: AsyncSession, fields: dict) -> Any:
+async def provision_user(db: AsyncSession, fields: dict) -> User:
     """Create the user a SCIM push describes; refusals become SCIM errors (#22420)."""
     user_svc = UserService(db, TenantContext(is_platform_admin=True))
     try:
@@ -47,7 +49,10 @@ async def provision_user(db: AsyncSession, fields: dict) -> Any:
             await user_svc.deactivate_user(user.id)
         await commit_new_user(db)
     except ReservedUsernameError as exc:
-        raise HTTPException(status_code=400, detail=scim_error(str(exc), "invalidValue", 400)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=scim_error(str(exc), "invalidValue", status.HTTP_400_BAD_REQUEST),
+        ) from exc
     except DuplicateUserError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
