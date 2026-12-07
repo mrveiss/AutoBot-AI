@@ -32,13 +32,14 @@ UNREAD = {
     "llm_ollama_host": "read only by the SLM config loader that stores it",
     "llm_ollama_port": "read only by the SLM config loader that stores it",
     "llm_providers": "stored and listed by the SLM config loader; no inference path reads the row (#22809)",
-    "quantization_type": "declared in the defaults only; hf_quantizer keeps its own attribute, nothing reads misc (#22809)",
+    "quantization_type": "declared in the defaults only; hf_quantizer keeps its own attribute, "
+    "nothing reads misc (#22809)",
 }
 #: setting -> a precise caveat on a reader that exists but does not yet cover every consumer.
 READ_WITH_CAVEAT = {
     "llm_keep_alive": "read by the llm role (OLLAMA_KEEP_ALIVE) only: the backend request path "
     "(chat_keep_alive_field, AUTOBOT_LLM_KEEP_ALIVE) is inert until the apply flow renders that variable into the "
-    "backend env (#22809 follow-up)",
+    "backend env (#22833)",
 }
 
 
@@ -86,3 +87,11 @@ def test_every_llm_setting_has_a_reader():
     sources = _sources()
     unread = {n for n in _declared() if not any(_is_read(n, rel, text) for rel, text in sources.items())}
     assert unread == set(UNREAD), f"unread settings differ from the frozen list: {sorted(unread ^ set(UNREAD))}"
+
+
+def test_caveated_settings_are_declared_read_and_not_unread():
+    declared, sources = _declared(), _sources()
+    for name in READ_WITH_CAVEAT:
+        assert name in declared, f"{name} carries a caveat but is not a declared setting"
+        assert any(_is_read(name, rel, text) for rel, text in sources.items()), f"{name} has no reader"
+        assert name not in UNREAD, f"{name} cannot be both read (with a caveat) and unread"

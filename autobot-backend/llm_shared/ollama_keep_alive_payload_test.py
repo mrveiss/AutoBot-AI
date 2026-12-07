@@ -11,6 +11,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from autobot_shared import chat_model_context as ctx
+from autobot_shared import ssot_config
 from llm_shared import ollama_helpers
 from llm_shared.models import LLMRequest
 from llm_shared.providers.ollama import _apply_chat_fields
@@ -24,6 +25,11 @@ def _chat_model(monkeypatch):
     monkeypatch.setattr(ollama_helpers, "chat_context_options", lambda model: {})
 
 
+def _set_keep_alive(monkeypatch, value) -> None:
+    """The SSOT field is the one source ``chat_keep_alive_field`` reads (#22809)."""
+    monkeypatch.setattr(ssot_config.config.llm, "llm_keep_alive", value)
+
+
 def _chat_fields() -> dict:
     data = {"options": {}}
     request = LLMRequest(messages=[{"role": "user", "content": "hi"}], model_name="m")
@@ -32,12 +38,12 @@ def _chat_fields() -> dict:
 
 
 def test_apply_chat_fields_sends_keep_alive_when_set(monkeypatch):
-    monkeypatch.setenv(ctx.CHAT_KEEP_ALIVE_ENV, _KEEP_ALIVE)
+    _set_keep_alive(monkeypatch, _KEEP_ALIVE)
     assert _chat_fields()["keep_alive"] == _KEEP_ALIVE
 
 
 def test_apply_chat_fields_omits_keep_alive_when_unset(monkeypatch):
-    monkeypatch.delenv(ctx.CHAT_KEEP_ALIVE_ENV, raising=False)
+    _set_keep_alive(monkeypatch, None)
     assert "keep_alive" not in _chat_fields()
 
 
@@ -68,11 +74,11 @@ async def _generate_payload(monkeypatch) -> dict:
 
 @pytest.mark.asyncio
 async def test_generate_payload_has_keep_alive_when_set(monkeypatch):
-    monkeypatch.setenv(ctx.CHAT_KEEP_ALIVE_ENV, _KEEP_ALIVE)
+    _set_keep_alive(monkeypatch, _KEEP_ALIVE)
     assert (await _generate_payload(monkeypatch))["keep_alive"] == _KEEP_ALIVE
 
 
 @pytest.mark.asyncio
 async def test_generate_payload_omits_keep_alive_when_unset(monkeypatch):
-    monkeypatch.delenv(ctx.CHAT_KEEP_ALIVE_ENV, raising=False)
+    _set_keep_alive(monkeypatch, None)
     assert "keep_alive" not in await _generate_payload(monkeypatch)
