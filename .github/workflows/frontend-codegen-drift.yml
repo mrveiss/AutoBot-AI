@@ -43,6 +43,7 @@ on:
       - 'autobot_shared/category_defaults.py'
       - 'autobot_shared/tool_catalogue.py'
       - 'autobot_shared/ssot_ssh.py'
+      - 'autobot_shared/ssot_tls.py'
       - 'autobot-backend/api/schemas_users_dashboard_layouts.py'
       - 'requirements-ci/framework.txt'
       - 'constraints/shared.txt'  # #21471: CI-plane versions live here
