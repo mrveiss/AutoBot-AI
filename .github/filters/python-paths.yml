@@ -441,6 +441,8 @@ python:
   - '.github/workflows/auto-fix-generated-types.yml'
   # #20564: `dependabot_close_stale_only_test.py` reads this workflow by concrete literal.
   - '.github/workflows/dependabot-close-stale.yml'
+  # #22892: `context7_lock_refresh_workflow_test.py` reads the manual lock-refresh workflow by concrete literal.
+  - '.github/workflows/context7-lock-refresh.yml'
   # #18500: the autofix steps moved into a composite action with a dispatch-only
   # caller; the guards above (and autofix_types_dispatch_18500_test.py) read both.
   - '.github/actions/generated-types-autofix/action.yml'
