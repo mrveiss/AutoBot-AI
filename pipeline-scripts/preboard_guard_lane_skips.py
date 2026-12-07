@@ -138,6 +138,14 @@ _BY_DESIGN = (
         "needs the Postgres 16 binaries and a non-root user",
         why="suite and lane both skip it; the only run that executes it is slm-postgres-copy.yml",
     ),
+    # Every autobot-backend/tests/migrations test needs a disposable Postgres (``fresh_db_url``). Neither the lane nor
+    # the suite provides one; the migration gate (_gate-migration.yml) sets the URL and runs them, none skipped.
+    _by_design(
+        "autobot-backend/tests/migrations/test_secrets_maintenance_admin_17850.py",
+        "AUTOBOT_MIGRATION_TEST_ADMIN_URL not set",
+        "fresh_db_url",
+        why="suite and lane have no Postgres server; the migration gate runs it against one, none skipped",
+    ),
     _by_design(
         "repo_tests/deployment_script_imports_resolve_test.py",
         "got empty parameter set for (entry, issue)",
@@ -209,7 +217,7 @@ _BY_DESIGN = (
     ),
 )
 
-#: The lane's reviewed skips, grouped by class above. 1 + 5 + 17 entries (23).
+#: The lane's reviewed skips, grouped by class above.
 SKIP_ALLOWLIST: tuple[AllowedSkip, ...] = (*_COVERED, *_SILENT_GUARDS, *_BY_DESIGN)
 
 

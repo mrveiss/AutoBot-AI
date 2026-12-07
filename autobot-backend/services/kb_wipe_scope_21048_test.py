@@ -18,6 +18,7 @@ from services import kb_wipe_action as action
 from services import kb_wipe_chroma as chroma_mod
 from services import kb_wipe_redis as redis_mod
 from services.approval_execution import set_verified_decider, verified_decider
+from services.audit import outcome as outcome_mod
 from services.kb_wipe_action_21048_test import (  # noqa: F401  (kb_index is an autouse fixture)
     KEPT,
     PLAN,
@@ -288,22 +289,26 @@ def _fail_the_failure_entry(world, how):
     world.audit.side_effect = audit
 
 
-@pytest.mark.parametrize(("how", "reason"), [("not_written", "returned False"), ("raises", "RuntimeError")])
+@pytest.mark.parametrize(("how", "reason"), [("not_written", None), ("raises", "raised RuntimeError")])
 @pytest.mark.asyncio
-async def test_a_lost_failure_entry_is_logged_with_the_approval_id_and_never_replaces_the_original_error(
+async def test_a_lost_failure_entry_is_logged_under_the_missing_marker_and_never_replaces_the_original_error(
     world, caplog, how, reason
 ):
+    """The one outcome writer logs it: the marker, the attempt it links to and the control; the type, never the text."""
     world.redis.fail_unlink_on = "tag:"
     approval = _ready(await _planned(world))
     _fail_the_failure_entry(world, how)
 
-    with caplog.at_level("ERROR", logger=action.logger.name):
+    with caplog.at_level("ERROR", logger=outcome_mod.logger.name):
         with pytest.raises(ConnectionError, match="lost"):  # the wipe's own error, not the audit's
             await action.execute_kb_wipe_action(approval, _session())
 
-    errors = [r.getMessage() for r in caplog.records if r.name == action.logger.name and r.levelname == "ERROR"]
-    assert len(errors) == 1 and str(approval.id) in errors[0] and reason in errors[0]
-    assert "audit store down" not in errors[0]  # the type only, never the message or any content
+    errors = [r.getMessage() for r in caplog.records if r.name == outcome_mod.logger.name and r.levelname == "ERROR"]
+    missing = [m for m in errors if m.startswith(outcome_mod.OUTCOME_MISSING_MARKER)]
+    assert len(missing) == 1 and "control=knowledge.wipe" in missing[0] and "outcome=failed" in missing[0]
+    assert "attempt_id=" in missing[0]
+    assert reason is None or any(reason in m for m in errors)
+    assert not any("audit store down" in m for m in errors)  # the type only, never the message or any content
 
 
 @pytest.mark.asyncio
