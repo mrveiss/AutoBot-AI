@@ -270,19 +270,25 @@ def test_the_shims_are_gone():
 # ── G5: the trigger ──────────────────────────────────────────────────────────
 
 
-def test_ci_is_dispatched_with_required_pins_and_keeps_merge_group():
+def test_ci_is_dispatched_with_its_pins_and_keeps_merge_group():
     """ci.yml publishes nine required contexts, so its triggers are its own.
 
     No `pull_request` trigger (#20825): the PR coordinator dispatches it for a `land-next` pull request.
     `merge_group` stays (#14054); `paths:` would deadlock a PR that misses the filter (#13388), and a
-    dispatch has none. The three pins are required, so a hand dispatch cannot omit the pull request.
+    dispatch has none. `head_sha` and `base_sha` are required, so a hand dispatch cannot omit its pins;
+    `pr_number` is optional only for a stack run on a `stack/*` ref (#22843), which `pr-context` enforces.
     """
     on = _on(_load(CI))
     assert "merge_group" in on, "no merge_group trigger: no context can report inside a queue (#14054)"
     assert "pull_request" not in on and "pull_request_target" not in on
     inputs = (on.get("workflow_dispatch") or {}).get("inputs") or {}
     assert sorted(inputs) == ["base_sha", "head_sha", "pr_number"]
-    assert all(spec.get("required") is True for spec in inputs.values())
+    # #22843: the pins stay required, except `pr_number` (a stack run has no pull request number).
+    assert {name: spec.get("required") is True for name, spec in inputs.items()} == {
+        "base_sha": True,
+        "head_sha": True,
+        "pr_number": False,
+    }
 
 
 @pytest.mark.parametrize("fname", sorted(set(GOVERNANCE.values())))

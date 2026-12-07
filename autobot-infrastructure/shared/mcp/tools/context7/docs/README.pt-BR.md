@@ -608,7 +608,7 @@ Se preferir executar o servidor MCP em um contêiner Docker:
 <details>
 <summary><b>Instalar Usando a Extensão Desktop</b></summary>
 
-Instale o arquivo [context7.dxt](dxt/context7.dxt) na pasta dxt e adicione-o ao seu cliente. Para mais informações, confira a [documentação de desktop extensions](https://github.com/anthropics/dxt#desktop-extensions-dxt).
+Gere o pacote com `bun run pack-dxt` (veja o [README em inglês](../README.md)), instale o arquivo `dxt/context7.dxt` que ele grava e adicione-o ao seu cliente. Para mais informações, confira a [documentação de desktop extensions](https://github.com/anthropics/dxt#desktop-extensions-dxt).
 
 </details>
 

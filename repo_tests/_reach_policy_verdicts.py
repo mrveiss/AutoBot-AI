@@ -87,10 +87,15 @@ _A_TO_M: dict[str, tuple[str, str, str]] = {
         "SUBSET_DRIFTS",
         "One test directory's Python, against all tracked Python; the rest of the suite grows at its own rate.",
     ),
+    "migration-gate-module-import-sweep": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "One production directory's Python, against all tracked Python; the rest of the tree grows at its own rate.",
+    ),
     "container-hardening-inline": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
-        "Non-test source is a subset of tracked .py under two roots; the test-file share drifts.",
+        "Non-test source is a subset of tracked .py under seven roots; the test-file share drifts.",
     ),
     "credential-field-name-only-callers": (
         ABSOLUTE,

@@ -620,7 +620,7 @@ command = "npx"
 <details>
 <summary><b>使用桌面扩展安装</b></summary>
 
-安装 dxt 文件夹下的 [context7.dxt](dxt/context7.dxt) 文件并将其添加到你的客户端。更多信息请查看[桌面扩展文档](https://github.com/anthropics/dxt#desktop-extensions-dxt)。
+先运行 `bun run pack-dxt` 构建软件包（参见[英文 README](../README.md)），然后安装它在 dxt 文件夹下生成的 `dxt/context7.dxt` 文件并将其添加到你的客户端。更多信息请查看[桌面扩展文档](https://github.com/anthropics/dxt#desktop-extensions-dxt)。
 
 </details>
 

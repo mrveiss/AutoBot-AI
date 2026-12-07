@@ -23,6 +23,13 @@ export const SSOT_PORT_DEFAULTS = {
   ollama: 11434,
 } as const
 
+/** Generated from `autobot_shared/ssot_tls.py::TLSConfig` defaults */
+export const SSOT_TLS_PORT_DEFAULTS = {
+  redis_tls_port: 6380,
+  backend_tls_port: 8443,
+  frontend_tls_port: 443,
+} as const
+
 /** Generated from `autobot_shared/tool_catalogue.py::ApprovalCategory`, in declaration order. */
 export const APPROVAL_CATEGORIES = [
   'pushing commits',
