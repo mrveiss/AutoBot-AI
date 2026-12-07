@@ -77,10 +77,6 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/components/manpage/ManPageManager.vue": 1213,  # #18849: 1214 -> 1213
     "autobot-frontend/src/components/security/SecretsManager.vue": 2750,
     "autobot-frontend/src/components/security/ThreatIntelligenceDashboard.vue": 776,
-    "autobot-frontend/src/components/terminal/AdvancedStepConfirmationModal.vue": 615,  # #18849: 616 -> 615
-    "autobot-frontend/src/components/terminal/BaseXTerminal.vue": 825,
-    "autobot-frontend/src/components/terminal/TerminalModals.vue": 742,  # #18849: 743 -> 742
-    "autobot-frontend/src/components/terminal/TerminalWindow.vue": 1605,
     "autobot-frontend/src/components/ui/HostSelectionDialog.vue": 761,  # #18225: 924 -> 761
     "autobot-frontend/src/components/vision/GUIAutomationControls.vue": 708,
     "autobot-frontend/src/components/vision/MediaGallery.vue": 711,
@@ -117,7 +113,6 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/models/repositories/KnowledgeRepository.ts": 870,
     "autobot-frontend/src/router/index.ts": 1305,  # #20605 + #20631: 1385 -> 1305
     "autobot-frontend/src/services/GlobalWebSocketService.ts": 905,
-    "autobot-frontend/src/services/TerminalService.ts": 1137,
     "autobot-frontend/src/stores/useChatStore.ts": 1159,
     "autobot-frontend/src/stores/useKnowledgeStore.ts": 806,
     "autobot-frontend/src/utils/RumAgent.ts": 852,
