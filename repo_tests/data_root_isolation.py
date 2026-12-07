@@ -198,8 +198,16 @@ def _unpin_rebuilt_config() -> None:
             delattr(AutoBotConfig, "__init__")
 
 
+@pytest.hookimpl(tryfirst=True)
 def pytest_configure(config) -> None:
-    """Point the data root of collection-time, session-scoped and child-process writers at a session tmp dir."""
+    """Point the data root of collection-time, session-scoped and child-process writers at a session tmp dir.
+
+    ``tryfirst``: ``autobot-backend/conftest.py::pytest_configure`` real-loads every ``services/*.py`` module, and
+    ``services/causal_inference_engine.py`` imports ``context_aware_decision``, whose ``__init__`` builds a
+    ``MemoryManager()`` at import. Hooks run last-registered first, so without this that manager resolved
+    ``runtime_data_dir`` while ``REDIRECT`` was still ``None`` and held the cwd-relative ``data/unified_memory.db``
+    for the whole session (#22259).
+    """
     from autobot_shared import runtime_data_paths
 
     root = Path(tempfile.mkdtemp(prefix="autobot-session-data-"))
