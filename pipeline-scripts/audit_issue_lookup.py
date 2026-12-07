@@ -14,8 +14,14 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import sys
 from pathlib import Path
 from typing import Optional
+
+# Stdlib-only retry for every ``gh`` call (#22830); a bare ``python3 pipeline-scripts/...`` has no PYTHONPATH.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts" / "lib"))
+
+from gh_retry import run_gh  # noqa: E402
 
 
 class TrackerLookupError(RuntimeError):
@@ -29,7 +35,7 @@ class TrackerLookupError(RuntimeError):
 #: ``gh issue list --limit`` for closed issues. A result of exactly this size may be truncated, so it fails.
 CLOSED_ISSUE_LIMIT = 10000
 _CLOSED_ISSUES_CMD = [
-    *("gh", "issue", "list", "--state", "closed", "--limit", str(CLOSED_ISSUE_LIMIT), "--json", "number"),
+    *("issue", "list", "--state", "closed", "--limit", str(CLOSED_ISSUE_LIMIT), "--json", "number"),
 ]
 #: ``--limit`` for each audit-issue listing (open and closed); a result of exactly this size fails.
 OPEN_AUDIT_ISSUE_LIMIT = 1000
@@ -39,7 +45,7 @@ _AUDIT_QUERY = '"discovery(unwired-tracker)" in:title'
 
 def _audit_cmd(state: str, fields: str) -> list[str]:
     return [
-        *("gh", "issue", "list", "--state", state, "--search", _AUDIT_QUERY),
+        *("issue", "list", "--state", state, "--search", _AUDIT_QUERY),
         *("--limit", str(OPEN_AUDIT_ISSUE_LIMIT), "--json", fields),
     ]
 
@@ -51,13 +57,49 @@ _CLOSED_AUDIT_CMD = _audit_cmd("closed", "number,title,body,stateReason,comments
 def _gh_json(cmd: list[str], timeout: int, what: str) -> list[dict]:
     """Run a ``gh ... --json`` listing; raise ``TrackerLookupError`` unless it yields a JSON list of objects."""
     try:
-        out = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=True).stdout
+        out = run_gh(cmd, timeout=timeout).stdout
         data = json.loads(out)
     except (subprocess.SubprocessError, FileNotFoundError, json.JSONDecodeError) as e:
         raise TrackerLookupError(f"{what} failed or was unreadable ({e!r})") from e
     if not isinstance(data, list) or not all(isinstance(i, dict) for i in data):
         raise TrackerLookupError(f"{what} was not a list of objects")
     return data
+
+
+#: A plain label listing (no search index, so no lag behind a create) of the issues this audit files.
+_OPEN_FILED_CMD = [
+    *("issue", "list", "--state", "open", "--label", "not-wired"),
+    *("--limit", str(OPEN_AUDIT_ISSUE_LIMIT), "--json", "number,title"),
+]
+
+
+def audit_issue_number_for(title: str) -> Optional[int]:
+    """Number of the OPEN audit issue titled exactly *title*, else None; ``TrackerLookupError`` if it cannot tell."""
+    data = _gh_json(_OPEN_FILED_CMD, 60, "open not-wired issue list")
+    if len(data) >= OPEN_AUDIT_ISSUE_LIMIT:
+        raise TrackerLookupError(f"open not-wired list hit its {OPEN_AUDIT_ISSUE_LIMIT}-issue limit; some unseen")
+    return next((item["number"] for item in data if item.get("title") == title), None)
+
+
+def create_issue_once(args: list[str], title: str) -> Optional[int]:
+    """``gh issue create *args*`` that a lost 502 reply cannot file twice (#22830); the new issue's number, else None.
+
+    Before each repeat the open issues are searched for *title*: found = the earlier attempt landed, stop with it;
+    the lookup failing = cannot tell, stop with the create's own failure (``CalledProcessError``).
+    """
+    found: list[int] = []
+
+    def landed() -> bool:
+        number = audit_issue_number_for(title)
+        if number is not None:
+            found.append(number)
+        return number is not None
+
+    result = run_gh(["issue", "create", *args], timeout=60, landed=landed)
+    if found:
+        return found[0]
+    m = re.search(r"/issues/(\d+)", result.stdout)
+    return int(m.group(1)) if m else None
 
 
 def fetch_closed_tracker_set() -> set[int]:

@@ -68,7 +68,8 @@ retry_transient() {
 
 # GH_TRANSIENT_ERE: the ONE definition of what a transient `gh` failure looks like (#22828): a server error or
 # rate limit (HTTP 5xx / 429), a timeout, or a network, DNS or TLS failure. `gh` exits 1 for every error, so the
-# class is read off its message. No other file may carry a copy of this pattern.
+# class is read off its message. No other file may carry a copy of this pattern;
+# scripts/lib/gh_retry.py (the Python `retry_gh`, #22830) READS it from here.
 GH_TRANSIENT_ERE='HTTP (5[0-9]{2}|429)|rate limit|timed? ?out|connection (reset|refused)|unexpected EOF|: EOF$'
 GH_TRANSIENT_ERE="${GH_TRANSIENT_ERE}|TLS handshake|tls: "
 GH_TRANSIENT_ERE="${GH_TRANSIENT_ERE}|Temporary failure|could not resolve|error connecting|no such host"

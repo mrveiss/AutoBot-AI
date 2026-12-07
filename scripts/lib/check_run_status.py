@@ -47,6 +47,8 @@ import time
 from datetime import datetime, timezone
 from typing import Iterable
 
+from gh_retry import run_gh
+
 #: A conclusion that does not block. `skipped` and `neutral` are here because
 #: several contexts are published by path-filtered shims that legitimately
 #: decline to run.
@@ -176,12 +178,7 @@ def all_pages(endpoint: str, key: str | None = None) -> list[dict]:
     list fits in one page and then dies, rather than degrading, the day it does
     not. ``--slurp`` makes the pages one array.
     """
-    raw = subprocess.run(
-        ["gh", "api", "--paginate", "--slurp", endpoint],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
+    raw = run_gh(["api", "--paginate", "--slurp", endpoint]).stdout
     pages = json.loads(raw)
     if key is None:
         return [item for page in pages for item in page]
@@ -239,12 +236,7 @@ def _short_read_retry_delay() -> float:
 
 def _read_check_runs_once(repository: str, sha: str) -> list[dict]:
     pages = json.loads(
-        subprocess.run(
-            ["gh", "api", "--paginate", "--slurp", check_runs_endpoint(repository, sha)],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
+        run_gh(["api", "--paginate", "--slurp", check_runs_endpoint(repository, sha)]).stdout
     )
     runs = [run for page in pages for run in page.get("check_runs", [])]
     totals = {page.get("total_count") for page in pages}
