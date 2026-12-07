@@ -3,6 +3,7 @@
 """#22844: find the docker/podman command inside sudo/env/exec/command wrappers. Fails CLOSED."""
 
 import os
+import re
 import shlex
 from typing import List, Optional, Tuple
 
@@ -28,6 +29,9 @@ _BOOL_FLAGS = {
     "command": frozenset({"-p", "-v", "-V"}),
 }
 _ASSIGN_WRAPPERS = frozenset({"sudo", "env"})
+_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_MAX_DEPTH = 32
+_KNOWN_HEADS = frozenset(_VALUE_FLAGS) | DOCKER_BINARIES
 
 
 def split_or_fallback(command: str) -> List[str]:
@@ -39,8 +43,8 @@ def split_or_fallback(command: str) -> List[str]:
 
 
 def normalise(token: str) -> str:
-    """Delete quote and backslash characters (shell removes them, so ``ns''enter`` is nsenter)."""
-    return token.replace("'", "").replace('"', "").replace("\\", "")
+    """Delete quote and backslash characters (``ns''enter`` is nsenter); ``\\_`` is env -S's separator."""
+    return token.replace("\\_", " ").replace("'", "").replace('"', "").replace("\\", "")
 
 
 def _wrapper_flag(base: str, tok: str, nxt: Optional[str]) -> Optional[Tuple[int, Optional[str]]]:
@@ -65,27 +69,29 @@ def _wrapper_flag(base: str, tok: str, nxt: Optional[str]) -> Optional[Tuple[int
     return (1, None)
 
 
-def _after_wrapper(toks: List[str]) -> Optional[List[str]]:
-    """Tokens a wrapper at ``toks[0]`` runs, or None if a flag is unknown / nothing follows."""
+def _after_wrapper(toks: List[str]) -> Tuple[Optional[List[str]], bool]:
+    """``(tokens the wrapper runs, came from env -S)``; tokens None if a flag is unknown / nothing follows."""
     base = os.path.basename(toks[0])
     j = 1
     while j < len(toks):
         tok = toks[j]
         if tok == "--":
-            return toks[j + 1 :] or None
-        if tok.startswith("-") and len(tok) > 1:
+            return (toks[j + 1 :] or None), False
+        if tok == "-" and base == "env":
+            j += 1  # bare ``-`` is env's --ignore-environment
+        elif tok.startswith("-") and len(tok) > 1:
             step = _wrapper_flag(base, tok, toks[j + 1] if j + 1 < len(toks) else None)
             if step is None:
-                return None
+                return None, False
             consumed, split = step
             if split is not None:
-                return split_or_fallback(split) + toks[j + consumed :]
+                return split_or_fallback(split) + toks[j + consumed :], True
             j += consumed
         elif base in _ASSIGN_WRAPPERS and "=" in tok:
             j += 1
         else:
-            return toks[j:]
-    return None
+            return toks[j:], False
+    return None, False
 
 
 def _find_binary(toks: List[str]) -> Optional[List[str]]:
@@ -96,16 +102,37 @@ def _find_binary(toks: List[str]) -> Optional[List[str]]:
     return None
 
 
+def _skip_assignments(toks: List[str]) -> List[str]:
+    """Drop leading ``NAME=value`` tokens (shell assignments before the command)."""
+    k = 0
+    while k < len(toks) and _ASSIGN_RE.match(toks[k]):
+        k += 1
+    return toks[k:]
+
+
+def _head_base(toks: List[str]) -> str:
+    toks = _skip_assignments(toks)
+    return os.path.basename(toks[0]) if toks else ""
+
+
 def _scan(toks: List[str]) -> Optional[List[str]]:
-    if not toks:
-        return None
-    base = os.path.basename(toks[0])
-    if base in DOCKER_BINARIES:
-        return toks
-    if base not in _VALUE_FLAGS:
-        return None
-    rest = _after_wrapper(toks)
-    return _scan(rest) if rest else _find_binary(toks[1:])
+    """Iterative wrapper walk, capped at ``_MAX_DEPTH`` hops (then fail closed)."""
+    for _ in range(_MAX_DEPTH):
+        toks = _skip_assignments(toks)
+        if not toks:
+            return None
+        base = os.path.basename(toks[0])
+        if base in DOCKER_BINARIES:
+            return toks
+        if base not in _VALUE_FLAGS:
+            return None
+        rest, from_split = _after_wrapper(toks)
+        if not rest:
+            return _find_binary(toks[1:])
+        if from_split and _head_base(rest) not in _KNOWN_HEADS:
+            return _find_binary(rest)  # unparseable -S payload: fail closed
+        toks = rest
+    return _find_binary(toks)
 
 
 def docker_args(tokens: List[str]) -> Optional[List[str]]:

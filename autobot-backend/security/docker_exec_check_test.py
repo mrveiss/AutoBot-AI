@@ -164,6 +164,11 @@ def test_escape_flags_are_matched_on_tokens(cmd):
         "docker run --mount type=bind,src=/,dst=/h alpine true",
         "docker run --mount=type=bind,source=/proc,target=/h alpine true",
         "docker run --mount type=bind,dst=/h,src=/var/run/docker.sock alpine true",
+        "docker run --mount type=bind,src=/tmp/x,source=/,dst=/h alpine true",
+        "docker run --mount type=volume,dst=/h,volume-opt=type=none,volume-opt=device=/,volume-opt=o=bind alpine true",
+        "docker run -v /var/lib/docker:/h alpine true",
+        "docker run -v /etc:/h alpine true",
+        "docker run -v /root:/h alpine true",
     ],
 )
 def test_root_equivalent_mounts_are_forbidden(cmd):
@@ -189,6 +194,13 @@ def test_root_equivalent_mounts_are_forbidden(cmd):
         "docker-compose run svc nsenter -t 1",
         "docker-compose exec svc sh -c 'nsenter -t 1'",
         "sudo env -S 'docker run --privileged alpine true'",
+        "env -S 'docker\\_run\\_--privileged\\_alpine'",
+        "env - docker run --privileged alpine true",
+        "FOO=1 docker run --privileged alpine true",
+        "docker run --cgroupns host alpine true",
+        "docker run --cgroupns=host alpine true",
+        "docker run --security-opt label=type:spc_t alpine true",
+        "docker run --security-opt label:type:spc_t alpine true",
     ],
 )
 def test_wrapper_unwrap_fails_closed(cmd):
@@ -219,6 +231,7 @@ def test_short_name_flags_exempt_only_for_run_create(cmd):
         "docker run alpine /usr/bin/ns*",
         "docker run alpine /usr/bin/nsent?r -t 1",
         "docker run alpine /usr/bin/NS[e]nter",
+        "docker run alpine sh -c 'ns$@enter -t 1 sh'",
     ],
 )
 def test_runtime_built_commands_are_forbidden(cmd):
@@ -232,7 +245,13 @@ def test_runtime_built_commands_are_forbidden(cmd):
         "docker run --mount type=bind,src=/srv/app,dst=/app alpine true",
         "sudo -u deploy docker ps",
         "docker run --name web nginx",
+        "docker run -v /etc/localtime:/etc/localtime:ro alpine true",
+        "docker run -v /var/lib/app:/app alpine true",
     ],
 )
 def test_ordinary_docker_commands_are_not_flagged(cmd):
     assert _check_argument_aware_risk(cmd) is None
+
+
+def test_deep_wrapper_chain_fails_closed():
+    assert _forbidden("sudo " * 1000 + "docker run --privileged alpine true", "")

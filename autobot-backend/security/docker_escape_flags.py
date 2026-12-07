@@ -6,10 +6,13 @@ import posixpath
 import re
 from typing import List, Optional
 
-_HOST_NS_FLAGS = frozenset({"--pid", "--ipc", "--uts", "--userns", "--network", "--net"})
-_UNCONFINED_RE = re.compile(r"^(?:(?:seccomp|apparmor|systempaths)[=:]unconfined|label[=:]disable)$", re.I)
+_HOST_NS_FLAGS = frozenset({"--pid", "--ipc", "--uts", "--userns", "--network", "--net", "--cgroupns"})
+_UNCONFINED_RE = re.compile(
+    r"^(?:(?:seccomp|apparmor|systempaths)[=:]unconfined|label[=:]disable|label[=:]type[=:]spc_t)$", re.I
+)
 # Host paths that are root-equivalent; /var, /var/run and /run are ancestors of the docker socket.
-_FORBIDDEN_PREFIXES = ("/proc", "/sys", "/dev", "/var/run/docker.sock", "/run/docker.sock")
+_FORBIDDEN_PREFIXES = ("/proc", "/sys", "/dev", "/var/run/docker.sock", "/run/docker.sock", "/var/lib/docker")
+_FORBIDDEN_EXACT = frozenset({"/etc", "/root"})  # exact only: /etc/localtime stays allowed
 _FORBIDDEN_ANCESTORS = frozenset({"/", "/var", "/var/run", "/run"})
 _SHORT_VOLUME_RE = re.compile(r"^-[A-Za-z]*?v(=?)(.*)$")
 
@@ -50,7 +53,7 @@ def _forbidden_host(path: str) -> bool:
     if not path.startswith("/"):
         return False  # a named volume, not a host path
     norm = "/" + posixpath.normpath(path).lstrip("/")
-    if norm in _FORBIDDEN_ANCESTORS:
+    if norm in _FORBIDDEN_ANCESTORS or norm in _FORBIDDEN_EXACT:
         return True
     return any(norm == p or norm.startswith(p + "/") for p in _FORBIDDEN_PREFIXES)
 
@@ -68,12 +71,17 @@ def _volume_spec(tok: str, nxt: Optional[str]) -> Optional[tuple]:
     return "-v", match.group(2) or ("" if match.group(1) else (nxt or ""))
 
 
-def _mount_source(spec: str) -> str:
+def _mount_sources(spec: str) -> List[str]:
+    """Every src/source value (docker uses the last) and every volume-opt device= value."""
+    found = []
     for part in spec.split(","):
         key, _, val = part.partition("=")
-        if key.strip().lower() in ("src", "source"):
-            return val
-    return ""
+        key = key.strip().lower()
+        if key in ("src", "source"):
+            found.append(val)
+        elif key == "volume-opt" and val.lower().startswith("device="):
+            found.append(val[len("device=") :])
+    return found
 
 
 def volume_findings(tokens: List[str]) -> List[str]:
@@ -84,6 +92,6 @@ def volume_findings(tokens: List[str]) -> List[str]:
         if spec and ":" in spec[1] and _forbidden_host(spec[1].split(":", 1)[0]):
             found.append(f"{spec[0]} {spec[1]}")
         mount = _flag_value(tok, nxt, "--mount")
-        if mount is not None and _forbidden_host(_mount_source(mount)):
+        if mount is not None and any(_forbidden_host(src) for src in _mount_sources(mount)):
             found.append(f"--mount {mount}")
     return found

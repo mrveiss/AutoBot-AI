@@ -3,6 +3,7 @@
 """#22844: detect docker-escape shapes (nsenter execution, escape flags, root-equivalent mounts)."""
 
 import os
+import re
 from typing import List, Optional
 
 from security.docker_escape_flags import escape_flag_findings, volume_findings
@@ -21,6 +22,7 @@ _GLOBAL_VALUE_FLAGS = frozenset(
 )
 _GLOBAL_BOOL_FLAGS = frozenset({"--debug", "-D", "--tls", "--tlsverify", "-v", "--version"})
 _EXPANSIONS = ("$(", "${", "$'", "`")
+_DOLLAR_RE = re.compile(r"\$[@*#?$!0-9-]")  # special / positional parameters expand to anything
 _GLOB_CHARS = "*?["
 
 
@@ -89,7 +91,7 @@ def _obfuscated(tokens: List[str], verb: int, command: str) -> bool:
     if "$'" in command:  # shlex consumes the quote of ANSI-C quoting, so check the raw string
         return True
     for tok in tokens[max(verb, 0) + 1 :]:
-        if any(marker in tok for marker in _EXPANSIONS):
+        if any(marker in tok for marker in _EXPANSIONS) or _DOLLAR_RE.search(tok):
             return True
         if any(ch in tok for ch in _GLOB_CHARS) and "ns" in tok.lower():
             return True
