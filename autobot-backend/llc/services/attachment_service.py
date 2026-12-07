@@ -29,7 +29,12 @@ from autobot_shared.security.path_validator import validate_path
 from llc.models.attachment import LLCWorkItemAttachment
 from llc.services import attachment_files as files
 from llc.services import attachment_outbox as outbox
-from llc.storage_root import LLC_ATTACHMENT_STAGING_MAX_AGE_SECONDS, company_confined_path, llc_local_storage_root
+from llc.storage_root import (
+    LLC_ATTACHMENT_STAGING_MAX_AGE_SECONDS,
+    company_confined_path,
+    confined_company_dir,
+    llc_local_storage_root,
+)
 
 from ..exceptions import PublicMessageMixin
 
@@ -107,7 +112,11 @@ def _storage_path(company_id: str, work_item_id: str, attachment_id: str, filena
     # which climb ABOVE the root and are refused; the reviewer used three,
     # which stop exactly on it. The assertion passed for the wrong reason and
     # the defect sat one repetition away from it.
-    company_dir = (root / safe[0] / safe[1]).resolve()
+    # #18846: the company dir itself must resolve inside the storage root (a symlinked one escapes it).
+    company_root = confined_company_dir(root, safe[0])
+    company_dir = (company_root / safe[1]).resolve()
+    if not company_dir.is_relative_to(company_root):
+        raise ValueError("work-item storage directory resolves outside its company directory")
     candidate = company_dir / f"{safe[2]}{ext}"
     # #17300 AC3: containment goes through the house validator rather than a
     # local `is_relative_to`. The property is identical -- `validate_path`

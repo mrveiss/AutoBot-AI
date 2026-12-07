@@ -49,6 +49,22 @@ def llc_local_storage_root() -> Path:
     return Path.home() / ".autobot" / "llc" / "attachments"
 
 
+def confined_company_dir(root: Path, company_id: object) -> Path:
+    """The resolved ``<root>/<company_id>``, refused if it resolves outside the resolved *root* (#18846).
+
+    The one home of the shared-root boundary for read and write paths: a company dir symlinked outside
+    the root would otherwise become the allowed root `validate_path` checks against.
+
+    Raises:
+        ValueError: *company_id* is not a UUID, or the company dir resolves outside the root.
+    """
+    real_root = root.resolve()
+    company_dir = (real_root / str(uuid.UUID(str(company_id)))).resolve()
+    if not company_dir.is_relative_to(real_root):
+        raise ValueError("company storage directory resolves outside the shared storage root")
+    return company_dir
+
+
 def company_confined_path(raw: str, company_id: object, root: Path) -> Path:
     """*raw* resolved strictly inside ``<root>/<company_id>/``, else ValueError (#17416).
 
@@ -63,15 +79,8 @@ def company_confined_path(raw: str, company_id: object, root: Path) -> Path:
     Raises:
         ValueError: *company_id* is not a UUID, or the path is outside the company tree.
     """
-    real_root = root.resolve()
-    company_dir = (real_root / str(uuid.UUID(str(company_id)))).resolve()
-    # A company dir symlinked outside the root would make `validate_path` treat the link target as the
-    # allowed root, so the shared-root boundary is checked on the resolved company dir and on the target.
-    if not company_dir.is_relative_to(real_root):
-        raise ValueError("company storage directory resolves outside the shared storage root")
+    company_dir = confined_company_dir(root, company_id)
     target = validate_path(raw, allowed_roots=(str(company_dir),))
-    if not target.is_relative_to(real_root):
-        raise ValueError("storage path is outside the shared storage root")
     if target == company_dir:
         raise ValueError("storage path is the company directory, not a file")
     return target
