@@ -42,7 +42,7 @@ def split_or_fallback(command: str) -> List[str]:
         return command.split()
 
 
-def normalise(token: str) -> str:
+def strip_docker_quoting(token: str) -> str:
     """Delete quote and backslash characters (``ns''enter`` is nsenter); ``\\_`` is env -S's separator."""
     return token.replace("\\_", " ").replace("'", "").replace('"', "").replace("\\", "")
 
@@ -143,4 +143,4 @@ def docker_args(tokens: List[str]) -> Optional[List[str]]:
     An unknown wrapper flag, or a wrapper chain that ends without a binary, scans every
     remaining token for a docker/podman/docker-compose basename (fail closed).
     """
-    return _scan([normalise(t) for t in tokens])
+    return _scan([strip_docker_quoting(t) for t in tokens])
