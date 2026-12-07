@@ -15,9 +15,9 @@ from typing import Dict, List
 from api.source_scope import require_source_id
 from autobot_shared.env_utils import blank_to_none
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.paths import chromadb_data_dir
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.runtime_data_paths import chromadb_data_dir
 from autobot_shared.ssot_config import config
 from utils.file_categorization import FILE_CATEGORY_CODE
 

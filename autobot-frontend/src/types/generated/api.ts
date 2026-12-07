@@ -93556,11 +93556,6 @@ export interface components {
         };
         /** PortfolioCreate */
         PortfolioCreate: {
-            /**
-             * Company Id
-             * Format: uuid
-             */
-            company_id: string;
             /** Name */
             name: string;
             /** Description */
@@ -94052,11 +94047,6 @@ export interface components {
         };
         /** ProgramCreate */
         ProgramCreate: {
-            /**
-             * Company Id
-             * Format: uuid
-             */
-            company_id: string;
             /** Portfolio Id */
             portfolio_id?: string | null;
             /** Name */
@@ -94128,11 +94118,6 @@ export interface components {
         };
         /** ProjectCreate */
         ProjectCreate: {
-            /**
-             * Company Id
-             * Format: uuid
-             */
-            company_id: string;
             /** Program Id */
             program_id?: string | null;
             /** Goal Id */
@@ -101797,11 +101782,6 @@ export interface components {
         };
         /** SprintCreate */
         SprintCreate: {
-            /**
-             * Company Id
-             * Format: uuid
-             */
-            company_id: string;
             /** Name */
             name: string;
             /** Goal Description */

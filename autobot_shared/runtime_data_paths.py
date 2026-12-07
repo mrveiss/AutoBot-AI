@@ -16,9 +16,20 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from autobot_shared.paths import project_root
+
 REDIRECT: Path | None = None
 
 
 def runtime_data_dir(default: Path) -> Path:
     """``default`` unchanged, unless a test redirected the runtime data directory."""
     return default if REDIRECT is None else REDIRECT
+
+
+def chromadb_data_dir() -> Path:
+    """The local ChromaDB store, ``<project root>/data/chromadb``: the one spelling of that directory (#18143).
+
+    Resolved through :func:`runtime_data_dir`, so production keeps this exact default and a test that redirects the
+    runtime data directory moves the store with it (#22829). Lives here, not in ``paths``, which stays stdlib-only.
+    """
+    return runtime_data_dir(project_root() / "data") / "chromadb"
