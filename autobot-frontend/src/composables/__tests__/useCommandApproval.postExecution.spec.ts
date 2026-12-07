@@ -22,7 +22,7 @@ import { mount } from '@vue/test-utils'
 
 import { ApiClient } from '@/utils/ApiClient'
 import i18n, { loadLocaleMessages } from '@/i18n'
-import { useToast } from '@/composables/useToast'
+import { useToast } from '@autobot/ui'
 import { useCommandApproval } from '@/composables/useCommandApproval'
 
 const EXECUTION_FAILED_KEY = 'ui.commandPermission.executionFailed'

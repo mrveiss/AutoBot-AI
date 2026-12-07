@@ -9,7 +9,7 @@
     "lint": "eslint \"**/*.{js,ts,tsx}\" --fix",
     "lint:check": "eslint \"**/*.{js,ts,tsx}\"",
     "start": "node dist/index.js --transport http",
-    "pack-dxt": "bun install && bun run build && rm -rf node_modules && bun install --production && mv dxt/.dxtignore .dxtignore && mv dxt/manifest.json manifest.json && dxt validate manifest.json && dxt pack . dxt/context7.dxt && mv manifest.json dxt/manifest.json && mv .dxtignore dxt/.dxtignore && bun install"
+    "pack-dxt": "bash scripts/pack-dxt.sh"
   },
   "repository": {
     "type": "git",

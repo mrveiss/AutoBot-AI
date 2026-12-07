@@ -60,7 +60,9 @@ def _pull_request_workflows():
             doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         except yaml.YAMLError:  # a malformed workflow is a different test's problem
             continue
-        if "pull_request" in _triggers(doc):
+        # Since #20825 a pull request reaches a workflow by dispatch: the ones taking the `pr_number` pin.
+        dispatch = _triggers(doc).get("workflow_dispatch")
+        if "pull_request" in _triggers(doc) or "pr_number" in ((dispatch or {}).get("inputs") or {}):
             yield path, doc
 
 
@@ -160,7 +162,7 @@ def test_base_branch_cancellation_does_not_spread():
     assert not offenders, (
         f"{sorted(offenders)} trigger on push and cancel unconditionally, so a merge "
         "cancels the previous merge's verification (#13432). Guard cancel-in-progress "
-        "on github.event_name == 'pull_request'."
+        "on `inputs.pr_number != ''` (the pull request mode)."
     )
 
 
@@ -180,4 +182,124 @@ def test_reusable_gate_bodies_declare_no_workflow_level_concurrency():
 
 def test_the_concurrency_block_exists_once_in_ci():
     doc = yaml.safe_load((WORKFLOW_DIR / "ci.yml").read_text(encoding="utf-8"))
-    assert doc["concurrency"]["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
+    assert doc["concurrency"]["cancel-in-progress"] == "${{ inputs.pr_number != '' }}"
+
+
+# --- #22542: dispatch-lane groups, push/schedule groups, cron stagger, fan-out fan-in ---------------------------
+
+
+def _doc(name: str) -> dict:
+    return yaml.safe_load((WORKFLOW_DIR / name).read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("name", ["dispatch-preboard-guards.yml", "dispatch-generated-types.yml"])
+def test_a_dispatch_lane_group_is_keyed_on_the_pull_request(name):
+    """Dispatches on one ref (main) for different pull requests must not share a group."""
+    doc = _doc(name)
+    assert "pr_number" in (_triggers(doc)["workflow_dispatch"].get("inputs") or {})
+    assert "inputs.pr_number" in doc["concurrency"]["group"]
+
+
+@pytest.mark.parametrize("name", ["coverage.yml", "autoresearch-image.yml", "visual-regression.yml"])
+def test_a_push_run_and_a_schedule_run_never_share_a_group(name):
+    group = _doc(name)["concurrency"]["group"]
+    assert "github.event_name" in group and "github.sha" in group
+    assert "github.ref " not in group and "github.ref}" not in group
+
+
+STAGGERED = [
+    "coverage",
+    "scheduled-security",
+    "branch-cleanup",
+    "company-os-workflow-e2e",
+    "scheduled-cold-cache-canary",
+    "scheduled-precommit",
+    "import-hermeticity-sweep",
+    "repin-reach-floors",
+    "scheduled-migration-gate",
+    "dependabot-close-stale",
+]
+
+
+MIN_CRON_GAP = 20
+
+
+def _cron_starts_too_close(starts: list[int]) -> bool:
+    """True when two starts (minutes of day) coincide or sit under MIN_CRON_GAP apart, midnight wrap included."""
+    ordered = sorted(starts)
+    gaps = [b - a for a, b in zip(ordered, ordered[1:])]
+    gaps.append(ordered[0] + 24 * 60 - ordered[-1])
+    return len(ordered) != len(set(ordered)) or min(gaps) < MIN_CRON_GAP
+
+
+def test_the_nightly_cron_burst_is_staggered():
+    """No two of the heavy nightly workflows start in the same twenty minutes."""
+    starts = []
+    for name in STAGGERED:
+        cron = _triggers(_doc(f"{name}.yml"))["schedule"][0]["cron"].split()
+        starts.append(int(cron[1]) * 60 + int(cron[0]))
+    assert not _cron_starts_too_close(starts), f"cron starts (minutes of day) too close: {sorted(starts)}"
+
+
+@pytest.mark.parametrize(
+    "starts, too_close",
+    [
+        ([120, 135, 200], True),  # two starts 15 minutes apart
+        ([120, 120, 200], True),  # identical starts
+        ([23 * 60 + 55, 5], True),  # 23:55 -> 00:05 wraps around midnight in ten minutes
+        ([120, 140, 200], False),  # exactly twenty minutes is allowed
+        ([5, 23 * 60 + 45], False),  # wrap interval is exactly twenty minutes
+    ],
+)
+def test_the_cron_spacing_check_fires_on_a_violation_and_not_on_a_conforming_set(starts, too_close):
+    assert _cron_starts_too_close(starts) is too_close
+
+
+def test_the_nightly_coverage_skips_a_commit_a_push_run_already_covered():
+    doc = _doc("coverage.yml")
+    assert "already-covered" in doc["jobs"]["coverage-shard"]["needs"]
+    assert "skipped" in doc["jobs"]["coverage-report"]["if"]
+
+
+def test_main_and_merge_group_pre_commit_runs_cover_the_pushed_range_not_the_tree():
+    gate = _doc("_gate-precommit.yml")
+    step = next(s for s in gate["jobs"]["precommit-config"]["steps"] if s.get("name", "").startswith("Run pre-commit"))
+    assert "PUSH_BEFORE_SHA" in step["env"] and "scripts/ci/precommit_scope.sh" in step["run"]
+    assert gate["jobs"]["precommit-config"]["timeout-minutes"] == 30
+
+
+def test_ci_fan_out_delegates_to_the_script_that_skips_satellites_already_dispatched():
+    steps = _doc("ci.yml")["jobs"]["fan-out"]["steps"]
+    assert any(s.get("run") == "scripts/ci/dispatch_satellites.sh" for s in steps)
+    script = (REPO_ROOT / "scripts" / "ci" / "dispatch_satellites.sh").read_text(encoding="utf-8")
+    assert "already_dispatched" in script and "event=workflow_dispatch" in script
+
+
+SATELLITE_RUN_NAME = "format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha)"
+
+
+def _run_name_lacks_pr_and_head(run_name: str) -> bool:
+    """True unless the run-name is the `PR #<number> @ <head sha>` identity the fan-out lookup matches on."""
+    return SATELLITE_RUN_NAME not in str(run_name)
+
+
+@pytest.mark.parametrize(
+    "run_name, lacks",
+    [
+        ("${{ github.workflow }}", True),
+        ("${{ inputs.head_sha }}", True),  # head only: no PR number
+        ("${{ format('PR #{0}', inputs.pr_number) }}", True),  # PR only: no head
+        (f"${{{{ inputs.pr_number && {SATELLITE_RUN_NAME} || github.workflow }}}}", False),
+    ],
+)
+def test_the_satellite_run_name_check_fires_on_a_missing_field_and_not_on_the_full_identity(run_name, lacks):
+    assert _run_name_lacks_pr_and_head(run_name) is lacks
+
+
+def test_every_satellite_names_its_run_by_pull_request_and_head_so_the_fan_out_can_find_it():
+    from repo_tests._pr_dispatch import satellite_keys
+
+    keys = satellite_keys()
+    assert len(keys) >= 20
+    missing = [k for k in sorted(keys) if _run_name_lacks_pr_and_head(_doc(f"{k}.yml").get("run-name", ""))]
+    assert not missing, f"no PR/head run-name, so a re-run dispatches them again: {missing}"

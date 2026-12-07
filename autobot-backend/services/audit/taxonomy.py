@@ -169,6 +169,10 @@ class AuditAction(str, Enum):
     CONVERSATION_FILE_CLEANUP = "conversation_file.cleanup"
     CONVERSATION_FILE_CLEANUP_RESET = "conversation_file.cleanup_reset"
     CODE_SOURCE_RUN_RECORD_CLEANUP = "code_source.run_record_cleanup"  # #21417: approved run-record removal
+    WORKFLOW_GRANT_REMAP_PROPOSED = (
+        "workflow.grant_remap_proposed"  # #22180: username-keyed grants proposed for a rewrite
+    )
+    WORKFLOW_GRANT_REMAP = "workflow.grant_remap"  # #22180: approved rewrite of grant subjects to user ids
     SECRET_DUPLICATE_CLEANUP = (
         "secret.duplicate_cleanup"  # nosec B105  # pragma: allowlist secret -- an action name (#17850)
     )
@@ -250,11 +254,13 @@ class AuditFilter:
     """One question asked of the audit trail; every field is optional and ANDed.
 
     ``actions`` matches any of a set (the knowledge permission-change view);
-    ``metadata`` matches by key equality (``organization_id``, ``vm_name``).
+    ``metadata`` matches by key equality (``organization_id``, ``vm_name``). ``actor_ids`` matches any of a set: a
+    user's id together with the username older rows stored (#22338).
     """
 
     category: AuditCategory | None = None
     actor_id: str | None = None
+    actor_ids: frozenset[str] | None = None
     action: str | None = None
     actions: frozenset[str] | None = None
     session_id: str | None = None
@@ -284,6 +290,8 @@ class AuditFilter:
         if self.category is not None and event.get("category") != self.category.value:
             return False
         if any(event.get(col) != want for col, want in self._column_values().items()):
+            return False
+        if self.actor_ids is not None and event.get("actor_id") not in self.actor_ids:
             return False
         accepted = self.action_set()
         if accepted is not None and event.get("action") not in accepted:

@@ -24,6 +24,9 @@ lib/
 !scripts/lib/
 !autobot-infrastructure/shared/scripts/hooks/lib/
 !autobot-infrastructure/shared/scripts/lib/
+# Vendored MCP documentation tool source (third-party, MIT): `lib/` above would hide it (#22765)
+!autobot-infrastructure/shared/mcp/tools/context7/src/lib/
+!autobot-infrastructure/shared/mcp/tools/context7/src/lib/**
 lib64/
 include/
 share/
@@ -250,6 +253,9 @@ ollama/
 *.pid
 *.seed
 *.pid.lock
+# Sidecar locks beside the live config writers (#18482)
+*.yaml.lock
+*.json.lock
 *.sock
 *.dmp
 # Core dumps (Linux)
@@ -271,7 +277,8 @@ htmlcov/
 # === TEST GENERATED FILES ===
 # All test-generated files must be in test_results folder
 test_results/
-tests/results/
+**/tests/results/
+playwright-report/
 tests/**/output/
 tests/**/*.generated
 tests/**/*.report
@@ -564,3 +571,21 @@ autobot-slm-backend/ansible/tests/inventory/group_vars/
 
 # Per-session handoff notes (docs/developer/SESSION_END.md); never committed (#21676)
 .notes/
+
+# Per-test split durations: measurement output, saved to and restored from the Actions cache (#22743)
+/.test_durations
+/.test_durations_slm
+
+# === GENERATED: SLM non-English locales (#22744) ===
+# Built from en.json + autobot-frontend's locales by scripts/lift_locale_translations.py
+# (npm `gen:locales`, the SLM deploy role, and the SLM frontend CI gate). en.json stays tracked.
+/autobot-slm-frontend/src/locales/ar.json
+/autobot-slm-frontend/src/locales/de.json
+/autobot-slm-frontend/src/locales/es.json
+/autobot-slm-frontend/src/locales/fa.json
+/autobot-slm-frontend/src/locales/fr.json
+/autobot-slm-frontend/src/locales/he.json
+/autobot-slm-frontend/src/locales/lv.json
+/autobot-slm-frontend/src/locales/pl.json
+/autobot-slm-frontend/src/locales/pt.json
+/autobot-slm-frontend/src/locales/ur.json
