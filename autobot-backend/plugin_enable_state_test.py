@@ -19,7 +19,6 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlalchemy.pool import StaticPool
 
 import plugin_enable_state as pes
 from autobot_shared.plugin_attribution import scope_for
@@ -29,6 +28,7 @@ from autobot_shared.plugin_sdk.hooks import HookRegistry, set_activity_refresher
 from autobot_shared.tool_sdk.base import ToolPermission
 from autobot_shared.tool_sdk.registry import ToolNotFoundError, ToolSDKRegistry
 from plugin_content_checksum import content_checksum
+from testkit.sqlite_file_db import file_db_url
 from user_management.models.base import Base
 from user_management.models.plugin_enable_state import PluginEnableState
 
@@ -75,8 +75,8 @@ def _plugin(status: PluginStatus) -> BasePlugin:
 
 
 @pytest_asyncio.fixture
-async def factory():
-    engine = create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool)  # canonical: ignore py-adhoc-db-engine
+async def factory(tmp_path):
+    engine = create_async_engine(file_db_url(tmp_path))  # canonical: ignore py-adhoc-db-engine
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all, tables=[PluginEnableState.__table__])
     yield async_sessionmaker(engine, expire_on_commit=False)  # canonical: ignore py-adhoc-db-engine
