@@ -91,7 +91,7 @@ BASELINE = {
     # number of shared stylesheets, not 381 components each with a private
     # copy of the design system.
     # #22349: -1 (chat panels, voice parts and Files tab onto kit components and utility classes)
-    "components_declaring_styles": 350,  # #18244 batch 2: -4, the Manage and Upload screens split onto kit components and utility classes, BatchSelectionToolbar and KnowledgeView left their style blocks (355 -> 351); #22200: -4, the composer parts (ChatInput, McpPromptPicker, SlashCommandDropdown, ProviderFallbackChip) onto kit components and utility classes, the new parts declare none (359 -> 355); #18243: -2, the chat frame (header, sidebar, collaboration panel, context bar) onto kit components and utility classes (361 -> 359); #14776: the main-app EmptyState fork retired into the kit adapter (362 -> 361); #19903 AC2: the main app ToastContainer retired into the kit (363 -> 362); #19532: the retired main-GUI SettingsPanel (365 -> 364); #19217: the retired main-app web research editors (366 -> 365); #14780 OrgChart drawer: 367 -> 366 (the slide transition CSS left for BaseDrawer); #14778: -1, the local BaseInput fork retired into the kit (on main's 368); #18849: -1, the local BaseButton fork retired into the kit; #18819: -2 (ErrorBanner and ui/BaseAlert retired into the kit BaseAlert);  #14778: BaseTable and DataTable forks left for the kit (-2);  #14776: the local BaseBadge fork left for the kit (376 -> 375), then the local BaseCard + BasePanel (375 -> 373); #18240: App.vue's scoped <style> went with the header split (lowered from 379).; #18354: DarkModeToggle and the main-app LanguageSwitcher left for the kit
+    "components_declaring_styles": 349,  # #18225: -1, a dialog moved onto BaseModal (350 -> 349); #18244 batch 2: -4, the Manage and Upload screens split onto kit components and utility classes, BatchSelectionToolbar and KnowledgeView left their style blocks (355 -> 351); #22200: -4, the composer parts (ChatInput, McpPromptPicker, SlashCommandDropdown, ProviderFallbackChip) onto kit components and utility classes, the new parts declare none (359 -> 355); #18243: -2, the chat frame (header, sidebar, collaboration panel, context bar) onto kit components and utility classes (361 -> 359); #14776: the main-app EmptyState fork retired into the kit adapter (362 -> 361); #19903 AC2: the main app ToastContainer retired into the kit (363 -> 362); #19532: the retired main-GUI SettingsPanel (365 -> 364); #19217: the retired main-app web research editors (366 -> 365); #14780 OrgChart drawer: 367 -> 366 (the slide transition CSS left for BaseDrawer); #14778: -1, the local BaseInput fork retired into the kit (on main's 368); #18849: -1, the local BaseButton fork retired into the kit; #18819: -2 (ErrorBanner and ui/BaseAlert retired into the kit BaseAlert);  #14778: BaseTable and DataTable forks left for the kit (-2);  #14776: the local BaseBadge fork left for the kit (376 -> 375), then the local BaseCard + BasePanel (375 -> 373); #18240: App.vue's scoped <style> went with the header split (lowered from 379).; #18354: DarkModeToggle and the main-app LanguageSwitcher left for the kit
     # Earlier #17020: Terminal.vue removed (dead, zero live callers)
     # Distinct class names declared anywhere in the frontend.
     #
@@ -104,7 +104,8 @@ BASELINE = {
     # as measuring page SIZE, not duplication, and is interim until #15455
     # replaces them with a real duplication measure.
     # #22349: -14 (chat panels, voice parts and Files tab rules left for kit components and tokens)
-    # #18748: -2, the analysis history panel reuses the existing history classes and kit components (5097 -> 5095);
+    # #18748: -2, the analysis history panel reuses the existing history classes and kit components (5059 -> 5057);
+    # #18225: the dialogs moved onto BaseModal dropped their local class vocabularies (5097 -> 5059);
     # #18244 batch 2: the Manage and Upload screens, BatchSelectionToolbar and the Knowledge sidebar left their local
     # class vocabularies for kit components, utilities and SectionShell (5182 -> 5111); #18243 merge with main
     # (message stream split, #22179): 5201 -> 5182 measured on the merged tree; #22200: the composer rewrite drops its
@@ -131,7 +132,7 @@ BASELINE = {
     # #14778: BaseTable and DataTable forks left for the kit (-26);  #14776: local BaseBadge retired (5594 -> 5585),
     # then local BaseCard + BasePanel (5585 -> 5557); #17565: App.vue's hand-rolled .skip-links/.skip-link; train-85h
     # merge: main's 5469 + this train's -3
-    "distinct_class_names": 5095,
+    "distinct_class_names": 5057,
     # replaced by the shared kit SkipLink (lowered from 5615). Earlier: #17020,
     # Terminal.vue removed -- pure deletion of dead code, lowered, not held.
     # #18354: DarkModeToggle and the main-app LanguageSwitcher left for the kit (5611 -> 5594).
@@ -140,7 +141,7 @@ BASELINE = {
     # so PRs that each remove rules never edit a shared line.
     # Files declaring at least one `.btn-*` CSS rule. Target is 1 — a single
     # shared stylesheet.
-    "button_definition_files": 66,  # #19904 batch 2: 79 -> 66, 29 views onto BaseButton, the ones keeping icon or tinted buttons keep those rules; #19904 batch 1: 98 -> 79, 25 views moved to BaseButton; #19217: the retired main-app web research editors (100 -> 99); #18849: 101 -> 100, the local BaseButton fork retired into the kit; Distinct `.btn-*` class names declared anywhere.
+    "button_definition_files": 65,  # #18225: 66 -> 65, a dialog moved onto BaseModal and BaseButton; #19904 batch 2: 79 -> 66, 29 views onto BaseButton, the ones keeping icon or tinted buttons keep those rules; #19904 batch 1: 98 -> 79, 25 views moved to BaseButton; #19217: the retired main-app web research editors (100 -> 99); #18849: 101 -> 100, the local BaseButton fork retired into the kit; Distinct `.btn-*` class names declared anywhere.
     "button_class_names": 78,  # #18978: 79 -> 78; #19904 batch 2: 100 -> 79; #19904 batch 1: 103 -> 100; #18849: 115 -> 103, the local BaseButton fork retired into the kit; Distinct notification entry points. Target is 1 canonical API, the rest
     # thin shims or removed.
     "notification_entry_points": 4,
@@ -193,7 +194,7 @@ FAMILY_BASELINE = {
     "spinner": 2,  # #19906: 4 -> 2
     "table": 12,  # #14778: BaseTable and DataTable table-* left (18 -> 12)
     "input": 12,  # #22200: the composer rewrite (15 -> 12); #14778: 18 -> 15, the local BaseInput fork retired into the kit;
-    "dialog": 11,
+    "dialog": 8,  # #18225: 11 -> 8, the dialogs moved onto BaseModal
     "tab": 11,
     "label": 7,  # #14778: 8 -> 7, the local BaseInput fork retired into the kit;
     "grid": 4,

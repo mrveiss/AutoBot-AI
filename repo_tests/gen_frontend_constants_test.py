@@ -25,6 +25,7 @@ from repo_tests._paths import repo_root
 from autobot_shared.category_defaults import CategoryDefaults
 from autobot_shared.ssot_config import PermissionAction, PermissionMode, PortConfig
 from autobot_shared.ssot_ssh import DEFAULT_SSH_PORT
+from autobot_shared.ssot_tls import TLSConfig
 from autobot_shared.tool_catalogue import ApprovalCategory
 
 # What this guard reads, declared for scoping (#22586): the generated frontend trees and the backend schema the
@@ -70,7 +71,15 @@ def test_every_committed_output_is_what_the_generator_emits():
 
 def test_the_gate_control_a_changed_python_value_changes_the_output(tmp_path):
     """Control: the same render over a copy whose Python value changed differs from the committed file."""
-    sources = (_GEN.SSOT_CONFIG, _GEN.TOOL_CATALOGUE, _GEN.CATEGORY_DEFAULTS_SRC, _GEN.SSOT_SSH, _GEN.DASHBOARD_SCHEMA)
+    sources = (
+        _GEN.SSOT_CONFIG,
+        _GEN.SSOT_TLS,
+        _GEN.TOOL_CATALOGUE,
+        _GEN.CATEGORY_DEFAULTS_SRC,
+        _GEN.SSOT_SSH,
+        _GEN.DASHBOARD_SCHEMA,
+        _GEN.LLC_BUDGET,
+    )
     for rel in sources:
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(_ROOT / rel, tmp_path / rel)
@@ -87,6 +96,11 @@ def test_the_port_tables_equal_the_live_port_config():
     for rel, names in ((_FRONTEND, _GEN.MIRRORED_PORTS), (_SLM, _GEN.SLM_PORTS)):
         ports = _object(rendered[rel], "SSOT_PORT_DEFAULTS")
         assert ports == {n: str(PortConfig.model_fields[n].default) for n in names}
+
+
+def test_the_tls_port_table_equals_the_live_tls_config():
+    ports = _object(_GEN.render_outputs(_ROOT)[_SLM], "SSOT_TLS_PORT_DEFAULTS")
+    assert ports == {n: str(TLSConfig.model_fields[n].default) for n in _GEN.TLS_PORTS}
 
 
 def test_the_vocabularies_equal_the_live_enums():

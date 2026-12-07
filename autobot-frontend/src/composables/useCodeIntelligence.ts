@@ -16,6 +16,7 @@ import type { CachedSecurityScoreRaw } from '@/composables/analytics/codeIntelTy
 import { createLogger } from '@/utils/debugUtils'
 import { getApiBase } from '@/config/ssot-config'
 import { useLatestRequest } from '@/composables/useLatestRequest'
+import { sourceIdInUrl } from '@/utils/sourceIdInUrl'
 
 const logger = createLogger('useCodeIntelligence')
 
@@ -222,9 +223,22 @@ export function useCodeIntelligence(options: UseCodeIntelligenceOptions = {}) {
 
   /** Codebase-wide quality score (admin); the server scores the last analysis, not a snippet. */
   async function getQualityScore(): Promise<QualityScore | null> {
+    // The route requires source_id (#22198); without a scoper the call could only answer 422.
+    if (!withSourceId) {
+      logger.debug('Quality score skipped: no withSourceId supplied')
+      return null
+    }
+    const sourceId = sourceIdInUrl(withSourceId('/'))
+    if (!sourceId) {
+      logger.debug('Quality score skipped: no source selected')
+      return null
+    }
     startLoading()
     try {
-      const raw = await ApiClient.get<CodebaseQualityScoreResponse>(`${getApiBase()}/analytics/code/metrics/quality-score`)
+      // Typed contract call: source_id is a declared query param, not hand-built URL text.
+      const raw = await ApiClient.call('get', '/api/analytics/code/metrics/quality-score', {
+        query: { source_id: sourceId },
+      })
       const data = toQualityScore(raw)
       qualityScore.value = data
       logger.debug('Quality score:', data)

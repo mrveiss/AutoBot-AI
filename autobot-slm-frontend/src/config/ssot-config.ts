@@ -11,7 +11,7 @@
  */
 
 import { getEnvPositiveInt } from '@autobot/ui'
-import { SSOT_PORT_DEFAULTS as PORTS } from '@/types/_generated/ssotConstants'
+import { SSOT_PORT_DEFAULTS as PORTS, SSOT_TLS_PORT_DEFAULTS as TLS_PORTS } from '@/types/_generated/ssotConstants'
 
 export interface SLMConfig {
   httpProtocol: 'http' | 'https'
@@ -66,7 +66,7 @@ const isSecure = typeof window !== 'undefined' && window.location.protocol === '
 // Build WebSocket URL using current host (nginx proxy handles routing)
 // This ensures wss:// is used when page is served over https://
 function getWsBaseUrl(): string {
-  if (typeof window === 'undefined') return 'ws://localhost:8000'
+  if (typeof window === 'undefined') return `ws://localhost:${PORTS.slm}`
   const wsProtocol = isSecure ? 'wss:' : 'ws:'
   // Use current host (nginx) - nginx proxies /api/ws to backend
   return `${wsProtocol}//${window.location.host}`
@@ -112,9 +112,9 @@ const config: SLMConfig = {
     vnc: getEnvPositiveInt(import.meta.env, 'VITE_DESKTOP_VNC_PORT', PORTS.vnc),
     ollama: getEnvPositiveInt(import.meta.env, 'VITE_OLLAMA_PORT', PORTS.ollama),
     elasticsearch: getEnvPositiveInt(import.meta.env, 'VITE_ELASTICSEARCH_PORT', 9200),
-    tlsFrontend: getEnvPositiveInt(import.meta.env, 'VITE_TLS_FRONTEND_PORT', 443),
-    tlsBackend: getEnvPositiveInt(import.meta.env, 'VITE_TLS_BACKEND_PORT', 8443),
-    tlsRedis: getEnvPositiveInt(import.meta.env, 'VITE_TLS_REDIS_PORT', 6380),
+    tlsFrontend: getEnvPositiveInt(import.meta.env, 'VITE_TLS_FRONTEND_PORT', TLS_PORTS.frontend_tls_port),
+    tlsBackend: getEnvPositiveInt(import.meta.env, 'VITE_TLS_BACKEND_PORT', TLS_PORTS.backend_tls_port),
+    tlsRedis: getEnvPositiveInt(import.meta.env, 'VITE_TLS_REDIS_PORT', TLS_PORTS.redis_tls_port),
   },
 }
 

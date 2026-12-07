@@ -10247,6 +10247,20 @@
     "generating": "Generating video…",
     "placeholder": "Video"
   },
+  "canvasExport": {
+    "title": "Export Canvas",
+    "format": "Format",
+    "includeCellTypes": "Include cell types",
+    "markdownCells": "Markdown cells",
+    "chartCells": "Chart cells",
+    "codeCells": "Code cells",
+    "formats": {
+      "markdown": "Markdown",
+      "pdf": "PDF",
+      "html": "HTML",
+      "json": "JSON"
+    }
+  },
   "plugins": {
     "capabilities": {
       "approvalDescription": "Approval description",
@@ -10722,6 +10736,21 @@
       "proposed": "Proposal pending approval",
       "refusedConflict": "That session is no longer ownerless or already has a pending proposal.",
       "refusedOwner": "That owner is not an active user."
+    },
+    "npuWorkerPair": {
+      "title": "Confirm NPU Worker Profile",
+      "pairedSuccessfully": "Worker {workerId} paired successfully.",
+      "workerProfile": "Worker profile",
+      "why": "Why?",
+      "recommended": "(recommended)",
+      "manualOverride": "Manual override — your choice will be saved.",
+      "saveProfile": "Save profile",
+      "profiles": {
+        "inference": "Inference",
+        "embedding": "Embedding",
+        "mixed": "Mixed (inference + embedding)",
+        "relay": "Relay (CPU-only forwarding)"
+      }
     }
   },
   "components": {
