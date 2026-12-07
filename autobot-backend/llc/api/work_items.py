@@ -501,8 +501,7 @@ async def delete_work_item(
     item = await _service().get(session, work_item_id)
     if item is None or str(item.company_id) != str(ctx.org_id):
         raise HTTPException(status_code=404, detail="Work item not found")
-    await session.delete(item)
-    await session.commit()
+    await _attachment_service().delete_work_item(session, item)  # #20160: file removals ride its transaction
     # #13920: drop the KB collection with its entity. Post-commit and
     # non-fatal — the row is gone either way, and a stranded collection is a
     # tidiness problem where a failed delete would be a correctness one.
