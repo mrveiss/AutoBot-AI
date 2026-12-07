@@ -52,6 +52,16 @@ local ids = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', ARGV[1])
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', ARGV[1])
 return ids
 """
+# Drop a filename's latest pointer only while it still names one of the ids ARGV[2..] (a dangling or removed id):
+# a save that moved the pointer in between keeps it.
+_DROP_LATEST_LUA = """
+local current = redis.call('HGET', KEYS[1], ARGV[1])
+if not current then return 0 end
+for i = 2, #ARGV do
+  if current == ARGV[i] then return redis.call('HDEL', KEYS[1], ARGV[1]) end
+end
+return 0
+"""
 ANALYSIS_REDIS_DATABASE = "analytics"
 # Every tunable is clamped: zero or a negative cap would store nothing, or drop every record on each save.
 ANALYSIS_RETENTION_SECONDS = env_int_clamped(
@@ -97,6 +107,7 @@ def summarize(record: dict[str, Any], score: float) -> dict[str, Any]:
     return {
         "id": record["id"],
         "filename": str(record.get("filename") or INLINE_FILENAME),
+        "language": str(record.get("language") or "python"),
         "timestamp": str(record.get("timestamp", "")),
         "score": score,
         "quality_score": float(record.get("quality_score", 0.0)),
@@ -130,13 +141,15 @@ async def save_inline_analysis(response, code: str):
 async def _write_record(record: dict[str, Any], code: str) -> None:
     redis = await _require_redis()
     stored = {**record, "code": code[:ANALYSIS_MAX_CODE_CHARS]}
-    # One MULTI/EXEC: the record is never stored without its index entries, so retention always sees it.
+    # One MULTI/EXEC: the record is never stored without its index entries, and the count cap is enforced in
+    # the same step, so a failure after publication cannot leave the index over the cap.
     async with redis.pipeline(transaction=True) as pipe:
         pipe.set(_key(record["id"]), json.dumps(stored), ex=ANALYSIS_RETENTION_SECONDS)
         _queue_index(pipe, summarize(record, _now()))
-        await pipe.execute()
+        pipe.eval(_TRIM_LUA, 1, ANALYSIS_INDEX_KEY, ANALYSIS_MAX_RECORDS)
+        trimmed = (await pipe.execute())[-1]
+    await _forget(redis, [decode_redis_value(i) or "" for i in trimmed])
     await _expire_old(redis)
-    await _trim_index(redis)
 
 
 def _queue_index(pipe, summary: dict[str, Any]) -> None:
@@ -149,15 +162,16 @@ def _queue_index(pipe, summary: dict[str, Any]) -> None:
 
 
 async def _forget(redis, ids: list[str]) -> int:
-    """Drop the records for *ids* and their summaries, repointing any filename that named one; count removed."""
+    """Drop the records and summaries for *ids*, repointing any filename that named one; count of ids that had
+    a record or a summary (so a retry that only finishes an interrupted removal still counts)."""
     if not ids:
         return 0
     raw = await redis.hmget(ANALYSIS_SUMMARY_KEY, ids)
     names = {json.loads(r).get("filename") for r in raw if r}
     removed = await redis.delete(*[_key(i) for i in ids])
-    await redis.hdel(ANALYSIS_SUMMARY_KEY, *ids)
+    dropped = await redis.hdel(ANALYSIS_SUMMARY_KEY, *ids)
     await _repoint_latest(redis, names, set(ids))
-    return int(removed)
+    return max(int(removed), int(dropped or 0))
 
 
 async def _repoint_latest(redis, names: set[str | None], gone: set[str]) -> None:
@@ -175,7 +189,12 @@ async def _repoint_latest(redis, names: set[str | None], gone: set[str]) -> None
         if mine:
             await _set_latest_unless_newer(redis, name, max(mine, key=lambda s: s["score"]), gone)
         else:
-            await redis.hdel(ANALYSIS_LATEST_KEY, name)
+            await _drop_latest_if(redis, name, gone)
+
+
+async def _drop_latest_if(redis, name: str, ids: set[str]) -> None:
+    """Remove *name*'s latest pointer only while it still names one of *ids*, atomically."""
+    await redis.eval(_DROP_LATEST_LUA, 1, ANALYSIS_LATEST_KEY, name, *ids)
 
 
 async def _set_latest_unless_newer(redis, name: str, candidate: dict[str, Any], gone: set[str]) -> None:
@@ -224,22 +243,27 @@ async def get_latest_for_file(filename: str) -> dict[str, Any] | None:
     latest = await redis.hget(ANALYSIS_LATEST_KEY, filename)
     if not latest:
         return None
-    found = await _load(redis, [decode_redis_value(latest) or ""])
-    return found[0] if found else await _heal_latest(redis, filename)
+    dangling = decode_redis_value(latest) or ""
+    found = await _load(redis, [dangling])
+    return found[0] if found else await _heal_latest(redis, filename, dangling)
 
 
-async def _heal_latest(redis, filename: str) -> dict[str, Any] | None:
-    """Re-point *filename* at its newest surviving record (or drop it) after its latest id went missing."""
+async def _heal_latest(redis, filename: str, dangling: str) -> dict[str, Any] | None:
+    """Re-point *filename* at its newest surviving record after its latest id (*dangling*) went missing.
+
+    With none left the pointer is dropped, but only while it still names a missing id: a save that landed
+    since the summaries were read keeps its own.
+    """
     summaries = [json.loads(v) for v in await redis.hvals(ANALYSIS_SUMMARY_KEY)]
     mine = sorted((s for s in summaries if s.get("filename") == filename), key=lambda s: s["score"], reverse=True)
-    gone: set[str] = set()
+    gone: set[str] = {dangling}
     for summary in mine:
         found = await _load(redis, [summary["id"]])
         if found:
             await _set_latest_unless_newer(redis, filename, summary, gone)
             return found[0]
         gone.add(summary["id"])
-    await redis.hdel(ANALYSIS_LATEST_KEY, filename)
+    await _drop_latest_if(redis, filename, gone)
     return None
 
 
@@ -247,12 +271,14 @@ async def delete_analysis(analysis_id: str) -> bool:
     """Remove a record and its index, summary and filename entries; False when there was no such record."""
     redis = await _require_redis()
     removed = await _forget(redis, [analysis_id])
-    await redis.zrem(ANALYSIS_INDEX_KEY, analysis_id)
-    return bool(removed)
+    unindexed = await redis.zrem(ANALYSIS_INDEX_KEY, analysis_id)
+    # Any trace removed counts: a retry after an interrupted delete finishes it and succeeds, not 404.
+    return bool(removed or unindexed)
 
 
 async def _recent_ids(redis, limit: int, since: float | None) -> list[str]:
     await _expire_old(redis)
+    await _trim_index(redis)  # also finishes a trim a lowered cap (or an interrupted cleanup) left behind
     if since is None:
         ids = await redis.zrevrange(ANALYSIS_INDEX_KEY, 0, limit - 1)
     else:
@@ -270,8 +296,23 @@ async def list_analyses(limit: int, since: float | None = None) -> list[dict[str
 
 
 async def list_summaries(limit: int, since: float | None = None) -> list[dict[str, Any]]:
-    """Newest-first per-record summaries (never the full records) with the same window as list_analyses."""
+    """Newest-first per-record summaries (never the snippet bodies) with the same window as list_analyses.
+
+    A summary whose record is gone (expired, or evicted under a maxmemory policy) is skipped, so history and
+    trends agree on what exists.
+    """
     redis = await _require_redis()
     ids = await _recent_ids(redis, limit, since)
     raw = await redis.hmget(ANALYSIS_SUMMARY_KEY, ids) if ids else []
-    return [json.loads(r) for r in raw if r]
+    present = await _present(redis, ids)
+    return [json.loads(r) for r, here in zip(raw, present) if r and here]
+
+
+async def _present(redis, ids: list[str]) -> list[bool]:
+    """Whether each id's record still exists (EXISTS per id in one pipeline; no payload is read)."""
+    if not ids:
+        return []
+    async with redis.pipeline(transaction=False) as pipe:
+        for analysis_id in ids:
+            pipe.exists(_key(analysis_id))
+        return [bool(n) for n in await pipe.execute()]

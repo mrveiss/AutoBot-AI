@@ -23,114 +23,14 @@ from api import code_intelligence_analysis as mod
 from api import code_intelligence_analysis_store as store
 from auth_middleware import check_admin_permission
 from autobot_shared.async_compat import pending_background_tasks
-from autobot_shared.status_enums import Severity
+from testkit.fake_analysis_redis import FakeAnalysisRedis, analysis_record
 from testkit.fake_redis_pipeline import FakeAsyncPipeline
 from tests.conftest import load_real_auth_middleware
 
 
-class _FakeRedis:
-    """Async stand-in for the Redis calls the store makes; it models key types like the server (WRONGTYPE)."""
-
-    def __init__(self):
-        self.data, self.ttls = {}, {}
-
-    def _of(self, key, kind):
-        if key in self.data and not isinstance(self.data[key], kind):
-            raise RuntimeError("WRONGTYPE Operation against a key holding the wrong kind of value")
-        return self.data.setdefault(key, kind())
-
-    @property
-    def values(self):
-        return {k: v for k, v in self.data.items() if isinstance(v, str)}
-
-    @property
-    def index(self):
-        return self.data.get(store.ANALYSIS_INDEX_KEY, {})
-
-    def pipeline(self, transaction=True):
-        return FakeAsyncPipeline(self, transaction=transaction)
-
-    async def eval(self, script, numkeys, key, arg):
-        """Emulates the two store scripts (each atomic, as on the server)."""
-        z = self._of(key, dict)
-        ordered = sorted(z, key=z.get)
-        if script is store._TRIM_LUA:
-            picked = ordered[: max(len(z) - int(arg), 0)]
-        elif script is store._EXPIRE_LUA:
-            picked = [k for k in ordered if z[k] <= float(arg)]
-        else:
-            raise AssertionError("unexpected script")
-        for k in picked:
-            del z[k]
-        return picked
-
-    async def set(self, key, value, ex=None):
-        self.data[key], self.ttls[key] = value, ex
-
-    async def get(self, key):
-        return self._of(key, str) if key in self.data else None
-
-    async def delete(self, *keys):
-        return sum(1 for k in keys if self.data.pop(k, None) is not None)
-
-    async def expire(self, key, seconds):
-        self.ttls[key] = seconds
-
-    async def zadd(self, key, mapping):
-        self._of(key, dict).update(mapping)
-
-    async def zrem(self, key, *members):
-        for m in members:
-            self._of(key, dict).pop(m, None)
-
-    async def zcard(self, key):
-        return len(self._of(key, dict))
-
-    async def zrange(self, key, start, stop):
-        z = self._of(key, dict)
-        return sorted(z, key=z.get)[start : stop + 1]
-
-    async def zrevrange(self, key, start, stop):
-        z = self._of(key, dict)
-        return sorted(z, key=z.get, reverse=True)[start : stop + 1]
-
-    async def zrevrangebyscore(self, key, high, low, start=0, num=None):
-        z = self._of(key, dict)
-        return [k for k in sorted(z, key=z.get, reverse=True) if z[k] >= low][start : start + num]
-
-    async def zrangebyscore(self, key, low, high):
-        z = self._of(key, dict)
-        return [k for k in sorted(z, key=z.get) if z[k] <= high]
-
-    async def zremrangebyscore(self, key, low, high):
-        z = self._of(key, dict)
-        for k in [k for k in z if z[k] <= high]:
-            del z[k]
-
-    async def hset(self, key, field, value):
-        self._of(key, dict)[field] = value
-
-    async def hget(self, key, field):
-        return self._of(key, dict).get(field)
-
-    async def hmget(self, key, fields):
-        return [self._of(key, dict).get(f) for f in fields]
-
-    async def hdel(self, key, *fields):
-        for f in fields:
-            self._of(key, dict).pop(f, None)
-
-    async def mget(self, keys):
-        self.mget_calls = getattr(self, "mget_calls", 0) + 1
-        return [self._of(k, str) if k in self.data else None for k in keys]
-
-    async def hvals(self, key):
-        return list(self._of(key, dict).values())
-
-
 @pytest.fixture
 def fake():
-    redis = _FakeRedis()
+    redis = FakeAnalysisRedis()
 
     async def _redis():
         return redis
@@ -147,19 +47,7 @@ def client(fake):
     return TestClient(app)
 
 
-def _record(analysis_id, code="a = 1\n", quality=80.0, issues=0, filename="f.py", when=None):
-    stamp = (when or datetime.now(tz=timezone.utc)).isoformat()
-    return {
-        "id": analysis_id,
-        "code": code,
-        "language": "python",
-        "filename": filename,
-        "metrics": {"maintainability_index": quality},
-        "quality_score": quality,
-        "issues": [{"severity": Severity.LOW.value, "category": "quality", "message": "m"}] * issues,
-        "suggestions": [],
-        "timestamp": stamp,
-    }
+_record = analysis_record
 
 
 def _save(analysis_id, **kwargs):
@@ -358,12 +246,13 @@ def test_compare_does_one_filename_lookup_per_side_without_listing_records(clien
         assert client.post("/code-intelligence/compare", json={"file1": "a.py", "file2": "b.py"}).status_code == 200
 
 
-def test_deleting_the_newest_analysis_points_the_filename_at_the_next_newest(client):
+def test_deleting_the_newest_analysis_points_the_filename_at_the_next_newest(client, fake):
     older = datetime.now(tz=timezone.utc) - timedelta(hours=1)
     _save("v_old", code="old", filename="v.py", when=older)
     _save("v_new", code="new", filename="v.py")
     _save("w1", filename="w.py")
     client.delete("/code-intelligence/analysis/v_new")
+    assert fake.data[store.ANALYSIS_LATEST_KEY]["v.py"] == "v_old"  # repointed by the delete, not healed by compare
     body = client.post("/code-intelligence/compare", json={"file1": "w.py", "file2": "v.py"})
     assert body.status_code == 200
     client.delete("/code-intelligence/analysis/v_old")
@@ -516,8 +405,8 @@ async def test_a_save_with_the_store_unavailable_is_logged_and_does_not_raise(do
 
 
 def test_compare_runs_the_diff_off_the_event_loop_on_capped_input(client, fake):
-    _save("1", code="a\n" * 10, filename="n.py")
-    _save("2", code="a\n" * 10, filename="m.py")
+    _save("1", code="a\nb\n" + "x\n" * 5, filename="n.py")  # same first 4 chars, different later lines
+    _save("2", code="a\nb\n" + "y\n" * 5, filename="m.py")
     with (
         patch.object(store, "ANALYSIS_MAX_CODE_CHARS", 4),
         patch.object(mod.asyncio, "to_thread", wraps=mod.asyncio.to_thread) as offloaded,
@@ -563,7 +452,7 @@ def test_a_redis_command_failing_on_connection_or_timeout_answers_503(client, fa
     async def _boom(*_a, **_k):
         raise raised("lost")
 
-    _save("x")  # history reads records only for indexed ids, so one must exist for mget to be reached
-    with patch.object(fake, "get", _boom), patch.object(fake, "mget", _boom):
+    _save("x")  # history reads summaries only for indexed ids, so one must exist for hmget to be reached
+    with patch.object(fake, "get", _boom), patch.object(fake, "hmget", _boom):
         assert client.get("/code-intelligence/analysis/x").status_code == 503
         assert client.get("/code-intelligence/history").status_code == 503

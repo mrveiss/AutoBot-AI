@@ -190,4 +190,47 @@ describe('CodebaseAnalysisHistoryPanel (#18748)', () => {
     await second.setValue('c.py')
     expect(wrapper.text()).not.toContain('Similarity 80%')
   })
+
+  it('drops a comparison when the newest analysis of a picked file changes but the filenames do not', async () => {
+    client.compareCode.mockResolvedValue({ similarity_percent: 80, quality_change: -5 })
+    const wrapper = mountPanel([entry('a2', 'a.py', 90), entry('a1', 'a.py', 80), entry('b1', 'b.py', 55)])
+    const [first, second] = wrapper.findAll('select')
+    await first.setValue('a.py')
+    await second.setValue('b.py')
+    await wrapper.findAll('button').find(b => b.text().includes(intel.analysisCompareAction))!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Similarity 80%')
+    const history = client.analysisHistory as { value: unknown[] }
+    history.value = [entry('a1', 'a.py', 80), entry('b1', 'b.py', 55)]
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('Similarity 80%')
+    expect((wrapper.findAll('select')[0].element as HTMLSelectElement).value).toBe('a.py')
+  })
+
+  it('keeps a comparison when a refresh leaves both picked files newest analyses unchanged', async () => {
+    client.compareCode.mockResolvedValue({ similarity_percent: 80, quality_change: -5 })
+    const wrapper = mountPanel([entry('a2', 'a.py', 90), entry('a1', 'a.py', 80), entry('b1', 'b.py', 55)])
+    const [first, second] = wrapper.findAll('select')
+    await first.setValue('a.py')
+    await second.setValue('b.py')
+    await wrapper.findAll('button').find(b => b.text().includes(intel.analysisCompareAction))!.trigger('click')
+    await flushPromises()
+    const history = client.analysisHistory as { value: unknown[] }
+    history.value = [entry('a2', 'a.py', 90), entry('b1', 'b.py', 55)]
+    await flushPromises()
+    expect(wrapper.text()).toContain('Similarity 80%')
+  })
+
+  it('reloads history and trends when a delete could not be confirmed', async () => {
+    client.deleteAnalysis.mockResolvedValue(false)
+    const wrapper = mountPanel([entry('a1', 'a.py', 90)])
+    await flushPromises()
+    client.getAnalysisHistory.mockClear()
+    client.getTrends.mockClear()
+    client.confirm.mockResolvedValueOnce(true)
+    await wrapper.find(`button[aria-label="${intel.analysisHistoryDelete}"]`).trigger('click')
+    await flushPromises()
+    expect(client.getAnalysisHistory).toHaveBeenCalledTimes(1)
+    expect(client.getTrends).toHaveBeenCalledTimes(1)
+  })
 })

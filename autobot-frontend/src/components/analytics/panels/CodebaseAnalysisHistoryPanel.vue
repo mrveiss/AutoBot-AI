@@ -137,7 +137,9 @@ async function removeEntry(id: string): Promise<void> {
   if (deletingId.value !== null) return
   deletingId.value = id
   try {
+    // A failed delete may have completed partway (or on a retry), so reload what the store holds now.
     if (await deleteAnalysis(id)) await getTrends()
+    else await Promise.all([getAnalysisHistory(), getTrends()])
   } finally {
     deletingId.value = null
   }
@@ -149,8 +151,14 @@ watch(() => JSON.stringify(filenames.value), () => {
   file2.value = ''
 })
 
-// A result belongs to the pair it was requested for: a changed pick drops it and revokes a request in flight.
-watch([file1, file2], () => {
+// The backend compares the NEWEST analysis of each file, so a result belongs to the pair it was requested for
+// and to the records those names resolved to: a changed pick, or a changed newest record of either picked file
+// (for example after deleting it), drops the result and revokes a request in flight.
+const pickedIdentity = computed(() => {
+  const newest = (name: string) => analysisHistory.value.find(a => (a.filename || 'inline') === name)?.id ?? ''
+  return [file1.value, file2.value, newest(file1.value), newest(file2.value)].join('\u0000')
+})
+watch(pickedIdentity, () => {
   latestCompare.invalidate()
   comparison.value = null
 })

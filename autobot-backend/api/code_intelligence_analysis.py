@@ -56,9 +56,23 @@ def _store_available() -> Iterator[None]:
 
 @router.get("/history", response_model=AnalysisHistoryResponse)
 async def get_analysis_history(limit: int = Query(50, ge=1, le=500)) -> dict[str, Any]:
-    """Newest-first stored analyses."""
+    """Newest-first stored analyses, from the per-record summaries (the snippet bodies are never loaded)."""
     with _store_available():
-        return {"analyses": await store.list_analyses(limit=limit)}
+        summaries = await store.list_summaries(limit=limit)
+    return {"analyses": [_history_entry(s) for s in summaries]}
+
+
+def _history_entry(summary: dict[str, Any]) -> dict[str, Any]:
+    """A summary in the ``CodeAnalysisRecord`` shape the history list reads; ``code`` stays empty."""
+    named = summary.get("filename")
+    return {
+        "id": summary["id"],
+        "language": summary.get("language", "python"),
+        "filename": None if named == store.INLINE_FILENAME else named,
+        "quality_score": summary.get("quality_score", 0.0),
+        "metrics": {"maintainability_index": summary.get("maintainability_index", 0.0)},
+        "timestamp": summary.get("timestamp", ""),
+    }
 
 
 @router.get("/analysis/{analysis_id}", response_model=CodeAnalysisRecord)
