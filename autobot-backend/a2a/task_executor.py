@@ -207,6 +207,7 @@ def _report_capability_refusal(manager, task_id: str, result: Dict[str, Any]) ->
     causes = [
         *result.get("missing_capabilities", []),
         *(f"unclassified:{a}" for a in result.get("unclassified_agents", [])),
+        *(f"command_permission:{a}" for a in result.get("command_agents", [])),
     ]
     missing = ", ".join(causes)
     message = f"capability_refused: {missing}"

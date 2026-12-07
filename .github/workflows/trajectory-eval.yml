@@ -31,7 +31,7 @@ name: Trajectory Eval (non-blocking)
 
 on:
   push:
-    branches: [ release, main ]
+    branches: [ main ]
     paths:
       - 'autobot-backend/eval/**'
       - 'autobot-backend/rlm/**'
@@ -54,6 +54,7 @@ on:
         required: false
         default: ''
         type: string
+run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || github.workflow }}"
 concurrency:
   group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.ref }}
   cancel-in-progress: ${{ inputs.pr_number != '' }}
@@ -76,7 +77,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib"   # + scripts/lib: pr-context sources retry_gh (#22828)
           persist-credentials: false
       - uses: ./.github/actions/pr-context
         with:

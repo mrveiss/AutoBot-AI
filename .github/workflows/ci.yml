@@ -35,21 +35,24 @@ name: AutoBot CI/CD Pipeline
 
 on:
   push:
-    branches: [ release, main ]
+    branches: [ main ]
   merge_group:
     # #14054: every required context reports inside a merge queue. Inert until the
     # `merge_queue` ruleset rule is enabled -- this event does not exist before then.
   workflow_dispatch:
     # The ONLY way a pull request gets CI: the PR coordinator dispatches this for a `land-next` pull request
-    # (#20825). The three inputs are REQUIRED: a hand dispatch must name the pull request, its head and its
-    # merge base, and `pr-context` checks all three live.
+    # (#20825). `head_sha` and `base_sha` are REQUIRED: a hand dispatch must name its head and its merge base,
+    # and `pr-context` checks both live. `pr_number` is optional ONLY for a STACK run (#22843): the coordinator
+    # merges up to four green pull requests onto `stack/<ts>` and dispatches this file once on that tip with
+    # `pr_number` empty and `base_sha` = the main commit the stack was cut from. `pr-context` accepts an empty
+    # `pr_number` only on a `stack/*` ref and fails closed on any other dispatch.
     # A STACKED pull request (base is another feature branch) is dispatched like any other (#14747).
     # No `paths:` filter exists, deliberately (#13388, #14353): which gates have work is decided by
     # `changes` below, never by an event filter.
     inputs:
       pr_number:
-        description: Pull request this run is for
-        required: true
+        description: Pull request this run is for; empty ONLY for a stack run on a stack/* ref (#22843)
+        required: false
         type: string
       head_sha:
         description: Head commit the coordinator read; the run cancels itself when the branch tip differs
@@ -60,14 +63,16 @@ on:
         required: true
         type: string
 
-run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || github.workflow }}"
+# #22843: a stack run reads `stack <ref> @ <sha>`; the `PR #<n> @ <sha>` form stays the identity the fan-out lookup matches.
+run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || (startsWith(github.ref, 'refs/heads/stack/') && format('stack {0} @ {1}', github.ref_name, inputs.head_sha)) || github.workflow }}"
 concurrency:
   # #19283 review: a push keys on its own commit, so no later merge can cancel it. With one
   # group per ref, GitHub's `queue: single` cancelled a PENDING push run when the next merge
   # queued -- and the ratchets' base for a push is the commit before it, so a raise in the
   # cancelled merge was accepted for good by the next one. A pull request keys on its NUMBER (#20825):
   # a renamed head or a fork mirror stays one group, and a new head of the same pull request
-  # cancels the superseded run. Merge groups keep the per-ref group.
+  # cancels the superseded run. Merge groups keep the per-ref group. A stack run (#22843) has no pull request
+  # number: it falls to `github.ref`, one group per `stack/<ts>` branch, and `cancel-in-progress` below is false.
   group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || (github.event_name == 'push' && github.sha || github.ref) }}
   # #13432: cancel superseded PR runs, but let a push to a base branch finish (each merge gets a verdict).
   # #18558: this is the ONE concurrency block.
@@ -79,9 +84,9 @@ permissions:
 
 jobs:
   changes:
-    # A hand dispatch on a pull request that holds no slot is safe: `admitted` is read LIVE from the pull
-    # request (the label), every gate fails closed on it ("not admitted to a CI slot"), so no required
-    # context can report success for a branch the coordinator did not admit (#20825).
+    # A hand dispatch on a pull request that is not admitted (land-next slot, or a main->release
+    # promotion) is safe: `admitted` is read LIVE, every gate fails closed, so no required context can
+    # report success for a branch the coordinator did not admit (#20825).
     name: Detect changed paths
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -92,7 +97,12 @@ jobs:
     outputs:
       # The facts of the pull request, looked up live by `pr-context` (empty on push / merge_group / manual runs).
       is_pr: ${{ steps.pr.outputs.is-pr }}
+      # #22843: a stack run (coordinator dispatch on stack/* with no pull request). is_pr stays false, so it behaves as a push to main;
+      # this flag lets the gates that scope by "a change under review" (security, CodeQL, pre-commit range) treat its diff the same way.
+      is_stack: ${{ steps.pr.outputs.is-stack }}
       pr_number: ${{ steps.pr.outputs.number }}
+      # #16320: the python-suite shard queue lane (pull request number mod 4); expressions have no `%`.
+      pr_lane: ${{ steps.lane.outputs.lane }}
       head_sha: ${{ steps.pr.outputs.head-sha }}
       base_sha: ${{ steps.pr.outputs.base-sha }}
       base_ref: ${{ steps.pr.outputs.base-ref }}
@@ -104,11 +114,13 @@ jobs:
       # head, or a fork head the coordinator mirrored to `ci/pr-<N>` after a per-commit owner approval AND whose
       # commit is the pull request's live head (pr-context validated `github.sha` against it). `pr-context`
       # already refuses any other fork head; every such job repeats the check, so one missed step is not a hole.
+      # #22843: a stack run is trusted by `is-pr != 'true'`: pr-context only lets a `stack/*` ref through, and
+      # that branch is created by the coordinator from pull requests it already signed.
       trusted: ${{ steps.pr.outputs.is-pr != 'true' || steps.pr.outputs.same-repo == 'true' || (github.ref == format('refs/heads/ci/pr-{0}', steps.pr.outputs.number) && github.sha == steps.pr.outputs.head-sha) }}
       # JSON list of the path-filtered advisory workflows whose paths changed; `fan-out` dispatches them.
       satellites: ${{ steps.sat.outputs.satellites }}
-      # ready: not a pull request, or the pull request carries `land-next` (the coordinator labels exactly the
-      # admitted ones) and is not held. Work behind a required gate is held back until then; the gate itself
+      # ready: not a pull request, or the pull request is admitted (land-next slot, or a main->release
+      # promotion) and is not held. Work behind a required gate is held back until then; the gate itself
       # fails with the reason.
       ready: ${{ steps.pr.outputs.is-pr != 'true' || (steps.pr.outputs.admitted == 'true' && steps.hold.outputs.held != 'true') }}
       # held (#21490, #21519): a dependabot pull request that is neither a `train-*` head nor labelled `ci:full`,
@@ -117,6 +129,8 @@ jobs:
       held: ${{ steps.hold.outputs.held }}
       # D8: python-suite on merge_group is parity -- it runs only when Python changed.
       run_python_suite: ${{ steps.gp.outputs.self == 'true' || steps.suite.outputs.python == 'true' }}
+      # #22584: only frontend paths changed (PR into main, no `ci:full`). Empty (step failed) means the full suite.
+      frontend_only: ${{ steps.guard_subjects.outputs.frontend_only }}
       run_frontend_tests: ${{ steps.gp.outputs.self == 'true' || steps.fe.outputs.frontend == 'true' }}
       run_code_quality: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.cq.outputs.backend == 'true' }}
       run_startup_smoke: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.bp.outputs.startup_smoke == 'true' }}
@@ -130,14 +144,23 @@ jobs:
             || steps.dk.outputs.docker == 'true' }}
       run_api_wiring: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.bp.outputs.wiring == 'true' }}
       # `!= 'false'`, not `== 'true'`: an empty output still RUNS the check (#13862).
-      run_migrations: ${{ steps.gp.outputs.self == 'true' || steps.gp.outputs.migrations != 'false' }}
+      # #22820: a pull request runs the ~19 min matrix only when `gate-paths.yml` `migrations` matched; a push to
+      # main and a merge group run it unconditionally (as run_docker_smoke does). Schedule: scheduled-migration.
+      run_migrations: >-
+        ${{ github.event_name == 'merge_group'
+            || (github.event_name == 'push' && github.ref_name == 'main')
+            || steps.gp.outputs.self == 'true'
+            || steps.gp.outputs.migrations != 'false' }}
+      # #22820: the pure alembic/schema tests of the matrix. The app-importing ones run on `run_migrations`.
+      # A push or merge_group has no PR-sized diff to narrow by, so it runs both groups.
+      run_migrations_pure: ${{ steps.pr.outputs.is-pr != 'true' || steps.gp.outputs.self == 'true' || steps.gp.outputs.migrations_pure != 'false' }}
       run_types: ${{ steps.gp.outputs.self == 'true' || steps.gp.outputs.types != 'false' }}
       run_slm_types: ${{ steps.gp.outputs.self == 'true' || steps.gp.outputs.slm_types != 'false' }}
       # verify-precommit-config is never filtered; only its repo-wide sweep is scoped.
       run_precommit_sweep: ${{ steps.docs.outputs.precommit_sweep == 'true' }}
       run_security: >-
-        ${{ (github.event_name == 'push' && contains(fromJSON('["release","main"]'), github.ref_name))
-            || (steps.pr.outputs.is-pr == 'true'
+        ${{ (github.event_name == 'push' && github.ref_name == 'main')
+            || ((steps.pr.outputs.is-pr == 'true' || steps.pr.outputs.is-stack == 'true')
                 && (steps.gp.outputs.self == 'true' || steps.gp.outputs.security_scope == 'true')) }}
       run_deps_scan: ${{ steps.gp.outputs.self == 'true' || steps.bp.outputs.deps == 'true' }}
       run_static_analysis: ${{ steps.gp.outputs.self == 'true' || steps.bp.outputs.static_analysis == 'true' }}
@@ -167,6 +190,16 @@ jobs:
           pr-number: ${{ inputs.pr_number }}
           head-sha: ${{ inputs.head_sha }}
           base-sha: ${{ inputs.base_sha }}
+
+      # #16320: one of four python-suite shard lanes per pull request. Fails open to lane 0 on a non-numeric number.
+      - name: Pick the python-suite shard lane
+        id: lane
+        env:
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+        run: |
+          lane=0
+          case "${PR_NUMBER}" in ''|*[!0-9]*) ;; *) lane=$(( 10#${PR_NUMBER} % 4 )) ;; esac
+          echo "lane=${lane}" >> "$GITHUB_OUTPUT"
 
       # #21490 / #21519: decide from facts of the PULL REQUEST (its author, its head and base) as `pr-context`
       # read them -- never `github.actor`, which is the coordinator's token owner on a dispatch. Labels are
@@ -274,7 +307,8 @@ jobs:
       - name: Select the CodeQL languages
         id: langs
         env:
-          IS_PR: ${{ steps.pr.outputs.is-pr }}
+          # #22843: a stack run narrows CodeQL to the languages its diff touches, as a pull request does
+          IS_PR: ${{ steps.pr.outputs.is-pr == 'true' || steps.pr.outputs.is-stack == 'true' }}
           EVENT: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
           SELF: ${{ steps.gp.outputs.self }}
@@ -333,6 +367,34 @@ jobs:
           set -euo pipefail
           echo "satellites=$(jq -cn --argjson a "${MATCHED}" --argjson b "${MATCHED_IGNORE}" '$a + $b | unique')" >> "$GITHUB_OUTPUT"
 
+      # #22586/#22584: the guard subjects of this pull request's changed paths. Its one gating output is
+      # `frontend_only`; a failure of either step is advisory and leaves it false (the full suite runs).
+      - uses: actions/setup-python@v7
+        continue-on-error: true
+        with:
+          python-version-file: '.python-version'
+
+      - name: Report the guard subjects a scoped run would skip
+        id: guard_subjects
+        continue-on-error: true
+        env:
+          BASE_SHA: ${{ steps.pr.outputs.base-sha }}
+          HEAD_SHA: ${{ steps.pr.outputs.head-sha }}
+          LABELS: ${{ steps.pr.outputs.labels }}
+          BASE_REF: ${{ steps.pr.outputs.base-ref }}
+        run: |
+          python pipeline-scripts/guard_subjects_report.py \
+            --base "${BASE_SHA}" --head "${HEAD_SHA}" --labels "${LABELS}" \
+            --json-out "${RUNNER_TEMP}/guard-subjects-plan.json" --summary-out "${GITHUB_STEP_SUMMARY}" \
+            --base-ref "${BASE_REF}" --github-output "${GITHUB_OUTPUT}"
+
+      - uses: actions/upload-artifact@v7.0.2
+        continue-on-error: true
+        with:
+          name: guard-subjects-plan
+          path: ${{ runner.temp }}/guard-subjects-plan.json
+          if-no-files-found: ignore
+
   # #20825: the path-filtered advisory workflows have no `pull_request` trigger any more. `changes` evaluated their
   # path sets (.github/filters/satellite-paths*.yml) against this run's merge base; this job dispatches each one
   # that matched, with the same three pins. A dispatch by GITHUB_TOKEN is allowed because `workflow_dispatch` is
@@ -350,6 +412,10 @@ jobs:
       contents: read
       actions: write
     steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: "scripts/ci\nscripts/lib"
+          persist-credentials: false
       - name: Dispatch the satellites whose paths changed
         env:
           GH_TOKEN: ${{ github.token }}
@@ -359,32 +425,7 @@ jobs:
           BASE_SHA: ${{ needs.changes.outputs.base_sha }}
           BASE_REF: ${{ needs.changes.outputs.base_ref }}
           HEAD_REF: ${{ needs.changes.outputs.head_ref }}
-        run: |
-          set -euo pipefail
-          # The branch conditions their `pull_request` blocks carried (`branches:`), kept here, in one place.
-          main_only=" co-located-smoke hardened-smoke-test import-hermeticity-sweep train-content-gate "
-          main_or_release=" company-os-contract company-os-workflow-e2e slm-migration-gate ssot-coverage test-durations trajectory-eval "
-          release_only=" phase_validation "
-          failed=0
-          for key in $(jq -r '.[]' <<<"${SATELLITES}"); do
-            case "${main_only}" in *" ${key} "*) [ "${BASE_REF}" = "main" ] || { echo "skip ${key}: base is ${BASE_REF}"; continue; } ;; esac
-            case "${main_or_release}" in *" ${key} "*) case "${BASE_REF}" in main|release) ;; *) echo "skip ${key}: base is ${BASE_REF}"; continue ;; esac ;; esac
-            case "${release_only}" in *" ${key} "*) [ "${BASE_REF}" = "release" ] || { echo "skip ${key}: base is ${BASE_REF}"; continue; } ;; esac
-            case "${key}" in train-content-gate) case "${HEAD_REF}" in train-*) ;; *) echo "skip ${key}: not a train head"; continue ;; esac ;; esac
-            echo "dispatch ${key}.yml for #${PR_NUMBER} at ${HEAD_SHA}"
-            if ! gh workflow run "${key}.yml" --repo "${GITHUB_REPOSITORY}" --ref "${GITHUB_REF_NAME}" \
-              -f pr_number="${PR_NUMBER}" -f head_sha="${HEAD_SHA}" -f base_sha="${BASE_SHA}"; then
-              failed=1
-              failed_keys="${failed_keys:-} ${key}"
-            fi
-          done
-          # A failed dispatch reaches no gate (the satellites are advisory), so it is written where the coordinator
-          # reads it: one `satellite-dispatch-failed` line per run, with the pull request, head and workflows.
-          if [ "${failed}" -ne 0 ]; then
-            echo "satellite-dispatch-failed pr=#${PR_NUMBER} head=${HEAD_SHA} workflows=${failed_keys# }" | tee -a "${GITHUB_STEP_SUMMARY}"
-            echo "::error title=satellite-dispatch-failed::#${PR_NUMBER} at ${HEAD_SHA}:${failed_keys}"
-          fi
-          exit "${failed}"
+        run: scripts/ci/dispatch_satellites.sh
 
   # Short check (#20552): the fast guards, seconds to minutes, before anything expensive starts.
   # Every expensive job needs it, so a red here stops them, and each gate then fails on its own
@@ -428,34 +469,12 @@ jobs:
           | grep -vE '^repo_tests/reach_(declarations|roots_record|scope_claim)' \
           | xargs python -m pytest -q -p no:cacheprovider -m "not reach_floor" --tb=short -n auto
 
-  # #13316: the suite is split eight ways here (twelve until #19527); `python-suite` below reports the
-  # combined verdict. Measured per-step baseline of the single job this replaces:
-  # dependency install 162s, TEST EXECUTION 3055s, everything else ~14s — so
-  # 95% of the job was the pytest run and nothing but parallelising the tests
-  # themselves could matter.
-  #
-  # Sharding was chosen over running only the tests affected by a diff: every
-  # test still runs, so no regression can be silently missed. Impact analysis
-  # under-selects badly against this repo's conftest, which installs module
-  # stubs whose PEP 562 `__getattr__` returns a MagicMock for ANY attribute.
-  #
-  # This runs on ubuntu-latest, NOT the singleton [self-hosted, Linux, X64]
-  # pool (only no-commit-trailers, code-quality, frontend-test,
-  # verify-generated-types, auto-fix-generated-types and auto-update use that).
-  # Six concurrent shards therefore cost the self-hosted queue nothing — which
-  # is what makes a matrix safe here and was the original #10691 objection.
-  # #18102: fetch the CI system packages ONCE per run, not once per shard.
-  #
-  # The twelve shards each ran the same ~100MB apt fetch, so one run made the same
-  # download up to twelve times and a different shard drew the slow mirror every time --
-  # four reds on 2026-10-08 (shards 4, 1, 2, 6), each burning ~16 minutes and reporting
-  # red having run no tests. Exposure is now one fetch per run instead of twelve, and a
-  # provisioning failure is a single named job rather than a random 1-of-12 shard red.
-  #
-  # This job runs the setup action UNCHANGED rather than carrying its own copy of the apt
-  # retry logic -- a second copy of that is the kind of fork the repo is trying to retire.
-  # Running the whole action also warms the venv cache the shards read, so the redundant
-  # work is not wasted.
+  # #13316: the suite is split eight ways (#19527); `python-suite` below reports the combined verdict.
+  # Sharding, not impact analysis: every test still runs, and impact analysis under-selects against this repo's
+  # conftest stubs (PEP 562 `__getattr__` returns a MagicMock for ANY attribute). Shards run on ubuntu-latest,
+  # not the singleton self-hosted pool, so a matrix costs that queue nothing (the original #10691 objection).
+  # #18102: fetch the CI system packages ONCE per run, not once per shard (a slow mirror reddened random shards).
+  # This job runs the setup action UNCHANGED, not a second copy of its apt retry logic, and warms the venv cache.
   provision-packages:
     name: provision-packages
     needs: [changes, short-check]
@@ -546,7 +565,9 @@ jobs:
   python-shard:
     name: python-suite shard ${{ matrix.shard }}/${{ strategy.job-total }}
     needs: [changes, provision-packages]
-    if: ${{ needs.changes.outputs.run_python_suite == 'true' && needs.changes.outputs.ready == 'true' }}
+    if: >-
+      ${{ needs.changes.outputs.run_python_suite == 'true' && needs.changes.outputs.ready == 'true'
+      && needs.changes.outputs.frontend_only != 'true' }}
     runs-on: ubuntu-latest
     # #16320: first in, first out across PRs.
     #
@@ -561,6 +582,9 @@ jobs:
     #
     # - The shard number is in the key. One shared key would make a PR's own
     #   shards wait on each other.
+    # - Owner decision 2026-12-06: up to 4 PR lanes, FIFO within a lane. A pull
+    #   request's key carries `needs.changes.outputs.pr_lane` (PR number mod 4),
+    #   so up to four PR runs hold the same shard at once instead of one.
     # - Pushes and merge groups key on the ref as well, so a post-merge
     #   verification never queues behind PR work.
     # - `queue: max` can't be combined with cancel-in-progress, and doesn't need
@@ -570,7 +594,7 @@ jobs:
     #   line and isn't waiting for a runner. Watchdogs must not read it as an
     #   outage (#16309).
     concurrency:
-      group: ${{ inputs.pr_number != '' && format('python-suite-shard-{0}', matrix.shard) || format('python-suite-shard-{0}-{1}', matrix.shard, github.ref) }}
+      group: ${{ inputs.pr_number != '' && format('python-suite-shard-{0}-lane-{1}', matrix.shard, needs.changes.outputs.pr_lane) || format('python-suite-shard-{0}-{1}', matrix.shard, github.ref) }}
       queue: max
       cancel-in-progress: false
     # An eighth of a ~51-minute run, with generous headroom: observed runner
@@ -689,6 +713,7 @@ jobs:
         name: ci-apt-debs
         path: ${{ runner.temp }}/apt-debs
 
+    - uses: ./.github/actions/restore-test-durations  # #22743: a miss falls back to the mean duration
     - uses: ./.github/actions/setup-python-suite
       # #16394: named so the SLM venv's own path (the `slm-venv` output) is
       # reachable from later steps in this job -- the composite action
@@ -945,10 +970,6 @@ jobs:
         # group 1 took 497 while groups 8-12 took none, and `bash -e` failed the
         # step on runs with zero test failures.
         #
-        # #14111 is the repair that note asked for. Measured against the real
-        # .test_durations_slm under the new assignment: 106 modules across all
-        # twelve shards, none empty, 1.22x spread by test count.
-        #
         # The tolerance is kept anyway, deliberately. It costs nothing, and the
         # condition it guards is a property of the *module set*, not of the
         # algorithm: a target that genuinely has fewer modules than shards still
@@ -1013,6 +1034,14 @@ jobs:
     # marker-tests.yml, selected deliberately, not swept in by a directory
     # check regaining its footing.
 
+  # #22584: a frontend-only pull request runs only the frontend-subject Python guards, in place of the shards.
+  run-python-frontend-guards:
+    needs: [changes, short-check]
+    if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.frontend_only == 'true' }}
+    uses: ./.github/workflows/_python-frontend-guards.yml
+    with: {base_sha: "${{ needs.changes.outputs.base_sha }}"}
+    permissions: {contents: read}
+
   # Gate: publishes the REQUIRED `python-suite` context (#10691). Its job id is kept so `deployment-check`
   # and `notify`, which gate on `needs.python-suite.result`, need no change.
   #
@@ -1023,30 +1052,36 @@ jobs:
   # The number in 'All 12' must equal the python-shard matrix length (repo_tests/ci_shard_count_message_test.py).
   python-suite:
     name: python-suite
-    needs: [changes, short-check, provision-packages, python-shard]
+    needs: [changes, short-check, provision-packages, python-shard, run-python-frontend-guards]
     if: ${{ always() }}
-    # actions: write lets the cancel step force-cancel this run when an upstream was cancelled (#17764).
     permissions:
       contents: read
-      actions: write
+      actions: write  # force-cancel a parked run (#17764)
+      checks: read    # job timeout annotations: a timeout fails the gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
         with:
-          results: ${{ needs.changes.result }} ${{ needs.short-check.result }} ${{ needs.provision-packages.result }} ${{ needs.python-shard.result }}
+          results: >-
+            ${{ needs.changes.result }} ${{ needs.short-check.result }} ${{ needs.provision-packages.result }}
+            ${{ needs.python-shard.result }} ${{ needs.run-python-frontend-guards.result }}
       - uses: ./.github/actions/gate-verdict
         with:
           context: python-suite
           changes-result: ${{ needs.changes.result }}
           applies: ${{ needs.changes.outputs.run_python_suite }}
-          work-ok: ${{ needs.python-shard.result == 'success' }}
-          work-detail: short-check=${{ needs.short-check.result }} ${{ needs.python-shard.result == 'success' && 'All 8 python-suite shards passed.' || format('python-shard={0}', needs.python-shard.result) }}
+          # #22584: shards and frontend guards are exclusive (their `if`s): either one's success is the verdict.
+          work-ok: ${{ needs.python-shard.result == 'success' || needs.run-python-frontend-guards.result == 'success' }}
+          work-detail: >-
+            short-check=${{ needs.short-check.result }} python-shard=${{ needs.python-shard.result }}
+            frontend-guards=${{ needs.run-python-frontend-guards.result }}
+            ${{ needs.python-shard.result == 'success' && 'All 8 python-suite shards passed.' || '' }}
           event: ${{ needs.changes.outputs.is_pr == 'true' && 'pull_request' || github.event_name }}
           draft: ${{ needs.changes.outputs.draft == 'true' }}
           admitted: ${{ needs.changes.outputs.admitted == 'true' }}
@@ -1082,7 +1117,8 @@ jobs:
         id: files
         run: |
           mkdir -p "$RUNNER_TEMP/related"
-          gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" \
+          source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
+          retry_gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" \
             --jq '.[] | select(.status != "removed") | .filename' > "$RUNNER_TEMP/related/all.txt"
           sed -n "s|^\(libs/autobot-ui/.*\)|${GITHUB_WORKSPACE}/\1|p" "$RUNNER_TEMP/related/all.txt" > "$RUNNER_TEMP/related/kit.txt"
           echo "libs/autobot-ui: $(wc -l < "$RUNNER_TEMP/related/kit.txt") changed file(s)"
@@ -1203,16 +1239,16 @@ jobs:
     name: code-quality
     needs: [changes, short-check, run-code-quality]
     if: ${{ always() }}
-    # actions: write lets the cancel step force-cancel this run when an upstream was cancelled (#17764).
     permissions:
       contents: read
-      actions: write
+      actions: write  # force-cancel a parked run (#17764)
+      checks: read    # job timeout annotations: a timeout fails the gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1242,16 +1278,16 @@ jobs:
     name: startup-import-smoke
     needs: [changes, short-check, run-startup-import-smoke]
     if: ${{ always() }}
-    # actions: write lets the cancel step force-cancel this run when an upstream was cancelled (#17764).
     permissions:
       contents: read
-      actions: write
+      actions: write  # force-cancel a parked run (#17764)
+      checks: read    # job timeout annotations: a timeout fails the gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1282,16 +1318,16 @@ jobs:
     name: Unit & Integration Tests
     needs: [changes, short-check, run-frontend-test]
     if: ${{ always() }}
-    # actions: write lets the cancel step force-cancel this run when an upstream was cancelled (#17764).
     permissions:
       contents: read
-      actions: write
+      actions: write  # force-cancel a parked run (#17764)
+      checks: read    # job timeout annotations: a timeout fails the gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1322,16 +1358,16 @@ jobs:
     name: smoke-test
     needs: [changes, short-check, run-docker-smoke]
     if: ${{ always() }}
-    # actions: write lets the cancel step force-cancel this run when an upstream was cancelled (#17764).
     permissions:
       contents: read
-      actions: write
+      actions: write  # force-cancel a parked run (#17764)
+      checks: read    # job timeout annotations: a timeout fails the gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1361,16 +1397,16 @@ jobs:
     name: api-wiring
     needs: [changes, short-check, run-api-wiring]
     if: ${{ always() }}
-    # actions: write lets the cancel step force-cancel this run when an upstream was cancelled (#17764).
     permissions:
       contents: read
-      actions: write
+      actions: write  # force-cancel a parked run (#17764)
+      checks: read    # job timeout annotations: a timeout fails the gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1392,6 +1428,8 @@ jobs:
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.run_migrations == 'true' }}
     uses: ./.github/workflows/_gate-migration.yml
+    with:
+      pure: ${{ needs.changes.outputs.run_migrations_pure == 'true' }}
     permissions:
       contents: read
       packages: read
@@ -1401,16 +1439,16 @@ jobs:
     name: migration-matrix
     needs: [changes, short-check, run-migration-gate]
     if: ${{ always() }}
-    # actions: write lets the cancel step force-cancel this run when an upstream was cancelled (#17764).
     permissions:
       contents: read
-      actions: write
+      actions: write  # force-cancel a parked run (#17764)
+      checks: read    # job timeout annotations: a timeout fails the gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1461,16 +1499,16 @@ jobs:
     name: verify-generated-types
     needs: [changes, short-check, run-generated-types]
     if: ${{ always() }}
-    # actions: write lets the cancel step force-cancel this run when an upstream was cancelled (#17764).
     permissions:
       contents: read
-      actions: write
+      actions: write  # force-cancel a parked run (#17764)
+      checks: read    # job timeout annotations: a timeout fails the gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1498,7 +1536,8 @@ jobs:
       contents: read
     with:
       sweep: ${{ needs.changes.outputs.run_precommit_sweep }}
-      is_pr: ${{ needs.changes.outputs.is_pr }}
+      # #22843: a stack run scopes the pre-commit sweep to base_sha..HEAD like a pull request, never --all-files (30+ min)
+      is_pr: ${{ format('{0}', needs.changes.outputs.is_pr == 'true' || needs.changes.outputs.is_stack == 'true') }}
       base_sha: ${{ needs.changes.outputs.base_sha }}
 
   # Gate: publishes the REQUIRED `verify-precommit-config` context. It always applies: nothing about a diff
@@ -1507,16 +1546,16 @@ jobs:
     name: verify-precommit-config
     needs: [changes, run-precommit]
     if: ${{ always() }}
-    # actions: write lets the cancel step force-cancel this run when an upstream was cancelled (#17764).
     permissions:
       contents: read
-      actions: write
+      actions: write  # force-cancel a parked run (#17764)
+      checks: read    # job timeout annotations: a timeout fails the gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
