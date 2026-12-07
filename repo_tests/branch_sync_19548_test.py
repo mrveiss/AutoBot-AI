@@ -364,7 +364,7 @@ def test_the_sync_reuses_the_canonical_upsert() -> None:
 def test_an_already_labelled_pr_gets_no_second_comment() -> None:
     runner, api = _git(merge=_CONFLICT, unmerged="x.py"), Api()
     assert _sync(runner, api, _target(labels=(core.LABEL_CONFLICT,)))[0] == core.CONFLICT
-    assert not api.calls, "the label is the record that the one comment exists"
+    assert not api.writes(), "the label is the record that the one comment exists"
 
 
 # --------------------------------------------------------------- planning
