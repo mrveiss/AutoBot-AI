@@ -188,6 +188,8 @@ def test_root_equivalent_mounts_are_forbidden(cmd):
         "sudo --unknown-flag docker run --privileged alpine true",
         "sudo -Z docker run --privileged alpine true",
         "sudo --bogus=x docker run --privileged alpine true",
+        "sudo --p docker run --privileged alpine true",  # ambiguous long-option prefix fails closed
+        "env --=x docker run --privileged alpine true",  # empty long-option name fails closed
         "D=docker env -S '${D} run --privileged alpine true'",
         "sudo -nu root docker run --privileged alpine true",
         "sudo -g wheel docker run --privileged alpine true",
