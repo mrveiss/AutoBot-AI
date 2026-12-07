@@ -41,13 +41,12 @@ _REPO_ROOT = repo_root()
 _ORPHANED_DIR = _REPO_ROOT / "autobot-backend" / "database" / "migrations"
 _CANONICAL_DIR = _REPO_ROOT / "autobot-backend" / "migrations" / "versions"
 
-#: Files that must remain in the orphaned dir (001_create_conversation_files.py and
-#: 003_create_activities_tables.py). The replaced chain was deleted (#22848), so the
-#: former floor of 10 no longer holds; this is a zero-file-scan instrument check only.
-_MIN_ORPHANED_FILES = 2
+#: Existence sentinel: the one file that must remain in the orphaned dir (it is
+#: live, imported by conversation_file_manager). Needs no edit when other files go.
+_SENTINEL_ORPHANED_FILE = "001_create_conversation_files.py"
 
 #: Tables genuinely NOT managed by the Postgres/Alembic chain, with the
-#: reason stated inline — checked once (#16464), not assumed. All five are
+#: reason stated inline — checked once (#16464), not assumed. All six are
 #: database/migrations/001_create_conversation_files.py's own dedicated
 #: SQLite file (conversation_files.db), built by a self-contained migration
 #: runner (ConversationFilesMigration) invoked live from
@@ -90,10 +89,10 @@ def test_every_orphaned_migrations_table_is_ported_or_explicitly_excluded() -> N
 
     # A scan that silently sees zero files reports clean for the wrong
     # reason -- a moved/renamed directory must fail loudly, not pass quietly.
-    assert len(orphaned_files) >= _MIN_ORPHANED_FILES, (
-        f"Expected >={_MIN_ORPHANED_FILES} files in {_ORPHANED_DIR}, found {len(orphaned_files)}. "
-        "If this directory was renamed or removed, update this guard rather than "
-        "letting it report a false-clean zero-file scan."
+    assert (_ORPHANED_DIR / _SENTINEL_ORPHANED_FILE).exists() and len(orphaned_files) >= 1, (
+        f"Expected {_SENTINEL_ORPHANED_FILE} and >=1 file in {_ORPHANED_DIR}, found "
+        f"{len(orphaned_files)}. If this directory was renamed or removed, update this "
+        "guard rather than letting it report a false-clean zero-file scan."
     )
     assert len(canonical_files) >= 80, (
         f"Expected >=80 files in {_CANONICAL_DIR}, found {len(canonical_files)}. "
