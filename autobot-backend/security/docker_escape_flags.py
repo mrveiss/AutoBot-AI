@@ -14,7 +14,6 @@ _UNCONFINED_RE = re.compile(
 _FORBIDDEN_PREFIXES = ("/proc", "/sys", "/dev", "/var/run/docker.sock", "/run/docker.sock", "/var/lib/docker")
 _FORBIDDEN_EXACT = frozenset({"/etc", "/root"})  # exact only: /etc/localtime stays allowed
 _FORBIDDEN_ANCESTORS = frozenset({"/", "/var", "/var/lib", "/var/run", "/run"})
-_SHORT_VOLUME_RE = re.compile(r"^-[A-Za-z]*?v(=?)(.*)$")
 
 
 def _flag_value(tok: str, nxt: Optional[str], name: str) -> Optional[str]:
@@ -26,18 +25,25 @@ def _flag_value(tok: str, nxt: Optional[str], name: str) -> Optional[str]:
     return None
 
 
+def _written(tok: str, name: str, val: str) -> str:
+    """The flag as the user wrote it: ``tok`` itself for ``name=value``, ``name value`` when spaced."""
+    return f"{name} {val}".strip() if tok == name else tok
+
+
 def _one_flag(tok: str, nxt: Optional[str]) -> Optional[str]:
     if tok == "--privileged" or tok.startswith("--privileged="):
-        return "--privileged"
+        return tok
     for name in ("--cap-add", "--device"):
-        if _flag_value(tok, nxt, name) is not None:
-            return name
+        val = _flag_value(tok, nxt, name)
+        if val is not None:
+            return _written(tok, name, val)
     for name in _HOST_NS_FLAGS:
-        if (_flag_value(tok, nxt, name) or "").lower() == "host":
-            return f"{name} host"
+        val = _flag_value(tok, nxt, name)
+        if (val or "").lower() == "host":
+            return _written(tok, name, val or "")
     opt = _flag_value(tok, nxt, "--security-opt")
     if opt is not None and _UNCONFINED_RE.match(opt):
-        return f"--security-opt {opt}"
+        return _written(tok, "--security-opt", opt)
     return None
 
 
@@ -58,17 +64,27 @@ def _forbidden_host(path: str) -> bool:
     return any(norm == p or norm.startswith(p + "/") for p in _FORBIDDEN_PREFIXES)
 
 
+def _short_volume(tok: str, nxt: Optional[str]) -> Optional[tuple]:
+    """``-v`` inside a short-option cluster (``-v X``, ``-v=X``, ``-vX``, ``-itv X``), linear scan."""
+    if len(tok) < 2 or tok[0] != "-" or tok[1] == "-":
+        return None
+    cluster = tok[1:]
+    idx = cluster.find("v")
+    if idx < 0 or not (cluster[:idx].isalpha() or idx == 0):
+        return None
+    rest = cluster[idx + 1 :]
+    if not rest:
+        return tok + " ", nxt or ""
+    spec = rest[1:] if rest[0] == "=" else rest
+    return tok[: len(tok) - len(spec)], spec
+
+
 def _volume_spec(tok: str, nxt: Optional[str]) -> Optional[tuple]:
-    """``(label, spec)`` when tok is a volume flag in any spelling, else None."""
+    """``(prefix, spec)`` as written when tok is a volume flag in any spelling, else None."""
     val = _flag_value(tok, nxt, "--volume")
     if val is not None:
-        return "--volume", val
-    if tok.startswith("--"):
-        return None
-    match = _SHORT_VOLUME_RE.match(tok)
-    if not match:
-        return None
-    return "-v", match.group(2) or ("" if match.group(1) else (nxt or ""))
+        return (tok + " " if tok == "--volume" else tok[: len(tok) - len(val)]), val
+    return _short_volume(tok, nxt)
 
 
 def _mount_sources(spec: str) -> List[str]:
@@ -90,7 +106,7 @@ def volume_findings(tokens: List[str]) -> List[str]:
     for tok, nxt in zip(tokens[1:], tokens[2:] + [None]):
         spec = _volume_spec(tok, nxt)
         if spec and ":" in spec[1] and _forbidden_host(spec[1].split(":", 1)[0]):
-            found.append(f"{spec[0]} {spec[1]}")
+            found.append(f"{spec[0]}{spec[1]}")
         mount = _flag_value(tok, nxt, "--mount")
         if mount is not None and any(_forbidden_host(src) for src in _mount_sources(mount)):
             found.append(f"--mount {mount}")
