@@ -234,9 +234,10 @@ export function useCodeIntelligence(options: UseCodeIntelligenceOptions = {}) {
     }
     startLoading()
     try {
-      const raw = await ApiClient.get<CodebaseQualityScoreResponse>(
-        `${getApiBase()}/analytics/code/metrics/quality-score?source_id=${encodeURIComponent(sourceId)}`
-      )
+      // Typed contract call: source_id is a declared query param, not hand-built URL text.
+      const raw = await ApiClient.call('get', '/api/analytics/code/metrics/quality-score', {
+        query: { source_id: sourceId },
+      })
       const data = toQualityScore(raw)
       qualityScore.value = data
       logger.debug('Quality score:', data)
