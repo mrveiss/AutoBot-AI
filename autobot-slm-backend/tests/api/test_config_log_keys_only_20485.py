@@ -19,6 +19,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from fastapi import Response
 from pydantic import BaseModel, ConfigDict
 
 _BACKEND = Path(__file__).resolve().parents[2]
@@ -68,6 +69,10 @@ def config_mod(monkeypatch):
     return mod
 
 
+def _http_request():
+    return SimpleNamespace(headers={})  # no If-Match: an unconditional write
+
+
 def _db():
     row = SimpleNamespace(
         id=1,
@@ -91,7 +96,7 @@ def _db():
 async def test_global_default_logs_key_not_value(config_mod, caplog):
     req = _Request(value=VALUE_MARKER)
     with caplog.at_level(logging.DEBUG):
-        await config_mod.set_global_default("some.key", req, _db(), {})
+        await config_mod.set_global_default("some.key", req, _db(), {}, _http_request(), Response())
     assert "some.key" in caplog.text
     assert VALUE_MARKER not in caplog.text
 
@@ -100,6 +105,6 @@ async def test_global_default_logs_key_not_value(config_mod, caplog):
 async def test_node_config_logs_key_not_value(config_mod, caplog):
     req = _Request(value=VALUE_MARKER)
     with caplog.at_level(logging.DEBUG):
-        await config_mod.set_node_config_key("node-1", "some.key", req, _db(), {})
+        await config_mod.set_node_config_key("node-1", "some.key", req, _db(), {}, _http_request(), Response())
     assert "some.key" in caplog.text
     assert VALUE_MARKER not in caplog.text

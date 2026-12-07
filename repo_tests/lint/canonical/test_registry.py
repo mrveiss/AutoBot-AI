@@ -3,11 +3,8 @@
 """Tests for rule discovery + execution."""
 
 import ast
-import textwrap
 from pathlib import Path
 from types import ModuleType
-
-import pytest
 
 from tools.lint.canonical.context import Context
 from tools.lint.canonical.diagnostic import Diagnostic
