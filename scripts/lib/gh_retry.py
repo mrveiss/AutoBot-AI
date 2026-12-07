@@ -30,8 +30,9 @@ logger = logging.getLogger(__name__)
 
 RETRY_LIB = Path(__file__).resolve().parent / "retry.sh"
 #: Same variables, same defaults as ``retry_gh``: tries, and seconds waited (times the attempt number) between them.
-GH_RETRY_ATTEMPTS = int(os.environ.get("GH_RETRY_ATTEMPTS", "5"))
-GH_RETRY_BACKOFF_SECONDS = float(os.environ.get("GH_RETRY_BACKOFF_SECONDS", "5"))
+#: Read on each ``run_gh`` call, not at import: a bad value falls back to the default, as ``${VAR:-5}`` would.
+DEFAULT_ATTEMPTS = 5
+DEFAULT_BACKOFF_SECONDS = 5.0
 
 #: One ``GH_TRANSIENT_ERE=...`` line of retry.sh: the first single-quoted, the rest appended to the variable itself.
 _ASSIGNMENT = re.compile(r"""^GH_TRANSIENT_ERE=(?:'(?P<first>[^']*)'|"\$\{GH_TRANSIENT_ERE\}(?P<more>[^"]*)")\s*$""")
@@ -51,6 +52,18 @@ def transient_pattern() -> "re.Pattern[str]":
     if not parts:
         raise RuntimeError(f"GH_TRANSIENT_ERE not found in {RETRY_LIB}")
     return re.compile("".join(parts), re.MULTILINE)
+
+
+def _env_number(name: str, default: float, kind: Callable[[str], float]) -> float:
+    """``kind($name)``; *default* when it is unset, empty or unreadable."""
+    raw = os.environ.get(name)
+    if not raw:
+        return default
+    try:
+        return kind(raw)
+    except ValueError:
+        logger.warning("gh retry: %s=%r is not a number; using %s", name, raw, default)
+        return default
 
 
 def is_transient(output: str) -> bool:
@@ -78,6 +91,15 @@ def _attempt(
         return None, exc
 
 
+def _reads_transient(error: subprocess.CalledProcessError) -> bool:
+    """Whether *error* is transient; False when the pattern cannot be loaded, so the original failure surfaces."""
+    try:
+        return is_transient(f"{error.stdout or ''}\n{error.stderr or ''}")
+    except (RuntimeError, OSError) as exc:
+        logger.error("gh retry: transient pattern unavailable (%r); not retrying, surfacing the gh failure", exc)
+        return False
+
+
 def _repeat_verdict(
     error: subprocess.CalledProcessError,
     attempt: int,
@@ -87,7 +109,7 @@ def _repeat_verdict(
     landed: Optional[Callable[[], bool]],
 ) -> Optional[bool]:
     """After a failed attempt: False = repeat it, True = it already took effect, None = stop with this failure."""
-    if attempt >= tries or not is_transient(f"{error.stdout or ''}\n{error.stderr or ''}"):
+    if attempt >= tries or not _reads_transient(error):
         return None
     logger.warning("gh retry: attempt %d/%d of %s failed transiently; retrying", attempt, tries, error.cmd[:2])
     sleep(attempt * pause)
@@ -117,8 +139,10 @@ def run_gh(
 
     A failure that is not transient returns at once; so does a timeout (``TimeoutExpired`` is the caller's to read).
     """
-    tries = max(1, GH_RETRY_ATTEMPTS if attempts is None else attempts)
-    pause = GH_RETRY_BACKOFF_SECONDS if backoff is None else backoff
+    if attempts is None:
+        attempts = int(_env_number("GH_RETRY_ATTEMPTS", DEFAULT_ATTEMPTS, int))
+    tries = max(1, attempts)
+    pause = _env_number("GH_RETRY_BACKOFF_SECONDS", DEFAULT_BACKOFF_SECONDS, float) if backoff is None else backoff
     cmd = ["gh", *args]
     for attempt in range(1, tries + 1):
         result, error = _attempt(cmd, timeout, runner)

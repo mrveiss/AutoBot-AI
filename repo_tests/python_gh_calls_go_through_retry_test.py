@@ -12,6 +12,9 @@ Scanned: every `.py` a workflow or composite action runs (`python3 path/to/scrip
 import, and the developer-run scripts in `_ALSO_SCANNED`. Found by AST, not by text: a `gh` command is a list or
 tuple display whose first element is the string "gh" (also inside `*("gh", ...)`), or a string "gh ..." handed to
 a `subprocess` / `os` call. `scripts/lib/gh_retry.py` itself is the one place that builds the command.
+
+Known blind spots (a script reached only these ways is not scanned): `python3 -c ...`, a heredoc fed to python,
+a direct shebang run (`./script.py`), a command built as `["env", "gh", ...]`, and a path from `shutil.which`.
 """
 
 from __future__ import annotations
@@ -21,13 +24,15 @@ import re
 
 from repo_tests._paths import repo_root
 
+from tools.lint._comment_syntax import code_lines
+
 _ROOT = repo_root()
 _WORKFLOW_TREES = ((".github", "workflows"), (".github", "actions"))
 _MODULE_DIRS = (("scripts", "lib"), ("pipeline-scripts",), ("scripts",))
 _HELPER = ("scripts", "lib", "gh_retry.py")
 #: Developer-run (not reached from a workflow) but held to the same rule, as the issue lists them.
 _ALSO_SCANNED = (("scripts", "pr_required_gate.py"), ("scripts", "post_health_check.py"))
-_PYTHON_RUN = re.compile(r"\bpython3?\s+(?:-[A-Za-z]\S*\s+)*([\w$./{}-]+\.py)\b")
+_PYTHON_RUN = re.compile(r"\bpython3?\s+(?:-[A-Za-z]\S*\s+)*[\"']?([\w$./{}-]+\.py)\b")
 _SHELL_GH = re.compile(r"^\s*gh(\s|$)")
 _SUBPROCESS_FUNCS = {"run", "check_output", "check_call", "call", "Popen", "getoutput", "getstatusoutput", "system"}
 
@@ -68,10 +73,8 @@ def _workflow_texts() -> list[str]:
 def run_scripts(workflow_text: str) -> set[str]:
     """Repo-relative `.py` paths a workflow text runs as `python3 <path>`, comments ignored."""
     found = set()
-    for line in workflow_text.splitlines():
-        if line.lstrip().startswith("#"):
-            continue
-        for token in _PYTHON_RUN.findall(line):
+    for code in code_lines(workflow_text, name="run.sh", strip_trailing=True):
+        for token in _PYTHON_RUN.findall(code.text):
             relative = token.replace("${GITHUB_WORKSPACE}/", "").replace("$GITHUB_WORKSPACE/", "").removeprefix("./")
             if (_ROOT / relative).is_file():
                 found.add(relative)
@@ -177,4 +180,7 @@ def test_self_test_a_workflow_python_step_is_found() -> None:
         "          # python3 scripts/x.py\n"
     )
     assert run_scripts(text) == {"pipeline-scripts/audit_unwired_trackers.py"}
+    quoted = 'run: python3 "$GITHUB_WORKSPACE/scripts/validate_pr_body.py"\n'
+    assert run_scripts(quoted) == {"scripts/validate_pr_body.py"}
+    assert run_scripts("run: python3 'scripts/validate_pr_body.py'\n") == {"scripts/validate_pr_body.py"}
     assert run_scripts("run: python3 -m pytest scripts/validate_pr_body_test.py\n") == set()

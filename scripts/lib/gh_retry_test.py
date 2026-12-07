@@ -125,7 +125,7 @@ def _create_fake(listing: list[dict], creates: list[str | None]):  # type: ignor
 
 def _create(monkeypatch: pytest.MonkeyPatch, fake) -> int | None:  # type: ignore[no-untyped-def]
     monkeypatch.setattr(subprocess, "run", fake)
-    monkeypatch.setattr(gh_retry, "GH_RETRY_BACKOFF_SECONDS", 0.0)
+    monkeypatch.setenv("GH_RETRY_BACKOFF_SECONDS", "0")
     return lookup.create_issue_once(["--title", "t1"], "t1")
 
 
@@ -146,3 +146,35 @@ def test_a_failed_existence_check_stops_the_create(monkeypatch: pytest.MonkeyPat
     with pytest.raises(subprocess.CalledProcessError):
         _create(monkeypatch, fake)
     assert [c[2] for c in seen].count("create") == 1
+
+
+def test_a_missing_pattern_file_surfaces_the_original_failure(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(gh_retry, "RETRY_LIB", tmp_path / "absent.sh")
+    gh_retry.transient_pattern.cache_clear()
+    try:
+        fake = _Gh(_TRANSIENT, None)
+        with pytest.raises(subprocess.CalledProcessError) as raised:
+            _run(fake)
+        assert len(fake.calls) == 1, "a retry was made with no pattern to judge it by"
+        assert _TRANSIENT in raised.value.stderr
+    finally:
+        gh_retry.transient_pattern.cache_clear()
+
+
+def test_the_retry_variables_are_read_per_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GH_RETRY_ATTEMPTS", "2")
+    monkeypatch.setenv("GH_RETRY_BACKOFF_SECONDS", "0")
+    fake = _Gh(_TRANSIENT, _TRANSIENT, _TRANSIENT)
+    with pytest.raises(subprocess.CalledProcessError):
+        run_gh(["issue", "view", "1"], runner=fake, sleep=lambda _s: None)
+    assert len(fake.calls) == 2
+
+
+def test_a_bad_retry_variable_falls_back_to_the_shell_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GH_RETRY_ATTEMPTS", "lots")
+    monkeypatch.setenv("GH_RETRY_BACKOFF_SECONDS", "soon")
+    fake, pauses = _Gh(*([_TRANSIENT] * 5)), []
+    with pytest.raises(subprocess.CalledProcessError):
+        run_gh(["issue", "view", "1"], runner=fake, sleep=pauses.append)
+    assert len(fake.calls) == gh_retry.DEFAULT_ATTEMPTS == 5
+    assert pauses[0] == gh_retry.DEFAULT_BACKOFF_SECONDS == 5.0

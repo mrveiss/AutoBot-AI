@@ -86,6 +86,10 @@ def create_issue_once(args: list[str], title: str) -> Optional[int]:
 
     Before each repeat the open issues are searched for *title*: found = the earlier attempt landed, stop with it;
     the lookup failing = cannot tell, stop with the create's own failure (``CalledProcessError``).
+
+    The landed check matches the exact title among open ``not-wired`` issues. A pre-existing issue of the same title
+    reads as landed (acceptable: ``already_filed`` dedupes upstream). A title edit, or a close, between attempts is
+    not seen.
     """
     found: list[int] = []
 
