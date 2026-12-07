@@ -55,6 +55,9 @@ import pytest
 
 from autobot_shared.paths import project_root
 
+# What this guard reads, declared for scoping (#22586): only the frontend trees.
+SUBJECTS = ("frontend",)
+
 SCRIPT_RELATIVE_PATH = "autobot-frontend/scripts/check-ts-delta.sh"
 
 # Crash-shaped compiler output: zero "error TS" lines, as if vue-tsc died
@@ -74,9 +77,7 @@ def sandbox(tmp_path: Path) -> Path:
     """
     baseline_dir = tmp_path / "docs" / "developer" / "audits"
     baseline_dir.mkdir(parents=True)
-    (baseline_dir / "typescript-baseline.md").write_text(
-        "**Total:** 0\n", encoding="utf-8"
-    )
+    (baseline_dir / "typescript-baseline.md").write_text("**Total:** 0\n", encoding="utf-8")
 
     script_dir = tmp_path / "autobot-frontend" / "scripts"
     script_dir.mkdir(parents=True)
@@ -133,8 +134,7 @@ def _run(
 def test_empty_status_file_is_rejected_not_treated_as_clean(sandbox: Path) -> None:
     result = _run(sandbox, status_content="")
     assert result.returncode != 0, (
-        "an empty TSC_STATUS_FILE must not be treated as exit status 0 — "
-        f"got PASS. stdout:\n{result.stdout}"
+        "an empty TSC_STATUS_FILE must not be treated as exit status 0 — " f"got PASS. stdout:\n{result.stdout}"
     )
     assert "PASS" not in result.stdout
 

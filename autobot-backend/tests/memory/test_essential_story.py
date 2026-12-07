@@ -75,8 +75,19 @@ _composed_stub = sys.modules["knowledge._composed"]
 
 
 def _patch_get_kb(mock_kb):
-    """Patch get_knowledge_base for the duration of one test (#11796)."""
+    """Patch get_knowledge_base for the duration of one test (#11796).
+
+    #18073: the scan reads the store through ``get_facts_page``; it is served from ``mock_kb.facts``
+    in pages of 50 (cursor = next offset, 0 when done), so every read walks more than one page.
+    """
     stack = contextlib.ExitStack()
+    facts = list(getattr(mock_kb, "facts", []))
+
+    async def _page(_kb, cursor=0, count=100, collection=None):
+        end = cursor + 50
+        return (end if end < len(facts) else 0), facts[cursor:end]
+
+    stack.enter_context(patch.object(_es_mod, "get_facts_page", _page))
     stack.enter_context(patch.dict(sys.modules, {"knowledge._composed": _composed_stub}))
     stack.enter_context(
         patch.object(
@@ -244,7 +255,7 @@ class TestFetchTopFacts:
     async def test_sorts_by_quality_desc(self):
         facts = _make_facts(5, quality_step=0.2)
         mock_kb = AsyncMock()
-        mock_kb.get_all_facts = AsyncMock(return_value=facts)
+        mock_kb.facts = facts
         mock_kb.ownership_manager = KnowledgeOwnership(None)  # #16665: the real visibility decision
 
         gen = EssentialStoryGenerator()
@@ -261,7 +272,7 @@ class TestFetchTopFacts:
         # not the removed words * 1.3 ratio.
         facts = _make_facts(20, quality_step=0.05)
         mock_kb = AsyncMock()
-        mock_kb.get_all_facts = AsyncMock(return_value=facts)
+        mock_kb.facts = facts
         mock_kb.ownership_manager = KnowledgeOwnership(None)  # #16665: the real visibility decision
 
         gen = EssentialStoryGenerator()
@@ -272,23 +283,26 @@ class TestFetchTopFacts:
         assert len(result) <= 3
 
     @pytest.mark.asyncio
-    async def test_passes_limit_to_get_all_facts(self):
-        """Issue #3808: get_all_facts must be called with limit=200, not unbounded."""
-        facts = _make_facts(200, quality_step=0.005)
+    async def test_scan_covers_every_page_not_a_pre_cut_sample(self):
+        """#18073 (was #3808): ranking sees all 250 facts across 5 pages, not the first 200 scanned."""
+        facts = list(
+            reversed(_make_facts(250, quality_step=0.01))
+        )  # the best fact is on the LAST page; scores stay distinct after round(.., 2)
+        top = max(facts, key=lambda f: f["metadata"]["quality_score"])
         mock_kb = AsyncMock()
-        mock_kb.get_all_facts = AsyncMock(return_value=facts)
+        mock_kb.facts = facts
         mock_kb.ownership_manager = KnowledgeOwnership(None)  # #16665: the real visibility decision
 
         gen = EssentialStoryGenerator()
         with _patch_get_kb(mock_kb):
-            await gen._fetch_top_facts(max_tokens=100_000, principal=ALICE)
+            result = await gen._fetch_top_facts(max_tokens=100_000, principal=ALICE)
 
-        mock_kb.get_all_facts.assert_awaited_once_with(limit=200)
+        assert result[0]["fact_id"] == top["fact_id"]
 
     @pytest.mark.asyncio
     async def test_empty_kb_returns_empty_list(self):
         mock_kb = AsyncMock()
-        mock_kb.get_all_facts = AsyncMock(return_value=[])
+        mock_kb.facts = []
         mock_kb.ownership_manager = KnowledgeOwnership(None)
 
         gen = EssentialStoryGenerator()
@@ -339,29 +353,26 @@ class TestGenerate:
     @pytest.mark.asyncio
     async def test_returns_empty_string_on_kb_error(self):
         gen = EssentialStoryGenerator()
-        # Patch _get_cached to return None (miss) then _fetch_top_facts raises
+        # Patch _get_story to return None (miss) then _fetch_top_facts raises
         with (
-            patch.object(gen, "_get_cached", AsyncMock(return_value=None)),
+            patch.object(_es_mod, "_trusted_epoch", AsyncMock(return_value="e1")),
+            patch.object(gen, "_get_story", AsyncMock(return_value=None)),
             patch.object(gen, "_fetch_top_facts", AsyncMock(side_effect=RuntimeError("KB unavailable"))),
         ):
-            result = await gen.generate(model_name="test-model")
+            result = await gen.generate(model_name="test-model", principal=ALICE)
         assert result == ""
 
     @pytest.mark.asyncio
     async def test_cache_hit_skips_regeneration(self, tmp_path):
-        # GH#9296: the cache key embeds a fingerprint of the fetched facts, so
-        # a cache hit still fetches facts (to compute the fingerprint) but
-        # skips formatting and never rewrites the cache.
-        yaml_file = tmp_path / "cw.yaml"
-        await asyncio.to_thread(yaml_file.write_text, _YAML_CONTENT, encoding="utf-8")
-
+        # The cache key embeds the KB ACL epoch, so a hit within the epoch needs no fetch, no format and
+        # no rewrite (the old fingerprint layer fetched facts on every hit just to compute its key).
         gen = EssentialStoryGenerator()
         cached_story = "## Essential Context\n[x] cached"
 
         with (
-            patch.object(_es_mod, "_YAML_PATH", yaml_file),
-            patch.object(gen, "_fetch_top_facts", AsyncMock(return_value=_make_facts(2))),
-            patch.object(gen, "_get_cached", AsyncMock(return_value=cached_story)),
+            patch.object(_es_mod, "_trusted_epoch", AsyncMock(return_value="e1")),
+            patch.object(gen, "_fetch_top_facts", AsyncMock(side_effect=AssertionError("no fetch on a hit"))),
+            patch.object(gen, "_get_story", AsyncMock(return_value=cached_story)),
             patch.object(
                 gen,
                 "_format_output",
@@ -369,11 +380,11 @@ class TestGenerate:
             ),
             patch.object(
                 gen,
-                "_set_cached",
+                "_set_story",
                 AsyncMock(side_effect=AssertionError("cache should not be rewritten on cache hit")),
             ),
         ):
-            result = await gen.generate(model_name="big-model")
+            result = await gen.generate(model_name="big-model", principal=ALICE)
 
         assert result == cached_story
 
@@ -383,19 +394,20 @@ class TestGenerate:
         await asyncio.to_thread(yaml_file.write_text, _YAML_CONTENT, encoding="utf-8")
 
         facts = _make_facts(2, quality_step=0.5)
-        set_cached_mock = AsyncMock()
+        set_story_mock = AsyncMock()
 
         gen = EssentialStoryGenerator()
         with (
             patch.object(_es_mod, "_YAML_PATH", yaml_file),
-            patch.object(gen, "_get_cached", AsyncMock(return_value=None)),
+            patch.object(_es_mod, "_trusted_epoch", AsyncMock(return_value="e1")),
+            patch.object(gen, "_get_story", AsyncMock(return_value=None)),
             patch.object(gen, "_fetch_top_facts", AsyncMock(return_value=facts)),
-            patch.object(gen, "_set_cached", set_cached_mock),
+            patch.object(gen, "_set_story", set_story_mock),
         ):
-            result = await gen.generate(model_name="big-model")
+            result = await gen.generate(model_name="big-model", principal=ALICE)
 
         assert "## Essential Context" in result
-        set_cached_mock.assert_called_once()
+        set_story_mock.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_generate_never_raises(self):

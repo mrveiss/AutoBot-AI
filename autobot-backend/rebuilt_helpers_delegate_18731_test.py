@@ -52,7 +52,7 @@ async def test_sandbox_tree_and_stats_use_the_files_walkers(monkeypatch, tmp_pat
 
     monkeypatch.setattr(sandbox_files, "_check_permission", AsyncMock(return_value={}))
     monkeypatch.setattr(sandbox_files, "_validate_path", lambda path: tmp_path)
-    monkeypatch.setattr(sandbox_files, "SANDBOX_FILES_ROOT", tmp_path)
+    monkeypatch.setattr(sandbox_files, "sandbox_files_root", lambda: tmp_path)
     tree = MagicMock(return_value=[])
     stats = MagicMock(return_value=(1, 2, 3))
     monkeypatch.setattr(sandbox_files, "build_directory_tree", tree)

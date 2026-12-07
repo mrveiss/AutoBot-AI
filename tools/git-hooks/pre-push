@@ -118,9 +118,14 @@ warn()  { printf "${YEL}[pre-push WARN]${CLR} %s\n" "$*" >&2; }
 # change was verified and a 162-file change was not, and `WARN ... skipping` reads
 # as a note rather than as "this was never tested" (#15985).
 #
-# So a timeout fails the push. The opt-out names itself in the output, because an
+# So a timeout fails the push only under AUTOBOT_PREPUSH_STRICT_TIMEOUT=1; by default it warns and CI is the
+# gate (#21329). The opt-out names itself in the output, because an
 # escape hatch nobody can see in the transcript is indistinguishable from the bug.
 ALLOW_TIMEOUT="${AUTOBOT_PREPUSH_ALLOW_TIMEOUT:-0}"
+# #21329 (owner: CI is the gate): a stage that TIMED OUT warns by default and never blocks -- a saturated machine
+# made repin --check and the guard leg time out and cost ~25 min for nothing, and CI enforces the same checks.
+# A real failure (STALE/PIN lines, failing tests) still blocks. AUTOBOT_PREPUSH_STRICT_TIMEOUT=1 restores #15985.
+STRICT_TIMEOUT="${AUTOBOT_PREPUSH_STRICT_TIMEOUT:-0}"
 ALLOW_UNRUNNABLE="${AUTOBOT_PREPUSH_ALLOW_UNRUNNABLE:-0}"
 # #19472, owner decision 2026-10-25 ("when we run locally it's duplicate work"): GitHub's
 # runners run the full suites, so by default this hook runs only the FAST GATE -- the guard
@@ -129,13 +134,17 @@ ALLOW_UNRUNNABLE="${AUTOBOT_PREPUSH_ALLOW_UNRUNNABLE:-0}"
 # frontend and backend sections).
 PREPUSH_FULL="${AUTOBOT_PREPUSH_FULL:-0}"
 did_not_run() {
-    # $1 = tool, $2 = seconds
+    # $1 = tool, $2 = seconds, $3 = optional how it ended (default: "timed out after ${2}s")
     STAGE_CLEAN=0  # #19472: allowed or not, an unverified stage is never cached as a pass
     if [ "$ALLOW_TIMEOUT" = "1" ]; then
-        warn "$1 DID NOT RUN (timed out after ${2}s) — allowed by AUTOBOT_PREPUSH_ALLOW_TIMEOUT=1"
+        warn "$1 DID NOT RUN (${3:-timed out after ${2}s}) — allowed by AUTOBOT_PREPUSH_ALLOW_TIMEOUT=1"
         return 0
     fi
-    printf "${RED}[pre-push DID NOT RUN]${CLR} %s timed out after %ss — this push is NOT verified.\n" "$1" "$2" >&2
+    if [ "$STRICT_TIMEOUT" != "1" ]; then
+        warn "$1 DID NOT RUN (${3:-timed out after ${2}s}) — this push is NOT verified locally; CI is the gate (#21329). AUTOBOT_PREPUSH_STRICT_TIMEOUT=1 blocks on this."
+        return 0
+    fi
+    printf "${RED}[pre-push DID NOT RUN]${CLR} %s %s — this push is NOT verified.\n" "$1" "${3:-timed out after ${2}s}" >&2
     printf "${RED}[pre-push DID NOT RUN]${CLR} Run it yourself, or re-push with AUTOBOT_PREPUSH_ALLOW_TIMEOUT=1 to accept an unverified push.\n" >&2
     EXIT_CODE=1
 }
@@ -183,7 +192,7 @@ fail()  { printf "${RED}[pre-push FAIL]${CLR} %s\n" "$*" >&2; }
 # ---------------------------------------------------------------------------
 STAGE_CLEAN=1
 STAGE_CACHE_OK=0
-STAGE_PIDS=(); STAGE_LOGS=(); STAGE_NAMES=(); STAGE_KEYS=()
+STAGE_PIDS=(); STAGE_LOGS=(); STAGE_NAMES=(); STAGE_KEYS=(); STAGE_STARTS=()
 # 0 when the working tree IS $local_sha: HEAD is it and nothing is modified or untracked.
 stage_cache_usable() {
   [ "${AUTOBOT_PREPUSH_CACHE:-1}" = "1" ] || return 1
@@ -207,6 +216,8 @@ stage_abort() {
   for pid in ${STAGE_PIDS[@]+"${STAGE_PIDS[@]}"}; do stage_kill_tree "$pid"; done
   # ${a[@]+...}: an empty array under `set -u` aborts the trap on bash < 4.4.
   rm -f ${STAGE_LOGS[@]+"${STAGE_LOGS[@]}"}
+  local l
+  for l in ${STAGE_LOGS[@]+"${STAGE_LOGS[@]}"}; do rm -f "$l.budget"; done
   exit 130
 }
 trap stage_abort INT TERM
@@ -290,12 +301,31 @@ machine_slot_load_high() {
   local max="${AUTOBOT_MACHINE_SLOT_MAX_LOAD:-14}" src="${AUTOBOT_MACHINE_SLOT_LOADAVG:-/proc/loadavg}" load
   load=$(awk '{print $1; exit}' "$src" 2>/dev/null)
   if [ -z "$load" ]; then
-    [ -n "${MACHINE_SLOT_LOAD_WARNED:-}" ] || warn "the load average is unreadable ($src): this push does not wait for load"
+    [ -n "${MACHINE_SLOT_LOAD_WARNED:-}" ] \
+      || warn "the load average is unreadable ($src): this push does not wait for load"
     MACHINE_SLOT_LOAD_WARNED=1
     return 1
   fi
   awk -v l="$load" -v m="$max" 'BEGIN { exit !(l < m) }' && return 1
   MACHINE_SLOT_LOAD_MSG="load $load is at or above $max (AUTOBOT_MACHINE_SLOT_MAX_LOAD), waiting for it to fall"
+  MACHINE_SLOT_SATURATION="load $load >= $max"
+}
+# #21329: the wait is capped (AUTOBOT_PREPUSH_SLOT_MAX_WAIT, seconds, default 120; 0 = never wait). At the cap the
+# heavy stages are skipped with one line and the push goes on: CI is the gate, and a push that queued 840 s at
+# load 23 then timed out its stages blocked for ~25 min for nothing. Each stage subshell asks machine_slot_skipped.
+machine_slot_saturated() {
+  MACHINE_SLOT_SKIPPED=1
+  warn "machine saturated (${MACHINE_SLOT_SATURATION:-all machine slots held} / waited ${1}s):" \
+    "heavy pre-push stages skipped; CI is the gate (#21329)"
+  # Strict opt-in: the skipped stages are an unverified push, so it fails (EXIT_CODE), once:
+  # the next wait returns early.
+  [ "${AUTOBOT_PREPUSH_STRICT_TIMEOUT:-0}" = "1" ] && [ "${AUTOBOT_PREPUSH_ALLOW_TIMEOUT:-0}" != "1" ] || return 0
+  printf "${RED:-}[pre-push DID NOT RUN]${CLR:-} machine saturated: heavy pre-push stages did not run and " >&2
+  printf "AUTOBOT_PREPUSH_STRICT_TIMEOUT=1 forbids an unverified push (#21329).\n" >&2
+  EXIT_CODE=1
+}
+machine_slot_skipped() {
+  [ -n "${MACHINE_SLOT_SKIPPED:-}" ]
 }
 # Takes the first free slot under $1 (the default size lives here, #21098) and returns 0, or returns 1.
 machine_slot_take() {
@@ -318,36 +348,63 @@ machine_slot_take() {
 # The uptime file is monotonic; the fallback clamps so a duration is never negative. Tests point the file at a fake.
 machine_slot_clock() {
   local up
-  read -r up _ 2>/dev/null < "${AUTOBOT_MACHINE_SLOT_UPTIME:-/proc/uptime}" && [ -n "$up" ] && { echo "${up%.*}"; return; }
+  read -r up _ 2>/dev/null < "${AUTOBOT_MACHINE_SLOT_UPTIME:-/proc/uptime}" \
+    && [ -n "$up" ] && { echo "${up%.*}"; return; }
   echo "$SECONDS"
+}
+# $1 = the clock at the start of the wait: whole seconds since, never negative.
+machine_slot_elapsed() {
+  local now
+  now=$(machine_slot_clock)
+  echo "$((now > $1 ? now - $1 : 0))"
+}
+# The wait cap in seconds; a bad value never makes the wait unbounded.
+machine_slot_cap() {
+  local cap="${AUTOBOT_PREPUSH_SLOT_MAX_WAIT:-120}"
+  case "$cap" in ''|*[!0-9]*) cap=120 ;; esac
+  echo "$cap"
+}
+# Returns 0 after skipping the stages once the wait ($1 = start clock) reached the cap ($2).
+machine_slot_capped() {
+  local waited
+  waited=$(machine_slot_elapsed "$1")
+  [ "$waited" -ge "$2" ] || return 1
+  machine_slot_saturated "$waited"
+}
+# A slot was taken. $1 = waited (1 once the loop ran before), $2 = the start clock.
+machine_slot_took() {
+  # #21225: a wait is an earlier iteration of the loop (waited=1), not elapsed clock time:
+  # a first-attempt take is silent.
+  [ "$1" = 1 ] || return 0
+  log "waited $(machine_slot_elapsed "$2")s for a machine slot"
+  # #20260: the queue has no time limit, so the marker set before it may be about to expire.
+  [ -z "${branch_name:-}" ] || push_marker_set "$branch_name" "${remote_sha:-$ZERO}"
 }
 machine_slot_wait() {
   [ -z "${CI:-}" ] && [ -z "${AUTOBOT_MACHINE_SLOT_HELD:-}" ] || return 0
+  machine_slot_skipped && return 0  # #21329: already gave up on this push; say it once
   command -v flock >/dev/null 2>&1 || { warn "flock is missing: this push did not queue for a machine slot"; return 0; }
   local dir="${AUTOBOT_MACHINE_SLOT_DIR:-${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/autobot-machine-slots-$(id -u)}"
-  local start now next every="${AUTOBOT_MACHINE_SLOT_REPORT:-60}" why waited=0
+  local start now next every="${AUTOBOT_MACHINE_SLOT_REPORT:-60}" why waited=0 cap
+  cap=$(machine_slot_cap)
   start=$(machine_slot_clock) next=$start
   mkdir -p "$dir"
   while :; do
     # A slot is taken only while the 1-minute load is under the ceiling.
     if machine_slot_load_high; then
+      # #21329: saturated when the hook starts: skip at once, no idle wait. Load rising mid-wait gets the cap.
+      [ "$waited" = 1 ] || { machine_slot_saturated 0; return 0; }
       why="$MACHINE_SLOT_LOAD_MSG"
     elif machine_slot_take "$dir"; then
-      # #21225: a wait is an earlier iteration of this loop (waited=1), not elapsed clock time: a first-attempt take returns silently.
-      [ "$waited" = 1 ] || return 0
-      now=$(machine_slot_clock)
-      log "waited $((now > start ? now - start : 0))s for a machine slot"
-      # #20260: the queue has no time limit, so the marker set before it may be about to expire.
-      [ -z "${branch_name:-}" ] || push_marker_set "$branch_name" "${remote_sha:-$ZERO}"
-      return 0
+      machine_slot_took "$waited" "$start"; return 0
     else
       why="waiting for a machine slot, held by: $(cat "$dir"/slot-* 2>/dev/null | tr '\n' ';')"
+      MACHINE_SLOT_SATURATION="all machine slots held"
     fi
     now=$(machine_slot_clock)
-    if [ "$now" -ge "$next" ]; then
-      log "queued $((now > start ? now - start : 0))s: $why"
-      next=$((now + every))
-    fi
+    # #21329: capped wait; the skip is not a failure unless strict, so the push goes on.
+    machine_slot_capped "$start" "$cap" && return 0
+    [ "$now" -lt "$next" ] || { log "queued $(machine_slot_elapsed "$start")s: $why"; next=$((now + every)); }
     waited=1
     sleep "${AUTOBOT_MACHINE_SLOT_POLL:-5}"
   done
@@ -364,9 +421,35 @@ stage_exit() {
   [ "$STAGE_CLEAN" = "1" ] && exit 0
   exit 3
 }
+# A stage reports its own current budget to the heartbeat (the reach-floor leg has a different one
+# from the first leg); read from "<stage log>.budget" by stage_wait_one. No-op outside a stage.
+stage_budget() {
+  [ -n "${STAGE_LOG:-}" ] && [ -f "$STAGE_LOG" ] && printf '%s\n' "$1" > "${STAGE_LOG}.budget"
+  return 0
+}
 stage_track() {
   STAGE_PIDS+=("$1")
+  STAGE_STARTS+=("$(machine_slot_clock)")  # the launch time, so the heartbeat's elapsed counts from it
   [ "${AUTOBOT_PREPUSH_PARALLEL:-1}" = "1" ] || stage_wait_all
+}
+# #17641: a stage writes to its own log, printed only when it ends, so a slow stage looked like a
+# hang -- 4 to 10+ minutes of silence until the caller killed the push. This wait prints a line
+# every AUTOBOT_PREPUSH_HEARTBEAT seconds (default 60) naming the stage still running and its
+# budget, on the hook's own stderr. Returns the stage's exit code.
+stage_wait_one() {
+  local pid="$1" name="$2" slog="$3" start="$4" every="${AUTOBOT_PREPUSH_HEARTBEAT:-60}" now next budget
+  case "$every" in ''|*[!0-9]*|0) every=60 ;; esac
+  next=$((start + every))
+  while kill -0 "$pid" 2>/dev/null; do
+    sleep 1
+    now=$(machine_slot_clock)
+    if [ "$now" -ge "$next" ]; then
+      budget=$(cat "${slog}.budget" 2>/dev/null) || budget=$MAX_BUDGET
+      log "${name}: still running after $((now - start))s since launch (stage budget ${budget}s, then DID NOT RUN)"
+      next=$((now + every))
+    fi
+  done
+  wait "$pid"
 }
 # Waits for every tracked stage in launch order, prints each log as one block, folds the
 # verdicts into EXIT_CODE, and records a marker for each pass.
@@ -374,16 +457,16 @@ stage_wait_all() {
   local i rc
   for i in "${!STAGE_PIDS[@]}"; do
     rc=0
-    wait "${STAGE_PIDS[$i]}" || rc=$?
+    stage_wait_one "${STAGE_PIDS[$i]}" "${STAGE_NAMES[$i]}" "${STAGE_LOGS[$i]}" "${STAGE_STARTS[$i]}" || rc=$?
     cat "${STAGE_LOGS[$i]}" >&2
-    rm -f "${STAGE_LOGS[$i]}"
+    rm -f "${STAGE_LOGS[$i]}" "${STAGE_LOGS[$i]}.budget"
     if [ "$rc" = "0" ]; then
       stage_record "${STAGE_NAMES[$i]}" "${STAGE_KEYS[$i]}"
     elif [ "$rc" != "3" ]; then
       EXIT_CODE=1
     fi
   done
-  STAGE_PIDS=(); STAGE_LOGS=(); STAGE_NAMES=(); STAGE_KEYS=()
+  STAGE_PIDS=(); STAGE_LOGS=(); STAGE_NAMES=(); STAGE_KEYS=(); STAGE_STARTS=()
 }
 stage_record() {
   local marker
@@ -510,11 +593,10 @@ remote_guard_pytest() {
   rc=0
   return 1
 }
-# The guard tests, then the reach-floor pins (`repin_reach_floors.py --check`: 0 clean, 2 when
-# some guard modules cannot import locally -- both still judged by their STALE/PIN lines;
-# 124 is a timeout; any other exit is a crash and fails, never reads as clean).
+# The guard tests (fast_guard_tests.txt). OPT-IN since #21329 (AUTOBOT_PREPUSH_GUARDS=1): CI's `short-check`
+# job runs this same list on every PR, so the default push no longer repeats it (owner decision 2026-12-06).
 run_fast_guards() {
-  local guards missing guard_output out rc=0
+  local guards missing guard_output rc=0
   if ! guards=$(fast_guard_tests) || [ -z "$guards" ]; then
     fail "no fast guard list: ${FAST_GUARD_LIST} is in neither ${local_sha:0:10} nor the working tree"
     EXIT_CODE=1
@@ -532,20 +614,49 @@ run_fast_guards() {
   if remote_guard_pytest "$guards" "$missing"; then where="on the remote test node"; else
   # shellcheck disable=SC2046,SC2086 # word-splitting the file list and xdist args is intended
   # -m "not reach_floor" as every pre-push pytest (#17810): the floors are CI's; the pins are below.
-  guard_output=$(cd "$REPO_ROOT" && exec 9>&- && timeout "$MAX_BUDGET" "$PYTEST_PYTHON" -m pytest -q -p no:cacheprovider -m "not reach_floor" \
+  stage_budget "$MAX_BUDGET"
+  guard_output=$(cd "$REPO_ROOT" && exec 9>&- && timeout -k 10 "$MAX_BUDGET" "$PYTEST_PYTHON" -m pytest -q -p no:cacheprovider -m "not reach_floor" \
     $(pytest_xdist_args) --tb=line $(printf '%s\n' "$guards" | grep -vxF -f <(printf '%s\n' "$missing")) 2>&1) || rc=$?
   fi
   # As the full pytest run (#19312 review): an interpreter that cannot import pytest ran nothing.
   if [ "$where" = "locally" ] && ! "$PYTEST_PYTHON" -c 'import pytest' >/dev/null 2>&1; then
     could_not_run "fast guards" "${PYTEST_PYTHON} cannot import pytest, so the guard tests did not run"
-  elif [ "$rc" = "124" ]; then did_not_run "fast guards" "$MAX_BUDGET"
+  elif [ "$rc" = "124" ] || [ "$rc" = "137" ]; then did_not_run "fast guards" "$MAX_BUDGET" "$([ "$rc" = "137" ] && echo "timed out or was killed (rc 137)")"  # 137: timeout -k had to KILL it
   elif [ "$rc" != "0" ]; then fail "fast guards failed ${where}:"; failure_excerpt "$guard_output" >&2; EXIT_CODE=1
   else ok "fast guards ${where}: $(printf '%s\n' "$guards" | grep -c .) guard file(s) pass"; fi
-  rc=0
-  out=$(cd "$REPO_ROOT" && exec 9>&- && timeout "$MAX_BUDGET" "$PYTEST_PYTHON" scripts/repin_reach_floors.py --check --changed-since origin/main 2>&1) || rc=$?
-  if [ "$rc" = "124" ]; then
-    did_not_run "repin_reach_floors.py --check" "$MAX_BUDGET"
-  elif printf '%s\n' "$out" | grep -qE '^(STALE|PIN)'; then
+}
+# #21329 (owner 2026-12-06): the reach-floor pins, change-selective. `repin_reach_floors.py --check` imports every
+# guard module and measures every floor, so it runs only when a changed .py declares a floor (`declare(`), and then
+# measures only the guards the pushed range changed (--changed-only). Ordinary PR CI does not enforce the pins
+# (merge groups and main do), which is why this check stays here. Exit codes of the script: 0 clean, 2 when some
+# guard modules cannot import locally (still judged by STALE/PIN lines), 124 timeout, anything else a crash.
+# Args: <base> <changed-file-list>.
+reach_floor_inputs_changed() {
+  local -a pys=()
+  mapfile -t pys < <(printf '%s\n' "$1" | grep -E '\.py$' || true)
+  [ "${#pys[@]}" -gt 0 ] || return 1
+  # :(literal): a path is a path, never a glob -- `[`, `*` and `?` in a name must match only that file.
+  git grep -lq 'declare(' "$local_sha" -- "${pys[@]/#/:(literal)}" 2>/dev/null
+}
+# #17641: the opt-in guard leg and the reach-floor leg share ONE MAX_BUDGET, not one each (worst case 2x).
+# Arg: <clock at gate start>. The default path (no guard leg) has used nothing, so it gets the full budget.
+reach_floor_budget() {
+  local left=$((MAX_BUDGET - ($(machine_slot_clock) - $1)))
+  [ "$left" -ge 60 ] || left=60  # a floor, so a slow first leg cannot starve the pins into an instant timeout
+  [ "$left" -le "$MAX_BUDGET" ] || left=$MAX_BUDGET
+  printf '%s' "$left"
+}
+run_reach_floor_check() {
+  local base_ref="${1:-origin/main}" out rc=0 budget="${3:-$MAX_BUDGET}"
+  if ! reach_floor_inputs_changed "$2"; then
+    ok "reach floors: skipped -- no changed .py file declares a floor (declare()), so no pin can have moved (#21329)"
+    return
+  fi
+  stage_budget "$budget"
+  out=$(cd "$REPO_ROOT" && exec 9>&- && timeout -k 10 "$budget" "$PYTEST_PYTHON" scripts/repin_reach_floors.py --check --changed-since "$base_ref" --head "$local_sha" --changed-only 2>&1) || rc=$?
+  if [ "$rc" = "124" ] || [ "$rc" = "137" ]; then
+    did_not_run "repin_reach_floors.py --check" "$budget" "$([ "$rc" = "137" ] && echo "timed out or was killed (rc 137)")"
+  elif grep -qE '^(STALE|PIN)' <<<"$out"; then
     fail "reach floors are stale -- run scripts/repin_reach_floors.py and commit:"
     printf '%s\n' "$out" | grep -E '^(STALE|PIN)' | head -20 >&2
     EXIT_CODE=1
@@ -561,7 +672,7 @@ run_fast_guards() {
     ok "reach floors: nothing stale among the guards that imported"
   else ok "reach floors: repin_reach_floors.py --check reports nothing stale"; fi
   # #20050: stale from growth on main, in a guard this push left alone. A train's audit repins these.
-  if printf '%s\n' "$out" | grep -q '^BASE-STALE'; then
+  if grep -q '^BASE-STALE' <<<"$out"; then
     warn "reach floors stale on main, not blocking this push: $(printf '%s\n' "$out" | grep -c '^BASE-STALE')"
   fi
 }
@@ -572,7 +683,7 @@ run_fast_guards() {
 # A " FAIL " line also counts as having run: a crash after some tests failed (OOM, a
 # killed worker) can lose the summary, and that must stay a failure, not become allowable.
 vitest_ran_nothing() {
-  ! printf '%s\n' "$1" | grep -qE "Test Files| FAIL "
+  ! grep -qE "Test Files| FAIL " <<<"$1"
 }
 
 # #19130: a changeset that ADDS a JS dependency cannot have it in the linked node_modules
@@ -725,7 +836,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
 
       # Has main already merged a commit citing this issue?
       git fetch origin main --quiet 2>/dev/null || true
-      if git log origin/main --oneline -50 2>/dev/null | grep -qE "#${issue_num}\\b"; then
+      if main_log=$(git log origin/main --oneline -50 2>/dev/null) && grep -qE "#${issue_num}\\b" <<<"${main_log}"; then
         warn "origin/main already has a commit citing #$issue_num:"
         git log origin/main --oneline -50 2>/dev/null \
           | grep -E "#${issue_num}\\b" \
@@ -782,7 +893,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
       else
         ok "PR body satisfies both gates"
       fi
-    elif echo "$gh_view_output" | grep -qi "no pull requests found"; then
+    elif grep -qi "no pull requests found" <<<"$gh_view_output"; then
       # #16859: stated rather than silent. A hook cannot see a body that has
       # no PR yet, so this is the limit of what pre-push can cover -- not a
       # skip that looks identical to "nothing to check".
@@ -828,7 +939,9 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   # #19312 review: a failed diff used to read as an empty changeset, so nothing ran and the
   # push passed. It blocks instead -- an unknown changeset is not an empty one.
   diff_err=$(mktemp)
-  changed=$(git diff --name-only "$diff_range" 2>"$diff_err") || {
+  # quotepath=false: a non-ASCII name arrives as itself, not as a quoted "\303..." string no path lookup matches.
+  # Newline-separated on purpose: every consumer of $changed reads it line-wise (grep, grep -c, prepush_selection).
+  changed=$(git -c core.quotepath=false diff --name-only "$diff_range" 2>"$diff_err") || {
     fail "git diff --name-only ${diff_range} failed, so the changeset is unknown and nothing was checked (#19312):"
     head -5 "$diff_err" >&2
     rm -f "$diff_err"
@@ -935,8 +1048,10 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     stage_begin "vue-tsc ${project}" "$tsc_key"
     (
       ! stage_cached "vue-tsc ${project}" "$tsc_key" || exit 0  # the same tree passed while this one queued
+      ! machine_slot_skipped || exit 3  # #21329: saturated machine, stage skipped, nothing cached, push not blocked
     EXIT_CODE=0; STAGE_CLEAN=1
     log "${project}: frontend files changed — running vue-tsc (timeout ${TYPE_CHECK_TIMEOUT}s)"
+    stage_budget "$TYPE_CHECK_TIMEOUT"
     if node_modules_usable "$project_dir"; then
       tsc_output=$(
         cd "$project_dir" \
@@ -945,7 +1060,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
 
       if [ "$tsc_exit" = "124" ]; then
         did_not_run "vue-tsc (${project})" "${TYPE_CHECK_TIMEOUT}"
-      elif [ "$tsc_exit" != "0" ] && ! echo "$tsc_output" | grep -q "error TS"; then
+      elif [ "$tsc_exit" != "0" ] && ! grep -q "error TS" <<<"$tsc_output"; then
         # A non-zero exit with no diagnostic at all is a broken invocation, not a
         # clean tree. Reporting it as "no errors in changed files" below would be
         # a verdict from a check that never produced one.
@@ -1053,9 +1168,11 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     stage_begin "vitest ${project}" "$vitest_key"
     (
       ! stage_cached "vitest ${project}" "$vitest_key" || exit 0  # the same tree passed while this one queued
+      ! machine_slot_skipped || exit 3  # #21329: saturated machine, stage skipped, nothing cached, push not blocked
     EXIT_CODE=0; STAGE_CLEAN=1
     if [ -n "$all_tests" ] && node_modules_usable "$project_dir"; then
       log "${project}: running vitest on relevant tests (timeout ${TEST_TIMEOUT}s):"
+      stage_budget "$TEST_TIMEOUT"
       echo "$all_tests" | sed 's/^/    /' >&2
       vitest_output=$(
         cd "$project_dir" \
@@ -1101,10 +1218,11 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     stage_begin "vitest related ${project}" "$kit_key"
     (
       ! stage_cached "vitest related ${project}" "$kit_key" || exit 0  # the same tree passed while this one queued
+      ! machine_slot_skipped || exit 3  # #21329: saturated machine, stage skipped, nothing cached, push not blocked
     EXIT_CODE=0; STAGE_CLEAN=1
     if [ -n "$kit_changed" ] && node_modules_usable "$project_dir"; then
       kit_rel=$(echo "$kit_changed" | sed 's|^|../|')
-      kit_timeout=$(kit_related_budget "$project_dir")
+      kit_timeout=$(kit_related_budget "$project_dir"); stage_budget "$kit_timeout"
       log "${project}: ${KIT_TREE} changed — running vitest related (timeout ${kit_timeout}s, #18578)"
       kit_exit=0
       kit_output=$(
@@ -1173,18 +1291,24 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   # ----- Backend (Python) -------------------------------------------------
   # #19472 fast gate (default): the guard set instead of the selected pytest run, which is CI's.
   if [ "$PREPUSH_FULL" != "1" ]; then
-    log "fast gate: $(fast_guard_tests | grep -c .) guard tests + reach-floor pins; the full vue-tsc / vitest / pytest suites run in CI (owner 2026-10-25) -- AUTOBOT_PREPUSH_FULL=1 runs them here"
+    # Owner decision 2026-12-06 (#21329): the guard pytest leg is CI-only (`short-check` runs fast_guard_tests.txt on every
+    # PR); the reach-floor check runs only when a changed .py declares a floor, over the guards the push changed.
+    guards_here="${AUTOBOT_PREPUSH_GUARDS:-0}"
+    log "fast gate: reach-floor pins for changed guards only; the guard tests ($(fast_guard_tests | grep -c .)) run in CI's short-check, the full vue-tsc / vitest / pytest suites in CI -- AUTOBOT_PREPUSH_GUARDS=1 runs the guard tests here, AUTOBOT_PREPUSH_FULL=1 the full suites"
     # The interpreter path alone would let an in-place venv upgrade reuse an old pass (#19550 review)
     # pytest's version is READ, not run as `-m pytest`: every `-m pytest` line here is a test run
     # that must deselect reach_floor (#17810), and a version probe is not one.
     py_env=$("$PYTEST_PYTHON" -VV 2>/dev/null | tr -d '\n'; "$PYTEST_PYTHON" -c 'import pytest; print("pytest", pytest.__version__)' 2>/dev/null | tr -d '\n')
     # origin/main too: the floor check judges against it, so a pass must not outlive a moved base.
-    fast_key=$(stage_key "fast guards|${PYTEST_PYTHON}|${py_env}|$(git rev-parse -q --verify origin/main)" "")
+    fast_key=$(stage_key "fast guards|${guards_here}|${PYTEST_PYTHON}|${py_env}|$(git rev-parse -q --verify origin/main)|${local_sha}" "")
     if ! stage_cached "fast guards" "$fast_key"; then
       stage_begin "fast guards" "$fast_key"
       ( EXIT_CODE=0; STAGE_CLEAN=1
         ! stage_cached "fast guards" "$fast_key" || exit 0  # the same tree passed while this one queued
-        run_fast_guards; stage_exit ) </dev/null >"$STAGE_LOG" 2>&1 &
+        ! machine_slot_skipped || exit 3  # #21329: saturated machine, stage skipped, nothing cached, push not blocked
+        gate_start=$(machine_slot_clock)  # #17641: one shared MAX_BUDGET across the guard leg and the floor leg
+        [ "$guards_here" != "1" ] || run_fast_guards
+        run_reach_floor_check "${base:-origin/main}" "$changed" "$(reach_floor_budget "$gate_start")"; stage_exit ) </dev/null >"$STAGE_LOG" 2>&1 &
       stage_track $!
     fi
     stage_wait_all
@@ -1214,6 +1338,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   stage_begin "pytest" "$pytest_key"
   (
     ! stage_cached "pytest" "$pytest_key" || exit 0  # the same tree passed while this one queued
+    ! machine_slot_skipped || exit 3  # #21329: saturated machine, stage skipped, nothing cached, push not blocked
   EXIT_CODE=0; STAGE_CLEAN=1
     # The selection can outgrow the changeset, so the budget follows it too (#15985).
     selected_count=$(printf '%s\n' "$all_py_tests" | grep -c . || true)
@@ -1223,6 +1348,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     always_count=$(printf '%s\n' "$selection" | awk -F'\t' '$2 ~ /^whole-tree:/ {n++} END {print n+0}')
     PYTEST_TIMEOUT=$(pytest_budget "$TEST_TIMEOUT" "$((selected_count - always_count))" "$pytest_parallel")
     [ "$always_count" -gt 0 ] && PYTEST_TIMEOUT=$((PYTEST_TIMEOUT + ALWAYS_RUN_BUDGET_S))
+    stage_budget "$PYTEST_TIMEOUT"
     log "pytest selected ${selected_count} file(s), ${always_count} of them whole-tree guards (+${ALWAYS_RUN_BUDGET_S}s) -> budget ${PYTEST_TIMEOUT}s ($([ "$pytest_parallel" = 1 ] && echo "parallel, ${PYTEST_XDIST_ARGS%% --dist*}" || echo 'serial (AUTOBOT_PREPUSH_PYTEST_WORKERS=0 or no xdist for '"$PYTEST_PYTHON)"))"
 
     # #16069: autobot-slm-backend must be a SEPARATE pytest invocation.
@@ -1290,9 +1416,9 @@ while read -r local_ref local_sha remote_ref remote_sha; do
           # block. A new floor symptom is one more branch here, not a looser
           # pattern.
           floor_symptom=""
-          if printf '%s' "$group_output" | grep -q 'requires asyncio.Task.cancelling()'; then
+          if grep -q 'requires asyncio.Task.cancelling()' <<<"$group_output"; then
             floor_symptom="llc/scheduler/base.py requires asyncio.Task.cancelling()"
-          elif printf '%s' "$group_output" | grep -q "cannot import name 'StrEnum' from 'enum'"; then
+          elif grep -q "cannot import name 'StrEnum' from 'enum'" <<<"$group_output"; then
             floor_symptom="enum.StrEnum is 3.11+"
           fi
           if [ -n "$floor_symptom" ]; then
