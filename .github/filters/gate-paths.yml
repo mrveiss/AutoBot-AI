@@ -54,6 +54,8 @@ migrations:
   - 'autobot-backend/user_management/config.py'
   # #17219: the model and row builder the chain test inserts through
   - 'autobot_shared/user_management/**'
+  # #22820: the shared ORM models the backend models subclass (OrganizationCore, UserCore, Base)
+  - 'autobot_shared/user_management/models/**'
   # #17219: the verifier the chain test runs
   - 'autobot-backend/services/audit/**'
   # #17219: the writer test swaps the SLM session accessor on this module
@@ -128,6 +130,9 @@ migrations_pure:
   - 'autobot_shared/__init__.py'
   - 'autobot_shared/audit_chain*.py'
   - 'autobot_shared/secrets_envelope.py'
+  # #22820: the shared ORM models the backend models subclass (what the pure tests' ORM inserts run), and their clock
+  - 'autobot_shared/user_management/models/**'
+  - 'autobot_shared/time_utils.py'
   # #22827: what autobot-backend/migrations itself imports -- every pure test runs the chain
   - 'autobot_shared/postgres_identity.py'
   - 'autobot_shared/db_url.py'

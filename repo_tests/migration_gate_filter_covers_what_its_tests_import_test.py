@@ -141,7 +141,7 @@ def _imported_modules(root: Path, pure: bool | None = None) -> set[str]:
     names = _pure_test_names(root)
     for rel in sorted(REACH.examined(root)):
         if pure is None or _in_group(rel, pure, names):
-            found |= _file_imports(root, rel)
+            found |= _file_imports(root, rel, submodules=True)
     return {m for m in found if m.split(".")[0] in _ROOTS}
 
 
@@ -178,6 +178,17 @@ def _matches(rel: str, glob: str) -> bool:
     return re.fullmatch("".join(parts), rel) is not None
 
 
+def _split_coverage(modules: set[str], globs: list[str], root: Path) -> tuple[list[str], list[str]]:
+    """``modules`` split into (covered, uncovered) by ``globs``; a module with no file is not this guard's subject."""
+    uncovered, covered = [], []
+    for module in sorted(modules):
+        rel = _module_to_path(module, root)
+        if rel is None:
+            continue  # a namespace package or a module that moved
+        (covered if any(_matches(rel.as_posix(), g) for g in globs) else uncovered).append(module)
+    return covered, uncovered
+
+
 def _covered_modules(
     pure: bool | None = None, key: str = _FILTER_KEY, chain: bool = False
 ) -> tuple[list[str], list[str], int]:
@@ -185,12 +196,8 @@ def _covered_modules(
     by coverage from filter ``key``."""
     root = repo_root()
     globs = _filter_globs((root / _FILTER_FILE).read_text(encoding="utf-8"), key)
-    uncovered, covered = [], []
-    for module in sorted(_chain_imported_modules(root) if chain else _imported_modules(root, pure)):
-        rel = _module_to_path(module, root)
-        if rel is None:
-            continue  # a namespace package or a module that moved; not this guard's subject
-        (covered if any(_matches(rel.as_posix(), g) for g in globs) else uncovered).append(module)
+    modules = _chain_imported_modules(root) if chain else _imported_modules(root, pure)
+    covered, uncovered = _split_coverage(modules, globs, root)
     return covered, uncovered, len(globs)
 
 
@@ -329,6 +336,20 @@ def test_the_glob_matcher_itself(rel: str, glob: str, expected: bool) -> None:
     assert _matches(rel, glob) is expected
 
 
+def test_the_import_detector_and_coverage_split_contrast(tmp_path: Path) -> None:
+    """Contrast pairs for the chain and pure-test scans: ``from pkg import mod`` is named, and an uncovered one fails."""
+    (tmp_path / "autobot_shared").mkdir()
+    (tmp_path / "autobot_shared/__init__.py").write_text("", encoding="utf-8")
+    (tmp_path / "autobot_shared/db_errors.py").write_text("", encoding="utf-8")
+    (tmp_path / "t.py").write_text("from autobot_shared import db_errors\nimport os\n", encoding="utf-8")
+    assert _file_imports(tmp_path, "t.py") == {"autobot_shared", "os"}
+    named = _file_imports(tmp_path, "t.py", submodules=True)
+    assert "autobot_shared.db_errors" in named
+    package_only, with_module = ["autobot_shared/__init__.py"], ["autobot_shared/__init__.py", "autobot_shared/db_*.py"]
+    assert _split_coverage(named, package_only, tmp_path) == (["autobot_shared"], ["autobot_shared.db_errors"])
+    assert _split_coverage(named, with_module, tmp_path) == (["autobot_shared", "autobot_shared.db_errors"], [])
+
+
 #: Test files that carry no ``migration_gate`` marker ON PURPOSE (#22826): the Migration Gate selects with
 #: ``-m migration_gate``, so an unmarked file is never run by it. Each runs in another named job instead, and
 #: the checks below prove that job still names it. A new unmarked file fails here until it is marked or listed.
@@ -351,6 +372,17 @@ def _is_gate_marked(source: str) -> bool:
         if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "pytestmark" for t in node.targets):
             return any(getattr(n, "attr", "") == "migration_gate" for n in ast.walk(node.value))
     return False
+
+
+_MARKED = "import pytest\npytestmark = [pytest.mark.migration_gate, requires_postgres]\n"
+_UNMARKED = "import pytest\npytestmark = [requires_postgres]\n"
+_LOOSE = "import pytest\nmigration_gate = 1\n"
+
+
+@pytest.mark.parametrize(("source", "expected"), [(_MARKED, True), (_UNMARKED, False), (_LOOSE, False)])
+def test_is_gate_marked_contrast(source: str, expected: bool) -> None:
+    """Contrast pair: a module-level ``migration_gate`` marker trips the detector; its absence does not."""
+    assert _is_gate_marked(source) is expected
 
 
 def _unmarked_test_files(root: Path) -> dict[str, str]:
