@@ -38,6 +38,10 @@ jobs:
       issues: write
       # branch_landing_evidence asks whether a merged PR had this branch as its head.
       pull-requests: read
+    env:
+      # No timeout-minutes (default 360): a per-branch gh loop at 5 attempts (up to 50 s of backoff per call) would
+      # pass it in an outage; 3 attempts waits 15 s per call (#22828).
+      GH_RETRY_ATTEMPTS: "3"
 
     steps:
       - name: Checkout repository

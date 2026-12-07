@@ -63,55 +63,72 @@ _BLOCK_SCALAR = re.compile(r"^[|>][+-]?\d*[ \t]*(?:#.*)?$")
 _YAML_SUFFIXES = {".yml", ".yaml"}
 
 
+def _mask_single_quoted(ch: str, stack: list[list], out: list[str]) -> int:
+    """One character inside '...': blanked, the closing quote kept. Returns the characters consumed."""
+    if ch == "'":
+        stack.pop()
+        out.append(ch)
+    else:
+        out.append(" ")
+    return 1
+
+
+def _mask_double_quoted(line: str, i: int, stack: list[list], out: list[str]) -> int:
+    """One character inside "...": blanked, except a `$(` which opens code. Returns the characters consumed."""
+    ch = line[i]
+    if ch == "\\" and i + 1 < len(line):
+        out.append("  ")
+        return 2
+    if ch == '"':
+        stack.pop()
+        out.append(ch)
+    elif line.startswith("$(", i):
+        stack.append(["cmd", 0])
+        out.append("$(")
+        return 2
+    else:
+        out.append(" ")
+    return 1
+
+
+def _mask_code(line: str, i: int, stack: list[list], out: list[str]) -> int:
+    """One character of code (top level or inside `$(...)`): a quote opens a string, `#` a comment. Returns the
+    characters consumed (the rest of the line for a comment)."""
+    ch, kind, n = line[i], stack[-1][0], len(line)
+    if ch == "\\" and i + 1 < n:
+        out.append(line[i : i + 2])
+        return 2
+    if ch == "'" and "'" in line[i + 1 :]:
+        stack.append(["sq", 0])
+    elif ch == '"':
+        stack.append(["dq", 0])
+    elif ch == "#" and kind == "code" and (i == 0 or line[i - 1].isspace()):
+        out.append(" " * (n - i))
+        return n - i
+    elif kind == "cmd" and ch == "(":
+        stack[-1][1] += 1
+    elif kind == "cmd" and ch == ")":
+        if stack[-1][1] == 0:
+            stack.pop()
+        else:
+            stack[-1][1] -= 1
+    out.append(ch)
+    return 1
+
+
 def _mask(line: str) -> str:
     """*line* with comments and string literals blanked, keeping `$(...)` inside double quotes as code."""
     out: list[str] = []
     stack: list[list] = [["code", 0]]
-    i, n = 0, len(line)
-    while i < n:
-        ch, kind = line[i], stack[-1][0]
+    i = 0
+    while i < len(line):
+        kind = stack[-1][0]
         if kind == "sq":
-            if ch == "'":
-                stack.pop()
-                out.append(ch)
-            else:
-                out.append(" ")
+            i += _mask_single_quoted(line[i], stack, out)
         elif kind == "dq":
-            if ch == "\\" and i + 1 < n:
-                out.append("  ")
-                i += 2
-                continue
-            if ch == '"':
-                stack.pop()
-                out.append(ch)
-            elif line.startswith("$(", i):
-                stack.append(["cmd", 0])
-                out.append("$(")
-                i += 2
-                continue
-            else:
-                out.append(" ")
+            i += _mask_double_quoted(line, i, stack, out)
         else:
-            if ch == "\\" and i + 1 < n:
-                out.append(line[i : i + 2])
-                i += 2
-                continue
-            if ch == "'" and "'" in line[i + 1 :]:
-                stack.append(["sq", 0])
-            elif ch == '"':
-                stack.append(["dq", 0])
-            elif ch == "#" and kind == "code" and (i == 0 or line[i - 1].isspace()):
-                out.append(" " * (n - i))
-                break
-            elif kind == "cmd" and ch == "(":
-                stack[-1][1] += 1
-            elif kind == "cmd" and ch == ")":
-                if stack[-1][1] == 0:
-                    stack.pop()
-                else:
-                    stack[-1][1] -= 1
-            out.append(ch)
-        i += 1
+            i += _mask_code(line, i, stack, out)
     return "".join(out)
 
 

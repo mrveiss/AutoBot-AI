@@ -37,6 +37,10 @@ jobs:
       contents: write
       issues: read
       pull-requests: read
+    env:
+      # No timeout-minutes (default 360): ~165 branches x ~3 gh calls x up to 50 s of backoff at 5 attempts would pass
+      # it in an outage, 3 attempts waits 15 s per call (#22828).
+      GH_RETRY_ATTEMPTS: "3"
 
     steps:
       - name: Checkout repository

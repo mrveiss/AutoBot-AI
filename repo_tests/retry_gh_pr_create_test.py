@@ -1,0 +1,66 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+"""scripts/lib/retry.sh: retry_gh_pr_create reads "already exists" as success and re-applies labels (#22828)."""
+
+from __future__ import annotations
+
+import subprocess
+
+from repo_tests._paths import repo_root
+
+_LIB = repo_root() / "scripts" / "lib" / "retry.sh"
+_URL = "https://example.test/pull/9"
+_EXISTS = 'a pull request for branch "feat" into branch "main" already exists:'
+_ARGS = "--base main --label alpha --label=beta --milestone M1 --title t --body b"
+
+
+def _fake_gh(tmp_path, creates: list[str], view_fails: bool = False) -> None:
+    """A `gh` on PATH: the n-th `pr create` exits 1 printing creates[n] on stderr; `pr view` prints a URL."""
+    (tmp_path / "creates").write_text("\n".join(creates) + "\n", encoding="utf-8")
+    view = 'echo "no pull requests found" >&2; exit 1' if view_fails else f"echo {_URL}"
+    gh = tmp_path / "bin" / "gh"
+    gh.parent.mkdir()
+    gh.write_text(
+        f"""#!/bin/bash
+echo "$*" >> {tmp_path}/calls
+case "$1 $2" in
+  "pr create") n=$(grep -c '^pr create' {tmp_path}/calls); sed -n "${{n}}p" {tmp_path}/creates >&2; exit 1 ;;
+  "pr view") {view} ;;
+  "pr edit") exit 0 ;;
+esac
+""",
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
+
+
+def _run(tmp_path, creates: list[str], view_fails: bool = False) -> tuple[subprocess.CompletedProcess, list[str]]:
+    _fake_gh(tmp_path, creates, view_fails)
+    script = f'source "{_LIB}"; rc=0; retry_gh_pr_create feat {_ARGS} || rc=$?; exit $rc'
+    env = {"PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin", "GH_RETRY_ATTEMPTS": "3", "GH_RETRY_BACKOFF_SECONDS": "0"}
+    done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, cwd=tmp_path, env=env, check=False)
+    calls = (tmp_path / "calls").read_text(encoding="utf-8").splitlines()
+    return done, calls
+
+
+def test_a_lost_attempt_then_already_exists_succeeds_prints_the_url_and_reapplies_the_labels(tmp_path) -> None:
+    done, calls = _run(tmp_path, ["HTTP 502 Bad Gateway", _EXISTS])
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == _URL
+    assert "already exists (created earlier or by this call's lost attempt)" in done.stderr
+    assert "pr edit feat --add-label alpha --add-label beta --milestone M1" in calls
+    assert sum(c.startswith("pr create") for c in calls) == 2
+
+
+def test_already_exists_with_a_failing_pr_view_keeps_the_failure(tmp_path) -> None:
+    done, calls = _run(tmp_path, [_EXISTS], view_fails=True)
+    assert done.returncode != 0
+    assert "already exists" in done.stderr
+    assert not any(c.startswith("pr edit") for c in calls), calls
+
+
+def test_a_non_transient_failure_returns_non_zero_after_one_attempt(tmp_path) -> None:
+    done, calls = _run(tmp_path, ["fatal: the base branch does not exist"])
+    assert done.returncode != 0
+    assert "base branch does not exist" in done.stderr
+    assert [c.split()[1] for c in calls] == ["create"], calls

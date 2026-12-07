@@ -73,20 +73,43 @@ GH_TRANSIENT_ERE="${GH_TRANSIENT_ERE}|server misbehaving|deadline exceeded"
 #   `# gh-no-retry: <reason>` comment. Same streams and exit status as retry_transient.
 retry_gh() { retry_transient "${GH_RETRY_ATTEMPTS:-5}" "${GH_RETRY_BACKOFF_SECONDS:-5}" "${GH_TRANSIENT_ERE}" gh "$@"; }
 
+# Appends to the caller's `edit_args` array the `gh pr edit` arguments that re-apply the --label and --milestone
+# found in "$@" (see retry_gh_pr_create).
+_pr_create_edit_args() {
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --label=*) edit_args+=(--add-label "${1#--label=}") ;;
+      --milestone=*) edit_args+=(--milestone "${1#--milestone=}") ;;
+      --label | -l) [ "$#" -ge 2 ] || break; edit_args+=(--add-label "$2"); shift ;;
+      --milestone | -m) [ "$#" -ge 2 ] || break; edit_args+=(--milestone "$2"); shift ;;
+    esac
+    shift
+  done
+}
+
 # retry_gh_pr_create HEAD [GH_PR_CREATE_ARGS...]
 #   `gh pr create --head HEAD ...` through retry_gh, safe to repeat: when an earlier attempt created the pull
 #   request but its 502 reply was lost, the repeat fails with "a pull request for branch ... already exists",
 #   which is not transient. That failure is read as success: the existing pull request's URL is printed on stdout
 #   and the exit status is 0, so a caller's `pr merge --auto` or green job is not lost. Any other failure keeps
 #   its stderr and exit status. Same streams as `gh pr create` otherwise (the URL on stdout).
+#   `gh pr create` applies --label and --milestone as follow-up calls after the pull request exists, so an attempt
+#   that was cut off may have left it without them. On the "already exists" path they are applied again from the
+#   caller's own arguments (`gh pr edit --add-label ... --milestone ...`, idempotent); only --label/-l and
+#   --milestone/-m are read, in `--flag value` or `--flag=value` form. A failed re-apply is a non-zero status.
 retry_gh_pr_create() {
-  local head="$1" out url rc=0 err_file recovered=0
+  local head="$1" out url rc=0 err_file recovered=0 edit_args=()
   shift
   err_file=$(mktemp)
   out=$(retry_gh pr create --head "${head}" "$@" 2>"${err_file}") || rc=$?
   if [ "${rc}" -ne 0 ] && grep -q 'already exists' "${err_file}" && url=$(retry_gh pr view "${head}" --json url --jq .url); then
-    echo "retry_gh_pr_create: a pull request for '${head}' already exists (an earlier attempt created it); using it" >&2
+    echo "retry_gh_pr_create: a pull request for '${head}' already exists (created earlier or by this call's lost attempt); using it" >&2
     out="${url}" rc=0 recovered=1
+    _pr_create_edit_args "$@"
+    if [ "${#edit_args[@]}" -gt 0 ] && ! retry_gh pr edit "${head}" "${edit_args[@]}" >&2; then
+      echo "retry_gh_pr_create: could not apply the requested labels or milestone to '${head}'" >&2
+      rc=1
+    fi
   fi
   [ "${recovered}" -eq 1 ] || cat "${err_file}" >&2
   rm -f "${err_file}"
