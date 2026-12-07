@@ -14,7 +14,12 @@ def _forbidden(cmd: str) -> bool:
 
 @pytest.mark.parametrize(
     "cmd",
-    ["docker run --name nsenter alpine", "docker run -e nsenter alpine env"],
+    [
+        "docker run --name nsenter alpine",
+        "docker run -e nsenter alpine env",
+        "docker run -l=tool=/usr/bin/nsenter alpine true",
+        "docker run --name sh -c 2 --env MSG=nsenter alpine env",
+    ],
 )
 def test_nsenter_as_plain_data_is_not_flagged(cmd):
     assert not _forbidden(cmd)
@@ -39,6 +44,13 @@ def test_nsenter_as_plain_data_is_not_flagged(cmd):
         'docker run alpine bash -c "id&&nsenter -t 1 sh"',
         'docker run alpine sh -c "(nsenter -t 1 sh)"',
         "docker run alpine sh -c '$(echo nsenter) -t 1'",
+        # Docker global options before the verb, and combined shell -c clusters.
+        "docker --debug run alpine nsenter -t 1 sh",
+        "docker --log-level debug -H tcp://h:1 run alpine nsenter -t 1 sh",
+        "docker --unknownflag val run alpine nsenter -t 1 sh",
+        "docker run alpine bash -ec 'id; nsenter -t 1 sh'",
+        "docker run alpine sh -lc 'nsenter -t 1 sh'",
+        "docker run alpine bash -xec 'nsenter -t 1 sh'",
         # Deliberate fail-closed false positive: nsenter as a plain argument is flagged.
         "docker run alpine echo nsenter",
     ],
