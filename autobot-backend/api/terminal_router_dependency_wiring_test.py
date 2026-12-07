@@ -20,14 +20,15 @@ lives here too, so the isolation the assertions depend on travels with them.
 """
 
 import json
-import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
 
 from autobot_shared.api_routing.mount_graph import build_graph
+from testkit.isolated_child import isolated_child_env
 
 # --- clean-interpreter route/dependency enumeration (#14998, #15087) ---
 #
@@ -73,6 +74,93 @@ class _TerminalRouteDumpError(RuntimeError):
     """
 
 
+def _spawn_route_dump() -> subprocess.CompletedProcess:
+    """Run the route dump in a fresh child interpreter with a scratch cwd/data root.
+
+    The scratch dir is removed on every exit path, including TimeoutExpired.
+    """
+    backend_root = Path(__file__).resolve().parents[1]
+    repo_root = backend_root.parent
+    # autobot_shared/ is a sibling of autobot-backend/, not nested under it
+    # (mirrors pytest.ini's `pythonpath = . autobot-backend autobot_shared ...`).
+    bootstrap = "import api.terminal_router_dependency_wiring_test as m; m._dump_routes_main()"
+    with tempfile.TemporaryDirectory(prefix="terminal_route_dump_") as tmp:
+        scratch = Path(tmp)
+        env = isolated_child_env(scratch, [repo_root, backend_root])
+        return subprocess.run(
+            [sys.executable, "-c", bootstrap],
+            capture_output=True,
+            text=True,
+            cwd=scratch,
+            env=env,
+            timeout=60,
+        )
+
+
+def _dump_failure(result: subprocess.CompletedProcess, reason: str, spec_repr: str = "") -> _TerminalRouteDumpError:
+    """Build the error carrying the subprocess's exit code, stdout and stderr."""
+    return _TerminalRouteDumpError(
+        f"{reason}\n"
+        f"subprocess exit code: {result.returncode}\n"
+        f"{spec_repr}"
+        f"--- subprocess stdout ---\n{result.stdout}\n"
+        f"--- subprocess stderr ---\n{result.stderr}"
+    )
+
+
+def _parse_spec(result: subprocess.CompletedProcess):
+    """Return the JSON object from the subprocess's last stdout line, or raise."""
+    if result.returncode != 0:
+        raise _dump_failure(result, "terminal route dump subprocess exited non-zero")
+
+    # get_logger's default handler writes startup noise (e.g. the error-catalog
+    # load line) to stdout ahead of the JSON -- take the last line so that
+    # incidental logging can't break the parse.
+    stdout_lines = [ln for ln in result.stdout.strip().splitlines() if ln.strip()]
+    if not stdout_lines:
+        raise _dump_failure(result, "terminal route dump subprocess produced no stdout at all")
+
+    try:
+        return json.loads(stdout_lines[-1])
+    except json.JSONDecodeError as exc:
+        raise _dump_failure(result, f"terminal route dump subprocess stdout was not parseable JSON: {exc}")
+
+
+def _check_routes(result: subprocess.CompletedProcess, spec) -> list:
+    """Validate the parsed spec's routes list; never return a partial answer."""
+    routes = spec.get("routes") if isinstance(spec, dict) else None
+    versions = (
+        f"python: {spec.get('python', '<unreported>')!r}\n"
+        f"fastapi: {spec.get('fastapi', '<unreported>')!r}\n"
+        f"starlette: {spec.get('starlette', '<unreported>')!r}\n"
+        if isinstance(spec, dict)
+        else ""
+    )
+    if not isinstance(routes, list):
+        raise _dump_failure(result, f"terminal route dump returned no usable 'routes' list: {spec!r}", versions)
+
+    unidentified = [r for r in routes if not isinstance(r, dict) or r.get("path") is None]
+    if unidentified:
+        raise _dump_failure(
+            result,
+            f"terminal route dump returned {len(routes)} route(s), of which "
+            f"{len(unidentified)} had no identifiable path -- a route the dump "
+            "cannot name is a parse failure, not a route, and is never folded "
+            "into the path->dependencies mapping.\n"
+            f"raw routes: {json.dumps(routes, indent=2)}\n" + versions,
+        )
+
+    if not routes:
+        raise _dump_failure(result, "terminal route dump subprocess returned zero routes", versions)
+
+    return routes
+
+
+def _validate_routes(result: subprocess.CompletedProcess) -> list:
+    """Parse and check the dump result; raise ``_TerminalRouteDumpError`` on any gap."""
+    return _check_routes(result, _parse_spec(result))
+
+
 def _run_terminal_route_dump() -> list:
     """Import api.terminal in a fresh subprocess and return its route list.
 
@@ -91,70 +179,7 @@ def _run_terminal_route_dump() -> list:
     ``_TerminalRouteDumpError`` with the interpreter/framework versions and
     the subprocess's raw stdout/stderr attached.
     """
-    backend_root = Path(__file__).resolve().parents[1]
-    repo_root = backend_root.parent
-    # autobot_shared/ is a sibling of autobot-backend/, not nested under it
-    # (mirrors pytest.ini's `pythonpath = . autobot-backend autobot_shared ...`).
-    env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(repo_root), str(backend_root)]))
-    bootstrap = "import api.terminal_router_dependency_wiring_test as m; m._dump_routes_main()"
-    result = subprocess.run(
-        [sys.executable, "-c", bootstrap],
-        capture_output=True,
-        text=True,
-        cwd=str(backend_root),
-        env=env,
-        timeout=60,
-    )
-
-    def _fail(reason: str, spec_repr: str = "") -> None:
-        raise _TerminalRouteDumpError(
-            f"{reason}\n"
-            f"subprocess exit code: {result.returncode}\n"
-            f"{spec_repr}"
-            f"--- subprocess stdout ---\n{result.stdout}\n"
-            f"--- subprocess stderr ---\n{result.stderr}"
-        )
-
-    if result.returncode != 0:
-        _fail("terminal route dump subprocess exited non-zero")
-
-    # get_logger's default handler writes startup noise (e.g. the error-catalog
-    # load line) to stdout ahead of the JSON -- take the last line so that
-    # incidental logging can't break the parse.
-    stdout_lines = [ln for ln in result.stdout.strip().splitlines() if ln.strip()]
-    if not stdout_lines:
-        _fail("terminal route dump subprocess produced no stdout at all")
-
-    try:
-        spec = json.loads(stdout_lines[-1])
-    except json.JSONDecodeError as exc:
-        _fail(f"terminal route dump subprocess stdout was not parseable JSON: {exc}")
-
-    routes = spec.get("routes") if isinstance(spec, dict) else None
-    versions = (
-        f"python: {spec.get('python', '<unreported>')!r}\n"
-        f"fastapi: {spec.get('fastapi', '<unreported>')!r}\n"
-        f"starlette: {spec.get('starlette', '<unreported>')!r}\n"
-        if isinstance(spec, dict)
-        else ""
-    )
-    if not isinstance(routes, list):
-        _fail(f"terminal route dump returned no usable 'routes' list: {spec!r}", versions)
-
-    unidentified = [r for r in routes if not isinstance(r, dict) or r.get("path") is None]
-    if unidentified:
-        _fail(
-            f"terminal route dump returned {len(routes)} route(s), of which "
-            f"{len(unidentified)} had no identifiable path -- a route the dump "
-            "cannot name is a parse failure, not a route, and is never folded "
-            "into the path->dependencies mapping.\n"
-            f"raw routes: {json.dumps(routes, indent=2)}\n" + versions,
-        )
-
-    if not routes:
-        _fail("terminal route dump subprocess returned zero routes", versions)
-
-    return routes
+    return _validate_routes(_spawn_route_dump())
 
 
 @pytest.fixture(scope="session")

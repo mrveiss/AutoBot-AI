@@ -108,6 +108,10 @@ types:
   # #16568: workflow.ts is generated from Python sources by gen_frontend_types.py.
   - 'autobot-frontend/src/types/_generated/**'
   - 'autobot-infrastructure/shared/scripts/gen_frontend_types.py'
+  # #22750: the constant mirrors gen_frontend_constants.py emits, and the files it writes.
+  - 'autobot-infrastructure/shared/scripts/gen_frontend_constants.py'
+  - 'autobot-slm-frontend/src/types/_generated/**'
+  - 'libs/autobot-ui/src/utils/sshPort.ts'
   - 'autobot-frontend/package.json'
   - 'autobot-frontend/package-lock.json'
   - 'scripts/audit_api_wiring.py'
@@ -191,4 +195,5 @@ slm_frontend:
   # reads belong to the same trigger.
   - 'autobot-frontend/src/i18n/locales/**'
   - 'scripts/lift_locale_translations.py'
+  - 'autobot_shared/locale_tree.py'  # #22744: the generator's tree walk
   # retired #18208: '.github/workflows/slm-frontend-check.yml'

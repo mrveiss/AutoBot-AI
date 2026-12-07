@@ -83,7 +83,7 @@ async def test_update_limit_uses_decimal_not_str() -> None:
     async def _execute(stmt, *args, **kwargs):
         if hasattr(stmt, "compile"):
             # Extract values from UPDATE statement
-            compiled = stmt.compile(compile_kwargs={"literal_binds": True})
+            stmt.compile(compile_kwargs={"literal_binds": True})
             # Just check the values dict from the bound parameters
             if hasattr(stmt, "_values"):
                 for col, val in stmt._values.items():

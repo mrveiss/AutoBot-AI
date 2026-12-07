@@ -31,8 +31,15 @@ def try_extract_choices_content(response: Dict) -> str | None:
     return choice["message"]["content"].strip()
 
 
-def extract_response_content(response: Any) -> str:
-    """Extract text content from LLM response."""
+DEFAULT_ERROR_TEXT = "Error processing response"
+
+
+def extract_response_content(response: Any, error_text: str = DEFAULT_ERROR_TEXT) -> str:
+    """Extract text content from LLM response.
+
+    ``error_text`` is what a caller gets back when extraction raises; callers
+    that surface it to a user pass their own wording (#20186).
+    """
     try:
         # LLMService.chat() returns an LLMResponse object, not a dict (#19649).
         object_content = getattr(response, "content", None)
@@ -56,4 +63,4 @@ def extract_response_content(response: Any) -> str:
 
     except Exception as e:
         logger.error("Error extracting response content: %s", e)
-        return "Error processing response"
+        return error_text
