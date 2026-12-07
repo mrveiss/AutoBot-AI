@@ -195,8 +195,12 @@ _PLANTED_SUBSTITUTION = '  pr="$(gh api repos/x/y)" || fail "no"\n'
 _PLANTED_IF_NOT = '  if ! err=$(gh api --method DELETE "repos/$R" 2>&1); then\n'
 _PLANTED_AFTER_AND = "  retry_gh pr view 1 && gh pr merge 1\n"
 _PLANTED_TRANSIENT_CONTINUED = '  retry_transient 3 5 "${GH_TRANSIENT_ERE}" \\\n    gh workflow run a.yml\n'
-_PLANTED_EXCUSED_SAME_LINE = "  gh pr comment 1 --body hi  # gh-no-retry: creates a comment; a retry could post it twice\n"
-_PLANTED_EXCUSED_PREVIOUS = "  # gh-no-retry: creates a comment; a retry could post it twice\n  gh pr comment 1 --body hi\n"
+_PLANTED_EXCUSED_SAME_LINE = (
+    "  gh pr comment 1 --body hi  # gh-no-retry: creates a comment; a retry could post it twice\n"
+)
+_PLANTED_EXCUSED_PREVIOUS = (
+    "  # gh-no-retry: creates a comment; a retry could post it twice\n  gh pr comment 1 --body hi\n"
+)
 _PLANTED_EXCUSED_CONTINUED = "  # gh-no-retry: creates a comment\n  gh pr comment 1 \\\n    --body hi\n"
 _PLANTED_EMPTY_REASON = "  gh pr comment 1 --body hi  # gh-no-retry:\n"
 _PLANTED_BLANK_REASON = "  # gh-no-retry:   \n  gh pr comment 1 --body hi\n"
