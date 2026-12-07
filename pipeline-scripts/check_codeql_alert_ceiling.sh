@@ -114,25 +114,38 @@ if [ -n "$ALERT_REF" ]; then
   # against the merge commit GITHUB_SHA names (#18123 review: merge bc3dd1f240 had 0 runs, its
   # head 54). So every check-run read uses CODEQL_CHECK_SHA, which _gate-code-quality.yml sets.
   # The default wait covers codeql.yml's job bounds: Analyze 30 min plus detect 5 min, plus margin.
+  #
+  # #22842: CodeQL uploads one analysis PER CATEGORY (/language:actions, /language:python, ...)
+  # at different times, so "one analysis exists" does not mean the scan is done. The wait ends
+  # only when no CodeQL check is pending, whatever analyses_count already is; counting at the
+  # first upload read the previous head's alerts for the categories still running (failing on an
+  # alert the new head had fixed, or passing before a new one was uploaded). Once the wait ends
+  # the analyses are re-read, so the count covers every category.
   readonly CODEQL_CHECK_SHA="${CODEQL_CHECK_SHA:-${GITHUB_SHA:-${ALERT_REF}}}"
   readonly CODEQL_WAIT_S="${CODEQL_WAIT_S:-2400}" CODEQL_POLL_S="${CODEQL_POLL_S:-30}"
   [[ "$CODEQL_WAIT_S" =~ ^[0-9]+$ ]] || fail "CODEQL_WAIT_S='${CODEQL_WAIT_S}' is not a whole number of seconds"
   [[ "$CODEQL_POLL_S" =~ ^[1-9][0-9]*$ ]] || fail "CODEQL_POLL_S='${CODEQL_POLL_S}' must be a positive whole number of seconds"
   wait_started=$SECONDS
-  while [ "$analyses_count" -eq 0 ]; do
+  while true; do
     # Anchored like the count below (#18208): 'codeql' alone also matches ci.yml's `run-codeql`
     # caller job, which is reported as a check run of its own, skipped when no language matched.
     pending=$(python3 "$(dirname "${BASH_SOURCE[0]}")/../scripts/lib/check_run_status.py" pending-named \
       "${REPO}" "${CODEQL_CHECK_SHA}" '^CodeQL$|(^|/ )Analyze \(|(^|/ )Detect changed languages' 2>/dev/null) || pending=""
     [[ "$pending" =~ ^[0-9]+$ ]] \
       || fail "could not determine whether a CodeQL run for ${GITHUB_SHA:-$ALERT_REF} is still in progress (the check-runs API errored) — an undetermined answer is not a pass"
-    [ "$pending" -eq 0 ] && break
+    if [ "$pending" -eq 0 ]; then
+      # Read AFTER the checks finished (a check completes only after its upload): a read taken
+      # before the first pending call can miss a category that finished in between.
+      read_analyses
+      break
+    fi
     waited=$((SECONDS - wait_started))
     [ "$waited" -lt "$CODEQL_WAIT_S" ] \
       || fail "CodeQL is still running for ${CODEQL_CHECK_SHA} after ${waited}s (${pending} check(s) not completed) — re-run once it finishes; a scan that has not finished is not a verdict (#18123)"
     printf '[codeql-ceiling] CodeQL still running for %s (%s check(s)); waiting %ss (%ss so far)\n' \
       "${CODEQL_CHECK_SHA}" "$pending" "$CODEQL_POLL_S" "$waited"
     sleep "$CODEQL_POLL_S"
+    # Not what ends the wait (the read at pending==0 is): it fails the gate early on a broken analyses read.
     read_analyses
   done
 
