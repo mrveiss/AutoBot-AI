@@ -371,6 +371,7 @@ jobs:
           # 2026-09-12 rename failed here with "directory file conflict". A flat
           # name cannot collide with a branch name that is a prefix of it.
           BRANCH="changelog-${VERSION}"
+          source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
           # HEAD holds the changelog commit (made in the commit step). Push it to
           # a dedicated branch and open/refresh a PR to release.
           git push origin "HEAD:refs/heads/${BRANCH}" --force
@@ -387,10 +388,12 @@ jobs:
           # never see. The branch above is pushed first, so the changelog is never
           # lost and the run never fails at this step.
           MANUAL="Open it by hand: gh pr create --base release --head ${BRANCH} --title \"chore(release): changelog for ${VERSION}\""
-          if grep -q OPEN <<<"$(gh pr view "${BRANCH}" --json state --jq '.state' 2>/dev/null)"; then
+          # A repeat of `pr create` after a 502 cannot duplicate the PR (GitHub refuses a second open PR for one head
+          # and base), but it fails with "already exists"; retry_gh_pr_create reads that as success and returns the PR.
+          if grep -q OPEN <<<"$(retry_gh pr view "${BRANCH}" --json state --jq '.state' 2>/dev/null)"; then
             echo "Changelog PR for ${BRANCH} already open."
           else
-            if ! CREATE_ERR="$(gh pr create --base release --head "${BRANCH}" \
+            if ! CREATE_ERR="$(retry_gh_pr_create "${BRANCH}" --base release \
               --title "chore(release): changelog for ${VERSION}" \
               --body "Automated changelog for release ${VERSION}. Merging lands the CHANGELOG.md history and per-version file on release (#10845). The tag and GitHub Release for ${VERSION} are already published." 2>&1)"; then
               case "${CREATE_ERR}" in
@@ -406,5 +409,5 @@ jobs:
           fi
           # Land automatically once required checks pass; non-fatal if the token
           # cannot enable auto-merge (the PR stays open for a manual merge).
-          gh pr merge "${BRANCH}" --squash --auto \
+          retry_gh pr merge "${BRANCH}" --squash --auto \
             || echo "::notice::Auto-merge unavailable for ${BRANCH}; merge the changelog PR manually."

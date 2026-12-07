@@ -45,6 +45,7 @@ on:
       - 'autobot_shared/ssot_ssh.py'
       - 'autobot_shared/ssot_tls.py'
       - 'autobot-backend/api/schemas_users_dashboard_layouts.py'
+      - 'autobot-backend/llc/models/budget.py'
       - 'requirements-ci/framework.txt'
       - 'constraints/shared.txt'  # #21471: CI-plane versions live here
 
@@ -99,7 +100,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib"   # + scripts/lib: pr-context sources retry_gh (#22828)
           persist-credentials: false
       - uses: ./.github/actions/pr-context
         with:
