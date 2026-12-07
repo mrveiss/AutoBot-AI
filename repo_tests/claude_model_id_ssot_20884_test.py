@@ -163,7 +163,7 @@ def test_every_budget_tokens_sender_goes_through_the_one_predicate():
 
 
 def test_cloud_spellings_are_declared_once_and_reused_22309():
-    """#22309: Vertex and Bedrock carry the current family from the SSOT, with no 4.x/3.x spelling left in the Vertex list."""
+    """#22309: Vertex and Bedrock carry the current family from the SSOT; no 4.x/3.x Vertex spelling is left."""
     from llm_shared.pricing.vertexai_source import _BASELINE as vertex_prices
     from llm_shared.providers.vertexai import VERTEX_MODELS
 
@@ -190,7 +190,7 @@ _DOCS_VERTEX_IDS = ("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", 
 
 
 def test_cloud_ids_match_the_literals_in_the_provider_docs_table_22309():
-    """#22309/#22896: the SSOT cloud spellings equal the documented strings, and the provider resolves each name to it."""
+    """#22309/#22896: the SSOT cloud spellings equal the documented strings and the provider resolves to them."""
     import asyncio
 
     from llm_shared.providers.bedrock import BedrockProvider
