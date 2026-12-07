@@ -32,6 +32,8 @@ from pathlib import Path
 
 from repo_tests._paths import repo_root
 
+from tools.lint._comment_syntax import code_lines
+
 _ROOT = repo_root()
 _SCANNED_TREES = ((".github", "workflows"), (".github", "actions"), ("scripts", "ci"), ("scripts", "lib"))
 _SUFFIXES = {(".github", "workflows"): {".yml", ".yaml"}, (".github", "actions"): {".yml", ".yaml", ".sh"}}
@@ -299,10 +301,9 @@ def _invoked_scripts() -> set[Path]:
     index: dict[str, list[Path]] = _script_index()
     found: set[Path] = set()
     for yaml_path in _yaml_files():
-        for line in run_script_lines(yaml_path.read_text(encoding="utf-8")):
-            if line.lstrip().startswith("#"):
-                continue
-            for token in _SH_TOKEN.findall(line):
+        run_text = "\n".join(run_script_lines(yaml_path.read_text(encoding="utf-8")))
+        for code in code_lines(run_text, name="run.sh"):
+            for token in _SH_TOKEN.findall(code.text):
                 rel = re.sub(r"^(?:\.{1,2}/|/)+", "", posixpath.normpath(re.sub(r"^\$\w+/", "", token)))
                 if (_ROOT / rel).is_file():
                     found.add(_ROOT / rel)

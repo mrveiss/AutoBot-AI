@@ -32,6 +32,7 @@ import yaml
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
@@ -118,7 +119,7 @@ def _pure_test_names(root: Path) -> frozenset[str]:
 def _in_group(rel: str, pure: bool, names: frozenset[str]) -> bool:
     """P = the listed pure files plus the conftest every test loads; A = every other file."""
     name = Path(rel).name
-    return (name in names or name == "conftest.py") == pure
+    return (name in names or name == _CONFTEST.name) == pure
 
 
 def _file_imports(root: Path, rel: str, submodules: bool = False) -> set[str]:
@@ -388,7 +389,7 @@ def test_is_gate_marked_contrast(source: str, expected: bool) -> None:
 def _unmarked_test_files(root: Path) -> dict[str, str]:
     """Every ``test_*.py`` of the migration tests without the gate marker, name -> source."""
     files = {Path(rel).name: (root / rel).read_text(encoding="utf-8") for rel in REACH.examined(root)}
-    return {n: s for n, s in files.items() if n.startswith("test_") and not _is_gate_marked(s)}
+    return {n: s for n, s in files.items() if is_test_filename(n, include_conftest=False) and not _is_gate_marked(s)}
 
 
 def test_every_migration_test_file_is_gate_marked_or_runs_in_a_named_job() -> None:
