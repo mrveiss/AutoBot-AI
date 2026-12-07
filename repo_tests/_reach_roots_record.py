@@ -57,7 +57,15 @@ REACH_ROOTS = {
         "autobot-slm-backend",
         "repo_tests",
     ),
-    "repo_tests/container_hardening_single_source_17267_test.py": ("autobot-backend", "autobot_shared"),
+    "repo_tests/container_hardening_single_source_17267_test.py": (
+        "autobot-backend",
+        "autobot-browser-worker",
+        "autobot-infrastructure",
+        "autobot-npu-worker",
+        "autobot-slm-backend",
+        "autobot-tts-worker",
+        "autobot_shared",
+    ),
     "repo_tests/conversation_turn_single_store_18293_test.py": (
         "autobot-backend",
         "autobot-infrastructure",
@@ -121,6 +129,7 @@ REACH_ROOTS = {
         "autobot_shared",
     ),
     "repo_tests/embedding_model_preserved_15502_test.py": ("autobot-slm-backend/ansible",),
+    "repo_tests/endpoint_getsource_assertion_ratchet_test.py": ("autobot-backend", "autobot-slm-backend"),
     "repo_tests/env_aliases_are_registered_17419_test.py": ("autobot_shared",),
     "repo_tests/env_file_family_18555_test.py": (".env", "autobot-frontend/", "autobot-slm-backend/", "docker/"),
     "repo_tests/env_fork_guard_18094_test.py": (
@@ -146,6 +155,7 @@ REACH_ROOTS = {
         "autobot-frontend/src",
         "autobot-slm-frontend/src",
     ),
+    "repo_tests/frontend_hook_returns_mock_test.py": ("autobot-frontend/src", "autobot-slm-frontend/src"),
     "repo_tests/frontend_local_date_formatter_ratchet_19905_test.py": (
         "autobot-frontend/src",
         "autobot-slm-frontend/src",
@@ -262,7 +272,11 @@ REACH_ROOTS = {
         "autobot-backend/judges",
         "autobot-backend/rlm",
     ),
-    "repo_tests/migration_gate_filter_covers_what_its_tests_import_test.py": ("autobot-backend/tests/migrations",),
+    "repo_tests/locale_english_copies_test.py": ("autobot-frontend",),
+    "repo_tests/migration_gate_filter_covers_what_its_tests_import_test.py": (
+        "autobot-backend/migrations",
+        "autobot-backend/tests/migrations",
+    ),
     "repo_tests/model_revision_pinning_enforced_17804_test.py": (
         "autobot-backend",
         "autobot-slm-backend",
@@ -464,6 +478,18 @@ REACH_ROOTS = {
         "tools",
     ),
     "repo_tests/scheduled_workflows_covered_by_failure_report_21592_test.py": (".github/workflows",),
+    "repo_tests/schema_packages_exact_pinned_22726_test.py": (
+        "autobot-backend",
+        "autobot-browser-worker",
+        "autobot-infrastructure",
+        "autobot-npu-worker",
+        "autobot-slm-backend",
+        "autobot-tts-worker",
+        "autobot_shared",
+        "constraints",
+        "pyproject.toml",
+        "requirements",
+    ),
     "repo_tests/script_module_names_unique_14873_test.py": ("autobot-infrastructure/shared/scripts",),
     "repo_tests/search_mode_one_home_19335_test.py": ("autobot-backend",),
     "repo_tests/service_port_homes_test.py": (

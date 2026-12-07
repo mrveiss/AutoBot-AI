@@ -44,8 +44,7 @@ from typing import Any
 
 import pytest
 from autobot_sdk import resources
-
-from repo_tests.sdk_request_shared import SDK_REQUESTS, _RESOURCE_ATTRS, _assert_sent_params_are_accepted
+from repo_tests.sdk_request_shared import _RESOURCE_ATTRS, SDK_REQUESTS, _assert_sent_params_are_accepted
 from repo_tests.sdk_request_shared import _urls as _shared_urls
 
 # Own mock base URL rather than importing one: sdk_request_shared.py cannot

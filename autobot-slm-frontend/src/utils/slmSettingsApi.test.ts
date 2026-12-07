@@ -25,6 +25,7 @@ import {
   listSettings,
   getSetting,
   upsertSetting,
+  StaleSettingError,
   getTimeConfig,
   putTimeConfig,
   syncTimeToNodes,
@@ -263,5 +264,51 @@ describe('slmSettingsApi', () => {
     expect(init.method).toBe('POST')
     expect(JSON.parse(init.body as string)).toEqual({ node_ids: null })
     expect(result.node_count).toBe(3)
+  })
+  // -------------------------------------------------------------------------
+  // #18493 — optimistic concurrency: the ETag read is the If-Match written
+  // -------------------------------------------------------------------------
+
+  it('upsertSetting() sends the ETag getSetting read as If-Match, then the one the write returned', async () => {
+    const withEtag = (etag: string) =>
+      new Response(JSON.stringify({ key: 'cc.key', value: 'v' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json', ETag: etag },
+      })
+    fetchMock
+      .mockResolvedValueOnce(withEtag('"v1"'))
+      .mockResolvedValueOnce(withEtag('"v2"'))
+      .mockResolvedValueOnce(withEtag('"v3"'))
+
+    await getSetting('cc.key')
+    await upsertSetting('cc.key', { value: 'a' })
+    await upsertSetting('cc.key', { value: 'b' })
+
+    expect(headerOf(fetchMock.mock.calls[1], 'If-Match')).toBe('"v1"')
+    expect(headerOf(fetchMock.mock.calls[2], 'If-Match')).toBe('"v2"')
+  })
+
+  it('upsertSetting() throws StaleSettingError on a 409 and never falls back to POST', async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ key: 'cc.stale', value: 'v' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json', ETag: '"v1"' },
+        })
+      )
+      .mockResolvedValueOnce(jsonResponse({ detail: { code: 'settings_version_conflict' } }, 409))
+    await getSetting('cc.stale')
+
+    await expect(upsertSetting('cc.stale', { value: 'x' })).rejects.toBeInstanceOf(StaleSettingError)
+
+    expect(fetchMock.mock.calls.map((c) => (c[1] as RequestInit).method)).toEqual(['GET', 'PUT'])
+  })
+
+  it('upsertSetting() on a key it never read sends no If-Match', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ key: 'cc.unread', value: 'v' }))
+
+    await upsertSetting('cc.unread', { value: 'x' })
+
+    expect(headerOf(fetchMock.mock.calls[0], 'If-Match')).toBeUndefined()
   })
 })
