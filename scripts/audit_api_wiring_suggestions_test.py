@@ -140,13 +140,9 @@ class TestAuditBaseline:
 
     def test_pluralised_resource_is_a_rename(self):
         """``category`` -> ``categories`` is the real drift #12894 found."""
-        health = self._health_for(
-            "/api/knowledge_base/category/{p}", {"/api/knowledge_base/categories/{p}"}
-        )
+        health = self._health_for("/api/knowledge_base/category/{p}", {"/api/knowledge_base/categories/{p}"})
 
-        assert health["rematch"] == [
-            ("/api/knowledge_base/category/{p}", ["/api/knowledge_base/categories/{p}"])
-        ]
+        assert health["rematch"] == [("/api/knowledge_base/category/{p}", ["/api/knowledge_base/categories/{p}"])]
 
     @pytest.mark.parametrize(
         "call,route",

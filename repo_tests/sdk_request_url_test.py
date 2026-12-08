@@ -56,9 +56,6 @@ from pathlib import Path
 import httpx
 import pytest
 from autobot_sdk import API_PREFIX, AutoBot, api_path, default_base_url, resources
-
-from autobot_shared.api_routing import router_prefixes as routing
-from autobot_shared.ssot_config import config
 from repo_tests.sdk_request_shared import (
     _BACKEND,
     _BACKEND_API_ROOT,
@@ -69,6 +66,9 @@ from repo_tests.sdk_request_shared import (
     _template_for,
 )
 from repo_tests.sdk_request_shared import _urls as _shared_urls
+
+from autobot_shared.api_routing import router_prefixes as routing
+from autobot_shared.ssot_config import config
 
 # Own mock base URL rather than importing one: sdk_request_shared.py cannot
 # hold this literal (see its module docstring -- the hardcoded-value hook's

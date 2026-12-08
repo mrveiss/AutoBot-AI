@@ -154,7 +154,8 @@ describe('captchaTypeLabelKeyFor', () => {
     expect(captchaTypeLabelKeyFor(wire)).toBe('research.captcha.types.unknown')
   })
 
-  it('every key it can return exists in all 11 locales', () => {
+  // Contract (#22746): a locale omits a label identical to English; it renders through fallbackLocale 'en'.
+  it('every key it can return resolves in all 11 locales, through English when a locale omits it', () => {
     expect(localeFiles).toHaveLength(11)
     const keys = new Set(
       ['recaptcha', 'hcaptcha', 'cloudflare', 'slider', 'image_select', 'text', 'math', 'unknown', 'x'].map(
@@ -162,8 +163,14 @@ describe('captchaTypeLabelKeyFor', () => {
       ),
     )
     for (const file of localeFiles) {
-      const types = JSON.parse(readFileSync(resolve(__dirname, '../../i18n/locales', file), 'utf-8')).research.captcha.types
+      const path = resolve(__dirname, '../../i18n/locales', file)
+      const own = JSON.parse(readFileSync(path, 'utf-8')).research.captcha.types
+      const types = { ...en.research.captcha.types, ...own }
       for (const key of keys) expect(types[key.split('.').pop()!], `${file}: ${key}`).toBeTruthy()
+      if (file === 'en.json') continue
+      for (const [slug, text] of Object.entries(own)) {
+        expect(text, `${file}: ${slug} is an English copy`).not.toBe(en.research.captcha.types[slug])
+      }
     }
     expect(Object.keys(en.research.captcha.types)).toHaveLength(8)
   })
