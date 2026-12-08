@@ -35,7 +35,7 @@ def behaviour_client(application: FastAPI) -> TestClient:
 
 
 def assert_error_envelope(
-    response, status: int, category: str, operation: str, *, prefix: str, reason: str | None = None
+    response, status: int, category: str, operation: str, reason: str | None = None, *, prefix: str
 ) -> dict:
     """Assert the boundary's envelope (status, category, operation, code prefix, no leak); return its ``details``.
 

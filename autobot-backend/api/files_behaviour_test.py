@@ -389,15 +389,17 @@ def test_create_directory_makes_it_and_audits_it(client, root, audit) -> None:
 
 @pytest.mark.parametrize(
     ("name", "status", "detail"),
-    [("sub", 409, "Directory already exists"), ("../x", 400, "Invalid directory name")],
+    [("b.txt", 409, "Directory already exists"), ("../x", 400, "Invalid directory name")],
 )
 def test_create_directory_refuses_an_existing_or_unsafe_name(client, root, name, status, detail) -> None:
     _seed(root)
 
-    response = client.post("/api/files/create_directory", data={"path": "", "name": name})
+    # A non-empty parent: the required Form(...) reads "" as missing and answers 422 before the handler runs.
+    response = client.post("/api/files/create_directory", data={"path": "sub", "name": name})
 
     assert (response.status_code, response.json()) == (status, {"detail": detail})
     assert sorted(p.name for p in root.iterdir()) == ["a.txt", "sub"]
+    assert sorted(p.name for p in (root / "sub").iterdir()) == ["b.txt"]
 
 
 # --------------------------------------------------------------------- GET /tree
