@@ -27,3 +27,7 @@ def test_a_conditional_runs_on_expression_is_not_a_declaration() -> None:
 
 def test_a_literal_self_hosted_pin_is_still_a_declaration() -> None:
     assert _watchdog().declares_self_hosted("jobs:\n  build:\n    runs-on: [self-hosted, Linux]\n") is True
+
+
+def test_a_flow_list_mixing_a_pin_and_an_expression_keeps_the_pin() -> None:
+    assert _watchdog().declares_self_hosted("jobs:\n  b:\n    runs-on: [self-hosted, ${{ x }}]\n") is True
