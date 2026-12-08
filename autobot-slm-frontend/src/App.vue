@@ -13,7 +13,7 @@
 import { onMounted, watch, computed } from 'vue'
 import { RouterView, useRoute } from 'vue-router'
 import Sidebar from '@/components/common/Sidebar.vue'
-import { SkipLink, ToastContainer } from '@autobot/ui'
+import { SkipLink, ToastContainer, provideToast } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 import UpdateNotification from '@/components/UpdateNotification.vue'
 import { useFleetStore } from '@/stores/fleet'
@@ -21,7 +21,6 @@ import { useAuthStore } from '@/stores/auth'
 import { useSlmWebSocket } from '@/composables/useSlmWebSocket'
 import { useSlmTheme } from '@/composables/useSlmTheme'
 import { ensureTimezone } from '@/composables/useTimezone'
-import { provideToast } from '@/composables/useToast'
 import FleetIncompleteNotice from '@/components/FleetIncompleteNotice.vue'
 
 provideToast()

@@ -62,7 +62,7 @@ register_env_var(
     EnvVarSpec(
         name="PR_CONFLICT_GATE_MAX_ATTEMPTS",
         type=int,
-        default=6,
+        default=8,
         description=(
             "How many times the PR merge-conflict gate reads a PR whose mergeable state "
             "GitHub reports as unknown before reporting it pending; clamped to 1..10 (#19769)."
@@ -79,6 +79,19 @@ register_env_var(
         description=(
             "Initial seconds the PR merge-conflict gate waits between reads of an unknown "
             "mergeable state; doubles each retry, clamped to 0..60 (#19769)."
+        ),
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="PR_CONFLICT_GATE_RUN_BUDGET_SECONDS",
+        type=float,
+        default=720.0,
+        description=(
+            "Wall-clock seconds one PR merge-conflict gate run may take, from before the PR listing "
+            "to the last status; clamped to 60..780 to stay inside the job's 900 s timeout (#20573)."
         ),
         component="backend",
     )

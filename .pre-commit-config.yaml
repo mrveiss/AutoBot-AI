@@ -1,7 +1,7 @@
 # Pre-commit hooks configuration for AutoBot
 # Automatically enforces code quality standards before commits
 # Install: pip install pre-commit && pre-commit install
-
+default_stages: [pre-commit]
 repos:
   # Record branch name BEFORE stash cycle for post-stash verification (Issue #1670)
   # Must be the FIRST hook so the branch is captured before any stash/pop occurs.
@@ -161,12 +161,9 @@ repos:
           opentelemetry-api,
           opentelemetry-sdk
         ]
-        # Non-blocking for backends (4133+ pre-existing errors in GH#7105)
+        # Manual stage (pre-commit run --hook-stage manual mypy); CI runs backends mypy informationally (#22807)
+        stages: [manual]
         verbose: true
-        # Allow failures in backends but still show output
-        # Note: pre-commit doesn't have a native "warn" mode, so we use exclude to skip for now
-        # Once GH#7105 is resolved, remove this exclude to make it blocking
-        exclude: ^(autobot-backend|autobot-slm-backend)/
 
   # Trailing whitespace removal
   - repo: https://github.com/pre-commit/pre-commit-hooks
@@ -326,6 +323,35 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
         description: "A ${AUTOBOT_*_PORT:-N} fallback that disagrees with ssot_config.py points at the wrong service whenever the shell library fails to load"
+
+      # #21728: api.ts was hand-edited because regenerating it looked like it needed a live backend,
+      # and a hand edit misses generator output (two stale-types reds on #21727). It needs none: the
+      # gate's own recipe, in scripts/regen-generated-api-types.sh, dumps the schema offline. These pass
+      # it the staged backend Python; it regenerates only when one of those files defines a router, a
+      # route or a pydantic model (routers live in a dozen directories, so it reads content, not a path
+      # list). A regenerated file that differs leaves the tree modified, which fails the commit before
+      # push. Pre-commit, not pre-push: pushes skip pre-push. About 45 s (40 s dump + 4 s
+      # openapi-typescript, measured in CI), only on those commits. CI's sweep skips them (_gate-precommit).
+      - id: regen-generated-api-types-main
+        name: Generated api.ts matches the backend schema (#21728)
+        entry: scripts/regen-generated-api-types.sh main
+        language: script
+        files: ^(autobot-backend|autobot_shared)/.*\.py$|^scripts/audit_api_wiring\.py$
+        exclude: (_test\.py|/tests/.*|/test_[^/]*\.py)$
+        pass_filenames: true
+        require_serial: true
+        stages: [pre-commit]
+        description: "Regenerates autobot-frontend/src/types/generated/api.ts offline; fails the commit if it changed"
+      - id: regen-generated-api-types-slm
+        name: Generated SLM api.ts matches the SLM backend schema (#21728)
+        entry: scripts/regen-generated-api-types.sh slm
+        language: script
+        files: ^(autobot-slm-backend|autobot_shared)/.*\.py$|^scripts/audit_api_wiring\.py$
+        exclude: (_test\.py|/tests/.*|/test_[^/]*\.py)$
+        pass_filenames: true
+        require_serial: true
+        stages: [pre-commit]
+        description: "Regenerates the SLM openapi.json and api.ts offline; fails the commit if either changed"
 
       # #15176: six guards resolved the repository root with `git rev-parse
       # --show-toplevel` and no scrub of the git environment. A hook exports
