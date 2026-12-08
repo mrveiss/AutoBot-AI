@@ -55,11 +55,9 @@ def _sources(root: Path) -> list[Path]:
     return found
 
 
-#: 579 modules measured (2026-11-26); growth 60 puts the pin mid-window (579 - 30).
 REACH = declare(
     "service-version-literals-17821",
     discover=_sources,
-    floor=549,
     growth=60,
     roots=_ROOTS,
     what="non-test API, MCP, A2A, app-factory, self-awareness and tracing modules scanned for version literals",

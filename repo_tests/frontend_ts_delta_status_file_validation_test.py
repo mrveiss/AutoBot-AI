@@ -4,7 +4,7 @@
 # Author: mrveiss
 """check-ts-delta.sh must not read a malformed TSC_STATUS_FILE as exit 0 (#14503).
 
-`scripts/check-ts-delta.sh` reuses a caller's prior vue-tsc run via
+`autobot-frontend/scripts/check-ts-delta.sh` reuses a caller's prior vue-tsc run via
 `TSC_OUTPUT_FILE`/`TSC_STATUS_FILE` (#14481). Bash arithmetic reads an empty
 `TSC_STATUS_FILE` as `0` — indistinguishable from a genuinely clean compile.
 Fed a crash-shaped output (zero `error TS` lines) alongside an empty status
