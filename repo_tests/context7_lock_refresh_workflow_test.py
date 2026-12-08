@@ -37,9 +37,11 @@ _TOOL = "autobot-infrastructure/shared/mcp/tools/context7"
 # (`echo "… then bun install"`) can match; that errs towards flagging, never towards passing. Each `NAME=value`
 # prefix splits one way only: the name has no `=` and does not start with a digit, the value holds no whitespace or
 # separator or command-start character, and only spaces or tabs follow it, so the repetition cannot backtrack; the
-# gap after a start is spaces or tabs only, so no start rescans across lines (CodeQL py/redos alert 1356).
+# gap after a start is spaces or tabs only, so no start rescans across lines (CodeQL py/redos alert 1356); a keyword
+# start never follows `=` or a word character, so it cannot restart inside an assignment run.
 _BUN_INSTALLS = re.compile(
-    r"(?:^|[;&|({!]|\b(?:then|else|do|if|time|env|exec|sudo|nohup|xargs)\b)[ \t]*(?:[A-Za-z_]\w*=[^\s;&|({!]*[ \t]+)*"
+    r"(?:^|[;&|({!]|(?<![=\w])(?:then|else|do|if|time|env|exec|sudo|nohup|xargs)\b)[ \t]*"
+    r"(?:[A-Za-z_]\w*=[^\s;&|({!]*[ \t]+)*"
     r"(bun\s+(?:install|i|update|add)\b[^;&|\n#]*)",
     re.M,
 )
@@ -51,7 +53,7 @@ def _joined(run: str) -> str:
 
 
 # A redirection and its target (`> f`, `>> f`, `2> f`, `< f`): a file name is not an argument to the command.
-_REDIRECT = re.compile(r"\d*(?:>>?|<)\s*\S+")
+_REDIRECT = re.compile(r"(?<!\d)\d*(?:>>?|<)\s*\S+")
 
 
 def _passes_the_flag(command: str) -> bool:
