@@ -184,7 +184,7 @@ async function handleDelete(): Promise<void> {
       <div
         v-for="slo in slos"
         :key="slo.slo_id"
-        class="bg-white rounded-lg shadow-xs border border-autobot-border p-4"
+        class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4"
       >
         <div class="flex items-start justify-between mb-3">
           <div>
@@ -366,7 +366,7 @@ async function handleDelete(): Promise<void> {
           <button
             type="button"
             @click="showCreateModal = false"
-            class="px-4 py-2 text-sm font-medium text-autobot-text-secondary bg-white border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover"
+            class="px-4 py-2 text-sm font-medium text-autobot-text-secondary bg-autobot-bg-secondary border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover"
           >
             {{ $t('performance.sLODashboard.cancel') }}
           </button>
@@ -396,7 +396,7 @@ async function handleDelete(): Promise<void> {
       <template #actions>
         <button
           @click="showDeleteConfirm = false"
-          class="px-4 py-2 text-sm font-medium text-autobot-text-secondary bg-white border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover"
+          class="px-4 py-2 text-sm font-medium text-autobot-text-secondary bg-autobot-bg-secondary border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover"
         >
           {{ $t('performance.sLODashboard.cancel') }}
         </button>

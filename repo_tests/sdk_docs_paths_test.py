@@ -157,9 +157,7 @@ def test_every_documented_path_names_a_route_the_backend_serves(documented_paths
     """
     assert len(documented_paths) >= _MIN_DOC_PATHS, "FIX THE SWEEP: documented-path floor not met"
     assert len(route_table) >= _MIN_ROUTES, "FIX THE SWEEP: route-oracle floor not met"
-    unknown = [
-        f"{name}:{line} -> {path}" for name, line, path, _query in documented_paths if path not in route_table
-    ]
+    unknown = [f"{name}:{line} -> {path}" for name, line, path, _query in documented_paths if path not in route_table]
     assert not unknown, "docs/sdk names paths the backend does not serve:\n  " + "\n  ".join(sorted(unknown))
 
 
@@ -178,8 +176,8 @@ def test_no_documented_example_sends_a_query_parameter_to_the_chats_list(documen
         for name, line, path, query in documented_paths
         if query and path == f"{_BACKEND_API_ROOT}/chats"
     ]
-    assert not offenders, (
-        "GET /api/chats takes no query parameters; these examples send some:\n  " + "\n  ".join(offenders)
+    assert not offenders, "GET /api/chats takes no query parameters; these examples send some:\n  " + "\n  ".join(
+        offenders
     )
 
 
@@ -197,9 +195,9 @@ def test_prose_naming_a_route_is_not_a_finding(tmp_path, monkeypatch):
     )
     monkeypatch.setattr("repo_tests.sdk_docs_paths_test._DOCS", tmp_path)
     extracted = {path for _name, _line, path, _query in _documented_paths()}
-    assert extracted == {f"{_BACKEND_API_ROOT}/chat/sessions"}, (
-        f"prose leaked into the extraction, or the fenced path was missed: {sorted(extracted)}"
-    )
+    assert extracted == {
+        f"{_BACKEND_API_ROOT}/chat/sessions"
+    }, f"prose leaked into the extraction, or the fenced path was missed: {sorted(extracted)}"
 
 
 def test_a_documented_path_that_stops_existing_is_caught(route_table):

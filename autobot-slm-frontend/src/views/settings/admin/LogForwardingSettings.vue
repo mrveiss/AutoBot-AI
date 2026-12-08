@@ -253,7 +253,7 @@ onMounted(refreshAll)
     <BaseAlert v-if="success" variant="success" :message="success" />
 
     <!-- Service Status -->
-    <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6">
+    <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
       <div class="flex items-center justify-between mb-6">
         <div class="flex items-center gap-4">
           <div
@@ -356,7 +356,7 @@ onMounted(refreshAll)
     </div>
 
     <!-- Destinations -->
-    <div class="bg-white rounded-lg shadow-xs border border-autobot-border overflow-hidden">
+    <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border overflow-hidden">
       <div class="p-4 bg-autobot-bg-secondary border-b border-autobot-border flex items-center justify-between">
         <h3 class="font-semibold text-autobot-text-primary">{{ $t('settings.admin.logForwardingSettings.destinations') }}</h3>
         <button
