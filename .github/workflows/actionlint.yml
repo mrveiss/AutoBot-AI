@@ -30,6 +30,7 @@ on:
       - ".github/actions/**"  # #22828: the gh-retry guard reads every composite action
       - "repo_tests/gh_calls_go_through_retry_test.py"  # #22828
       - "repo_tests/python_gh_calls_go_through_retry_test.py"  # #22830
+      - "repo_tests/ci_download_caches_22924_test.py"  # #22948: the download-cache guard runs from here
       - "scripts/lib/gh_retry.py"  # #22830
 # Least privilege (#15331). Lints workflow files; no token writes.
   workflow_dispatch:
@@ -173,3 +174,9 @@ jobs:
       # #22830: its Python sibling: the workflow-run scripts call `gh` through `run_gh` (scripts/lib/gh_retry.py).
       - name: Every workflow-run Python script calls gh through run_gh
         run: python3 -m pytest repo_tests/python_gh_calls_go_through_retry_test.py -q
+
+      # #22924/#22948: the download-cache guard reads every workflow and composite action (and the host cache script),
+      # so it runs here on a change to any of them rather than spending the python suite on each
+      # (GLOB_RUN_BY_A_DEDICATED_WORKFLOW in repo_tests/_glob_declared_uncovered.py).
+      - name: Every CI download is cached by content
+        run: python3 -m pytest repo_tests/ci_download_caches_22924_test.py -q
