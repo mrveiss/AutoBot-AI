@@ -40,7 +40,7 @@ Context7 會將即時的程式碼範例與文件直接帶入你的 LLM 上下文
 
 ### 系統需求
 
-- Node.js >= v20.0.0
+- Node.js >= v22.19.0
 - Cursor、Windsurf、Claude Desktop 或其他 MCP 客戶端
 
 <details>
@@ -917,7 +917,7 @@ npx -y @modelcontextprotocol/inspector npx @upstash/context7-mcp
 1. 嘗試加上 `@latest` 於套件名稱
 2. 改用 `bunx` 取代 `npx`
 3. 或改用 `deno`
-4. 請確認 Node.js 版本為 v20 或以上，以支援原生 fetch
+4. 請確認 Node.js 版本為 v22.19 或以上，以支援原生 fetch
 
 </details>
 

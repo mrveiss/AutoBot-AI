@@ -36,7 +36,7 @@
 
 ### المتطلبات
 
-- Node.js إصدار 20.0.0 أو أعلى
+- Node.js إصدار 22.19.0 أو أعلى
 - Cursor، Windsurf، Claude Desktop أو أي عميل MCP آخر
 
 ### التثبيت عبر Smithery
@@ -312,7 +312,7 @@ npx -y @modelcontextprotocol/inspector npx @upstash/context7-mcp@latest
 1. أزل `@latest`
 2. جرّب `bunx`
 3. جرّب `deno`
-4. تأكد أنك تستخدم Node v20 أو أحدث
+4. تأكد أنك تستخدم Node v22.19 أو أحدث
 
 ## إخلاء مسؤولية
 
