@@ -20,9 +20,10 @@ FORBIDDEN_CLIS = frozenset({"ctr", "crictl"})
 # this checker and falls through to normal base-command classification (kubectl is not allowlisted).
 FORBIDDEN_KUBECTL_VERBS = frozenset({"exec"})
 CONTAINER_CLIS = DOCKER_BINARIES | FORBIDDEN_CLIS | frozenset({"kubectl"})
-SHELL_BINARIES = frozenset({"sh", "bash", "dash", "zsh"})  # ``-c '<string>'`` is re-checked
+# ``-c '<string>'`` is re-checked (csh, tcsh and fish take ``-c <string>`` as the POSIX shells do).
+SHELL_BINARIES = frozenset({"sh", "bash", "dash", "zsh", "ksh", "ash", "mksh", "fish", "csh", "tcsh"})
 # Run an inner command that cannot be known statically: denied when a container CLI follows.
-OPAQUE_WRAPPERS = frozenset({"xargs", "parallel", "watch", "eval", "flock", "ionice", "stdbuf"})
+OPAQUE_WRAPPERS = frozenset({"xargs", "parallel", "watch", "eval"})
 # Per wrapper: flags that take a value, and flags that take none. Anything else is unknown.
 _VALUE_FLAGS = {
     "sudo": frozenset(
@@ -38,9 +39,14 @@ _VALUE_FLAGS = {
     "setsid": frozenset(),
     "doas": frozenset({"-u", "-C"}),
     "chroot": frozenset({"--userspec", "--groups"}),
+    "ionice": frozenset("-c -n -p -P -u --class --classdata --pid --pgid --uid".split()),
+    "stdbuf": frozenset({"-i", "-o", "-e", "--input", "--output", "--error"}),
+    # flock -c is a value flag so ``flock -c STRING FILE`` has no command and fails closed (full scan).
+    "flock": frozenset({"-w", "--timeout", "-E", "--conflict-exit-code", "-c", "--command"}),
+    "busybox": frozenset(),  # ``busybox <applet> ...``: the applet is the command word
 }
-# Leading positionals the wrapper consumes before the command (timeout DURATION, chroot NEWROOT).
-_POSITIONALS = {"timeout": 1, "chroot": 1}
+# Leading positionals the wrapper consumes before the command (timeout DURATION, chroot NEWROOT, flock FILE).
+_POSITIONALS = {"timeout": 1, "chroot": 1, "flock": 1}
 _BOOL_FLAGS = {
     "sudo": frozenset(
         "-A -b -E -e -H -i -K -k -l -n -P -S -s -V -v --askpass --background --preserve-env --login "
@@ -56,6 +62,10 @@ _BOOL_FLAGS = {
     "setsid": frozenset({"-c", "-f", "-w", "--ctty", "--fork", "--wait"}),
     "doas": frozenset({"-L", "-n", "-s"}),
     "chroot": frozenset({"--skip-chdir"}),
+    "ionice": frozenset({"-t", "--ignore"}),
+    "stdbuf": frozenset(),
+    "flock": frozenset("-s -e -x -n -u -o --shared --exclusive --nonblock --nb --unlock --close --no-fork".split()),
+    "busybox": frozenset(),
 }
 WRAPPERS = frozenset(_VALUE_FLAGS)
 _ASSIGN_WRAPPERS = frozenset({"sudo", "env"})
@@ -120,7 +130,14 @@ def _split_payload(raw_tok: str, raw_nxt: Optional[str], consumed: int) -> List[
 
 def _command_tail(raw: List[str], start: int, base: str) -> Optional[List[str]]:
     """Raw tokens from ``start`` after the wrapper's own positionals (timeout DURATION, chroot NEWROOT)."""
-    return raw[start + _POSITIONALS.get(base, 0) :] or None
+    tail = raw[start + _POSITIONALS.get(base, 0) :]
+    if base == "flock" and tail:  # ``flock FILE -c STRING`` runs STRING through a shell
+        head = strip_docker_quoting(tail[0])
+        if head == "-c" or head == "--command":
+            return ["sh"] + tail
+        if head.startswith("--command="):
+            return ["sh", "-c", head.partition("=")[2]] + tail[1:]
+    return tail or None
 
 
 def _after_wrapper(raw: List[str]) -> Tuple[Optional[List[str]], bool]:

@@ -29,9 +29,12 @@ def test_table_entries_are_the_ones_the_owner_decided():
     assert DOCKER_BINARIES == {"docker", "podman", "docker-compose", "nerdctl"}
     assert FORBIDDEN_CLIS == {"ctr", "crictl"}
     assert CONTAINER_CLIS == DOCKER_BINARIES | FORBIDDEN_CLIS | {"kubectl"}
-    assert {"sudo", "env", "exec", "command", "nice", "timeout", "nohup", "setsid", "doas", "chroot"} == WRAPPERS
-    assert SHELL_BINARIES == {"sh", "bash", "dash", "zsh"}
-    assert "xargs" in OPAQUE_WRAPPERS
+    assert {
+        "sudo", "env", "exec", "command", "nice", "timeout", "nohup", "setsid", "doas", "chroot",
+        "ionice", "stdbuf", "flock", "busybox",
+    } == WRAPPERS  # fmt: skip
+    assert SHELL_BINARIES == {"sh", "bash", "dash", "zsh", "ksh", "ash", "mksh", "fish", "csh", "tcsh"}
+    assert OPAQUE_WRAPPERS == {"xargs", "parallel", "watch", "eval"}
 
 
 # --- nerdctl: same grammar as docker ------------------------------------------------------------
@@ -217,3 +220,98 @@ def test_xargs_before_a_container_cli_is_denied(cmd):
 @pytest.mark.parametrize("cmd", ["xargs ls", "xargs -n1 echo", "xargs -0 rm -f"])
 def test_xargs_without_a_container_cli_is_not_flagged(cmd):
     assert not _forbidden(cmd)
+
+
+# --- review findings: -c option parsing, trailing args, both paths, quoting, more shells -----------
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "sh -c -- 'docker run --privileged x'",
+        "bash -c -e 'docker run --privileged x'",
+        "bash --rcfile /dev/null -c 'docker run --privileged x'",
+        "bash --init-file f -c 'docker run --privileged x'",
+        "bash -c -o pipefail 'docker run --privileged x'",
+        "bash -co pipefail 'docker run --privileged x'",
+    ],
+)
+def test_shell_c_string_is_found_past_options_and_value_options(cmd):
+    assert _forbidden(cmd)
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "sh -c '\"$@\"' _ docker run --privileged x",
+        "sh -c '$0 run --privileged x' docker",
+        "sh -c 'exec \"$@\"' x ctr containers list",
+    ],
+)
+def test_shell_c_trailing_args_naming_a_cli_are_denied(cmd):
+    assert _forbidden(cmd)
+
+
+def test_shell_c_trailing_args_without_a_cli_are_not_flagged():
+    assert not _forbidden("sh -c 'echo $0' hello")
+
+
+def test_docker_path_fail_closed_does_not_hide_a_later_shell_c_cli():
+    assert _forbidden("sudo -B sh -c 'docker ps; ctr x'")
+
+
+def test_unparseable_payload_with_a_quoted_cli_name_is_denied():
+    assert _forbidden('sh -c \'echo "d""ocker x\'')
+
+
+@pytest.mark.parametrize("shell", ["ksh", "ash", "mksh", "fish", "csh", "tcsh"])
+def test_each_added_shell_c_string_is_rechecked(shell):
+    assert _forbidden(f"{shell} -c 'docker run --privileged alpine'")
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "busybox sh -c 'docker run --privileged x'",
+        "busybox docker run --privileged x",
+        "ionice docker run --privileged x",
+        "ionice -c3 docker run --privileged x",
+        "ionice -c 2 -n 7 docker run --privileged x",
+        "ionice -t docker run --privileged x",
+        "stdbuf -oL docker run --privileged x",
+        "stdbuf -i0 -o L -e0 docker run --privileged x",
+        "stdbuf --output=L docker run --privileged x",
+        "flock /tmp/l docker run --privileged x",
+        "flock -w 5 -n /tmp/l docker run --privileged x",
+        "flock --timeout=5 /tmp/l ctr x",
+        "flock /tmp/l -c 'docker run --privileged x'",
+        "flock -c 'docker run --privileged x' /tmp/l",
+    ],
+)
+def test_unwrapped_wrappers_reveal_the_escape(cmd):
+    assert _forbidden(cmd)
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    ["ionice -c3 ls", "stdbuf -oL echo hi", "flock /tmp/l ls", "ksh -c 'echo hi'", "busybox ls", "fish -c 'echo hi'"],
+)
+def test_new_wrappers_and_shells_with_harmless_commands_are_not_flagged(cmd):
+    assert not _forbidden(cmd)
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "echo docker | xargs -I{} {} run --privileged x",
+        "echo docker | xargs -I X X run --privileged x",
+        "echo docker | xargs {} run --privileged x",
+        "echo docker | xargs -i {} run --privileged x",
+    ],
+)
+def test_xargs_with_a_placeholder_command_word_is_denied(cmd):
+    assert _forbidden(cmd)
+
+
+def test_xargs_placeholder_as_an_argument_is_not_flagged():
+    assert not _forbidden("xargs -I{} echo {}")
