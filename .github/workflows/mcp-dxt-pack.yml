@@ -226,8 +226,9 @@ jobs:
             if [ -z "$locked" ] || [ "$locked" != "$got" ]; then echo "::error::${dep} in the image is not the locked version"; bad=1; fi
           done
           # The production install must not carry a devDependency (the image runs without a compiler).
-          if docker run --rm --entrypoint sh "$IMAGE" -c 'test -e node_modules/typescript'; then
-            echo "::error::node_modules/typescript is in the image: the deps stage leaked devDependencies"; bad=1
+          # Fails closed: only a container that ran and found no typescript passes.
+          if ! docker run --rm --entrypoint sh "$IMAGE" -c 'test ! -e node_modules/typescript'; then
+            echo "::error::node_modules/typescript is in the image (devDependencies leaked), or the check could not run"; bad=1
           fi
           exit "$bad"
       - name: The image's Node meets the declared floor and has no bun
