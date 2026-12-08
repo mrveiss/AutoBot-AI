@@ -532,7 +532,7 @@ class AdvancedControlEmergencyStopResponse(SuccessMessageResponse):
 
 
 class AdvancedControlSystemHealthResponse(BaseModel):
-    """Response for GET /system/health."""
+    """Response for GET /system/health; None fields mean unknown (the probe failed)."""
 
     status: str
     desktop_streaming_available: bool
@@ -807,15 +807,15 @@ class AdvancedControlTakeoverSystemStatusResponse(BaseModel):
 
 
 class AdvancedControlHealthResponse(BaseModel):
-    """Response for GET /system/health."""
+    """Response for GET /system/health; None fields mean unknown (the probe failed)."""
 
     status: str
-    desktop_streaming_available: bool
-    novnc_available: bool
-    active_streaming_sessions: int
-    pending_takeovers: int
-    active_takeovers: int
-    paused_tasks: int
+    desktop_streaming_available: bool | None = None
+    novnc_available: bool | None = None
+    active_streaming_sessions: int | None = None
+    pending_takeovers: int | None = None
+    active_takeovers: int | None = None
+    paused_tasks: int | None = None
 
 
 # ---------------------------------------------------------------------------
