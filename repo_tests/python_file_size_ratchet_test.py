@@ -310,16 +310,31 @@ def test_no_ceiling_may_exceed_its_baseline(hook):
 
 
 def test_no_grandfathered_file_grows_past_the_base(hook):
-    """lines(F@HEAD) <= max(MAX_LINES, min(ceiling, base)) per entry; a file new at the base is blocked (#19673)."""
-    found = growth_over_base(REPO_ROOT, dict(hook.KNOWN_LARGE), max_lines=hook.MAX_LINES)
+    """lines(F@HEAD) <= max(MAX_LINES, min(ceiling, base), allowance) per entry; a new file is blocked (#19673)."""
+    found = growth_over_base(
+        REPO_ROOT, dict(hook.KNOWN_LARGE), allowances=hook.GROWTH_ALLOWANCE, max_lines=hook.MAX_LINES
+    )
     assert found == {}, f"grandfathered files grew, or are new, against the merge base: {found}"
+
+
+def test_every_growth_allowance_is_reasoned_and_small(hook):
+    """Each allowance names a grandfathered file, a cap 1-2 lines over its approval base, a reason and approver."""
+    for rel, (max_lines, approved_at, reason, approver) in hook.GROWTH_ALLOWANCE.items():
+        assert rel in hook.KNOWN_LARGE, f"{rel}: an allowance for a file that is not grandfathered"
+        assert 1 <= max_lines - approved_at <= 2 and reason.strip() and approver.strip(), f"{rel}: bad allowance"
+
+
+def _effective_limit(hook, rel: str, ceiling: int) -> int:
+    """What ``verdict`` holds *rel* to: its ceiling, or the cap of its growth allowance when that is higher."""
+    return max(ceiling, hook.GROWTH_ALLOWANCE.get(rel, (0,))[0])
 
 
 def test_growing_past_the_ceiling_fails(hook):
     for rel, ceiling in hook.KNOWN_LARGE.items():
-        message = hook.verdict(rel, ceiling + 1)
-        assert message is not None, f"{rel} may grow past {ceiling} unchallenged"
-        assert str(ceiling) in message
+        limit = _effective_limit(hook, rel, ceiling)
+        message = hook.verdict(rel, limit + 1)
+        assert message is not None, f"{rel} may grow past {limit} unchallenged"
+        assert str(limit) in message
 
 
 def test_a_file_at_its_ceiling_passes(hook):
@@ -412,7 +427,8 @@ def test_unlisted_files_keep_the_plain_limit(hook):
 
 def test_windows_separators_still_match_an_entry(hook):
     for rel, ceiling in hook.KNOWN_LARGE.items():
-        assert hook.verdict(rel.replace("/", "\\"), ceiling + 1) is not None
+        limit = _effective_limit(hook, rel, ceiling)
+        assert hook.verdict(rel.replace("/", "\\"), limit + 1) is not None
 
 
 # --------------------------------------------------------------------------

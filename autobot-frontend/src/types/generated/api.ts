@@ -8880,6 +8880,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/knowledge_base/documents/{document_id}/similar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Similar Documents
+         * @description Documents most similar to a stored document, by vector search on its embedded content (#18751).
+         *
+         *     404 for an unknown document or one the caller may not read (identical, so ids cannot be probed);
+         *     results are filtered to what the caller may read and never include the document itself.
+         */
+        get: operations["get_similar_documents_api_knowledge_base_documents__document_id__similar_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/knowledge_base/facts/{fact_id}/auto-apply": {
         parameters: {
             query?: never;
@@ -32512,15 +32535,7 @@ export interface paths {
         post?: never;
         /**
          * Delete Batch Job
-         * @description Cancel and delete a batch job.
-         *
-         *     Issue #744: Requires authenticated user.
-         *
-         *     Args:
-         *         job_id: Job ID
-         *
-         *     Returns:
-         *         dict: Success status
+         * @description Cancel and delete a batch job; an owner can delete an unreadable record too (#744, #18751).
          */
         delete: operations["delete_batch_job_api_batch_jobs__job_id__delete"];
         options?: never;
@@ -32543,7 +32558,7 @@ export interface paths {
          *
          *     Issue #12439: shares the exact same Celery entry point
          *     (``tasks.run_batch_job``) as the scheduled dispatcher, so manual "run
-         *     now" and cron-driven execution go through one execution path.
+         *     now" and cron-driven execution go through one execution path. 409 for a running or cancelled job (#18751).
          *
          *     Args:
          *         job_id: Job ID
@@ -32553,6 +32568,26 @@ export interface paths {
          *         picks up the task and transitions it to running).
          */
         post: operations["run_batch_job_now_api_batch_jobs__job_id__run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/batch-jobs/{job_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Batch Job
+         * @description Mark a job cancelled and stop further processing; the job and its logs are kept (#18751).
+         */
+        post: operations["cancel_batch_job_api_batch_jobs__job_id__cancel_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -39437,7 +39472,7 @@ export interface paths {
         };
         /**
          * Get Search Status
-         * @description Get code search system status.
+         * @description Get code search system status for ONE source (#20402).
          *
          *     Returns information about indexed files, NPU availability,
          *     language distribution, and cache statistics.
@@ -39554,7 +39589,7 @@ export interface paths {
         };
         /**
          * Get Codebase Statistics
-         * @description Get comprehensive codebase statistics from Redis index.
+         * @description Get comprehensive statistics of ONE source's Redis index (#20402).
          *
          *     Returns language distribution, file types, complexity metrics,
          *     and usage patterns across the indexed codebase.
@@ -42477,7 +42512,9 @@ export interface paths {
         };
         /**
          * Get Development Speedup Status
-         * @description Get development speedup system status.
+         * @description Get development speedup system status; the search index is ONE scope's (#20402).
+         *
+         *     The scope is a registered source (visibility-checked) or the root-derived scope an analysis indexed.
          *
          *     Returns information about NPU availability, Redis connection,
          *     and analysis capabilities.
@@ -66316,6 +66353,11 @@ export interface components {
         CodeAnalyticsRequest: {
             /** Root Path */
             root_path: string;
+            /**
+             * Source Id
+             * @description Required: the code source
+             */
+            source_id: string;
         } & {
             [key: string]: unknown;
         };
@@ -66872,6 +66914,11 @@ export interface components {
             /** Root Path */
             root_path: string;
             /**
+             * Source Id
+             * @description Required: the code source
+             */
+            source_id: string;
+            /**
              * Force Reindex
              * @default false
              */
@@ -66906,6 +66953,11 @@ export interface components {
         CodeSearchRequest: {
             /** Query */
             query: string;
+            /**
+             * Source Id
+             * @description Required: the code source
+             */
+            source_id: string;
             /**
              * Search Type
              * @default semantic
@@ -84267,6 +84319,18 @@ export interface components {
             [key: string]: unknown;
         };
         /**
+         * KnowledgeSimilarDocumentsResponse
+         * @description Response for GET /documents/{document_id}/similar: search-result shaped, like POST /search.
+         */
+        KnowledgeSimilarDocumentsResponse: {
+            /** Success */
+            success: boolean;
+            /** Results */
+            results: unknown[];
+        } & {
+            [key: string]: unknown;
+        };
+        /**
          * KnowledgeStatsBasic
          * @description Shape of ``GET /api/knowledge_base/stats/basic``.
          *
@@ -93492,11 +93556,6 @@ export interface components {
         };
         /** PortfolioCreate */
         PortfolioCreate: {
-            /**
-             * Company Id
-             * Format: uuid
-             */
-            company_id: string;
             /** Name */
             name: string;
             /** Description */
@@ -93988,11 +94047,6 @@ export interface components {
         };
         /** ProgramCreate */
         ProgramCreate: {
-            /**
-             * Company Id
-             * Format: uuid
-             */
-            company_id: string;
             /** Portfolio Id */
             portfolio_id?: string | null;
             /** Name */
@@ -94064,11 +94118,6 @@ export interface components {
         };
         /** ProjectCreate */
         ProjectCreate: {
-            /**
-             * Company Id
-             * Format: uuid
-             */
-            company_id: string;
             /** Program Id */
             program_id?: string | null;
             /** Goal Id */
@@ -101733,11 +101782,6 @@ export interface components {
         };
         /** SprintCreate */
         SprintCreate: {
-            /**
-             * Company Id
-             * Format: uuid
-             */
-            company_id: string;
             /** Name */
             name: string;
             /** Goal Description */
@@ -121876,6 +121920,39 @@ export interface operations {
             };
         };
     };
+    get_similar_documents_api_knowledge_base_documents__document_id__similar_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeSimilarDocumentsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     auto_apply_suggestions_api_knowledge_base_facts__fact_id__auto_apply_post: {
         parameters: {
             query?: never;
@@ -136778,7 +136855,10 @@ export interface operations {
     };
     index_codebase_api_analytics_code_index_post: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description Required (#17758): the code source this result belongs to */
+                source_id: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -136831,7 +136911,10 @@ export interface operations {
     };
     get_code_quality_assessment_api_analytics_quality_assessment_get: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description Required (#17758): the code source this result belongs to */
+                source_id: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -136847,11 +136930,23 @@ export interface operations {
                     "application/json": components["schemas"]["AnalyticsCodeQualityAssessmentResponse"];
                 };
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
         };
     };
     get_code_quality_metrics_api_analytics_code_quality_metrics_get: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description Required (#17758): the code source this result belongs to */
+                source_id: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -136867,11 +136962,23 @@ export interface operations {
                     "application/json": components["schemas"]["AnalyticsCodeQualityMetricsResponse"];
                 };
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
         };
     };
     get_communication_chains_api_analytics_code_communication_chains_get: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description Required (#17758): the code source this result belongs to */
+                source_id: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -136885,13 +136992,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AnalyticsCodeCommunicationChainsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
     };
     analyze_communication_chains_detailed_api_analytics_code_analyze_communication_chains_post: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description Required (#17758): the code source this result belongs to */
+                source_id: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -136907,11 +137026,23 @@ export interface operations {
                     "application/json": components["schemas"]["AnalyticsCodeCommunicationChainsResponse"];
                 };
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
         };
     };
     get_code_quality_score_api_analytics_code_metrics_quality_score_get: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description Required (#17758): the code source this result belongs to */
+                source_id: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -136925,6 +137056,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AnalyticsCodeQualityScoreResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -141547,7 +141687,10 @@ export interface operations {
     };
     calculate_technical_debt_api_debt_calculate_post: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description Required (#17758): the code source this result belongs to */
+                source_id: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -141580,7 +141723,10 @@ export interface operations {
     };
     get_debt_summary_api_debt_summary_get: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description Required (#17758): the code source this result belongs to */
+                source_id: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -141596,11 +141742,23 @@ export interface operations {
                     "application/json": components["schemas"]["DataResponse_AnalyticsDebtSummaryResponse_"];
                 };
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
         };
     };
     get_debt_by_category_api_debt_by_category__category__get: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description Required (#17758): the code source this result belongs to */
+                source_id: string;
+            };
             header?: never;
             path: {
                 category: string;
@@ -141631,7 +141789,9 @@ export interface operations {
     };
     get_debt_trends_api_debt_trends_get: {
         parameters: {
-            query?: {
+            query: {
+                /** @description Required (#17758): the code source this result belongs to */
+                source_id: string;
                 days?: number;
             };
             header?: never;
@@ -141662,7 +141822,9 @@ export interface operations {
     };
     get_roi_priorities_api_debt_roi_priorities_get: {
         parameters: {
-            query?: {
+            query: {
+                /** @description Required (#17758): the code source this result belongs to */
+                source_id: string;
                 limit?: number;
             };
             header?: never;
@@ -141693,7 +141855,9 @@ export interface operations {
     };
     get_debt_report_api_debt_report_get: {
         parameters: {
-            query?: {
+            query: {
+                /** @description Required (#17758): the code source this result belongs to */
+                source_id: string;
                 /** @description json or markdown */
                 format?: string;
             };
@@ -152862,6 +153026,37 @@ export interface operations {
             };
         };
     };
+    cancel_batch_job_api_batch_jobs__job_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchJob"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_job_logs_api_batch_jobs__job_id__logs_get: {
         parameters: {
             query?: never;
@@ -162720,6 +162915,8 @@ export interface operations {
     search_code_get_api_code_search_search_get: {
         parameters: {
             query: {
+                /** @description Required (#17758): the code source this result belongs to */
+                source_id: string;
                 /** @description Search query */
                 q: string;
                 /** @description Search type */
@@ -162790,7 +162987,10 @@ export interface operations {
     };
     get_search_status_api_code_search_status_get: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description Required (#17758): the code source this result belongs to */
+                source_id: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -162804,6 +163004,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DataResponse_CodeSearchStatusResultResponse_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -162916,7 +163125,10 @@ export interface operations {
     };
     get_codebase_statistics_api_code_search_analytics_stats_get: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description Required (#17758): the code source this result belongs to */
+                source_id: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -162930,6 +163142,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DataResponse_CodeSearchStatsResultResponse_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -164358,7 +164579,10 @@ export interface operations {
     };
     natural_language_search_api_nl_search_search_post: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description Required (#17758): the code source this result belongs to */
+                source_id: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -166597,7 +166821,10 @@ export interface operations {
     };
     get_development_speedup_status_api_dev_speedup_status_get: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description Required (#17758): the code source this result belongs to */
+                source_id: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -166611,6 +166838,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DataResponse_DevSpeedupStatusResultResponse_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

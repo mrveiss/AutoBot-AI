@@ -209,6 +209,7 @@ jobs:
         id: base
         run: python3 pipeline-scripts/preboard_guard_lane.py merge --base-sha "$PINNED_BASE_SHA" >> "$GITHUB_OUTPUT"
 
+      - uses: ./.github/actions/restore-test-durations  # #22743: a miss runs the lane on the mean duration
       - uses: ./.github/actions/setup-python-suite
 
       # Same rule, same entry as ci.yml (#22147): the staleness band is enforced only where PR CI enforces it,

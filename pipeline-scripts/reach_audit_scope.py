@@ -11,8 +11,8 @@ group, main's own push) and only warns elsewhere (#19282, #22110). ``ci.yml`` an
 CI does. Stdlib only: it runs before any environment is built.
 
 The branch is ``GITHUB_HEAD_REF`` when set (a pull request), else the branch of ``GITHUB_REF`` (a push
-or a ``workflow_dispatch``). The audit applies iff the branch starts with ``train-``, or the event is
-``merge_group``, or the event is a ``push`` to ``refs/heads/main``.
+or a ``workflow_dispatch``). The audit applies iff the branch starts with ``train-`` or ``stack/`` (#22843),
+or the event is ``merge_group``, or the event is a ``push`` to ``refs/heads/main``.
 
 Usage: ``python3 pipeline-scripts/reach_audit_scope.py`` appends ``AUTOBOT_REACH_AUDIT=1`` to
 ``$GITHUB_ENV`` when it applies; one notice line is printed either way.
@@ -27,6 +27,8 @@ from collections.abc import Mapping
 #: The variable ``repo_tests/_reach.py`` reads (its ``REACH_AUDIT_ENV``; a test asserts they are equal).
 REACH_AUDIT_ENV = "AUTOBOT_REACH_AUDIT"
 TRAIN_PREFIX = "train-"
+#: A stack tip (#22843) is judged like a train head: a stale floor fails there, not first on main after landing.
+STACK_PREFIX = "stack/"
 MAIN_REF = "refs/heads/main"
 _HEADS = "refs/heads/"
 
@@ -39,8 +41,8 @@ def branch_of(head_ref: str, ref: str) -> str:
 
 
 def audit_applies(event_name: str, head_ref: str, ref: str) -> bool:
-    """True where a stale floor must fail: a train head, a merge group, or a push to main."""
-    if branch_of(head_ref, ref).startswith(TRAIN_PREFIX):
+    """True where a stale floor must fail: a train head, a stack tip (#22843), a merge group, or a push to main."""
+    if branch_of(head_ref, ref).startswith((TRAIN_PREFIX, STACK_PREFIX)):
         return True
     return event_name == "merge_group" or (event_name == "push" and ref == MAIN_REF)
 

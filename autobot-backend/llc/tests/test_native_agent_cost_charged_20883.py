@@ -20,9 +20,14 @@ import pytest
 
 from llc.adapters.autobot_agent_adapter import AutoBotAgentAdapter
 from llc.adapters.base import AdapterRunStatus
-from llc.exceptions import BudgetExhausted
+from llc.adapters.subprocess_support import IDENTITY_MISMATCH_REASON
+from llc.exceptions import AdapterRunFailed, BudgetExhausted
 from llc.models.enums import LLCRunStatus
-from llc.scheduler.heartbeat_scheduler import _dispatch_autobot_agent, _ingest_adapter_usage
+from llc.scheduler.heartbeat_scheduler import (
+    _dispatch_autobot_agent,
+    _dispatch_registry_adapter,
+    _ingest_adapter_usage,
+)
 from testkit.fake_async_session import FakeAsyncSession
 
 _HBS = "llc.scheduler.heartbeat_scheduler"
@@ -169,3 +174,22 @@ async def test_a_registry_run_lost_charge_is_logged_the_same_way(caplog: Any) ->
 
     lost = [r for r in caplog.records if "charge is lost" in r.getMessage()]
     assert len(lost) == 1 and lost[0].levelno == logging.ERROR and lost[0].exc_info is not None
+
+
+@pytest.mark.asyncio
+async def test_an_identity_mismatch_run_is_failed_and_its_usage_is_never_ingested() -> None:
+    """#21069 AC3: the mismatch FAILED (tokens None) is recorded as a failure, not charged as a success."""
+    mismatch = AdapterRunStatus(status=LLCRunStatus.FAILED, error=IDENTITY_MISMATCH_REASON, exit_code=1)
+    assert mismatch.tokens_in is None and mismatch.tokens_out is None
+    adapter = MagicMock(invoke=AsyncMock(return_value="1/s"))
+    with (
+        patch(f"{_HBS}._issue_run_key", new=AsyncMock(return_value=(None, None))),
+        patch(f"{_HBS}._revoke_run_key", new=AsyncMock()),
+        patch(f"{_HBS}._await_adapter_completion", new=AsyncMock(return_value=mismatch)),
+        patch(f"{_HBS}.ingest_run_cost", new=AsyncMock()) as ingest,
+        pytest.raises(AdapterRunFailed) as failure,
+    ):
+        await _dispatch_registry_adapter(adapter, dict(_AGENT, adapter_type="claude_code"), {})
+
+    ingest.assert_not_awaited()
+    assert failure.value.status == LLCRunStatus.FAILED and failure.value.reason == IDENTITY_MISMATCH_REASON
