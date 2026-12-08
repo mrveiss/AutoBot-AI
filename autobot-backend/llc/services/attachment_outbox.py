@@ -131,9 +131,9 @@ def _unlink(root: Path, storage_path: str, attachment_id: uuid.UUID, company_id:
 def volume_present(root: Path, root_id: str) -> bool:
     """True when *root* is the volume this node's entries were written against (#20226).
 
-    The marker must exist and equal *root_id*. A root with content (dot-prefixed entries such as `.staging` are not content) but no marker is an existing
-    volume from before the marker: it is stamped here. An empty or missing root is never stamped,
-    so a detached volume's bare mountpoint stays unverified.
+    The marker must exist and equal *root_id*. A root with content (dot-prefixed entries such as `.staging`
+    are not content) but no marker is an existing volume from before the marker: it is stamped here.
+    An empty or missing root is never stamped, so a detached volume's bare mountpoint stays unverified.
     """
     marker = root / LLC_ATTACHMENT_VOLUME_MARKER
     try:
