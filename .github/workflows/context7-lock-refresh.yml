@@ -10,7 +10,7 @@
 #      `bun update` kept every transitive version its parent's range still allowed (run 47943568303: five
 #      patched-in-major advisories stayed, #22894);
 #   2. `bun install --frozen-lockfile` proves the refreshed lock and package.json agree;
-#   3. a plain `bun install` must leave the lock byte-identical (pack-dxt.sh runs one, so only a fixpoint is usable);
+#   3. the installs pack-dxt.sh runs (plain, `--production`, plain) must leave the lock byte-identical;
 #   4. a backstop guard fails the run if a package.json range moved to another major (the re-resolve never writes
 #      package.json; this catches any step or later edit that does);
 #   5. bun.lock and package.json are uploaded as the `context7-lock` artifact.
@@ -61,17 +61,24 @@ jobs:
       - name: Install from the refreshed frozen lockfile
         working-directory: ${{ env.TOOL_DIR }}
         run: bun install --frozen-lockfile --ignore-scripts
-      # pack-dxt.sh runs a plain `bun install`; a lock that passes the frozen check but is rewritten by a plain
-      # install would change a tracked file there (mcp-dxt-pack run 47950174758, #22894). Only a fixpoint is uploaded.
-      - name: The refreshed lock is unchanged by a plain install
+      # pack-dxt.sh installs three times (plain, then `--production` after deleting node_modules, then plain again).
+      # A lock that passes the frozen check can still be rewritten by one of them, which changes a tracked file there
+      # (mcp-dxt-pack run 47950174758, #22894). The same sequence runs here and the lock is compared after each step,
+      # so only a lock all three leave byte-identical is uploaded.
+      - name: The refreshed lock is unchanged by the installs pack-dxt runs
         working-directory: ${{ env.TOOL_DIR }}
         run: |
           cp bun.lock "${RUNNER_TEMP}/bun.lock.refreshed"
-          bun install --ignore-scripts
-          if ! cmp -s bun.lock "${RUNNER_TEMP}/bun.lock.refreshed"; then
-            echo "::error::a plain bun install rewrites the refreshed bun.lock"
-            diff "${RUNNER_TEMP}/bun.lock.refreshed" bun.lock | head -100; exit 1
-          fi
+          rm -rf node_modules  # pack-dxt's first install runs on a fresh checkout
+          for mode in plain production plain; do
+            if [ "$mode" = production ]; then rm -r node_modules; fi
+            if [ "$mode" = production ]; then bun install --production --ignore-scripts; else bun install --ignore-scripts; fi
+            if ! cmp -s bun.lock "${RUNNER_TEMP}/bun.lock.refreshed"; then
+              echo "::error::the refreshed bun.lock is rewritten by the ${mode} package install pack-dxt runs"
+              diff "${RUNNER_TEMP}/bun.lock.refreshed" bun.lock | head -100 || true
+              exit 1
+            fi
+          done
       - name: Confirm no declared range moved to another major
         run: |
           # A 0.x range compares major.minor, since a 0.x minor is breaking; the names are sorted so order is irrelevant.

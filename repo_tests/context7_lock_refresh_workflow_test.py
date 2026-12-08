@@ -22,9 +22,11 @@ from repo_tests._pr_dispatch import WORKFLOWS, load, triggers
 
 _NAME = "context7-lock-refresh.yml"
 _TOOL = "autobot-infrastructure/shared/mcp/tools/context7"
-# A bun command that installs packages (and so could run their lifecycle scripts); `npm install --global "bun@…"`
-# installs bun itself and is not matched (no whitespace after `bun`).
-_BUN_INSTALLS = re.compile(r"\bbun\s+(install|i|update|add)\b")
+# A bun command that installs packages (and so could run their lifecycle scripts), in command position: at a line
+# start or after `;`, `&`, `|`, `(`, `then`, `else` or `do`. Group 1 is that one command, up to the next separator,
+# so each command of a `then … else …` line is checked on its own. Prose that mentions bun (an `echo` text) is not in
+# command position, and `npm install --global "bun@…"` installs bun itself (no whitespace after `bun`).
+_BUN_INSTALLS = re.compile(r"(?:^|[;&|(]|\bthen\b|\belse\b|\bdo\b)\s*(bun\s+(?:install|i|update|add)\b[^;&|\n]*)", re.M)
 # The steps that run a bun install, by name prefix: every one must keep `--ignore-scripts`.
 _INSTALL_STEPS = ("Re-resolve the lock", "Install from", "The refreshed lock is unchanged")
 _WRITES = re.compile(r"\bgit\s+(push|commit|tag)\b|\bgh\s+(pr|api|issue|release)\b|\bcurl\b.*\bapi\.github\.com\b")
@@ -60,8 +62,8 @@ def _problems(doc: Dict[Any, Any]) -> List[str]:
         found.append("a step passes --latest, which crosses majors")
     if any(_WRITES.search(run) for run in runs):
         found.append("a step writes to the repository or GitHub")
-    installs = [line for run in runs for line in run.splitlines() if _BUN_INSTALLS.search(line)]
-    if not installs or any("--ignore-scripts" not in line for line in installs):
+    installs = [match.group(1) for run in runs for match in _BUN_INSTALLS.finditer(run)]
+    if not installs or any("--ignore-scripts" not in command for command in installs):
         found.append(f"a bun install/update/add runs lifecycle scripts (no --ignore-scripts): {installs}")
     return found
 
@@ -180,6 +182,11 @@ def test_control_dropping_ignore_scripts_from_either_install_is_flagged() -> Non
         assert "--ignore-scripts" in step["run"], prefix
         step["run"] = step["run"].replace(" --ignore-scripts", "")
         assert any("--ignore-scripts" in p for p in _problems(dropped)), prefix
+    one_branch = copy.deepcopy(_doc())
+    step = _named(one_branch, "The refreshed lock is unchanged")
+    assert "--production --ignore-scripts" in step["run"]
+    step["run"] = step["run"].replace("--production --ignore-scripts", "--production")
+    assert any("--ignore-scripts" in p for p in _problems(one_branch)), "one branch of a then/else line lost the flag"
     no_install = copy.deepcopy(_doc())
     for prefix in _INSTALL_STEPS:
         no_install["jobs"]["refresh"]["steps"].remove(_named(no_install, prefix))
