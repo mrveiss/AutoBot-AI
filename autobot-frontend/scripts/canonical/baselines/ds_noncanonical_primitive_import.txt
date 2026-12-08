@@ -24,14 +24,10 @@ autobot-frontend/src/components/analytics/panels/CodebaseEnvironmentPanel.vue
 autobot-frontend/src/components/analytics/panels/CodebaseIntelligenceScoresPanel.vue
 autobot-frontend/src/components/analytics/panels/CodebaseOwnershipPanel.vue
 autobot-frontend/src/components/browser/BrowserSessionManager.vue
-autobot-frontend/src/components/chat/ChatFilePanel.vue
 autobot-frontend/src/components/desktop/PopoutChromiumBrowser.vue
-autobot-frontend/src/components/file-browser/FileListTable.vue
-autobot-frontend/src/components/file-browser/FileTreeView.vue
 autobot-frontend/src/components/knowledge/DeduplicationManager.vue
 autobot-frontend/src/components/knowledge/DocumentChangeFeed.vue
 autobot-frontend/src/components/knowledge/FailedVectorizationsManager.vue
-autobot-frontend/src/components/knowledge/KnowledgeEntries.vue
 autobot-frontend/src/components/knowledge/KnowledgeSearchResults.vue
 autobot-frontend/src/components/knowledge/KnowledgeSystemDocs.vue
 autobot-frontend/src/components/knowledge/KnowledgeVerificationQueue.vue
@@ -48,6 +44,4 @@ autobot-frontend/src/views/AdminPermissionScopesView.vue
 autobot-frontend/src/views/AdvancedControlView.vue
 autobot-frontend/src/views/BusinessIntelligenceView.vue
 autobot-frontend/src/views/llc/AgentLedgerView.vue
-autobot-slm-frontend/src/App.vue
 autobot-slm-frontend/src/components/common/Sidebar.vue
-autobot-slm-frontend/src/components/common/SkipLink.stories.ts

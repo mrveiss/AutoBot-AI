@@ -85,7 +85,7 @@ onMounted(() => fetchDynamicEndpoints())
 
 <template>
   <div class="p-6 h-full flex flex-col">
-    <div class="bg-white rounded-lg shadow-xs border border-autobot-border flex-1 flex flex-col overflow-hidden">
+    <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border flex-1 flex flex-col overflow-hidden">
       <!-- Header -->
       <div class="bg-autobot-bg-tertiary border-b border-autobot-border px-4 py-3 flex items-center justify-between">
         <div class="flex items-center gap-4">

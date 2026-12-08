@@ -66,6 +66,7 @@ OTHER_BASE, POLICY = "other-base", "excluded-by-policy"
 NO_OPEN_PR = "no-open-pr"
 NO_SLOT = "no-ci-slot"
 PUSH_IN_PROGRESS = "push-in-progress"
+CI_HELD = "ci-green-or-running"
 
 #: A pre-push hook marks its branch under here while its gate runs (#20260).
 PUSH_MARKER_PREFIX = "refs/push-gate/"
@@ -155,6 +156,31 @@ def has_next_slot(target: SyncTarget) -> bool:
     only puts a ``[skip ci]`` head on it and invalidates its reviews.
     """
     return LABEL_LAND_NEXT in target.labels
+
+
+#: ci.yml run states that make a sync pointless: the run is still going, or already green (#22884).
+CI_ACTIVE_STATUSES = frozenset({"queued", "in_progress", "waiting", "pending", "requested"})
+CI_WORKFLOW_FILE = "ci.yml"
+
+
+def ci_hold_reason(runs: Any) -> str:
+    """Why a ``land-next`` PR must not be synced: its LATEST ci.yml run at the head is running or green.
+
+    ``runs`` are the workflow runs listed for the PR's current head SHA. No run, a failed run and a
+    cancelled run return "" (the PR is synced as before): merging main there discards nothing worth
+    keeping. Owner decision 2026-12-07 (#22884): the coordinator's stacked run tests main plus each
+    PR, so a sync of a green or in-flight head only throws that run away.
+    """
+    dated = [run for run in runs or [] if isinstance(run, dict)]
+    if not dated:
+        return ""
+    latest = max(dated, key=lambda run: (str(run.get("created_at", "")), int(run.get("id") or 0)))
+    status, conclusion = latest.get("status"), latest.get("conclusion")
+    if status in CI_ACTIVE_STATUSES:
+        return f"ci.yml run {latest.get('id')} is {status} at the head"
+    if status == "completed" and conclusion == "success":
+        return f"ci.yml run {latest.get('id')} succeeded at the head"
+    return ""
 
 
 def _policy_bucket(branch: str) -> Optional[str]:
