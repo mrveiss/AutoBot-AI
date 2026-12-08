@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import re
 from unittest.mock import MagicMock
 
 import pytest
@@ -39,7 +40,7 @@ def test_a_prefixed_nova_id_builds_the_nova_body():
 
 
 def test_an_unknown_family_is_still_rejected_with_its_prefix_intact():
-    with pytest.raises(ValueError, match="us.unknown.model"):
+    with pytest.raises(ValueError, match=re.escape("us.unknown.model")):
         BedrockProvider(settings={})._build_request_body("us.unknown.model", _REQUEST)
 
 

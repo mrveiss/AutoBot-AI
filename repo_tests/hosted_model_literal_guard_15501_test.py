@@ -222,11 +222,6 @@ _CLAUDE_BASELINE: dict[str, tuple[int, str]] = {
         8,
         "older 3.x/4.x baseline rows keyed by literal; the current generation is read from model_pricing",
     ),
-    "autobot-backend/llm_shared/pricing/vertexai_source.py": (
-        5,
-        "Vertex versioned ids; the 5.x Vertex ids are not known",
-    ),
-    "autobot-backend/llm_shared/providers/vertexai.py": (5, "Vertex versioned ids; the 5.x Vertex ids are not known"),
     "autobot-backend/migrations/versions/20260525_042_agent_org_nodes_haiku_tier.py": (2, "migration history, frozen"),
     "autobot_shared/ssot_hosted_models.py": (
         1,

@@ -146,16 +146,16 @@ class BedrockProvider(BaseProvider):
         Different model families have different request formats.
         """
         # Determine model family from ID prefix; a profile ID's geo segment is not part of the family
-        model_id = strip_bedrock_profile_prefix(model_id)
-        if model_id.startswith("anthropic.claude"):
+        family_id = strip_bedrock_profile_prefix(model_id)
+        if family_id.startswith("anthropic.claude"):
             return self._build_claude_request(request)
-        elif model_id.startswith("meta.llama"):
+        elif family_id.startswith("meta.llama"):
             return self._build_llama_request(request)
-        elif model_id.startswith("mistral."):
+        elif family_id.startswith("mistral."):
             return self._build_mistral_request(request)
-        elif model_id.startswith("amazon.titan"):
+        elif family_id.startswith("amazon.titan"):
             return self._build_titan_request(request)
-        elif model_id.startswith("amazon.nova"):
+        elif family_id.startswith("amazon.nova"):
             return self._build_nova_request(request)
         else:
             raise ValueError(f"Unsupported Bedrock model family: {model_id}")
