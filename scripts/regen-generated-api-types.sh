@@ -8,19 +8,45 @@
 # runs (.github/workflows/_gate-generated-types.yml): the schema is dumped offline from the app factory,
 # so no running backend, Redis, database or vault is needed (CI's runner has none of them).
 #
-# Usage: scripts/regen-generated-api-types.sh [main|slm]...     (no argument: both)
+# Usage: scripts/regen-generated-api-types.sh                  regenerate both
+#        scripts/regen-generated-api-types.sh main|slm [FILE...]
 #   main  autobot-frontend/src/types/generated/api.ts
 #   slm   autobot-slm-frontend/openapi.json and autobot-slm-frontend/src/types/generated/api.ts
+#   FILE  the staged files pre-commit passes: the target is regenerated only when one of them can shape
+#         the schema (defines a router, a route or a pydantic model, or is the dumper), so commits that
+#         touch neither skip the ~45 s dump. Routers live in a dozen directories, so this reads content
+#         rather than a directory list.
 #
-# The pre-commit hooks `regen-generated-api-types-main` / `-slm` run this when a backend router or schema
-# file is staged. A regenerated file that differs from the committed one leaves the tree modified, and
-# pre-commit fails the commit on that, so drift is caught before push (stage the regenerated file).
-# The CI auto-fix job stays commit-free (#15362).
+# The pre-commit hooks `regen-generated-api-types-main` / `-slm` run this on staged backend Python. A
+# regenerated file that differs from the committed one leaves the tree modified, and pre-commit fails the
+# commit on that, so drift is caught before push (stage the regenerated file). The CI auto-fix job stays
+# commit-free (#15362); CI's pre-commit sweep skips these hooks because verify-generated-types is its gate.
+# Not caught here (the gate still catches it): a commit whose only schema change is deleting a router.
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
+
+# shapes_schema FILE...: true when any file can change the OpenAPI schema.
+shapes_schema() {
+    local f
+    for f in "$@"; do
+        case "$f" in autobot_shared/openapi_schema.py | scripts/audit_api_wiring.py) return 0 ;; esac
+        [ -f "$f" ] && grep -qE 'APIRouter\(|@[A-Za-z_]*router\.|BaseModel\b|response_model' -- "$f" && return 0
+    done
+    return 1
+}
+
+if [ $# -eq 0 ]; then
+    targets=(main slm)
+else
+    targets=("$1")
+    shift
+    if [ $# -gt 0 ] && ! shapes_schema "$@"; then
+        exit 0  # no staged file can change the schema: nothing to regenerate
+    fi
+fi
 
 # #21163: the one hook interpreter resolver, never whichever python3 is first on PATH.
 # shellcheck source=lib/hook-python.sh
@@ -68,6 +94,7 @@ openapi_ts() {
 }
 
 regen_main() {
+    mkdir -p data logs static config  # the gate's own setup: the app factory expects these to exist
     PYTHONPATH="$ROOT:$ROOT/autobot-backend${PYTHONPATH:+:$PYTHONPATH}" \
         "$PY" scripts/audit_api_wiring.py --dump-openapi "$SCRATCH/main.json" --no-websocket-paths
     openapi_ts autobot-frontend "$SCRATCH/main.json"
@@ -75,6 +102,7 @@ regen_main() {
 
 # The SLM schema is written the way the gate writes it: x-websocket-paths dropped, keys sorted, indent 2.
 regen_slm() {
+    mkdir -p data logs static config autobot-slm-backend/data
     PYTHONPATH="$ROOT:$ROOT/autobot-slm-backend${PYTHONPATH:+:$PYTHONPATH}" \
         "$PY" scripts/audit_api_wiring.py --dump-slm-openapi "$SCRATCH/slm.raw.json"
     "$PY" -I - "$SCRATCH/slm.raw.json" autobot-slm-frontend/openapi.json <<'EOF'
@@ -91,8 +119,6 @@ EOF
     openapi_ts autobot-slm-frontend openapi.json
 }
 
-targets=("$@")
-[ ${#targets[@]} -eq 0 ] && targets=(main slm)
 for target in "${targets[@]}"; do
     case "$target" in
         main) regen_main ;;

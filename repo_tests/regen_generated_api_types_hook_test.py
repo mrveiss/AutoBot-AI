@@ -46,7 +46,7 @@ def test_both_hooks_run_the_script_for_their_target() -> None:
     for hook_id, target in _HOOKS.items():
         hook = hooks[hook_id]
         assert hook["entry"].split() == [_SCRIPT, target], hook_id
-        assert hook["language"] == "script" and hook["pass_filenames"] is False, hook_id
+        assert hook["language"] == "script" and hook["pass_filenames"] is True, hook_id
         assert hook["stages"] == ["pre-commit"], f"{hook_id}: pushes skip pre-push, so it must run at commit"
 
 
@@ -62,6 +62,7 @@ def test_the_script_runs_the_gates_recipe(fragment: str) -> None:
     ("hook_id", "path", "fires"),
     [
         ("regen-generated-api-types-main", "autobot-backend/api/analytics.py", True),
+        ("regen-generated-api-types-main", "autobot-backend/llc/api/_common.py", True),
         ("regen-generated-api-types-main", "scripts/audit_api_wiring.py", True),
         ("regen-generated-api-types-main", "autobot-backend/api/analytics_code_test.py", False),
         ("regen-generated-api-types-slm", "autobot-slm-backend/main.py", True),
@@ -69,7 +70,7 @@ def test_the_script_runs_the_gates_recipe(fragment: str) -> None:
         ("regen-generated-api-types-slm", "autobot-backend/api/analytics.py", False),
     ],
 )
-def test_the_file_filter_reaches_router_files_and_skips_tests(hook_id: str, path: str, fires: bool) -> None:
+def test_the_file_filter_passes_backend_files_and_skips_tests(hook_id: str, path: str, fires: bool) -> None:
     assert (_ROOT / path).is_file(), f"fixture path {path} is gone; pick a current one"
     hook = _hooks()[hook_id]
     matched = bool(re.search(hook["files"], path)) and not re.search(hook.get("exclude", "^$"), path)
@@ -88,3 +89,35 @@ def test_the_schema_shaping_packages_the_script_checks_are_exact_pins() -> None:
     constraints = (_ROOT / "constraints/shared.txt").read_text(encoding="utf-8")
     for name in checked.group(1).split():
         assert re.search(rf"(?m)^{re.escape(name)}==\S", constraints), f"{name} is not an exact pin"
+
+
+# The script's own content filter: the ERE it greps staged files with, read from the script.
+_SHAPES = re.compile(r"grep -qE '([^']+)' -- \"\$f\"")
+
+
+@pytest.mark.parametrize(
+    ("path", "shapes"),
+    [
+        ("autobot-backend/api/analytics.py", True),
+        ("autobot-backend/transcriber/routes", True),
+        ("autobot-backend/llc/api", True),
+        ("autobot_shared/isolated_git.py", False),
+    ],
+)
+def test_the_content_filter_finds_routers_wherever_they_live(path: str, shapes: bool) -> None:
+    """Routers live in a dozen directories; the script reads content, so a new one needs no path list."""
+    found = _SHAPES.search((_ROOT / _SCRIPT).read_text(encoding="utf-8"))
+    assert found, f"{_SCRIPT} no longer greps staged files for schema-shaping code"
+    pattern = re.compile(found.group(1))
+    target = _ROOT / path
+    files = sorted(target.rglob("*.py")) if target.is_dir() else [target]
+    assert files, f"fixture {path} is gone; pick a current one"
+    hit = any(pattern.search(f.read_text(encoding="utf-8")) for f in files)
+    assert hit is shapes, f"{path}: expected shapes={shapes}"
+
+
+def test_ci_pre_commit_sweep_skips_the_hooks() -> None:
+    """CI has neither the pins nor node_modules there; verify-generated-types is CI's gate."""
+    gate = (_ROOT / ".github/workflows/_gate-precommit.yml").read_text(encoding="utf-8")
+    skip = re.search(r"(?m)^\s*SKIP: (\S+)$", gate)
+    assert skip and set(skip.group(1).split(",")) >= set(_HOOKS), "the CI sweep must SKIP both regen hooks"
