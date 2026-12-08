@@ -110,6 +110,17 @@ def test_a_body_with_no_keyword_still_fails(tmp_path):
     assert code == 1 and "status=failure" in out
 
 
+@pytest.mark.parametrize("body", ["This mentions 14241 in prose.", "Refs #99999"])
+def test_a_refusal_advises_refs_and_never_a_closing_keyword(tmp_path, body):
+    """#22900 AC3: OWNER_RULES row 35 is Refs, never Closes, so no refusal may tell an author
+    to write a closing keyword -- the check still accepts one, it is just never advised."""
+    code, out = _decide(tmp_path, branch="issue-14241", body=body)
+    advice = [line for line in out.splitlines() if line.startswith("::error::")]
+
+    assert code == 1 and any("'Refs #14241'" in line for line in advice)
+    assert not [line for line in advice if re.search(r"'(Closes|Fixes|Resolves) #", line)]
+
+
 def test_a_same_repo_branch_naming_the_wrong_issue_still_fails(tmp_path):
     """The relaxation is fork-only. Renaming an in-repo branch costs nothing, so
     a mismatch there stays a real signal rather than an unfixable accident."""
