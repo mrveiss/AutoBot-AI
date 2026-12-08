@@ -56,7 +56,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # on the path the way the other operator entry points in this tree do (#14129); #17918 merged
 # the two separate root bootstraps that each defined _REPO_ROOT into this one.
 _REPO_ROOT = Path(__file__).resolve().parents[3]
-for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):  # the backend, and `autobot_shared` (#18289)
+# Root first, then the backend, so the backend ends up ahead of the root on sys.path (each inserts at 0).
+for _root in (_REPO_ROOT, _REPO_ROOT / "autobot-backend"):  # `autobot_shared` (#18289), and the backend
     if str(_root) not in sys.path:
         sys.path.insert(0, str(_root))
 
