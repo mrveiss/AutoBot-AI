@@ -76,7 +76,8 @@ def test_the_aggregate_is_the_only_producer_of_ok_and_its_last_step_gates_it() -
 
 def test_the_gate_still_reads_the_aggregate_through_run_code_quality() -> None:
     jobs = yaml.safe_load(_CI.read_text(encoding="utf-8"))["jobs"]
-    assert jobs["run-code-quality"]["uses"] == "./.github/workflows/_gate-code-quality.yml"
+    # A `uses:` reference is repo-relative with a leading `./`; derive it from _BODY, so the file is named once.
+    assert jobs["run-code-quality"]["uses"] == f"./{_BODY.relative_to(_ROOT).as_posix()}"
     assert jobs["run-code-quality"]["with"]["preflight"] == "${{ needs.changes.outputs.preflight == 'true' }}"
     verdict = next(s for s in jobs["code-quality"]["steps"] if str(s.get("uses", "")).endswith("gate-verdict"))
     assert verdict["with"]["work-ok"] == "${{ needs.run-code-quality.outputs.ok == 'true' }}"
