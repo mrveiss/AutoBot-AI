@@ -324,6 +324,33 @@ repos:
         stages: [pre-commit]
         description: "A ${AUTOBOT_*_PORT:-N} fallback that disagrees with ssot_config.py points at the wrong service whenever the shell library fails to load"
 
+      # #21728: api.ts was hand-edited because regenerating it looked like it needed a live backend,
+      # and a hand edit misses generator output (two stale-types reds on #21727). It needs none: the
+      # gate's own recipe, in scripts/regen-generated-api-types.sh, dumps the schema offline. These run
+      # it when a router or schema file is staged; a regenerated file that differs leaves the tree
+      # modified, which fails the commit before push. Pre-commit, not pre-push: pushes skip pre-push.
+      # About 45 s each (40 s dump + 4 s openapi-typescript, measured in CI), only on those commits.
+      - id: regen-generated-api-types-main
+        name: Generated api.ts matches the backend schema (#21728)
+        entry: scripts/regen-generated-api-types.sh main
+        language: script
+        files: ^(autobot-backend/((api|models|schemas|initialization/router_registry)/.*|(.*/)?[^/]*(schema|model)[^/]*)\.py|autobot_shared/openapi_schema\.py|scripts/audit_api_wiring\.py)$
+        exclude: (_test\.py|/tests/.*|/test_[^/]*\.py)$
+        pass_filenames: false
+        require_serial: true
+        stages: [pre-commit]
+        description: "Regenerates autobot-frontend/src/types/generated/api.ts offline; fails the commit if it changed"
+      - id: regen-generated-api-types-slm
+        name: Generated SLM api.ts matches the SLM backend schema (#21728)
+        entry: scripts/regen-generated-api-types.sh slm
+        language: script
+        files: ^(autobot-slm-backend/((api|models)/.*|main)\.py|autobot_shared/openapi_schema\.py|scripts/audit_api_wiring\.py)$
+        exclude: (_test\.py|/tests/.*|/test_[^/]*\.py)$
+        pass_filenames: false
+        require_serial: true
+        stages: [pre-commit]
+        description: "Regenerates the SLM openapi.json and api.ts offline; fails the commit if either changed"
+
       # #15176: six guards resolved the repository root with `git rev-parse
       # --show-toplevel` and no scrub of the git environment. A hook exports
       # GIT_DIR and no GIT_WORK_TREE, so git calls the caller's CWD the work
