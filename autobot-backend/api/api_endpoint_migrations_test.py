@@ -12,7 +12,8 @@ of silent assertion-rot were caught in rapid succession (#5338, #5336) because
 production refactors (#5252 kb.aioredis_client→kb.redis(), #620 helper
 extraction) invalidated substring matches without failing any behavior test.
 
-The assertions verify source-code structure, not runtime correctness. Per
+The classes are mixed: most are source-inspection, but some call endpoints directly
+(TestChatHealthEndpoint) or assert arithmetic (TestMigrationProgressTracking). Per
 #5359's Option C, the whole file is skipped at collection until a per-class
 audit decides:
 - Replace with TestClient-based behavior tests, OR
@@ -26,7 +27,7 @@ Tests validated in Phase 2a migrations:
 
 When reviving a class: remove its per-class skip + add behavior coverage
 elsewhere first, OR convert the class to exercise the endpoint via TestClient.
-Do not restore the file-level skip without updating #5359 and #15173.
+Converted tests go to a module without this skip; do not restore the file-level skip without updating #22754.
 """
 
 import inspect
@@ -36,13 +37,12 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
-# Skipped at collection ON PURPOSE — #15173, which lifts it one class at a time (TestClient behaviour coverage,
-# or deletion). Not silently uncollected: `autobot-backend` is in BACKEND_RUN in repo_tests/collection_coverage_test.py.
+# Skipped ON PURPOSE -- #22754 converts it to TestClient behaviour tests per router module (owner: convert,
+# not delete). collection_coverage_test.py checks only that `autobot-backend` is in BACKEND_RUN, not this file.
 pytestmark = pytest.mark.skip(
-    reason="#15173 — PARKED, not passing. Re-measured, not inherited: 164 classes, 1017 assert statements over "
-    "2143 inspect.getsource() call sites, 710 of those asserts substring `in` checks, covering the "
-    "@with_error_handling Phase 2a migration — incl. the 14 batch_114 chat-knowledge asserts that gave #15160 no "
-    "signal. Source text, not behaviour, so they rot on refactors (#5338, #5336); #5359 Option C froze the file."
+    reason="#22754 -- PARKED, not passing. 164 classes of inspect.getsource() assertions on the "
+    "@with_error_handling Phase 2a migration. Source text, not behaviour, so they rot on refactors; "
+    "#22754 replaces each class with a TestClient behaviour test and lifts this skip when none remain."
 )
 
 
