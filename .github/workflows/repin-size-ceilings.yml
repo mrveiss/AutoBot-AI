@@ -97,8 +97,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
           # --state open: a MERGED earlier PR for this branch name must not freeze a new one (#20057).
-          OPEN="$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
+          OPEN="$(retry_gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
           echo "open=${OPEN}" >> "$GITHUB_OUTPUT"
 
       - name: Open the ceiling PR
@@ -110,6 +111,7 @@ jobs:
           GH_TOKEN: ${{ secrets.AUTOBOT_PUSH_TOKEN }}
         run: |
           set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
           if [ -z "${GH_TOKEN}" ]; then
             echo "::error::AUTOBOT_PUSH_TOKEN not set -- the ceiling PR would never trigger CI."
             echo "::error::Ceilings stay above their files until the secret is added or --repin-ceilings is run."
@@ -169,7 +171,9 @@ jobs:
           LABEL_ARGS=()
           IFS=',' read -r -a LABELS <<< "$PR_LABELS"
           for label in "${LABELS[@]}"; do LABEL_ARGS+=(--label "$label"); done
-          gh pr create --base main --head "$BRANCH" \
+          # A repeat after a 502 cannot duplicate the PR (one open PR per head and base); retry_gh_pr_create reads the
+          # resulting "already exists" as success.
+          retry_gh_pr_create "$BRANCH" --base main \
             --milestone "$PR_MILESTONE" "${LABEL_ARGS[@]}" \
             --title "ci(guards): lower the file-size ceilings main has moved under (#22748)" \
             --body-file "$BODY_FILE"
@@ -184,7 +188,8 @@ jobs:
           OPEN: ${{ steps.find.outputs.open }}
         run: |
           set -euo pipefail
-          gh pr view "$OPEN" --json body --jq .body > pr_body.txt
+          source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
+          retry_gh pr view "$OPEN" --json body --jq .body > pr_body.txt
           # Entry lines the open PR does not already carry (whole-line matches; -x keeps a blank line inert).
           grep -vxFf pr_body.txt lowered.log > fresh.log || true
           if [ ! -s fresh.log ]; then

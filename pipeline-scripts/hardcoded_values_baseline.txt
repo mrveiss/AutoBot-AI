@@ -1183,4 +1183,4 @@
 1|other|scripts/compile_changelog.py|https://github.com/{GITHUB_REPO}/pull/{f[
 1|other|scripts/daily_health_check.py|30
 2|other|scripts/post_health_check.py|30
-1|other|scripts/setup-ci-parity-env.sh|https://download.pytorch.org/whl/cpu
+1|other|scripts/lib/ci-parity-pins.sh|https://download.pytorch.org/whl/cpu

@@ -67,7 +67,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib"   # + scripts/lib: pr-context sources retry_gh (#22828)
           persist-credentials: false
 
       - uses: ./.github/actions/pr-context
@@ -97,6 +97,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
 
           if [ -z "${PR_NUMBER:-}" ] && [ -n "${MERGE_GROUP_REF:-}" ]; then
             PR_NUMBER=$(printf '%s' "$MERGE_GROUP_REF" |
@@ -113,14 +114,14 @@ jobs:
           # Candidate open issues labeled blocks-merge that mention this PR
           # number somewhere. A missing label / no matches yields an empty list
           # (fail-safe: the gate stays green).
-          mapfile -t candidates < <(gh issue list --repo "$REPO" --state open \
+          mapfile -t candidates < <(retry_gh issue list --repo "$REPO" --state open \
             --label "blocks-merge" --search "$PR_NUMBER in:body" \
             --json number --jq '.[].number' 2>/dev/null || true)
 
           blocking=()
           for n in "${candidates[@]:-}"; do
             [ -z "$n" ] && continue
-            body=$(gh issue view "$n" --repo "$REPO" --json body --jq '.body' 2>/dev/null || echo "")
+            body=$(retry_gh issue view "$n" --repo "$REPO" --json body --jq '.body' 2>/dev/null || echo "")
             # Require an EXACT reference (#NNNN / pull/NNNN), word-bounded so
             # #1234 does not match #12340.
             if grep -qE "(#${PR_NUMBER}([^0-9]|$)|/pull/${PR_NUMBER}([^0-9]|$))" <<<"$body"; then
