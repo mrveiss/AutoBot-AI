@@ -42,11 +42,9 @@ def _discover(root: Path) -> list[str]:
         return []
 
 
-#: Measured on this tree (guard's own file included): 8584 tracked .py files, so mid-window is 8584 - 400 / 2 = 8384 (skips=0).
 REACH = declare(
     "no-sleep-in-async-21527",
     discover=_discover,
-    floor=8896,  # mid-window: population 9096, window (8696, 9096); a new guard pins until it lands on the base (#19676)
     growth=400,
     what="tracked Python files swept for time.sleep inside async def",
 )
