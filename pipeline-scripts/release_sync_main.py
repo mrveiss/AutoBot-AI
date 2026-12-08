@@ -93,6 +93,9 @@ from typing import AbstractSet, Any, Dict, List, NamedTuple, Optional, Sequence,
 # `pipeline-scripts` is not an importable package name, so the sibling module is
 # reached by path — the idiom ci_red_cause.py uses. The HTTP client is REUSED:
 # one transport, one place where a transport failure becomes a status code.
+# `tools.lint` is imported from the repository root, which a bare ``python3 pipeline-scripts/...`` run
+# (the workflow's) does not put on the path (#22730); sibling pipeline scripts add it the same way.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from github_api import (  # noqa: E402,F401
@@ -106,7 +109,7 @@ from github_api import (  # noqa: E402,F401
 # The one definition of "the release-sync PR", shared with the watchdog (#16272).
 from release_sync_pull import RELEASE_SYNC_BASE, RELEASE_SYNC_HEAD, is_sync_pull  # noqa: E402
 
-from tools.lint._comment_syntax import code_lines
+from tools.lint._comment_syntax import code_lines  # noqa: E402
 
 SYNC_TITLE = "release: sync release from main"
 DEFAULT_HEAD = RELEASE_SYNC_HEAD

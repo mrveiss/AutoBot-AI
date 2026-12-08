@@ -60,6 +60,27 @@ function settingPath(key: string): string {
 }
 
 /**
+ * #18493: the ETag of each setting this session read or wrote. A write sends it as `If-Match`, so a
+ * write made against a value someone else has since changed is refused (409) instead of overwriting it.
+ * A key never read through `getSetting` has no entry and is written unconditionally.
+ */
+const knownVersions = new Map<string, string>()
+
+/** The write was refused because the setting changed since it was read (HTTP 409, #18493). */
+export class StaleSettingError extends Error {
+  constructor(readonly key: string) {
+    super(`Setting ${key} was changed by someone else`)
+    this.name = 'StaleSettingError'
+  }
+}
+
+function rememberVersion(key: string, res: Response): void {
+  const etag = res.headers.get('ETag')
+  if (etag) knownVersions.set(key, etag)
+  else knownVersions.delete(key)
+}
+
+/**
  * List every stored setting. Throws on a non-OK response (the client's
  * `HTTP <status>: <detail>` error) rather than silently yielding defaults.
  */
@@ -77,6 +98,7 @@ export async function getSetting(key: string): Promise<Setting | null> {
   const res = await slmApiClient.rawRequest(settingPath(key))
   if (res.status === 404) return null
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  rememberVersion(key, res)
   return (await res.json()) as Setting
 }
 
@@ -84,13 +106,22 @@ export async function getSetting(key: string): Promise<Setting | null> {
  * Upsert a setting: `PUT`, falling back to `POST` when the key does not exist
  * yet (the SLM settings API has no single upsert route). Returns whether the
  * write succeeded — the five copies this replaces all had exactly this shape.
+ * Throws `StaleSettingError` when the setting changed since `getSetting` read it (#18493).
  */
 export async function upsertSetting(key: string, update: SettingUpdate): Promise<boolean> {
   const endpoint = settingPath(key)
-  let res = await slmApiClient.rawRequest(endpoint, { method: 'PUT', body: update })
+  const known = knownVersions.get(key)
+  let res = await slmApiClient.rawRequest(endpoint, {
+    method: 'PUT',
+    body: update,
+    headers: known ? { 'If-Match': known } : undefined,
+  })
+  if (res.status === 409) throw new StaleSettingError(key)
   if (res.status === 404) {
+    knownVersions.delete(key)
     res = await slmApiClient.rawRequest(endpoint, { method: 'POST', body: update })
   }
+  if (res.ok) rememberVersion(key, res)
   return res.ok
 }
 

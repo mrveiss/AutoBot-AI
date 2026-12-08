@@ -45,11 +45,6 @@ WORKFLOWS_DIR = repo_root() / ".github" / "workflows"
 #: Adding an entry is a deliberate act that has to carry its reason; the test below asserts the
 #: reason is non-empty, so an entry cannot be added as a bare silencer.
 ALLOWED: dict[tuple[str, str | None], str] = {
-    ("test-durations.yml", "land"): (
-        "pushes the refreshed split durations to its own `automation/test-durations` branch and "
-        "opens a PR from it -- never to the branch under review, so no in-flight check is "
-        "invalidated"
-    ),
     ("duplication-guard.yml", "lower-pins"): (
         "runs only on a push to main (`github.event_name == 'push'`), never on the pull_request "
         "trigger, and pushes its own `automation/duplication-pins` branch to open a PR (#16324) -- "
@@ -80,7 +75,12 @@ def _is_pull_request_triggered(document) -> bool:
         return False
     triggers = document.get("on", document.get(True))
     if isinstance(triggers, dict):
-        return "pull_request" in triggers
+        # Since #20825 a pull request reaches a workflow by dispatch: a workflow that takes the `pr_number` pin is
+        # one a pull request runs, exactly as `pull_request` once made it (the PR coordinator or ci.yml's fan-out).
+        pins = (
+            ((triggers.get("workflow_dispatch") or {}).get("inputs") or {}) if "workflow_dispatch" in triggers else {}
+        )
+        return "pull_request" in triggers or "pr_number" in pins
     if isinstance(triggers, list):
         return "pull_request" in triggers
     return triggers == "pull_request"
