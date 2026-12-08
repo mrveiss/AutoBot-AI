@@ -12,6 +12,8 @@ Vertex-specific pricing endpoints.
 
 from __future__ import annotations
 
+from autobot_shared.model_pricing import MODEL_PRICING_PER_1M_TOKENS
+from autobot_shared.ssot_claude_models import CLAUDE_VERTEX_IDS
 from llm_shared.pricing.sources import BaselinePricingSource
 
 _PROVIDER = "vertexai"
@@ -29,12 +31,11 @@ _BASELINE: list[tuple[str, float, float]] = [
     ("gemini-2.0-flash", 0.075, 0.30),
     ("gemini-1.5-pro", 1.25, 5.00),
     ("gemini-1.5-flash", 0.075, 0.30),
-    # Claude on Vertex — same rates as direct Anthropic API
-    ("claude-opus-4@20251101", 15.00, 75.00),
-    ("claude-sonnet-4-5@20251101", 3.00, 15.00),
-    ("claude-3-5-sonnet-v2@20241022", 3.00, 15.00),
-    ("claude-3-5-haiku@20241022", 0.80, 4.00),
-    ("claude-3-opus@20240229", 15.00, 75.00),
+    # Claude on Vertex: the current family, same rates as the canonical table (#22309)
+    *(
+        (vertex_id, MODEL_PRICING_PER_1M_TOKENS[model]["input"], MODEL_PRICING_PER_1M_TOKENS[model]["output"])
+        for model, vertex_id in CLAUDE_VERTEX_IDS.items()
+    ),
 ]
 
 
