@@ -26,6 +26,7 @@ from api.service_action_guard import FLEET_SERVICE_ACTION_ROUTE, NODE_SERVICE_AC
 from api.service_ports import SERVICE_PORT_MAP
 from api.websocket import ws_manager
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_ssh import effective_ssh_port
 from models.database import Node, Service, ServiceConflict, SystemdState
 from models.fleet_schemas import FleetServiceActionResponse
 from models.schemas import (
@@ -79,7 +80,7 @@ async def _kill_orphan_on_port(node: Node, port: int) -> Tuple[bool, str]:
     Returns (killed_something, message).
     """
     ssh_user = node.ssh_user or "autobot"
-    ssh_port = node.ssh_port or 22
+    ssh_port = effective_ssh_port(node.ssh_port)
     ssh_key = config.path.ssh_key_path  # canonical inter-node key (#12429)
 
     # Command to find and kill process on port

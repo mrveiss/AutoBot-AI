@@ -270,7 +270,11 @@ def _fake_gh(
         '      case " $* " in *" --paginate "*) ' + checks_answer + " ;;\n"
         f"        *) jq -c '.[0]' '{checks_file}' | {{ if [ -n \"$JQF\" ]; then jq -r \"$JQF\"; else cat; fi; }} ;; esac\n"
         "      exit 0 ;;\n"
-        + (f"    *code-scanning/alerts*ref=refs/heads/main*) printf '%s' '{alerts_main}'; exit 0 ;;\n" if alerts_main else "")
+        + (
+            f"    *code-scanning/alerts*ref=refs/heads/main*) printf '%s' '{alerts_main}'; exit 0 ;;\n"
+            if alerts_main
+            else ""
+        )
         + f"    *code-scanning/alerts*ref=*) printf '%s' '{alerts}'; exit 0 ;;\n"
         f"    *code-scanning/alerts*)   printf '%s' '{unscoped}'; exit 0 ;;\n"
         "  esac\n"
@@ -526,10 +530,14 @@ def test_the_wait_reads_check_runs_on_the_pr_head_not_the_merge_commit(tmp_path)
     (tmp_path / "head").mkdir()
     (tmp_path / "merge").mkdir()
     on_head = _gate(tmp_path / "head", check_sha_env="head2222", **kwargs)
-    on_merge = _gate(tmp_path / "merge", **kwargs)
+    # Without the head SHA the gate sees no pending check and reads at once, before CodeQL has uploaded:
+    # the analyses it can read then hold only Semgrep (#22842 re-reads at pending==0).
+    on_merge = _gate(tmp_path / "merge", **{**kwargs, "analyses_seq": [_SEMGREP_AT_SHA]})
 
     assert on_head.returncode == 0 and "CodeQL still running for head2222" in on_head.stdout, on_head.stderr
-    assert on_merge.returncode == 1, "without the head SHA the run is invisible and the race returns"
+    assert (
+        on_merge.returncode == 1 and "is not a scan of this commit" in on_merge.stderr
+    ), "without the head SHA the run is invisible and the race returns"
 
 
 def test_a_finished_codeql_run_with_no_analysis_still_fails_closed(tmp_path):

@@ -240,12 +240,8 @@ def measurement() -> Measurement:
     return Measurement(parsed, found, tuple(unparsed))
 
 
-#: Floor on files reached, so a scanner that has stopped walking the tree
-#: fails loudly instead of passing on an empty sweep (the #15018 lesson).
-#: Measured on main: comfortably above 1000 tracked, non-test .py files.
-#: Re-pinned MID-window 2026-10-04 (#17356): `_reach.verify_floor` now refuses a floor in the
-#: bottom tenth of `growth`. Re-measured by the mechanism, not carried across (#15928).
-MIN_FILES_SCANNED = 4070  # mid-window: population 4270 (2026-11-23, #22106), window [3870, 4270]
+#: No literal floor: `declare()` computes it from the base population - skips - growth (#19676), so it cannot
+#: drift into the bottom of its window as the tree grows.
 
 #: See `audio_extension_allowlist_test` for the derivation of `growth`.
 #:
@@ -278,7 +274,6 @@ EXPECTED_SKIPS = 0
 REACH = declare(
     "env-var-bare-cast",
     discover=bare_cast_scanned_files,
-    floor=MIN_FILES_SCANNED,
     growth=MAX_GROWTH_BEFORE_RATCHET,
     skips=EXPECTED_SKIPS,
     what="tracked python files",

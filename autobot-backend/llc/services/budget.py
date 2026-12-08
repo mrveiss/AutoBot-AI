@@ -25,7 +25,7 @@ from autobot_shared.local_models import is_local_model
 from autobot_shared.redis_client import get_async_redis_client
 from llc.config import DEFAULT_BUDGET_LIMIT
 from llc.exceptions import BudgetExhausted, CostEventAlreadyRecorded, UnpricedModel, WorkItemNotInCompany
-from llc.models.budget import LLCAgentBudget, token_limit_blocks
+from llc.models.budget import DEFAULT_BUDGET_ALERT_THRESHOLD, LLCAgentBudget, token_limit_blocks
 from llc.models.company_os_cost import COST_EVENT_IDEMPOTENCY_INDEX, CompanyOsCostEvent
 from llc.models.work_item import LLCWorkItem
 
@@ -231,7 +231,7 @@ class BudgetService(LLCServiceBase):
             budget_limit=limit,
             budget_spent=Decimal("0"),
             tokens_spent=0,
-            alert_threshold=0.8,
+            alert_threshold=DEFAULT_BUDGET_ALERT_THRESHOLD,
         )
         session.add(row)
         try:

@@ -119,7 +119,7 @@ onMounted(() => statusPoller.start(''))
       <h2 class="text-xl font-semibold text-autobot-text-primary mb-4">
         {{ $t('llmFallbacks.configuredChains') }}
       </h2>
-      <div class="bg-white rounded-lg shadow overflow-x-auto">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow overflow-x-auto">
         <table class="w-full text-sm">
           <thead class="bg-autobot-bg-secondary text-autobot-text-tertiary uppercase text-xs">
             <tr>
@@ -169,7 +169,7 @@ onMounted(() => statusPoller.start(''))
           {{ $t('llmFallbacks.autoRefresh') }}
         </span>
       </div>
-      <div class="bg-white rounded-lg shadow overflow-x-auto">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow overflow-x-auto">
         <table class="w-full text-sm">
           <thead class="bg-autobot-bg-secondary text-autobot-text-tertiary uppercase text-xs">
             <tr>
