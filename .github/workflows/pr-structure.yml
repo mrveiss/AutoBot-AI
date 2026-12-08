@@ -45,6 +45,7 @@ jobs:
             autobot_shared
             .github/actions/upsert-pr-comment
             .github/actions/pr-context
+            scripts/lib
 
       # #20903: the repo scripts import autobot_shared, which refuses an interpreter
       # below the .python-version floor; the runner default python3 is not guaranteed to meet it.
@@ -63,7 +64,7 @@ jobs:
       - name: Fail closed unless admitted to a CI slot
         if: ${{ steps.pr.outputs.admitted != 'true' }}
         run: |
-          echo "::error title=not admitted::this pull request is not admitted to a CI slot (no land-next label)"
+          echo "::error title=not admitted::not admitted (land-next slot or main->release promotion)"
           exit 1
 
       - name: Check the milestone and phase label

@@ -1,0 +1,220 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+#
+# Lower the file-size ceilings main has moved under (#22748).
+#
+# The three size gates (Python, frontend, shell) keep one ceiling table each. A PR that shrinks a
+# grandfathered file no longer edits it: the ratchet test bounds the file by its length at the merge
+# base (#19673) and the hooks pass a file that fell to the limit (#22748), so two shrinking PRs never
+# conflict on adjacent lines of one table. THIS workflow is the other half. After a merge to main it
+# runs each gate's own `--repin-ceilings` (scripts/check_*_file_size.py; the lowering mechanism that
+# already exists, not a second one), which lowers every ceiling above its file's size and drops every
+# entry whose file is now at or under the limit, and opens ONE pull request with the result.
+#
+# It only ever lowers: `--repin-ceilings` never raises an entry, and a raise stays a reviewed change
+# that fails the base gate. It never pushes to main and never merges.
+#
+# One bot PR, and never a replaced head (#22203). repin-reach-floors.yml and the duplication-pin bot
+# force-push their branch on every run, so each regeneration voids a review already given. This one
+# FREEZES while its PR is open: the head is left exactly as reviewed, and anything main has left
+# since is recorded in one marker comment, updated in place. Once the PR lands, the next run opens a
+# fresh PR for what is still stale. Nothing is lost by waiting: a ceiling above its file's size is
+# harmless (the base gate bounds the file), so a stale entry costs only a tidy-up.
+#
+# Pattern: duplication-guard.yml `lower-pins` and repin-reach-floors.yml.
+
+name: Lower file-size ceilings
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # The bot PR carries #22748's milestone and labels, read from here and nowhere else.
+  PR_MILESTONE: "M4 - Deforking and deduplication"
+  PR_LABELS: "ci,tech-debt,area: ci-gates,phase:M4.9"
+  # The one bot branch and the one PR lookup; declared once.
+  BRANCH: automation/size-ceilings
+  # The invisible marker of the one comment kept current on the open bot PR.
+  MARKER: "<!-- repin-size-ceilings: left for the next run -->"
+  # The tables the gates rewrite. Nothing else is staged, so the bot's diff cannot carry other files.
+  TABLES: >-
+    scripts/python_file_size_known_large.py
+    scripts/frontend_file_size_known_large.py
+    scripts/check_shell_file_size.py
+
+concurrency:
+  # One bot branch, one PR: two runs must not race on it.
+  group: repin-size-ceilings
+  cancel-in-progress: false
+
+jobs:
+  lower:
+    name: Lower the size ceilings
+    # workflow_dispatch from a branch would run that branch's modified copy with the PAT; main only (#22748).
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      # No credentials are left in .git/config: the push below passes its token explicitly.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version-file: '.python-version'
+
+      - name: Lower every ceiling the tree has outgrown
+        id: repin
+        run: |
+          set -euo pipefail
+          for gate in check_python_file_size check_frontend_file_size check_shell_file_size; do
+            python3 "scripts/${gate}.py" --repin-ceilings
+          done
+          # shellcheck disable=SC2086  # TABLES is a space-separated list of repo paths
+          if git diff --quiet -- ${TABLES}; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          # The entry lines that changed: "-" is the old ceiling (or a dropped entry), "+" the new one.
+          # shellcheck disable=SC2086
+          git diff -U0 --no-color -- ${TABLES} | grep -E '^[-+] +"' > lowered.log || true
+
+      - name: Find the open bot PR
+        id: find
+        if: steps.repin.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
+          # --state open: a MERGED earlier PR for this branch name must not freeze a new one (#20057).
+          OPEN="$(retry_gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
+          echo "open=${OPEN}" >> "$GITHUB_OUTPUT"
+
+      - name: Open the ceiling PR
+        # Only with NO open bot PR. With one open, its head is never replaced (#22203): see the next step.
+        if: steps.repin.outputs.changed == 'true' && steps.find.outputs.open == ''
+        env:
+          # A PAT, deliberately not GITHUB_TOKEN: a PR opened with GITHUB_TOKEN triggers no
+          # workflow run, so its required checks would never report and it could never merge.
+          GH_TOKEN: ${{ secrets.AUTOBOT_PUSH_TOKEN }}
+        run: |
+          set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
+          if [ -z "${GH_TOKEN}" ]; then
+            echo "::error::AUTOBOT_PUSH_TOKEN not set -- the ceiling PR would never trigger CI."
+            echo "::error::Ceilings stay above their files until the secret is added or --repin-ceilings is run."
+            exit 1
+          fi
+          REMOTE="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          # shellcheck disable=SC2086
+          git add ${TABLES}
+          git commit -m "ci(guards): lower the file-size ceilings main has moved under (#22748)"
+          # No open PR, so no review is on this branch: a leftover head from a merged PR is regenerated
+          # from main. The lease names what the remote holds right now (empty when it does not exist).
+          REMOTE_HEAD="$(git ls-remote "${REMOTE}" "refs/heads/${BRANCH}" | cut -f1)"
+          git push --force-with-lease="${BRANCH}:${REMOTE_HEAD}" "${REMOTE}" "$BRANCH"
+          BODY_FILE="$(mktemp)"
+          {
+            echo "## Thinking Path"
+            echo
+            echo "Generated by \`repin-size-ceilings.yml\`. A PR that shrinks a grandfathered file no longer"
+            echo "edits the ceiling tables, so main holds ceilings above their files' sizes and entries for"
+            echo "files now at or under the limit. This lowers each ceiling and drops each compliant entry with"
+            echo "the gates' own \`--repin-ceilings\`. It never raises one."
+            echo
+            echo "## What Changed"
+            echo
+            echo "The ceiling tables only (\`-\` the old entry, \`+\` the lowered one;"
+            echo "a lone \`-\` is a dropped entry):"
+            echo
+            echo '```'
+            cat lowered.log
+            echo '```'
+            echo
+            echo "## Verification"
+            echo
+            echo "Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo
+            echo "## Requirement proofs"
+            echo
+            echo "| AC | Precondition | Postcondition | Establishing lines | Argument | Reviewer |"
+            echo "|---|---|---|---|---|---|"
+            ROW="| Lower the size ceilings main has moved under"
+            ROW="${ROW} | the entries under What Changed sit above their files, or name a file at or under the limit"
+            ROW="${ROW} | each is at its file's size or gone, none is raised | the diff under What Changed"
+            ROW="${ROW} | \`--repin-ceilings\` only lowers or drops, and the base gate still bounds every file"
+            echo "${ROW} | pending |"
+            echo
+            echo "## Model Used"
+            echo
+            echo "None -- generated by CI."
+            echo
+            echo "## Issue Link"
+            echo
+            echo "Refs #22748"
+          } > "$BODY_FILE"
+          LABEL_ARGS=()
+          IFS=',' read -r -a LABELS <<< "$PR_LABELS"
+          for label in "${LABELS[@]}"; do LABEL_ARGS+=(--label "$label"); done
+          # A repeat after a 502 cannot duplicate the PR (one open PR per head and base); retry_gh_pr_create reads the
+          # resulting "already exists" as success.
+          retry_gh_pr_create "$BRANCH" --base main \
+            --milestone "$PR_MILESTONE" "${LABEL_ARGS[@]}" \
+            --title "ci(guards): lower the file-size ceilings main has moved under (#22748)" \
+            --body-file "$BODY_FILE"
+          rm -f "$BODY_FILE"
+
+      - name: Work out what the open PR lacks
+        id: lack
+        # The #22203 contrast: with a bot PR open there is NO push and NO new PR here, only a comment.
+        if: steps.repin.outputs.changed == 'true' && steps.find.outputs.open != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OPEN: ${{ steps.find.outputs.open }}
+        run: |
+          set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
+          retry_gh pr view "$OPEN" --json body --jq .body > pr_body.txt
+          # Entry lines the open PR does not already carry (whole-line matches; -x keeps a blank line inert).
+          grep -vxFf pr_body.txt lowered.log > fresh.log || true
+          if [ ! -s fresh.log ]; then
+            echo "::notice::the open ceiling PR #${OPEN} already carries every change; nothing to record"
+            echo "fresh=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          {
+            echo "${MARKER}"
+            echo "Main has moved since this PR's head was built. Its head is left as reviewed;"
+            echo "the entries below are picked up by the first run after it lands."
+            echo
+            echo '```'
+            cat fresh.log
+            echo '```'
+          } > comment.md
+          echo "fresh=true" >> "$GITHUB_OUTPUT"
+
+      - name: Record the new ceilings on the open PR without touching its head
+        # The one sticky-comment upsert every workflow uses (#12984): it reads every page of comments.
+        if: >-
+          steps.repin.outputs.changed == 'true' && steps.find.outputs.open != ''
+          && steps.lack.outputs.fresh == 'true'
+        uses: ./.github/actions/upsert-pr-comment
+        with:
+          marker: ${{ env.MARKER }}
+          body-file: comment.md
+          number: ${{ steps.find.outputs.open }}

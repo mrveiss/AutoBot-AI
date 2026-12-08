@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 """
-Tests for BaseModalityAgent (Issue #12658).
+Tests for BaseModalityAgent (Issue #12658; session ownership #22603).
 
 Covers:
 - import-smoke + MRO for the base and all 7 modality-agent subclasses
@@ -16,7 +16,7 @@ Covers:
   agent
 """
 
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -30,6 +30,7 @@ from agents.summarization_agent import SummarizationAgent
 from agents.translation_agent import TranslationAgent
 from constants.threshold_constants import LLMDefaults
 from llm_shared.models import LLMResponse
+from memory.session_binding import TRUSTED_USER_KEY
 
 MODALITY_AGENTS = [
     AudioProcessingAgent,
@@ -133,6 +134,10 @@ class TestExtractContent:
         with pytest.raises(TypeError):
             self._agent()._extract_content(12345)
 
+    def test_dict_with_non_str_content_raises(self):
+        with pytest.raises(TypeError):
+            self._agent()._extract_content({"content": 123})
+
 
 class TestExtractTokenUsage:
     """`_extract_token_usage` (Issue #14559): populated from `LLMResponse.usage`."""
@@ -185,7 +190,8 @@ class TestAfterSuccessHook:
         args, kwargs = diary_write.call_args
         assert args[0] == "sentiment_analysis"
         assert args[1] == "sess-123"
-        assert args[2] == "SESSION:sess-123|ACTION:sentiment_analysis|OUTCOME:success|TOPIC:sentiment"
+        # No verified owner in the context, so the caller's session_id is never put in the entry text (#16968).
+        assert args[2] == "ACTION:sentiment_analysis|OUTCOME:success|TOPIC:sentiment"
         assert kwargs.get("topic") == "sentiment"
 
     @pytest.mark.asyncio
@@ -232,3 +238,46 @@ class TestProcessQueryEndToEnd:
         assert result["response"] == "Quarterly revenue grew 12% year over year."
         assert result["response_text"] == "Quarterly revenue grew 12% year over year."
         assert result["token_usage"] == {"prompt_tokens": 200, "completion_tokens": 30, "total_tokens": 230}
+
+
+class TestProcessQuerySessionOwnership:
+    """#22603: a context-named session reaches ``chat_optimized`` only for its verified owner."""
+
+    @staticmethod
+    def _agent() -> SummarizationAgent:
+        inst = SummarizationAgent.__new__(SummarizationAgent)
+        inst.AGENT_ID = "summarization"
+        inst.model_name = "m"
+        inst._LOGGER = SummarizationAgent._LOGGER
+        inst.QUERY_TEMPERATURE = SummarizationAgent.QUERY_TEMPERATURE
+        inst.QUERY_MAX_TOKENS = SummarizationAgent.QUERY_MAX_TOKENS
+        inst.QUERY_ERROR_MESSAGE = SummarizationAgent.QUERY_ERROR_MESSAGE
+        inst.llm_interface = AsyncMock()
+        inst.llm_interface.chat_optimized.return_value = LLMResponse(content="ok", model="m", provider="vllm", usage={})
+        return inst
+
+    async def _forwarded_session(self, context, owner):
+        inst = self._agent()
+        with (
+            patch("memory.session_binding._chat_history_manager", return_value=object()),
+            patch(
+                "services.agent_terminal.conversation_owner.verified_conversation_owner",
+                AsyncMock(return_value=owner),
+            ),
+        ):
+            await inst.process_query("q", context)
+        return inst.llm_interface.chat_optimized.call_args.kwargs["session_id"]
+
+    @pytest.mark.asyncio
+    async def test_another_users_session_is_not_forwarded(self):
+        context = {"session_id": "victim-session", TRUSTED_USER_KEY: "mallory"}
+        assert await self._forwarded_session(context, owner="alice") != "victim-session"
+
+    @pytest.mark.asyncio
+    async def test_unverified_caller_session_is_not_forwarded(self):
+        assert await self._forwarded_session({"session_id": "victim-session"}, owner="alice") != "victim-session"
+
+    @pytest.mark.asyncio
+    async def test_own_session_is_forwarded(self):
+        context = {"session_id": "own-session", TRUSTED_USER_KEY: "alice"}
+        assert await self._forwarded_session(context, owner="alice") == "own-session"

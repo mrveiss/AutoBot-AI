@@ -239,7 +239,7 @@ async function handleDelete(): Promise<void> {
     </div>
 
     <!-- Rules Table -->
-    <div class="bg-white rounded-lg shadow-xs border border-autobot-border">
+    <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border">
       <div v-if="alertRules.length === 0 && !loading" class="p-8 text-center text-autobot-text-tertiary">
         {{ $t('performance.alertRulesView.noAlertRulesConfigured') }}
       </div>
@@ -438,7 +438,7 @@ async function handleDelete(): Promise<void> {
           <button
             type="button"
             @click="showCreateModal = false; showEditModal = false"
-            class="px-4 py-2 text-sm font-medium text-autobot-text-secondary bg-white border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover"
+            class="px-4 py-2 text-sm font-medium text-autobot-text-secondary bg-autobot-bg-secondary border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover"
           >
             {{ $t('performance.alertRulesView.cancel') }}
           </button>
@@ -468,7 +468,7 @@ async function handleDelete(): Promise<void> {
       <template #actions>
         <button
           @click="showDeleteConfirm = false"
-          class="px-4 py-2 text-sm font-medium text-autobot-text-secondary bg-white border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover"
+          class="px-4 py-2 text-sm font-medium text-autobot-text-secondary bg-autobot-bg-secondary border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover"
         >
           {{ $t('performance.alertRulesView.cancel') }}
         </button>

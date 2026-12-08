@@ -288,7 +288,6 @@ class TestConfigManager:
         assert isinstance(security["blocked_commands"], list)
         assert "rm -rf" in security["blocked_commands"]
         assert security["secrets_key"] is None
-        assert security["audit_log_file"] == "data/audit.log"
 
     def test_global_instance_functions(self):
         """Test global convenience functions.

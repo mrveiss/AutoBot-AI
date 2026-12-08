@@ -30,6 +30,8 @@ router = APIRouter(prefix="/personality", tags=["personality-proxy"])
 
 _MUTATION_METHODS = {"POST", "PUT", "DELETE", "PATCH"}
 
+CurrentUser = Annotated[dict, Depends(get_current_user)]
+
 
 # The root "/" handler is declared FIRST: Starlette tries routes in registration order and
 # "{path:path}" matches the empty string, so declared the other way round the root handler never ran (#17325).
@@ -52,12 +54,84 @@ async def personality_proxy_root(
     return await forward_to_main_backend(request, "personality/", "Personality")
 
 
+async def _forward(request: Request, current_user: dict, upstream: str) -> Response:
+    """Admin-gate mutating methods, then forward ``upstream`` to the main backend."""
+    if request.method in _MUTATION_METHODS and not current_user.get("admin", False):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin privilege required",
+        )
+    return await forward_to_main_backend(request, upstream, "Personality")
+
+
+# Explicit single-method routes for the endpoints the SLM frontend calls, so each is in the OpenAPI
+# schema with its real method and a unique operationId (#22613). They precede the catch-all below.
+@router.get("/profiles")
+async def personality_list_profiles(request: Request, current_user: CurrentUser) -> Response:
+    """Forward the profile-listing request to the main backend personality service."""
+    return await _forward(request, current_user, "personality/profiles")
+
+
+@router.post("/profiles")
+async def personality_create_profile(request: Request, current_user: CurrentUser) -> Response:
+    """Create a personality profile (admin)."""
+    return await _forward(request, current_user, "personality/profiles")
+
+
+@router.get("/profiles/{profile_id}")
+async def personality_get_profile(profile_id: str, request: Request, current_user: CurrentUser) -> Response:
+    """Fetch one personality profile."""
+    return await _forward(request, current_user, f"personality/profiles/{profile_id}")
+
+
+@router.put("/profiles/{profile_id}")
+async def personality_update_profile(profile_id: str, request: Request, current_user: CurrentUser) -> Response:
+    """Update a personality profile (admin)."""
+    return await _forward(request, current_user, f"personality/profiles/{profile_id}")
+
+
+@router.delete("/profiles/{profile_id}")
+async def personality_delete_profile(profile_id: str, request: Request, current_user: CurrentUser) -> Response:
+    """Delete a personality profile (admin)."""
+    return await _forward(request, current_user, f"personality/profiles/{profile_id}")
+
+
+@router.post("/profiles/{profile_id}/activate")
+async def personality_activate_profile(profile_id: str, request: Request, current_user: CurrentUser) -> Response:
+    """Activate a personality profile (admin)."""
+    return await _forward(request, current_user, f"personality/profiles/{profile_id}/activate")
+
+
+@router.post("/profiles/{profile_id}/reset")
+async def personality_reset_profile(profile_id: str, request: Request, current_user: CurrentUser) -> Response:
+    """Reset a personality profile to its defaults (admin)."""
+    return await _forward(request, current_user, f"personality/profiles/{profile_id}/reset")
+
+
+@router.get("/status")
+async def personality_status(request: Request, current_user: CurrentUser) -> Response:
+    """Personality enabled flag and active profile id."""
+    return await _forward(request, current_user, "personality/status")
+
+
+@router.get("/active")
+async def personality_active(request: Request, current_user: CurrentUser) -> Response:
+    """The active personality profile."""
+    return await _forward(request, current_user, "personality/active")
+
+
+@router.post("/toggle")
+async def personality_toggle(request: Request, current_user: CurrentUser) -> Response:
+    """Enable or disable personality (admin)."""
+    return await _forward(request, current_user, "personality/toggle")
+
+
 @router.api_route(
     "/{path:path}",
     methods=["GET", "POST", "PUT", "DELETE", "PATCH"],
-    # Opaque passthrough proxy (raw Response, no typed contract); excluded
-    # from OpenAPI so the multi-method route does not emit duplicate
-    # operationIds (invalid spec / un-typecheckable generated types). #12420
+    # Opaque multi-method catch-all stays out of OpenAPI: one function on five methods emits
+    # duplicate operationIds (invalid spec / un-typecheckable types, #12420). The endpoints the
+    # frontend calls are the explicit single-method routes above (#22613).
     include_in_schema=False,
 )
 async def personality_proxy(
