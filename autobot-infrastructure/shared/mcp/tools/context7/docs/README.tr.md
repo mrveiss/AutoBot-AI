@@ -38,7 +38,7 @@ Sekme değiştirme, var olmayan halüsinasyon API'ler, güncel olmayan kod üret
 
 ### Gereksinimler
 
-- Node.js >= v20.0.0
+- Node.js >= v22.19.0
 - Cursor, Windsurf, Claude Desktop veya başka bir MCP İstemcisi
 
 ### Smithery aracılığıyla kurulum
@@ -352,7 +352,7 @@ Bu, özellikle `npx`'in paketleri düzgün şekilde yüklemediği veya çözemed
 
 3. Alternatif olarak `deno` kullanmayı deneyin.
 
-4. `npx` ile yerel fetch desteğine sahip olmak için Node v20 veya daha yüksek bir sürüm kullandığınızdan emin olun.
+4. `npx` ile yerel fetch desteğine sahip olmak için Node v22.19 veya daha yüksek bir sürüm kullandığınızdan emin olun.
 
 ## Sorumluluk Reddi
 
