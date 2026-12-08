@@ -1,13 +1,28 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-"""#22844: find the docker/podman command inside sudo/env/exec/command wrappers. Fails CLOSED."""
+"""#22844, #22871: find the container CLI inside sudo/env/exec/command/nice/timeout/... wrappers. Fails CLOSED.
+
+This module holds the ONE shared table: the wrapper set (``WRAPPERS``, the keys of ``_VALUE_FLAGS``), the
+container-CLI set (``CONTAINER_CLIS``) and the forbidden set (``FORBIDDEN_CLIS`` and ``FORBIDDEN_KUBECTL_VERBS``).
+The policy that uses them is ``security.container_cli_check``.
+"""
 
 import os
 import re
 import shlex
 from typing import List, Optional, Tuple
 
-DOCKER_BINARIES = frozenset({"docker", "podman", "docker-compose"})
+# Docker-grammar CLIs: they get the escape-flag, mount and nsenter checks (nerdctl: same flag grammar, #22871).
+DOCKER_BINARIES = frozenset({"docker", "podman", "docker-compose", "nerdctl"})
+# Talk to the container runtime directly (root-equivalent) and have another grammar: forbidden outright.
+FORBIDDEN_CLIS = frozenset({"ctr", "crictl"})
+# kubectl: only these verbs are forbidden. Every other verb (get, describe, logs, ...) is not matched by
+# this checker and falls through to normal base-command classification (kubectl is not allowlisted).
+FORBIDDEN_KUBECTL_VERBS = frozenset({"exec"})
+CONTAINER_CLIS = DOCKER_BINARIES | FORBIDDEN_CLIS | frozenset({"kubectl"})
+SHELL_BINARIES = frozenset({"sh", "bash", "dash", "zsh"})  # ``-c '<string>'`` is re-checked
+# Run an inner command that cannot be known statically: denied when a container CLI follows.
+OPAQUE_WRAPPERS = frozenset({"xargs", "parallel", "watch", "eval", "flock", "ionice", "stdbuf"})
 # Per wrapper: flags that take a value, and flags that take none. Anything else is unknown.
 _VALUE_FLAGS = {
     "sudo": frozenset(
@@ -17,7 +32,15 @@ _VALUE_FLAGS = {
     "env": frozenset({"-u", "--unset", "-C", "--chdir", "-S", "--split-string"}),
     "exec": frozenset({"-a"}),
     "command": frozenset(),
+    "nice": frozenset({"-n", "--adjustment"}),
+    "timeout": frozenset({"-k", "-s", "--kill-after", "--signal"}),
+    "nohup": frozenset(),
+    "setsid": frozenset(),
+    "doas": frozenset({"-u", "-C"}),
+    "chroot": frozenset({"--userspec", "--groups"}),
 }
+# Leading positionals the wrapper consumes before the command (timeout DURATION, chroot NEWROOT).
+_POSITIONALS = {"timeout": 1, "chroot": 1}
 _BOOL_FLAGS = {
     "sudo": frozenset(
         "-A -b -E -e -H -i -K -k -l -n -P -S -s -V -v --askpass --background --preserve-env --login "
@@ -27,11 +50,17 @@ _BOOL_FLAGS = {
     "env": frozenset({"-i", "-0", "-v", "--ignore-environment", "--null", "--debug"}),
     "exec": frozenset({"-c", "-l"}),
     "command": frozenset({"-p", "-v", "-V"}),
+    "nice": frozenset("-0 -1 -2 -3 -4 -5 -6 -7 -8 -9".split()),  # ``nice -10 cmd`` is -1 -0
+    "timeout": frozenset({"-f", "-p", "-v", "--foreground", "--preserve-status", "--verbose"}),
+    "nohup": frozenset(),
+    "setsid": frozenset({"-c", "-f", "-w", "--ctty", "--fork", "--wait"}),
+    "doas": frozenset({"-L", "-n", "-s"}),
+    "chroot": frozenset({"--skip-chdir"}),
 }
+WRAPPERS = frozenset(_VALUE_FLAGS)
 _ASSIGN_WRAPPERS = frozenset({"sudo", "env"})
 _ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _MAX_DEPTH = 32
-_KNOWN_HEADS = frozenset(_VALUE_FLAGS) | DOCKER_BINARIES
 
 
 def split_or_fallback(command: str) -> List[str]:
@@ -89,6 +118,11 @@ def _split_payload(raw_tok: str, raw_nxt: Optional[str], consumed: int) -> List[
     return split_or_fallback(payload.replace("\\_", " "))
 
 
+def _command_tail(raw: List[str], start: int, base: str) -> Optional[List[str]]:
+    """Raw tokens from ``start`` after the wrapper's own positionals (timeout DURATION, chroot NEWROOT)."""
+    return raw[start + _POSITIONALS.get(base, 0) :] or None
+
+
 def _after_wrapper(raw: List[str]) -> Tuple[Optional[List[str]], bool]:
     """``(raw tokens the wrapper runs, came from env -S)``; None if a flag is unknown / nothing follows."""
     toks = [strip_docker_quoting(t) for t in raw]
@@ -97,7 +131,7 @@ def _after_wrapper(raw: List[str]) -> Tuple[Optional[List[str]], bool]:
     while j < len(toks):
         tok = toks[j]
         if tok == "--":
-            return (raw[j + 1 :] or None), False
+            return _command_tail(raw, j + 1, base), False
         if tok == "-" and base == "env":
             j += 1  # bare ``-`` is env's --ignore-environment
         elif tok.startswith("-") and len(tok) > 1:
@@ -112,12 +146,12 @@ def _after_wrapper(raw: List[str]) -> Tuple[Optional[List[str]], bool]:
         elif base in _ASSIGN_WRAPPERS and "=" in tok:
             j += 1
         else:
-            return raw[j:], False
+            return _command_tail(raw, j, base), False
     return None, False
 
 
-def _find_binary(toks: List[str]) -> Optional[List[str]]:
-    """Fail-closed scan: normalised tokens from the first docker/podman/docker-compose word on.
+def find_binary(toks: List[str], names: frozenset = DOCKER_BINARIES) -> Optional[List[str]]:
+    """Fail-closed scan: normalised tokens from the first word whose basename is in ``names`` on.
 
     A token carrying whitespace (an unsplit ``env -S`` payload) is split into its words first.
     """
@@ -126,7 +160,7 @@ def _find_binary(toks: List[str]) -> Optional[List[str]]:
         words = split_or_fallback(tok) if re.search(r"\s", tok) else [tok]
         flat.extend(strip_docker_quoting(w) for w in words)
     for k, word in enumerate(flat):
-        if os.path.basename(word) in DOCKER_BINARIES:
+        if os.path.basename(word) in names:
             return flat[k:]
     return None
 
@@ -144,26 +178,27 @@ def _head_base(toks: List[str]) -> str:
     return os.path.basename(strip_docker_quoting(toks[0])) if toks else ""
 
 
-def _scan(toks: List[str]) -> Optional[List[str]]:
+def _scan(toks: List[str], names: frozenset = DOCKER_BINARIES) -> Optional[List[str]]:
     """Iterative wrapper walk, capped at ``_MAX_DEPTH`` hops (then fail closed)."""
     for _ in range(_MAX_DEPTH):
         toks = _skip_assignments(toks)
         if not toks:
             return None
         base = os.path.basename(strip_docker_quoting(toks[0]))
-        if base in DOCKER_BINARIES:
+        if base in names:
             return toks
-        if base not in _VALUE_FLAGS:
+        if base not in WRAPPERS:
             return None
         rest, from_split = _after_wrapper(toks)
         if not rest:
-            return _find_binary(toks[1:])
+            return find_binary(toks[1:], names)
         if from_split and any("$" in t for t in rest):
-            return _find_binary(rest) or ["docker"] + rest[1:]  # -S payload expands at run time: treat as docker
-        if from_split and _head_base(rest) not in _KNOWN_HEADS:
-            return _find_binary(rest)  # unparseable -S payload: fail closed
+            hit = find_binary(rest, names)  # -S payload expands at run time: treat as the CLI
+            return hit or (["docker"] + rest[1:] if names is DOCKER_BINARIES else None)
+        if from_split and _head_base(rest) not in WRAPPERS | names:
+            return find_binary(rest, names)  # unparseable -S payload: fail closed
         toks = rest
-    return _find_binary(toks)
+    return find_binary(toks, names)
 
 
 def docker_args(tokens: List[str]) -> Optional[List[str]]:
@@ -174,3 +209,12 @@ def docker_args(tokens: List[str]) -> Optional[List[str]]:
     """
     found = _scan(list(tokens))
     return [strip_docker_quoting(t) for t in found] if found is not None else None
+
+
+def container_cli_args(tokens: List[str]) -> Optional[List[str]]:
+    """Tokens from the first container CLI, shell or opaque runner behind the wrappers, or None.
+
+    Raw (quotes kept) on the direct path, so a ``-c`` string is re-parsed as written; the head word is
+    for ``strip_docker_quoting`` to normalise.
+    """
+    return _scan(list(tokens), CONTAINER_CLIS | SHELL_BINARIES | OPAQUE_WRAPPERS)
