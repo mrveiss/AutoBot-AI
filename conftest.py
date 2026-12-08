@@ -54,6 +54,7 @@ def pytest_sessionfinish(session, exitstatus) -> None:
 # plugin or test module imports huggingface_hub.
 # SSOT singleton restore (#19232): a test that clears get_config() leaves it as it found it,
 # so import-time bindings to the singleton (models/settings.py's aliases) never go stale.
+# Data-root isolation for EVERY collected test root (#22259): the session guard watches the whole run.
 # Machine-wide queue for a big local run (#20518), so a run from any directory under this root queues.
 pytest_plugins = [
     "repo_tests.hermetic_model_cache",
@@ -61,4 +62,5 @@ pytest_plugins = [
     "repo_tests.sys_modules_leak_guard",
     "repo_tests.dependency_floor_banner",
     "repo_tests.ssot_config_singleton_guard",
+    "repo_tests.data_root_isolation",
 ]

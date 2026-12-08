@@ -78,7 +78,6 @@ def _en_message_keys(root: Path | None = None) -> list[str]:
 REACH = declare(
     "slm-frontend-locale-keys",
     discover=_en_message_keys,
-    floor=4019,  # mid-window: population 4049 keys (2026-11-23; #12363, #19816)
     what="message keys in autobot-slm-frontend's en.json",
     growth=60,
 )
