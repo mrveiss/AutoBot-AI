@@ -39,7 +39,7 @@ Kunjungi [panduan penambahan proyek](./adding-projects.md) untuk mempelajari car
 
 ### Persyaratan
 
-- Node.js >= v20.0.0
+- Node.js >= v22.19.0
 - Cursor, Windsurf, Claude Desktop, atau klien MCP lainnya
 
 <details>
@@ -849,7 +849,7 @@ Gunakan bendera `--experimental-fetch` untuk melewati masalah terkait TLS:
 1. Coba tambahkan `@latest` ke nama paket
 2. Gunakan `bunx` sebagai alternatif `npx`
 3. Pertimbangkan menggunakan `deno` sebagai alternatif lain
-4. Pastikan Anda menggunakan Node.js v20 atau lebih tinggi untuk dukungan fetch native
+4. Pastikan Anda menggunakan Node.js v22.19 atau lebih tinggi untuk dukungan fetch native
 </details>
 
 ## ⚠️ Penafian

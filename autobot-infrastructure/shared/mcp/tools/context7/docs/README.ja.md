@@ -42,7 +42,7 @@ Context7 は最新のコード例とドキュメントを直接 LLM のコンテ
 
 ### 必須要件
 
-- Node.js >= v20.0.0
+- Node.js >= v22.19.0
 - Cursor、Windsurf、Claude Desktop またはその他の MCP クライアント
 
 <details>
@@ -678,7 +678,7 @@ TLS 関連の問題を回避するには、`--experimental-fetch` フラグを�
 1. パッケージ名に `@latest` を追加してみる
 2. `npx` の代替として `bunx` を使用する
 3. 別の代替方法として `deno` の使用を検討する
-4. ネイティブ fetch サポートのために Node.js v20 以上を使用していることを確認する
+4. ネイティブ fetch サポートのために Node.js v22.19 以上を使用していることを確認する
 
 </details>
 

@@ -68,10 +68,10 @@ Each plugin declares capabilities in its `plugin.json` manifest:
   "description": "Generate images via DALL-E 3, Flux, Stable Diffusion",
   "author": "mrveiss",
   "entry_point": "plugins.core_plugins.image_generation_plugin.main",
-  
+
   "capabilities": ["llm:call", "network:outbound", "system:env"],
   "trust_tier": "official",
-  
+
   "config_schema": { ... },
   "required_env": [ ... ]
 }
@@ -173,7 +173,7 @@ async def my_plugin_function():
         operation="kb_query",
         metadata={"collection": "documents"}
     )
-    
+
     # If capability not granted, raises CapabilityError
     # Otherwise, proceeds with KB query
     result = await kb_client.query(...)
@@ -260,7 +260,7 @@ class MyPlugin(BasePlugin):
     def __init__(self, manifest, config=None):
         super().__init__(manifest, config)
         self.checker = CapabilityChecker()
-    
+
     async def query_knowledge_base(self, query: str):
         # Check capability before API call
         await self.checker.check(
@@ -269,7 +269,7 @@ class MyPlugin(BasePlugin):
             operation="kb_query",
             metadata={"query": query}
         )
-        
+
         # Proceed with actual API call
         result = await kb_client.query(query)
         return result
@@ -300,7 +300,7 @@ from autobot_shared.plugin_sdk.capabilities import Capability, CapabilityChecker
 @pytest.mark.asyncio
 async def test_capability_enforcement():
     checker = CapabilityChecker()
-    
+
     # Without grant, check() raises CapabilityError
     with pytest.raises(CapabilityError):
         await checker.check(
@@ -308,10 +308,10 @@ async def test_capability_enforcement():
             Capability.KB_READ,
             operation="test"
         )
-    
+
     # Grant capability
     checker.grant_capabilities("my-plugin", [Capability.KB_READ])
-    
+
     # Now check() succeeds
     await checker.check(
         "my-plugin",
