@@ -126,7 +126,6 @@ jobs:
             autobot-backend/requirements*.txt
             autobot-slm-backend/requirements*.txt
             requirements-ci/framework.txt
-            constraints/shared.txt
 
       - name: Install minimal codegen deps
         # The MANIFEST sources import pydantic, and autobot_shared/workflow/types.py
