@@ -52,7 +52,8 @@ def _gate_withs(jobs: dict) -> list[dict]:
         step["with"]
         for spec in jobs.values()
         for step in spec.get("steps", [])
-        if str(step.get("uses", "")).endswith("gate-verdict") and str(step["with"].get("draft-gated", "true")) != "false"
+        if str(step.get("uses", "")).endswith("gate-verdict")
+        and str(step["with"].get("draft-gated", "true")) != "false"
     ]
 
 
@@ -68,7 +69,11 @@ def test_ready_requires_not_held_and_the_work_waits_for_ready():
     jobs = _ci_jobs()
     ready = "".join(str(jobs["changes"]["outputs"]["ready"]).split())
     assert "steps.hold.outputs.held!='true'" in ready, "a held pull request must not be ready"
-    work = [name for name, spec in jobs.items() if name.startswith("run-") and "outputs.ready == 'true'" in str(spec.get("if"))]
+    work = [
+        name
+        for name, spec in jobs.items()
+        if name.startswith("run-") and "outputs.ready == 'true'" in str(spec.get("if"))
+    ]
     assert len(work) >= 12, f"only {len(work)} work jobs wait for `ready`"
 
 
@@ -141,7 +146,9 @@ def _run_hold(tmp_path, **override) -> str:
 def test_the_hold_step_reads_the_looked_up_facts_not_the_actor():
     env = _hold_step()["env"]
     assert env["AUTHOR"] == "${{ steps.pr.outputs.author }}" and env["IS_PR"] == "${{ steps.pr.outputs.is-pr }}"
-    assert not any("github.actor" in str(v) for v in env.values()), "github.actor is the coordinator's token owner on a dispatch"
+    assert not any(
+        "github.actor" in str(v) for v in env.values()
+    ), "github.actor is the coordinator's token owner on a dispatch"
 
 
 @pytest.mark.skipif(shutil.which("jq") is None, reason="the hold step needs jq, as the hosted runner has")

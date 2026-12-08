@@ -19,6 +19,7 @@ from fastapi import HTTPException, Request, status
 from autobot_shared.auth.internal_api_key import verify_internal_api_key
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
+from middleware.audit_actor import record_principal
 
 logger = get_logger(__name__)
 
@@ -58,6 +59,7 @@ async def admit_opted_in_service(request: Request) -> Optional[Dict[str, Any]]:
     if admitted is None:  # one request, one audit row, however many dependencies ask
         admitted = await admit_service(request, caller)
         request.state.service_admission = admitted
+    record_principal(request, admitted)  # the audit actor (#22622)
     return admitted
 
 

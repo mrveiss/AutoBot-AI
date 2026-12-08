@@ -59,9 +59,7 @@ FLAGGED = [
     pytest.param(_call("redis_client", "set", '"k"', '"v"', exat="1999999999"), id="set-exat-literal"),
     pytest.param(_call("redis_client", "set", '"k"', '"v"', pxat="1999999999000"), id="set-pxat-literal"),
     pytest.param(_call("redis_client", "getex", '"k"', ex="3600"), id="getex-ex-literal"),
-    pytest.param(
-        _call("redis_client", "set", '"k"', '"v"', ex="90 * 86400"), id="set-ex-binop-literal"
-    ),
+    pytest.param(_call("redis_client", "set", '"k"', '"v"', ex="90 * 86400"), id="set-ex-binop-literal"),
     pytest.param(_call("redis_client", "psetex", '"k"', "3600000", '"v"'), id="psetex-literal"),
     pytest.param(_call("redis_client", "expireat", '"k"', "1999999999"), id="expireat-literal"),
     pytest.param(_call("redis_client", "pexpireat", '"k"', "1999999999000"), id="pexpireat-literal"),
@@ -97,9 +95,7 @@ CLEAN = [
         id="set-ex-computed-attr-expr",
     ),
     pytest.param(_call("redis_client", "set", '"k"', '"v"', ex="ttl"), id="set-ex-named-variable"),
-    pytest.param(
-        _call("redis_client", "set", '"k"', '"v"', ex="TTL_1_HOUR"), id="set-ex-named-constant"
-    ),
+    pytest.param(_call("redis_client", "set", '"k"', '"v"', ex="TTL_1_HOUR"), id="set-ex-named-constant"),
     pytest.param(_call("redis_client", "getex", '"k"', ex="dynamic_ttl"), id="getex-ex-named-variable"),
     pytest.param(_call("redis_client", "get", '"k"'), id="unrelated-get-call"),
     # Same false-positive trap, for `ex` passed positionally.
@@ -107,9 +103,7 @@ CLEAN = [
         _call("redis_client", "set", '"k"', '"v"', "self.retention_days * 86400"),
         id="set-ex-positional-computed-attr-expr",
     ),
-    pytest.param(
-        _call("redis_client", "set", '"k"', '"v"', "TTL_1_HOUR"), id="set-ex-positional-named-constant"
-    ),
+    pytest.param(_call("redis_client", "set", '"k"', '"v"', "TTL_1_HOUR"), id="set-ex-positional-named-constant"),
     pytest.param(_call("redis_client", "getex", '"k"', "dynamic_ttl"), id="getex-ex-positional-named-variable"),
 ]
 
@@ -140,6 +134,4 @@ def test_scan_reach_does_not_silently_collapse(tmp_path: Path) -> None:
     )
 
     violations = check_no_literal_ttl_seconds.check_file(target)
-    assert len(violations) == len(FLAGGED), (
-        f"expected {len(FLAGGED)} violations, got {len(violations)}: {violations}"
-    )
+    assert len(violations) == len(FLAGGED), f"expected {len(FLAGGED)} violations, got {len(violations)}: {violations}"

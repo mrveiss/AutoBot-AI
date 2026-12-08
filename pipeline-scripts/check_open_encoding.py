@@ -8,8 +8,9 @@ falls back to the platform locale, which silently mis-decodes non-ASCII content 
 a non-UTF-8 system.
 
 AST-based on purpose. A grep for ``open(`` matches documentation strings such as
-``print("with open(file_path) as f:")`` and unrelated names like ``urlopen``, which
-is why the earlier regex measurement of this rule was mostly false positives.
+a print-with-open string quoting ``with open(file_path) as f:``, and unrelated names
+like ``urlopen``, which is why the earlier regex measurement of this rule was mostly
+false positives.
 
 Binary modes are skipped — ``encoding=`` is invalid for them.
 """
@@ -88,13 +89,12 @@ def main(argv: list[str] | None = None) -> int:
         path = Path(name)
         for lineno in violations(path):
             print(
-                f"{path}:{lineno}: open() without encoding= — "
-                f"add encoding='utf-8' (binary modes are exempt)"
-            )
+                f"{path}:{lineno}: open() without encoding= — " f"add encoding='utf-8' (binary modes are exempt)"
+            )  # noqa: print
             failed = True
 
     if failed:
-        print(
+        print(  # noqa: print
             "\nCLAUDE.md requires an explicit encoding on text-mode file I/O; "
             "the locale default corrupts non-ASCII content. See #13151."
         )

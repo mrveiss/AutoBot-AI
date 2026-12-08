@@ -10,7 +10,7 @@ name: Scheduled Security Scan
 
 on:
   schedule:
-    - cron: '0 2 * * *'  # daily at 2 AM UTC
+    - cron: '20 2 * * *'  # daily 02:20 UTC (staggered, #22542)
 
 permissions:
   contents: read
