@@ -441,6 +441,9 @@ def _scripted_check(monkeypatch: Any, steps: Dict[int, Any]) -> None:
     monkeypatch.setattr(gate, "check_pull", fake)
 
 
+_BAD_GATEWAY = "cannot read PR #1 (HTTP 502): {'message': 'Bad Gateway'}"
+
+
 class _PassApi(FakeApi):
     """One scripted PR read per pass (502, unknown, dirty, deadline); the run listing may hit the deadline."""
 
@@ -480,7 +483,11 @@ def test_22904_a_deferred_read_error_is_still_a_failure_when_the_deadline_then_h
     waiting, failures = gate._read_pass(None, [1, 2, 3], OWN_RUN, "", False, {}, set())
     assert (waiting, failures) == ([], 1)  # the 502 on #1 is not dropped; #2 and #3 are only unread
     assert logged.errors == ["run budget exhausted, unresolved read errors: #1"]
-    assert logged.warnings == ["run budget exhausted; not read, no new status: #2, #3"]
+    # the 502 deferral is logged once; #1 is an unresolved error (above), never also "not read"
+    assert logged.warnings == [
+        "PR #1: 502; re-reading next pass",
+        "run budget exhausted; not read, no new status: #2, #3",
+    ]
 
 
 def test_22904_across_passes_a_pr_errored_then_hit_by_the_deadline_is_one_failure(monkeypatch: Any) -> None:
@@ -496,7 +503,10 @@ def test_22904_across_passes_a_read_error_cleared_by_a_verdict_does_not_fail_a_l
     api = _PassApi({1: ["502", "dirty"], 2: ["unknown", "deadline"]})
     verdicts, failures, logged = _settle(api, [1, 2], monkeypatch)
     assert failures == 0 and logged.errors == [] and verdicts[1].state == "failure"
-    assert logged.warnings == ["run budget exhausted; not read, no new status: #2"]
+    assert logged.warnings == [
+        f"PR #1: {_BAD_GATEWAY}; re-reading next pass",
+        "run budget exhausted; not read, no new status: #2",
+    ]
 
 
 def test_22904_across_passes_a_pr_errored_then_published_before_the_deadline_is_not_a_failure(
@@ -505,7 +515,10 @@ def test_22904_across_passes_a_pr_errored_then_published_before_the_deadline_is_
     api = _PassApi({1: ["502", "dirty"]}, deadline_on_runs=(1,))  # status lands, then the run listing hits the deadline
     verdicts, failures, logged = _settle(api, [1], monkeypatch)
     assert failures == 0 and logged.errors == [] and [s[1] for s in api.statuses] == ["failure"]
-    assert logged.warnings == ["run budget exhausted after PR #1's status was published; its run cancel is incomplete"]
+    assert logged.warnings == [
+        f"PR #1: {_BAD_GATEWAY}; re-reading next pass",
+        "run budget exhausted after PR #1's status was published; its run cancel is incomplete",
+    ]
 
 
 def test_22904_a_pr_whose_status_was_published_is_not_reported_as_unread(monkeypatch: Any) -> None:

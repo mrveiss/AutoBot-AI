@@ -239,7 +239,7 @@ def _budget_miss(lost: Sequence[int], published: Set[int], errored: Set[int]) ->
     """Log a run-budget miss; returns the count of unresolved read errors, which stay failures."""
     for number in (n for n in lost if n in published):
         logger.warning("run budget exhausted after PR #%s's status was published; its run cancel is incomplete", number)
-    unread = [n for n in lost if n not in published]
+    unread = [n for n in lost if n not in published and n not in errored]  # errored: reported below
     if unread:
         logger.warning("run budget exhausted; not read, no new status: %s", ", ".join(f"#{n}" for n in unread))
     if errored:
