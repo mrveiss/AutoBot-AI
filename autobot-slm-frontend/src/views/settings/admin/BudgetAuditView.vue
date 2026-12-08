@@ -128,18 +128,18 @@ onMounted(() => {
 
     <!-- Summary -->
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
-      <div class="bg-white rounded-lg shadow p-4">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow p-4">
         <p class="text-xs uppercase text-autobot-text-tertiary">{{ $t('budgetAudit.totalPolicies') }}</p>
         <p class="text-2xl font-bold text-autobot-text-primary">{{ policies.length }}</p>
       </div>
-      <div class="bg-white rounded-lg shadow p-4">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow p-4">
         <p class="text-xs uppercase text-autobot-text-tertiary">{{ $t('budgetAudit.autoPausePolicies') }}</p>
         <p class="text-2xl font-bold text-autobot-text-primary">{{ pausingCount }}</p>
       </div>
     </div>
 
     <!-- Policies table -->
-    <div class="bg-white rounded-lg shadow overflow-x-auto">
+    <div class="bg-autobot-bg-secondary rounded-lg shadow overflow-x-auto">
       <table class="w-full text-sm">
         <thead class="bg-autobot-bg-secondary text-autobot-text-tertiary uppercase text-xs">
           <tr>

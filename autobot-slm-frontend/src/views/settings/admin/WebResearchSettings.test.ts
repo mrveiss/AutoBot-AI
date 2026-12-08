@@ -52,6 +52,7 @@ const SETTINGS = {
   store_results_in_kb: true,
   filter_adult_content: true,
   anonymize_requests: true,
+  third_party_fast_paths_enabled: false,
 }
 const STATUS = {
   status: 'success',
@@ -186,5 +187,130 @@ describe('WebResearchSettings (SLM, #19217)', () => {
     await wrapper.find('[data-test="reset-breakers"]').trigger('click')
     await flushPromises()
     expect(api.resetCircuitBreakers).toHaveBeenCalledTimes(1)
+  })
+
+  describe('third-party fast paths toggle', () => {
+    const body = (sel: string) => document.body.querySelector(sel) as HTMLElement | null
+    const putResult = (on: boolean) => ({
+  status: 'success',
+  message: 'ok',
+  settings: { ...SETTINGS, third_party_fast_paths_enabled: on },
+  timestamp: 't',
+})
+
+    it('renders off by default from the GET, with help text that names the egress', async () => {
+      const wrapper = await mountView()
+      const sw = wrapper.find('[data-test="third-party-switch"]')
+      expect(sw.exists()).toBe(true)
+      expect(sw.attributes('aria-checked')).toBe('false')
+      expect(wrapper.find('[data-test="third-party-help"]').text()).toBe(copy.thirdPartyHelp)
+      expect(copy.thirdPartyHelp).toMatch(/URLs and search queries are sent to a third-party/)
+      expect(copy.thirdPartyHelp).toMatch(/default is off/)
+      wrapper.unmount()
+    })
+
+    it('turning it on asks first, then PUTs true', async () => {
+      api.updateSettings.mockResolvedValue(putResult(true))
+      const wrapper = await mountView()
+      await wrapper.find('[data-test="third-party-switch"]').trigger('click')
+      await flushPromises()
+      expect(api.updateSettings).not.toHaveBeenCalled()
+      expect(body('[data-test="third-party-confirm"]')).not.toBeNull()
+      body('[data-test="third-party-confirm"]')!.click()
+      await flushPromises()
+      expect(api.updateSettings).toHaveBeenCalledTimes(1)
+      expect(api.updateSettings).toHaveBeenCalledWith({ third_party_fast_paths_enabled: true })
+      expect(wrapper.find('[data-test="third-party-switch"]').attributes('aria-checked')).toBe('true')
+      wrapper.unmount()
+    })
+
+    it('declining sends nothing', async () => {
+      const wrapper = await mountView()
+      await wrapper.find('[data-test="third-party-switch"]').trigger('click')
+      await flushPromises()
+      body('[data-test="third-party-cancel"]')!.click()
+      await flushPromises()
+      expect(api.updateSettings).not.toHaveBeenCalled()
+      expect(wrapper.find('[data-test="third-party-switch"]').attributes('aria-checked')).toBe('false')
+      wrapper.unmount()
+    })
+
+    it('turning it off PUTs false without a confirmation', async () => {
+      api.getSettings.mockResolvedValue({ ...SETTINGS, third_party_fast_paths_enabled: true })
+      api.updateSettings.mockResolvedValue(putResult(false))
+      const wrapper = await mountView()
+      await wrapper.find('[data-test="third-party-switch"]').trigger('click')
+      await flushPromises()
+      expect(body('[data-test="third-party-confirm"]')).toBeNull()
+      expect(api.updateSettings).toHaveBeenCalledTimes(1)
+      expect(api.updateSettings).toHaveBeenCalledWith({ third_party_fast_paths_enabled: false })
+      wrapper.unmount()
+    })
+
+    it('keeps unsaved edits and PUTs only the toggle', async () => {
+      api.updateSettings.mockResolvedValue(putResult(true))
+      const wrapper = await mountView()
+      await wrapper.find('#wr-max_results').setValue('9')
+      await wrapper.find('[data-test="third-party-switch"]').trigger('click')
+      await flushPromises()
+      body('[data-test="third-party-confirm"]')!.click()
+      await flushPromises()
+      expect(api.updateSettings).toHaveBeenCalledTimes(1)
+      expect(api.updateSettings).toHaveBeenCalledWith({ third_party_fast_paths_enabled: true })
+      expect((wrapper.find('#wr-max_results').element as HTMLInputElement).value).toBe('9')
+      expect(wrapper.find('[data-test="third-party-switch"]').attributes('aria-checked')).toBe('true')
+      wrapper.unmount()
+    })
+
+    it('a save response that predates a toggle does not revert the gate', async () => {
+      let resolveSave: (v: unknown) => void = () => {}
+      api.updateSettings.mockImplementation((body: Record<string, unknown>) =>
+        'third_party_fast_paths_enabled' in body
+          ? Promise.resolve(putResult(true))
+          : new Promise((resolve) => { resolveSave = resolve }),
+      )
+      const wrapper = await mountView()
+      await wrapper.find('#wr-max_results').setValue('9')
+      await wrapper.find('[data-test="save"]').trigger('submit')
+      await wrapper.find('[data-test="third-party-switch"]').trigger('click')
+      await flushPromises()
+      body('[data-test="third-party-confirm"]')!.click()
+      await flushPromises()
+      expect(wrapper.find('[data-test="third-party-switch"]').attributes('aria-checked')).toBe('true')
+      const stale = { ...SETTINGS, max_results: 9, third_party_fast_paths_enabled: false }
+      resolveSave({ ...putResult(false), settings: stale })
+      await flushPromises()
+      expect(wrapper.find('[data-test="third-party-switch"]').attributes('aria-checked')).toBe('true')
+      expect((wrapper.find('#wr-max_results').element as HTMLInputElement).value).toBe('9')
+      wrapper.unmount()
+    })
+
+    it('a save with no concurrent toggle takes the gate the server echoes', async () => {
+      const echoed = { ...SETTINGS, max_results: 9, third_party_fast_paths_enabled: true }
+      api.updateSettings.mockResolvedValue({ ...putResult(true), settings: echoed })
+      const wrapper = await mountView()
+      await wrapper.find('#wr-max_results').setValue('9')
+      await wrapper.find('[data-test="save"]').trigger('submit')
+      await flushPromises()
+      expect(wrapper.find('[data-test="third-party-switch"]').attributes('aria-checked')).toBe('true')
+      wrapper.unmount()
+    })
+
+    it('a toggle echo carrying another admin\'s value updates untouched fields and keeps unsaved edits', async () => {
+      const echoed = { ...SETTINGS, max_results: 9, timeout_seconds: 45, third_party_fast_paths_enabled: true }
+      api.updateSettings.mockResolvedValue({ ...putResult(true), settings: echoed })
+      const wrapper = await mountView()
+      await wrapper.find('#wr-timeout_seconds').setValue('60')
+      await wrapper.find('[data-test="third-party-switch"]').trigger('click')
+      await flushPromises()
+      body('[data-test="third-party-confirm"]')!.click()
+      await flushPromises()
+      expect((wrapper.find('#wr-max_results').element as HTMLInputElement).value).toBe('9')
+      expect((wrapper.find('#wr-timeout_seconds').element as HTMLInputElement).value).toBe('60')
+      await wrapper.find('[data-test="save"]').trigger('submit')
+      await flushPromises()
+      expect(api.updateSettings).toHaveBeenLastCalledWith({ timeout_seconds: 60 })
+      wrapper.unmount()
+    })
   })
 })

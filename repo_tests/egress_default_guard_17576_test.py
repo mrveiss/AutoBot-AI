@@ -42,14 +42,12 @@ UNPARSED = "(UNPARSED)"
 BASELINE_FILE = Path(__file__).with_name("egress_unguarded_baseline_17576.json")
 
 #: Implementations of the guard itself -- they construct and drive the session on purpose.
-#: The sticky-comment composite action (#12984) is exempt too: it runs on a bare runner with the standard
-#: library only (so it cannot import the guard, and ``urlopen`` can never be marked guarded), and it talks
-#: only to the runner's own GitHub API root with the job token -- never a user-, LLM- or document-supplied URL.
+#: The sticky-comment composite action is no longer exempt (#22800): it makes no outbound call of its own, its
+#: GitHub calls go through ``pipeline-scripts/github_api.py``, which the baseline below already counts.
 EXEMPT = frozenset(
     {
         "autobot_shared/http_client_manager.py",
         "autobot_shared/security/ssrf_guard.py",
-        ".github/actions/upsert-pr-comment/upsert_pr_comment.py",
     }
 )
 _SKIP_DIRS = frozenset({"tests", "test", "fixtures", "node_modules", "__pycache__"})
@@ -374,7 +372,10 @@ def test_known_live_misses_are_now_found() -> None:
     found = scan_paths(repo_root(), ["autobot-backend/api/provider_auth.py", "autobot-backend/content_reach/_http.py"])
     # By kind, not line number: a line pin breaks on every unrelated edit to the file (#17576).
     assert [s.kind for s in found["autobot-backend/api/provider_auth.py"]] == ["session"]
-    assert 68 in {s.lineno for s in found["autobot-backend/content_reach/_http.py"]}
+    # The pinned client's call is located by its text, so an import added above it moves nothing here.
+    http_src = (repo_root() / "autobot-backend/content_reach/_http.py").read_text(encoding="utf-8").splitlines()
+    pinned_line = next(i for i, line in enumerate(http_src, 1) if "await c.get(pinned_url" in line)
+    assert pinned_line in {s.lineno for s in found["autobot-backend/content_reach/_http.py"]}
 
 
 def test_declared_registry_is_part_of_the_census() -> None:

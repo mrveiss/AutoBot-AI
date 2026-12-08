@@ -135,7 +135,6 @@ BASELINE: dict[str, int] = {
     "repo_tests/one_internal_api_key_reader_17856_test.py": 1,
     "repo_tests/one_knowledge_base_store_18122_test.py": 2,
     "repo_tests/one_permission_gate_18263_test.py": 1,
-    "repo_tests/one_rbac_middleware_18088_test.py": 1,
     "repo_tests/one_semantic_chunker_14485_test.py": 1,
     "repo_tests/one_serving_predicate_18820_test.py": 2,
     "repo_tests/one_session_ownership_validator_14016_test.py": 1,
