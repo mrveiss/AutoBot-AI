@@ -233,7 +233,7 @@ onMounted(async () => {
 
     <BaseAlert v-if="success" variant="success" :message="success" />
 
-    <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6">
+    <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
       <h2 class="text-xl font-semibold text-autobot-text-primary mb-4">
         {{ $t('settings.securitySettings.twoFactorAuthentication') }}
       </h2>
@@ -280,7 +280,7 @@ onMounted(async () => {
       </div>
     </div>
 
-    <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6">
+    <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
       <div class="flex items-center justify-between mb-4">
         <h2 class="text-xl font-semibold text-autobot-text-primary">{{ $t('settings.securitySettings.aPIKeys') }}</h2>
         <button
@@ -344,7 +344,7 @@ onMounted(async () => {
               </th>
             </tr>
           </thead>
-          <tbody class="bg-white divide-y divide-autobot-border">
+          <tbody class="bg-autobot-bg-secondary divide-y divide-autobot-border">
             <tr v-for="key in apiKeys" :key="key.id">
               <td class="px-4 py-3 whitespace-nowrap">
                 <div>

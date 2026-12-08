@@ -62,7 +62,12 @@ from typing import Sequence
 #: themselves scanned, so 505 of their entries were 10x the findings for 0x the
 #: coverage. Lowered in the change that removes the entries, as this file's own
 #: rule requires.
-FLOOR = 1_369
+#:
+#: 960 measured 2026-12-06 against 978 committed, an 18 margin. DOWN from 1,369 because
+#: #22746 pruned the values identical to English from the ten non-English main-app locale
+#: files, and the 409 `Secret Keyword` findings that sat on those copies left the baseline
+#: with them. Lowered in the change that removes the entries, as this file's own rule requires.
+FLOOR = 960
 
 
 def count_findings(baseline: object) -> int:
