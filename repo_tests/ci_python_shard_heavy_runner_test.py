@@ -34,7 +34,7 @@ def _gate() -> str:
 def test_shard_runs_on_heavy_runner_only_through_the_gate_output() -> None:
     runs_on = _jobs()["python-shard"]["runs-on"]
     assert "needs.changes.outputs.heavy_runner == 'true'" in runs_on
-    assert "matrix.shard <= fromJSON(needs.changes.outputs.heavy_shards)" in runs_on
+    assert "matrix.shard <= fromJSON(needs.changes.outputs.heavy_slots)" in runs_on
     assert 'fromJSON(\'["self-hosted","autobot-heavy"]\')' in runs_on
     assert runs_on.rstrip("} ").endswith("|| 'ubuntu-latest'")
 
@@ -57,7 +57,7 @@ def test_every_self_hosted_job_selects_it_through_the_same_gate(name: str) -> No
         assert "needs.changes.outputs.heavy_runner == 'true'" in runs_on
     else:
         # these follow the pool whenever it takes any shard: heavy_runner and a non-zero share
-        assert "heavy_runner == 'true' && needs.changes.outputs.heavy_shards != '0'" in runs_on
+        assert "heavy_runner == 'true' && needs.changes.outputs.heavy_slots != '0'" in runs_on
     assert "changes" in _jobs()[name]["needs"]
 
 
@@ -190,8 +190,7 @@ def test_redis_service_port_is_ephemeral_on_self_hosted_and_6379_on_hosted() -> 
     job = _jobs()["python-shard"]
     (port,) = job["services"]["redis"]["ports"]
     gate = (
-        "needs.changes.outputs.heavy_runner == 'true' "
-        "&& matrix.shard <= fromJSON(needs.changes.outputs.heavy_shards)"
+        "needs.changes.outputs.heavy_runner == 'true' " "&& matrix.shard <= fromJSON(needs.changes.outputs.heavy_slots)"
     )
     assert f"{gate} && '6379' || '6379:6379'" in port
     # the port mapping and the runner label key on the same per-shard condition, so they can never disagree
@@ -208,19 +207,19 @@ def test_suite_reads_the_mapped_port_from_the_ssot_env_override() -> None:
     assert names.index(step["name"]) < names.index("./.github/actions/setup-python-suite")
 
 
-def _share(var: str) -> int:
-    """Mirror the `heavy` step in `changes`: a plain integer of up to three digits, else 2."""
+def test_slots_step_is_zero_when_off_and_reads_the_pool_script_when_on() -> None:
     step = next(s for s in _jobs()["changes"]["steps"] if s.get("id") == "heavy")
-    assert "[0-9]{1,3}" in step["run"] and "shards=2" in step["run"]
-    return int(var, 10) if re.fullmatch(r"[0-9]{1,3}", var) else 2
+    assert "pipeline-scripts/ci_heavy_slots.py" in step["run"]
+    assert 'echo "slots=0"' in step["run"] and step["env"]["HEAVY_RUNNER"] == "${{ vars.HEAVY_RUNNER }}"
+    assert _jobs()["changes"]["outputs"]["heavy_slots"] == "${{ steps.heavy.outputs.slots }}"
 
 
-def _lands_on_pool(heavy: str, shard: int, var: str, key: str) -> bool:
+def _lands_on_pool(heavy: str, shard: int, slots: int, key: str) -> bool:
     job = _jobs()["python-shard"]
     expr = job["runs-on"] if key == "runs-on" else job["services"]["redis"]["ports"][0]
     cut = " && fromJSON('[" if key == "runs-on" else " && '6379'"
     cond = expr.strip()[3:-2].split(cut)[0]
-    cond = cond.replace("fromJSON(needs.changes.outputs.heavy_shards)", str(_share(var)))
+    cond = cond.replace("fromJSON(needs.changes.outputs.heavy_slots)", str(slots))
     cond = cond.replace("needs.changes.outputs.heavy_runner", repr(heavy)).replace("matrix.shard", str(shard))
     return bool(eval(cond.replace("&&", "and"), {"__builtins__": {}}))  # noqa: S307 - repo-owned expression
 
@@ -228,7 +227,6 @@ def _lands_on_pool(heavy: str, shard: int, var: str, key: str) -> bool:
 @pytest.mark.parametrize("key", ["runs-on", "ports"])
 @pytest.mark.parametrize("heavy", ["true", "false"])
 @pytest.mark.parametrize("shard", [1, 2, 3, 8])
-@pytest.mark.parametrize(("var", "share"), [("", 2), ("0", 0), ("2", 2), ("9", 9), ("abc", 2), ("-1", 2), ("1e9", 2)])
-def test_pool_share_truth_table(heavy: str, shard: int, var: str, share: int, key: str) -> None:
-    expected = heavy == "true" and shard <= share
-    assert _lands_on_pool(heavy, shard, var, key) is expected
+@pytest.mark.parametrize("slots", [0, 1, 2])
+def test_pool_slots_truth_table(heavy: str, shard: int, slots: int, key: str) -> None:
+    assert _lands_on_pool(heavy, shard, slots, key) is (heavy == "true" and shard <= slots)

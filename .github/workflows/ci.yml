@@ -134,9 +134,9 @@ jobs:
       # (the default) keeps every shard on `ubuntu-latest`, so an offline runner cannot queue a run forever.
       # `is-pr != 'true'` below admits an EMPTY output only because `pr-context` has no `if:` and fails the job on
       # any error (a skipped or failed lookup can never reach here as empty); repo_tests pins that.
-      # heavy_shards (#22912): how many of the python-shard matrix indexes (1..N) take the pool; the rest stay hosted
-      # and run in parallel with it. Repository variable HEAVY_RUNNER_SHARDS: unset or invalid is 2, 0 disables.
-      heavy_shards: ${{ steps.heavy.outputs.shards }}
+      # heavy_slots (#22912): how many python-shard matrix indexes (1..N) the pool can take right now:
+      # HEAVY_RUNNER_CAPACITY (default 2) minus its queued and running jobs; 0 when unreadable or switched off.
+      heavy_slots: ${{ steps.heavy.outputs.slots }}
       heavy_runner: ${{ vars.HEAVY_RUNNER == 'on' && (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && (steps.pr.outputs.is-pr != 'true' || steps.pr.outputs.same-repo == 'true') }}
       # JSON list of the path-filtered advisory workflows whose paths changed; `fan-out` dispatches them.
       satellites: ${{ steps.sat.outputs.satellites }}
@@ -215,14 +215,18 @@ jobs:
           head-sha: ${{ inputs.head_sha }}
           base-sha: ${{ inputs.base_sha }}
 
-      # #22912: the pool's share of the shards. Anything but a plain non-negative integer is the default of 2.
+      # #22912: the pool's free slots, read live. Off, or any API error, is 0 (hosted); never "all on the pool".
       - id: heavy
         env:
-          HEAVY_RUNNER_SHARDS: ${{ vars.HEAVY_RUNNER_SHARDS }}
+          HEAVY_RUNNER: ${{ vars.HEAVY_RUNNER }}
+          HEAVY_RUNNER_CAPACITY: ${{ vars.HEAVY_RUNNER_CAPACITY }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
-          shards=2
-          if [[ "${HEAVY_RUNNER_SHARDS}" =~ ^[0-9]{1,3}$ ]]; then shards=$((10#${HEAVY_RUNNER_SHARDS})); fi
-          echo "shards=${shards}" >> "$GITHUB_OUTPUT"
+          if [ "${HEAVY_RUNNER}" = "on" ]; then
+            python3 pipeline-scripts/ci_heavy_slots.py >> "$GITHUB_OUTPUT" || echo "slots=0" >> "$GITHUB_OUTPUT"
+          else
+            echo "slots=0" >> "$GITHUB_OUTPUT"
+          fi
 
       # #22910: preflight verifies nothing, so it is only ever for a pull request head branch. A stack tip, main,
       # release or a tag must never be dispatched as preflight: refuse it here, which fails every gate closed.
@@ -480,7 +484,7 @@ jobs:
     name: short-check
     needs: changes
     # #22912: the self-hosted host on a trusted run (the same gate output as the shards); it uses no secret.
-    runs-on: ${{ needs.changes.outputs.heavy_runner == 'true' && needs.changes.outputs.heavy_shards != '0' && fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
+    runs-on: ${{ needs.changes.outputs.heavy_runner == 'true' && needs.changes.outputs.heavy_slots != '0' && fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
     - uses: actions/checkout@v7
@@ -534,7 +538,7 @@ jobs:
     # #22912: on a trusted run it follows the shards onto the self-hosted host (same gate output), where it builds
     # the host venv cache once before they start. The apt archive steps are pointless there (the host carries the
     # tools) and are skipped; the setup action itself skips apt and the actions/cache round-trip on that host.
-    runs-on: ${{ needs.changes.outputs.heavy_runner == 'true' && needs.changes.outputs.heavy_shards != '0' && fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
+    runs-on: ${{ needs.changes.outputs.heavy_runner == 'true' && needs.changes.outputs.heavy_slots != '0' && fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
     - uses: actions/checkout@v7
@@ -629,7 +633,7 @@ jobs:
       ${{ needs.changes.outputs.run_python_suite == 'true' && needs.changes.outputs.ready == 'true'
       && needs.changes.outputs.frontend_only != 'true' && needs.changes.outputs.preflight != 'true' }}
     # #22910: the self-hosted `autobot-heavy` runners for a trusted run (see `changes.outputs.heavy_runner`), else GitHub-hosted.
-    runs-on: ${{ needs.changes.outputs.heavy_runner == 'true' && matrix.shard <= fromJSON(needs.changes.outputs.heavy_shards) && fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
+    runs-on: ${{ needs.changes.outputs.heavy_runner == 'true' && matrix.shard <= fromJSON(needs.changes.outputs.heavy_slots) && fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     # #16320: first in, first out across PRs.
     #
     # Every push used to start all of its shards at once, and GitHub interleaved
@@ -726,7 +730,7 @@ jobs:
           # #22910: several runners share one self-hosted host, so a fixed host port would collide between
           # concurrent shards. A bare container port gets an ephemeral host port, read back by the step
           # "Point the suite at the service container's Redis port". GitHub-hosted keeps 6379:6379.
-          - ${{ needs.changes.outputs.heavy_runner == 'true' && matrix.shard <= fromJSON(needs.changes.outputs.heavy_shards) && '6379' || '6379:6379' }}
+          - ${{ needs.changes.outputs.heavy_runner == 'true' && matrix.shard <= fromJSON(needs.changes.outputs.heavy_slots) && '6379' || '6379:6379' }}
         options: >-
           --health-cmd "redis-cli ping"
           --health-interval 5s
