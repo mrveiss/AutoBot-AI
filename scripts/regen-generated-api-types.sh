@@ -30,6 +30,30 @@ PY="$(resolve_repo_python --require fastapi)" || {
     exit 1
 }
 
+# The schema's text depends on these packages' exact versions (a stale fastapi drops `Format: binary` from
+# upload fields), so an interpreter that does not carry the constraints/shared.txt pins would write a file
+# CI rejects. Refuse instead; scripts/setup-ci-parity-env.sh builds a matching venv.
+"$PY" -I - constraints/shared.txt fastapi pydantic pydantic-core starlette <<'EOF' || exit 1
+import re
+import sys
+from importlib.metadata import PackageNotFoundError, version
+
+with open(sys.argv[1], encoding="utf-8") as constraints:
+    pins = dict(re.findall(r"(?m)^([A-Za-z0-9_.-]+)==([^\s#]+)", constraints.read()))
+stale = []
+for name in sys.argv[2:]:
+    try:
+        installed = version(name)
+    except PackageNotFoundError:
+        installed = "not installed"
+    if installed != pins.get(name):
+        stale.append(f"{name} {installed} (constraints/shared.txt pins {pins.get(name)})")
+if stale:
+    print(f"regen-api-types: {sys.executable} does not match the pins: " + "; ".join(stale), file=sys.stderr)
+    print("regen-api-types: run scripts/setup-ci-parity-env.sh, then commit with the venv it builds activated", file=sys.stderr)
+    sys.exit(1)
+EOF
+
 SCRATCH="$(mktemp -d)"
 trap 'rm -r -- "$SCRATCH"' EXIT
 
