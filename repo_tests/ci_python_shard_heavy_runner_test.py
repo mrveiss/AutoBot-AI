@@ -34,6 +34,7 @@ def _gate() -> str:
 def test_shard_runs_on_heavy_runner_only_through_the_gate_output() -> None:
     runs_on = _jobs()["python-shard"]["runs-on"]
     assert "needs.changes.outputs.heavy_runner == 'true'" in runs_on
+    assert "matrix.shard <= fromJSON(needs.changes.outputs.heavy_shards)" in runs_on
     assert 'fromJSON(\'["self-hosted","autobot-heavy"]\')' in runs_on
     assert runs_on.rstrip("} ").endswith("|| 'ubuntu-latest'")
 
@@ -51,7 +52,12 @@ def test_only_the_gated_jobs_select_self_hosted() -> None:
 
 @pytest.mark.parametrize("name", sorted(_HEAVY_JOBS))
 def test_every_self_hosted_job_selects_it_through_the_same_gate(name: str) -> None:
-    assert _jobs()[name]["runs-on"] == _jobs()["python-shard"]["runs-on"]
+    runs_on = _jobs()[name]["runs-on"]
+    if name == "python-shard":
+        assert "needs.changes.outputs.heavy_runner == 'true'" in runs_on
+    else:
+        # these follow the pool whenever it takes any shard: heavy_runner and a non-zero share
+        assert "heavy_runner == 'true' && needs.changes.outputs.heavy_shards != '0'" in runs_on
     assert "changes" in _jobs()[name]["needs"]
 
 
@@ -183,7 +189,13 @@ def test_workflow_has_no_fork_code_trigger() -> None:
 def test_redis_service_port_is_ephemeral_on_self_hosted_and_6379_on_hosted() -> None:
     job = _jobs()["python-shard"]
     (port,) = job["services"]["redis"]["ports"]
-    assert "needs.changes.outputs.heavy_runner == 'true' && '6379' || '6379:6379'" in port
+    gate = (
+        "needs.changes.outputs.heavy_runner == 'true' "
+        "&& matrix.shard <= fromJSON(needs.changes.outputs.heavy_shards)"
+    )
+    assert f"{gate} && '6379' || '6379:6379'" in port
+    # the port mapping and the runner label key on the same per-shard condition, so they can never disagree
+    assert gate in _jobs()["python-shard"]["runs-on"]
 
 
 def test_suite_reads_the_mapped_port_from_the_ssot_env_override() -> None:
@@ -194,3 +206,29 @@ def test_suite_reads_the_mapped_port_from_the_ssot_env_override() -> None:
     assert 'AUTOBOT_REDIS_PORT=${REDIS_HOST_PORT}" >> "$GITHUB_ENV"' in step["run"]
     names = [s.get("name") or s.get("uses") for s in steps]
     assert names.index(step["name"]) < names.index("./.github/actions/setup-python-suite")
+
+
+def _share(var: str) -> int:
+    """Mirror the `heavy` step in `changes`: a plain integer of up to three digits, else 2."""
+    step = next(s for s in _jobs()["changes"]["steps"] if s.get("id") == "heavy")
+    assert "[0-9]{1,3}" in step["run"] and "shards=2" in step["run"]
+    return int(var, 10) if re.fullmatch(r"[0-9]{1,3}", var) else 2
+
+
+def _lands_on_pool(heavy: str, shard: int, var: str, key: str) -> bool:
+    job = _jobs()["python-shard"]
+    expr = job["runs-on"] if key == "runs-on" else job["services"]["redis"]["ports"][0]
+    cut = " && fromJSON('[" if key == "runs-on" else " && '6379'"
+    cond = expr.strip()[3:-2].split(cut)[0]
+    cond = cond.replace("fromJSON(needs.changes.outputs.heavy_shards)", str(_share(var)))
+    cond = cond.replace("needs.changes.outputs.heavy_runner", repr(heavy)).replace("matrix.shard", str(shard))
+    return bool(eval(cond.replace("&&", "and"), {"__builtins__": {}}))  # noqa: S307 - repo-owned expression
+
+
+@pytest.mark.parametrize("key", ["runs-on", "ports"])
+@pytest.mark.parametrize("heavy", ["true", "false"])
+@pytest.mark.parametrize("shard", [1, 2, 3, 8])
+@pytest.mark.parametrize(("var", "share"), [("", 2), ("0", 0), ("2", 2), ("9", 9), ("abc", 2), ("-1", 2), ("1e9", 2)])
+def test_pool_share_truth_table(heavy: str, shard: int, var: str, share: int, key: str) -> None:
+    expected = heavy == "true" and shard <= share
+    assert _lands_on_pool(heavy, shard, var, key) is expected
