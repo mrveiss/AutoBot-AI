@@ -443,6 +443,9 @@ python:
   - '.github/workflows/dependabot-close-stale.yml'
   # #22892: `context7_lock_refresh_workflow_test.py` reads the manual lock-refresh workflow by concrete literal.
   - '.github/workflows/context7-lock-refresh.yml'
+  # #22907: the same test reads context7's package.json (`packageManager`) and checks scripts/install-bun.sh exists.
+  - 'autobot-infrastructure/shared/mcp/tools/context7/package.json'
+  - 'autobot-infrastructure/shared/mcp/tools/context7/scripts/install-bun.sh'
   # #18500: the autofix steps moved into a composite action with a dispatch-only
   # caller; the guards above (and autofix_types_dispatch_18500_test.py) read both.
   - '.github/actions/generated-types-autofix/action.yml'
