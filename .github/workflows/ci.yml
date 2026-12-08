@@ -215,26 +215,6 @@ jobs:
           head-sha: ${{ inputs.head_sha }}
           base-sha: ${{ inputs.base_sha }}
 
-      # #22912: the pool's free slots, read live. Off, or any API error, is 0 (hosted); never "all on the pool".
-      - id: heavy
-        env:
-          HEAVY_RUNNER: ${{ vars.HEAVY_RUNNER }}
-          HEAVY_RUNNER_CAPACITY: ${{ vars.HEAVY_RUNNER_CAPACITY }}
-          GITHUB_TOKEN: ${{ github.token }}
-          # The same trust gate as `heavy_runner` above: an untrusted run reads no pool state at all.
-          TRUSTED: >-
-            ${{ (github.event_name == 'merge_group' ||
-            github.event_name == 'workflow_dispatch' ||
-            (github.event_name == 'push' && github.ref == 'refs/heads/main')) &&
-            (steps.pr.outputs.is-pr != 'true' ||
-            steps.pr.outputs.same-repo == 'true') }}
-        run: |
-          if [ "${HEAVY_RUNNER}" = "on" ] && [ "${TRUSTED}" = "true" ]; then
-            python3 pipeline-scripts/ci_heavy_slots.py >> "$GITHUB_OUTPUT" || echo "slots=0" >> "$GITHUB_OUTPUT"
-          else
-            echo "slots=0" >> "$GITHUB_OUTPUT"
-          fi
-
       # #22910: preflight verifies nothing, so it is only ever for a pull request head branch. A stack tip, main,
       # release or a tag must never be dispatched as preflight: refuse it here, which fails every gate closed.
       - name: Refuse a preflight run on a ref that is not a pull request head branch
@@ -428,6 +408,27 @@ jobs:
         with:
           python-version-file: '.python-version'
 
+      # Placed after the interpreter step so every repo Python run follows the floor (#20903, #22924).
+      # #22912: the pool's free slots, read live. Off, or any API error, is 0 (hosted); never "all on the pool".
+      - id: heavy
+        env:
+          HEAVY_RUNNER: ${{ vars.HEAVY_RUNNER }}
+          HEAVY_RUNNER_CAPACITY: ${{ vars.HEAVY_RUNNER_CAPACITY }}
+          GITHUB_TOKEN: ${{ github.token }}
+          # The same trust gate as `heavy_runner` above: an untrusted run reads no pool state at all.
+          TRUSTED: >-
+            ${{ (github.event_name == 'merge_group' ||
+            github.event_name == 'workflow_dispatch' ||
+            (github.event_name == 'push' && github.ref == 'refs/heads/main')) &&
+            (steps.pr.outputs.is-pr != 'true' ||
+            steps.pr.outputs.same-repo == 'true') }}
+        run: |
+          if [ "${HEAVY_RUNNER}" = "on" ] && [ "${TRUSTED}" = "true" ]; then
+            python3 pipeline-scripts/ci_heavy_slots.py >> "$GITHUB_OUTPUT" || echo "slots=0" >> "$GITHUB_OUTPUT"
+          else
+            echo "slots=0" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Report the guard subjects a scoped run would skip
         id: guard_subjects
         continue-on-error: true
@@ -570,14 +571,26 @@ jobs:
       id: image
       if: runner.environment != 'self-hosted'
       shell: bash
-      run: echo "image=${ImageOS}-${ImageVersion}" >> "$GITHUB_OUTPUT"
+      run: |
+        echo "image=${ImageOS}-${ImageVersion}" >> "$GITHUB_OUTPUT"
+        # #22924: the package list is the `apt-get install` lines of the suite's install step (names and flags). Only a
+        # change to those lines mints a new archive key; any other edit to the action leaves the entry as it is.
+        suite=.github/actions/setup-python-suite/action.yml
+        pkgs=$(grep -ohE 'apt-get install -y[^\\]*' "$suite" | LC_ALL=C sort | sha256sum | cut -c1-16)
+        test -n "$pkgs"
+        echo "key=ci-apt-archives-${RUNNER_OS}-${ImageOS}-${ImageVersion}-${pkgs}" >> "$GITHUB_OUTPUT"
 
+    # #22924: the key is the image plus a hash of the suite's `apt-get install` lines (the package list), so a
+    # second run with the same image and package set is an EXACT hit: nothing is saved (the
+    # save below is skipped on a hit) and the install downloads zero .debs. The old per-run key re-uploaded
+    # the archive every run. A miss still restores the newest archive of this image, then any image.
     - name: "Restore the apt archive cache (#18102)"
+      id: apt-restore
       if: runner.environment != 'self-hosted'
       uses: actions/cache/restore@v6
       with:
         path: ${{ runner.temp }}/apt-archive-cache
-        key: ci-apt-archives-${{ runner.os }}-${{ steps.image.outputs.image }}-${{ github.run_id }}-${{ github.run_attempt }}
+        key: ${{ steps.image.outputs.key }}
         restore-keys: |
           ci-apt-archives-${{ runner.os }}-${{ steps.image.outputs.image }}-
           ci-apt-archives-${{ runner.os }}-
@@ -597,9 +610,11 @@ jobs:
         fi
 
     - uses: ./.github/actions/setup-python-suite
+      with:
+        trusted: ${{ needs.changes.outputs.heavy_runner }}
 
-    - name: "Stage the apt archive for the cache, complete or partial (#18102)"
-      if: always() && runner.environment != 'self-hosted'
+    - name: "Stage the apt archive for the cache (#18102)"
+      if: success() && runner.environment != 'self-hosted' && steps.apt-restore.outputs.cache-hit != 'true'
       shell: bash
       run: |
         set -euo pipefail
@@ -610,12 +625,14 @@ jobs:
         sudo chown -R "$(id -u):$(id -g)" "$dst"
         echo "staged $(find "$dst" -maxdepth 1 -name '*.deb' | wc -l) .deb(s), $(du -sb "$dst" | cut -f1) bytes"
 
+    # Saved only on success and only on a miss: the key is content-addressed, so a partial archive saved under
+    # it would be an exact hit forever after (#22924).
     - name: "Save the apt archive cache (#18102)"
-      if: always() && runner.environment != 'self-hosted'
+      if: success() && runner.environment != 'self-hosted' && steps.apt-restore.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6
       with:
         path: ${{ runner.temp }}/apt-archive-cache
-        key: ci-apt-archives-${{ runner.os }}-${{ steps.image.outputs.image }}-${{ github.run_id }}-${{ github.run_attempt }}
+        key: ${{ steps.image.outputs.key }}
 
     - name: "Collect the downloaded .debs for the shards (#18102)"
       if: runner.environment != 'self-hosted'
@@ -812,6 +829,8 @@ jobs:
         test -n "$REDIS_HOST_PORT" || { echo "::error::no host port was mapped for the redis service"; exit 1; }
         echo "AUTOBOT_REDIS_PORT=${REDIS_HOST_PORT}" >> "$GITHUB_ENV"
     - uses: ./.github/actions/setup-python-suite
+      with:
+        trusted: ${{ needs.changes.outputs.heavy_runner }}
       # #16394: named so the SLM venv's own path (the `slm-venv` output) is
       # reachable from later steps in this job -- the composite action
       # deliberately does not activate it onto $GITHUB_PATH, unlike the
@@ -896,15 +915,27 @@ jobs:
         test -n "$V"
         echo "version=$V" >> "$GITHUB_OUTPUT"
 
+    # #22924: a self-hosted runner keeps the binary in a per-version host directory on PATH (no download after the
+    # first job there); the Actions cache runs only on GitHub-hosted runners.
+    - name: Host promtool directory (self-hosted)
+      id: promtool-host
+      if: runner.environment == 'self-hosted'
+      env:
+        PROM_VERSION: ${{ steps.promver.outputs.version }}
+      run: bash "$GITHUB_WORKSPACE/scripts/ci/host_venv_cache.sh" tool-dir promtool "$PROM_VERSION"
+
     - name: Cache promtool
       id: promtool-cache
+      if: runner.environment != 'self-hosted'
       uses: actions/cache@v6
       with:
         path: /usr/local/bin/promtool
         key: promtool-${{ runner.os }}-${{ steps.promver.outputs.version }}
 
     - name: Install promtool (Prometheus rule validation, #13927)
-      if: steps.promtool-cache.outputs.cache-hit != 'true'
+      if: steps.promtool-cache.outputs.cache-hit != 'true' && steps.promtool-host.outputs.hit != 'true'
+      env:
+        PROMTOOL_HOST_DIR: ${{ steps.promtool-host.outputs.dir }}
       run: |
         set -euo pipefail
         PROM_VERSION="${{ steps.promver.outputs.version }}"
@@ -917,7 +948,12 @@ jobs:
           -o "/tmp/${TARBALL}.tar.gz" \
           "https://github.com/prometheus/prometheus/releases/download/v${PROM_VERSION}/${TARBALL}.tar.gz"  # noqa: pinned upstream release URL (#14053); the version is PROM_VERSION above
         tar xzf "/tmp/${TARBALL}.tar.gz" -C /tmp
-        sudo install -m 0755 "/tmp/${TARBALL}/promtool" /usr/local/bin/promtool
+        if [ -n "$PROMTOOL_HOST_DIR" ]; then
+          install -m 0755 "/tmp/${TARBALL}/promtool" "$PROMTOOL_HOST_DIR/promtool.$$"
+          mv -f "$PROMTOOL_HOST_DIR/promtool.$$" "$PROMTOOL_HOST_DIR/promtool"
+        else
+          sudo install -m 0755 "/tmp/${TARBALL}/promtool" /usr/local/bin/promtool
+        fi
 
     - name: Require promtool in the rule tests (#13927)
       # Explicit, rather than keying on the generic CI var: repo_tests also runs
@@ -1772,17 +1808,10 @@ jobs:
     # #13162: the step was named "Set up Python 3.12" while pinning 3.14. The
     # name carries no version at all rather than a second copy to drift.
     # #13842: `python-version-file` reads the SSOT instead of restating it.
-    - name: Set up Python
-      uses: actions/setup-python@v7
+    - name: Set up the Python suite environment (cached virtualenv, #22924)
+      uses: ./.github/actions/setup-python-suite
       with:
-        python-version-file: '.python-version'
-        cache: 'pip'
-        cache-dependency-path: |
-          requirements*.txt
-          autobot-backend/requirements*.txt
-
-    - name: Install CI requirements
-      uses: ./.github/actions/install-ci-requirements
+        system-packages: 'false'
 
     - name: Create necessary directories and config files
       run: |

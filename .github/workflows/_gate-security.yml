@@ -89,19 +89,14 @@ jobs:
     - name: Checkout code
       uses: actions/checkout@v7
 
-    - name: Set up Python 3.12
-      uses: actions/setup-python@v7
+    # #22924: a content-keyed venv of requirements-ci.txt ONLY (constraints/shared.txt applied, no test packages),
+    # under its own key prefix, so the audited set stays exactly the project's own and is never downloaded twice.
+    - name: Set up the audited environment (cached virtualenv, #22924)
+      uses: ./.github/actions/setup-python-suite
       with:
-        python-version-file: '.python-version'
-        cache: 'pip'
-        cache-dependency-path: |
-          requirements*.txt
-          autobot-backend/requirements*.txt
-
-    - name: Install CI requirements
-      uses: ./.github/actions/install-ci-requirements
-      with:
-        constraints: constraints/shared.txt
+        test-packages: 'false'
+        system-packages: 'false'
+        slm: 'false'
 
     - name: Install Python dependencies
       run: |
