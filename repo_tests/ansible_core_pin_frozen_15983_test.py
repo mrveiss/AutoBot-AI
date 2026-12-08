@@ -27,8 +27,6 @@ as evidence about behaviour.
 
 from __future__ import annotations
 
-import pathlib
-
 import pytest
 
 yaml = pytest.importorskip("yaml")
@@ -41,11 +39,7 @@ _PIN = repo_root() / "constraints" / "ansible-core.txt"
 
 def _root_pip_block() -> dict:
     document = yaml.safe_load(_CONFIG.read_text(encoding="utf-8"))
-    blocks = [
-        u
-        for u in document["updates"]
-        if u.get("package-ecosystem") == "pip" and u.get("directory") == "/"
-    ]
+    blocks = [u for u in document["updates"] if u.get("package-ecosystem") == "pip" and u.get("directory") == "/"]
     assert len(blocks) == 1, f"expected exactly one root pip block, found {len(blocks)}"
     return blocks[0]
 

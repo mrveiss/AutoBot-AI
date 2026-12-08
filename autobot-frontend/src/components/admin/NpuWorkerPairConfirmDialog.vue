@@ -1,30 +1,24 @@
 <template>
-  <Teleport to="body">
-    <Transition name="pair-confirm-fade">
-      <div
-        v-if="modelValue"
-        class="pair-confirm-overlay"
-        @click.self="cancel"
-        @keydown.esc="cancel"
-      >
-        <div
-          ref="dialogRef"
-          role="dialog"
-          aria-modal="true"
-          :aria-labelledby="titleId"
-          class="pair-confirm-dialog"
-          tabindex="-1"
-          @keydown="onFocusTrapKeydown"
-        >
-          <h3 :id="titleId" class="pair-confirm-title">Confirm NPU Worker Profile</h3>
-
+  <BaseModal
+    :model-value="modelValue"
+    :title="t('admin.npuWorkerPair.title')"
+    size="sm"
+    :width="480"
+    :scrollable="false"
+    class="pair-confirm-dialog"
+    :close-label="t('ui.modal.closeDialog')"
+    @close="cancel"
+  >
+    <div class="pair-confirm-body">
           <p class="pair-confirm-worker-id">
-            Worker <code>{{ pairResult.worker_id }}</code> paired successfully.
+            <i18n-t keypath="admin.npuWorkerPair.pairedSuccessfully" tag="span">
+              <template #workerId><code>{{ pairResult.worker_id }}</code></template>
+            </i18n-t>
           </p>
 
           <div class="pair-confirm-profile-section">
             <div class="pair-confirm-label-row">
-              <label :for="selectId" class="pair-confirm-label">Worker profile</label>
+              <label :for="selectId" class="pair-confirm-label">{{ t('admin.npuWorkerPair.workerProfile') }}</label>
               <div
                 v-if="pairResult.capabilities_summary"
                 class="pair-confirm-tooltip-wrap"
@@ -38,7 +32,7 @@
                   @focus="tooltipVisible = true"
                   @blur="tooltipVisible = false"
                 >
-                  Why?
+                  {{ t('admin.npuWorkerPair.why') }}
                 </button>
                 <div
                   v-if="tooltipVisible"
@@ -62,7 +56,7 @@
                 :value="option.value"
               >
                 {{ option.label }}
-                <template v-if="option.value === pairResult.recommended_profile"> (recommended)</template>
+                <template v-if="option.value === pairResult.recommended_profile"> {{ t('admin.npuWorkerPair.recommended') }}</template>
               </option>
             </select>
 
@@ -70,48 +64,29 @@
               v-if="isManualOverride"
               class="pair-confirm-override-note"
             >
-              Manual override — your choice will be saved.
+              {{ t('admin.npuWorkerPair.manualOverride') }}
             </p>
           </div>
-
-          <div class="pair-confirm-actions">
-            <button
-              ref="cancelRef"
-              type="button"
-              class="pair-confirm-btn pair-confirm-btn-cancel"
-              @click="cancel"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              class="pair-confirm-btn pair-confirm-btn-confirm"
-              @click="confirm"
-            >
-              Save profile
-            </button>
-          </div>
-        </div>
-      </div>
-    </Transition>
-  </Teleport>
+    </div>
+    <template #actions>
+      <BaseButton
+        class="pair-confirm-btn-cancel"
+        variant="secondary"
+        data-autofocus
+        @click="cancel"
+      >
+        {{ t('common.cancel') }}
+      </BaseButton>
+      <BaseButton class="pair-confirm-btn-confirm" variant="primary" @click="confirm">{{ t('admin.npuWorkerPair.saveProfile') }}</BaseButton>
+    </template>
+  </BaseModal>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, watch, useId } from 'vue'
-import { useFocusTrap } from '@autobot/ui'
+import { useI18n } from 'vue-i18n'
+import { BaseButton, BaseModal } from '@autobot/ui'
 import type { NpuWorkerPairResult, NpuWorkerProfile } from '@/composables/useNpuWorkers'
-
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
-
-const PROFILE_OPTIONS: Array<{ value: NpuWorkerProfile; label: string }> = [
-  { value: 'inference', label: 'Inference' },
-  { value: 'embedding', label: 'Embedding' },
-  { value: 'mixed', label: 'Mixed (inference + embedding)' },
-  { value: 'relay', label: 'Relay (CPU-only forwarding)' },
-]
 
 // ---------------------------------------------------------------------------
 // Props / Emits
@@ -132,8 +107,16 @@ const emit = defineEmits<{
 // IDs
 // ---------------------------------------------------------------------------
 
+const { t } = useI18n()
+
+const PROFILE_OPTIONS = computed<Array<{ value: NpuWorkerProfile; label: string }>>(() => [
+  { value: 'inference', label: t('admin.npuWorkerPair.profiles.inference') },
+  { value: 'embedding', label: t('admin.npuWorkerPair.profiles.embedding') },
+  { value: 'mixed', label: t('admin.npuWorkerPair.profiles.mixed') },
+  { value: 'relay', label: t('admin.npuWorkerPair.profiles.relay') },
+])
+
 const _uid = useId()
-const titleId = `npu-pair-title-${_uid}`
 const selectId = `npu-pair-profile-${_uid}`
 const tooltipId = `npu-pair-tooltip-${_uid}`
 
@@ -141,8 +124,6 @@ const tooltipId = `npu-pair-tooltip-${_uid}`
 // State
 // ---------------------------------------------------------------------------
 
-const dialogRef = ref<HTMLElement | null>(null)
-const cancelRef = ref<HTMLElement | null>(null)
 const tooltipVisible = ref(false)
 
 const selectedProfile = ref<NpuWorkerProfile>(
@@ -155,22 +136,15 @@ const isManualOverride = computed(
     selectedProfile.value !== props.pairResult.recommended_profile
 )
 
-// Focus cancel button when dialog opens; reset profile to recommendation
+// Reset profile to the recommendation when the dialog opens
 watch(
   () => props.modelValue,
   (visible) => {
     if (visible) {
       selectedProfile.value = props.pairResult.recommended_profile ?? 'inference'
-      setTimeout(() => cancelRef.value?.focus(), 0)
     }
   }
 )
-
-// ---------------------------------------------------------------------------
-// Focus trap
-// ---------------------------------------------------------------------------
-
-const { onKeydown: onFocusTrapKeydown } = useFocusTrap(dialogRef)
 
 // ---------------------------------------------------------------------------
 // Actions
@@ -188,38 +162,10 @@ function cancel() {
 </script>
 
 <style scoped>
-.pair-confirm-overlay {
-  position: fixed;
-  inset: 0;
-  background: var(--bg-overlay-dark);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: var(--z-modal);
-  padding: var(--spacing-4);
-}
-
-.pair-confirm-dialog {
-  background: var(--bg-primary);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-2xl);
-  padding: var(--spacing-6);
-  width: 100%;
-  max-width: 480px;
+.pair-confirm-body {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-4);
-}
-
-.pair-confirm-dialog:focus {
-  outline: none;
-}
-
-.pair-confirm-title {
-  font-size: var(--text-xl);
-  font-weight: var(--font-semibold);
-  color: var(--text-primary);
-  margin: 0;
 }
 
 .pair-confirm-worker-id {
@@ -314,67 +260,5 @@ function cancel() {
   font-size: var(--text-xs);
   color: var(--color-warning);
   margin: 0;
-}
-
-/* Actions */
-.pair-confirm-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--spacing-3);
-}
-
-.pair-confirm-btn {
-  padding: var(--spacing-2) var(--spacing-4);
-  border-radius: var(--radius-md);
-  font-size: var(--text-sm);
-  font-weight: var(--font-medium);
-  cursor: pointer;
-  border: none;
-  transition: background var(--duration-200) var(--ease-in-out);
-  min-height: 2.25rem;
-}
-
-.pair-confirm-btn:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
-}
-
-.pair-confirm-btn-cancel {
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-}
-
-.pair-confirm-btn-cancel:hover {
-  background: var(--bg-tertiary);
-}
-
-.pair-confirm-btn-confirm {
-  background: var(--color-primary);
-  color: var(--text-on-primary);
-}
-
-.pair-confirm-btn-confirm:hover {
-  opacity: 0.9;
-}
-
-/* Transitions */
-.pair-confirm-fade-enter-active,
-.pair-confirm-fade-leave-active {
-  transition: opacity var(--duration-200) var(--ease-in-out);
-}
-
-.pair-confirm-fade-enter-from,
-.pair-confirm-fade-leave-to {
-  opacity: 0;
-}
-
-.pair-confirm-fade-enter-active .pair-confirm-dialog,
-.pair-confirm-fade-leave-active .pair-confirm-dialog {
-  transition: transform var(--duration-200) var(--ease-in-out);
-}
-
-.pair-confirm-fade-enter-from .pair-confirm-dialog,
-.pair-confirm-fade-leave-to .pair-confirm-dialog {
-  transform: scale(0.95);
 }
 </style>

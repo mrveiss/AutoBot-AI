@@ -458,7 +458,7 @@ exists to prevent. **Needs an issue.**
 enforced.** `PluginLoader._import_plugin_class` (`autobot_shared/plugin_sdk/loader.py:522`) imports
 third-party plugin code — installable via `plugin_install.py::install_from_zip` /
 `install_from_git` — directly into the FastAPI process via `importlib`, with full backend
-privileges. `plugin_sdk/capabilities.py` defines `Capability`, `TrustTier` and a
+privileges. `autobot_shared/plugin_sdk/capabilities.py` defines `Capability`, `TrustTier` and a
 `CapabilityChecker` with a Redis audit stream, but the audit found **no call site where
 `CapabilityChecker.check()` gates a plugin operation** at runtime outside the admin
 `/approve-capabilities` endpoint; `trust_tier` is self-declared in the manifest with no signature
