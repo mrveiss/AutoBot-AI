@@ -62,7 +62,6 @@ try:
 
     # Now import the real modules using normal package paths.
     from agents.agent_orchestration.topology import (  # noqa: E402
-        AgentTopology,
         AgentTopologyDB,
         InMemoryTopologyDB,
     )

@@ -9,8 +9,8 @@
 #
 # Usage: python3 scripts/extract-i18n.py [--dry-run]
 
-import re
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -175,9 +175,9 @@ def main() -> None:
             total_replacements += count
             if not DRY_RUN:
                 vue_path.write_text(new_content, encoding="utf-8")
-                print(f"  {vue_path.relative_to(SRC_DIR.parent)}: {count} replacements")
+                print(f"  {vue_path.relative_to(SRC_DIR.parent)}: {count} replacements")  # noqa: print
             else:
-                print(f"  [dry-run] {vue_path.relative_to(SRC_DIR.parent)}: {count} strings")
+                print(f"  [dry-run] {vue_path.relative_to(SRC_DIR.parent)}: {count} strings")  # noqa: print
 
     # Build nested JSON from dot-separated keys
     nested: dict = {}
@@ -195,11 +195,11 @@ def main() -> None:
             json.dumps(nested, indent=2, ensure_ascii=False) + "\n",
             encoding="utf-8",
         )
-        print(f"\nWrote {len(all_strings)} strings to {output.relative_to(SRC_DIR.parent)}")
+        print(f"\nWrote {len(all_strings)} strings to {output.relative_to(SRC_DIR.parent)}")  # noqa: print
     else:
-        print(f"\n[dry-run] Would write {len(all_strings)} strings to src/locales/en.json")
+        print(f"\n[dry-run] Would write {len(all_strings)} strings to src/locales/en.json")  # noqa: print
 
-    print(
+    print(  # noqa: print
         f"Processed {len(vue_files)} files, " f"changed {changed_files}, " f"{total_replacements} replacements total."
     )
 

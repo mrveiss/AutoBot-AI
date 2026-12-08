@@ -52,17 +52,8 @@ def test_knowledge_grounding_router_endpoints():
     router = knowledge_grounding.router
     route_paths = {route.path for route in router.routes}
 
-    # Verify some expected endpoints exist
-    expected_endpoints = {
-        "/ground",
-        "/ground/{query_id}",
-        "/ground/verify",
-        "/ground/sources",
-        "/ground/evidence",
-    }
-
     # At least verify endpoints are present (some might differ based on implementation)
-    assert len(route_paths) > 0, f"No routes found in knowledge_grounding router"
+    assert len(route_paths) > 0, "No routes found in knowledge_grounding router"
 
     # Verify router has at least 5 endpoints as described in issue #4255
     assert len(router.routes) >= 5, f"Expected 5+ endpoints, found {len(router.routes)}"

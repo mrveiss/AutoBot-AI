@@ -31,7 +31,17 @@ import type {
 } from '@/types/api-contract'
 import { getApiBase } from '@/config/ssot-config'
 import apiClient from '@/utils/ApiClient'
-import { DEFAULT_FACT_CATEGORY, DEFAULT_FACT_TYPE, factByKeyUrl, factToDocument, type FactByKeyBody } from './knowledgeFactMapping'
+import {
+  DEFAULT_FACT_CATEGORY,
+  DEFAULT_FACT_TYPE,
+  collectAllEntries,
+  factByKeyUrl,
+  factToDocument,
+  type AllEntriesResult,
+  type FactByKeyBody,
+} from './knowledgeFactMapping'
+
+import { fetchCategoryDocuments, fetchSearchSuggestions } from './knowledgeServedRoutes'
 
 // Re-export types for convenience
 export type { KnowledgeDocument, SearchResult }
@@ -424,7 +434,8 @@ export class KnowledgeRepository extends ApiRepository {
         largest_fact_size: 0,
         smallest_fact_size: 0
       },
-      rag_available: data?.rag_available ?? false
+      rag_available: data?.rag_available ?? false,
+      degraded: data?.degraded ?? false
     }
   }
 
@@ -446,11 +457,12 @@ export class KnowledgeRepository extends ApiRepository {
   }
 
   /**
-   * Get documents by category
+   * Get the documents of a category-TREE path (path route -> id -> facts route, #22613): the facts
+   * assigned to that node via POST /facts/{id}/category, not a match on `metadata.category`. A nested
+   * category is passed as its full path; a path with no category yields [].
    */
   async getDocumentsByCategory(category: string): Promise<KnowledgeDocument[]> {
-    const response = await this.get<KnowledgeDocument[]>(`${getApiBase()}/knowledge_base/categories/${encodeURIComponent(category)}/documents`)
-    return response.data
+    return fetchCategoryDocuments(category)
   }
 
   /**
@@ -518,17 +530,9 @@ export class KnowledgeRepository extends ApiRepository {
     return results.map(result => toSearchResult(result, result.score || 0))
   }
 
-  /**
-   * Get search suggestions based on query prefix
-   */
+  /** Get search suggestions: titles from POST /suggestions/context (#22613, see knowledgeServedRoutes). */
   async getSearchSuggestions(query: string, limit: number = 8): Promise<string[]> {
-    try {
-      const response = await this.get<string[]>(`${getApiBase()}/knowledge_base/suggestions?query=${encodeURIComponent(query)}&limit=${limit}`)
-      return response.data || []
-    } catch {
-      // Return empty array if suggestions endpoint not available
-      return []
-    }
+    return fetchSearchSuggestions(query, limit)
   }
 
   /**
@@ -846,39 +850,14 @@ export class KnowledgeRepository extends ApiRepository {
   }
 
   /**
-   * Get all knowledge entries with optional collection filter
+   * Get all knowledge entries, following the server's cursor until it reports no more (#17530:
+   * the Manage list is a projection of the whole knowledge base, never of its first page).
    */
-  async getAllEntries(collection?: string): Promise<{
-    success: boolean
-    entries: Array<{
-      id: string
-      fact_id?: string
-      fact?: string
-      content?: string
-      metadata?: Record<string, unknown>
-      created_at?: string
-      updated_at?: string
-    }>
-    total: number
-  }> {
-    const url = collection
-      ? `${getApiBase()}/knowledge_base/entries?collection=${encodeURIComponent(collection)}`
-      : `${getApiBase()}/knowledge_base/entries`
-    const response = await this.get(url)
-
-    // Normalize response format
-    const data = response.data as {
-      entries?: Array<{
-        id: string; fact_id?: string; fact?: string; content?: string
-        metadata?: Record<string, unknown>; created_at?: string; updated_at?: string
-      }>
-      total?: number
-    }
-    return {
-      success: true,
-      entries: data.entries || [],
-      total: data.total || data.entries?.length || 0
-    }
+  async getAllEntries(): Promise<AllEntriesResult> {
+    const { entries, truncated } = await collectAllEntries((query) =>
+      apiClient.call('get', '/api/knowledge_base/entries', { query }),
+    )
+    return { success: true, entries, total: entries.length, truncated }
   }
 }
 

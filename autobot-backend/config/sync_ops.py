@@ -14,6 +14,8 @@ from typing import Any, Dict
 
 import yaml
 
+from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
+
 logger = logging.getLogger(__name__)
 
 
@@ -99,7 +101,8 @@ class SyncOperationsMixin:
 
     def save_settings(self) -> None:
         """Save current configuration to settings.json (synchronous, thread-safe)"""
-        with self._get_sync_lock():
+        # Same lock order as save_config_to_yaml: file lock before the sync lock (#18482)
+        with exclusive_file_lock(self.settings_file), self._get_sync_lock():
             try:
                 # Filter out prompts before saving
                 import copy
@@ -109,9 +112,8 @@ class SyncOperationsMixin:
                     logger.info("Removing prompts section from settings save")
                     del filtered_config["prompts"]
 
-                self.settings_file.parent.mkdir(parents=True, exist_ok=True)
-                with open(self.settings_file, "w", encoding="utf-8") as f:
-                    json.dump(filtered_config, f, indent=2, ensure_ascii=False)
+                # Temp file + atomic replace: a reader in another process never sees a truncated file (#18482)
+                write_atomically(self.settings_file, json.dumps(filtered_config, indent=2, ensure_ascii=False))
 
                 # Clear cache to force fresh load on next access
                 self._sync_cache_timestamp = None
@@ -122,7 +124,8 @@ class SyncOperationsMixin:
 
     def save_config_to_yaml(self) -> None:
         """Save configuration to config.yaml file (synchronous, thread-safe)"""
-        with self._get_sync_lock():
+        # File lock before the sync lock: ConfigService takes them in this order too (#18482)
+        with exclusive_file_lock(self.base_config_file), self._get_sync_lock():
             try:
                 # Filter out prompts and legacy fields before saving
                 import copy
@@ -133,9 +136,8 @@ class SyncOperationsMixin:
                     logger.info("Removing prompts section from YAML save")
                     del filtered_config["prompts"]
 
-                self.base_config_file.parent.mkdir(parents=True, exist_ok=True)
-                with open(self.base_config_file, "w", encoding="utf-8") as f:
-                    yaml.dump(filtered_config, f, default_flow_style=False, indent=2)
+                # Temp file + atomic replace: a reader in another process never sees a truncated file (#18482)
+                write_atomically(self.base_config_file, yaml.dump(filtered_config, default_flow_style=False, indent=2))
 
                 # Clear cache to force fresh load on next access
                 self._sync_cache_timestamp = None

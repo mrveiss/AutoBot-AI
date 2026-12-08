@@ -14,7 +14,7 @@ import copy
 from typing import Any, Dict
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.secret_redaction import LEGACY_PLACEHOLDERS, REDACTED_PLACEHOLDER
+from autobot_shared.secret_redaction import LEGACY_PLACEHOLDERS, REDACTED_PLACEHOLDER, redact_nested
 from services.config_service import ConfigService
 from services.config_write_lock import CONFIG_WRITE_LOCK
 
@@ -34,21 +34,28 @@ def _is_placeholder(value: Any) -> bool:
     return isinstance(value, str) and value in _PLACEHOLDERS
 
 
-def _restore_value(value: Any, live_value: Any) -> Any:
-    """Restore one value: placeholders keep the live value, containers recurse."""
+def _echoes_live_read(value: Any, live_value: Any, name: str) -> bool:
+    """True when ``value`` is exactly what a GET showed for ``live_value`` (scrubbed, not a real edit) (#18207)."""
+    return isinstance(value, str) and live_value is not _ABSENT and value == redact_nested(live_value, name=name)
+
+
+def _restore_value(value: Any, live_value: Any, name: str = "") -> Any:
+    """Restore one value: containers recurse, a string echoing the scrubbed live read keeps the live value."""
     if isinstance(value, dict):
         return keep_live_secrets(value, live_value if isinstance(live_value, dict) else {})
     if isinstance(value, list):
         live_items = live_value if isinstance(live_value, list) else []
-        return [_restore_value(v, live_items[i] if i < len(live_items) else None) for i, v in enumerate(value)]
-    return value
+        return [_restore_value(v, live_items[i] if i < len(live_items) else _ABSENT, name) for i, v in enumerate(value)]
+    return live_value if _echoes_live_read(value, live_value, name) else value
 
 
 def keep_live_secrets(snapshot: Dict[str, Any], live: Dict[str, Any]) -> Dict[str, Any]:
-    """Return *snapshot* with every placeholder value replaced by the live value.
+    """Return *snapshot* with every echoed read of a live value replaced by the live value.
 
-    Recurses into dicts and lists. A placeholder with no live counterpart is
-    dropped from a dict, never written (#18478).
+    A placeholder, or any string equal to ``redact_nested`` of the live value at that path (URL userinfo
+    stripped, inline secret masked), is what GET showed, so the stored value stays (#18207, #18478).
+    Recurses into dicts and lists. A placeholder with no live counterpart is dropped from a dict, never
+    written (#18478).
     """
     live = live if isinstance(live, dict) else {}
     restored: Dict[str, Any] = {}
@@ -57,7 +64,7 @@ def keep_live_secrets(snapshot: Dict[str, Any], live: Dict[str, Any]) -> Dict[st
             if key in live:
                 restored[key] = live[key]
         else:
-            restored[key] = _restore_value(value, live.get(key))
+            restored[key] = _restore_value(value, live.get(key, _ABSENT), str(key))
     return restored
 
 
