@@ -85,13 +85,13 @@ export function useWorkItemHierarchy(companyId: Readonly<Ref<string>>) {
 
   async function loadViolations(): Promise<void> {
     const seq = ++violationsSeq
-    violationsFailed.value = false
     try {
       const res = (await api.get(url(VIOLATIONS_PATH))) as HierarchyViolationsResponse
       if (seq !== violationsSeq) return
       violations.value = res.violations ?? []
       truncated.value = res.truncated ?? false
       reportRefused.value = false
+      violationsFailed.value = false // cleared on success only: a slow retry keeps its retry action (#21792)
       reportChecked.value = true
     } catch (err) {
       if (seq !== violationsSeq) return

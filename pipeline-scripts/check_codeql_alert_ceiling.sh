@@ -15,6 +15,9 @@
 
 set -uo pipefail
 
+# shellcheck source=scripts/lib/retry.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../scripts/lib/retry.sh"   # retry_gh: one GitHub 502 must not fail the gate (#22828)
+
 CEILING_FILE="${CEILING_FILE:-pipeline-scripts/codeql_alert_ceiling.txt}"
 REPO="${GITHUB_REPOSITORY:-mrveiss/AutoBot-AI}"
 
@@ -47,6 +50,17 @@ ceiling="${ceiling%"${ceiling##*[![:space:]]}"}"   # trim trailing -- OUTER only
 ALERT_REF="${ALERT_REF:-${GITHUB_REF:-}}"
 
 alerts_query="repos/${REPO}/code-scanning/alerts?state=open&per_page=100"
+
+# NEW ALERTS AGAINST THE DEFAULT BRANCH (#20825). A pull request used to be analysed under
+# `refs/pull/<n>/merge`, so GitHub itself compared it with its base. A dispatched run is analysed under
+# `refs/heads/<branch>` and gets no such comparison, so it is made here, explicitly: an alert open on the head
+# ref that is not open on the default branch's latest analysis is NEW, and fails the gate with its rule and
+# location. Alert numbers are shared across refs, so the set difference is exact. It only runs when a CodeQL
+# analysis of the commit under test was verified below: a docs-only change (no analysis, CodeQL never ran) has
+# nothing to compare and keeps the default-branch count, and the wait loop only ever waits on a check run that
+# exists, so that path neither hangs nor fails.
+DEFAULT_ALERT_REF="refs/heads/${DEFAULT_BRANCH:-main}"
+compare_to_default=0
 if [ -n "$ALERT_REF" ]; then
   # FAIL CLOSED ON AN UNSCANNED REF. An empty alert list is returned both for
   # "scanned, nothing found" and for "never scanned", and this script exists
@@ -54,7 +68,7 @@ if [ -n "$ALERT_REF" ]; then
   # EXIST before a 0 from that ref is believed.
   # #18123: read as a function, because the read may have to be repeated while CodeQL runs.
   read_analyses() {
-    analyses_json=$(gh api "repos/${REPO}/code-scanning/analyses?ref=${ALERT_REF}&per_page=100" 2>/dev/null) \
+    analyses_json=$(retry_gh api "repos/${REPO}/code-scanning/analyses?ref=${ALERT_REF}&per_page=100" 2>/dev/null) \
       || fail "could not read code-scanning analyses for ${ALERT_REF} (token scope, or the API errored)"
     # "An analysis exists for this ref" was NOT enough, and that was a fail-open in
     # the first version of this scoping. A pull request ref keeps its analyses when
@@ -100,31 +114,45 @@ if [ -n "$ALERT_REF" ]; then
   # against the merge commit GITHUB_SHA names (#18123 review: merge bc3dd1f240 had 0 runs, its
   # head 54). So every check-run read uses CODEQL_CHECK_SHA, which _gate-code-quality.yml sets.
   # The default wait covers codeql.yml's job bounds: Analyze 30 min plus detect 5 min, plus margin.
+  #
+  # #22842: CodeQL uploads one analysis PER CATEGORY (/language:actions, /language:python, ...)
+  # at different times, so "one analysis exists" does not mean the scan is done. The wait ends
+  # only when no CodeQL check is pending, whatever analyses_count already is; counting at the
+  # first upload read the previous head's alerts for the categories still running (failing on an
+  # alert the new head had fixed, or passing before a new one was uploaded). Once the wait ends
+  # the analyses are re-read, so the count covers every category.
   readonly CODEQL_CHECK_SHA="${CODEQL_CHECK_SHA:-${GITHUB_SHA:-${ALERT_REF}}}"
   readonly CODEQL_WAIT_S="${CODEQL_WAIT_S:-2400}" CODEQL_POLL_S="${CODEQL_POLL_S:-30}"
   [[ "$CODEQL_WAIT_S" =~ ^[0-9]+$ ]] || fail "CODEQL_WAIT_S='${CODEQL_WAIT_S}' is not a whole number of seconds"
   [[ "$CODEQL_POLL_S" =~ ^[1-9][0-9]*$ ]] || fail "CODEQL_POLL_S='${CODEQL_POLL_S}' must be a positive whole number of seconds"
   wait_started=$SECONDS
-  while [ "$analyses_count" -eq 0 ]; do
+  while true; do
     # Anchored like the count below (#18208): 'codeql' alone also matches ci.yml's `run-codeql`
     # caller job, which is reported as a check run of its own, skipped when no language matched.
     pending=$(python3 "$(dirname "${BASH_SOURCE[0]}")/../scripts/lib/check_run_status.py" pending-named \
       "${REPO}" "${CODEQL_CHECK_SHA}" '^CodeQL$|(^|/ )Analyze \(|(^|/ )Detect changed languages' 2>/dev/null) || pending=""
     [[ "$pending" =~ ^[0-9]+$ ]] \
       || fail "could not determine whether a CodeQL run for ${GITHUB_SHA:-$ALERT_REF} is still in progress (the check-runs API errored) — an undetermined answer is not a pass"
-    [ "$pending" -eq 0 ] && break
+    if [ "$pending" -eq 0 ]; then
+      # Read AFTER the checks finished (a check completes only after its upload): a read taken
+      # before the first pending call can miss a category that finished in between.
+      read_analyses
+      break
+    fi
     waited=$((SECONDS - wait_started))
     [ "$waited" -lt "$CODEQL_WAIT_S" ] \
       || fail "CodeQL is still running for ${CODEQL_CHECK_SHA} after ${waited}s (${pending} check(s) not completed) — re-run once it finishes; a scan that has not finished is not a verdict (#18123)"
     printf '[codeql-ceiling] CodeQL still running for %s (%s check(s)); waiting %ss (%ss so far)\n' \
       "${CODEQL_CHECK_SHA}" "$pending" "$CODEQL_POLL_S" "$waited"
     sleep "$CODEQL_POLL_S"
+    # Not what ends the wait (the read at pending==0 is): it fails the gate early on a broken analyses read.
     read_analyses
   done
 
   if [ "$analyses_count" -gt 0 ]; then
     alerts_query="${alerts_query}&ref=${ALERT_REF}"
     printf '[codeql-ceiling] counting alerts on %s\n' "$ALERT_REF"
+    [ "$ALERT_REF" = "$DEFAULT_ALERT_REF" ] || compare_to_default=1
   elif [ "$total_analyses" -gt 0 ]; then
     fail "no CodeQL analysis names ${GITHUB_SHA:-the ref under test} for ${ALERT_REF}, though ${total_analyses} analysis/analyses exist for that ref — a stale scan of an earlier commit, or another tool's SARIF, is not a scan of this commit (#17303)"
   else
@@ -175,7 +203,7 @@ else
 fi
 
 # --paginate: the API caps a page at 100, and the count is the whole point.
-open_json=$(gh api --paginate "$alerts_query" 2>/dev/null) \
+open_json=$(retry_gh api --paginate "$alerts_query" 2>/dev/null) \
   || fail "could not read code-scanning alerts for ${REPO} (token missing the security-events scope, or the API errored)"
 
 # Every page must BE an array before anything is counted. `jq -s 'add | length'`
@@ -193,6 +221,27 @@ count=$(printf '%s' "$open_json" | jq -es '
   || fail "the alerts API did not return a list of alerts (an error body, or an empty response)"
 
 printf '[codeql-ceiling] %s open alert(s), ceiling %s\n' "$count" "$ceiling"
+
+# The numbers of the open alerts on a ref. Every page must be an array, as above; an API error is a failure.
+alert_numbers() {
+  local json
+  json=$(retry_gh api --paginate "repos/${REPO}/code-scanning/alerts?state=open&per_page=100&ref=$1" 2>/dev/null) \
+    || fail "could not read code-scanning alerts for $1 (token scope, or the API errored)"
+  printf '%s' "$json" | jq -s 'if length > 0 and all(.[]; type == "array") then add | map(.number) | sort | .[] else error("expected arrays") end' 2>/dev/null \
+    || fail "the alerts API did not return a list of alerts for $1"
+}
+
+if [ "$compare_to_default" -eq 1 ]; then
+  head_numbers=$(alert_numbers "$ALERT_REF") || exit 1
+  base_numbers=$(alert_numbers "$DEFAULT_ALERT_REF") || exit 1
+  new_numbers=$(comm -23 <(printf '%s\n' "$head_numbers" | sort) <(printf '%s\n' "$base_numbers" | sort) | grep -E '^[0-9]+$' || true)
+  if [ -n "$new_numbers" ]; then
+    printf '[codeql-ceiling] FAIL: alert(s) open on %s but not on %s: %s\n' "$ALERT_REF" "$DEFAULT_ALERT_REF" "$(printf '%s' "$new_numbers" | tr '\n' ' ')" >&2
+    printf '  This change introduced them. Fix each, or dismiss it with a written reason.\n' >&2
+    exit 1
+  fi
+  printf '[codeql-ceiling] no alert on %s is new against %s\n' "$ALERT_REF" "$DEFAULT_ALERT_REF"
+fi
 
 if [ "$count" -gt "$ceiling" ]; then
   printf '%s\n' "" >&2

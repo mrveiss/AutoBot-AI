@@ -9,8 +9,8 @@ from dataclasses import dataclass
 
 import pytest
 
-from plugin_sdk.manifest_contract import ManifestContract
-from plugin_sdk.registry import get_registry
+from autobot_shared.plugin_sdk.manifest_contract import ManifestContract
+from autobot_shared.plugin_sdk.registry import get_registry
 
 # ---------------------------------------------------------------------------
 # Fixtures / helpers
@@ -62,7 +62,7 @@ class TestManifestContractProtocol:
         assert isinstance(m, ManifestContract)
 
     def test_extension_manifest_satisfies_protocol(self) -> None:
-        from plugin_sdk.extension_manifest import ExtensionManifest
+        from autobot_shared.plugin_sdk.extension_manifest import ExtensionManifest
 
         m = ExtensionManifest(name="ext", version="0.1.0", description="an ext")
         assert isinstance(m, ManifestContract)
@@ -133,7 +133,7 @@ class TestRegistry:
         assert reg.get("my_plugin") is m
 
     def test_accepts_extension_manifest(self) -> None:
-        from plugin_sdk.extension_manifest import ExtensionManifest
+        from autobot_shared.plugin_sdk.extension_manifest import ExtensionManifest
 
         reg = get_registry()
         m = ExtensionManifest(name="my_ext", version="0.1.0", description="ext")
