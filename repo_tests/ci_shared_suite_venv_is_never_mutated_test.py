@@ -18,6 +18,8 @@ import pytest
 import yaml
 from repo_tests._paths import repo_root
 
+from tools.lint._comment_syntax import code_text
+
 _ROOT = repo_root()
 _GITHUB = _ROOT / ".github"
 _ACTION = _GITHUB / "actions/setup-python-suite/action.yml"
@@ -71,7 +73,7 @@ def _uses_suite(step: dict) -> bool:
 
 def _code_lines(run: str) -> str:
     """The executable lines of a run script: a commented-out line is not a call."""
-    return "\n".join(line for line in run.splitlines() if not line.lstrip().startswith("#"))
+    return code_text(run, name="run.sh")
 
 
 def _suite_installs(steps: list[dict]) -> list[tuple[str, bool]]:
