@@ -222,7 +222,7 @@ jobs:
       # (.github/actions/restore-test-durations). Fail closed: an empty or truncated file must never replace a
       # good entry, because the splitters would then give every test the mean. Saved only where the cache is
       # readable by every pull request, the default branch; a pull-request-pinned dispatch only exercises
-      # the workflow. An entry is immutable, so each run saves under its own key and readers take the newest.
+      # the workflow. An entry is immutable, so it is keyed by the content hash of the durations (#22924) and readers take the newest.
       - name: Check the durations before they are saved
         id: durations-check
         if: >-
@@ -251,4 +251,4 @@ jobs:
             .test_durations
             .test_durations_slm
             .test_durations_stamp
-          key: test-durations-${{ github.run_id }}-${{ github.run_attempt }}
+          key: test-durations-${{ hashFiles('.test_durations', '.test_durations_slm') }}

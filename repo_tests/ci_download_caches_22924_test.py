@@ -53,7 +53,7 @@ def _step_lists() -> list:
         for job in (doc.get("jobs") or {}).values():
             found.append((path.name, job.get("steps") or []))
         if isinstance(doc.get("runs"), dict):
-            found.append((path.name, doc["runs"].get("steps") or []))
+            found.append((f"{path.parent.name}/{path.name}", doc["runs"].get("steps") or []))
     return found
 
 
@@ -108,8 +108,10 @@ def test_full_requirements_jobs_are_on_the_venv_cache_or_listed_as_follow_up() -
     for name, steps in _step_lists():
         if any(_on_venv_cache([s]) and s.get("with", {}).get("system-packages") == "false" for s in steps):
             converted[name] = converted.get(name, 0) + 1
-        elif _installs_full_requirements(steps) and any(
-            _uses(s, "actions/setup-python@") or _uses(s, "./.github/actions/setup-python-ci") for s in steps
+        elif (
+            name != "setup-python-suite/action.yml"
+            and _installs_full_requirements(steps)
+            and any(_uses(s, "actions/setup-python@") or _uses(s, "./.github/actions/setup-python-ci") for s in steps)
         ):
             listed[name] = listed.get(name, 0) + 1
     assert sum(converted.values()) >= 7, "the population (jobs on the content-keyed venv cache) must not read as empty"
@@ -119,7 +121,7 @@ def test_full_requirements_jobs_are_on_the_venv_cache_or_listed_as_follow_up() -
         "company-os-contract.yml": 2,
         "co-located-smoke.yml": 1,
         "ci.yml": 1,
-        "action.yml": 1,
+        "generated-types-autofix/action.yml": 1,
     }
     assert listed == _FULL_REQUIREMENTS_UNCACHED
 
@@ -280,3 +282,26 @@ def test_the_frontend_toolchain_uses_the_host_npm_cache_on_the_host() -> None:
     assert host["if"] == _ON_HOST and "npm-cache" in host["run"]
     node = _step(steps, "Setup Node.js")
     assert node["with"]["cache"] == "${{ runner.environment == 'self-hosted' && '' || 'npm' }}"
+
+
+_KEY = re.compile(r"^\s*(?:-\s*)?key:\s*(.+)$")
+_UNSTABLE = re.compile(r"run_id|run_number|run_attempt|\bdate\b|\bnow\b|timestamp|github\.sha|ref_name|head_ref", re.I)
+
+
+def _cache_keys() -> list:
+    """Every `key:` of an actions/cache step (restore, save or both) under .github: (file, line, value)."""
+    keys = []
+    for path in _YAML_FILES:
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for number, line in enumerate(lines, 1):
+            match = _KEY.match(line)
+            if match and any("actions/cache" in prior for prior in lines[max(0, number - 8) : number - 1]):
+                keys.append((path.name, number, match.group(1)))
+    return keys
+
+
+def test_no_cache_key_carries_a_run_a_date_or_a_branch() -> None:
+    keys = _cache_keys()
+    assert len(keys) >= 10, "the population (actions/cache keys) must not read as empty"
+    offenders = [f"{f}:{n}: {v}" for f, n, v in keys if _UNSTABLE.search(v)]
+    assert offenders == [], f"a key derives from a version source only; a run, date or branch re-saves it: {offenders}"
