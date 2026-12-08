@@ -10,10 +10,11 @@
 #      `bun update` kept every transitive version its parent's range still allowed (run 47943568303: five
 #      patched-in-major advisories stayed, #22894);
 #   2. `bun install --frozen-lockfile` proves the refreshed lock and package.json agree;
-#   3. a backstop guard fails the run if a package.json range moved to another major (the re-resolve never writes
+#   3. a plain `bun install` must leave the lock byte-identical (pack-dxt.sh runs one, so only a fixpoint is usable);
+#   4. a backstop guard fails the run if a package.json range moved to another major (the re-resolve never writes
 #      package.json; this catches any step or later edit that does);
-#   4. bun.lock and package.json are uploaded as the `context7-lock` artifact.
-# Both installs pass `--ignore-scripts`: no lifecycle script of the package or a dependency runs in this job.
+#   5. bun.lock and package.json are uploaded as the `context7-lock` artifact.
+# Every install passes `--ignore-scripts`: no lifecycle script of the package or a dependency runs in this job.
 # It pushes nothing and opens nothing (`contents: read` only): download the artifact and commit it in a pull request.
 #
 # bun is installed from npm at the version pinned in `env` below (no unpinned third-party action).
@@ -60,6 +61,17 @@ jobs:
       - name: Install from the refreshed frozen lockfile
         working-directory: ${{ env.TOOL_DIR }}
         run: bun install --frozen-lockfile --ignore-scripts
+      # pack-dxt.sh runs a plain `bun install`; a lock that passes the frozen check but is rewritten by a plain
+      # install would change a tracked file there (mcp-dxt-pack run 47950174758, #22894). Only a fixpoint is uploaded.
+      - name: The refreshed lock is unchanged by a plain install
+        working-directory: ${{ env.TOOL_DIR }}
+        run: |
+          cp bun.lock "${RUNNER_TEMP}/bun.lock.refreshed"
+          bun install --ignore-scripts
+          if ! cmp -s bun.lock "${RUNNER_TEMP}/bun.lock.refreshed"; then
+            echo "::error::a plain bun install rewrites the refreshed bun.lock"
+            diff "${RUNNER_TEMP}/bun.lock.refreshed" bun.lock | head -100; exit 1
+          fi
       - name: Confirm no declared range moved to another major
         run: |
           # A 0.x range compares major.minor, since a 0.x minor is breaking; the names are sorted so order is irrelevant.

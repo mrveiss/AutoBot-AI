@@ -8,8 +8,8 @@
 (#22777) holds. The properties that keep it safe are read statically: it starts only by hand, its token can read and
 nothing else, no step passes ``--latest`` (which is what crosses majors), every ``bun install``/``update``/``add``
 passes ``--ignore-scripts``, the lock is deleted and re-resolved before the frozen install in the package directory,
-a guard fails the run if a declared range changed major, the lock is uploaded after that guard, and no step writes
-to the repository or GitHub.
+a plain install must then leave the lock byte-identical (pack-dxt.sh runs one), a guard fails the run if a declared
+range changed major, the lock is uploaded after those checks, and no step writes to the repository or GitHub.
 """
 
 from __future__ import annotations
@@ -25,6 +25,8 @@ _TOOL = "autobot-infrastructure/shared/mcp/tools/context7"
 # A bun command that installs packages (and so could run their lifecycle scripts); `npm install --global "bun@…"`
 # installs bun itself and is not matched (no whitespace after `bun`).
 _BUN_INSTALLS = re.compile(r"\bbun\s+(install|i|update|add)\b")
+# The steps that run a bun install, by name prefix: every one must keep `--ignore-scripts`.
+_INSTALL_STEPS = ("Re-resolve the lock", "Install from", "The refreshed lock is unchanged")
 _WRITES = re.compile(r"\bgit\s+(push|commit|tag)\b|\bgh\s+(pr|api|issue|release)\b|\bcurl\b.*\bapi\.github\.com\b")
 
 
@@ -70,6 +72,8 @@ def _kind(doc: Dict[Any, Any], step: Dict[str, Any]) -> str:
         return "re-resolve"
     if _in_tool_dir(doc, step) and re.search(r"\bbun install --frozen-lockfile\b", run):
         return "frozen-install"
+    if _in_tool_dir(doc, step) and re.search(r"\bcmp -s bun\.lock\b", run) and re.search(r"\bexit 1\b", run):
+        return "stable"
     if "majors-before" in run and "majors-after" in run and re.search(r"\bexit 1\b", run):
         return "major-guard"
     if str(step.get("uses", "")).startswith("actions/upload-artifact@"):
@@ -91,8 +95,8 @@ def test_it_starts_by_hand_only_with_read_only_permissions_and_no_write_step() -
     assert triggers(_doc()) == {"workflow_dispatch": None}
 
 
-def test_re_resolve_install_major_guard_and_upload_run_in_that_order() -> None:
-    assert _order(_doc()) == ["re-resolve", "frozen-install", "major-guard", "upload"]
+def test_re_resolve_install_stability_major_guard_and_upload_run_in_that_order() -> None:
+    assert _order(_doc()) == ["re-resolve", "frozen-install", "stable", "major-guard", "upload"]
 
 
 def test_the_checkout_keeps_no_credentials_and_bun_is_pinned() -> None:
@@ -156,15 +160,27 @@ def test_control_a_reordered_or_neutered_step_breaks_the_order() -> None:
     assert "major-guard" not in _order(removed)
 
 
+def test_control_a_neutered_stability_check_is_not_recognised() -> None:
+    """mcp-dxt-pack run 47950174758: a frozen-valid lock that a plain install rewrites must never be uploaded."""
+    neutered = copy.deepcopy(_doc())
+    check = _named(neutered, "The refreshed lock is unchanged")
+    check["run"] = check["run"].replace("exit 1", "true")
+    assert "stable" not in _order(neutered)
+    no_compare = copy.deepcopy(_doc())
+    check = _named(no_compare, "The refreshed lock is unchanged")
+    check["run"] = check["run"].replace("cmp -s bun.lock", "true")
+    assert "stable" not in _order(no_compare)
+
+
 def test_control_dropping_ignore_scripts_from_either_install_is_flagged() -> None:
-    """Coordinator review of #22895: the flag cannot silently go away from either install step."""
-    for prefix in ("Re-resolve the lock", "Install from"):
+    """Coordinator review of #22895: the flag cannot silently go away from any install step."""
+    for prefix in _INSTALL_STEPS:
         dropped = copy.deepcopy(_doc())
         step = _named(dropped, prefix)
         assert "--ignore-scripts" in step["run"], prefix
         step["run"] = step["run"].replace(" --ignore-scripts", "")
         assert any("--ignore-scripts" in p for p in _problems(dropped)), prefix
     no_install = copy.deepcopy(_doc())
-    for prefix in ("Re-resolve the lock", "Install from"):
+    for prefix in _INSTALL_STEPS:
         no_install["jobs"]["refresh"]["steps"].remove(_named(no_install, prefix))
     assert any("--ignore-scripts" in p for p in _problems(no_install)), "an install-free copy must not pass vacuously"
