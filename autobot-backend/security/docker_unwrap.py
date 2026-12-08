@@ -41,7 +41,7 @@ _VALUE_FLAGS = {
     "chroot": frozenset({"--userspec", "--groups"}),
     "ionice": frozenset("-c -n -p -P -u --class --classdata --pid --pgid --uid".split()),
     "stdbuf": frozenset({"-i", "-o", "-e", "--input", "--output", "--error"}),
-    # flock -c is a value flag so ``flock -c STRING FILE`` has no command and fails closed (full scan).
+    # flock -c / --command STRING is rewritten into ``sh -c STRING`` by ``_flock_command`` (either side of FILE).
     "flock": frozenset({"-w", "--timeout", "-E", "--conflict-exit-code", "-c", "--command"}),
     "busybox": frozenset(),  # ``busybox <applet> ...``: the applet is the command word
 }
@@ -71,6 +71,11 @@ WRAPPERS = frozenset(_VALUE_FLAGS)
 _ASSIGN_WRAPPERS = frozenset({"sudo", "env"})
 _ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _MAX_DEPTH = 32
+_WORD_RE = re.compile(r"[A-Za-z0-9_./-]+")
+# flock: ``-c STRING`` / ``-xc STRING`` / ``-cSTRING`` / ``--command STRING`` / ``--command=STRING``.
+_FLOCK_C_RE = re.compile(r"^(?:-[sexnuo]*c(?P<short>.*)|--command(?:=(?P<long>.*))?)$")
+_FLOCK_VALUE_LONG = frozenset({"--timeout", "--conflict-exit-code"})
+_FLOCK_VALUE_SHORT_RE = re.compile(r"^-[sexnuo]*[wE]$")
 
 
 def split_or_fallback(command: str) -> List[str]:
@@ -130,20 +135,39 @@ def _split_payload(raw_tok: str, raw_nxt: Optional[str], consumed: int) -> List[
 
 def _command_tail(raw: List[str], start: int, base: str) -> Optional[List[str]]:
     """Raw tokens from ``start`` after the wrapper's own positionals (timeout DURATION, chroot NEWROOT)."""
-    tail = raw[start + _POSITIONALS.get(base, 0) :]
-    if base == "flock" and tail:  # ``flock FILE -c STRING`` runs STRING through a shell
-        head = strip_docker_quoting(tail[0])
-        if head == "-c" or head == "--command":
-            return ["sh"] + tail
-        if head.startswith("--command="):
-            return ["sh", "-c", head.partition("=")[2]] + tail[1:]
-    return tail or None
+    return raw[start + _POSITIONALS.get(base, 0) :] or None
+
+
+def _flock_command(raw: List[str]) -> Optional[List[str]]:
+    """``sh -c STRING [args]`` for ``flock -c STRING FILE`` / ``flock FILE -c STRING`` (also ``--command[=]``).
+
+    flock hands STRING to a shell whether it sits before or after FILE; None when there is no such option.
+    """
+    toks = [strip_docker_quoting(t) for t in raw]
+    j, seen_file = 1, False
+    while j < len(toks):
+        tok = toks[j]
+        match = _FLOCK_C_RE.match(tok)
+        if match:
+            inline = match.group("long") if tok.startswith("--") else match.group("short")
+            value, end = (inline, j + 1) if inline else (toks[j + 1] if j + 1 < len(toks) else "", j + 2)
+            return ["sh", "-c", value] + (raw[end:] if seen_file else [])
+        if seen_file:
+            return None  # the token after FILE is the command word
+        if not tok.startswith("-"):
+            seen_file = True
+        elif tok in _FLOCK_VALUE_LONG or _FLOCK_VALUE_SHORT_RE.match(tok):
+            j += 1
+        j += 1
+    return None
 
 
 def _after_wrapper(raw: List[str]) -> Tuple[Optional[List[str]], bool]:
     """``(raw tokens the wrapper runs, came from env -S)``; None if a flag is unknown / nothing follows."""
     toks = [strip_docker_quoting(t) for t in raw]
     base = os.path.basename(toks[0])
+    if base == "flock" and (flock_cmd := _flock_command(raw)) is not None:
+        return flock_cmd, False
     j = 1
     while j < len(toks):
         tok = toks[j]
@@ -167,18 +191,33 @@ def _after_wrapper(raw: List[str]) -> Tuple[Optional[List[str]], bool]:
     return None, False
 
 
+def first_word_in(text: str, names: frozenset) -> Optional[str]:
+    """The quote-stripped ``text`` from its first word whose basename is in ``names``, or None.
+
+    THE word splitter of every fail-closed CLI scan: words are split on anything but ``[A-Za-z0-9_./-]``,
+    so a name behind a shell separator (``true;docker``, ``a&&docker``, ``$(docker``) is still a word.
+    """
+    stripped = strip_docker_quoting(text)
+    for match in _WORD_RE.finditer(stripped):
+        if os.path.basename(match.group()) in names:
+            return stripped[match.start() :]
+    return None
+
+
 def find_binary(toks: List[str], names: frozenset = DOCKER_BINARIES) -> Optional[List[str]]:
     """Fail-closed scan: normalised tokens from the first word whose basename is in ``names`` on.
 
-    A token carrying whitespace (an unsplit ``env -S`` payload) is split into its words first.
+    A token carrying whitespace (an unsplit ``env -S`` payload) is split into its words first; each word is
+    searched with ``first_word_in``, so a name behind a shell separator is found (and heads the result).
     """
     flat: List[str] = []
     for tok in toks:
         words = split_or_fallback(tok) if re.search(r"\s", tok) else [tok]
         flat.extend(strip_docker_quoting(w) for w in words)
     for k, word in enumerate(flat):
-        if os.path.basename(word) in names:
-            return flat[k:]
+        hit = first_word_in(word, names)
+        if hit is not None:
+            return [hit] + flat[k + 1 :]
     return None
 
 

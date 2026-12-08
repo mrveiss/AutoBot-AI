@@ -10,7 +10,6 @@ when a container CLI follows it.
 """
 
 import os
-import re
 import shlex
 from typing import List, Optional, Tuple
 
@@ -25,6 +24,7 @@ from security.docker_unwrap import (
     SHELL_BINARIES,
     container_cli_args,
     find_binary,
+    first_word_in,
     strip_docker_quoting,
 )
 
@@ -32,35 +32,49 @@ from security.docker_unwrap import (
 _SHELL_VALUE_OPTS = frozenset({"-o", "+o", "-O", "+O", "--rcfile", "--init-file"})
 # fish runs the value of -C/--init-command as code before anything else (bash's -C is noclobber, a bool).
 _FISH_CODE_OPTS = frozenset({"-C", "--init-command"})
+# Opaque runners whose arguments are joined with spaces and run as a shell string.
+_SHELL_STRING_RUNNERS = frozenset({"eval", "watch"})
 # xargs options whose value is a separate token; -I takes the replace string, -i/--replace an optional one.
 _XARGS_VALUE_OPTS = frozenset("-E -e -L -l -n -P -s -a -d --max-args --max-procs --max-lines".split())
 
 
 def _mentions_cli(text: str) -> bool:
-    """True when any container CLI appears as a word anywhere in ``text`` (quotes removed first)."""
-    words = re.split(r"[^A-Za-z0-9_./-]+", strip_docker_quoting(text))
-    return any(os.path.basename(w) in CONTAINER_CLIS for w in words if w)
+    """True when any container CLI appears as a word anywhere in ``text`` (the shared separator-aware split)."""
+    return first_word_in(text, CONTAINER_CLIS) is not None
+
+
+def _sets_c(tok: str, fish: bool) -> bool:
+    """True when the option ``tok`` makes the shell run a string (``-c``, in a bundle too; fish ``--command``)."""
+    short = tok.startswith("-") and not tok.startswith("--")
+    return (short and "c" in tok[1:]) or (fish and tok == "--command")
+
+
+def _option_values(tok: str, value_opts: frozenset) -> int:
+    """Separate value tokens the option ``tok`` takes: one per ``o``/``O`` in a short bundle, in order."""
+    if tok in value_opts:
+        return 1
+    if tok.startswith(("-", "+")) and not tok.startswith("--"):
+        return sum(1 for char in tok[1:] if char in "oO")
+    return 0
 
 
 def shell_c_parts(tokens: List[str]) -> Optional[Tuple[str, List[str]]]:
     """``(the -c string, the args after it)`` of a shell command line (tokens start at the shell), or None.
 
-    The string is the first non-option word after ``-c``: other options and a lone ``--`` may sit between.
+    The string is the first non-option word once ``-c`` is set: option values (one per ``o``/``O`` of a
+    bundle, ``--rcfile``...) and a lone ``--`` may sit between. fish also takes ``--command[=]STRING``.
     """
+    fish = _is_fish(tokens)
+    value_opts = _SHELL_VALUE_OPTS | (_FISH_CODE_OPTS if fish else frozenset())
     c_seen, i = False, 1
-    value_opts = _SHELL_VALUE_OPTS | (_FISH_CODE_OPTS if _is_fish(tokens) else frozenset())
     while i < len(tokens):
         tok = tokens[i]
-        short = tok.startswith(("-", "+")) and not tok.startswith("--") and len(tok) > 1
-        c_seen = c_seen or (short and tok[0] == "-" and "c" in tok[1:])
-        if tok in value_opts or (short and tok[-1] in "oO"):
-            i += 2  # the option's value is not the script
-        elif tok.startswith(("-", "+")) and tok != "-":
-            i += 1
-        elif c_seen:
-            return tok, tokens[i + 1 :]
-        else:
-            return None  # first positional is a script path: no -c string
+        if fish and tok.startswith("--command="):
+            return tok.partition("=")[2], tokens[i + 1 :]
+        if not tok.startswith(("-", "+")) or tok == "-":
+            return (tok, tokens[i + 1 :]) if c_seen else None  # else: a script path, no -c string
+        c_seen = c_seen or _sets_c(tok, fish)
+        i += 1 + _option_values(tok, value_opts)
     return None
 
 
@@ -121,13 +135,23 @@ def _xargs_runs_placeholder(args: List[str]) -> bool:
     return False
 
 
-def _opaque_findings(base: str, head: List[str]) -> List[str]:
-    """Findings for a runner of an unknowable inner command (``xargs``...)."""
+def _opaque_findings(base: str, head: List[str], depth: int) -> List[str]:
+    """Findings for a runner of an unknowable inner command (``xargs``...): a CLI word anywhere is denied.
+
+    A shell behind it has its ``-c`` string re-checked; for ``eval`` / ``watch`` the arguments ARE a shell string.
+    """
     # xargs -I{} {} run ...: the command word is a placeholder filled from stdin, so it is unknowable: deny.
     if base == "xargs" and _xargs_runs_placeholder([strip_docker_quoting(t) for t in head[1:]]):
         return ["xargs runs a command taken from its input (replace-string placeholder)"]
-    hit = find_binary(head[1:], CONTAINER_CLIS)
-    return [f"Container CLI behind {base}, whose inner command cannot be known: {hit[0]}"] if hit else []
+    rest, found = head[1:], []
+    hit = find_binary(rest, CONTAINER_CLIS)
+    if hit:
+        found.append(f"Container CLI behind {base}, whose inner command cannot be known: {hit[0]}")
+    shell = find_binary(rest, SHELL_BINARIES)
+    found.extend(_cli_findings(shell, depth) if shell else [])
+    if base in _SHELL_STRING_RUNNERS and rest:
+        found.extend(_shell_findings(" ".join(rest), [], depth))
+    return found
 
 
 def _cli_findings(head: List[str], depth: int) -> List[str]:
@@ -147,7 +171,7 @@ def _cli_findings(head: List[str], depth: int) -> List[str]:
         parts = shell_c_parts(head)
         return found + (_shell_findings(parts[0], parts[1], depth) if parts is not None else [])
     if base in OPAQUE_WRAPPERS:
-        return _opaque_findings(base, head)
+        return _opaque_findings(base, head, depth)
     return []
 
 

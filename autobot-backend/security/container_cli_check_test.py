@@ -332,3 +332,70 @@ def test_fish_init_command_code_is_rechecked(command):
 
 def test_fish_init_command_without_a_cli_is_not_flagged():
     assert container_cli_findings("fish -C 'set x 1' -c 'echo hi'") == []
+
+
+# --- #22871 re-review: separator-aware scans, flock -c, fish --command, option bundles, opaque runners ------
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "sh -c 'eval \"$1\"' _ 'true;docker run --privileged x'",
+        "xargs sh -c 'x&&docker run --privileged x'",
+        "watch 'a&&docker run --privileged x'",
+    ],
+)
+def test_cli_behind_a_shell_separator_in_a_failclosed_scan_is_denied(cmd):
+    assert _forbidden(cmd)
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "flock -c 'true;docker run --privileged x' /tmp/l",
+        "flock --command='true;docker run --privileged x' /tmp/l",
+        "flock /tmp/l -c 'true;docker run --privileged x'",
+    ],
+)
+def test_flock_command_string_is_rechecked_before_or_after_the_file(cmd):
+    assert _forbidden(cmd)
+
+
+def test_fish_command_long_option_is_a_c_string():
+    assert _forbidden("fish --command='ls;docker run --privileged x'")
+    assert _forbidden("fish --command 'ls;docker run --privileged x'")
+
+
+def test_option_bundle_takes_one_value_per_o_in_order():
+    assert _forbidden("bash -oc pipefail 'ls;docker run --privileged x'")
+    assert _forbidden("bash -ocO pipefail extglob 'ls;docker run --privileged x'")
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "watch sh -c 'ls;docker run --privileged x'",
+        "eval docker run --privileged x",
+        "xargs bash -c 'ls;docker run -v /:/h x'",
+    ],
+)
+def test_opaque_runner_rechecks_the_shell_string_behind_it(cmd):
+    assert _forbidden(cmd)
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "flock /tmp/l -c 'echo hi'",
+        "fish --command='echo hi'",
+        "bash -oc pipefail 'ls'",
+        "watch 'date'",
+        "timeout 30 ls",
+        "nice make",
+        "bash -c 'ls -la'",
+        "sh -c 'echo $0' foo",
+        "git commit -m 'fix; docker notes'",
+    ],
+)
+def test_harmless_controls_are_not_flagged(cmd):
+    assert not _forbidden(cmd)
