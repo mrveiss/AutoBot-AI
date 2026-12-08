@@ -383,6 +383,15 @@ def test_services_health_counts_an_erroring_probe_as_offline(client, mon) -> Non
 # --------------------------------------------------------------------- POST /metrics/query
 
 
+@pytest.mark.parametrize("path", ["/metrics/query", "/thresholds/update"])
+def test_a_request_without_a_body_is_a_422_not_a_500(client, path) -> None:
+    # The body used to default to None, so a bodiless POST reached ``.dict()`` / ``.category`` on None: 500.
+    response = client.post(f"{_MON}{path}")
+
+    assert response.status_code == 422
+    assert LEAK not in response.text
+
+
 def test_query_returns_only_the_requested_categories_inside_the_time_window(client, mon) -> None:
     now = time.time()
     mon.perf.gpu_metrics_buffer = [_Metric(now - 60, util=1), _Metric(now - 10800, util=9)]
