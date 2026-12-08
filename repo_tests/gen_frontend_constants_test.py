@@ -27,10 +27,11 @@ from autobot_shared.ssot_config import PermissionAction, PermissionMode, PortCon
 from autobot_shared.ssot_ssh import DEFAULT_SSH_PORT
 from autobot_shared.ssot_tls import TLSConfig
 from autobot_shared.tool_catalogue import ApprovalCategory
+from services.permission_matcher import MatchResult
 
-# What this guard reads, declared for scoping (#22586): the generated frontend trees and the backend schema the
-# generator reads (#22805). A change to the Python sources or
-# the generator is outside every subject root, so it selects every subject and this module still runs.
+# What this guard reads, declared for scoping (#22586): the generated frontend trees and the backend sources the
+# generator reads (#22805; `services/permission_matcher.py` for MATCH_RESULTS, #22750). A change to the shared
+# Python sources or the generator is outside every subject root, so it selects every subject and this module runs.
 SUBJECTS = ("backend", "frontend")
 
 _ROOT = repo_root()
@@ -78,6 +79,8 @@ def test_the_gate_control_a_changed_python_value_changes_the_output(tmp_path):
         _GEN.CATEGORY_DEFAULTS_SRC,
         _GEN.SSOT_SSH,
         _GEN.DASHBOARD_SCHEMA,
+        _GEN.LLC_BUDGET,
+        _GEN.PERMISSION_MATCHER,
     )
     for rel in sources:
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -106,6 +109,7 @@ def test_the_vocabularies_equal_the_live_enums():
     front, slm = _GEN.render_outputs(_ROOT)[_FRONTEND], _GEN.render_outputs(_ROOT)[_SLM]
     assert _tuple(front, "PERMISSION_MODES") == [m.value for m in PermissionMode]
     assert _tuple(front, "PERMISSION_ACTIONS") == [a.value for a in PermissionAction]
+    assert _tuple(front, "MATCH_RESULTS") == [m.value for m in MatchResult]
     assert _tuple(slm, "APPROVAL_CATEGORIES") == [c.value for c in ApprovalCategory]
 
 
@@ -145,3 +149,19 @@ def test_an_emitter_refuses_what_it_cannot_read(tmp_path):
     (tmp_path / _GEN.SSOT_CONFIG).write_text("class PortConfig:\n    backend: int = 1\n", encoding="utf-8")
     with pytest.raises(SystemExit):
         _GEN.emit_ports(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "matcher",
+    [
+        "class MatchResult(Enum):\n    NOPE = PermissionAction.NOPE.value\n",  # an action the enum lacks
+        "class SomethingElse:\n    pass\n",  # no MatchResult at all
+    ],
+)
+def test_the_match_result_emitter_refuses_what_it_cannot_read(tmp_path, matcher):
+    actions = 'class PermissionAction(str, Enum):\n    ALLOW = "allow"\n'
+    for rel, text in ((_GEN.SSOT_CONFIG, actions), (_GEN.PERMISSION_MATCHER, matcher)):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    with pytest.raises(SystemExit):
+        _GEN.emit_match_results(tmp_path)

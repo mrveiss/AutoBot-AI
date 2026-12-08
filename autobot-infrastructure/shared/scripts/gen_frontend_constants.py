@@ -35,6 +35,8 @@ SSOT_CONFIG = "autobot_shared/ssot_config.py"
 CATEGORY_DEFAULTS_SRC = "autobot_shared/category_defaults.py"
 TOOL_CATALOGUE = "autobot_shared/tool_catalogue.py"
 SSOT_SSH = "autobot_shared/ssot_ssh.py"
+PERMISSION_MATCHER = "autobot-backend/services/permission_matcher.py"
+LLC_BUDGET = "autobot-backend/llc/models/budget.py"
 SSOT_TLS = "autobot_shared/ssot_tls.py"
 DASHBOARD_SCHEMA = "autobot-backend/api/schemas_users_dashboard_layouts.py"
 
@@ -145,6 +147,28 @@ def emit_permission_vocabularies(root: Path) -> str:
     return "\n".join(out)
 
 
+def _match_result_value(node: ast.expr, actions: Dict[str, object]) -> str:
+    """A MatchResult member's value: a literal, or ``PermissionAction.X.value`` resolved through the enum."""
+    if (
+        isinstance(node, ast.Attribute)
+        and node.attr == "value"
+        and isinstance(node.value, ast.Attribute)
+        and isinstance(node.value.value, ast.Name)
+        and node.value.value.id == "PermissionAction"
+    ):
+        if node.value.attr not in actions:
+            raise SystemExit(f"{PERMISSION_MATCHER}::MatchResult names unknown PermissionAction.{node.value.attr}")
+        return str(actions[node.value.attr])
+    return str(_literal(node, f"{PERMISSION_MATCHER}::MatchResult"))
+
+
+def emit_match_results(root: Path) -> str:
+    actions = _named(root, SSOT_CONFIG, "PermissionAction")
+    members = _members(_class(_parse(root, PERMISSION_MATCHER), PERMISSION_MATCHER, "MatchResult"))
+    values = [_match_result_value(node, actions) for _, node in members]
+    return _ts_tuple("MATCH_RESULTS", values, f"{PERMISSION_MATCHER}::MatchResult")
+
+
 def emit_category_defaults(root: Path) -> str:
     """``CATEGORY_DEFAULTS`` plus ``DEFAULT_FACT_CATEGORY``: the display form of ``GENERAL`` (#21921)."""
     values = _named(root, CATEGORY_DEFAULTS_SRC, "CategoryDefaults", MIRRORED_CATEGORY_DEFAULTS)
@@ -202,11 +226,18 @@ def emit_ssh_port(root: Path) -> str:
     return f"{doc}\nexport const DEFAULT_SSH_PORT = {port}\n"
 
 
-def _module_assign(tree: ast.Module, name: str) -> ast.expr:
+def emit_budget_alert_threshold(root: Path) -> str:
+    node = _module_assign(_parse(root, LLC_BUDGET), "DEFAULT_BUDGET_ALERT_THRESHOLD", LLC_BUDGET)
+    value = _literal(node, "DEFAULT_BUDGET_ALERT_THRESHOLD")
+    doc = f"/** Generated from `{LLC_BUDGET}::DEFAULT_BUDGET_ALERT_THRESHOLD`: the ratio (0-1) new budgets warn at. */"
+    return f"{doc}\nexport const DEFAULT_BUDGET_ALERT_THRESHOLD = {value}\n"
+
+
+def _module_assign(tree: ast.Module, name: str, rel: str = SSOT_SSH) -> ast.expr:
     for node in tree.body:
         if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == name:
             return node.value
-    raise SystemExit(f"{SSOT_SSH}::{name} not found")
+    raise SystemExit(f"{rel}::{name} not found")
 
 
 Emitter = Callable[[Path], str]
@@ -221,7 +252,14 @@ class Output(NamedTuple):
 OUTPUTS: Tuple[Output, ...] = (
     Output(
         "autobot-frontend/src/types/_generated/ssotConstants.ts",
-        (emit_ports, emit_permission_vocabularies, emit_category_defaults, emit_dashboard_limits),
+        (
+            emit_ports,
+            emit_permission_vocabularies,
+            emit_match_results,
+            emit_category_defaults,
+            emit_dashboard_limits,
+            emit_budget_alert_threshold,
+        ),
     ),
     Output("autobot-slm-frontend/src/types/_generated/ssotConstants.ts", (emit_slm_ports, emit_tls_ports, emit_approval_categories)),
     Output("libs/autobot-ui/src/utils/sshPort.ts", (emit_ssh_port,)),

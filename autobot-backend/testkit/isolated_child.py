@@ -17,6 +17,8 @@ import os
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
+DATA_DIR_ENV = "AUTOBOT_DATA_DIR"
+
 
 def absolute_pythonpath(entries: Iterable[str | Path]) -> str:
     """``entries`` joined as a PYTHONPATH, each resolved from the current cwd (empty entries mean cwd)."""
@@ -32,5 +34,29 @@ def isolated_child_env(
     """
     env = dict(os.environ if base is None else base)
     env["PYTHONPATH"] = absolute_pythonpath(pythonpath)
-    env["AUTOBOT_DATA_DIR"] = str(scratch / "data")
+    env[DATA_DIR_ENV] = str(scratch_data_dir(scratch))
     return env
+
+
+def scratch_data_dir(scratch: Path) -> Path:
+    """The one rule for where a scratch child's data root lives."""
+    return scratch / "data"
+
+
+def redirect_child_data_roots(data_dir: Path) -> None:
+    """Point the in-process data roots of THIS interpreter at ``data_dir`` (the child-side half of the rule).
+
+    ``AUTOBOT_DATA_DIR`` (see :func:`isolated_child_env`) moves every writer that resolves through the SSOT
+    config. Two kinds of writer ignore it: ``runtime_data_dir`` writers (conversation files, operation
+    checkpoints, system knowledge, the skills database) keep their production default unless ``REDIRECT`` is set
+    in-process, and ``PATH.DATA_DIR`` / ``get_data_path`` (the security stores) are frozen at import to
+    ``<repo>/data``. Call this before the application modules are imported (#22829).
+    """
+    from autobot_shared import runtime_data_paths
+    from autobot_shared.ssot_constants import PATH, PathConstants
+
+    runtime_data_paths.REDIRECT = data_dir
+    PathConstants.DATA_DIR = data_dir  # classmethods (``get_data_path``)
+    vars(PATH)["DATA_DIR"] = data_dir  # the frozen instance holds its own copy of the default
+    PathConstants.TEMP_DIR = data_dir / "temp"  # derived from DATA_DIR at class definition, so it does not follow
+    vars(PATH)["TEMP_DIR"] = data_dir / "temp"
