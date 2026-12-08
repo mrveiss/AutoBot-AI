@@ -11,7 +11,9 @@
  */
 import type { components } from '@/types/generated/api'
 import { getApiBase } from '@/config/ssot-config'
+import { DEFAULT_FACT_CATEGORY } from '@/types/_generated/ssotConstants'
 import type { KnowledgeDocument } from '@/stores/useKnowledgeStore'
+import type { KnowledgeEntry, KnowledgeEntriesResponse } from '@/types/api-contract'
 
 /** GET /api/knowledge_base/fact/{fact_key} body, from the generated contract. */
 export type FactByKeyBody = components['schemas']['FactByKeyResponse']
@@ -23,10 +25,10 @@ export function factByKeyUrl(documentId: string): string {
 
 /**
  * The ONE default fact category the knowledge UI shows and submits when none is set (#21921).
- * The display form of the backend's `CategoryDefaults.GENERAL` (`autobot_shared/category_defaults.py`,
- * `'general'`); `repo_tests/knowledge_default_category_mirror_21921_test.py` fails if the two drift apart.
+ * Generated as the display form of the backend's `CategoryDefaults.GENERAL`
+ * (`autobot_shared/category_defaults.py`), so the two cannot drift apart (#22750).
  */
-export const DEFAULT_FACT_CATEGORY = 'General'
+export { DEFAULT_FACT_CATEGORY }
 /** The UI document class a fact shows as when the backend sent no `type`. */
 export const DEFAULT_FACT_TYPE = 'document'
 const DOCUMENT_TYPES: readonly KnowledgeDocument['type'][] = ['document', 'webpage', 'api', 'upload']
@@ -58,4 +60,36 @@ export function factToDocument(documentId: string, fact: FactByKeyBody): Knowled
     updatedAt: created,
     metadata: { factType: factType || undefined },
   }
+}
+
+// The endpoint accepts limit <= 1000; the page bound stops a cursor that never ends.
+export const ENTRIES_PAGE_SIZE = 1000
+export const ENTRIES_MAX_PAGES = 200
+
+export interface AllEntriesResult {
+  success: boolean
+  entries: KnowledgeEntry[]
+  total: number
+  truncated: boolean
+}
+
+/**
+ * Follow the server's cursor until it reports no more pages, de-duplicated by entry id (#17530).
+ * A cursor scan can return one id on two pages; the id is the identity, so the last read wins.
+ */
+export async function collectAllEntries(
+  fetchPage: (query: { limit: number; cursor: string }) => Promise<KnowledgeEntriesResponse>,
+): Promise<Omit<AllEntriesResult, 'success' | 'total'>> {
+  const byId = new Map<string, KnowledgeEntry>()
+  let cursor = '0'
+  let hasMore = true
+  let stalled = false
+  for (let page = 0; page < ENTRIES_MAX_PAGES && hasMore; page++) {
+    const data = await fetchPage({ limit: ENTRIES_PAGE_SIZE, cursor })
+    for (const entry of data.entries ?? []) byId.set(entry.id, entry)
+    hasMore = Boolean(data.has_more && data.next_cursor && data.next_cursor !== cursor)
+    stalled = Boolean(data.has_more) && !hasMore // server claims more but gave no new cursor
+    cursor = data.next_cursor
+  }
+  return { entries: [...byId.values()], truncated: hasMore || stalled }
 }

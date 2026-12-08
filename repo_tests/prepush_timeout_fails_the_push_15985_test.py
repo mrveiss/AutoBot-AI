@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""A pre-push check that times out must FAIL the push, not warn and exit zero (#15985).
+"""Under AUTOBOT_PREPUSH_STRICT_TIMEOUT=1 a timed-out check FAILS the push (default: warn, CI is the gate, #21329) (#15985).
 
 The gate's coverage used to be inversely proportional to the risk of the push: a
 fixed 120s budget meant a two-file change was verified and a 162-file change timed
@@ -36,6 +36,7 @@ RED=''; YEL=''; GRN=''; BLU=''; CLR=''
 warn()  {{ printf "[WARN] %s\\n" "$*" >&2; }}
 log()   {{ :; }}
 ALLOW_TIMEOUT="${{AUTOBOT_PREPUSH_ALLOW_TIMEOUT:-0}}"
+STRICT_TIMEOUT="${{AUTOBOT_PREPUSH_STRICT_TIMEOUT:-0}}"
 {body}
 did_not_run "pytest" "120"
 echo "EXIT_CODE=$EXIT_CODE"
@@ -63,6 +64,7 @@ def _run(env_extra: dict[str, str] | None = None) -> subprocess.CompletedProcess
     script = _HARNESS.format(body=_did_not_run_body())
     env = dict(os.environ)
     env.pop("AUTOBOT_PREPUSH_ALLOW_TIMEOUT", None)
+    env.pop("AUTOBOT_PREPUSH_STRICT_TIMEOUT", None)
     env.update(env_extra or {})
     return subprocess.run(  # noqa: S603
         ["bash", "-c", script],  # noqa: S607
@@ -77,18 +79,29 @@ def _text(result: subprocess.CompletedProcess[str]) -> str:
     return result.stdout + result.stderr
 
 
-def test_a_timeout_fails_the_push():
-    """The regression: a timeout used to leave EXIT_CODE at 0 and the push proceeded."""
+_STRICT = {"AUTOBOT_PREPUSH_STRICT_TIMEOUT": "1"}
+
+
+def test_a_timeout_warns_and_does_not_block_by_default():
+    """#21329 (owner: CI is the gate): the default no longer blocks, but it still says it did not run."""
     result = _run()
-    assert result.returncode != 0, (
-        f"a timed-out check exited {result.returncode} -- the push was permitted:\n{_text(result)}"
-    )
+    output = _text(result)
+    assert result.returncode == 0 and "EXIT_CODE=0" in output, output
+    assert "DID NOT RUN" in output and "NOT verified" in output and "AUTOBOT_PREPUSH_STRICT_TIMEOUT=1" in output
+
+
+def test_a_timeout_fails_the_push_under_the_strict_opt_in():
+    """The #15985 regression, kept behind the opt-in: a timeout used to leave EXIT_CODE at 0."""
+    result = _run(_STRICT)
+    assert (
+        result.returncode != 0
+    ), f"a timed-out check exited {result.returncode} -- the push was permitted:\n{_text(result)}"
     assert "EXIT_CODE=1" in _text(result)
 
 
-def test_the_timeout_message_does_not_read_like_a_pass():
+def test_the_strict_timeout_message_does_not_read_like_a_pass():
     """`WARN ... skipping` is the shape that made "did not run" look like "ran"."""
-    output = _text(_run())
+    output = _text(_run(_STRICT))
     assert "DID NOT RUN" in output, f"the timeout message does not say it did not run:\n{output}"
     assert "NOT verified" in output
 

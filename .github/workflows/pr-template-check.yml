@@ -59,7 +59,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib"   # + scripts/lib: pr-context sources retry_gh (#22828)
           persist-credentials: false
       - uses: ./.github/actions/pr-context
         id: pr
@@ -114,6 +114,7 @@ jobs:
         REPO: ${{ github.repository }}
       run: |
         set -euo pipefail
+        source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
 
         # Fetch PR body via CLI (avoids direct expression injection).
         #
@@ -125,7 +126,7 @@ jobs:
         # so a transient miss is expected and must not read as a violation.
         PR_BODY=""
         for attempt in 1 2 3; do
-          if PR_BODY=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json body --jq '.body'); then
+          if PR_BODY=$(retry_gh pr view "$PR_NUMBER" --repo "$REPO" --json body --jq '.body'); then
             break
           fi
           echo "::notice::PR body fetch attempt ${attempt} failed; retrying"
@@ -225,7 +226,8 @@ jobs:
         REPO: ${{ github.repository }}
       run: |
         set -euo pipefail
-        PR_TITLE=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json title --jq '.title') || {
+        source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
+        PR_TITLE=$(retry_gh pr view "$PR_NUMBER" --repo "$REPO" --json title --jq '.title') || {
           echo "::error::PR title lookup failed — the title gate DID NOT RUN"
           exit 1
         }

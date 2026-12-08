@@ -27,7 +27,9 @@ def test_the_allowlist_is_empty() -> None:
 
 def test_every_workflow_file_is_read_and_has_triggers() -> None:
     files = workflow_files()
-    assert len(files) == len(list(REPO_ROOT.glob(WORKFLOW_GLOB))) and len(files) > 60, f"only {len(files)} workflow files read"
+    assert (
+        len(files) == len(list(REPO_ROOT.glob(WORKFLOW_GLOB))) and len(files) > 60
+    ), f"only {len(files)} workflow files read"
     assert all(triggers(load(path)) for path in files), [p.name for p in files if not triggers(load(p))]
 
 
