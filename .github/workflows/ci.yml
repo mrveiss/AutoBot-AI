@@ -1380,6 +1380,9 @@ jobs:
       # #22910: pre-flight skips run-codeql, so the ceiling has no analysis of this head to read;
       # the stack's full run checks it.
       codeql_ceiling: ${{ needs.changes.outputs.preflight != 'true' }}
+      # #22918: the same tier signal scopes the body. Pre-flight checks only the changed .py files with Black, isort,
+      # flake8 and autoflake and skips the informational mypy runs; stack, main and merge-group runs check the whole tree.
+      preflight: ${{ needs.changes.outputs.preflight == 'true' }}
 
   # Gate: publishes the REQUIRED `code-quality` context.
   code-quality:

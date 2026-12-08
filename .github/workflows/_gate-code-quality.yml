@@ -26,13 +26,20 @@ on:
         description: "CodeQL alert ceiling; false on pre-flight (no CodeQL there, the stack run checks it) (#22910)"
         type: boolean
         default: true
+      preflight:
+        description: >-
+          true on a pull request pre-flight run (ci.yml's `changes.outputs.preflight`, #22910): Black, isort, flake8
+          and autoflake then check only the changed .py files, and the informational mypy runs are skipped. false on
+          stack, main and merge-group runs, which check the whole tree (#22918)
+        type: boolean
+        default: false
     secrets:
       CONVENTIONS_DENYLIST:
         description: "Org-internal convention denylist, read by the conventions step"
         required: false
     outputs:
       ok:
-        description: "'true' only when every step of the audit passed"
+        description: "'true' only when every leg of the audit passed"
         value: ${{ jobs.audit.outputs.ok }}
 
 permissions:
@@ -41,57 +48,13 @@ permissions:
   security-events: read
 
 jobs:
-  audit:
-    name: Code Quality Audit
-    outputs:
-      ok: ${{ steps.done.outputs.ok }}
-    # ubuntu-latest (#15395). This job publishes a REQUIRED context, and a
-    # required context pinned to a two-machine pool cannot report when that
-    # pool is down -- the #13401 deadlock, recurring as #15185 and #14444.
-    # Nothing here needs self-hosted hardware: the pins carried only the
-    # generic [self-hosted, Linux, X64] labels, never an npu/gpu/cuda one.
-    # It is the slowest job in the set (~601s self-hosted, unmeasured hosted --
-    # #15395 tracks recording the delta) and single unsharded, so it gives up
-    # no parallelism either way.
+  format-lint:
+    name: Code Quality - format and lint
+    # Leg 1 of 4 (#22918). Black, isort, flake8, autoflake and bandit: ~254s + bandit 61s whole tree on the measured
+    # run 48132085494, a few seconds of file checks plus bandit on a pre-flight run. The required context is the
+    # `audit` job below, never a leg.
     runs-on: ubuntu-latest
-    # Fail fast rather than GitHub's ~360min default (#11077).
-    #
-    # 60, not 30. The 30 came from a ~601s measurement taken on a GitHub-hosted
-    # runner against a small diff, and it does not generalise: this job's work
-    # scales with the number of changed files, and self-hosted hardware is slower
-    # than the hosted image. The release PR (2195 files) was CANCELLED at exactly
-    # 30m19s — a self-inflicted failure that looked like a real one.
-    #
-    # 60 still fails fast against GitHub's ~360min default, while leaving room for
-    # a full release-sized diff. Revisit from a measurement on THIS runner class
-    # and a large diff, not from a hosted small-diff number.
-    # 180 is a MEASUREMENT BOUND, not a considered limit — see below before
-    # lowering it to a number that feels tidier.
-    #
-    # This value has been wrong twice. 30 came from a ~601s average measured on a
-    # GitHub-hosted runner against a small diff; the release PR was cancelled at
-    # 30m19s. 60 was the same mistake with a bigger number; it was cancelled again
-    # at 60m00s. Both readings were taken from a workload that does not resemble
-    # the one that fails.
-    #
-    # What the evidence actually shows is two populations, not one:
-    #
-    #   push on main, small diff    10m54s   success
-    #   pull_request into release, 2195 files >60m     cancelled (twice)
-    #
-    # This job's cost scales with the number of changed files, so normal work
-    # finishes in ~11 minutes and only a release-sized promotion is pathological.
-    # The true ceiling for that case is unknown, because the job has never been
-    # allowed to finish.
-    #
-    # 180 exists to let exactly one release run complete and produce that number.
-    # Once it does, set this from THAT measurement — on this runner class, against
-    # a release-sized diff — and record it here. Do not re-derive it from a small
-    # diff again.
     timeout-minutes: 180
-
-    # #20825: a dispatched run tests a branch head, so check-pre-commit-hook-pr.sh needs the validated merge base
-    # named for every step that calls it (it refuses to guess from HEAD^1).
     env:
       BASE_SHA: ${{ inputs.base_sha || github.event.merge_group.base_sha }}
     steps:
@@ -111,29 +74,41 @@ jobs:
         # PRs merged onto the base in the meantime.
         fetch-depth: 2
 
-    # #15313: routed through the shared composite action rather than a raw
-    # actions/setup-python step, so this job works unchanged whichever runner
-    # type it lands on -- self-hosted skips the tool-cache download that has
-    # no build for this runner OS release and uses the interpreter already on
-    # PATH instead (see .github/actions/setup-python-ci/action.yml). Also
-    # fixes this step's own name, which named 3.12 while requesting 3.14 --
-    # harmless, but sent debugging here to the wrong version first (#15313 aside).
     - name: Set up Python
+      id: py
       uses: ./.github/actions/setup-python-ci
       with:
-        # python-version omitted on purpose: the composite reads .python-version
-        # when it is empty (#13842). Passing python-version-file here is not the
-        # same thing -- that input belongs to actions/setup-python, and this
-        # composite does not declare it, so actionlint rejects it.
-        cache-dependency-path: |
-          requirements*.txt
-          autobot-backend/requirements*.txt
+        # python-version omitted on purpose: the composite reads .python-version (#13842). No pip download cache:
+        # the tool virtualenv below is the cache, keyed on content (#22918).
+        pip-cache: 'false'
 
-    - name: Install dependencies
+    # #22918: the tools live in a virtualenv restored by CONTENT -- the key is the interpreter plus the hash of this
+    # file, where the pins are -- so a run whose pins did not change downloads nothing. It sits in runner.temp, not the
+    # workspace, so the whole-tree sweeps below never walk its site-packages. A hosted runner is the only place this
+    # gate runs (#15395), so the Actions cache is the cache; there is no host disk to use.
+    - name: Compute the lint tool cache key
+      id: tools-key
+      env:
+        PYTHON_VERSION: ${{ steps.py.outputs.python-version }}
+        PINS_HASH: ${{ hashFiles('.github/workflows/_gate-code-quality.yml') }}
+      run: echo "key=quality-tools-$RUNNER_OS-py$PYTHON_VERSION-lint-$PINS_HASH" >> "$GITHUB_OUTPUT"
+
+    - name: Restore the lint tool virtualenv
+      id: tools
+      uses: actions/cache@v6
+      with:
+        path: ${{ runner.temp }}/quality-venv
+        key: ${{ steps.tools-key.outputs.key }}
+
+    - name: Install the lint tools (cache miss only)
+      if: steps.tools.outputs.cache-hit != 'true'
+      env:
+        QUALITY_VENV: ${{ runner.temp }}/quality-venv
       run: |
-        python -m pip install --upgrade pip
+        python -m venv "$QUALITY_VENV"
         # Pin versions to match .pre-commit-config.yaml (Issue #2128)
-        python -m pip install black==26.3.1 isort==8.0.1 flake8==7.3.0 autoflake==2.3.3 'bandit[toml]==1.9.4'
+        "$QUALITY_VENV/bin/python" -m pip install black==26.3.1 isort==8.0.1 flake8==7.3.0 \
+          autoflake==2.3.3 'bandit[toml]==1.9.4'
         # #17610 review: this job installs its tools explicitly and never the
         # application's dependencies, so a checker needing `packaging` cannot
         # assume it. tools/lint/check_ci_plane_unenforced_pins.py parses
@@ -141,7 +116,183 @@ jobs:
         # check_requirements_ci_drift.py compares constraint semantics with it.
         # Both degrade rather than crash without it -- and degrading silently is
         # the failure this branch exists to remove, so it is installed.
-        python -m pip install packaging
+        "$QUALITY_VENV/bin/python" -m pip install packaging
+
+    - name: Put the tool virtualenv on PATH
+      run: echo "$RUNNER_TEMP/quality-venv/bin" >> "$GITHUB_PATH"
+
+    # #22918: the scope of the four file-level checks below. On a pull request PRE-FLIGHT run they get the .py files
+    # changed against the merge base (the log lists them); on stack, main and merge-group runs they get the whole
+    # tree, so drift a pre-flight run never looked at is still caught before landing. The signal is the `preflight`
+    # input, ci.yml's `changes.outputs.preflight`: no second tier detector exists. Base/head resolution is the
+    # canonical one (git-scope.sh, #13984): an unresolvable ref is FATAL, never "nothing changed".
+    - name: Resolve the check scope (changed files on pre-flight, whole tree otherwise)
+      id: scope
+      env:
+        PREFLIGHT: ${{ inputs.preflight }}
+        HEAD_SHA: ${{ github.sha }}
+        CHECKED_TREES: '^(autobot-backend|autobot-slm-backend|autobot_shared)/'
+      run: |
+        set -euo pipefail
+        if [ "$PREFLIGHT" != 'true' ]; then
+          echo "mode=tree" >> "$GITHUB_OUTPUT"
+          echo "Whole-tree scope: this is not a pull request pre-flight run."
+          exit 0
+        fi
+        # shellcheck source=scripts/lib/git-scope.sh
+        source scripts/lib/git-scope.sh
+        base=$(git_scope_resolve_base "$HEAD_SHA" "${BASE_SHA:-}")
+        git_scope_require_commits "$base" "$HEAD_SHA"
+        raw_files=$(git_scope_diff_names "$base" "$HEAD_SHA" -- '*.py')
+        changed="$RUNNER_TEMP/changed-py.txt"
+        reached="$RUNNER_TEMP/changed-py-flake8.txt"
+        # Deleted paths are named by git too; only files that still exist can be checked.
+        printf '%s\n' "$raw_files" | git_scope_existing_files | grep -E "$CHECKED_TREES" > "$changed" || true
+        # flake8 prunes `exclude` only while recursing, so keep to what a whole-tree run would reach.
+        python3 scripts/ci/flake8_reach.py < "$changed" > "$reached"
+        echo "Pre-flight scope: $(wc -l < "$changed") changed .py file(s) under the checked trees:"
+        cat "$changed"
+        {
+          echo "mode=changed"
+          echo "files=$changed"
+          echo "count=$(wc -l < "$changed" | tr -d ' ')"
+          echo "flake8_files=$reached"
+          echo "flake8_count=$(wc -l < "$reached" | tr -d ' ')"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Check code formatting with Black
+      if: ${{ steps.scope.outputs.mode == 'tree' }}
+      run: |
+        python3 -m black --check --line-length=120 autobot-backend/ autobot-slm-backend/ autobot_shared/ || {
+          echo "Black formatting check failed"
+          echo "Run 'python3 -m black --line-length=120 autobot-backend/ autobot-slm-backend/ autobot_shared/' to fix"
+          exit 1
+        }
+
+    - name: Check code formatting with Black (changed files, pre-flight)
+      if: ${{ steps.scope.outputs.mode == 'changed' && steps.scope.outputs.count != '0' }}
+      run: |
+        xargs -a "${{ steps.scope.outputs.files }}" python3 -m black --check --line-length=120 || {
+          echo "Black formatting check failed on a changed file"
+          exit 1
+        }
+
+    - name: Check import sorting with isort
+      if: ${{ steps.scope.outputs.mode == 'tree' }}
+      run: |
+        # Use --settings-path to read pyproject.toml (profile, src_paths, known_first_party) (#2679)
+        python3 -m isort --check-only --settings-path=. --line-length=120 autobot-backend/ autobot-slm-backend/ autobot_shared/ || {
+          echo "isort check failed"
+          echo "Run 'python3 -m isort --settings-path=. --line-length=120 autobot-backend/ autobot-slm-backend/ autobot_shared/' to fix"
+          exit 1
+        }
+
+    - name: Check import sorting with isort (changed files, pre-flight)
+      if: ${{ steps.scope.outputs.mode == 'changed' && steps.scope.outputs.count != '0' }}
+      run: |
+        xargs -a "${{ steps.scope.outputs.files }}" python3 -m isort --check-only \
+          --settings-path=. --line-length=120 || {
+          echo "isort check failed on a changed file"
+          exit 1
+        }
+
+    - name: Lint with flake8
+      if: ${{ steps.scope.outputs.mode == 'tree' }}
+      run: |
+        # Uses .flake8 config for consistency with pre-commit (Issue #2128)
+        python3 -m flake8 --config=.flake8 autobot-backend/ autobot-slm-backend/ autobot_shared/ || {
+          echo "⚠️ flake8 linting issues found"
+          exit 1
+        }
+
+    - name: Lint with flake8 (changed files, pre-flight)
+      if: ${{ steps.scope.outputs.mode == 'changed' && steps.scope.outputs.flake8_count != '0' }}
+      run: |
+        xargs -a "${{ steps.scope.outputs.flake8_files }}" python3 -m flake8 --config=.flake8 || {
+          echo "⚠️ flake8 linting issues found in a changed file"
+          exit 1
+        }
+
+    - name: Check for unused imports with autoflake
+      if: ${{ steps.scope.outputs.mode == 'tree' }}
+      run: |
+        python3 -m autoflake --check --recursive \
+          --remove-all-unused-imports \
+          --remove-unused-variables \
+          --expand-star-imports \
+          --ignore-init-module-imports \
+          autobot-backend/ autobot-slm-backend/ autobot_shared/ || {
+          echo "⚠️ Unused imports/variables detected"
+          exit 1
+        }
+
+    - name: Check for unused imports with autoflake (changed files, pre-flight)
+      if: ${{ steps.scope.outputs.mode == 'changed' && steps.scope.outputs.count != '0' }}
+      run: |
+        xargs -a "${{ steps.scope.outputs.files }}" python3 -m autoflake --check \
+          --remove-all-unused-imports \
+          --remove-unused-variables \
+          --expand-star-imports \
+          --ignore-init-module-imports || {
+          echo "⚠️ Unused imports/variables detected in a changed file"
+          exit 1
+        }
+
+    - name: Security check with bandit
+      run: |
+        python3 -m bandit -c .bandit -r autobot-backend/ autobot-slm-backend/ autobot_shared/ autobot-npu-worker/ || {
+          echo "⚠️ Security issues detected - review bandit output"
+          exit 1
+        }
+
+  type-check:
+    name: Code Quality - type check
+    # Leg 2 of 4 (#22918). autobot_shared is required and runs everywhere (~42s). The informational backend (242s)
+    # and SLM (33s) checks run on stack, main and merge-group runs only, never on pre-flight.
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      BASE_SHA: ${{ inputs.base_sha || github.event.merge_group.base_sha }}
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v7
+      with:
+        # fetch-depth 2 and why: see the format-lint leg's checkout (#13880).
+        fetch-depth: 2
+
+    - name: Set up Python
+      id: py
+      uses: ./.github/actions/setup-python-ci
+      with:
+        # python-version omitted on purpose: the composite reads .python-version (#13842). No pip download cache:
+        # the tool virtualenv below is the cache, keyed on content (#22918).
+        pip-cache: 'false'
+
+    # #22918: the tools live in a virtualenv restored by CONTENT -- the key is the interpreter plus the hash of this
+    # file, where the pins are -- so a run whose pins did not change downloads nothing. It sits in runner.temp, not the
+    # workspace, so the whole-tree sweeps below never walk its site-packages. A hosted runner is the only place this
+    # gate runs (#15395), so the Actions cache is the cache; there is no host disk to use.
+    - name: Compute the mypy tool cache key
+      id: tools-key
+      env:
+        PYTHON_VERSION: ${{ steps.py.outputs.python-version }}
+        PINS_HASH: ${{ hashFiles('.github/workflows/_gate-code-quality.yml') }}
+      run: echo "key=quality-tools-$RUNNER_OS-py$PYTHON_VERSION-mypy-$PINS_HASH" >> "$GITHUB_OUTPUT"
+
+    - name: Restore the mypy tool virtualenv
+      id: tools
+      uses: actions/cache@v6
+      with:
+        path: ${{ runner.temp }}/quality-venv
+        key: ${{ steps.tools-key.outputs.key }}
+
+    - name: Install the mypy tools (cache miss only)
+      if: steps.tools.outputs.cache-hit != 'true'
+      env:
+        QUALITY_VENV: ${{ runner.temp }}/quality-venv
+      run: |
+        python -m venv "$QUALITY_VENV"
+        "$QUALITY_VENV/bin/python" -m pip install --upgrade pip
         # mypy and stubs (GH#7105).
         #
         # This version is pinned in two places -- here and as the mirrors-mypy
@@ -157,7 +308,7 @@ jobs:
         # CI-parity venv sees are invisible to this gate. #15134 fixed the
         # seven that were hiding behind that; read it before widening the
         # install list, which would surface more of them at once.
-        python -m pip install \
+        "$QUALITY_VENV/bin/python" -m pip install \
           mypy==1.16.0 \
           pydantic-settings \
           types-redis \
@@ -167,30 +318,117 @@ jobs:
           opentelemetry-api \
           opentelemetry-sdk
 
-    - name: Check code formatting with Black
+    - name: Put the tool virtualenv on PATH
+      run: echo "$RUNNER_TEMP/quality-venv/bin" >> "$GITHUB_PATH"
+
+    - name: Compute the mypy cache key
+      id: mypy-key
+      if: ${{ !inputs.preflight }}
+      env:
+        PYTHON_VERSION: ${{ steps.py.outputs.python-version }}
+        PINS_HASH: ${{ hashFiles('.github/workflows/_gate-code-quality.yml') }}
+        REQUIREMENTS_HASH: ${{ hashFiles('requirements*.txt', 'autobot-backend/requirements*.txt') }}
       run: |
-        python3 -m black --check --line-length=120 autobot-backend/ autobot-slm-backend/ autobot_shared/ || {
-          echo "Black formatting check failed"
-          echo "Run 'python3 -m black --line-length=120 autobot-backend/ autobot-slm-backend/ autobot_shared/' to fix"
+        echo "prefix=mypy-$RUNNER_OS-py$PYTHON_VERSION-" >> "$GITHUB_OUTPUT"
+        echo "key=mypy-$RUNNER_OS-py$PYTHON_VERSION-$PINS_HASH-$REQUIREMENTS_HASH" >> "$GITHUB_OUTPUT"
+
+    # #22918: mypy's incremental cache, persisted on the runs that run the informational checks (not pre-flight).
+    # Content key: interpreter, plus the hash of this file (which carries the mypy pin) and the requirements files.
+    # restore-keys give a warm partial cache when only some of them changed -- safe, mypy re-checks any file whose
+    # own hash changed.
+    - name: Restore the mypy incremental cache
+      if: ${{ !inputs.preflight }}
+      uses: actions/cache@v6
+      with:
+        path: .mypy_cache
+        key: ${{ steps.mypy-key.outputs.key }}
+        restore-keys: ${{ steps.mypy-key.outputs.prefix }}
+
+    - name: Type-check autobot_shared (required)
+      run: |
+        # autobot_shared is the shared library and must be strictly typed.
+        # Errors in the backends are tracked in GH#15345 (#7105 is closed --
+        # it tracked wiring mypy in, not the errors it found).
+        python3 -m mypy autobot_shared/ || {
+          echo "mypy found type errors in autobot_shared/"
+          echo "Fix the errors above or suppress with '# type: ignore[code]  # GH#15345'"
           exit 1
         }
 
-    - name: Check import sorting with isort
+    - name: Type-check autobot-backend (informational)
+      if: ${{ !inputs.preflight }}
       run: |
-        # Use --settings-path to read pyproject.toml (profile, src_paths, known_first_party) (#2679)
-        python3 -m isort --check-only --settings-path=. --line-length=120 autobot-backend/ autobot-slm-backend/ autobot_shared/ || {
-          echo "isort check failed"
-          echo "Run 'python3 -m isort --settings-path=. --line-length=120 autobot-backend/ autobot-slm-backend/ autobot_shared/' to fix"
-          exit 1
-        }
+        # Non-blocking: surfaces new regressions in trend output.
+        # 4133 pre-existing errors tracked for resolution in GH#15345 (#7105 is closed).
+        python3 -m mypy autobot-backend/ 2>&1 | tail -5 || true
 
-    - name: Lint with flake8
+    - name: Type-check autobot-slm-backend (informational)
+      if: ${{ !inputs.preflight }}
       run: |
-        # Uses .flake8 config for consistency with pre-commit (Issue #2128)
-        python3 -m flake8 --config=.flake8 autobot-backend/ autobot-slm-backend/ autobot_shared/ || {
-          echo "⚠️ flake8 linting issues found"
-          exit 1
-        }
+        # Non-blocking: 1281 SQLAlchemy Column[T] errors tracked in GH#15345 (#7105 is closed).
+        python3 -m mypy autobot-slm-backend/ 2>&1 | tail -5 || true
+
+  audits:
+    name: Code Quality - convention audits
+    # Leg 3 of 4 (#22918). Every repo-convention guard and audit: undefined names 98s, utcnow 41s, shell placeholders
+    # 40s, the AUTOBOT_* env sweep 31s and the small ones on the measured run, ~4-5 min in all.
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      BASE_SHA: ${{ inputs.base_sha || github.event.merge_group.base_sha }}
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v7
+      with:
+        # fetch-depth 2 and why: see the format-lint leg's checkout (#13880).
+        fetch-depth: 2
+
+    - name: Set up Python
+      id: py
+      uses: ./.github/actions/setup-python-ci
+      with:
+        # python-version omitted on purpose: the composite reads .python-version (#13842). No pip download cache:
+        # the tool virtualenv below is the cache, keyed on content (#22918).
+        pip-cache: 'false'
+
+    # #22918: the tools live in a virtualenv restored by CONTENT -- the key is the interpreter plus the hash of this
+    # file, where the pins are -- so a run whose pins did not change downloads nothing. It sits in runner.temp, not the
+    # workspace, so the whole-tree sweeps below never walk its site-packages. A hosted runner is the only place this
+    # gate runs (#15395), so the Actions cache is the cache; there is no host disk to use.
+    - name: Compute the lint tool cache key
+      id: tools-key
+      env:
+        PYTHON_VERSION: ${{ steps.py.outputs.python-version }}
+        PINS_HASH: ${{ hashFiles('.github/workflows/_gate-code-quality.yml') }}
+      run: echo "key=quality-tools-$RUNNER_OS-py$PYTHON_VERSION-lint-$PINS_HASH" >> "$GITHUB_OUTPUT"
+
+    - name: Restore the lint tool virtualenv
+      id: tools
+      uses: actions/cache@v6
+      with:
+        path: ${{ runner.temp }}/quality-venv
+        key: ${{ steps.tools-key.outputs.key }}
+
+    - name: Install the lint tools (cache miss only)
+      if: steps.tools.outputs.cache-hit != 'true'
+      env:
+        QUALITY_VENV: ${{ runner.temp }}/quality-venv
+      run: |
+        python -m venv "$QUALITY_VENV"
+        # Pin versions to match .pre-commit-config.yaml (Issue #2128)
+        "$QUALITY_VENV/bin/python" -m pip install black==26.3.1 isort==8.0.1 flake8==7.3.0 \
+          autoflake==2.3.3 'bandit[toml]==1.9.4'
+        # #17610 review: this job installs its tools explicitly and never the
+        # application's dependencies, so a checker needing `packaging` cannot
+        # assume it. tools/lint/check_ci_plane_unenforced_pins.py parses
+        # requirement specifiers and environment markers with it, and
+        # check_requirements_ci_drift.py compares constraint semantics with it.
+        # Both degrade rather than crash without it -- and degrading silently is
+        # the failure this branch exists to remove, so it is installed.
+        "$QUALITY_VENV/bin/python" -m pip install packaging
+
+    - name: Put the tool virtualenv on PATH
+      run: echo "$RUNNER_TEMP/quality-venv/bin" >> "$GITHUB_PATH"
 
     - name: Block datetime.utcnow().isoformat() regressions (#5178 #5238 #5268)
       env:
@@ -394,18 +632,6 @@ jobs:
     - name: Check nosec annotations reach bandit intact (#13521, #13528)
       run: python3 scripts/check_nosec_format.py
 
-    - name: Check for unused imports with autoflake
-      run: |
-        python3 -m autoflake --check --recursive \
-          --remove-all-unused-imports \
-          --remove-unused-variables \
-          --expand-star-imports \
-          --ignore-init-module-imports \
-          autobot-backend/ autobot-slm-backend/ autobot_shared/ || {
-          echo "⚠️ Unused imports/variables detected"
-          exit 1
-        }
-
     - name: Audit the .bandit exclude_dirs anchoring (#14489)
       run: |
         # bandit tests each exclude_dirs entry as a raw SUBSTRING of the full
@@ -417,13 +643,6 @@ jobs:
         # re-adding a bare name excludes MORE files, so bandit reports FEWER
         # findings and this job goes greener.
         python3 tools/lint/check_bandit_exclude_anchoring.py --audit-excludes
-
-    - name: Security check with bandit
-      run: |
-        python3 -m bandit -c .bandit -r autobot-backend/ autobot-slm-backend/ autobot_shared/ autobot-npu-worker/ || {
-          echo "⚠️ Security issues detected - review bandit output"
-          exit 1
-        }
 
     - name: Check developer docs reference existing files (#3425)
       run: |
@@ -445,28 +664,6 @@ jobs:
           echo "An AUTOBOT_* env var is read somewhere but not registered."
           exit 1
         }
-
-    - name: Type-check autobot_shared (required)
-      run: |
-        # autobot_shared is the shared library and must be strictly typed.
-        # Errors in the backends are tracked in GH#15345 (#7105 is closed --
-        # it tracked wiring mypy in, not the errors it found).
-        python3 -m mypy autobot_shared/ || {
-          echo "mypy found type errors in autobot_shared/"
-          echo "Fix the errors above or suppress with '# type: ignore[code]  # GH#15345'"
-          exit 1
-        }
-
-    - name: Type-check autobot-backend (informational)
-      run: |
-        # Non-blocking: surfaces new regressions in trend output.
-        # 4133 pre-existing errors tracked for resolution in GH#15345 (#7105 is closed).
-        python3 -m mypy autobot-backend/ 2>&1 | tail -5 || true
-
-    - name: Type-check autobot-slm-backend (informational)
-      run: |
-        # Non-blocking: 1281 SQLAlchemy Column[T] errors tracked in GH#15345 (#7105 is closed).
-        python3 -m mypy autobot-slm-backend/ 2>&1 | tail -5 || true
 
     - name: Enforce extension/skill/plugin import boundaries (#7372)
       run: |
@@ -712,8 +909,23 @@ jobs:
         # matching filter entry fails loudly instead of silently going dark.
         python3 tools/lint/check_code_quality_guard_reach.py --audit
 
+  codeql-ceiling:
+    name: Code Quality - CodeQL alert ceiling
+    # Leg 4 of 4 (#22918). One API-reading script, no tools: it runs beside the others instead of ahead of them.
+    # Skipped on pre-flight (no CodeQL analysis of that head exists yet); the stack's full run checks it.
+    if: ${{ inputs.codeql_ceiling }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v7
+      with:
+        sparse-checkout: |
+          pipeline-scripts
+          scripts/lib
+        persist-credentials: false
+
     - name: The open CodeQL alert backlog may not grow (#15333, #17300)
-      if: inputs.codeql_ceiling
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         # #18123 review: on a dispatched run GITHUB_SHA is the branch tip, the PR head the check runs attach to;
@@ -731,22 +943,45 @@ jobs:
         # never render as "found nothing".
         ./pipeline-scripts/check_codeql_alert_ceiling.sh
 
+  # The aggregate. Its name is the one the required `code-quality` gate has always been fed by: ci.yml's
+  # `run-code-quality` job reports this as `run-code-quality / Code Quality Audit`, and its `ok` output is the gate's
+  # work-ok. Nothing downstream sees the legs (#22918). Not `always()`: a cancelled run has no verdict, and the gate
+  # ends cancelled, never failed (#17764).
+  audit:
+    name: Code Quality Audit
+    needs: [format-lint, type-check, audits, codeql-ceiling]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ok: ${{ steps.done.outputs.ok }}
+    steps:
     - name: Code quality summary
-      if: always()
       run: |
         echo "Code Quality Check Complete"
-        echo ""
+        echo "format-lint=$FORMAT_LINT type-check=$TYPE_CHECK audits=$AUDITS codeql-ceiling=$CODEQL_CEILING"
         echo "All checks enforce strict mode — failures will block the pipeline."
+      env:
+        FORMAT_LINT: ${{ needs.format-lint.result }}
+        TYPE_CHECK: ${{ needs.type-check.result }}
+        AUDITS: ${{ needs.audits.result }}
+        CODEQL_CEILING: ${{ needs.codeql-ceiling.result }}
 
-    - name: Cleanup virtual environment
-      if: always()
-      run: |
-        rm -rf .venv || true
-
-    # Positive evidence for the `code-quality` gate in ci.yml (#18208): this step is
-    # reached only when every step above it succeeded, so the output below is
-    # 'true' on a full pass and empty on a failure, a cancel or a timeout.
-    - name: Record that every step passed
+    # Positive evidence for the `code-quality` gate in ci.yml (#18208): reached only when every leg succeeded, so the
+    # output is 'true' on a full pass and empty on a failure. The CodeQL leg may be skipped (pre-flight), no other.
+    - name: Record that every leg passed
       id: done
       shell: bash
-      run: echo "ok=true" >> "$GITHUB_OUTPUT"
+      env:
+        LEGS: ${{ needs.format-lint.result }} ${{ needs.type-check.result }} ${{ needs.audits.result }}
+        CODEQL_CEILING: ${{ needs.codeql-ceiling.result }}
+        CEILING_EXPECTED: ${{ inputs.codeql_ceiling }}
+      run: |
+        for result in $LEGS; do
+          [ "$result" = success ] || { echo "a leg ended '$result', not success"; exit 1; }
+        done
+        if [ "$CEILING_EXPECTED" = true ] && [ "$CODEQL_CEILING" != success ]; then
+          echo "the CodeQL ceiling leg ended '$CODEQL_CEILING', not success"
+          exit 1
+        fi
+        echo "ok=true" >> "$GITHUB_OUTPUT"
