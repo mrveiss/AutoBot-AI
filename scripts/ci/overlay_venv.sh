@@ -8,7 +8,7 @@
 # calls site.addsitedir, so a package the shared venv already satisfies is not installed again, and its own
 # site-packages come first.
 #
-# Usage: overlay_venv.sh     run after setup-python-suite; later `python -m pip install` steps land in the overlay.
+# Usage: overlay_venv.sh     run after setup-python-suite; a later pip step (python -m pip, install verb) lands in the overlay.
 # Idempotent: a second call in the same job is a no-op.
 
 set -euo pipefail
