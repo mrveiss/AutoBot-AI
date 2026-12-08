@@ -46,9 +46,7 @@ REACH = declare(
     discover=_source_paths,
     what="non-test SLM python source",
     roots=(SLM.name,),
-    # History: #22848 deleted 15 replaced re-export shims under autobot-slm-backend/monitoring/metrics and
-    # landed with growth=15 (base 357, live 342). With that deletion on main the base is 342, so the pin is
-    # exact again (#22887).
+    # Exact pin (#22887): #22848's 15-shim deletion (PR #22849) landed with growth=15; the base is now 342.
 )
 
 
