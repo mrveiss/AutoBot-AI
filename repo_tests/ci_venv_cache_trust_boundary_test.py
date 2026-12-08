@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 
+import pytest
 import yaml
 from repo_tests._paths import repo_root
 
@@ -33,15 +34,46 @@ def _step(name_prefix: str) -> dict:
     return found
 
 
+def _key_gaps(step: dict, key_var: str) -> list[str]:
+    """What a venv-path step lacks: an install-code path in INSTALL_HASH, hashFiles, or the key's hash suffix."""
+    install_hash = str(step.get("env", {}).get("INSTALL_HASH", ""))
+    gaps = [f"hash omits {path}" for path in _INSTALL_CODE if path not in install_hash]
+    if "hashFiles(" not in install_hash:
+        gaps.append("no hashFiles")
+    if not re.search(key_var + r'.*-\$\{INSTALL_HASH\}"', str(step.get("run", ""))):
+        gaps.append("key does not end in the hash")
+    return gaps
+
+
+def _venv_step(install_hash: str, key_line: str) -> dict:
+    return {"env": {"INSTALL_HASH": install_hash}, "run": key_line}
+
+
+_FULL_HASH = "${{ hashFiles('requirements.txt', '" + "', '".join(_INSTALL_CODE) + "') }}"
+_KEY_LINE = 'echo "venv-key=venv-${OS}-${INSTALL_HASH}" >> "$GITHUB_OUTPUT"'
+
+
+@pytest.mark.parametrize(
+    ("step", "gaps"),
+    [
+        (_venv_step(_FULL_HASH, _KEY_LINE), []),
+        (_venv_step(_FULL_HASH.replace(_INSTALL_CODE[0], "other.sh"), _KEY_LINE), [f"hash omits {_INSTALL_CODE[0]}"]),
+        (_venv_step(_FULL_HASH.replace(_INSTALL_CODE[1], "other.yml"), _KEY_LINE), [f"hash omits {_INSTALL_CODE[1]}"]),
+        (_venv_step(_FULL_HASH, 'echo "venv-key=venv-${OS}" >> "$GITHUB_OUTPUT"'), ["key does not end in the hash"]),
+        (_venv_step(_FULL_HASH.replace("hashFiles(", "join("), _KEY_LINE), ["no hashFiles"]),
+    ],
+    ids=["valid", "missing-script-path", "missing-action-path", "missing-key-suffix", "no-hashfiles"],
+)
+def test_the_venv_key_detector_flags_a_hash_or_key_that_misses_the_install_code(step, gaps) -> None:
+    assert _key_gaps(step, "venv-key=") == gaps
+
+
 def test_both_venv_keys_hash_the_install_code() -> None:
     for name, key_var in (
         ("Resolve environment paths", "venv-key="),
         ("Resolve SLM environment paths", "slm-venv-key="),
     ):
-        step = _step(name)
-        assert all(path in step["env"]["INSTALL_HASH"] for path in _INSTALL_CODE), name
-        assert "hashFiles(" in step["env"]["INSTALL_HASH"]
-        assert re.search(key_var + r'.*-\$\{INSTALL_HASH\}"', step["run"]), f"{name}: the key does not end in the hash"
+        assert _key_gaps(_step(name), key_var) == [], name
 
 
 def _publish_steps() -> list[dict]:

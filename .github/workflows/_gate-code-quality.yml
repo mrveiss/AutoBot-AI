@@ -915,7 +915,8 @@ jobs:
     # Skipped on pre-flight (no CodeQL analysis of that head exists yet); the stack's full run checks it.
     if: ${{ inputs.codeql_ceiling }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Above check_codeql_alert_ceiling.sh's CODEQL_WAIT_S (2400 s): the job must outlive the analysis wait it runs.
+    timeout-minutes: 50
     steps:
     - name: Checkout code
       uses: actions/checkout@v7

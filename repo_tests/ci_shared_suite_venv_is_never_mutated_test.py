@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 
+import pytest
 import yaml
 from repo_tests._paths import repo_root
 
@@ -68,22 +69,64 @@ def _uses_suite(step: dict) -> bool:
     return str(step.get("uses", "")).endswith("/setup-python-suite")
 
 
+def _code_lines(run: str) -> str:
+    """The executable lines of a run script: a commented-out line is not a call."""
+    return "\n".join(line for line in run.splitlines() if not line.lstrip().startswith("#"))
+
+
+def _suite_installs(steps: list[dict]) -> list[tuple[str, bool]]:
+    """Each pip install after the suite setup, as (step name, whether an executed overlay call came before it)."""
+    installs = []
+    overlay_seen = False
+    suite_seen = False
+    for step in steps:
+        suite_seen = suite_seen or _uses_suite(step)
+        code = _code_lines(str(step.get("run", "")))
+        overlay_seen = overlay_seen or (suite_seen and _OVERLAY in code)
+        if suite_seen and _PIP_INSTALL.search(code):
+            installs.append((str(step.get("name")), overlay_seen))
+    return installs
+
+
+_SUITE = {"uses": "./.github/actions/setup-python-suite"}
+_OVERLAY_CALL = f"bash {_OVERLAY}"
+_INSTALL = "python -m pip install extra"
+
+
+@pytest.mark.parametrize(
+    ("steps", "offenders"),
+    [
+        ([_SUITE, {"name": "o", "run": _OVERLAY_CALL}, {"name": "i", "run": _INSTALL}], []),
+        ([_SUITE, {"name": "o", "run": f"set -e\n{_OVERLAY_CALL}"}, {"name": "i", "run": _INSTALL}], []),
+        ([_SUITE, {"name": "o", "run": f"# {_OVERLAY_CALL}"}, {"name": "i", "run": _INSTALL}], ["i"]),
+        ([_SUITE, {"name": "o", "run": f"  # {_OVERLAY_CALL}\n{_INSTALL}"}], ["o"]),
+        ([_SUITE, {"name": "i", "run": _INSTALL}], ["i"]),
+        ([{"name": "i", "run": _INSTALL}, _SUITE], []),
+        ([_SUITE, {"name": "c", "run": f"# {_INSTALL}"}], []),
+    ],
+    ids=[
+        "overlay-then-install",
+        "overlay-in-script",
+        "commented-overlay",
+        "same-step-comment",
+        "no-overlay",
+        "install-before-suite",
+        "commented-install",
+    ],
+)
+def test_the_overlay_detector_ignores_comments_and_flags_uncovered_installs(steps, offenders) -> None:
+    assert [name for name, covered in _suite_installs(steps) if not covered] == offenders
+
+
 def test_no_step_after_the_suite_setup_installs_without_an_overlay() -> None:
     users = [(name, steps) for name, steps in _jobs_and_composites() if any(_uses_suite(s) for s in steps)]
     assert len(users) >= 10, "the population (jobs using the suite venv) must not read as empty"
     installing = 0
     offenders = []
     for name, steps in users:
-        overlay_seen = False
-        suite_seen = False
-        for step in steps:
-            suite_seen = suite_seen or _uses_suite(step)
-            run = str(step.get("run", ""))
-            overlay_seen = overlay_seen or (suite_seen and _OVERLAY in run)
-            if suite_seen and _PIP_INSTALL.search(run):
-                installing += 1
-                if not overlay_seen:
-                    offenders.append(f"{name}: {step.get('name')}")
+        installs = _suite_installs(steps)
+        installing += len(installs)
+        offenders += [f"{name}: {step}" for step, covered in installs if not covered]
     assert installing >= 5, "the population (caller-side installs) must not read as empty"
     assert offenders == [], f"pip-installs into the shared venv: {offenders}"
 

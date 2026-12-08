@@ -17,6 +17,7 @@ from __future__ import annotations
 import importlib.util
 import re
 
+import pytest
 import yaml
 from repo_tests._paths import repo_root
 
@@ -65,11 +66,48 @@ def test_the_aggregate_keeps_the_required_check_name_and_waits_for_every_leg() -
     assert [leg for leg in LEGS if _jobs()[leg]["name"] == AGGREGATE_NAME] == [], "only the aggregate has the name"
 
 
+def _done_gaps(steps: list[dict], legs: tuple[str, ...]) -> list[str]:
+    """Why the aggregate's `done` step would not fail on a failed leg: a leg it never reads, or no exit before ok."""
+    (done,) = [s for s in steps if s.get("id") == "done"]
+    read = str(done.get("env", {}))
+    gaps = [f"does not read {leg}" for leg in legs if f"needs.{leg}.result" not in read]
+    run = str(done.get("run", ""))
+    if "exit 1" not in run or "ok=true" not in run or run.index("exit 1") > run.index("ok=true"):
+        gaps.append(_NO_EXIT)
+    return gaps
+
+
+def _done_steps(env: dict, run: str) -> list[dict]:
+    return [{"id": "other"}, {"id": "done", "env": env, "run": run}]
+
+
+_NO_EXIT = "ok=true is not preceded by a failing exit"
+_PAIR_LEGS = ("a", "b")
+_PAIR_ENV = {"LEGS": "${{ needs.a.result }} ${{ needs.b.result }}"}
+_PAIR_RUN = 'for r in $LEGS; do [ "$r" = success ] || exit 1; done\necho "ok=true" >> "$GITHUB_OUTPUT"'
+
+
+@pytest.mark.parametrize(
+    ("steps", "gaps"),
+    [
+        (_done_steps(_PAIR_ENV, _PAIR_RUN), []),
+        (_done_steps(_PAIR_ENV, 'echo "ok=true" >> "$GITHUB_OUTPUT"'), [_NO_EXIT]),
+        (_done_steps({"LEGS": "${{ needs.a.result }}"}, _PAIR_RUN), ["does not read b"]),
+        (_done_steps(_PAIR_ENV, 'echo "ok=true" >> "$GITHUB_OUTPUT"\nexit 1'), [_NO_EXIT]),
+        (_done_steps(_PAIR_ENV, "exit 1"), [_NO_EXIT]),
+    ],
+    ids=["valid", "unconditional-ok", "ignores-a-leg", "exit-after-ok", "never-writes-ok"],
+)
+def test_the_done_step_detector_requires_every_leg_result_and_a_failing_exit_before_ok(steps, gaps) -> None:
+    assert _done_gaps(steps, _PAIR_LEGS) == gaps
+
+
 def test_the_aggregate_is_the_only_producer_of_ok_and_its_last_step_gates_it() -> None:
     assert _body()[True]["workflow_call"]["outputs"]["ok"]["value"] == "${{ jobs.audit.outputs.ok }}"
     aggregate = _jobs()[AGGREGATE_ID]
     assert aggregate["outputs"]["ok"] == "${{ steps.done.outputs.ok }}"
     assert aggregate["steps"][-1]["id"] == "done"
+    assert _done_gaps(aggregate["steps"], LEGS) == []
     assert "!cancelled()" in aggregate["if"], "a cancelled run has no verdict; the gate ends cancelled"
     assert [leg for leg in LEGS if "outputs" in _jobs()[leg]] == []
 
