@@ -82,13 +82,6 @@ _Env = Annotated[str, BeforeValidator(_profile.env_field), Field(validation_alia
 PROJECT_ROOT = project_root()
 
 
-def default_audit_log_file() -> str:
-    """The ONE definition of the audit-log default (#14070): was ALSO spelled out
-    as ``security_layer._AUDIT_LOG_FILE_DEFAULT``, kept in step by an equality
-    test -- agreement today, not derivation. A function, so it stays lazy."""
-    return str(resolve_logs_dir() / "audit.log")  # #20894
-
-
 # Default model constants - single source of truth for fallback values (#2553)
 # These are used when .env doesn't specify a value.
 # All agent/tier model assignments MUST reference these constants — never hardcode
@@ -1383,8 +1376,6 @@ class MiscConfig(RedactedSettings, CodebaseIndexSettings, TracingSettings):
     api_key: str = Field(default="", alias="API_KEY")
     # #11681: restore pre-#7437 default (1000) — 0 silently disabled the AST cache
     ast_cache_max_size: int = Field(default=1000, alias="AST_CACHE_MAX_SIZE")
-    # #14050 lazy, not a live-install literal frozen at import; #14070 via the module global.
-    audit_log_file: str = Field(default_factory=lambda: default_audit_log_file(), alias="AUTOBOT_AUDIT_LOG_FILE")
     # #11834: restore pre-#7437 autoresearch defaults — ""/0 defaults made
     # AutoResearchConfig() crash on int("")/float("") and silently zeroed
     # timeouts/thresholds (same class as #11681).
