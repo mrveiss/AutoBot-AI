@@ -18,6 +18,7 @@ Cost tracking uses Bedrock on-demand pricing (per-token, varies by model).
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import time
@@ -25,8 +26,8 @@ from typing import Any, AsyncIterator, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.redaction import redact_provider_error
-from autobot_shared.ssot_constants import ANTHROPIC_CLAUDE3_HAIKU, ANTHROPIC_CLAUDE3_OPUS, ANTHROPIC_CLAUDE3_SONNET
-from autobot_shared.ssot_hosted_models import BEDROCK_CLAUDE_SONNET4, BEDROCK_CLAUDE_SONNET4_ID, hosted_default_model
+from autobot_shared.ssot_claude_models import CLAUDE_BEDROCK_IDS, strip_bedrock_profile_prefix
+from autobot_shared.ssot_hosted_models import hosted_default_model
 from llm_shared.models import LLMRequest, LLMResponse, ToolCall
 from llm_shared.types import ProviderType
 
@@ -38,42 +39,10 @@ from .bedrock_credentials import (
     scrub_credentials,
     validate_credential_pair,
 )
+from .bedrock_discovery import default_is_missing, discover_model_ids
 from .message_formatting import anthropic_tool_schemas
 
 logger = get_logger(__name__)
-
-
-# Model families supported by Bedrock
-BEDROCK_MODELS = {
-    # Claude models (Anthropic via Bedrock)
-    BEDROCK_CLAUDE_SONNET4: BEDROCK_CLAUDE_SONNET4_ID,  # #15501: the default
-    "claude-3-5-sonnet": "anthropic.claude-3-5-sonnet-20241022-v2:0",
-    "claude-3-5-haiku": "anthropic.claude-3-5-haiku-20241022-v1:0",
-    ANTHROPIC_CLAUDE3_OPUS: "anthropic.claude-3-opus-20240229-v1:0",
-    ANTHROPIC_CLAUDE3_SONNET: "anthropic.claude-3-sonnet-20240229-v1:0",
-    ANTHROPIC_CLAUDE3_HAIKU: "anthropic.claude-3-haiku-20240307-v1:0",
-    # Llama models (Meta via Bedrock)
-    "llama-3-3-70b": "meta.llama3-3-70b-instruct-v1:0",
-    "llama-3-2-90b": "meta.llama3-2-90b-instruct-v1:0",
-    "llama-3-2-11b": "meta.llama3-2-11b-instruct-v1:0",
-    "llama-3-2-3b": "meta.llama3-2-3b-instruct-v1:0",
-    "llama-3-2-1b": "meta.llama3-2-1b-instruct-v1:0",
-    "llama-3-1-70b": "meta.llama3-1-70b-instruct-v1:0",
-    "llama-3-1-8b": "meta.llama3-1-8b-instruct-v1:0",
-    # Mistral models
-    "mistral-7b": "mistral.mistral-7b-instruct-v0:2",
-    "mixtral-8x7b": "mistral.mixtral-8x7b-instruct-v0:1",
-    "mistral-large-2": "mistral.mistral-large-2402-v1:0",
-    "mistral-small": "mistral.mistral-small-2402-v1:0",
-    # Amazon Titan models
-    "titan-text-premier": "amazon.titan-text-premier-v1:0",
-    "titan-text-express": "amazon.titan-text-express-v1",
-    "titan-text-lite": "amazon.titan-text-lite-v1",
-    # Amazon Nova models
-    "nova-pro": "amazon.nova-pro-v1:0",
-    "nova-lite": "amazon.nova-lite-v1:0",
-    "nova-micro": "amazon.nova-micro-v1:0",
-}
 
 
 class BedrockProvider(BaseProvider):
@@ -148,28 +117,27 @@ class BedrockProvider(BaseProvider):
         logger.info("Initialized Bedrock runtime client")
         return self._runtime_client
 
-    def _resolve_model_id(self, model_name: str) -> str:
-        """
-        Resolve a friendly model name to a Bedrock model ID.
+    async def _resolve_model_id(self, model_name: str) -> str:
+        """Resolve *model_name* to the ID Bedrock is invoked with.
 
-        Args:
-            model_name: Friendly name (e.g., "claude-3-5-sonnet") or full ID.
+        Accepts a model ID or inference-profile ID (anything with a ``.``, or an ARN) as discovery
+        returns it, and the current Claude names ``CLAUDE_BEDROCK_IDS`` declares. Any other bare name,
+        e.g. a short alias persisted from the retired hardcoded table, is rejected: invoking it as a
+        guessed model would be a silent wrong-model call (#22896).
 
-        Returns:
-            Full Bedrock model ID (e.g., "anthropic.claude-3-5-sonnet-20241022-v2:0").
+        Raises:
+            ValueError: naming the IDs the account can invoke.
         """
-        # If already a full model ID, return as-is
         if "." in model_name:
             return model_name
-
-        # Look up in our model mapping
-        model_id = BEDROCK_MODELS.get(model_name)
-        if not model_id:
-            # Default to passing through and let Bedrock reject if invalid
-            logger.warning("Unknown model name %s, passing through to Bedrock", model_name)
-            return model_name
-
-        return model_id
+        declared = CLAUDE_BEDROCK_IDS.get(model_name)
+        if declared:
+            return declared
+        known = await self.list_models()
+        raise ValueError(
+            f"Unknown Bedrock model {model_name!r}: use a model or inference-profile ID. "
+            f"Available to this account: {', '.join(known) or 'discovery failed or returned no models'}"
+        )
 
     def _build_request_body(self, model_id: str, request: LLMRequest) -> Dict[str, Any]:
         """
@@ -177,16 +145,17 @@ class BedrockProvider(BaseProvider):
 
         Different model families have different request formats.
         """
-        # Determine model family from ID prefix
-        if model_id.startswith("anthropic.claude"):
+        # Determine model family from ID prefix; a profile ID's geo segment is not part of the family
+        family_id = strip_bedrock_profile_prefix(model_id)
+        if family_id.startswith("anthropic.claude"):
             return self._build_claude_request(request)
-        elif model_id.startswith("meta.llama"):
+        elif family_id.startswith("meta.llama"):
             return self._build_llama_request(request)
-        elif model_id.startswith("mistral."):
+        elif family_id.startswith("mistral."):
             return self._build_mistral_request(request)
-        elif model_id.startswith("amazon.titan"):
+        elif family_id.startswith("amazon.titan"):
             return self._build_titan_request(request)
-        elif model_id.startswith("amazon.nova"):
+        elif family_id.startswith("amazon.nova"):
             return self._build_nova_request(request)
         else:
             raise ValueError(f"Unsupported Bedrock model family: {model_id}")
@@ -302,15 +271,16 @@ class BedrockProvider(BaseProvider):
 
     def _parse_response(self, model_id: str, response_body: Dict[str, Any], start_time: float) -> LLMResponse:
         """Parse Bedrock response into LLMResponse format."""
-        if model_id.startswith("anthropic.claude"):
+        family_id = strip_bedrock_profile_prefix(model_id)
+        if family_id.startswith("anthropic.claude"):
             return self._parse_claude_response(model_id, response_body, start_time)
-        elif model_id.startswith("meta.llama"):
+        elif family_id.startswith("meta.llama"):
             return self._parse_llama_response(model_id, response_body, start_time)
-        elif model_id.startswith("mistral."):
+        elif family_id.startswith("mistral."):
             return self._parse_mistral_response(model_id, response_body, start_time)
-        elif model_id.startswith("amazon.titan"):
+        elif family_id.startswith("amazon.titan"):
             return self._parse_titan_response(model_id, response_body, start_time)
-        elif model_id.startswith("amazon.nova"):
+        elif family_id.startswith("amazon.nova"):
             return self._parse_nova_response(model_id, response_body, start_time)
         else:
             raise ValueError(f"Unsupported model family: {model_id}")
@@ -466,9 +436,10 @@ class BedrockProvider(BaseProvider):
         self._total_requests += 1
         start = time.time()
         model_name = request.model_name or self._get_setting("default_model", hosted_default_model("bedrock"))
-        model_id = self._resolve_model_id(model_name)
+        model_id = model_name
 
         try:
+            model_id = await self._resolve_model_id(model_name)
             client = self._ensure_runtime_client()
             request_body = self._build_request_body(model_id, request)
 
@@ -491,14 +462,31 @@ class BedrockProvider(BaseProvider):
             # the caller verbatim.
             safe = redact_provider_error(exc)
             logger.error("Bedrock chat_completion error for model %s: %s", model_id, safe)
-            return LLMResponse(
-                content="",
-                model=model_id,
-                provider=self.provider_name,
-                processing_time=time.time() - start,
-                request_id="",
-                error=safe,
-            )
+            return self._error_response(model_id, safe, start)
+
+    def _error_response(self, model_id: str, safe_error: str, start: float) -> LLMResponse:
+        """The ``LLMResponse`` a failed completion returns; *safe_error* is already redacted."""
+        return LLMResponse(
+            content="",
+            model=model_id,
+            provider=self.provider_name,
+            processing_time=time.time() - start,
+            request_id="",
+            error=safe_error,
+        )
+
+    @staticmethod
+    def _stream_chunk_text(family_id: str, chunk_data: Dict[str, Any]) -> str:
+        """The text carried by one streamed chunk; Claude and Nova use different shapes."""
+        if family_id.startswith("anthropic.claude"):
+            delta = chunk_data.get("delta", {})
+            if chunk_data.get("type") == "content_block_delta" and delta.get("type") == "text_delta":
+                return delta.get("text", "")
+        elif family_id.startswith("amazon.nova"):
+            delta = (chunk_data.get("contentBlockDelta") or {}).get("delta")
+            if delta and delta.get("text"):
+                return delta.get("text", "")
+        return ""
 
     async def stream_completion(self, request: LLMRequest) -> AsyncIterator[str]:
         """
@@ -509,9 +497,11 @@ class BedrockProvider(BaseProvider):
         """
         self._total_requests += 1
         model_name = request.model_name or self._get_setting("default_model", hosted_default_model("bedrock"))
-        model_id = self._resolve_model_id(model_name)
+        model_id = model_name
 
         try:
+            model_id = await self._resolve_model_id(model_name)
+            family_id = strip_bedrock_profile_prefix(model_id)
             client = self._ensure_runtime_client()
             request_body = self._build_request_body(model_id, request)
 
@@ -531,20 +521,9 @@ class BedrockProvider(BaseProvider):
                     if chunk:
                         chunk_data = json.loads(chunk.get("bytes").decode())
 
-                        # Parse based on model family
-                        if model_id.startswith("anthropic.claude"):
-                            # Claude streaming format
-                            if chunk_data.get("type") == "content_block_delta":
-                                delta = chunk_data.get("delta", {})
-                                if delta.get("type") == "text_delta":
-                                    yield delta.get("text", "")
-                        elif model_id.startswith("amazon.nova"):
-                            # Nova streaming format
-                            content_block_delta = chunk_data.get("contentBlockDelta")
-                            if content_block_delta:
-                                delta = content_block_delta.get("delta")
-                                if delta and delta.get("text"):
-                                    yield delta.get("text", "")
+                        text = self._stream_chunk_text(family_id, chunk_data)
+                        if text:
+                            yield text
 
         except Exception as exc:
             self._total_errors += 1
@@ -575,8 +554,23 @@ class BedrockProvider(BaseProvider):
             return False
 
     async def list_models(self) -> List[str]:
-        """Return the list of supported Bedrock model IDs."""
-        return list(BEDROCK_MODELS.keys())
+        """Return the model and inference-profile IDs this account can invoke (#22896).
+
+        Discovered from the Bedrock control plane on each call; the caller caches (the model manager
+        service holds the result for its TTL). Not configured or unreachable returns ``[]``.
+        """
+        credentials: tuple[str | None, str | None, str | None] = (None, None, None)
+        try:
+            credentials = self._resolve_credentials()
+            client = build_boto3_client("bedrock", credentials)
+            ids = await asyncio.to_thread(discover_model_ids, client)
+        except Exception as exc:
+            logger.warning("Bedrock model discovery failed: %s", scrub_credentials(str(exc), credentials))
+            return []
+        default = self._get_setting("default_model", hosted_default_model("bedrock"))
+        if default_is_missing(default, ids):
+            logger.warning("Bedrock default model %s is not available to this account; none is substituted", default)
+        return ids
 
 
-__all__ = ["BedrockProvider", "BEDROCK_MODELS"]
+__all__ = ["BedrockProvider"]
