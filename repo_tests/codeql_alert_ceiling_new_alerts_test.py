@@ -48,7 +48,61 @@ def test_an_errored_default_branch_read_fails_closed(tmp_path):
 
 def test_a_docs_only_change_skips_the_comparison_and_neither_hangs_nor_fails(tmp_path):
     """CodeQL never ran (no analysis, no check): the default-branch count stands, with no comparison and no wait."""
-    result = _gate(tmp_path, analyses="[]", alerts="[]", alerts_unscoped="[]", alerts_main=_ONE, checks=_CHECKS_WITHOUT_CODEQL, wait_s=0)
+    result = _gate(
+        tmp_path,
+        analyses="[]",
+        alerts="[]",
+        alerts_unscoped="[]",
+        alerts_main=_ONE,
+        checks=_CHECKS_WITHOUT_CODEQL,
+        wait_s=0,
+    )
     assert result.returncode == 0, result.stderr
     assert "is new against" not in result.stdout
     assert "CodeQL did not run for this ref" in result.stdout
+
+
+# #22842: CodeQL uploads one analysis per category, at different times. The first upload must not end the wait.
+_CODEQL_ACTIONS = '{"tool":{"name":"CodeQL"},"commit_sha":"cafe1234","category":"/language:actions"}'
+_CODEQL_PYTHON = '{"tool":{"name":"CodeQL"},"commit_sha":"cafe1234","category":"/language:python"}'
+_RUNNING = '{"total_count":1,"check_runs":[{"name":"Analyze (python)","status":"in_progress"}]}'
+_DONE = '{"total_count":1,"check_runs":[{"name":"Analyze (python)","status":"completed"}]}'
+
+
+def test_the_first_category_upload_does_not_end_the_wait_and_the_analyses_are_re_read(tmp_path):
+    """One analysis (actions) exists while the python Analyze check is pending: the gate waits, then re-reads."""
+    result = _gate(
+        tmp_path,
+        analyses="",
+        alerts=_TWO,
+        alerts_main=_ONE,
+        analyses_seq=[f"[{_CODEQL_ACTIONS}]", f"[{_CODEQL_ACTIONS}]", f"[{_CODEQL_ACTIONS},{_CODEQL_PYTHON}]"],
+        checks_seq=[_RUNNING, _DONE],
+        wait_s=60,
+    )
+    assert "CodeQL still running for cafe1234" in result.stdout, result.stdout
+    assert (tmp_path / "analyses.n").read_text(encoding="utf-8").strip() == "3", "read, read after the poll, re-read"
+    assert result.returncode == 1 and "not on refs/heads/main: 9" in result.stderr
+
+
+def test_an_analysis_with_nothing_pending_is_counted_without_waiting(tmp_path):
+    result = _gate(tmp_path, analyses=f"[{_CODEQL_ACTIONS}]", alerts="[]", alerts_main="[]", checks=_DONE, wait_s=60)
+    assert result.returncode == 0, result.stderr
+    assert "still running" not in result.stdout
+
+
+def test_a_category_that_finishes_before_the_first_pending_check_is_still_read(tmp_path):
+    """The first read sees only actions; python finishes before the pending call. The re-read must see both."""
+    result = _gate(
+        tmp_path,
+        analyses="",
+        alerts="[]",
+        alerts_main="[]",
+        analyses_seq=[f"[{_CODEQL_ACTIONS}]", f"[{_CODEQL_ACTIONS},{_CODEQL_PYTHON}]"],
+        checks=_DONE,
+        wait_s=60,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "still running" not in result.stdout
+    # The fake's counter stops at the sequence length, so "2" proves the second answer was served.
+    assert (tmp_path / "analyses.n").read_text(encoding="utf-8").strip() == "2", "the count is taken after the re-read"

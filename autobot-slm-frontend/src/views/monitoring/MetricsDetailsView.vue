@@ -102,7 +102,7 @@ onMounted(() => metricsPoller.start(''))
         </button>
         <button
           @click="downloadPrometheusMetrics"
-          class="px-4 py-2 text-sm font-medium text-autobot-text-secondary bg-white border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover flex items-center gap-2"
+          class="px-4 py-2 text-sm font-medium text-autobot-text-secondary bg-autobot-bg-secondary border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover flex items-center gap-2"
         >
           <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
@@ -136,7 +136,7 @@ onMounted(() => metricsPoller.start(''))
     />
 
     <!-- Performance Metrics Panel -->
-    <div v-if="performanceOverview" class="bg-white rounded-lg shadow-xs border border-autobot-border p-6">
+    <div v-if="performanceOverview" class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
       <h3 class="text-lg font-semibold text-autobot-text-primary mb-4">{{ $t('monitoring.metricsDetailsView.performanceMetrics') }}</h3>
       <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         <div class="space-y-2">
@@ -173,7 +173,7 @@ onMounted(() => metricsPoller.start(''))
     </div>
 
     <!-- NPU Metrics Panel (conditional) -->
-    <div v-if="showNPUMetrics && npuFleetMetrics" class="bg-white rounded-lg shadow-xs border border-autobot-border p-6">
+    <div v-if="showNPUMetrics && npuFleetMetrics" class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
       <h3 class="text-lg font-semibold text-autobot-text-primary mb-4">{{ $t('monitoring.metricsDetailsView.nPUFleetMetrics') }}</h3>
       <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         <div class="space-y-2">
