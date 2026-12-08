@@ -326,7 +326,8 @@ class AnalyticsController:
                 results["code_analysis"] = analysis_data
                 results["communication_chains"] = analysis_data.get("communication_patterns", {})
             else:
-                results["code_analysis_error"] = stderr.decode()
+                logger.warning("Code analysis exited non-zero: %s", stderr.decode(errors="replace"))
+                results["code_analysis_error"] = _UNAVAILABLE
 
         except asyncio.TimeoutError:
             await kill_and_reap(process)
@@ -367,7 +368,8 @@ class AnalyticsController:
                     "complexity_score": index_data.get("complexity", 0),
                 }
             else:
-                results["code_index_error"] = stderr.decode()
+                logger.warning("Code indexing exited non-zero: %s", stderr.decode(errors="replace"))
+                results["code_index_error"] = _UNAVAILABLE
 
         except asyncio.TimeoutError:
             await kill_and_reap(process)
