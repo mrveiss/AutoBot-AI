@@ -46,7 +46,7 @@
   "compatibility": {
     "platforms": ["darwin", "win32", "linux"],
     "runtimes": {
-      "node": ">=v20.0.0"
+      "node": ">=v22.19.0"
     }
   },
   "keywords": ["vibe-coding", "developer tools", "documentation", "context"],

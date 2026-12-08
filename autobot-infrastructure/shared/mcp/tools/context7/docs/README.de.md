@@ -36,7 +36,7 @@ Kein Tab-Switching, keine halluzinierten APIs, die nicht existieren, keine veral
 
 ### Anforderungen
 
-- Node.js >= v20.0.0
+- Node.js >= v22.19.0
 - Cursor, Windsurf, Claude Desktop oder ein anderer MCP-Client
 
 ### Installation über Smithery
@@ -330,7 +330,7 @@ Wenn du einen Fehler wie `Error: Cannot find module 'uriTemplate.js'` bekommst, 
 
 3. Versuche, `deno` als Alternative zu verwenden.
 
-4. Stelle sicher, dass du Node v20 oder höher verwendest, um native Fetch-Unterstützung mit `npx` zu haben.
+4. Stelle sicher, dass du Node v22.19 oder höher verwendest, um native Fetch-Unterstützung mit `npx` zu haben.
 
 ## Haftungsausschluss
 
