@@ -41,7 +41,13 @@ shapes_schema() {
 if [ $# -eq 0 ]; then
     targets=(main slm)
 else
-    targets=("$1")
+    case "$1" in
+        main | slm) targets=("$1") ;;
+        *)
+            echo "regen-api-types: unknown target '$1' (expected main or slm)" >&2
+            exit 2
+            ;;
+    esac
     shift
     if [ $# -gt 0 ] && ! shapes_schema "$@"; then
         exit 0  # no staged file can change the schema: nothing to regenerate
