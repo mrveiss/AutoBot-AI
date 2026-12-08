@@ -5,6 +5,9 @@ Integration tests for complete AutoBot system workflows
 Tests how different system components work together end-to-end
 """
 
+import statistics
+import time
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -21,6 +24,46 @@ def _in_memory_audit_trail():
     patchers.start()
     yield
     patchers.stop()
+
+
+# Test parameters for the relative latency check (#17771), not runtime config.
+# _PERF_RATIO sits below 5 so a 5x regression in one endpoint fails, yet above
+# the ~2-3x spread the endpoints legitimately show against each other at the
+# ~0.02s warmed steady state. _PERF_SAMPLES calls per endpoint, taking the
+# median, keeps a single scheduler stall from deciding the outcome.
+_PERF_RATIO = 4.0
+_PERF_SAMPLES = 5
+_PERF_ENDPOINTS = [
+    "/api/security/status",
+    "/api/security/pending-approvals",
+    "/api/security/command-history",
+    "/api/security/audit-log",
+]
+
+
+def _measure_medians(calls):
+    """Warm every callable once, then return {name: median seconds of _PERF_SAMPLES calls}."""
+    for call in calls.values():
+        call()
+    medians = {}
+    for name, call in calls.items():
+        durations = []
+        for _ in range(_PERF_SAMPLES):
+            start = time.perf_counter()
+            call()
+            durations.append(time.perf_counter() - start)
+        medians[name] = statistics.median(durations)
+    return medians
+
+
+def _relative_offenders(medians):
+    """Return {name: (median, peer_median)} for endpoints over _PERF_RATIO x their peers' median."""
+    offenders = {}
+    for name, value in medians.items():
+        peers = statistics.median(v for other, v in medians.items() if other != name)
+        if value > _PERF_RATIO * peers:
+            offenders[name] = (round(value, 4), round(peers, 4))
+    return offenders
 
 
 class TestAutoBootSystemIntegration:
@@ -268,44 +311,57 @@ class TestSystemPerformance:
         self.app = create_app()
         self.client = TestClient(self.app)
 
+    def _endpoint_calls(self):
+        """Map each security endpoint to a callable that GETs it and checks for 200."""
+
+        def make_call(endpoint):
+            def call():
+                response = self.client.get(endpoint)
+                assert response.status_code == 200, f"Endpoint {endpoint} failed with {response.status_code}"
+
+            return call
+
+        return {endpoint: make_call(endpoint) for endpoint in _PERF_ENDPOINTS}
+
     def test_api_response_times(self):
-        """Test API response times are reasonable.
+        """Test no endpoint is disproportionately slower than its peers.
 
         #13551: the first request into a freshly built app pays one-time costs
-        that have nothing to do with per-request latency — dependency graph
-        resolution, lazily imported handler modules, the first middleware pass.
-        Measured on a quiet dev box that first call takes ~0.30s against ~0.02s
-        for every later one; on a loaded CI runner it reached 1.22s and failed
-        this 1.0s budget. Timing the cold call measured start-up, not the API.
+        (dependency graph resolution, lazily imported handler modules, the first
+        middleware pass), so each endpoint is still warmed before it is timed.
 
-        Warm each endpoint once and time the second call, so the budget applies
-        to the steady-state latency it was written for. The budget itself is
-        unchanged and the ~0.02s steady state leaves it two orders of magnitude
-        of headroom, so this stays a real assertion rather than a timing lottery.
+        #17771: warming alone did not remove the dependency on the runner's
+        load; a warmed call still took 1.26s and 3.33s on loaded CI runners
+        against a ~0.02s steady state, so any absolute budget is a timing
+        lottery. The assertion is therefore relative: each endpoint's median
+        of _PERF_SAMPLES warmed calls must stay within _PERF_RATIO times the
+        median of the other endpoints' medians, measured in the same process.
+        Runner load slows all of them together and cancels out; a regression
+        in one endpoint does not (see the negative control below).
         """
+        calls = self._endpoint_calls()
+        medians = _measure_medians(calls)
+        offenders = _relative_offenders(medians)
+        assert not offenders, f"Endpoints disproportionately slow versus their peers: {offenders}"
+
+    def test_relative_check_flags_a_five_fold_regression(self):
+        """Negative control (#17771): one endpoint made 5x slower must be flagged."""
         import time
 
-        endpoints = [
-            "/api/security/status",
-            "/api/security/pending-approvals",
-            "/api/security/command-history",
-            "/api/security/audit-log",
-        ]
+        calls = self._endpoint_calls()
+        baseline = _measure_medians(calls)
+        slow_endpoint = _PERF_ENDPOINTS[0]
+        others = [t for name, t in baseline.items() if name != slow_endpoint]
+        delay = 5 * max(statistics.median(others), 0.01)
+        fast_call = calls[slow_endpoint]
 
-        for endpoint in endpoints:
-            warmup = self.client.get(endpoint)
-            assert warmup.status_code == 200, f"Endpoint {endpoint} failed with {warmup.status_code}"
+        def regressed_call():
+            fast_call()
+            time.sleep(delay)
 
-        for endpoint in endpoints:
-            start_time = time.time()
-            response = self.client.get(endpoint)
-            end_time = time.time()
-
-            duration = end_time - start_time
-
-            assert response.status_code == 200, f"Endpoint {endpoint} failed with {response.status_code}"
-            # API calls should be fast (under 1 second)
-            assert duration < 1.0, f"Endpoint {endpoint} took {duration:.2f}s"
+        calls[slow_endpoint] = regressed_call
+        offenders = _relative_offenders(_measure_medians(calls))
+        assert slow_endpoint in offenders
 
     def test_memory_usage_stability(self):
         """Test memory usage doesn't grow excessively"""
