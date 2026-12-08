@@ -2,21 +2,27 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The context7 lock-refresh workflow is manual, read-only and stays inside the current majors (#22892, #22894).
+"""The context7 lock-refresh workflow is manual, read-only and stays inside the declared ranges (#22892, #22894).
 
 ``context7-lock-refresh.yml`` is the only thing that moves ``bun.lock`` while the Dependabot version-update pause
 (#22777) holds. The properties that keep it safe are read statically: it starts only by hand, its token can read and
 nothing else, no step passes ``--latest`` (which is what crosses majors), every ``bun install``/``update``/``add``
-passes ``--ignore-scripts``, the lock is deleted and re-resolved before the frozen install in the package directory,
-a plain install must then leave the lock byte-identical (pack-dxt.sh runs one), a guard fails the run if a declared
-range changed major, the lock is uploaded after those checks, and no step writes to the repository or GitHub.
+passes ``--ignore-scripts`` as an argument (a redirect target naming it does not count), the lock is deleted and
+re-resolved before the frozen install in the package directory, a guard fails the run if a declared range changed
+major, the lock is uploaded after those checks, and no step writes to the repository or GitHub. The stability step
+(the installs pack-dxt.sh runs must leave the lock byte-identical) is also EXECUTED against a fake ``bun``: an
+unchanged lock passes and a rewritten one fails the step, so a disabled or inverted comparison cannot pass.
 """
 
 from __future__ import annotations
 
 import copy
+import os
 import re
-from typing import Any, Dict, List
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import Any, Dict, List, Tuple
 
 from repo_tests._pr_dispatch import WORKFLOWS, load, triggers
 
@@ -42,6 +48,55 @@ _BUN_INSTALLS = re.compile(
 def _joined(run: str) -> str:
     """A `run:` block with its `\\`-newline continuations joined, so a flag on a continuation line is read."""
     return re.sub(r"\\\n\s*", " ", run)
+
+
+# A redirection and its target (`> f`, `>> f`, `2> f`, `< f`): a file name is not an argument to the command.
+_REDIRECT = re.compile(r"\d*(?:>>?|<)\s*\S+")
+
+
+def _passes_the_flag(command: str) -> bool:
+    """`--ignore-scripts` is an argument token of *command*, not part of a redirect target or another word."""
+    return "--ignore-scripts" in _REDIRECT.sub(" ", command).split()
+
+
+# How GitHub runs a `run:` block under `shell: bash`, and a `bun` that logs its arguments, creates node_modules,
+# and appends to bun.lock when its arguments hold the word in BUN_REWRITES_ON.
+_SHELL = ("bash", "--noprofile", "--norc", "-eo", "pipefail", "-c")
+_FAKE_BUN = """#!/bin/bash
+echo "$*" >> "$BUN_CALLS"
+mkdir -p node_modules
+case " $* " in *" $BUN_REWRITES_ON "*) echo rewritten >> bun.lock ;; esac
+"""
+# The installs pack-dxt.sh runs, in its order, each with the flag.
+_PACK_DXT_INSTALLS = ["install --ignore-scripts", "install --production --ignore-scripts", "install --ignore-scripts"]
+
+
+def _run_stability(base: Path, run: str, rewrites_on: str) -> Tuple[int, str, List[str]]:
+    """Execute *run* in a package dir holding a bun.lock, with the fake `bun` first on PATH."""
+    work = Path(tempfile.mkdtemp(dir=base))
+    for sub in ("bin", "runner", "pkg"):
+        (work / sub).mkdir()
+    (work / "bin" / "bun").write_text(_FAKE_BUN, encoding="utf-8")
+    (work / "bin" / "bun").chmod(0o755)
+    (work / "pkg" / "bun.lock").write_text("{}\n", encoding="utf-8")
+    env = {**os.environ, "PATH": f"{work / 'bin'}:{os.environ['PATH']}", "RUNNER_TEMP": str(work / "runner")}
+    env.update(BUN_CALLS=str(work / "calls"), BUN_REWRITES_ON=rewrites_on)
+    done = subprocess.run([*_SHELL, run], env=env, cwd=work / "pkg", capture_output=True, text=True, timeout=60)
+    calls = work / "calls"
+    logged = calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
+    return done.returncode, done.stdout + done.stderr, logged
+
+
+def _stability_holds(base: Path, run: str) -> bool:
+    """An unchanged lock passes after pack-dxt's three installs; a lock any of them rewrites fails the step."""
+    code, _, calls = _run_stability(base, run, "never")
+    if code != 0 or calls != _PACK_DXT_INSTALLS:
+        return False
+    for trigger in ("--production", "install"):
+        code, out, _ = _run_stability(base, run, trigger)
+        if code == 0 or "rewritten by the" not in out:
+            return False
+    return True
 
 
 # The steps that run a bun install, by name prefix: every one must keep `--ignore-scripts`.
@@ -80,7 +135,7 @@ def _problems(doc: Dict[Any, Any]) -> List[str]:
     if any(_WRITES.search(run) for run in runs):
         found.append("a step writes to the repository or GitHub")
     installs = [match.group(1) for run in runs for match in _BUN_INSTALLS.finditer(_joined(run))]
-    if not installs or any("--ignore-scripts" not in command for command in installs):
+    if not installs or not all(_passes_the_flag(command) for command in installs):
         found.append(f"a bun install/update/add runs lifecycle scripts (no --ignore-scripts): {installs}")
     return found
 
@@ -191,6 +246,24 @@ def test_control_a_neutered_stability_check_is_not_recognised() -> None:
     assert "stable" not in _order(no_compare)
 
 
+def test_the_stability_step_passes_an_unchanged_lock_and_fails_a_rewritten_one(tmp_path: Path) -> None:
+    """The real step, executed: pack-dxt's three installs run with the flag, and any lock rewrite fails it."""
+    assert _stability_holds(tmp_path, _named(_doc(), "The refreshed lock is unchanged")["run"])
+
+
+def test_control_a_disabled_inverted_or_neutered_stability_step_does_not_hold(tmp_path: Path) -> None:
+    """CodeRabbit on #22899: a step that still names `cmp -s` and `exit 1` but never fails a rewrite is caught."""
+    run = _named(_doc(), "The refreshed lock is unchanged")["run"]
+    assert "if ! cmp -s bun.lock" in run and "exit 1" in run
+    doctored = (
+        f"if false; then\n{run}fi\n",
+        run.replace("if ! cmp -s bun.lock", "if cmp -s bun.lock"),
+        run.replace("exit 1", "true"),
+    )
+    for broken in doctored:
+        assert not _stability_holds(tmp_path, broken), broken
+
+
 def test_control_dropping_ignore_scripts_from_either_install_is_flagged() -> None:
     """Coordinator review of #22895: the flag cannot silently go away from any install step."""
     for prefix in _INSTALL_STEPS:
@@ -221,6 +294,9 @@ def test_control_a_flagless_install_in_any_command_form_is_flagged() -> None:
         "env CI=1 bun install",
         "sudo bun install",
         "bun install \\\n  --frozen-lockfile",
+        "bun install > bun-install--ignore-scripts.log",
+        "bun install 2>>err--ignore-scripts",
+        "bun install --ignore-scripts-x",
     )
     for form in forms:
         doc = copy.deepcopy(_doc())
@@ -233,3 +309,5 @@ def test_a_flag_on_a_continuation_line_counts() -> None:
     doc = copy.deepcopy(_doc())
     _named(doc, "Summarise what moved")["run"] = "bun install \\\n  --ignore-scripts\n"
     assert _problems(doc) == []
+    _named(doc, "Summarise what moved")["run"] = "bun install --ignore-scripts > install.log 2>&1\n"
+    assert _problems(doc) == [], "a redirect after the flag leaves the flag an argument"
