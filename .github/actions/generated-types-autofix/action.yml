@@ -24,11 +24,6 @@ runs:
       uses: actions/setup-python@v7
       with:
         python-version-file: '.python-version'
-        cache: 'pip'
-        cache-dependency-path: |
-          requirements*.txt
-          autobot-backend/requirements*.txt
-          autobot-slm-backend/requirements.txt
 
     - name: Install backend dependencies
       shell: bash

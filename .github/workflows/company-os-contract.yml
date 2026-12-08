@@ -88,10 +88,6 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version-file: '.python-version'
-          cache: 'pip'
-          cache-dependency-path: |
-            requirements*.txt
-            autobot-backend/requirements*.txt
 
       - name: Install CI requirements
         uses: ./.github/actions/install-ci-requirements
@@ -119,10 +115,6 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version-file: '.python-version'
-          cache: 'pip'
-          cache-dependency-path: |
-            requirements*.txt
-            autobot-backend/requirements*.txt
 
       - name: Install CI requirements
         uses: ./.github/actions/install-ci-requirements

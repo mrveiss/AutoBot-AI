@@ -5,7 +5,7 @@
 # Composite action: Setup Python + install CI dependencies (GH#7086)
 #
 # Encapsulates the repeated "setup Python + pip bootstrap + install deps"
-# pattern, so the interpreter version, pip cache and dependency install live in
+# pattern, so the interpreter version and dependency install live in
 # one place rather than a copy per workflow.
 #
 # #13517: this previously claimed to be "shared across ci.yml and the gate
@@ -68,9 +68,8 @@ inputs:
     default: ''
   cache-dependency-path:
     description: >-
-      Files whose hashes key pip's download cache. Most callers pin this to their
-      own requirements files; without it setup-python keys on a default glob, so
-      unrelated workflows share and evict each other's cache entries (#13517).
+      Ignored since #22924, kept so existing callers keep validating. The whole-pip-directory Actions
+      cache it keyed is gone (#19308: a 3.4 GB entry); self-hosted runners use the host's pip cache.
     required: false
     default: ''
 
@@ -78,9 +77,6 @@ outputs:
   python-version:
     description: 'The resolved Python version that was installed.'
     value: ${{ steps.setup.outputs.python-version || steps.setup-self-hosted.outputs.python-version }}
-  cache-key:
-    description: 'The pip cache key used (for documentation and debugging).'
-    value: ${{ steps.cache-key.outputs.value }}
 
 runs:
   using: composite
@@ -110,8 +106,6 @@ runs:
       uses: actions/setup-python@v7
       with:
         python-version: ${{ steps.resolve-version.outputs.version }}
-        cache: 'pip'
-        cache-dependency-path: ${{ inputs.cache-dependency-path }}
 
     # #15313: no download here. If the requested interpreter is not already
     # on PATH, this fails loudly (exit 1, ::error::) rather than falling
@@ -178,26 +172,13 @@ runs:
     # These were unreachable while this action had no callers (#13517). They are
     # fixed FIRST precisely so wiring it up cannot turn `pip install -r $X` into
     # RCE on the runner.
-    - name: Compute cache key
-      id: cache-key
-      shell: bash
-      env:
-        PY_VERSION: ${{ steps.resolve-version.outputs.version }}
-        REQ_HASH: ${{ hashFiles('**/requirements*.txt', 'pyproject.toml') }}
-      run: |
-        echo "value=python-${PY_VERSION}-pip-${REQ_HASH}" >> "$GITHUB_OUTPUT"
-
-    # actions/setup-python's `cache: 'pip'` above only runs on the
-    # github-hosted branch. Self-hosted gets the equivalent explicitly, since
-    # skipping actions/setup-python there (#15313) also skips its caching.
-    - name: Cache pip downloads (self-hosted)
+    # #22924: no Actions cache for pip's download directory. A self-hosted runner keeps wheels on the host's own
+    # disk (the same PIP_CACHE_DIR host_venv_cache.sh gives the python suite, #22912); GitHub-hosted runners
+    # download them, as the whole-directory entry was the 3.4 GB defect of #19308.
+    - name: Host pip download cache (self-hosted)
       if: runner.environment == 'self-hosted'
-      uses: actions/cache@v6
-      with:
-        path: ~/.cache/pip
-        key: ${{ steps.cache-key.outputs.value }}
-        restore-keys: |
-          python-${{ steps.resolve-version.outputs.version }}-pip-
+      shell: bash
+      run: bash "$GITHUB_WORKSPACE/scripts/ci/host_venv_cache.sh" pip-cache
 
     - name: Upgrade pip, setuptools, wheel
       shell: bash

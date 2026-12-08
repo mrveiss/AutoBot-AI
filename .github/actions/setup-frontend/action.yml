@@ -23,11 +23,18 @@ inputs:
 runs:
   using: composite
   steps:
+    # #22924: a self-hosted runner downloads into the host's own npm cache (npm_config_cache), shared by every job
+    # there, so setup-node's Actions cache (an empty `cache` input turns it off) runs only on GitHub-hosted runners.
+    - name: Host npm cache (self-hosted)
+      if: runner.environment == 'self-hosted'
+      shell: bash
+      run: bash "$GITHUB_WORKSPACE/scripts/ci/host_venv_cache.sh" npm-cache
+
     - name: Setup Node.js
       uses: actions/setup-node@v7
       with:
         node-version-file: .nvmrc
-        cache: 'npm'
+        cache: ${{ runner.environment == 'self-hosted' && '' || 'npm' }}
         cache-dependency-path: ${{ inputs.cache-dependency-path }}
 
     - name: Install frontend dependencies

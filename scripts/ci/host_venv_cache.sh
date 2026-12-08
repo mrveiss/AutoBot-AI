@@ -9,6 +9,9 @@
 # Usage: host_venv_cache.sh lookup  KIND KEY        GITHUB_OUTPUT gets hit=true|false and venv=PATH
 #        host_venv_cache.sh publish KIND KEY VENV   seal VENV, link it in as KEY, evict old keys
 #        host_venv_cache.sh pip-cache               GITHUB_ENV gets PIP_CACHE_DIR, the host's download cache
+#        host_venv_cache.sh npm-cache               GITHUB_ENV gets npm_config_cache (#22924)
+#        host_venv_cache.sh pre-commit-cache        GITHUB_ENV gets PRE_COMMIT_HOME, the host's hook environments
+#        host_venv_cache.sh tool-dir NAME VERSION   GITHUB_OUTPUT gets dir and hit; dir joins PATH
 #
 # Layout under $CI_HOST_CACHE_ROOT/venvs/KIND: KEY is a symlink to KEY.d-<build id>, the venv itself.
 # A venv records absolute paths (console-script shebangs), so it is built at its final path and never
@@ -39,7 +42,11 @@ readonly LOCK_WAIT_S="${CI_HOST_CACHE_LOCK_WAIT_S:-600}"
 readonly DIGEST_FILE=.autobot-tree.sha256
 readonly CONTENT_FILE=.autobot-content.sha256
 
-usage() { echo "usage: $0 lookup KIND KEY | publish KIND KEY VENV | pip-cache" >&2; exit 2; }
+usage() {
+  echo "usage: $0 lookup KIND KEY | publish KIND KEY VENV | pip-cache | npm-cache | pre-commit-cache" \
+    "| tool-dir NAME VERSION" >&2
+  exit 2
+}
 emit() { printf '%s=%s\n' "$1" "$2" >> "${GITHUB_OUTPUT:-/dev/null}"; }
 # Two records live in a sealed venv's root. The lookup digest is cheap: one find, no file read. The content record is
 # the audit trail: every file's sha256 and every symlink target, hashed in parallel once, at publish.
@@ -113,10 +120,24 @@ sealed_target() {
 }
 
 # pip_cache: every later pip call in the job reads and fills the host's download cache.
-pip_cache() {
-  mkdir -p "$CACHE_ROOT/pip"
-  printf 'PIP_CACHE_DIR=%s\n' "$CACHE_ROOT/pip" >> "${GITHUB_ENV:-/dev/null}"
-  echo "pip cache verdict: host download cache -- a wheel any earlier job on this host fetched is not downloaded again"
+# env_cache VAR SUBDIR WHAT: point VAR at a persistent per-host directory for every later step of the job (#22924).
+env_cache() {
+  mkdir -p "$CACHE_ROOT/$2"
+  printf '%s=%s\n' "$1" "$CACHE_ROOT/$2" >> "${GITHUB_ENV:-/dev/null}"
+  echo "$3 cache verdict: host download cache -- nothing an earlier job on this host fetched is downloaded again"
+}
+pip_cache() { env_cache PIP_CACHE_DIR pip pip; }
+npm_cache() { env_cache npm_config_cache npm npm; }
+pre_commit_cache() { env_cache PRE_COMMIT_HOME pre-commit pre-commit; }
+
+# tool_dir NAME VERSION: a per-version directory for one downloaded binary, on PATH for the later steps. hit=true when
+# it already holds an executable NAME. The installer writes NAME there by rename, so a reader never sees a partial file.
+tool_dir() {
+  local dir="$CACHE_ROOT/tools/$1/$2"
+  mkdir -p "$dir"
+  printf '%s\n' "$dir" >> "${GITHUB_PATH:-/dev/null}"
+  emit dir "$dir"
+  if [ -x "$dir/$1" ]; then emit hit true; else emit hit false; fi
 }
 
 lookup() {
@@ -203,6 +224,9 @@ main() {
     lookup) [ $# -eq 3 ] || usage; valid "$2"; valid "$3"; lookup "$2" "$3" ;;
     publish) [ $# -eq 4 ] || usage; valid "$2"; valid "$3"; publish "$2" "$3" "$4" ;;
     pip-cache) [ $# -eq 1 ] || usage; pip_cache ;;
+    npm-cache) [ $# -eq 1 ] || usage; npm_cache ;;
+    pre-commit-cache) [ $# -eq 1 ] || usage; pre_commit_cache ;;
+    tool-dir) [ $# -eq 3 ] || usage; valid "$2"; valid "$3"; tool_dir "$2" "$3" ;;
     *) usage ;;
   esac
 }

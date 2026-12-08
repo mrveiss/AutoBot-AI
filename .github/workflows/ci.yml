@@ -572,12 +572,17 @@ jobs:
       shell: bash
       run: echo "image=${ImageOS}-${ImageVersion}" >> "$GITHUB_OUTPUT"
 
+    # #22924: the key is the image plus a hash of setup-python-suite/action.yml, the one file that names the
+    # packages, so a second run with the same image and package set is an EXACT hit: nothing is saved (the
+    # save below is skipped on a hit) and the install downloads zero .debs. The old per-run key re-uploaded
+    # the archive every run. A miss still restores the newest archive of this image, then any image.
     - name: "Restore the apt archive cache (#18102)"
+      id: apt-restore
       if: runner.environment != 'self-hosted'
       uses: actions/cache/restore@v6
       with:
         path: ${{ runner.temp }}/apt-archive-cache
-        key: ci-apt-archives-${{ runner.os }}-${{ steps.image.outputs.image }}-${{ github.run_id }}-${{ github.run_attempt }}
+        key: ci-apt-archives-${{ runner.os }}-${{ steps.image.outputs.image }}-${{ hashFiles('.github/actions/setup-python-suite/action.yml') }}
         restore-keys: |
           ci-apt-archives-${{ runner.os }}-${{ steps.image.outputs.image }}-
           ci-apt-archives-${{ runner.os }}-
@@ -598,8 +603,8 @@ jobs:
 
     - uses: ./.github/actions/setup-python-suite
 
-    - name: "Stage the apt archive for the cache, complete or partial (#18102)"
-      if: always() && runner.environment != 'self-hosted'
+    - name: "Stage the apt archive for the cache (#18102)"
+      if: success() && runner.environment != 'self-hosted' && steps.apt-restore.outputs.cache-hit != 'true'
       shell: bash
       run: |
         set -euo pipefail
@@ -610,12 +615,14 @@ jobs:
         sudo chown -R "$(id -u):$(id -g)" "$dst"
         echo "staged $(find "$dst" -maxdepth 1 -name '*.deb' | wc -l) .deb(s), $(du -sb "$dst" | cut -f1) bytes"
 
+    # Saved only on success and only on a miss: the key is content-addressed, so a partial archive saved under
+    # it would be an exact hit forever after (#22924).
     - name: "Save the apt archive cache (#18102)"
-      if: always() && runner.environment != 'self-hosted'
+      if: success() && runner.environment != 'self-hosted' && steps.apt-restore.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6
       with:
         path: ${{ runner.temp }}/apt-archive-cache
-        key: ci-apt-archives-${{ runner.os }}-${{ steps.image.outputs.image }}-${{ github.run_id }}-${{ github.run_attempt }}
+        key: ci-apt-archives-${{ runner.os }}-${{ steps.image.outputs.image }}-${{ hashFiles('.github/actions/setup-python-suite/action.yml') }}
 
     - name: "Collect the downloaded .debs for the shards (#18102)"
       if: runner.environment != 'self-hosted'
@@ -896,15 +903,27 @@ jobs:
         test -n "$V"
         echo "version=$V" >> "$GITHUB_OUTPUT"
 
+    # #22924: a self-hosted runner keeps the binary in a per-version host directory on PATH (no download after the
+    # first job there); the Actions cache runs only on GitHub-hosted runners.
+    - name: Host promtool directory (self-hosted)
+      id: promtool-host
+      if: runner.environment == 'self-hosted'
+      env:
+        PROM_VERSION: ${{ steps.promver.outputs.version }}
+      run: bash "$GITHUB_WORKSPACE/scripts/ci/host_venv_cache.sh" tool-dir promtool "$PROM_VERSION"
+
     - name: Cache promtool
       id: promtool-cache
+      if: runner.environment != 'self-hosted'
       uses: actions/cache@v6
       with:
         path: /usr/local/bin/promtool
         key: promtool-${{ runner.os }}-${{ steps.promver.outputs.version }}
 
     - name: Install promtool (Prometheus rule validation, #13927)
-      if: steps.promtool-cache.outputs.cache-hit != 'true'
+      if: steps.promtool-cache.outputs.cache-hit != 'true' && steps.promtool-host.outputs.hit != 'true'
+      env:
+        PROMTOOL_HOST_DIR: ${{ steps.promtool-host.outputs.dir }}
       run: |
         set -euo pipefail
         PROM_VERSION="${{ steps.promver.outputs.version }}"
@@ -917,7 +936,12 @@ jobs:
           -o "/tmp/${TARBALL}.tar.gz" \
           "https://github.com/prometheus/prometheus/releases/download/v${PROM_VERSION}/${TARBALL}.tar.gz"  # noqa: pinned upstream release URL (#14053); the version is PROM_VERSION above
         tar xzf "/tmp/${TARBALL}.tar.gz" -C /tmp
-        sudo install -m 0755 "/tmp/${TARBALL}/promtool" /usr/local/bin/promtool
+        if [ -n "$PROMTOOL_HOST_DIR" ]; then
+          install -m 0755 "/tmp/${TARBALL}/promtool" "$PROMTOOL_HOST_DIR/promtool.$$"
+          mv -f "$PROMTOOL_HOST_DIR/promtool.$$" "$PROMTOOL_HOST_DIR/promtool"
+        else
+          sudo install -m 0755 "/tmp/${TARBALL}/promtool" /usr/local/bin/promtool
+        fi
 
     - name: Require promtool in the rule tests (#13927)
       # Explicit, rather than keying on the generic CI var: repo_tests also runs
@@ -1776,10 +1800,6 @@ jobs:
       uses: actions/setup-python@v7
       with:
         python-version-file: '.python-version'
-        cache: 'pip'
-        cache-dependency-path: |
-          requirements*.txt
-          autobot-backend/requirements*.txt
 
     - name: Install CI requirements
       uses: ./.github/actions/install-ci-requirements
