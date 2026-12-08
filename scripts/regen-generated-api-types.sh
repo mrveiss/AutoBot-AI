@@ -55,37 +55,27 @@ else
 fi
 
 # #21163: the one hook interpreter resolver, never whichever python3 is first on PATH.
+# The schema's text depends on the constraints/shared.txt pins of these packages (a stale fastapi drops
+# `Format: binary` from upload fields), so an interpreter that does not carry them would write a file CI
+# rejects. resolve_pinned_python (#22937) uses a matching interpreter as-is and otherwise builds, once, a
+# cached venv from the CI gate's own requirements under those constraints; nothing to set up by hand.
 # shellcheck source=lib/hook-python.sh
 . "$ROOT/scripts/lib/hook-python.sh"
-PY="$(resolve_repo_python --require fastapi)" || {
-    echo "regen-api-types: no Python with the backend dependencies (fastapi); cannot dump the schema" >&2
-    exit 1
+requirements_for() {
+    case "$1" in
+        main) echo "requirements-ci.txt" ;;
+        slm) echo "autobot-slm-backend/requirements.txt" ;;
+    esac
 }
-
-# The schema's text depends on these packages' exact versions (a stale fastapi drops `Format: binary` from
-# upload fields), so an interpreter that does not carry the constraints/shared.txt pins would write a file
-# CI rejects. Refuse instead; scripts/setup-ci-parity-env.sh builds a matching venv.
-"$PY" -I - constraints/shared.txt fastapi pydantic pydantic-core starlette <<'EOF' || exit 1
-import re
-import sys
-from importlib.metadata import PackageNotFoundError, version
-
-with open(sys.argv[1], encoding="utf-8") as constraints:
-    pins = dict(re.findall(r"(?m)^([A-Za-z0-9_.-]+)==([^\s#]+)", constraints.read()))
-stale = []
-for name in sys.argv[2:]:
-    try:
-        installed = version(name)
-    except PackageNotFoundError:
-        installed = "not installed"
-    if installed != pins.get(name):
-        stale.append(f"{name} {installed} (constraints/shared.txt pins {pins.get(name)})")
-if stale:
-    print(f"regen-api-types: {sys.executable} does not match the pins: " + "; ".join(stale), file=sys.stderr)
-    print("regen-api-types: run scripts/setup-ci-parity-env.sh, then commit with the venv it builds activated",
-          file=sys.stderr)
-    sys.exit(1)
-EOF
+SCHEMA_PINS="fastapi pydantic pydantic-core starlette"
+declare -A PYS=()
+for target in "${targets[@]}"; do
+    PYS[$target]="$(resolve_pinned_python --constraints constraints/shared.txt --pins "$SCHEMA_PINS" \
+        --requirements "$(requirements_for "$target")")" || {
+        echo "regen-api-types: cannot get a Python carrying the pinned backend dependencies for $target" >&2
+        exit 1
+    }
+done
 
 SCRATCH="$(mktemp -d)"
 trap 'rm -r -- "$SCRATCH"' EXIT
@@ -103,7 +93,7 @@ openapi_ts() {
 regen_main() {
     mkdir -p data logs static config  # the gate's own setup: the app factory expects these to exist
     PYTHONPATH="$ROOT:$ROOT/autobot-backend${PYTHONPATH:+:$PYTHONPATH}" \
-        "$PY" scripts/audit_api_wiring.py --dump-openapi "$SCRATCH/main.json" --no-websocket-paths
+        "${PYS[main]}" scripts/audit_api_wiring.py --dump-openapi "$SCRATCH/main.json" --no-websocket-paths
     openapi_ts autobot-frontend "$SCRATCH/main.json"
 }
 
@@ -111,8 +101,8 @@ regen_main() {
 regen_slm() {
     mkdir -p data logs static config autobot-slm-backend/data
     PYTHONPATH="$ROOT:$ROOT/autobot-slm-backend${PYTHONPATH:+:$PYTHONPATH}" \
-        "$PY" scripts/audit_api_wiring.py --dump-slm-openapi "$SCRATCH/slm.raw.json"
-    "$PY" -I - "$SCRATCH/slm.raw.json" autobot-slm-frontend/openapi.json <<'EOF'
+        "${PYS[slm]}" scripts/audit_api_wiring.py --dump-slm-openapi "$SCRATCH/slm.raw.json"
+    "${PYS[slm]}" -I - "$SCRATCH/slm.raw.json" autobot-slm-frontend/openapi.json <<'EOF'
 import json
 import sys
 
