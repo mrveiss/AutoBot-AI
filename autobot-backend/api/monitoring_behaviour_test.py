@@ -123,6 +123,8 @@ def mon(monkeypatch) -> SimpleNamespace:
         "local_hardware_monitor": state.hw,
         "ws_manager": state.ws,
         "_resolve_service_urls": lambda: ("npu-url", "browser-url", "ollama-url", "chroma-url"),
+        # Hermetic: the real registry may reach Redis; no test asserts a host or a port.
+        "ConfigRegistry": SimpleNamespace(get=lambda key: "8001" if key.startswith("port.") else "node"),
     }.items():
         monkeypatch.setattr(monitoring_api, name, value)
     monkeypatch.setattr(service_monitor, "_check_redis_health", state.redis_health)

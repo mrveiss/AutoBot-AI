@@ -13,6 +13,7 @@ patched at the names ``api/monitoring.py`` uses.
 from __future__ import annotations
 
 import json
+import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -105,9 +106,13 @@ def test_a_client_that_hangs_up_is_unregistered(client, sock) -> None:
 def test_a_failing_collector_ends_the_session_and_unregisters_without_leaking(client, sock) -> None:
     sock.collect.side_effect = RuntimeError(LEAK)
 
+    # The handler returns without a close frame, so a receive would block forever. Wait instead for the
+    # unregister it does on its way out; leaving the session first could cancel it before the frame is read.
+    unregistered = threading.Event()
+    sock.manager.disconnect.side_effect = lambda _ws: unregistered.set()
     with client.websocket_connect(_WS) as ws:
         ws.send_text(json.dumps({"type": "get_current_metrics"}))
-        with pytest.raises(WebSocketDisconnect):
-            ws.receive_text()
+        assert unregistered.wait(timeout=5)
 
+    sock.collect.assert_awaited_once()
     sock.manager.disconnect.assert_awaited_once()
