@@ -30,6 +30,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tools.lint._comment_syntax import code_lines
+
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _SCRIPT = _REPO_ROOT / "pipeline-scripts" / "pr-queue-open-list.sh"
 _WORKFLOW = _REPO_ROOT / ".github" / "workflows" / "pr-queue-gate.yml"
@@ -39,20 +41,10 @@ _WORKFLOW = _REPO_ROOT / ".github" / "workflows" / "pr-queue-gate.yml"
 _OPEN_PRS = [{"number": 100 + i, "title": f"pr number {100 + i}"} for i in range(30)]
 
 
-def _write_gh_stub(directory: Path, *, count_rc: int = 0, list_rc: int = 0, comment_rc: int = 0) -> None:
-    """Put a fake `gh` on PATH that mimics the three calls the gate makes.
-
-    The gate calls `gh pr list` TWICE and they must be controllable
-    separately. The first asks jq for `length` to get the count; the second
-    (inside `pr-queue-open-list.sh`) fetches the list itself and only happens
-    on the runaway branch. A single failure switch for both made the count
-    fail first, which sent the gate down the quiet path — so the case meant to
-    exercise the list fallback never reached it, and passed for the wrong
-    reason.
-    """
+def _gh_stub_script(count_rc: int, list_rc: int, comment_rc: int, total: str | None) -> str:
+    """The bash body of the fake `gh` (see `_write_gh_stub`)."""
     payload = "".join(f'{{"number": {p["number"]}, "title": "{p["title"]}"}},' for p in _OPEN_PRS).rstrip(",")
-    stub = directory / "gh"
-    stub.write_text(
+    return (
         "#!/bin/bash\n"
         # Real `gh pr list` has no --argjson; it takes the next token as the
         # value of --jq and then rejects the leftovers. Emulating that is what
@@ -61,14 +53,31 @@ def _write_gh_stub(directory: Path, *, count_rc: int = 0, list_rc: int = 0, comm
         '  echo "unknown arguments; please quote all values that have spaces" >&2\n'
         "  exit 1; }; done\n"
         'for a in "$@"; do [ "$a" = "comment" ] && exit %d; done\n'
-        # `--jq length` identifies the count call and nothing else.
-        'for a in "$@"; do [ "$a" = "length" ] && {\n'
+        # `gh api` identifies the count call (search total) and nothing else.
+        'for a in "$@"; do [ "$a" = "api" ] && {\n'
         "  if [ %d -ne 0 ]; then echo 'stub: gh count failed' >&2; exit %d; fi\n"
-        "  echo %d; exit 0; }; done\n"
+        "  echo %s; exit 0; }; done\n"
         "if [ %d -ne 0 ]; then echo 'stub: gh list failed' >&2; exit %d; fi\n"
-        "echo '[%s]'\n" % (comment_rc, count_rc, count_rc, len(_OPEN_PRS), list_rc, list_rc, payload),
-        encoding="utf-8",
+        "echo '[%s]'\n"
+        % (comment_rc, count_rc, count_rc, total if total is not None else len(_OPEN_PRS), list_rc, list_rc, payload)
     )
+
+
+def _write_gh_stub(
+    directory: Path, *, count_rc: int = 0, list_rc: int = 0, comment_rc: int = 0, total: str | None = None
+) -> None:
+    """Put a fake `gh` on PATH that mimics the three calls the gate makes.
+
+    The gate calls `gh pr list` TWICE and they must be controllable
+    separately. The first is the `gh api` search total, the exact count; the second
+    (inside `pr-queue-open-list.sh`) fetches the list itself and only happens
+    on the runaway branch. A single failure switch for both made the count
+    fail first, which sent the gate down the quiet path — so the case meant to
+    exercise the list fallback never reached it, and passed for the wrong
+    reason.
+    """
+    stub = directory / "gh"
+    stub.write_text(_gh_stub_script(count_rc, list_rc, comment_rc, total), encoding="utf-8")
     stub.chmod(0o755)
 
 
@@ -131,6 +140,42 @@ def test_the_script_reports_a_gh_failure_rather_than_hiding_it(tmp_path: Path) -
         check=False,
     )
     assert result.returncode != 0, "a gh failure must not be swallowed here"
+
+
+def _run_list_script(tmp_path: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", str(_SCRIPT), "owner/repo", "105"],
+        capture_output=True,
+        text=True,
+        env=_env_with_stub(tmp_path),
+        cwd=_REPO_ROOT,
+        check=False,
+    )
+
+
+def test_a_truncated_list_says_so(tmp_path: Path) -> None:
+    """#22625: when the search total exceeds the listed rows, the list says it is short."""
+    _write_gh_stub(tmp_path, total=str(len(_OPEN_PRS) + 7))
+    result = _run_list_script(tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert f"list truncated: showing {len(_OPEN_PRS)} of {len(_OPEN_PRS) + 7}" in result.stdout
+
+
+def test_a_non_numeric_total_adds_no_truncation_line(tmp_path: Path) -> None:
+    """A `null` total (API oddity) must neither crash the script nor invent a warning."""
+    _write_gh_stub(tmp_path, total="null")
+    result = _run_list_script(tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert "list truncated" not in result.stdout
+
+
+def test_a_failed_count_is_noted_on_stderr_only(tmp_path: Path) -> None:
+    """The count is warn-only: exit 0, stdout unchanged, one note on stderr."""
+    _write_gh_stub(tmp_path, count_rc=1)
+    result = _run_list_script(tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert "list truncated" not in result.stdout
+    assert "truncation check skipped" in result.stderr
 
 
 def _gate_run_block() -> str:
@@ -253,7 +298,9 @@ def test_the_job_declares_the_scopes_its_steps_need() -> None:
             "`contents: read`; declaring any permission drops every unlisted "
             "scope to `none`"
         )
-    assert permissions.get("pull-requests") == "read", "the gate only lists open pull requests (it posts no comment since #20825)"
+    assert (
+        permissions.get("pull-requests") == "read"
+    ), "the gate only lists open pull requests (it posts no comment since #20825)"
 
 
 def test_the_runaway_notice_never_tells_a_reader_to_merge_directly() -> None:
@@ -262,3 +309,75 @@ def test_the_runaway_notice_never_tells_a_reader_to_merge_directly() -> None:
     assert "past the runaway threshold" in text, "the notice moved -- re-point this guard"
     assert "--squash" not in text
     assert not re.search(r"gh pr merge\b", text)
+
+
+_COUNT_QUERY = "is:pr+is:open"
+_BRANCH_HEALTH = _REPO_ROOT / ".github" / "workflows" / "branch-health-report.yml"
+_PRE_FIX_FIXTURE = "gh pr list --state open --json number,title \\\n  | jq length\n"
+
+
+def _joined_commands(text: str) -> list[str]:
+    """Whole shell commands: comments dropped (quote-aware) and backslash continuations joined.
+
+    Delegates to the shared comment stripper (#17941), so a `#` inside a quoted string is not a comment
+    and a commented line ending in `\\` cannot swallow the next real command.
+    """
+    lines = code_lines(text, name="step.sh", strip_trailing=True, join_continuations=True)
+    return [line.text.rstrip() for line in lines]
+
+
+def _uncapped_pr_lists(text: str) -> list[str]:
+    """Every `gh pr list` command without --limit (only --head queries are exempt)."""
+    return [c for c in _joined_commands(text) if "gh pr list" in c and "--head" not in c and "--limit" not in c]
+
+
+def test_a_commented_continuation_does_not_swallow_the_next_command() -> None:
+    """Self-check: `# note \\` must not glue the following real command onto a comment."""
+    text = "# see gh pr list --limit 5 \\\ngh pr list --state open\n"
+    assert _uncapped_pr_lists(text) == ["gh pr list --state open"]
+    assert _joined_commands("echo hi # gh pr list --state open\n") == ["echo hi"]
+
+
+def test_search_is_not_exempt_from_the_limit() -> None:
+    """`gh pr list --search` is capped at 30 too."""
+    assert _uncapped_pr_lists("gh pr list --search 'is:open'\n")
+
+
+def test_the_uncapped_check_rejects_the_pre_fix_continued_command() -> None:
+    """Self-check: a continued `gh pr list` with no --limit on any line must be flagged."""
+    assert _uncapped_pr_lists(_PRE_FIX_FIXTURE), "the detector is vacuous on the pre-fix form"
+    assert not _uncapped_pr_lists(_PRE_FIX_FIXTURE.replace("--json", "--limit 1000 --json"))
+
+
+def test_the_count_cannot_silently_cap_at_the_gh_default() -> None:
+    """#22625: `gh pr list` returns 30 rows unless `--limit` is given.
+
+    Counting its rows made the runaway notice read 29 with ~150 open PRs. The
+    count must come from the search total at every call site, and any
+    `gh pr list` in the gate, the open-list script or the health report must
+    carry an explicit `--limit`.
+    """
+    block = _gate_run_block()
+    health = _BRANCH_HEALTH.read_text(encoding="utf-8")
+    script = _SCRIPT.read_text(encoding="utf-8")
+    for name, text in (
+        ("pr-queue-gate.yml", block),
+        ("branch-health-report.yml", health),
+        ("pr-queue-open-list.sh", script),
+    ):
+        count_lines = [c for c in _joined_commands(text) if "search/issues" in c]
+        assert count_lines, f"{name}: no search/issues count"
+        assert all(_COUNT_QUERY in c and ".total_count" in c for c in count_lines), name
+        assert all("incomplete_results" in c for c in count_lines), f"{name}: partial search accepted as exact"
+    assert not re.search(r"gh pr list[^\n]*length", block), "counting rows of gh pr list caps at 30"
+    for text in (block, _SCRIPT.read_text(encoding="utf-8"), health):
+        assert not _uncapped_pr_lists(text), f"uncapped gh pr list: {_uncapped_pr_lists(text)}"
+    assert "--limit" in " ".join(c for c in _joined_commands(_SCRIPT.read_text(encoding="utf-8")) if "gh pr list" in c)
+
+
+def test_branch_health_count_failure_reports_unknown_not_zero() -> None:
+    """A failed count must not read as "0 open PRs"; the step stays non-fatal."""
+    health = _BRANCH_HEALTH.read_text(encoding="utf-8")
+    count = [c for c in _joined_commands(health) if "search/issues" in c]
+    assert count and all('echo "0"' not in c and "|| echo" in c for c in count), count
+    assert "open_prs=0" not in health
