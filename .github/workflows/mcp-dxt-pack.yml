@@ -1,17 +1,21 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
 #
-# MCP documentation-lookup tool: the .dxt package builds from a clean checkout (#22747, #22765).
+# MCP documentation-lookup tool: the .dxt package and the Docker image build from a clean checkout
+# (#22747, #22765, #22907).
 #
 # `dxt/context7.dxt` is no longer committed (gitignored), so nothing else proves a clean checkout can still produce
-# it. Two jobs, each on its own checkout:
+# it. Three jobs, each on its own checkout:
 #   build          `bun run pack-dxt` succeeds, `dxt/context7.dxt` exists and is non-empty, and no tracked file
 #                  changed (manifest.json and .dxtignore are back in dxt/).
 #   failure-restore  a `dxt` shim passes `validate` but fails `pack`, i.e. the failure lands AFTER the script moved
 #                  manifest.json and .dxtignore out of dxt/. The script must fail and its EXIT trap must put both
 #                  files back, byte-identical to HEAD.
+#   image          the Dockerfile builds; every package.json dependency in the image is the version bun.lock locks;
+#                  the image's Node meets `engines.node` and it carries no bun; the default command answers /ping.
 #
-# bun and the dxt CLI are installed from npm at the versions pinned in `env` below (no unpinned third-party action).
+# bun is installed from npm by the tool's `scripts/install-bun.sh` at the version package.json's `packageManager` pins,
+# and the dxt CLI at the version pinned in `env` below (#22907; no unpinned third-party action).
 #
 # Security: no untrusted event data is interpolated into run: commands.
 
@@ -25,6 +29,8 @@ on:
       - 'autobot-infrastructure/shared/mcp/tools/context7/bun.lock'
       - 'autobot-infrastructure/shared/mcp/tools/context7/tsconfig.json'
       - 'autobot-infrastructure/shared/mcp/tools/context7/scripts/pack-dxt.sh'
+      - 'autobot-infrastructure/shared/mcp/tools/context7/scripts/install-bun.sh'
+      - 'autobot-infrastructure/shared/mcp/tools/context7/Dockerfile'
       - 'autobot-infrastructure/shared/mcp/tools/context7/dxt/**'
       - 'autobot-infrastructure/shared/mcp/tools/context7/src/**'
       - '.github/workflows/mcp-dxt-pack.yml'
@@ -56,7 +62,6 @@ permissions:
   contents: read
 
 env:
-  BUN_VERSION: '1.3.0'
   DXT_VERSION: '0.2.6'
   TOOL_DIR: autobot-infrastructure/shared/mcp/tools/context7
 
@@ -103,7 +108,7 @@ jobs:
         with:
           node-version-file: .nvmrc
       - name: Install bun and the dxt CLI
-        run: npm install --global "bun@${BUN_VERSION}" "@anthropic-ai/dxt@${DXT_VERSION}"
+        run: sh "${TOOL_DIR}/scripts/install-bun.sh" "@anthropic-ai/dxt@${DXT_VERSION}"
       - name: Install dependencies from the frozen lockfile
         working-directory: ${{ env.TOOL_DIR }}
         run: bun install --frozen-lockfile
@@ -117,7 +122,9 @@ jobs:
           test -f dxt/manifest.json && test -f dxt/.dxtignore || { echo "::error::manifest.json or .dxtignore is not back in dxt/"; exit 1; }
           changed=$(git status --porcelain --untracked-files=no -- .)
           if [ -n "$changed" ]; then
-            echo "::error::pack-dxt changed tracked files:"; echo "$changed"; exit 1
+            echo "::error::pack-dxt changed tracked files:"; echo "$changed"
+            git --no-pager diff -- . | head -200 || true
+            exit 1
           fi
 
   failure-restore:
@@ -139,7 +146,7 @@ jobs:
         with:
           node-version-file: .nvmrc
       - name: Install bun and the dxt CLI
-        run: npm install --global "bun@${BUN_VERSION}" "@anthropic-ai/dxt@${DXT_VERSION}"
+        run: sh "${TOOL_DIR}/scripts/install-bun.sh" "@anthropic-ai/dxt@${DXT_VERSION}"
       - name: Install dependencies from the frozen lockfile
         working-directory: ${{ env.TOOL_DIR }}
         run: bun install --frozen-lockfile
@@ -183,3 +190,66 @@ jobs:
           test -f dxt/manifest.json && test -f dxt/.dxtignore || { echo "::error::manifest.json or .dxtignore is not back in dxt/"; exit 1; }
           test ! -e manifest.json && test ! -e .dxtignore || { echo "::error::a staged file was left at the package root"; exit 1; }
           git diff --exit-code -- dxt/manifest.json dxt/.dxtignore
+
+  image:
+    # #22907: no other job builds the Dockerfile, so lock or Dockerfile drift was invisible.
+    name: The Docker image installs the locked versions and serves /ping
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: write
+      pull-requests: read
+    env:
+      IMAGE: context7-mcp:ci
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/pr-context
+        with:
+          pr-number: ${{ inputs.pr_number }}
+          head-sha: ${{ inputs.head_sha }}
+          base-sha: ${{ inputs.base_sha }}
+      - name: Build the image
+        run: docker build --tag "$IMAGE" "$TOOL_DIR"
+      - name: Every dependency in the image is the version bun.lock locks
+        working-directory: ${{ env.TOOL_DIR }}
+        run: |
+          deps=$(jq -r '.dependencies | keys[]' package.json)
+          test -n "$deps" || { echo "::error::package.json declares no dependencies"; exit 1; }
+          bad=0
+          for dep in $deps; do
+            locked=$(grep -oE "^    \"${dep}\": \[\"${dep}@[^\"]+\"" bun.lock | sed -E 's/.*@([^"]+)"$/\1/')
+            got=$(docker run --rm --entrypoint node "$IMAGE" -p "require('./node_modules/${dep}/package.json').version") || got="<not installed>"
+            echo "${dep}: locked ${locked:-<none>}, image ${got}"
+            if [ -z "$locked" ] || [ "$locked" != "$got" ]; then echo "::error::${dep} in the image is not the locked version"; bad=1; fi
+          done
+          # The production install must not carry a devDependency (the image runs without a compiler).
+          # Fails closed: only a container that ran and found no typescript passes.
+          if ! docker run --rm --entrypoint sh "$IMAGE" -c 'test ! -e node_modules/typescript'; then
+            echo "::error::node_modules/typescript is in the image (devDependencies leaked), or the check could not run"; bad=1
+          fi
+          exit "$bad"
+      - name: The image's Node meets the declared floor and has no bun
+        working-directory: ${{ env.TOOL_DIR }}
+        run: |
+          floor=$(jq -r '.engines.node' package.json)
+          docker run --rm --entrypoint node "$IMAGE" -e '
+            const want = process.argv[1].replace(/^>=v?/, "").split(".").map(Number);
+            const have = process.versions.node.split(".").map(Number);
+            const cmp = have.map((n, i) => n - want[i]).find((d) => d !== 0) || 0;
+            console.log(`node ${process.versions.node}, floor ${process.argv[1]}`);
+            process.exit(cmp < 0 ? 1 : 0);' "$floor"
+          if docker run --rm --entrypoint sh "$IMAGE" -c 'command -v bun'; then
+            echo "::error::the runtime stage carries bun; it should copy node_modules only"; exit 1
+          fi
+      - name: The default command serves /ping
+        run: |
+          docker run --detach --name context7-ci --publish 8080:8080 "$IMAGE"
+          for _ in $(seq 1 30); do
+            if [ "$(curl -fsS http://localhost:8080/ping 2>/dev/null)" = pong ]; then echo "pong"; docker rm -f context7-ci >/dev/null; exit 0; fi
+            sleep 1
+          done
+          echo "::error::no pong from /ping within 30s"; docker logs context7-ci || true; docker rm -f context7-ci >/dev/null || true
+          exit 1

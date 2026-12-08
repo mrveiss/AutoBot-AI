@@ -46,7 +46,7 @@ Check out our [project addition guide](./docs/adding-projects.md) to learn how t
 
 ### Requirements
 
-- Node.js >= v18.0.0
+- Node.js >= v22.19.0
 - Cursor, Claude Code, VSCode, Windsurf or another MCP Client
 - Context7 API Key (Optional for higher rate limits) (Get yours by creating an account at [context7.com/dashboard](https://context7.com/dashboard))
 
@@ -571,7 +571,7 @@ If you prefer to run the MCP server in a Docker container:
    <summary>Click to see Dockerfile content</summary>
 
    ```Dockerfile
-   FROM node:18-alpine
+   FROM node:lts-alpine
 
    WORKDIR /app
 
@@ -1134,7 +1134,7 @@ Use the `--experimental-fetch` flag to bypass TLS-related problems:
 1. Try adding `@latest` to the package name
 2. Use `bunx` as an alternative to `npx`
 3. Consider using `deno` as another alternative
-4. Ensure you're using Node.js v18 or higher for native fetch support
+4. Ensure you're using Node.js v22.19 or higher for native fetch support
 
 </details>
 
@@ -1176,6 +1176,8 @@ command writes it to `dxt/context7.dxt`. `bun run pack-dxt` runs `scripts/pack-d
 managed by `bun install`: `bun` and the `dxt` CLI (the desktop-extension packer). The script moves
 `dxt/manifest.json` and `dxt/.dxtignore` to the package root for the pack, and an `EXIT` trap moves
 them back to `dxt/` on any failure.
+
+Refreshing `bun.lock`: dispatch the `context7-lock-refresh` workflow (it deletes the lock and re-resolves it inside the declared ranges, so no declared range crosses a major (a transitive range spanning majors, such as `*`, can still move), then proves the result with `bun install --frozen-lockfile`; neither install runs lifecycle scripts), download its `context7-lock` artifact, and commit `bun.lock` and `package.json` in a pull request.
 
 The sources under `src/lib/` are vendored from the upstream project (MIT, see `LICENSE` and
 `src/lib/NOTICE`); there are two changes: `api.ts` reads its API base URL from the required

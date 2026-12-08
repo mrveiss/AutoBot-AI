@@ -5,8 +5,9 @@
 """One declaration of the SLM locale generator's inputs, one build entry point (#22744).
 
 Every sync (self-sync, ansible, sync-frontend.sh, bootstrap-slm.sh) delivers the paths in
-``autobot-slm-frontend/scripts/locale-inputs.txt`` and the build's entry point ``scripts/gen-locales.sh`` verifies
-them; none keeps its own copy of the list or its own interpreter plumbing.
+``autobot-slm-frontend/scripts/locale-inputs.txt`` and the build's entry point
+``autobot-slm-frontend/scripts/gen-locales.sh`` verifies them; none keeps its own copy of the list or its own
+interpreter plumbing.
 """
 
 from __future__ import annotations
