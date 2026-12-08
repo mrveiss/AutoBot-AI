@@ -72,7 +72,7 @@ function respond(): void {
 // parameter here, so a blind hoist would be wrong — one instance per locale
 // is not. Nothing in this file mutates the returned instance.
 const makeI18n = memoizeByLocale((locale: string) =>
-  createI18n({ legacy: false, locale, messages: { en, ar } }),
+  createI18n({ legacy: false, locale, fallbackLocale: 'en', messages: { en, ar } }),
 )
 
 async function mountView(locale: 'en' | 'ar' = 'en') {

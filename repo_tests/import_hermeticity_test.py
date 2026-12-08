@@ -508,8 +508,13 @@ def test_every_self_file_exists_and_triggers_the_workflow() -> None:
     """A self file the ``paths:`` filters omit could never force the full run it is listed to force."""
     doc = yaml.safe_load((_REPO_ROOT / _WORKFLOW).read_text(encoding="utf-8"))
     triggers = doc.get(True) or doc.get("on") or {}
-    listed = {"pull_request (satellite filter)": _satellite_paths(), "push": (triggers.get("push") or {}).get("paths", [])}
-    missing = [(event, path) for event, paths in listed.items() for path in sorted(scope.SELF_FILES) if path not in paths]
+    listed = {
+        "pull_request (satellite filter)": _satellite_paths(),
+        "push": (triggers.get("push") or {}).get("paths", []),
+    }
+    missing = [
+        (event, path) for event, paths in listed.items() for path in sorted(scope.SELF_FILES) if path not in paths
+    ]
     assert not missing, f"{_WORKFLOW}: these sweep files do not trigger it: {missing}"
     absent = sorted(path for path in scope.SELF_FILES if not (_REPO_ROOT / path).is_file())
     assert not absent, f"SELF_FILES names files that do not exist: {absent}"

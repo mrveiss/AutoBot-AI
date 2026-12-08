@@ -20,7 +20,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from fastapi import Response
 from pydantic import BaseModel
+
+from autobot_shared import settings_version as _real_settings_version
 
 _BACKEND = Path(__file__).resolve().parents[2]
 # Looks like a credential to a reader and to a scanner; built at runtime, never stored.
@@ -63,6 +66,8 @@ def settings_mod(monkeypatch):
     _module(monkeypatch, "autobot_shared.auth")
     perm = SimpleNamespace(ADMIN_CONFIG_READ="r", ADMIN_CONFIG_WRITE="w")
     _module(monkeypatch, "autobot_shared.auth.permissions", Permission=perm)
+    # api/settings.py reads/writes the version token (#18493); the real module, not a stub
+    monkeypatch.setitem(sys.modules, "autobot_shared.settings_version", _real_settings_version)
     # PR #20536 adds `from api.security import create_audit_log`; stub it so this survives that merge.
     _module(monkeypatch, "api.security", create_audit_log=AsyncMock())
     spec = importlib.util.spec_from_file_location("_settings_under_test_20485", _BACKEND / "api/settings.py")
@@ -82,6 +87,10 @@ def _db(existing):
     return db
 
 
+def _request():
+    return SimpleNamespace(headers={})  # no If-Match: an unconditional write
+
+
 def _data():
     return SimpleNamespace(value=VALUE_MARKER, description=None)
 
@@ -89,7 +98,9 @@ def _data():
 @pytest.mark.asyncio
 async def test_update_logs_key_not_value(settings_mod, caplog):
     with caplog.at_level(logging.DEBUG):
-        await settings_mod.update_setting("some.key", _data(), _db(_Row(value="old")), {})
+        await settings_mod.update_setting(
+            "some.key", _data(), _db(_Row(key="some.key", value="old", description=None)), {}, _request(), Response()
+        )
     assert "some.key" in caplog.text
     assert VALUE_MARKER not in caplog.text
 
@@ -97,7 +108,7 @@ async def test_update_logs_key_not_value(settings_mod, caplog):
 @pytest.mark.asyncio
 async def test_create_logs_key_not_value(settings_mod, caplog):
     with caplog.at_level(logging.DEBUG):
-        await settings_mod.create_setting("some.key", _data(), _db(None), {})
+        await settings_mod.create_setting("some.key", _data(), _db(None), {}, Response())
     assert "some.key" in caplog.text
     assert VALUE_MARKER not in caplog.text
 

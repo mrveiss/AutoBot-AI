@@ -57,11 +57,7 @@ def _playbooks_requiring_a_variable() -> dict[str, str]:
 
 
 def _markdown_files() -> list[Path]:
-    return [
-        p
-        for p in REPO_ROOT.rglob("*.md")
-        if not any(part in SKIP_DIRS for part in p.relative_to(REPO_ROOT).parts)
-    ]
+    return [p for p in REPO_ROOT.rglob("*.md") if not any(part in SKIP_DIRS for part in p.relative_to(REPO_ROOT).parts)]
 
 
 def _invocations(text: str, playbook: str) -> list[str]:
@@ -91,7 +87,7 @@ def test_every_documented_invocation_supplies_the_host_variable(playbook: str, v
                 offenders.append(f"{path.relative_to(REPO_ROOT)}: {command.strip()[:120]}")
 
     assert not offenders, (
-        f"{playbook} uses `hosts: \"{{{{ {variable} }}}}\"`, so an invocation without "
+        f'{playbook} uses `hosts: "{{{{ {variable} }}}}"`, so an invocation without '
         f"{variable}= fails with an undefined-variable error. These documented "
         "commands do not pass it:\n  " + "\n  ".join(offenders)
     )
