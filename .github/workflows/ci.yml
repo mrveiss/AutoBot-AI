@@ -571,10 +571,17 @@ jobs:
       id: image
       if: runner.environment != 'self-hosted'
       shell: bash
-      run: echo "image=${ImageOS}-${ImageVersion}" >> "$GITHUB_OUTPUT"
+      run: |
+        echo "image=${ImageOS}-${ImageVersion}" >> "$GITHUB_OUTPUT"
+        # #22924: the package list is the `apt-get install` lines of the suite's install step (names and flags). Only a
+        # change to those lines mints a new archive key; any other edit to the action leaves the entry as it is.
+        suite=.github/actions/setup-python-suite/action.yml
+        pkgs=$(grep -ohE 'apt-get install -y[^\\]*' "$suite" | LC_ALL=C sort | sha256sum | cut -c1-16)
+        test -n "$pkgs"
+        echo "key=ci-apt-archives-${RUNNER_OS}-${ImageOS}-${ImageVersion}-${pkgs}" >> "$GITHUB_OUTPUT"
 
-    # #22924: the key is the image plus a hash of setup-python-suite/action.yml, the one file that names the
-    # packages, so a second run with the same image and package set is an EXACT hit: nothing is saved (the
+    # #22924: the key is the image plus a hash of the suite's `apt-get install` lines (the package list), so a
+    # second run with the same image and package set is an EXACT hit: nothing is saved (the
     # save below is skipped on a hit) and the install downloads zero .debs. The old per-run key re-uploaded
     # the archive every run. A miss still restores the newest archive of this image, then any image.
     - name: "Restore the apt archive cache (#18102)"
@@ -583,7 +590,7 @@ jobs:
       uses: actions/cache/restore@v6
       with:
         path: ${{ runner.temp }}/apt-archive-cache
-        key: ci-apt-archives-${{ runner.os }}-${{ steps.image.outputs.image }}-${{ hashFiles('.github/actions/setup-python-suite/action.yml') }}
+        key: ${{ steps.image.outputs.key }}
         restore-keys: |
           ci-apt-archives-${{ runner.os }}-${{ steps.image.outputs.image }}-
           ci-apt-archives-${{ runner.os }}-
@@ -625,7 +632,7 @@ jobs:
       uses: actions/cache/save@v6
       with:
         path: ${{ runner.temp }}/apt-archive-cache
-        key: ci-apt-archives-${{ runner.os }}-${{ steps.image.outputs.image }}-${{ hashFiles('.github/actions/setup-python-suite/action.yml') }}
+        key: ${{ steps.image.outputs.key }}
 
     - name: "Collect the downloaded .debs for the shards (#18102)"
       if: runner.environment != 'self-hosted'

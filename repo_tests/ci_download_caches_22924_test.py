@@ -198,14 +198,14 @@ def test_the_suite_can_skip_the_system_packages() -> None:
 
 def test_the_apt_archive_key_is_content_addressed_and_saves_nothing_on_a_hit() -> None:
     steps = _steps(".github/workflows/ci.yml", "provision-packages")
+    image = _step(steps, "Runner image for the apt cache key (#19308)")
     restore = _step(steps, "Restore the apt archive cache (#18102)")
     save = _step(steps, "Save the apt archive cache (#18102)")
     stage = _step(steps, "Stage the apt archive for the cache (#18102)")
+    assert "ImageOS" in image["run"] and "ImageVersion" in image["run"] and "sha256sum" in image["run"]
+    assert "run_id" not in image["run"] and "run_attempt" not in image["run"]
     for step in (restore, save):
-        key = step["with"]["key"]
-        assert "steps.image.outputs.image" in key
-        assert "hashFiles('.github/actions/setup-python-suite/action.yml')" in key
-        assert "run_id" not in key and "run_attempt" not in key
+        assert step["with"]["key"] == "${{ steps.image.outputs.key }}"
     assert restore["id"] == "apt-restore"
     for step in (stage, save):
         assert "steps.apt-restore.outputs.cache-hit != 'true'" in step["if"]
@@ -213,11 +213,18 @@ def test_the_apt_archive_key_is_content_addressed_and_saves_nothing_on_a_hit() -
         assert _OFF_HOST in step["if"]
 
 
-def test_the_hashed_file_is_the_one_that_names_the_packages() -> None:
+_APT_LINES = re.compile(r"apt-get install -y[^\\\n]*")
+
+
+def test_the_apt_key_hashes_the_install_lines_and_nothing_else_in_the_action() -> None:
     text = _text(".github/actions/setup-python-suite/action.yml")
-    installs = re.findall(r"apt-get install [^\n]*", text)
-    assert installs, "the population (apt-get install lines) must not read as empty"
-    assert all("ffmpeg" in line or "tesseract-ocr" in line for line in installs)
+    lines = _APT_LINES.findall(text)
+    assert len(lines) >= 4, "the population (apt-get install lines) must not read as empty"
+    assert all("ffmpeg" in line or "tesseract-ocr" in line for line in lines)
+    steps = _steps(".github/workflows/ci.yml", "provision-packages")
+    run = _step(steps, "Runner image for the apt cache key (#19308)")["run"]
+    assert "grep -ohE 'apt-get install -y[^\\\\]*' \"$suite\"" in run
+    assert "setup-python-suite/action.yml" in run
 
 
 def _run_script(tmp_path: Path, *args: str) -> tuple:
@@ -294,16 +301,30 @@ def test_pre_commit_environments_use_the_host_directory_on_the_host() -> None:
     assert _step(steps, "Cache pre-commit hook environments")["if"] == _OFF_HOST
 
 
+def _evaluate_cache_input(expression: str, environment: str) -> str:
+    """Evaluate `${{ A && 'x' || 'y' }}` with GitHub's rules: '' and false are falsy, so `&& ''` falls through."""
+    match = re.fullmatch(r"\$\{\{ runner\.environment (==|!=) 'self-hosted' && '(\w*)' \|\| '(\w*)' \}\}", expression)
+    assert match, expression
+    operator, then, otherwise = match.groups()
+    condition = (environment == "self-hosted") == (operator == "==")
+    return (then or otherwise) if condition else otherwise
+
+
 def test_the_frontend_toolchain_uses_the_host_npm_cache_on_the_host() -> None:
     steps = _steps(".github/actions/setup-frontend/action.yml")
     host = _step(steps, "Host npm cache (self-hosted)")
     assert host["if"] == _ON_HOST and "npm-cache" in host["run"]
-    node = _step(steps, "Setup Node.js")
-    assert node["with"]["cache"] == "${{ runner.environment == 'self-hosted' && '' || 'npm' }}"
+    cache = _step(steps, "Setup Node.js")["with"]["cache"]
+    assert _evaluate_cache_input(cache, "self-hosted") == "", "the host must not use the Actions npm cache"
+    assert _evaluate_cache_input(cache, "github-hosted") == "npm"
+    assert _evaluate_cache_input("${{ runner.environment == 'self-hosted' && '' || 'npm' }}", "self-hosted") == "npm"
 
 
 _KEY = re.compile(r"^\s*(?:-\s*)?key:\s*(.+)$")
-_UNSTABLE = re.compile(r"run_id|run_number|run_attempt|\bdate\b|\bnow\b|timestamp|github\.sha|ref_name|head_ref", re.I)
+_UNSTABLE = re.compile(
+    r"run_id|run_number|run_attempt|\bdate\b|\bnow\b|timestamp|github\.sha|ref_name|head_ref|github\.(base_)?ref\b",
+    re.I,
+)
 
 
 def _cache_keys() -> list:

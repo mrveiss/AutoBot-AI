@@ -409,7 +409,9 @@ runs:
       shell: bash
       env:
         TEST_PACKAGES: ${{ inputs.test-packages }}
-        FULL_HASH: ${{ hashFiles('requirements-ci.txt', 'requirements-ci/*.txt', 'requirements-ci-test.txt', 'constraints/*.txt') }}
+        FULL_HASH: >-
+          ${{ hashFiles('requirements-ci.txt', 'requirements-ci/*.txt', 'requirements-ci-test.txt',
+          'constraints/*.txt') }}
         AUDIT_HASH: ${{ hashFiles('requirements-ci.txt', 'requirements-ci/*.txt', 'constraints/*.txt') }}
       run: |
         # #22910: never a shared $HOME venv on a self-hosted host. There the venv comes from the sealed host
@@ -429,7 +431,8 @@ runs:
         echo "pyversion=$(python -c 'import platform; print(platform.python_version())')" >> "$GITHUB_OUTPUT"
         # The PR cache key, named once: the restore below and the cold-cache canary's
         # read-only baseline restore (#22137) must agree on it.
-        echo "venv-key=${PREFIX}-${{ runner.os }}-py$(python -c 'import platform; print(platform.python_version())')-${HASH}" >> "$GITHUB_OUTPUT"
+        PYV=$(python -c 'import platform; print(platform.python_version())')
+        echo "venv-key=${PREFIX}-${RUNNER_OS}-py${PYV}-${HASH}" >> "$GITHUB_OUTPUT"
 
     # #22912: a self-hosted host keeps the venv on its own disk under the SAME key, shared by its runners:
     # no actions/cache round-trip, and nothing downloaded while the key is unchanged. A miss names a fresh
