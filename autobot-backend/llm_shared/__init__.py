@@ -136,6 +136,7 @@ __all__ = [
     # Architecture-family detection (GH#7347)
     "ArchitectureFamily",
     "get_architecture_family",
+    "is_reasoning_model",
     # Ollama helpers (MVA-178)
     "call_ollama_generate",
     # Observability (GH#6593)
