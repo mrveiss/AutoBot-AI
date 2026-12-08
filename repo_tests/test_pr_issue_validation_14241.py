@@ -132,11 +132,23 @@ def test_a_fork_branch_naming_the_wrong_issue_passes_on_an_explicit_close(tmp_pa
     assert code == 0 and "status=success" in out
 
 
-def test_a_fork_with_only_refs_does_not_qualify(tmp_path):
-    """`Refs` alone must not open the gate — requirement (a) already accepts it,
-    so any `Refs #1` would otherwise satisfy any branch. Overriding the branch
-    takes an explicit claim of closure."""
+def test_a_fork_with_refs_and_a_number_passes(tmp_path):
+    """OWNER_RULES row 35 makes `Refs #N` the way to link an issue with ACs, so a
+    fork whose branch names another issue must be able to say it with `Refs`."""
     code, out = _decide(tmp_path, branch="fix/issue-13162-1786528649", body="Refs #14235", is_fork="true")
+
+    assert code == 0 and "status=success" in out
+
+
+def test_a_fork_with_refs_and_no_number_does_not_qualify(tmp_path):
+    """`Refs` must name a concrete issue. `Part of #14235` satisfies requirement
+    (a) but is not an override keyword, so the bare `Refs` is what is tested."""
+    code, out = _decide(
+        tmp_path,
+        branch="fix/issue-13162-1786528649",
+        body="Part of #14235. Refs the parser rewrite.",
+        is_fork="true",
+    )
 
     assert code == 1 and "status=failure" in out
 
@@ -144,7 +156,7 @@ def test_a_fork_with_only_refs_does_not_qualify(tmp_path):
 def test_a_fork_with_a_bare_closing_verb_does_not_qualify(tmp_path):
     """The body must name a NUMBER, not merely use the word.
 
-    `Refs #14235` satisfies requirement (a), so this body reaches the fork check
+    `Part of #14235` satisfies requirement (a), so this body reaches the fork check
     with prose that says "closes" about nothing in particular. A keyword-only
     match would let that override the branch. The first version of this test used
     a body with no keyword at all, so it failed at requirement (a) and proved
@@ -153,7 +165,7 @@ def test_a_fork_with_a_bare_closing_verb_does_not_qualify(tmp_path):
     code, out = _decide(
         tmp_path,
         branch="fix/issue-13162-1786528649",
-        body="Refs #14235. This closes the gap in the parser.",
+        body="Part of #14235. This closes the gap in the parser.",
         is_fork="true",
     )
 
@@ -206,14 +218,14 @@ def test_a_superstring_does_not_count_as_the_issue(tmp_path):
 )
 def test_a_word_merely_containing_a_keyword_does_not_qualify(tmp_path, body):
     """No left word boundary meant `encloses` matched `closes` as a substring."""
-    code, out = _decide(tmp_path, branch="fix/issue-13162-1786528649", body=body + " Refs #14235", is_fork="true")
+    code, out = _decide(tmp_path, branch="fix/issue-13162-1786528649", body=body + " Part of #14235", is_fork="true")
 
     assert code == 1 and "status=failure" in out
 
 
 def test_a_keyword_inside_fenced_code_does_not_qualify(tmp_path):
     """A body pasting the PR template as an example is illustrating, not claiming."""
-    body = "Refs #14235\n\nTemplate for future PRs:\n```\nCloses #14235\n```\n"
+    body = "Part of #14235\n\nTemplate for future PRs:\n```\nRefs #14235\nCloses #14235\n```\n"
     code, out = _decide(tmp_path, branch="fix/issue-13162-1786528649", body=body, is_fork="true")
 
     assert code == 1 and "status=failure" in out
@@ -227,7 +239,7 @@ def test_a_real_claim_outside_the_fence_still_qualifies(tmp_path):
     assert code == 0 and "status=success" in out
 
 
-@pytest.mark.parametrize("body", ["Closes #0", "Fixes #0.", "Resolves MVA-0"])
+@pytest.mark.parametrize("body", ["Closes #0", "Fixes #0.", "Resolves MVA-0", "Refs #0"])
 def test_issue_zero_does_not_qualify(tmp_path, body):
     """No issue can be number zero, so this is never an author naming something."""
     code, out = _decide(tmp_path, branch="fix/issue-13162-1786528649", body=body, is_fork="true")
