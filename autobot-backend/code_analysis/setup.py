@@ -14,7 +14,7 @@ _SSOT_CONSTRAINTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..
 
 
 def _ssot_floor(package: str, constraints: str = _SSOT_CONSTRAINTS) -> str:
-    """The ``>=`` floor *package* has in constraints/shared.txt, the one place it is stated (#18047).
+    """The ``>=`` floor (or the exact ``==`` pin, #22726) *package* has in constraints/shared.txt (#18047).
 
     Raises rather than falling back to a literal: a restated floor is what drifted on every bump.
     The shared constraints file is therefore required: building this directory outside the repository
@@ -22,10 +22,10 @@ def _ssot_floor(package: str, constraints: str = _SSOT_CONSTRAINTS) -> str:
     """
     with open(constraints, encoding="utf-8") as f:
         for line in f:
-            match = re.match(rf"^{re.escape(package)}\s*(>=\s*[0-9][0-9.]*)", line.split("#", 1)[0].strip())
+            match = re.match(rf"^{re.escape(package)}\s*((?:>=|==)\s*[0-9][0-9.]*)", line.split("#", 1)[0].strip())
             if match:
                 return match.group(1).replace(" ", "")
-    raise RuntimeError(f"{package} has no >= floor in {constraints}")
+    raise RuntimeError(f"{package} has no >=/== spec in {constraints}")
 
 
 # Read the contents of README file

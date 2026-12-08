@@ -84,16 +84,12 @@ _RESOLVED_FLOOR = 115
 
 # (repo-relative file, service, normalised path) — exact, shrink-only.
 _KNOWN_UNSERVED = frozenset(
-    # #15536 repointed every useAutobotApi call that has a served route. These 7 have none;
+    # #15536 repointed every useAutobotApi call that has a served route. These 2 have none;
     # each is on #18736 (or #18725 for the NPU restart) for a build-or-retire decision.
     # #15236/#15230 covers the terminal one.
     {
         ("autobot-slm-frontend/src/composables/useAutobotApi.ts", "main", p)
         for p in (
-            "/api/mcp/servers/{param}/restart",
-            "/api/mcp/servers/{param}/start",
-            "/api/mcp/servers/{param}/stop",
-            "/api/monitoring/hardware",
             "/api/npu-workers/{param}/restart",
             "/api/voice/config",
         )

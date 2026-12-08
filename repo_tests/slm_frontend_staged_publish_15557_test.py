@@ -248,12 +248,12 @@ def test_the_shared_publish_never_builds_into_the_served_directory() -> None:
     # build's own `dist-<build id>`; the property is the same one #15557
     # asserted. vite empties its outDir before writing, so building into what
     # nginx serves is the defect itself.
-    assert "--outDir dist-{{ " in build_cmds[0], (
-        f"the shared build does not target a per-build directory: {build_cmds[0]!r}."
-    )
-    assert "--outDir current" not in build_cmds[0], (
-        f"the shared build targets the served pointer itself: {build_cmds[0]!r}."
-    )
+    assert (
+        "--outDir dist-{{ " in build_cmds[0]
+    ), f"the shared build does not target a per-build directory: {build_cmds[0]!r}."
+    assert (
+        "--outDir current" not in build_cmds[0]
+    ), f"the shared build targets the served pointer itself: {build_cmds[0]!r}."
 
     text = _SHARED_BUILD.read_text(encoding="utf-8")
     assert "dist-{{ _slm_frontend_build_id.stdout }}/index.html" in text, (

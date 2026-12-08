@@ -21,8 +21,6 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-import pytest
-
 from autobot_shared.isolated_git import isolated_git_env
 
 HOOK_PATH = Path(__file__).resolve().parent / "pre-commit-no-tracked-symlink"
@@ -212,7 +210,6 @@ def test_argv_mode_ignores_paths_not_passed(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-@pytest.mark.skipif(not HOOK_PATH.exists(), reason="hook script not found")
 def test_hook_script_exists_and_is_executable() -> None:
     """core.fileMode=false in this repo means `chmod +x` never reaches the
     index (#14051 topic, same gotcha) — a hook committed as 100644 dies with

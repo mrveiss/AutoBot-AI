@@ -30,6 +30,11 @@
       <SystemKnowledgeManager />
     </div>
 
+    <!-- Embedding model switch (#22461): its start and cancel routes are admin-only -->
+    <div v-if="userStore.isAdmin" class="tools-section">
+      <EmbeddingSwitchManager />
+    </div>
+
     <!-- Failed Vectorizations Manager -->
     <div class="tools-section">
       <FailedVectorizationsManager />
@@ -100,6 +105,8 @@ import SessionOrphanManager from '@/components/knowledge/SessionOrphanManager.vu
 import CleanupStatistics from '@/components/knowledge/CleanupStatistics.vue'
 import BackupManager from '@/components/knowledge/BackupManager.vue'
 import SystemKnowledgeManager from '@/components/knowledge/SystemKnowledgeManager.vue'
+import EmbeddingSwitchManager from '@/components/knowledge/EmbeddingSwitchManager.vue'
+import { useUserStore } from '@/stores/useUserStore'
 import FailedVectorizationsManager from '@/components/knowledge/FailedVectorizationsManager.vue'
 import ManPageManager from '@/components/manpage/ManPageManager.vue'
 import { createLogger } from '@/utils/debugUtils'
@@ -116,6 +123,7 @@ const { t } = useI18n()
 const { confirm } = useConfirmDialog()
 const { message: noticeMessage, show: showNotice } = useTransientError()
 const store = useKnowledgeStore()
+const userStore = useUserStore()
 
 interface KnowledgeController {
   cleanupKnowledgeBase: () => Promise<void>
