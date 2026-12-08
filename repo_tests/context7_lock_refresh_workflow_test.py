@@ -23,10 +23,14 @@ from repo_tests._pr_dispatch import WORKFLOWS, load, triggers
 _NAME = "context7-lock-refresh.yml"
 _TOOL = "autobot-infrastructure/shared/mcp/tools/context7"
 # A bun command that installs packages (and so could run their lifecycle scripts), in command position: at a line
-# start or after `;`, `&`, `|`, `(`, `then`, `else` or `do`. Group 1 is that one command, up to the next separator,
-# so each command of a `then … else …` line is checked on its own. Prose that mentions bun (an `echo` text) is not in
-# command position, and `npm install --global "bun@…"` installs bun itself (no whitespace after `bun`).
-_BUN_INSTALLS = re.compile(r"(?:^|[;&|(]|\bthen\b|\belse\b|\bdo\b)\s*(bun\s+(?:install|i|update|add)\b[^;&|\n]*)", re.M)
+# start or after `;`, `&`, `|`, `(`, `{`, `!`, `then`, `else`, `do`, `if` or `time`, optionally behind `NAME=value`
+# assignments. Group 1 is that one command up to the next separator or a `#` comment, so each command of a
+# `then … else …` line is checked on its own and a trailing `# --ignore-scripts` comment does not count. Prose that
+# mentions bun (an `echo` text) is not in command position, and `npm install --global "bun@…"` installs bun itself.
+_BUN_INSTALLS = re.compile(
+    r"(?:^|[;&|({!]|\b(?:then|else|do|if|time)\b)\s*(?:\w+=\S+\s+)*(bun\s+(?:install|i|update|add)\b[^;&|\n#]*)",
+    re.M,
+)
 # The steps that run a bun install, by name prefix: every one must keep `--ignore-scripts`.
 _INSTALL_STEPS = ("Re-resolve the lock", "Install from", "The refreshed lock is unchanged")
 _WRITES = re.compile(r"\bgit\s+(push|commit|tag)\b|\bgh\s+(pr|api|issue|release)\b|\bcurl\b.*\bapi\.github\.com\b")
@@ -191,3 +195,18 @@ def test_control_dropping_ignore_scripts_from_either_install_is_flagged() -> Non
     for prefix in _INSTALL_STEPS:
         no_install["jobs"]["refresh"]["steps"].remove(_named(no_install, prefix))
     assert any("--ignore-scripts" in p for p in _problems(no_install)), "an install-free copy must not pass vacuously"
+
+
+def test_control_a_flagless_install_in_any_command_form_is_flagged() -> None:
+    """The scan reads commands wherever bash runs them, and a comment naming the flag does not count as the flag."""
+    forms = (
+        "if ! bun install; then exit 1; fi",
+        "{ bun install; }",
+        "time bun install",
+        "CI=1 bun install",
+        "bun install  # --ignore-scripts",
+    )
+    for form in forms:
+        doc = copy.deepcopy(_doc())
+        _named(doc, "Summarise what moved")["run"] = form
+        assert any("--ignore-scripts" in p for p in _problems(doc)), form
