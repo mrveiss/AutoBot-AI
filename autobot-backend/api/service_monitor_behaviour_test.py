@@ -127,7 +127,11 @@ def test_a_failing_probe_is_a_fixed_500_envelope_that_never_leaks(client, probes
     if failing == "redis":
         probes.redis.side_effect = RuntimeError(LEAK)
     else:
-        probes.http.side_effect = RuntimeError(LEAK)
+
+        async def refuse(url):
+            raise RuntimeError(LEAK)
+
+        probes.http.side_effect = refuse
 
     response = client.get(f"{BASE}{route}")
 

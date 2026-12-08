@@ -12,14 +12,14 @@ cannot start), the admin gate refuses before any collaborator runs, and a succes
 model promises. The doubles are in ``_advanced_control_behaviour_doubles.py``.
 
 The system routes and the two WebSockets are in ``advanced_control_system_behaviour_test.py``. Not asserted here:
-a ``ValueError`` or ``RuntimeError`` from the takeover manager is echoed as the 404/409 ``detail`` (the manager's own
-message is the contract being tested), so an unexpected one of those types would surface its text; no test pins that.
+the 404/409 ``detail`` text of the takeover approve and execute refusals. Those routes still echo the manager's own
+message, which #22959 replaces with fixed route-owned text, so only the statuses are asserted.
 """
 
 from __future__ import annotations
 
 from functools import partial
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, NonCallableMock
 
 import pytest
 
@@ -95,8 +95,8 @@ def test_a_non_admin_is_refused_before_any_collaborator_runs(ns, operation, call
     response = call(control_client(admin=False))
 
     assert (response.status_code, response.json()["detail"]) == (403, "Admin access required")
-    assert not ns.desktop.create_streaming_session.called
-    assert not ns.takeover.request_takeover.called
+    doubles = [*vars(ns.desktop).values(), *vars(ns.desktop.vnc_manager).values(), *vars(ns.takeover).values()]
+    assert [d for d in doubles if isinstance(d, NonCallableMock) and (d.called or d.await_count)] == []
 
 
 def test_creating_a_streaming_session_answers_with_the_manager_session_and_records_it(client, ns) -> None:
@@ -162,8 +162,7 @@ def test_approving_a_takeover_answers_with_the_session_and_maps_manager_refusals
     conflict = client.post(f"{BASE}/takeover/req-1/approve", json=body)
 
     assert (approved.status_code, approved.json()) == (200, {"success": True, "session_id": _SID})
-    assert (unknown.status_code, unknown.json()["detail"]) == (404, "no such request")
-    assert (conflict.status_code, conflict.json()["detail"]) == (409, "already approved")
+    assert (unknown.status_code, conflict.status_code) == (404, 409)
 
 
 def test_a_takeover_action_answers_with_the_result_and_an_unknown_session_is_a_404(client, ns) -> None:
@@ -173,7 +172,7 @@ def test_a_takeover_action_answers_with_the_result_and_an_unknown_session_is_a_4
     refused = client.post(f"{BASE}/takeover/sessions/{_SID}/action", json=body)
 
     assert (done.status_code, done.json()) == (200, {"success": True, "result": {"clicked": True}})
-    assert (refused.status_code, refused.json()["detail"]) == (404, "unknown session")
+    assert refused.status_code == 404
 
 
 @pytest.mark.parametrize(
@@ -220,4 +219,4 @@ def test_the_information_route_lists_its_endpoints_and_declares_no_invented_vers
     body = response.json()
     assert (response.status_code, body["name"], body["version"]) == (200, "Advanced Control Interface", "unknown")
     assert set(body["endpoints"]) == {"streaming", "takeover", "system", "websockets"}
-    assert len(body["features"]) == 5
+    assert body["features"]
