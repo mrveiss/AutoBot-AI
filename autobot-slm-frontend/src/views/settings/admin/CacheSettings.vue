@@ -3,7 +3,7 @@
 // Author: mrveiss
 
 <script setup lang="ts">
-import { BaseAlert, BaseButton, BaseSwitch, formatBytes } from '@autobot/ui'
+import { BaseAlert, BaseButton, BaseSwitch, formatBytes, isHttpError } from '@autobot/ui'
 /**
  * CacheSettings - Cache Management Component
  *
@@ -60,6 +60,19 @@ const hitRate = computed(() => {
   return (cacheStats.value.hits / total) * 100
 })
 
+// HTTP status -> specific localized cause; any other status keeps the generic message.
+const CACHE_ERROR_KEYS: Record<number, string> = {
+  403: 'errorForbidden',
+  503: 'errorUnavailable',
+}
+// 400 means "unsupported cache type" only for POST /cache/clear/{cache_type}.
+const CLEAR_ERROR_KEYS: Record<number, string> = { ...CACHE_ERROR_KEYS, 400: 'errorUnsupportedType' }
+
+function cacheErrorMessage(e: unknown, fallbackKey: string, keys = CACHE_ERROR_KEYS): string {
+  const specific = isHttpError(e) ? keys[e.status] : undefined
+  return t(`settings.admin.cacheSettings.${specific ?? fallbackKey}`)
+}
+
 // Methods - API returns data directly, not wrapped in response (Issue #729)
 async function checkCacheApiAvailability(): Promise<void> {
   try {
@@ -111,13 +124,13 @@ async function saveCacheConfig(): Promise<void> {
     success.value = t('settings.admin.cacheSettings.configurationSaved')
     setTimeout(() => { success.value = null }, 3000)
   } catch (e) {
-    error.value = e instanceof Error ? e.message : t('settings.admin.cacheSettings.failedToSaveCacheConfiguration')
+    error.value = cacheErrorMessage(e, 'failedToSaveCacheConfiguration')
   } finally {
     saving.value = false
   }
 }
 
-async function clearCache(type: string = 'all'): Promise<void> {
+async function clearCache(type: string): Promise<void> {
   if (!confirm(t('settings.admin.cacheSettings.confirmClearCache', { type }))) return
 
   clearing.value = true
@@ -129,7 +142,8 @@ async function clearCache(type: string = 'all'): Promise<void> {
     await fetchCacheStats()
     setTimeout(() => { success.value = null }, 3000)
   } catch (e) {
-    error.value = e instanceof Error ? e.message : t('settings.admin.cacheSettings.failedToClearCache')
+    // The backend detail is English; show the localized text instead.
+    error.value = cacheErrorMessage(e, 'failedToClearCache', CLEAR_ERROR_KEYS)
   } finally {
     clearing.value = false
   }
@@ -161,12 +175,21 @@ async function warmupCaches(): Promise<void> {
   error.value = null
 
   try {
-    await api.warmupCache()
-    success.value = t('settings.admin.cacheSettings.warmupCompleted')
+    const result = await api.warmupCache()
+    if (result.status === 'success') {
+      success.value = t('settings.admin.cacheSettings.warmupCompleted')
+      setTimeout(() => { success.value = null }, 3000)
+    } else {
+      const warmed = result.warmed_caches ?? []
+      error.value = t('settings.admin.cacheSettings.warmupPartial', {
+        warmed: warmed.filter((w) => w.status === 'warmed').length,
+        total: warmed.length,
+      })
+    }
     await fetchCacheStats()
-    setTimeout(() => { success.value = null }, 3000)
   } catch (e) {
-    error.value = e instanceof Error ? e.message : t('settings.admin.cacheSettings.failedToWarmUpCaches')
+    // 503 (nothing warmed) carries backend English in its detail; show the localized text instead.
+    error.value = cacheErrorMessage(e, 'failedToWarmUpCaches')
   } finally {
     clearing.value = false
   }

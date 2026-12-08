@@ -40,10 +40,19 @@ from autobot_shared.logging_manager import get_llm_logger
 from constants.threshold_constants import TimingConstants
 from knowledge.ingestion_visibility import stamp_if_document
 from knowledge_base import get_knowledge_base
-from knowledge_sync_replacement import SYNC_INGEST_ROUTE, _delete_fact_safe, delete_replaced_facts, fact_ids_held_by
+from knowledge_sync_removal_proposals import (
+    DIRECTORY_MISSING,
+    PARTIAL_TREE,
+    propose_expired_replaced,
+    propose_for_paths,
+    register_sync_removal,
+)
+from knowledge_sync_replacement import SYNC_INGEST_ROUTE, delete_replaced_facts, fact_ids_held_by
 from utils.semantic_chunker_gpu import get_gpu_semantic_chunker
 
 logger = get_llm_logger("knowledge_sync_incremental")
+
+register_sync_removal()  # the executor must exist before any approve() can reach it (#20028)
 
 # O(1) lookup optimization constants (Issue #326)
 APPROVAL_KEYWORDS = {"approved", "denied", "executed", "rejected"}
@@ -202,6 +211,14 @@ class IncrementalKnowledgeSync:
         self.sync_state_path = self.project_root / "data" / "incremental_sync_state.json"
         self.file_metadata_path = self.project_root / "data" / "file_metadata.json"
 
+        self._init_sync_settings()
+
+        logger.info("IncrementalKnowledgeSync initialized")
+        logger.info("Project root: %s", self.project_root)
+        logger.info("Sync patterns: %s", self.doc_patterns)
+
+    def _init_sync_settings(self) -> None:
+        """Set the components, sync state and tuning defaults of a fresh instance."""
         # Knowledge base and processing components
         self.kb = None
         self.semantic_chunker = None
@@ -223,10 +240,7 @@ class IncrementalKnowledgeSync:
         self.doc_patterns = list(DOC_PATTERNS)
         # Paths the last scan found; only those may expire (#19701)
         self._scanned_paths: set[str] = set()
-
-        logger.info("IncrementalKnowledgeSync initialized")
-        logger.info("Project root: %s", self.project_root)
-        logger.info("Sync patterns: %s", self.doc_patterns)
+        self._vanished_paths: List[str] = []
 
     async def initialize(self):
         """Initialize knowledge base and components."""
@@ -382,6 +396,7 @@ class IncrementalKnowledgeSync:
             await self._classify_and_append_file(file_path, changed_files, new_files)
 
         self._scanned_paths = current_files
+        self._vanished_paths = []
         if not current_files and self.file_metadata:
             # An unmounted or empty root reads as every file deleted; that is never evidence (#19701).
             logger.warning("Scan found no files under %s; removing nothing", self.project_root)
@@ -390,13 +405,21 @@ class IncrementalKnowledgeSync:
         # Find removed files: gone from a directory that is still there. A file on disk outside
         # the doc set, or below a directory that vanished (an unmounted tree), keeps its facts,
         # because neither is evidence the document was deleted (#19701).
+        removed_files = await self._classify_missing_paths(current_files)
+        return changed_files + new_files, removed_files, new_files
+
+    async def _classify_missing_paths(self, current_files: set[str]) -> List[str]:
+        """Stored paths the scan did not see: removed ones are returned, vanished ones kept for proposal."""
         removed_files = []
         for stored_path in list(self.file_metadata.keys()):
-            if stored_path not in current_files and await asyncio.to_thread(_gone_from_a_live_directory, stored_path):
+            if stored_path in current_files:
+                continue
+            if await asyncio.to_thread(_gone_from_a_live_directory, stored_path):
                 removed_files.append(stored_path)
                 logger.debug("Removed file: %s", Path(stored_path).relative_to(self.project_root))
-
-        return changed_files + new_files, removed_files, new_files
+            elif not await asyncio.to_thread(Path(stored_path).exists):
+                self._vanished_paths.append(stored_path)  # proposed, never removed by the sync (#20028)
+        return removed_files
 
     async def _process_file_with_gpu_chunking(self, file_path: Path) -> FileMetadata:
         """Process file with GPU-accelerated chunking (Issue #665: refactored to <50 lines)."""
@@ -614,24 +637,9 @@ class IncrementalKnowledgeSync:
 
         return "documentation"
 
-    async def _remove_obsolete_knowledge(self, removed_files: List[str]):
-        """Remove knowledge entries for deleted files (Issue #315 - refactored)."""
-        for file_path in removed_files:
-            if file_path not in self.file_metadata:
-                continue
-
-            metadata = self.file_metadata[file_path]
-
-            del self.file_metadata[file_path]
-            held = fact_ids_held_by(self.file_metadata.values())  # another file's chunk stays (#20074)
-            await self._delete_facts([fid for fid in metadata.fact_ids if fid not in held])
-            shared = [fid for fid in metadata.shared_fact_ids if fid not in held and fid not in metadata.fact_ids]
-            await delete_replaced_facts(self.kb, shared)  # not this file's own: only if the sync made it
-            logger.info("Removed knowledge for: %s", Path(file_path).relative_to(self.project_root))
-
-    async def _delete_facts(self, fact_ids: List[str]) -> None:
-        """Delete facts in parallel - eliminates N+1 sequential deletions."""
-        await asyncio.gather(*[_delete_fact_safe(self.kb, fid) for fid in fact_ids], return_exceptions=True)
+    async def _remove_obsolete_knowledge(self, removed_files: List[str], kind: str = PARTIAL_TREE):
+        """Propose removing the facts of files that are gone; the approval deletes, not the sync (#20028)."""
+        await propose_for_paths(kind, self.kb, self.project_root, self.file_metadata, removed_files)
 
     def _update_metadata_from_results(
         self, changed_files: List[Path], results: List[Any], metrics: SyncMetrics
@@ -660,57 +668,44 @@ class IncrementalKnowledgeSync:
             if path in self._scanned_paths and metadata.sync_time and metadata.sync_time < oldest_allowed
         ]
 
-    async def _invalidate_expired_knowledge(self):
-        """Remove knowledge that has exceeded TTL."""
-        expired_files = self._expired_paths()
-        if expired_files:
-            logger.info("Invalidating %d expired knowledge entries", len(expired_files))
-            await self._remove_obsolete_knowledge(expired_files)
-
     async def _process_sync_changes(
         self,
         changed_files: List[Path],
         removed_files: List[Path],
         metrics: SyncMetrics,
     ) -> None:
-        """
-        Process file changes during sync (remove, update, invalidate).
-
-        Issue #665: Extracted from perform_incremental_sync to reduce function length.
-
-        Args:
-            changed_files: Files that have changed
-            removed_files: Files that were removed
-            metrics: Sync metrics to update
-        """
-        # Step 3: Remove obsolete knowledge (fast operation)
+        """Process file changes during sync (propose removals, re-index changed and expired files)."""
+        # Step 3: propose removing obsolete knowledge; the approval deletes it, not this sync (#20028)
         if removed_files:
             await self._remove_obsolete_knowledge(removed_files)
+        if getattr(self, "_vanished_paths", None):
+            await self._remove_obsolete_knowledge(self._vanished_paths, DIRECTORY_MISSING)
+
+        # An expired file is re-indexed in place, never deleted first; its old facts are proposed (#20028).
+        expired = [Path(p) for p in self._expired_paths() if Path(p) not in changed_files]
+        prior = {str(path): self.file_metadata[str(path)] for path in expired}
+        changed_files = [*changed_files, *expired]
 
         # Step 4: Process changed/new files with GPU acceleration
-        if changed_files:
-            logger.info(
-                "Processing %d changed files with GPU acceleration...",
-                len(changed_files),
-            )
-
-            semaphore = asyncio.Semaphore(self.max_concurrent_files)
-
-            tasks = [_process_file_with_semaphore(semaphore, self, fp) for fp in changed_files]
-            results = await asyncio.gather(*tasks, return_exceptions=True)
-
-            # Update metadata for successful results
-            replaced = self._update_metadata_from_results(changed_files, results, metrics)
-            # Saved first: a crash before the delete leaves stray facts, never a state naming deleted ones.
-            if replaced:
-                await self._save_sync_state()
-                await delete_replaced_facts(self.kb, replaced)
-            metrics.gpu_acceleration_used = True
-        else:
+        if not changed_files:
             logger.info("No files to process - all up to date!")
+            return
+        await self._process_and_replace(changed_files, prior, metrics)
+        metrics.gpu_acceleration_used = True
 
-        # Step 5: Invalidate expired knowledge
-        await self._invalidate_expired_knowledge()
+    async def _process_and_replace(self, changed_files: List[Path], prior: dict, metrics: SyncMetrics) -> None:
+        """Index the files, then delete the facts they replaced (those of an expired file were proposed)."""
+        logger.info("Processing %d changed files with GPU acceleration...", len(changed_files))
+        semaphore = asyncio.Semaphore(self.max_concurrent_files)
+        tasks = [_process_file_with_semaphore(semaphore, self, fp) for fp in changed_files]
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        replaced = self._update_metadata_from_results(changed_files, results, metrics)
+        # Saved first: a crash before the delete leaves stray facts, never a state naming deleted ones.
+        if replaced:
+            await self._save_sync_state()
+            await delete_replaced_facts(
+                self.kb, await propose_expired_replaced(self.kb, self.project_root, prior, replaced)
+            )
 
     async def _scan_and_analyze_changes(self, metrics: SyncMetrics) -> tuple[list, list]:
         """

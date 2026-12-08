@@ -389,21 +389,26 @@ class LLMResponseCache:
             pattern: Redis key pattern to match (default: all LLM cache keys)
 
         Returns:
-            Number of entries deleted
+            Number of entries deleted (0 only when no key matched)
+
+        Raises:
+            RuntimeError: Redis is unavailable, so nothing was cleared.
+            Exception: any Redis failure is logged at error level and re-raised, so a
+                failed clear is never mistaken for an empty cache (#19801).
         """
         try:
             redis_client = await get_async_redis_client(database=self._redis_database)
-            if redis_client:
-                keys = []
-                async for key in redis_client.scan_iter(match=pattern):
-                    keys.append(key)
-                if keys:
-                    deleted = await redis_client.delete(*keys)
-                    logger.info(f"L2 cache cleared: {deleted} entries removed")
-                    return deleted
+            if not redis_client:
+                raise RuntimeError("L2 cache clear failed: Redis client unavailable")
+            keys = [key async for key in redis_client.scan_iter(match=pattern)]
+            if not keys:
+                return 0
+            deleted = await redis_client.delete(*keys)
+            logger.info(f"L2 cache cleared: {deleted} entries removed")
+            return deleted
         except Exception as e:
-            logger.warning(f"L2 cache clear failed: {e}")
-        return 0
+            logger.error(f"L2 cache clear failed: {e}")
+            raise
 
     async def clear_all(self) -> Dict[str, int]:
         """
@@ -411,6 +416,9 @@ class LLMResponseCache:
 
         Returns:
             Dictionary with counts of cleared entries
+
+        Raises:
+            Exception: the L2 failure from ``clear_l2``; L1 is already cleared by then.
         """
         l1_count = self.clear_l1()
         l2_count = await self.clear_l2()

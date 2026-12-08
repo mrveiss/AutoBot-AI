@@ -98,8 +98,7 @@ def test_ansible_proves_each_cli_resolves(binary: str) -> None:
     task = _verify_task()
     loop = task.get("loop") or []
     assert binary in [str(x) for x in loop], (
-        f"the verify task does not resolve '{binary}' (loop={loop!r}); an install "
-        "regression for it would be silent"
+        f"the verify task does not resolve '{binary}' (loop={loop!r}); an install " "regression for it would be silent"
     )
 
 
@@ -123,21 +122,21 @@ def test_the_image_installs_and_resolves_each_cli(binary: str) -> None:
     assert DOCKERFILE.is_file(), f"{DOCKERFILE} missing — this guard would pass vacuously"
     text = DOCKERFILE.read_text(encoding="utf-8")
     package = "claude-code" if binary == "claude" else binary
-    assert re.search(rf"(?<![\w-]){re.escape(package)}(?![\w-])", text), (
-        f"the image no longer installs '{package}' (#12681)"
-    )
-    assert re.search(rf"{re.escape(binary)}\s+--version", text), (
-        f"the image installs '{package}' but never proves it resolves"
-    )
+    assert re.search(
+        rf"(?<![\w-]){re.escape(package)}(?![\w-])", text
+    ), f"the image no longer installs '{package}' (#12681)"
+    assert re.search(
+        rf"{re.escape(binary)}\s+--version", text
+    ), f"the image installs '{package}' but never proves it resolves"
 
 
 def test_the_signing_keys_are_fetched_not_piped_to_a_shell() -> None:
     text = ANSIBLE_TASKS.read_text(encoding="utf-8")
     assert "/etc/apt/keyrings/claude-code.asc" in text
     assert "/etc/apt/keyrings/githubcli-archive-keyring.gpg" in text
-    assert not re.search(r"curl[^\n|]*\|\s*(sudo\s+)?(ba)?sh", text), (
-        "an agent CLI must not be installed by piping a download into a shell"
-    )
+    assert not re.search(
+        r"curl[^\n|]*\|\s*(sudo\s+)?(ba)?sh", text
+    ), "an agent CLI must not be installed by piping a download into a shell"
 
 
 def test_the_version_pin_is_optional_and_renders_both_ways() -> None:
