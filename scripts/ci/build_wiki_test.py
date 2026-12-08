@@ -94,7 +94,7 @@ def test_the_config_page_check_reports_only_unregistered_variables():
 
 def test_the_published_config_page_documents_only_registered_variables():
     """#19278 AC3: the configuration page names no variable the code does not register."""
-    page = (bw.ROOT / bw.CONFIG_SOURCE).read_text(encoding="utf-8")
+    page = bw.source_text(bw.CONFIG_SOURCE)  # the table is generated at build (#19674)
     registered = bw._registered()
     assert len(bw.check_config_page(page, set())) > 100, "the row parser no longer matches ENV_VARS.md"
     assert bw.check_config_page(page, registered) == []

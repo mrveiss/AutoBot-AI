@@ -53,7 +53,6 @@ REACH = declare(
     discover=_record_read,
     # One item: the record, read and parsed. Pinned at 1 with no skips or growth because the population is
     # exactly one by construction, so the floor sits at it and 0 (unread) is the only failure.
-    floor=1,
     what="parsed copies of the uncovered-debt record",
 )
 

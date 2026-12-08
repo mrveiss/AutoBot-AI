@@ -145,16 +145,17 @@ def reindex_reason(
     return f"collection count=0 ({cache_entries} files in the hash cache, store '{current}')"
 
 
-async def open_store_for_adoption(root_dir: Path, collection_name: str) -> tuple[str, Any]:
+async def open_store_for_adoption(collection_name: str) -> tuple[str, Any]:
     """The configured store and its EXISTING collection, for --adopt-store (#20886).
 
     Unlike service initialisation this probes no embedding dimension and can neither create nor
     recreate a collection, so adopting a store never changes what it holds.
     """
+    from autobot_shared.runtime_data_paths import chromadb_data_dir
     from knowledge.backends import get_default_client
     from utils.chromadb_client import chromadb_endpoint
 
-    path = str(root_dir / "data" / "chromadb")
+    path = str(chromadb_data_dir())  # the one spelling (#18143), as initialisation opens it (#22829)
     client = await asyncio.to_thread(get_default_client, db_path=path)
     collection = await asyncio.to_thread(client.get_collection, collection_name)
     return chromadb_endpoint(path), collection
