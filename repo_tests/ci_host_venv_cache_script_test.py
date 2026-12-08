@@ -11,6 +11,7 @@ newest keys survive eviction. A stand-in ``bin/python`` answers ``-m pip freeze 
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import subprocess  # nosec B404  # runs the repo's own bash script
@@ -54,11 +55,13 @@ def _build(venv: str, packages: str = "pytest==9.0.0\n") -> None:
     python.chmod(0o755)
 
 
-def _miss_then_publish(root: Path, key: str, **env: str) -> str:
+def _miss_then_publish(root: Path, key: str, with_link: bool = False, **env: str) -> str:
     result, out, _ = _run(root, "lookup", "backend", key, **env)
     assert result.returncode == 0, result.stderr
     assert out["hit"] == "false"
     _build(out["venv"])
+    if with_link:
+        (Path(out["venv"]) / "lib64").symlink_to("freeze.txt")
     result, _, _ = _run(root, "publish", "backend", key, out["venv"], **env)
     assert result.returncode == 0, result.stderr
     return out["venv"]
@@ -100,8 +103,58 @@ def test_a_file_edited_with_the_same_package_set_is_a_miss(tmp_path: Path) -> No
     assert "::warning title=host venv changed after sealing" in result.stderr
 
 
+def _assert_changed_is_a_miss(tmp_path: Path, venv: Path) -> None:
+    result, out, _ = _run(tmp_path, "lookup", "backend", "k1")
+    assert out["hit"] == "false" and out["venv"] != str(venv)
+    assert "::warning title=host venv changed after sealing" in result.stderr
+
+
+def test_a_symlink_target_change_is_a_miss(tmp_path: Path) -> None:
+    venv = Path(_miss_then_publish(tmp_path, "k1", with_link=True))
+    venv.chmod(0o755)
+    (venv / "lib64").unlink()
+    (venv / "lib64").symlink_to("bin")
+    _assert_changed_is_a_miss(tmp_path, venv)
+
+
+def test_a_chmod_change_is_a_miss(tmp_path: Path) -> None:
+    venv = Path(_miss_then_publish(tmp_path, "k1"))
+    (venv / "freeze.txt").chmod(0o600)
+    _assert_changed_is_a_miss(tmp_path, venv)
+
+
+def test_an_edit_to_a_file_in_bin_is_a_miss(tmp_path: Path) -> None:
+    venv = Path(_miss_then_publish(tmp_path, "k1"))
+    python = venv / "bin" / "python"
+    python.chmod(0o755)
+    python.write_text(python.read_text(encoding="utf-8") + "# edited\n", encoding="utf-8")
+    python.chmod(0o555)
+    _assert_changed_is_a_miss(tmp_path, venv)
+
+
+def test_a_same_size_same_mtime_edit_is_not_detected_by_lookup(tmp_path: Path) -> None:
+    """Documented trust model: lookup compares metadata only (one find, no file read), so a same-uid trusted job that
+    rewrites a file at the same size and restores its mtime is not caught. Only trusted runs reach the host and the
+    seal guards against accidental mutation, not a malicious same-repo job. The publish-time content record, the
+    audit trail, still holds the original hash, so a recomputation differs."""
+    venv = Path(_miss_then_publish(tmp_path, "k1"))
+    target = venv / "freeze.txt"
+    before = target.stat()
+    target.chmod(0o644)
+    target.write_text("pytest==9.0.1\n", encoding="utf-8")  # same length as "pytest==9.0.0\n"
+    os.utime(target, ns=(before.st_atime_ns, before.st_mtime_ns))
+    target.chmod(before.st_mode & 0o7777)
+    assert target.stat().st_size == before.st_size
+    _, out, _ = _run(tmp_path, "lookup", "backend", "k1")
+    assert out == {"hit": "true", "venv": str(venv)}
+    recorded = (venv / ".autobot-content.sha256").read_text(encoding="utf-8")
+    assert hashlib.sha256(target.read_bytes()).hexdigest() not in recorded
+    assert hashlib.sha256(b"pytest==9.0.0\n").hexdigest() in recorded
+
+
 def test_a_link_to_an_incomplete_venv_is_removed(tmp_path: Path) -> None:
     venv = Path(_miss_then_publish(tmp_path, "k1"))
+    venv.chmod(0o755)
     (venv / ".autobot-tree.sha256").chmod(0o644)
     (venv / ".autobot-tree.sha256").unlink()
     result, out, _ = _run(tmp_path, "lookup", "backend", "k1")

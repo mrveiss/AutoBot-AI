@@ -18,10 +18,13 @@
 # KEY.used is touched on every use. Eviction keeps the CI_HOST_CACHE_KEEP most recently used keys and
 # never drops one used within CI_HOST_CACHE_MIN_AGE_S, so a job still running on an older key keeps it.
 #
-# Isolation (#22910): only trusted runs reach the host. A published venv is sealed read-only with a digest of
-# every file in it (contents, bin/ included, and symlink targets) recorded; a lookup whose digest no longer
-# matches, or whose link target is not a complete sealed venv, is a miss and the link is dropped, so a mutated
-# venv is rebuilt, never reused. The setup action also publishes only from push-to-main and merge_group runs.
+# Isolation (#22910): only trusted runs reach the host (push to main, merge_group, same-repo dispatch); forks and
+# pull_request code never do. The seal defends against ACCIDENTAL mutation and corruption, not a malicious same-repo
+# job: a published venv is read-only, with a metadata digest (path, type, size, mtime, mode, link target) that a lookup
+# compares in one find, and a full content record (sha256 per file, link targets) kept as the audit trail. A venv whose
+# metadata no longer matches, or whose link target is not a complete sealed venv, is a miss and the link is dropped.
+# A same-size, same-mtime content edit by a same-uid trusted job is not caught at lookup, by design.
+# The setup action also publishes only from push-to-main and merge_group runs.
 # pip's download cache lives beside it (PIP_CACHE_DIR), so a miss only downloads what no earlier build fetched.
 
 set -euo pipefail
@@ -34,22 +37,37 @@ readonly KEEP="${CI_HOST_CACHE_KEEP:-3}"
 readonly MIN_AGE_S="${CI_HOST_CACHE_MIN_AGE_S:-21600}"
 readonly LOCK_WAIT_S="${CI_HOST_CACHE_LOCK_WAIT_S:-600}"
 readonly DIGEST_FILE=.autobot-tree.sha256
+readonly CONTENT_FILE=.autobot-content.sha256
 
 usage() { echo "usage: $0 lookup KIND KEY | publish KIND KEY VENV | pip-cache" >&2; exit 2; }
 emit() { printf '%s=%s\n' "$1" "$2" >> "${GITHUB_OUTPUT:-/dev/null}"; }
-# tree_digest VENV: sha256 over every file's content and every symlink's target, never running the venv's code.
-tree_digest() {
+# Two records live in a sealed venv's root. The lookup digest is cheap: one find, no file read. The content record is
+# the audit trail: every file's sha256 and every symlink target, hashed in parallel once, at publish.
+# meta_digest VENV: sha256 over path, type, size, mtime, mode and link target of everything below the root.
+meta_digest() {
   (
     cd "$1"
-    find . -path "./$DIGEST_FILE" -prune -o \( -type f -o -type l \) -print0 | LC_ALL=C sort -z |
-      while IFS= read -r -d '' f; do
-        if [ -L "$f" ]; then
-          printf 'L %s %s\n' "$f" "$(readlink "$f")"
-        else
-          printf 'F %s %s\n' "$f" "$(sha256sum < "$f")"
-        fi
-      done | sha256sum | cut -d' ' -f1
+    find . -mindepth 1 \( -name "$DIGEST_FILE" -o -name "$CONTENT_FILE" \) -prune -o \
+      -printf '%P %y %s %T@ %m %l\n' | LC_ALL=C sort | sha256sum | cut -d' ' -f1
   )
+}
+# content_record VENV: one line per file (sha256) and per symlink (target), sorted, parallel across the cores.
+content_record() {
+  (
+    cd "$1"
+    find . \( -name "$DIGEST_FILE" -o -name "$CONTENT_FILE" \) -prune -o -type f -print0 | LC_ALL=C sort -z |
+      xargs -0 -r -P"$(nproc)" -n200 sha256sum | LC_ALL=C sort -k2
+    find . \( -name "$DIGEST_FILE" -o -name "$CONTENT_FILE" \) -prune -o -type l -printf 'L %p %l\n' | LC_ALL=C sort
+  )
+}
+# seal VENV: record the content hashes, make it read-only, then record the metadata digest lookups compare.
+seal() {
+  local venv=$1
+  content_record "$venv" > "$venv/$CONTENT_FILE"
+  chmod -R a-w "$venv"
+  chmod u+w "$venv"
+  meta_digest "$venv" > "$venv/$DIGEST_FILE"
+  chmod a-w "$venv" "$venv/$DIGEST_FILE" "$venv/$CONTENT_FILE"
 }
 age_s() { echo $(( $(date +%s) - $(stat -c %Y "$1") )); }
 # link_target LINK: the build LINK names; links always hold a bare sibling name.
@@ -69,20 +87,28 @@ locked() {
   ) 9>"$dir/.lock"
 }
 
+# drop_link LINK TARGET: under the lock, remove LINK only if it still names TARGET; a concurrent job may have
+# re-published the key since this one read it, and that fresh venv must stay.
+drop_link() {
+  local link=$1 target=$2
+  [ "$(link_target "$link" 2>/dev/null || true)" = "$target" ] && rm -f "$link"
+  return 0
+}
+
 # sealed_target LINK: print the venv LINK points at when it is complete and unchanged since sealing; an invalid
 # link (no interpreter, no digest, or a digest mismatch) is removed under the lock so it is rebuilt, never kept.
 sealed_target() {
   local link=$1 target
   target=$(link_target "$link") || return 1
   if [ -x "$target/bin/python" ] && [ -f "$target/$DIGEST_FILE" ]; then
-    [ "$(tree_digest "$target" || true)" = "$(cat "$target/$DIGEST_FILE")" ] && { printf '%s' "$target"; return 0; }
+    [ "$(meta_digest "$target" || true)" = "$(cat "$target/$DIGEST_FILE")" ] && { printf '%s' "$target"; return 0; }
     echo "::warning title=host venv changed after sealing::$(basename "$link") no longer matches" \
-      "its recorded contents; rebuilding (#22912)" >&2
+      "its recorded metadata; rebuilding (#22912)" >&2
   else
     echo "::warning title=host venv incomplete::$(basename "$link") has no interpreter or digest;" \
       "rebuilding (#22912)" >&2
   fi
-  locked "$(dirname "$link")" rm -f "$link"
+  locked "$(dirname "$link")" drop_link "$link" "$target"
   return 1
 }
 
@@ -166,8 +192,7 @@ publish() {
     echo "::error::$(basename "$venv") is not a build of the $kind cache" >&2
     exit 1
   fi
-  tree_digest "$venv" > "$venv/$DIGEST_FILE"
-  chmod -R a-w "$venv"
+  seal "$venv"
   locked "$dir" link_in "$dir" "$key" "$venv"
 }
 
