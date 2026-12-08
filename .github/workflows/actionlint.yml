@@ -30,6 +30,8 @@ on:
       - ".github/actions/**"  # #22828: the gh-retry guard reads every composite action
       - "repo_tests/gh_calls_go_through_retry_test.py"  # #22828
       - "repo_tests/python_gh_calls_go_through_retry_test.py"  # #22830
+      - "repo_tests/ci_shared_suite_venv_is_never_mutated_test.py"  # #22943
+      - "repo_tests/ci_venv_cache_trust_boundary_test.py"  # #22944
       - "scripts/lib/gh_retry.py"  # #22830
 # Least privilege (#15331). Lints workflow files; no token writes.
   workflow_dispatch:
@@ -173,3 +175,11 @@ jobs:
       # #22830: its Python sibling: the workflow-run scripts call `gh` through `run_gh` (scripts/lib/gh_retry.py).
       - name: Every workflow-run Python script calls gh through run_gh
         run: python3 -m pytest repo_tests/python_gh_calls_go_through_retry_test.py -q
+
+      # #22943/#22944: the venv guards read the setup-python-suite action and every workflow (the trust expression each
+      # caller passes, the pip installs after the suite setup), so they run here on a change to any of them rather than
+      # spending the python suite on each (GLOB_RUN_BY_A_DEDICATED_WORKFLOW in repo_tests/_glob_declared_uncovered.py).
+      - name: The shared suite venv is never mutated and its cache trust boundary holds
+        run: >-
+          python3 -m pytest repo_tests/ci_shared_suite_venv_is_never_mutated_test.py
+          repo_tests/ci_venv_cache_trust_boundary_test.py -q

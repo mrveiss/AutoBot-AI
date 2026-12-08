@@ -55,7 +55,7 @@ def test_each_venv_is_saved_after_its_pinned_install_and_verify_and_before_any_c
 
 def _jobs_and_composites() -> list[tuple[str, list[dict]]]:
     found = []
-    for path in sorted(p for p in _GITHUB.rglob("*") if p.suffix == ".yml"):
+    for path in sorted([*_ROOT.glob(".github/workflows/*.yml"), *_ROOT.glob(".github/actions/*/action.yml")]):
         doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         for job in (doc.get("jobs") or {}).values():
             found.append((path.name, job.get("steps") or []))
