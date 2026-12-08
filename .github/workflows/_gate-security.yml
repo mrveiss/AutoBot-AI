@@ -113,7 +113,10 @@ jobs:
         "$RUNNER_TEMP/scanners/bin/python" -m pip install --upgrade pip
         "$RUNNER_TEMP/scanners/bin/python" -m pip install pip-audit safety
         echo "SCANNER_BIN=$RUNNER_TEMP/scanners/bin" >> "$GITHUB_ENV"
-        echo "PROJECT_PYTHON=$(command -v python)" >> "$GITHUB_ENV"
+        # The audited interpreter is the shared venv (VIRTUAL_ENV, set by setup-python-suite), not the overlay
+        # `python` on PATH: the overlay's own pip would shadow the shared venv's in what pip-audit and pip freeze see.
+        test -x "$VIRTUAL_ENV/bin/python"
+        echo "PROJECT_PYTHON=$VIRTUAL_ENV/bin/python" >> "$GITHUB_ENV"
 
     # GATES (#13543). pip-audit reports no severity field at all, so the gate
     # runs at `any` — filtering by a severity the tool never emits would pass
