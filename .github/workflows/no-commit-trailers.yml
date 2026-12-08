@@ -61,7 +61,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib"   # + scripts/lib: pr-context sources retry_gh (#22828)
           persist-credentials: false
 
       # The pull request's facts, live; a stale dispatch ends the run cancelled here.
@@ -75,7 +75,7 @@ jobs:
       - name: Fail closed unless admitted to a CI slot
         if: ${{ steps.pr.outputs.is-pr == 'true' && steps.pr.outputs.admitted != 'true' }}
         run: |
-          echo "::error title=not admitted::this pull request is not admitted to a CI slot (no land-next label), so nothing behind this context ran"
+          echo "::error title=not admitted::not admitted (land-next slot or main->release promotion); nothing ran"
           exit 1
       - name: Checkout
         uses: actions/checkout@v7
