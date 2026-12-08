@@ -118,15 +118,9 @@ def check_pull(
     final: bool,
     published: Optional[Set[int]] = None,
 ) -> Optional[core.Verdict]:
-    """One read of one PR. UNKNOWN publishes only on the final pass, so a settling PR keeps its status.
-
-    ``published`` collects the PR numbers whose status landed, so a deadline during the run
-    listing/cancelling that follows is not reported as an unread PR (#22904).
-    """
+    """One read of one PR; UNKNOWN publishes only on the final pass. ``published`` collects landed statuses (#22904)."""
     kind, pull = read_pull(api, number, tips)
-    # A fork head is outside this repository: the status API cannot reach it and a fork
-    # token is read-only. No status at all; whether a fork PR needs the required context
-    # is a branch-protection decision for the maintainer (#19769).
+    # A fork head is outside this repository: no status (a maintainer's branch-protection call, #19769).
     if not core.is_checkable(pull, api.repository):
         logger.info("PR #%s is from a fork; the status API cannot reach its head, skipped", number)
         return None
@@ -213,13 +207,9 @@ def _read_pass(
     verdicts: Dict[int, core.Verdict],
     errored: Set[int],
 ) -> tuple[List[int], int]:
-    """One pass over ``waiting``; records verdicts, returns the still-unsettled and the failure count.
+    """One pass over ``waiting``: ``(still unsettled, failures)``. A deadline stops the pass (#22904).
 
-    When the client's deadline passes it reads no more and nothing is left to re-read (#22904).
-    The unread and unsettled PRs get no new status (their existing status stands), which is a
-    warning, not a failure. A PR whose status was published before the deadline is reported as
-    incomplete cancellation, and a read error still deferred (``errored``) is a failure: the
-    budget must not turn a real read error into exit 0.
+    Unread PRs keep their status (a warning); a read error still deferred in ``errored`` is a failure.
     """
     tips: Dict[str, str] = {}
     unsettled: List[int] = []
@@ -229,17 +219,20 @@ def _read_pass(
         try:
             verdict, retry, failed = _read_once(api, number, own_run_id, target_url, tips, final, published)
         except DeadlineExceeded:
+            errored.difference_update(published)  # its status landed; only the cancel was cut short
             return [], failures + _budget_miss([*waiting[index:], *unsettled], published, errored)
         failures += failed
         if verdict is not None:
             verdicts[number] = verdict
-        if retry and verdict is None:
-            errored.add(number)
-        else:
-            errored.discard(number)
+        _track_deferred(errored, number, retry and verdict is None)
         if retry:
             unsettled.append(number)
     return unsettled, failures
+
+
+def _track_deferred(errored: Set[int], number: int, deferred: bool) -> None:
+    """Record whether ``number``'s latest read ended in a read error deferred to the next pass."""
+    (errored.add if deferred else errored.discard)(number)
 
 
 def _budget_miss(lost: Sequence[int], published: Set[int], errored: Set[int]) -> int:

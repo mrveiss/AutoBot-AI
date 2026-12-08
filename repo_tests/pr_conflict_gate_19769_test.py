@@ -429,13 +429,11 @@ def test_22904_posts_that_push_past_the_run_deadline_stop_the_run_and_leave_the_
     assert {p.split("/statuses/")[1] for p in api.posted("/statuses/")} == {"1" * 40, "2" * 40}  # no green for the rest
 
 
-def _scripted_check(monkeypatch: Any, steps: Dict[int, Any], published_by: Optional[int] = None) -> None:
+def _scripted_check(monkeypatch: Any, steps: Dict[int, Any]) -> None:
     """``check_pull`` replaced by one outcome per PR: an exception to raise, or a verdict to return."""
 
     def fake(api: Any, number: int, own: Any, url: str, tips: Any, final: bool, published: Any = None) -> Any:
         step = steps[number]
-        if number == published_by and published is not None:
-            published.add(number)  # the status landed, then the next request hit the deadline
         if isinstance(step, Exception):
             raise step
         return step
@@ -443,31 +441,79 @@ def _scripted_check(monkeypatch: Any, steps: Dict[int, Any], published_by: Optio
     monkeypatch.setattr(gate, "check_pull", fake)
 
 
+class _PassApi(FakeApi):
+    """One scripted PR read per pass (502, unknown, dirty, deadline); the run listing may hit the deadline."""
+
+    def __init__(self, script: Dict[int, List[str]], deadline_on_runs: Tuple[int, ...] = ()) -> None:
+        super().__init__([])
+        self.script, self.deadline_on_runs = {n: list(steps) for n, steps in script.items()}, deadline_on_runs
+
+    def request(self, method: str, path: str, payload: Any = None) -> Tuple[int, Any]:
+        if method != "GET" or "/pulls/" not in path:
+            return super().request(method, path, payload)
+        number = int(path.rsplit("/", 1)[1])
+        step = self.script[number].pop(0)
+        if step == "deadline":
+            raise gate_api.DeadlineExceeded("late")
+        if step == "502":
+            return 502, {"message": "Bad Gateway"}
+        pull = _pull(None, "unknown") if step == "unknown" else _pull(False, "dirty")
+        return 200, {**pull, "head": {"sha": str(number) * 40, "repo": {"full_name": REPO}}}
+
+    def runs_for_sha(self, sha: str) -> List[Dict[str, Any]]:
+        if int(sha[0]) in self.deadline_on_runs:
+            raise gate_api.DeadlineExceeded("late")
+        return self.runs
+
+
+def _settle(api: _PassApi, numbers: List[int], monkeypatch: Any) -> Tuple[Dict[int, Any], int, _Logged]:
+    logged = _Logged()
+    monkeypatch.setattr(gate, "logger", logged)
+    verdicts, failures = gate.settle_pulls(api, numbers, OWN_RUN, "", sleep=lambda _s: None)
+    return verdicts, failures, logged
+
+
 def test_22904_a_deferred_read_error_is_still_a_failure_when_the_deadline_then_hits(monkeypatch: Any) -> None:
     logged = _Logged()
     monkeypatch.setattr(gate, "logger", logged)
     _scripted_check(monkeypatch, {1: gate.ReadError("502", 502), 2: gate_api.DeadlineExceeded("late"), 3: None})
-    verdicts: Dict[int, Any] = {}
-    errored: set = set()
-    waiting, failures = gate._read_pass(None, [1, 2, 3], OWN_RUN, "", False, verdicts, errored)
+    waiting, failures = gate._read_pass(None, [1, 2, 3], OWN_RUN, "", False, {}, set())
     assert (waiting, failures) == ([], 1)  # the 502 on #1 is not dropped; #2 and #3 are only unread
     assert logged.errors == ["run budget exhausted, unresolved read errors: #1"]
     assert logged.warnings == ["run budget exhausted; not read, no new status: #2, #3"]
 
 
-def test_22904_a_read_error_cleared_by_a_later_read_does_not_fail_the_budget_miss(monkeypatch: Any) -> None:
-    logged = _Logged()
-    monkeypatch.setattr(gate, "logger", logged)
-    _scripted_check(monkeypatch, {1: gate_api.DeadlineExceeded("late")})
-    waiting, failures = gate._read_pass(None, [1], OWN_RUN, "", False, {}, set())  # no error was deferred for #1
-    assert (waiting, failures) == ([], 0) and logged.errors == []
+def test_22904_across_passes_a_pr_errored_then_hit_by_the_deadline_is_one_failure(monkeypatch: Any) -> None:
+    api = _PassApi({1: ["502", "deadline"]})
+    verdicts, failures, logged = _settle(api, [1], monkeypatch)
+    assert (verdicts, failures) == ({}, 1)
+    assert logged.errors == ["run budget exhausted, unresolved read errors: #1"]
+
+
+def test_22904_across_passes_a_read_error_cleared_by_a_verdict_does_not_fail_a_later_deadline(
+    monkeypatch: Any,
+) -> None:
+    api = _PassApi({1: ["502", "dirty"], 2: ["unknown", "deadline"]})
+    verdicts, failures, logged = _settle(api, [1, 2], monkeypatch)
+    assert failures == 0 and logged.errors == [] and verdicts[1].state == "failure"
+    assert logged.warnings == ["run budget exhausted; not read, no new status: #2"]
+
+
+def test_22904_across_passes_a_pr_errored_then_published_before_the_deadline_is_not_a_failure(
+    monkeypatch: Any,
+) -> None:
+    api = _PassApi({1: ["502", "dirty"]}, deadline_on_runs=(1,))  # status lands, then the run listing hits the deadline
+    verdicts, failures, logged = _settle(api, [1], monkeypatch)
+    assert failures == 0 and logged.errors == [] and [s[1] for s in api.statuses] == ["failure"]
+    assert logged.warnings == ["run budget exhausted after PR #1's status was published; its run cancel is incomplete"]
 
 
 def test_22904_a_pr_whose_status_was_published_is_not_reported_as_unread(monkeypatch: Any) -> None:
     logged = _Logged()
     monkeypatch.setattr(gate, "logger", logged)
-    _scripted_check(monkeypatch, {1: gate_api.DeadlineExceeded("late"), 2: None}, published_by=1)
-    assert gate._read_pass(None, [1, 2], OWN_RUN, "", False, {}, set()) == ([], 0)
+    api = _PassApi({1: ["dirty"], 2: ["dirty"]}, deadline_on_runs=(1,))
+    assert gate._read_pass(api, [1, 2], OWN_RUN, "", False, {}, set()) == ([], 0)
+    assert api.statuses[0][1] == "failure" and len(api.statuses) == 1  # the real check_pull set the status first
     assert logged.warnings == [
         "run budget exhausted after PR #1's status was published; its run cancel is incomplete",
         "run budget exhausted; not read, no new status: #2",
