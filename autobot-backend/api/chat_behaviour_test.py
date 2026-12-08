@@ -19,6 +19,7 @@ ownership gate itself is covered by the session-ownership tests.
 from __future__ import annotations
 
 import json
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -28,8 +29,9 @@ from fastapi.testclient import TestClient
 
 import chat_workflow
 from api import chat
+from api._behaviour_helpers import LEAK as _LEAK
+from api._behaviour_helpers import assert_error_envelope, behaviour_client, build_app
 
-_LEAK = "internal-boom-detail"
 _SID = "6a1d0b6f-2c3d-4e4f-9a01-1b2c3d4e5f60"
 _USER = {"username": "alice", "user_id": "u-1", "role": "user"}
 _ORIGINAL_OWNERSHIP = chat.validate_chat_ownership  # the key the route's ``Depends`` was built with
@@ -72,17 +74,18 @@ def ownership(monkeypatch) -> AsyncMock:
 @pytest.fixture
 def app(ownership, monkeypatch) -> FastAPI:
     monkeypatch.setattr(chat, "scan_chat_message", lambda text, _sid=None: text)
-    application = FastAPI()
-    application.include_router(chat.router, prefix="/api")
-    application.dependency_overrides[chat.get_current_user] = lambda: _USER
-    application.dependency_overrides[_ORIGINAL_OWNERSHIP] = lambda: {"valid": True}
+    application = build_app(
+        chat.router,
+        "/api",
+        {chat.get_current_user: lambda: _USER, _ORIGINAL_OWNERSHIP: lambda: {"valid": True}},
+    )
     application.state.chat_history_manager = MagicMock(get_session=AsyncMock(return_value={}))
     return application
 
 
 @pytest.fixture
 def client(app) -> TestClient:
-    return TestClient(app, raise_server_exceptions=False)
+    return behaviour_client(app)
 
 
 @pytest.fixture
@@ -93,16 +96,7 @@ def lazy_workflow(monkeypatch):
     return _Workflow
 
 
-def _error(response, status: int, category: str, operation: str, reason: str | None = None) -> dict:
-    """Assert the boundary's envelope and return its ``details``."""
-    assert response.status_code == status
-    error = response.json()["detail"]["error"]
-    assert (error["category"], error["details"]["operation"]) == (category, operation)
-    assert error["code"].startswith("CHAT_")  # error_code_prefix="CHAT" on every handler covered here
-    if reason is not None:
-        assert error["details"]["reason"] == reason
-    assert _LEAK not in response.text
-    return error["details"]
+_error = partial(assert_error_envelope, prefix="CHAT")  # error_code_prefix="CHAT" on every handler covered here
 
 
 def _operation(url: str) -> str:
