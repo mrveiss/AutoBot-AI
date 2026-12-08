@@ -34,12 +34,12 @@ _TOOL = "autobot-infrastructure/shared/mcp/tools/context7"
 # `xargs`, optionally behind `NAME=value` assignments. Group 1 is that one command up to the next separator or a `#`
 # comment, so each command of a `then … else …` line is checked on its own and a trailing `# --ignore-scripts`
 # comment does not count. `\`-continued lines are joined first (`_joined`). Prose that mentions bun (an `echo` text)
-# is not in command position, and `npm install --global "bun@…"` installs bun itself. A keyword inside quoted prose
-# (`echo "… then bun install"`) can match; that errs towards flagging, never towards passing. Each `NAME=value`
-# prefix splits one way only: the name has no `=` and does not start with a digit, the value holds no whitespace or
-# separator or command-start character, and only spaces or tabs follow it, so the repetition cannot backtrack; the
-# gap after a start is spaces or tabs only, so no start rescans across lines (CodeQL py/redos alert 1356); a keyword
-# start never follows `=` or a word character, so it cannot restart inside an assignment run.
+# is not in command position, and `sh …/install-bun.sh` (which installs bun itself) is no bun command. A keyword
+# inside quoted prose (`echo "… then bun install"`) can match; that errs towards flagging, never towards passing.
+# Each `NAME=value` prefix splits one way only: the name has no `=` and does not start with a digit, the value holds
+# no whitespace or separator or command-start character, and only spaces or tabs follow it, so the repetition cannot
+# backtrack; the gap after a start is spaces or tabs only, so no start rescans across lines (CodeQL py/redos alert
+# 1356); a keyword start never follows `=` or a word character, so it cannot restart inside an assignment run.
 _BUN_INSTALLS = re.compile(
     r"(?:^|[;&|({!]|(?<![=\w])(?:then|else|do|if|time|env|exec|sudo|nohup|xargs)\b)[ \t]*"
     r"(?:[A-Za-z_]\w*=[^\s;&|({!]*[ \t]+)*"

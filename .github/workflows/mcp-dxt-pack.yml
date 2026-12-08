@@ -221,10 +221,14 @@ jobs:
           bad=0
           for dep in $deps; do
             locked=$(grep -oE "^    \"${dep}\": \[\"${dep}@[^\"]+\"" bun.lock | sed -E 's/.*@([^"]+)"$/\1/')
-            got=$(docker run --rm --entrypoint node "$IMAGE" -p "require('./node_modules/${dep}/package.json').version")
+            got=$(docker run --rm --entrypoint node "$IMAGE" -p "require('./node_modules/${dep}/package.json').version") || got="<not installed>"
             echo "${dep}: locked ${locked:-<none>}, image ${got}"
             if [ -z "$locked" ] || [ "$locked" != "$got" ]; then echo "::error::${dep} in the image is not the locked version"; bad=1; fi
           done
+          # The production install must not carry a devDependency (the image runs without a compiler).
+          if docker run --rm --entrypoint sh "$IMAGE" -c 'test -e node_modules/typescript'; then
+            echo "::error::node_modules/typescript is in the image: the deps stage leaked devDependencies"; bad=1
+          fi
           exit "$bad"
       - name: The image's Node meets the declared floor and has no bun
         working-directory: ${{ env.TOOL_DIR }}
