@@ -6,10 +6,11 @@
 
 import hashlib
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from llc.models.attachment_deletion import LLCAttachmentFileDeletion
 from llc.services.attachment_service import AttachmentNotFound, AttachmentService
 from llc.services.attachment_test_support_19756 import (  # noqa: F401
     _COMPANY,
@@ -19,6 +20,7 @@ from llc.services.attachment_test_support_19756 import (  # noqa: F401
     _read,
     _staged,
     _upload,
+    _uploaded,
     attachment_root,
 )
 from testkit.fake_async_session import FakeAsyncSession, FakeResult
@@ -130,3 +132,91 @@ def test_module_constants_agree_with_the_registry_defaults_and_floors():
         spec = env_registry.REGISTRY[name]
         assert spec.range == (floor, None), name
         assert value == spec.default, name
+
+
+@pytest.mark.asyncio
+async def test_deleting_a_work_item_records_one_removal_per_attachment_before_its_commit(root):
+    """#20160: the cascade drops the rows, so each file's removal is enqueued in the item's own transaction."""
+    rows = [await _uploaded(root), await _uploaded(root)]
+    paths = [Path(r.storage_path) for r in rows]
+    session = FakeAsyncSession(results=[FakeResult(rows)])
+    service = AttachmentService()
+
+    served_root, entry_ids = await service.record_removals_for_work_item(
+        session, work_item_id=_ITEM, company_id=_COMPANY
+    )
+
+    entries = [o for o in session.added if isinstance(o, LLCAttachmentFileDeletion)]
+    assert served_root == root and session.commits == 0  # nothing committed: it rides the item's delete
+    assert sorted(e.storage_path for e in entries) == sorted(str(p) for p in paths)
+    assert {e.attachment_id for e in entries} == {r.id for r in rows}
+    assert sorted(entry_ids) == sorted(e.id for e in entries)
+    assert all(p.exists() for p in paths)  # unlinked only after the commit, by the drain
+
+
+@pytest.mark.asyncio
+async def test_deleting_an_item_deletes_it_commits_once_and_unlinks_the_files(root):
+    """#20160: the item delete, the outbox rows and one commit; the files go after the commit."""
+    from types import SimpleNamespace
+
+    row = await _uploaded(root)
+    item = SimpleNamespace(id=row.work_item_id, company_id=row.company_id)
+    session = FakeAsyncSession(
+        results=[
+            FakeResult([row]),
+            lambda _stmt: [o for o in session.added if isinstance(o, LLCAttachmentFileDeletion)],
+        ]
+    )
+    dropped: list = []
+
+    async def record_delete(instance):
+        dropped.append(instance)
+
+    session.delete = record_delete  # the item is a stand-in, not a persisted row
+    await AttachmentService().delete_work_item(session, item)
+    assert dropped[0] is item and session.commits >= 2  # the item's commit, then the drain's
+    assert not Path(row.storage_path).exists()
+
+
+@pytest.mark.asyncio
+async def test_the_item_delete_commits_exactly_once_before_the_drain(root):
+    """#20160: the drain sees exactly one commit; the removals and the item delete share it."""
+    from types import SimpleNamespace
+
+    row = await _uploaded(root)
+    item = SimpleNamespace(id=row.work_item_id, company_id=row.company_id)
+    session = FakeAsyncSession(results=[FakeResult([row])])
+    seen: list[int] = []
+
+    async def record_delete(_instance):
+        return None
+
+    async def spy(_session, _root, entry_ids):
+        seen.append(session.commits)
+
+    session.delete = record_delete
+    with patch.object(AttachmentService, "_drain_after_delete", new=AsyncMock(side_effect=spy)):
+        await AttachmentService().delete_work_item(session, item)
+    assert seen == [1]
+    assert [o for o in session.added if isinstance(o, LLCAttachmentFileDeletion)]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_item_commit_does_not_drain_or_unlink(root):
+    """#20160: a commit that raises leaves the files for the outbox; the drain never runs."""
+    from types import SimpleNamespace
+
+    row = await _uploaded(root)
+    item = SimpleNamespace(id=row.work_item_id, company_id=row.company_id)
+    session = FakeAsyncSession(results=[FakeResult([row])], commit_error=RuntimeError("commit failed"))
+
+    async def record_delete(_instance):
+        return None
+
+    session.delete = record_delete
+    service = AttachmentService()
+    with patch.object(AttachmentService, "_drain_after_delete") as drain:
+        with pytest.raises(RuntimeError, match="commit failed"):
+            await service.delete_work_item(session, item)
+    drain.assert_not_called()
+    assert Path(row.storage_path).exists()
