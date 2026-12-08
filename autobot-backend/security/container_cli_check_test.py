@@ -435,6 +435,8 @@ def test_harmless_controls_are_not_flagged(cmd):
         "parallel -a cmds.txt",
         "parallel -j4 ::: a b",
         "parallel ::: 'docker run --privileged x'",
+        "xargs --rep=% % run --privileged x",
+        "parallel '' ::: x",
     ],
 )
 def test_opaque_runner_with_an_unknowable_command_word_is_denied(segment):

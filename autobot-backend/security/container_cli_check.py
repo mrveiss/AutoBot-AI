@@ -129,7 +129,8 @@ def _shell_findings(payload: str, args: List[str], depth: int) -> List[str]:
 def _enables_replace(arg: str) -> bool:
     """True for an option that makes the runner fill its command from input: -I/-i (also inside a bundle), --replace."""
     if arg.startswith("--"):
-        return arg == "--replace" or arg.startswith("--replace=")
+        name = arg[2:].partition("=")[0]  # getopt accepts any unique prefix: --rep=% is --replace=%
+        return len(name) >= 2 and "replace".startswith(name)
     return arg.startswith("-") and any(c in arg[1:] for c in "IiJ")  # -J: BSD xargs' replace string
 
 
@@ -145,7 +146,7 @@ def _runner_command_unknowable(base: str, args: List[str]) -> bool:
         return True
     # parallel with no command in FIRST place runs each input line (``::: …``, ``:::: file``, ``-a file``) as a
     # command; options first (``-j4 gzip``) are denied too rather than parsed.
-    if base == "parallel" and args[0].startswith(("-", ":")):
+    if base == "parallel" and (not args[0] or args[0].startswith(("-", ":"))):
         return True
     return any("{" in a or _enables_replace(a) or os.path.basename(a) in WRAPPERS | SHELL_BINARIES for a in args)
 
