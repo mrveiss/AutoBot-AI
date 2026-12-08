@@ -6,7 +6,6 @@
 frontend:autobot-frontend/src/components/chat/MCPPromptTemplatePicker.vue
 frontend:autobot-frontend/src/components/collaboration/index.ts
 frontend:autobot-frontend/src/components/examples/ThemingPatternExample.vue
-frontend:autobot-frontend/src/components/knowledge/modals/DocumentExportModal.vue
 frontend:autobot-frontend/src/components/manpage/index.ts
 frontend:autobot-frontend/src/components/transcriber/AiAnalysisPanel.vue
 frontend:autobot-frontend/src/components/transcriber/ExportMenu.vue

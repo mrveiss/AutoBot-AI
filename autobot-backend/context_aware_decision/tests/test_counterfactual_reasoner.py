@@ -163,9 +163,6 @@ class TestEmpiricalPrediction:
         reasoner.redis = mock_redis
 
         # Setup mock to return execution history
-        history_key = CounterfactualReasoner.EXECUTION_HISTORY_KEY.format(
-            decision_type=sample_context.decision_type.value
-        )
         mock_redis.get.return_value = json.dumps(sample_execution_history)
 
         outcome = await reasoner._predict_empirical("retry", sample_context, mock_redis)
@@ -305,7 +302,6 @@ class TestCausalPrediction:
         sample_context.context_elements[0].context_type = ContextType.SYSTEM_STATE
         sample_context.context_elements[0].metadata = {"type": "network"}
 
-        patterns_key = CounterfactualReasoner.CAUSAL_PATTERNS_KEY.format(action_type="retry")
         mock_redis.get.return_value = json.dumps(sample_causal_patterns)
 
         outcome = await reasoner._predict_causal("retry", sample_context, mock_redis)
@@ -369,7 +365,6 @@ class TestCausalPrediction:
             },
         ]
 
-        patterns_key = CounterfactualReasoner.CAUSAL_PATTERNS_KEY.format(action_type="retry")
         mock_redis.get.return_value = json.dumps(patterns)
 
         outcome = await reasoner._predict_causal("retry", sample_context, mock_redis)
@@ -470,9 +465,6 @@ class TestPredictionTierSelection:
         reasoner.redis = mock_redis
 
         # Setup: empirical exists
-        history_key = CounterfactualReasoner.EXECUTION_HISTORY_KEY.format(
-            decision_type=sample_context.decision_type.value
-        )
         mock_redis.get.side_effect = [
             json.dumps(sample_execution_history),  # For empirical call
             json.dumps([]),  # For causal call (shouldn't be reached)
@@ -491,7 +483,6 @@ class TestPredictionTierSelection:
         reasoner.redis = mock_redis
 
         # Setup: empirical fails, causal exists
-        patterns_key = CounterfactualReasoner.CAUSAL_PATTERNS_KEY.format(action_type="retry")
         mock_redis.get.side_effect = [
             None,  # Empirical returns nothing
             json.dumps(sample_causal_patterns),  # Causal has data
