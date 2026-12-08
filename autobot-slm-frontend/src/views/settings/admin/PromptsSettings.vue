@@ -172,7 +172,7 @@ onMounted(() => {
     <BaseAlert v-if="success" variant="success" :message="success" />
 
     <!-- Header with Controls -->
-    <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6">
+    <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
       <div class="flex items-center justify-between mb-4">
         <h2 class="text-lg font-semibold text-autobot-text-primary">{{ $t('settings.admin.promptsSettings.promptTemplates') }}</h2>
         <button
@@ -222,7 +222,7 @@ onMounted(() => {
 
     <div class="grid lg:grid-cols-2 gap-6">
       <!-- Prompts List -->
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border overflow-hidden">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border overflow-hidden">
         <div class="p-4 bg-autobot-bg-secondary border-b border-autobot-border">
           <h3 class="font-medium text-autobot-text-primary">{{ $t('settings.admin.promptsSettings.availablePromptsCount', { count: filteredPrompts.length }) }}</h3>
         </div>
@@ -280,7 +280,7 @@ onMounted(() => {
       </div>
 
       <!-- Prompt Editor -->
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border overflow-hidden">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border overflow-hidden">
         <div class="p-4 bg-autobot-bg-secondary border-b border-autobot-border flex items-center justify-between">
           <h3 class="font-medium text-autobot-text-primary">
             {{ selectedPrompt ? `Editing: ${selectedPrompt.name}` : $t('settings.admin.promptsSettings.selectAPrompt') }}

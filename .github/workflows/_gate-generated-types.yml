@@ -105,17 +105,18 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Set up Python 3.14
-        uses: actions/setup-python@v7
-        with:
-          python-version-file: '.python-version'
-          cache: 'pip'
-          cache-dependency-path: |
-            requirements*.txt
-            autobot-backend/requirements*.txt
+      # #22821: a hand-merged api.ts can carry conflict markers; name that before any compile or regenerate step.
+      - name: Fail if api.ts carries conflict markers (#22821)
+        run: |
+          if grep -nE '^(<<<<<<< |=======$|>>>>>>> )' autobot-frontend/src/types/generated/api.ts; then
+            echo "::error::stale generated api.ts - it carries merge conflict markers. Regenerate with 'npm run gen:types' in autobot-frontend and commit the result; never hand-merge it."
+            exit 1
+          fi
 
-      - name: Install CI requirements
-        uses: ./.github/actions/install-ci-requirements
+      - name: Set up the Python suite environment (cached virtualenv, #22924)
+        uses: ./.github/actions/setup-python-suite
+        with:
+          system-packages: 'false'
 
       # #16568: workflow.ts is generated from Python sources (the Permission and
       # Role enums, the workflow types, the notification and overseer enums) by
@@ -128,9 +129,16 @@ jobs:
         run: python autobot-infrastructure/shared/scripts/gen_frontend_types.py
 
       - name: Fail if workflow.ts drifted (#16568)
+        # One diff command per file, each ended by a semicolon: the coverage test reads the paths off
+        # each such line, so a backslash continuation would be parsed as a path (#22750).
         run: |
-          if ! git diff --exit-code autobot-frontend/src/types/_generated/workflow.ts; then
-            echo "::error::autobot-frontend/src/types/_generated/workflow.ts is stale."
+          drifted=0
+          if ! git diff --exit-code autobot-frontend/src/types/_generated/workflow.ts; then drifted=1; fi
+          if ! git diff --exit-code autobot-frontend/src/types/_generated/ssotConstants.ts; then drifted=1; fi
+          if ! git diff --exit-code autobot-slm-frontend/src/types/_generated/ssotConstants.ts; then drifted=1; fi
+          if ! git diff --exit-code libs/autobot-ui/src/utils/sshPort.ts; then drifted=1; fi
+          if [ "$drifted" = 1 ]; then
+            echo "::error::a generated TS file (workflow.ts, ssotConstants.ts or sshPort.ts) is stale (#22750)."
             echo "A Python source of the generator (an enum or type it emits) changed but the committed file was not regenerated."
             echo "Fix: run 'python3 autobot-infrastructure/shared/scripts/gen_frontend_types.py' and commit the result."
             exit 1
@@ -214,6 +222,14 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+
+      # #22821: same marker check as verify-types-run, for the SLM api.ts.
+      - name: Fail if api.ts carries conflict markers (#22821)
+        run: |
+          if grep -nE '^(<<<<<<< |=======$|>>>>>>> )' autobot-slm-frontend/src/types/generated/api.ts; then
+            echo "::error::stale generated api.ts - it carries merge conflict markers. Regenerate with 'npm run gen:types:openapi && npm run gen:types' in autobot-slm-frontend and commit the result; never hand-merge it."
+            exit 1
+          fi
 
       - name: Set up Python 3.14
         uses: actions/setup-python@v7

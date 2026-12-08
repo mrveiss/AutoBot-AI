@@ -111,7 +111,7 @@ MODEL_PRICING_PER_1M_TOKENS: Dict[str, Dict[str, float]] = {
     # #20884: the current Claude generation (ids in ssot_claude_models). Haiku is its base tier
     # (0.10/0.50); the source also lists 0.50/2.50 above 100K context, which this flat schema
     # cannot express. Cache prices are not in this schema (cache read is in the provider baseline).
-    CLAUDE_FABLE: {"input": 10.00, "output": 50.00},
+    CLAUDE_FABLE: {"input": 8.00, "output": 40.00},
     CLAUDE_OPUS: {"input": 4.00, "output": 20.00},
     CLAUDE_SONNET: {"input": 2.00, "output": 10.00},
     CLAUDE_HAIKU: {"input": 0.10, "output": 0.50},

@@ -98,6 +98,7 @@ SKIP = {
     ".tox",
 }
 
+
 def pytest_option(name: str) -> list[str]:
     parser = configparser.ConfigParser(inline_comment_prefixes=("#",))
     parser.read(PYTEST_INI, encoding="utf-8")
@@ -235,9 +236,7 @@ ASSERTION_CATCHING = frozenset({"Exception", "BaseException", "AssertionError"})
 # which would be worse than the blindness this rule removes.
 OUTCOME_CALLS = frozenset({"fail", "exit", "skip", "xfail"})
 
-TRY_NODES: tuple[type, ...] = (
-    (ast.Try, ast.TryStar) if hasattr(ast, "TryStar") else (ast.Try,)
-)
+TRY_NODES: tuple[type, ...] = (ast.Try, ast.TryStar) if hasattr(ast, "TryStar") else (ast.Try,)
 
 
 def catches_an_assertion(handler: ast.ExceptHandler) -> bool:
@@ -267,8 +266,7 @@ def reports_the_failure(handler: ast.ExceptHandler) -> bool:
 def swallows_assertions(node: ast.AST) -> bool:
     """True when this ``try`` neutralises assertions made in its own body."""
     return any(
-        catches_an_assertion(handler) and not reports_the_failure(handler)
-        for handler in getattr(node, "handlers", ())
+        catches_an_assertion(handler) and not reports_the_failure(handler) for handler in getattr(node, "handlers", ())
     )
 
 
@@ -330,11 +328,7 @@ def swallowed_assertions_in(tree: ast.Module) -> list[tuple[str, int]]:
         if is_fixture(function):
             continue
         live = {id(node) for node in propagating_guards(function)}
-        inert = [
-            node
-            for node in own_nodes(function, (ast.Assert,))
-            if id(node) not in live
-        ]
+        inert = [node for node in own_nodes(function, (ast.Assert,)) if id(node) not in live]
         if inert:
             found.append((function.name, inert[0].lineno))
     return found

@@ -46,6 +46,10 @@ REACH = declare(
     discover=_source_paths,
     what="non-test SLM python source",
     roots=(SLM.name,),
+    # #22848 deleted 15 replaced re-export shims under autobot-slm-backend/monitoring/metrics: the base
+    # population (357) is measured before the deletion, the live tree holds 342 (357 - 15). The computed
+    # floor is base - skips - growth, so growth=15 is exactly that deliberate shrink and nothing more.
+    growth=15,
 )
 
 
