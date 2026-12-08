@@ -35,6 +35,7 @@ from security.command_patterns import (
     check_dangerous_patterns,
 )
 from security.command_segments import command_segments, unparsed_segment_reasons
+from security.docker_exec_check import docker_args, docker_escape_findings, split_or_fallback
 from services.tool_output_filter import get_tool_output_filter
 from utils.command_utils import execute_shell_command
 
@@ -91,21 +92,6 @@ _DANGEROUS_ENV_VARS = frozenset(
 # Same family as #7375 (env-var prefix) — the base command (`docker`,
 # `find`, `dig`) lookup says SAFE/MODERATE, but specific argument shapes
 # turn them into container-escape, SUID-recon, or DNS-tunneling vectors.
-_DOCKER_ESCAPE_FLAGS = (
-    "--privileged",
-    "--net=host",
-    "--network=host",
-    "--pid=host",
-    "--ipc=host",
-    "--uts=host",
-    "--userns=host",
-    "--cap-add",
-    "-v /:",
-    "--volume=/:",
-    "--device=",
-    "--security-opt=seccomp=unconfined",
-    "--security-opt=apparmor=unconfined",
-)
 # `find` argument shapes that signal SUID / setgid recon — used to locate
 # privilege-escalation primitives. The wrapped `find` itself is benign
 # (allowlisted MODERATE); these argument shapes elevate to HIGH.
@@ -139,26 +125,14 @@ def _check_argument_aware_risk(command: str) -> Tuple["CommandRisk", List[str]] 
     """
     # Tokenise once; we use string membership for flag checks but a
     # token list for first-token (DNS) detection.
-    try:
-        tokens = shlex.split(command)
-    except ValueError:
-        # Malformed quoting; let the standard path handle it.
-        return None
+    tokens = split_or_fallback(command)  # malformed quoting still gets the risk checks
     if not tokens:
         return None
 
     # 1. Docker escape flags — `docker run --privileged …` etc.
-    if tokens[0] == "docker":
-        flagged_docker: List[str] = []
-        # Cheap substring check for compound flags (`-v /:`, `--cap-add SYS_ADMIN`).
-        for flag in _DOCKER_ESCAPE_FLAGS:
-            if flag in command:
-                flagged_docker.append(flag)
-        # `--cap-add` may appear with `=` or as a separate arg — if any
-        # token equals it AND a sibling token is supplied, count as flag.
-        if "--cap-add" in tokens or any(t.startswith("--cap-add=") for t in tokens):
-            if "--cap-add" not in flagged_docker:
-                flagged_docker.append("--cap-add")
+    docker_tokens = docker_args(tokens)
+    if docker_tokens is not None:
+        flagged_docker = docker_escape_findings(docker_tokens, command)
         if flagged_docker:
             return (
                 CommandRisk.FORBIDDEN,

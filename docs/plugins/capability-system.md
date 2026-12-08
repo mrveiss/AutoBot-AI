@@ -161,7 +161,7 @@ If capabilities are not yet approved, the plugin loads but cannot call any prote
 Every protected API call in a plugin must call `CapabilityChecker.check()`:
 
 ```python
-from plugin_sdk.capabilities import Capability, CapabilityChecker
+from autobot_shared.plugin_sdk.capabilities import Capability, CapabilityChecker
 
 checker = CapabilityChecker()
 
@@ -254,7 +254,7 @@ Operators should monitor the audit log for `granted: false` entries, which indic
 
 ```python
 from plugin_sdk.base import BasePlugin
-from plugin_sdk.capabilities import Capability, CapabilityChecker
+from autobot_shared.plugin_sdk.capabilities import Capability, CapabilityChecker
 
 class MyPlugin(BasePlugin):
     def __init__(self, manifest, config=None):
@@ -278,7 +278,7 @@ class MyPlugin(BasePlugin):
 3. **Handle `CapabilityError`**:
 
 ```python
-from plugin_sdk.capabilities import CapabilityError
+from autobot_shared.plugin_sdk.capabilities import CapabilityError
 
 try:
     result = await self.query_knowledge_base("test")
@@ -295,7 +295,7 @@ except CapabilityError as exc:
 
 ```python
 import pytest
-from plugin_sdk.capabilities import Capability, CapabilityChecker, CapabilityError
+from autobot_shared.plugin_sdk.capabilities import Capability, CapabilityChecker, CapabilityError
 
 @pytest.mark.asyncio
 async def test_capability_enforcement():

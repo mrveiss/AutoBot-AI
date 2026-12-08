@@ -28,7 +28,7 @@ _PROVIDER = "anthropic"
 #: Cache-read prices of the current generation (per 1M). ``None`` is "not stated by the source": unknown,
 #: never 0.0 (which reads as free). Cache-write prices are not stated and are not recorded.
 _CURRENT_CACHE_READ_PER_1M: dict[str, float | None] = {
-    CLAUDE_FABLE: 0.25,
+    CLAUDE_FABLE: None,  # #22309: Fable 5.2 states no cache-read price (5.1 was 0.25); unknown, not carried over
     CLAUDE_OPUS: 0.20,
     CLAUDE_SONNET: 0.20,
     CLAUDE_HAIKU: None,

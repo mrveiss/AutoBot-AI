@@ -38,7 +38,7 @@ Nessun cambio di tab, nessuna API allucinata che non esiste, nessuna generazione
 
 ### Requisiti
 
-- Node.js >= v18.0.0
+- Node.js >= v20.0.0
 - Cursor, Windsurf, Claude Desktop o un altro client MCP
 
 ### Installazione tramite Smithery
@@ -203,7 +203,7 @@ Se preferisci eseguire il server MCP in un contenitore Docker:
     <summary>Clicca per visualizzare il contenuto del Dockerfile</summary>
 
     ```Dockerfile
-    FROM node:18-alpine
+    FROM node:lts-alpine
 
     WORKDIR /app
 
@@ -332,7 +332,7 @@ Se riscontri un errore come: `Error: Cannot find module 'uriTemplate.js'` prova 
 
 3. Prova a usare `deno` come alternativa.
 
-4. Assicurati di utilizzare Node v18 o superiore per avere il supporto nativo di fetch con `npx`.
+4. Assicurati di utilizzare Node v20 o superiore per avere il supporto nativo di fetch con `npx`.
 
 ## Dichiarazione di non responsabilità
 
