@@ -36,9 +36,10 @@ def _steps() -> dict:
 @pytest.mark.parametrize(("restore", "lookup"), [("venv-cache", "host-venv"), ("venv-cache-slm", "host-venv-slm")])
 def test_actions_cache_runs_only_off_the_host_and_the_host_cache_only_on_it(restore: str, lookup: str) -> None:
     steps = _steps()
-    assert steps[restore]["if"] == f"inputs.cold-cache != 'true' && {_OFF_HOST}"
+    gate = "inputs.slm != 'false' && " if "slm" in restore else ""  # #22924: a job may skip the SLM venv
+    assert steps[restore]["if"] == f"{gate}inputs.cold-cache != 'true' && {_OFF_HOST}"
     assert steps[restore]["uses"].startswith("actions/cache@")
-    assert steps[lookup]["if"] == _ON_HOST
+    assert steps[lookup]["if"] == f"{gate}{_ON_HOST}"
     assert steps[lookup]["run"].startswith('bash "$HOST_CACHE" lookup ')
     assert steps[lookup]["env"]["HOST_CACHE"].endswith("/scripts/ci/host_venv_cache.sh")
 
@@ -71,7 +72,8 @@ def test_a_host_miss_installs_into_the_build_path_and_publishes_it(install: str,
     steps = _steps()
     assert f"steps.{lookup}.outputs.hit != 'true'" in steps[install]["if"]
     assert f"steps.{lookup}.outputs.venv ||" in str(steps[install]["env"])
-    assert steps[publish]["if"] == f"steps.{lookup}.outputs.hit == 'false'"
+    # Published only from a trusted run: the caller's heavy_runner, the one trust expression (#22910, #22924).
+    assert f"inputs.trusted == 'true' && steps.{lookup}.outputs.hit == 'false'" in steps[publish]["if"]
     names = list(steps)
     assert names.index(install) < names.index(publish)
 
