@@ -288,7 +288,7 @@ have no use for. **Rejected.**
    validate the plugin config schema with Draft 2020-12 (`loader.py:50`), validate hook names
    (`:344`) and required env (`:347`), extract archives zip-slip- and symlink-safe
    (`plugin_install.py:127`), validate git URL and ref (`:178`, `:192`) and enforce runtime
-   capabilities (`plugin_sdk/capabilities.py:197`). The reference work has none of these.
+   capabilities (`autobot_shared/plugin_sdk/capabilities.py:197`). The reference work has none of these.
 4. **Import hermeticity is measured, not asserted.** We run a sandboxed import guard with a
    frozen shrink-only offender baseline whose detector boundary is written down —
    `repo_tests/import_hermeticity_known_offenders.py` states which events it can see and that
