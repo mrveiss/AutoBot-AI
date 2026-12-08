@@ -37,6 +37,7 @@ from llc.storage_root import (
     LLC_ATTACHMENT_ORPHAN_REJECTION_DAYS,
     LLC_ATTACHMENT_ORPHAN_SCAN_MAX_FILES,
     LLC_ATTACHMENT_STAGING_MAX_AGE_SECONDS,
+    is_store_internal,
 )
 from models.approval import Approval
 
@@ -62,7 +63,7 @@ def scan_final_store(root: Path, min_age_seconds: int, max_files: int) -> tuple[
     if not root.is_dir():
         return found, False
     for top in sorted(root.iterdir()):
-        if top.name.startswith(".") or top.is_symlink() or not top.is_dir():
+        if is_store_internal(top.name) or top.is_symlink() or not top.is_dir():
             continue
         for dirpath, dirnames, filenames in os.walk(top, followlinks=False):
             dirnames.sort()

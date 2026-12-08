@@ -227,6 +227,14 @@ def test_a_root_with_content_and_no_marker_is_adopted_but_an_empty_root_is_not(t
     assert not outbox.volume_present(tmp_path / "absent", "id-1")
 
 
+def test_a_root_holding_only_staging_is_not_adopted(tmp_path):
+    root = tmp_path / "bare"
+    (root / ".staging").mkdir(parents=True)
+    (root / ".staging" / "upload.part").write_bytes(b"x")
+    assert not outbox.volume_present(root, "id-1")
+    assert not (root / LLC_ATTACHMENT_VOLUME_MARKER).exists()
+
+
 @pytest.mark.asyncio
 async def test_a_file_missing_under_a_present_parent_still_counts_as_removed(root):
     parent = root / _COMPANY / _ITEM
@@ -253,6 +261,27 @@ async def test_the_sweep_warns_with_a_count_and_no_path_when_entries_belong_to_a
         await sweep._async_sweep()
     warned = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
     assert any("3 attachment file removal(s) belong to another node" in m for m in warned)
+
+
+@pytest.mark.asyncio
+async def test_the_outbox_logs_survive_a_failing_orphan_pass(caplog):
+    from unittest.mock import AsyncMock
+
+    from llc.scheduler import attachment_file_sweep as sweep
+
+    service = AsyncMock()
+    service.drain_removals.return_value = {"removed": 0, "stuck": 2, "other_root": 3}
+    service.sweep_staging.return_value = {}
+    service.propose_orphans.side_effect = RuntimeError("db down")
+    with (
+        patch.object(sweep, "get_attachment_service", return_value=service),
+        patch.object(sweep, "get_async_session_factory", return_value=FakeAsyncSession),
+        pytest.raises(RuntimeError),
+    ):
+        await sweep._async_sweep()
+    text = [r.getMessage() for r in caplog.records]
+    assert any("3 attachment file removal(s) belong to another node" in m for m in text)
+    assert any("2 attachment file removal(s) are stuck" in m for m in text)
 
 
 def test_the_root_identity_follows_the_root_and_the_override(tmp_path):

@@ -49,6 +49,11 @@ def llc_local_storage_root() -> Path:
     return Path.home() / ".autobot" / "llc" / "attachments"
 
 
+def is_store_internal(name: str) -> bool:
+    """True for a dot-prefixed top-level entry (staging, the volume marker): not stored content."""
+    return name.startswith(".")
+
+
 def confined_company_dir(root: Path, company_id: object) -> Path:
     """The resolved ``<root>/<company_id>``, refused if it resolves outside the resolved *root* (#18846).
 

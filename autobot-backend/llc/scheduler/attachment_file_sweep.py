@@ -56,12 +56,19 @@ async def _async_sweep() -> dict:
     async with factory() as session:
         outbox = await service.drain_removals(session)
         staging = await service.sweep_staging(session)
+        _log_outbox(outbox, staging)
         orphans, approval = await service.propose_orphans(session)
         await session.commit()
     await _publish(approval)
+    logger.info("#20160: attachment file sweep orphans %s", orphans)
+    return {**outbox, **staging, **orphans}
+
+
+def _log_outbox(outbox: dict, staging: dict) -> None:
+    """Log the outbox and staging passes before the orphan pass, so its failure cannot hide them."""
     # Every number is reported, zeros included: a sweep that found nothing and one that did
     # not run must not look the same in the logs.
-    logger.info("#19756: attachment file sweep outbox %s; staging %s; orphans %s", outbox, staging, orphans)
+    logger.info("#19756: attachment file sweep outbox %s; staging %s", outbox, staging)
     if outbox["other_root"]:
         logger.warning(
             "#19756: %d attachment file removal(s) belong to another node's storage and were not drained here",
@@ -69,7 +76,6 @@ async def _async_sweep() -> dict:
         )
     if outbox["stuck"]:
         logger.error("#19756: %d attachment file removal(s) are stuck and need a person", outbox["stuck"])
-    return {**outbox, **staging, **orphans}
 
 
 async def _publish(approval: object) -> None:
