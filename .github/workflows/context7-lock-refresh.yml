@@ -1,12 +1,13 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
 #
-# MCP documentation-lookup tool: refresh bun.lock within the current majors (#22892, #22894).
+# MCP documentation-lookup tool: refresh bun.lock within the declared ranges (#22892, #22894).
 #
 # `context7` is the only bun.lock in the repo; GitHub raises no alerts for it, and the Dependabot version-update pause
 # (#22777) stays fully intact, so nothing else moves its locked versions. This is a MANUAL, read-only refresh:
 #   1. the lock is re-resolved from scratch (`rm -f bun.lock`, then `bun install`): every package, transitive ones
-#      included, goes to the newest version inside the ranges that request it, so no major is crossed. A plain
+#      included, goes to the newest version inside the ranges that request it, so no DECLARED range crosses a major (a
+#      transitive range that spans majors, such as `*` or `>=1`, can still move to a new major). A plain
 #      `bun update` kept every transitive version its parent's range still allowed (run 47943568303: five
 #      patched-in-major advisories stayed, #22894);
 #   2. `bun install --frozen-lockfile` proves the refreshed lock and package.json agree;
