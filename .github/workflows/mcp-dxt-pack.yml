@@ -117,7 +117,9 @@ jobs:
           test -f dxt/manifest.json && test -f dxt/.dxtignore || { echo "::error::manifest.json or .dxtignore is not back in dxt/"; exit 1; }
           changed=$(git status --porcelain --untracked-files=no -- .)
           if [ -n "$changed" ]; then
-            echo "::error::pack-dxt changed tracked files:"; echo "$changed"; exit 1
+            echo "::error::pack-dxt changed tracked files:"; echo "$changed"
+            git --no-pager diff -- . | head -200 || true
+            exit 1
           fi
 
   failure-restore:

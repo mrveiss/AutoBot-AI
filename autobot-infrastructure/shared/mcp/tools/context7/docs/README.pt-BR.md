@@ -44,7 +44,7 @@ Confira nosso [guia de adição de projetos](./adding-projects.md) para aprender
 
 ### Requisitos
 
-- Node.js >= v18.0.0
+- Node.js >= v20.0.0
 - Cursor, Claude Code, VSCode, Windsurf ou outro Cliente MCP
 
 <details>
@@ -558,7 +558,7 @@ Se preferir executar o servidor MCP em um contêiner Docker:
    <summary>Clique para ver o conteúdo do Dockerfile</summary>
 
    ```Dockerfile
-   FROM node:18-alpine
+   FROM node:lts-alpine
 
    WORKDIR /app
 
@@ -1123,7 +1123,7 @@ Use a flag `--experimental-fetch` para contornar problemas relacionados a TLS:
 1. Tente adicionar `@latest` ao nome do pacote
 2. Use `bunx` como alternativa ao `npx`
 3. Considere usar `deno` como outra alternativa
-4. Certifique-se de estar usando Node.js v18 ou superior para suporte nativo a fetch
+4. Certifique-se de estar usando Node.js v20 ou superior para suporte nativo a fetch
 
 </details>
 
