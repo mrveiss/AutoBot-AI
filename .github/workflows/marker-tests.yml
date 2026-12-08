@@ -285,15 +285,11 @@ jobs:
             echo "AUTOBOT_RATCHET_BASE_SHA=${EVENT_BASE}" >> "$GITHUB_ENV"
           fi
 
-      - name: Set up Python
-        uses: ./.github/actions/setup-python-ci
+      - name: Set up the Python suite environment (cached virtualenv, #22924)
+        uses: ./.github/actions/setup-python-suite
         with:
-          cache-dependency-path: |
-            requirements*.txt
-            autobot-backend/requirements*.txt
-
-      - name: Install CI requirements
-        uses: ./.github/actions/install-ci-requirements
+          system-packages: 'false'
+          slm: 'false'
 
       - name: Install Python dependencies
         run: |

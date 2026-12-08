@@ -26,6 +26,9 @@ ROOT = repo_root()
 WORKFLOWS = ROOT / ".github" / "workflows"
 RESTORE = ROOT / ".github" / "actions" / "restore-test-durations" / "action.yml"
 FILES = (".test_durations", ".test_durations_slm")
+STAMP = ".test_durations_stamp"
+#: What one cache entry holds: the durations plus the stamp that dates their measurement.
+ENTRY = (*FILES, STAMP)
 #: Every workflow that splits on the durations, and the lane that does it.
 READERS = ("ci.yml", "coverage.yml", "dispatch-preboard-guards.yml")
 KEY_PREFIX = "test-durations-"
@@ -49,9 +52,12 @@ def _save_step() -> dict:
 def test_the_measuring_workflow_saves_both_files_to_the_cache() -> None:
     save = _save_step()
     paths = save["with"]["path"].split()
-    assert sorted(paths) == sorted(FILES), f"the cache entry must hold exactly {FILES}, got {paths}"
+    assert sorted(paths) == sorted(ENTRY), f"the cache entry must hold exactly {ENTRY}, got {paths}"
     assert save["with"]["key"].startswith(KEY_PREFIX), "the save key must sit under the prefix the readers restore"
-    assert "run_id" in save["with"]["key"], "a cache entry is immutable: each run needs its own key"
+    assert (
+        "hashFiles(" in save["with"]["key"]
+    ), "a cache entry is immutable: it is keyed by content, never by run (#22924)"
+    assert "run_id" not in save["with"]["key"]
 
 
 def test_the_save_is_scoped_to_the_default_branch_and_fails_closed() -> None:
@@ -77,9 +83,9 @@ def test_the_restore_action_restores_both_files_by_prefix() -> None:
     restore = [s for s in steps if str(s.get("uses", "")).startswith("actions/cache/restore@")]
     assert len(restore) == 1, "the restore action must hold exactly one cache restore"
     with_ = restore[0]["with"]
-    assert sorted(with_["path"].split()) == sorted(FILES)
+    assert sorted(with_["path"].split()) == sorted(ENTRY)
     assert with_["restore-keys"].split() == [KEY_PREFIX], "readers must take the newest entry under the save prefix"
-    assert with_["key"].startswith(KEY_PREFIX) and "run_id" in with_["key"], "an exact key that never matches"
+    assert with_["key"].startswith(KEY_PREFIX) and "run_id" not in with_["key"], "an exact key that never matches"
     assert "fail-on-cache-miss" not in with_, "a cold cache must not fail the run"
 
 
@@ -143,7 +149,7 @@ def test_a_reader_without_a_restore_in_its_job_is_reported() -> None:
 
 def test_the_durations_are_not_tracked() -> None:
     gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
-    for name in FILES:
+    for name in ENTRY:
         assert f"/{name}" in gitignore or name in gitignore, f"{name} is not in .gitignore"
 
 

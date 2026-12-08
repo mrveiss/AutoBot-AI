@@ -137,6 +137,7 @@ jobs:
 
       - uses: ./.github/actions/setup-python-ci
         with:
+          pip-cache: 'false'
           cache-dependency-path: |
             requirements*.txt
             autobot-backend/requirements*.txt
@@ -177,9 +178,12 @@ jobs:
       # torch>=2.11.0 plus transitive vllm 0.19.x (which requires torch==2.10.0), an
       # unsatisfiable resolver state (#7018). Same install as startup-import-smoke,
       # which asks the closest question to this one.
-      - name: Install CI requirements
+      - name: Set up the Python suite environment (cached virtualenv, #22924)
         if: steps.mode.outputs.mode != 'none'
-        uses: ./.github/actions/install-ci-requirements
+        uses: ./.github/actions/setup-python-suite
+        with:
+          system-packages: 'false'
+          slm: 'false'
 
       - name: Install declared dependencies
         if: steps.mode.outputs.mode != 'none'
