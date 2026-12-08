@@ -35,6 +35,7 @@ UNKNOWN_MAX_ATTEMPTS = env_int_clamped("PR_CONFLICT_GATE_MAX_ATTEMPTS", 8, 1, 10
 #: worst case = job setup (checkout, python) + 720 s + 0 in-flight remainder, leaving ~180 s of setup
 #: headroom; the clamp's 780 s ceiling still leaves 120 s. The settling loop forces its final pass
 #: (the one that publishes UNKNOWN as pending) while a whole pass still fits before this deadline.
+#: A sweep that runs out of budget is a warning, not a failure (#22904): unread PRs get no status.
 RUN_BUDGET_SECONDS = env_float_clamped("PR_CONFLICT_GATE_RUN_BUDGET_SECONDS", 720.0, 60.0, 780.0)
 UNKNOWN_BACKOFF_SECONDS = env_float_clamped("PR_CONFLICT_GATE_BACKOFF_SECONDS", 5.0, 0.0, 60.0)
 UNKNOWN_BACKOFF_FACTOR = 2.0

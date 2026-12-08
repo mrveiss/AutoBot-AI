@@ -368,13 +368,17 @@ def test_20573_a_lasting_read_error_is_still_failed_when_the_budget_forces_the_f
 
 
 class _Logged:
-    """Records the gate logger's error lines."""
+    """Records the gate logger's error and warning lines."""
 
     def __init__(self) -> None:
         self.errors: List[str] = []
+        self.warnings: List[str] = []
 
     def error(self, message: str, *args: Any) -> None:
         self.errors.append(message % args)
+
+    def warning(self, message: str, *args: Any) -> None:
+        self.warnings.append(message % args)
 
     def __getattr__(self, _name: str) -> Any:
         return lambda *_a, **_k: None
