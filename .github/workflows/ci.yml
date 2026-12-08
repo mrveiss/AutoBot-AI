@@ -467,7 +467,8 @@ jobs:
   short-check:
     name: short-check
     needs: changes
-    runs-on: ubuntu-latest
+    # #22912: the self-hosted host on a trusted run (the same gate output as the shards); it uses no secret.
+    runs-on: ${{ needs.changes.outputs.heavy_runner == 'true' && fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
     - uses: actions/checkout@v7
@@ -490,6 +491,14 @@ jobs:
           git fetch --no-tags --depth=1 origin "$EVENT_BASE"
           echo "AUTOBOT_RATCHET_BASE_SHA=${EVENT_BASE}" >> "$GITHUB_ENV"
         fi
+    # #22912: the host's toolcache interpreter is shared by every job there, so pip never installs into it: a
+    # per-job venv under $RUNNER_TEMP (wiped by the runner) instead, filled through the host's pip download cache.
+    - name: Per-job venv and the host pip cache (self-hosted)
+      if: runner.environment == 'self-hosted'
+      run: |
+        python -m venv "$RUNNER_TEMP/short-check-venv"
+        echo "$RUNNER_TEMP/short-check-venv/bin" >> "$GITHUB_PATH"
+        bash scripts/ci/host_venv_cache.sh pip-cache
     - name: Install what the guards import
       run: |
         grep -E '^pytest(-asyncio|-xdist)?(==|$)' requirements-ci-test.txt > "$RUNNER_TEMP/short-check.txt"
@@ -510,7 +519,10 @@ jobs:
     name: provision-packages
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.run_python_suite == 'true' && needs.changes.outputs.ready == 'true' && needs.changes.outputs.preflight != 'true' }}
-    runs-on: ubuntu-latest
+    # #22912: on a trusted run it follows the shards onto the self-hosted host (same gate output), where it builds
+    # the host venv cache once before they start. The apt archive steps are pointless there (the host carries the
+    # tools) and are skipped; the setup action itself skips apt and the actions/cache round-trip on that host.
+    runs-on: ${{ needs.changes.outputs.heavy_runner == 'true' && fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
     - uses: actions/checkout@v7
@@ -526,10 +538,12 @@ jobs:
     # `ci-apt-archives-Linux--<run>` and debs from any runner image were restored alike.
     - name: "Runner image for the apt cache key (#19308)"
       id: image
+      if: runner.environment != 'self-hosted'
       shell: bash
       run: echo "image=${ImageOS}-${ImageVersion}" >> "$GITHUB_OUTPUT"
 
     - name: "Restore the apt archive cache (#18102)"
+      if: runner.environment != 'self-hosted'
       uses: actions/cache/restore@v6
       with:
         path: ${{ runner.temp }}/apt-archive-cache
@@ -539,6 +553,7 @@ jobs:
           ci-apt-archives-${{ runner.os }}-
 
     - name: "Seed apt's archive directory from the cache (#18102)"
+      if: runner.environment != 'self-hosted'
       shell: bash
       run: |
         set -euo pipefail
@@ -554,7 +569,7 @@ jobs:
     - uses: ./.github/actions/setup-python-suite
 
     - name: "Stage the apt archive for the cache, complete or partial (#18102)"
-      if: always()
+      if: always() && runner.environment != 'self-hosted'
       shell: bash
       run: |
         set -euo pipefail
@@ -566,13 +581,14 @@ jobs:
         echo "staged $(find "$dst" -maxdepth 1 -name '*.deb' | wc -l) .deb(s), $(du -sb "$dst" | cut -f1) bytes"
 
     - name: "Save the apt archive cache (#18102)"
-      if: always()
+      if: always() && runner.environment != 'self-hosted'
       uses: actions/cache/save@v6
       with:
         path: ${{ runner.temp }}/apt-archive-cache
         key: ci-apt-archives-${{ runner.os }}-${{ steps.image.outputs.image }}-${{ github.run_id }}-${{ github.run_attempt }}
 
     - name: "Collect the downloaded .debs for the shards (#18102)"
+      if: runner.environment != 'self-hosted'
       shell: bash
       run: |
         set -euo pipefail
@@ -587,6 +603,7 @@ jobs:
         echo "collected $(find "$dest" -maxdepth 1 -name '*.deb' | wc -l) .deb(s)"
 
     - uses: actions/upload-artifact@v7.0.2
+      if: runner.environment != 'self-hosted'
       with:
         name: ci-apt-debs
         path: ${{ runner.temp }}/apt-debs
@@ -743,6 +760,8 @@ jobs:
     # `continue-on-error` keeps the suite alive if the artifact is missing: the action
     # falls back to fetching, which is exactly its behaviour for coverage.yml.
     - uses: actions/download-artifact@v8
+      # #22912: the self-hosted host carries the tools; a shard there never waits on or downloads the .debs.
+      if: runner.environment != 'self-hosted'
       continue-on-error: true
       with:
         name: ci-apt-debs

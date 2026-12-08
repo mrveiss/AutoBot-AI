@@ -9,7 +9,8 @@ shard job picks ``[self-hosted, autobot-heavy]`` only when ``changes.outputs.hea
 ``'true'``, and that output is true only for a push to main, a merge group or a dispatch, only
 while the repository variable ``HEAVY_RUNNER`` is ``on`` (the off switch), and never for a
 ``pull_request`` / ``pull_request_target`` event. Several runners share one host, so the Redis
-service must not claim a fixed host port there.
+service must not claim a fixed host port there. ``provision-packages`` and ``short-check`` follow the
+shards through the same output (#22912).
 """
 
 from __future__ import annotations
@@ -37,10 +38,21 @@ def test_shard_runs_on_heavy_runner_only_through_the_gate_output() -> None:
     assert runs_on.rstrip("} ").endswith("|| 'ubuntu-latest'")
 
 
-def test_only_the_python_shard_job_selects_self_hosted() -> None:
+#: #22912: the jobs that may run on the host, each through the same gate output. short-check holds no secret;
+#: provision-packages builds the host venv cache once before the shards start.
+_HEAVY_JOBS = {"python-shard", "provision-packages", "short-check"}
+
+
+def test_only_the_gated_jobs_select_self_hosted() -> None:
     for name, job in _jobs().items():
-        if name != "python-shard":
+        if name not in _HEAVY_JOBS:
             assert "self-hosted" not in str(job.get("runs-on")), f"{name} must not select self-hosted"
+
+
+@pytest.mark.parametrize("name", sorted(_HEAVY_JOBS))
+def test_every_self_hosted_job_selects_it_through_the_same_gate(name: str) -> None:
+    assert _jobs()[name]["runs-on"] == _jobs()["python-shard"]["runs-on"]
+    assert "changes" in _jobs()[name]["needs"]
 
 
 def test_gate_requires_the_off_switch_variable() -> None:

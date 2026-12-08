@@ -1,0 +1,128 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""scripts/ci/host_venv_cache.sh: the self-hosted host's venv cache (#22912).
+
+A miss names a fresh build path; publishing seals it read-only and links it in by a rename; an
+unchanged key is a hit that downloads nothing; a venv changed after sealing is a miss; only the
+newest keys survive eviction. A stand-in ``bin/python`` answers ``-m pip freeze --all`` from a file.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess  # nosec B404  # runs the repo's own bash script
+from pathlib import Path
+
+from repo_tests._paths import repo_root
+
+_SCRIPT = repo_root() / "scripts/ci/host_venv_cache.sh"
+_BASH = shutil.which("bash")
+
+
+def _run(root: Path, *args: str, **env: str) -> tuple:
+    out, envf = root / "out", root / "env"
+    out.write_text("", encoding="utf-8")
+    envf.write_text("", encoding="utf-8")
+    result = subprocess.run(  # nosec B603  # fixed argv: bash and the repo's own script
+        [_BASH, str(_SCRIPT), *args],
+        env={
+            **os.environ,
+            "CI_HOST_CACHE_ROOT": str(root / "cache"),
+            "GITHUB_OUTPUT": str(out),
+            "GITHUB_ENV": str(envf),
+            **env,
+        },
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    outputs = dict(line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines())
+    return result, outputs, envf.read_text(encoding="utf-8")
+
+
+def _build(venv: str, packages: str = "pytest==9.0.0\n") -> None:
+    """What the install step does on a miss: a venv at the named path."""
+    path = Path(venv)
+    (path / "bin").mkdir(parents=True)
+    (path / "freeze.txt").write_text(packages, encoding="utf-8")
+    python = path / "bin" / "python"
+    python.write_text(f'#!{_BASH}\ncat "$(dirname "$0")/../freeze.txt"\n', encoding="utf-8")
+    python.chmod(0o755)
+
+
+def _miss_then_publish(root: Path, key: str, **env: str) -> str:
+    result, out, _ = _run(root, "lookup", "backend", key, **env)
+    assert result.returncode == 0, result.stderr
+    assert out["hit"] == "false"
+    _build(out["venv"])
+    result, _, _ = _run(root, "publish", "backend", key, out["venv"], **env)
+    assert result.returncode == 0, result.stderr
+    return out["venv"]
+
+
+def test_a_miss_names_a_build_path_and_the_host_pip_cache(tmp_path: Path) -> None:
+    result, out, env = _run(tmp_path, "lookup", "backend", "k1")
+    assert out["hit"] == "false"
+    assert Path(out["venv"]).parent == (tmp_path / "cache/venvs/backend").resolve()
+    assert Path(out["venv"]).name.startswith("k1.d-")
+    assert env == f"PIP_CACHE_DIR={(tmp_path / 'cache').resolve() / 'pip'}\n"
+    assert "venv cache: miss (host) key=k1" in result.stdout
+
+
+def test_an_unchanged_key_is_a_hit_that_downloads_nothing(tmp_path: Path) -> None:
+    venv = _miss_then_publish(tmp_path, "k1")
+    result, out, _ = _run(tmp_path, "lookup", "backend", "k1")
+    assert out == {"hit": "true", "venv": venv}
+    assert "venv cache: hit (host) key=k1" in result.stdout and "0 bytes downloaded" in result.stdout
+    assert not os.access(Path(venv) / "bin", os.W_OK), "a published venv is sealed read-only"
+
+
+def test_a_venv_changed_after_sealing_is_a_miss(tmp_path: Path) -> None:
+    venv = Path(_miss_then_publish(tmp_path, "k1"))
+    (venv / "freeze.txt").chmod(0o644)
+    (venv / "freeze.txt").write_text("pytest==9.0.0\nintruder==1.0\n", encoding="utf-8")
+    result, out, _ = _run(tmp_path, "lookup", "backend", "k1")
+    assert out["hit"] == "false" and out["venv"] != str(venv)
+    assert "::warning title=host venv changed after sealing" in result.stderr
+
+
+def test_a_concurrent_publish_keeps_the_first_and_the_loser_keeps_its_own(tmp_path: Path) -> None:
+    _, first, _ = _run(tmp_path, "lookup", "backend", "k1")
+    _, second, _ = _run(tmp_path, "lookup", "backend", "k1")
+    _build(first["venv"])
+    _build(second["venv"])
+    _run(tmp_path, "publish", "backend", "k1", first["venv"])
+    result, _, _ = _run(tmp_path, "publish", "backend", "k1", second["venv"])
+    assert "published by a concurrent job" in result.stdout
+    assert _run(tmp_path, "lookup", "backend", "k1")[1]["venv"] == first["venv"]
+    assert Path(second["venv"]).is_dir(), "the loser's job is still using its own build"
+
+
+def test_eviction_keeps_the_newest_keys(tmp_path: Path) -> None:
+    builds = {}
+    for age, key in enumerate(("k1", "k2", "k3")):
+        builds[key] = _miss_then_publish(tmp_path, key, CI_HOST_CACHE_MIN_AGE_S="0")
+        used = tmp_path / "cache/venvs/backend" / f"{key}.used"
+        os.utime(used, (1_000_000 + age, 1_000_000 + age))
+    builds["k4"] = _miss_then_publish(tmp_path, "k4", CI_HOST_CACHE_MIN_AGE_S="0")
+    assert not Path(builds["k1"]).exists()
+    assert all(Path(builds[k]).is_dir() for k in ("k2", "k3", "k4"))
+
+
+def test_eviction_spares_a_key_used_within_the_minimum_age(tmp_path: Path) -> None:
+    builds = [_miss_then_publish(tmp_path, key) for key in ("k1", "k2", "k3", "k4")]
+    assert all(Path(b).is_dir() for b in builds)
+
+
+def test_a_path_outside_the_cache_is_refused(tmp_path: Path) -> None:
+    result, _, _ = _run(tmp_path, "publish", "backend", "k1", str(tmp_path / "elsewhere"))
+    assert result.returncode == 1
+
+
+def test_a_key_with_a_path_separator_is_refused(tmp_path: Path) -> None:
+    result, _, _ = _run(tmp_path, "lookup", "backend", "../k1")
+    assert result.returncode == 2
