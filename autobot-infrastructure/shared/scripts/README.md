@@ -59,7 +59,7 @@ scripts/
 - `debug_demo.sh` - Debug demonstration
 - `test_desktop_setup.sh` - Test desktop configuration
 - `test_heroicons_comprehensive.sh` - Test heroicons
-- `run-all-tests.sh` - Broken, do not use: intended to run unit, integration, performance and service-auth checks into a timestamped results directory, but it targets repo-root paths that no longer exist; repair or retirement tracked in #22783
+- `run-all-tests.sh` - Runs every component's unit, integration and performance tests (per-component `tests/` dirs) and the service-auth verifier into a timestamped, gitignored `tests/results/` directory; a missing suite directory counts as a failure (#22783). CI remains the gate.
 
 ### Utilities
 - `build-frontend-host.sh` - Build frontend on host
