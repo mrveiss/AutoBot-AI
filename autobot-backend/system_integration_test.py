@@ -31,8 +31,12 @@ def _in_memory_audit_trail():
 # the ~2-3x spread the endpoints legitimately show against each other at the
 # ~0.02s warmed steady state. _PERF_SAMPLES calls per endpoint, taking the
 # median, keeps a single scheduler stall from deciding the outcome.
+# _PERF_NOISE_FLOOR_S is roughly the TestClient + middleware cost of one request:
+# below it a difference between endpoints is noise, not signal, so the peer
+# median used as the denominator never drops under it.
 _PERF_RATIO = 4.0
 _PERF_SAMPLES = 5
+_PERF_NOISE_FLOOR_S = 0.01
 _PERF_ENDPOINTS = [
     "/api/security/status",
     "/api/security/pending-approvals",
@@ -61,7 +65,7 @@ def _relative_offenders(medians):
     offenders = {}
     for name, value in medians.items():
         peers = statistics.median(v for other, v in medians.items() if other != name)
-        if value > _PERF_RATIO * peers:
+        if value > _PERF_RATIO * max(peers, _PERF_NOISE_FLOOR_S):
             offenders[name] = (round(value, 4), round(peers, 4))
     return offenders
 
@@ -346,13 +350,11 @@ class TestSystemPerformance:
 
     def test_relative_check_flags_a_five_fold_regression(self):
         """Negative control (#17771): one endpoint made 5x slower must be flagged."""
-        import time
-
         calls = self._endpoint_calls()
         baseline = _measure_medians(calls)
         slow_endpoint = _PERF_ENDPOINTS[0]
         others = [t for name, t in baseline.items() if name != slow_endpoint]
-        delay = 5 * max(statistics.median(others), 0.01)
+        delay = 5 * max(statistics.median(others), _PERF_NOISE_FLOOR_S)
         fast_call = calls[slow_endpoint]
 
         def regressed_call():
