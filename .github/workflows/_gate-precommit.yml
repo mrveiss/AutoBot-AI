@@ -151,7 +151,14 @@ jobs:
       # environment whose entry no longer matches, and #14181's guard fails the
       # job on a hook that could not EXECUTE — so a partially stale cache cannot
       # become a hook silently not running.
+      # #22924: a self-hosted runner keeps the hook environments on the host's own disk (PRE_COMMIT_HOME), shared
+      # by every job there, so the Actions cache below runs only on GitHub-hosted runners.
+      - name: Host pre-commit cache (self-hosted)
+        if: runner.environment == 'self-hosted'
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/host_venv_cache.sh" pre-commit-cache
+
       - name: Cache pre-commit hook environments
+        if: runner.environment != 'self-hosted'
         uses: actions/cache@v6
         with:
           path: ~/.cache/pre-commit
