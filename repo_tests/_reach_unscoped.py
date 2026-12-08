@@ -79,6 +79,8 @@ UNSCOPED = frozenset(
         # depth -- a new package root can appear anywhere, so no roots= list could name it.
         "dependabot-package-roots",
         "ansible-inventory-shell-sweep",
+        # #22247: every tracked shell script by suffix and shebang, so no prefix describes it.
+        "shell-scripts-under-pipefail",
         # #21343: items are variable names and (variable, variable) pairs parsed from YAML, not paths.
         "inventory-variable-cycle-variables-21343",
         "inventory-variable-cycle-references-21343",
@@ -86,6 +88,8 @@ UNSCOPED = frozenset(
         "blanket-skip-test-module-sweep",
         # #19324: an extension filter (*.py, *.sh, *.yml, .env*, ...) over the whole tree, not a set of prefixes.
         "browser-port-single-home-scan",
+        # #22391: extension globs over four source trees (py, ts, vue), not a set of prefixes.
+        "ssh-default-port-single-home-scan",
         # #19544: every tracked .py in the repository, wherever a second path->ceiling table could be written.
         "ceiling-table-sweep-19544",
         # #19279: requirements files live in every package directory; a glob, not a set of prefixes.

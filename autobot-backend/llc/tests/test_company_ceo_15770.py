@@ -41,12 +41,12 @@ from models.agent_org import AgentOrgNode
 # ---------------------------------------------------------------------------
 
 
-async def _seed_company_without_ceo(session_factory) -> uuid.UUID:  # noqa: ANN001
+async def _seed_company_without_ceo(session_factory) -> uuid.UUID:  # noqa: ANN001, F811
     """A company id with no CEO designation -- i.e. every company today."""
     return uuid.uuid4()
 
 
-async def _seed_owner(session_factory, company_id: uuid.UUID) -> uuid.UUID:  # noqa: ANN001
+async def _seed_owner(session_factory, company_id: uuid.UUID) -> uuid.UUID:  # noqa: ANN001, F811
     user_id = uuid.uuid4()
     async with session_factory() as session:
         session.add(
@@ -61,7 +61,7 @@ async def _seed_owner(session_factory, company_id: uuid.UUID) -> uuid.UUID:  # n
     return user_id
 
 
-async def _seed_member(session_factory, company_id: uuid.UUID) -> uuid.UUID:  # noqa: ANN001
+async def _seed_member(session_factory, company_id: uuid.UUID) -> uuid.UUID:  # noqa: ANN001, F811
     """A plain member of the company."""
     user_id = uuid.uuid4()
     async with session_factory() as session:
@@ -77,7 +77,7 @@ async def _seed_member(session_factory, company_id: uuid.UUID) -> uuid.UUID:  # 
     return user_id
 
 
-async def _seed_agent(session_factory, company_id: uuid.UUID, slug: str) -> uuid.UUID:  # noqa: ANN001
+async def _seed_agent(session_factory, company_id: uuid.UUID, slug: str) -> uuid.UUID:  # noqa: ANN001, F811
     agent_id = uuid.uuid4()
     async with session_factory() as session:
         session.add(AgentOrgNode(id=agent_id, agent_id=slug, name=slug, company_id=company_id))
@@ -91,7 +91,7 @@ async def _seed_agent(session_factory, company_id: uuid.UUID, slug: str) -> uuid
 
 
 @pytest.mark.asyncio
-async def test_a_company_with_no_designation_resolves_to_no_ceo(session_factory):  # noqa: ANN001
+async def test_a_company_with_no_designation_resolves_to_no_ceo(session_factory):  # noqa: ANN001, F811
     """The state every company is in before this change."""
     company_id = await _seed_company_without_ceo(session_factory)
 
@@ -100,7 +100,7 @@ async def test_a_company_with_no_designation_resolves_to_no_ceo(session_factory)
 
 
 @pytest.mark.asyncio
-async def test_provisioning_gives_an_existing_company_an_agent_ceo(session_factory):  # noqa: ANN001
+async def test_provisioning_gives_an_existing_company_an_agent_ceo(session_factory):  # noqa: ANN001, F811
     """AC: existing companies acquire one too.
 
     The company here was never built by the creation path -- it is a bare id
@@ -126,7 +126,7 @@ async def test_provisioning_gives_an_existing_company_an_agent_ceo(session_facto
 
 
 @pytest.mark.asyncio
-async def test_provisioning_twice_does_not_displace_a_chosen_ceo(session_factory):  # noqa: ANN001
+async def test_provisioning_twice_does_not_displace_a_chosen_ceo(session_factory):  # noqa: ANN001, F811
     """Provisioning means "ensure there is one", not "make a new one".
 
     A retry at company creation must not evict a CEO an owner has since chosen.
@@ -146,7 +146,7 @@ async def test_provisioning_twice_does_not_displace_a_chosen_ceo(session_factory
 
 
 @pytest.mark.asyncio
-async def test_the_ceo_can_be_a_person(session_factory):  # noqa: ANN001
+async def test_the_ceo_can_be_a_person(session_factory):  # noqa: ANN001, F811
     """AC: the designation can be changed to a person.
 
     The contrast that matters: code reading `holder_agent_id` directly rather
@@ -176,7 +176,7 @@ async def test_the_ceo_can_be_a_person(session_factory):  # noqa: ANN001
 
 
 @pytest.mark.asyncio
-async def test_a_contact_cannot_hold_the_position(session_factory):  # noqa: ANN001
+async def test_a_contact_cannot_hold_the_position(session_factory):  # noqa: ANN001, F811
     company_id = await _seed_company_without_ceo(session_factory)
     async with session_factory() as session:
         with pytest.raises(ValueError):
@@ -184,7 +184,7 @@ async def test_a_contact_cannot_hold_the_position(session_factory):  # noqa: ANN
 
 
 @pytest.mark.asyncio
-async def test_a_deleted_ceo_agent_reports_absence_rather_than_crashing(session_factory):  # noqa: ANN001
+async def test_a_deleted_ceo_agent_reports_absence_rather_than_crashing(session_factory):  # noqa: ANN001, F811
     """AC: a company with no CEO reports that state explicitly and renders.
 
     A dangling designation must not be reported as a CEO, and must not promote
@@ -212,7 +212,7 @@ async def test_a_deleted_ceo_agent_reports_absence_rather_than_crashing(session_
 
 
 @pytest.mark.asyncio
-async def test_clearing_the_designation_reports_whether_there_was_one(session_factory):  # noqa: ANN001
+async def test_clearing_the_designation_reports_whether_there_was_one(session_factory):  # noqa: ANN001, F811
     company_id = await _seed_company_without_ceo(session_factory)
 
     async with session_factory() as session:
@@ -236,7 +236,7 @@ async def test_clearing_the_designation_reports_whether_there_was_one(session_fa
 
 
 @pytest.mark.asyncio
-async def test_the_chain_reaches_the_ceo_when_no_explicit_line_exists(session_factory):  # noqa: ANN001
+async def test_the_chain_reaches_the_ceo_when_no_explicit_line_exists(session_factory):  # noqa: ANN001, F811
     """The whole point: an absent reporting line resolves through the CEO."""
     company_id = await _seed_company_without_ceo(session_factory)
     owner = await _seed_owner(session_factory, company_id)
@@ -258,7 +258,7 @@ async def test_the_chain_reaches_the_ceo_when_no_explicit_line_exists(session_fa
 
 
 @pytest.mark.asyncio
-async def test_the_chain_still_reports_no_ceo_when_there_is_none(session_factory):  # noqa: ANN001
+async def test_the_chain_still_reports_no_ceo_when_there_is_none(session_factory):  # noqa: ANN001, F811
     """The pre-#15770 behaviour must survive for a company without a CEO."""
     company_id = await _seed_company_without_ceo(session_factory)
     await _seed_owner(session_factory, company_id)
@@ -273,7 +273,7 @@ async def test_the_chain_still_reports_no_ceo_when_there_is_none(session_factory
 
 
 @pytest.mark.asyncio
-async def test_the_chain_reaches_a_human_ceo_too(session_factory):  # noqa: ANN001
+async def test_the_chain_reaches_a_human_ceo_too(session_factory):  # noqa: ANN001, F811
     """A person holding the position must resolve like an agent does."""
     company_id = await _seed_company_without_ceo(session_factory)
     owner = await _seed_owner(session_factory, company_id)
@@ -297,7 +297,7 @@ async def test_the_chain_reaches_a_human_ceo_too(session_factory):  # noqa: ANN0
 
 
 @pytest.mark.asyncio
-async def test_one_ceo_per_company_is_enforced_by_the_schema(session_factory):  # noqa: ANN001
+async def test_one_ceo_per_company_is_enforced_by_the_schema(session_factory):  # noqa: ANN001, F811
     """Not merely by the service: a rule only in code holds until the second writer."""
     company_id = await _seed_company_without_ceo(session_factory)
     async with session_factory() as session:
@@ -311,7 +311,7 @@ async def test_one_ceo_per_company_is_enforced_by_the_schema(session_factory):  
 
 
 @pytest.mark.asyncio
-async def test_creating_a_company_provisions_an_agent_ceo(session_factory):  # noqa: ANN001
+async def test_creating_a_company_provisions_an_agent_ceo(session_factory):  # noqa: ANN001, F811
     """AC: a new company is provisioned with an agent CEO by default.
 
     This is the half a creation-only implementation gets right. It is here so
@@ -394,7 +394,7 @@ def test_the_backfill_slug_matches_the_service():
 
 
 @pytest.mark.asyncio
-async def test_an_agent_from_another_company_cannot_be_made_ceo(session_factory):  # noqa: ANN001
+async def test_an_agent_from_another_company_cannot_be_made_ceo(session_factory):  # noqa: ANN001, F811
     """`set_ceo` took any UUID the caller supplied.
 
     Installing another tenant's agent at the top of this chart would let the
@@ -410,7 +410,7 @@ async def test_an_agent_from_another_company_cannot_be_made_ceo(session_factory)
 
 
 @pytest.mark.asyncio
-async def test_a_person_from_another_company_cannot_be_made_ceo(session_factory):  # noqa: ANN001
+async def test_a_person_from_another_company_cannot_be_made_ceo(session_factory):  # noqa: ANN001, F811
     """The same boundary on the user side, where membership is the test."""
     company_id = await _seed_company_without_ceo(session_factory)
     other_company = await _seed_company_without_ceo(session_factory)
@@ -422,7 +422,7 @@ async def test_a_person_from_another_company_cannot_be_made_ceo(session_factory)
 
 
 @pytest.mark.asyncio
-async def test_resolution_drops_a_holder_that_left_the_company(session_factory):  # noqa: ANN001
+async def test_resolution_drops_a_holder_that_left_the_company(session_factory):  # noqa: ANN001, F811
     """Read-side scope, not just write-side.
 
     A row can predate the write-side check, so resolution must refuse it too --
@@ -448,7 +448,7 @@ async def test_resolution_drops_a_holder_that_left_the_company(session_factory):
 
 
 @pytest.mark.asyncio
-async def test_provisioning_refuses_a_slug_held_by_another_company(session_factory):  # noqa: ANN001
+async def test_provisioning_refuses_a_slug_held_by_another_company(session_factory):  # noqa: ANN001, F811
     """Adoption is company-scoped.
 
     `agent_org_nodes.agent_id` is globally unique (#15812), so this slug can
@@ -478,7 +478,7 @@ def test_the_backfill_join_is_scoped_to_the_company():
 
 
 @pytest.mark.asyncio
-async def test_pointing_the_ceo_at_someone_who_defaults_back_is_refused(session_factory):  # noqa: ANN001
+async def test_pointing_the_ceo_at_someone_who_defaults_back_is_refused(session_factory):  # noqa: ANN001, F811
     """The default chain can now close a loop, which it could not before.
 
     `_would_cycle` walks explicit edges only, and its docstring justifies that
@@ -519,7 +519,7 @@ async def test_pointing_the_ceo_at_someone_who_defaults_back_is_refused(session_
 
 
 @pytest.mark.asyncio
-async def test_an_ordinary_reporting_line_is_still_accepted(session_factory):  # noqa: ANN001
+async def test_an_ordinary_reporting_line_is_still_accepted(session_factory):  # noqa: ANN001, F811
     """The contrast case for the cycle walk, and it is not decoration.
 
     Following the default edge means the walk now reaches the CEO on almost

@@ -64,6 +64,7 @@ from pathlib import Path
 from typing import Iterable, Iterator, List, Tuple
 
 import pytest
+from repo_tests._docstring_restatement import docstring_node_ids
 from repo_tests._paths import repo_root
 
 from autobot_shared.paths import scrubbed_git_env
@@ -183,21 +184,6 @@ def phantom_references(text: str) -> List[str]:
     return list(phantom_path_tokens(text)) + list(phantom_cd_targets(text))
 
 
-def _docstring_ids(tree: ast.AST) -> set:
-    """Object ids of every module/class/function docstring node in *tree*."""
-    holders = (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
-    found = set()
-    for node in ast.walk(tree):
-        if not isinstance(node, holders):
-            continue
-        body = getattr(node, "body", None)
-        first = body[0] if body else None
-        if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant):
-            if isinstance(first.value.value, str):
-                found.add(id(first.value))
-    return found
-
-
 def _joined_bare_names(tree: ast.AST) -> Iterator[ast.Constant]:
     """Bare ``"<retired>"`` literals used as a path component.
 
@@ -224,7 +210,7 @@ def _python_offenders(name: str, text: str) -> List[Offender]:
         tree = parse_cache.parse(text)
     except SyntaxError:  # pragma: no cover - a tracked file that will not parse
         return []
-    skip = _docstring_ids(tree)
+    skip = docstring_node_ids(tree)
     found: List[Offender] = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
