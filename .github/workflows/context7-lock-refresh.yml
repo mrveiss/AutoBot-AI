@@ -18,7 +18,8 @@
 # Every install passes `--ignore-scripts`: no lifecycle script of the package or a dependency runs in this job.
 # It pushes nothing and opens nothing (`contents: read` only): download the artifact and commit it in a pull request.
 #
-# bun is installed from npm at the version pinned in `env` below (no unpinned third-party action).
+# bun is installed from npm by the tool's `scripts/install-bun.sh`, at the version package.json's `packageManager`
+# pins (#22907; no unpinned third-party action).
 #
 # Security: no untrusted event data is interpolated into run: commands.
 
@@ -35,7 +36,6 @@ permissions:
   contents: read
 
 env:
-  BUN_VERSION: '1.3.0'
   TOOL_DIR: autobot-infrastructure/shared/mcp/tools/context7
 
 jobs:
@@ -53,7 +53,7 @@ jobs:
         with:
           node-version-file: .nvmrc
       - name: Install bun
-        run: npm install --global "bun@${BUN_VERSION}"
+        run: sh "${TOOL_DIR}/scripts/install-bun.sh"
       - name: Re-resolve the lock within the declared ranges
         working-directory: ${{ env.TOOL_DIR }}
         run: |
