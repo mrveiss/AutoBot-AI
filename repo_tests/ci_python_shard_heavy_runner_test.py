@@ -199,7 +199,7 @@ def test_redis_service_port_is_ephemeral_on_self_hosted_and_6379_on_hosted() -> 
 
 def test_suite_reads_the_mapped_port_from_the_ssot_env_override() -> None:
     steps = _jobs()["python-shard"]["steps"]
-    (step,) = [s for s in steps if "Redis port" in s.get("name", "")]
+    (step,) = [s for s in steps if s.get("name", "").startswith("Point the suite at")]
     assert step["if"] == "runner.environment == 'self-hosted'"
     assert step["env"]["REDIS_HOST_PORT"] == "${{ job.services.redis.ports['6379'] }}"
     assert 'AUTOBOT_REDIS_PORT=${REDIS_HOST_PORT}" >> "$GITHUB_ENV"' in step["run"]
