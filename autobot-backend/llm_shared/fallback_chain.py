@@ -137,7 +137,7 @@ class FallbackChain:
         Returns:
             Tuple of (next_model, next_provider) or None if chain exhausted.
         """
-        if current_model == self.primary_model:
+        if current_model.lower() == self.primary_model.lower():
             # Primary failed, try first fallback
             if self.fallback_models:
                 next_model = self.fallback_models[0]

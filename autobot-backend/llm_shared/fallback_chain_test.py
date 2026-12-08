@@ -272,3 +272,12 @@ class TestJsonChainsForUnspellableNames:
         assert chain is not None and chain.fallback_models == ["second"]
         logger.warning.assert_called_once()
         assert "gpt-4.1" in logger.warning.call_args.args
+
+    def test_mixed_case_json_primary_still_advances(self, monkeypatch):
+        monkeypatch.setenv("AUTOBOT_FALLBACK_CHAINS", '{"ENV-MODEL": "openai:backup-json"}')
+        manager = FallbackChainManager()
+
+        chain = manager.get_chain("env-model")
+        assert chain is not None and chain.primary_model == "ENV-MODEL"
+        assert chain.get_next_fallback("env-model") == ("backup-json", "openai")
+        assert manager.get_next_fallback("env-model") == ("backup-json", "openai")
