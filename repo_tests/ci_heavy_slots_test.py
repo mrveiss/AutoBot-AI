@@ -1,6 +1,6 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-"""The self-hosted pool's free slots: capacity minus busy jobs, 0 on any API error (#22912)."""
+"""Free pool slots: min(capacity, online runners) minus busy jobs, 0 on any API error (#22912, #22945)."""
 
 from __future__ import annotations
 
@@ -18,8 +18,22 @@ HEAVY = ["self-hosted", "autobot-heavy"]
 
 
 class FakeApi:
-    def __init__(self, runs: dict[str, list[int]], jobs: dict[int, list[dict[str, Any]]], fail: bool = False):
+    def __init__(
+        self,
+        runs: dict[str, list[int]],
+        jobs: dict[int, list[dict[str, Any]]],
+        fail: bool = False,
+        runners: list[dict[str, Any]] | None = None,
+        runners_fail: bool = False,
+    ):
         self.runs, self.jobs, self.fail = runs, jobs, fail
+        self.runners = runners if runners is not None else [_runner("online")] * slots.MATRIX_SIZE
+        self.runners_fail = runners_fail
+
+    def repo_runners(self) -> list[dict[str, Any]]:
+        if self.runners_fail:
+            raise WatchdogApiError("forbidden", 403)
+        return self.runners
 
     def recent_runs(self, per_page: int = 100, run_status: str = "") -> list[dict[str, Any]]:
         if self.fail:
@@ -28,6 +42,10 @@ class FakeApi:
 
     def run_jobs(self, run_id: int) -> list[dict[str, Any]]:
         return self.jobs[run_id]
+
+
+def _runner(status: str, labels: tuple[str, ...] = ("self-hosted", "autobot-heavy")) -> dict[str, Any]:
+    return {"status": status, "labels": [{"name": name} for name in labels]}
 
 
 def _job(status: str, labels: list[str]) -> dict[str, Any]:
@@ -64,3 +82,29 @@ def test_api_error_falls_back_to_zero_slots() -> None:
 @pytest.mark.parametrize(("raw", "expected"), [(None, 2), ("", 2), ("3", 3), ("0", 0), ("x", 2), ("-1", 2)])
 def test_capacity_defaults_to_two(raw: str | None, expected: int) -> None:
     assert slots.parse_capacity(raw) == expected
+
+
+def test_offline_runners_give_zero_slots() -> None:
+    api = FakeApi({}, {}, runners=[_runner("offline"), _runner("offline")])
+    assert slots.compute_slots(api, 2) == 0  # type: ignore[arg-type]
+    assert slots.compute_slots(FakeApi({}, {}, runners=[]), 2) == 0  # type: ignore[arg-type]
+
+
+def test_one_online_runner_caps_the_slots_at_one() -> None:
+    api = FakeApi({}, {}, runners=[_runner("online"), _runner("offline")])
+    assert slots.compute_slots(api, 2) == 1  # type: ignore[arg-type]
+
+
+def test_busy_jobs_are_subtracted_from_the_online_cap() -> None:
+    api = FakeApi({"in_progress": [1]}, {1: [_job("in_progress", HEAVY)]}, runners=[_runner("online")])
+    assert slots.compute_slots(api, 2) == 0  # type: ignore[arg-type]
+
+
+def test_only_pool_labelled_online_runners_count() -> None:
+    other = _runner("online", ("self-hosted", "other"))
+    assert slots.compute_slots(FakeApi({}, {}, runners=[other]), 2) == 0  # type: ignore[arg-type]
+    assert slots.compute_slots(FakeApi({}, {}, runners=[other, _runner("online")]), 2) == 1  # type: ignore[arg-type]
+
+
+def test_a_runner_list_error_gives_zero_slots() -> None:
+    assert slots.compute_slots(FakeApi({}, {}, runners_fail=True), 2) == 0  # type: ignore[arg-type]
