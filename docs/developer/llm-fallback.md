@@ -51,7 +51,7 @@ overridable this way), from the process environment or the project `.env`:
 | `MISTRAL_DEFAULT_MODEL` | Mistral |
 | `VERTEX_AI_DEFAULT_MODEL` | Vertex AI |
 | `OPENROUTER_DEFAULT_MODEL` | OpenRouter (`vendor/model` naming) |
-| `BEDROCK_DEFAULT_MODEL` | Bedrock (a friendly name from `BEDROCK_MODELS`, or a full model ID) |
+| `BEDROCK_DEFAULT_MODEL` | Bedrock (a full model or inference-profile ID, discovered from the account; short aliases are rejected) |
 | `HUGGINGFACE_DEFAULT_MODEL` | HuggingFace |
 
 A blank value is no override. Users can still pick any model per request; these set only the

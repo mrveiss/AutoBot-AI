@@ -130,6 +130,14 @@ _SILENT_GUARDS = (
 #: ``equivalent-to-suite``, correct by design. Verbatim from the suite's ``-rs`` (pytest words an empty
 #: parametrization ``got empty parameter set for (<argnames>)``, so the marker is the parametrize line).
 _BY_DESIGN = (
+    # The python-suite shards skip this file too (no Postgres 16), so suite and lane are equivalent; the only
+    # run that executes it, with none skipped, is the slm-postgres-copy workflow (#22266).
+    _by_design(
+        "repo_tests/slm_postgres_copy_20639_test.py",
+        "needs the Postgres 16 binaries and a non-root user",
+        "needs the Postgres 16 binaries and a non-root user",
+        why="suite and lane both skip it; the only run that executes it is slm-postgres-copy.yml",
+    ),
     _by_design(
         "repo_tests/deployment_script_imports_resolve_test.py",
         "got empty parameter set for (entry, issue)",
@@ -201,7 +209,7 @@ _BY_DESIGN = (
     ),
 )
 
-#: The lane's reviewed skips, grouped by class above. 1 + 5 + 16 entries (22).
+#: The lane's reviewed skips, grouped by class above. 1 + 5 + 17 entries (23).
 SKIP_ALLOWLIST: tuple[AllowedSkip, ...] = (*_COVERED, *_SILENT_GUARDS, *_BY_DESIGN)
 
 
