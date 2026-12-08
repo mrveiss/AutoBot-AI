@@ -23,6 +23,9 @@
   "author": "abdush",
   "license": "MIT",
   "type": "module",
+  "engines": {
+    "node": ">=22.19.0"
+  },
   "bin": {
     "context7-mcp": "dist/index.js"
   },
