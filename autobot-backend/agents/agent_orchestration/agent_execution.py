@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Callable, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from memory.session_binding import stamp_trusted_user
 from security.authority import Authority
 
 from .capability_requirements import refusal, refused_agents
@@ -145,8 +146,8 @@ class AgentExecutor:
     ) -> Dict[str, Any]:
         """Process request using distributed agent system. Issue #620.
 
-        #16957: *authority* is the originator's (an A2A peer's); None is an internal
-        caller. An agent it may not reach is refused before it runs, not fallen back from.
+        #16957: *authority* is the originator's (an A2A peer's); None holds nothing
+        and fails closed. An agent it may not reach is refused before it runs, not fallen back from.
 
         #19591: takes no ``user_id`` -- the distributed path reads the KB with no user (so the
         librarian denies) until a principal for it is defined (#19810).
@@ -297,8 +298,15 @@ class AgentExecutor:
         except Exception as exc:
             logger.debug("Gap development hook failed (non-critical): %s", exc)
 
-    def _register_specialized_handlers(self, handlers: Dict, request: str, context: Dict | None) -> None:
-        """Register specialized agent handlers (Issue #60)."""
+    def _register_specialized_handlers(
+        self, handlers: Dict, request: str, context: Dict | None, user_id: str | None = None
+    ) -> None:
+        """Register specialized agent handlers (Issue #60).
+
+        #22603: the agent sees the verified *user_id* stamped into its context, never a
+        caller-written one, so a context-named session is honoured only for its owner.
+        """
+        trusted_context = stamp_trusted_user(context, user_id)
         agent_type_map = {
             AgentType.DATA_ANALYSIS: "data_analysis",
             AgentType.CODE_GENERATION: "code_generation",
@@ -311,7 +319,7 @@ class AgentExecutor:
         for agent_type, getter_key in agent_type_map.items():
             getter = self._specialized_getters.get(getter_key)
             if getter:
-                handlers[agent_type] = lambda g=getter: g().process_query(request, context)
+                handlers[agent_type] = lambda g=getter: g().process_query(request, trusted_context)
 
     async def _execute_chat_agent(
         self, request: str, context: Dict | None, chat_history: List | None
@@ -355,7 +363,7 @@ class AgentExecutor:
             }
 
             # Issue #60: Add specialized agent handlers
-            self._register_specialized_handlers(agent_handlers, request, context)
+            self._register_specialized_handlers(agent_handlers, request, context, user_id)
 
             handler = agent_handlers.get(agent_type)
             if handler is None:

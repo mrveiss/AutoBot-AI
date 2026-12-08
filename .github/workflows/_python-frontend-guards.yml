@@ -1,0 +1,75 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Python suite for a FRONTEND-ONLY pull request (#22584 phase 2): the reusable body of python-suite's work.
+#
+# ci.yml's `changes` job sets `frontend_only` only when every changed path is under a frontend root, the run is a
+# pull request into main, and `ci:full` is absent (pipeline-scripts/guard_subjects_report.py; anything else, or
+# any failure of that step, leaves it false and the eight python-shard jobs run). This job then runs the
+# `repo_tests` modules that declare the frontend subject or declare none (global guards always run), plus every
+# test root that is neither a backend component nor `repo_tests`. The `python-suite` gate in ci.yml reads this
+# job's result as the verdict for the change. A job in a called workflow must never publish a required context.
+
+name: Python suite, frontend-only change (reusable body)
+
+on:
+  workflow_call:
+    inputs:
+      base_sha:
+        description: The pull request's merge base, which the down-only ratchets compare with (#19283).
+        required: true
+        type: string
+    outputs:
+      ok:
+        description: "'true' only when every step passed"
+        value: ${{ jobs.frontend-guards.outputs.ok }}
+
+permissions:
+  contents: read
+
+jobs:
+  frontend-guards:
+    name: Python guards for a frontend-only change
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      ok: ${{ steps.done.outputs.ok }}
+    env:
+      PYTEST_FAULTHANDLER_TIMEOUT_S: 600
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - name: Ratchet base (#19283)
+        env:
+          EVENT_BASE: ${{ inputs.base_sha }}
+        run: |
+          if [ -n "${EVENT_BASE//0/}" ]; then
+            git fetch --no-tags --depth=1 origin "$EVENT_BASE"
+            echo "AUTOBOT_RATCHET_BASE_SHA=${EVENT_BASE}" >> "$GITHUB_ENV"
+          fi
+
+      - uses: ./.github/actions/setup-python-suite
+
+      - name: Enforce reach-floor staleness on merge trains and on main (#19282, #22110, #22147)
+        # The same rule the python shards enforce in ci.yml, from the same script, so a frontend-only train
+        # head loses no stale-floor failure: it fails on train-*, merge_group and main pushes, warns elsewhere.
+        run: python3 pipeline-scripts/reach_audit_scope.py
+
+      - name: Run the frontend-subject and global guards, and the non-component test roots
+        run: |
+          mapfile -t GUARDS < <(python pipeline-scripts/guard_subjects_report.py --list-modules-for frontend)
+          test "${#GUARDS[@]}" -gt 0
+          python -m pytest "${GUARDS[@]}" \
+            tools scripts pipeline-scripts autobot-infrastructure/shared/scripts/hooks \
+            autobot-infrastructure/shared/scripts/monitoring .claude/skills/claims-audit \
+            autobot-infrastructure/shared/tests libs \
+            -n auto --dist loadscope \
+            -m "not integration and not slow and not distributed and not performance" \
+            --tb=short -o faulthandler_timeout="$PYTEST_FAULTHANDLER_TIMEOUT_S" -q -rs
+
+      # Positive evidence for the `python-suite` gate: reached only when every step above passed.
+      - name: Record that every step passed
+        id: done
+        run: echo "ok=true" >> "$GITHUB_OUTPUT"
