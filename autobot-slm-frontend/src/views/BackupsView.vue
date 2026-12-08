@@ -18,12 +18,10 @@ import { ref, computed, onMounted } from 'vue'
 import { useSlmApi } from '@/composables/useSlmApi'
 import { useFleetStore } from '@/stores/fleet'
 import { formatFleetDateTime } from '@/composables/useTimezone'
-import { useToast } from '@/composables/useToast'
 import { errorText } from '@/utils/errorText'
 import { useI18n } from 'vue-i18n'
 import type { Backup, BackupRequest } from '@/types/slm'
-import { BaseModal, formatBytes } from '@autobot/ui'
-
+import { BaseModal, formatBytes, useToast } from '@autobot/ui'
 const { showToast } = useToast()
 // #13307: confirm/error strings go through i18n like the rest of the view;
 // they were the only hardcoded English left in this file.
@@ -179,7 +177,7 @@ function getNodeHostname(nodeId: string): string {
             <th class="px-6 py-3 text-left text-xs font-medium text-autobot-text-tertiary uppercase">{{ $t('backupsView.actions') }}</th>
           </tr>
         </thead>
-        <tbody class="bg-white divide-y divide-autobot-border">
+        <tbody class="bg-autobot-bg-secondary divide-y divide-autobot-border">
           <tr v-for="backup in backups" :key="backup.backup_id">
             <td class="px-6 py-4 whitespace-nowrap text-sm font-mono text-autobot-text-primary">
               {{ backup.backup_id.slice(0, 8) }}...

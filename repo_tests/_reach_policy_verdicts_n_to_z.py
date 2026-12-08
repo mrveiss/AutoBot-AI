@@ -26,6 +26,11 @@ N_TO_Z: dict[str, tuple[str, str, str]] = {
         "component is seen (#21571); the share of the tree that has those suffixes drifts, so an exact floor "
         "would fail any new file.",
     ),
+    "shell-scripts-under-pipefail": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "pipefail subset of tracked shell scripts; the rest of the class grows at its own rate",
+    ),
     "node-major-literals": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
@@ -239,6 +244,12 @@ N_TO_Z: dict[str, tuple[str, str, str]] = {
     ),
     "response-model-secret-scan": (ABSOLUTE, "SUBSET_DRIFTS", "Backend Python modules, against all tracked Python."),
     "router-auth-coverage": (ABSOLUTE, "NOT_PATHS", "Routers registered in `core_routers.py`, not files."),
+    "schema-packages-manifests": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "The Python manifests dependabot reads, a subset of all tracked files; a new worker's requirements file "
+        "grows it at its own rate, so a share of the whole sinks with nothing wrong.",
+    ),
     "slm-frontend-components": (ABSOLUTE, "SUBSET_DRIFTS", "One frontend's components, against all tracked `.vue`."),
     "slm-node-id-one-home-scan": (
         ABSOLUTE,
