@@ -263,7 +263,7 @@ class TestValidateRequiresServiceAuth:
         from fastapi import HTTPException
 
         mw = _make_mw(payload=GOOD_PAYLOAD, session={"user_data": {}})
-        body = AuthValidateRequest(token="any.token.here")
+        AuthValidateRequest(token="any.token.here")
         _make_request()
 
         # Simulate what check_admin_permission does for an unauthenticated caller:

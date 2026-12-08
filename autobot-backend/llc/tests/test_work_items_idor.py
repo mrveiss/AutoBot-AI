@@ -65,7 +65,7 @@ def _make_idor_app(
     [app.include_router(m.router) for m in (work_items, work_item_relations_routes)]
 
     mock_session = AsyncMock()
-    mock_session.commit = AsyncMock()
+    mock_session.execute.return_value = MagicMock(scalars=lambda: MagicMock(all=list))  # sync result, as AsyncSession
     mock_session.delete = AsyncMock()
 
     async def _fake_session():
