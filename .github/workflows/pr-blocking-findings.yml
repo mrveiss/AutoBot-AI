@@ -111,10 +111,18 @@ jobs:
             ref_pr=$(printf '%s' "$MERGE_GROUP_REF" |
               sed -n 's|.*/pr-\([0-9][0-9]*\)-[0-9a-f]*$|\1|p')
             [ -z "$ref_pr" ] || prs+=("$ref_pr")
-            mapfile -t group_prs < <(retry_gh api --paginate \
+            # The merge group must use the MERGE method: PR numbers are read from "Merge pull request #N" subjects.
+            cmp_err=$(mktemp)
+            if ! group_out=$(retry_gh api --paginate \
               "repos/${REPO}/compare/${MERGE_GROUP_BASE}...${MERGE_GROUP_HEAD}" \
               --jq '.commits[].commit.message | split("\n")[0] | capture("^Merge pull request #(?<n>[0-9]+) ").n' \
-              2>/dev/null || true)
+              2>"$cmp_err"); then
+              echo "::error::compare call for the merge group failed: $(head -c 300 "$cmp_err" | tr '\n' ' ')"
+              echo "::error::refusing to pass batched entrants unchecked (#14054)."
+              exit 1
+            fi
+            rm -f "$cmp_err"
+            mapfile -t group_prs <<< "$group_out"
             prs+=("${group_prs[@]:-}")
             echo "merge_group entrants: ${prs[*]:-<none>}"
           fi
