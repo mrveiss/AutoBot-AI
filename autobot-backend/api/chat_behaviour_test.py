@@ -98,6 +98,7 @@ def _error(response, status: int, category: str, operation: str, reason: str | N
     assert response.status_code == status
     error = response.json()["detail"]["error"]
     assert (error["category"], error["details"]["operation"]) == (category, operation)
+    assert error["code"].startswith("CHAT_")  # error_code_prefix="CHAT" on every handler covered here
     if reason is not None:
         assert error["details"]["reason"] == reason
     assert _LEAK not in response.text
