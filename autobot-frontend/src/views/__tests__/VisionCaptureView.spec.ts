@@ -129,7 +129,20 @@ describe('VisionCaptureView (#20644)', () => {
     expect(wrapper.get('[data-testid="vision-result"]').text()).toContain('first')
   })
 
-  it('a 200 reply with success: false is an error, not a result, and adds nothing to history', async () => {
+  it('a non-2xx error envelope (the client throws) is shown as the error and adds nothing to history', async () => {
+    captureImage.mockResolvedValue(png())
+    processImage.mockRejectedValue(new Error('HTTP 500: server_error'))
+    const wrapper = mountView()
+    await wrapper.get('[data-testid="vision-capture-camera"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="vision-analyze"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="vision-error"]').text()).toBe('HTTP 500: server_error')
+    expect(wrapper.find('[data-testid="vision-result"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="vision-history"]').exists()).toBe(false)
+  })
+
+  it('a processor-reported failure (200, success: false) is an error and adds no history', async () => {
     captureImage.mockResolvedValue(png())
     processImage.mockResolvedValue({ ...reply(''), success: false, result_data: {}, error_message: 'model not loaded' })
     const wrapper = mountView()

@@ -149,35 +149,19 @@ async def process_image(
     """
     start_time = time.time()
 
-    try:
-        require_image_upload(file)
+    require_image_upload(file)
 
-        # Read image data
-        image_data = await file.read()
-        if len(image_data) == 0:
-            raise HTTPException(status_code=400, detail="Empty image file")
+    # Read image data
+    image_data = await file.read()
+    if len(image_data) == 0:
+        raise HTTPException(status_code=400, detail="Empty image file")
 
-        modal_input = _build_image_modal_input(image_data, file, intent, question, _principal_id(current_user))
+    modal_input = _build_image_modal_input(image_data, file, intent, question, _principal_id(current_user))
 
-        # Process with unified processor
-        result = await processor.process(modal_input)
+    # Process with unified processor
+    result = await processor.process(modal_input)
 
-        return _processed_response(result, time.time() - start_time)
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error("Image processing failed: %s", e)
-        processing_time = time.time() - start_time
-        return MultiModalResponse(
-            success=False,
-            result_id=f"error_{int(time.time())}",
-            modality="image",
-            processing_time=processing_time,
-            confidence=0.0,
-            result_data={},
-            error_message="Image processing failed",
-        )
+    return _processed_response(result, time.time() - start_time)
 
 
 @router.post("/process/audio", response_model=MultiModalResponse)
@@ -198,46 +182,30 @@ async def process_audio(
     """
     start_time = time.time()
 
-    try:
-        if not file.content_type or not file.content_type.startswith("audio/"):
-            raise HTTPException(status_code=400, detail="File must be an audio file")
+    if not file.content_type or not file.content_type.startswith("audio/"):
+        raise HTTPException(status_code=400, detail="File must be an audio file")
 
-        audio_data = await read_capped_audio(file)
-        if len(audio_data) == 0:
-            raise HTTPException(status_code=400, detail="Empty audio file")
+    audio_data = await read_capped_audio(file)
+    if len(audio_data) == 0:
+        raise HTTPException(status_code=400, detail="Empty audio file")
 
-        # Create multi-modal input
-        input_id = f"audio_{int(time.time() * 1000)}_{uuid.uuid4().hex[:8]}"
-        metadata = {"filename": file.filename, "content_type": file.content_type}
+    # Create multi-modal input
+    input_id = f"audio_{int(time.time() * 1000)}_{uuid.uuid4().hex[:8]}"
+    metadata = {"filename": file.filename, "content_type": file.content_type}
 
-        modal_input = MultiModalInput(
-            input_id=input_id,
-            modality_type=ModalityType.AUDIO,
-            intent=_get_processing_intent(intent),
-            data=audio_data,
-            metadata=metadata,
-            user_id=_principal_id(current_user),
-        )
+    modal_input = MultiModalInput(
+        input_id=input_id,
+        modality_type=ModalityType.AUDIO,
+        intent=_get_processing_intent(intent),
+        data=audio_data,
+        metadata=metadata,
+        user_id=_principal_id(current_user),
+    )
 
-        # Process with unified processor
-        result = await processor.process(modal_input)
+    # Process with unified processor
+    result = await processor.process(modal_input)
 
-        return _processed_response(result, time.time() - start_time)
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error("Audio processing failed: %s", e)
-        processing_time = time.time() - start_time
-        return MultiModalResponse(
-            success=False,
-            result_id=f"error_{int(time.time())}",
-            modality="audio",
-            processing_time=processing_time,
-            confidence=0.0,
-            result_data={},
-            error_message="Audio processing failed",
-        )
+    return _processed_response(result, time.time() - start_time)
 
 
 @router.post("/process/text", response_model=MultiModalResponse)
@@ -257,36 +225,22 @@ async def process_text(
     """
     start_time = time.time()
 
-    try:
-        # Create multi-modal input
-        input_id = f"text_{int(time.time() * 1000)}_{uuid.uuid4().hex[:8]}"
+    # Create multi-modal input
+    input_id = f"text_{int(time.time() * 1000)}_{uuid.uuid4().hex[:8]}"
 
-        modal_input = MultiModalInput(
-            input_id=input_id,
-            modality_type=ModalityType.TEXT,
-            intent=_get_processing_intent(request.intent),
-            data=request.text,
-            metadata=request.metadata or {},
-            user_id=_principal_id(current_user),
-        )
+    modal_input = MultiModalInput(
+        input_id=input_id,
+        modality_type=ModalityType.TEXT,
+        intent=_get_processing_intent(request.intent),
+        data=request.text,
+        metadata=request.metadata or {},
+        user_id=_principal_id(current_user),
+    )
 
-        # Process with unified processor
-        result = await processor.process(modal_input)
+    # Process with unified processor
+    result = await processor.process(modal_input)
 
-        return _processed_response(result, time.time() - start_time)
-
-    except Exception as e:
-        logger.error("Text processing failed: %s", e)
-        processing_time = time.time() - start_time
-        return MultiModalResponse(
-            success=False,
-            result_id=f"error_{int(time.time())}",
-            modality="text",
-            processing_time=processing_time,
-            confidence=0.0,
-            result_data={},
-            error_message="Text processing failed",
-        )
+    return _processed_response(result, time.time() - start_time)
 
 
 @router.post("/embeddings/generate", response_model=MultimodalEmbeddingData)
@@ -306,43 +260,33 @@ async def generate_embedding(
     """
     start_time = time.time()
 
-    try:
-        # Map device preference
-        device_preference = None
-        if request.preferred_device:
-            device_mapping = {
-                "gpu": HardwareDevice.GPU,
-                "npu": HardwareDevice.NPU,
-                "cpu": HardwareDevice.CPU,
-            }
-            device_preference = device_mapping.get(request.preferred_device.lower())
-
-        # Generate embedding
-        embedding = await accelerated_embedding_generation(
-            content=request.content,
-            modality=request.modality,
-            preferred_device=device_preference,
-        )
-
-        processing_time = time.time() - start_time
-
-        return {
-            "success": True,
-            "embedding": embedding.tolist(),
-            "dimension": len(embedding),
-            "modality": request.modality,
-            "processing_time": processing_time,
-            "device_used": str(device_preference) if device_preference else "auto",
+    # Map device preference
+    device_preference = None
+    if request.preferred_device:
+        device_mapping = {
+            "gpu": HardwareDevice.GPU,
+            "npu": HardwareDevice.NPU,
+            "cpu": HardwareDevice.CPU,
         }
+        device_preference = device_mapping.get(request.preferred_device.lower())
 
-    except Exception as e:
-        logger.error("Embedding generation failed: %s", e)
-        processing_time = time.time() - start_time
-        return {
-            "success": False,
-            "error": "Internal server error",
-            "processing_time": processing_time,
-        }
+    # Generate embedding
+    embedding = await accelerated_embedding_generation(
+        content=request.content,
+        modality=request.modality,
+        preferred_device=device_preference,
+    )
+
+    processing_time = time.time() - start_time
+
+    return {
+        "success": True,
+        "embedding": embedding.tolist(),
+        "dimension": len(embedding),
+        "modality": request.modality,
+        "processing_time": processing_time,
+        "device_used": str(device_preference) if device_preference else "auto",
+    }
 
 
 @router.post("/search/cross-modal", response_model=CrossModalSearchResponse)
@@ -362,60 +306,48 @@ async def cross_modal_search(
     """
     start_time = time.time()
 
-    try:
-        # Get NPU search engine
-        search_engine = await get_npu_search_engine()
+    # Get NPU search engine
+    search_engine = await get_npu_search_engine()
 
-        # Perform cross-modal search
-        results = await search_engine.cross_modal_search(
-            query=request.query,
-            query_modality=request.query_modality,
-            target_modalities=request.target_modalities,
-            limit=request.limit,
-            similarity_threshold=request.similarity_threshold,
-        )
+    # Perform cross-modal search
+    results = await search_engine.cross_modal_search(
+        query=request.query,
+        query_modality=request.query_modality,
+        target_modalities=request.target_modalities,
+        limit=request.limit,
+        similarity_threshold=request.similarity_threshold,
+    )
 
-        # Convert results to serializable format
-        serialized_results = {}
-        total_found = 0
+    # Convert results to serializable format
+    serialized_results = {}
+    total_found = 0
 
-        for modality, modality_results in results.items():
-            serialized_modality_results = []
-            for result in modality_results:
-                serialized_modality_results.append(
-                    {
-                        "content": result.content,
-                        "modality": result.modality,
-                        "metadata": result.metadata,
-                        "score": result.score,
-                        "doc_id": result.doc_id,
-                        "source_modality": result.source_modality,
-                        "fusion_confidence": result.fusion_confidence,
-                    }
-                )
-            serialized_results[modality] = serialized_modality_results
-            total_found += len(serialized_modality_results)
+    for modality, modality_results in results.items():
+        serialized_modality_results = []
+        for result in modality_results:
+            serialized_modality_results.append(
+                {
+                    "content": result.content,
+                    "modality": result.modality,
+                    "metadata": result.metadata,
+                    "score": result.score,
+                    "doc_id": result.doc_id,
+                    "source_modality": result.source_modality,
+                    "fusion_confidence": result.fusion_confidence,
+                }
+            )
+        serialized_results[modality] = serialized_modality_results
+        total_found += len(serialized_modality_results)
 
-        processing_time = time.time() - start_time
+    processing_time = time.time() - start_time
 
-        return CrossModalSearchResponse(
-            query=str(request.query),
-            query_modality=request.query_modality,
-            results=serialized_results,
-            total_found=total_found,
-            processing_time=processing_time,
-        )
-
-    except Exception as e:
-        logger.error("Cross-modal search failed: %s", e)
-        processing_time = time.time() - start_time
-        return CrossModalSearchResponse(
-            query=str(request.query),
-            query_modality=request.query_modality,
-            results={},
-            total_found=0,
-            processing_time=processing_time,
-        )
+    return CrossModalSearchResponse(
+        query=str(request.query),
+        query_modality=request.query_modality,
+        results=serialized_results,
+        total_found=total_found,
+        processing_time=processing_time,
+    )
 
 
 @router.get("/stats", response_model=MultimodalStatsData)
@@ -432,53 +364,40 @@ async def get_multimodal_stats(
 
     Issue #744: Requires authenticated user.
     """
+    # Get unified processor stats
+    processor_stats = processor.get_stats()
+
+    gpu_available, gpu_stats = _get_gpu_stats()
+
+    # Get search engine status
+    search_engine_status = {}
     try:
-        # Get unified processor stats
-        processor_stats = processor.get_stats()
-
-        gpu_available, gpu_stats = _get_gpu_stats()
-
-        # Get search engine status
-        search_engine_status = {}
-        try:
-            search_engine = await get_npu_search_engine()
-            search_engine_status = await search_engine.get_health_status()
-        except Exception as e:
-            logger.exception("Unexpected error: %s", e)
-            search_engine_status = {
-                "error": "Internal server error",
-                "status": "unavailable",
-            }
-
-        # Issue #675: Extract model availability for top-level access
-        model_availability = processor_stats.get("model_availability", {})
-        vision_available, voice_available = _extract_model_availability_flags(model_availability)
-
-        return {
-            "success": True,
-            "timestamp": time.time(),
-            "processor_stats": processor_stats,
-            "gpu_available": gpu_available,
-            "gpu_stats": gpu_stats,
-            "search_engine_status": search_engine_status,
-            # Issue #675: Add top-level model availability flags for easy frontend access
-            "vision_models_available": vision_available,
-            "audio_models_available": voice_available,
-            "model_availability": model_availability,
-            "system_status": "healthy",
-        }
-
+        search_engine = await get_npu_search_engine()
+        search_engine_status = await search_engine.get_health_status()
     except Exception as e:
-        logger.error("Failed to get multimodal stats: %s", e)
-        return {
-            "success": False,
+        logger.exception("Unexpected error: %s", e)
+        search_engine_status = {
             "error": "Internal server error",
-            "timestamp": time.time(),
-            # Issue #675: Include model unavailable status in error response
-            "vision_models_available": False,
-            "audio_models_available": False,
-            "system_status": "error",
+            "status": "unavailable",
         }
+
+    # Issue #675: Extract model availability for top-level access
+    model_availability = processor_stats.get("model_availability", {})
+    vision_available, voice_available = _extract_model_availability_flags(model_availability)
+
+    return {
+        "success": True,
+        "timestamp": time.time(),
+        "processor_stats": processor_stats,
+        "gpu_available": gpu_available,
+        "gpu_stats": gpu_stats,
+        "search_engine_status": search_engine_status,
+        # Issue #675: Add top-level model availability flags for easy frontend access
+        "vision_models_available": vision_available,
+        "audio_models_available": voice_available,
+        "model_availability": model_availability,
+        "system_status": "healthy",
+    }
 
 
 def _get_gpu_stats() -> tuple:
@@ -607,50 +526,38 @@ async def combine_multimodal_inputs(
     """
     start_time = time.time()
 
-    try:
-        # Collect all modal inputs using helper
-        owner = _principal_id(current_user)
-        inputs = await _collect_modal_inputs(text, image_file, audio_file, intent, owner)
+    # Collect all modal inputs using helper
+    owner = _principal_id(current_user)
+    inputs = await _collect_modal_inputs(text, image_file, audio_file, intent, owner)
 
-        if not inputs:
-            raise HTTPException(status_code=400, detail="At least one input modality required")
+    if not inputs:
+        raise HTTPException(status_code=400, detail="At least one input modality required")
 
-        # Process all inputs
-        results = [await processor.process(modal_input) for modal_input in inputs]
+    # Process all inputs
+    results = [await processor.process(modal_input) for modal_input in inputs]
 
-        # Create combined input and process fusion
-        combined_input = _create_combined_input(text, image_file, audio_file, intent, owner)
-        fusion_result = await processor._process_combined(combined_input)
+    # Create combined input and process fusion
+    combined_input = _create_combined_input(text, image_file, audio_file, intent, owner)
+    fusion_result = await processor._process_combined(combined_input)
 
-        processing_time = time.time() - start_time
+    processing_time = time.time() - start_time
 
-        return {
-            "success": fusion_result.success,
-            "fusion_result": fusion_result.result_data,
-            "individual_results": [
-                {
-                    "modality": r.modality_type.value,
-                    "confidence": r.confidence,
-                    "data": r.result_data,
-                    "persistence": (r.metadata or {}).get("persistence"),
-                }
-                for r in results
-            ],
-            "processing_time": processing_time,
-            "fusion_confidence": fusion_result.confidence,
-            "modalities_combined": len(inputs),
-        }
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error("Multi-modal fusion failed: %s", e)
-        processing_time = time.time() - start_time
-        return {
-            "success": False,
-            "error": "Internal server error",
-            "processing_time": processing_time,
-        }
+    return {
+        "success": fusion_result.success,
+        "fusion_result": fusion_result.result_data,
+        "individual_results": [
+            {
+                "modality": r.modality_type.value,
+                "confidence": r.confidence,
+                "data": r.result_data,
+                "persistence": (r.metadata or {}).get("persistence"),
+            }
+            for r in results
+        ],
+        "processing_time": processing_time,
+        "fusion_confidence": fusion_result.confidence,
+        "modalities_combined": len(inputs),
+    }
 
 
 # Performance monitoring endpoints
@@ -668,34 +575,25 @@ async def get_performance_stats(
 
     Issue #744: Requires authenticated user.
     """
-    try:
-        # Get performance metrics from monitor
-        performance_metrics = await processor.performance_monitor.monitor_processing_performance()
+    # Get performance metrics from monitor
+    performance_metrics = await processor.performance_monitor.monitor_processing_performance()
 
-        # Get processor-specific stats
-        processor_stats = processor.get_stats()
+    # Get processor-specific stats
+    processor_stats = processor.get_stats()
 
-        # Combine all performance data
-        return {
-            "success": True,
-            "timestamp": time.time(),
-            "performance_metrics": performance_metrics,
-            "processor_stats": processor_stats,
-            "optimization_status": {
-                "auto_optimization_enabled": True,
-                "mixed_precision_enabled": processor.use_amp,
-                "device": str(processor.device),
-                "batch_sizes": processor.performance_monitor.batch_sizes,
-            },
-        }
-
-    except Exception as e:
-        logger.error("Failed to get performance stats: %s", e)
-        return {
-            "success": False,
-            "error": "Internal server error",
-            "timestamp": time.time(),
-        }
+    # Combine all performance data
+    return {
+        "success": True,
+        "timestamp": time.time(),
+        "performance_metrics": performance_metrics,
+        "processor_stats": processor_stats,
+        "optimization_status": {
+            "auto_optimization_enabled": True,
+            "mixed_precision_enabled": processor.use_amp,
+            "device": str(processor.device),
+            "batch_sizes": processor.performance_monitor.batch_sizes,
+        },
+    }
 
 
 @router.post("/performance/optimize", response_model=MultimodalOptimizeData)
@@ -712,23 +610,14 @@ async def optimize_performance(
 
     Issue #744: Requires authenticated user.
     """
-    try:
-        optimization_result = await processor.performance_monitor.optimize_gpu_memory()
+    optimization_result = await processor.performance_monitor.optimize_gpu_memory()
 
-        return {
-            "success": True,
-            "timestamp": time.time(),
-            "optimization_result": optimization_result,
-            "message": "Performance optimization completed",
-        }
-
-    except Exception as e:
-        logger.error("Performance optimization failed: %s", e)
-        return {
-            "success": False,
-            "error": "Internal server error",
-            "timestamp": time.time(),
-        }
+    return {
+        "success": True,
+        "timestamp": time.time(),
+        "optimization_result": optimization_result,
+        "message": "Performance optimization completed",
+    }
 
 
 @router.get("/performance/summary", response_model=MultimodalPerfSummaryData)
@@ -745,18 +634,9 @@ async def get_performance_summary(
 
     Issue #744: Requires authenticated user.
     """
-    try:
-        summary = processor.performance_monitor.get_performance_summary()
+    summary = processor.performance_monitor.get_performance_summary()
 
-        return {"success": True, "timestamp": time.time(), "summary": summary}
-
-    except Exception as e:
-        logger.error("Failed to get performance summary: %s", e)
-        return {
-            "success": False,
-            "error": "Internal server error",
-            "timestamp": time.time(),
-        }
+    return {"success": True, "timestamp": time.time(), "summary": summary}
 
 
 @router.post("/performance/batch-size", response_model=MultimodalBatchSizeData)
@@ -775,36 +655,27 @@ async def update_batch_size(
 
     Issue #744: Requires authenticated user.
     """
-    try:
-        if modality not in processor.performance_monitor.batch_sizes:
-            return {
-                "success": False,
-                "error": f"Unknown modality: {modality}",
-                "available_modalities": list(processor.performance_monitor.batch_sizes.keys()),
-            }
-
-        if batch_size < 1 or batch_size > 128:
-            return {"success": False, "error": "Batch size must be between 1 and 128"}
-
-        old_size = processor.performance_monitor.batch_sizes[modality]
-        processor.performance_monitor.batch_sizes[modality] = batch_size
-
-        return {
-            "success": True,
-            "timestamp": time.time(),
-            "modality": modality,
-            "old_batch_size": old_size,
-            "new_batch_size": batch_size,
-            "message": f"Updated {modality} batch size from {old_size} to {batch_size}",
-        }
-
-    except Exception as e:
-        logger.error("Failed to update batch size: %s", e)
+    if modality not in processor.performance_monitor.batch_sizes:
         return {
             "success": False,
-            "error": "Internal server error",
-            "timestamp": time.time(),
+            "error": f"Unknown modality: {modality}",
+            "available_modalities": list(processor.performance_monitor.batch_sizes.keys()),
         }
+
+    if batch_size < 1 or batch_size > 128:
+        return {"success": False, "error": "Batch size must be between 1 and 128"}
+
+    old_size = processor.performance_monitor.batch_sizes[modality]
+    processor.performance_monitor.batch_sizes[modality] = batch_size
+
+    return {
+        "success": True,
+        "timestamp": time.time(),
+        "modality": modality,
+        "old_batch_size": old_size,
+        "new_batch_size": batch_size,
+        "message": f"Updated {modality} batch size from {old_size} to {batch_size}",
+    }
 
 
 @register_health_probe("multimodal")

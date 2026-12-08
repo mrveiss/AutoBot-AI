@@ -84,8 +84,9 @@ type Translate = (key: string, values?: Record<string, unknown>) => string
 type AnalysisOutcome = { result: MultiModalResponse } | { failure: string }
 
 /**
- * The reply, or the user-facing reason it is not one. The image route can answer 200 with
- * `success: false`, an empty `result_data` and an `error_message`; that is a failure, not a result.
+ * The reply, or the user-facing reason it is not one. A route failure is a non-2xx error envelope,
+ * which the api client throws as an HttpError (the catch below). The one 200 failure left is the
+ * processor's own `success: false` result with an `error_message`; that is a failure, not a result.
  */
 async function requestAnalysis(request: AnalysisRequest, t: Translate): Promise<AnalysisOutcome> {
   try {
