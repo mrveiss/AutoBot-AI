@@ -18,10 +18,11 @@ import { formatFleetDate } from '@/composables/useTimezone'
 import { ref, onMounted, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useSlmApi } from '@/composables/useSlmApi'
-import { BaseAlert, BaseModal, usePagination, BasePagination, useToast, createLogger } from '@autobot/ui'
+import { BaseModal, usePagination, BasePagination, useToast, createLogger } from '@autobot/ui'
 import type { TLSEndpointResponse, FleetCert } from '@/types/api-responses'
 import { formatCompactRelativeTime } from '@/utils/dateUtils'
-import config from '@/config/ssot-config'
+import TlsSettingsTab from './security/TlsSettingsTab.vue'
+import { useTlsSettings } from './security/useTlsSettings'
 import { useI18n } from 'vue-i18n'
 import type {
   SecurityEventResponse,
@@ -136,28 +137,16 @@ const tabs = [
   { id: 'policies', name: 'Security Policies' },
 ]
 
-// TLS Settings State (Issue #164)
-interface TLSServiceStatus {
-  name: string
-  displayName: string
-  enabled: boolean
-  port: number
-  description: string
-}
-
-const tlsServices = ref<TLSServiceStatus[]>([
-  { name: 'frontend', displayName: 'Frontend (Vue)', enabled: false, port: 443, description: 'Web interface' },
-  { name: 'backend', displayName: 'Backend API', enabled: false, port: 8443, description: 'FastAPI backend' },
-  { name: 'redis', displayName: 'Redis', enabled: false, port: 6380, description: 'Redis data store' },
-])
-const selectedTlsServices = ref<string[]>(['frontend', 'backend', 'redis'])
-const deployCertsFirst = ref(true)
-const tlsEnabling = ref(false)
-const tlsEnableResult = ref<{
-  success: boolean
-  message: string
-  details?: string
-} | null>(null)
+// TLS Settings tab state (Issue #164)
+const {
+  services: tlsServices,
+  selected: selectedTlsServices,
+  deployCertsFirst,
+  enabling: tlsEnabling,
+  result: tlsEnableResult,
+  toggleService: toggleTlsService,
+  enableOnSelected: enableTlsOnSelectedServices,
+} = useTlsSettings()
 
 const severityColors: Record<string, string> = {
   low: 'bg-autobot-primary',
@@ -461,63 +450,6 @@ async function togglePolicyEnforcement(policyId: string, currentlyEnforced: bool
   }
 }
 
-// TLS Settings functions (Issue #164)
-function toggleTlsService(serviceName: string) {
-  const index = selectedTlsServices.value.indexOf(serviceName)
-  if (index === -1) {
-    selectedTlsServices.value.push(serviceName)
-  } else {
-    selectedTlsServices.value.splice(index, 1)
-  }
-}
-
-async function enableTlsOnSelectedServices() {
-  if (selectedTlsServices.value.length === 0) {
-    showToast(t('securityView.pleaseSelectAtLeastOneServiceTo'), 'warning')
-    return
-  }
-
-  if (!confirm(t('securityView.confirmEnableTls', { services: selectedTlsServices.value.join(', ') }))) {
-    return
-  }
-
-  tlsEnabling.value = true
-  tlsEnableResult.value = null
-
-  try {
-    const result = await slmApi.enableTlsOnServices(
-      selectedTlsServices.value,
-      deployCertsFirst.value
-    )
-
-    tlsEnableResult.value = {
-      success: result.success,
-      message: result.message,
-      details: result.results.enable_tls?.stdout || ''
-    }
-
-    if (result.success) {
-      // Update local state to reflect enabled services
-      selectedTlsServices.value.forEach(serviceName => {
-        const service = tlsServices.value.find(s => s.name === serviceName)
-        if (service) {
-          service.enabled = true
-        }
-      })
-    }
-
-    logger.info('TLS enablement result:', result)
-  } catch (err) {
-    logger.error('Failed to enable TLS:', err)
-    tlsEnableResult.value = {
-      success: false,
-      message: err instanceof Error ? err.message : t('securityView.failedToEnableTls')
-    }
-  } finally {
-    tlsEnabling.value = false
-  }
-}
-
 // Watch tab changes
 function onTabChange(tabId: string) {
   navigateToTab(tabId)
@@ -672,144 +604,17 @@ const scoreColor = computed(() => {
     </div>
 
     <!-- TLS Settings (Issue #164) -->
-    <div v-else-if="activeTab === 'tls-settings'" role="tabpanel" :aria-label="$t('securityView.tLSSettings')">
-      <!-- Header -->
-      <div class="mb-6">
-        <h2 class="text-lg font-semibold text-autobot-text-primary">{{ $t('securityView.tLSHTTPSConfiguration') }}</h2>
-        <p class="text-sm text-autobot-text-tertiary mt-1">{{ $t('securityView.enableTLSEncryptionForAutoBotServices') }}</p>
-      </div>
-
-      <!-- Result Alert -->
-      <div
-        v-if="tlsEnableResult"
-        :class="['mb-6 p-4 rounded-lg border', tlsEnableResult.success ? 'bg-autobot-success-bg border-autobot-success-light' : 'bg-autobot-error-bg border-autobot-error-light']"
-        :role="tlsEnableResult.success ? 'status' : 'alert'"
-      >
-        <div class="flex items-start gap-3">
-          <svg v-if="tlsEnableResult.success" class="w-5 h-5 text-autobot-success mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-          </svg>
-          <svg v-else class="w-5 h-5 text-autobot-error mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-          </svg>
-          <div>
-            <p :class="tlsEnableResult.success ? 'text-autobot-success-hover' : 'text-autobot-error-hover'">
-              {{ tlsEnableResult.message }}
-            </p>
-            <details v-if="tlsEnableResult.details" class="mt-2">
-              <summary class="text-sm text-autobot-text-secondary cursor-pointer">{{ $t('securityView.showDetails') }}</summary>
-              <pre class="mt-2 text-xs bg-white p-3 rounded-sm border overflow-x-auto max-h-48">{{ tlsEnableResult.details }}</pre>
-            </details>
-          </div>
-          <button @click="tlsEnableResult = null" class="ml-auto text-autobot-text-tertiary hover:text-autobot-text-secondary" :aria-label="$t('securityView.dismissTLSResult')">
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </button>
-        </div>
-      </div>
-
-      <!-- Services Selection -->
-      <div class="card mb-6">
-        <div class="px-6 py-4 border-b border-autobot-border">
-          <h3 class="text-base font-semibold">{{ $t('securityView.selectServicesToEnableTLS') }}</h3>
-        </div>
-        <div class="p-6">
-          <div class="space-y-4" role="group" :aria-label="$t('securityView.tLSServiceSelection')">
-            <div
-              v-for="service in tlsServices"
-              :key="service.name"
-              class="flex items-center justify-between p-4 rounded-lg border hover:bg-autobot-bg-hover cursor-pointer"
-              :class="selectedTlsServices.includes(service.name) ? 'border-autobot-primary-light bg-autobot-primary-bg' : 'border-autobot-border'"
-              @click="toggleTlsService(service.name)"
-            >
-              <div class="flex items-center gap-4">
-                <input
-                  type="checkbox"
-                  :checked="selectedTlsServices.includes(service.name)"
-                  class="h-5 w-5 text-autobot-primary rounded-sm border-autobot-border-strong focus:ring-autobot-primary"
-                  :aria-label="$t('securityView.enableTlsForService', { name: service.displayName })"
-                  @click.stop
-                  @change="toggleTlsService(service.name)"
-                />
-                <div>
-                  <div class="flex items-center gap-2">
-                    <span class="font-medium text-autobot-text-primary">{{ service.displayName }}</span>
-                    <span
-                      :class="[
-                        'px-2 py-0.5 rounded-full text-xs',
-                        service.enabled ? 'bg-autobot-success-bg text-autobot-success-hover' : 'bg-autobot-bg-tertiary text-autobot-text-secondary'
-                      ]"
-                    >
-                      {{ service.enabled ? $t('securityView.tLSEnabled') : $t('securityView.hTTP') }}
-                    </span>
-                  </div>
-                  <p class="text-sm text-autobot-text-tertiary mt-0.5">{{ service.description }}</p>
-                </div>
-              </div>
-              <div class="text-right">
-                <div class="text-sm font-mono text-autobot-text-secondary">{{ $t('securityView.portValue0', { value0: service.port }) }}</div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Options -->
-      <div class="card mb-6">
-        <div class="px-6 py-4 border-b border-autobot-border">
-          <h3 class="text-base font-semibold">{{ $t('securityView.options') }}</h3>
-        </div>
-        <div class="p-6">
-          <label class="flex items-center gap-3 cursor-pointer">
-            <input
-              v-model="deployCertsFirst"
-              type="checkbox"
-              class="h-5 w-5 text-autobot-primary rounded-sm border-autobot-border-strong focus:ring-autobot-primary"
-            />
-            <div>
-              <span class="font-medium text-autobot-text-primary">{{ $t('securityView.deployCertificatesFirst') }}</span>
-              <p class="text-sm text-autobot-text-tertiary">{{ $t('securityView.distributeTLSCertificatesToNodesBefore') }}</p>
-            </div>
-          </label>
-        </div>
-      </div>
-
-      <!-- Action Button -->
-      <div class="flex justify-end">
-        <button
-          @click="enableTlsOnSelectedServices"
-          :disabled="tlsEnabling || selectedTlsServices.length === 0"
-          :class="[
-            'px-6 py-3 rounded-lg font-medium text-autobot-text-on-primary transition-colors flex items-center gap-2',
-            tlsEnabling || selectedTlsServices.length === 0
-              ? 'bg-autobot-dot-idle cursor-not-allowed'
-              : 'bg-autobot-primary hover:bg-autobot-primary-hover'
-          ]"
-        >
-          <svg v-if="tlsEnabling" class="animate-spin h-5 w-5" fill="none" viewBox="0 0 24 24" aria-hidden="true">
-            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-          </svg>
-          <svg v-else class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-          </svg>
-          {{ tlsEnabling ? $t('securityView.enablingTLS') : `Enable TLS on ${selectedTlsServices.length} Service${selectedTlsServices.length !== 1 ? 's' : ''}` }}
-        </button>
-      </div>
-
-      <!-- Help Section -->
-      <BaseAlert variant="info" class="mt-8" :title="$t('securityView.whatHappensWhenYouEnableTLS')">
-        <ul class="list-disc list-inside space-y-1">
-          <li>{{ $t('securityView.tLSCertificatesAreDeployedToThe') }}</li>
-          <li>{{ $t('securityView.serviceConfigurationsAreUpdatedToUse') }}</li>
-          <li>{{ $t('securityView.servicesAreRestartedToApplyThe') }}</li>
-          <li>{{ $t('securityView.frontendAccessibleAt', { port: config.port.tlsFrontend }) }}</li>
-          <li>{{ $t('securityView.backendAccessibleAt', { port: config.port.tlsBackend }) }}</li>
-          <li>{{ $t('securityView.redisWillAcceptTLSConnectionsOn', { value0: config.port.tlsRedis }) }}</li>
-        </ul>
-      </BaseAlert>
-    </div>
+    <TlsSettingsTab
+      v-else-if="activeTab === 'tls-settings'"
+      v-model:deploy-certs-first="deployCertsFirst"
+      :services="tlsServices"
+      :selected="selectedTlsServices"
+      :enabling="tlsEnabling"
+      :result="tlsEnableResult"
+      @toggle="toggleTlsService"
+      @enable="enableTlsOnSelectedServices"
+      @dismiss="tlsEnableResult = null"
+    />
 
     <!-- TLS Certificates (Issue #725) -->
     <div v-else-if="activeTab === 'certificates'" role="tabpanel" :aria-label="$t('securityView.tLSCertificates')">
@@ -838,7 +643,7 @@ const scoreColor = computed(() => {
               <th scope="col" class="px-4 py-2 text-left font-medium text-autobot-text-tertiary">{{ $t('securityView.status') }}</th>
             </tr>
           </thead>
-          <tbody class="bg-white divide-y divide-autobot-border-subtle">
+          <tbody class="bg-autobot-bg-secondary divide-y divide-autobot-border-subtle">
             <tr v-for="cert in fleetCerts" :key="cert.cert_id">
               <td class="px-4 py-2 font-mono text-xs">{{ cert.node_id }}</td>
               <td class="px-4 py-2 text-autobot-text-secondary truncate max-w-xs">{{ cert.subject || '—' }}</td>
@@ -917,7 +722,7 @@ const scoreColor = computed(() => {
               <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-autobot-text-tertiary uppercase">{{ $t('securityView.actions') }}</th>
             </tr>
           </thead>
-          <tbody class="bg-white divide-y divide-autobot-border">
+          <tbody class="bg-autobot-bg-secondary divide-y divide-autobot-border">
             <tr v-for="endpoint in tlsEndpoints" :key="endpoint.credential_id">
               <td class="px-6 py-4 whitespace-nowrap">
                 <div class="text-sm font-medium text-autobot-text-primary">{{ endpoint.hostname }}</div>
@@ -1028,7 +833,7 @@ const scoreColor = computed(() => {
               <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-autobot-text-tertiary uppercase">{{ $t('securityView.status') }}</th>
             </tr>
           </thead>
-          <tbody class="bg-white divide-y divide-autobot-border">
+          <tbody class="bg-autobot-bg-secondary divide-y divide-autobot-border">
             <tr v-for="log in auditLogs" :key="log.log_id">
               <td class="px-6 py-4 whitespace-nowrap text-sm text-autobot-text-tertiary">
                 {{ formatCompactRelativeTime(log.timestamp) }}

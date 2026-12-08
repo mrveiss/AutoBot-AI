@@ -1,82 +1,77 @@
 <template>
-  <div v-if="show" class="settings-modal-overlay" @click="$emit('close')">
-    <div class="settings-modal" @click.stop>
-      <div class="settings-header">
-        <h3>{{ $t('chat.settings.title') }}</h3>
-        <button @click="$emit('close')" class="close-btn" :aria-label="$t('common.close')">
-          <Icon name="times" />
-        </button>
-      </div>
+  <BaseModal
+    :model-value="show"
+    :title="$t('chat.settings.title')"
+    :close-label="$t('common.close')"
+    size="sm"
+    @close="$emit('close')"
+  >
+    <!-- Context Overflow Protection Setting -->
+    <div class="setting-group">
+      <label class="setting-label" for="context-overflow-select">
+        {{ $t('chat.settings.contextOverflowLabel') }}
+      </label>
+      <p class="setting-description">
+        {{ $t('chat.settings.contextOverflowDescription') }}
+      </p>
+      <select
+        id="context-overflow-select"
+        v-model="localMode"
+        @change="updateMode"
+        class="setting-select"
+      >
+        <option value="auto">{{ $t('chat.settings.contextOverflowAuto') }}</option>
+        <option value="warn">{{ $t('chat.settings.contextOverflowWarn') }}</option>
+        <option value="disabled">{{ $t('chat.settings.contextOverflowDisabled') }}</option>
+      </select>
+    </div>
 
-      <div class="settings-body">
-        <!-- Context Overflow Protection Setting -->
-        <div class="setting-group">
-          <label class="setting-label" for="context-overflow-select">
-            {{ $t('chat.settings.contextOverflowLabel') }}
-          </label>
-          <p class="setting-description">
-            {{ $t('chat.settings.contextOverflowDescription') }}
-          </p>
-          <select
-            id="context-overflow-select"
-            v-model="localMode"
-            @change="updateMode"
-            class="setting-select"
-          >
-            <option value="auto">{{ $t('chat.settings.contextOverflowAuto') }}</option>
-            <option value="warn">{{ $t('chat.settings.contextOverflowWarn') }}</option>
-            <option value="disabled">{{ $t('chat.settings.contextOverflowDisabled') }}</option>
-          </select>
-        </div>
+    <!-- Reasoning Effort Setting (#9460/#9471) -->
+    <div class="setting-group">
+      <label class="setting-label" for="reasoning-effort-select">
+        {{ $t('chat.settings.reasoningEffortLabel') }}
+      </label>
+      <p class="setting-description">
+        {{ $t('chat.settings.reasoningEffortDescription') }}
+      </p>
+      <select
+        id="reasoning-effort-select"
+        v-model="localEffort"
+        @change="updateEffort"
+        class="setting-select"
+      >
+        <option value="auto">{{ $t('chat.settings.reasoningEffortAuto') }}</option>
+        <option value="low">{{ $t('chat.settings.reasoningEffortLow') }}</option>
+        <option value="medium">{{ $t('chat.settings.reasoningEffortMedium') }}</option>
+        <option value="high">{{ $t('chat.settings.reasoningEffortHigh') }}</option>
+      </select>
+    </div>
 
-        <!-- Reasoning Effort Setting (#9460/#9471) -->
-        <div class="setting-group">
-          <label class="setting-label" for="reasoning-effort-select">
-            {{ $t('chat.settings.reasoningEffortLabel') }}
-          </label>
-          <p class="setting-description">
-            {{ $t('chat.settings.reasoningEffortDescription') }}
-          </p>
-          <select
-            id="reasoning-effort-select"
-            v-model="localEffort"
-            @change="updateEffort"
-            class="setting-select"
-          >
-            <option value="auto">{{ $t('chat.settings.reasoningEffortAuto') }}</option>
-            <option value="low">{{ $t('chat.settings.reasoningEffortLow') }}</option>
-            <option value="medium">{{ $t('chat.settings.reasoningEffortMedium') }}</option>
-            <option value="high">{{ $t('chat.settings.reasoningEffortHigh') }}</option>
-          </select>
-        </div>
-
-        <!-- TASK 10: Message Display toggles (moved here from the chat sidebar) -->
-        <div class="setting-group">
-          <label class="setting-label">{{ $t('chat.sidebar.messageDisplay') }}</label>
-          <div class="display-toggles">
-            <label
-              v-for="setting in displaySettingsConfig"
-              :key="setting.key"
-              class="display-toggle"
-            >
-              <input
-                type="checkbox"
-                :checked="getSetting(setting.key)"
-                @change="setSetting(setting.key, ($event.target as HTMLInputElement).checked)"
-              />
-              <span>{{ setting.label }}</span>
-            </label>
-          </div>
-        </div>
+    <!-- TASK 10: Message Display toggles (moved here from the chat sidebar) -->
+    <div class="setting-group">
+      <label class="setting-label">{{ $t('chat.sidebar.messageDisplay') }}</label>
+      <div class="display-toggles">
+        <label
+          v-for="setting in displaySettingsConfig"
+          :key="setting.key"
+          class="display-toggle"
+        >
+          <input
+            type="checkbox"
+            :checked="getSetting(setting.key)"
+            @change="setSetting(setting.key, ($event.target as HTMLInputElement).checked)"
+          />
+          <span>{{ setting.label }}</span>
+        </label>
       </div>
     </div>
-  </div>
+  </BaseModal>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import Icon from '@/components/ui/Icon.vue'
+import { BaseModal } from '@autobot/ui'
 import { usePreferences } from '@/composables/usePreferences'
 import { useDisplaySettings, type DisplaySettings } from '@/composables/useDisplaySettings'
 
@@ -128,69 +123,6 @@ function updateEffort() {
 </script>
 
 <style scoped>
-.settings-modal-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0, 0, 0, 0.5);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: var(--z-modal);
-}
-
-.settings-modal {
-  background: var(--bg-primary);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-xl);
-  width: 90%;
-  max-width: 500px;
-  max-height: 80vh;
-  /* #10750 C2: keep header fixed; scroll only the body (below) */
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.settings-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 1rem 1.5rem;
-  border-bottom: 1px solid var(--border-color);
-}
-
-.settings-header h3 {
-  font-size: var(--text-lg);
-  font-weight: 600;
-  color: var(--text-primary);
-  margin: 0;
-}
-
-.close-btn {
-  background: none;
-  border: none;
-  color: var(--text-secondary);
-  cursor: pointer;
-  padding: 0.5rem;
-  border-radius: var(--radius-md);
-  transition: all 0.2s;
-}
-
-.close-btn:hover {
-  background: var(--bg-tertiary);
-  color: var(--text-primary);
-}
-
-.settings-body {
-  padding: 1.5rem;
-  /* #10750 C2: this is the single scroll region */
-  overflow-y: auto;
-  min-height: 0;
-}
-
 .setting-group {
   margin-bottom: 1.5rem;
 }
