@@ -1,14 +1,19 @@
 #!/bin/bash
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-# Comprehensive local test suite: every component's unit, integration and performance tests, then the
-# service-auth verifier, each into a timestamped results directory.
+# Local test run over the components' tests/ suites listed below (unit, integration, performance, then
+# the SLM backend and NPU worker suites), then the service-auth verifier, each into a timestamped
+# results directory.
 # Usage: bash autobot-infrastructure/shared/scripts/run-all-tests.sh
 #
 # #22783: the suites live per component (there is no repo-root tests/ tree any more), so the phases
 # name each component's test directory. A directory that does not exist is reported and counted as a
-# failure, so a moved suite can never be skipped silently. CI's test runner remains the gate; this is
-# the one-command local equivalent.
+# failure, so a moved suite can never be skipped silently. Colocated *_test.py files outside these
+# tests/ directories are not run here; CI's test runner covers them and remains the gate.
+#
+# Each pytest run picks up the nearest pytest.ini above its directory: the autobot-infrastructure/shared
+# suites use autobot-infrastructure/shared/tests/pytest.ini, every other suite the repo root's. PYTHONPATH
+# below mirrors the root pytest.ini `pythonpath` so the verifier and the shared suites import alike.
 
 set -u
 
@@ -18,15 +23,15 @@ set -u
 # shellcheck source=scripts/lib/project_root.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../../scripts/lib/project_root.sh"
 cd "${PROJECT_ROOT}" || exit 1
+ROOT_PYTHONPATH="${PROJECT_ROOT}:${PROJECT_ROOT}/autobot-backend:${PROJECT_ROOT}/autobot_shared"
+ROOT_PYTHONPATH="${ROOT_PYTHONPATH}:${PROJECT_ROOT}/pipeline-scripts:${PROJECT_ROOT}/libs/autobot-sdk-python"
+export PYTHONPATH="${ROOT_PYTHONPATH}${PYTHONPATH:+:${PYTHONPATH}}"
 
 # The suites, phase by phase: "<component> <test dir relative to the component>".
 UNIT_SUITES=("autobot-backend tests/unit" "autobot-infrastructure/shared tests/unit")
-INTEGRATION_SUITES=(
-    "autobot-backend tests/integration"
-    "autobot-infrastructure/shared tests/integration"
-    "autobot-npu-worker tests/integration"
-)
+INTEGRATION_SUITES=("autobot-backend tests/integration" "autobot-infrastructure/shared tests/integration")
 PERFORMANCE_SUITES=("autobot-infrastructure/shared tests/performance")
+COMPONENT_SUITES=("autobot-slm-backend tests" "autobot-npu-worker tests")
 SERVICE_AUTH_VERIFIER="autobot-infrastructure/shared/scripts/verify-service-auth.py"
 
 TIMESTAMP=$(date +%Y%m%d_%H%M%S)
@@ -80,8 +85,10 @@ banner "Phase 2: Integration Tests"
 run_phase integration "${INTEGRATION_SUITES[@]}"
 banner "Phase 3: Performance Tests"
 run_phase performance "${PERFORMANCE_SUITES[@]}"
+banner "Phase 4: SLM Backend and NPU Worker"
+run_phase component "${COMPONENT_SUITES[@]}"
 
-banner "Phase 4: Service Auth Verification"
+banner "Phase 5: Service Auth Verification"
 python3 "$SERVICE_AUTH_VERIFIER" > "$RESULT_DIR/service_auth_verification.txt" 2>&1 || FAILED=$((FAILED + 1))
 cat "$RESULT_DIR/service_auth_verification.txt"
 echo ""
