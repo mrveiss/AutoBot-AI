@@ -254,7 +254,6 @@ def _discover_compose_chromadb_port_sites(root: Path) -> list[tuple[str, str, ob
 CHROMA_LAUNCH_SITES = declare(
     "chromadb-bind-launch-sites",
     discover=_discover_chroma_launch_sites,
-    floor=4,
     growth=2,
     what="files invoking `chroma run ... --host` -- ChromaDB bind launch sites (#15317)",
 )
@@ -265,7 +264,6 @@ CHROMA_LAUNCH_SITES = declare(
 BIND_HOST_OVERRIDE_CANDIDATES = declare(
     "chromadb-bind-host-override-candidates",
     discover=_discover_override_candidate_files,
-    floor=30,
     growth=15,
     what="group_vars/host_vars/role-defaults files scanned for a chromadb_bind_host override (#15317)",
 )

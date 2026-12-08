@@ -39,7 +39,6 @@ def _discover(root: Path) -> list[str]:
 REACH = declare(
     "no-unterminated-construct-21571",
     discover=_discover,
-    floor=1834,  # measured on this tree; a new guard pins until it lands on the base (#19676)
     growth=200,
     what="tracked non-test files whose suffix has block comments",
 )
