@@ -207,7 +207,9 @@ class AuthService:
     async def create_user(self, db: AsyncSession, user_data: SlmAdminUserCreate) -> SlmAdminUserResponse:
         """Create a new user."""
         # Case-insensitive, like the shared service: a legacy mixed-case row must still block (#18715).
-        result = await db.execute(select(User).where(func.lower(User.username) == user_data.username))
+        # limit(1): two legacy variants (``mixed`` and ``Mixed``) must still yield 400, not MultipleResultsFound.
+        stmt = select(User).where(func.lower(User.username) == user_data.username).limit(1)
+        result = await db.execute(stmt)
         if result.scalar_one_or_none():
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,

@@ -30,8 +30,6 @@ _ROOT = _BACKEND.parent
 sys.path.insert(0, str(_BACKEND))
 sys.path.insert(0, str(_ROOT))
 
-from testkit.fake_async_session import FakeAsyncSession, FakeResult  # noqa: E402
-
 # ---------------------------------------------------------------------------
 # Pre-populate sys.modules stubs BEFORE loading the real service modules via
 # spec_from_file_location so their top-level imports resolve cleanly.
@@ -58,6 +56,8 @@ from testkit.fake_async_session import FakeAsyncSession, FakeResult  # noqa: E40
 # call that would raise TypeError instead of the intended 401.
 import fastapi  # noqa: E402,F401
 import fastapi.security  # noqa: E402,F401
+
+from testkit.fake_async_session import FakeAsyncSession, FakeResult  # noqa: E402
 
 _PRE_BOOTSTRAP_MODULES = dict(sys.modules)
 _PRE_BOOTSTRAP_SERVICES_HAD_DENYLIST = "services" in sys.modules and hasattr(sys.modules["services"], "token_denylist")
@@ -330,14 +330,18 @@ class _FakeSelect:
         self.predicate = predicate
         return self
 
+    def limit(self, count):
+        self.row_limit = count
+        return self
+
 
 def _answer_from(usernames):
     """Answer ``execute`` as the DB would: only a case-folded predicate matches ``Mixed`` for ``mixed``."""
 
     def answer(stmt):
         kind, wanted = stmt.predicate if isinstance(stmt.predicate, tuple) else ("exact", None)
-        hit = kind == "lower_eq" and any(u.lower() == wanted for u in usernames)
-        return FakeResult([object()] if hit else [])
+        hits = [object() for u in usernames if kind == "lower_eq" and u.lower() == wanted]
+        return FakeResult(hits[: getattr(stmt, "row_limit", None)])
 
     return answer
 
@@ -366,6 +370,14 @@ class TestCreateUserDuplicateIgnoresCase:
             await self._create(["Mixed"], "mixed")
         assert exc.value.status_code == 400
         assert exc.value.detail == "Username already exists"
+
+    @pytest.mark.asyncio
+    async def test_two_stored_case_variants_still_return_400(self):
+        from fastapi import HTTPException
+
+        with pytest.raises(HTTPException) as exc:
+            await self._create(["mixed", "Mixed"], "mixed")
+        assert exc.value.status_code == 400
 
     @pytest.mark.asyncio
     async def test_distinct_name_is_created(self):
