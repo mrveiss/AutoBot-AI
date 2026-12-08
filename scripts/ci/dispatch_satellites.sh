@@ -14,6 +14,14 @@
 # error, so the class is read off its message. A dispatch is not idempotent (a timeout can follow an accepted
 # dispatch), so before each repeat the run listing is read again and a satellite that now has a run is not resent.
 #
+# GitHub dispatches a workflow only from the default branch, so a satellite this pull request adds answers
+# "HTTP 404: workflow ... not found on the default branch" until it is merged (#22885). Each satellite that would be
+# dispatched is therefore looked up first (one more REST call per satellite per run): a 404 skips it with a notice
+# and does not fail the fan-out (it first runs on main's push after the merge) ONLY when the satellite's file
+# .github/workflows/<key>.yml is absent at BASE_SHA (checked through the contents API, only in the 404 case, #22888);
+# a 404 for a file that exists at the base (renamed or deleted on the default branch) fails closed, as does a lookup or
+# base check that fails any other way (after the retry above): counted like a failed dispatch.
+#
 # Env: GH_TOKEN, GITHUB_REPOSITORY, GITHUB_REF_NAME, SATELLITES (json array), PR_NUMBER, HEAD_SHA, BASE_SHA,
 #      BASE_REF, HEAD_REF. GITHUB_STEP_SUMMARY is optional.
 set -euo pipefail
@@ -100,6 +108,68 @@ dispatch_one() {
     -f pr_number="${PR_NUMBER}" -f head_sha="${HEAD_SHA}" -f base_sha="${BASE_SHA}"
 }
 
+# Looks up satellite $1's workflow on the default branch (#22885). Exit 0 when it is there, 1 when GitHub answers
+# HTTP 404 (not on the default branch yet), 2 for any other failure; LOOKUP_ERROR holds the lookup's message. `gh`
+# exits 1 for every error, so the 404 is read off the message; retry_gh repeats a transient 5xx and returns a 404 at once.
+workflow_on_default_branch() {
+  local err_file rc=0
+  err_file=$(mktemp)
+  retry_gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/$1.yml" --jq .id >/dev/null 2>"${err_file}" || rc=$?
+  LOOKUP_ERROR=$(cat "${err_file}")
+  rm -f "${err_file}"
+  [ "${rc}" -eq 0 ] && return 0
+  if grep -q 'HTTP 404' <<<"${LOOKUP_ERROR}"; then return 1; fi
+  return 2
+}
+
+# Is satellite $1's workflow file in the base commit (#22888)? Exit 0 when present, 1 when absent (HTTP 404), 2 when it
+# could not be determined (LOOKUP_ERROR holds the message). Asked of the GitHub API, not local git: the fan-out job
+# checks out sparsely at depth 1 (ci.yml), so BASE_SHA is not a local object and `git cat-file` could not tell "absent"
+# from "not fetched".
+workflow_at_base() {
+  local err_file rc=0
+  err_file=$(mktemp)
+  retry_gh api "repos/${GITHUB_REPOSITORY}/contents/.github/workflows/$1.yml?ref=${BASE_SHA}" --jq .path >/dev/null 2>"${err_file}" || rc=$?
+  LOOKUP_ERROR=$(cat "${err_file}")
+  rm -f "${err_file}"
+  [ "${rc}" -eq 0 ] && return 0
+  if grep -q 'HTTP 404' <<<"${LOOKUP_ERROR}"; then return 1; fi
+  return 2
+}
+
+# Dispatches satellite $1 when its workflow is on the default branch. A workflow this pull request adds is not (404)
+# and is absent at BASE_SHA: it is skipped, not failed, and first runs on main's push after the merge (#22885). A 404
+# for a file that exists at the base is a satellite main should have (renamed/deleted there): fails closed (#22888),
+# as does a lookup, or a base check, that fails otherwise: returns 1 like a failed dispatch. On a pull request into
+# `release` BASE_SHA is on release while the dispatch runs the default branch's file, so a satellite present on release
+# but not on the default branch fails closed too: there is no file for the dispatch to run.
+dispatch_or_skip() {
+  local key="$1" rc=0 base_rc=0
+  workflow_on_default_branch "${key}" || rc=$?
+  if [ "${rc}" -eq 1 ]; then
+    workflow_at_base "${key}" || base_rc=$?
+    if [ "${base_rc}" -eq 0 ]; then
+      echo "workflow ${key}.yml exists at the base ${BASE_SHA} but GitHub does not have it registered on the default branch (not dispatched, #22888)" >&2
+      return 1
+    fi
+    if [ "${base_rc}" -ne 1 ]; then
+      echo "base check failed for ${key}.yml (not dispatched, #22888): ${LOOKUP_ERROR}" >&2
+      return 1
+    fi
+    echo "skip ${key}: new in this pull request — GitHub dispatches a workflow only once it is on the default branch; it first runs on main's push after the merge (#22885)"
+    echo "::notice title=satellite-not-dispatchable::${key}.yml is new in #${PR_NUMBER}; it first runs on main's push after the merge"
+    # Where the coordinator reads; only a file absent at BASE_SHA gets here (#22888).
+    echo "satellite-not-on-default-branch pr=#${PR_NUMBER} head=${HEAD_SHA} workflow=${key}" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+    return 0
+  fi
+  if [ "${rc}" -ne 0 ]; then
+    echo "workflow lookup failed for ${key}.yml (not dispatched): ${LOOKUP_ERROR}" >&2
+    return 1
+  fi
+  echo "dispatch ${key}.yml for #${PR_NUMBER} at ${HEAD_SHA}"
+  dispatch_one "${key}"
+}
+
 main() {
   local failed=0 failed_keys="" key reason existing
   existing=$(already_dispatched) || echo "run lookup failed: dispatching every applicable satellite" >&2
@@ -110,8 +180,7 @@ main() {
       echo "skip ${key}: already dispatched for #${PR_NUMBER} at ${HEAD_SHA}"
       continue
     fi
-    echo "dispatch ${key}.yml for #${PR_NUMBER} at ${HEAD_SHA}"
-    if ! dispatch_one "${key}"; then
+    if ! dispatch_or_skip "${key}"; then
       failed=1
       failed_keys="${failed_keys} ${key}"
     fi

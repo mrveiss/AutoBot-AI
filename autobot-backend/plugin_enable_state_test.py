@@ -95,8 +95,29 @@ def tools(tmp_path, monkeypatch):
     sys.modules.pop(_TOOL_MODULE, None)
 
 
+class _Clock:
+    """The cache's time source: moves only when a test advances it, so "inside" and "after" the TTL are exact."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+@pytest.fixture
+def clock(monkeypatch) -> _Clock:
+    """Replace only ``plugin_enable_state``'s ``time`` reference (the global ``time.monotonic`` the loop uses stays)."""
+    fake = _Clock()
+    monkeypatch.setattr(pes, "time", fake)
+    return fake
+
+
 @pytest.fixture(autouse=True)
-def _env(monkeypatch):
+def _env(monkeypatch, clock):
     sink_calls: list = []
 
     async def audit(*args, **kwargs):
@@ -138,7 +159,7 @@ def _other_process_wrote(generation: int, monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_a_disable_on_one_worker_silences_hooks_and_tools_on_the_other_within_the_ttl(
-    factory, tools, monkeypatch
+    factory, tools, monkeypatch, clock
 ):
     store_a, store_b = pes.PluginEnableStore(factory), pes.PluginEnableStore(factory)
     await store_a.put([(NAME, True, pes.SOURCE_ADMIN, "u")])
@@ -152,13 +173,13 @@ async def test_a_disable_on_one_worker_silences_hooks_and_tools_on_the_other_wit
     _other_process_wrote(generation, monkeypatch)
     with _as_worker(monkeypatch, worker_b, store_b):
         assert await _dispatch(tools) == (["ran"], True), "inside the TTL the worker still serves its last read"
-        await asyncio.sleep(TTL + 0.1)
+        clock.advance(TTL + 0.1)
         assert await _dispatch(tools) == ([], False)
     assert worker_b[NAME].status == PluginStatus.DISABLED
 
 
 @pytest.mark.asyncio
-async def test_an_enable_on_one_worker_activates_the_loaded_plugin_on_the_other(factory, tools, monkeypatch):
+async def test_an_enable_on_one_worker_activates_the_loaded_plugin_on_the_other(factory, tools, monkeypatch, clock):
     store_a, store_b = pes.PluginEnableStore(factory), pes.PluginEnableStore(factory)
     await store_a.put([(NAME, False, pes.SOURCE_ADMIN, "u")])
     worker_a, worker_b = {NAME: _plugin(PluginStatus.DISABLED)}, {NAME: _plugin(PluginStatus.DISABLED)}
@@ -168,7 +189,7 @@ async def test_an_enable_on_one_worker_activates_the_loaded_plugin_on_the_other(
     with _as_worker(monkeypatch, worker_a, store_a):
         await pes.decide_plugin_enabled(NAME, True, ADMIN, PluginLoader([]), store_a)
     _other_process_wrote(generation, monkeypatch)
-    await asyncio.sleep(TTL + 0.1)
+    clock.advance(TTL + 0.1)
     with _as_worker(monkeypatch, worker_b, store_b):
         assert await _dispatch(tools) == (["ran"], True)
     assert worker_b[NAME].status == PluginStatus.ENABLED

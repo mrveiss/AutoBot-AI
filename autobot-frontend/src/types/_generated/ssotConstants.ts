@@ -42,6 +42,14 @@ export const PERMISSION_ACTIONS = [
   'deny',
 ] as const
 
+/** Generated from `autobot-backend/services/permission_matcher.py::MatchResult`, in declaration order. */
+export const MATCH_RESULTS = [
+  'allow',
+  'ask',
+  'deny',
+  'default',
+] as const
+
 /** Generated from `autobot_shared/category_defaults.py::CategoryDefaults` */
 export const CATEGORY_DEFAULTS = {
   GENERAL: 'general',
