@@ -59,7 +59,7 @@ onMounted(() => {
 <template>
   <div class="h-full flex flex-col overflow-hidden bg-autobot-bg-secondary">
     <!-- Header -->
-    <div class="bg-white border-b border-autobot-border px-6 py-4">
+    <div class="bg-autobot-bg-secondary border-b border-autobot-border px-6 py-4">
       <div class="flex items-center justify-between">
         <div class="flex items-center gap-4">
           <div class="flex items-center gap-2">

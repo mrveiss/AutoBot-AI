@@ -25,9 +25,9 @@ The base tree is one directory per base commit in a private per-user cache under
 dir, shared by every xdist worker and concurrent run: built once under a file lock from
 ``git archive`` into a temp dir and renamed into place, so it is never half-built and never a
 registered ``git worktree`` (#20875). SIGTERM removes this process's partial builds; trees for other
-commits are pruned after a TTL. A guard whose ``discover`` reads untracked
-or generated files cannot be measured at the base and keeps an explicit ``floor=``; it is listed
-in :data:`PINNED_BY_DESIGN`, which ``reach_base_floor_19676_test`` holds to pinned declarations.
+commits are pruned after a TTL. A guard #19676 keeps on a fixed floor by design, or whose computed floor
+would be zero or less, keeps an explicit ``floor=``; it is listed with its own reason in :data:`PINNED_BY_DESIGN`, which
+``reach_base_floor_19676_test`` holds to pinned declarations.
 """
 
 from __future__ import annotations
@@ -70,10 +70,45 @@ TREE_FORMAT = 2
 #: A tree for another commit (or a partial build) untouched for this long is pruned on the next use.
 _STALE_AFTER_S = int(os.environ.get("AUTOBOT_REACH_BASE_TTL_S", str(6 * 3600)))
 
-#: Declarations that keep an explicit ``floor=`` because their population cannot be measured at
-#: the base, each with the reason. Empty: measured on all declarations, the base and live
-#: populations agree (see #20731).
-PINNED_BY_DESIGN: dict[str, str] = {}
+#: Declarations that keep a literal ``floor=`` for good (#19676); the repin script never unpins them. Every
+#: other declaration is measured at the base; a guard new in its PR pins until the next repin workflow run
+#: unpins it. Two sources, each entry says which:
+#:
+#: * "named in #19676": the issue's comment 6624200387 lists fixed-floor guards kept on purpose because
+#:   "growth >= population, so a computed floor would be zero or less". Of its 11, the 8 below meet that
+#:   premise at base 47c98a335e (``git ls-tree`` plus the guard's own matcher, 2026-11-30); each entry states
+#:   its population (N) and growth (G). The other 3 did not (N-G positive) and compute their floor.
+#: * browser-worker is the one entry here for the arithmetic itself: its computed floor is below zero.
+PINNED_BY_DESIGN: dict[str, str] = {
+    "chromadb-compose-services": (
+        "named in #19676 (comment 6624200387); N=2 G=2: the computed floor is 0, as the issue states"
+    ),
+    "chromadb-compose-port-sites": (
+        "named in #19676 (comment 6624200387); N=1 G=2: the computed floor is -1, as the issue states"
+    ),
+    "dpkg-list-call-sites": (
+        "named in #19676 (comment 6624200387); N=3 G=3: the computed floor is 0, as the issue states "
+        "(the guard's own comment says 4; at the base install.sh no longer has a dpkg list line)"
+    ),
+    "git-repo-root-call-site-files": (
+        "named in #19676 (comment 6624200387); N=10 G=10: the computed floor is 0, as the issue states"
+    ),
+    "gateway-adapter-package-scan": (
+        "named in #19676 (comment 6624200387); N=28 G=30: the computed floor is -2, as the issue states"
+    ),
+    "post-sync-branch-functions": (
+        "named in #19676 (comment 6624200387); N=4 G=4: the computed floor is 0, as the issue states"
+    ),
+    "slm-scripts-importing-services": (
+        "named in #19676 (comment 6624200387); N=1 G=20: the computed floor is -19, as the issue states"
+    ),
+    "windows-install-scripts-stage-constraints-19681": (
+        "named in #19676 (comment 6624200387); N=2 G=2: the computed floor is 0, as the issue states"
+    ),
+    "browser-worker-one-manifest-21852": (
+        "not named in #19676; pinned because its computed floor is below zero: N=5 G=10, 5 - 10 = -5"
+    ),
+}
 
 _TREE: dict[str, Path] = {}
 #: Temp build dirs this process created and has not yet renamed into place; SIGTERM removes only these.

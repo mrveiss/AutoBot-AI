@@ -46,9 +46,7 @@ class FakeApi:
         self.responses = responses
         self.calls: List[Tuple[str, str, Optional[Dict[str, Any]]]] = []
 
-    def request(
-        self, method: str, path: str, payload: Optional[Dict[str, Any]] = None
-    ) -> Tuple[int, Any]:
+    def request(self, method: str, path: str, payload: Optional[Dict[str, Any]] = None) -> Tuple[int, Any]:
         self.calls.append((method, path, payload))
         for key, value in self.responses.items():
             if key in path and (method == "GET" or key.endswith(method.lower())):

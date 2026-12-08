@@ -32,7 +32,7 @@ from repo_tests._paths import repo_root
 from tools.lint._comment_syntax import code_lines
 
 _SSOT_PY = "autobot_shared/ssot_config.py"
-_SSOT_TS = "autobot-frontend/src/config/ssot-config.ts"
+_SSOT_TS = "autobot-frontend/src/types/_generated/ssotConstants.ts"  # #22750: PORT_DEFAULTS spreads it
 _TEMPLATES = (".env.example", "autobot-frontend/.env.example")
 _INVENTORY = "autobot-slm-backend/ansible/inventory/production.yml"
 _APP_CONFIG = "autobot-frontend/src/config/AppConfig.js"
@@ -105,7 +105,7 @@ class TestTheDetectorsWork:
 
 
 def test_the_gui_fallback_equals_the_ssot() -> None:
-    m = re.search(r"export const PORT_DEFAULTS = \{\s*backend:\s*(\d+)", _text(_SSOT_TS))
+    m = re.search(r"export const SSOT_PORT_DEFAULTS = \{\s*backend:\s*(\d+)", _text(_SSOT_TS))
     assert m and int(m.group(1)) == ssot_backend_port()
 
 
