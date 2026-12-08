@@ -159,7 +159,7 @@ function getMetricColor(value: number): string {
       </div>
 
       <!-- Dashboard Container -->
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border overflow-hidden min-h-[600px]">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border overflow-hidden min-h-[600px]">
         <GrafanaDashboard
           :dashboard="activeDashboard"
           :height="600"
@@ -175,19 +175,19 @@ function getMetricColor(value: number): string {
     <div v-else-if="viewMode === 'details'" class="space-y-6">
       <!-- Summary Cards -->
       <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
-        <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-4">
+        <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
           <p class="text-sm text-autobot-text-tertiary">{{ $t('monitoring.systemMonitor.cPUUsage') }}</p>
           <p class="text-2xl font-bold" :class="getMetricColor(cpuUsage)">{{ cpuUsage.toFixed(1) }}%</p>
         </div>
-        <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-4">
+        <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
           <p class="text-sm text-autobot-text-tertiary">{{ $t('monitoring.systemMonitor.memoryUsage') }}</p>
           <p class="text-2xl font-bold" :class="getMetricColor(memoryUsage)">{{ memoryUsage.toFixed(1) }}%</p>
         </div>
-        <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-4">
+        <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
           <p class="text-sm text-autobot-text-tertiary">{{ $t('monitoring.systemMonitor.diskUsage') }}</p>
           <p class="text-2xl font-bold" :class="getMetricColor(diskUsage)">{{ diskUsage.toFixed(1) }}%</p>
         </div>
-        <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-4">
+        <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
           <p class="text-sm text-autobot-text-tertiary">{{ $t('monitoring.systemMonitor.systemHealth') }}</p>
           <p class="text-2xl font-bold capitalize" :class="{
             'text-autobot-success': systemHealth === 'healthy',
@@ -203,7 +203,7 @@ function getMetricColor(value: number): string {
         <div
           v-for="node in nodeMetrics"
           :key="node.node_id"
-          class="bg-white rounded-lg shadow-xs border border-autobot-border p-4"
+          class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4"
         >
           <div class="flex items-center gap-3 mb-4">
             <div :class="['w-3 h-3 rounded-full border border-autobot-border-strong', getStatusColor(node.status)]"></div>

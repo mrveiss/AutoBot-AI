@@ -214,15 +214,15 @@ onMounted(loadAll)
 
     <!-- Stat cards -->
     <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-4">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
         <div class="text-xs text-autobot-text-tertiary uppercase tracking-wide">{{ $t('tools.admin.advancedControlTool.statStreaming') }}</div>
         <div class="text-2xl font-bold text-autobot-text-primary">{{ sessions.length }}</div>
       </div>
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-4">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
         <div class="text-xs text-autobot-text-tertiary uppercase tracking-wide">{{ $t('tools.admin.advancedControlTool.statPending') }}</div>
         <div class="text-2xl font-bold text-autobot-text-primary">{{ pending.length }}</div>
       </div>
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-4">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
         <div class="text-xs text-autobot-text-tertiary uppercase tracking-wide">{{ $t('tools.admin.advancedControlTool.statActive') }}</div>
         <div class="text-2xl font-bold text-autobot-text-primary">{{ active.length }}</div>
       </div>
@@ -234,7 +234,7 @@ onMounted(loadAll)
 
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <!-- Capabilities -->
-        <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-4">
+        <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
           <h4 class="text-sm font-medium text-autobot-text-primary mb-3">{{ $t('tools.admin.advancedControlTool.capabilitiesTitle') }}</h4>
           <dl v-if="capabilities" class="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
             <dt class="text-autobot-text-tertiary">{{ $t('tools.admin.advancedControlTool.capVnc') }}</dt>
@@ -252,7 +252,7 @@ onMounted(loadAll)
         </div>
 
         <!-- Create session -->
-        <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-4">
+        <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
           <h4 class="text-sm font-medium text-autobot-text-primary mb-3">{{ $t('tools.admin.advancedControlTool.createSessionTitle') }}</h4>
           <form class="space-y-3" @submit.prevent="onCreateSession">
             <div>
@@ -281,7 +281,7 @@ onMounted(loadAll)
       </div>
 
       <!-- Sessions table -->
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border overflow-hidden">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border overflow-hidden">
         <div class="px-4 py-3 border-b border-autobot-border text-sm font-medium text-autobot-text-primary">
           {{ $t('tools.admin.advancedControlTool.sessionsTitle') }}
         </div>
@@ -328,7 +328,7 @@ onMounted(loadAll)
       <h3 class="text-lg font-semibold text-autobot-text-primary">{{ $t('tools.admin.advancedControlTool.takeoverTitle') }}</h3>
 
       <!-- Request takeover -->
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-4">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
         <h4 class="text-sm font-medium text-autobot-text-primary mb-3">{{ $t('tools.admin.advancedControlTool.requestTitle') }}</h4>
         <form class="grid grid-cols-1 sm:grid-cols-2 gap-3" @submit.prevent="onRequestTakeover">
           <div>
@@ -365,7 +365,7 @@ onMounted(loadAll)
       </div>
 
       <!-- Pending requests -->
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border overflow-hidden">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border overflow-hidden">
         <div class="px-4 py-3 border-b border-autobot-border text-sm font-medium text-autobot-text-primary">
           {{ $t('tools.admin.advancedControlTool.pendingTitle') }}
         </div>
@@ -411,7 +411,7 @@ onMounted(loadAll)
       </div>
 
       <!-- Active takeover sessions -->
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border overflow-hidden">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border overflow-hidden">
         <div class="px-4 py-3 border-b border-autobot-border text-sm font-medium text-autobot-text-primary">
           {{ $t('tools.admin.advancedControlTool.activeTitle') }}
         </div>
@@ -462,7 +462,7 @@ onMounted(loadAll)
       </div>
 
       <!-- Raw takeover system status -->
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-4">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
         <h4 class="text-sm font-medium text-autobot-text-primary mb-3">{{ $t('tools.admin.advancedControlTool.systemStatusTitle') }}</h4>
         <dl v-if="takeoverStatus && Object.keys(takeoverStatus).length > 0" class="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
           <template v-for="(value, key) in takeoverStatus" :key="key">
