@@ -137,10 +137,10 @@ jobs:
           system-packages: 'false'
           slm: 'false'
 
-      # The test is an HTTP client plus a subprocess launcher; the server needs uvicorn.
       - name: Create the overlay virtualenv (the shared one stays as cached, #22943)
         run: bash scripts/ci/overlay_venv.sh
 
+      # The test is an HTTP client plus a subprocess launcher; the server needs uvicorn.
       - name: Install test dependencies
         run: python -m pip install pytest pytest-asyncio httpx asyncpg bcrypt uvicorn
 
