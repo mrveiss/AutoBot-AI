@@ -313,8 +313,12 @@ def test_xargs_with_a_placeholder_command_word_is_denied(cmd):
     assert _forbidden(cmd)
 
 
-def test_xargs_placeholder_as_an_argument_is_not_flagged():
-    assert not _forbidden("xargs -I{} echo {}")
+def test_any_replace_string_denies_the_runner_by_design():
+    """The blunt rule (#22871 owner decision) parses no runner options, so any replace string denies, even a
+    harmless ``echo {}``: telling a placeholder argument from a placeholder command word is the parsing that
+    every missed option spelling bypassed."""
+    assert _forbidden("xargs -I{} echo {}")
+    assert not _forbidden("xargs -n1 echo")
 
 
 @pytest.mark.parametrize(
@@ -418,6 +422,13 @@ def test_harmless_controls_are_not_flagged(cmd):
         "parallel {} :::: f",
         "parallel '{}'",
         "parallel {.} :::: f",
+        # Option spellings that defeated per-runner option parsing: no option is parsed now.
+        "parallel -j 4 {} :::: f",
+        "parallel -j 4 sudo {} :::: f",
+        "xargs -l sh -c '\"$@\"' _",
+        "xargs --arg-file f sh -c '\"$@\"' _",
+        "xargs -0I% % run --privileged x",
+        "xargs --replace=X X run --privileged x",
     ],
 )
 def test_opaque_runner_with_an_unknowable_command_word_is_denied(segment):

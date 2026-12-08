@@ -35,8 +35,6 @@ _SHELL_VALUE_OPTS = frozenset({"-o", "+o", "-O", "+O", "--rcfile", "--init-file"
 _FISH_CODE_OPTS = frozenset({"-C", "--init-command"})
 # Opaque runners whose arguments are joined with spaces and run as a shell string.
 _SHELL_STRING_RUNNERS = frozenset({"eval", "watch"})
-# xargs options whose value is a separate token; -I takes the replace string, -i/--replace an optional one.
-_XARGS_VALUE_OPTS = frozenset("-E -e -L -l -n -P -s -a -d --max-args --max-procs --max-lines".split())
 
 
 def _mentions_cli(text: str) -> bool:
@@ -128,39 +126,24 @@ def _shell_findings(payload: str, args: List[str], depth: int) -> List[str]:
     return found
 
 
-def _xargs_option(tok: str, nxt: Optional[str], placeholders: set) -> int:
-    """Record xargs' replace string in ``placeholders``; return the extra tokens the option ``tok`` consumes."""
-    if tok == "-I" and nxt is not None:
-        placeholders.add(nxt)
-        return 1
-    if tok.startswith("-I") and not tok.startswith("--"):
-        placeholders.add(tok[2:])
-    elif tok.startswith("-i") and len(tok) > 2:
-        placeholders.add(tok[2:])
-    elif tok.startswith("--replace="):
-        placeholders.add(tok.partition("=")[2])
-    return 1 if tok in _XARGS_VALUE_OPTS else 0
+def _enables_replace(arg: str) -> bool:
+    """True for an option that makes the runner fill its command from input: -I/-i (also inside a bundle), --replace."""
+    if arg.startswith("--"):
+        return arg == "--replace" or arg.startswith("--replace=")
+    return arg.startswith("-") and ("I" in arg[1:] or "i" in arg[1:])
 
 
-def _runner_command_unknowable(base: str, args: List[str]) -> bool:
-    """True when the command word of an opaque runner cannot be known: missing, a placeholder or a wrapper/shell.
+def _runner_command_unknowable(args: List[str]) -> bool:
+    """True when an opaque runner's command cannot be known. Blunt on purpose: no option parsing (#22871).
 
-    Options are skipped (xargs': its value options; parallel/watch/eval: every ``-x`` token is a bool, so a
-    mis-skipped value only shifts which word is judged, and a wrapper- or shell-shaped one is denied anyway).
+    Parsing each runner's options to find "the command word" was bypassed by every option spelling it missed
+    (``parallel -j 4 sudo``, ``xargs -l sh``, ``--arg-file f``, ``-0I%``). So ANY argument decides: none that is
+    not an option (no command at all), a ``{`` (a replace string), an option enabling replacement, or a wrapper
+    or shell word anywhere. A harmless command that happens to name one (``xargs grep env``) is denied too.
     """
-    placeholders, i = {"{}"}, 0
-    while i < len(args) and args[i].startswith("-"):
-        nxt = args[i + 1] if i + 1 < len(args) else None
-        i += 1 + (_xargs_option(args[i], nxt, placeholders) if base == "xargs" else 0)
-    if i >= len(args):
+    if all(a.startswith("-") for a in args):
         return True
-    word = args[i]
-    return (
-        word in placeholders
-        or "{}" in word
-        or (base == "parallel" and "{" in word)
-        or os.path.basename(word) in WRAPPERS | SHELL_BINARIES
-    )
+    return any("{" in a or _enables_replace(a) or os.path.basename(a) in WRAPPERS | SHELL_BINARIES for a in args)
 
 
 def _opaque_findings(base: str, head: List[str], depth: int) -> List[str]:
@@ -168,8 +151,8 @@ def _opaque_findings(base: str, head: List[str], depth: int) -> List[str]:
 
     A shell behind it has its ``-c`` string re-checked; for ``eval`` / ``watch`` the arguments ARE a shell string.
     """
-    # No command word, a placeholder filled from the input, or a wrapper/shell: the command is unknowable: deny.
-    if _runner_command_unknowable(base, [strip_docker_quoting(t) for t in head[1:]]):
+    # No command word, a replace string, or a wrapper/shell anywhere: the command is unknowable: deny.
+    if _runner_command_unknowable([strip_docker_quoting(t) for t in head[1:]]):
         return [f"{base} runs a command that cannot be known (missing, placeholder, wrapper or shell)"]
     rest, found = head[1:], []
     hit = find_binary(rest, CONTAINER_CLIS)
