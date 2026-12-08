@@ -74,9 +74,9 @@ def _templated_leaves(node, trail: str = "") -> list[str]:
 def test_the_sweep_reaches_the_group_vars_it_claims_to() -> None:
     """Reach before findings -- an empty walk must fail, not pass silently."""
     documents = _group_vars_documents()
-    assert len(documents) >= _MIN_GROUP_VARS_FILES, (
-        f"parsed only {len(documents)} group_vars files (floor {_MIN_GROUP_VARS_FILES}) — it has stopped reading"
-    )
+    assert (
+        len(documents) >= _MIN_GROUP_VARS_FILES
+    ), f"parsed only {len(documents)} group_vars files (floor {_MIN_GROUP_VARS_FILES}) — it has stopped reading"
 
 
 def test_controller_read_mappings_carry_no_host_templates() -> None:

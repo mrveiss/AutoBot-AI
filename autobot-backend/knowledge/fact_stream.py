@@ -10,15 +10,78 @@ time, so the caller can stop scanning as soon as ``offset + limit`` eligible fac
 
 from __future__ import annotations
 
+import json
+import logging
 from typing import Any, AsyncIterator, Callable, Dict, List
 
 from autobot_shared.env_utils import env_int
+from autobot_shared.fact_key_families import fact_keys_only, is_fact_key
+from autobot_shared.logging_manager import get_logger
+from autobot_shared.logging_once import log_once, reset_log_once
+from knowledge.provenance import CONNECTOR, document_origin
 from knowledge.quarantine import not_quarantined
 
+logger = get_logger(__name__)
 FACT_KEY_PATTERN = "fact:*"
+_EXEMPTION_LOG_KEY = "retention-exemption-rules-unloadable"
 FACT_SCAN_BATCH_SIZE: int = env_int("AUTOBOT_FACT_SCAN_BATCH_SIZE", 200)
 
 FactProcessor = Callable[[Any, Any, "str | None"], "Dict[str, Any] | None"]
+
+
+def retention_exemption_rules() -> str:
+    """The Claude-memory ``category`` the retention exemption keys on.
+
+    The importer module is imported lazily (it pulls the PII pipeline). If that import fails the error is logged at
+    WARNING once per process and RE-RAISED: silently treating "memory" as "not memory" would let retention delete
+    Claude-memory facts the owner wants kept, so the retention task aborts its run on this error instead.
+    The connectors-package import returns nothing (connector facts are classified by ``document_origin``) but
+    still gates loading: if it fails the rules count as unloadable.
+    """
+    try:
+        import knowledge.connectors.base  # noqa: F401  (load gate only)
+        from knowledge.claude_memory_importer import CATEGORY
+    except ImportError:
+        log_once(
+            logger,
+            logging.WARNING,
+            _EXEMPTION_LOG_KEY,
+            "Retention exemption rules cannot be loaded; retention will not delete",
+            exc_info=True,
+        )
+        raise
+    reset_log_once(logger, _EXEMPTION_LOG_KEY)  # a later outage logs again
+    return CATEGORY
+
+
+def is_retention_exempt(raw_metadata: Any) -> bool:
+    """True for a fact that age-based retention must keep (owner decision 2026-11-27, #17530).
+
+    Claude-memory facts and connector-synced facts are exempt. Read from ``metadata``, not the id: ids come from
+    several builders (``claude_code_memory:<owner>:<slug>``, ``<type>:<connector>:file:<id>``, ``ext:``/``stream:``
+    and a connector's own source ids), but every connector write goes through ``_ingest_content``, which stamps
+    its connector origin (read via ``document_origin``), and the importer stamps ``category`` (``CATEGORY``). That
+    covers ``ext:`` and ``stream:`` facts too, since the external adapter ingests through the same path. One
+    predicate for the retention task and the admin count, so the count excludes exactly what retention keeps.
+
+    Fail-safe direction: if the rules cannot be loaded (:func:`retention_exemption_rules`) this raises
+    ``ImportError`` rather than answering "not exempt" -- an unloadable memory rule must never become a deletion.
+    """
+    category = retention_exemption_rules()
+
+    if isinstance(raw_metadata, (bytes, str)):
+        try:
+            raw_metadata = json.loads(raw_metadata)
+        except ValueError:
+            return False
+    meta = raw_metadata if isinstance(raw_metadata, dict) else {}
+    return document_origin(meta).leg == CONNECTOR or meta.get("category") == category
+
+
+def scan_fact_keys(client: Any, cursor: Any, count: int) -> "tuple[Any, List[Any]]":
+    """One sync ``SCAN`` step over ``fact:*``: ``(next_cursor, fact-hash keys only)``."""
+    next_cursor, keys = client.scan(cursor, match=FACT_KEY_PATTERN, count=count)
+    return next_cursor, fact_keys_only(keys)
 
 
 async def _read_batch(redis: Any, keys: List[Any]) -> List[Any]:
@@ -48,6 +111,8 @@ async def stream_facts(
     batch_size = batch_size or FACT_SCAN_BATCH_SIZE
     batch: List[Any] = []
     async for key in redis.scan_iter(match=FACT_KEY_PATTERN, count=batch_size):
+        if not is_fact_key(key):
+            continue
         batch.append(key)
         if len(batch) >= batch_size:
             for fact in _eligible(batch, await _read_batch(redis, batch), process, collection, include_quarantined):
@@ -72,3 +137,19 @@ async def collect_facts(stream: AsyncIterator[Dict[str, Any]], offset: int, limi
         if limit is not None and len(facts) >= limit:
             break
     return facts
+
+
+async def get_facts_page(
+    kb: Any, cursor: int = 0, count: int = 100, collection: str | None = None
+) -> tuple[int, List[Dict[str, Any]]]:
+    """One SCAN step over the ``fact:<id>`` hashes: ``(next_cursor, eligible facts)``; cursor 0 means done (#17530).
+
+    Every fact the step touched is returned, so the cursor never advances past a fact the caller did not get.
+    Quarantined facts are excluded, as in ``get_all_facts``. A fact is ``{fact_id, content, metadata, timestamp}``.
+    """
+    kb.ensure_initialized()
+    redis = kb.redis()
+    next_cursor, raw = await redis.scan(cursor=cursor, match=FACT_KEY_PATTERN, count=count)
+    keys = fact_keys_only(raw)
+    rows = await _read_batch(redis, keys) if keys else []
+    return int(next_cursor), list(_eligible(keys, rows, kb._process_fact_data, collection, False))
