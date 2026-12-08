@@ -142,7 +142,7 @@ class ModuleAnalyzer:
             value = helpers.get_node_value(node.value)
             module_doc.add_constant(target.id, value)
 
-    def analyze_package(self, package_path: str, depth: int = 0) -> PackageDoc | None:
+    def analyze_package(self, package_path: str, depth: int = 0, source_root: str | None = None) -> PackageDoc | None:
         """Analyze a Python package and all its modules."""
 
         logger = get_logger(__name__)
@@ -152,6 +152,7 @@ class ModuleAnalyzer:
             return None
 
         package_path = os.path.abspath(package_path)
+        source_root = source_root or package_path
 
         if not os.path.isdir(package_path):
             logger.error("Not a directory: %s", package_path)
@@ -170,20 +171,19 @@ class ModuleAnalyzer:
         if init_module:
             package_doc.init_docstring = init_module.docstring
 
-        # Issue #623: Use PackageContentCache for efficient file loading
-        # Files are read once, then all metadata extracted from pre-loaded content
-        pkg_cache = helpers.PackageContentCache(package_path)
+        # Issue #623: files read once through the analysed root (#21289), metadata from that content
+        pkg_cache = helpers.PackageContentCache(package_path, source_root)
         package_doc.readme_content = pkg_cache.readme_content
         package_doc.version = pkg_cache.extract_version()
         package_doc.author = pkg_cache.extract_author()
-
-        # Process all items in package
         for item in os.listdir(package_path):
-            self._process_package_item(item, package_path, package_doc, depth)
+            self._process_package_item(item, package_path, package_doc, depth, source_root)
 
         return package_doc
 
-    def _process_package_item(self, item: str, package_path: str, package_doc: PackageDoc, depth: int) -> None:
+    def _process_package_item(
+        self, item: str, package_path: str, package_doc: PackageDoc, depth: int, source_root: str
+    ) -> None:
         """Process a single item in package directory."""
         item_path = os.path.join(package_path, item)
 
@@ -193,7 +193,7 @@ class ModuleAnalyzer:
                 package_doc.modules.append(module_doc)
         elif os.path.isdir(item_path):
             if os.path.exists(os.path.join(item_path, "__init__.py")):
-                subpackage = self.analyze_package(item_path, depth + 1)
+                subpackage = self.analyze_package(item_path, depth + 1, source_root)
                 if subpackage:
                     package_doc.subpackages.append(subpackage)
 

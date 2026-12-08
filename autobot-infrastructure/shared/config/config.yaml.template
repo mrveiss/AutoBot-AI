@@ -130,7 +130,6 @@ llm:
 # ============================================================================
 backend:
   # Data paths
-  audit_log_file: logs/audit.log
   chat_data_dir: data/chats
   chat_history_file: data/chat_history.json
   knowledge_base_db: data/knowledge_base.db

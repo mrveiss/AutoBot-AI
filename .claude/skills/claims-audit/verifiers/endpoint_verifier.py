@@ -34,10 +34,7 @@ class EndpointVerifier(BaseVerifier):
     def can_verify(self, claim: dict) -> bool:
         """Check if claim mentions an HTTP endpoint."""
         text = claim.get("text", "").lower()
-        return any(
-            re.search(pattern, text, re.IGNORECASE)
-            for pattern in self.ENDPOINT_PATTERNS
-        )
+        return any(re.search(pattern, text, re.IGNORECASE) for pattern in self.ENDPOINT_PATTERNS)
 
     def verify(self, claim: dict) -> VerificationResult:
         """Verify endpoint claim by searching codebase for router/endpoint definitions."""
@@ -125,5 +122,5 @@ class EndpointVerifier(BaseVerifier):
 
             return None
 
-        except (subprocess.TimeoutExpired, Exception) as e:
+        except (subprocess.TimeoutExpired, Exception):
             return None
