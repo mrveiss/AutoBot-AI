@@ -32,6 +32,7 @@ on:
       - "repo_tests/python_gh_calls_go_through_retry_test.py"  # #22830
       - "repo_tests/ci_shared_suite_venv_is_never_mutated_test.py"  # #22943
       - "repo_tests/ci_venv_cache_trust_boundary_test.py"  # #22944
+      - "repo_tests/ci_download_caches_22924_test.py"  # #22948: the download-cache guard runs from here
       - "scripts/lib/gh_retry.py"  # #22830
 # Least privilege (#15331). Lints workflow files; no token writes.
   workflow_dispatch:
@@ -183,3 +184,9 @@ jobs:
         run: >-
           python3 -m pytest repo_tests/ci_shared_suite_venv_is_never_mutated_test.py
           repo_tests/ci_venv_cache_trust_boundary_test.py -q
+
+      # #22924/#22948: the download-cache guard reads every workflow and composite action (and the host cache script),
+      # so it runs here on a change to any of them rather than spending the python suite on each
+      # (GLOB_RUN_BY_A_DEDICATED_WORKFLOW in repo_tests/_glob_declared_uncovered.py).
+      - name: Every CI download is cached by content
+        run: python3 -m pytest repo_tests/ci_download_caches_22924_test.py -q
