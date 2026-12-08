@@ -163,7 +163,9 @@ def _tracked(tree: str) -> list[str]:
 
 def _satellite_paths() -> list[str]:
     """The paths that start duplication-guard for a pull request: its key in the satellite filter (#20825)."""
-    listed = yaml.safe_load((repo_root() / ".github/filters/satellite-paths.yml").read_text(encoding="utf-8"))["duplication-guard"]
+    listed = yaml.safe_load((repo_root() / ".github/filters/satellite-paths.yml").read_text(encoding="utf-8"))[
+        "duplication-guard"
+    ]
     assert len(listed) > 20, "the satellite filter lost most of duplication-guard's paths"
     return listed
 

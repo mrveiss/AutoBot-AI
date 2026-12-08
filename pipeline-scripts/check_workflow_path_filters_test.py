@@ -124,7 +124,9 @@ def test_dropping_a_canonical_path_from_the_satellite_phase_validation_key_fails
     text = path.read_text(encoding="utf-8")
     head, _, tail = text.partition("phase_validation:\n")
     assert "  - 'autobot_shared/**/*.py'\n" in tail
-    path.write_text(head + "phase_validation:\n" + tail.replace("  - 'autobot_shared/**/*.py'\n", "", 1), encoding="utf-8")
+    path.write_text(
+        head + "phase_validation:\n" + tail.replace("  - 'autobot_shared/**/*.py'\n", "", 1), encoding="utf-8"
+    )
     result = _run(root)
     assert result.returncode == 1, result.stdout
     assert "filter 'phase_validation' is missing" in result.stdout

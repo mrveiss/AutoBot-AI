@@ -41,7 +41,6 @@ from __future__ import annotations
 #: ``property name -> references that render nothing``.
 UNDEFINED_CSS_VAR_NAMES: dict[str, int] = {
     "--accent-primary": 1,
-    "--bg-backdrop": 2,
     "--bg-button-primary": 1,
     "--bg-button-primary-active": 1,
     "--bg-button-primary-hover": 1,
@@ -49,24 +48,20 @@ UNDEFINED_CSS_VAR_NAMES: dict[str, int] = {
     "--bg-inverse": 2,
     "--border-hover": 3,
     "--color-background-hover": 5,
-    "--color-background-secondary": 3,
     "--color-bg": 2,
     "--color-bg-subtle": 3,
     "--color-border-hover": 1,
     "--color-danger-border": 1,
     "--color-error-active": 1,
     "--color-error-bg-transparent": 3,
-    "--color-error-rgb": 3,
     "--color-error-shadow": 1,
     "--color-error-text": 4,
     "--color-info-active": 1,
     "--color-info-bg-transparent": 1,
     "--color-info-border": 2,
     "--color-primary-border": 1,
-    "--color-primary-rgb": 1,
     "--color-purple-bg-transparent": 1,
     "--color-success-bg-transparent": 3,
-    "--color-success-rgb": 2,
     "--color-surface-hover": 3,
     "--color-warning-active": 1,
     "--color-warning-bg-light": 3,
@@ -104,4 +99,6 @@ UNDEFINED_CSS_VAR_NAMES: dict[str, int] = {
 }
 
 #: Frozen total, asserted separately so a per-name edit cannot drift it unseen.
-TOTAL_SITES = 119  # #18244: -6 (three vars cleared); #18819: -5 (ErrorBanner, ui/BaseAlert)
+# History: #18244 -6 (three vars cleared); #18819 -5 (ErrorBanner, ui/BaseAlert);
+# #22198 -5 (--bg-backdrop, --color-background-secondary cleared).
+TOTAL_SITES = 108

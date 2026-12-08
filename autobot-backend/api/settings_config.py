@@ -17,9 +17,16 @@ covered them: an anonymous caller could read the full merged config and write
 it, and each write was recorded as ``created_by="admin"``. The gate is a
 declared dependency rather than a call in the handler body, so
 ``api/settings_route_posture_test.py`` can see it (#15737).
+
+Reads return the config with every credential masked (``redact_nested``, #18207) and its
+version as an ``ETag``. A write treats a masked placeholder as "unchanged" (the stored
+credential is kept) and, when it carries ``If-Match``, is refused with 409 if the config
+changed since that read (#18493).
 """
 
-from fastapi import APIRouter, Depends, Request
+from typing import Any, Callable, Dict
+
+from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.schemas_system import ClearCacheResponse
@@ -27,7 +34,17 @@ from api.user_management.dependencies import get_db_session
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.secret_redaction import redact_nested
+from autobot_shared.settings_version import (
+    ETAG_HEADER,
+    StaleSettingsVersion,
+    compute_settings_version,
+    expected_version,
+    format_etag,
+    stale_conflict,
+)
 from services.config_revision_service import ConfigRevisionService
+from services.config_rollback import keep_live_secrets
 from services.config_service import ConfigService
 from utils.catalog_http_exceptions import raise_server_error
 
@@ -52,19 +69,76 @@ async def require_settings_admin(request: Request, _: bool = Depends(check_admin
     return user.get("username") or INTERNAL_SERVICE_ACTOR
 
 
+def _masked_read(data: Any, response: Response) -> Any:
+    """The config as a client may see it, with the version of the real config as ``ETag`` (#18207, #18493)."""
+    response.headers[ETAG_HEADER] = format_etag(compute_settings_version(data))
+    return redact_nested(data)
+
+
+def _guarded_save(
+    request: Request, entity_id: str, read: Callable[[], Any], save: Callable[..., Dict[str, str]], data: dict
+) -> tuple:
+    """Run the save; returns ``(before_config, result)``. A stale ``If-Match`` is a 409 (#18493)."""
+    try:
+        before_config = read()
+        result = save(
+            keep_live_secrets(data, before_config),
+            expected_version=expected_version(request),
+        )
+    except StaleSettingsVersion as exc:
+        raise stale_conflict(exc) from exc
+    except Exception as e:
+        logger.error("Error saving %s config: %s", entity_id, str(e))
+        raise_server_error("API_0003", f"Error saving {entity_id} config")
+    return before_config, result
+
+
+async def _save_with_revision(
+    request: Request,
+    response: Response,
+    session: AsyncSession,
+    actor: str,
+    *,
+    entity_id: str,
+    read: Callable[[], Any],
+    save: Callable[..., Dict[str, str]],
+    data: dict,
+) -> Dict[str, str]:
+    """Save ``data`` and record the audit revision (#1747).
+
+    A masked placeholder in ``data`` keeps the stored value (#18207); a stale ``If-Match`` is a 409 that
+    changes nothing (#18493).
+    """
+    before_config, result = _guarded_save(request, entity_id, read, save, data)
+    response.headers[ETAG_HEADER] = format_etag(compute_settings_version(read()))  # the next write's If-Match
+    await ConfigRevisionService(session).create_revision(
+        entity_type="system",
+        entity_id=entity_id,
+        before_config=before_config,
+        after_config=data,
+        source="api",
+        created_by=actor,
+    )
+    return result
+
+
+def _read_config() -> Any:
+    try:
+        return ConfigService.get_full_config()
+    except Exception as e:
+        logger.error("Error getting settings: %s", str(e))
+        raise_server_error("API_0003", "Error getting settings")
+
+
 @router.get("/", response_model=dict, dependencies=[Depends(require_settings_admin)])
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="get_settings",
     error_code_prefix="SETTINGS",
 )
-async def get_settings():
+async def get_settings(response: Response):
     """Get application settings - now uses full config from config.yaml"""
-    try:
-        return ConfigService.get_full_config()
-    except Exception as e:
-        logger.error("Error getting settings: %s", str(e))
-        raise_server_error("API_0003", "Error getting settings")
+    return _masked_read(_read_config(), response)
 
 
 @router.get("/settings", response_model=dict, dependencies=[Depends(require_settings_admin)])
@@ -73,7 +147,7 @@ async def get_settings():
     operation="get_settings_explicit",
     error_code_prefix="SETTINGS",
 )
-async def get_settings_explicit():
+async def get_settings_explicit(response: Response):
     """Get application settings.
 
     Issue #3334: Deprecated duplicate — use GET /api/settings/ instead.
@@ -81,11 +155,7 @@ async def get_settings_explicit():
     future release.
     """
     logger.warning("Deprecated endpoint called: GET /api/settings/settings. " "Use GET /api/settings/ instead. (#3334)")
-    try:
-        return ConfigService.get_full_config()
-    except Exception as e:
-        logger.error("Error getting settings: %s", str(e))
-        raise_server_error("API_0003", "Error getting settings")
+    return _masked_read(_read_config(), response)
 
 
 @router.post("/", response_model=dict)
@@ -95,32 +165,26 @@ async def get_settings_explicit():
     error_code_prefix="SETTINGS",
 )
 async def save_settings(
+    request: Request,
+    response: Response,
     settings_data: dict,
     session: AsyncSession = Depends(get_db_session),
     actor: str = Depends(require_settings_admin),
 ):
     """Save application settings (#1747: records audit revision)."""
-    try:
-        if not settings_data:
-            logger.warning("Received empty settings data, skipping save")
-            return {"status": "skipped", "message": "No data to save"}
-
-        before_config = ConfigService.get_full_config()
-        result = ConfigService.save_full_config(settings_data)
-
-        # Issue #1747: Record config revision
-        await ConfigRevisionService(session).create_revision(
-            entity_type="system",
-            entity_id="settings",
-            before_config=before_config,
-            after_config=settings_data,
-            source="api",
-            created_by=actor,
-        )
-        return result
-    except Exception as e:
-        logger.error("Error saving settings: %s", str(e))
-        raise_server_error("API_0003", "Error saving settings")
+    if not settings_data:
+        logger.warning("Received empty settings data, skipping save")
+        return {"status": "skipped", "message": "No data to save"}
+    return await _save_with_revision(
+        request,
+        response,
+        session,
+        actor,
+        entity_id="settings",
+        read=ConfigService.get_full_config,
+        save=ConfigService.save_full_config,
+        data=settings_data,
+    )
 
 
 @router.post("/settings", response_model=dict)
@@ -130,6 +194,8 @@ async def save_settings(
     error_code_prefix="SETTINGS",
 )
 async def save_settings_explicit(
+    request: Request,
+    response: Response,
     settings_data: dict,
     session: AsyncSession = Depends(get_db_session),
     actor: str = Depends(require_settings_admin),
@@ -143,26 +209,7 @@ async def save_settings_explicit(
     logger.warning(
         "Deprecated endpoint called: POST /api/settings/settings. " "Use POST /api/settings/ instead. (#3334)"
     )
-    try:
-        if not settings_data:
-            logger.warning("Received empty settings data, skipping save")
-            return {"status": "skipped", "message": "No data to save"}
-
-        before_config = ConfigService.get_full_config()
-        result = ConfigService.save_full_config(settings_data)
-
-        await ConfigRevisionService(session).create_revision(
-            entity_type="system",
-            entity_id="settings",
-            before_config=before_config,
-            after_config=settings_data,
-            source="api",
-            created_by=actor,
-        )
-        return result
-    except Exception as e:
-        logger.error("Error saving settings: %s", str(e))
-        raise_server_error("API_0003", "Error saving settings")
+    return await save_settings(request, response, settings_data, session, actor)
 
 
 @router.get("/backend", response_model=dict, dependencies=[Depends(require_settings_admin)])
@@ -171,10 +218,10 @@ async def save_settings_explicit(
     operation="get_backend_settings",
     error_code_prefix="SETTINGS",
 )
-async def get_backend_settings():
+async def get_backend_settings(response: Response):
     """Get backend-specific settings"""
     try:
-        return ConfigService.get_backend_settings()
+        return _masked_read(ConfigService.get_backend_settings(), response)
     except Exception as e:
         logger.error("Error getting backend settings: %s", str(e))
         raise_server_error("API_0003", "Error getting backend settings")
@@ -187,27 +234,23 @@ async def get_backend_settings():
     error_code_prefix="SETTINGS",
 )
 async def save_backend_settings(
+    request: Request,
+    response: Response,
     backend_settings: dict,
     session: AsyncSession = Depends(get_db_session),
     actor: str = Depends(require_settings_admin),
 ):
     """Save backend-specific settings (#1747: audit trail)."""
-    try:
-        before_config = ConfigService.get_backend_settings()
-        result = ConfigService.update_backend_settings(backend_settings)
-
-        await ConfigRevisionService(session).create_revision(
-            entity_type="system",
-            entity_id="backend",
-            before_config=before_config,
-            after_config=backend_settings,
-            source="api",
-            created_by=actor,
-        )
-        return result
-    except Exception as e:
-        logger.error("Error saving backend settings: %s", str(e))
-        raise_server_error("API_0003", "Error saving backend settings")
+    return await _save_with_revision(
+        request,
+        response,
+        session,
+        actor,
+        entity_id="backend",
+        read=ConfigService.get_backend_settings,
+        save=ConfigService.update_backend_settings,
+        data=backend_settings,
+    )
 
 
 @router.get("/config", response_model=dict, dependencies=[Depends(require_settings_admin)])
@@ -216,13 +259,9 @@ async def save_backend_settings(
     operation="get_full_config",
     error_code_prefix="SETTINGS",
 )
-async def get_full_config():
+async def get_full_config(response: Response):
     """Get complete application configuration"""
-    try:
-        return ConfigService.get_full_config()
-    except Exception as e:
-        logger.error("Error getting full config: %s", str(e))
-        raise_server_error("API_0003", "Error getting full config")
+    return _masked_read(_read_config(), response)
 
 
 @router.post("/config", response_model=dict)
@@ -232,27 +271,23 @@ async def get_full_config():
     error_code_prefix="SETTINGS",
 )
 async def save_full_config(
+    request: Request,
+    response: Response,
     config_data: dict,
     session: AsyncSession = Depends(get_db_session),
     actor: str = Depends(require_settings_admin),
 ):
     """Save complete application configuration (#1747: audit trail)."""
-    try:
-        before_config = ConfigService.get_full_config()
-        result = ConfigService.save_full_config(config_data)
-
-        await ConfigRevisionService(session).create_revision(
-            entity_type="system",
-            entity_id="config",
-            before_config=before_config,
-            after_config=config_data,
-            source="api",
-            created_by=actor,
-        )
-        return result
-    except Exception as e:
-        logger.error("Error saving full config: %s", str(e))
-        raise_server_error("API_0003", "Error saving full config")
+    return await _save_with_revision(
+        request,
+        response,
+        session,
+        actor,
+        entity_id="config",
+        read=ConfigService.get_full_config,
+        save=ConfigService.save_full_config,
+        data=config_data,
+    )
 
 
 @router.post("/clear-cache", response_model=ClearCacheResponse, dependencies=[Depends(require_settings_admin)])
