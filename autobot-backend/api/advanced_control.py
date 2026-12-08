@@ -228,7 +228,7 @@ async def approve_takeover(
         raise HTTPException(status_code=404, detail="Takeover request not found or no longer pending")
     except RuntimeError:
         logger.warning("Takeover approval conflict: %s", request_id, exc_info=True)
-        raise HTTPException(status_code=409, detail="Takeover request cannot be approved right now")
+        raise HTTPException(status_code=409, detail="Too many concurrent takeover sessions; try again later")
 
 
 @router.post("/takeover/sessions/{session_id}/action", response_model=AdvancedControlTakeoverActionResponse)

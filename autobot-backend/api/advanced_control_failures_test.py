@@ -23,7 +23,7 @@ from fastapi.testclient import TestClient
 from api import advanced_control as control_api
 from api import service_monitor
 
-SENTINEL = "SENTINEL-internal-detail-10.0.0.9:6379"
+SENTINEL = "SENTINEL-internal-detail"
 
 
 def _client() -> TestClient:
@@ -79,7 +79,7 @@ def test_system_health_success_keeps_real_counts() -> None:
     ("error", "status", "detail"),
     [
         (ValueError(SENTINEL), 404, "Takeover request not found or no longer pending"),
-        (RuntimeError(SENTINEL), 409, "Takeover request cannot be approved right now"),
+        (RuntimeError(SENTINEL), 409, "Too many concurrent takeover sessions; try again later"),
     ],
 )
 def test_approve_takeover_keeps_exception_text_out(error, status, detail) -> None:
