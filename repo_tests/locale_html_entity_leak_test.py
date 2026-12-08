@@ -72,8 +72,7 @@ def test_no_locale_value_contains_an_html_entity() -> None:
     leaks = _entity_leaks()
     assert not leaks, (
         "these locale values store an HTML entity as text, which `{{ $t(...) }}` "
-        "renders literally instead of decoding:\n"
-        + "\n".join(f"  {f} [{k}] contains {e}" for f, k, e in leaks)
+        "renders literally instead of decoding:\n" + "\n".join(f"  {f} [{k}] contains {e}" for f, k, e in leaks)
     )
 
 
@@ -97,6 +96,6 @@ def test_the_scan_catches_a_reintroduced_entity(tmp_path, monkeypatch) -> None:
     )
 
     leaks = _entity_leaks()
-    assert any(k == "orchestrationView.mdash" and e == "&mdash;" for _, k, e in leaks), (
-        "reintroducing &mdash; into a real key was not caught -- the scan itself is broken"
-    )
+    assert any(
+        k == "orchestrationView.mdash" and e == "&mdash;" for _, k, e in leaks
+    ), "reintroducing &mdash; into a real key was not caught -- the scan itself is broken"

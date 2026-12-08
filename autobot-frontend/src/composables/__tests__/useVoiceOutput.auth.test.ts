@@ -13,8 +13,14 @@ const mockSubprotocols = vi.fn<() => string[] | null>()
 vi.mock('@/utils/buildAuthenticatedWsUrl', () => ({
   buildAuthenticatedWsSubprotocols: () => mockSubprotocols(),
 }))
-vi.mock('@/composables/useToast', () => ({
-  useToast: () => ({ showToast: vi.fn(), toasts: { value: [] }, removeToast: vi.fn(), clearAllToasts: vi.fn() }),
+vi.mock('@autobot/ui', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@autobot/ui')>()),
+  useToast: () => ({
+    showToast: vi.fn(),
+    toasts: { value: [] },
+    removeToast: vi.fn(),
+    clearAllToasts: vi.fn(),
+  }),
 }))
 vi.mock('@/composables/useVoiceProfiles', () => ({
   useVoiceProfiles: () => ({ voices: ref([{ id: 'v1' }]), fetchVoices: vi.fn(), effectiveVoiceId: ref('') }),

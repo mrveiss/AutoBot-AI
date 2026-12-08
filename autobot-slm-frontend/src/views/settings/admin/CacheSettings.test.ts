@@ -31,6 +31,9 @@ type Vm = {
   error: string | null
   success: string | null
   clearRedisCache: (database: string) => Promise<void>
+  clearCache: (type: string) => Promise<void>
+  saveCacheConfig: () => Promise<void>
+  warmupCaches: () => Promise<void>
 }
 
 function mountView(): Vm {
@@ -78,5 +81,45 @@ describe('CacheSettings Redis clear transport (#13079)', () => {
     await vm.clearRedisCache('sessions')
 
     expect(backendClient.post).not.toHaveBeenCalled()
+  })
+})
+
+const c = en.settings.admin.cacheSettings
+type Action = [name: string, run: (vm: Vm) => Promise<void>, generic: string]
+const ACTIONS: Action[] = [
+  ['clear', (vm) => vm.clearCache('llm'), c.failedToClearCache],
+  ['save', (vm) => vm.saveCacheConfig(), c.failedToSaveCacheConfiguration],
+  ['warmup', (vm) => vm.warmupCaches(), c.failedToWarmUpCaches],
+]
+const STATUS_MESSAGES: Array<[number, string]> = [
+  [403, c.errorForbidden],
+  [503, c.errorUnavailable],
+  [500, '<generic>'],
+]
+
+async function failWith(status: number, run: Action[1]): Promise<string | null> {
+  const vm = mountView()
+  await flushPromises()
+  backendClient.post.mockReset()
+  backendClient.post.mockRejectedValue(new HttpError(status, 'x', { detail: 'English detail' }))
+  await run(vm)
+  return vm.error
+}
+
+describe('CacheSettings errors name the cause (#19801)', () => {
+  beforeEach(() => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    backendClient.get.mockReset()
+    backendClient.get.mockResolvedValue({})
+  })
+
+  it.each(ACTIONS)('%s maps 403/503 to specific messages, others stay generic', async (_n, run, generic) => {
+    for (const [status, message] of STATUS_MESSAGES) {
+      expect(await failWith(status, run)).toBe(message === '<generic>' ? generic : message)
+    }
+  })
+
+  it.each(ACTIONS)('%s: 400 means unsupported type only for clear', async (name, run, generic) => {
+    expect(await failWith(400, run)).toBe(name === 'clear' ? c.errorUnsupportedType : generic)
   })
 })
