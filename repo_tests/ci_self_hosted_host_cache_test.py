@@ -36,9 +36,10 @@ def _steps() -> dict:
 @pytest.mark.parametrize(("restore", "lookup"), [("venv-cache", "host-venv"), ("venv-cache-slm", "host-venv-slm")])
 def test_actions_cache_runs_only_off_the_host_and_the_host_cache_only_on_it(restore: str, lookup: str) -> None:
     steps = _steps()
-    assert steps[restore]["if"] == f"inputs.cold-cache != 'true' && {_OFF_HOST}"
+    gate = "inputs.slm != 'false' && " if "slm" in restore else ""  # #22924: a job may skip the SLM venv
+    assert steps[restore]["if"] == f"{gate}inputs.cold-cache != 'true' && {_OFF_HOST}"
     assert steps[restore]["uses"].startswith("actions/cache@")
-    assert steps[lookup]["if"] == _ON_HOST
+    assert steps[lookup]["if"] == f"{gate}{_ON_HOST}"
     assert steps[lookup]["run"].startswith('bash "$HOST_CACHE" lookup ')
     assert steps[lookup]["env"]["HOST_CACHE"].endswith("/scripts/ci/host_venv_cache.sh")
 
@@ -72,9 +73,7 @@ def test_a_host_miss_installs_into_the_build_path_and_publishes_it(install: str,
     assert f"steps.{lookup}.outputs.hit != 'true'" in steps[install]["if"]
     assert f"steps.{lookup}.outputs.venv ||" in str(steps[install]["env"])
     # Published only from a trusted run: a merge_group or a push to main (#22910).
-    assert steps[publish]["if"].startswith(
-        f"steps.{lookup}.outputs.hit == 'false' && (github.event_name == 'merge_group'"
-    )
+    assert f"steps.{lookup}.outputs.hit == 'false' && (github.event_name == 'merge_group'" in steps[publish]["if"]
     names = list(steps)
     assert names.index(install) < names.index(publish)
 

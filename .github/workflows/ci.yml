@@ -215,26 +215,6 @@ jobs:
           head-sha: ${{ inputs.head_sha }}
           base-sha: ${{ inputs.base_sha }}
 
-      # #22912: the pool's free slots, read live. Off, or any API error, is 0 (hosted); never "all on the pool".
-      - id: heavy
-        env:
-          HEAVY_RUNNER: ${{ vars.HEAVY_RUNNER }}
-          HEAVY_RUNNER_CAPACITY: ${{ vars.HEAVY_RUNNER_CAPACITY }}
-          GITHUB_TOKEN: ${{ github.token }}
-          # The same trust gate as `heavy_runner` above: an untrusted run reads no pool state at all.
-          TRUSTED: >-
-            ${{ (github.event_name == 'merge_group' ||
-            github.event_name == 'workflow_dispatch' ||
-            (github.event_name == 'push' && github.ref == 'refs/heads/main')) &&
-            (steps.pr.outputs.is-pr != 'true' ||
-            steps.pr.outputs.same-repo == 'true') }}
-        run: |
-          if [ "${HEAVY_RUNNER}" = "on" ] && [ "${TRUSTED}" = "true" ]; then
-            python3 pipeline-scripts/ci_heavy_slots.py >> "$GITHUB_OUTPUT" || echo "slots=0" >> "$GITHUB_OUTPUT"
-          else
-            echo "slots=0" >> "$GITHUB_OUTPUT"
-          fi
-
       # #22910: preflight verifies nothing, so it is only ever for a pull request head branch. A stack tip, main,
       # release or a tag must never be dispatched as preflight: refuse it here, which fails every gate closed.
       - name: Refuse a preflight run on a ref that is not a pull request head branch
@@ -427,6 +407,27 @@ jobs:
         continue-on-error: true
         with:
           python-version-file: '.python-version'
+
+      # Placed after the interpreter step so every repo Python run follows the floor (#20903, #22924).
+      # #22912: the pool's free slots, read live. Off, or any API error, is 0 (hosted); never "all on the pool".
+      - id: heavy
+        env:
+          HEAVY_RUNNER: ${{ vars.HEAVY_RUNNER }}
+          HEAVY_RUNNER_CAPACITY: ${{ vars.HEAVY_RUNNER_CAPACITY }}
+          GITHUB_TOKEN: ${{ github.token }}
+          # The same trust gate as `heavy_runner` above: an untrusted run reads no pool state at all.
+          TRUSTED: >-
+            ${{ (github.event_name == 'merge_group' ||
+            github.event_name == 'workflow_dispatch' ||
+            (github.event_name == 'push' && github.ref == 'refs/heads/main')) &&
+            (steps.pr.outputs.is-pr != 'true' ||
+            steps.pr.outputs.same-repo == 'true') }}
+        run: |
+          if [ "${HEAVY_RUNNER}" = "on" ] && [ "${TRUSTED}" = "true" ]; then
+            python3 pipeline-scripts/ci_heavy_slots.py >> "$GITHUB_OUTPUT" || echo "slots=0" >> "$GITHUB_OUTPUT"
+          else
+            echo "slots=0" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Report the guard subjects a scoped run would skip
         id: guard_subjects

@@ -84,46 +84,64 @@ def _on_venv_cache(steps: list) -> bool:
     return any(_uses(step, "./.github/actions/setup-python-suite") for step in steps)
 
 
-# Jobs that install the full requirements-ci.txt (torch and its closure) and are NOT yet on the venv cache: they
-# download it on every run and take no pip cache either. Follow-up of #22924, one entry each, never to grow.
-_FULL_REQUIREMENTS_UNCACHED = {
-    "_gate-security.yml": 1,  # the pip-audit input: test packages would join the audited set
-    "marker-tests.yml": 1,
-    "_gate-api-wiring.yml": 1,
-    "_gate-startup-import-smoke.yml": 1,
-    "company-os-workflow-e2e.yml": 1,
-    "import-hermeticity-sweep.yml": 1,
-}
+def _converted(steps: list) -> bool:
+    """A job that takes the content-keyed venv cache without the suite's apt packages."""
+    return any(_on_venv_cache([s]) and s.get("with", {}).get("system-packages") == "false" for s in steps)
 
 
 def test_no_job_that_installs_the_full_requirements_uses_a_pip_directory_cache() -> None:
-    full = [(name, steps) for name, steps in _step_lists() if _installs_full_requirements(steps)]
-    assert len(full) >= 6, "the population (jobs installing requirements-ci.txt) must not read as empty"
+    full = [(n, st) for n, st in _step_lists() if _installs_full_requirements(st) or _converted(st)]
+    assert len(full) >= 12, "the population (jobs installing requirements-ci.txt) must not read as empty"
     assert [name for name, steps in full if _pip_cached(steps)] == [], "the 3.4 GB entry of #19308"
 
 
-def test_full_requirements_jobs_are_on_the_venv_cache_or_listed_as_follow_up() -> None:
+def test_no_job_installs_requirements_ci_outside_the_venv_cache() -> None:
+    """Every job that installs requirements-ci.txt takes it from the content-keyed venv, never straight from PyPI."""
+    outside = [
+        name
+        for name, steps in _step_lists()
+        if name != "setup-python-suite/action.yml" and _installs_full_requirements(steps) and not _converted(steps)
+    ]
+    assert outside == [], f"downloaded again on every run: {outside}"
+
+
+def test_the_converted_jobs_are_exactly_the_expected_ones() -> None:
     converted: dict = {}
-    listed: dict = {}
     for name, steps in _step_lists():
-        if any(_on_venv_cache([s]) and s.get("with", {}).get("system-packages") == "false" for s in steps):
+        if _converted(steps):
             converted[name] = converted.get(name, 0) + 1
-        elif (
-            name != "setup-python-suite/action.yml"
-            and _installs_full_requirements(steps)
-            and any(_uses(s, "actions/setup-python@") or _uses(s, "./.github/actions/setup-python-ci") for s in steps)
-        ):
-            listed[name] = listed.get(name, 0) + 1
-    assert sum(converted.values()) >= 7, "the population (jobs on the content-keyed venv cache) must not read as empty"
+    assert sum(converted.values()) >= 12, "the population (jobs on the venv cache) must not read as empty"
     assert converted == {
         "_gate-generated-types.yml": 1,
+        "_gate-security.yml": 1,
         "trajectory-eval.yml": 1,
         "company-os-contract.yml": 2,
         "co-located-smoke.yml": 1,
         "ci.yml": 1,
         "generated-types-autofix/action.yml": 1,
+        "marker-tests.yml": 1,
+        "_gate-api-wiring.yml": 1,
+        "_gate-startup-import-smoke.yml": 1,
+        "company-os-workflow-e2e.yml": 1,
+        "import-hermeticity-sweep.yml": 1,
     }
-    assert listed == _FULL_REQUIREMENTS_UNCACHED
+
+
+def test_the_pip_audit_environment_has_no_test_packages_and_its_own_key() -> None:
+    steps = _steps(".github/workflows/_gate-security.yml", "dependency-security")
+    (suite,) = [s for s in steps if _on_venv_cache([s])]
+    assert suite["with"]["test-packages"] == "false" and suite["with"]["slm"] == "false"
+    action = _text(".github/actions/setup-python-suite/action.yml")
+    assert "PREFIX=venv-ci-requirements" in action and "KIND=audit" in action
+    assert "-c constraints/shared.txt" in action
+
+
+def test_the_suite_can_skip_the_slm_environment() -> None:
+    steps = _steps(".github/actions/setup-python-suite/action.yml")
+    slm_steps = [s for s in steps if str(s.get("id", "")).endswith("-slm") or "SLM" in str(s.get("name", ""))]
+    assert len([s for s in slm_steps if "SLM" in str(s.get("name", ""))]) >= 6, "the SLM steps must be found"
+    for step in slm_steps:
+        assert "inputs.slm != 'false'" in str(step.get("if")), step.get("name")
 
 
 def test_every_other_python_job_that_installs_packages_has_the_pip_cache() -> None:

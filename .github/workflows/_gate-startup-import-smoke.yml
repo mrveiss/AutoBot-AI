@@ -38,16 +38,11 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Set up Python 3.12
-        uses: ./.github/actions/setup-python-ci
+      - name: Set up the Python suite environment (cached virtualenv, #22924)
+        uses: ./.github/actions/setup-python-suite
         with:
-          pip-cache: 'false'
-          cache-dependency-path: |
-            requirements*.txt
-            autobot-backend/requirements*.txt
-
-      - name: Install CI requirements
-        uses: ./.github/actions/install-ci-requirements
+          system-packages: 'false'
+          slm: 'false'
 
       - name: Install backend dependencies
         # #6947: pipefail required so pip install failures surface (was masked by `| tail -5`).

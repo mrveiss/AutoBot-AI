@@ -42,18 +42,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Set up Python 3.12
-        uses: ./.github/actions/setup-python-ci
-        with:
-          pip-cache: 'false'
-          cache-dependency-path: |
-            requirements*.txt
-            autobot-backend/requirements*.txt
-            autobot-slm-backend/requirements*.txt
-
-      - name: Install CI requirements
+      - name: Set up the Python suite environment (cached virtualenv, #22924)
+        uses: ./.github/actions/setup-python-suite
         continue-on-error: true
-        uses: ./.github/actions/install-ci-requirements
+        with:
+          system-packages: 'false'
+          slm: 'false'
 
       - name: Install SLM backend dependencies (best-effort)
         # #12381: --dump-slm-openapi imports autobot-slm-backend/main.py, which
