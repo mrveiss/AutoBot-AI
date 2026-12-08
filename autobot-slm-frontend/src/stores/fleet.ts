@@ -7,12 +7,12 @@
  * Fleet Store
  *
  * Pinia store for global fleet state management.
- * Provides comprehensive node management including CRUD operations,
- * enrollment, certificates, events, and updates.
+ * Node management: CRUD operations, enrollment, certificates, events and updates.
  */
 
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
+import { DEFAULT_SSH_PORT } from '@autobot/ui'
 import type {
   SLMNode,
   NodeHealth,
@@ -25,7 +25,7 @@ import type {
   NodeUpdate,
   NodeEvent,
   NodeEventFilters,
-  CertificateInfo,
+  CertificateResponse,
   NodeUpdateRecord,
   NodeUpdateCheckResponse,
   ConnectionTestResult,
@@ -67,7 +67,7 @@ export const useFleetStore = defineStore('fleet', () => {
   const nodeEvents = ref<Map<string, NodeEvent[]>>(new Map())
 
   /** Cache of certificate status by node ID */
-  const certificateStatus = ref<Map<string, CertificateInfo>>(new Map())
+  const certificateStatus = ref<Map<string, CertificateResponse>>(new Map())
 
   /** Cache of available updates by node ID */
   const nodeUpdates = ref<Map<string, NodeUpdateRecord[]>>(new Map())
@@ -141,7 +141,7 @@ export const useFleetStore = defineStore('fleet', () => {
   })
 
   /** Get certificate info for currently selected node */
-  const selectedNodeCertificate = computed<CertificateInfo | null>(() => {
+  const selectedNodeCertificate = computed<CertificateResponse | null>(() => {
     if (!selectedNode.value) return null
     return certificateStatus.value.get(selectedNode.value.node_id) || null
   })
@@ -464,7 +464,7 @@ export const useFleetStore = defineStore('fleet', () => {
       const result = await api.testConnection({
         ip_address: node.ip_address,
         ssh_user: node.ssh_user || 'root',
-        ssh_port: node.ssh_port || 22,
+        ssh_port: node.ssh_port || DEFAULT_SSH_PORT,
         auth_method: node.auth_method || 'password',
       })
       return result
@@ -481,7 +481,7 @@ export const useFleetStore = defineStore('fleet', () => {
   /**
    * Get certificate status for a node
    */
-  async function checkNodeCertificate(nodeId: string): Promise<CertificateInfo> {
+  async function checkNodeCertificate(nodeId: string): Promise<CertificateResponse> {
     try {
       const certInfo = await api.getCertificateStatus(nodeId)
       certificateStatus.value.set(nodeId, certInfo)

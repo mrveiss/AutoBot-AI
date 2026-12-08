@@ -184,7 +184,7 @@ onMounted(() => refreshPoller.start(''))
         <button
           @click="refreshPoller.start('')"
           :disabled="isLoading"
-          class="px-4 py-2 text-sm font-medium text-autobot-text-secondary bg-white border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover disabled:opacity-50 flex items-center gap-2"
+          class="px-4 py-2 text-sm font-medium text-autobot-text-secondary bg-autobot-bg-secondary border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover disabled:opacity-50 flex items-center gap-2"
         >
           <svg
             class="w-4 h-4"
@@ -212,23 +212,23 @@ onMounted(() => refreshPoller.start(''))
 
     <!-- Summary Cards -->
     <div class="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-4">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
         <p class="text-sm text-autobot-text-tertiary">{{ $t('monitoring.alertsMonitor.totalAlerts') }}</p>
         <p class="text-2xl font-bold text-autobot-text-primary">{{ alertCounts.total }}</p>
       </div>
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-error-light p-4">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-error-light p-4">
         <p class="text-sm text-autobot-error">{{ $t('monitoring.alertsMonitor.critical') }}</p>
         <p class="bg-autobot-pill-bad-bg px-2 rounded-sm w-fit text-2xl font-bold text-autobot-pill-bad-fg">{{ alertCounts.critical }}</p>
       </div>
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-warning-light p-4">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-warning-light p-4">
         <p class="text-sm text-autobot-warning">{{ $t('monitoring.alertsMonitor.high') }}</p>
         <p class="bg-autobot-pill-warn-bg px-2 rounded-sm w-fit text-2xl font-bold text-autobot-pill-warn-fg">{{ alertCounts.high }}</p>
       </div>
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-warning-light p-4">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-warning-light p-4">
         <p class="text-sm text-autobot-warning">{{ $t('monitoring.alertsMonitor.warning') }}</p>
         <p class="bg-autobot-pill-warn-bg px-2 rounded-sm w-fit text-2xl font-bold text-autobot-pill-warn-fg">{{ alertCounts.warning }}</p>
       </div>
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-primary-light p-4">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-primary-light p-4">
         <p class="text-sm text-autobot-text-link">{{ $t('monitoring.alertsMonitor.info') }}</p>
         <p class="bg-autobot-pill-info-bg px-2 rounded-sm w-fit text-2xl font-bold text-autobot-pill-info-fg">{{ alertCounts.info }}</p>
       </div>
@@ -299,11 +299,11 @@ onMounted(() => refreshPoller.start(''))
             <button
               v-if="!isAcknowledged(index)"
               @click="acknowledgeAlert(index)"
-              class="px-3 py-1 text-xs font-medium bg-white/50 rounded-sm hover:bg-white/75 transition-colors"
+              class="px-3 py-1 text-xs font-medium bg-autobot-bg-secondary/50 rounded-sm hover:bg-autobot-bg-secondary/75 transition-colors"
             >
               {{ $t('monitoring.alertsMonitor.acknowledge') }}
             </button>
-            <span v-else class="px-3 py-1 text-xs font-medium bg-white/30 rounded-sm">
+            <span v-else class="px-3 py-1 text-xs font-medium bg-autobot-bg-secondary/30 rounded-sm">
               {{ $t('monitoring.alertsMonitor.acknowledged') }}
             </span>
           </div>

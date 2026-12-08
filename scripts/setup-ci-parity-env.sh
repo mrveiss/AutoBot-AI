@@ -53,7 +53,9 @@ PY_BIN="$VENV/bin/python"
 # Kept in one place so a CI bump is a one-line change here too. Sourced from
 # .github/actions/setup-python-suite/action.yml and code-quality.yml.
 REQUIRED_MAJOR_MINOR="3.14"
-TORCH_CPU_INDEX="https://download.pytorch.org/whl/cpu"
+# TORCH_CPU_INDEX: one declaration, shared with the api.ts regen hook's venv (#22937).
+# shellcheck source=lib/ci-parity-pins.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/ci-parity-pins.sh"
 
 # The requirement files this script installs -- and, necessarily, the exact set
 # it is judged against. One array feeds both the pip install and the floor
