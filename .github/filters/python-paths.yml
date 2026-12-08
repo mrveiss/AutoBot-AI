@@ -312,6 +312,7 @@ python:
   # `python != 'true'` and the guard never runs.
   - '.github/actions/restore-test-durations/action.yml'
   - '.github/workflows/test-durations.yml'
+  - 'scripts/ci/durations_age.py'  # #22743: repo_tests/durations_staleness_test.py runs it with a pinned clock
 
   # #15650: repo_tests/slm_frontend_shell_publish_test.py reads this script to
   # prove the SLM frontend build-and-publish cannot drift back to the shape that
@@ -440,6 +441,11 @@ python:
   - '.github/workflows/auto-fix-generated-types.yml'
   # #20564: `dependabot_close_stale_only_test.py` reads this workflow by concrete literal.
   - '.github/workflows/dependabot-close-stale.yml'
+  # #22892: `context7_lock_refresh_workflow_test.py` reads the manual lock-refresh workflow by concrete literal.
+  - '.github/workflows/context7-lock-refresh.yml'
+  # #22907: the same test reads context7's package.json (`packageManager`) and checks scripts/install-bun.sh exists.
+  - 'autobot-infrastructure/shared/mcp/tools/context7/package.json'
+  - 'autobot-infrastructure/shared/mcp/tools/context7/scripts/install-bun.sh'
   # #18500: the autofix steps moved into a composite action with a dispatch-only
   # caller; the guards above (and autofix_types_dispatch_18500_test.py) read both.
   - '.github/actions/generated-types-autofix/action.yml'

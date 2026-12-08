@@ -100,6 +100,8 @@ def test_the_entry_names_the_variable_the_reach_registry_reads() -> None:
         ("push", "", "refs/heads/issue-1-feature", False),
         ("workflow_dispatch", "", "refs/heads/issue-1-feature", False),
         ("workflow_dispatch", "", "refs/heads/train-t1", True),
+        ("workflow_dispatch", "", "refs/heads/stack/20261207T1200", True),  # #22843: a stack tip
+        ("workflow_dispatch", "", "refs/heads/stacked/x", False),  # #22843: only the `stack/` prefix
     ],
 )
 def test_ci_and_the_lane_enforce_the_audit_only_where_main_is_judged(event, head_ref, ref, expected) -> None:

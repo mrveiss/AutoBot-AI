@@ -236,6 +236,13 @@ jobs:
             python3 -c "import json,sys; sys.exit(0 if len(json.load(open(sys.argv[1]))) > 100 else 1)" "$f" \
               || { echo "::error::$f holds fewer than 100 timings -- the run did not measure the suite"; exit 1; }
           done
+          # The stamp rides in the same cache entry: it is the only trustworthy measurement time, because
+          # readers refresh the entry's last-access time on every pull request. Read by
+          # scripts/ci/durations_age.py.
+          {
+            echo "measured_at=$(date -u +%s)"
+            echo "run_url=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          } > .test_durations_stamp
       - name: Save the durations to the Actions cache
         if: ${{ steps.durations-check.conclusion == 'success' }}
         uses: actions/cache/save@v6
@@ -243,4 +250,5 @@ jobs:
           path: |
             .test_durations
             .test_durations_slm
+            .test_durations_stamp
           key: test-durations-${{ github.run_id }}-${{ github.run_attempt }}

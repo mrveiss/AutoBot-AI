@@ -369,7 +369,11 @@ runs:
       id: env
       shell: bash
       run: |
-        echo "venv=$HOME/.venv-python-suite" >> "$GITHUB_OUTPUT"
+        # #22910: on a self-hosted host several runner instances share one $HOME and the venv would
+        # persist across jobs and trust levels (a PR dispatch could poison a later main run). There it
+        # lives under the per-job $RUNNER_TEMP, which the runner wipes; the cache `path` follows it.
+        if [ "${{ runner.environment }}" = "self-hosted" ]; then VENV_BASE="$RUNNER_TEMP"; else VENV_BASE="$HOME"; fi
+        echo "venv=$VENV_BASE/.venv-python-suite" >> "$GITHUB_OUTPUT"
         # The exact patch version matters: a venv records an absolute path to
         # the interpreter that created it, so restoring one built against
         # 3.14.6 onto a runner with 3.14.7 yields a venv whose python is a
@@ -479,7 +483,8 @@ runs:
       id: env-slm
       shell: bash
       run: |
-        echo "slm-venv=$HOME/.venv-python-suite-slm" >> "$GITHUB_OUTPUT"
+        if [ "${{ runner.environment }}" = "self-hosted" ]; then VENV_BASE="$RUNNER_TEMP"; else VENV_BASE="$HOME"; fi  # #22910
+        echo "slm-venv=$VENV_BASE/.venv-python-suite-slm" >> "$GITHUB_OUTPUT"
 
     - name: Restore cached SLM virtualenv
       id: venv-cache-slm
