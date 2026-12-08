@@ -262,6 +262,8 @@ function onItemUpdated(updated: WorkItem) {
 // column the first one has not settled, and a rollback cannot restore a stale one.
 const movingIds = ref<Set<string>>(new Set())
 const isMoving = (id: string) => movingIds.value.has(id)
+// Cards a live event moved while their own move was in flight: the server's answer, newer than our snapshot (#21792).
+const liveMovedIds = new Set<string>()
 
 function setMoving(id: string, moving: boolean) {
   const next = new Set(movingIds.value)
@@ -282,6 +284,7 @@ async function onDrop(colId: string) {
   const prevCol = item.column_id
   item.column_id = colId
   moveError.value = null
+  liveMovedIds.delete(item.id)
   setMoving(item.id, true)
   try {
     await api.post<unknown>(`/api/llc/boards/${boardId.value}/move`, {
@@ -293,9 +296,10 @@ async function onDrop(colId: string) {
     // The CURRENT card, by id: a refetch may have replaced the object captured above, and rolling that one back
     // leaves the card in the refused column. A live update that placed it elsewhere since is newer: leave it.
     const current = items.value.find(i => i.id === item.id)
-    if (current && current.column_id === colId) current.column_id = prevCol
+    if (current && current.column_id === colId && !liveMovedIds.has(item.id)) current.column_id = prevCol
     moveError.value = moveFailureText(err, t)
   } finally {
+    liveMovedIds.delete(item.id)
     setMoving(item.id, false)
   }
 }
@@ -307,7 +311,9 @@ function subscribeBoard() {
     const col = ev.payload?.column_id as string | undefined
     if (!wid || !col) return
     const item = items.value.find(i => i.id === wid)
-    if (item) item.column_id = col
+    if (!item) return
+    item.column_id = col
+    if (isMoving(wid)) liveMovedIds.add(wid)
   })
 }
 

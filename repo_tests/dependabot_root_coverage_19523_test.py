@@ -54,8 +54,9 @@ NO_DEPENDENCIES = "no dependencies"
 _DOCKERFILE = re.compile(r"(?:docker|container)file", re.IGNORECASE)
 
 #: Which ecosystems' blocks cover a root of each kind. A ``pyproject.toml`` is read by
-#: a pip block, or by a uv block when the root is a uv project.
-_COVERED_BY = {"npm": ("npm",), "docker": ("docker",), "uv": ("uv",), "pip": ("pip", "uv")}
+#: a pip block, or by a uv block when the root is a uv project. A ``package.json`` root is read by an
+#: npm block, or a bun block (#22892: a bun.lock root is updated through the bun ecosystem).
+_COVERED_BY = {"npm": ("npm", "bun"), "docker": ("docker",), "uv": ("uv",), "pip": ("pip", "uv")}
 
 #: Uncovered roots, each with its follow-up (an issue, or NO_DEPENDENCIES) and the reason.
 #: THIS ONLY SHRINKS: ``test_each_exemption_is_still_needed`` fails once an entry is
@@ -158,12 +159,12 @@ def _workspace_members(root: Path, directory: str, candidates: set[str]) -> set[
 
 def _covered(root: Path, config: Path, roots: list[tuple[str, str]]) -> set[tuple[str, str]]:
     """The roots some configured block reaches."""
-    configured = {
-        eco: {_normalise(d) for d in dependabot_directories(eco, config)} for eco in ("npm", "docker", "uv", "pip")
-    }
+    ecosystems = ("npm", "bun", "docker", "uv", "pip")
+    configured = {eco: {_normalise(d) for d in dependabot_directories(eco, config)} for eco in ecosystems}
     npm_dirs = {d for kind, d in roots if kind == "npm"}
-    for directory in sorted(configured["npm"]):
-        configured["npm"] |= _workspace_members(root, directory, npm_dirs)
+    for eco in ("npm", "bun"):  # a bun block reads the same package.json workspaces (#22892)
+        for directory in sorted(configured[eco]):
+            configured[eco] |= _workspace_members(root, directory, npm_dirs)
     return {
         (kind, d)
         for kind, d in roots
@@ -245,7 +246,7 @@ def _configured_directory_exists(root: Path, directory: str) -> bool:
 
 def test_every_configured_directory_exists() -> None:
     """A block on a moved directory scans nothing, and dependabot reports no error."""
-    for eco in ("npm", "docker", "uv"):
+    for eco in ("npm", "bun", "docker", "uv"):
         directories = dependabot_directories(eco, _REPO_ROOT / _CONFIG_REL)
         assert directories, f"no {eco} blocks parsed from dependabot.yml — FIX THE SWEEP"
         for directory in directories:
@@ -359,3 +360,14 @@ def test_a_pyproject_with_only_dependency_groups_pins(tmp_path: Path) -> None:
     assert _pins_something(tmp_path, "pip", "")
     (tmp_path / "pyproject.toml").write_text("[project]\nname = 'x'\n", encoding="utf-8")
     assert not _pins_something(tmp_path, "pip", "")
+
+
+def test_a_bun_block_covers_a_package_json_root_and_no_block_does_not(tmp_path: Path) -> None:
+    """Contrast (#22892): the bun ecosystem reads a package.json root; an absent npm/bun block leaves it bare."""
+    (tmp_path / "with_bun").mkdir()
+    (tmp_path / "without").mkdir()
+    bun = _plant(tmp_path / "with_bun", _BLOCK.format('"/app"').replace("npm", "bun"))
+    assert _covered(bun, bun / _CONFIG_REL, _roots(bun)) == {("npm", "app")}
+    none = _plant(tmp_path / "without", "version: 2\nupdates:\n  - package-ecosystem: pip\n    directory: /app\n")
+    assert _roots(none) == [("npm", "app")]
+    assert _covered(none, none / _CONFIG_REL, _roots(none)) == set()

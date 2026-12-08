@@ -681,12 +681,11 @@ async function createProject(): Promise<void> {
   creating.value = true
   createError.value = ''
   try {
-    // ProjectCreate: company_id (required) + name + optional description; the
+    // ProjectCreate: name + optional description; the
     // server derives the true tenant from the parent program (#10261).
     const created = await api.post<ProjectResponse>(
       `/api/llc/programs/${programId.value}/projects`,
       {
-        company_id: companyId.value,
         name,
         description: form.value.description.trim() || undefined,
       },

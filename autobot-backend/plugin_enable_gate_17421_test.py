@@ -20,7 +20,6 @@ import pytest_asyncio
 from fastapi import HTTPException
 from fastapi.routing import APIRoute
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlalchemy.pool import StaticPool
 
 import plugin_enable_gate as peg
 import plugin_enable_state as pes
@@ -31,6 +30,7 @@ from autobot_shared.plugin_sdk import PluginLoader, PluginManager
 from autobot_shared.plugin_sdk.base import PluginRegistry
 from autobot_shared.plugin_sdk.hooks import HookRegistry
 from services.audit.taxonomy import AuditAction
+from testkit.sqlite_file_db import file_db_url
 from user_management.models.base import Base
 from user_management.models.plugin_enable_state import PluginEnableState
 
@@ -63,8 +63,8 @@ class RecordingAudit:
 
 
 @pytest_asyncio.fixture
-async def store():
-    engine = create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool)  # canonical: ignore py-adhoc-db-engine
+async def store(tmp_path):
+    engine = create_async_engine(file_db_url(tmp_path))  # canonical: ignore py-adhoc-db-engine
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all, tables=[PluginEnableState.__table__])
     factory = async_sessionmaker(engine, expire_on_commit=False)  # canonical: ignore py-adhoc-db-engine
@@ -147,7 +147,7 @@ async def test_new_plugin_is_not_imported_until_an_admin_enables_it(store, audit
     assert second.get_load_report()["gated"] == ["gate_new_c"]
     assert audit.entries == [], "grandfathering runs once"
 
-    admin = {"username": "root"}
+    admin = {"id": "u-root", "username": "root"}
     await pes.decide_plugin_enabled("gate_new_c", True, admin, second._loader, store)
     await pes.require_enabled("gate_new_c", store)
     assert await second._loader.load_plugin(_manifest(second, "gate_new_c"))
@@ -175,9 +175,9 @@ async def test_disable_is_audited_persisted_and_silences_hooks(store, audit, plu
     await manager.startup()
     assert await HookRegistry().call_hook("gate_hook") == ["gate_old_a"]
 
-    await pes.decide_plugin_enabled("gate_old_a", False, {"username": "root"}, manager._loader, store)
+    await pes.decide_plugin_enabled("gate_old_a", False, {"id": "u-root", "username": "root"}, manager._loader, store)
     entry = audit.entries[-1]
-    assert (entry["operation"], entry["user_id"], entry["durable"]) == (AuditAction.PLUGIN_DISABLE, "root", True)
+    assert (entry["operation"], entry["user_id"], entry["durable"]) == (AuditAction.PLUGIN_DISABLE, "u-root", True)
     assert await HookRegistry().call_hook("gate_hook") == []
     assert await store.enabled_names() == set(), "a disable survives a restart"
     await manager.shutdown()
@@ -248,7 +248,7 @@ async def test_empty_discovery_writes_no_baseline(store, audit, tmp_path):
 async def test_two_concurrent_first_boots_grandfather_once(plugin_root, audit, tmp_path):
     root, names = plugin_root
     _add_plugin(root, names, "gate_old_a")
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'gate.db'}")  # canonical: ignore py-adhoc-db-engine
+    engine = create_async_engine(file_db_url(tmp_path, "gate.db"))  # canonical: ignore py-adhoc-db-engine
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all, tables=[PluginEnableState.__table__])
     factory = async_sessionmaker(engine, expire_on_commit=False)  # canonical: ignore py-adhoc-db-engine
