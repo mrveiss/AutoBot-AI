@@ -156,7 +156,8 @@ def test_promtool_uses_the_host_directory_on_the_host_and_the_actions_cache_off_
     steps = _steps(".github/workflows/ci.yml", "python-shard")
     host = _step(steps, "Host promtool directory (self-hosted)")
     cache = _step(steps, "Cache promtool")
-    install = _step(steps, "Install promtool (Prometheus rule validation, #13927)")
+    # A plain YAML scalar ends at " #", so the step's name is the text before "#13927".
+    (install,) = [s for s in steps if str(s.get("name", "")).startswith("Install promtool (Prometheus rule validation")]
     assert host["if"] == _ON_HOST and "tool-dir promtool" in host["run"]
     assert cache["if"] == _OFF_HOST
     assert "promtool-host.outputs.hit != 'true'" in install["if"]

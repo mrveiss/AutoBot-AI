@@ -71,7 +71,10 @@ def test_a_host_miss_installs_into_the_build_path_and_publishes_it(install: str,
     steps = _steps()
     assert f"steps.{lookup}.outputs.hit != 'true'" in steps[install]["if"]
     assert f"steps.{lookup}.outputs.venv ||" in str(steps[install]["env"])
-    assert steps[publish]["if"] == f"steps.{lookup}.outputs.hit == 'false'"
+    # Published only from a trusted run: a merge_group or a push to main (#22910).
+    assert steps[publish]["if"].startswith(
+        f"steps.{lookup}.outputs.hit == 'false' && (github.event_name == 'merge_group'"
+    )
     names = list(steps)
     assert names.index(install) < names.index(publish)
 
