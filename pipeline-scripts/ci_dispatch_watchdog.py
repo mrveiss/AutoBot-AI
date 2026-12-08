@@ -431,7 +431,7 @@ def declares_self_hosted(text: str) -> bool:
             continue
         inline = _strip_comment(match.group("value"))
         values = [inline] if inline else _block_list_items(lines, index + 1)
-        if any(SELF_HOSTED_LABEL in value.lower() for value in values):
+        if any(SELF_HOSTED_LABEL in v.lower() for v in values if "${{" not in v):  # ${{ }} routes, not pins (#22910)
             return True
     return False
 
