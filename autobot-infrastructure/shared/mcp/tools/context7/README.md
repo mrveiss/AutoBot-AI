@@ -621,7 +621,7 @@ If you prefer to run the MCP server in a Docker container:
 <details>
 <summary><b>Install Using the Desktop Extension</b></summary>
 
-Install the [context7.dxt](dxt/context7.dxt) file under the dxt folder and add it to your client. For more information please check out [the desktop extensions docs](https://github.com/anthropics/dxt#desktop-extensions-dxt).
+Build the package with `bun run pack-dxt` (see "Packing the .dxt (AutoBot)" above), then install the `dxt/context7.dxt` file it writes (built, not tracked: #22747) and add it to your client. For more information please check out [the desktop extensions docs](https://github.com/anthropics/dxt#desktop-extensions-dxt).
 
 </details>
 
@@ -1168,3 +1168,26 @@ Stay updated and join our community:
 ## 📄 License
 
 MIT
+
+## Packing the .dxt (AutoBot)
+
+`dxt/context7.dxt` is a build artifact: it is not committed (gitignored) and `bun run pack-dxt` is how you get it; the
+command writes it to `dxt/context7.dxt`. `bun run pack-dxt` runs `scripts/pack-dxt.sh`. Prerequisites, installed outside this package and not
+managed by `bun install`: `bun` and the `dxt` CLI (the desktop-extension packer). The script moves
+`dxt/manifest.json` and `dxt/.dxtignore` to the package root for the pack, and an `EXIT` trap moves
+them back to `dxt/` on any failure.
+
+Refreshing `bun.lock`: dispatch the `context7-lock-refresh` workflow (it runs `bun update` within the current majors and proves the result with `bun install --frozen-lockfile`), download its `context7-lock` artifact, and commit `bun.lock` and `package.json` in a pull request.
+
+The sources under `src/lib/` are vendored from the upstream project (MIT, see `LICENSE` and
+`src/lib/NOTICE`); there are two changes: `api.ts` reads its API base URL from the required
+`CONTEXT7_API_BASE_URL` environment variable, and `encryption.ts` reads its key from
+`CLIENT_IP_ENCRYPTION_KEY` (needed only when a client IP is forwarded over HTTP). The URL is set in `dxt/manifest.json` (`.dxt`) and the
+`Dockerfile`; any other launch (`bun run start`, a custom MCP client entry) must export it.
+
+`src/lib/encryption.ts` reads `CLIENT_IP_ENCRYPTION_KEY` (64 hex characters) from the environment with
+no default. The key is required whenever a client IP is forwarded, and comes from the AutoBot secrets
+manager; it is never committed. The `.dxt` declares it as a sensitive `user_config` field, and the
+Docker image carries no value: inject it at container start from the secrets manager (for example
+`docker run -e CLIENT_IP_ENCRYPTION_KEY`). Without it, requests that carry a client IP fail with an
+error naming the variable.

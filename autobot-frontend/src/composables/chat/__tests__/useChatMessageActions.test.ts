@@ -15,7 +15,10 @@ const h = vi.hoisted(() => ({
 vi.mock('@/stores/useChatStore', () => ({ useChatStore: () => ({ currentMessages: h.messages }) }))
 vi.mock('@/models/controllers', () => ({ useChatController: () => h.controller }))
 vi.mock('@/composables/useConfirmDialog', () => ({ useConfirmDialog: () => ({ confirm: h.confirm }) }))
-vi.mock('@/composables/useToast', () => ({ useToast: () => ({ showToast: h.showToast }) }))
+vi.mock('@autobot/ui', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@autobot/ui')>()),
+  useToast: () => ({ showToast: h.showToast }),
+}))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (k: string) => k }) }))
 
 import { copyText, useChatMessageActions } from '../useChatMessageActions'

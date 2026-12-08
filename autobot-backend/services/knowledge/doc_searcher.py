@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, Dict, List
 
 from autobot_shared.logging_manager import get_llm_logger
 from autobot_shared.logging_once import log_once
-from autobot_shared.paths import chromadb_data_dir
+from autobot_shared.runtime_data_paths import chromadb_data_dir
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import get_ollama_url
 from constants.path_constants import PATH
