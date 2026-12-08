@@ -13,7 +13,8 @@
 #
 # Each pytest run picks up the nearest pytest.ini above its directory: the autobot-infrastructure/shared
 # suites use autobot-infrastructure/shared/tests/pytest.ini, every other suite the repo root's. PYTHONPATH
-# below mirrors the root pytest.ini `pythonpath` so the verifier and the shared suites import alike.
+# below is the root pytest.ini `pythonpath` minus .claude/skills/claims-audit (no suite run here needs it), in
+# the same order (libs/autobot-sdk-python stays last), so the verifier and the shared suites import alike.
 
 set -u
 
