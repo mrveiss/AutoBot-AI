@@ -25,9 +25,7 @@ from repo_tests._paths import repo_root
 
 _REPO_ROOT = repo_root()
 _NLP_EXTRA = _REPO_ROOT / "autobot-backend" / "requirements-nlp.txt"
-_AI_STACK = (
-    _REPO_ROOT / "autobot-infrastructure" / "shared" / "docker" / "ai-stack" / "requirements-ai.txt"
-)
+_AI_STACK = _REPO_ROOT / "autobot-infrastructure" / "shared" / "docker" / "ai-stack" / "requirements-ai.txt"
 _AI_STACK_SRC = _AI_STACK.parent
 
 _REQ = re.compile(r"^\s*([A-Za-z0-9_.\-]+)\s*(?:[<>=!~\[].*)?$")
@@ -71,9 +69,7 @@ def test_the_ai_stack_does_not_import_what_it_no_longer_declares():
     """If something under the AI stack actually imported spacy, removing the
     requirement would be wrong — so this pins the premise rather than assuming
     it stays true."""
-    sources = "\n".join(
-        path.read_text(encoding="utf-8") for path in _AI_STACK_SRC.glob("*.py")
-    )
+    sources = "\n".join(path.read_text(encoding="utf-8") for path in _AI_STACK_SRC.glob("*.py"))
 
     assert "import spacy" not in sources
     assert "from spacy" not in sources
@@ -84,12 +80,7 @@ def test_the_backend_still_owns_the_capability():
     assert "spacy" in _declared(_NLP_EXTRA)
 
     extractor = (
-        _REPO_ROOT
-        / "autobot-backend"
-        / "knowledge"
-        / "pipeline"
-        / "cognifiers"
-        / "entity_extractor.py"
+        _REPO_ROOT / "autobot-backend" / "knowledge" / "pipeline" / "cognifiers" / "entity_extractor.py"
     ).read_text(encoding="utf-8")
 
     assert "_spacy_available" in extractor

@@ -240,4 +240,3 @@ def test_a_partial_read_is_never_reported():
 
     with pytest.raises(DriftError, match="page 2"):
         scan(_FailsOnPageTwo(), ("open",), "umbrella")
-

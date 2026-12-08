@@ -250,7 +250,7 @@ def test_derivation_reflects_the_manifest_it_is_given_not_a_frozen_copy():
 
 
 def test_the_real_backend_manifest_yields_all_its_systemd_units():
-    """Proves the actual autobot-backend/manifest.yml (not a fixture) drives this.
+    """Proves the actual autobot-infrastructure/autobot-backend/manifest.yml (not a fixture) drives this.
 
     "backend" owns the whole manifest (find_role_manifest's direct-ownership
     branch), so it gets every systemd service the manifest declares --
