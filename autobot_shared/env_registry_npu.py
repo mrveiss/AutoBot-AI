@@ -146,6 +146,35 @@ _register(
     "slm",
 )
 
+# --- NPU embedding CPU fallback (prefixed; read by autobot-backend/npu_cpu_fallback.py) -------------
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_NPU_CPU_FALLBACK_ATTEMPTS",
+        type=int,
+        default=3,
+        description=(
+            "Tries the CPU embedding fallback makes when the NPU path fails with a transient error; "
+            "values below 1 clamp to 1 (autobot-backend/npu_cpu_fallback.py)."
+        ),
+        component="npu",
+        range=(1, 10),
+    )
+)
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_NPU_CPU_FALLBACK_RETRY_DELAY",
+        type=float,
+        default=0.5,
+        description=(
+            "Base delay in seconds before the first CPU embedding fallback retry; it doubles per retry, with jitter, "
+            "capped at 60 s. Clamped to the range, NaN and inf included (autobot-backend/npu_cpu_fallback.py)."
+        ),
+        component="npu",
+        range=(0.0, 60.0),
+    )
+)
+
 # --- image-generation providers (credentials; prefer the secrets service) -----
 
 for _name, _provider in (

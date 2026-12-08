@@ -146,7 +146,7 @@ onMounted(() => refreshPoller.start(''))
   <div class="p-6">
     <!-- Stats Cards -->
     <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
         <div class="flex items-center justify-between">
           <div>
             <p class="text-sm text-autobot-text-tertiary">{{ $t('tools.admin.agentsTool.totalAgents') }}</p>
@@ -160,7 +160,7 @@ onMounted(() => refreshPoller.start(''))
         </div>
       </div>
 
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
         <div class="flex items-center justify-between">
           <div>
             <p class="text-sm text-autobot-text-tertiary">{{ $t('tools.admin.agentsTool.activeAgents') }}</p>
@@ -174,7 +174,7 @@ onMounted(() => refreshPoller.start(''))
         </div>
       </div>
 
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
         <div class="flex items-center justify-between">
           <div>
             <p class="text-sm text-autobot-text-tertiary">{{ $t('tools.admin.agentsTool.tasksCompleted') }}</p>
@@ -188,7 +188,7 @@ onMounted(() => refreshPoller.start(''))
         </div>
       </div>
 
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
         <div class="flex items-center justify-between">
           <div>
             <p class="text-sm text-autobot-text-tertiary">{{ $t('tools.admin.agentsTool.successRate') }}</p>
@@ -204,7 +204,7 @@ onMounted(() => refreshPoller.start(''))
     </div>
 
     <!-- Filters -->
-    <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-4 mb-6">
+    <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4 mb-6">
       <div class="flex items-center gap-4">
         <div class="flex-1">
           <input
@@ -278,7 +278,7 @@ onMounted(() => refreshPoller.start(''))
         :key="agent.name"
         @click="selectAgent(agent)"
         :class="[
-          'bg-white rounded-lg shadow-xs border border-autobot-border p-6 cursor-pointer transition-all',
+          'bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6 cursor-pointer transition-all',
           selectedAgent?.name === agent.name ? 'ring-2 ring-autobot-primary' : 'hover:shadow-md'
         ]"
       >

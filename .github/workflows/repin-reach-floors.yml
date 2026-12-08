@@ -19,7 +19,7 @@ on:
     branches: [ main ]
   schedule:
     # Daily, off the top of the hour. GitHub dispatches `schedule` from the default branch only.
-    - cron: '17 4 * * *'
+    - cron: '20 4 * * *'
   workflow_dispatch:
 
 permissions:
@@ -68,7 +68,7 @@ jobs:
             echo "::error::a guard failed to import, so some floors were not measured"
             exit 2
           fi
-          # Exit 1 means a floor stays stale after the re-pin (a SKIP: an expression floor, or an equality
+          # Exit 1 means a floor stays stale after the re-pin (a STALE line: an expression floor, or an equality
           # pin with growth=0). The PR for the rest still opens; the last step fails the job, so main
           # stays red with the reason surfaced rather than silent.
           if [ "$code" = "1" ]; then echo "stale_left=true" >> "$GITHUB_OUTPUT"; fi
@@ -85,7 +85,7 @@ jobs:
           set -uo pipefail
           # The script prints "... in <path>:<line>" for every floor it rewrote; no lookup here. An empty
           # list still yields a true, non-empty cell, and nothing in this step can fail the job.
-          lines="$(grep '^PIN' repin.log | sed -n 's/^.* in \([^ |]*:[0-9][0-9]*\)$/\1/p' | paste -sd ';' - | sed 's/;/; /g')" || true
+          lines="$(grep -E '^(UN)?PIN' repin.log | sed -n 's/^.* in \([^ |]*:[0-9][0-9]*\)$/\1/p' | paste -sd ';' - | sed 's/;/; /g')" || true
           echo "lines=${lines:-see repin.log (no PIN line)}" >> "$GITHUB_OUTPUT"
 
       - name: Open or update the re-pin PR
@@ -97,6 +97,7 @@ jobs:
           PIN_LINES: ${{ steps.pins.outputs.lines }}
         run: |
           set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
           if [ -z "${GH_TOKEN}" ]; then
             echo "::error::AUTOBOT_PUSH_TOKEN not set -- the re-pin PR would never trigger CI. Floors are stale on main (repin.log above) until an owner adds the secret or re-pins by hand."
             exit 1
@@ -114,7 +115,7 @@ jobs:
           git push --force-with-lease="${BRANCH}:${REMOTE_HEAD}" "${REMOTE}" "$BRANCH"
 
           # --state open: a MERGED earlier PR for this branch name must not stop a new one.
-          OPEN="$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
+          OPEN="$(retry_gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
           if [ -n "${OPEN}" ]; then
             echo "::notice::updated the open re-pin PR #${OPEN}"
             exit 0
@@ -128,7 +129,7 @@ jobs:
             echo "## What Changed"
             echo
             echo '```'
-            grep '^PIN' repin.log || true
+            grep -E '^(UN)?PIN' repin.log || true
             echo '```'
             echo
             echo "## Verification"
@@ -149,7 +150,9 @@ jobs:
             echo
             echo "Refs #22110"
           } > "$BODY_FILE"
-          gh pr create --base main --head "$BRANCH" \
+          # A repeat after a 502 cannot duplicate the PR (one open PR per head and base); retry_gh_pr_create reads the
+          # resulting "already exists" as success.
+          retry_gh_pr_create "$BRANCH" --base main \
             --milestone "$PR_MILESTONE" --label "$PR_PHASE_LABEL" \
             --title "ci(guards): re-pin the reach floors main has outgrown (#22110)" \
             --body-file "$BODY_FILE"
@@ -163,16 +166,33 @@ jobs:
           MARKER: "<!-- repin-reach-floors: no longer needed -->"
         run: |
           set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
           [ -n "${GH_TOKEN}" ] || exit 0
-          OPEN="$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
+          OPEN="$(retry_gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
           [ -n "${OPEN}" ] || exit 0
-          if grep -qF "${MARKER}" < <(gh pr view "${OPEN}" --json comments --jq '.comments[].body'); then exit 0; fi
-          gh pr comment "${OPEN}" --body "${MARKER}
+          # 0 when the marker comment is already on the PR, 1 when it is not, 2 when the lookup failed (cannot tell).
+          # The once-only check, and (RETRY_LANDED_FN) the check before each repeat: a comment that landed before
+          # its 502 reply was lost is not posted twice, and a failed lookup stops the repeat instead of guessing.
+          marker_posted() {
+            local bodies
+            bodies="$(retry_gh pr view "${OPEN}" --json comments --jq '.comments[].body')" || return 2
+            grep -qF -- "${MARKER}" <<<"${bodies}"
+          }
+          posted=0
+          marker_posted || posted=$?
+          # Post only on a clean "not there" (1): on 2 the marker may already be posted, and a missed note is
+          # harmless where a duplicate is noise. Exiting 0 is not a failure: the stale-floor step below still runs.
+          if [ "${posted}" -ne 1 ]; then exit 0; fi
+          RETRY_LANDED_FN=marker_posted retry_gh pr comment "${OPEN}" --body "${MARKER}
           Main no longer has a stale reach floor, so this re-pin is not needed. It is left open for a person to close or merge."
 
       - name: Fail while a floor stays stale
         if: always() && steps.repin.outputs.stale_left == 'true'
         run: |
-          grep '^SKIP' repin.log | while IFS= read -r line; do echo "::error::reach floor needs a hand re-pin: ${line#SKIP  }"; done
+          # Only a STALE line is an error: it names a floor that is still stale after the re-pin, with the reason
+          # (an equality pin, or a constant the script could not resolve). SKIP and NOTE lines are informational.
+          grep '^STALE ' repin.log | while IFS= read -r line; do
+            echo "::error::reach floor needs a hand re-pin: ${line#STALE }"
+          done
           echo "::error::stale reach floors remain after the re-pin; an equality pin (growth=0) is re-pinned by hand"
           exit 1

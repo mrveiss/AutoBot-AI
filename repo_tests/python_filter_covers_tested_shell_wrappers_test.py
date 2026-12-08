@@ -182,14 +182,15 @@ def test_the_source_extractor_reads_both_spellings():
 
     The exact sets matter in both directions: too few and a dependency goes
     unchecked, too many and the filter widens on a path nothing sources. The
-    empty entry is load-bearing — it is the one that would catch an extractor
-    that started matching prose.
+    `pr-queue-open-list.sh` sources only `scripts/lib/retry.sh` (#22828), whose own
+    comment names no other `.sh`, so an extractor that started matching prose would
+    widen that set and fail here.
     """
     expected = {
         "check-pre-commit-hook-pr.sh": {"scripts/lib/git-scope.sh"},
         "check_baseline_no_growth.sh": {"scripts/lib/git-scope.sh", "scripts/lib/hardcoded-value-rules.sh"},
         "detect-hardcoded-values.sh": {"scripts/lib/hardcoded-value-rules.sh"},
-        "pr-queue-open-list.sh": set(),
+        "pr-queue-open-list.sh": {"scripts/lib/retry.sh"},
     }
     for name, want in expected.items():
         script = _WRAPPER_DIR / name
