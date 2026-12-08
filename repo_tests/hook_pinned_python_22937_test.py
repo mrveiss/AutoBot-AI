@@ -73,7 +73,7 @@ def _installs(env: dict[str, str]) -> list[str]:
 
 def test_a_matching_interpreter_is_used_as_is(env: dict[str, str]) -> None:
     done = _resolve(env, FAKE_SYSTEM_MATCH="1")
-    assert done.returncode == 0 and done.stdout.endswith("/bin/python3.0"), done.stderr
+    assert done.returncode == 0 and done.stdout == "python3.0", done.stderr
     assert not _installs(env) and not Path(env["XDG_CACHE_HOME"]).exists()
 
 
