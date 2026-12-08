@@ -132,18 +132,6 @@ const FROZEN: FrozenEntry[] = [
     path: '/api/knowledge/verification/approve',
     home: '#12419',
   },
-  {
-    file: 'composables/useBatchProcessing.ts',
-    method: 'post',
-    path: '/api/batch-jobs/{p}/cancel',
-    home: '#18751',
-  },
-  {
-    file: 'models/repositories/KnowledgeRepository.ts',
-    method: 'get',
-    path: '/api/knowledge_base/documents/{p}/similar',
-    home: '#18751',
-  },
 ]
 
 /** Call sites whose path cannot be resolved statically (variable or helper-built paths),
