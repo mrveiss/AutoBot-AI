@@ -178,6 +178,30 @@ def test_listing_returns_a_summary_of_each_in_memory_workflow(client, store) -> 
     store.machine.list_active.assert_awaited_once()
 
 
+def test_a_redis_persisted_workflow_is_listed_and_wins_over_the_in_memory_copy(client, store) -> None:
+    # Its phase name is the status and its step number counts completed steps; before the fix the phase name
+    # went into the int ``current_step`` and every Redis-persisted workflow made the listing a 500.
+    persisted = SimpleNamespace(
+        workflow_id="wf-1",
+        goal="deploy it",
+        metadata={"classification": "deploy"},
+        created_at="t0",
+        steps_completed=["plan"],
+        steps_remaining=["execute", "verify"],
+        current_step="executing",
+    )
+    store.machine.list_active.return_value = [persisted]
+    store.active["wf-1"] = _workflow()
+
+    response = client.get(f"{_WF}/workflows")
+
+    assert response.status_code == 200, response.text
+    (summary,) = response.json()["workflows"]
+    assert (summary["workflow_id"], summary["user_message"]) == ("wf-1", "deploy it")
+    assert summary["classification"] == "deploy"
+    assert (summary["total_steps"], summary["current_step"], summary["status"]) == (3, 1, "executing")
+
+
 def test_listing_survives_an_unreachable_redis_with_the_in_memory_workflows(client, store) -> None:
     store.machine.list_active.side_effect = RuntimeError(LEAK)
     store.active["wf-1"] = _workflow()
@@ -301,7 +325,7 @@ def test_an_approval_nobody_is_waiting_for_is_a_404_and_publishes_nothing(client
 def test_cancelling_marks_the_workflow_cancels_its_approvals_and_publishes(client, store) -> None:
     store.active["wf-1"] = _workflow()
     mine, other = _Pending(), _Pending()
-    store.pending.update({"wf-1_s1": mine, "wf-2_s1": other})
+    store.pending.update({"wf-1_s1": mine, "wf-10_s1": other})  # "wf-10" shares the prefix "wf-1"
 
     response = client.delete(f"{_WF}/workflow/wf-1")
 
@@ -309,7 +333,7 @@ def test_cancelling_marks_the_workflow_cancels_its_approvals_and_publishes(clien
     assert response.json() == {"success": True, "message": "Workflow cancelled successfully"}
     assert store.active["wf-1"]["status"] == "cancelled"
     assert store.active["wf-1"]["cancelled_at"]
-    assert (mine.cancelled, other.cancelled, list(store.pending)) == (True, False, ["wf-2_s1"])
+    assert (mine.cancelled, other.cancelled, list(store.pending)) == (True, False, ["wf-10_s1"])
     store.publish.assert_awaited_once_with(
         "workflow:wf-1",
         "workflow_cancelled",
