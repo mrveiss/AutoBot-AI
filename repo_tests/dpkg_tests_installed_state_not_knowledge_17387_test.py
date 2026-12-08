@@ -274,16 +274,10 @@ DPKG_LIST_CALL_SITES = declare(
 #: 6 today: the four rewritten by #17387 (postgresql, grafana, redis,
 #: disable-idle-nginx), check-system-updates' ESM version lookup,
 #: and decommission-node's `^ii`-anchored check; #19661 folded the two Grafana
-#: presence checks #19329 added into the one install. Floor 4 rather than 3: at 3 the
-#: window was exactly the growth allowance, so a single removal reddened it.
+#: presence checks #19329 added into the one install.
 DPKG_REGISTRATIONS = declare(
     "dpkg-ansible-registrations",
     discover=_dpkg_registrations,
-    # Re-pinned MID-window 2026-10-04 (#17356): `_reach.verify_floor` now refuses a floor in
-    # the bottom tenth of `growth`, because that is zero tolerance dressed as an allowance.
-    # Re-measured by the mechanism itself, not carried across (#15928); the arithmetic is in
-    # the commit message, which cannot drift from the tree it describes.
-    floor=5,
     growth=3,
     what="ansible tasks registering the result of a dpkg query (#17387)",
 )

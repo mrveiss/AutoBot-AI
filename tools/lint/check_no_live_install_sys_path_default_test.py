@@ -32,12 +32,12 @@ def test_sys_path_insert_with_live_install_default_is_reported(tmp_path):
     path = _write(
         tmp_path,
         "debug/tool.py",
-        f'''\
+        f"""\
         import os
         import sys
 
         sys.path.insert(0, os.environ.get("AUTOBOT_PROJECT_ROOT", "{LIVE_ROOT}/code_source"))
-        ''',
+        """,
     )
 
     hits = guard.live_install_default_sites(path)
@@ -50,12 +50,12 @@ def test_sys_path_append_with_live_install_default_is_reported(tmp_path):
     path = _write(
         tmp_path,
         "debug/tool.py",
-        f'''\
+        f"""\
         import os
         import sys
 
         sys.path.append(os.getenv("AUTOBOT_PROJECT_ROOT", "{LIVE_ROOT}/code_source"))
-        ''',
+        """,
     )
 
     hits = guard.live_install_default_sites(path)
@@ -100,11 +100,11 @@ def test_a_live_install_default_outside_a_sys_path_call_is_not_reported(tmp_path
     path = _write(
         tmp_path,
         "debug/tool.py",
-        f'''\
+        f"""\
         import os
 
         ANSIBLE_DIR = os.environ.get("SLM_ANSIBLE_DIR", "{LIVE_ROOT}/code_source/ansible")
-        ''',
+        """,
     )
 
     assert guard.live_install_default_sites(path) == []
@@ -119,12 +119,12 @@ def test_main_reports_a_nonzero_exit_and_the_resolver_hint(tmp_path, caplog):
     path = _write(
         tmp_path,
         "debug/tool.py",
-        f'''\
+        f"""\
         import os
         import sys
 
         sys.path.insert(0, os.environ.get("AUTOBOT_PROJECT_ROOT", "{LIVE_ROOT}/code_source"))
-        ''',
+        """,
     )
 
     with caplog.at_level(logging.ERROR):

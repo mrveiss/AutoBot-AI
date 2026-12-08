@@ -12,7 +12,6 @@ Issue #665: JavaScript snippets for content extraction
 Issue #620: CAPTCHA and interaction detection
 """
 
-import asyncio
 import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional

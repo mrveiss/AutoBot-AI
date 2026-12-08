@@ -20,8 +20,11 @@ export interface PollSession {
   renew: () => void
   /** Take a guard for the session as it is now; it returns true once the session has ended. */
   guard: () => () => boolean
-  /** Note the newest run id known while waiting for a queued request; the first id noted in a session is kept. */
-  noteWait: (runId: string | null) => void
+  /**
+   * Note the newest run id known while waiting for a queued request; the first id noted in a session
+   * is kept, unless `replace` (a tracked job ended into the wait: its run is the one before the request).
+   */
+  noteWait: (runId: string | null, replace?: boolean) => void
   /** The run id noted for this session's wait, or `null` when none was known (or nothing waited). */
   waitBaseline: () => string | null
 }
@@ -34,8 +37,8 @@ export function createPollSession(): PollSession {
       generation += 1
       baseline = null
     },
-    noteWait: (runId) => {
-      baseline ??= runId
+    noteWait: (runId, replace = false) => {
+      baseline = replace ? runId : (baseline ?? runId)
     },
     waitBaseline: () => baseline,
     guard: () => {

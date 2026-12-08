@@ -34,6 +34,7 @@ HOSTILE = {
     "PGPASSWORD": "live",  # pragma: allowlist secret
     "OLLAMA_HOST": LIVE,
     "OLLAMA_MODELS": "/live",
+    "AUTOBOT_DATA_DIR": "/live",
     "LLC_AGENT_API_BASE_URL": f"http://{LIVE}/api",
     "LLC_DEFAULT_BUDGET_LIMIT": "999999",
 }
@@ -68,11 +69,24 @@ def test_server_env_cannot_be_steered_by_the_callers_shell(hostile_env, tmp_path
     assert env["HOME"] == str(tmp_path)
 
 
+def test_server_env_data_root_is_under_the_scratch_dir_not_the_repo(hostile_env, tmp_path):  # noqa: ANN001
+    scratch = tmp_path / "work"
+    env = stack._server_env(SCRATCH, "scratchdb", 7777, scratch / "stub.jsonl", scratch / "home")
+    data = Path(env["AUTOBOT_DATA_DIR"])
+    assert data == scratch / "data"
+    assert data.is_relative_to(scratch) and not data.is_relative_to(stack.REPO_ROOT)
+
+
+def test_migration_env_data_root_is_under_the_scratch_dir(tmp_path):  # noqa: ANN001
+    env = stack._alembic_env(SCRATCH, "scratchdb", tmp_path / "work" / "home")
+    assert Path(env["AUTOBOT_DATA_DIR"]) == tmp_path / "work" / "data"
+
+
 def test_migration_env_cannot_be_steered_by_the_callers_shell(hostile_env, tmp_path):  # noqa: ANN001
     env = stack._alembic_env(SCRATCH, "scratchdb", tmp_path)
     assert not _leaks(env)
     assert env["AUTOBOT_DATABASE_URL"] == SCRATCH.sqlalchemy_url("scratchdb")
-    assert not [k for k in env if STRIPPED.match(k) and k != "AUTOBOT_DATABASE_URL"]
+    assert not [k for k in env if STRIPPED.match(k) and k not in ("AUTOBOT_DATABASE_URL", "AUTOBOT_DATA_DIR")]
 
 
 def test_refuses_a_redis_that_holds_data(monkeypatch):  # noqa: ANN001
