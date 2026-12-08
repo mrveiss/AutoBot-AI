@@ -102,7 +102,7 @@ onMounted(fetchSettings)
       <BaseAlert v-if="success" variant="success" class="mb-4" :message="success" />
 
       <!-- Alert Types -->
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6 mb-6">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6 mb-6">
         <h2 class="text-lg font-semibold mb-6">{{ $t('settings.notificationsSettings.alertTypes') }}</h2>
         <p class="text-sm text-autobot-text-tertiary mb-6">
           {{ $t('settings.notificationsSettings.chooseWhichTypesOf') }}
@@ -160,7 +160,7 @@ onMounted(fetchSettings)
       </div>
 
       <!-- Email Notifications -->
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
         <h2 class="text-lg font-semibold mb-6">{{ $t('settings.notificationsSettings.emailNotifications') }}</h2>
 
         <div class="space-y-4">

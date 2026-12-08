@@ -32,6 +32,10 @@
 #   autobot-infrastructure/autobot-slm-backend/scripts/bootstrap-slm.sh
 #   sync-frontend.sh
 #
+# The build is `npm run build:slm`, whose prebuild hook (scripts/gen-locales.sh, #22744) is the one entry point that
+# verifies the locale generator's inputs, picks the python and generates the untracked locales. The callers deliver
+# the inputs (sync-frontend.sh, bootstrap-slm.sh); nothing here plumbs a python.
+#
 # Env:
 #   SLM_FRONTEND_RELEASE_KEEP  bundles retained after a publish (default 3 --
 #                              same name and default as slm_frontend_build.py

@@ -17,7 +17,7 @@ way only:
 
 * above its ceiling      -> fail; a grandfathered file may not grow
 * below its ceiling      -> pass (#19673); the merge-base gate in the ratchet test bounds it
-* at or below MAX_LINES  -> fail; delete the entry, the file is compliant
+* at or below MAX_LINES  -> pass (#22748); the post-merge bot drops the entry (``repin-size-ceilings.yml``)
 
 "Below its ceiling -> pass" (#19673): a ceiling above the measured size is harmless, because the
 ratchet test also bounds the file by its length at the merge base, so the lines just cut cannot
