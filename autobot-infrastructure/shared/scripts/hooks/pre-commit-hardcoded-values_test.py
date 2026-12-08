@@ -20,8 +20,6 @@ import os
 import subprocess
 from pathlib import Path
 
-import pytest
-
 from autobot_shared.isolated_git import isolated_git_env
 
 HOOK_PATH = Path(__file__).resolve().parent / "pre-commit-hardcoded-values"
@@ -55,7 +53,6 @@ def _run_hook_with_staged(tmp_path: Path, files: dict[str, str]) -> subprocess.C
     )
 
 
-@pytest.mark.skipif(not HOOK_PATH.exists(), reason="hook script missing at expected path")
 class TestHardcodedIPDetection:
     """Hook MUST block hardcoded VM IPs in runtime code."""
 
@@ -102,7 +99,6 @@ class TestHardcodedIPDetection:
         assert result.returncode != 0
 
 
-@pytest.mark.skipif(not HOOK_PATH.exists(), reason="hook script missing at expected path")
 class TestAllowlistedContexts:
     """Files in allowlisted paths or using SSOT must NOT be flagged."""
 
@@ -192,7 +188,6 @@ class TestAllowlistedContexts:
         assert result.returncode == 0
 
 
-@pytest.mark.skipif(not HOOK_PATH.exists(), reason="hook script missing at expected path")
 class TestRepoTestsSupportModuleExemption:
     """#15273: a test-SUPPORT module under repo_tests/ (not itself named
     *_test.py) gets the same exemption the filename rule already grants its
@@ -233,7 +228,6 @@ class TestRepoTestsSupportModuleExemption:
         assert self._URL in result.stdout
 
 
-@pytest.mark.skipif(not HOOK_PATH.exists(), reason="hook script missing at expected path")
 class TestWorkflowUrlExemption:
     """#16260: the URL rule stands down in ``.github/workflows/`` and ``.github/actions/`` -- and nowhere else.
 
@@ -297,7 +291,6 @@ class TestWorkflowUrlExemption:
         assert "172.16.168.23" in result.stdout
 
 
-@pytest.mark.skipif(not HOOK_PATH.exists(), reason="hook script missing at expected path")
 class TestNonBlockingPatterns:
     """Lines that look like hardcoded IPs but aren't deployment IPs are allowed."""
 
@@ -328,7 +321,6 @@ class TestNonBlockingPatterns:
         assert result.returncode == 0
 
 
-@pytest.mark.skipif(not HOOK_PATH.exists(), reason="hook script missing at expected path")
 class TestHookExecutability:
     """Sanity: the script is executable and reports its rules on a clean stage."""
 
@@ -346,7 +338,6 @@ class TestHookExecutability:
 # refactoring or tightening any category is safe.
 
 
-@pytest.mark.skipif(not HOOK_PATH.exists(), reason="hook script missing at expected path")
 class TestHardcodedPorts:
     """check_hardcoded_ports: blocks `:8001` etc. literals in URL context."""
 
@@ -372,7 +363,6 @@ class TestHardcodedPorts:
         assert result.returncode == 0
 
 
-@pytest.mark.skipif(not HOOK_PATH.exists(), reason="hook script missing at expected path")
 class TestMagicNumbers:
     """check_magic_numbers: blocks ``limit = 10``, ``page_size = 50``, etc.
 
@@ -477,7 +467,6 @@ class TestMagicNumbers:
         assert result.returncode == 0
 
 
-@pytest.mark.skipif(not HOOK_PATH.exists(), reason="hook script missing at expected path")
 class TestHardcodedRoles:
     """check_hardcoded_roles: blocks `role="user"` literals.
 
@@ -566,7 +555,6 @@ class TestHardcodedRoles:
         assert result.returncode == 0
 
 
-@pytest.mark.skipif(not HOOK_PATH.exists(), reason="hook script missing at expected path")
 class TestHardcodedCategories:
     """check_hardcoded_categories: blocks `category="general"` literals.
 
@@ -726,7 +714,6 @@ class TestHardcodedCategories:
         assert result.returncode == 0
 
 
-@pytest.mark.skipif(not HOOK_PATH.exists(), reason="hook script missing at expected path")
 class TestHardcodedPaths:
     """check_hardcoded_paths: blocks `/opt/autobot` literal paths."""
 
@@ -750,7 +737,6 @@ class TestHardcodedPaths:
         assert result.returncode == 0
 
 
-@pytest.mark.skipif(not HOOK_PATH.exists(), reason="hook script missing at expected path")
 class TestHardcodedModelNames:
     """check_hardcoded_model_names: blocks specific LLM model name literals.
 
@@ -804,7 +790,6 @@ class TestHardcodedModelNames:
         assert result.returncode == 0
 
 
-@pytest.mark.skipif(not HOOK_PATH.exists(), reason="hook script missing at expected path")
 class TestHardcodedDbDsns:
     """check_hardcoded_db_dsns: blocks bare connection-string literals."""
 
@@ -826,7 +811,6 @@ class TestHardcodedDbDsns:
         assert result.returncode == 0
 
 
-@pytest.mark.skipif(not HOOK_PATH.exists(), reason="hook script missing at expected path")
 class TestHardcodedTimeouts:
     """check_hardcoded_timeouts: blocks bare `timeout=N` literals."""
 
@@ -881,7 +865,6 @@ def _git(repo, *args):
     return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, check=True, env=isolated_git_env())
 
 
-@pytest.mark.skipif(not HOOK_PATH.exists(), reason="hook script missing at expected path")
 class TestFailsClosedOnGitFailure:
     """GH#14151: get_staged_files()'s former blanket `|| true` masked BOTH
     "the filters matched nothing" (normal) and "git diff --cached itself

@@ -52,6 +52,7 @@ from typing import Any
 
 from autobot_shared.role_group_ownership import declared_and_detected, withhold_unowned_groups
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_ssh import effective_ssh_port
 from services.ansible_extra_vars import port_vars
 from services.inventory_files import (  # noqa: F401
     _write_inventory_file,
@@ -430,7 +431,7 @@ def _build_hostvars(node: Any, local_ip_check: Any) -> dict:
     hostvars: dict[str, Any] = {
         "ansible_host": node.ip_address,
         "ansible_user": node.ssh_user or "autobot",
-        "ansible_port": node.ssh_port or 22,
+        "ansible_port": effective_ssh_port(node.ssh_port),
         "slm_node_id": node.node_id,
         # #9965: stamp the node's assigned role tokens so role_active_facts can
         # activate roles via node_roles, not group membership alone. Group-based
