@@ -39,7 +39,7 @@ SLM_SCOPE = "autobot_shared + autobot-slm-backend + autobot-slm-frontend/src"
 def _explain_step() -> dict:
     """The `Explain failure` step, located by name rather than by index."""
     document = yaml.safe_load((repo_root() / WORKFLOW).read_text(encoding="utf-8"))
-    job = document["jobs"][next(iter(document["jobs"]))]
+    job = document["jobs"]["duplication-guard"]  # not the first job: #20825 put pr-context ahead of it
     for step in job["steps"]:
         if step.get("name") == "Explain failure":
             return step
@@ -48,7 +48,7 @@ def _explain_step() -> dict:
 
 def _job() -> dict:
     document = yaml.safe_load((repo_root() / WORKFLOW).read_text(encoding="utf-8"))
-    return document["jobs"][next(iter(document["jobs"]))]
+    return document["jobs"]["duplication-guard"]  # not the first job: #20825 put pr-context ahead of it
 
 
 def _step(step_id: str) -> dict:
@@ -103,7 +103,7 @@ def _run_explain(main_outcome: str, slm_outcome: str, **extra_env: str) -> str:
 def test_both_gating_steps_carry_an_id() -> None:
     """Attribution depends on the ids; without them the step cannot tell."""
     document = yaml.safe_load((repo_root() / WORKFLOW).read_text(encoding="utf-8"))
-    job = document["jobs"][next(iter(document["jobs"]))]
+    job = document["jobs"]["duplication-guard"]  # not the first job: #20825 put pr-context ahead of it
     ids = {step.get("id") for step in job["steps"]}
     assert {"main_scope", "slm_scope"} <= ids, f"gating step ids missing, found {sorted(i for i in ids if i)}"
 

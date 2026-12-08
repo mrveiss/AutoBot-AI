@@ -26,6 +26,9 @@ from pathlib import Path
 import pytest
 from repo_tests._paths import repo_root
 
+# What this guard reads, declared for scoping (#22586): only the frontend trees.
+SUBJECTS = ("frontend",)
+
 _FRONTEND = Path("autobot-frontend")
 _MAIN = _FRONTEND / "src" / "main.ts"
 _PREVIEW = _FRONTEND / ".storybook" / "preview.ts"
