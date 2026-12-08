@@ -62,9 +62,27 @@ _EVENT_RE = re.compile(r"<!-- scheduled-failure-(run|recovered):(\w+) -->")
 
 
 @dataclass(frozen=True)
+class RunQuery:
+    """One ``GET .../runs`` filter: an event, and for ``push`` / ``workflow_dispatch`` the branch it ran on."""
+
+    event: str
+    branch: Optional[str] = None
+
+
+SCHEDULE_QUERY = RunQuery("schedule")
+
+
+@dataclass(frozen=True)
 class ScheduledWorkflowFile:
+    """A workflow the sweep watches (the name is historical): its file, name and the run queries that judge it."""
+
     file: str
     name: str
+    queries: Tuple[RunQuery, ...] = (SCHEDULE_QUERY,)
+
+    @property
+    def scheduled(self) -> bool:
+        return SCHEDULE_QUERY in self.queries
 
 
 @dataclass(frozen=True)
@@ -93,6 +111,7 @@ def _facts(wf: ScheduledWorkflowFile, run: Optional[Json], failure: Failure, age
     else:
         rows += [
             f"| Run | {run.get('html_url')} |",
+            f"| Event | {run.get('event')} ({run.get('head_branch')}) |",
             f"| Conclusion | {run.get('conclusion')} |",
             f"| Date (UTC) | {run_date(run)} |",
             f"| First failing job | {failure.job} |",
@@ -102,20 +121,20 @@ def _facts(wf: ScheduledWorkflowFile, run: Optional[Json], failure: Failure, age
 
 
 def issue_title(wf: ScheduledWorkflowFile) -> str:
-    return f"Scheduled workflow failing: {wf.name} ({wf.file})"
+    return f"Workflow failing: {wf.name} ({wf.file})"
 
 
 def issue_body(wf: ScheduledWorkflowFile, run: Optional[Json], failure: Failure, age_days: Optional[int] = None) -> str:
     lead = (
-        "The latest scheduled run of this workflow failed."
+        "The latest decisive run of this workflow failed."
         if run
         else "This workflow is scheduled, but no scheduled run of it has ever completed."
     )
     return (
         f"{REPORT_MARKER.format(file=wf.file)}\n{RUN_MARKER.format(key=run_key(run))}\n{lead}\n\n"
         f"{_facts(wf, run, failure, age_days)}\n\n"
-        "The daily scheduled-failure sweep opened this issue. A later failing run adds a comment here; "
-        "the sweep closes the issue once the workflow's latest scheduled run passes."
+        "The workflow-failure sweep opened this issue. A later failing run adds a comment here; "
+        "the sweep closes the issue once the workflow's latest decisive run on every watched event passes."
     )
 
 
@@ -126,7 +145,7 @@ def failure_comment(
     age_days: Optional[int] = None,
     human: bool = False,
 ) -> str:
-    lead = "The scheduled workflow failed again." if run else "Still no completed scheduled run of this workflow."
+    lead = "The workflow failed again." if run else "Still no completed scheduled run of this workflow."
     if human:
         lead += f" Reported here because this issue tracks `{wf.file}`."
     return f"{RUN_MARKER.format(key=run_key(run))}\n{lead}\n\n{_facts(wf, run, failure, age_days)}"
@@ -137,9 +156,9 @@ def passing_comment(wf: ScheduledWorkflowFile, run: Json, human: bool = False) -
     if human:
         return (
             f"{RECOVERED_MARKER.format(key=run_key(run))}\n"
-            f"The latest scheduled run of {wf.name} passes {seen}. This issue is left open for a person."
+            f"The latest run of {wf.name} passes {seen}. This issue is left open for a person."
         )
-    return f"The latest scheduled run of {wf.name} passed {seen}. Closing; a new failure opens a new issue."
+    return f"The latest run of {wf.name} passed {seen}. Closing; a new failure opens a new issue."
 
 
 # ---- pure: markers and targets ----------------------------------------------------------

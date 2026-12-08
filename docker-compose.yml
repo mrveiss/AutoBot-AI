@@ -344,7 +344,6 @@ services:
       - AUTOBOT_CHROMADB_AUTH_TOKEN=${AUTOBOT_CHROMADB_AUTH_TOKEN:-}
       - AUTOBOT_LLAMAINDEX_LLM_ENDPOINT=http://${AUTOBOT_OLLAMA_HOST:-autobot-ollama}:11434
       - AUTOBOT_LLAMAINDEX_EMBEDDING_ENDPOINT=http://${AUTOBOT_OLLAMA_HOST:-autobot-ollama}:11434
-      - AUTOBOT_AUDIT_LOG_FILE=/app/logs/audit.log
       # #20894: logs go to the writable backend_logs volume mounted at /app/logs -- the resolver's
       # unset default is the user's state dir, and the container home (/app) is read-only when hardened.
       - AUTOBOT_LOGS_DIR=${AUTOBOT_LOGS_DIR:-/app/logs}
@@ -491,7 +490,6 @@ services:
       # dev/local); ssot_config.misc.chromadb_auth_token omits client auth
       # settings entirely when unset, matching an unauthenticated server.
       - AUTOBOT_CHROMADB_AUTH_TOKEN=${AUTOBOT_CHROMADB_AUTH_TOKEN:-}
-      - AUTOBOT_AUDIT_LOG_FILE=/app/logs/audit.log
       # #20894: logs go to the writable backend_logs volume mounted at /app/logs -- the resolver's
       # unset default is the user's state dir, and the container home (/app) is read-only when hardened.
       - AUTOBOT_LOGS_DIR=${AUTOBOT_LOGS_DIR:-/app/logs}
