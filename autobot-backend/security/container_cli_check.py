@@ -13,7 +13,7 @@ import os
 import shlex
 from typing import List, Optional, Tuple
 
-from security.command_segments import command_segments
+from security.command_segments import UNTERMINATED_HEREDOC, command_segments, unparsed_segment_reasons
 from security.docker_exec_check import docker_args, docker_escape_findings, split_or_fallback
 from security.docker_unwrap import (
     _MAX_DEPTH,
@@ -22,6 +22,7 @@ from security.docker_unwrap import (
     FORBIDDEN_KUBECTL_VERBS,
     OPAQUE_WRAPPERS,
     SHELL_BINARIES,
+    WRAPPERS,
     container_cli_args,
     find_binary,
     first_word_in,
@@ -58,8 +59,16 @@ def _option_values(tok: str, value_opts: frozenset) -> int:
     return 0
 
 
-def shell_c_parts(tokens: List[str]) -> Optional[Tuple[str, List[str]]]:
+def _later_code(rest: List[str], fish: bool) -> bool:
+    """True when tokens after a stray non-option set ``-c`` or name a container CLI: the line cannot be read."""
+    return any(_sets_c(tok, fish) for tok in rest) or find_binary(rest, CONTAINER_CLIS) is not None
+
+
+def shell_c_parts(tokens: List[str]) -> Optional[Tuple[Optional[str], List[str]]]:
     """``(the -c string, the args after it)`` of a shell command line (tokens start at the shell), or None.
+
+    ``(None, rest)`` means a non-option came before ``-c`` was seen yet ``rest`` still sets ``-c`` or names a
+    container CLI (``fish -d 3 -c ...``: an option value we do not know): unlocatable, so the caller denies.
 
     The string is the first non-option word once ``-c`` is set: option values (one per ``o``/``O`` of a
     bundle, ``--rcfile``...) and a lone ``--`` may sit between. fish also takes ``--command[=]STRING``.
@@ -72,7 +81,10 @@ def shell_c_parts(tokens: List[str]) -> Optional[Tuple[str, List[str]]]:
         if fish and tok.startswith("--command="):
             return tok.partition("=")[2], tokens[i + 1 :]
         if not tok.startswith(("-", "+")) or tok == "-":
-            return (tok, tokens[i + 1 :]) if c_seen else None  # else: a script path, no -c string
+            if c_seen:
+                return tok, tokens[i + 1 :]
+            rest = tokens[i + 1 :]  # a script path, no -c string, unless a later token says otherwise
+            return (None, rest) if _later_code(rest, fish) else None
         c_seen = c_seen or _sets_c(tok, fish)
         i += 1 + _option_values(tok, value_opts)
     return None
@@ -108,31 +120,47 @@ def _shell_findings(payload: str, args: List[str], depth: int) -> List[str]:
         if _mentions_cli(payload):
             found.append(f"Unparseable shell -c string mentions a container CLI: {payload!r}")
         return found
-    for segment in command_segments(payload):
-        found.extend(container_cli_findings(segment, depth + 1))
+    segments = command_segments(payload)
+    found.extend(unparsed_segment_reasons(segments))
+    for segment in segments:
+        if segment != UNTERMINATED_HEREDOC:
+            found.extend(container_cli_findings(segment, depth + 1))
     return found
 
 
-def _xargs_runs_placeholder(args: List[str]) -> bool:
-    """True when xargs' command word is a replace-string placeholder (``-I{} {} run ...``): unknowable."""
+def _xargs_option(tok: str, nxt: Optional[str], placeholders: set) -> int:
+    """Record xargs' replace string in ``placeholders``; return the extra tokens the option ``tok`` consumes."""
+    if tok == "-I" and nxt is not None:
+        placeholders.add(nxt)
+        return 1
+    if tok.startswith("-I") and not tok.startswith("--"):
+        placeholders.add(tok[2:])
+    elif tok.startswith("-i") and len(tok) > 2:
+        placeholders.add(tok[2:])
+    elif tok.startswith("--replace="):
+        placeholders.add(tok.partition("=")[2])
+    return 1 if tok in _XARGS_VALUE_OPTS else 0
+
+
+def _runner_command_unknowable(base: str, args: List[str]) -> bool:
+    """True when the command word of an opaque runner cannot be known: missing, a placeholder or a wrapper/shell.
+
+    Options are skipped (xargs': its value options; parallel/watch/eval: every ``-x`` token is a bool, so a
+    mis-skipped value only shifts which word is judged, and a wrapper- or shell-shaped one is denied anyway).
+    """
     placeholders, i = {"{}"}, 0
-    while i < len(args):
-        tok = args[i]
-        if tok == "-I" and i + 1 < len(args):
-            placeholders.add(args[i + 1])
-            i += 1
-        elif tok.startswith("-I") and not tok.startswith("--"):
-            placeholders.add(tok[2:])
-        elif tok.startswith("-i") and len(tok) > 2:
-            placeholders.add(tok[2:])
-        elif tok.startswith("--replace="):
-            placeholders.add(tok.partition("=")[2])
-        elif tok in _XARGS_VALUE_OPTS:
-            i += 1
-        elif not tok.startswith("-"):
-            return tok in placeholders
-        i += 1
-    return False
+    while i < len(args) and args[i].startswith("-"):
+        nxt = args[i + 1] if i + 1 < len(args) else None
+        i += 1 + (_xargs_option(args[i], nxt, placeholders) if base == "xargs" else 0)
+    if i >= len(args):
+        return True
+    word = args[i]
+    return (
+        word in placeholders
+        or "{}" in word
+        or (base == "parallel" and "{" in word)
+        or os.path.basename(word) in WRAPPERS | SHELL_BINARIES
+    )
 
 
 def _opaque_findings(base: str, head: List[str], depth: int) -> List[str]:
@@ -140,9 +168,9 @@ def _opaque_findings(base: str, head: List[str], depth: int) -> List[str]:
 
     A shell behind it has its ``-c`` string re-checked; for ``eval`` / ``watch`` the arguments ARE a shell string.
     """
-    # xargs -I{} {} run ...: the command word is a placeholder filled from stdin, so it is unknowable: deny.
-    if base == "xargs" and _xargs_runs_placeholder([strip_docker_quoting(t) for t in head[1:]]):
-        return ["xargs runs a command taken from its input (replace-string placeholder)"]
+    # No command word, a placeholder filled from the input, or a wrapper/shell: the command is unknowable: deny.
+    if _runner_command_unknowable(base, [strip_docker_quoting(t) for t in head[1:]]):
+        return [f"{base} runs a command that cannot be known (missing, placeholder, wrapper or shell)"]
     rest, found = head[1:], []
     hit = find_binary(rest, CONTAINER_CLIS)
     if hit:
@@ -169,7 +197,11 @@ def _cli_findings(head: List[str], depth: int) -> List[str]:
     if base in SHELL_BINARIES:
         found = [f for code in fish_init_commands(head) for f in _shell_findings(code, [], depth)]
         parts = shell_c_parts(head)
-        return found + (_shell_findings(parts[0], parts[1], depth) if parts is not None else [])
+        if parts is None:
+            return found
+        if parts[0] is None:
+            return found + [f"Shell -c string cannot be located before a non-option word: {head[0]}"]
+        return found + _shell_findings(parts[0], parts[1], depth)
     if base in OPAQUE_WRAPPERS:
         return _opaque_findings(base, head, depth)
     return []

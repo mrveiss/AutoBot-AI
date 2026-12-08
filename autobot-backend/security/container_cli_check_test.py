@@ -399,3 +399,46 @@ def test_opaque_runner_rechecks_the_shell_string_behind_it(cmd):
 )
 def test_harmless_controls_are_not_flagged(cmd):
     assert not _forbidden(cmd)
+
+
+# --- #22871 final round: one blunt fail-closed rule for what cannot be known ---------------------
+# The executor splits a pipeline into segments, so the runner segment (after the ``|``) is asserted.
+
+
+@pytest.mark.parametrize(
+    "segment",
+    [
+        "xargs env",
+        "xargs sudo",
+        "xargs nice",
+        "xargs sh -c '\"$@\"' _",
+        "xargs -I{} sh -c '{}'",
+        "xargs",
+        "parallel",
+        "parallel {} :::: f",
+        "parallel '{}'",
+        "parallel {.} :::: f",
+    ],
+)
+def test_opaque_runner_with_an_unknowable_command_word_is_denied(segment):
+    assert container_cli_findings(segment)
+    assert _forbidden(segment)
+
+
+@pytest.mark.parametrize("cmd", ["fish -d 3 -c 'docker run --privileged x'", "mksh -T tty -c 'docker ps'"])
+def test_shell_c_behind_an_unknown_option_value_is_denied(cmd):
+    assert _forbidden(cmd)
+
+
+def test_unterminated_heredoc_in_a_c_string_is_denied():
+    assert container_cli_findings("sh -c 'cat <<EOF\nls'")
+
+
+@pytest.mark.parametrize("cmd", ["xargs grep foo", "xargs rm -f", "parallel gzip ::: a b", "watch date"])
+def test_opaque_runner_with_a_known_command_word_is_not_flagged(cmd):
+    assert not _forbidden(cmd)
+
+
+@pytest.mark.parametrize("cmd", ["bash script.sh", "fish -d 3 script.fish"])
+def test_shell_running_a_script_file_is_not_flagged(cmd):
+    assert not _forbidden(cmd)
