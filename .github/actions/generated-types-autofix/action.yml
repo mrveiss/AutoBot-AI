@@ -20,16 +20,11 @@ description: Regenerate api.ts for the backend and the SLM and report drift with
 runs:
   using: composite
   steps:
-    - name: Set up Python 3.14
-      uses: actions/setup-python@v7
+    # #22924: the cached virtualenv (content-keyed, shared with the python suite), not a whole-pip-directory cache.
+    - name: Set up the Python suite environment (cached virtualenv, #22924)
+      uses: ./.github/actions/setup-python-suite
       with:
-        python-version-file: '.python-version'
-
-    - name: Install backend dependencies
-      shell: bash
-      run: |
-        python -m pip install --upgrade pip setuptools wheel
-        python -m pip install -r requirements-ci.txt --prefer-binary
+        system-packages: 'false'
 
     - name: Dump authoritative OpenAPI schema
       shell: bash

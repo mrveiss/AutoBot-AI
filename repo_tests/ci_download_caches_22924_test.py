@@ -45,33 +45,135 @@ def _step(steps: list, name: str) -> dict:
     return found
 
 
-def test_no_setup_python_caches_the_whole_pip_directory() -> None:
-    setups = []
-    offenders = []
+def _step_lists() -> list:
+    """(file name, steps) for every job and composite action under .github."""
+    found = []
     for path in _YAML_FILES:
-        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            if "actions/setup-python@" in line:
-                setups.append(path)
-            if re.match(r"^\s*cache:\s*['\"]?pip['\"]?\s*(#.*)?$", line):
-                offenders.append(f"{path.relative_to(_ROOT)}:{lineno}")
-    assert len(setups) >= 15, "the population (setup-python call sites) must not read as empty"
-    assert offenders == [], f"a whole-pip-directory Actions cache is a 3.4 GB entry (#19308): {offenders}"
+        doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        for job in (doc.get("jobs") or {}).values():
+            found.append((path.name, job.get("steps") or []))
+        if isinstance(doc.get("runs"), dict):
+            found.append((path.name, doc["runs"].get("steps") or []))
+    return found
 
 
-def test_the_deployment_check_job_installs_without_a_pip_cache() -> None:
+def _uses(step: dict, prefix: str) -> bool:
+    return str(step.get("uses", "")).startswith(prefix)
+
+
+def _pip_cached(steps: list) -> bool:
+    """A hosted pip download cache: setup-python with cache pip, or setup-python-ci left at its default."""
+    for step in steps:
+        if _uses(step, "actions/setup-python@") and step.get("with", {}).get("cache") == "pip":
+            return True
+        if _uses(step, "./.github/actions/setup-python-ci"):
+            if step.get("with", {}).get("pip-cache") != "false":
+                return True
+    return False
+
+
+def _installs_full_requirements(steps: list) -> bool:
+    return any(
+        _uses(step, "./.github/actions/install-ci-requirements")
+        or "pip install -r requirements-ci.txt" in str(step.get("run"))
+        for step in steps
+    )
+
+
+def _on_venv_cache(steps: list) -> bool:
+    return any(_uses(step, "./.github/actions/setup-python-suite") for step in steps)
+
+
+# Jobs that install the full requirements-ci.txt (torch and its closure) and are NOT yet on the venv cache: they
+# download it on every run and take no pip cache either. Follow-up of #22924, one entry each, never to grow.
+_FULL_REQUIREMENTS_UNCACHED = {
+    "_gate-security.yml": 1,  # the pip-audit input: test packages would join the audited set
+    "marker-tests.yml": 1,
+    "_gate-api-wiring.yml": 1,
+    "_gate-startup-import-smoke.yml": 1,
+    "company-os-workflow-e2e.yml": 1,
+    "import-hermeticity-sweep.yml": 1,
+}
+
+
+def test_no_job_that_installs_the_full_requirements_uses_a_pip_directory_cache() -> None:
+    full = [(name, steps) for name, steps in _step_lists() if _installs_full_requirements(steps)]
+    assert len(full) >= 10, "the population (jobs installing requirements-ci.txt) must not read as empty"
+    assert [name for name, steps in full if _pip_cached(steps)] == [], "the 3.4 GB entry of #19308"
+
+
+def test_full_requirements_jobs_are_on_the_venv_cache_or_listed_as_follow_up() -> None:
+    converted: dict = {}
+    listed: dict = {}
+    for name, steps in _step_lists():
+        if any(_on_venv_cache([s]) and s["with"].get("system-packages") == "false" for s in steps):
+            converted[name] = converted.get(name, 0) + 1
+        elif _installs_full_requirements(steps) and any(
+            _uses(s, "actions/setup-python@") or _uses(s, "./.github/actions/setup-python-ci") for s in steps
+        ):
+            listed[name] = listed.get(name, 0) + 1
+    assert sum(converted.values()) >= 7, "the population (jobs on the content-keyed venv cache) must not read as empty"
+    assert converted == {
+        "_gate-generated-types.yml": 1,
+        "trajectory-eval.yml": 1,
+        "company-os-contract.yml": 2,
+        "co-located-smoke.yml": 1,
+        "ci.yml": 1,
+        "action.yml": 1,
+    }
+    assert listed == _FULL_REQUIREMENTS_UNCACHED
+
+
+def test_every_other_python_job_that_installs_packages_has_the_pip_cache() -> None:
+    small = {
+        "slm-migration-gate.yml": 1,
+        "phase_validation.yml": 1,
+        "_gate-generated-types.yml": 1,
+        "frontend-codegen-drift.yml": 1,
+        "unwired-tracker-audit.yml": 1,
+        "_gate-security.yml": 1,
+    }
+    cached: dict = {}
+    for name, steps in _step_lists():
+        if name in small and _pip_cached(steps) and not _installs_full_requirements(steps):
+            cached[name] = cached.get(name, 0) + 1
+    assert sum(cached.values()) >= 6, "the population (small cached sites) must not read as empty"
+    assert cached == small
+
+
+def test_the_unwired_tracker_cache_key_is_not_the_generated_types_key() -> None:
+    steps = _steps(".github/workflows/unwired-tracker-audit.yml", "audit")
+    (setup,) = [s for s in steps if _uses(s, "actions/setup-python@")]
+    assert setup["with"]["cache-dependency-path"].split() == [
+        "constraints/shared.txt"
+    ], "the shared requirements hash 0fcb565d642b was the key of the 3.4 GB entry"
+
+
+def test_the_deployment_check_job_uses_the_venv_cache() -> None:
     steps = _steps(".github/workflows/ci.yml", "deployment-check")
-    setups = [s for s in steps if str(s.get("uses", "")).startswith("actions/setup-python@")]
-    assert setups, "deployment-check must still set Python up"
-    assert all("cache" not in s.get("with", {}) for s in setups)
+    assert _on_venv_cache(steps) and not _pip_cached(steps)
+    (suite,) = [s for s in steps if _uses(s, "./.github/actions/setup-python-suite")]
+    assert suite["with"]["system-packages"] == "false"
 
 
-def test_the_shared_python_action_has_no_pip_actions_cache_and_uses_the_host_cache() -> None:
-    rel = ".github/actions/setup-python-ci/action.yml"
-    steps = _steps(rel)
-    assert [s for s in steps if str(s.get("uses", "")).startswith("actions/setup-python@")]
-    assert not [s for s in steps if str(s.get("uses", "")).startswith("actions/cache@")]
+def test_the_autofix_action_uses_the_venv_cache_not_a_pip_directory() -> None:
+    steps = _steps(".github/actions/generated-types-autofix/action.yml")
+    assert _on_venv_cache(steps) and not _pip_cached(steps)
+
+
+def test_the_shared_python_action_caches_pip_on_hosted_and_uses_the_host_cache() -> None:
+    steps = _steps(".github/actions/setup-python-ci/action.yml")
+    (hosted,) = [s for s in steps if _uses(s, "actions/setup-python@")]
+    assert hosted["with"]["cache"] == "${{ inputs.pip-cache == 'true' && 'pip' || '' }}"
     host = _step(steps, "Host pip download cache (self-hosted)")
     assert host["if"] == _ON_HOST and "host_venv_cache.sh" in host["run"] and "pip-cache" in host["run"]
+
+
+def test_the_suite_can_skip_the_system_packages() -> None:
+    steps = _steps(".github/actions/setup-python-suite/action.yml")
+    apt = _step(steps, "Install CI system packages (#14550, #13896)")
+    assert apt["env"]["SYSTEM_PACKAGES"] == "${{ inputs.system-packages }}"
+    assert "SYSTEM_PACKAGES:-true" in apt["run"]
 
 
 def test_the_apt_archive_key_is_content_addressed_and_saves_nothing_on_a_hit() -> None:

@@ -113,13 +113,10 @@ jobs:
             exit 1
           fi
 
-      - name: Set up Python 3.14
-        uses: actions/setup-python@v7
+      - name: Set up the Python suite environment (cached virtualenv, #22924)
+        uses: ./.github/actions/setup-python-suite
         with:
-          python-version-file: '.python-version'
-
-      - name: Install CI requirements
-        uses: ./.github/actions/install-ci-requirements
+          system-packages: 'false'
 
       # #16568: workflow.ts is generated from Python sources (the Permission and
       # Role enums, the workflow types, the notification and overseer enums) by
@@ -238,6 +235,10 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version-file: '.python-version'
+          cache: 'pip'
+          cache-dependency-path: |
+            requirements*.txt
+            autobot-slm-backend/requirements*.txt
 
       - name: Install SLM backend dependencies
         # autobot-slm-backend/main.py needs its own requirements (croniter,

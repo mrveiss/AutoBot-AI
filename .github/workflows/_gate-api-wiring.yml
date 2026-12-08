@@ -45,6 +45,7 @@ jobs:
       - name: Set up Python 3.12
         uses: ./.github/actions/setup-python-ci
         with:
+          pip-cache: 'false'
           cache-dependency-path: |
             requirements*.txt
             autobot-backend/requirements*.txt

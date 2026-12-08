@@ -68,10 +68,19 @@ inputs:
     default: ''
   cache-dependency-path:
     description: >-
-      Ignored since #22924, kept so existing callers keep validating. The whole-pip-directory Actions
-      cache it keyed is gone (#19308: a 3.4 GB entry); self-hosted runners use the host's pip cache.
+      Files whose hashes key pip's download cache on a GitHub-hosted runner. Most callers pin this to their
+      own requirements files; without it setup-python keys on a default glob, so
+      unrelated workflows share and evict each other's cache entries (#13517). A job that installs the full
+      requirements-ci.txt sets `pip-cache: 'false'` (below) or uses setup-python-suite (#22924).
     required: false
     default: ''
+
+  pip-cache:
+    description: >-
+      'false' turns off the GitHub-hosted pip download cache (#22924). A job that goes on to install the full
+      requirements-ci.txt (torch and its closure) sets it: that directory is the 3.4 GB entry of #19308.
+    required: false
+    default: 'true'
 
 outputs:
   python-version:
@@ -106,6 +115,8 @@ runs:
       uses: actions/setup-python@v7
       with:
         python-version: ${{ steps.resolve-version.outputs.version }}
+        cache: ${{ inputs.pip-cache == 'true' && 'pip' || '' }}
+        cache-dependency-path: ${{ inputs.cache-dependency-path }}
 
     # #15313: no download here. If the requested interpreter is not already
     # on PATH, this fails loudly (exit 1, ::error::) rather than falling
@@ -172,9 +183,8 @@ runs:
     # These were unreachable while this action had no callers (#13517). They are
     # fixed FIRST precisely so wiring it up cannot turn `pip install -r $X` into
     # RCE on the runner.
-    # #22924: no Actions cache for pip's download directory. A self-hosted runner keeps wheels on the host's own
-    # disk (the same PIP_CACHE_DIR host_venv_cache.sh gives the python suite, #22912); GitHub-hosted runners
-    # download them, as the whole-directory entry was the 3.4 GB defect of #19308.
+    # #22924: a self-hosted runner keeps wheels on the host's own disk (the same PIP_CACHE_DIR host_venv_cache.sh
+    # gives the python suite, #22912), where actions/setup-python's `cache: 'pip'` above does not run.
     - name: Host pip download cache (self-hosted)
       if: runner.environment == 'self-hosted'
       shell: bash

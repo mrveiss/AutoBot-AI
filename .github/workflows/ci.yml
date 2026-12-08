@@ -1796,13 +1796,10 @@ jobs:
     # #13162: the step was named "Set up Python 3.12" while pinning 3.14. The
     # name carries no version at all rather than a second copy to drift.
     # #13842: `python-version-file` reads the SSOT instead of restating it.
-    - name: Set up Python
-      uses: actions/setup-python@v7
+    - name: Set up the Python suite environment (cached virtualenv, #22924)
+      uses: ./.github/actions/setup-python-suite
       with:
-        python-version-file: '.python-version'
-
-    - name: Install CI requirements
-      uses: ./.github/actions/install-ci-requirements
+        system-packages: 'false'
 
     - name: Create necessary directories and config files
       run: |

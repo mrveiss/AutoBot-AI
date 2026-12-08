@@ -31,6 +31,12 @@ inputs:
       frozen first so the canary can print what the fresh resolve changed.
     default: 'false'
 
+  system-packages:
+    description: >-
+      'false' skips the apt install of ffmpeg and tesseract (#22924). Only the python-suite shards need them; a job
+      that just wants the cached virtualenv sets it, so it downloads no .debs.
+    default: 'true'
+
 outputs:
   venv:
     description: >-
@@ -182,12 +188,17 @@ runs:
       shell: bash
       env:
         APT_FALLBACK_MIRROR: ${{ inputs.apt-fallback-mirror }}
+        SYSTEM_PACKAGES: ${{ inputs.system-packages }}
         # Relative to this action, not to the workspace (#19345 review): a caller that checks
         # the repo out elsewhere still finds the script that ships beside the action.
         APT_FALLBACK_SCRIPT: ${{ github.action_path }}/../../../scripts/ci/apt_fallback_mirror.sh
         APT_NETWORK_CONFIG_SCRIPT: ${{ github.action_path }}/../../../scripts/ci/apt_network_config.sh
       run: |
         set -euo pipefail
+        if [ "${SYSTEM_PACKAGES:-true}" = "false" ]; then
+          echo "apt cache verdict: skip (system-packages=false) -- 0 bytes downloaded"
+          exit 0
+        fi
         # #22912: the self-hosted host carries both tools; it never runs apt here (six concurrent jobs would
         # queue on its dpkg lock). A missing tool is a host defect, named and failed, never silently skipped.
         if [ "${RUNNER_ENVIRONMENT:-}" = "self-hosted" ]; then
