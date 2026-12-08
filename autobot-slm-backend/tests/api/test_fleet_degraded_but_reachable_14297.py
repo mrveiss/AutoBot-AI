@@ -59,7 +59,7 @@ fatal: [vnc-node]: UNREACHABLE! => {"changed": false, "msg": "Failed to connect 
 
 PLAY RECAP *********************************************************************
 vnc-node                   : ok=0    changed=0    unreachable=1    failed=0
-"""
+"""  # noqa: E501 -- verbatim ansible output
 
 _FAILED_OUTPUT = """
 PLAY [Update fleet node] *******************************************************

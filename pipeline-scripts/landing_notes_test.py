@@ -443,14 +443,28 @@ def test_strip_code_and_comments_blanks_comments_and_code_and_keeps_prose() -> N
 
 
 def _merged_pr(number: int, sha: str, **over) -> dict:
-    pr = {"number": number, "merged_at": "2026-11-28T00:00:00Z", "merge_commit_sha": sha, "body": "",
-          "base": {"ref": "main"}, "head": {"ref": f"issue-{number}-x", "repo": {"full_name": REPO}}}
+    pr = {
+        "number": number,
+        "merged_at": "2026-11-28T00:00:00Z",
+        "merge_commit_sha": sha,
+        "body": "",
+        "base": {"ref": "main"},
+        "head": {"ref": f"issue-{number}-x", "repo": {"full_name": REPO}},
+    }
     pr.update(over)
     return pr
 
 
 def _push_client(commit_pulls: dict) -> ln.LandingClient:
-    data = {"commit_pulls": commit_pulls, "comments": {}, "commits": [], "search": {}, "pulls": {}, "issues": {}, "labels": []}
+    data = {
+        "commit_pulls": commit_pulls,
+        "comments": {},
+        "commits": [],
+        "search": {},
+        "pulls": {},
+        "issues": {},
+        "labels": [],
+    }
     client, _ = _client(data)
     return client
 
@@ -483,10 +497,17 @@ def _sweep_data(comments: dict[int, list[dict]], labelled=(101, 102), pr: int | 
     if pr:
         issues[str(pr)] = {"number": pr, "state": "open", "labels": labels, "pull_request": {"url": "x"}}
     events = {str(n): _labeled("2026-11-28T09:00:00Z") for n in labelled}
-    return {"issues": issues, "comments": {str(k): v for k, v in comments.items()}, "labels": [ln.EVIDENCE_LABEL], "events": events}
+    return {
+        "issues": issues,
+        "comments": {str(k): v for k, v in comments.items()},
+        "labels": [ln.EVIDENCE_LABEL],
+        "events": events,
+    }
 
 
-def _owner(body: str = _TABLE, assoc: str = "OWNER", user: dict | None = None, at: str = "2026-11-28T10:00:00Z") -> dict:
+def _owner(
+    body: str = _TABLE, assoc: str = "OWNER", user: dict | None = None, at: str = "2026-11-28T10:00:00Z"
+) -> dict:
     return {
         "user": user or {"login": "mrveiss", "type": "User"},
         "author_association": assoc,
@@ -564,7 +585,9 @@ def test_an_unreadable_label_time_does_not_clear() -> None:
 
 def test_the_landing_note_time_stands_in_when_the_events_are_unreadable() -> None:
     note = {"user": BOT, "body": "<!-- landing-note:abc -->\nlanded", "created_at": "2026-11-28T09:00:00Z"}
-    data = _sweep_data({101: [_owner(at="2026-11-28T08:00:00Z"), note, _owner(at="2026-11-28T09:30:00Z")]}, labelled=(101,))
+    data = _sweep_data(
+        {101: [_owner(at="2026-11-28T08:00:00Z"), note, _owner(at="2026-11-28T09:30:00Z")]}, labelled=(101,)
+    )
     data["events"] = {}
     client, _ = _client(data)
     assert ln.run_sweep(client) == [101]

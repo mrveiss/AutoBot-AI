@@ -420,3 +420,25 @@ class TestSprintsCreateIgnoresBodyCompanyId:
         )
         assert resp.status_code == 201
         assert resp.json()["company_id"] == caller
+
+
+class TestCreateBodiesDoNotDeclareCompanyId:
+    """#18846: the route/parent fixes the tenant, so no create body declares company_id."""
+
+    @pytest.mark.parametrize("name", ["PortfolioCreate", "ProgramCreate", "ProjectCreate", "SprintCreate"])
+    def test_company_id_is_absent_from_the_create_schema(self, name):
+        from llc.api import sprints
+
+        model = getattr(sprints, name)
+        assert "company_id" not in model.model_fields
+        assert "company_id" not in model.model_json_schema()["properties"]
+
+    def test_create_portfolio_uses_path_company_not_body(self):
+        caller = str(uuid.uuid4())
+        client = _make_app(caller_org_id=caller)
+        resp = client.post(
+            f"/companies/{caller}/portfolios",
+            json={"company_id": str(uuid.uuid4()), "name": "Injected"},
+        )
+        assert resp.status_code == 201
+        assert resp.json()["company_id"] == caller

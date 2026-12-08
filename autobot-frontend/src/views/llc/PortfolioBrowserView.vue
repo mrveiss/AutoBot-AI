@@ -169,11 +169,10 @@ async function createPortfolio(): Promise<void> {
   creating.value = true
   createError.value = ''
   try {
-    // PortfolioCreate: company_id (required) + name + optional description.
+    // PortfolioCreate: name + optional description.
     const created = await api.post<PortfolioResponse>(
       `/api/llc/companies/${companyId.value}/portfolios`,
       {
-        company_id: companyId.value,
         name,
         description: form.value.description.trim() || undefined,
       },

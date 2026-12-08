@@ -4,8 +4,8 @@
 Status Panel - NPU Worker Status Display
 """
 
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QGroupBox, QLabel, QProgressBar, QGridLayout
 from PySide6.QtCore import Slot
+from PySide6.QtWidgets import QGridLayout, QGroupBox, QLabel, QProgressBar, QVBoxLayout, QWidget
 
 
 class StatusPanel(QWidget):

@@ -141,7 +141,6 @@ def test_extract_raises_on_shape_mismatch_incomplete_quality_metrics():
 
 def test_run_full_analysis_reports_the_real_metrics(tmp_path, monkeypatch):
     """End-to-end through run_full_analysis with a real-shaped report file."""
-    import json
 
     scripts_dir = tmp_path / "scripts"
     scripts_dir.mkdir()

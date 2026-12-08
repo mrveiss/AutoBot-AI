@@ -215,3 +215,24 @@ def test_agent_orchestration_reaches_the_librarian_only_through_the_one_helper()
         for line, _ in _scan(p)[0]
     ]
     assert not direct, f"call the librarian through reading_user.librarian_query: {direct}"
+
+
+@pytest.mark.asyncio
+async def test_specialized_handlers_stamp_the_verified_user_not_a_caller_one():
+    """#22603: modality agents get the verified user in their context; a caller-written one is overwritten."""
+    from memory.session_binding import TRUSTED_USER_KEY
+
+    agent = MagicMock()
+    agent.process_query = AsyncMock(return_value={})
+    executor = _executor()
+    executor._specialized_getters = {"summarization": lambda: agent}
+    handlers: dict = {}
+    hostile = {"session_id": "s", TRUSTED_USER_KEY: "mallory"}
+
+    executor._register_specialized_handlers(handlers, "q", hostile, "alice")
+    await handlers[AgentType.SUMMARIZATION]()
+    assert agent.process_query.await_args.args[1][TRUSTED_USER_KEY] == "alice"
+
+    executor._register_specialized_handlers(handlers, "q", hostile, None)
+    await handlers[AgentType.SUMMARIZATION]()
+    assert TRUSTED_USER_KEY not in agent.process_query.await_args.args[1]
