@@ -429,6 +429,12 @@ def test_harmless_controls_are_not_flagged(cmd):
         "xargs --arg-file f sh -c '\"$@\"' _",
         "xargs -0I% % run --privileged x",
         "xargs --replace=X X run --privileged x",
+        "xargs -J % % run --privileged x",
+        # parallel without a command in first place runs its input lines as commands.
+        "parallel :::: cmds.txt",
+        "parallel -a cmds.txt",
+        "parallel -j4 ::: a b",
+        "parallel ::: 'docker run --privileged x'",
     ],
 )
 def test_opaque_runner_with_an_unknowable_command_word_is_denied(segment):

@@ -130,10 +130,10 @@ def _enables_replace(arg: str) -> bool:
     """True for an option that makes the runner fill its command from input: -I/-i (also inside a bundle), --replace."""
     if arg.startswith("--"):
         return arg == "--replace" or arg.startswith("--replace=")
-    return arg.startswith("-") and ("I" in arg[1:] or "i" in arg[1:])
+    return arg.startswith("-") and any(c in arg[1:] for c in "IiJ")  # -J: BSD xargs' replace string
 
 
-def _runner_command_unknowable(args: List[str]) -> bool:
+def _runner_command_unknowable(base: str, args: List[str]) -> bool:
     """True when an opaque runner's command cannot be known. Blunt on purpose: no option parsing (#22871).
 
     Parsing each runner's options to find "the command word" was bypassed by every option spelling it missed
@@ -142,6 +142,10 @@ def _runner_command_unknowable(args: List[str]) -> bool:
     or shell word anywhere. A harmless command that happens to name one (``xargs grep env``) is denied too.
     """
     if all(a.startswith("-") for a in args):
+        return True
+    # parallel with no command in FIRST place runs each input line (``::: …``, ``:::: file``, ``-a file``) as a
+    # command; options first (``-j4 gzip``) are denied too rather than parsed.
+    if base == "parallel" and args[0].startswith(("-", ":")):
         return True
     return any("{" in a or _enables_replace(a) or os.path.basename(a) in WRAPPERS | SHELL_BINARIES for a in args)
 
@@ -152,7 +156,7 @@ def _opaque_findings(base: str, head: List[str], depth: int) -> List[str]:
     A shell behind it has its ``-c`` string re-checked; for ``eval`` / ``watch`` the arguments ARE a shell string.
     """
     # No command word, a replace string, or a wrapper/shell anywhere: the command is unknowable: deny.
-    if _runner_command_unknowable([strip_docker_quoting(t) for t in head[1:]]):
+    if _runner_command_unknowable(base, [strip_docker_quoting(t) for t in head[1:]]):
         return [f"{base} runs a command that cannot be known (missing, placeholder, wrapper or shell)"]
     rest, found = head[1:], []
     hit = find_binary(rest, CONTAINER_CLIS)
