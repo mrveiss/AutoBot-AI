@@ -24,6 +24,11 @@
 # the BRANCH_MIN_AGE_HOURS environment variable.
 BRANCH_MIN_AGE_HOURS="${BRANCH_MIN_AGE_HOURS:-24}"
 
+# retry_gh: every `gh` call below goes through it, so one GitHub 502 does not read as an answer (#22828).
+# Resolved from this file's own location, not from the caller's CWD.
+# shellcheck source=scripts/lib/retry.sh
+source "$(dirname "${BASH_SOURCE[0]}")/retry.sh"
+
 # Extract a GitHub issue number from a branch name.
 #
 # ONLY AutoBot `issue-NNNN` / `hotfix-NNNN` branches carry a GitHub issue
@@ -79,12 +84,17 @@ branch_has_no_unlanded_changes() {
 }
 
 # Return 0 (true) when an open PR has this branch as its head. Requires an
-# authenticated `gh`. On any error it returns false (no open PR found) rather
-# than blocking cleanup -- callers combine it with other guards.
+# authenticated `gh`. Callers use "no open PR" as a licence to DELETE the
+# branch, so an unanswered lookup must never read as "no open PR" (#22828):
+# when `gh` still fails after its retries this prints an ::error:: line and
+# returns 0 (treat as open), so the caller keeps the branch.
 branch_has_open_pr() {
     local branch="$1"
     local pr
-    pr=$(gh pr list --head "$branch" --state open --json number -q '.[0].number' 2>/dev/null || true)
+    if ! pr=$(retry_gh pr list --head "$branch" --state open --json number -q '.[0].number'); then
+        echo "::error::branch_has_open_pr: could not read the open PRs of '${branch}' after retries; keeping the branch" >&2
+        return 0
+    fi
     [ -n "$pr" ]
 }
 
@@ -102,7 +112,7 @@ branch_has_open_pr() {
 merged_pr_for_issue() {
     local issue_number="$1"
     [ -n "$issue_number" ] || return 0
-    gh pr list --search "$issue_number" --state merged \
+    retry_gh pr list --search "$issue_number" --state merged \
         --json number,closingIssuesReferences 2>/dev/null \
         | jq -r --argjson n "$issue_number" \
             'map(select(any(.closingIssuesReferences[]?; .number == $n)))
@@ -309,7 +319,7 @@ merged_pr_for_branch() {
     [ -n "$branch" ] || return 0
     tip=$(git rev-parse --verify --quiet "${ref}^{commit}" 2>/dev/null) || return 0
     [ -n "$tip" ] || return 0
-    rows=$(gh pr list --head "$branch" --state merged \
+    rows=$(retry_gh pr list --head "$branch" --state merged \
         --json number,headRefOid,baseRefName 2>/dev/null \
         | jq -r --arg b "$base_branch" \
             '.[] | select($b == "" or .baseRefName == $b)

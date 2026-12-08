@@ -28,14 +28,7 @@ from repo_tests._paths import repo_root
 
 _REPO_ROOT = repo_root()
 
-_CONFIG = (
-    _REPO_ROOT
-    / "autobot-infrastructure"
-    / "shared"
-    / "config"
-    / "security"
-    / "compliance.yaml"
-)
+_CONFIG = _REPO_ROOT / "autobot-infrastructure" / "shared" / "config" / "security" / "compliance.yaml"
 
 
 def _walk(node):
@@ -121,15 +114,7 @@ def test_the_placeholder_path_survives_a_round_trip(tmp_path, monkeypatch) -> No
     assert found.exists(), "the literal must locate the tree mkdir() created"
     assert (found / ".audit_key").exists()
 
-    hand_split = (
-        pathlib.Path.cwd()
-        / "${AUTOBOT_PROJECT_ROOT:-"
-        / "opt"
-        / "autobot"
-        / "code_source"
-        / "logs"
-        / "audit"
-    )
+    hand_split = pathlib.Path.cwd() / "${AUTOBOT_PROJECT_ROOT:-" / "opt" / "autobot" / "code_source" / "logs" / "audit"
     assert not hand_split.exists(), "hand-splitting drops the brace — this must NOT match"
 
 
@@ -141,9 +126,7 @@ def test_the_guard_constant_matches_that_literal() -> None:
     order-dependent — a partially-initialised module left in ``sys.modules`` by
     an earlier skip makes a later import appear to succeed.
     """
-    src = (
-        _REPO_ROOT / "autobot-backend" / "security" / "enterprise" / "compliance_manager.py"
-    )
+    src = _REPO_ROOT / "autobot-backend" / "security" / "enterprise" / "compliance_manager.py"
     if not src.exists():
         pytest.skip(f"compliance_manager.py not found at {src}")
 

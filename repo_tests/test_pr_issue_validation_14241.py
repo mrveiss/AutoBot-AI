@@ -23,10 +23,11 @@ from pathlib import Path
 
 import pytest
 import yaml
+from repo_tests import _reach
 from repo_tests._paths import repo_root
 
 from tools.lint._comment_syntax import code_lines
-from tools.lint._scan_helpers import tracked_paths
+from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _WORKFLOW = repo_root() / ".github" / "workflows" / "pr-issue-validation.yml"
 
@@ -109,6 +110,17 @@ def test_a_body_with_no_keyword_still_fails(tmp_path):
     assert code == 1 and "status=failure" in out
 
 
+@pytest.mark.parametrize("body", ["This mentions 14241 in prose.", "Refs #99999"])
+def test_a_refusal_advises_refs_and_never_a_closing_keyword(tmp_path, body):
+    """#22900 AC3: OWNER_RULES row 35 is Refs, never Closes, so no refusal may tell an author
+    to write a closing keyword -- the check still accepts one, it is just never advised."""
+    code, out = _decide(tmp_path, branch="issue-14241", body=body)
+    advice = [line for line in out.splitlines() if line.startswith("::error::")]
+
+    assert code == 1 and any("'Refs #14241'" in line for line in advice)
+    assert not [line for line in advice if re.search(r"'(Closes|Fixes|Resolves) #", line)]
+
+
 def test_a_same_repo_branch_naming_the_wrong_issue_still_fails(tmp_path):
     """The relaxation is fork-only. Renaming an in-repo branch costs nothing, so
     a mismatch there stays a real signal rather than an unfixable accident."""
@@ -131,11 +143,23 @@ def test_a_fork_branch_naming_the_wrong_issue_passes_on_an_explicit_close(tmp_pa
     assert code == 0 and "status=success" in out
 
 
-def test_a_fork_with_only_refs_does_not_qualify(tmp_path):
-    """`Refs` alone must not open the gate — requirement (a) already accepts it,
-    so any `Refs #1` would otherwise satisfy any branch. Overriding the branch
-    takes an explicit claim of closure."""
+def test_a_fork_with_refs_and_a_number_passes(tmp_path):
+    """OWNER_RULES row 35 makes `Refs #N` the way to link an issue with ACs, so a
+    fork whose branch names another issue must be able to say it with `Refs`."""
     code, out = _decide(tmp_path, branch="fix/issue-13162-1786528649", body="Refs #14235", is_fork="true")
+
+    assert code == 0 and "status=success" in out
+
+
+def test_a_fork_with_refs_and_no_number_does_not_qualify(tmp_path):
+    """`Refs` must name a concrete issue. `Part of #14235` satisfies requirement
+    (a) but is not an override keyword, so the bare `Refs` is what is tested."""
+    code, out = _decide(
+        tmp_path,
+        branch="fix/issue-13162-1786528649",
+        body="Part of #14235. Refs the parser rewrite.",
+        is_fork="true",
+    )
 
     assert code == 1 and "status=failure" in out
 
@@ -143,7 +167,7 @@ def test_a_fork_with_only_refs_does_not_qualify(tmp_path):
 def test_a_fork_with_a_bare_closing_verb_does_not_qualify(tmp_path):
     """The body must name a NUMBER, not merely use the word.
 
-    `Refs #14235` satisfies requirement (a), so this body reaches the fork check
+    `Part of #14235` satisfies requirement (a), so this body reaches the fork check
     with prose that says "closes" about nothing in particular. A keyword-only
     match would let that override the branch. The first version of this test used
     a body with no keyword at all, so it failed at requirement (a) and proved
@@ -152,7 +176,7 @@ def test_a_fork_with_a_bare_closing_verb_does_not_qualify(tmp_path):
     code, out = _decide(
         tmp_path,
         branch="fix/issue-13162-1786528649",
-        body="Refs #14235. This closes the gap in the parser.",
+        body="Part of #14235. This closes the gap in the parser.",
         is_fork="true",
     )
 
@@ -205,14 +229,14 @@ def test_a_superstring_does_not_count_as_the_issue(tmp_path):
 )
 def test_a_word_merely_containing_a_keyword_does_not_qualify(tmp_path, body):
     """No left word boundary meant `encloses` matched `closes` as a substring."""
-    code, out = _decide(tmp_path, branch="fix/issue-13162-1786528649", body=body + " Refs #14235", is_fork="true")
+    code, out = _decide(tmp_path, branch="fix/issue-13162-1786528649", body=body + " Part of #14235", is_fork="true")
 
     assert code == 1 and "status=failure" in out
 
 
 def test_a_keyword_inside_fenced_code_does_not_qualify(tmp_path):
     """A body pasting the PR template as an example is illustrating, not claiming."""
-    body = "Refs #14235\n\nTemplate for future PRs:\n```\nCloses #14235\n```\n"
+    body = "Part of #14235\n\nTemplate for future PRs:\n```\nRefs #14235\nCloses #14235\n```\n"
     code, out = _decide(tmp_path, branch="fix/issue-13162-1786528649", body=body, is_fork="true")
 
     assert code == 1 and "status=failure" in out
@@ -226,7 +250,7 @@ def test_a_real_claim_outside_the_fence_still_qualifies(tmp_path):
     assert code == 0 and "status=success" in out
 
 
-@pytest.mark.parametrize("body", ["Closes #0", "Fixes #0.", "Resolves MVA-0"])
+@pytest.mark.parametrize("body", ["Closes #0", "Fixes #0.", "Resolves MVA-0", "Refs #0"])
 def test_issue_zero_does_not_qualify(tmp_path, body):
     """No issue can be number zero, so this is never an author naming something."""
     code, out = _decide(tmp_path, branch="fix/issue-13162-1786528649", body=body, is_fork="true")
@@ -270,10 +294,74 @@ def test_a_large_body_whose_link_is_on_the_first_line_passes_every_time(tmp_path
         assert code == 0 and "status=success" in out, f"attempt {attempt}: {out[-200:]}"
 
 
-# A producer piped into an early-exiting grep: `grep -q` / `--quiet`, any producer.
+# A producer piped (`|` or `|&`) into an early-exiting grep: `grep -q` / `--quiet`, any
+# producer, behind wrappers (sudo, xargs, timeout N, env A=b, ...), with -q before or after
+# the pattern. Quoted pattern text may itself contain `|`, `;` or `&`.
+# A wrapper option may carry an operand (`sudo -u root`, `timeout -s KILL 5`, `xargs -I {}`,
+# `env -u NAME`, `nice -n 5`, `stdbuf -o0`): the operand is a following non-option word.
+_WRAPPER_ARG = r"(?:-\S+(?:\s+[^\s|;&-]\S*)?|\w+=\S*|\d+[smhd]?)"
+_WRAPPERS = r"(?:(?:sudo|xargs|timeout|env|nice|nohup|stdbuf|command|exec)\b(?:\s+" + _WRAPPER_ARG + r")*\s+)*"
+_GREP_ARG = r"""(?:"[^"]*"|'[^']*'|[^|;&\n"'])"""
 _PIPE_INTO_QUIET_GREP = re.compile(
-    r"(?<!\|)\|(?!\|)\s*(?:e|f)?grep\s+(?:[^|;&\n]*?\s)?(?:-[A-Za-z]*q[A-Za-z]*|--quiet)\b"
+    r"(?<!\|)\|&?(?!\|)\s*"
+    + _WRAPPERS
+    + r"(?:e|f)?grep\s+(?:"
+    + _GREP_ARG
+    + r"*?\s)?(?:-[A-Za-z]*q[A-Za-z]*|--quiet)\b"
 )
+
+
+_MATCHING_PIPELINES = (
+    "producer | sudo -u root grep -q hit",
+    "producer | sudo -g adm -u root grep hit -q",
+    "producer | timeout -s KILL 5 grep --quiet hit",
+    "producer | timeout -k 2s -s TERM 9 grep -q hit",
+    "producer | env -u NAME grep -q hit",
+    "producer | nice -n 5 grep -q hit",
+    "producer | stdbuf -o0 -e0 grep -q hit",
+    "producer | xargs -I {} -n 1 grep -q hit",
+    "producer |& sudo -u root grep -q hit",
+    "producer |& grep -q hit",
+)
+_NON_MATCHING_PIPELINES = (
+    "producer | sudo -u root grep hit",
+    "producer | sudo -g adm -u root grep hit",
+    "producer | timeout -s KILL 5 grep hit",
+    "producer | timeout -k 2s -s TERM 9 grep hit",
+    "producer | env -u NAME grep hit",
+    "producer | nice -n 5 grep hit",
+    "producer | stdbuf -o0 -e0 grep hit",
+    "producer | xargs -I {} -n 1 grep hit",
+    "producer |& sudo -u root grep hit",
+    "producer |& grep hit",
+    "producer || sudo -u root grep -q hit",
+)
+
+
+@pytest.mark.parametrize("line", _MATCHING_PIPELINES)
+def test_the_quiet_grep_detector_matches_wrapper_operands_and_stderr_pipes(line):
+    assert _PIPE_INTO_QUIET_GREP.search(line), line
+
+
+@pytest.mark.parametrize("line", _NON_MATCHING_PIPELINES)
+def test_the_quiet_grep_detector_ignores_the_same_pipelines_without_q(line):
+    assert not _PIPE_INTO_QUIET_GREP.search(line), line
+
+
+@pytest.mark.parametrize(
+    ("text", "matches"),
+    [
+        ("producer |&\n  grep -q hit\n", True),
+        ("producer |\n  sudo -u root grep -q hit\n", True),
+        ("producer \\\n  |& grep -q hit\n", True),
+        ("producer |&\n  grep hit\n", False),
+        ("producer ||\n  grep -q hit\n", False),
+        ("producer \\\n  | sudo -u root grep hit\n", False),
+    ],
+)
+def test_the_continuation_joiner_folds_pipes_and_backslashes_into_one_line(text, matches):
+    found = any(_PIPE_INTO_QUIET_GREP.search(line) for line in _logical_lines(text))
+    assert found is matches, text
 
 
 def _pipefail_active(document: dict, job: dict, step: dict) -> bool:
@@ -304,18 +392,71 @@ def test_no_workflow_step_under_pipefail_pipes_a_producer_into_quiet_grep():
     assert not offenders, f"producer piped into grep -q under pipefail: {offenders}"
 
 
-_SET_PIPEFAIL = re.compile(r"\bset\s+(?:-\w+\s+)*-\w*o\s+pipefail")
+# `set -euo pipefail`, `set -o errexit -o pipefail`, `set -e -o nounset -o pipefail`, ...
+_SET_PIPEFAIL = re.compile(r"\bset\s+(?:-o\s+\w+\s+|-\w+\s+)*-\w*o\s+pipefail")
 
 
-# Piped input is a few bytes of fixed text, far below the pipe buffer, so the producer
-# cannot be mid-write when grep exits; the `$?` of the pipeline is what each case asserts.
-_FIXED_INPUT_SCRIPTS = {"fleet-ip-rule_test.sh"}
+# Every tracked shell script: by suffix (`.sh`, Ansible `.sh.j2`) or, for extensionless files
+# (git hooks, wrappers), by a bash/sh shebang, so a new script cannot dodge a suffix. Classified
+# from ONE enumeration of the tree rather than per-suffix pathspecs, so no root-relative glob is
+# declared that the python filter does not cover; actionlint.yml's trigger covers `**/*.sh`, `**/*.sh.j2`
+# and the directories holding the extensionless shebang scripts (a new such directory needs adding there).
+_SHELL_SUFFIXES = (".sh", ".sh.j2")
+_SHEBANG = re.compile(rb"#!\s*(?:/usr/bin/env\s+(?:-S\s+)?)?\S*?(?:ba)?sh\b")
+
+
+def _is_shell_script(root: Path, rel: str) -> bool:
+    name = Path(rel).name
+    if name.endswith(_SHELL_SUFFIXES):
+        return True
+    path = root / rel
+    if "." in name or not path.is_file() or path.is_symlink():
+        return False
+    return bool(_SHEBANG.match(path.read_bytes()[:200]))
+
+
+def _shell_script_paths(root: Path) -> list[Path]:
+    """Tracked shell scripts under *root*; empty on an empty tree so the reach floor refuses it."""
+    try:
+        tracked = tracked_paths(root, "*", exclude=("node_modules",))
+    except EmptyEnumeration:
+        return []
+    return [root / rel for rel in sorted(tracked) if _is_shell_script(root, rel)]
+
+
+def _join_continuations(text: str) -> str:
+    """Fold backslash-newline continuations into one line, as the shell does before parsing."""
+    return re.sub(r"\\\n\s*", " ", text)
+
+
+def _has_pipefail(text: str) -> bool:
+    return bool(_SET_PIPEFAIL.search(_join_continuations(text)))
+
+
+def _scripts_under_pipefail(root: Path) -> list[Path]:
+    return [
+        path for path in _shell_script_paths(root) if _has_pipefail(path.read_text(encoding="utf-8", errors="replace"))
+    ]
+
+
+#: MEASURED against this tree by reading it: 282 tracked shell scripts (`*.sh`, `*.sh.j2`, plus
+#: extensionless files with a bash/sh shebang), 115 of them carrying `set ... -o pipefail`. The
+#: former hand-rolled floor of 100 was carried across, not measured (#15928); `floor=` pins the
+#: count minus half the window (`floor=105, growth=20`: legal for 105..125), so ordinary new pipefail
+#: scripts do not turn it stale while a scan that collapses still fails.
+REACH = _reach.declare(
+    "shell-scripts-under-pipefail",
+    discover=_scripts_under_pipefail,
+    floor=105,
+    growth=20,
+    what="tracked shell scripts under pipefail",
+)
 
 
 def _logical_lines(text: str) -> list[str]:
-    """Join `\\` continuations and lines ending in a pipe, so `cmd \\ \\n | grep -q` is one line."""
-    joined = re.sub(r"\\\n\s*", " ", text)
-    joined = re.sub(r"(?<!\|)\|\s*\n\s*", "| ", joined)
+    """Join `\\` continuations and lines ending in `|` or `|&`, so `cmd \\ \\n | grep -q` is one line."""
+    joined = _join_continuations(text)
+    joined = re.sub(r"(?<!\|)(\|&?)\s*\n\s*", r"\1 ", joined)
     return joined.splitlines()
 
 
@@ -323,15 +464,44 @@ def test_no_shell_script_under_pipefail_pipes_a_producer_into_quiet_grep():
     """The script half of the class: a file with `set -o pipefail` (any flag mix) must
     not pipe a producer into `grep -q`, including across a continued line."""
     offenders = []
-    for path in (repo_root() / rel for rel in sorted(tracked_paths(repo_root(), "scripts/*.sh"))):
-        if path.name in _FIXED_INPUT_SCRIPTS:
-            continue
+    for path in REACH.examined(repo_root()):
         text = path.read_text(encoding="utf-8", errors="replace")
-        if not _SET_PIPEFAIL.search(text):
-            continue
         code = "\n".join(c.text for c in code_lines(text, name=path.name))
         for line in _logical_lines(code):
             if _PIPE_INTO_QUIET_GREP.search(line):
                 offenders.append(f"{path.relative_to(repo_root())}: {line.strip()[:90]}")
 
     assert not offenders, f"producer piped into grep -q under pipefail: {offenders}"
+
+
+@pytest.mark.parametrize(
+    ("name", "body", "is_script"),
+    [
+        ("hook", b"#!/usr/bin/env bash\nset -o pipefail\n", True),
+        ("wrapper", b"#!/bin/sh\nexit 0\n", True),
+        ("tool", b"#!/usr/bin/env python3\nprint(1)\n", False),
+        ("notes", b"just prose, no interpreter line\n", False),
+        ("run.sh", b"echo suffix-named needs no shebang\n", True),
+        ("tmpl.sh.j2", b"echo templated\n", True),
+        ("data.txt", b"#!/bin/bash\n", False),
+    ],
+)
+def test_shell_detection_admits_scripts_and_rejects_the_rest(tmp_path: Path, name: str, body: bytes, is_script: bool):
+    """Contrast pair for the shebang/suffix detector: it admits extensionless bash/sh scripts and
+    suffix-named ones, and rejects an extensionless non-shell file and a dotted non-script name."""
+    (tmp_path / name).write_bytes(body)
+    assert _is_shell_script(tmp_path, name) is is_script
+
+
+@pytest.mark.parametrize(
+    ("text", "under_pipefail"),
+    [
+        ("set -euo \\\n  pipefail\nproducer | grep -q hit\n", True),
+        ("set -euo \\\n  nounset\nproducer | grep -q hit\n", False),
+        ("set -euo pipefail\n", True),
+        ("set -eu\n", False),
+    ],
+)
+def test_pipefail_detection_joins_backslash_continuations(text: str, under_pipefail: bool):
+    """Contrast pair: `set -euo \\<newline> pipefail` enables pipefail, the same shape without it does not."""
+    assert _has_pipefail(text) is under_pipefail

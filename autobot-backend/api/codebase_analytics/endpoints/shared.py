@@ -6,6 +6,7 @@
 Shared utilities and constants for codebase analytics endpoints
 """
 
+import os
 from pathlib import Path
 
 from fastapi import HTTPException, Response, status
@@ -28,6 +29,7 @@ from autobot_shared.code_graph import (
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import project_root
 from autobot_shared.security.path_http import require_contained_relative_path
+from autobot_shared.security.path_validator import validate_path
 from utils.file_categorization import SKIP_DIRS
 
 # Logger
@@ -47,6 +49,7 @@ __all__ = [
     "ImportContext",
     "is_external_module",
     "authorize_source_access",
+    "bind_root_to_source",
     "filter_problems_by_file_existence",
     "get_project_root",
     "require_source_access",
@@ -278,6 +281,33 @@ async def authorize_source_access(source_id: "str | None", user: "dict | None") 
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Code source not found",
         )
+
+
+async def bind_root_to_source(source_id: str, root_path: str | None) -> str:
+    """The canonical index root: ``root_path`` if it is the source's checkout or inside it, else a 404 (#20402).
+
+    Authorising ``source_id`` says nothing about ``root_path``; an indexer given any readable root would store
+    that root's files under the authorised source's keys. A missing root defaults to the source's own.
+    Containment is the canonical ``validate_path`` (symlinks, ``..``, null bytes, encoding); a refusal is the
+    same 404 ``authorize_source_access`` gives, never a 403, so it does not reveal which roots exist.
+    """
+    from api.codebase_analytics.source_storage import RegistryUnavailable
+
+    try:
+        source_root = await resolve_source_root(source_id)
+    except RegistryUnavailable:
+        raise _registry_unavailable_503() from None
+    refusal = HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Code source not found")
+    if source_root is None or not source_root.is_dir():  # a deleted checkout is no checkout (as resolve_scan_root)
+        raise refusal
+    base = os.path.realpath(source_root)
+    if not root_path:
+        return base
+    try:
+        return str(validate_path(os.path.join(base, root_path), allowed_roots=[base]))
+    except ValueError:
+        logger.warning("index root outside source %s refused", source_id)
+        raise refusal from None
 
 
 async def require_source_access(connection: HTTPConnection) -> None:

@@ -9,7 +9,8 @@
 # upsert_pr_comment.py next to this file, where repo_tests/pr_comment_upsert_12984_test.py
 # exercises it against a fake GitHub API.
 #
-# Usage (needs actions/checkout first):
+# Usage (needs actions/checkout first, including pipeline-scripts, autobot_shared and .python-version;
+# the action sets up the Python floor itself):
 #   - uses: ./.github/actions/upsert-pr-comment
 #     continue-on-error: true   # a fork PR's token is read-only (#14153)
 #     with:
@@ -39,6 +40,14 @@ inputs:
 runs:
   using: composite
   steps:
+    # The script imports pipeline-scripts/github_api, which imports autobot_shared, which refuses an
+    # interpreter below the .python-version floor; the runner default python3 is not guaranteed to
+    # meet it. Setting it here covers every consumer in one place.
+    - name: Set up Python from .python-version
+      uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+      with:
+        python-version-file: '.python-version'
+
     - name: Upsert the comment
       shell: bash
       env:
