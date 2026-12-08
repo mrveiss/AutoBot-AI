@@ -67,7 +67,10 @@ on:
         description: "preflight = changes + short-check + code-quality only; full (default) = everything"
         required: false
         default: full
-        type: string
+        type: choice
+        options:
+          - full
+          - preflight
 
 # #22843: a stack run reads `stack <ref> @ <sha>`; the `PR #<n> @ <sha>` form stays the identity the fan-out lookup matches.
 run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || (startsWith(github.ref, 'refs/heads/stack/') && format('stack {0} @ {1}', github.ref_name, inputs.head_sha)) || github.workflow }}"
@@ -79,7 +82,8 @@ concurrency:
   # a renamed head or a fork mirror stays one group, and a new head of the same pull request
   # cancels the superseded run. Merge groups keep the per-ref group. A stack run (#22843) has no pull request
   # number: it falls to `github.ref`, one group per `stack/<ts>` branch, and `cancel-in-progress` below is false.
-  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || (github.event_name == 'push' && github.sha || github.ref) }}
+  # #22910: a preflight dispatch keys on `pr-<n>-preflight`, so it neither cancels nor supersedes a full run of the same pull request.
+  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}{1}', inputs.pr_number, inputs.tier == 'preflight' && '-preflight' || '') || (github.event_name == 'push' && github.sha || github.ref) }}
   # #13432: cancel superseded PR runs, but let a push to a base branch finish (each merge gets a verdict).
   # #18558: this is the ONE concurrency block.
   cancel-in-progress: ${{ inputs.pr_number != '' }}
@@ -199,6 +203,16 @@ jobs:
           pr-number: ${{ inputs.pr_number }}
           head-sha: ${{ inputs.head_sha }}
           base-sha: ${{ inputs.base_sha }}
+
+      # #22910: preflight verifies nothing, so it is only ever for a pull request head branch. A stack tip, main,
+      # release or a tag must never be dispatched as preflight: refuse it here, which fails every gate closed.
+      - name: Refuse a preflight run on a ref that is not a pull request head branch
+        if: ${{ inputs.tier == 'preflight' && (steps.pr.outputs.is-pr != 'true' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release' || startsWith(github.ref, 'refs/heads/stack/') || startsWith(github.ref, 'refs/tags/')) }}
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          echo "::error title=preflight::tier=preflight is only for a pull request head branch, not '${REF}': it verifies nothing"
+          exit 1
 
       # #16320: one of four python-suite shard lanes per pull request. Fails open to lane 0 on a non-numeric number.
       - name: Pick the python-suite shard lane

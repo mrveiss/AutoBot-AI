@@ -47,7 +47,8 @@ inputs:
   preflight:
     description: >-
       'true' on a `tier: preflight` dispatch (#22910): the heavy work is not run by design, so a gate that applies
-      reports "not run in preflight" (success) instead of failing on its skipped work. Never passed by code-quality.
+      FAILS closed ("preflight: not verified, not mergeable"), like `held`; a gate that does not apply still passes.
+      Never passed by code-quality.
     required: false
     default: 'false'
   draft-gated:

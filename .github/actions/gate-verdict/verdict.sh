@@ -11,9 +11,10 @@
 #   2. draft pull request               -> FAIL  "draft: mark ready for review" (D4)
 #   2b. held pull request (dependabot, or the release promotion, #21519) -> FAIL  "held": the work was not run, so nothing is verified (#21490)
 #   3. the gate does not apply          -> PASS  "not affected"
-#   3b. a `tier: preflight` run (#22910) and the gate applies -> PASS  "not run in preflight": the full
-#       suite is not run on this tier by design; the landing stack run is the evidence. Only a gate whose
-#       caller passes GATE_PREFLIGHT=true gets this; code-quality never does, so it keeps its real verdict.
+#   3b. a `tier: preflight` run (#22910) and the gate applies -> FAIL  "preflight: not verified, not mergeable":
+#       the work was not run (mirrors 2b `held`, #21490), so it is neither passed nor skipped. Step 3 stays
+#       before it, so a gate that does not apply still passes. Only a gate whose caller passes
+#       GATE_PREFLIGHT=true gets this; code-quality never does, so it keeps its real verdict.
 #   4. the work finished and passed     -> PASS
 #   5. anything else                    -> FAIL  (failed, cancelled, skipped, timed out)
 #
@@ -77,9 +78,10 @@ if [ "${GATE_APPLIES}" != "true" ]; then
 fi
 
 if [ "${GATE_PREFLIGHT}" = "true" ]; then
-  echo "::notice title=${GATE_CONTEXT}::not run in preflight: the preflight tier runs only changes, short-check and code-quality"
-  echo "'${GATE_CONTEXT}' was not run (tier=preflight); the full suite runs once on the landing stack (#22910)."
-  exit 0
+  echo "::error title=${GATE_CONTEXT}::preflight: not verified, not mergeable"
+  echo "This is a tier=preflight run (#22910): the work behind '${GATE_CONTEXT}' was not run, so nothing is"
+  echo "verified. It is neither passed nor skipped, and it never makes the pull request mergeable."
+  exit 1
 fi
 
 if [ "${GATE_WORK_OK}" = "true" ]; then
