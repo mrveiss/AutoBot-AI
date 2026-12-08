@@ -32,6 +32,7 @@ actionlint:
   - '.github/actions/**'  # #22828: the gh-retry guard reads every composite action
   - 'repo_tests/gh_calls_go_through_retry_test.py'  # #22828
   - 'repo_tests/python_gh_calls_go_through_retry_test.py'  # #22830: the Python sibling of the guard above
+  - 'repo_tests/ci_download_caches_22924_test.py'  # #22948: the download-cache guard runs from here
   - 'scripts/lib/gh_retry.py'  # #22830: the helper that guard holds the workflow-run scripts to
 ansible-file-references:
   - '**/ansible/**/*.yml'
