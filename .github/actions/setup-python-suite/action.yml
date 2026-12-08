@@ -31,6 +31,29 @@ inputs:
       frozen first so the canary can print what the fresh resolve changed.
     default: 'false'
 
+  trusted:
+    description: >-
+      'true' lets this run seal its virtualenvs into the self-hosted host cache (#22924). Pass `heavy_runner` from
+      ci.yml's `changes` job: the one trust expression that also routes a job onto the host, so no second copy of it
+      exists. Default 'false': a run that never reached the host by that routing publishes nothing.
+    default: 'false'
+  slm:
+    description: >-
+      'false' skips the SLM backend's own virtualenv (restore, build, publish, verify) (#22924). Only the jobs that
+      run the SLM tests need it, so a job that only wants the backend venv does not restore a second one.
+    default: 'true'
+  test-packages:
+    description: >-
+      'false' builds a virtualenv of requirements-ci.txt ONLY, constrained by constraints/shared.txt, with no
+      test packages, under its own key prefix and host cache kind (#22924). The pip-audit job audits it, so the
+      audited set stays exactly the project's own.
+    default: 'true'
+  system-packages:
+    description: >-
+      'false' skips the apt install of ffmpeg and tesseract (#22924). Only the python-suite shards need them; a job
+      that just wants the cached virtualenv sets it, so it downloads no .debs.
+    default: 'true'
+
 outputs:
   venv:
     description: >-
@@ -182,12 +205,17 @@ runs:
       shell: bash
       env:
         APT_FALLBACK_MIRROR: ${{ inputs.apt-fallback-mirror }}
+        SYSTEM_PACKAGES: ${{ inputs.system-packages }}
         # Relative to this action, not to the workspace (#19345 review): a caller that checks
         # the repo out elsewhere still finds the script that ships beside the action.
         APT_FALLBACK_SCRIPT: ${{ github.action_path }}/../../../scripts/ci/apt_fallback_mirror.sh
         APT_NETWORK_CONFIG_SCRIPT: ${{ github.action_path }}/../../../scripts/ci/apt_network_config.sh
       run: |
         set -euo pipefail
+        if [ "${SYSTEM_PACKAGES:-true}" = "false" ]; then
+          echo "apt cache verdict: skip (system-packages=false) -- 0 bytes downloaded"
+          exit 0
+        fi
         # #22912: the self-hosted host carries both tools; it never runs apt here (six concurrent jobs would
         # queue on its dpkg lock). A missing tool is a host defect, named and failed, never silently skipped.
         if [ "${RUNNER_ENVIRONMENT:-}" = "self-hosted" ]; then
@@ -379,11 +407,23 @@ runs:
     - name: Resolve environment paths
       id: env
       shell: bash
+      env:
+        TEST_PACKAGES: ${{ inputs.test-packages }}
+        FULL_HASH: >-
+          ${{ hashFiles('requirements-ci.txt', 'requirements-ci/*.txt', 'requirements-ci-test.txt',
+          'constraints/*.txt') }}
+        AUDIT_HASH: ${{ hashFiles('requirements-ci.txt', 'requirements-ci/*.txt', 'constraints/*.txt') }}
       run: |
         # #22910: never a shared $HOME venv on a self-hosted host. There the venv comes from the sealed host
         # cache (#22912, "Look up the host virtualenv cache"); this per-job $RUNNER_TEMP path is the cold-cache case.
         if [ "${{ runner.environment }}" = "self-hosted" ]; then VENV_BASE="$RUNNER_TEMP"; else VENV_BASE="$HOME"; fi
-        echo "venv=$VENV_BASE/.venv-python-suite" >> "$GITHUB_OUTPUT"
+        if [ "$TEST_PACKAGES" = "false" ]; then
+          VENV_NAME=.venv-ci-requirements; PREFIX=venv-ci-requirements; HASH=$AUDIT_HASH; KIND=audit
+        else
+          VENV_NAME=.venv-python-suite; PREFIX=venv-python-suite; HASH=$FULL_HASH; KIND=backend
+        fi
+        echo "venv=$VENV_BASE/$VENV_NAME" >> "$GITHUB_OUTPUT"
+        echo "kind=$KIND" >> "$GITHUB_OUTPUT"
         # The exact patch version matters: a venv records an absolute path to
         # the interpreter that created it, so restoring one built against
         # 3.14.6 onto a runner with 3.14.7 yields a venv whose python is a
@@ -391,7 +431,8 @@ runs:
         echo "pyversion=$(python -c 'import platform; print(platform.python_version())')" >> "$GITHUB_OUTPUT"
         # The PR cache key, named once: the restore below and the cold-cache canary's
         # read-only baseline restore (#22137) must agree on it.
-        echo "venv-key=venv-python-suite-${{ runner.os }}-py$(python -c 'import platform; print(platform.python_version())')-${{ hashFiles('requirements-ci.txt', 'requirements-ci/*.txt', 'requirements-ci-test.txt', 'constraints/*.txt') }}" >> "$GITHUB_OUTPUT"
+        PYV=$(python -c 'import platform; print(platform.python_version())')
+        echo "venv-key=${PREFIX}-${RUNNER_OS}-py${PYV}-${HASH}" >> "$GITHUB_OUTPUT"
 
     # #22912: a self-hosted host keeps the venv on its own disk under the SAME key, shared by its runners:
     # no actions/cache round-trip, and nothing downloaded while the key is unchanged. A miss names a fresh
@@ -402,7 +443,7 @@ runs:
       shell: bash
       env:
         HOST_CACHE: ${{ github.action_path }}/../../../scripts/ci/host_venv_cache.sh
-      run: bash "$HOST_CACHE" lookup backend "${{ steps.env.outputs.venv-key }}"
+      run: bash "$HOST_CACHE" lookup "${{ steps.env.outputs.kind }}" "${{ steps.env.outputs.venv-key }}"
 
     - name: Restore cached virtualenv
       id: venv-cache
@@ -451,6 +492,7 @@ runs:
       shell: bash
       env:
         VENV: ${{ steps.host-venv.outputs.venv || steps.env.outputs.venv }}
+        TEST_PACKAGES: ${{ inputs.test-packages }}
       run: |
         set -euo pipefail
         # Rebuild from scratch so a partially-populated directory left behind by
@@ -472,25 +514,27 @@ runs:
         #
         # It is also what makes this cache viable: a ~3GB environment would cost
         # more to upload and restore than skipping the install ever saves.
-        "$VENV/bin/python" -m pip install -r requirements-ci.txt --prefer-binary \
+        CONSTRAIN=()
+        [ "$TEST_PACKAGES" = "false" ] && CONSTRAIN=(-c constraints/shared.txt)
+        "$VENV/bin/python" -m pip install "${CONSTRAIN[@]}" -r requirements-ci.txt --prefer-binary \
           --extra-index-url https://download.pytorch.org/whl/cpu
 
-        echo "Installing testing dependencies..."
-        "$VENV/bin/python" -m pip install -r requirements-ci-test.txt --prefer-binary \
-          --extra-index-url https://download.pytorch.org/whl/cpu
+        if [ "$TEST_PACKAGES" != "false" ]; then
+          echo "Installing testing dependencies..."
+          "$VENV/bin/python" -m pip install -r requirements-ci-test.txt --prefer-binary \
+            --extra-index-url https://download.pytorch.org/whl/cpu
+        fi
 
     - name: Publish the virtualenv to the host cache (self-hosted)
-      # Only a push-to-main or merge_group run seals a venv for later runs (#22912): a workflow_dispatch of any ref
-      # keeps its own build for its job and publishes nothing a main run could be served.
-      if: >-
-        steps.host-venv.outputs.hit == 'false' &&
-        (github.event_name == 'merge_group' ||
-        (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+      # Only a TRUSTED run seals a venv for later runs (#22912, #22924): `inputs.trusted` is the caller's
+      # `changes.outputs.heavy_runner`, the one trust expression (push to main, merge_group, or a same-repo
+      # workflow_dispatch; never a pull_request or fork run). An untrusted run keeps its own build for its job.
+      if: inputs.trusted == 'true' && steps.host-venv.outputs.hit == 'false'
       shell: bash
       env:
         HOST_CACHE: ${{ github.action_path }}/../../../scripts/ci/host_venv_cache.sh
         BUILD: ${{ steps.host-venv.outputs.venv }}
-      run: bash "$HOST_CACHE" publish backend "${{ steps.env.outputs.venv-key }}" "$BUILD"
+      run: bash "$HOST_CACHE" publish "${{ steps.env.outputs.kind }}" "${{ steps.env.outputs.venv-key }}" "$BUILD"
 
     # #16394: a SECOND, PARALLEL venv for the SLM backend's tests, built from
     # its own requirements.txt instead of the shared requirements-ci.txt the
@@ -517,6 +561,7 @@ runs:
     # venv.
     - name: Resolve SLM environment paths
       id: env-slm
+      if: inputs.slm != 'false'
       shell: bash
       env:
         PYVERSION: ${{ steps.env.outputs.pyversion }}
@@ -533,7 +578,7 @@ runs:
 
     - name: Look up the host SLM virtualenv cache (self-hosted)
       id: host-venv-slm
-      if: runner.environment == 'self-hosted' && inputs.cold-cache != 'true'
+      if: inputs.slm != 'false' && runner.environment == 'self-hosted' && inputs.cold-cache != 'true'
       shell: bash
       env:
         HOST_CACHE: ${{ github.action_path }}/../../../scripts/ci/host_venv_cache.sh
@@ -541,7 +586,7 @@ runs:
 
     - name: Restore cached SLM virtualenv
       id: venv-cache-slm
-      if: inputs.cold-cache != 'true' && runner.environment != 'self-hosted'
+      if: inputs.slm != 'false' && inputs.cold-cache != 'true' && runner.environment != 'self-hosted'
       uses: actions/cache@v6
       with:
         path: ${{ steps.env-slm.outputs.slm-venv }}
@@ -554,8 +599,8 @@ runs:
     - name: Install SLM Python dependencies
       # Only on a miss, same as the backend install above; always on a cold-cache run (#22137).
       if: >-
-        inputs.cold-cache == 'true'
-        || (steps.venv-cache-slm.outputs.cache-hit != 'true' && steps.host-venv-slm.outputs.hit != 'true')
+        inputs.slm != 'false' && (inputs.cold-cache == 'true'
+        || (steps.venv-cache-slm.outputs.cache-hit != 'true' && steps.host-venv-slm.outputs.hit != 'true'))
       shell: bash
       env:
         SLM_VENV: ${{ steps.host-venv-slm.outputs.venv || steps.env-slm.outputs.slm-venv }}
@@ -579,10 +624,7 @@ runs:
 
     - name: Publish the SLM virtualenv to the host cache (self-hosted)
       # Trusted-publisher gate: see "Publish the virtualenv to the host cache".
-      if: >-
-        steps.host-venv-slm.outputs.hit == 'false' &&
-        (github.event_name == 'merge_group' ||
-        (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+      if: inputs.slm != 'false' && inputs.trusted == 'true' && steps.host-venv-slm.outputs.hit == 'false'
       shell: bash
       env:
         HOST_CACHE: ${{ github.action_path }}/../../../scripts/ci/host_venv_cache.sh
@@ -590,6 +632,7 @@ runs:
       run: bash "$HOST_CACHE" publish slm "${{ steps.env-slm.outputs.slm-venv-key }}" "$BUILD"
 
     - name: Verify the SLM environment is complete
+      if: inputs.slm != 'false'
       shell: bash
       env:
         SLM_VENV: ${{ steps.host-venv-slm.outputs.venv || steps.env-slm.outputs.slm-venv }}
@@ -629,8 +672,13 @@ runs:
       shell: bash
       env:
         VENV: ${{ steps.host-venv.outputs.venv || steps.env.outputs.venv }}
+        TEST_PACKAGES: ${{ inputs.test-packages }}
       run: |
         set -euo pipefail
+        if [ "$TEST_PACKAGES" = "false" ]; then
+          "$VENV/bin/python" -c "import sys; print(sys.version.split()[0])"
+          exit 0
+        fi
         # A restored cache is only useful if it actually satisfies the pinned
         # set. This turns a subtly incomplete environment into an immediate,
         # named failure instead of a confusing test error many minutes later.
