@@ -28,7 +28,9 @@ FORBIDDEN = {
     "event action": re.compile(r"github\.event\.action\b"),
     "event label": re.compile(r"github\.event\.label\b"),
     "event name compared with pull_request": re.compile(r"event_name\s*[!=]=\s*['\"]?pull_request"),
-    "event name compared (shell)": re.compile(r"\"\$\{?(?:EVENT|EVENT_NAME|GITHUB_EVENT_NAME)\}?\"\s*[!=]=?\s*['\"]?pull_request"),
+    "event name compared (shell)": re.compile(
+        r"\"\$\{?(?:EVENT|EVENT_NAME|GITHUB_EVENT_NAME)\}?\"\s*[!=]=?\s*['\"]?pull_request"
+    ),
     "actor compared": re.compile(r"github\.actor\s*[!=]="),
     "merge ref parent": re.compile(r"HEAD\^[12]\b"),
 }

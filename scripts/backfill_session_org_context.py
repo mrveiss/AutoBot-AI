@@ -25,6 +25,7 @@ import logging
 import os
 import sys
 from pathlib import Path
+
 from autobot_shared.ssot_constants import TTL_24_HOURS, TTL_30_DAYS
 
 logging.basicConfig(

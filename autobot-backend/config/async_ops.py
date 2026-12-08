@@ -17,6 +17,7 @@ from typing import Any, Dict
 import aiofiles
 import yaml
 
+from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
 from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER
 from retry_mechanism import RetryPolicy, RetryStrategy, with_retry
 
@@ -172,25 +173,26 @@ class AsyncOperationsMixin:
 
     @with_retry(RetryPolicy(max_attempts=3, base_delay=1.0, max_delay=5.0, strategy=RetryStrategy.EXPONENTIAL_BACKOFF))
     async def _write_file_async(self, file_path: Path, data: Dict[str, Any]) -> None:
-        """Write config file asynchronously with retry"""
+        """Write config file asynchronously with retry: temp file + atomic replace under the sidecar lock (#18482)"""
         try:
-            # Issue #358 - avoid blocking
-            await asyncio.to_thread(file_path.parent.mkdir, parents=True, exist_ok=True)
-
-            async with aiofiles.open(file_path, "w", encoding="utf-8") as file:
-                if file_path.suffix.lower() == ".json":
-                    await file.write(json.dumps(data, indent=2, ensure_ascii=False))
-                elif file_path.suffix.lower() in YAML_FILE_EXTENSIONS:  # O(1) lookup (Issue #326)
-                    await file.write(yaml.dump(data, default_flow_style=False))
-                else:
-                    await file.write(json.dumps(data, indent=2, ensure_ascii=False))
-
+            if file_path.suffix.lower() in YAML_FILE_EXTENSIONS:  # O(1) lookup (Issue #326)
+                text = yaml.dump(data, default_flow_style=False)
+            else:
+                text = json.dumps(data, indent=2, ensure_ascii=False)
+            # Issue #358 - blocking file work off the event loop
+            await asyncio.to_thread(self._replace_file_locked, file_path, text)
         except OSError as e:
             logger.error("Failed to write config file %s: %s", file_path, e)
             raise
         except Exception as e:
             logger.error("Failed to serialize config for %s: %s", file_path, e)
             raise
+
+    @staticmethod
+    def _replace_file_locked(file_path: Path, text: str) -> None:
+        """Replace ``file_path`` with ``text`` so a reader in another process never sees a truncated file."""
+        with exclusive_file_lock(file_path):
+            write_atomically(file_path, text)
 
     async def load_config_async(self, config_type: str = "main", use_cache: bool = True) -> Dict[str, Any]:
         """Load configuration asynchronously with Redis caching"""

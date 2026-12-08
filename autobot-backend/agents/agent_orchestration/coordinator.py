@@ -316,7 +316,7 @@ class DistributedAgentCoordinator:
             chat_history: Optional chat history for context
             preferred_agents: Optional list of preferred agents to use
             authority: The originator's authority (#16957), e.g. an A2A peer's
-                capabilities. None is an internal caller. An agent the originator
+                capabilities. None holds nothing; fails closed. An agent the originator
                 may not reach is refused before it runs.
             user_id: The verified triggering user (#19591), from the caller's authenticated
                 identity, never from *context*. The KB librarian reads as this user; None
