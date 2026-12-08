@@ -14,11 +14,15 @@ from datetime import timedelta
 
 import pytest
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.pool import StaticPool
 
 from autobot_shared.datetime_utils import datetime_now
 from autobot_shared.status_enums import SecretType
 from models.secret import Secret, SecretScope
+from user_management.models.base import Base
 
 
 class TestSecretModel:
@@ -424,14 +428,25 @@ class TestSecretDatabase:
         assert str(user_b) in secret.shared_with
 
 
+@compiles(JSONB, "sqlite")
+def _compile_jsonb_sqlite(element, compiler, **kw):
+    """Render PostgreSQL JSONB as JSON so the secrets table can be created on in-memory SQLite (#11687)."""
+    return "JSON"
+
+
 @pytest.fixture
 async def async_session():
-    """
-    Provide async database session for tests.
-
-    Note: In real implementation, this would use test database.
-    For now, this is a placeholder to show test structure.
-    """
-    # TODO: Implement actual test database session
-    # For Issue #870, this demonstrates the test pattern
-    pytest.skip("Database session fixture not yet implemented")
+    """A real async session over an in-memory SQLite database holding only the ``secrets`` table."""
+    engine = create_async_engine(  # canonical: ignore py-adhoc-db-engine (test-local engine)
+        "sqlite+aiosqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    async with engine.begin() as conn:
+        await conn.run_sync(lambda sync_conn: Base.metadata.create_all(sync_conn, tables=[Secret.__table__]))
+    factory = async_sessionmaker(  # canonical: ignore py-adhoc-db-engine (test-local session factory)
+        engine, class_=AsyncSession, expire_on_commit=False
+    )
+    async with factory() as session:
+        yield session
+    await engine.dispose()

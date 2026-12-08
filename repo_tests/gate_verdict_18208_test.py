@@ -60,6 +60,143 @@ def test_a_draft_fails_even_when_the_gate_would_not_apply():
     assert rc == 1 and "draft: mark ready for review" in out
 
 
+def test_a_pull_request_without_land_next_fails_closed_before_anything_else():
+    """#20825: only the land-next pull requests run; the gate fails first, even when detection and work are fine."""
+    rc, out = _run(GATE_ADMITTED="false")
+    assert rc == 1 and "not admitted to a CI slot" in out
+    rc, out = _run(GATE_ADMITTED="false", GATE_CHANGES_RESULT="skipped", GATE_APPLIES="false")
+    assert rc == 1 and "not admitted to a CI slot" in out
+    assert _run(GATE_ADMITTED="false", GATE_EVENT="push")[0] == 0, "a push has no label"
+
+
+def test_an_unadmitted_pull_request_fails_whatever_the_other_inputs_say():
+    """No input combination passes an un-admitted pull_request (#20825): an unrelated label never reaches here."""
+    import itertools
+
+    for changes, applies, work_ok, draft, held in itertools.product(
+        ("success", "skipped", "failure", "cancelled"),
+        ("true", "false"),
+        ("true", "false"),
+        ("true", "false"),
+        ("true", "false"),
+    ):
+        rc, out = _run(
+            GATE_ADMITTED="false",
+            GATE_CHANGES_RESULT=changes,
+            GATE_APPLIES=applies,
+            GATE_WORK_OK=work_ok,
+            GATE_DRAFT=draft,
+            GATE_HELD=held,
+            GATE_DRAFT_GATED="false",
+        )
+        assert rc == 1 and "not admitted to a CI slot" in out, (changes, applies, work_ok, draft, held, out)
+
+
+def test_preflight_fails_closed_when_the_gate_applies():
+    """#22910: unrun work is neither passed nor skipped (mirrors held, #21490), even with work_ok claimed true."""
+    for work_ok in ("true", "false"):
+        rc, out = _run(GATE_PREFLIGHT="true", GATE_WORK_OK=work_ok)
+        assert rc == 1 and "preflight: not verified, not mergeable" in out, out
+
+
+def test_preflight_still_passes_a_gate_that_does_not_apply():
+    rc, out = _run(GATE_PREFLIGHT="true", GATE_APPLIES="false", GATE_WORK_OK="false")
+    assert rc == 0 and "not affected" in out
+
+
+def test_draft_held_and_unadmitted_win_over_preflight():
+    rc, out = _run(GATE_PREFLIGHT="true", GATE_ADMITTED="false")
+    assert rc == 1 and "not admitted to a CI slot" in out
+    rc, out = _run(GATE_PREFLIGHT="true", GATE_DRAFT="true")
+    assert rc == 1 and "draft: mark ready for review" in out
+    rc, out = _run(GATE_PREFLIGHT="true", GATE_HELD="true")
+    assert rc == 1 and "held:" in out
+    rc, out = _run(GATE_PREFLIGHT="true", GATE_CHANGES_RESULT="failure")
+    assert rc == 1 and "path detection" in out
+
+
+@pytest.mark.parametrize("value", [None, "false", ""])
+def test_unset_or_false_preflight_has_no_effect(value):
+    override = {} if value is None else {"GATE_PREFLIGHT": value}
+    rc, out = _run(**override)
+    assert rc == 0 and "verified" in out
+    rc, out = _run(GATE_WORK_OK="false", **override)
+    assert rc == 1 and "preflight" not in out
+
+
+_PREFLIGHT_GATES = {
+    "python-suite",
+    "startup-import-smoke",
+    "unit-tests",
+    "smoke-test",
+    "api-wiring",
+    "migration-matrix",
+    "verify-generated-types",
+    "verify-precommit-config",
+}
+_HEAVY_RUN_JOBS = [
+    "provision-packages",
+    "python-shard",
+    "run-python-frontend-guards",
+    "frontend-related-specs",
+    "frontend-tests",
+    "run-startup-import-smoke",
+    "run-frontend-test",
+    "run-docker-smoke",
+    "run-api-wiring",
+    "run-migration-gate",
+    "run-generated-types",
+    "run-precommit",
+    "run-security",
+    "run-codeql",
+    "run-ai-security-review",
+    "run-npm-package-tests",
+    "run-slm-frontend",
+]
+
+
+def test_every_required_gate_but_code_quality_passes_preflight_to_the_verdict():
+    """#22910: a gate that forgets `preflight` would read the skipped heavy work as `skipped` -- still red, but code-quality must not."""
+    jobs = yaml.safe_load((_WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))["jobs"]
+    seen = set()
+    for name, job in jobs.items():
+        for step in job.get("steps", []):
+            if str(step.get("uses", "")).endswith("actions/gate-verdict"):
+                passes = "preflight" in step["with"]
+                assert passes == (name != "code-quality"), name
+                seen.add(name)
+    assert seen == _PREFLIGHT_GATES | {"code-quality"}
+
+
+@pytest.mark.parametrize("name", _HEAVY_RUN_JOBS)
+def test_every_heavy_job_carries_the_preflight_clause(name):
+    job = _ci_job(name)
+    assert "outputs.preflight != 'true'" in " ".join(str(job["if"]).split()), name
+
+
+def test_changes_refuses_preflight_on_a_ref_that_is_not_a_pull_request_head():
+    steps = _ci_job("changes")["steps"]
+    refuse = next(s for s in steps if "Refuse a preflight run" in s.get("name", ""))
+    cond = refuse["if"]
+    assert "inputs.tier == 'preflight'" in cond and "steps.pr.outputs.is-pr != 'true'" in cond
+    for ref in ("refs/heads/main", "refs/heads/release", "refs/heads/stack/", "refs/tags/"):
+        assert ref in cond, ref
+    assert "exit 1" in refuse["run"]
+    assert steps.index(refuse) > next(i for i, s in enumerate(steps) if s.get("id") == "pr")
+
+
+def test_a_preflight_dispatch_has_its_own_concurrency_group():
+    group = yaml.safe_load((_WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))["concurrency"]["group"]
+    assert "inputs.tier == 'preflight'" in group and "-preflight" in group
+
+
+def test_the_verdict_has_no_no_op_success_path():
+    """The old `noop` input made an un-admitted PR green on its first routine label, and masked a red on an admitted one."""
+    assert "NOOP" not in SCRIPT.read_text(encoding="utf-8").upper().replace("NO-OP SUCCESS", "")
+    rc, out = _run(GATE_NOOP="true", GATE_ADMITTED="false", GATE_WORK_OK="false")
+    assert rc == 1 and "no-op" not in out, "a stale GATE_NOOP must not pass anything"
+
+
 def test_a_draft_does_not_fail_the_one_context_that_runs_on_drafts():
     """verify-precommit-config carries SPDX and symlink checks that cover every PR (#17957)."""
     rc, out = _run(GATE_CONTEXT="verify-precommit-config", GATE_DRAFT="true", GATE_DRAFT_GATED="false")
@@ -78,6 +215,13 @@ def test_a_skipped_or_failed_suite_that_applies_is_not_evidence(detail):
     """#18106: a draft-era replay once left python-suite `skipped` with zero shards run."""
     rc, out = _run(GATE_WORK_OK="false", GATE_WORK_DETAIL=detail)
     assert rc == 1 and "did not pass" in out
+
+
+def test_an_unset_admitted_is_not_admitted():
+    """Fail closed (#20825): a caller that never passes `admitted` must not read as admitted."""
+    env = {k: v for k, v in BASE.items() if k != "GATE_ADMITTED"}
+    result = run_verdict_env(env)
+    assert result.returncode == 1 and "not admitted to a CI slot" in result.stdout + result.stderr
 
 
 @pytest.mark.parametrize(
