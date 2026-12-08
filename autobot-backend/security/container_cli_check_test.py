@@ -436,6 +436,7 @@ def test_harmless_controls_are_not_flagged(cmd):
         "parallel -j4 ::: a b",
         "parallel ::: 'docker run --privileged x'",
         "xargs --rep=% % run --privileged x",
+        "xargs --r=% % run --privileged x",
         "parallel '' ::: x",
     ],
 )

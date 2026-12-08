@@ -130,7 +130,7 @@ def _enables_replace(arg: str) -> bool:
     """True for an option that makes the runner fill its command from input: -I/-i (also inside a bundle), --replace."""
     if arg.startswith("--"):
         name = arg[2:].partition("=")[0]  # getopt accepts any unique prefix: --rep=% is --replace=%
-        return len(name) >= 2 and "replace".startswith(name)
+        return bool(name) and "replace".startswith(name)
     return arg.startswith("-") and any(c in arg[1:] for c in "IiJ")  # -J: BSD xargs' replace string
 
 
