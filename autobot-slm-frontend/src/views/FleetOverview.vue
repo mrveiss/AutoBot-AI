@@ -641,7 +641,7 @@ const formatLastSeen = formatCompactRelativeTime
     >
       <template #subtitle>{{ selectedNode?.hostname }}</template>
       <!-- Issue #3306: Node summary section above event log -->
-      <div v-if="selectedNode" class="border-b border-autobot-border px-6 py-4 bg-white">
+      <div v-if="selectedNode" class="border-b border-autobot-border px-6 py-4 bg-autobot-bg-secondary">
         <div class="flex items-center justify-between mb-3">
           <div>
             <p class="text-sm font-medium text-autobot-text-primary">{{ selectedNode.hostname }}</p>

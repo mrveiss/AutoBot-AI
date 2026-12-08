@@ -14,9 +14,8 @@ import { useSlmApi } from '@/composables/useSlmApi'
 import { useSlmWebSocket } from '@/composables/useSlmWebSocket'
 import { useFleetStore } from '@/stores/fleet'
 import { formatFleetDateTime } from '@/composables/useTimezone'
-import { useToast } from '@/composables/useToast'
 import type { Replication, ReplicationRequest } from '@/types/slm'
-import { BaseAlert, BaseModal, createLogger } from '@autobot/ui'
+import { BaseAlert, BaseModal, createLogger, useToast } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 
 const logger = createLogger('ReplicationView')
@@ -352,7 +351,7 @@ function getNodeHostname(nodeId: string): string {
               <th class="px-6 py-3 text-right text-xs font-medium text-autobot-text-tertiary uppercase">{{ $t('replicationView.actions') }}</th>
             </tr>
           </thead>
-          <tbody class="bg-white divide-y divide-autobot-border">
+          <tbody class="bg-autobot-bg-secondary divide-y divide-autobot-border">
             <tr v-for="replication in replications" :key="replication.replication_id" class="hover:bg-autobot-bg-hover">
               <td class="px-6 py-4 whitespace-nowrap">
                 <span :class="['px-2 py-1 text-xs font-medium rounded-full', getStatusClass(replication.status)]">

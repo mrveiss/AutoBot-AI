@@ -9,8 +9,9 @@ after the whole frontend suite. This file pins what that early signal depends on
 
 * the job runs only on a ready, un-held pull request, and starts after ``changes`` and ``short-check`` (#20552);
 * it sets up the toolchain through the one shared action, with the same package the suite installs;
-* it runs ``vitest related --run --passWithNoTests`` and passes no ``--`` before the files (Vitest 5's ``related`` command
-  reads its files from the arguments before ``--``; the ones after it never reach it);
+* it runs ``vitest related --run --passWithNoTests`` and passes no ``--`` before the files
+  (Vitest 5's ``related`` command reads its files from the arguments before ``--``;
+  the ones after it never reach it);
 * no ``run:`` block interpolates an expression, so a file name cannot become shell;
 * a shared-kit change selects consumer specs, which needs both apps to pin the kit by file path.
 
@@ -29,8 +30,9 @@ _ROOT = repo_root()
 _CI = _ROOT / ".github" / "workflows" / "ci.yml"
 _ACTION = "./.github/actions/setup-frontend"
 _IF = (
-    "${{ github.event_name == 'pull_request' && needs.changes.outputs.ready == 'true' "
-    "&& needs.changes.outputs.held != 'true' }}"
+    "${{ needs.changes.outputs.is_pr == 'true' && needs.changes.outputs.ready == 'true' "
+    "&& needs.changes.outputs.held != 'true' "
+    "&& needs.changes.outputs.preflight != 'true' }}"  # #22910: not on pre-flight
 )
 
 
