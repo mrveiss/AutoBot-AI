@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 
 import api.multimodal as route
 from auth_middleware import get_current_user
+from multimodal_processor import MultiModalProcessor
 
 _LEAK = "leak-sentinel-dsn-9f3a"
 _BASE = "/api/multimodal"
@@ -129,15 +130,40 @@ def test_stats_keeps_reporting_when_only_the_search_engine_is_down(client):
     assert _LEAK not in response.text
 
 
-def test_batch_size_refusals_stay_reported_outcomes(client):
+def test_batch_size_refusals_are_client_errors(client):
     processor = SimpleNamespace(performance_monitor=SimpleNamespace(batch_sizes={"image": 8}))
     with patch.object(route, "processor", processor):
-        unknown = client.post(_BASE + "/performance/batch-size", params={"modality": "x", "batch_size": 4})
+        unknown = client.post(_BASE + "/performance/batch-size", params={"modality": "<b>x</b>", "batch_size": 4})
         too_big = client.post(_BASE + "/performance/batch-size", params={"modality": "image", "batch_size": 999})
 
-    assert unknown.status_code == too_big.status_code == 200
-    assert unknown.json()["success"] is False
-    assert too_big.json()["success"] is False
+    assert unknown.status_code == too_big.status_code == 400
+    assert "<b>x</b>" not in unknown.text
+    assert "image" in unknown.json()["detail"]
+
+
+@pytest.mark.parametrize(("path", "kwargs"), [(p, k) for _, p, k, _ in _ROUTES[:3]])
+def test_a_crashing_internal_route_answers_the_envelope_through_the_real_process(client, path, kwargs):
+    real = MultiModalProcessor()
+    with (
+        patch.object(route, "processor", real),
+        patch.object(real, "_route_to_processor", new=AsyncMock(side_effect=RuntimeError(_LEAK))),
+    ):
+        response = client.post(_BASE + path, **kwargs)
+
+    assert response.status_code == 500
+    assert response.json()["detail"]["error"]["code"].startswith("MULTIMODAL_")
+    assert _LEAK not in response.text
+
+
+def test_a_failed_fusion_answers_the_envelope_never_a_200(client):
+    real = MultiModalProcessor()
+    with (
+        patch.object(route, "processor", real),
+        patch.object(real, "_route_to_processor", new=AsyncMock(side_effect=RuntimeError(_LEAK))),
+    ):
+        response = client.post(_BASE + "/fusion/combine", data={"text": "hi"})
+
+    _assert_envelope(response, "combine_multimodal_inputs")
 
 
 def test_deliberate_400s_are_kept(client):

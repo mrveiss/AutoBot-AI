@@ -15,6 +15,7 @@ from typing import List
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 
 from ai_hardware_accelerator import HardwareDevice, accelerated_embedding_generation
+from api.multimodal_outcome import raise_if_failed
 from api.schemas_ai_stack import (
     MultimodalBatchSizeData,
     MultimodalEmbeddingData,
@@ -97,6 +98,7 @@ def _principal_id(current_user: dict | None) -> str | None:
 
 def _processed_response(result: MultimodalResult, processing_time: float) -> MultiModalResponse:
     """One builder for the three /process endpoints, so none can drop ``persistence`` (#16926)."""
+    raise_if_failed(result, "process")
     metadata = result.metadata or {}
     return MultiModalResponse(
         success=result.success,
@@ -106,7 +108,6 @@ def _processed_response(result: MultimodalResult, processing_time: float) -> Mul
         confidence=result.confidence,
         result_data=result.result_data or {},
         device_used=metadata.get("device_used"),
-        error_message=result.error_message,
         persistence=metadata.get("persistence"),
     )
 
@@ -540,10 +541,12 @@ async def combine_multimodal_inputs(
     combined_input = _create_combined_input(text, image_file, audio_file, intent, owner)
     fusion_result = await processor._process_combined(combined_input)
 
+    for outcome in (*results, fusion_result):
+        raise_if_failed(outcome, "combine_multimodal_inputs")
     processing_time = time.time() - start_time
 
     return {
-        "success": fusion_result.success,
+        "success": True,
         "fusion_result": fusion_result.result_data,
         "individual_results": [
             {
@@ -656,14 +659,11 @@ async def update_batch_size(
     Issue #744: Requires authenticated user.
     """
     if modality not in processor.performance_monitor.batch_sizes:
-        return {
-            "success": False,
-            "error": f"Unknown modality: {modality}",
-            "available_modalities": list(processor.performance_monitor.batch_sizes.keys()),
-        }
+        allowed = ", ".join(processor.performance_monitor.batch_sizes)
+        raise HTTPException(400, f"Unknown modality; available modalities: {allowed}")
 
     if batch_size < 1 or batch_size > 128:
-        return {"success": False, "error": "Batch size must be between 1 and 128"}
+        raise HTTPException(400, "Batch size must be between 1 and 128")
 
     old_size = processor.performance_monitor.batch_sizes[modality]
     processor.performance_monitor.batch_sizes[modality] = batch_size

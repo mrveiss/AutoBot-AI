@@ -11442,8 +11442,7 @@
       "capture": "The image could not be captured: {detail}",
       "unknown": "unknown reason",
       "noImage": "the camera or screen returned no picture",
-      "analysis": "The image could not be analysed.",
-      "analysisUnsuccessful": "The analysis did not succeed: {detail}"
+      "analysis": "The image could not be analysed."
     }
   },
   "driftPrune": {

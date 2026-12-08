@@ -142,15 +142,15 @@ describe('VisionCaptureView (#20644)', () => {
     expect(wrapper.find('[data-testid="vision-history"]').exists()).toBe(false)
   })
 
-  it('a processor-reported failure (200, success: false) is an error and adds no history', async () => {
+  it('a processing failure is an HTTP error envelope (the client throws), never a 200 success: false', async () => {
     captureImage.mockResolvedValue(png())
-    processImage.mockResolvedValue({ ...reply(''), success: false, result_data: {}, error_message: 'model not loaded' })
+    processImage.mockRejectedValue(new Error('Multi-modal processing failed'))
     const wrapper = mountView()
     await wrapper.get('[data-testid="vision-capture-camera"]').trigger('click')
     await flushPromises()
     await wrapper.get('[data-testid="vision-analyze"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-testid="vision-error"]').text()).toBe('The analysis did not succeed: model not loaded')
+    expect(wrapper.get('[data-testid="vision-error"]').text()).toBe('Multi-modal processing failed')
     expect(wrapper.find('[data-testid="vision-result"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="vision-history"]').exists()).toBe(false)
   })
