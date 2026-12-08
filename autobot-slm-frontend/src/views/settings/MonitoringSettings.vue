@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { BaseAlert, BaseSwitch, createLogger } from '@autobot/ui'
+import { BaseAlert, BaseSwitch, createLogger, useToast } from '@autobot/ui'
 // AutoBot - AI-Powered Automation Platform
 // Copyright (c) 2025 mrveiss
 // Author: mrveiss
@@ -12,7 +12,6 @@ import { BaseAlert, BaseSwitch, createLogger } from '@autobot/ui'
 
 import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useToast } from '@/composables/useToast'
 import { getGrafanaUrl, getPrometheusUrl } from '@/config/ssot-config'
 import { listSettings, upsertSetting } from '@/utils/slmSettingsApi'
 
@@ -136,7 +135,7 @@ onMounted(fetchSettings)
       <BaseAlert v-if="success" variant="success" class="mb-4" :message="success" />
 
       <!-- Settings Card -->
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6 mb-6">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6 mb-6">
         <h2 class="text-lg font-semibold mb-6">{{ $t('settings.monitoringSettings.monitoringConfiguration') }}</h2>
         <p class="text-sm text-autobot-text-tertiary mb-6">
           {{ $t('settings.monitoringSettings.configureWherePrometheusAnd') }}
@@ -268,7 +267,7 @@ onMounted(fetchSettings)
       </div>
 
       <!-- Deploy Card -->
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
         <h3 class="font-semibold text-autobot-text-primary mb-2">{{ $t('settings.monitoringSettings.deployMonitoringStack') }}</h3>
         <p class="text-sm text-autobot-text-tertiary mb-4">
           {{ $t('settings.monitoringSettings.useAnsibleToDeploy') }}

@@ -170,3 +170,85 @@ async def test_a_failing_report_never_costs_the_caller_its_answer(monkeypatch) -
     assert response.status_code == 401
     await asyncio.gather(*backend._pending_reports, return_exceptions=True)
     assert not backend._pending_reports, "the finished task is released"
+
+
+def test_the_proxy_endpoints_the_frontend_calls_are_in_the_openapi_schema() -> None:
+    """#22613: the hidden multi-method catch-alls left 11 correct calls absent from the generated api.ts."""
+    from fastapi import FastAPI
+
+    from api import personality_proxy, voice_proxy
+
+    app = FastAPI()
+    app.include_router(personality_proxy.router, prefix="/api")
+    app.include_router(voice_proxy.router, prefix="/api")
+    schema = app.openapi()
+    expected = {
+        "/api/personality/profiles": {"get", "post"},
+        "/api/personality/profiles/{profile_id}": {"get", "put", "delete"},
+        "/api/personality/profiles/{profile_id}/activate": {"post"},
+        "/api/personality/profiles/{profile_id}/reset": {"post"},
+        "/api/personality/status": {"get"},
+        "/api/personality/active": {"get"},
+        "/api/personality/toggle": {"post"},
+        "/api/voice/voices": {"get"},
+    }
+    for path, methods in expected.items():
+        assert set(schema["paths"][path]) == methods, path
+    assert "/api/personality/{path}" not in schema["paths"]  # the catch-all stays hidden (#12420)
+    ids = [op["operationId"] for item in schema["paths"].values() for op in item.values()]
+    assert len(ids) == len(set(ids)), "duplicate operationIds"
+
+
+def _explicit_and_catch_all(module):
+    """Split a proxy router's routes into the schema-visible explicit ones and its hidden catch-all."""
+    routes = list(module.router.routes)
+    catch_all = [r for r in routes if r.path.endswith("{path:path}")]
+    assert len(catch_all) == 1, "exactly one catch-all"
+    return [r for r in routes if r.include_in_schema], routes.index(catch_all[0]), routes
+
+
+def test_every_explicit_proxy_route_precedes_the_catch_all_and_keeps_its_auth() -> None:
+    """#22613: Starlette matches in registration order, and each explicit route must still require a user."""
+    from api import personality_proxy, voice_proxy
+    from services.auth import get_current_user
+
+    for module in (personality_proxy, voice_proxy):
+        explicit, catch_all_at, routes = _explicit_and_catch_all(module)
+        assert explicit, module.__name__
+        for route in explicit:
+            assert routes.index(route) < catch_all_at, f"{route.path} is shadowed by the catch-all"
+            calls = [dep.call for dep in route.dependant.dependencies]
+            assert get_current_user in calls, f"{route.path} lost its get_current_user dependency"
+
+
+@pytest.mark.asyncio
+async def test_a_non_admin_cannot_reach_the_backend_through_a_mutating_explicit_personality_route(monkeypatch) -> None:
+    from api import personality_proxy
+
+    forwarded = []
+
+    async def fake_forward(*args, **_kwargs):
+        forwarded.append(args)
+
+    monkeypatch.setattr(personality_proxy, "forward_to_main_backend", fake_forward)
+    mutating = [r for r in personality_proxy.router.routes if r.include_in_schema and r.methods - {"GET"}]
+    prefix = personality_proxy.router.prefix
+    assert prefix == "/personality", "the router prefix changed; update the admin-gated route set"
+    expected = {
+        ("POST", f"{prefix}/profiles"),
+        ("PUT", f"{prefix}/profiles/{{profile_id}}"),
+        ("DELETE", f"{prefix}/profiles/{{profile_id}}"),
+        ("POST", f"{prefix}/profiles/{{profile_id}}/activate"),
+        ("POST", f"{prefix}/profiles/{{profile_id}}/reset"),
+        ("POST", f"{prefix}/toggle"),
+    }
+    found = {(m, r.path) for r in mutating for m in r.methods}
+    assert found == expected and len(mutating) == 6, f"expected exactly {sorted(expected)}, found {sorted(found)}"
+    for route in mutating:
+        kwargs = {"profile_id": "p"} if "{profile_id}" in route.path else {}
+        request = _Request()
+        request.method = sorted(route.methods)[0]
+        with pytest.raises(HTTPException) as refused:
+            await route.endpoint(request=request, current_user={"admin": False}, **kwargs)
+        assert refused.value.status_code == 403, route.path
+    assert forwarded == [], "no non-admin call reached the main backend"

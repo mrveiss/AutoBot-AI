@@ -174,3 +174,6 @@ dist
 # Finder (MacOS) folder config
 .DS_Store
 package-lock.json
+
+# Built MCP package: not committed, produced by `bun run pack-dxt`
+/dxt/context7.dxt
