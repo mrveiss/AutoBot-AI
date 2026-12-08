@@ -68,13 +68,14 @@ requirements_for() {
     esac
 }
 SCHEMA_PINS="fastapi pydantic pydantic-core starlette"
-declare -A PYS=()
+PY_MAIN="" PY_SLM=""
 for target in "${targets[@]}"; do
-    PYS[$target]="$(resolve_pinned_python --constraints constraints/shared.txt --pins "$SCHEMA_PINS" \
+    py="$(resolve_pinned_python --constraints constraints/shared.txt --pins "$SCHEMA_PINS" \
         --requirements "$(requirements_for "$target")")" || {
         echo "regen-api-types: cannot get a Python carrying the pinned backend dependencies for $target" >&2
         exit 1
     }
+    case "$target" in main) PY_MAIN="$py" ;; slm) PY_SLM="$py" ;; esac
 done
 
 SCRATCH="$(mktemp -d)"
@@ -93,7 +94,7 @@ openapi_ts() {
 regen_main() {
     mkdir -p data logs static config  # the gate's own setup: the app factory expects these to exist
     PYTHONPATH="$ROOT:$ROOT/autobot-backend${PYTHONPATH:+:$PYTHONPATH}" \
-        "${PYS[main]}" scripts/audit_api_wiring.py --dump-openapi "$SCRATCH/main.json" --no-websocket-paths
+        "$PY_MAIN" scripts/audit_api_wiring.py --dump-openapi "$SCRATCH/main.json" --no-websocket-paths
     openapi_ts autobot-frontend "$SCRATCH/main.json"
 }
 
@@ -101,8 +102,8 @@ regen_main() {
 regen_slm() {
     mkdir -p data logs static config autobot-slm-backend/data
     PYTHONPATH="$ROOT:$ROOT/autobot-slm-backend${PYTHONPATH:+:$PYTHONPATH}" \
-        "${PYS[slm]}" scripts/audit_api_wiring.py --dump-slm-openapi "$SCRATCH/slm.raw.json"
-    "${PYS[slm]}" -I - "$SCRATCH/slm.raw.json" autobot-slm-frontend/openapi.json <<'EOF'
+        "$PY_SLM" scripts/audit_api_wiring.py --dump-slm-openapi "$SCRATCH/slm.raw.json"
+    "$PY_SLM" -I - "$SCRATCH/slm.raw.json" autobot-slm-frontend/openapi.json <<'EOF'
 import json
 import sys
 
