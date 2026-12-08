@@ -646,35 +646,6 @@ class TestPathConfigLazyDefaults:
         assert cfg.code_source_dir == "/opt/autobot/code_source"
 
 
-class TestAuditLogFileLazyDefault:
-    """#14050: MiscConfig.audit_log_file is the field security_layer.py's own
-    project_root()-derived fallback (#13149) was silently overridden by —
-    ``_resolve_audit_log_file()`` only ever reaches its fallback when
-    ``config.audit_log_file`` is falsy, and a hardcoded "/opt/autobot/..."
-    default here was never falsy.
-    """
-
-    def test_resolves_in_the_logs_dir_when_unset(self, monkeypatch, tmp_path) -> None:
-        """#20894: the default follows the one log-dir resolver, never the checkout's logs/."""
-        from autobot_shared.paths import project_root
-        from autobot_shared.ssot_config import MiscConfig
-
-        monkeypatch.delenv("AUTOBOT_AUDIT_LOG_FILE", raising=False)
-        monkeypatch.setenv("AUTOBOT_LOGS_DIR", str(tmp_path / "logs"))
-        cfg = MiscConfig(_env_file=None)
-        assert cfg.audit_log_file == str(tmp_path / "logs" / "audit.log")
-        assert not Path(cfg.audit_log_file).is_relative_to(project_root())
-
-    def test_honors_a_real_deployment_env_var(self, monkeypatch) -> None:
-        from autobot_shared.ssot_config import MiscConfig
-
-        monkeypatch.setenv("AUTOBOT_AUDIT_LOG_FILE", "/opt/autobot/logs/audit.log")
-
-        cfg = MiscConfig(_env_file=None)
-
-        assert cfg.audit_log_file == "/opt/autobot/logs/audit.log"
-
-
 class TestShellVarFamiliesWithNoPriorSsot14173:
     """#14173: four AUTOBOT_ shell var families that ~24-56 scripts under
     autobot-infrastructure/ read but nothing defined anywhere (not

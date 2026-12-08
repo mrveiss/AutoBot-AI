@@ -11,6 +11,8 @@ set -e  # Exit on any error
 # directory. PROJECT_ROOT comes from the shared resolver.
 # shellcheck source=scripts/lib/project_root.sh
 source "$(dirname "${BASH_SOURCE[0]}")/scripts/lib/project_root.sh"
+# shellcheck source=scripts/lib/slm_locale_inputs.sh
+source "$(dirname "${BASH_SOURCE[0]}")/scripts/lib/slm_locale_inputs.sh"
 
 # Source SSOT configuration (#808)
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -160,6 +162,13 @@ else
         exit 1
     fi
     echo -e "${GREEN}  ✅ Source synced${NC}"
+
+    # #22744: the build's entry point generates the untracked locales from inputs outside this package.
+    if ! slm_locale_inputs_rsync "${PROJECT_ROOT}" "${SSH_TARGET}:${REMOTE_BASE}/" \
+        "ssh ${SSH_KEY_OPTS[*]}" > /dev/null; then
+        echo -e "${RED}❌ Locale generator inputs sync failed${NC}"
+        exit 1
+    fi
 
     echo "  📄 Installing build+publish helper..."
     if ! ssh "${SSH_KEY_OPTS[@]}" "${SSH_TARGET}" \
