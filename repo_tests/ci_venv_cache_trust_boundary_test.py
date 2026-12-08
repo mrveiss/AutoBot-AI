@@ -74,7 +74,7 @@ def test_a_dispatched_pull_request_is_trusted_only_from_the_same_repository() ->
 
 def _trust_passed_to_the_action() -> list[tuple[str, str]]:
     passed = []
-    for path in sorted((_ROOT / ".github/workflows").glob("*.yml")):
+    for path in sorted(p for p in (_ROOT / ".github/workflows").iterdir() if p.suffix == ".yml"):
         for job in (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("jobs", {}).values():
             for step in job.get("steps") or []:
                 if str(step.get("uses", "")).endswith("setup-python-suite") and "trusted" in (step.get("with") or {}):
