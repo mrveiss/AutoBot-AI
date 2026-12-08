@@ -7,13 +7,12 @@ attribute a job-less ci.yml run to the pool by its workflow file; the jobs' labe
 """
 
 import importlib.util
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+from repo_tests._paths import repo_root
 
 
 def _watchdog():
-    path = ROOT / "pipeline-scripts" / "ci_dispatch_watchdog.py"
+    path = repo_root() / "pipeline-scripts" / "ci_dispatch_watchdog.py"
     spec = importlib.util.spec_from_file_location("ci_dispatch_watchdog_route", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
