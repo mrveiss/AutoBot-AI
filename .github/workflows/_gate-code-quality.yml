@@ -22,6 +22,10 @@ on:
         description: "Head commit of the dispatched pull request; empty outside a pull request run"
         type: string
         default: ''
+      codeql_ceiling:
+        description: "CodeQL alert ceiling; false on pre-flight (no CodeQL there, the stack run checks it) (#22910)"
+        type: boolean
+        default: true
     secrets:
       CONVENTIONS_DENYLIST:
         description: "Org-internal convention denylist, read by the conventions step"
@@ -709,6 +713,7 @@ jobs:
         python3 tools/lint/check_code_quality_guard_reach.py --audit
 
     - name: The open CodeQL alert backlog may not grow (#15333, #17300)
+      if: inputs.codeql_ceiling
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         # #18123 review: on a dispatched run GITHUB_SHA is the branch tip, the PR head the check runs attach to;

@@ -16,8 +16,8 @@ name: Automated branch cleanup
 
 on:
   schedule:
-    # Run daily at 02:00 UTC
-    - cron: '0 2 * * *'
+    # Run daily at 02:40 UTC
+    - cron: '40 2 * * *'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -33,10 +33,15 @@ concurrency:
 jobs:
   cleanup:
     runs-on: ubuntu-latest
+    # Normal runs take 0-4 min; this caps a GitHub outage where every gh call retries (#22828).
+    timeout-minutes: 30
     permissions:
       contents: write
       issues: read
       pull-requests: read
+    env:
+      # 3 attempts keep the per-call wait at 15 s of backoff during a GitHub outage; timeout-minutes above caps the job (#22828).
+      GH_RETRY_ATTEMPTS: "3"
 
     steps:
       - name: Checkout repository
@@ -142,6 +147,7 @@ jobs:
           set -euo pipefail
           # Shared safe-pruning guards -- see #10035.
           source scripts/lib/branch-guards.sh
+          source scripts/lib/retry.sh   # retry_gh (#22828)
           deleted_count=0
           skipped_count=0
           errors=0
@@ -177,7 +183,7 @@ jobs:
               fi
 
               # Check issue state
-              issue_state=$(gh issue view "$issue_number" --json state --jq '.state' 2>/dev/null || echo "")
+              issue_state=$(retry_gh issue view "$issue_number" --json state --jq '.state' 2>/dev/null || echo "")
 
               if [ "$issue_state" = "CLOSED" ]; then
                 # Verify a merged PR actually closes this issue (#10114)

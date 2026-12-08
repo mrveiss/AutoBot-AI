@@ -19,7 +19,8 @@ import { ref } from 'vue'
 
 const mockShowToast = vi.fn()
 
-vi.mock('@/composables/useToast', () => ({
+vi.mock('@autobot/ui', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@autobot/ui')>()),
   useToast: () => ({
     showToast: mockShowToast,
     toasts: { value: [] },

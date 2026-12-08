@@ -72,7 +72,9 @@ def test_reject_task_denies_the_emergency_admin_account_and_permits_the_default(
     def evaluate(vnc_user: str) -> bool:
         # eval() over a fixed, hand-written boolean expression from this
         # repo's own tracked YAML -- not attacker input.
-        return eval(condition, {"__builtins__": {}}, {"vnc_user": vnc_user, "vnc_forbidden_user": _EMERGENCY_ACCOUNT})  # nosec B307
+        return eval(  # nosec B307
+            condition, {"__builtins__": {}}, {"vnc_user": vnc_user, "vnc_forbidden_user": _EMERGENCY_ACCOUNT}
+        )
 
     assert evaluate("autobot-vnc") is True, "the default account must be permitted"
     assert evaluate(_EMERGENCY_ACCOUNT) is False, "the emergency admin account must be denied"

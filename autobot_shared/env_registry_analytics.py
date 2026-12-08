@@ -134,6 +134,20 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_MODEL_LIST_CACHE_TTL_SECONDS",
+        type=int,
+        default=60,
+        description=(
+            "Seconds the model manager keeps the merged provider model list in Redis; short so a model "
+            "an account gains or loses shows up quickly (services/model_manager_service.py, #22896)."
+        ),
+        component="analytics",
+        range=(1, 86400),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_AGENT_FEED_RECORDS",
         type=int,
         default=20,
