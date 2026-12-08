@@ -79,7 +79,7 @@ function openInGrafana() {
 </script>
 
 <template>
-  <div :class="['p-6', { 'fixed inset-0 z-50 bg-white': isFullscreen }]">
+  <div :class="['p-6', { 'fixed inset-0 z-50 bg-autobot-bg-primary': isFullscreen }]">
     <!-- Header -->
     <div class="flex items-center justify-between mb-6">
       <div>
@@ -89,7 +89,7 @@ function openInGrafana() {
       <div class="flex items-center gap-2">
         <button
           @click="toggleFullscreen"
-          class="px-3 py-2 text-sm font-medium text-autobot-text-secondary bg-white border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover flex items-center gap-2"
+          class="px-3 py-2 text-sm font-medium text-autobot-text-secondary bg-autobot-bg-secondary border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover flex items-center gap-2"
         >
           <svg v-if="!isFullscreen" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" />
@@ -114,7 +114,7 @@ function openInGrafana() {
     <div :class="[isFullscreen ? 'flex gap-4 h-[calc(100vh-100px)]' : 'flex flex-col lg:flex-row gap-4']">
       <!-- Dashboard Selector Panel -->
       <div :class="[isFullscreen ? 'w-64 shrink-0 overflow-y-auto' : 'lg:w-64']">
-        <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-4">
+        <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
           <!-- Category Filter -->
           <div class="mb-4">
             <label class="text-xs font-medium text-autobot-text-tertiary uppercase tracking-wider">{{ $t('monitoring.grafanaDashboards.category') }}</label>
@@ -155,7 +155,7 @@ function openInGrafana() {
 
       <!-- Dashboard Viewer -->
       <div :class="[isFullscreen ? 'flex-1' : 'flex-1 min-h-[600px]']">
-        <div class="bg-white rounded-lg shadow-xs border border-autobot-border overflow-hidden h-full">
+        <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border overflow-hidden h-full">
           <GrafanaDashboard
             :dashboard="(selectedDashboard as 'overview' | 'system' | 'performance' | 'nodes' | 'redis' | 'api-health')"
             :height="isFullscreen ? 'calc(100vh - 150px)' : 600"
