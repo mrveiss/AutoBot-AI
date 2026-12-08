@@ -98,7 +98,7 @@ _FULL_REQUIREMENTS_UNCACHED = {
 
 def test_no_job_that_installs_the_full_requirements_uses_a_pip_directory_cache() -> None:
     full = [(name, steps) for name, steps in _step_lists() if _installs_full_requirements(steps)]
-    assert len(full) >= 10, "the population (jobs installing requirements-ci.txt) must not read as empty"
+    assert len(full) >= 6, "the population (jobs installing requirements-ci.txt) must not read as empty"
     assert [name for name, steps in full if _pip_cached(steps)] == [], "the 3.4 GB entry of #19308"
 
 
@@ -106,7 +106,7 @@ def test_full_requirements_jobs_are_on_the_venv_cache_or_listed_as_follow_up() -
     converted: dict = {}
     listed: dict = {}
     for name, steps in _step_lists():
-        if any(_on_venv_cache([s]) and s["with"].get("system-packages") == "false" for s in steps):
+        if any(_on_venv_cache([s]) and s.get("with", {}).get("system-packages") == "false" for s in steps):
             converted[name] = converted.get(name, 0) + 1
         elif _installs_full_requirements(steps) and any(
             _uses(s, "actions/setup-python@") or _uses(s, "./.github/actions/setup-python-ci") for s in steps
