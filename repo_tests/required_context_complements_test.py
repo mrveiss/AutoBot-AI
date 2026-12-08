@@ -282,12 +282,16 @@ def test_ci_is_dispatched_with_its_pins_and_keeps_merge_group():
     assert "merge_group" in on, "no merge_group trigger: no context can report inside a queue (#14054)"
     assert "pull_request" not in on and "pull_request_target" not in on
     inputs = (on.get("workflow_dispatch") or {}).get("inputs") or {}
-    assert sorted(inputs) == ["base_sha", "head_sha", "pr_number"]
+    assert sorted(inputs) == ["base_sha", "head_sha", "pr_number", "tier"]
+    # #22910: `tier` is a closed choice, full by default.
+    assert inputs["tier"]["type"] == "choice" and inputs["tier"]["options"] == ["full", "preflight"]
+    assert inputs["tier"]["default"] == "full"
     # #22843: the pins stay required, except `pr_number` (a stack run has no pull request number).
     assert {name: spec.get("required") is True for name, spec in inputs.items()} == {
         "base_sha": True,
         "head_sha": True,
         "pr_number": False,
+        "tier": False,
     }
 
 
