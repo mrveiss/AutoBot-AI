@@ -62,7 +62,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib"   # + scripts/lib: pr-context sources retry_gh (#22828)
           persist-credentials: false
       - uses: ./.github/actions/pr-context
         with:
@@ -222,7 +222,8 @@ jobs:
       # (.github/actions/restore-test-durations). Fail closed: an empty or truncated file must never replace a
       # good entry, because the splitters would then give every test the mean. Saved only where the cache is
       # readable by every pull request, the default branch; a pull-request-pinned dispatch only exercises
-      # the workflow. An entry is immutable, so each run saves under its own key and readers take the newest.
+      # the workflow. An entry is immutable, so it is keyed by the content hash of the
+      # durations (#22924) and readers take the newest.
       - name: Check the durations before they are saved
         id: durations-check
         if: >-
@@ -236,6 +237,13 @@ jobs:
             python3 -c "import json,sys; sys.exit(0 if len(json.load(open(sys.argv[1]))) > 100 else 1)" "$f" \
               || { echo "::error::$f holds fewer than 100 timings -- the run did not measure the suite"; exit 1; }
           done
+          # The stamp rides in the same cache entry: it is the only trustworthy measurement time, because
+          # readers refresh the entry's last-access time on every pull request. Read by
+          # scripts/ci/durations_age.py.
+          {
+            echo "measured_at=$(date -u +%s)"
+            echo "run_url=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          } > .test_durations_stamp
       - name: Save the durations to the Actions cache
         if: ${{ steps.durations-check.conclusion == 'success' }}
         uses: actions/cache/save@v6
@@ -243,4 +251,5 @@ jobs:
           path: |
             .test_durations
             .test_durations_slm
-          key: test-durations-${{ github.run_id }}-${{ github.run_attempt }}
+            .test_durations_stamp
+          key: test-durations-${{ hashFiles('.test_durations', '.test_durations_slm') }}

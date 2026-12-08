@@ -42,6 +42,14 @@ export const PERMISSION_ACTIONS = [
   'deny',
 ] as const
 
+/** Generated from `autobot-backend/services/permission_matcher.py::MatchResult`, in declaration order. */
+export const MATCH_RESULTS = [
+  'allow',
+  'ask',
+  'deny',
+  'default',
+] as const
+
 /** Generated from `autobot_shared/category_defaults.py::CategoryDefaults` */
 export const CATEGORY_DEFAULTS = {
   GENERAL: 'general',
@@ -60,3 +68,6 @@ export const DASHBOARD_LIMITS = {
   HEIGHT_MIN: 160,
   HEIGHT_MAX: 960,
 } as const
+
+/** Generated from `autobot-backend/llc/models/budget.py::DEFAULT_BUDGET_ALERT_THRESHOLD`: the ratio (0-1) new budgets warn at. */
+export const DEFAULT_BUDGET_ALERT_THRESHOLD = 0.8

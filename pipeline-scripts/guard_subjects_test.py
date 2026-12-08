@@ -277,6 +277,25 @@ class TestReport:
         plan = report.guard_subject_plan(tmp_path, "b", "h", "")
         assert plan["would_skip"] == ["repo_tests/fe_test.py"] and plan["would_skip_seconds"] == 2.5
         assert plan["everything"] is False
+        assert "| 2.5 / 2.5 |" in report.guard_plan_summary(plan)
+
+    def test_without_a_durations_file_the_seconds_are_unknown_not_zero(self, tmp_path, monkeypatch):
+        """#22743: the file comes from a cache this job does not restore; a cold read must not print 0.0 / 0.0."""
+        self._repo(tmp_path)
+        (tmp_path / ".test_durations").unlink()
+        monkeypatch.setattr(report, "pr_changed_paths_for_subjects", lambda *_: ["autobot-backend/x.py"])
+        plan = report.guard_subject_plan(tmp_path, "b", "h", "")
+        assert plan["would_skip"] == ["repo_tests/fe_test.py"], "the skip decision must not depend on durations"
+        assert plan["would_skip_seconds"] is None and plan["total_guard_seconds"] is None
+        summary = report.guard_plan_summary(plan)
+        assert "unknown (.test_durations not restored in this job)" in summary and "0.0 / 0.0" not in summary
+
+    def test_an_empty_durations_file_is_unknown_too(self, tmp_path):
+        """A file that records no timings is no measurement either: unknown, not 0.0."""
+        self._repo(tmp_path)
+        (tmp_path / ".test_durations").write_text("{}", encoding="utf-8")
+        plan = report.guard_subject_plan(tmp_path, "", "", "")
+        assert plan["would_skip_seconds"] is None and plan["total_guard_seconds"] is None
 
     def test_the_full_label_skips_nothing(self, tmp_path, monkeypatch):
         self._repo(tmp_path)

@@ -24,6 +24,8 @@ from pathlib import Path
 
 from repo_tests._paths import repo_root
 
+from testkit.isolated_child import isolated_child_env
+
 SCRIPTS = "autobot-infrastructure/shared/scripts"
 #: In a child interpreter: the validators reload and edit the backend's ``config``, so they never run in
 #: the test session. argv: script path, then ``name`` or ``name:path_attr=dir`` steps; prints each result.
@@ -44,12 +46,14 @@ _DRIVER = textwrap.dedent("""
 
 
 def _run(rel: str, *steps: str, tmp_path: Path) -> dict[str, bool]:
+    # The child's env carries no ``AUTOBOT_DATA_DIR`` of its own: building the middleware would write the JWT key
+    # under ``<repo>/data/service-keys`` (#22259), so the data root is pinned under ``tmp_path``.
     done = subprocess.run(  # noqa: S603 - fixed argv, our own interpreter
         [sys.executable, "-I", "-c", _DRIVER, str(repo_root() / SCRIPTS / rel), *steps],
         capture_output=True,
         text=True,
         cwd=tmp_path,
-        env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)},
+        env=isolated_child_env(tmp_path, (), base={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}),
         timeout=240,
         check=False,
     )
