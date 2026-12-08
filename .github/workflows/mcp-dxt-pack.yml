@@ -1,0 +1,187 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+#
+# MCP documentation-lookup tool: the .dxt package builds from a clean checkout (#22747, #22765).
+#
+# `dxt/context7.dxt` is no longer committed (gitignored), so nothing else proves a clean checkout can still produce
+# it. Two jobs, each on its own checkout:
+#   build          `bun run pack-dxt` succeeds, `dxt/context7.dxt` exists and is non-empty, and no tracked file
+#                  changed (manifest.json and .dxtignore are back in dxt/).
+#   failure-restore  a `dxt` shim passes `validate` but fails `pack`, i.e. the failure lands AFTER the script moved
+#                  manifest.json and .dxtignore out of dxt/. The script must fail and its EXIT trap must put both
+#                  files back, byte-identical to HEAD.
+#
+# bun and the dxt CLI are installed from npm at the versions pinned in `env` below (no unpinned third-party action).
+#
+# Security: no untrusted event data is interpolated into run: commands.
+
+name: mcp-dxt-pack
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'autobot-infrastructure/shared/mcp/tools/context7/package.json'
+      - 'autobot-infrastructure/shared/mcp/tools/context7/bun.lock'
+      - 'autobot-infrastructure/shared/mcp/tools/context7/tsconfig.json'
+      - 'autobot-infrastructure/shared/mcp/tools/context7/scripts/pack-dxt.sh'
+      - 'autobot-infrastructure/shared/mcp/tools/context7/dxt/**'
+      - 'autobot-infrastructure/shared/mcp/tools/context7/src/**'
+      - '.github/workflows/mcp-dxt-pack.yml'
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request this run is for (set by ci.yml's fan-out; empty on a manual run)
+        required: false
+        default: ''
+        type: string
+      head_sha:
+        description: Head commit the coordinator read; the run cancels itself when the branch tip differs
+        required: false
+        default: ''
+        type: string
+      base_sha:
+        description: Merge base of the head with the pull request's base branch
+        required: false
+        default: ''
+        type: string
+run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || github.workflow }}"
+# A superseded run is work nothing will read (#14434); only a dispatched pull-request run is cancelled, so each merge
+# does not cancel the previous merge's verification (#13432).
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.ref }}
+  cancel-in-progress: ${{ inputs.pr_number != '' }}
+
+permissions:
+  contents: read
+
+env:
+  BUN_VERSION: '1.3.0'
+  DXT_VERSION: '0.2.6'
+  TOOL_DIR: autobot-infrastructure/shared/mcp/tools/context7
+
+jobs:
+  # #20825: a dispatched run validates its pins and ends CANCELLED when its head is stale. Parallel to the work on
+  # purpose: this workflow is advisory, and ci.yml's fan-out only passes values its own `changes` job validated.
+  pr-context:
+    name: pr-context
+    if: ${{ inputs.pr_number != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: ".github/actions\nscripts/lib"   # + scripts/lib: pr-context sources retry_gh (#22828)
+          persist-credentials: false
+      - uses: ./.github/actions/pr-context
+        with:
+          pr-number: ${{ inputs.pr_number }}
+          head-sha: ${{ inputs.head_sha }}
+          base-sha: ${{ inputs.base_sha }}
+
+  build:
+    # Held (dependabot / release promotion), draft and un-admitted pull requests never reach this job: ci.yml's `fan-out` dispatches only what its `changes` job marked ready (#20825).
+    name: A clean checkout packs dxt/context7.dxt and leaves the tree unchanged
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/pr-context
+        with:
+          pr-number: ${{ inputs.pr_number }}
+          head-sha: ${{ inputs.head_sha }}
+          base-sha: ${{ inputs.base_sha }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - name: Install bun and the dxt CLI
+        run: npm install --global "bun@${BUN_VERSION}" "@anthropic-ai/dxt@${DXT_VERSION}"
+      - name: Install dependencies from the frozen lockfile
+        working-directory: ${{ env.TOOL_DIR }}
+        run: bun install --frozen-lockfile
+      - name: Pack
+        working-directory: ${{ env.TOOL_DIR }}
+        run: bun run pack-dxt
+      - name: The package exists and the tree is unchanged
+        working-directory: ${{ env.TOOL_DIR }}
+        run: |
+          test -s dxt/context7.dxt || { echo "::error::dxt/context7.dxt is missing or empty"; exit 1; }
+          test -f dxt/manifest.json && test -f dxt/.dxtignore || { echo "::error::manifest.json or .dxtignore is not back in dxt/"; exit 1; }
+          changed=$(git status --porcelain --untracked-files=no -- .)
+          if [ -n "$changed" ]; then
+            echo "::error::pack-dxt changed tracked files:"; echo "$changed"
+            git --no-pager diff -- . | head -200 || true
+            exit 1
+          fi
+
+  failure-restore:
+    name: A failing pack step leaves manifest.json and .dxtignore in dxt/
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/pr-context
+        with:
+          pr-number: ${{ inputs.pr_number }}
+          head-sha: ${{ inputs.head_sha }}
+          base-sha: ${{ inputs.base_sha }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - name: Install bun and the dxt CLI
+        run: npm install --global "bun@${BUN_VERSION}" "@anthropic-ai/dxt@${DXT_VERSION}"
+      - name: Install dependencies from the frozen lockfile
+        working-directory: ${{ env.TOOL_DIR }}
+        run: bun install --frozen-lockfile
+      # `dxt validate` runs against the staged files and succeeds; `dxt pack` then fails. By then pack-dxt.sh has
+      # already moved both files out of dxt/, so only its EXIT trap can put them back.
+      - name: Put a dxt whose pack step fails first on PATH
+        run: |
+          real=$(command -v dxt)
+          shim="${RUNNER_TEMP}/failing-dxt"
+          mkdir -p "$shim"
+          # The shim fails `pack` only once pack-dxt has staged both files at the package root, and leaves a
+          # marker, so a failure before staging (install, build, validate) cannot pass this job vacuously.
+          {
+            printf '#!/usr/bin/env bash\nREAL_DXT=%q\nMARKER=%q\n' "$real" "${RUNNER_TEMP}/dxt-shim-fired"
+            cat <<'SHIM'
+          if [ "${1:-}" = pack ]; then
+            if [ -f manifest.json ] && [ -f .dxtignore ]; then
+              : > "$MARKER"
+              echo "forced pack failure after staging" >&2
+              exit 42
+            fi
+            echo "dxt shim: pack ran before manifest.json and .dxtignore were staged" >&2
+            exit 43
+          fi
+          exec "$REAL_DXT" "$@"
+          SHIM
+          } > "$shim/dxt"
+          chmod +x "$shim/dxt"
+          echo "$shim" >> "$GITHUB_PATH"
+      - name: Pack fails and the staged files are restored
+        working-directory: ${{ env.TOOL_DIR }}
+        run: |
+          rc=0
+          bun run pack-dxt || rc=$?
+          if [ "$rc" -eq 0 ]; then echo "::error::pack-dxt succeeded although dxt pack was forced to fail"; exit 1; fi
+          test -f "${RUNNER_TEMP}/dxt-shim-fired" || {
+            echo "::error::pack-dxt failed (rc=$rc) before the forced pack failure; the restore path was not exercised"
+            exit 1
+          }
+          echo "pack-dxt failed with rc=$rc after staging, as forced"
+          test -f dxt/manifest.json && test -f dxt/.dxtignore || { echo "::error::manifest.json or .dxtignore is not back in dxt/"; exit 1; }
+          test ! -e manifest.json && test ! -e .dxtignore || { echo "::error::a staged file was left at the package root"; exit 1; }
+          git diff --exit-code -- dxt/manifest.json dxt/.dxtignore
