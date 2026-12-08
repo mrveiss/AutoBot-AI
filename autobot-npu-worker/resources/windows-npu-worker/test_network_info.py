@@ -13,10 +13,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 from gui.utils.network_info import (
+    format_connection_info_box,
     get_network_interfaces,
     get_platform_info,
     get_primary_ip,
-    format_connection_info_box,
     get_registration_config,
 )
 

@@ -17,7 +17,7 @@ name: Company OS Contract Gate
 
 on:
   push:
-    branches: [ release, main ]
+    branches: [ main ]
     paths:
       - 'autobot-backend/llc/**'
       - 'autobot-backend/api/llc/**'
@@ -46,6 +46,7 @@ on:
         required: false
         default: ''
         type: string
+run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || github.workflow }}"
 concurrency:
   group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.ref }}
   cancel-in-progress: ${{ inputs.pr_number != '' }}
@@ -68,7 +69,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib"   # + scripts/lib: pr-context sources retry_gh (#22828)
           persist-credentials: false
       - uses: ./.github/actions/pr-context
         with:
@@ -83,17 +84,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Set up Python 3.12
-        uses: actions/setup-python@v7
+      - name: Set up the Python suite environment (cached virtualenv, #22924)
+        uses: ./.github/actions/setup-python-suite
         with:
-          python-version-file: '.python-version'
-          cache: 'pip'
-          cache-dependency-path: |
-            requirements*.txt
-            autobot-backend/requirements*.txt
-
-      - name: Install CI requirements
-        uses: ./.github/actions/install-ci-requirements
+          system-packages: 'false'
 
       - name: Audit /api/llc wiring (blocking)
         run: |
@@ -114,17 +108,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Set up Python 3.12
-        uses: actions/setup-python@v7
+      - name: Set up the Python suite environment (cached virtualenv, #22924)
+        uses: ./.github/actions/setup-python-suite
         with:
-          python-version-file: '.python-version'
-          cache: 'pip'
-          cache-dependency-path: |
-            requirements*.txt
-            autobot-backend/requirements*.txt
-
-      - name: Install CI requirements
-        uses: ./.github/actions/install-ci-requirements
+          system-packages: 'false'
 
       - name: Install backend dependencies
         run: |

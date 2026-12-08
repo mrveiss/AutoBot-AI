@@ -23,3 +23,5 @@ class PluginEnableState(Base):
     # "grandfathered" (loaded before this gate existed) or "admin" (a deliberate operator action).
     source: Mapped[str] = mapped_column(String(16), nullable=False)
     decided_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    # SHA-256 of the plugin's manifest and code files when an admin enabled it (#21926); NULL = never recorded.
+    content_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
