@@ -6,7 +6,8 @@
 
 **What is counted.** In every tracked non-test ``.py`` file under ``autobot-backend/``, each place where the text of
 an ``except ... as NAME`` exception flows into an ``HTTPException`` detail, a ``JSONResponse``/``Response`` body, a
-returned dict, or a ``send_json``/``send_text`` call inside the handler. The detector, its taint rules and its blind
+returned dict (including one a carrying value was stored into), a ``send_json``/``send_text``/``send_bytes`` call, or
+a ``websocket.close(reason=...)``/``WebSocketException(reason=...)`` inside the handler. The detector, its taint rules and its blind
 spots are in ``repo_tests/exception_text_sinks.py``; the baseline is
 ``repo_tests/exception_text_to_client_baseline.txt``, a SET of site keys that only shrinks. A site not in it fails;
 a baselined site that no longer exists fails with an instruction to delete the entry; and the set may not grow
@@ -15,17 +16,18 @@ against the base commit.
 **The boundary, declared.** Not seen: a helper that receives the exception as a parameter (``_err(e)``,
 ``handle_ai_stack_error(error)``, ``safe_http_detail(e, ...)``); a pydantic model fed the text
 (``ComponentHealth(detail=...)``); ``raise_catalog_error(additional_context=...)``; text that never touched the
-bound name (``traceback.format_exc()``); a handler without ``as NAME``; ``autobot-slm-backend`` and other roots.
+bound name (``traceback.format_exc()``); a handler without ``as NAME``; an attribute written on a returned object
+(``ctx.error = str(e); return ctx``); a store through a method (``out.update(...)``, ``items.append(...)``);
+``autobot-slm-backend`` and other roots.
 Test files (``*_test.py``, ``test_*.py``, ``conftest.py``, ``tests/``) are out of scope. Helper-parameter sites are
 fixed at the helper, which this guard does not follow.
 
-**Freeze, measured on origin/main (2026-12-08).** AST detector: **185** sites in **107** files out of 3183 files.
-Second derivation (ad hoc text scan: ``except .. as NAME`` blocks by indentation, sink tokens, exception-text
-patterns on the same or the next three lines): **207** matching lines in **108** files. The sets are not equal and
-the gap was read, not averaged: the 6 files only the text scan flags are a model keyword
-(``ComponentHealth(detail=...)``), a non-text attribute (``exc.level.value``) and helper-wrapped calls
-(``forbidden(exc)``, ``_send_json(ws, ...)``), all outside the declared boundary; the 5 files only the AST sees:
-``personality.py`` returns it through ``detail = str(exc)`` (read); the other four were not individually read.
+**Freeze, measured on origin/main (2026-12-08).** AST detector: **187** sites in **108** files out of 3183 files (the
+first cut, before AugAssign, subscript-store, walrus, ``__str__``, websocket close and ``send_bytes``/wrapper sinks
+were added, found 185 in 107). Second derivation (a line scanner sharing nothing with the detector): 202 matching
+lines in 115 files. The sets are not equal; the 13 files only the scanner flags and the 6 only the detector flags
+were each read, and the reason for every file is recorded in the baseline's header comment, where a reader meets
+the number.
 
 **Folded guard.** ``autobot-backend/api/server_error_detail_test.py`` (a regex over 9 files, #17601) is removed:
 this ratchet reads those 9 files too (``test_the_files_the_old_guard_covered_stay_clean``) and its pattern is a
@@ -38,6 +40,7 @@ those, so there is nothing of theirs to delete from the baseline when they land.
 
 from __future__ import annotations
 
+from functools import lru_cache
 from pathlib import Path
 
 from repo_tests._paths import repo_root
@@ -95,6 +98,7 @@ REACH = declare(
 )
 
 
+@lru_cache(maxsize=None)
 def measure(root: Path) -> frozenset[str]:
     """Every site key on this tree."""
     found: set[str] = set()
@@ -172,6 +176,72 @@ class TestTheDetectorWorksBeforeItsOutputIsRead:
         text = "def h():\n" + "".join("    " + ln + "\n" for ln in (one + one).splitlines())
         keys = _keys(text)
         assert len(keys) == 2 and len(set(keys)) == 2
+
+    def test_it_finds_a_sliced_text_a_format_call_and_an_attribute_callee(self) -> None:
+        text = (
+            "def h():\n    try:\n        run()\n    except Exception as e:\n"
+            "        if a:\n            raise HTTPException(500, str(e)[:200])\n"
+            '        if b:\n            raise HTTPException(500, "failed: {}".format(e))\n'
+            "        raise fastapi.HTTPException(status_code=500, detail=str(e))\n"
+        )
+        assert len(_keys(text)) == 3
+
+    def test_it_finds_a_site_in_a_nested_handler(self) -> None:
+        text = (
+            "def h():\n    try:\n        run()\n    except OSError as e:\n        try:\n            fix()\n"
+            "        except ValueError as inner:\n            raise HTTPException(500, detail=str(inner))\n"
+            "        raise HTTPException(500, detail=str(e))\n"
+        )
+        assert len(_keys(text)) == 2
+
+    def test_it_finds_an_augmented_assignment_and_a_walrus(self) -> None:
+        text = (
+            "def h():\n    try:\n        run()\n    except Exception as e:\n        msg = 'failed: '\n"
+            "        msg += str(e)\n        if (m := e.__str__()):\n            pass\n"
+            "        raise HTTPException(500, detail=msg)\n"
+        )
+        assert len(_keys(text)) == 1
+        head = "def h():\n    try:\n        run()\n    except Exception as e:\n"
+        walrus = head + "        raise HTTPException(500, (m := str(e)))\n"
+        assert len(_keys(walrus)) == 1
+
+    def test_it_finds_text_stored_into_a_local_dict_that_is_returned(self) -> None:
+        text = (
+            "def h(out):\n    try:\n        run()\n    except Exception as e:\n"
+            '        out["error"] = str(e)\n        return out\n'
+        )
+        built = (
+            "def h():\n    try:\n        run()\n    except Exception as e:\n"
+            '        out = {"ok": False}\n        out["error"] = str(e)\n        return out\n'
+        )
+        assert len(_keys(text)) == 1 and "return-dict" in _keys(text)[0]
+        assert len(_keys(built)) == 1
+
+    def test_it_finds_websocket_close_reason_exception_and_bytes(self) -> None:
+        text = (
+            "async def h(websocket):\n    try:\n        run()\n    except Exception as e:\n"
+            "        await websocket.send_bytes(str(e).encode())\n"
+            "        await websocket.close(code=1011, reason=str(e))\n"
+            "        raise WebSocketException(code=1011, reason=f'x {e}')\n"
+        )
+        assert sorted(k.split("::")[2] for k in _keys(text)) == ["WebSocketException", "ws-close", "ws-send"]
+
+    def test_a_dict_assigned_from_a_constant_is_clean(self) -> None:
+        text = (
+            "def h():\n    try:\n        run()\n    except Exception as e:\n"
+            '        out = {"error": "Operation failed"}\n        out["code"] = 500\n        logger.error("x %s", e)\n'
+            "        return out\n"
+        )
+        assert _keys(text) == []
+
+    def test_the_key_survives_an_edit_to_a_non_carrying_key_and_follows_source_order(self) -> None:
+        head = "def h():\n    try:\n        run()\n    except Exception as e:\n"
+        before = head + '        return {"a": 1, "error": str(e)}\n'
+        after = head + '        return {"a": 2, "b": 3, "error": str(e)}\n'
+        assert _keys(before) == _keys(after)
+        site = "        raise HTTPException(500, detail=str(e))\n"
+        keys = _keys(head + site + "    except OSError as e:\n" + site)
+        assert [k.endswith("#2") for k in keys] == [False, True]
 
     def test_a_fixed_message_with_the_exception_only_logged_is_clean(self) -> None:
         text = (
