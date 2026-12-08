@@ -44,6 +44,12 @@ inputs:
       'true' when the pull request is admitted (land-next slot, or a main->release promotion, #20825).
       Anything else fails a pull_request gate closed. Required: a caller that forgets it must not read as admitted.
     required: true
+  preflight:
+    description: >-
+      'true' on a `tier: preflight` dispatch (#22910): the heavy work is not run by design, so a gate that applies
+      reports "not run in preflight" (success) instead of failing on its skipped work. Never passed by code-quality.
+    required: false
+    default: 'false'
   draft-gated:
     description: "'false' for the one context that runs on drafts (verify-precommit-config, #17957)."
     required: false
@@ -65,4 +71,5 @@ runs:
         GATE_ADMITTED: ${{ inputs.admitted }}
         GATE_HELD: ${{ inputs.held }}
         GATE_DRAFT_GATED: ${{ inputs.draft-gated }}
+        GATE_PREFLIGHT: ${{ inputs.preflight }}
       run: bash "${{ github.action_path }}/verdict.sh"

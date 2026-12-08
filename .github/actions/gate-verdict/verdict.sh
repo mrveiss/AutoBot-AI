@@ -11,6 +11,9 @@
 #   2. draft pull request               -> FAIL  "draft: mark ready for review" (D4)
 #   2b. held pull request (dependabot, or the release promotion, #21519) -> FAIL  "held": the work was not run, so nothing is verified (#21490)
 #   3. the gate does not apply          -> PASS  "not affected"
+#   3b. a `tier: preflight` run (#22910) and the gate applies -> PASS  "not run in preflight": the full
+#       suite is not run on this tier by design; the landing stack run is the evidence. Only a gate whose
+#       caller passes GATE_PREFLIGHT=true gets this; code-quality never does, so it keeps its real verdict.
 #   4. the work finished and passed     -> PASS
 #   5. anything else                    -> FAIL  (failed, cancelled, skipped, timed out)
 #
@@ -36,6 +39,7 @@ GATE_DRAFT_GATED="${GATE_DRAFT_GATED:-true}"
 GATE_HELD="${GATE_HELD:-false}"
 GATE_ADMITTED="${GATE_ADMITTED:-false}"   # unset is not admitted: fail closed (#20825)
 GATE_WORK_DETAIL="${GATE_WORK_DETAIL:-}"
+GATE_PREFLIGHT="${GATE_PREFLIGHT:-false}"  # unset is the full tier: nothing is excused
 
 echo "context=${GATE_CONTEXT} changes=${GATE_CHANGES_RESULT} applies=${GATE_APPLIES} work_ok=${GATE_WORK_OK} event=${GATE_EVENT} draft=${GATE_DRAFT}"
 
@@ -69,6 +73,12 @@ fi
 
 if [ "${GATE_APPLIES}" != "true" ]; then
   echo "not affected: no path behind '${GATE_CONTEXT}' changed, so there is nothing to verify"
+  exit 0
+fi
+
+if [ "${GATE_PREFLIGHT}" = "true" ]; then
+  echo "::notice title=${GATE_CONTEXT}::not run in preflight: the preflight tier runs only changes, short-check and code-quality"
+  echo "'${GATE_CONTEXT}' was not run (tier=preflight); the full suite runs once on the landing stack (#22910)."
   exit 0
 fi
 
