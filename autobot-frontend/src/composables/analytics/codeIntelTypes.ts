@@ -10,7 +10,7 @@
  */
 
 import type { Ref, ComputedRef } from 'vue'
-import type { ToastType } from '@/composables/useToast'
+import type { ToastType } from '@autobot/ui'
 import type { HardcodedValue } from '@/composables/analytics/analyticsTypes'
 
 // --- Dependencies interface ---

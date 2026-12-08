@@ -98,7 +98,7 @@
  */
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseBadge, BaseButton } from '@autobot/ui'
+import { BaseBadge, BaseButton, useToast } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
 import MessageStatus from '@/components/ui/MessageStatus.vue'
 import ProviderFallbackChip from '@/components/chat/ProviderFallbackChip.vue'
@@ -110,7 +110,6 @@ import {
   getSenderName,
   messageTypeOf,
 } from '@/composables/chat/useChatMessageView'
-import { useToast } from '@/composables/useToast'
 import { useAIDocument } from '@/composables/useAIDocument'
 import { formatTime } from '@/utils/formatHelpers'
 import { shownModel } from '@/utils/internalMessage'

@@ -101,8 +101,16 @@ function _generateBugPredictionMd(bp: SectionDataMap['bug-prediction']): string 
   return md
 }
 
+/** The panel's own label for the export's file category (#21130); an unlisted category keeps its raw name. */
+function _smellCategoryLabel(category?: string): string {
+  if (!category) return i18n.global.t('common.unknown')
+  const key = `analytics.codeSmells.category.${category}`
+  return i18n.global.te(key) ? i18n.global.t(key) : category
+}
+
 function _generateCodeSmellsMd(cs: SectionDataMap['code-smells']): string {
-  let md = `## Summary\n\n- **Total Code Smells:** ${cs.summary?.total_smells || 0}\n\n`
+  let md = `## Summary\n\n- **Total Code Smells:** ${cs.summary?.total_smells || 0}\n`
+  md += `- **${i18n.global.t('analytics.codeSmells.category.label')}:** ${_smellCategoryLabel(cs.file_category)}\n\n`
   if (cs.smells_by_severity) {
     md += `## By Severity\n\n`
     Object.entries(cs.smells_by_severity).forEach(([severity, count]) => { md += `- **${severity}:** ${count}\n` })
@@ -111,8 +119,10 @@ function _generateCodeSmellsMd(cs: SectionDataMap['code-smells']): string {
   const smells = cs.smells ?? []
   if (smells.length > 0) {
     md += `## Findings\n\n| File | Severity | Type | Line | Description |\n|------|----------|------|------|-------------|\n`
+    const unknown = i18n.global.t('common.unknown')
     smells.forEach(sm => {
-      md += `| ${sm.file_path || 'unknown'} | ${sm.severity || 'low'} | ${sm.smell_type || 'unknown'} | ${sm.line_number ?? '-'} | ${sm.description || ''} |\n`
+      md += `| ${sm.file_path || unknown} | ${sm.severity || 'low'} | ${sm.smell_type || unknown} `
+      md += `| ${sm.line_number ?? '-'} | ${sm.description || ''} |\n`
     })
   }
   return md
@@ -122,10 +132,11 @@ function _generateProblemsMd(probs: SectionDataMap['problems']): string {
   let md = `## Total Problems: ${probs.length}\n\n`
   if (probs.length > 0) {
     md += `| File | Severity | Line | Message |\n|------|----------|------|----------|\n`
+    const unknown = i18n.global.t('common.unknown')
     probs.forEach(p => {
       const lineNum = p.line || p.line_number || '-'
       const msg = p.message || p.description || ''
-      md += `| ${p.file_path || 'unknown'} | ${p.severity || 'unknown'} | ${lineNum} | ${msg} |\n`
+      md += `| ${p.file_path || unknown} | ${p.severity || unknown} | ${lineNum} | ${msg} |\n`
     })
   }
   return md

@@ -31,7 +31,7 @@ from models.agent_org import AgentOrgNode
 # ---------------------------------------------------------------------------
 
 
-async def _seed_person(session_factory, company_id: uuid.UUID, role: str = "member") -> uuid.UUID:  # noqa: ANN001
+async def _seed_person(session_factory, company_id: uuid.UUID, role: str = "member") -> uuid.UUID:  # noqa: ANN001, F811
     """Seed one company membership and return its user id."""
     from llc.models.membership import LLCCompanyMembership
 
@@ -43,7 +43,7 @@ async def _seed_person(session_factory, company_id: uuid.UUID, role: str = "memb
 
 
 async def _seed_reporting_line(  # noqa: ANN001
-    session_factory,
+    session_factory,  # noqa: F811
     company_id: uuid.UUID,
     *,
     subject_type: str,
@@ -71,7 +71,7 @@ async def _seed_reporting_line(  # noqa: ANN001
 
 @pytest.mark.asyncio
 async def test_a_person_is_placed_under_their_manager_not_appended_as_a_root(  # noqa: ANN001
-    app, client, session_factory
+    app, client, session_factory  # noqa: F811
 ):
     """People join the hierarchy instead of sitting beside it (#15763).
 
@@ -124,7 +124,7 @@ async def test_a_person_is_placed_under_their_manager_not_appended_as_a_root(  #
 
 
 @pytest.mark.asyncio
-async def test_a_person_with_no_reporting_line_still_appears(app, client, session_factory):  # noqa: ANN001
+async def test_a_person_with_no_reporting_line_still_appears(app, client, session_factory):  # noqa: ANN001, F811
     """No line is not the same as no node.
 
     Until a CEO exists (#15770) an unplaced person has nothing to default to,
@@ -146,7 +146,9 @@ async def test_a_person_with_no_reporting_line_still_appears(app, client, sessio
 
 
 @pytest.mark.asyncio
-async def test_another_companys_reporting_line_does_not_reparent_anyone(app, client, session_factory):  # noqa: ANN001
+async def test_another_companys_reporting_line_does_not_reparent_anyone(
+    app, client, session_factory  # noqa: F811
+):  # noqa: ANN001
     """The reporting-line query is company-scoped.
 
     Without the filter, a line belonging to another company is loaded and
