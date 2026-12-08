@@ -65,16 +65,25 @@ def declarations(root: Path, modules: list[str]) -> tuple[dict[str, tuple[str, .
     return accepted, rejected
 
 
-def seconds_by_module(root: Path) -> dict[str, float]:
-    """Recorded seconds per test file, from the durations file; empty when it is absent."""
+def seconds_by_module(root: Path) -> dict[str, float] | None:
+    """Recorded seconds per test file, from the durations file; None when it is absent or records nothing.
+
+    The file is no longer committed (#22743): it comes from the Actions cache, which this report's job does not
+    restore. Absent or empty means "not measured here", so it is None rather than an empty map that would total to 0.0.
+    """
     path = root / DURATIONS_FILE
     if not path.is_file():
-        return {}
+        return None
     totals: dict[str, float] = {}
     for node_id, seconds in json.loads(path.read_text(encoding="utf-8")).items():
         file = node_id.split("::", 1)[0]
         totals[file] = totals.get(file, 0.0) + float(seconds)
-    return totals
+    return totals or None  # an empty record is no measurement either
+
+
+def recorded_seconds(seconds: dict[str, float] | None, modules: list[str]) -> float | None:
+    """Total recorded seconds of *modules*; None (unknown) when no durations file was read, never 0.0."""
+    return None if seconds is None else round(sum(seconds.get(m, 0.0) for m in modules), 1)
 
 
 def guard_subject_plan(root: Path, base: str, head: str, labels: str) -> dict:
@@ -97,8 +106,8 @@ def guard_subject_plan(root: Path, base: str, head: str, labels: str) -> dict:
         "declared_modules": len(accepted),
         "rejected_declarations": rejected,
         "would_skip": would_skip,
-        "would_skip_seconds": round(sum(seconds.get(m, 0.0) for m in would_skip), 1),
-        "total_guard_seconds": round(sum(seconds.get(m, 0.0) for m in modules), 1),
+        "would_skip_seconds": recorded_seconds(seconds, would_skip),
+        "total_guard_seconds": recorded_seconds(seconds, modules),
     }
 
 
@@ -127,6 +136,13 @@ def write_frontend_only_output(path: str, value: bool) -> None:
         handle.write(f"frontend_only={'true' if value else 'false'}\n")
 
 
+def _seconds_cell(plan: dict) -> str:
+    """``skip / total`` seconds, or a label saying they are unknown: a cold read must not print as 0.0 / 0.0."""
+    if plan["total_guard_seconds"] is None:
+        return f"unknown ({DURATIONS_FILE} not restored in this job)"
+    return f"{plan['would_skip_seconds']} / {plan['total_guard_seconds']}"
+
+
 def guard_plan_summary(plan: dict) -> str:
     """The job summary: one table of the plan and the modules a scoped run would skip."""
     scope = "everything runs" if plan["everything"] else "scoped to " + ", ".join(plan["selected_subjects"])
@@ -139,7 +155,7 @@ def guard_plan_summary(plan: dict) -> str:
         f"| changed paths | {plan['changed_paths']} |",
         f"| repo_tests modules / declaring a subject | {plan['guard_modules']} / {plan['declared_modules']} |",
         f"| modules a scoped run would skip | {len(plan['would_skip'])} |",
-        f"| their recorded seconds / all repo_tests | {plan['would_skip_seconds']} / {plan['total_guard_seconds']} |",
+        f"| their recorded seconds / all repo_tests | {_seconds_cell(plan)} |",
         f"| rejected declarations | {len(plan['rejected_declarations'])} |",
         "",
     ]

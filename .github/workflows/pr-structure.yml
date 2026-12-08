@@ -45,6 +45,7 @@ jobs:
             autobot_shared
             .github/actions/upsert-pr-comment
             .github/actions/pr-context
+            scripts/lib
 
       # #20903: the repo scripts import autobot_shared, which refuses an interpreter
       # below the .python-version floor; the runner default python3 is not guaranteed to meet it.

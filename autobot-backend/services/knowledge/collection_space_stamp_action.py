@@ -21,7 +21,7 @@ import asyncio
 from typing import TYPE_CHECKING, Any
 
 from autobot_shared.embedding_provenance import EmbeddingProvenance, provenance_from_metadata, provenance_to_metadata
-from autobot_shared.paths import chromadb_data_dir
+from autobot_shared.runtime_data_paths import chromadb_data_dir
 from models.approval import ApprovalComment
 from services.approval_execution import register_post_approval_action
 from services.audit_logger import audit_log

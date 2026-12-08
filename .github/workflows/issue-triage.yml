@@ -281,17 +281,18 @@ jobs:
           CHANGED: ${{ needs.window.outputs.changed }}
         run: |
           set -uo pipefail
+          source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
           # An absent label (a human removed it) is the state DELETE wants; any other error is a failure.
           delete_label() {
             local err
-            if ! err=$(gh api --method DELETE "repos/$REPO/issues/$1/labels/$2" 2>&1); then
+            if ! err=$(retry_gh api --method DELETE "repos/$REPO/issues/$1/labels/$2" 2>&1); then
               case "$err" in *404*|*"Not Found"*) return 0 ;; *) echo "$err"; return 1 ;; esac
             fi
           }
           out() { sed -n "s/^$1=//p" "$RUNNER_TEMP/scan.out"; }
           scan_one() {
             local number=$1
-            gh api "repos/$REPO/issues/$number" | jq '{issue: .}' > "$RUNNER_TEMP/event.json" || return 1
+            retry_gh api "repos/$REPO/issues/$number" | jq '{issue: .}' > "$RUNNER_TEMP/event.json" || return 1
             if [ "$(jq '.issue.pull_request != null' "$RUNNER_TEMP/event.json")" = true ]; then return 0; fi
             : > "$RUNNER_TEMP/scan.out"
             GITHUB_OUTPUT="$RUNNER_TEMP/scan.out" python3 scripts/lib/outward_wording.py issue \
@@ -304,7 +305,7 @@ jobs:
             # The REST add-labels call creates the label on first use; `gh issue edit
             # --add-label` refuses a label the repository does not have yet.
             case "$(out label)" in
-              add) gh api --method POST "repos/$REPO/issues/$number/labels" -f "labels[]=$(out label_name)" >/dev/null || return 1 ;;
+              add) retry_gh api --method POST "repos/$REPO/issues/$number/labels" -f "labels[]=$(out label_name)" >/dev/null || return 1 ;;
               remove) delete_label "$number" "$(out label_name)" || return 1 ;;
             esac
           }
