@@ -373,13 +373,13 @@ async def migrate_role(
         )
     if not role.ansible_playbook:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Role '{role_name}' has no ansible_playbook configured",
         )
     result = await run_role_full_procedure(role, migrate_req.target_node_id)
     if result.get("error") == "playbook_not_found":
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Ansible playbook not found",
         )
     if result.get("error") == "execution_error":
@@ -615,7 +615,7 @@ async def execute_node_action(
     if req.category == "restart":
         if not role.systemd_service:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Role has no systemd_service",
             )
         success, output = await _reported(
@@ -625,7 +625,7 @@ async def execute_node_action(
         cmd = role.post_sync_cmd
         if not cmd:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Role has no post_sync_cmd",
             )
         success, output = await _run_ssh_cmd(node, cmd)
