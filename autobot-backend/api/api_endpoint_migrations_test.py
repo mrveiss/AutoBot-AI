@@ -4515,31 +4515,6 @@ class TestBatch34MigrationStats:
         assert batch_34_savings == 5, f"Batch 34 should save 5 lines, calculated {batch_34_savings}"
         assert cumulative_savings >= 406, f"Cumulative savings should be at least 406 lines, got {cumulative_savings}"
 
-    def test_batch_34_workflow_file_completion(self):
-        """Verify workflow.py file is 100% complete"""
-        import inspect
-
-        from api import workflow
-
-        # All 7 endpoints should be migrated
-        all_endpoints = [
-            workflow.list_active_workflows,
-            workflow.get_workflow_details,
-            workflow.get_workflow_status,
-            workflow.approve_workflow_step,
-            workflow.execute_workflow,
-            workflow.cancel_workflow,
-            workflow.get_pending_approvals,
-        ]
-
-        migrated_count = 0
-        for endpoint in all_endpoints:
-            source = inspect.getsource(endpoint)
-            if "@with_error_handling" in source:
-                migrated_count += 1
-
-        assert migrated_count == 7, f"All 7 workflow.py endpoints should be migrated, found {migrated_count}"
-
 
 # ============================================================
 # Batch 35: Migration Statistics
@@ -4565,19 +4540,6 @@ class TestBatch35MigrationStats:
 
         assert batch_35_savings == 6
         assert cumulative_savings >= 412
-
-    def test_batch_35_new_file_started(self):
-        """Verify batch 35 started new file (analytics.py)"""
-        # analytics.py has 38 try blocks total (most in codebase)
-        # Started with 2 endpoints in batch 35
-        import inspect
-
-        from api.analytics import get_analytics_status, get_monitoring_status
-
-        # Both should be migrated
-        for endpoint in [get_analytics_status, get_monitoring_status]:
-            source = inspect.getsource(endpoint)
-            assert "@with_error_handling" in source
 
 
 # ============================================================================

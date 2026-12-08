@@ -71,6 +71,10 @@ analytics_state = {
 }
 
 
+# A failed section reports this; the cause is logged, never sent to the client (#22947).
+_UNAVAILABLE = "unavailable"
+
+
 class AnalyticsController:
     """Core analytics controller with comprehensive monitoring capabilities"""
 
@@ -285,7 +289,7 @@ class AnalyticsController:
         except Exception as e:
             logger.error("Code analysis failed: %s", e)
             analysis_results["status"] = "error"
-            analysis_results["error"] = str(e)
+            analysis_results["error"] = _UNAVAILABLE
 
         return analysis_results
 
@@ -327,8 +331,9 @@ class AnalyticsController:
         except asyncio.TimeoutError:
             await kill_and_reap(process)
             results["code_analysis_error"] = f"Analysis timeout ({TimingConstants.VERY_LONG_TIMEOUT:g} seconds)"
-        except Exception as e:
-            results["code_analysis_error"] = str(e)
+        except Exception:
+            logger.exception("Code analysis failed")
+            results["code_analysis_error"] = _UNAVAILABLE
 
     async def _run_code_indexing(self, request: CodeAnalysisRequest, results: Dict):
         """Run code indexing using code-index-mcp"""
@@ -367,8 +372,9 @@ class AnalyticsController:
         except asyncio.TimeoutError:
             await kill_and_reap(process)
             results["code_index_error"] = f"Indexing timeout ({_CODE_INDEX_TIMEOUT_S:g} seconds)"
-        except Exception as e:
-            results["code_index_error"] = str(e)
+        except Exception:
+            logger.exception("Code indexing failed")
+            results["code_index_error"] = _UNAVAILABLE
 
     def _collect_system_performance(self) -> Dict:
         """Helper for collect_performance_metrics. Ref: #1088."""
@@ -439,7 +445,7 @@ class AnalyticsController:
 
         except Exception as e:
             logger.error("Failed to collect performance metrics: %s", e)
-            metrics["error"] = str(e)
+            metrics["error"] = _UNAVAILABLE
 
         return metrics
 
@@ -494,7 +500,7 @@ class AnalyticsController:
 
         except Exception as e:
             logger.error("Failed to get usage statistics: %s", e)
-            stats["error"] = str(e)
+            stats["error"] = _UNAVAILABLE
 
         return stats
 
@@ -542,7 +548,7 @@ class AnalyticsController:
 
         except Exception as e:
             logger.error("Failed to detect trends: %s", e)
-            trends["error"] = str(e)
+            trends["error"] = _UNAVAILABLE
 
         return trends
 

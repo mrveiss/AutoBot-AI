@@ -446,3 +446,15 @@ def test_status_marks_an_unreachable_database_as_error_without_the_cause(client,
 
     assert set(response.json()["integration_status"]["redis_connectivity"].values()) == {"error"}  # #22947
     assert LEAK not in response.text
+
+
+async def test_a_failed_performance_collection_reports_unavailable_without_its_cause() -> None:
+    from api.analytics_controller import AnalyticsController
+
+    controller = object.__new__(AnalyticsController)  # no import-time collectors: only the failing one
+    controller.metrics_collector = SimpleNamespace(collect_all_metrics=AsyncMock(side_effect=RuntimeError(LEAK)))
+
+    metrics = await controller.collect_performance_metrics()
+
+    assert metrics == {"error": "unavailable"}  # #22947: the controller's own caught failure stays generic
+    assert LEAK not in repr(metrics)
