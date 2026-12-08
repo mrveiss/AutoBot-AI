@@ -58,6 +58,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             pipeline-scripts
+            autobot_shared
             .github/actions/upsert-pr-comment
 
       - name: Set up Python from .python-version
@@ -88,6 +89,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             pipeline-scripts
+            autobot_shared
             .github/actions/upsert-pr-comment
 
       - name: Set up Python from .python-version

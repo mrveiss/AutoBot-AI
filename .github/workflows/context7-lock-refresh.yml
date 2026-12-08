@@ -1,0 +1,113 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+#
+# MCP documentation-lookup tool: refresh bun.lock within the declared ranges (#22892, #22894).
+#
+# `context7` is the only bun.lock in the repo; GitHub raises no alerts for it, and the Dependabot version-update pause
+# (#22777) stays fully intact, so nothing else moves its locked versions. This is a MANUAL, read-only refresh:
+#   1. the lock is re-resolved from scratch (`rm -f bun.lock`, then `bun install`): every package, transitive ones
+#      included, goes to the newest version inside the ranges that request it, so no DECLARED range crosses a major (a
+#      transitive range that spans majors, such as `*` or `>=1`, can still move to a new major). A plain
+#      `bun update` kept every transitive version its parent's range still allowed (run 47943568303: five
+#      patched-in-major advisories stayed, #22894);
+#   2. `bun install --frozen-lockfile` proves the refreshed lock and package.json agree;
+#   3. the installs pack-dxt.sh runs (plain, `--production`, plain) must leave the lock byte-identical;
+#   4. a backstop guard fails the run if a package.json range moved to another major (the re-resolve never writes
+#      package.json; this catches any step or later edit that does);
+#   5. bun.lock and package.json are uploaded as the `context7-lock` artifact.
+# Every install passes `--ignore-scripts`: no lifecycle script of the package or a dependency runs in this job.
+# It pushes nothing and opens nothing (`contents: read` only): download the artifact and commit it in a pull request.
+#
+# bun is installed from npm by the tool's `scripts/install-bun.sh`, at the version package.json's `packageManager`
+# pins (#22907; no unpinned third-party action).
+#
+# Security: no untrusted event data is interpolated into run: commands.
+
+name: context7-lock-refresh
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  TOOL_DIR: autobot-infrastructure/shared/mcp/tools/context7
+
+jobs:
+  refresh:
+    name: Refresh the context7 bun.lock within its current majors
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - name: Install bun
+        run: sh "${TOOL_DIR}/scripts/install-bun.sh"
+      - name: Re-resolve the lock within the declared ranges
+        working-directory: ${{ env.TOOL_DIR }}
+        run: |
+          rm -f bun.lock
+          bun install --ignore-scripts
+      - name: Install from the refreshed frozen lockfile
+        working-directory: ${{ env.TOOL_DIR }}
+        run: bun install --frozen-lockfile --ignore-scripts
+      # pack-dxt.sh installs three times (plain, then `--production` after deleting node_modules, then plain again).
+      # A lock that passes the frozen check can still be rewritten by one of them, which changes a tracked file there
+      # (mcp-dxt-pack run 47950174758, #22894). The same sequence runs here and the lock is compared after each step,
+      # so only a lock all three leave byte-identical is uploaded.
+      - name: The refreshed lock is unchanged by the installs pack-dxt runs
+        working-directory: ${{ env.TOOL_DIR }}
+        run: |
+          cp bun.lock "${RUNNER_TEMP}/bun.lock.refreshed"
+          rm -rf node_modules  # pack-dxt's first install runs on a fresh checkout
+          for mode in plain production plain; do
+            if [ "$mode" = production ]; then rm -r node_modules; fi
+            if [ "$mode" = production ]; then bun install --production --ignore-scripts; else bun install --ignore-scripts; fi
+            if ! cmp -s bun.lock "${RUNNER_TEMP}/bun.lock.refreshed"; then
+              echo "::error::the refreshed bun.lock is rewritten by the ${mode} package install pack-dxt runs"
+              diff "${RUNNER_TEMP}/bun.lock.refreshed" bun.lock | head -100 || true
+              exit 1
+            fi
+          done
+      - name: Confirm no declared range moved to another major
+        run: |
+          # A 0.x range compares major.minor, since a 0.x minor is breaking; the names are sorted so order is irrelevant.
+          majors() {
+            jq -S '[.dependencies, .devDependencies, .peerDependencies, .optionalDependencies
+              | objects | to_entries[] | {name: .key, major: (.value | sub("^[^0-9]*"; "") | split(".")
+              | if .[0] == "0" then .[0:2] | join(".") else .[0] end)}] | sort_by(.name)'
+          }
+          git show "HEAD:${TOOL_DIR}/package.json" | majors > "${RUNNER_TEMP}/majors-before.json"
+          majors < "${TOOL_DIR}/package.json" > "${RUNNER_TEMP}/majors-after.json"
+          if ! diff "${RUNNER_TEMP}/majors-before.json" "${RUNNER_TEMP}/majors-after.json"; then
+            echo "::error::a package.json range moved to another major"; exit 1
+          fi
+      - name: Summarise what moved
+        run: |
+          {
+            echo "### context7 bun.lock refresh"
+            echo
+            echo '```'
+            git diff --stat -- "${TOOL_DIR}/bun.lock" "${TOOL_DIR}/package.json"
+            echo '```'
+            echo "Download the \`context7-lock\` artifact and commit both files in a pull request."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the refreshed lock
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: context7-lock
+          path: |
+            ${{ env.TOOL_DIR }}/bun.lock
+            ${{ env.TOOL_DIR }}/package.json
+          if-no-files-found: error

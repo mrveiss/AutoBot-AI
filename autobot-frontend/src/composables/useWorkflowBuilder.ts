@@ -29,6 +29,7 @@ import { useLatestRequest } from '@/composables/useLatestRequest';
 import { refreshIfDisplayed, useWorkflowSocketNotices } from '@/composables/useWorkflowSocketNotices';
 import { buildAuthenticatedWsSubprotocols } from '@/utils/buildAuthenticatedWsUrl';
 import { useLoadingState } from '@/composables/useLoadingState';
+import { getWorkflowStepDisplay } from '@/utils/workflowStepProgress';
 
 const logger = createLogger('useWorkflowBuilder');
 
@@ -656,10 +657,8 @@ export function useWorkflowBuilder() {
   const totalSteps = computed(() => currentWorkflow.value?.total_steps ?? 0);
   /** Steps the server reports as waiting: the approval card derives from this, not from socket frames (#17677). */
   const stepsAwaitingApproval = computed(() => currentWorkflow.value?.steps?.filter((s) => s.status === 'waiting_approval') ?? []);
-  const progress = computed(() => {
-    if (totalSteps.value === 0) return 0;
-    return Math.round((currentStepIndex.value / totalSteps.value) * 100);
-  });
+  // One definition of step progress: the shared helper owns the index base, clamping and cancelled/failed rules (#21171).
+  const progress = computed(() => (currentWorkflow.value ? getWorkflowStepDisplay(currentWorkflow.value).percent : 0));
 
   const selectedNode = computed(() => {
     if (!selectedNodeId.value) return null;
@@ -1107,7 +1106,8 @@ export function useWorkflowBuilder() {
     if (!workflow) return;
 
     if (typeof payload.step_index === 'number') {
-      workflow.current_step = payload.step_index;
+      // The legacy publisher's step_index is 0-based; current_step is 1-based like the status API. Converted here only (#21171).
+      workflow.current_step = payload.step_index + 1;
     }
     if (typeof payload.total_steps === 'number') {
       workflow.total_steps = payload.total_steps;

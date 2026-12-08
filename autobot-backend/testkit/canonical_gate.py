@@ -68,32 +68,42 @@ def unauthenticated_canonical_gate():
 
 
 @contextmanager
-def real_admin_gate(middleware):
-    """Within the block, ``wire(client)`` makes a client's ``check_admin_permission`` routes run the REAL gate (#16333).
+def real_admin_gate(middleware, gates=("check_admin_permission",)):
+    """Within the block, ``wire(client)`` makes a client's stubbed gate routes run the REAL gates (#16333).
 
     Under pytest ``auth_middleware`` is the stub, whose ``check_admin_permission`` admits everyone, and a
-    route captured that stub at import. ``wire`` overrides it on the client's app with the real gate,
-    which sees *middleware* (``no_user_middleware()`` for an anonymous caller).
+    route captured that stub at import. ``wire`` overrides each stub gate named in *gates* (any of
+    ``check_admin_permission``, ``get_current_user``) on the client's app with the real one, which sees
+    *middleware* (``no_user_middleware()`` for an anonymous caller).
     """
-    from auth_middleware import check_admin_permission as stub_gate  # noqa: PLC0415
+    import auth_middleware as stub  # noqa: PLC0415
     from tests.conftest import load_real_auth_middleware  # noqa: PLC0415
 
     real = load_real_auth_middleware()
-    wired = []  # (app, the override it held before, or a sentinel when it had none)
+    pairs = [(getattr(stub, name), getattr(real, name)) for name in gates]
+    wired = []  # (app, stub gate, the override it held before, or a sentinel when it had none)
     absent = object()
     with pytest.MonkeyPatch.context() as monkeypatch:
         monkeypatch.setattr(real, "get_auth_middleware", lambda: middleware)
 
         def wire(client):
-            wired.append((client.app, client.app.dependency_overrides.get(stub_gate, absent)))
-            client.app.dependency_overrides[stub_gate] = real.check_admin_permission
+            for stub_gate, real_gate in pairs:
+                wired.append((client.app, stub_gate, client.app.dependency_overrides.get(stub_gate, absent)))
+                client.app.dependency_overrides[stub_gate] = real_gate
             return client
 
         try:
             yield wire
         finally:  # a module-level app is shared by later tests: leave it as found
-            for app, before in reversed(wired):
+            for app, stub_gate, before in reversed(wired):
                 if before is absent:
                     app.dependency_overrides.pop(stub_gate, None)
                 else:
                     app.dependency_overrides[stub_gate] = before
+
+
+# Principals for the actor/owner id tests (#22338): the username differs from the id, so a test that reads the
+# wrong claim fails. An admitted service has no id (its stable name is the actor); a bare username is no identity.
+HUMAN_PRINCIPAL = {"id": "u-123", "username": "alice-renamed", "role": "admin"}
+SERVICE_PRINCIPAL = {"username": "service:ci-runner", "service": True}
+NAME_ONLY_PRINCIPAL = {"username": "mallory"}

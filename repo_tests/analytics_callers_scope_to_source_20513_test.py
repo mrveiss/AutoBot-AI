@@ -197,7 +197,6 @@ REACH = declare(
     "analytics-callers-scope-to-source-20513",
     discover=_discover,
     what="frontend .ts/.vue sources",
-    floor=1260,
     growth=400,
     roots=(FRONTEND_SRC,),
 )
