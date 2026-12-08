@@ -16,13 +16,15 @@ import json
 import re
 from typing import Any, Dict, List
 
+from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 
 logger = get_logger(__name__)
 
 _CACHE_KEY = "model_manager:available_models"
-_CACHE_TTL = 60  # seconds — intentionally short for live-system accuracy
+# seconds; short by default for live-system accuracy (#22896)
+_CACHE_TTL = env_int_clamped("AUTOBOT_MODEL_LIST_CACHE_TTL_SECONDS", 60, 1, 86400)
 
 # Static capability + context-window hints for well-known model families.
 # Values are merged into provider-discovered entries; unknown models get defaults.

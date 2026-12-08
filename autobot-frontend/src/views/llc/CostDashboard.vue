@@ -126,7 +126,7 @@
             class="field-input"
             :placeholder="$t('llc.cost.tokenLimitPlaceholder')"
           />
-          <p class="field-hint">{{ $t('llc.cost.tokenLimitHint') }}</p>
+          <p class="field-hint">{{ $t(limitHintKey(settingsModal.budget)) }}</p>
         </div>
 
         <div class="field-group">
@@ -300,7 +300,8 @@ import { BaseModal } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 import type { components } from '@/types/generated/api'
 import { isPendingApproval } from '@/utils/pendingApproval'
-import { limitPatchBody, tokenLimitInvalid, TOKEN_LIMIT_MIN } from './budgetLimitRequest'
+import { limitPatchBody, limitHintKey, tokenLimitInvalid, tokenLimitPct,
+  TOKEN_LIMIT_MIN, defaultBudgetForm } from './budgetLimitRequest'
 
 const logger = createLogger('CostDashboard')
 const api = useApiClient()
@@ -381,15 +382,10 @@ const settingsModal = reactive({
   notice: '',
 })
 
-const settingsForm = reactive({
-  budget_mode: 'dollars' as 'dollars' | 'tokens',
-  budget_limit: 0,
-  token_limit: null as number | null | '',
-  alert_threshold_pct: 80,
-})
+const settingsForm = reactive(defaultBudgetForm())
 
 function budgetPct(b: BudgetEntry): number {
-  if (b.budget_mode === 'tokens' && b.token_limit) return (b.tokens_spent / b.token_limit) * 100
+  if (b.budget_mode === 'tokens' && b.token_limit !== null) return tokenLimitPct(b.tokens_spent, b.token_limit)
   const limit = parseFloat(b.budget_limit)
   const spent = parseFloat(b.budget_spent)
   return limit > 0 ? (spent / limit) * 100 : 0
