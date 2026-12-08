@@ -13,7 +13,9 @@ and a success answers with the shape its response model promises. The doubles ar
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from functools import partial
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -245,6 +247,20 @@ def test_the_history_of_an_inactive_session_is_empty_with_a_message(client, term
 
     assert (body["is_active"], body["history"]) == (False, [])
     assert "not active" in body["message"]
+
+
+def test_the_history_of_an_active_session_lists_its_commands(client, term) -> None:
+    # The handler did not await the async get_command_history, so any active session was a 500 (#22949).
+    _seed(term)
+    entry = {"command": "ls", "timestamp": datetime(2026, 1, 1, tzinfo=timezone.utc), "risk_level": "low"}
+    term.manager.active_connections[_SID] = SimpleNamespace(command_history=[entry])
+
+    response = client.get(f"{BASE}/sessions/{_SID}/history")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["is_active"], body["total_commands"]) == (True, 1)
+    assert body["history"] == [{"command": "ls", "timestamp": "2026-01-01T00:00:00+00:00", "risk_level": "low"}]
 
 
 def test_the_audit_log_reports_whether_logging_is_enabled(client, term) -> None:
