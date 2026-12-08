@@ -56,9 +56,9 @@ def test_the_old_role_directory_is_gone_and_the_new_one_exists():
         f"roles/{_OLD_ROLE_NAME} still exists -- #13843's rename left the old directory in place, "
         f"so anything still naming it would silently keep working instead of failing loudly"
     )
-    assert (_ANSIBLE_DIR / "roles" / _NEW_ROLE_NAME / "tasks" / "main.yml").is_file(), (
-        f"roles/{_NEW_ROLE_NAME}/tasks/main.yml is missing -- this guard is pinned to the wrong path"
-    )
+    assert (
+        _ANSIBLE_DIR / "roles" / _NEW_ROLE_NAME / "tasks" / "main.yml"
+    ).is_file(), f"roles/{_NEW_ROLE_NAME}/tasks/main.yml is missing -- this guard is pinned to the wrong path"
 
 
 def _yaml_files() -> list[Path]:

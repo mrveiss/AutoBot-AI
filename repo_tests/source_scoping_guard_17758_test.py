@@ -67,7 +67,6 @@ _ACCEPTS_WITHOUT_READING: frozenset[str] = frozenset()
 _KNOWN_UNSCOPED_FALLBACKS: frozenset[str] = frozenset(
     {
         "autobot-backend/tasks/pattern_checkpoint.py:22",
-        "autobot-backend/api/codebase_analytics/chromadb_storage.py:606",
     }
 )
 
@@ -90,7 +89,10 @@ _KNOWN_UNSCOPED_FALLBACKS: frozenset[str] = frozenset(
 #: 17 -> 2, under #20513: the other fifteen are routes and route helpers, and the routes now REQUIRE their
 #: source (`SourceIdQuery`) while the helpers go through `require_source_id`. What is left is the scheduler
 #: task wrapper and the indexing-side document tag, which #20513 defers.
-_MAX_KNOWN_UNSCOPED_FALLBACKS = 2
+#:
+#: 2 -> 1, under #17665: the stats document write now refuses an unscoped call (`require_source_id`), so
+#: `chromadb_storage.py` left the set.
+_MAX_KNOWN_UNSCOPED_FALLBACKS = 1
 
 
 #: Scan entry points must resolve their root through the source-aware resolver.

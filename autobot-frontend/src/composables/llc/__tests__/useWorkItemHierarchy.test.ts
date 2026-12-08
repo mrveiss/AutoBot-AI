@@ -111,6 +111,20 @@ describe('useWorkItemHierarchy', () => {
     expect(h.violations.value).toHaveLength(1)
   })
 
+  it('keeps the failure and its retry while a retry is pending, clearing it only on success (#21792)', async () => {
+    let answer!: (v: unknown) => void
+    get.mockReset().mockRejectedValueOnce(refused(500)).mockReturnValueOnce(new Promise(r => { answer = r }))
+    const h = useWorkItemHierarchy(ref('co1'))
+    await h.loadViolations()
+    expect(h.violationsFailed.value).toBe(true)
+
+    const retry = h.loadViolations()
+    expect(h.violationsFailed.value).toBe(true)
+    answer(FOUND)
+    await retry
+    expect(h.violationsFailed.value).toBe(false)
+  })
+
   it('flags a rules failure and clears it on a retry', async () => {
     get.mockReset().mockRejectedValueOnce(refused(500)).mockResolvedValueOnce(RULES)
     const h = useWorkItemHierarchy(ref('co1'))

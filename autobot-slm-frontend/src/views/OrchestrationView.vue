@@ -30,7 +30,7 @@
  */
 
 import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue'
-import { BaseAlert, PollingPausedAlert, createLogger } from '@autobot/ui'
+import { BaseAlert, PollingPausedAlert, createLogger, useToast } from '@autobot/ui'
 import { useRoute, useRouter } from 'vue-router'
 import { readSlmToken } from '@/utils/authStorage'
 import { useOrchestrationManagement } from '@/composables/useOrchestrationManagement'
@@ -55,7 +55,6 @@ import type { NodeStatus, ServiceStatus } from '@/types/slm'
 // #15401: ServiceStatus now carries the agent's full run-state vocabulary;
 // ServiceActionButtons takes the four values it has actions for.
 import { normalizeServiceStatus } from '@/utils/node-status'
-import { useToast } from '@/composables/useToast'
 import { useI18n } from 'vue-i18n'
 import { throwUnlessLoaded, useDashboardPoller } from '@/composables/useDashboardPoller'
 
@@ -1274,7 +1273,7 @@ onUnmounted(() => {
                         </button>
                         <div
                           v-if="categoryMenuOpen === `${node.nodeId}-${service.service_name}`"
-                          class="absolute left-0 mt-1 w-28 bg-white rounded-lg shadow-lg border border-autobot-border z-10"
+                          class="absolute left-0 mt-1 w-28 bg-autobot-bg-elevated rounded-lg shadow-lg border border-autobot-border z-10"
                         >
                           <button
                             @click="handleCategoryChange(service.service_name, 'autobot')"
