@@ -315,3 +315,20 @@ def test_xargs_with_a_placeholder_command_word_is_denied(cmd):
 
 def test_xargs_placeholder_as_an_argument_is_not_flagged():
     assert not _forbidden("xargs -I{} echo {}")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "fish -C 'docker run --privileged x' -c 'echo hi'",
+        "fish --init-command 'ctr task exec x sh'",
+        "fish --init-command='docker run -v /:/host x' -c true",
+    ],
+)
+def test_fish_init_command_code_is_rechecked(command):
+    """fish runs -C/--init-command values as code before -c: each is re-checked like a -c string."""
+    assert container_cli_findings(command)
+
+
+def test_fish_init_command_without_a_cli_is_not_flagged():
+    assert container_cli_findings("fish -C 'set x 1' -c 'echo hi'") == []

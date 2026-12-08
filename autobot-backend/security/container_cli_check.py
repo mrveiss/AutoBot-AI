@@ -30,6 +30,8 @@ from security.docker_unwrap import (
 
 # Shell options that take a separate value (``bash -o pipefail -c ...``, ``--rcfile f``): not the script.
 _SHELL_VALUE_OPTS = frozenset({"-o", "+o", "-O", "+O", "--rcfile", "--init-file"})
+# fish runs the value of -C/--init-command as code before anything else (bash's -C is noclobber, a bool).
+_FISH_CODE_OPTS = frozenset({"-C", "--init-command"})
 # xargs options whose value is a separate token; -I takes the replace string, -i/--replace an optional one.
 _XARGS_VALUE_OPTS = frozenset("-E -e -L -l -n -P -s -a -d --max-args --max-procs --max-lines".split())
 
@@ -46,11 +48,12 @@ def shell_c_parts(tokens: List[str]) -> Optional[Tuple[str, List[str]]]:
     The string is the first non-option word after ``-c``: other options and a lone ``--`` may sit between.
     """
     c_seen, i = False, 1
+    value_opts = _SHELL_VALUE_OPTS | (_FISH_CODE_OPTS if _is_fish(tokens) else frozenset())
     while i < len(tokens):
         tok = tokens[i]
         short = tok.startswith(("-", "+")) and not tok.startswith("--") and len(tok) > 1
         c_seen = c_seen or (short and tok[0] == "-" and "c" in tok[1:])
-        if tok in _SHELL_VALUE_OPTS or (short and tok[-1] in "oO"):
+        if tok in value_opts or (short and tok[-1] in "oO"):
             i += 2  # the option's value is not the script
         elif tok.startswith(("-", "+")) and tok != "-":
             i += 1
@@ -59,6 +62,23 @@ def shell_c_parts(tokens: List[str]) -> Optional[Tuple[str, List[str]]]:
         else:
             return None  # first positional is a script path: no -c string
     return None
+
+
+def _is_fish(tokens: List[str]) -> bool:
+    return os.path.basename(strip_docker_quoting(tokens[0])) == "fish"
+
+
+def fish_init_commands(tokens: List[str]) -> List[str]:
+    """The code fish runs from ``-C X`` / ``--init-command X`` / ``--init-command=X`` (tokens start at fish)."""
+    if not _is_fish(tokens):
+        return []
+    found = []
+    for i, tok in enumerate(tokens[1:], start=1):
+        if tok in _FISH_CODE_OPTS and i + 1 < len(tokens):
+            found.append(tokens[i + 1])
+        elif tok.startswith("--init-command="):
+            found.append(tok.partition("=")[2])
+    return found
 
 
 def _shell_findings(payload: str, args: List[str], depth: int) -> List[str]:
@@ -123,8 +143,9 @@ def _cli_findings(head: List[str], depth: int) -> List[str]:
             else []
         )
     if base in SHELL_BINARIES:
+        found = [f for code in fish_init_commands(head) for f in _shell_findings(code, [], depth)]
         parts = shell_c_parts(head)
-        return _shell_findings(parts[0], parts[1], depth) if parts is not None else []
+        return found + (_shell_findings(parts[0], parts[1], depth) if parts is not None else [])
     if base in OPAQUE_WRAPPERS:
         return _opaque_findings(base, head)
     return []
