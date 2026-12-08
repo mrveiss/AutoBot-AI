@@ -28,9 +28,14 @@
 #
 # The CALLER is responsible for making a failure here non-fatal. This script
 # reports honestly and does not swallow errors; the workflow decides that a
-# broken notice must never block a merge.
+# broken notice must never block a merge. One warn-only exception: the
+# truncation count (#22625) is advisory, so when it fails the script prints a
+# one-line note to stderr and still exits 0 with stdout unchanged.
 
 set -euo pipefail
+
+# shellcheck source=scripts/lib/retry.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../scripts/lib/retry.sh"   # retry_gh: one GitHub 502 must not drop the list (#22828)
 
 REPO="${1:?usage: pr-queue-open-list.sh <repo> <pr-number-to-exclude>}"
 SKIP="${2:?usage: pr-queue-open-list.sh <repo> <pr-number-to-exclude>}"
@@ -42,9 +47,33 @@ case "$SKIP" in
         ;;
 esac
 
+# `gh pr list` returns 30 rows unless told otherwise (#22625); the list is the
+# whole open queue, so ask for far more than can be open at once.
+OPEN_LIST_LIMIT=1000
+
 # `--argjson` binds $skip as a NUMBER so the `!=` compares like with like;
 # `.number` from `gh` is numeric, and a string bound with --arg would never
 # match, silently leaving the current PR in its own "currently open" list.
-gh pr list --repo "$REPO" --state open --json number,title \
+LIST_JSON=$(retry_gh pr list --repo "$REPO" --state open --limit "$OPEN_LIST_LIMIT" --json number,title)
+printf '%s' "$LIST_JSON" \
     | jq -r --argjson skip "$SKIP" \
         '[.[] | select(.number != $skip) | "- #\(.number) \(.title)"] | join("\n")'
+
+# `--limit` is still a cap. Say so loudly when the list is shorter than the
+# true open total (the exact search count); warn-only, a failed count is
+# noted on stderr because this notice must never block.
+LISTED=$(printf '%s' "$LIST_JSON" | jq 'length')
+TOTAL=$(retry_gh api "search/issues?q=repo:${REPO}+is:pr+is:open&per_page=1" \
+    --jq 'if .incomplete_results then error("incomplete search results") else .total_count end' \
+    2>/dev/null) || {
+    echo "pr-queue-open-list.sh: note: open-PR total unavailable, truncation check skipped" >&2
+    TOTAL=""
+}
+case "$TOTAL" in
+    '' | *[!0-9]*) ;;
+    *)
+        if [ "$LISTED" -lt "$TOTAL" ]; then
+            printf '\n- _(list truncated: showing %s of %s open PRs)_\n' "$LISTED" "$TOTAL"
+        fi
+        ;;
+esac

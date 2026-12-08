@@ -83,8 +83,7 @@
     "chat_history_file": "data/chat_history.json",
     "chat_data_dir": "data/chats",
     "knowledge_base_db": "data/knowledge_base.db",
-    "reliability_stats_file": "data/reliability_stats.json",
-    "audit_log_file": "data/audit.log"
+    "reliability_stats_file": "data/reliability_stats.json"
   },
   "diagnostics": {
     "enabled": true,

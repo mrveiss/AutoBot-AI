@@ -109,39 +109,30 @@ async def _build_agent_card_response(request: Request) -> dict:
         return {"error": "agent card unavailable"}
 
 
-def register_root_endpoints(app: FastAPI) -> None:
-    """
-    Register root-level API endpoints.
+def _health_payload(state: Any) -> Dict[str, Any]:
+    """Build the /api/health response body (shared by GET and HEAD)."""
+    services = _build_services_status(state)
+    ai_stack_ready = services.get("ai_stack") == "connected"
+    ai_agents_ready = services.get("ai_stack_agents") == "ready"
+    npu_ready = bool(getattr(state, "npu_worker_ready", False))
+    return {
+        "status": "healthy",
+        "timestamp": datetime.now(tz=timezone.utc).isoformat(),
+        "service": "autobot-backend",
+        "services": services,
+        "ai_enhanced": ai_stack_ready,
+        # `_get_agent_count` only counts AI Stack agents, not the local
+        # backend agent registry. Renamed to make the semantic explicit so
+        # consumers don't conflate this with the (much larger) total in
+        # /api/agents/registry. (#6749 follow-up — Chrome-plugin TODO #8.)
+        "ai_stack_agent_count": _get_agent_count(state),
+        "capabilities": _build_capabilities(ai_stack_ready, ai_agents_ready, npu_ready),
+        "circuit_breakers": _get_circuit_breaker_states(),
+    }
 
-    Adds health and version endpoints that frontend expects:
-    - GET /api/health        - Rich health check with per-service status
-    - GET /api/health/ai-stack - Dedicated AI Stack health endpoint
-    - GET /api/version       - Version information endpoint
 
-    Args:
-        app: FastAPI application instance
-    """
-
-    def _health_payload(state: Any) -> Dict[str, Any]:
-        """Build the /api/health response body (shared by GET and HEAD)."""
-        services = _build_services_status(state)
-        ai_stack_ready = services.get("ai_stack") == "connected"
-        ai_agents_ready = services.get("ai_stack_agents") == "ready"
-        npu_ready = bool(getattr(state, "npu_worker_ready", False))
-        return {
-            "status": "healthy",
-            "timestamp": datetime.now(tz=timezone.utc).isoformat(),
-            "service": "autobot-backend",
-            "services": services,
-            "ai_enhanced": ai_stack_ready,
-            # `_get_agent_count` only counts AI Stack agents, not the local
-            # backend agent registry. Renamed to make the semantic explicit so
-            # consumers don't conflate this with the (much larger) total in
-            # /api/agents/registry. (#6749 follow-up — Chrome-plugin TODO #8.)
-            "ai_stack_agent_count": _get_agent_count(state),
-            "capabilities": _build_capabilities(ai_stack_ready, ai_agents_ready, npu_ready),
-            "circuit_breakers": _get_circuit_breaker_states(),
-        }
+def _register_health_get_head(app: FastAPI) -> None:
+    """Register /api/health (GET and HEAD)."""
 
     @app.get("/api/health", operation_id="root_health_check_get")
     @with_error_handling(category=ErrorCategory.SYSTEM)
@@ -149,17 +140,25 @@ def register_root_endpoints(app: FastAPI) -> None:
         """Health endpoint with per-service breakdown and capabilities."""
         return _health_payload(request.app.state)
 
-    @app.head("/api/health", operation_id="root_health_check_head", include_in_schema=False)
+    @app.head("/api/health", operation_id="root_health_check_head")
     @with_error_handling(category=ErrorCategory.SYSTEM)
     async def root_health_check_head(request: Request):
         """HEAD variant for liveness probes — FastAPI strips the body automatically."""
         return _health_payload(request.app.state)
+
+
+def _register_ai_stack_health(app: FastAPI) -> None:
+    """Register /api/health/ai-stack."""
 
     @app.get("/api/health/ai-stack")
     @with_error_handling(category=ErrorCategory.SYSTEM)
     async def ai_stack_health(request: Request):
         """Dedicated AI Stack health endpoint."""
         return await _ai_stack_health_response(request.app.state)
+
+
+def _register_circuit_breaker_health(app: FastAPI) -> None:
+    """Register /api/health/circuit-breakers."""
 
     @app.get("/api/health/circuit-breakers")
     @with_error_handling(category=ErrorCategory.SYSTEM)
@@ -173,6 +172,34 @@ def register_root_endpoints(app: FastAPI) -> None:
             "open": open_count,
             "circuit_breakers": states,
         }
+
+
+def _feature_routers_payload() -> Dict[str, Any]:
+    """Build the /api/health/feature-routers body from the cross-worker registry."""
+    from initialization.router_registry.feature_routers import (
+        FEATURE_ROUTER_CONFIGS,
+        get_cross_worker_load_results,
+    )
+
+    cross = get_cross_worker_load_results()
+    aggregated = cross["aggregated"]
+    loaded_count = sum(1 for r in aggregated if r["loaded"])
+    expected = len(FEATURE_ROUTER_CONFIGS)
+    return {
+        "timestamp": datetime.now(tz=timezone.utc).isoformat(),
+        "expected": expected,
+        "loaded": loaded_count,
+        "failed": expected - loaded_count,
+        "all_loaded": loaded_count == expected,
+        "worker_count": cross["worker_count"],
+        "redis_available": cross["redis_available"],
+        "routers": aggregated,
+        "workers": cross["workers"],
+    }
+
+
+def _register_feature_router_health(app: FastAPI) -> None:
+    """Register /api/health/feature-routers."""
 
     @app.get("/api/health/feature-routers")
     @with_error_handling(category=ErrorCategory.SYSTEM)
@@ -189,26 +216,11 @@ def register_root_endpoints(app: FastAPI) -> None:
         worker states (one worker missing a router) are visible with
         worker-PID provenance in the ``workers`` field.
         """
-        from initialization.router_registry.feature_routers import (
-            FEATURE_ROUTER_CONFIGS,
-            get_cross_worker_load_results,
-        )
+        return _feature_routers_payload()
 
-        cross = get_cross_worker_load_results()
-        aggregated = cross["aggregated"]
-        loaded_count = sum(1 for r in aggregated if r["loaded"])
-        expected = len(FEATURE_ROUTER_CONFIGS)
-        return {
-            "timestamp": datetime.now(tz=timezone.utc).isoformat(),
-            "expected": expected,
-            "loaded": loaded_count,
-            "failed": expected - loaded_count,
-            "all_loaded": loaded_count == expected,
-            "worker_count": cross["worker_count"],
-            "redis_available": cross["redis_available"],
-            "routers": aggregated,
-            "workers": cross["workers"],
-        }
+
+def _register_dead_letter_health(app: FastAPI) -> None:
+    """Register /api/health/celery-dead-letter."""
 
     @app.get("/api/health/celery-dead-letter")
     @with_error_handling(category=ErrorCategory.SYSTEM)
@@ -226,6 +238,10 @@ def register_root_endpoints(app: FastAPI) -> None:
             "timestamp": datetime.now(tz=timezone.utc).isoformat(),
             **status,
         }
+
+
+def _register_hello_route(app: FastAPI) -> None:
+    """Register the dependency-free /api/hello liveness probe."""
 
     @app.get("/api/hello")
     @with_error_handling(category=ErrorCategory.SYSTEM)
@@ -247,6 +263,10 @@ def register_root_endpoints(app: FastAPI) -> None:
             "timestamp": datetime.now(tz=timezone.utc).isoformat(),
         }
 
+
+def _register_version_route(app: FastAPI) -> None:
+    """Register /api/version."""
+
     @app.get("/api/version")
     @with_error_handling(category=ErrorCategory.SYSTEM)
     async def root_version():
@@ -257,6 +277,10 @@ def register_root_endpoints(app: FastAPI) -> None:
             "timestamp": datetime.now(tz=timezone.utc).isoformat(),
         }
 
+
+def _register_agent_card_route(app: FastAPI) -> None:
+    """Register the A2A canonical discovery endpoint."""
+
     # Issue #961: A2A canonical discovery endpoint (spec §3.1)
     # Served at /.well-known/agent.json as required by the A2A protocol.
     # The /api/a2a/agent-card endpoint also serves this for API clients.
@@ -265,6 +289,28 @@ def register_root_endpoints(app: FastAPI) -> None:
         """A2A canonical Agent Card discovery endpoint."""
         return await _build_agent_card_response(request)
 
+
+def register_root_endpoints(app: FastAPI) -> None:
+    """
+    Register root-level API endpoints.
+
+    Adds health and version endpoints that frontend expects:
+    - GET /api/health        - Rich health check with per-service status
+    - GET /api/health/ai-stack - Dedicated AI Stack health endpoint
+    - GET /api/version       - Version information endpoint
+
+    Args:
+        app: FastAPI application instance
+    """
+
+    _register_health_get_head(app)
+    _register_ai_stack_health(app)
+    _register_circuit_breaker_health(app)
+    _register_feature_router_health(app)
+    _register_dead_letter_health(app)
+    _register_hello_route(app)
+    _register_version_route(app)
+    _register_agent_card_route(app)
     logger.info(
         "Root endpoints registered: /api/health, /api/health/ai-stack, "
         "/api/health/circuit-breakers, /api/health/celery-dead-letter, "
