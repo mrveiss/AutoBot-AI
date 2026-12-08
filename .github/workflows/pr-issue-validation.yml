@@ -5,8 +5,8 @@
 # body. The body must (a) carry a Refs/Closes/Fixes/Resolves keyword and (b) name
 # the branch's issue as a #N / MVA-N token — so batch PRs that close several
 # issues with one keyword ("Closes #A, #B, #C") still pass. `Refs #N` is the
-# default (OWNER_RULES row 35); closing keywords are for issues without ACs. Manual, promotion
-# (main) and dependabot branches carry no issue token and are skipped,
+# default (OWNER_RULES row 35: Refs, never Closes); closing keywords still pass, never advised.
+# Manual, promotion (main) and dependabot branches carry no issue token and are skipped,
 # so this never blocks the promotion or dependency-update flows. Not required.
 # Issue: #9464  ·  Umbrella: #9927
 name: Validate PR Issue Link
@@ -138,8 +138,7 @@ jobs:
           # while both diverged from GitHub is exactly how this went unnoticed.
           if ! grep -iqE "(^|[^[:alnum:]_-])(closes|closed|close|fixes|fixed|fix|resolves|resolved|resolve|refs|references|part of):?[[:space:]]+(#?[0-9]+|MVA-[0-9]+)" <<<"$BODY"; then
             echo "::error::PR body has no issue linkage."
-            echo "::error::Add 'Refs #${EXPECTED_ISSUE}' (OWNER_RULES row 35); use"
-            echo "::error::'Closes #${EXPECTED_ISSUE}' only for an issue with no acceptance criteria."
+            echo "::error::Add 'Refs #${EXPECTED_ISSUE}' to the PR body (OWNER_RULES row 35: Refs, never Closes)."
             echo "status=failure" >> "$GITHUB_OUTPUT"
             exit 1
           fi

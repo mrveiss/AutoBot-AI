@@ -54,7 +54,10 @@ def test_the_measuring_workflow_saves_both_files_to_the_cache() -> None:
     paths = save["with"]["path"].split()
     assert sorted(paths) == sorted(ENTRY), f"the cache entry must hold exactly {ENTRY}, got {paths}"
     assert save["with"]["key"].startswith(KEY_PREFIX), "the save key must sit under the prefix the readers restore"
-    assert "run_id" in save["with"]["key"], "a cache entry is immutable: each run needs its own key"
+    assert (
+        "hashFiles(" in save["with"]["key"]
+    ), "a cache entry is immutable: it is keyed by content, never by run (#22924)"
+    assert "run_id" not in save["with"]["key"]
 
 
 def test_the_save_is_scoped_to_the_default_branch_and_fails_closed() -> None:
@@ -82,7 +85,7 @@ def test_the_restore_action_restores_both_files_by_prefix() -> None:
     with_ = restore[0]["with"]
     assert sorted(with_["path"].split()) == sorted(ENTRY)
     assert with_["restore-keys"].split() == [KEY_PREFIX], "readers must take the newest entry under the save prefix"
-    assert with_["key"].startswith(KEY_PREFIX) and "run_id" in with_["key"], "an exact key that never matches"
+    assert with_["key"].startswith(KEY_PREFIX) and "run_id" not in with_["key"], "an exact key that never matches"
     assert "fail-on-cache-miss" not in with_, "a cold cache must not fail the run"
 
 
