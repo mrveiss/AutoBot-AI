@@ -419,7 +419,9 @@ def test_22904_posts_that_push_past_the_run_deadline_stop_the_run_and_leave_the_
     assert len(api.posted("/statuses/")) == 2 and len(api.posted("/cancel")) == 2
     assert all(started < 100.0 for started, _, _ in api.sent) and api.now == 100.0
     assert logged.errors == []
-    assert logged.warnings == ["run budget exhausted; not read, left pending: " + ", ".join(f"#{n}" for n in range(3, 9))]
+    assert logged.warnings == [
+        "run budget exhausted; not read, left pending: " + ", ".join(f"#{n}" for n in range(3, 9))
+    ]
     assert {p.split("/statuses/")[1] for p in api.posted("/statuses/")} == {"1" * 40, "2" * 40}  # no green for the rest
 
 
