@@ -6,7 +6,8 @@ description: >-
 runs:
   using: composite
   steps:
-    # The exact key never exists, so the restore falls through to the newest entry under the prefix. Keep the
+    # The exact key is never saved (saves are keyed by the content hash of the durations, #22924: no run id in
+    # any key), so the restore falls through to the newest entry under the prefix. Keep the
     # prefix in step with the save in test-durations.yml (repo_tests/durations_cache_save_and_restore_test.py).
     - name: Restore the durations (a miss falls back to the mean duration)
       id: restore
@@ -16,7 +17,7 @@ runs:
           .test_durations
           .test_durations_slm
           .test_durations_stamp
-        key: test-durations-restore-${{ github.run_id }}
+        key: test-durations-restore
         restore-keys: |
           test-durations-
 
