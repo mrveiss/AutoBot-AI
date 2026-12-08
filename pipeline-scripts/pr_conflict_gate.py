@@ -195,7 +195,8 @@ def _read_pass(
     """One pass over ``waiting``; records verdicts, returns the still-unsettled and the failure count.
 
     When the client's deadline passes it reads no more: the PR in flight, the unread and the
-    unsettled all fail with no status, in one log line, and nothing is left to re-read (#20573).
+    unsettled get no status (so ``pending``, never green), in one log line, and nothing is left to
+    re-read. That is a warning, not a failure: the next sweep continues, rotated (#22904).
     """
     tips: Dict[str, str] = {}
     unsettled: List[int] = []
@@ -205,8 +206,8 @@ def _read_pass(
             verdict, retry, failed = _read_once(api, number, own_run_id, target_url, tips, final)
         except DeadlineExceeded:
             lost = [*waiting[index:], *unsettled]
-            logger.error("run budget exhausted; not read: %s", ", ".join(f"#{n}" for n in lost))
-            return [], failures + len(lost)
+            logger.warning("run budget exhausted; not read, left pending: %s", ", ".join(f"#{n}" for n in lost))
+            return [], failures
         failures += failed
         if verdict is not None:
             verdicts[number] = verdict
@@ -228,6 +229,14 @@ def open_pull_numbers(api: GitHubApi, base: str) -> List[int]:
     raise GateError("more open PRs than the page bound")
 
 
+def rotate(numbers: List[int], run_id: Optional[int]) -> List[int]:
+    """Start the sweep at a run-dependent offset so a budget miss never starves the same tail (#22904)."""
+    if not numbers or run_id is None:
+        return numbers
+    offset = run_id % len(numbers)
+    return numbers[offset:] + numbers[:offset]
+
+
 def run(
     api: GitHubApi,
     event: str,
@@ -247,6 +256,7 @@ def run(
     except DeadlineExceeded as exc:
         logger.error("run budget exhausted before the open PR list was read, no PR checked: %s", exc)
         return 1
+    numbers = rotate(numbers, own_run_id)
     verdicts, failures = settle_pulls(api, numbers, own_run_id, target_url, clock=api.clock, deadline=deadline)
     unknown = sum(verdict.kind == core.UNKNOWN for verdict in verdicts.values())
     if unknown:

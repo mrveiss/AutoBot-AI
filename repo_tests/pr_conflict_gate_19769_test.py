@@ -407,16 +407,26 @@ class _TimedClient(gate.GitHubApi):
         return [path for _, method, path in self.sent if method == "POST" and kind in path]
 
 
-def test_20573_posts_that_push_past_the_run_deadline_stop_the_run_and_fail_the_unread(monkeypatch: Any) -> None:
+def test_22904_posts_that_push_past_the_run_deadline_stop_the_run_and_leave_the_unread_pending(
+    monkeypatch: Any,
+) -> None:
     logged = _Logged()
     monkeypatch.setattr(gate, "logger", logged)
     monkeypatch.setattr(gate, "RUN_BUDGET_SECONDS", 100.0)
     api = _TimedClient(count=8, cost=10.0)  # listing 10 s, then 4 requests (GET, status, runs, cancel) per PR
-    assert gate.run(api, "push", "", "main", OWN_RUN, "") == 1
+    assert gate.run(api, "push", "", "main", None, "") == 0  # a budget miss is pending, not red (#22904)
     # PRs 1-2 finish at t=90; PR 3's read ends at t=100 and its status POST is refused: no request after it.
     assert len(api.posted("/statuses/")) == 2 and len(api.posted("/cancel")) == 2
     assert all(started < 100.0 for started, _, _ in api.sent) and api.now == 100.0
-    assert logged.errors == ["run budget exhausted; not read: " + ", ".join(f"#{n}" for n in range(3, 9))]
+    assert logged.errors == []
+    assert logged.warnings == ["run budget exhausted; not read, left pending: " + ", ".join(f"#{n}" for n in range(3, 9))]
+    assert {p.split("/statuses/")[1] for p in api.posted("/statuses/")} == {"1" * 40, "2" * 40}  # no green for the rest
+
+
+def test_22904_the_sweep_order_rotates_with_the_run_id_and_keeps_every_pr() -> None:
+    assert gate.rotate([1, 2, 3, 4], None) == [1, 2, 3, 4] and gate.rotate([], 7) == []
+    assert gate.rotate([1, 2, 3, 4], 6) == [3, 4, 1, 2]
+    assert sorted(gate.rotate(list(range(1, 6)), 12345)) == [1, 2, 3, 4, 5]
 
 
 def test_20573_the_pr_listing_hitting_the_deadline_is_a_red_run_with_a_clear_message(monkeypatch: Any) -> None:
