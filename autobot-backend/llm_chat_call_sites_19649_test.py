@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from agents.agent_orchestration.capability_requirements import COMMAND_RUNNING_AGENTS, NEEDS_NO_CAPABILITY
+from agents.agent_orchestration.capability_requirements import COMMAND_RUNNING, NEEDS_NO_CAPABILITY, REQUIRED_CAPABILITY
 from agents.agent_orchestration.routing import AgentRouter
 from agents.agent_orchestration.types import AgentType
 from async_chat_workflow import AsyncChatWorkflow
@@ -121,8 +121,8 @@ async def test_a_store_reading_agent_is_still_choosable_the_authority_gate_check
     assert result["primary_agent"] == AgentType.RAG
 
 
-def test_every_command_running_agent_is_classified():
-    assert COMMAND_RUNNING_AGENTS <= NEEDS_NO_CAPABILITY.keys()
+def test_a_command_running_agent_is_classified_once_in_its_own_table():
+    assert not COMMAND_RUNNING.keys() & (NEEDS_NO_CAPABILITY.keys() | REQUIRED_CAPABILITY.keys())
 
 
 async def test_routing_times_out_to_quick_routing():

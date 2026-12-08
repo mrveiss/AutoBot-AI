@@ -4,7 +4,6 @@
 # Author: mrveiss
 """#21417 a deleted source's run record leaves only through an approved proposal; #21621 every run orders."""
 
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -22,6 +21,7 @@ from api.codebase_analytics.run_status import (
 )
 from services import source_run_record_cleanup_action as action_mod
 from services import source_run_record_cleanup_proposals as proposals_mod
+from testkit.isolated_child import isolated_child_env
 
 
 class _Collection:
@@ -151,7 +151,7 @@ class TestEveryRunStateOrders:
 
 
 class TestHandlersExistAtStartup:
-    def test_importing_only_the_approvals_router_registers_both_cleanup_actions(self):
+    def test_importing_only_the_approvals_router_registers_both_cleanup_actions(self, tmp_path):
         """A fresh interpreter that imports nothing but the router: no proposer module is there to register."""
         code = (
             "import api.approval_gates, sys\n"
@@ -162,9 +162,9 @@ class TestHandlersExistAtStartup:
             "assert is_registered_action('conversation_file_cleanup')\n"
         )
         backend = Path(__file__).resolve().parents[2]
-        env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(backend), str(backend.parent)])}
+        env = isolated_child_env(tmp_path, [backend, backend.parent])
         done = subprocess.run(
-            [sys.executable, "-c", code], cwd=backend, env=env, capture_output=True, text=True, timeout=120
+            [sys.executable, "-c", code], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120
         )
         assert done.returncode == 0, done.stderr[-2000:]
 

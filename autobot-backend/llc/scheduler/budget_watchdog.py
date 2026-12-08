@@ -32,13 +32,12 @@ from models.agent_org import AgentOrgNode
 from user_management.database import get_async_session_factory
 from user_management.models.organization import Organization
 
-from ..models.budget import LLCAgentBudget, token_limit_blocks
+from ..models.budget import BUDGET_SOFT_WARNING_RATIO, LLCAgentBudget, token_limit_blocks
 from ..services.accessors import get_budget_service
 from .base import PollLoopScheduler
 
 logger = get_logger(__name__)
 
-_SOFT_THRESHOLD = Decimal("0.80")
 _HARD_THRESHOLD = Decimal("1.00")
 _POLL_INTERVAL_SECONDS = 300  # 5 minutes
 
@@ -102,7 +101,7 @@ class BudgetWatchdog(PollLoopScheduler):
 
             if ratio >= _HARD_THRESHOLD:
                 await self._hard_stop_agent(session, row)
-            elif ratio >= _SOFT_THRESHOLD:
+            elif ratio >= BUDGET_SOFT_WARNING_RATIO:
                 await self._notify_agent_soft(row, ratio)
 
     async def _hard_stop_agent(self, session: AsyncSession, row: LLCAgentBudget) -> None:
@@ -213,7 +212,7 @@ class BudgetWatchdog(PollLoopScheduler):
                         "ts": datetime.now(tz=timezone.utc).isoformat(),
                     },
                 )
-            elif ratio >= _SOFT_THRESHOLD:
+            elif ratio >= BUDGET_SOFT_WARNING_RATIO:
                 await self._notify(
                     company_id=company_id,
                     event_type="budget.company_soft_alert",

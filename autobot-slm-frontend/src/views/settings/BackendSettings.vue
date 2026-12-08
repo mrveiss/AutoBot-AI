@@ -138,7 +138,7 @@ onMounted(() => {
       <BaseAlert v-if="success" variant="success" class="mb-4" :message="success" />
 
       <!-- Connection Status -->
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6 mb-6">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6 mb-6">
         <div class="flex items-center justify-between">
           <div class="flex items-center gap-4">
             <div
@@ -175,7 +175,7 @@ onMounted(() => {
       </div>
 
       <!-- SLM Settings -->
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6 mb-6">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6 mb-6">
         <h2 class="text-lg font-semibold mb-6">{{ $t('settings.backendSettings.sLMConfiguration') }}</h2>
 
         <div class="space-y-6">
@@ -256,7 +256,7 @@ onMounted(() => {
       </div>
 
       <!-- Server Info -->
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
         <h2 class="text-lg font-semibold mb-6">{{ $t('settings.backendSettings.serverConfiguration') }}</h2>
         <p class="text-sm text-autobot-text-tertiary mb-4">
           {{ $t('settings.backendSettings.theseSettingsAreRead') }}

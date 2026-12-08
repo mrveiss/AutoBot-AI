@@ -46,7 +46,7 @@ from __future__ import annotations
 
 import re
 
-from repo_tests.credential_vault_resolution_allowlist import ALLOWLIST, _AUTH_BOOTSTRAP, _TRACKED
+from repo_tests.credential_vault_resolution_allowlist import _AUTH_BOOTSTRAP, _TRACKED, ALLOWLIST
 
 #: The recorded TRACKED_GAP count. THIS RATCHET TURNS BOTH WAYS: raise it only by
 #: adding a new, correctly TRACKED_GAP-marked entry in the same change, and lower it
