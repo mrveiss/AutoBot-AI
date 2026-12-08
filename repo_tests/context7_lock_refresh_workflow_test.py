@@ -17,6 +17,7 @@ unchanged lock passes and a rewritten one fails the step, so a disabled or inver
 from __future__ import annotations
 
 import copy
+import json
 import os
 import re
 import subprocess
@@ -24,7 +25,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
-from repo_tests._pr_dispatch import WORKFLOWS, load, triggers
+from repo_tests._pr_dispatch import REPO_ROOT, WORKFLOWS, load, triggers
 
 _NAME = "context7-lock-refresh.yml"
 _TOOL = "autobot-infrastructure/shared/mcp/tools/context7"
@@ -176,11 +177,15 @@ def test_re_resolve_install_stability_major_guard_and_upload_run_in_that_order()
 
 
 def test_the_checkout_keeps_no_credentials_and_bun_is_pinned() -> None:
+    """bun's version lives once, in package.json `packageManager`; the workflow installs it via install-bun.sh."""
     doc = _doc()
     checkout = [s for s in _steps(doc) if str(s.get("uses", "")).startswith("actions/checkout@")]
     assert checkout and all(s["with"]["persist-credentials"] is False for s in checkout)
-    assert doc["env"]["BUN_VERSION"] == "1.3.0"
-    assert any('"bun@${BUN_VERSION}"' in str(s.get("run", "")) for s in _steps(doc))
+    package = json.loads((REPO_ROOT / _TOOL / "package.json").read_text(encoding="utf-8"))
+    assert re.fullmatch(r"bun@\d+\.\d+\.\d+", package.get("packageManager", "")), package.get("packageManager")
+    assert "BUN_VERSION" not in (doc.get("env") or {}), "a second copy of the bun version"
+    assert any(str(s.get("run", "")).strip() == 'sh "${TOOL_DIR}/scripts/install-bun.sh"' for s in _steps(doc))
+    assert (REPO_ROOT / _TOOL / "scripts" / "install-bun.sh").is_file()
 
 
 def test_the_refreshed_bun_lock_is_uploaded() -> None:
