@@ -36,7 +36,7 @@ Sin cambiar de pestaña, sin APIs inventadas que no existen, sin generaciones de
 
 ### Requisitos
 
-- Node.js >= v18.0.0
+- Node.js >= v20.0.0
 - Cursor, Windsurf, Claude Desktop u otro Cliente MCP
 
 ### Instalando vía Smithery
