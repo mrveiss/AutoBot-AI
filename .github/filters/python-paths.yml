@@ -69,6 +69,8 @@ python:
   # #21325: apt_retry_one_mechanism_21325_test.py reads the apt policy and wrapper, and the three workflows it guards.
   - 'docker/apt/*'
   - '.github/workflows/clean-install.yml'
+  # #22924: ci_download_caches_22924_test.py reads the pip-cache site of unwired-tracker-audit.
+  - '.github/workflows/unwired-tracker-audit.yml'
   - '.github/workflows/hardened-smoke-test.yml'
   - '.github/actions/setup-python-suite/action.yml'
   - 'scripts/ci/apt_fallback_mirror.sh'

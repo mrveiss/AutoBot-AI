@@ -78,14 +78,15 @@ def test_the_file_filter_passes_backend_files_and_skips_tests(hook_id: str, path
 
 
 def test_the_schema_shaping_packages_the_script_checks_are_exact_pins() -> None:
-    """The script refuses an interpreter whose fastapi/pydantic/pydantic-core/starlette differ from the pins.
+    """The script builds a pinned venv when the interpreter differs from the fastapi/pydantic/starlette pins.
 
     That check compares against ``name==version`` lines; a package losing its exact pin would make every
     regeneration refuse, so the pins and the script's package list are held together here.
     """
     script = (_ROOT / _SCRIPT).read_text(encoding="utf-8")
-    checked = re.search(r"constraints/shared\.txt ([a-z -]+)<<", script)
+    checked = re.search(r'(?m)^SCHEMA_PINS="([a-z -]+)"', script)
     assert checked, f"{_SCRIPT} no longer checks the schema-shaping pins"
+    assert checked.group(1).split(), "the pinned-package population is empty: the check would pass vacuously"
     constraints = (_ROOT / "constraints/shared.txt").read_text(encoding="utf-8")
     for name in checked.group(1).split():
         assert re.search(rf"(?m)^{re.escape(name)}==\S", constraints), f"{name} is not an exact pin"
