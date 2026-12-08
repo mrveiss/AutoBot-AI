@@ -47,18 +47,14 @@ from pathlib import Path
 
 # Add project root to path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-# `autobot_shared` lives at the repository root, which is not on the path when this
-# script is run standalone (#18094; same bootstrap as deployment_rollback.py).
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-if str(_REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(_REPO_ROOT))
 
-# #14518: the ``src.`` package prefix below is a pre-restructure path that no
-# longer exists (src/unified_config.py was a re-export wrapper deleted by
-# 441649af66 in favour of the ``config`` package, and src/ later became
-# autobot-backend/). autobot-backend was also never on sys.path, so this
-# script raised ModuleNotFoundError on its own import block. Add the
-# directory the way the other operator entry points in this tree do (#14129).
+# #14518: the ``src.`` package prefix this script once imported from is a pre-restructure
+# path that no longer exists (src/unified_config.py was a re-export wrapper deleted by
+# 441649af66 in favour of the ``config`` package, and src/ later became autobot-backend/).
+# autobot-backend was also never on sys.path, and `autobot_shared` lives at the repository
+# root, which is not on the path when this script runs standalone (#18094, #18289). Both go
+# on the path the way the other operator entry points in this tree do (#14129); #17918 merged
+# the two separate root bootstraps that each defined _REPO_ROOT into this one.
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):  # the backend, and `autobot_shared` (#18289)
     if str(_root) not in sys.path:
@@ -116,24 +112,25 @@ def test_config_values():
 
     from autobot_shared.ssot_config import config as ssot_config
 
-    # Test basic values
     assert ssot_config.backend_url.startswith("http"), "backend_url should start with http"
     assert ssot_config.redis_url.startswith("redis"), "redis_url should start with redis"
     assert ssot_config.ollama_url.startswith("http"), "ollama_url should start with http"
     assert isinstance(ssot_config.timeout.api, int), "timeout.api should be integer"
-
-    # Test VNC configuration
     vnc_url = ssot_config.browser_vnc_url
     assert isinstance(ssot_config.port.vnc, int), "VNC port should be integer"
     assert vnc_url.startswith("http://"), "VNC URL should start with http://"
     assert f":{ssot_config.port.vnc}/" in vnc_url, "VNC URL should embed the VNC port"
+    _log_infra_values(ssot_config)
 
+
+def _log_infra_values(ssot_config):
+    """Log the infrastructure values test_config_values checked."""
     logger.info("   BACKEND_URL: %s", ssot_config.backend_url)
     logger.info("   REDIS_URL: %s", ssot_config.redis_url)
     logger.info("   OLLAMA_URL: %s", ssot_config.ollama_url)
     logger.info("   API_TIMEOUT: %dms", ssot_config.timeout.api)
     logger.info("   VNC_PORT: %d", ssot_config.port.vnc)
-    logger.info("   VNC_URL: %s", vnc_url)
+    logger.info("   VNC_URL: %s", ssot_config.browser_vnc_url)
 
 
 def test_config_manager():
@@ -150,16 +147,13 @@ def test_config_manager():
 
     from config import config_manager
 
-    # Test basic operations
     backend_config = config_manager.get("backend", {})
     llm_config = config_manager.get_llm_config()
     redis_config = config_manager.get_redis_config()
-
     assert isinstance(backend_config, dict), "Backend config should be dict"
     assert isinstance(llm_config, dict), "LLM config should be dict"
     assert isinstance(redis_config, dict), "Redis config should be dict"
 
-    # Test nested access
     nested_value = config_manager.get_nested("backend.server_host", "default")
     assert nested_value is not None, "Nested config access should work"
 
@@ -185,10 +179,8 @@ def test_environment_overrides():
     from autobot_shared.ssot_config import config as ssot_config
     from autobot_shared.ssot_config import reload_config
 
-    # #17918: this used the retired ``AUTOBOT_API_BASE_URL``, which the SSOT
-    # never read, so the override could not take effect and a warning-only
-    # branch hid that. The documented override is ``AUTOBOT_BACKEND_PORT``
-    # (``PortConfig.backend``), the same one validate_configuration.py drives.
+    # #17918: the retired ``AUTOBOT_API_BASE_URL`` was never read by the SSOT; ``AUTOBOT_BACKEND_PORT``
+    # (``PortConfig.backend``) is the documented override validate_configuration.py also drives.
     test_port = 9999
     original = os.environ.get("AUTOBOT_BACKEND_PORT")
     os.environ["AUTOBOT_BACKEND_PORT"] = str(test_port)
@@ -199,11 +191,16 @@ def test_environment_overrides():
         )
         logger.info("   Environment override successful: port.backend=%d", ssot_config.port.backend)
     finally:
-        if original is None:
-            os.environ.pop("AUTOBOT_BACKEND_PORT", None)
-        else:
-            os.environ["AUTOBOT_BACKEND_PORT"] = original
+        _restore_env("AUTOBOT_BACKEND_PORT", original)
         reload_config()
+
+
+def _restore_env(name, original):
+    """Put env var ``name`` back to ``original`` (None means it was unset)."""
+    if original is None:
+        os.environ.pop(name, None)
+    else:
+        os.environ[name] = original
 
 
 def test_config_validation():
@@ -293,52 +290,54 @@ def test_frontend_config():
     logger.info("   Frontend config exists and exports %d accessors", len(_FRONTEND_REQUIRED_EXPORTS))
 
 
-def main():
-    """Run all configuration tests"""
-    logger.info("Configuration Validation and Testing")
-    logger.info("=" * 50)
+#: The tests main() drives, in order, with their display names.
+_TESTS = (
+    ("Config Imports", test_config_imports),
+    ("Config Values", test_config_values),
+    ("Config Manager", test_config_manager),
+    ("Environment Overrides", test_environment_overrides),
+    ("Config Validation", test_config_validation),
+    ("Config Performance", test_config_performance),
+    ("Frontend Config", test_frontend_config),
+)
 
-    tests = [
-        ("Config Imports", test_config_imports),
-        ("Config Values", test_config_values),
-        ("Config Manager", test_config_manager),
-        ("Environment Overrides", test_environment_overrides),
-        ("Config Validation", test_config_validation),
-        ("Config Performance", test_config_performance),
-        ("Frontend Config", test_frontend_config),
-    ]
 
+def _run_tests(tests):
+    """Run each test; return [(name, passed)]. A test fails by raising (#17918); it returns nothing."""
     results = []
-    passed = 0
-    total = len(tests)
-
     for test_name, test_func in tests:
         logger.info("Running: %s", test_name)
         try:
-            test_func()  # a test fails by raising (#17918); it returns nothing
+            test_func()
             results.append((test_name, True))
-            passed += 1
         except Exception as e:
             logger.error("   Test failed: %s", e)
             results.append((test_name, False))
+    return results
 
-    # Print summary
+
+def _log_summary(results):
+    """Log one PASS/FAIL line per test and the overall count."""
     logger.info("=" * 50)
     logger.info("CONFIGURATION TEST SUMMARY")
     logger.info("=" * 50)
-
     for test_name, success in results:
-        status = "PASS" if success else "FAIL"
-        logger.info("%s %s", status, test_name)
+        logger.info("%s %s", "PASS" if success else "FAIL", test_name)
+    passed = sum(1 for _, success in results if success)
+    logger.info("Overall: %d/%d tests passed", passed, len(results))
 
-    logger.info("Overall: %d/%d tests passed", passed, total)
 
-    if passed == total:
+def main():
+    """Run all configuration tests; exit status 0 only if every test passed."""
+    logger.info("Configuration Validation and Testing")
+    logger.info("=" * 50)
+    results = _run_tests(_TESTS)
+    _log_summary(results)
+    if all(success for _, success in results):
         logger.info("All configuration tests passed!")
         return 0
-    else:
-        logger.warning("Some configuration tests failed")
-        return 1
+    logger.warning("Some configuration tests failed")
+    return 1
 
 
 if __name__ == "__main__":
