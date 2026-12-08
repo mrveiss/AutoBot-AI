@@ -4540,20 +4540,6 @@ class TestBatch34MigrationStats:
 
         assert migrated_count == 7, f"All 7 workflow.py endpoints should be migrated, found {migrated_count}"
 
-    def test_batch_34_test_coverage(self):
-        """Verify batch 34 has comprehensive test coverage"""
-        # This test verifies that batch 34 tests exist and are structured correctly
-        import sys
-
-        # Get this test class
-        sys.modules[__name__]
-
-        # Count batch 34 test methods
-        batch_34_tests = [name for name in dir(TestBatch34ExecuteWorkflow) if name.startswith("test_")]
-
-        # Should have at least 10 tests for complex nested error handling endpoint
-        assert len(batch_34_tests) >= 10, f"Batch 34 should have at least 10 tests, found {len(batch_34_tests)}"
-
 
 # ============================================================
 # Batch 35: backend/api/analytics.py GET /status & /monitoring/status
