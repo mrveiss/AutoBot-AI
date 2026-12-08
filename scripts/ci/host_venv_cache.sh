@@ -18,10 +18,11 @@
 # KEY.used is touched on every use. Eviction keeps the CI_HOST_CACHE_KEEP most recently used keys and
 # never drops one used within CI_HOST_CACHE_MIN_AGE_S, so a job still running on an older key keeps it.
 #
-# Isolation (#22910): only trusted runs reach the host. A published venv is sealed read-only with its
-# `pip freeze --all` digest recorded; a lookup whose digest no longer matches is a miss, so a mutated
-# venv is rebuilt, never reused. pip's download cache lives beside it (PIP_CACHE_DIR), so a miss only
-# downloads what no earlier build on the host fetched.
+# Isolation (#22910): only trusted runs reach the host. A published venv is sealed read-only with a digest of
+# every file in it (contents, bin/ included, and symlink targets) recorded; a lookup whose digest no longer
+# matches, or whose link target is not a complete sealed venv, is a miss and the link is dropped, so a mutated
+# venv is rebuilt, never reused. The setup action also publishes only from push-to-main and merge_group runs.
+# pip's download cache lives beside it (PIP_CACHE_DIR), so a miss only downloads what no earlier build fetched.
 
 set -euo pipefail
 
@@ -32,11 +33,24 @@ readonly CACHE_ROOT
 readonly KEEP="${CI_HOST_CACHE_KEEP:-3}"
 readonly MIN_AGE_S="${CI_HOST_CACHE_MIN_AGE_S:-21600}"
 readonly LOCK_WAIT_S="${CI_HOST_CACHE_LOCK_WAIT_S:-600}"
-readonly DIGEST_FILE=.autobot-freeze.sha256
+readonly DIGEST_FILE=.autobot-tree.sha256
 
 usage() { echo "usage: $0 lookup KIND KEY | publish KIND KEY VENV | pip-cache" >&2; exit 2; }
 emit() { printf '%s=%s\n' "$1" "$2" >> "${GITHUB_OUTPUT:-/dev/null}"; }
-freeze_digest() { "$1/bin/python" -m pip freeze --all | sha256sum | cut -d' ' -f1; }
+# tree_digest VENV: sha256 over every file's content and every symlink's target, never running the venv's code.
+tree_digest() {
+  (
+    cd "$1"
+    find . -path "./$DIGEST_FILE" -prune -o \( -type f -o -type l \) -print0 | LC_ALL=C sort -z |
+      while IFS= read -r -d '' f; do
+        if [ -L "$f" ]; then
+          printf 'L %s %s\n' "$f" "$(readlink "$f")"
+        else
+          printf 'F %s %s\n' "$f" "$(sha256sum < "$f")"
+        fi
+      done | sha256sum | cut -d' ' -f1
+  )
+}
 age_s() { echo $(( $(date +%s) - $(stat -c %Y "$1") )); }
 # link_target LINK: the build LINK names; links always hold a bare sibling name.
 link_target() { local t; t=$(readlink "$1") || return 1; printf '%s/%s' "$(dirname "$1")" "$t"; }
@@ -55,18 +69,21 @@ locked() {
   ) 9>"$dir/.lock"
 }
 
-# sealed_target LINK: print the venv LINK points at when it is complete and unchanged since sealing.
+# sealed_target LINK: print the venv LINK points at when it is complete and unchanged since sealing; an invalid
+# link (no interpreter, no digest, or a digest mismatch) is removed under the lock so it is rebuilt, never kept.
 sealed_target() {
   local link=$1 target
   target=$(link_target "$link") || return 1
-  [ -x "$target/bin/python" ] && [ -f "$target/$DIGEST_FILE" ] || return 1
-  if [ "$(freeze_digest "$target" || true)" != "$(cat "$target/$DIGEST_FILE")" ]; then
+  if [ -x "$target/bin/python" ] && [ -f "$target/$DIGEST_FILE" ]; then
+    [ "$(tree_digest "$target" || true)" = "$(cat "$target/$DIGEST_FILE")" ] && { printf '%s' "$target"; return 0; }
     echo "::warning title=host venv changed after sealing::$(basename "$link") no longer matches" \
-      "its recorded package set; rebuilding (#22912)" >&2
-    locked "$(dirname "$link")" rm -f "$link"
-    return 1
+      "its recorded contents; rebuilding (#22912)" >&2
+  else
+    echo "::warning title=host venv incomplete::$(basename "$link") has no interpreter or digest;" \
+      "rebuilding (#22912)" >&2
   fi
-  printf '%s' "$target"
+  locked "$(dirname "$link")" rm -f "$link"
+  return 1
 }
 
 # pip_cache: every later pip call in the job reads and fills the host's download cache.
@@ -101,7 +118,7 @@ link_in() {
     echo "venv cache: key=$key was published by a concurrent job; this job keeps its own build"
   else
     ln -s "$(basename "$venv")" "$dir/$key.tmp-$$"
-    mv -T "$dir/$key.tmp-$$" "$dir/$key"
+    mv -T "$dir/$key.tmp-$$" "$dir/$key" || { rm -f "$dir/$key.tmp-$$"; return 1; }
     echo "venv cache: published (host) key=$key build=$(basename "$venv")"
   fi
   touch "$dir/$key.used"
@@ -149,7 +166,7 @@ publish() {
     echo "::error::$(basename "$venv") is not a build of the $kind cache" >&2
     exit 1
   fi
-  freeze_digest "$venv" > "$venv/$DIGEST_FILE"
+  tree_digest "$venv" > "$venv/$DIGEST_FILE"
   chmod -R a-w "$venv"
   locked "$dir" link_in "$dir" "$key" "$venv"
 }

@@ -55,8 +55,11 @@ def test_every_self_hosted_job_selects_it_through_the_same_gate(name: str) -> No
     runs_on = _jobs()[name]["runs-on"]
     if name == "python-shard":
         assert "needs.changes.outputs.heavy_runner == 'true'" in runs_on
+    elif name == "provision-packages":
+        # a mixed run needs the hosted actions/cache and apt .debs saves, so only a fully pooled run moves it
+        assert "heavy_runner == 'true' && needs.changes.outputs.heavy_slots == '8'" in runs_on
     else:
-        # these follow the pool whenever it takes any shard: heavy_runner and a non-zero share
+        # short-check follows the pool whenever it takes any shard: heavy_runner and a non-zero share
         assert "heavy_runner == 'true' && needs.changes.outputs.heavy_slots != '0'" in runs_on
     assert "changes" in _jobs()[name]["needs"]
 
@@ -210,7 +213,8 @@ def test_suite_reads_the_mapped_port_from_the_ssot_env_override() -> None:
 def test_slots_step_is_zero_when_off_and_reads_the_pool_script_when_on() -> None:
     step = next(s for s in _jobs()["changes"]["steps"] if s.get("id") == "heavy")
     assert "pipeline-scripts/ci_heavy_slots.py" in step["run"]
-    assert 'echo "slots=0"' in step["run"] and step["env"]["HEAVY_RUNNER"] == "${{ vars.HEAVY_RUNNER }}"
+    assert 'echo "slots=0"' in step["run"] and '"${TRUSTED}" = "true"' in step["run"]
+    assert step["env"]["HEAVY_RUNNER"] == "${{ vars.HEAVY_RUNNER }}"
     assert _jobs()["changes"]["outputs"]["heavy_slots"] == "${{ steps.heavy.outputs.slots }}"
 
 

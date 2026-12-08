@@ -221,8 +221,10 @@ jobs:
           HEAVY_RUNNER: ${{ vars.HEAVY_RUNNER }}
           HEAVY_RUNNER_CAPACITY: ${{ vars.HEAVY_RUNNER_CAPACITY }}
           GITHUB_TOKEN: ${{ github.token }}
+          # The same trust gate as `heavy_runner` above: an untrusted run reads no pool state at all.
+          TRUSTED: ${{ (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && (steps.pr.outputs.is-pr != 'true' || steps.pr.outputs.same-repo == 'true') }}
         run: |
-          if [ "${HEAVY_RUNNER}" = "on" ]; then
+          if [ "${HEAVY_RUNNER}" = "on" ] && [ "${TRUSTED}" = "true" ]; then
             python3 pipeline-scripts/ci_heavy_slots.py >> "$GITHUB_OUTPUT" || echo "slots=0" >> "$GITHUB_OUTPUT"
           else
             echo "slots=0" >> "$GITHUB_OUTPUT"
@@ -535,10 +537,11 @@ jobs:
     name: provision-packages
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.run_python_suite == 'true' && needs.changes.outputs.ready == 'true' && needs.changes.outputs.preflight != 'true' }}
-    # #22912: on a trusted run it follows the shards onto the self-hosted host (same gate output), where it builds
-    # the host venv cache once before they start. The apt archive steps are pointless there (the host carries the
-    # tools) and are skipped; the setup action itself skips apt and the actions/cache round-trip on that host.
-    runs-on: ${{ needs.changes.outputs.heavy_runner == 'true' && needs.changes.outputs.heavy_slots != '0' && fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
+    # #22912: only when EVERY shard is pooled (heavy_slots == 8) does it follow them onto the self-hosted host, where
+    # it builds the host venv cache once before they start. In a mixed run (1..7 slots) hosted shards need the
+    # actions/cache venv and the apt .debs, so it stays hosted and saves them. The apt archive steps are skipped on
+    # the host (it carries the tools); the setup action skips apt and the actions/cache round-trip there.
+    runs-on: ${{ needs.changes.outputs.heavy_runner == 'true' && needs.changes.outputs.heavy_slots == '8' && fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
     - uses: actions/checkout@v7

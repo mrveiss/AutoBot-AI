@@ -8,6 +8,10 @@ How many python-suite shards the self-hosted pool can take right now (#22912).
 only while ``i <= pool_slots``, so the pool takes the load whenever it is on and free, and the hosted runners take
 the rest in parallel. The self-hosted job test is the watchdog's own (``ci_dispatch_labels``), not a second one.
 
+Slots are not reserved across concurrent runs: two runs reading the pool at the same instant may both count the same
+free slot. Over-subscription only queues the extra shard on the pool (it starts when a runner frees); it never
+overflows or fails, so no reservation system is kept.
+
 Any API error yields 0 slots (hosted): an unknown pool is never read as an idle one.
 """
 

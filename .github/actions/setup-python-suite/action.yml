@@ -480,7 +480,9 @@ runs:
           --extra-index-url https://download.pytorch.org/whl/cpu
 
     - name: Publish the virtualenv to the host cache (self-hosted)
-      if: steps.host-venv.outputs.hit == 'false'
+      # Only a push-to-main or merge_group run seals a venv for later runs (#22912): a workflow_dispatch of any ref
+      # keeps its own build for its job and publishes nothing a main run could be served.
+      if: steps.host-venv.outputs.hit == 'false' && (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
       shell: bash
       env:
         HOST_CACHE: ${{ github.action_path }}/../../../scripts/ci/host_venv_cache.sh
@@ -573,7 +575,8 @@ runs:
         "$SLM_VENV/bin/python" -m pip install -r requirements-ci-test.txt --prefer-binary
 
     - name: Publish the SLM virtualenv to the host cache (self-hosted)
-      if: steps.host-venv-slm.outputs.hit == 'false'
+      # Trusted-publisher gate: see "Publish the virtualenv to the host cache".
+      if: steps.host-venv-slm.outputs.hit == 'false' && (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
       shell: bash
       env:
         HOST_CACHE: ${{ github.action_path }}/../../../scripts/ci/host_venv_cache.sh

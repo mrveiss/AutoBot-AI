@@ -90,6 +90,26 @@ def test_a_venv_changed_after_sealing_is_a_miss(tmp_path: Path) -> None:
     assert "::warning title=host venv changed after sealing" in result.stderr
 
 
+def test_a_file_edited_with_the_same_package_set_is_a_miss(tmp_path: Path) -> None:
+    """The digest covers file contents, not the package list: a poisoned module changes no `pip freeze`."""
+    venv = Path(_miss_then_publish(tmp_path, "k1"))
+    (venv / "bin").chmod(0o755)
+    (venv / "bin" / "sitecustomize.py").write_text("# poisoned\n", encoding="utf-8")
+    result, out, _ = _run(tmp_path, "lookup", "backend", "k1")
+    assert out["hit"] == "false" and out["venv"] != str(venv)
+    assert "::warning title=host venv changed after sealing" in result.stderr
+
+
+def test_a_link_to_an_incomplete_venv_is_removed(tmp_path: Path) -> None:
+    venv = Path(_miss_then_publish(tmp_path, "k1"))
+    (venv / ".autobot-tree.sha256").chmod(0o644)
+    (venv / ".autobot-tree.sha256").unlink()
+    result, out, _ = _run(tmp_path, "lookup", "backend", "k1")
+    assert out["hit"] == "false"
+    assert not (tmp_path / "cache/venvs/backend/k1").is_symlink()
+    assert "host venv incomplete" in result.stderr
+
+
 def test_a_concurrent_publish_keeps_the_first_and_the_loser_keeps_its_own(tmp_path: Path) -> None:
     _, first, _ = _run(tmp_path, "lookup", "backend", "k1")
     _, second, _ = _run(tmp_path, "lookup", "backend", "k1")

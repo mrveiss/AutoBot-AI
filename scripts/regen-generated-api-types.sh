@@ -82,7 +82,8 @@ for name in sys.argv[2:]:
         stale.append(f"{name} {installed} (constraints/shared.txt pins {pins.get(name)})")
 if stale:
     print(f"regen-api-types: {sys.executable} does not match the pins: " + "; ".join(stale), file=sys.stderr)
-    print("regen-api-types: run scripts/setup-ci-parity-env.sh, then commit with the venv it builds activated", file=sys.stderr)
+    print("regen-api-types: run scripts/setup-ci-parity-env.sh, then commit with the venv it builds activated",
+          file=sys.stderr)
     sys.exit(1)
 EOF
 
