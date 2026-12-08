@@ -257,14 +257,6 @@ class GitHubApi:
             raise WatchdogApiError(f"cannot list jobs for run {run_id} (HTTP {status}): {body}", status)
         return list(body.get("jobs") or [])
 
-    def repo_runners(self) -> List[Dict[str, Any]]:
-        """The repository's self-hosted runners with their ``status`` and ``labels`` (#22945)."""
-        query = urllib.parse.urlencode({"per_page": "100"})
-        status, body = self.request("GET", f"/repos/{self.repository}/actions/runners?{query}")
-        if status != 200 or not isinstance(body, dict):
-            raise WatchdogApiError(f"cannot list runners (HTTP {status}): {body}", status)
-        return list(body.get("runners") or [])
-
     def approve_run(self, run_id: int) -> Tuple[int, str]:
         status, body = self.request("POST", f"/repos/{self.repository}/actions/runs/{run_id}/approve")
         message = ""

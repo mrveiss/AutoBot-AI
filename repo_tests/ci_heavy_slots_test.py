@@ -1,10 +1,11 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-"""Free pool slots: min(capacity, online runners) minus busy jobs, 0 on any API error (#22912, #22945)."""
+"""Free pool slots: capacity minus busy jobs; 0 when the pool looks offline or on any API error (#22912, #22945)."""
 
 from __future__ import annotations
 
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -12,28 +13,15 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "pipeline-scripts"))
 import ci_heavy_slots as slots  # noqa: E402
+from ci_dispatch_watchdog import DEFAULT_JOB_OVERDUE_MINUTES  # noqa: E402
 from github_api import WatchdogApiError  # noqa: E402
 
 HEAVY = ["self-hosted", "autobot-heavy"]
 
 
 class FakeApi:
-    def __init__(
-        self,
-        runs: dict[str, list[int]],
-        jobs: dict[int, list[dict[str, Any]]],
-        fail: bool = False,
-        runners: list[dict[str, Any]] | None = None,
-        runners_fail: bool = False,
-    ):
+    def __init__(self, runs: dict[str, list[int]], jobs: dict[int, list[dict[str, Any]]], fail: bool = False):
         self.runs, self.jobs, self.fail = runs, jobs, fail
-        self.runners = runners if runners is not None else [_runner("online")] * slots.MATRIX_SIZE
-        self.runners_fail = runners_fail
-
-    def repo_runners(self) -> list[dict[str, Any]]:
-        if self.runners_fail:
-            raise WatchdogApiError("forbidden", 403)
-        return self.runners
 
     def recent_runs(self, per_page: int = 100, run_status: str = "") -> list[dict[str, Any]]:
         if self.fail:
@@ -42,10 +30,6 @@ class FakeApi:
 
     def run_jobs(self, run_id: int) -> list[dict[str, Any]]:
         return self.jobs[run_id]
-
-
-def _runner(status: str, labels: tuple[str, ...] = ("self-hosted", "autobot-heavy")) -> dict[str, Any]:
-    return {"status": status, "labels": [{"name": name} for name in labels]}
 
 
 def _job(status: str, labels: list[str]) -> dict[str, Any]:
@@ -84,27 +68,36 @@ def test_capacity_defaults_to_two(raw: str | None, expected: int) -> None:
     assert slots.parse_capacity(raw) == expected
 
 
-def test_offline_runners_give_zero_slots() -> None:
-    api = FakeApi({}, {}, runners=[_runner("offline"), _runner("offline")])
+def _aged(status: str, minutes: int, labels: list[str] = HEAVY) -> dict[str, Any]:
+    created = datetime.now(timezone.utc) - timedelta(minutes=minutes)
+    stamp = created.strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {"status": status, "labels": labels, "created_at": stamp, "started_at": stamp}
+
+
+STALE = slots.STALE_QUEUE_MINUTES + 5
+
+
+def test_a_stale_queued_heavy_job_with_none_running_means_offline() -> None:
+    api = FakeApi({"queued": [1]}, {1: [_aged("queued", STALE)]})
     assert slots.compute_slots(api, 2) == 0  # type: ignore[arg-type]
-    assert slots.compute_slots(FakeApi({}, {}, runners=[]), 2) == 0  # type: ignore[arg-type]
 
 
-def test_one_online_runner_caps_the_slots_at_one() -> None:
-    api = FakeApi({}, {}, runners=[_runner("online"), _runner("offline")])
+def test_a_running_heavy_job_means_the_pool_is_alive() -> None:
+    api = FakeApi({"queued": [1], "in_progress": [2]}, {1: [_aged("queued", STALE)], 2: [_aged("in_progress", 3)]})
+    assert slots.compute_slots(api, 3) == 1  # type: ignore[arg-type]
+
+
+def test_a_wedged_running_job_is_not_evidence_of_life() -> None:
+    wedged = _aged("in_progress", DEFAULT_JOB_OVERDUE_MINUTES + 5)
+    api = FakeApi({"queued": [1], "in_progress": [2]}, {1: [_aged("queued", STALE)], 2: [wedged]})
+    assert slots.compute_slots(api, 3) == 0  # type: ignore[arg-type]
+
+
+def test_a_fresh_queue_gives_the_normal_slots() -> None:
+    api = FakeApi({"queued": [1]}, {1: [_aged("queued", 1)]})
     assert slots.compute_slots(api, 2) == 1  # type: ignore[arg-type]
 
 
-def test_busy_jobs_are_subtracted_from_the_online_cap() -> None:
-    api = FakeApi({"in_progress": [1]}, {1: [_job("in_progress", HEAVY)]}, runners=[_runner("online")])
-    assert slots.compute_slots(api, 2) == 0  # type: ignore[arg-type]
-
-
-def test_only_pool_labelled_online_runners_count() -> None:
-    other = _runner("online", ("self-hosted", "other"))
-    assert slots.compute_slots(FakeApi({}, {}, runners=[other]), 2) == 0  # type: ignore[arg-type]
-    assert slots.compute_slots(FakeApi({}, {}, runners=[other, _runner("online")]), 2) == 1  # type: ignore[arg-type]
-
-
-def test_a_runner_list_error_gives_zero_slots() -> None:
-    assert slots.compute_slots(FakeApi({}, {}, runners_fail=True), 2) == 0  # type: ignore[arg-type]
+def test_a_stale_queue_of_another_pool_is_not_this_pools_outage() -> None:
+    api = FakeApi({"queued": [1]}, {1: [_aged("queued", STALE, ["self-hosted", "other"])]})
+    assert slots.compute_slots(api, 2) == 2  # type: ignore[arg-type]
