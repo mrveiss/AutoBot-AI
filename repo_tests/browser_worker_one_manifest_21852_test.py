@@ -66,7 +66,7 @@ REACH = declare(
     "browser-worker-one-manifest-21852",
     discover=_worker_sources,
     what="browser worker modules",
-    floor=3,  # #19676: pinned while the declaration is new; drops once it has a base to compare to
+    floor=3,  # #19676: 5 modules at the base < growth 10, so a computed floor is <=0; see PINNED_BY_DESIGN
     growth=10,
     roots=(_WORKER,),
 )

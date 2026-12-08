@@ -265,13 +265,13 @@ onMounted(() => {
         <button
           @click="refreshLogs"
           :disabled="isLoading"
-          class="px-4 py-2 text-sm font-medium text-autobot-text-secondary bg-white border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover disabled:opacity-50"
+          class="px-4 py-2 text-sm font-medium text-autobot-text-secondary bg-autobot-bg-secondary border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover disabled:opacity-50"
         >
           {{ $t('monitoring.logViewer.refresh') }}
         </button>
         <button
           @click="clearLogs"
-          class="px-4 py-2 text-sm font-medium text-autobot-text-secondary bg-white border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover"
+          class="px-4 py-2 text-sm font-medium text-autobot-text-secondary bg-autobot-bg-secondary border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover"
         >
           {{ $t('monitoring.logViewer.clear') }}
         </button>
@@ -280,7 +280,7 @@ onMounted(() => {
         v-else
         @click="fetchAppLogs"
         :disabled="isAppLogLoading || !appLogNodeId"
-        class="px-4 py-2 text-sm font-medium text-autobot-text-secondary bg-white border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover disabled:opacity-50"
+        class="px-4 py-2 text-sm font-medium text-autobot-text-secondary bg-autobot-bg-secondary border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover disabled:opacity-50"
       >
         {{ $t('monitoring.logViewer.appLogs.refresh') }}
       </button>
@@ -318,7 +318,7 @@ onMounted(() => {
 
     <template v-if="activeSubTab === 'fleetEvents'">
     <!-- Filters -->
-    <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-4 mb-4">
+    <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4 mb-4">
       <div class="flex flex-wrap items-center gap-4">
         <!-- Search -->
         <div class="flex-1 min-w-[200px]">
@@ -370,7 +370,7 @@ onMounted(() => {
     <div class="text-sm text-autobot-text-tertiary mb-2">{{ $t('monitoring.logViewer.showingCountOfCount2Entries', { count: filteredLogs.length, count2: logs.length }) }}</div>
 
     <!-- Log Table -->
-    <div class="bg-white rounded-lg shadow-xs border border-autobot-border overflow-hidden">
+    <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border overflow-hidden">
       <div class="overflow-x-auto max-h-[600px] overflow-y-auto">
         <table class="min-w-full divide-y divide-autobot-border">
           <thead class="bg-autobot-bg-secondary sticky top-0">
@@ -389,7 +389,7 @@ onMounted(() => {
               </th>
             </tr>
           </thead>
-          <tbody class="bg-white divide-y divide-autobot-border">
+          <tbody class="bg-autobot-bg-secondary divide-y divide-autobot-border">
             <tr
               v-for="(log, index) in filteredLogs"
               :key="index"
@@ -425,7 +425,7 @@ onMounted(() => {
     <!-- Application logs (Issue #11302) -->
     <template v-else>
       <!-- Filters -->
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-4 mb-4">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4 mb-4">
         <div class="flex flex-wrap items-end gap-4">
           <div class="flex flex-col gap-1">
             <label class="text-sm text-autobot-text-secondary">{{ $t('monitoring.logViewer.appLogs.node') }}</label>
@@ -519,7 +519,7 @@ onMounted(() => {
           <button
             @click="goToAppLogPage(-1)"
             :disabled="appLogPage <= 1"
-            class="px-3 py-1 text-sm font-medium text-autobot-text-secondary bg-white border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover disabled:opacity-50"
+            class="px-3 py-1 text-sm font-medium text-autobot-text-secondary bg-autobot-bg-secondary border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover disabled:opacity-50"
           >
             {{ $t('monitoring.logViewer.appLogs.previous') }}
           </button>
@@ -529,7 +529,7 @@ onMounted(() => {
           <button
             @click="goToAppLogPage(1)"
             :disabled="appLogPage >= appLogTotalPages"
-            class="px-3 py-1 text-sm font-medium text-autobot-text-secondary bg-white border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover disabled:opacity-50"
+            class="px-3 py-1 text-sm font-medium text-autobot-text-secondary bg-autobot-bg-secondary border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover disabled:opacity-50"
           >
             {{ $t('monitoring.logViewer.appLogs.next') }}
           </button>
@@ -537,7 +537,7 @@ onMounted(() => {
       </div>
 
       <!-- Application Log Table -->
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border overflow-hidden">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border overflow-hidden">
         <div class="overflow-x-auto max-h-[600px] overflow-y-auto">
           <table class="min-w-full divide-y divide-autobot-border">
             <thead class="bg-autobot-bg-secondary sticky top-0">
@@ -553,7 +553,7 @@ onMounted(() => {
                 </th>
               </tr>
             </thead>
-            <tbody class="bg-white divide-y divide-autobot-border">
+            <tbody class="bg-autobot-bg-secondary divide-y divide-autobot-border">
               <tr v-for="entry in appLogEntries" :key="entry.line_number" class="hover:bg-autobot-bg-hover">
                 <td class="px-4 py-2 whitespace-nowrap text-xs text-autobot-text-tertiary">
                   {{ entry.timestamp ? formatTimestamp(entry.timestamp) : '—' }}
