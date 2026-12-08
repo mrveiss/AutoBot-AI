@@ -109,7 +109,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib"   # + scripts/lib: pr-context sources retry_gh (#22828)
           persist-credentials: false
       - uses: ./.github/actions/pr-context
         with:
@@ -184,7 +184,7 @@ jobs:
         working-directory: autobot-slm-backend/ansible
         run: |
           mkdir -p tests/inventory/group_vars
-          cp -r inventory/group_vars/. tests/inventory/group_vars/
+          cp -R inventory/group_vars/. tests/inventory/group_vars/
 
       - name: "Assert that copy is fresh and is a real file (#14678)"
         working-directory: autobot-slm-backend/ansible

@@ -38,14 +38,17 @@ filelock>=4.2.10
 
 # starlette: the security floor for the O(n^2) Range-header DoS. fastapi itself only requires
 # starlette>=0.46.0, so its floor does not imply this one and it is declared here for every manifest.
-starlette>=1.10.0
+# EXACT pin (#22726): starlette, fastapi, pydantic, pydantic-core and python-multipart shape the generated
+# OpenAPI/API types, so a floating floor makes the committed types drift from what CI regenerates. A bump
+# is its own PR and regenerates the types in that PR (dispatch-generated-types.yml autofix).
+starlette==1.10.0
 
 # fastapi: the shared floor.
 # Was restated in 11 places at two versions (>=0.147.0 in 8 manifests, ==0.147.0 in
 # requirements-ci/framework.txt, 0.147.0 in dependency_patching and an inline ansible spec), so every
 # dependabot bump left the others behind (#18060). 0.162.0 changes how an omitted bool Form field
 # is parsed; every bool Form parameter therefore carries an explicit default.
-fastapi>=0.162.2
+fastapi==0.165.1
 
 # torch / torchvision: ONE coupled pair (#19330, maintainer decision 2026-10-26). torchvision 0.29.x
 # is built against torch 2.14.x -- move them together, never one alone. Was pinned in 7 places at
@@ -120,7 +123,8 @@ prometheus-client>=0.26.0
 protobuf>=7.36.2,<8.0.0
 psutil>=7.2.2
 psycopg2-binary>=2.9.13,<3.0.0
-pydantic>=2.14.3
+pydantic==2.14.4
+pydantic-core==2.50.5  # exact, schema-shaping (#22726); moves with pydantic
 pyjwt>=2.15.1
 # pypdf 7.x held (#21472); CI resolves through this file, so this cap keeps it out (#21471).
 pypdf>=6.21.4,<7
@@ -133,7 +137,7 @@ pytest-xdist>=3.8.0
 python-docx>=1.2.0
 python-dotenv>=1.2.4
 python-json-logger>=4.2.0
-python-multipart>=0.0.33
+python-multipart==0.0.34  # exact, schema-shaping (#22726)
 pyyaml>=6.0.3
 reportlab>=5.1.0
 requests>=2.34.2

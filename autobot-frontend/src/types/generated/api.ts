@@ -20,7 +20,11 @@ export interface paths {
         post?: never;
         delete?: never;
         options?: never;
-        head?: never;
+        /**
+         * Root Health Check Head
+         * @description HEAD variant for liveness probes — FastAPI strips the body automatically.
+         */
+        head: operations["root_health_check_head"];
         patch?: never;
         trace?: never;
     };
@@ -8870,6 +8874,29 @@ export interface paths {
          *         }
          */
         post: operations["suggest_by_context_api_knowledge_base_suggestions_context_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/knowledge_base/documents/{document_id}/similar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Similar Documents
+         * @description Documents most similar to a stored document, by vector search on its embedded content (#18751).
+         *
+         *     404 for an unknown document or one the caller may not read (identical, so ids cannot be probed);
+         *     results are filtered to what the caller may read and never include the document itself.
+         */
+        get: operations["get_similar_documents_api_knowledge_base_documents__document_id__similar_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -32508,15 +32535,7 @@ export interface paths {
         post?: never;
         /**
          * Delete Batch Job
-         * @description Cancel and delete a batch job.
-         *
-         *     Issue #744: Requires authenticated user.
-         *
-         *     Args:
-         *         job_id: Job ID
-         *
-         *     Returns:
-         *         dict: Success status
+         * @description Cancel and delete a batch job; an owner can delete an unreadable record too (#744, #18751).
          */
         delete: operations["delete_batch_job_api_batch_jobs__job_id__delete"];
         options?: never;
@@ -32539,7 +32558,7 @@ export interface paths {
          *
          *     Issue #12439: shares the exact same Celery entry point
          *     (``tasks.run_batch_job``) as the scheduled dispatcher, so manual "run
-         *     now" and cron-driven execution go through one execution path.
+         *     now" and cron-driven execution go through one execution path. 409 for a running or cancelled job (#18751).
          *
          *     Args:
          *         job_id: Job ID
@@ -32549,6 +32568,26 @@ export interface paths {
          *         picks up the task and transitions it to running).
          */
         post: operations["run_batch_job_now_api_batch_jobs__job_id__run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/batch-jobs/{job_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Batch Job
+         * @description Mark a job cancelled and stop further processing; the job and its logs are kept (#18751).
+         */
+        post: operations["cancel_batch_job_api_batch_jobs__job_id__cancel_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -39367,162 +39406,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/analytics/code/code/index": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Index Codebase
-         * @description Trigger codebase indexing and analysis
-         *
-         *     Issue #744: Requires admin authentication.
-         */
-        post: operations["index_codebase_api_analytics_code_code_index_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/analytics/code/code/status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Code Analysis Status
-         * @description Get current code analysis status and capabilities
-         *
-         *     Issue #744: Requires admin authentication.
-         */
-        get: operations["get_code_analysis_status_api_analytics_code_code_status_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/analytics/code/quality/assessment": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Code Quality Assessment
-         * @description Get comprehensive code quality assessment for frontend dashboard
-         *
-         *     Issue #744: Requires admin authentication.
-         */
-        get: operations["get_code_quality_assessment_api_analytics_code_quality_assessment_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/analytics/code/code/quality-metrics": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Code Quality Metrics
-         * @description Get code quality metrics from cached analysis
-         *
-         *     Issue #744: Requires admin authentication.
-         */
-        get: operations["get_code_quality_metrics_api_analytics_code_code_quality_metrics_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/analytics/code/code/communication-chains": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Communication Chains
-         * @description Get communication chain analysis from code analysis
-         *
-         *     Issue #744: Requires admin authentication.
-         */
-        get: operations["get_communication_chains_api_analytics_code_code_communication_chains_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/analytics/code/code/analyze/communication-chains": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Analyze Communication Chains Detailed
-         * @description Perform detailed communication chain analysis.
-         *
-         *     Issue #744: Requires admin authentication.
-         *     Issue #620: Refactored to use extracted helper methods.
-         */
-        post: operations["analyze_communication_chains_detailed_api_analytics_code_code_analyze_communication_chains_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/analytics/code/code/metrics/quality-score": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Code Quality Score
-         * @description Get comprehensive code quality score.
-         *
-         *     Issue #665: Refactored with extracted helper functions.
-         *     Issue #744: Requires admin authentication.
-         */
-        get: operations["get_code_quality_score_api_analytics_code_code_metrics_quality_score_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/code-search/index": {
         parameters: {
             query?: never;
@@ -39589,7 +39472,7 @@ export interface paths {
         };
         /**
          * Get Search Status
-         * @description Get code search system status.
+         * @description Get code search system status for ONE source (#20402).
          *
          *     Returns information about indexed files, NPU availability,
          *     language distribution, and cache statistics.
@@ -39706,7 +39589,7 @@ export interface paths {
         };
         /**
          * Get Codebase Statistics
-         * @description Get comprehensive codebase statistics from Redis index.
+         * @description Get comprehensive statistics of ONE source's Redis index (#20402).
          *
          *     Returns language distribution, file types, complexity metrics,
          *     and usage patterns across the indexed codebase.
@@ -41774,7 +41657,7 @@ export interface paths {
         put?: never;
         /**
          * Clear Cache Type
-         * @description Clear specific backend cache type.
+         * @description Clear one backend cache type through its canonical cache; the response says what was cleared (#19801).
          */
         post: operations["clear_cache_type_api_cache_clear__cache_type__post"];
         delete?: never;
@@ -41818,7 +41701,9 @@ export interface paths {
         put?: never;
         /**
          * Warmup Caches
-         * @description Warm up commonly used caches.
+         * @description Admin-only: warm the caches that have a real strategy (the ones ``POST /cache/warm`` warms).
+         *
+         *     Each entry reports whether that cache was actually populated; nothing is simulated (#19801).
          */
         post: operations["warmup_caches_api_cache_warmup_post"];
         delete?: never;
@@ -42627,7 +42512,9 @@ export interface paths {
         };
         /**
          * Get Development Speedup Status
-         * @description Get development speedup system status.
+         * @description Get development speedup system status; the search index is ONE scope's (#20402).
+         *
+         *     The scope is a registered source (visibility-checked) or the root-derived scope an analysis indexed.
          *
          *     Returns information about NPU availability, Redis connection,
          *     and analysis capabilities.
@@ -62692,7 +62579,10 @@ export interface components {
         };
         /** Body_agent_upload_attachment_api_llc_agent_attachments_post */
         Body_agent_upload_attachment_api_llc_agent_attachments_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         } & {
             [key: string]: unknown;
@@ -62758,6 +62648,7 @@ export interface components {
         Body_install_plugin_zip_api_plugins_install_upload_post: {
             /**
              * File
+             * Format: binary
              * @description Plugin ZIP archive
              */
             file: string;
@@ -62766,14 +62657,20 @@ export interface components {
         };
         /** Body_install_theme_api_themes_post */
         Body_install_theme_api_themes_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         } & {
             [key: string]: unknown;
         };
         /** Body_process_audio_api_multimodal_process_audio_post */
         Body_process_audio_api_multimodal_process_audio_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /**
              * Intent
@@ -62785,7 +62682,10 @@ export interface components {
         };
         /** Body_process_image_api_multimodal_process_image_post */
         Body_process_image_api_multimodal_process_image_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /**
              * Intent
@@ -62859,14 +62759,20 @@ export interface components {
         };
         /** Body_upload_attachment_api_llc_work_items__work_item_id__attachments_post */
         Body_upload_attachment_api_llc_work_items__work_item_id__attachments_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         } & {
             [key: string]: unknown;
         };
         /** Body_upload_conversation_file_api_conversation_files_conversation__session_id__upload_post */
         Body_upload_conversation_file_api_conversation_files_conversation__session_id__upload_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /** Description */
             description?: string | null;
@@ -62875,7 +62781,10 @@ export interface components {
         };
         /** Body_upload_file_api_files_upload_post */
         Body_upload_file_api_files_upload_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /**
              * Path
@@ -62892,7 +62801,10 @@ export interface components {
         };
         /** Body_upload_file_to_chat_api_chat_knowledge_files_upload__chat_id__post */
         Body_upload_file_to_chat_api_chat_knowledge_files_upload__chat_id__post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /**
              * Association Type
@@ -62904,7 +62816,10 @@ export interface components {
         };
         /** Body_upload_recording_api_transcriber_projects__project_id__recordings_post */
         Body_upload_recording_api_transcriber_projects__project_id__recordings_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         } & {
             [key: string]: unknown;
@@ -62913,7 +62828,10 @@ export interface components {
         Body_voice_clone_api_api_voice_clone_voice_post: {
             /** Text */
             text: string;
-            /** Reference Audio */
+            /**
+             * Reference Audio
+             * Format: binary
+             */
             reference_audio: string;
         } & {
             [key: string]: unknown;
@@ -62922,7 +62840,10 @@ export interface components {
         Body_voice_create_api_api_voice_voices_create_post: {
             /** Name */
             name: string;
-            /** Audio */
+            /**
+             * Audio
+             * Format: binary
+             */
             audio: string;
         } & {
             [key: string]: unknown;
@@ -62978,7 +62899,10 @@ export interface components {
         };
         /** Body_voice_transcribe_api_api_voice_transcribe_post */
         Body_voice_transcribe_api_api_voice_transcribe_post: {
-            /** Audio */
+            /**
+             * Audio
+             * Format: binary
+             */
             audio: string;
             /**
              * Language
@@ -64597,6 +64521,10 @@ export interface components {
             message: string;
             /** Cache Type */
             cache_type: string;
+            /** Cleared */
+            cleared: {
+                [key: string]: number;
+            };
         } & {
             [key: string]: unknown;
         };
@@ -66425,6 +66353,11 @@ export interface components {
         CodeAnalyticsRequest: {
             /** Root Path */
             root_path: string;
+            /**
+             * Source Id
+             * @description Required: the code source
+             */
+            source_id: string;
         } & {
             [key: string]: unknown;
         };
@@ -66981,6 +66914,11 @@ export interface components {
             /** Root Path */
             root_path: string;
             /**
+             * Source Id
+             * @description Required: the code source
+             */
+            source_id: string;
+            /**
              * Force Reindex
              * @default false
              */
@@ -67015,6 +66953,11 @@ export interface components {
         CodeSearchRequest: {
             /** Query */
             query: string;
+            /**
+             * Source Id
+             * @description Required: the code source
+             */
+            source_id: string;
             /**
              * Search Type
              * @default semantic
@@ -84376,6 +84319,18 @@ export interface components {
             [key: string]: unknown;
         };
         /**
+         * KnowledgeSimilarDocumentsResponse
+         * @description Response for GET /documents/{document_id}/similar: search-result shaped, like POST /search.
+         */
+        KnowledgeSimilarDocumentsResponse: {
+            /** Success */
+            success: boolean;
+            /** Results */
+            results: unknown[];
+        } & {
+            [key: string]: unknown;
+        };
+        /**
          * KnowledgeStatsBasic
          * @description Shape of ``GET /api/knowledge_base/stats/basic``.
          *
@@ -93601,11 +93556,6 @@ export interface components {
         };
         /** PortfolioCreate */
         PortfolioCreate: {
-            /**
-             * Company Id
-             * Format: uuid
-             */
-            company_id: string;
             /** Name */
             name: string;
             /** Description */
@@ -94097,11 +94047,6 @@ export interface components {
         };
         /** ProgramCreate */
         ProgramCreate: {
-            /**
-             * Company Id
-             * Format: uuid
-             */
-            company_id: string;
             /** Portfolio Id */
             portfolio_id?: string | null;
             /** Name */
@@ -94173,11 +94118,6 @@ export interface components {
         };
         /** ProjectCreate */
         ProjectCreate: {
-            /**
-             * Company Id
-             * Format: uuid
-             */
-            company_id: string;
             /** Program Id */
             program_id?: string | null;
             /** Goal Id */
@@ -101842,11 +101782,6 @@ export interface components {
         };
         /** SprintCreate */
         SprintCreate: {
-            /**
-             * Company Id
-             * Format: uuid
-             */
-            company_id: string;
             /** Name */
             name: string;
             /** Goal Description */
@@ -108900,6 +108835,8 @@ export interface components {
             filter_adult_content: boolean;
             /** Anonymize Requests */
             anonymize_requests: boolean;
+            /** Third Party Fast Paths Enabled */
+            third_party_fast_paths_enabled: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -108947,6 +108884,8 @@ export interface components {
             filter_adult_content?: boolean | null;
             /** Anonymize Requests */
             anonymize_requests?: boolean | null;
+            /** Third Party Fast Paths Enabled */
+            third_party_fast_paths_enabled?: boolean | null;
         } & {
             [key: string]: unknown;
         };
@@ -110275,6 +110214,26 @@ export interface components {
 export type $defs = Record<string, never>;
 export interface operations {
     root_health_check_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    root_health_check_head: {
         parameters: {
             query?: never;
             header?: never;
@@ -121948,6 +121907,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KnowledgeSuggestionsContextResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_similar_documents_api_knowledge_base_documents__document_id__similar_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeSimilarDocumentsResponse"];
                 };
             };
             /** @description Validation Error */
@@ -136863,7 +136855,10 @@ export interface operations {
     };
     index_codebase_api_analytics_code_index_post: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description Required (#17758): the code source this result belongs to */
+                source_id: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -136916,7 +136911,10 @@ export interface operations {
     };
     get_code_quality_assessment_api_analytics_quality_assessment_get: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description Required (#17758): the code source this result belongs to */
+                source_id: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -136932,11 +136930,23 @@ export interface operations {
                     "application/json": components["schemas"]["AnalyticsCodeQualityAssessmentResponse"];
                 };
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
         };
     };
     get_code_quality_metrics_api_analytics_code_quality_metrics_get: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description Required (#17758): the code source this result belongs to */
+                source_id: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -136952,11 +136962,23 @@ export interface operations {
                     "application/json": components["schemas"]["AnalyticsCodeQualityMetricsResponse"];
                 };
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
         };
     };
     get_communication_chains_api_analytics_code_communication_chains_get: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description Required (#17758): the code source this result belongs to */
+                source_id: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -136970,13 +136992,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AnalyticsCodeCommunicationChainsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
     };
     analyze_communication_chains_detailed_api_analytics_code_analyze_communication_chains_post: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description Required (#17758): the code source this result belongs to */
+                source_id: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -136992,11 +137026,23 @@ export interface operations {
                     "application/json": components["schemas"]["AnalyticsCodeCommunicationChainsResponse"];
                 };
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
         };
     };
     get_code_quality_score_api_analytics_code_metrics_quality_score_get: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description Required (#17758): the code source this result belongs to */
+                source_id: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -137010,6 +137056,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AnalyticsCodeQualityScoreResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -141632,7 +141687,10 @@ export interface operations {
     };
     calculate_technical_debt_api_debt_calculate_post: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description Required (#17758): the code source this result belongs to */
+                source_id: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -141665,7 +141723,10 @@ export interface operations {
     };
     get_debt_summary_api_debt_summary_get: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description Required (#17758): the code source this result belongs to */
+                source_id: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -141681,11 +141742,23 @@ export interface operations {
                     "application/json": components["schemas"]["DataResponse_AnalyticsDebtSummaryResponse_"];
                 };
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
         };
     };
     get_debt_by_category_api_debt_by_category__category__get: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description Required (#17758): the code source this result belongs to */
+                source_id: string;
+            };
             header?: never;
             path: {
                 category: string;
@@ -141716,7 +141789,9 @@ export interface operations {
     };
     get_debt_trends_api_debt_trends_get: {
         parameters: {
-            query?: {
+            query: {
+                /** @description Required (#17758): the code source this result belongs to */
+                source_id: string;
                 days?: number;
             };
             header?: never;
@@ -141747,7 +141822,9 @@ export interface operations {
     };
     get_roi_priorities_api_debt_roi_priorities_get: {
         parameters: {
-            query?: {
+            query: {
+                /** @description Required (#17758): the code source this result belongs to */
+                source_id: string;
                 limit?: number;
             };
             header?: never;
@@ -141778,7 +141855,9 @@ export interface operations {
     };
     get_debt_report_api_debt_report_get: {
         parameters: {
-            query?: {
+            query: {
+                /** @description Required (#17758): the code source this result belongs to */
+                source_id: string;
                 /** @description json or markdown */
                 format?: string;
             };
@@ -152947,6 +153026,37 @@ export interface operations {
             };
         };
     };
+    cancel_batch_job_api_batch_jobs__job_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchJob"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_job_logs_api_batch_jobs__job_id__logs_get: {
         parameters: {
             query?: never;
@@ -162769,159 +162879,6 @@ export interface operations {
             };
         };
     };
-    index_codebase_api_analytics_code_code_index_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CodeAnalysisRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnalyticsCodeIndexResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_code_analysis_status_api_analytics_code_code_status_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnalyticsCodeStatusResponse"];
-                };
-            };
-        };
-    };
-    get_code_quality_assessment_api_analytics_code_quality_assessment_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnalyticsCodeQualityAssessmentResponse"];
-                };
-            };
-        };
-    };
-    get_code_quality_metrics_api_analytics_code_code_quality_metrics_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnalyticsCodeQualityMetricsResponse"];
-                };
-            };
-        };
-    };
-    get_communication_chains_api_analytics_code_code_communication_chains_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnalyticsCodeCommunicationChainsResponse"];
-                };
-            };
-        };
-    };
-    analyze_communication_chains_detailed_api_analytics_code_code_analyze_communication_chains_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnalyticsCodeCommunicationChainsResponse"];
-                };
-            };
-        };
-    };
-    get_code_quality_score_api_analytics_code_code_metrics_quality_score_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnalyticsCodeQualityScoreResponse"];
-                };
-            };
-        };
-    };
     index_codebase_api_code_search_index_post: {
         parameters: {
             query?: never;
@@ -162958,6 +162915,8 @@ export interface operations {
     search_code_get_api_code_search_search_get: {
         parameters: {
             query: {
+                /** @description Required (#17758): the code source this result belongs to */
+                source_id: string;
                 /** @description Search query */
                 q: string;
                 /** @description Search type */
@@ -163028,7 +162987,10 @@ export interface operations {
     };
     get_search_status_api_code_search_status_get: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description Required (#17758): the code source this result belongs to */
+                source_id: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -163042,6 +163004,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DataResponse_CodeSearchStatusResultResponse_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -163154,7 +163125,10 @@ export interface operations {
     };
     get_codebase_statistics_api_code_search_analytics_stats_get: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description Required (#17758): the code source this result belongs to */
+                source_id: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -163168,6 +163142,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DataResponse_CodeSearchStatsResultResponse_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -164596,7 +164579,10 @@ export interface operations {
     };
     natural_language_search_api_nl_search_search_post: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description Required (#17758): the code source this result belongs to */
+                source_id: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -166835,7 +166821,10 @@ export interface operations {
     };
     get_development_speedup_status_api_dev_speedup_status_get: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description Required (#17758): the code source this result belongs to */
+                source_id: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -166849,6 +166838,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DataResponse_DevSpeedupStatusResultResponse_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
