@@ -1,7 +1,7 @@
 # Pre-commit hooks configuration for AutoBot
 # Automatically enforces code quality standards before commits
 # Install: pip install pre-commit && pre-commit install
-
+default_stages: [pre-commit]
 repos:
   # Record branch name BEFORE stash cycle for post-stash verification (Issue #1670)
   # Must be the FIRST hook so the branch is captured before any stash/pop occurs.
@@ -161,12 +161,9 @@ repos:
           opentelemetry-api,
           opentelemetry-sdk
         ]
-        # Non-blocking for backends (4133+ pre-existing errors in GH#7105)
+        # Manual stage (pre-commit run --hook-stage manual mypy); CI runs backends mypy informationally (#22807)
+        stages: [manual]
         verbose: true
-        # Allow failures in backends but still show output
-        # Note: pre-commit doesn't have a native "warn" mode, so we use exclude to skip for now
-        # Once GH#7105 is resolved, remove this exclude to make it blocking
-        exclude: ^(autobot-backend|autobot-slm-backend)/
 
   # Trailing whitespace removal
   - repo: https://github.com/pre-commit/pre-commit-hooks
@@ -448,6 +445,13 @@ repos:
         exclude: ^autobot-frontend/src/i18n/
         stages: [pre-commit]
         description: "Flags t(key, {count}) calls on plural-form i18n keys that are missing the required 3rd count arg (#6976 AC3)"
+
+      - id: locale-english-copies
+        name: Locale files hold no copy of the English text (#22746)
+        entry: python3 scripts/prune_locale_english_copies.py --check
+        language: python
+        files: ^(autobot-frontend/src/i18n/locales/.*\.json|scripts/prune_locale_english_copies\.py)$
+        pass_filenames: false
 
   # AutoBot custom: regression-prevention for #7150 git safe.directory migration.
   # When code_source/ is owned by `autobot` (cloned by install.sh) and the

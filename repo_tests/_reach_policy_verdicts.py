@@ -47,6 +47,12 @@ _A_TO_M: dict[str, tuple[str, str, str]] = {
         "Playbook references in operational docs and scripts, not files: docs grow at their own rate, so a share "
         "of any file count would sink with nothing wrong.",
     ),
+    "slm-users-db-scan": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Non-test SLM python source, a subset of SLM python whose tests grow at their own rate; the growth "
+        "allowance absorbs #22848's re-homing and is reset to 0 in #22887.",
+    ),
     "chunk-identity-single-home-18142": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
@@ -87,10 +93,15 @@ _A_TO_M: dict[str, tuple[str, str, str]] = {
         "SUBSET_DRIFTS",
         "One test directory's Python, against all tracked Python; the rest of the suite grows at its own rate.",
     ),
+    "migration-gate-module-import-sweep": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "One production directory's Python, against all tracked Python; the rest of the tree grows at its own rate.",
+    ),
     "container-hardening-inline": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
-        "Non-test source is a subset of tracked .py under two roots; the test-file share drifts.",
+        "Non-test source is a subset of tracked .py under seven roots; the test-file share drifts.",
     ),
     "credential-field-name-only-callers": (
         ABSOLUTE,
@@ -395,6 +406,12 @@ _A_TO_M: dict[str, tuple[str, str, str]] = {
         ABSOLUTE,
         "FIXED_INVENTORY",
         "The requirements files and the root pyproject.toml: a small, deliberately enumerable set.",
+    ),
+    "locale-english-copies": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Non-English main-app locale files under one directory; a new language is a new file, "
+        "so no tracked count moves with it.",
     ),
     "kit-export-names-14908": (ABSOLUTE, "NOT_PATHS", "Names parsed out of the kit's index, not files."),
     "kit-shadow-ts-files-scanned-14908": (

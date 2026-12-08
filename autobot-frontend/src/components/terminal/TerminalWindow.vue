@@ -142,11 +142,10 @@
 </template>
 
 <script>
-import { saveTextFile, createDateFormatter, isoDateStamp } from '@autobot/ui'
+import { saveTextFile, createDateFormatter, isoDateStamp, useToast } from '@autobot/ui'
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useConfirmDialog } from '@/composables/useConfirmDialog';
-import { useToast } from '@/composables/useToast';
 import { useTerminalService } from '@/services/TerminalService';
 import { useRoute } from 'vue-router';
 import AdvancedStepConfirmationModal from './AdvancedStepConfirmationModal.vue';

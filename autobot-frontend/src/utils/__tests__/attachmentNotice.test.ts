@@ -57,11 +57,12 @@ describe('attachment notices (#20195)', () => {
     expect(showToast).toHaveBeenCalledWith('chat.attachmentNotice.image|pic.png|||', 'warning')
   })
 
-  it('every code has text in all 11 locales', () => {
+  // Contract (#22746): a locale omits text identical to English; it renders through fallbackLocale 'en'.
+  it('every code has text in all 11 locales, through English when a locale omits it', () => {
     const locales = { en, ar, de, es, fa, fr, he, lv, pl, pt, ur } as Record<string, any>
     for (const [name, tree] of Object.entries(locales)) {
       for (const code of ATTACHMENT_NOTICE_CODES) {
-        expect(tree.chat.attachmentNotice[code], `${name}:${code}`).toBeTruthy()
+        expect(tree.chat.attachmentNotice[code] ?? en.chat.attachmentNotice[code], `${name}:${code}`).toBeTruthy()
       }
     }
   })

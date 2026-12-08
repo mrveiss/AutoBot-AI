@@ -41,15 +41,18 @@ on:
     # `merge_queue` ruleset rule is enabled -- this event does not exist before then.
   workflow_dispatch:
     # The ONLY way a pull request gets CI: the PR coordinator dispatches this for a `land-next` pull request
-    # (#20825). The three inputs are REQUIRED: a hand dispatch must name the pull request, its head and its
-    # merge base, and `pr-context` checks all three live.
+    # (#20825). `head_sha` and `base_sha` are REQUIRED: a hand dispatch must name its head and its merge base,
+    # and `pr-context` checks both live. `pr_number` is optional ONLY for a STACK run (#22843): the coordinator
+    # merges up to four green pull requests onto `stack/<ts>` and dispatches this file once on that tip with
+    # `pr_number` empty and `base_sha` = the main commit the stack was cut from. `pr-context` accepts an empty
+    # `pr_number` only on a `stack/*` ref and fails closed on any other dispatch.
     # A STACKED pull request (base is another feature branch) is dispatched like any other (#14747).
     # No `paths:` filter exists, deliberately (#13388, #14353): which gates have work is decided by
     # `changes` below, never by an event filter.
     inputs:
       pr_number:
-        description: Pull request this run is for
-        required: true
+        description: Pull request this run is for; empty ONLY for a stack run on a stack/* ref (#22843)
+        required: false
         type: string
       head_sha:
         description: Head commit the coordinator read; the run cancels itself when the branch tip differs
@@ -60,14 +63,16 @@ on:
         required: true
         type: string
 
-run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || github.workflow }}"
+# #22843: a stack run reads `stack <ref> @ <sha>`; the `PR #<n> @ <sha>` form stays the identity the fan-out lookup matches.
+run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || (startsWith(github.ref, 'refs/heads/stack/') && format('stack {0} @ {1}', github.ref_name, inputs.head_sha)) || github.workflow }}"
 concurrency:
   # #19283 review: a push keys on its own commit, so no later merge can cancel it. With one
   # group per ref, GitHub's `queue: single` cancelled a PENDING push run when the next merge
   # queued -- and the ratchets' base for a push is the commit before it, so a raise in the
   # cancelled merge was accepted for good by the next one. A pull request keys on its NUMBER (#20825):
   # a renamed head or a fork mirror stays one group, and a new head of the same pull request
-  # cancels the superseded run. Merge groups keep the per-ref group.
+  # cancels the superseded run. Merge groups keep the per-ref group. A stack run (#22843) has no pull request
+  # number: it falls to `github.ref`, one group per `stack/<ts>` branch, and `cancel-in-progress` below is false.
   group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || (github.event_name == 'push' && github.sha || github.ref) }}
   # #13432: cancel superseded PR runs, but let a push to a base branch finish (each merge gets a verdict).
   # #18558: this is the ONE concurrency block.
@@ -92,7 +97,12 @@ jobs:
     outputs:
       # The facts of the pull request, looked up live by `pr-context` (empty on push / merge_group / manual runs).
       is_pr: ${{ steps.pr.outputs.is-pr }}
+      # #22843: a stack run (coordinator dispatch on stack/* with no pull request). is_pr stays false, so it behaves as a push to main;
+      # this flag lets the gates that scope by "a change under review" (security, CodeQL, pre-commit range) treat its diff the same way.
+      is_stack: ${{ steps.pr.outputs.is-stack }}
       pr_number: ${{ steps.pr.outputs.number }}
+      # #16320: the python-suite shard queue lane (pull request number mod 4); expressions have no `%`.
+      pr_lane: ${{ steps.lane.outputs.lane }}
       head_sha: ${{ steps.pr.outputs.head-sha }}
       base_sha: ${{ steps.pr.outputs.base-sha }}
       base_ref: ${{ steps.pr.outputs.base-ref }}
@@ -104,6 +114,8 @@ jobs:
       # head, or a fork head the coordinator mirrored to `ci/pr-<N>` after a per-commit owner approval AND whose
       # commit is the pull request's live head (pr-context validated `github.sha` against it). `pr-context`
       # already refuses any other fork head; every such job repeats the check, so one missed step is not a hole.
+      # #22843: a stack run is trusted by `is-pr != 'true'`: pr-context only lets a `stack/*` ref through, and
+      # that branch is created by the coordinator from pull requests it already signed.
       trusted: ${{ steps.pr.outputs.is-pr != 'true' || steps.pr.outputs.same-repo == 'true' || (github.ref == format('refs/heads/ci/pr-{0}', steps.pr.outputs.number) && github.sha == steps.pr.outputs.head-sha) }}
       # JSON list of the path-filtered advisory workflows whose paths changed; `fan-out` dispatches them.
       satellites: ${{ steps.sat.outputs.satellites }}
@@ -132,14 +144,23 @@ jobs:
             || steps.dk.outputs.docker == 'true' }}
       run_api_wiring: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.bp.outputs.wiring == 'true' }}
       # `!= 'false'`, not `== 'true'`: an empty output still RUNS the check (#13862).
-      run_migrations: ${{ steps.gp.outputs.self == 'true' || steps.gp.outputs.migrations != 'false' }}
+      # #22820: a pull request runs the ~19 min matrix only when `gate-paths.yml` `migrations` matched; a push to
+      # main and a merge group run it unconditionally (as run_docker_smoke does). Schedule: scheduled-migration.
+      run_migrations: >-
+        ${{ github.event_name == 'merge_group'
+            || (github.event_name == 'push' && github.ref_name == 'main')
+            || steps.gp.outputs.self == 'true'
+            || steps.gp.outputs.migrations != 'false' }}
+      # #22820: the pure alembic/schema tests of the matrix. The app-importing ones run on `run_migrations`.
+      # A push or merge_group has no PR-sized diff to narrow by, so it runs both groups.
+      run_migrations_pure: ${{ steps.pr.outputs.is-pr != 'true' || steps.gp.outputs.self == 'true' || steps.gp.outputs.migrations_pure != 'false' }}
       run_types: ${{ steps.gp.outputs.self == 'true' || steps.gp.outputs.types != 'false' }}
       run_slm_types: ${{ steps.gp.outputs.self == 'true' || steps.gp.outputs.slm_types != 'false' }}
       # verify-precommit-config is never filtered; only its repo-wide sweep is scoped.
       run_precommit_sweep: ${{ steps.docs.outputs.precommit_sweep == 'true' }}
       run_security: >-
         ${{ (github.event_name == 'push' && github.ref_name == 'main')
-            || (steps.pr.outputs.is-pr == 'true'
+            || ((steps.pr.outputs.is-pr == 'true' || steps.pr.outputs.is-stack == 'true')
                 && (steps.gp.outputs.self == 'true' || steps.gp.outputs.security_scope == 'true')) }}
       run_deps_scan: ${{ steps.gp.outputs.self == 'true' || steps.bp.outputs.deps == 'true' }}
       run_static_analysis: ${{ steps.gp.outputs.self == 'true' || steps.bp.outputs.static_analysis == 'true' }}
@@ -169,6 +190,16 @@ jobs:
           pr-number: ${{ inputs.pr_number }}
           head-sha: ${{ inputs.head_sha }}
           base-sha: ${{ inputs.base_sha }}
+
+      # #16320: one of four python-suite shard lanes per pull request. Fails open to lane 0 on a non-numeric number.
+      - name: Pick the python-suite shard lane
+        id: lane
+        env:
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+        run: |
+          lane=0
+          case "${PR_NUMBER}" in ''|*[!0-9]*) ;; *) lane=$(( 10#${PR_NUMBER} % 4 )) ;; esac
+          echo "lane=${lane}" >> "$GITHUB_OUTPUT"
 
       # #21490 / #21519: decide from facts of the PULL REQUEST (its author, its head and base) as `pr-context`
       # read them -- never `github.actor`, which is the coordinator's token owner on a dispatch. Labels are
@@ -276,7 +307,8 @@ jobs:
       - name: Select the CodeQL languages
         id: langs
         env:
-          IS_PR: ${{ steps.pr.outputs.is-pr }}
+          # #22843: a stack run narrows CodeQL to the languages its diff touches, as a pull request does
+          IS_PR: ${{ steps.pr.outputs.is-pr == 'true' || steps.pr.outputs.is-stack == 'true' }}
           EVENT: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
           SELF: ${{ steps.gp.outputs.self }}
@@ -382,7 +414,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\nscripts/lib"
           persist-credentials: false
       - name: Dispatch the satellites whose paths changed
         env:
@@ -550,6 +582,9 @@ jobs:
     #
     # - The shard number is in the key. One shared key would make a PR's own
     #   shards wait on each other.
+    # - Owner decision 2026-12-06: up to 4 PR lanes, FIFO within a lane. A pull
+    #   request's key carries `needs.changes.outputs.pr_lane` (PR number mod 4),
+    #   so up to four PR runs hold the same shard at once instead of one.
     # - Pushes and merge groups key on the ref as well, so a post-merge
     #   verification never queues behind PR work.
     # - `queue: max` can't be combined with cancel-in-progress, and doesn't need
@@ -559,7 +594,7 @@ jobs:
     #   line and isn't waiting for a runner. Watchdogs must not read it as an
     #   outage (#16309).
     concurrency:
-      group: ${{ inputs.pr_number != '' && format('python-suite-shard-{0}', matrix.shard) || format('python-suite-shard-{0}-{1}', matrix.shard, github.ref) }}
+      group: ${{ inputs.pr_number != '' && format('python-suite-shard-{0}-lane-{1}', matrix.shard, needs.changes.outputs.pr_lane) || format('python-suite-shard-{0}-{1}', matrix.shard, github.ref) }}
       queue: max
       cancel-in-progress: false
     # An eighth of a ~51-minute run, with generous headroom: observed runner
@@ -1028,7 +1063,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1082,7 +1117,8 @@ jobs:
         id: files
         run: |
           mkdir -p "$RUNNER_TEMP/related"
-          gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" \
+          source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
+          retry_gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" \
             --jq '.[] | select(.status != "removed") | .filename' > "$RUNNER_TEMP/related/all.txt"
           sed -n "s|^\(libs/autobot-ui/.*\)|${GITHUB_WORKSPACE}/\1|p" "$RUNNER_TEMP/related/all.txt" > "$RUNNER_TEMP/related/kit.txt"
           echo "libs/autobot-ui: $(wc -l < "$RUNNER_TEMP/related/kit.txt") changed file(s)"
@@ -1212,7 +1248,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1251,7 +1287,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1291,7 +1327,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1331,7 +1367,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1370,7 +1406,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1392,6 +1428,8 @@ jobs:
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.run_migrations == 'true' }}
     uses: ./.github/workflows/_gate-migration.yml
+    with:
+      pure: ${{ needs.changes.outputs.run_migrations_pure == 'true' }}
     permissions:
       contents: read
       packages: read
@@ -1410,7 +1448,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1470,7 +1508,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1498,7 +1536,8 @@ jobs:
       contents: read
     with:
       sweep: ${{ needs.changes.outputs.run_precommit_sweep }}
-      is_pr: ${{ needs.changes.outputs.is_pr }}
+      # #22843: a stack run scopes the pre-commit sweep to base_sha..HEAD like a pull request, never --all-files (30+ min)
+      is_pr: ${{ format('{0}', needs.changes.outputs.is_pr == 'true' || needs.changes.outputs.is_stack == 'true') }}
       base_sha: ${{ needs.changes.outputs.base_sha }}
 
   # Gate: publishes the REQUIRED `verify-precommit-config` context. It always applies: nothing about a diff
@@ -1516,7 +1555,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
