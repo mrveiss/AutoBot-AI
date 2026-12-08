@@ -36,7 +36,7 @@ Context7 MCP подгружает свежие примеры кода и док
 
 ### Требования
 
-- Node.js >= v18.0.0
+- Node.js >= v20.0.0
 - Cursor, Windsurf, Claude Desktop или другой MCP клиент
 
 ### Установка через Smithery
@@ -216,7 +216,7 @@ claude mcp add context7 -- npx -y @upstash/context7-mcp
    <summary>Нажмите, чтобы просмотреть содержимое файла Dockerfile</summary>
 
    ```Dockerfile
-   FROM node:18-alpine
+   FROM node:lts-alpine
 
    WORKDIR /app
 
@@ -397,7 +397,7 @@ npx -y @modelcontextprotocol/inspector npx @upstash/context7-mcp
 
 3. Попробуйте использовать `deno` как замену `npx` или `bunx`.
 
-4. Убедитесь, что используете версию Node v18 или выше, чтобы `npx` поддерживал встроенный `fetch`.
+4. Убедитесь, что используете версию Node v20 или выше, чтобы `npx` поддерживал встроенный `fetch`.
 
 ## Отказ от ответственности
 

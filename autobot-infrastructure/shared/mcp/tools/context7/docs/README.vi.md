@@ -42,7 +42,7 @@ Xem [hướng dẫn thêm dự án](./adding-projects.md) để học cách thê
 
 ### Yêu Cầu
 
-- Node.js >= v18.0.0
+- Node.js >= v20.0.0
 - Cursor, Windsurf, Claude Desktop hoặc MCP Client khác
 
 <details>
@@ -427,7 +427,7 @@ Nếu bạn muốn chạy MCP server trong Docker container:
    <summary>Click để xem nội dung Dockerfile</summary>
 
    ```Dockerfile
-   FROM node:18-alpine
+   FROM node:lts-alpine
 
    WORKDIR /app
 
@@ -970,7 +970,7 @@ Sử dụng flag `--experimental-fetch` để vượt qua các vấn đề liên
 1. Thử thêm `@latest` vào tên package
 2. Sử dụng `bunx` như một thay thế cho `npx`
 3. Cân nhắc sử dụng `deno` như một thay thế khác
-4. Đảm bảo bạn đang sử dụng Node.js v18 trở lên để hỗ trợ native fetch
+4. Đảm bảo bạn đang sử dụng Node.js v20 trở lên để hỗ trợ native fetch
 
 </details>
 

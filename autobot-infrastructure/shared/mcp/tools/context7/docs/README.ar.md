@@ -36,7 +36,7 @@
 
 ### المتطلبات
 
-- Node.js إصدار 18.0.0 أو أعلى
+- Node.js إصدار 20.0.0 أو أعلى
 - Cursor، Windsurf، Claude Desktop أو أي عميل MCP آخر
 
 ### التثبيت عبر Smithery
@@ -188,7 +188,7 @@ claude mcp add context7 -- npx -y @upstash/context7-mcp@latest
 **Dockerfile:**
 
 ```Dockerfile
-FROM node:18-alpine
+FROM node:lts-alpine
 WORKDIR /app
 RUN npm install -g @upstash/context7-mcp@latest
 CMD ["context7-mcp"]
@@ -312,7 +312,7 @@ npx -y @modelcontextprotocol/inspector npx @upstash/context7-mcp@latest
 1. أزل `@latest`
 2. جرّب `bunx`
 3. جرّب `deno`
-4. تأكد أنك تستخدم Node v18 أو أحدث
+4. تأكد أنك تستخدم Node v20 أو أحدث
 
 ## إخلاء مسؤولية
 
