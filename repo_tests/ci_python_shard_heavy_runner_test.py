@@ -9,7 +9,8 @@ shard job picks ``[self-hosted, autobot-heavy]`` only when ``changes.outputs.hea
 ``'true'``, and that output is true only for a push to main, a merge group or a dispatch, only
 while the repository variable ``HEAVY_RUNNER`` is ``on`` (the off switch), and never for a
 ``pull_request`` / ``pull_request_target`` event. Several runners share one host, so the Redis
-service must not claim a fixed host port there.
+service must not claim a fixed host port there. ``provision-packages`` and ``short-check`` follow the
+shards through the same output (#22912).
 """
 
 from __future__ import annotations
@@ -33,14 +34,34 @@ def _gate() -> str:
 def test_shard_runs_on_heavy_runner_only_through_the_gate_output() -> None:
     runs_on = _jobs()["python-shard"]["runs-on"]
     assert "needs.changes.outputs.heavy_runner == 'true'" in runs_on
+    assert "matrix.shard <= fromJSON(needs.changes.outputs.heavy_slots)" in runs_on
     assert 'fromJSON(\'["self-hosted","autobot-heavy"]\')' in runs_on
     assert runs_on.rstrip("} ").endswith("|| 'ubuntu-latest'")
 
 
-def test_only_the_python_shard_job_selects_self_hosted() -> None:
+#: #22912: the jobs that may run on the host, each through the same gate output. short-check holds no secret;
+#: provision-packages builds the host venv cache once before the shards start.
+_HEAVY_JOBS = {"python-shard", "provision-packages", "short-check"}
+
+
+def test_only_the_gated_jobs_select_self_hosted() -> None:
     for name, job in _jobs().items():
-        if name != "python-shard":
+        if name not in _HEAVY_JOBS:
             assert "self-hosted" not in str(job.get("runs-on")), f"{name} must not select self-hosted"
+
+
+@pytest.mark.parametrize("name", sorted(_HEAVY_JOBS))
+def test_every_self_hosted_job_selects_it_through_the_same_gate(name: str) -> None:
+    runs_on = _jobs()[name]["runs-on"]
+    if name == "python-shard":
+        assert "needs.changes.outputs.heavy_runner == 'true'" in runs_on
+    elif name == "provision-packages":
+        # a mixed run needs the hosted actions/cache and apt .debs saves, so only a fully pooled run moves it
+        assert "heavy_runner == 'true' && needs.changes.outputs.heavy_slots == '8'" in runs_on
+    else:
+        # short-check follows the pool whenever it takes any shard: heavy_runner and a non-zero share
+        assert "heavy_runner == 'true' && needs.changes.outputs.heavy_slots != '0'" in runs_on
+    assert "changes" in _jobs()[name]["needs"]
 
 
 def test_gate_requires_the_off_switch_variable() -> None:
@@ -171,7 +192,12 @@ def test_workflow_has_no_fork_code_trigger() -> None:
 def test_redis_service_port_is_ephemeral_on_self_hosted_and_6379_on_hosted() -> None:
     job = _jobs()["python-shard"]
     (port,) = job["services"]["redis"]["ports"]
-    assert "needs.changes.outputs.heavy_runner == 'true' && '6379' || '6379:6379'" in port
+    gate = (
+        "needs.changes.outputs.heavy_runner == 'true' " "&& matrix.shard <= fromJSON(needs.changes.outputs.heavy_slots)"
+    )
+    assert f"{gate} && '6379' || '6379:6379'" in port
+    # the port mapping and the runner label key on the same per-shard condition, so they can never disagree
+    assert gate in _jobs()["python-shard"]["runs-on"]
 
 
 def test_suite_reads_the_mapped_port_from_the_ssot_env_override() -> None:
@@ -182,3 +208,29 @@ def test_suite_reads_the_mapped_port_from_the_ssot_env_override() -> None:
     assert 'AUTOBOT_REDIS_PORT=${REDIS_HOST_PORT}" >> "$GITHUB_ENV"' in step["run"]
     names = [s.get("name") or s.get("uses") for s in steps]
     assert names.index(step["name"]) < names.index("./.github/actions/setup-python-suite")
+
+
+def test_slots_step_is_zero_when_off_and_reads_the_pool_script_when_on() -> None:
+    step = next(s for s in _jobs()["changes"]["steps"] if s.get("id") == "heavy")
+    assert "pipeline-scripts/ci_heavy_slots.py" in step["run"]
+    assert 'echo "slots=0"' in step["run"] and '"${TRUSTED}" = "true"' in step["run"]
+    assert step["env"]["HEAVY_RUNNER"] == "${{ vars.HEAVY_RUNNER }}"
+    assert _jobs()["changes"]["outputs"]["heavy_slots"] == "${{ steps.heavy.outputs.slots }}"
+
+
+def _lands_on_pool(heavy: str, shard: int, slots: int, key: str) -> bool:
+    job = _jobs()["python-shard"]
+    expr = job["runs-on"] if key == "runs-on" else job["services"]["redis"]["ports"][0]
+    cut = " && fromJSON('[" if key == "runs-on" else " && '6379'"
+    cond = expr.strip()[3:-2].split(cut)[0]
+    cond = cond.replace("fromJSON(needs.changes.outputs.heavy_slots)", str(slots))
+    cond = cond.replace("needs.changes.outputs.heavy_runner", repr(heavy)).replace("matrix.shard", str(shard))
+    return bool(eval(cond.replace("&&", "and"), {"__builtins__": {}}))  # noqa: S307 - repo-owned expression
+
+
+@pytest.mark.parametrize("key", ["runs-on", "ports"])
+@pytest.mark.parametrize("heavy", ["true", "false"])
+@pytest.mark.parametrize("shard", [1, 2, 3, 8])
+@pytest.mark.parametrize("slots", [0, 1, 2])
+def test_pool_slots_truth_table(heavy: str, shard: int, slots: int, key: str) -> None:
+    assert _lands_on_pool(heavy, shard, slots, key) is (heavy == "true" and shard <= slots)
