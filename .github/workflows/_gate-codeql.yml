@@ -12,7 +12,7 @@
 # each dismissal's reason kept as a comment there.
 #
 # Triggers
-# - push to release or main, the weekly schedule and workflow_dispatch:
+# - push to main, the weekly schedule and workflow_dispatch:
 #   unfiltered, every language. A pull request's results are compared with the
 #   analysis of its base branch, so a base scan must never be skipped by a path
 #   filter; GitHub's CodeQL docs advise against `paths` on `on.push` for that
@@ -74,13 +74,13 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066  # v4.39.3
+        uses: github/codeql-action/init@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea  # v4.39.4
         with:
           languages: ${{ matrix.language }}
           config-file: ./.github/codeql/codeql-config.yml
 
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066  # v4.39.3
+        uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea  # v4.39.4
         with:
           category: "/language:${{ matrix.language }}"
           upload: ${{ inputs.upload || 'always' }}

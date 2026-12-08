@@ -30,6 +30,7 @@ import time
 from typing import Any, AsyncIterator, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_claude_models import CLAUDE_VERTEX_IDS
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import (
     GOOGLE_GEMINI15_FLASH,
@@ -63,13 +64,7 @@ _VERTEX_GEMINI_MODELS = [
     GOOGLE_GEMINI15_FLASH,
 ]
 
-_VERTEX_CLAUDE_MODELS = [
-    "claude-opus-4@20251101",
-    "claude-sonnet-4-5@20251101",
-    "claude-3-5-sonnet-v2@20241022",
-    "claude-3-5-haiku@20241022",
-    "claude-3-opus@20240229",
-]
+_VERTEX_CLAUDE_MODELS = list(CLAUDE_VERTEX_IDS.values())  # #22309: declared once in ssot_claude_models
 
 VERTEX_MODELS = _VERTEX_GEMINI_MODELS + _VERTEX_CLAUDE_MODELS
 

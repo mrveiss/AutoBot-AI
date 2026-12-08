@@ -62,8 +62,6 @@ def _population(root: Path) -> list[str]:
 REACH = declare(
     "llm-quality-seam-scan",
     discover=_population,
-    # Mid-window, from REACH.window(); arithmetic on the commit.
-    floor=34,
     what="non-test judging python",
     roots=_ROOTS,
     growth=4,

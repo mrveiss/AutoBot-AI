@@ -49,6 +49,10 @@ scripts/umbrella_label_drift.py
 # Same reasoning again: reads live issue bodies through the identical
 # GitHubApi transport, reports only, and has no runtime role (#15566).
 scripts/scope_box_artefact_drift.py
+# Wiki renderer: runs only in the wiki workflow on a CI runner (wiki.yml), never in an
+# image, and calls the docs generator that lives in the excluded pipeline-scripts tree
+# (#19674). Same fix as the tools above: keep the tool out of the image.
+scripts/ci/build_wiki.py
 
 # Documentation (not needed in containers)
 docs
