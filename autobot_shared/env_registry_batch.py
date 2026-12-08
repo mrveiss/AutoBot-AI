@@ -62,7 +62,7 @@ register_env_var(
     EnvVarSpec(
         name="PR_CONFLICT_GATE_MAX_ATTEMPTS",
         type=int,
-        default=6,
+        default=8,
         description=(
             "How many times the PR merge-conflict gate reads a PR whose mergeable state "
             "GitHub reports as unknown before reporting it pending; clamped to 1..10 (#19769)."
@@ -79,6 +79,19 @@ register_env_var(
         description=(
             "Initial seconds the PR merge-conflict gate waits between reads of an unknown "
             "mergeable state; doubles each retry, clamped to 0..60 (#19769)."
+        ),
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="PR_CONFLICT_GATE_RUN_BUDGET_SECONDS",
+        type=float,
+        default=720.0,
+        description=(
+            "Wall-clock seconds one PR merge-conflict gate run may take, from before the PR listing "
+            "to the last status; clamped to 60..780 to stay inside the job's 900 s timeout (#20573)."
         ),
         component="backend",
     )
@@ -110,5 +123,76 @@ register_env_var(
             "(task_handlers/llm_handlers.py, #19649); a larger request is capped, not refused."
         ),
         component="ai",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_BATCH_JOB_CAS_ATTEMPTS",
+        type=int,
+        default=5,
+        range=(1, 50),
+        description=(
+            "Attempts a batch-job status transition makes before giving up on a record that keeps "
+            "changing under it (services/batch_job_store.py, #18751). Clamped to 1..50."
+        ),
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_KB_SIMILAR_MAX_LIMIT",
+        type=int,
+        default=50,
+        range=(1, 500),
+        description=(
+            "Ceiling on ?limit= for GET /api/knowledge_base/documents/{id}/similar "
+            "(api/knowledge_suggestions.py, #18751). Clamped to 1..500."
+        ),
+        component="kb",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_KB_SIMILAR_DEFAULT_LIMIT",
+        type=int,
+        default=5,
+        description=(
+            "Default ?limit= for the similar-documents route (api/knowledge_suggestions.py, #18751). "
+            "Clamped to 1..AUTOBOT_KB_SIMILAR_MAX_LIMIT."
+        ),
+        range=(1, 500),
+        component="kb",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_KB_SIMILAR_OVERFETCH_FACTOR",
+        type=int,
+        default=4,
+        range=(1, 20),
+        description=(
+            "Hits the similar-documents route fetches per result wanted, so dropped self and "
+            "unreadable hits do not shorten the result (api/knowledge_suggestions.py, #18751). "
+            "Clamped to 1..20."
+        ),
+        component="kb",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_KB_SIMILAR_MAX_FETCH",
+        type=int,
+        default=200,
+        range=(2, 1000),
+        description=(
+            "Cap on hits the similar-documents route fetches (api/knowledge_suggestions.py, "
+            "#18751). Clamped to 2..1000."
+        ),
+        component="kb",
     )
 )

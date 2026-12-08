@@ -162,7 +162,7 @@ async def test_a_stuck_entry_is_kept_marked_skipped_and_counted(root):
 @pytest.mark.asyncio
 async def test_a_failing_entry_does_not_stop_a_later_one_in_the_same_drain(root):
     bad = _entry("/etc/passwd", root)
-    good_file = root / "t" / "a.txt"
+    good_file = root / _COMPANY / "a.txt"
     good_file.parent.mkdir()
     _write(good_file, b"x")
     good = _entry(good_file, root)
@@ -186,7 +186,8 @@ async def test_a_missing_parent_directory_is_a_failure_and_the_entry_stays(root)
 async def test_a_missing_root_leaves_the_entry_untouched(tmp_path, caplog):
     """#20226: an absent root drains nothing; no attempt is recorded, so it never goes stuck."""
     absent = tmp_path / "unmounted"
-    entry = _entry(absent / "t" / "a.txt", absent)
+    target = absent / _COMPANY / "a.txt"
+    entry = _entry(target, absent)
     session = FakeAsyncSession(results=[FakeResult([entry])])
     assert await outbox.drain_removals(session, absent, entry.root_id) == 0
     assert entry not in session.deleted and entry.attempts in (None, 0) and not session.statements
@@ -369,3 +370,15 @@ async def test_the_entrys_own_staged_file_is_removable_but_not_through_another_a
     assert await outbox.drain_removals(session, root, refused.root_id) == 0 and staged.exists()
     session = FakeAsyncSession(results=[FakeResult([allowed])])
     assert await outbox.drain_removals(session, root, allowed.root_id) == 1 and not staged.exists()
+
+
+@pytest.mark.asyncio
+async def test_an_outbox_entry_into_another_companys_tree_is_refused_and_recorded(root):
+    """#17416: in the shared root but not in the entry's own company tree -- must not unlink."""
+    other = root / str(uuid.uuid4()) / _ITEM / f"{uuid.uuid4()}.txt"
+    other.parent.mkdir(parents=True)
+    _write(other, b"theirs")
+    entry = _entry(other, root, company_id=uuid.UUID(_COMPANY))
+    session = FakeAsyncSession(results=[FakeResult([entry]), FakeResult([0]), FakeResult([0])])
+    assert (await AttachmentService().drain_removals(session))["removed"] == 0
+    assert _read(other) == b"theirs" and entry not in session.deleted and "ValueError" in entry.last_error
