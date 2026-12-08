@@ -14,6 +14,9 @@ service must not claim a fixed host port there.
 
 from __future__ import annotations
 
+import re
+
+import pytest
 from repo_tests._ci_shards import ci_document
 
 _HEAVY = ["self-hosted", "autobot-heavy"]
@@ -44,14 +47,120 @@ def test_gate_requires_the_off_switch_variable() -> None:
     assert "vars.HEAVY_RUNNER == 'on'" in _gate()
 
 
-def test_gate_never_admits_a_pull_request_event() -> None:
-    gate = _gate()
-    assert "pull_request" not in gate
-    assert "pull_request_target" not in gate
-    for event in ("merge_group", "workflow_dispatch"):
-        assert f"github.event_name == '{event}'" in gate
-    assert "github.event_name == 'push' && github.ref == 'refs/heads/main'" in gate
-    assert "same-repo == 'true'" in gate
+_TOKEN = re.compile(r"\s*(==|!=|&&|\|\||\(|\)|'[^']*'|[A-Za-z_][\w.\-]*)")
+
+
+def _tokens(expr: str) -> list[str]:
+    out, pos = [], 0
+    while pos < len(expr.rstrip()):
+        m = _TOKEN.match(expr, pos)
+        assert m, f"cannot tokenise {expr[pos:]!r}"
+        out.append(m.group(1))
+        pos = m.end()
+    return out
+
+
+def evaluate(expr: str, ctx: dict[str, str]) -> bool:
+    """Evaluate the `${{ ... }}` expression: ==, !=, &&, ||, parentheses, strings and context refs."""
+    body = expr.strip()
+    assert body.startswith("${{") and body.endswith("}}")
+    toks = _tokens(body[3:-2])
+    pos = 0
+
+    def atom() -> str | bool:
+        nonlocal pos
+        tok = toks[pos]
+        pos += 1
+        if tok == "(":
+            val = or_()
+            assert toks[pos] == ")"
+            pos += 1
+            return val
+        if tok.startswith("'"):
+            return tok[1:-1]
+        assert tok in ctx, f"unknown context ref {tok}"
+        return ctx[tok]
+
+    def cmp_() -> str | bool:
+        nonlocal pos
+        left = atom()
+        while pos < len(toks) and toks[pos] in ("==", "!="):
+            op = toks[pos]
+            pos += 1
+            right = atom()
+            left = (left == right) if op == "==" else (left != right)
+        return left
+
+    def and_() -> str | bool:
+        nonlocal pos
+        left = cmp_()
+        while pos < len(toks) and toks[pos] == "&&":
+            pos += 1
+            right = cmp_()
+            left = left and right
+        return left
+
+    def or_() -> str | bool:
+        nonlocal pos
+        left = and_()
+        while pos < len(toks) and toks[pos] == "||":
+            pos += 1
+            right = and_()
+            left = left or right
+        return left
+
+    result = or_()
+    assert pos == len(toks), f"trailing tokens {toks[pos:]}"
+    return bool(result)
+
+
+def _gate_for(event: str, ref: str, is_pr: str, same_repo: str, var: str) -> bool:
+    ctx = {
+        "github.event_name": event,
+        "github.ref": ref,
+        "steps.pr.outputs.is-pr": is_pr,
+        "steps.pr.outputs.same-repo": same_repo,
+        "vars.HEAVY_RUNNER": var,
+    }
+    return evaluate(_gate(), ctx)
+
+
+@pytest.mark.parametrize(
+    ("event", "ref", "is_pr", "same_repo", "var", "expected"),
+    [
+        ("pull_request", "refs/heads/main", "false", "true", "on", False),
+        ("pull_request", "refs/pull/1/merge", "true", "true", "on", False),
+        ("pull_request_target", "refs/heads/main", "true", "true", "on", False),
+        ("workflow_dispatch", "refs/heads/ci/pr-5", "true", "false", "on", False),
+        ("merge_group", "refs/heads/gh-readonly-queue/main/x", "true", "false", "on", False),
+        ("push", "refs/heads/feature", "false", "false", "on", False),
+        ("push", "refs/heads/main", "false", "false", "off", False),
+        ("push", "refs/heads/main", "false", "false", "", False),
+        ("workflow_dispatch", "refs/heads/ci/pr-5", "true", "true", "on", True),
+        ("workflow_dispatch", "refs/heads/stack/x", "false", "false", "on", True),
+        ("merge_group", "refs/heads/gh-readonly-queue/main/x", "false", "false", "on", True),
+        ("push", "refs/heads/main", "false", "false", "on", True),
+    ],
+)
+def test_gate_truth_table(event: str, ref: str, is_pr: str, same_repo: str, var: str, expected: bool) -> None:
+    assert _gate_for(event, ref, is_pr, same_repo, var) is expected
+
+
+def test_pr_context_step_has_no_if_so_it_fails_the_job_instead_of_skipping() -> None:
+    """The gate admits an empty `is-pr` only because this step always runs and fails closed."""
+    steps = _jobs()["changes"]["steps"]
+    (step,) = [s for s in steps if s.get("id") == "pr"]
+    assert step["uses"] == "./.github/actions/pr-context"
+    assert "if" not in step and "continue-on-error" not in step
+
+
+def test_redis_port_startup_check_follows_the_suite_setup() -> None:
+    steps = _jobs()["python-shard"]["steps"]
+    names = [s.get("name") or s.get("uses") for s in steps]
+    (check,) = [s for s in steps if "resolves the exported Redis port" in s.get("name", "")]
+    assert check["if"] == "runner.environment == 'self-hosted'"
+    assert "resolve_redis_endpoint" in check["run"]
+    assert names.index(check["name"]) > names.index("./.github/actions/setup-python-suite")
 
 
 def test_workflow_has_no_fork_code_trigger() -> None:

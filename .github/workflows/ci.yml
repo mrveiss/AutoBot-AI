@@ -132,6 +132,8 @@ jobs:
       # is trusted -- a same-repository head. This workflow has no `pull_request` / `pull_request_target`
       # trigger, so fork code never reaches the host. `vars.HEAVY_RUNNER == 'on'` is the off switch: unset
       # (the default) keeps every shard on `ubuntu-latest`, so an offline runner cannot queue a run forever.
+      # `is-pr != 'true'` below admits an EMPTY output only because `pr-context` has no `if:` and fails the job on
+      # any error (a skipped or failed lookup can never reach here as empty); repo_tests pins that.
       heavy_runner: ${{ vars.HEAVY_RUNNER == 'on' && (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && (steps.pr.outputs.is-pr != 'true' || steps.pr.outputs.same-repo == 'true') }}
       # JSON list of the path-filtered advisory workflows whose paths changed; `fan-out` dispatches them.
       satellites: ${{ steps.sat.outputs.satellites }}
@@ -763,6 +765,16 @@ jobs:
       # deliberately does not activate it onto $GITHUB_PATH, unlike the
       # backend venv, so it must be reached explicitly by this output.
       id: setup-python-suite
+
+    # Startup check: the endpoint the suite resolves (the repo's own resolver) must carry the exported port.
+    - name: Verify the suite resolves the exported Redis port (self-hosted)
+      if: runner.environment == 'self-hosted'
+      shell: bash
+      env:
+        REDIS_HOST_PORT: ${{ job.services.redis.ports['6379'] }}
+      run: |
+        python3 -c "import os,sys; from autobot_shared.redis_management.endpoint import resolve_redis_endpoint as r; e=r(); print('resolved redis endpoint:', e.host, e.port); sys.exit(0 if str(e.port)==os.environ['REDIS_HOST_PORT'] else 1)" \
+          || { echo "::error::the suite does not resolve the exported AUTOBOT_REDIS_PORT"; exit 1; }
 
     # #16264: requirements-ci.txt drifted below two declared floors
     # (websockets, langchain-community) with nothing here noticing --
