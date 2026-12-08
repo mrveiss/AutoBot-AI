@@ -194,7 +194,7 @@ def dump_slm_openapi(out_path: str, include_websocket_paths: bool = True) -> int
         # Must match autobot-slm-backend/scripts/dump_openapi.py exactly: CI
         # regenerates through THIS path and diffs against the file the other
         # path produced, so any divergence is reported as stale generated types.
-        spec = normalize_pattern_anchors(app.openapi())
+        spec = strip_prose(normalize_pattern_anchors(app.openapi()))  # codegen dump only (#22742, #22745)
         # Same runtime+static WebSocket union as dump_openapi() (GH#9864, #12381).
         if include_websocket_paths:
             ws = _runtime_websocket_paths(app) | static_websocket_paths(SLM_BACKEND)

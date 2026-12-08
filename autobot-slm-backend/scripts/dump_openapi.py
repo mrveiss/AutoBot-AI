@@ -29,14 +29,15 @@ for _path in (str(_REPO_ROOT), str(_BACKEND_ROOT)):
 
 
 def main() -> int:
-    from autobot_shared.openapi_schema import normalize_pattern_anchors
+    from autobot_shared.openapi_schema import normalize_pattern_anchors, strip_prose
     from main import app
 
     # pydantic >= 2.12 emits the Rust end anchor `\\z` for a Field(pattern=...)
     # written with `$`. JSON Schema's dialect is ECMA-262, which reads `\\z` as a
     # literal `z` -- `^(hour|day)\\z` then rejects "hour" and accepts "hourz".
     # Normalise before the spec becomes a published artifact (#12959 sweep).
-    spec = normalize_pattern_anchors(app.openapi())
+    # Descriptions and docstrings are stripped by the one shared function the main app uses (#22742, #22745).
+    spec = strip_prose(normalize_pattern_anchors(app.openapi()))
     json.dump(spec, sys.stdout, indent=2, sort_keys=True, ensure_ascii=False)
     sys.stdout.write("\n")
     return 0

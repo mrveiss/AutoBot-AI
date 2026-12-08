@@ -307,6 +307,34 @@ def test_dump_slm_openapi_omits_websocket_paths_on_request(tmp_path, monkeypatch
     assert "x-websocket-paths" not in json.loads(dropped.read_text(encoding="utf-8"))
 
 
+def test_dump_slm_openapi_strips_prose_with_the_shared_function(tmp_path, monkeypatch):
+    """The SLM codegen dump drops descriptions and summaries through the main app's one strip_prose (#22745)."""
+    spec = {
+        "paths": {"/api/foo": {"get": {"summary": "Docstring line", "description": "More prose", "x-k": "kept"}}},
+        "components": {"schemas": {"Foo": {"description": "Model docstring", "properties": {"description": {}}}}},
+    }
+
+    class _App:
+        routes = []
+
+        def openapi(self):
+            return spec
+
+    class _Main:
+        app = _App()
+
+    monkeypatch.setitem(sys.modules, "main", _Main)
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.setattr(os, "chdir", lambda *_a, **_k: None)
+    out = tmp_path / "slm.json"
+    assert audit.dump_slm_openapi(str(out), include_websocket_paths=False) == 0
+    dumped = json.loads(out.read_text(encoding="utf-8"))
+    assert dumped["paths"]["/api/foo"]["get"] == {"x-k": "kept"}
+    assert dumped["components"]["schemas"]["Foo"] == {"properties": {"description": {}}}  # a field NAMED description
+    shared = sys.modules["autobot_shared.openapi_schema"]  # loaded by the audit module itself
+    assert audit.strip_prose is shared.strip_prose, "a second copy of the strip function"
+
+
 # ------------------------------------------- trailing template placeholder ----
 
 

@@ -104,9 +104,10 @@ def _strip_value(key: str, value: Any) -> Any:
 def strip_prose(node: Any) -> Any:
     """Drop string-valued ``description`` and ``summary`` keywords from an OpenAPI spec (#22742).
 
-    Applied only to the dump that ``openapi-typescript`` reads (``dump_openapi`` in
-    ``scripts/audit_api_wiring.py``), never to the live ``/openapi.json``. Property, path and
-    schema names, ``default``/``example`` data and every non-prose keyword are left untouched.
+    Applied only to the dumps that ``openapi-typescript`` reads (``dump_openapi`` and ``dump_slm_openapi`` in
+    ``scripts/audit_api_wiring.py``, and ``autobot-slm-backend/scripts/dump_openapi.py``; #22745), never to the
+    live ``/openapi.json``. Property, path and schema names, ``default``/``example`` data and every non-prose
+    keyword are left untouched.
     """
     if isinstance(node, list):
         return [strip_prose(item) for item in node]
