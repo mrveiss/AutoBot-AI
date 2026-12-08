@@ -25,15 +25,21 @@ def _facts():
 
 async def _prompt(**session_meta):
     kb = MagicMock()
-    kb.get_all_facts = AsyncMock(return_value=_facts())
     kb.ownership_manager = KnowledgeOwnership(None)
     kb.record_fact_access = AsyncMock()
     session = WorkflowSession(session_id="s1", workflow=None, metadata=session_meta)
+    facts = _facts()
+
+    async def _page(_kb, cursor=0, count=100, collection=None):
+        return 0, list(facts)
+
     with (
         patch("chat_history.layers.TIERED_CONTEXT_ENABLED", False),
+        patch("memory.essential_story.get_facts_page", _page),
         patch("knowledge._composed.get_knowledge_base", AsyncMock(return_value=kb)),
-        patch("memory.essential_story.EssentialStoryGenerator._get_cached", AsyncMock(return_value=None)),
-        patch("memory.essential_story.EssentialStoryGenerator._set_cached", AsyncMock()),
+        patch("memory.essential_story._trusted_epoch", AsyncMock(return_value="e1")),
+        patch("memory.essential_story.EssentialStoryGenerator._get_story", AsyncMock(return_value=None)),
+        patch("memory.essential_story.EssentialStoryGenerator._set_story", AsyncMock()),
         patch("memory.essential_story.EssentialStoryGenerator._get_token_budget", AsyncMock(return_value=600)),
     ):
         return await append_memory_context("SYSTEM", session, "hi", "m")
