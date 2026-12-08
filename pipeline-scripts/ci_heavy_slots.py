@@ -29,7 +29,7 @@ from typing import Any, Dict, NamedTuple, Optional, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ci_dispatch_labels import job_is_self_hosted  # noqa: E402
-from ci_dispatch_watchdog import DEFAULT_JOB_OVERDUE_MINUTES, env_int, job_is_overdue  # noqa: E402
+from ci_dispatch_watchdog import DEFAULT_JOB_OVERDUE_MINUTES, env_positive_int, job_is_overdue  # noqa: E402
 from ci_run_supersession import age_minutes  # noqa: E402
 from github_api import GitHubApi, WatchdogError, build_api  # noqa: E402
 
@@ -64,7 +64,7 @@ def read_pool(api: GitHubApi, max_lookups: int = MAX_RUN_LOOKUPS, now: Optional[
     """Busy heavy jobs and offline-ness; raises ``WatchdogError`` when any read fails."""
     now = now or datetime.now(timezone.utc)
     # Read per call, inside compute_slots' try: a bad value routes hosted instead of failing at import.
-    stale_minutes = env_int(STALE_QUEUE_ENV, DEFAULT_STALE_QUEUE_MINUTES)
+    stale_minutes = env_positive_int(STALE_QUEUE_ENV, DEFAULT_STALE_QUEUE_MINUTES)
     busy, running, stale = 0, 0, 0
     for status in BUSY_STATUSES:
         for run in api.recent_runs(per_page=100, run_status=status)[:max_lookups]:
