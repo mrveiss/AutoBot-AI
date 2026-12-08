@@ -280,6 +280,8 @@ mcp-dxt-pack:
   - 'autobot-infrastructure/shared/mcp/tools/context7/bun.lock'
   - 'autobot-infrastructure/shared/mcp/tools/context7/tsconfig.json'
   - 'autobot-infrastructure/shared/mcp/tools/context7/scripts/pack-dxt.sh'
+  - 'autobot-infrastructure/shared/mcp/tools/context7/scripts/install-bun.sh'  # #22907
+  - 'autobot-infrastructure/shared/mcp/tools/context7/Dockerfile'  # #22907
   - 'autobot-infrastructure/shared/mcp/tools/context7/dxt/**'
   - 'autobot-infrastructure/shared/mcp/tools/context7/src/**'
   - '.github/workflows/mcp-dxt-pack.yml'

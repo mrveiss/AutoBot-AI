@@ -1324,6 +1324,9 @@ jobs:
     with:
       base_sha: ${{ needs.changes.outputs.base_sha }}
       head_sha: ${{ needs.changes.outputs.head_sha }}
+      # #22910: pre-flight skips run-codeql, so the ceiling has no analysis of this head to read;
+      # the stack's full run checks it.
+      codeql_ceiling: ${{ needs.changes.outputs.preflight != 'true' }}
 
   # Gate: publishes the REQUIRED `code-quality` context.
   code-quality:
