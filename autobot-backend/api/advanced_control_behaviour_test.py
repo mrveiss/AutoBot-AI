@@ -96,7 +96,7 @@ def test_a_non_admin_is_refused_before_any_collaborator_runs(ns, operation, call
 
     assert (response.status_code, response.json()["detail"]) == (403, "Admin access required")
     doubles = [*vars(ns.desktop).values(), *vars(ns.desktop.vnc_manager).values(), *vars(ns.takeover).values()]
-    assert [d for d in doubles if isinstance(d, NonCallableMock) and (d.called or d.await_count)] == []
+    assert [d for d in doubles if isinstance(d, NonCallableMock) and d.called] == []
 
 
 def test_creating_a_streaming_session_answers_with_the_manager_session_and_records_it(client, ns) -> None:
