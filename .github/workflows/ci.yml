@@ -127,6 +127,12 @@ jobs:
       # #22843: a stack run is trusted by `is-pr != 'true'`: pr-context only lets a `stack/*` ref through, and
       # that branch is created by the coordinator from pull requests it already signed.
       trusted: ${{ steps.pr.outputs.is-pr != 'true' || steps.pr.outputs.same-repo == 'true' || (github.ref == format('refs/heads/ci/pr-{0}', steps.pr.outputs.number) && github.sha == steps.pr.outputs.head-sha) }}
+      # heavy_runner (#22910): `python-shard` may run on the self-hosted `autobot-heavy` runners. Only for a
+      # push to main, a merge group, or a dispatch (only the owner and the coordinator can dispatch) whose head
+      # is trusted -- a same-repository head. This workflow has no `pull_request` / `pull_request_target`
+      # trigger, so fork code never reaches the host. `vars.HEAVY_RUNNER == 'on'` is the off switch: unset
+      # (the default) keeps every shard on `ubuntu-latest`, so an offline runner cannot queue a run forever.
+      heavy_runner: ${{ vars.HEAVY_RUNNER == 'on' && (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && (steps.pr.outputs.is-pr != 'true' || steps.pr.outputs.same-repo == 'true') }}
       # JSON list of the path-filtered advisory workflows whose paths changed; `fan-out` dispatches them.
       satellites: ${{ steps.sat.outputs.satellites }}
       # ready: not a pull request, or the pull request is admitted (land-next slot, or a main->release
@@ -591,7 +597,8 @@ jobs:
     if: >-
       ${{ needs.changes.outputs.run_python_suite == 'true' && needs.changes.outputs.ready == 'true'
       && needs.changes.outputs.frontend_only != 'true' && needs.changes.outputs.preflight != 'true' }}
-    runs-on: ubuntu-latest
+    # #22910: the self-hosted `autobot-heavy` runners for a trusted run (see `changes.outputs.heavy_runner`), else GitHub-hosted.
+    runs-on: ${{ needs.changes.outputs.heavy_runner == 'true' && fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     # #16320: first in, first out across PRs.
     #
     # Every push used to start all of its shards at once, and GitHub interleaved
@@ -685,7 +692,10 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
         ports:
-          - 6379:6379
+          # #22910: several runners share one self-hosted host, so a fixed host port would collide between
+          # concurrent shards. A bare container port gets an ephemeral host port, read back by the step
+          # "Point the suite at the service container's Redis port". GitHub-hosted keeps 6379:6379.
+          - ${{ needs.changes.outputs.heavy_runner == 'true' && '6379' || '6379:6379' }}
         options: >-
           --health-cmd "redis-cli ping"
           --health-interval 5s
@@ -737,6 +747,16 @@ jobs:
         path: ${{ runner.temp }}/apt-debs
 
     - uses: ./.github/actions/restore-test-durations  # #22743: a miss falls back to the mean duration
+    # #22910: on a self-hosted runner the service's host port is ephemeral. AUTOBOT_REDIS_PORT is the SSOT
+    # override (config.yaml's `redis.port` and `ssot.port.redis` both yield to it); the host stays localhost.
+    - name: Point the suite at the service container's Redis port (self-hosted)
+      if: runner.environment == 'self-hosted'
+      shell: bash
+      env:
+        REDIS_HOST_PORT: ${{ job.services.redis.ports['6379'] }}
+      run: |
+        test -n "$REDIS_HOST_PORT" || { echo "::error::no host port was mapped for the redis service"; exit 1; }
+        echo "AUTOBOT_REDIS_PORT=${REDIS_HOST_PORT}" >> "$GITHUB_ENV"
     - uses: ./.github/actions/setup-python-suite
       # #16394: named so the SLM venv's own path (the `slm-venv` output) is
       # reachable from later steps in this job -- the composite action
