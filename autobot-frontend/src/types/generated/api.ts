@@ -75405,7 +75405,7 @@ export interface components {
             /** Analysis Type */
             analysis_type: string;
             /** Target Path */
-            target_path: string;
+            target_path?: string | null;
             /** Include Performance */
             include_performance: boolean;
             /** Include Optimization */
