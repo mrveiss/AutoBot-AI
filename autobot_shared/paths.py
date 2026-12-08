@@ -218,11 +218,6 @@ def install_base_dir(when_undeterminable: str | None = None) -> Path:
         return Path(when_undeterminable)
 
 
-def chromadb_data_dir() -> Path:
-    """The local ChromaDB store, ``<project root>/data/chromadb``: the one spelling of that directory (#18143)."""
-    return project_root() / "data" / "chromadb"
-
-
 def resolve_project_root(start: Path) -> Path:
     """The resolution itself, walking upward from *start*.
 

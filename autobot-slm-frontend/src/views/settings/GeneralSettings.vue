@@ -298,7 +298,7 @@ onMounted(() => {
       <BaseAlert v-if="success" variant="success" :message="success" />
 
       <!-- General Settings Card -->
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
         <h2 class="text-lg font-semibold mb-6">{{ $t('settings.generalSettings.generalSettings') }}</h2>
 
         <div class="space-y-6">
@@ -391,7 +391,7 @@ onMounted(() => {
       </div>
 
       <!-- NTP / Time Sync Card -->
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
         <div class="flex items-center justify-between mb-6">
           <div>
             <h2 class="text-lg font-semibold">{{ $t('settings.generalSettings.fleetTimeSynchronization') }}</h2>
@@ -447,7 +447,7 @@ onMounted(() => {
         </BaseAlert>
       </div>
       <!-- Setup Wizard Card -->
-      <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6">
+      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
         <div class="flex items-center justify-between mb-4">
           <div>
             <h2 class="text-lg font-semibold">{{ $t('settings.generalSettings.setupWizard') }}</h2>
