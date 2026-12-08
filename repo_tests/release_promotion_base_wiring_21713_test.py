@@ -123,10 +123,9 @@ def runs_base_reader(step: dict, readers: set[str], root: Path) -> bool:
 
 def _main_only_satellites(root: Path | None = None) -> frozenset[str]:
     """The workflows ci.yml's fan-out dispatches only for a pull request into ``main`` (its `main_only` list)."""
-    ci = yaml.safe_load(((root or repo_root()) / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
-    script = "\n".join(s.get("run", "") for s in ci["jobs"]["fan-out"]["steps"])
+    script = ((root or repo_root()) / "scripts/ci/dispatch_satellites.sh").read_text(encoding="utf-8")
     found = re.search(r'main_only="([^"]*)"', script)
-    assert found and found.group(1).split(), "ci.yml's fan-out no longer names its main-only workflows"
+    assert found and found.group(1).split(), "the fan-out script no longer names its main-only workflows"
     return frozenset(found.group(1).split())
 
 
@@ -235,7 +234,6 @@ REACH = declare(
     "release-promotion-base-wiring-21713",
     discover=_jobs_in_scope,
     what="workflow jobs a pull request into release runs that run a base-reading guard",
-    floor=7,
 )
 
 

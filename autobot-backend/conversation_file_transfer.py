@@ -22,7 +22,10 @@ from autobot_shared.security.path_validator import resolve_within_sandbox
 from knowledge_factory import get_knowledge_base_async
 from utils.paths_manager import get_data_path
 
-SHARED_ROOT = get_data_path("file_manager_root").resolve()
+
+def shared_root() -> Path:
+    """The shared-storage root under the current data root, resolved per call (#22259)."""
+    return get_data_path("file_manager_root").resolve()
 
 
 def _shared_target(info: Dict, target_path: str | None) -> Path:
@@ -31,7 +34,7 @@ def _shared_target(info: Dict, target_path: str | None) -> Path:
         raise ValueError("target_path must be relative to the shared root")
     name = PurePosixPath(info["original_filename"]).name
     relative = str(PurePosixPath(target_path or "") / name)
-    return resolve_within_sandbox(relative, SHARED_ROOT)
+    return resolve_within_sandbox(relative, shared_root())
 
 
 def _copy_into_place(source: str, target: Path) -> None:
@@ -49,7 +52,7 @@ def _copy_into_place(source: str, target: Path) -> None:
         try:
             os.link(temp, target)
         except FileExistsError:
-            raise FileExistsError(f"'{target.relative_to(SHARED_ROOT)}' already exists in shared storage") from None
+            raise FileExistsError(f"'{target.relative_to(shared_root())}' already exists in shared storage") from None
     finally:
         temp.unlink(missing_ok=True)
 
@@ -57,7 +60,7 @@ def _copy_into_place(source: str, target: Path) -> None:
 async def _to_shared(info: Dict, target_path: str | None) -> Dict[str, str]:
     target = _shared_target(info, target_path)
     await asyncio.to_thread(_copy_into_place, info["file_path"], target)
-    return {"file_id": info["file_id"], "destination": "shared", "path": str(target.relative_to(SHARED_ROOT))}
+    return {"file_id": info["file_id"], "destination": "shared", "path": str(target.relative_to(shared_root()))}
 
 
 async def _to_knowledge_base(

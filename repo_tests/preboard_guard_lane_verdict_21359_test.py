@@ -265,13 +265,55 @@ def test_a_file_the_record_does_not_know_is_not_required(lane, tmp_path) -> None
     assert _verdict(lane, tmp_path, [shard(1, 1, 0, rows, required_files=[_M])])["overall"] == "green"
 
 
-def test_the_required_files_are_the_recorded_files_that_still_exist(lane) -> None:
-    roots = lane.guard_roots(support.ROOT)
-    required = lane.required_files(support.ROOT, roots)
-    recorded = {n.split("::", 1)[0] for n in lane.lane_durations(support.ROOT, roots)}
+def test_the_required_files_are_the_recorded_files_that_still_exist(lane, record_root) -> None:
+    roots = lane.guard_roots(record_root)
+    required = lane.required_files(record_root, roots)
+    recorded = {n.split("::", 1)[0] for n in lane.lane_durations(record_root, roots)}
     assert len(required) > 500 and set(required) <= recorded
-    assert all((support.ROOT / f).is_file() for f in required)
+    assert all((record_root / f).is_file() for f in required)
     assert any(f.startswith(root + "/") for f in required for root in ("tools", "autobot_shared"))
+
+
+def test_a_cold_cache_requires_no_file_and_the_floor_is_one(lane, tmp_path) -> None:
+    root = tmp_path
+    (root / "pytest.ini").write_text((support.ROOT / "pytest.ini").read_text(encoding="utf-8"), encoding="utf-8")
+    for guard_root in lane.GUARD_ROOTS:
+        (root / guard_root).mkdir(parents=True, exist_ok=True)
+    assert lane.required_files(root, lane.guard_roots(root)) == [] and lane.floor_for(root) == 1
+
+
+# ------------------------------------------------------------------ the durations record the lane reads
+#
+# ``.test_durations`` is cached, not committed (#22743): the Actions cache restores it, and a cold
+# cache (a PR's first run, before a default-branch run has saved an entry) leaves it absent. The
+# properties below are asserted on a synthetic record on every run, and on the restored record
+# whenever there is one, so a cold cache cannot turn them into a vacuous pass or a permanent skip.
+
+_SYNTHETIC_TESTS_PER_ROOT = 80
+
+
+def _synthetic_root(lane, tmp_path: Path) -> Path:
+    """A tree with a ``pytest.ini``, every guard root, test files in each, and a record naming them."""
+    (tmp_path / "pytest.ini").write_text((support.ROOT / "pytest.ini").read_text(encoding="utf-8"), encoding="utf-8")
+    record: dict[str, float] = {}
+    for guard_root in lane.GUARD_ROOTS:
+        (tmp_path / guard_root).mkdir(parents=True, exist_ok=True)
+        for number in range(_SYNTHETIC_TESTS_PER_ROOT):
+            name = f"{guard_root}/synthetic_{number}_test.py"
+            (tmp_path / name).write_text("", encoding="utf-8")
+            record[f"{name}::test_a"] = 0.5
+    record["autobot-backend/tests/x_test.py::test_a"] = 9.0  # a product root: the lane must not take it
+    (tmp_path / lane.DURATIONS_FILE).write_text(json.dumps(record), encoding="utf-8")
+    return tmp_path
+
+
+@pytest.fixture(params=["synthetic", "restored"])
+def record_root(request, lane, tmp_path) -> Path:
+    if request.param == "synthetic":
+        return _synthetic_root(lane, tmp_path)
+    if not (support.ROOT / lane.DURATIONS_FILE).is_file():
+        pytest.skip(f"{lane.DURATIONS_FILE} is not restored (cold Actions cache); the synthetic record covers it")
+    return support.ROOT
 
 
 # ------------------------------------------------------------------ non-blocking: unreadable output
@@ -305,18 +347,18 @@ def test_a_head_that_conflicts_with_its_base_is_red_with_that_verdict(lane, tmp_
     assert any("conflicts with base" in p for p in _problems(result))
 
 
-def test_meta_records_the_tree_it_tested(lane) -> None:
+def test_meta_records_the_tree_it_tested(lane, record_root) -> None:
     env = {"MERGED": "true", "BASE_SHA": support.BASE_SHA, "BEHIND_BASE": "3"}
-    meta = lane.build_meta(support.ROOT, 2, 6, 0, env)
+    meta = lane.build_meta(record_root, 2, 6, 0, env)
     assert meta["merged"] is True and meta["behind_base"] == 3 and meta["base_sha"] == support.BASE_SHA
     assert meta["roots"] == list(lane.GUARD_ROOTS) and meta["required_files"]
-    assert meta["floor"] == int(len(lane.lane_durations(support.ROOT, meta["roots"])) * lane.FLOOR_RATIO)
-    assert lane.build_meta(support.ROOT, 1, 6, None, {})["merged"] is False
+    assert meta["floor"] == int(len(lane.lane_durations(record_root, meta["roots"])) * lane.FLOOR_RATIO)
+    assert lane.build_meta(record_root, 1, 6, None, {})["merged"] is False
 
 
-def test_the_lane_durations_hold_only_the_lanes_roots_so_the_shards_balance_over_them(lane) -> None:
-    roots = lane.guard_roots(support.ROOT)
-    durations = lane.lane_durations(support.ROOT, roots)
+def test_the_lane_durations_hold_only_the_lanes_roots_so_the_shards_balance_over_them(lane, record_root) -> None:
+    roots = lane.guard_roots(record_root)
+    durations = lane.lane_durations(record_root, roots)
     assert durations and all(any(n.startswith(r + "/") for r in roots) for n in durations)
     assert not [n for n in durations if n.startswith(tuple(p + "/" for p in lane.PRODUCT_ROOTS))]
 

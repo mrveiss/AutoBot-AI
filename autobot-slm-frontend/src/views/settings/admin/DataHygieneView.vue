@@ -351,7 +351,7 @@ onMounted(() => {
     </div>
 
     <!-- ============================= Unreferenced storage ============================= -->
-    <section class="bg-white rounded-lg shadow p-6" aria-labelledby="data-hygiene-storage-heading">
+    <section class="bg-autobot-bg-secondary rounded-lg shadow p-6" aria-labelledby="data-hygiene-storage-heading">
       <div class="flex items-center justify-between mb-1">
         <h2 id="data-hygiene-storage-heading" class="text-lg font-semibold text-autobot-text-primary">
           {{ $t('dataHygiene.storage.title') }}
@@ -504,7 +504,7 @@ onMounted(() => {
     </section>
 
     <!-- ============================= Unreachable resources ============================= -->
-    <section class="bg-white rounded-lg shadow p-6" aria-labelledby="data-hygiene-resources-heading">
+    <section class="bg-autobot-bg-secondary rounded-lg shadow p-6" aria-labelledby="data-hygiene-resources-heading">
       <div class="flex items-center justify-between mb-1">
         <h2 id="data-hygiene-resources-heading" class="text-lg font-semibold text-autobot-text-primary">
           {{ $t('dataHygiene.resources.title') }}
@@ -590,7 +590,7 @@ onMounted(() => {
 
     <KnowledgeCleanupSection />
     <!-- ============================= Audit trail ============================= -->
-    <section class="bg-white rounded-lg shadow p-6" aria-labelledby="data-hygiene-audit-heading">
+    <section class="bg-autobot-bg-secondary rounded-lg shadow p-6" aria-labelledby="data-hygiene-audit-heading">
       <div class="flex items-center justify-between mb-1">
         <h2 id="data-hygiene-audit-heading" class="text-lg font-semibold text-autobot-text-primary">
           {{ $t('dataHygiene.audit.title') }}
