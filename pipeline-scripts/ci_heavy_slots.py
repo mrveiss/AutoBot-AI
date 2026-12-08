@@ -29,7 +29,7 @@ from typing import Any, Dict, NamedTuple, Optional, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ci_dispatch_labels import job_is_self_hosted  # noqa: E402
-from ci_dispatch_watchdog import DEFAULT_JOB_OVERDUE_MINUTES, _env_int, job_is_overdue  # noqa: E402
+from ci_dispatch_watchdog import DEFAULT_JOB_OVERDUE_MINUTES, env_int, job_is_overdue  # noqa: E402
 from ci_run_supersession import age_minutes  # noqa: E402
 from github_api import GitHubApi, WatchdogError, build_api  # noqa: E402
 
@@ -40,7 +40,7 @@ MATRIX_SIZE = 8
 MAX_RUN_LOOKUPS = 30
 BUSY_STATUSES = ("in_progress", "queued")
 DEFAULT_STALE_QUEUE_MINUTES = 15
-STALE_QUEUE_MINUTES = _env_int("HEAVY_POOL_STALE_QUEUE_MINUTES", DEFAULT_STALE_QUEUE_MINUTES)
+STALE_QUEUE_ENV = "HEAVY_POOL_STALE_QUEUE_MINUTES"
 
 
 def job_on_heavy_pool(job: Dict[str, Any]) -> bool:
@@ -55,14 +55,16 @@ class PoolReading(NamedTuple):
     offline: bool
 
 
-def _stale_queued(job: Dict[str, Any], now: datetime) -> bool:
+def _stale_queued(job: Dict[str, Any], now: datetime, stale_minutes: int) -> bool:
     waited = age_minutes(job.get("created_at"), now)
-    return job.get("status") == "queued" and waited is not None and waited >= STALE_QUEUE_MINUTES
+    return job.get("status") == "queued" and waited is not None and waited >= stale_minutes
 
 
 def read_pool(api: GitHubApi, max_lookups: int = MAX_RUN_LOOKUPS, now: Optional[datetime] = None) -> PoolReading:
     """Busy heavy jobs and offline-ness; raises ``WatchdogError`` when any read fails."""
     now = now or datetime.now(timezone.utc)
+    # Read per call, inside compute_slots' try: a bad value routes hosted instead of failing at import.
+    stale_minutes = env_int(STALE_QUEUE_ENV, DEFAULT_STALE_QUEUE_MINUTES)
     busy, running, stale = 0, 0, 0
     for status in BUSY_STATUSES:
         for run in api.recent_runs(per_page=100, run_status=status)[:max_lookups]:
@@ -72,7 +74,7 @@ def read_pool(api: GitHubApi, max_lookups: int = MAX_RUN_LOOKUPS, now: Optional[
                 busy += 1
                 overdue = job_is_overdue(job, now, DEFAULT_JOB_OVERDUE_MINUTES)
                 running += job.get("status") == "in_progress" and not overdue
-                stale += _stale_queued(job, now)
+                stale += _stale_queued(job, now, stale_minutes)
     return PoolReading(busy, offline=stale > 0 and running == 0)
 
 

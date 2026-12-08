@@ -74,7 +74,7 @@ def _aged(status: str, minutes: int, labels: list[str] = HEAVY) -> dict[str, Any
     return {"status": status, "labels": labels, "created_at": stamp, "started_at": stamp}
 
 
-STALE = slots.STALE_QUEUE_MINUTES + 5
+STALE = slots.DEFAULT_STALE_QUEUE_MINUTES + 5
 
 
 def test_a_stale_queued_heavy_job_with_none_running_means_offline() -> None:
@@ -91,6 +91,12 @@ def test_a_wedged_running_job_is_not_evidence_of_life() -> None:
     wedged = _aged("in_progress", DEFAULT_JOB_OVERDUE_MINUTES + 5)
     api = FakeApi({"queued": [1], "in_progress": [2]}, {1: [_aged("queued", STALE)], 2: [wedged]})
     assert slots.compute_slots(api, 3) == 0  # type: ignore[arg-type]
+
+
+def test_a_bad_stale_queue_value_routes_hosted_instead_of_failing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(slots.STALE_QUEUE_ENV, "soon")
+    api = FakeApi({"queued": [1]}, {1: [_aged("queued", 1)]})
+    assert slots.compute_slots(api, 2) == 0  # type: ignore[arg-type]
 
 
 def test_a_fresh_queue_gives_the_normal_slots() -> None:

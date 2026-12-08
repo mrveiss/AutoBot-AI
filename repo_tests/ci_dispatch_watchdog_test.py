@@ -949,13 +949,13 @@ def test_a_bigger_budget_does_not_widen_what_is_approvable(watchdog):
 
 def test_thresholds_come_from_the_environment(watchdog, monkeypatch):
     monkeypatch.setenv("WATCHDOG_STALL_MINUTES", "7")
-    assert watchdog._env_int("WATCHDOG_STALL_MINUTES", 30) == 7
+    assert watchdog.env_int("WATCHDOG_STALL_MINUTES", 30) == 7
 
 
 def test_non_positive_threshold_is_rejected(watchdog, monkeypatch):
     monkeypatch.setenv("WATCHDOG_STALL_MINUTES", "0")
     with pytest.raises(watchdog.WatchdogConfigError):
-        watchdog._env_int("WATCHDOG_STALL_MINUTES", 30)
+        watchdog.env_int("WATCHDOG_STALL_MINUTES", 30)
 
 
 def test_missing_repository_is_rejected(watchdog, monkeypatch):
