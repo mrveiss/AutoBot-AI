@@ -2479,6 +2479,7 @@
           },
           "package": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "Package",
             "type": "string"
           },
@@ -22731,7 +22732,7 @@
         ]
       },
       "get": {
-        "description": "Get a specific global default configuration.",
+        "description": "Get a specific global default configuration; its version is the ``ETag`` (#18493).",
         "operationId": "get_global_default_api_config_defaults__key__get",
         "parameters": [
           {
@@ -22777,7 +22778,7 @@
         ]
       },
       "put": {
-        "description": "Set a global default configuration.",
+        "description": "Set a global default configuration; a stale ``If-Match`` is a 409 that changes nothing (#18493).",
         "operationId": "set_global_default_api_config_defaults__key__put",
         "parameters": [
           {
@@ -27677,6 +27678,79 @@
         ]
       }
     },
+    "/api/nodes/self-model/node-ids": {
+      "get": {
+        "description": "The SLM node id of each given host address that is a managed node (the mapping ``rename_hosts`` applies).\n\nA backend fact names its host by address; the self-model keys its entities by node id. This is the one\ntranslation, so a fact's link to a ``command`` entity cannot disagree with the entity the SLM wrote.",
+        "operationId": "node_ids_api_nodes_self_model_node_ids_get",
+        "parameters": [
+          {
+            "description": "Comma-separated host addresses",
+            "in": "query",
+            "name": "hosts",
+            "required": true,
+            "schema": {
+              "description": "Comma-separated host addresses",
+              "maxLength": 4096,
+              "minLength": 1,
+              "title": "Hosts",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Internal-API-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Internal-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Node Ids Api Nodes Self Model Node Ids Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Node Ids",
+        "tags": [
+          "nodes",
+          "self-model"
+        ]
+      }
+    },
     "/api/nodes/self-model/observations": {
       "post": {
         "description": "Fold a producer's batch into the model; entities it owns and no longer lists become ``absent``.",
@@ -28589,7 +28663,7 @@
         ]
       },
       "get": {
-        "description": "Get a specific config for a node (with fallback to global).",
+        "description": "Get a specific config for a node (with fallback to global).\n\nA node's own row carries its version as ``ETag``; a global fallback does not, since a write\nto the node would not be a write to that row (#18493).",
         "operationId": "get_node_config_key_api_nodes__node_id__config__key__get",
         "parameters": [
           {
@@ -28644,7 +28718,7 @@
         ]
       },
       "put": {
-        "description": "Set a config for a specific node.",
+        "description": "Set a config for a specific node; a stale ``If-Match`` is a 409 that changes nothing (#18493).",
         "operationId": "set_node_config_key_api_nodes__node_id__config__key__put",
         "parameters": [
           {
@@ -33216,6 +33290,355 @@
         ]
       }
     },
+    "/api/personality/active": {
+      "get": {
+        "description": "The active personality profile.",
+        "operationId": "personality_active_api_personality_active_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Personality Active",
+        "tags": [
+          "personality-proxy"
+        ]
+      }
+    },
+    "/api/personality/profiles": {
+      "get": {
+        "description": "Forward the profile-listing request to the main backend personality service.",
+        "operationId": "personality_list_profiles_api_personality_profiles_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Personality List Profiles",
+        "tags": [
+          "personality-proxy"
+        ]
+      },
+      "post": {
+        "description": "Create a personality profile (admin).",
+        "operationId": "personality_create_profile_api_personality_profiles_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Personality Create Profile",
+        "tags": [
+          "personality-proxy"
+        ]
+      }
+    },
+    "/api/personality/profiles/{profile_id}": {
+      "delete": {
+        "description": "Delete a personality profile (admin).",
+        "operationId": "personality_delete_profile_api_personality_profiles__profile_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "title": "Profile Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Personality Delete Profile",
+        "tags": [
+          "personality-proxy"
+        ]
+      },
+      "get": {
+        "description": "Fetch one personality profile.",
+        "operationId": "personality_get_profile_api_personality_profiles__profile_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "title": "Profile Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Personality Get Profile",
+        "tags": [
+          "personality-proxy"
+        ]
+      },
+      "put": {
+        "description": "Update a personality profile (admin).",
+        "operationId": "personality_update_profile_api_personality_profiles__profile_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "title": "Profile Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Personality Update Profile",
+        "tags": [
+          "personality-proxy"
+        ]
+      }
+    },
+    "/api/personality/profiles/{profile_id}/activate": {
+      "post": {
+        "description": "Activate a personality profile (admin).",
+        "operationId": "personality_activate_profile_api_personality_profiles__profile_id__activate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "title": "Profile Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Personality Activate Profile",
+        "tags": [
+          "personality-proxy"
+        ]
+      }
+    },
+    "/api/personality/profiles/{profile_id}/reset": {
+      "post": {
+        "description": "Reset a personality profile to its defaults (admin).",
+        "operationId": "personality_reset_profile_api_personality_profiles__profile_id__reset_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "title": "Profile Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Personality Reset Profile",
+        "tags": [
+          "personality-proxy"
+        ]
+      }
+    },
+    "/api/personality/status": {
+      "get": {
+        "description": "Personality enabled flag and active profile id.",
+        "operationId": "personality_status_api_personality_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Personality Status",
+        "tags": [
+          "personality-proxy"
+        ]
+      }
+    },
+    "/api/personality/toggle": {
+      "post": {
+        "description": "Enable or disable personality (admin).",
+        "operationId": "personality_toggle_api_personality_toggle_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Personality Toggle",
+        "tags": [
+          "personality-proxy"
+        ]
+      }
+    },
     "/api/rdp/credentials/{credential_id}": {
       "delete": {
         "description": "Delete an RDP credential.",
@@ -36209,7 +36632,7 @@
         ]
       },
       "get": {
-        "description": "Get a setting by key.",
+        "description": "Get a setting by key; its version is the ``ETag`` (#18493).",
         "operationId": "get_setting_api_settings__key__get",
         "parameters": [
           {
@@ -36255,7 +36678,7 @@
         ]
       },
       "post": {
-        "description": "Create a new setting (admin only).",
+        "description": "Create a new setting (admin only); its version is the ``ETag`` (#18493).",
         "operationId": "create_setting_api_settings__key__post",
         "parameters": [
           {
@@ -36311,7 +36734,7 @@
         ]
       },
       "put": {
-        "description": "Update a setting (admin only).",
+        "description": "Update a setting (admin only); a stale ``If-Match`` is a 409 that changes nothing (#18493).",
         "operationId": "update_setting_api_settings__key__put",
         "parameters": [
           {
@@ -39733,6 +40156,31 @@
         "summary": "Exchange Connection Token",
         "tags": [
           "vnc"
+        ]
+      }
+    },
+    "/api/voice/voices": {
+      "get": {
+        "description": "List the voices available for personality voice assignment.",
+        "operationId": "voice_list_voices_api_voice_voices_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Voice List Voices",
+        "tags": [
+          "voice-proxy"
         ]
       }
     },
