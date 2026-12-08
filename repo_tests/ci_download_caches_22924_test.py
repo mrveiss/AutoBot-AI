@@ -28,7 +28,9 @@ _SCRIPT = _ROOT / "scripts/ci/host_venv_cache.sh"
 _BASH = shutil.which("bash")
 _ON_HOST = "runner.environment == 'self-hosted'"
 _OFF_HOST = "runner.environment != 'self-hosted'"
-_YAML_FILES = sorted([*_GITHUB.rglob("*.yml"), *_GITHUB.rglob("*.yaml")])
+# Literal globs on purpose: the tree sweep reads these two and no other (the only workflow and action YAML that
+# carries a cache step), and `repo_tests/_glob_declared_uncovered.py` can only record a read it can see (#22948).
+_YAML_FILES = sorted([*_ROOT.glob(".github/workflows/*.yml"), *_ROOT.glob(".github/actions/*/action.yml")])
 
 
 def _text(rel: str) -> str:
