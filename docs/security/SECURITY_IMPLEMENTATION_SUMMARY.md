@@ -78,7 +78,6 @@ security_config:
   use_docker_sandbox: false           # Enable Docker sandboxing
   command_approval_required: true     # Require approval for risky commands
   auto_approve_moderate: false        # Auto-approve moderate risk commands
-  audit_log_file: data/audit.log      # Audit log file location
 ```
 
 ### Command Policies

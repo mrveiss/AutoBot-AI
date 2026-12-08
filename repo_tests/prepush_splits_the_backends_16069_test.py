@@ -144,9 +144,7 @@ def test_the_hook_no_longer_runs_one_pytest_over_every_changed_test() -> None:
     """
     source = _HOOK.read_text(encoding="utf-8")
     offenders = [
-        line.strip()
-        for line in source.splitlines()
-        if "python3 -m pytest" in line and "$all_py_tests" in line
+        line.strip() for line in source.splitlines() if "python3 -m pytest" in line and "$all_py_tests" in line
     ]
     assert not offenders, (
         "the hook runs one pytest invocation over every changed test again, which "

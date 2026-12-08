@@ -65,7 +65,7 @@ _ANCHOR_SOURCE = re.compile(
     re.I,
 )
 
-PIN = 5
+PIN = 4
 
 
 def _is_anchor(receiver: str | None, bindings: dict[str, str] | None = None) -> bool:
@@ -217,7 +217,6 @@ def _population(root: Path) -> list[str]:
 REACH = declare(
     "frontend-hand-rolled-file-save-scan",
     discover=_population,
-    floor=1299,  # mid-window: population 1329, window (1269, 1329)
     growth=60,
     what="vue and ts sources in both frontends",
     roots=_ROOTS,

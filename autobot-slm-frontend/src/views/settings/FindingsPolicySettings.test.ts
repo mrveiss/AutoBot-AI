@@ -21,6 +21,7 @@ describe('FindingsPolicySettings', () => {
     global.fetch = vi.fn(async () => ({
       ok: true,
       status: 200,
+      headers: new Headers(),
       json: async () => ({
         value: JSON.stringify({
           enabled: true,
@@ -55,15 +56,16 @@ describe('FindingsPolicySettings', () => {
   it('falls back to POST when PUT returns 404', async () => {
     global.fetch = vi.fn(async (_url, opts) => {
       if (opts?.method === 'PUT') {
-        return { ok: false, status: 404, json: async () => ({}) } as Response
+        return { ok: false, status: 404, headers: new Headers(), json: async () => ({}) } as Response
       }
       if (opts?.method === 'POST') {
-        return { ok: true, status: 201, json: async () => ({}) } as Response
+        return { ok: true, status: 201, headers: new Headers(), json: async () => ({}) } as Response
       }
       // GET on mount
       return {
         ok: true,
         status: 200,
+        headers: new Headers(),
         json: async () => ({
           value: JSON.stringify({
             enabled: false,
