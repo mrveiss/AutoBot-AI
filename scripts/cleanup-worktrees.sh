@@ -81,7 +81,7 @@ branch_is_landed() {
     local branch="$1" tip merged_head
     git -C "$REPO_ROOT" merge-base --is-ancestor "$branch" "origin/${BASE_BRANCH}" 2>/dev/null && return 0
     tip=$(git -C "$REPO_ROOT" rev-parse "$branch" 2>/dev/null) || return 1
-    merged_head=$(gh pr list --head "$branch" --state merged --json headRefOid \
+    merged_head=$(retry_gh pr list --head "$branch" --state merged --json headRefOid \
         --jq '.[].headRefOid' 2>/dev/null) || return 1
     grep -qxF "$tip" <<<"$merged_head"
 }
@@ -147,7 +147,7 @@ if ! $BRANCHES_ONLY; then
 
             # Check issue state via GitHub CLI
             issue_state=""
-            issue_state=$(gh issue view "$issue_number" --json state --jq '.state' 2>/dev/null) || true
+            issue_state=$(retry_gh issue view "$issue_number" --json state --jq '.state' 2>/dev/null) || true
 
             if [ -z "$issue_state" ]; then
                 echo "  ERROR ${dir_name} -- could not fetch state for issue #${issue_number}"
@@ -280,7 +280,7 @@ if [ -n "$local_branches" ]; then
             continue
         fi
 
-        issue_state=$(gh issue view "$issue_number" --json state --jq '.state' 2>/dev/null) || true
+        issue_state=$(retry_gh issue view "$issue_number" --json state --jq '.state' 2>/dev/null) || true
         if [ "$issue_state" = "CLOSED" ]; then
             # Verify work is merged by a PR that actually closes this issue (#10114)
             merged_pr=$(merged_pr_for_issue "$issue_number")
@@ -322,7 +322,7 @@ if [ -n "$remote_branches" ]; then
             continue
         fi
 
-        issue_state=$(gh issue view "$issue_number" --json state --jq '.state' 2>/dev/null) || true
+        issue_state=$(retry_gh issue view "$issue_number" --json state --jq '.state' 2>/dev/null) || true
         if [ "$issue_state" = "CLOSED" ]; then
             merged_pr=$(merged_pr_for_issue "$issue_number")
             if [ -n "$merged_pr" ]; then

@@ -101,12 +101,12 @@ def test_the_fallback_pricing_patterns_point_at_the_current_generation():
     assert patterns["claude"] == CLAUDE_SONNET
 
 
-def test_haiku_cache_read_is_unknown_not_free():
+def test_current_cache_read_prices_come_from_the_pricing_page():
     from llm_shared.pricing.anthropic_source import AnthropicPricingSource
 
     rows = asyncio.run(AnthropicPricingSource().fetch())
-    assert rows[CLAUDE_HAIKU].cache_read_per_1m is None
-    assert rows[CLAUDE_SONNET].cache_read_per_1m == 0.20
+    assert rows[CLAUDE_HAIKU].cache_read_per_1m == 0.01
+    assert rows[CLAUDE_SONNET].cache_read_per_1m == 0.10
 
 
 def test_every_still_listed_legacy_anthropic_id_keeps_a_default_chain():

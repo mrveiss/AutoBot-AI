@@ -57,7 +57,7 @@
 
     <BaseAlert v-if="loadFailed" variant="error" :message="t('llc.backlog.fetchFailed')">
       <template #actions>
-        <BaseButton size="sm" variant="secondary" data-testid="retry-load" @click="fetchBacklog">{{ t('common.retry') }}</BaseButton>
+        <BaseButton size="sm" variant="secondary" data-testid="retry-load" @click="refreshList">{{ t('common.retry') }}</BaseButton>
       </template>
     </BaseAlert>
 
@@ -297,10 +297,10 @@ function openCreateForm() {
 
 // Refetched, not prepended: the form can pick any project and the list is filtered by the server.
 // Also the Retry of a failed refresh: the form is already closed then. A refresh a newer request superseded
-// answers true (see useBacklogItems), so an earlier one can never set the warning over a newer outcome (#21032).
+// answers null (see useBacklogItems) and leaves the warning as the newer request set it (#21032).
 async function onItemCreated() {
   showCreateForm.value = false
-  createdRefreshFailed.value = !(await fetchBacklog())
+  await refreshList()
 }
 
 function openBulkAssign() {
@@ -311,13 +311,19 @@ function openBulkAssign() {
 function onBulkAssigned() {
   selectedIds.value = new Set()
   showBulkAssign.value = false
-  fetchBacklog()
+  refreshList()
+}
+
+// A refresh whose outcome decides the "created, but the list did not refresh" warning (#21792).
+async function refreshList() {
+  const refreshed = await fetchBacklog()
+  if (refreshed !== null) createdRefreshFailed.value = !refreshed
 }
 
 // Server-side filter, so a change is a refetch rather than a recompute.
 watch(projectFilterId, () => {
   selectedIds.value = new Set()
-  fetchBacklog()
+  refreshList()
 })
 
 // Another company has other projects, sprints and items: nothing chosen for the last one may carry over (#20930).
