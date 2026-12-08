@@ -166,6 +166,11 @@ jobs:
           BASE_SHA: ${{ inputs.base_sha }}
           PUSH_BEFORE_SHA: >-
             ${{ github.event_name == 'push' && github.event.before || github.event.merge_group.base_sha }}
+          # #21728: the api.ts regeneration hooks are a commit-time early warning. In CI the
+          # verify-generated-types gate is the authority, on the pinned environment it builds; this job
+          # has neither the pinned backend packages nor the frontends' node_modules, so the hooks could
+          # only fail to run here, and a hook that cannot run is enforced as a failure below.
+          SKIP: regen-generated-api-types-main,regen-generated-api-types-slm
         run: |
           # #14181: this used to swallow the result entirely with
           # `|| { echo "::warning::..."; exit 0; }`. The comment said the goal was
