@@ -323,3 +323,27 @@ def test_no_cache_key_carries_a_run_a_date_or_a_branch() -> None:
     assert len(keys) >= 10, "the population (actions/cache keys) must not read as empty"
     offenders = [f"{f}:{n}: {v}" for f, n, v in keys if _UNSTABLE.search(v)]
     assert offenders == [], f"a key derives from a version source only; a run, date or branch re-saves it: {offenders}"
+
+
+def test_a_trusted_run_publishes_and_the_host_pip_cache_serves_every_build() -> None:
+    steps = _steps(".github/actions/setup-python-suite/action.yml")
+    for publish in (
+        "Publish the virtualenv to the host cache (self-hosted)",
+        "Publish the SLM virtualenv to the host cache (self-hosted)",
+    ):
+        condition = _step(steps, publish)["if"]
+        assert "inputs.trusted == 'true'" in condition
+        assert "github.event_name" not in condition, "the trust expression lives once, in ci.yml's changes job"
+    callers = [
+        step
+        for job in ("provision-packages", "python-shard")
+        for step in _steps(".github/workflows/ci.yml", job)
+        if _on_venv_cache([step])
+    ]
+    assert len(callers) == 2, "the two self-hosted callers of the suite"
+    for step in callers:
+        assert step["with"]["trusted"] == "${{ needs.changes.outputs.heavy_runner }}"
+    # The lookup runs before the install on the host and exports PIP_CACHE_DIR, so a miss reuses downloaded wheels.
+    names = [s.get("id") or s.get("name") for s in steps]
+    assert names.index("host-venv") < names.index("Install Python dependencies")
+    assert "pip_cache" in _text("scripts/ci/host_venv_cache.sh").split("lookup() {")[1].split("}")[0]

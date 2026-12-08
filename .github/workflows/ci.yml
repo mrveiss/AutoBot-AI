@@ -603,6 +603,8 @@ jobs:
         fi
 
     - uses: ./.github/actions/setup-python-suite
+      with:
+        trusted: ${{ needs.changes.outputs.heavy_runner }}
 
     - name: "Stage the apt archive for the cache (#18102)"
       if: success() && runner.environment != 'self-hosted' && steps.apt-restore.outputs.cache-hit != 'true'
@@ -820,6 +822,8 @@ jobs:
         test -n "$REDIS_HOST_PORT" || { echo "::error::no host port was mapped for the redis service"; exit 1; }
         echo "AUTOBOT_REDIS_PORT=${REDIS_HOST_PORT}" >> "$GITHUB_ENV"
     - uses: ./.github/actions/setup-python-suite
+      with:
+        trusted: ${{ needs.changes.outputs.heavy_runner }}
       # #16394: named so the SLM venv's own path (the `slm-venv` output) is
       # reachable from later steps in this job -- the composite action
       # deliberately does not activate it onto $GITHUB_PATH, unlike the

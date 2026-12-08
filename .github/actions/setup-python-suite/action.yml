@@ -31,6 +31,12 @@ inputs:
       frozen first so the canary can print what the fresh resolve changed.
     default: 'false'
 
+  trusted:
+    description: >-
+      'true' lets this run seal its virtualenvs into the self-hosted host cache (#22924). Pass `heavy_runner` from
+      ci.yml's `changes` job: the one trust expression that also routes a job onto the host, so no second copy of it
+      exists. Default 'false': a run that never reached the host by that routing publishes nothing.
+    default: 'false'
   slm:
     description: >-
       'false' skips the SLM backend's own virtualenv (restore, build, publish, verify) (#22924). Only the jobs that
@@ -517,12 +523,10 @@ runs:
         fi
 
     - name: Publish the virtualenv to the host cache (self-hosted)
-      # Only a push-to-main or merge_group run seals a venv for later runs (#22912): a workflow_dispatch of any ref
-      # keeps its own build for its job and publishes nothing a main run could be served.
-      if: >-
-        steps.host-venv.outputs.hit == 'false' &&
-        (github.event_name == 'merge_group' ||
-        (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+      # Only a TRUSTED run seals a venv for later runs (#22912, #22924): `inputs.trusted` is the caller's
+      # `changes.outputs.heavy_runner`, the one trust expression (push to main, merge_group, or a same-repo
+      # workflow_dispatch; never a pull_request or fork run). An untrusted run keeps its own build for its job.
+      if: inputs.trusted == 'true' && steps.host-venv.outputs.hit == 'false'
       shell: bash
       env:
         HOST_CACHE: ${{ github.action_path }}/../../../scripts/ci/host_venv_cache.sh
@@ -617,10 +621,7 @@ runs:
 
     - name: Publish the SLM virtualenv to the host cache (self-hosted)
       # Trusted-publisher gate: see "Publish the virtualenv to the host cache".
-      if: >-
-        inputs.slm != 'false' && steps.host-venv-slm.outputs.hit == 'false' &&
-        (github.event_name == 'merge_group' ||
-        (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+      if: inputs.slm != 'false' && inputs.trusted == 'true' && steps.host-venv-slm.outputs.hit == 'false'
       shell: bash
       env:
         HOST_CACHE: ${{ github.action_path }}/../../../scripts/ci/host_venv_cache.sh
