@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.websockets import WebSocketDisconnect
@@ -151,4 +152,18 @@ def test_live_with_a_failing_snapshot_sends_an_error_frame_without_the_cause(cli
         failed = ws.receive_text()
 
     assert json.loads(failed)["type"] == "error"
+    assert LEAK not in failed
+
+
+def test_a_loop_failure_sends_a_fixed_error_frame_never_the_cause(client, ana, monkeypatch) -> None:
+    # The shared error frame of both sockets' loops (``_send_error_safely``) carries a fixed message (#22947).
+    failing = AsyncMock(side_effect=RuntimeError(LEAK))
+    monkeypatch.setattr(analytics_api, "_handle_realtime_client_command", failing)
+
+    with client.websocket_connect(_REALTIME) as ws:
+        _frames(ws, 1)
+        ws.send_text("{}")
+        failed = ws.receive_text()
+
+    assert json.loads(failed)["type"] == "error" and json.loads(failed)["message"] == "Analytics error"
     assert LEAK not in failed

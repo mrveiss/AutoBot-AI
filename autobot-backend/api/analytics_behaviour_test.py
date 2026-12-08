@@ -152,12 +152,14 @@ def test_the_overview_gathers_every_block_and_names_the_code_analysis_status(cli
 
 
 def test_the_overview_reports_a_failed_block_in_place_and_keeps_the_others(client, ana) -> None:
-    ana.hw.get_system_health.side_effect = RuntimeError("down")
+    ana.hw.get_system_health.side_effect = RuntimeError(LEAK)
 
-    body = client.get(f"{_BASE}/dashboard/overview").json()
+    response = client.get(f"{_BASE}/dashboard/overview")
 
-    assert "error" in body["system_health"]
+    body = response.json()
+    assert body["system_health"] == {"error": "unavailable"}  # a fixed marker, never str(exc) (#22947)
     assert body["trends"] == {"cpu": "flat"}
+    assert LEAK not in response.text
 
 
 # ------------------------------------------------------------------ GET /system/health-detailed
@@ -435,3 +437,12 @@ def test_status_marks_a_database_without_a_connection_as_failed(client, ana) -> 
     body = client.get(f"{_BASE}/status").json()
 
     assert set(body["integration_status"]["redis_connectivity"].values()) == {"failed"}
+
+
+def test_status_marks_an_unreachable_database_as_error_without_the_cause(client, ana) -> None:
+    ana.ctl.get_redis_connection.side_effect = RuntimeError(LEAK)
+
+    response = client.get(f"{_BASE}/status")
+
+    assert set(response.json()["integration_status"]["redis_connectivity"].values()) == {"error"}  # #22947
+    assert LEAK not in response.text
