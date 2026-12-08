@@ -44,7 +44,7 @@ Confira nosso [guia de adição de projetos](./adding-projects.md) para aprender
 
 ### Requisitos
 
-- Node.js >= v18.0.0
+- Node.js >= v20.0.0
 - Cursor, Claude Code, VSCode, Windsurf ou outro Cliente MCP
 
 <details>
@@ -558,7 +558,7 @@ Se preferir executar o servidor MCP em um contêiner Docker:
    <summary>Clique para ver o conteúdo do Dockerfile</summary>
 
    ```Dockerfile
-   FROM node:18-alpine
+   FROM node:lts-alpine
 
    WORKDIR /app
 
@@ -608,7 +608,7 @@ Se preferir executar o servidor MCP em um contêiner Docker:
 <details>
 <summary><b>Instalar Usando a Extensão Desktop</b></summary>
 
-Instale o arquivo [context7.dxt](dxt/context7.dxt) na pasta dxt e adicione-o ao seu cliente. Para mais informações, confira a [documentação de desktop extensions](https://github.com/anthropics/dxt#desktop-extensions-dxt).
+Gere o pacote com `bun run pack-dxt` (veja o [README em inglês](../README.md)), instale o arquivo `dxt/context7.dxt` que ele grava e adicione-o ao seu cliente. Para mais informações, confira a [documentação de desktop extensions](https://github.com/anthropics/dxt#desktop-extensions-dxt).
 
 </details>
 
@@ -1123,7 +1123,7 @@ Use a flag `--experimental-fetch` para contornar problemas relacionados a TLS:
 1. Tente adicionar `@latest` ao nome do pacote
 2. Use `bunx` como alternativa ao `npx`
 3. Considere usar `deno` como outra alternativa
-4. Certifique-se de estar usando Node.js v18 ou superior para suporte nativo a fetch
+4. Certifique-se de estar usando Node.js v20 ou superior para suporte nativo a fetch
 
 </details>
 

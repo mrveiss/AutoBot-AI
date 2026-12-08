@@ -152,7 +152,7 @@ def test_cache_miss_unknown_tool():
 
 
 def test_cache_disabled_when_belief_state_off():
-    loop = _make_loop(belief_state_enabled=False)
+    _make_loop(belief_state_enabled=False)
     # Even with a perfect assertion, the feature is gated by belief_state_enabled
     # so _maybe_use_cached_assertion is never called from _execute_iteration_phases.
     # We can still test the method directly: it should still return a value since
