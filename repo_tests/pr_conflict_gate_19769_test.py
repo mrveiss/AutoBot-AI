@@ -424,9 +424,54 @@ def test_22904_posts_that_push_past_the_run_deadline_stop_the_run_and_leave_the_
     assert all(started < 100.0 for started, _, _ in api.sent) and api.now == 100.0
     assert logged.errors == []
     assert logged.warnings == [
-        "run budget exhausted; not read, left pending: " + ", ".join(f"#{n}" for n in range(3, 9))
+        "run budget exhausted; not read, no new status: " + ", ".join(f"#{n}" for n in range(3, 9))
     ]
     assert {p.split("/statuses/")[1] for p in api.posted("/statuses/")} == {"1" * 40, "2" * 40}  # no green for the rest
+
+
+def _scripted_check(monkeypatch: Any, steps: Dict[int, Any], published_by: Optional[int] = None) -> None:
+    """``check_pull`` replaced by one outcome per PR: an exception to raise, or a verdict to return."""
+
+    def fake(api: Any, number: int, own: Any, url: str, tips: Any, final: bool, published: Any = None) -> Any:
+        step = steps[number]
+        if number == published_by and published is not None:
+            published.add(number)  # the status landed, then the next request hit the deadline
+        if isinstance(step, Exception):
+            raise step
+        return step
+
+    monkeypatch.setattr(gate, "check_pull", fake)
+
+
+def test_22904_a_deferred_read_error_is_still_a_failure_when_the_deadline_then_hits(monkeypatch: Any) -> None:
+    logged = _Logged()
+    monkeypatch.setattr(gate, "logger", logged)
+    _scripted_check(monkeypatch, {1: gate.ReadError("502", 502), 2: gate_api.DeadlineExceeded("late"), 3: None})
+    verdicts: Dict[int, Any] = {}
+    errored: set = set()
+    waiting, failures = gate._read_pass(None, [1, 2, 3], OWN_RUN, "", False, verdicts, errored)
+    assert (waiting, failures) == ([], 1)  # the 502 on #1 is not dropped; #2 and #3 are only unread
+    assert logged.errors == ["run budget exhausted, unresolved read errors: #1"]
+    assert logged.warnings == ["run budget exhausted; not read, no new status: #2, #3"]
+
+
+def test_22904_a_read_error_cleared_by_a_later_read_does_not_fail_the_budget_miss(monkeypatch: Any) -> None:
+    logged = _Logged()
+    monkeypatch.setattr(gate, "logger", logged)
+    _scripted_check(monkeypatch, {1: gate_api.DeadlineExceeded("late")})
+    waiting, failures = gate._read_pass(None, [1], OWN_RUN, "", False, {}, set())  # no error was deferred for #1
+    assert (waiting, failures) == ([], 0) and logged.errors == []
+
+
+def test_22904_a_pr_whose_status_was_published_is_not_reported_as_unread(monkeypatch: Any) -> None:
+    logged = _Logged()
+    monkeypatch.setattr(gate, "logger", logged)
+    _scripted_check(monkeypatch, {1: gate_api.DeadlineExceeded("late"), 2: None}, published_by=1)
+    assert gate._read_pass(None, [1, 2], OWN_RUN, "", False, {}, set()) == ([], 0)
+    assert logged.warnings == [
+        "run budget exhausted after PR #1's status was published; its run cancel is incomplete",
+        "run budget exhausted; not read, no new status: #2",
+    ]
 
 
 def test_22904_the_sweep_order_rotates_with_the_run_id_and_keeps_every_pr() -> None:

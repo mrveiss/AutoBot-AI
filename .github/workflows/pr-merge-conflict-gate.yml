@@ -9,8 +9,9 @@
 # (branch sync skips them, #19724). A CONFLICTING PR gets its queued and in-progress
 # runs cancelled (this run excepted) and `no-merge-conflicts` set to failure; a
 # MERGEABLE one gets success. UNKNOWN after the bounded retry is `pending`, never green.
-# A sweep that runs out of its time budget leaves the PRs it did not read without a status (never
-# green) and exits 0; each sweep starts at a run-id-rotated PR so the unread tail moves (#22904).
+# A sweep that runs out of its time budget publishes no new status for the PRs it did not read (an
+# existing status on an unchanged head stands, success included) and exits 0, unless a read error was
+# still unresolved, which stays red; each sweep starts at a run-id-rotated PR so the unread tail moves (#22904).
 #
 # A `mergeable: true` counts only when GitHub's test merge has the live base tip and the
 # PR's head as its parents (#20573). A push to main leaves `true` standing with no null in

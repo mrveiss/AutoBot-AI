@@ -15,7 +15,7 @@ import os
 import sys
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pr_conflict_gate_core as core  # noqa: E402
@@ -110,9 +110,19 @@ def cancel_runs(api: GitHubApi, sha: str, own_run_id: Optional[int]) -> List[int
 
 
 def check_pull(
-    api: GitHubApi, number: int, own_run_id: Optional[int], target_url: str, tips: Dict[str, str], final: bool
+    api: GitHubApi,
+    number: int,
+    own_run_id: Optional[int],
+    target_url: str,
+    tips: Dict[str, str],
+    final: bool,
+    published: Optional[Set[int]] = None,
 ) -> Optional[core.Verdict]:
-    """One read of one PR. UNKNOWN publishes only on the final pass, so a settling PR keeps its status."""
+    """One read of one PR. UNKNOWN publishes only on the final pass, so a settling PR keeps its status.
+
+    ``published`` collects the PR numbers whose status landed, so a deadline during the run
+    listing/cancelling that follows is not reported as an unread PR (#22904).
+    """
     kind, pull = read_pull(api, number, tips)
     # A fork head is outside this repository: the status API cannot reach it and a fork
     # token is read-only. No status at all; whether a fork PR needs the required context
@@ -128,17 +138,25 @@ def check_pull(
     status = api.set_status(sha, verdict.state, core.STATUS_CONTEXT, verdict.description, target_url)
     if status != 201:
         raise GateError(f"cannot set {core.STATUS_CONTEXT} on PR #{number} (HTTP {status})")
+    if published is not None:
+        published.add(number)
     cancelled = cancel_runs(api, sha, own_run_id) if verdict.cancel_runs else []
     logger.info("PR #%s %s: status %s, cancelled %s", number, kind, verdict.state, cancelled)
     return verdict
 
 
 def _read_once(
-    api: GitHubApi, number: int, own_run_id: Optional[int], target_url: str, tips: Dict[str, str], final: bool
+    api: GitHubApi,
+    number: int,
+    own_run_id: Optional[int],
+    target_url: str,
+    tips: Dict[str, str],
+    final: bool,
+    published: Optional[Set[int]] = None,
 ) -> tuple[Optional[core.Verdict], bool, bool]:
     """``(verdict, unsettled, failed)`` for one PR on one pass; raises only ``DeadlineExceeded``."""
     try:
-        verdict = check_pull(api, number, own_run_id, target_url, tips, final)
+        verdict = check_pull(api, number, own_run_id, target_url, tips, final, published)
     except DeadlineExceeded:
         raise
     except ReadError as exc:
@@ -170,13 +188,14 @@ def settle_pulls(
     """
     verdicts: Dict[int, core.Verdict] = {}
     failures, waiting, delay, pass_seconds = 0, list(numbers), UNKNOWN_BACKOFF_SECONDS, 0.0
+    errored: Set[int] = set()  # PRs whose last read ended in a deferred read error, not yet re-read OK
     for attempt in range(UNKNOWN_MAX_ATTEMPTS):
         if attempt:
             sleep(max(0.0, min(delay, deadline - clock())))
             delay = min(delay * UNKNOWN_BACKOFF_FACTOR, UNKNOWN_BACKOFF_CAP_SECONDS)
         started = clock()
         final = attempt == UNKNOWN_MAX_ATTEMPTS - 1 or started + 2 * pass_seconds >= deadline
-        waiting, failed = _read_pass(api, waiting, own_run_id, target_url, final, verdicts)
+        waiting, failed = _read_pass(api, waiting, own_run_id, target_url, final, verdicts, errored)
         failures += failed
         pass_seconds = clock() - started
         logger.info("pass %s final=%s: %s unsettled, %.0fs", attempt + 1, final, len(waiting), pass_seconds)
@@ -192,29 +211,47 @@ def _read_pass(
     target_url: str,
     final: bool,
     verdicts: Dict[int, core.Verdict],
+    errored: Set[int],
 ) -> tuple[List[int], int]:
     """One pass over ``waiting``; records verdicts, returns the still-unsettled and the failure count.
 
-    When the client's deadline passes it reads no more: the PR in flight, the unread and the
-    unsettled get no status (so ``pending``, never green), in one log line, and nothing is left to
-    re-read. That is a warning, not a failure: the next sweep continues, rotated (#22904).
+    When the client's deadline passes it reads no more and nothing is left to re-read (#22904).
+    The unread and unsettled PRs get no new status (their existing status stands), which is a
+    warning, not a failure. A PR whose status was published before the deadline is reported as
+    incomplete cancellation, and a read error still deferred (``errored``) is a failure: the
+    budget must not turn a real read error into exit 0.
     """
     tips: Dict[str, str] = {}
     unsettled: List[int] = []
+    published: Set[int] = set()
     failures = 0
     for index, number in enumerate(waiting):
         try:
-            verdict, retry, failed = _read_once(api, number, own_run_id, target_url, tips, final)
+            verdict, retry, failed = _read_once(api, number, own_run_id, target_url, tips, final, published)
         except DeadlineExceeded:
-            lost = [*waiting[index:], *unsettled]
-            logger.warning("run budget exhausted; not read, left pending: %s", ", ".join(f"#{n}" for n in lost))
-            return [], failures
+            return [], failures + _budget_miss([*waiting[index:], *unsettled], published, errored)
         failures += failed
         if verdict is not None:
             verdicts[number] = verdict
+        if retry and verdict is None:
+            errored.add(number)
+        else:
+            errored.discard(number)
         if retry:
             unsettled.append(number)
     return unsettled, failures
+
+
+def _budget_miss(lost: Sequence[int], published: Set[int], errored: Set[int]) -> int:
+    """Log a run-budget miss; returns the count of unresolved read errors, which stay failures."""
+    for number in (n for n in lost if n in published):
+        logger.warning("run budget exhausted after PR #%s's status was published; its run cancel is incomplete", number)
+    unread = [n for n in lost if n not in published]
+    if unread:
+        logger.warning("run budget exhausted; not read, no new status: %s", ", ".join(f"#{n}" for n in unread))
+    if errored:
+        logger.error("run budget exhausted, unresolved read errors: %s", ", ".join(f"#{n}" for n in sorted(errored)))
+    return len(errored)
 
 
 def open_pull_numbers(api: GitHubApi, base: str) -> List[int]:
