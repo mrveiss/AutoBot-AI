@@ -148,7 +148,7 @@ def _existing_row_coordinator(monkeypatch):
     monkeypatch.setattr(SecretsCoordinator, "_scope_permits", staticmethod(lambda *a: True))
     monkeypatch.setattr(module, "authorize", lambda *a, **k: True)
 
-    async def run_unaudited(_operation, _secret_id, _actor, run):
+    async def run_unaudited(_operation, _secret_id, _actor, run, *, settle=None):
         return await run()
 
     monkeypatch.setattr(module, "audited_maintenance", run_unaudited)

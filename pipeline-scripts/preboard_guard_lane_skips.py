@@ -138,14 +138,6 @@ _BY_DESIGN = (
         "needs the Postgres 16 binaries and a non-root user",
         why="suite and lane both skip it; the only run that executes it is slm-postgres-copy.yml",
     ),
-    # Every autobot-backend/tests/migrations test needs a disposable Postgres (``fresh_db_url``). Neither the lane nor
-    # the suite provides one; the migration gate (_gate-migration.yml) sets the URL and runs them, none skipped.
-    _by_design(
-        "autobot-backend/tests/migrations/test_secrets_maintenance_admin_17850.py",
-        "AUTOBOT_MIGRATION_TEST_ADMIN_URL not set",
-        "fresh_db_url",
-        why="suite and lane have no Postgres server; the migration gate runs it against one, none skipped",
-    ),
     _by_design(
         "repo_tests/deployment_script_imports_resolve_test.py",
         "got empty parameter set for (entry, issue)",
@@ -205,6 +197,27 @@ _BY_DESIGN = (
         "the sweep runs in CI; set AUTOBOT_IMPORT_HERMETICITY_SWEEP=1",
         "the sweep runs in CI; set",
         "the per-module sweep runs in its own workflow, one interpreter per module",
+    ),
+    *(
+        _by_design(
+            "repo_tests/test_durations_represent_the_tree_17886_test.py",
+            f"{name} is not restored (cold Actions cache)",
+            "is not restored (cold Actions cache)",
+            "the durations files are restored from the Actions cache (#22743); a cold cache skips the freshness check",
+        )
+        for name in (".test_durations", ".test_durations_slm")
+    ),
+    _by_design(
+        "repo_tests/preboard_guard_lane_verdict_21359_test.py",
+        ".test_durations is not restored (cold Actions cache)",
+        "is not restored (cold Actions cache)",
+        "a cold Actions cache leaves no durations file; the synthetic record covers it",
+    ),
+    _by_design(
+        "repo_tests/one_permission_gate_18263_test.py",
+        "no pending entries: every second definition is retired",
+        "no pending entries: every second definition is retired",
+        "the pending list is empty (#18088), so no stale-entry check applies",
     ),
     *(
         _by_design(
