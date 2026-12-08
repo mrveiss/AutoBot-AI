@@ -28,9 +28,11 @@ _TOOL = "autobot-infrastructure/shared/mcp/tools/context7"
 # comment, so each command of a `then … else …` line is checked on its own and a trailing `# --ignore-scripts`
 # comment does not count. `\`-continued lines are joined first (`_joined`). Prose that mentions bun (an `echo` text)
 # is not in command position, and `npm install --global "bun@…"` installs bun itself. A keyword inside quoted prose
-# (`echo "… then bun install"`) can match; that errs towards flagging, never towards passing.
+# (`echo "… then bun install"`) can match; that errs towards flagging, never towards passing. Each `NAME=value`
+# prefix splits one way only: the name has no `=` and does not start with a digit, the value holds no whitespace or
+# separator, and only spaces or tabs follow it, so the repetition cannot backtrack (CodeQL py/redos alert 1356).
 _BUN_INSTALLS = re.compile(
-    r"(?:^|[;&|({!]|\b(?:then|else|do|if|time|env|exec|sudo|nohup|xargs)\b)\s*(?:\w+=\S+\s+)*"
+    r"(?:^|[;&|({!]|\b(?:then|else|do|if|time|env|exec|sudo|nohup|xargs)\b)\s*(?:[A-Za-z_]\w*=[^\s;&|]*[ \t]+)*"
     r"(bun\s+(?:install|i|update|add)\b[^;&|\n#]*)",
     re.M,
 )
