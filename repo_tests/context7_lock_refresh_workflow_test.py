@@ -23,14 +23,24 @@ from repo_tests._pr_dispatch import WORKFLOWS, load, triggers
 _NAME = "context7-lock-refresh.yml"
 _TOOL = "autobot-infrastructure/shared/mcp/tools/context7"
 # A bun command that installs packages (and so could run their lifecycle scripts), in command position: at a line
-# start or after `;`, `&`, `|`, `(`, `{`, `!`, `then`, `else`, `do`, `if` or `time`, optionally behind `NAME=value`
-# assignments. Group 1 is that one command up to the next separator or a `#` comment, so each command of a
-# `then … else …` line is checked on its own and a trailing `# --ignore-scripts` comment does not count. Prose that
-# mentions bun (an `echo` text) is not in command position, and `npm install --global "bun@…"` installs bun itself.
+# start or after `;`, `&`, `|`, `(`, `{`, `!`, `then`, `else`, `do`, `if`, `time`, `env`, `exec`, `sudo`, `nohup` or
+# `xargs`, optionally behind `NAME=value` assignments. Group 1 is that one command up to the next separator or a `#`
+# comment, so each command of a `then … else …` line is checked on its own and a trailing `# --ignore-scripts`
+# comment does not count. `\`-continued lines are joined first (`_joined`). Prose that mentions bun (an `echo` text)
+# is not in command position, and `npm install --global "bun@…"` installs bun itself. A keyword inside quoted prose
+# (`echo "… then bun install"`) can match; that errs towards flagging, never towards passing.
 _BUN_INSTALLS = re.compile(
-    r"(?:^|[;&|({!]|\b(?:then|else|do|if|time)\b)\s*(?:\w+=\S+\s+)*(bun\s+(?:install|i|update|add)\b[^;&|\n#]*)",
+    r"(?:^|[;&|({!]|\b(?:then|else|do|if|time|env|exec|sudo|nohup|xargs)\b)\s*(?:\w+=\S+\s+)*"
+    r"(bun\s+(?:install|i|update|add)\b[^;&|\n#]*)",
     re.M,
 )
+
+
+def _joined(run: str) -> str:
+    """A `run:` block with its `\\`-newline continuations joined, so a flag on a continuation line is read."""
+    return re.sub(r"\\\n\s*", " ", run)
+
+
 # The steps that run a bun install, by name prefix: every one must keep `--ignore-scripts`.
 _INSTALL_STEPS = ("Re-resolve the lock", "Install from", "The refreshed lock is unchanged")
 _WRITES = re.compile(r"\bgit\s+(push|commit|tag)\b|\bgh\s+(pr|api|issue|release)\b|\bcurl\b.*\bapi\.github\.com\b")
@@ -66,7 +76,7 @@ def _problems(doc: Dict[Any, Any]) -> List[str]:
         found.append("a step passes --latest, which crosses majors")
     if any(_WRITES.search(run) for run in runs):
         found.append("a step writes to the repository or GitHub")
-    installs = [match.group(1) for run in runs for match in _BUN_INSTALLS.finditer(run)]
+    installs = [match.group(1) for run in runs for match in _BUN_INSTALLS.finditer(_joined(run))]
     if not installs or any("--ignore-scripts" not in command for command in installs):
         found.append(f"a bun install/update/add runs lifecycle scripts (no --ignore-scripts): {installs}")
     return found
@@ -205,8 +215,18 @@ def test_control_a_flagless_install_in_any_command_form_is_flagged() -> None:
         "time bun install",
         "CI=1 bun install",
         "bun install  # --ignore-scripts",
+        "env CI=1 bun install",
+        "sudo bun install",
+        "bun install \\\n  --frozen-lockfile",
     )
     for form in forms:
         doc = copy.deepcopy(_doc())
         _named(doc, "Summarise what moved")["run"] = form
         assert any("--ignore-scripts" in p for p in _problems(doc)), form
+
+
+def test_a_flag_on_a_continuation_line_counts() -> None:
+    """Contrast to the flagless forms: `bun install \\` + `--ignore-scripts` on the next line is a flagged install."""
+    doc = copy.deepcopy(_doc())
+    _named(doc, "Summarise what moved")["run"] = "bun install \\\n  --ignore-scripts\n"
+    assert _problems(doc) == []
