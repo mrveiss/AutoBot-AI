@@ -147,13 +147,13 @@ def _is_helper_call(sub: ast.AST, names: set[str], methods: set[str]) -> bool:
 
 
 def _eager_walk(node: ast.AST):
-    """``ast.walk`` limited to code that always runs: a short-circuit / ternary branch and a lambda body are skipped."""
+    """``ast.walk`` over code that always runs: skips short-circuit / ternary branches, lambdas and comprehensions."""
     yield node
     if isinstance(node, ast.BoolOp):
         children = node.values[:1]
     elif isinstance(node, ast.IfExp):
         children = [node.test]
-    elif isinstance(node, ast.Lambda):
+    elif isinstance(node, ast.Lambda | ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp):
         children = []
     else:
         children = list(ast.iter_child_nodes(node))
@@ -185,25 +185,36 @@ def _is_governed_def(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     return any(_is_governor_call(c) for c in awaited)
 
 
+def _smtp_call(value: ast.AST | None) -> bool:
+    """Whether *value* constructs an ``smtplib`` / ``aiosmtplib`` client."""
+    return isinstance(value, ast.Call) and any(
+        isinstance(n, ast.Name) and n.id in _SMTP_MODULES for n in ast.walk(value.func)
+    )
+
+
+def _bind_key(target: ast.AST) -> str | None:
+    """The bound name: ``x`` for a Name, the attribute for ``self.x``."""
+    return target.id if isinstance(target, ast.Name) else getattr(target, "attr", None)
+
+
+def _bound_clients(n: ast.AST) -> list[ast.AST]:
+    """Targets of *n* bound to an SMTP client: Assign / AnnAssign / walrus / ``with as`` / tuple unpacking."""
+    if isinstance(n, ast.Assign):
+        out = [t for t in n.targets if _smtp_call(n.value)]
+        for t in n.targets:
+            if isinstance(t, ast.Tuple | ast.List) and isinstance(n.value, ast.Tuple | ast.List):
+                out += [x for x, v in zip(t.elts, n.value.elts) if _smtp_call(v)]
+        return out
+    if isinstance(n, ast.AnnAssign | ast.NamedExpr):
+        return [n.target] if _smtp_call(n.value) else []
+    if isinstance(n, ast.withitem) and _smtp_call(n.context_expr) and n.optional_vars is not None:
+        return [n.optional_vars]
+    return []
+
+
 def _smtp_clients(tree: ast.Module) -> set[str]:
     """Names (``x`` or ``self.x``) bound anywhere in the module to an ``smtplib`` / ``aiosmtplib`` client."""
-
-    def smtp_call(value: ast.AST | None) -> bool:
-        return isinstance(value, ast.Call) and any(
-            isinstance(n, ast.Name) and n.id in _SMTP_MODULES for n in ast.walk(value.func)
-        )
-
-    def key(target: ast.AST) -> str | None:
-        return target.id if isinstance(target, ast.Name) else getattr(target, "attr", None)
-
-    found = set()
-    for n in ast.walk(tree):
-        if isinstance(n, ast.Assign | ast.AnnAssign) and smtp_call(n.value):
-            targets = n.targets if isinstance(n, ast.Assign) else [n.target]
-            found |= {k for k in map(key, targets) if k}
-        elif isinstance(n, ast.withitem) and smtp_call(n.context_expr) and n.optional_vars is not None:
-            found |= {k for k in [key(n.optional_vars)] if k}
-    return found
+    return {k for n in ast.walk(tree) for t in _bound_clients(n) if (k := _bind_key(t))}
 
 
 def _uses_smtp(node: ast.AST) -> bool:
@@ -373,6 +384,18 @@ class TestEmailSendGuard:
         attr = "import smtplib\nclass S:\n    def __init__(self):\n        self.c = smtplib.SMTP('h')\n    def f(self, m):\n        self.c.send_message(m)\n"
         other = "import smtplib\nsmtp = smtplib.SMTP('h')\ndef f(chat, m):\n    chat.send_message(m)\n"
         assert ungoverned_email_sends(src) == ["f:4"] and ungoverned_email_sends(attr) == ["f:6"]
+        assert ungoverned_email_sends(other) == []
+
+    def test_a_gate_inside_a_comprehension_does_not_count(self):
+        lst = "async def f(c):\n    [await egress_governor.gate() for _ in ()]\n    await c.post('/me/sendMail')\n"
+        gen = "async def f(c):\n    (await egress_governor.gate() for _ in ())\n    await c.post('/me/sendMail')\n"
+        assert ungoverned_email_sends(lst) == ["f:3"] and ungoverned_email_sends(gen) == ["f:3"]
+
+    def test_walrus_and_tuple_unpacked_smtp_clients_are_flagged(self):
+        walrus = "import smtplib\ndef f(m):\n    (srv := smtplib.SMTP('h'))\n    srv.send_message(m)\n"
+        tup = "import smtplib\ndef f(m):\n    a, srv = 1, smtplib.SMTP('h')\n    srv.send_message(m)\n"
+        other = "import smtplib\nsrv, a = smtplib.SMTP('h'), 1\ndef f(m):\n    a.send_message(m)\n"
+        assert ungoverned_email_sends(walrus) == ["f:4"] and ungoverned_email_sends(tup) == ["f:4"]
         assert ungoverned_email_sends(other) == []
 
     def test_a_governor_call_after_the_send_does_not_count(self):
