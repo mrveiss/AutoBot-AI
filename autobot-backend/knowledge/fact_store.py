@@ -151,6 +151,16 @@ async def load_fact(fact_id: str) -> Dict[str, Any] | None:
         return None if row is None else {"content": row.content, "metadata": dict(row.metadata_json or {})}
 
 
+async def existing_fact_ids(fact_ids: Sequence[str]) -> set[str]:
+    """Which of *fact_ids* have a durable row. Ids only: no content or metadata is read."""
+    if not fact_ids:
+        return set()
+    factory = get_async_session_factory()
+    async with factory() as session:
+        found = await session.execute(select(KnowledgeFact.id).where(KnowledgeFact.id.in_(list(fact_ids))))
+        return set(found.scalars().all())
+
+
 async def fact_id_for_content_hash(digest: str) -> str | None:
     """The recorded fact carrying *digest*, for deduplication on create."""
     factory = get_async_session_factory()
