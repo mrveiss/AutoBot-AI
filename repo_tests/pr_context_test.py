@@ -155,6 +155,32 @@ def test_a_pull_request_into_main_without_land_next_is_not_admitted(tmp_path: Pa
     assert rc == 0 and o["admitted"] == "false" and o["base-ref"] == "main"
 
 
+def test_a_preflight_dispatch_is_admitted_without_land_next(tmp_path: Path) -> None:
+    """#22910 (owner 2026-12-09): a preflight verifies nothing, so it needs no CI slot."""
+    rc, o, _, _ = run(tmp_path, pull=_pull(labels=[]), EVENT_NAME="workflow_dispatch", TIER="preflight")
+    assert rc == 0 and o["admitted"] == "true" and o["is-pr"] == "true"
+
+
+@pytest.mark.parametrize("tier", ["", "full", "Preflight", "preflight "])
+def test_a_full_tier_dispatch_without_land_next_is_not_admitted(tmp_path: Path, tier: str) -> None:
+    rc, o, _, _ = run(tmp_path, pull=_pull(labels=[]), EVENT_NAME="workflow_dispatch", TIER=tier)
+    assert rc == 0 and o["admitted"] == "false"
+
+
+def test_the_preflight_tier_admits_only_a_workflow_dispatch(tmp_path: Path) -> None:
+    rc, o, _, _ = run(tmp_path, pull=_pull(labels=[]), EVENT_NAME="merge_group", TIER="preflight")
+    assert rc == 0 and o["admitted"] == "false"
+
+
+def test_a_fork_head_off_the_mirror_is_still_refused_under_preflight(tmp_path: Path) -> None:
+    """Admission is not the fork boundary: a preflight of a fork head still runs only from the coordinator's mirror."""
+    pull = _fork_pull()
+    pull["labels"] = []
+    dispatch = {"RUN_REF": "refs/heads/patch-1", "EVENT_NAME": "workflow_dispatch", "TIER": "preflight"}
+    rc, out, _, _ = run(tmp_path, pull=pull, **dispatch)
+    assert rc == 1 and "is-pr" not in out and "admitted" not in out
+
+
 @pytest.mark.parametrize("env", [{"RUN_SHA": NEW}, {"HEAD_SHA": NEW}])
 def test_a_stale_dispatch_cancels_the_run_and_never_reports_success(tmp_path: Path, env: Dict[str, str]) -> None:
     pull = _pull(head={"sha": HEAD, "ref": "x", "repo": {"full_name": "o/r"}})

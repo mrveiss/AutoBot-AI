@@ -48,6 +48,9 @@ jobs:
       # #15834: where GitHub refuses the PR, the script keeps a tracking issue,
       # and this repository's default token permission is read-only.
       issues: write
+      # #22979: the eligibility check reads the commit statuses and the ci.yml runs of the main tip.
+      statuses: read
+      actions: read
 
     steps:
       # #13516: `inputs.confirm` reaches the shell through `env:`, not inline
@@ -114,6 +117,18 @@ jobs:
             echo "divergent=$DIVERGENT"
           } >> "$GITHUB_OUTPUT"
           echo "main is $AHEAD ahead, $BEHIND behind release ($DIVERGENT non-merge commit(s) only on release)"
+
+      # #22979: carry, but not releasable. Promote only a main SHA whose `release-eligible` status is success (a full
+      # run or a tip match of a green stack run); an intermediate commit of a landing is refused. Fails closed.
+      - name: Refuse a main tip that is not release-eligible
+        if: ${{ steps.check.outputs.ahead != '0' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          # The merge time of the change that added the status, set by the coordinator right after it lands; unset
+          # means the legacy rule for every SHA (all ci.yml runs green) with a warning.
+          RELEASE_ELIGIBLE_CUTOVER: ${{ vars.RELEASE_ELIGIBLE_CUTOVER }}
+        run: python3 pipeline-scripts/release_eligibility.py --sha "$(git rev-parse origin/main)"
 
       # #15834: no `if:` on the ahead count. With nothing to sync the script still
       # runs, to close the tracking issue; only the push needs commits to carry.

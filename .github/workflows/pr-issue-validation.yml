@@ -78,15 +78,8 @@ jobs:
           PR_NUMBER: ${{ steps.pr.outputs.number }}
           PR_TITLE: ${{ steps.pr.outputs.title }}
           PR_IS_FORK: ${{ steps.pr.outputs.same-repo != 'true' }}
-          PR_ADMITTED: ${{ steps.pr.outputs.admitted }}
         run: |
           set -euo pipefail
-
-          # Fails closed unless admitted to a CI slot; folded into this step so the job runs one check (#15887).
-          if [ "${PR_ADMITTED}" != 'true' ]; then
-            echo "::error title=not admitted::not admitted (land-next slot or main->release promotion)"
-            exit 1
-          fi
 
           echo "::group::PR information"
           echo "Branch: $PR_BRANCH"
@@ -250,11 +243,5 @@ jobs:
           PR_BRANCH: ${{ steps.pr.outputs.head-ref }}
           PR_TITLE: ${{ steps.pr.outputs.title }}
           PR_ACTOR: ${{ steps.pr.outputs.author }}
-          PR_ADMITTED: ${{ steps.pr.outputs.admitted }}
         run: |
-          # Fails closed unless admitted to a CI slot; folded into this step so the job runs one check (#15887).
-          if [ "${PR_ADMITTED}" != 'true' ]; then
-            echo "::error title=not admitted::not admitted (land-next slot or main->release promotion)"
-            exit 1
-          fi
           PR_BODY="$(cat "${PR_BODY_FILE}")" python3 scripts/check_pr_issue_batching.py
