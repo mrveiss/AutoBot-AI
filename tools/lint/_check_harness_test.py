@@ -175,8 +175,15 @@ def test_rel_posix_is_repo_relative_inside_and_as_given_outside(tmp_path: Path) 
 
 def test_hit_findings_joins_label_parts_with_an_em_dash(tmp_path: Path) -> None:
     path = tmp_path / "m.py"
-    assert harness.hit_findings("h", path, tmp_path.resolve(), [(3, "P1", "msg")]) == [f"[h] {path}:3: P1 \u2014 msg"]
-    assert harness.hit_findings("h", path, tmp_path.resolve(), [(4, "only")]) == [f"[h] {path}:4: only"]
+    assert harness.hit_findings("h", path, tmp_path.resolve(), [(3, "P1", "msg")]) == ["[h] m.py:3: P1 \u2014 msg"]
+    assert harness.hit_findings("h", path, tmp_path.resolve(), [(4, "only")]) == ["[h] m.py:4: only"]
+
+
+def test_hit_findings_shows_a_path_outside_the_repo_as_given(tmp_path: Path) -> None:
+    outside = Path("/elsewhere/m.py")
+    assert harness.hit_findings("h", outside, tmp_path.resolve(), [(3, "P1", "msg")]) == [
+        "[h] /elsewhere/m.py:3: P1 \u2014 msg"
+    ]
 
 
 def test_collect_python_counts_reached_files_and_flattens_findings(tmp_path: Path) -> None:
