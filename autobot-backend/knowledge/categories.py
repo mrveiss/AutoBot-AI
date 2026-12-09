@@ -29,6 +29,7 @@ from knowledge.category_quarantine import (
     fact_category_id,
     remove_from_category,
     servable_fact_ids,
+    set_fact_category,
 )
 from knowledge.quarantine import drop_quarantined_hashes
 
@@ -933,8 +934,11 @@ class CategoriesMixin:
 
     async def _assign_fact_to_category(self, fact_id: str, category_id: str) -> None:
         """Internal method to assign a fact to a category."""
-        # category_id first: add_to_category's race handling relies on this order (#21957)
-        await self.redis().hset(f"fact:{fact_id}", "category_id", category_id)
+        # category_id first: add_to_category's race handling relies on this order (#21957); only while the
+        # fact hash exists, so a delete landing first leaves no stub hash and no set entry (#22239)
+        if not await set_fact_category(self.redis(), fact_id, category_id):
+            logger.info("Fact %s no longer exists; not assigned to category %s", fact_id, category_id)
+            return
 
         # Join the fact set, its quarantine index entry and the category's fact_count: one script, so the
         # count moves only when the id actually enters the set (#21984)
