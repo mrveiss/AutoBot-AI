@@ -84,7 +84,11 @@ async def initialize_rbac_endpoint(
     """
     Initialize RBAC system via Ansible playbook (Issue #687).
 
-    Triggers async Celery task to run setup-rbac.yml which creates:
+    The playbook is ``autobot-slm-backend/ansible/playbooks/setup-rbac.yml``: it runs on the SLM host against
+    the SLM's users database and is part of ``deploy-slm-manager.yml`` (tag ``rbac``). The Celery task this
+    endpoint queues still raises ``NotImplementedError`` pointing there (#729); it does not run the playbook.
+
+    The playbook creates:
     - System permissions (23 permissions across 8 resources)
     - System roles (admin, user, readonly, guest)
     - Role-permission mappings

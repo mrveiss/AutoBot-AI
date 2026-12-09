@@ -20,17 +20,17 @@ from __future__ import annotations
 
 import hashlib
 import uuid
-from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select, text
+from sqlalchemy import text
 
 from autobot_shared.env_utils import env_int_clamped, env_str
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.user_management.email_normalization import normalize_email
+from autobot_shared.user_management.legacy_email_scan import EmailScan, scan_users
 from models.approval import Approval, ApprovalType
 from services.kb_approved_delete import pending_approval
 from user_management.models.user import User
+from user_management.slm_legacy_emails import fetch_slm_scan
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -47,62 +47,40 @@ BATCH_SIZE = env_int_clamped("AUTOBOT_USER_EMAIL_AUDIT_BATCH_SIZE", 500, min_v=5
 LISTED_MAX = env_int_clamped("AUTOBOT_USER_EMAIL_AUDIT_LISTED_MAX", 200, min_v=1)
 
 
-@dataclass
-class EmailScan:
-    """What one pass found. ``fixable`` maps a user id to the normalised email its row would be given."""
-
-    fixable: dict[uuid.UUID, str] = field(default_factory=dict)
-    collisions: set[uuid.UUID] = field(default_factory=set)
-
-    def rewritable(self) -> list[uuid.UUID]:
-        """Ids that differ and collide with no other row, in a stable order."""
-        return sorted(i for i in self.fixable if i not in self.collisions)
-
-
-def _note_row(scan: EmailScan, seen: dict[str, uuid.UUID], row_id: uuid.UUID, email: str) -> None:
-    """Fold one row into *scan*; *seen* maps each normalised value to the first id that produced it."""
-    normal = normalize_email(email)
-    if normal != email:
-        scan.fixable[row_id] = normal
-    first = seen.setdefault(normal, row_id)
-    if first != row_id:
-        scan.collisions.update((first, row_id))
-
-
 async def scan_legacy_emails(session: "AsyncSession") -> EmailScan:
-    """Read every user in id order, ``BATCH_SIZE`` at a time; read only."""
-    scan, seen = EmailScan(), {}
-    last: uuid.UUID | None = None
-    while True:
-        query = select(User.id, User.email).order_by(User.id).limit(BATCH_SIZE)
-        if last is not None:
-            query = query.where(User.id > last)
-        rows = (await session.execute(query)).all()
-        for row_id, email in rows:
-            _note_row(scan, seen, row_id, email)
-        if len(rows) < BATCH_SIZE:
-            return scan
-        last = rows[-1][0]
+    """Read every backend user in id order, ``BATCH_SIZE`` at a time; read only."""
+    return await scan_users(session, User, BATCH_SIZE)
 
 
-def digest_of(rewritable: list[uuid.UUID], collisions: set[uuid.UUID]) -> str:
-    """A stable digest of the two id sets: it changes when either set does."""
+def digest_of(
+    rewritable: list[uuid.UUID],
+    collisions: set[uuid.UUID],
+    slm_rewritable: list[uuid.UUID] = (),
+    slm_collisions: set[uuid.UUID] = frozenset(),
+) -> str:
+    """A stable digest of the id sets: it changes when any of them does. SLM ids sit behind their own marker."""
     parts = [str(i) for i in sorted(rewritable)] + ["|"] + [str(i) for i in sorted(collisions)]
+    if slm_rewritable or slm_collisions:
+        parts += ["slm", *map(str, sorted(slm_rewritable)), "|", *map(str, sorted(slm_collisions))]
     return hashlib.sha256("\0".join(parts).encode("utf-8")).hexdigest()
 
 
-def _context(scan: EmailScan, rewritable: list[uuid.UUID]) -> dict:
-    listed = rewritable[:LISTED_MAX]
+def _context(scan: EmailScan, rewritable: list[uuid.UUID], slm: EmailScan | None = None) -> dict:
+    slm = slm or EmailScan()
+    slm_rewritable = slm.rewritable()
     collided = sorted(scan.collisions)
     return {
         "action": ACTION,
         "requested_by": REQUESTER,
-        "count": len(rewritable),
-        "user_ids": [str(i) for i in listed],
-        "user_ids_truncated": len(listed) < len(rewritable),
-        "collision_count": len(collided),
+        "count": len(rewritable) + len(slm_rewritable),
+        "user_ids": [str(i) for i in rewritable[:LISTED_MAX]],
+        "user_ids_truncated": len(rewritable) > LISTED_MAX,
+        "collision_count": len(collided) + len(slm.collisions),
         "collision_user_ids": [str(i) for i in collided[:LISTED_MAX]],
-        "digest": digest_of(rewritable, scan.collisions),
+        "slm_ids": [str(i) for i in slm_rewritable[:LISTED_MAX]],
+        "slm_ids_truncated": len(slm_rewritable) > LISTED_MAX,
+        "slm_collision_ids": [str(i) for i in sorted(slm.collisions)[:LISTED_MAX]],
+        "digest": digest_of(rewritable, scan.collisions, slm_rewritable, slm.collisions),
     }
 
 
@@ -114,9 +92,9 @@ async def _raise_proposal(session: "AsyncSession", context: dict) -> Approval:
         approval_type=ApprovalType.DESTRUCTIVE_ACTION.value,
         description=(
             f"{context['count']} user email(s) are stored in a form that differs from their normalised form "
-            f"and match no lookup. Approving rewrites only the email column of the listed users, and only "
-            f"those that still differ and collide with no other user. {context['collision_count']} "
-            "colliding user(s) are reported and never rewritten."
+            f"and match no lookup ({len(context['slm_ids'])} listed are SLM users). Approving rewrites only the "
+            f"email column of the listed users, and only those that still differ and collide with no other user. "
+            f"{context['collision_count']} colliding user(s) are reported and never rewritten."
         ),
         requested_by_agent=REQUESTER,
         context=context,
@@ -131,15 +109,23 @@ async def propose_legacy_email_rewrite(session: "AsyncSession") -> dict[str, int
     """
     await session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:name))"), {"name": ACTION})
     if await pending_approval(session, ACTION) is not None:
-        return {"rewritable": 0, "collisions": 0, "proposed": 0, "pending": 1}
+        return {"rewritable": 0, "collisions": 0, "slm_rewritable": 0, "slm_collisions": 0, "proposed": 0, "pending": 1}
     scan = await scan_legacy_emails(session)
-    rewritable = scan.rewritable()
-    counts = {"rewritable": len(rewritable), "collisions": len(scan.collisions), "proposed": 0, "pending": 0}
-    logger.info("#18395: %(rewritable)d legacy email(s), %(collisions)d collision(s)", counts)
-    if rewritable:
-        await _raise_proposal(session, _context(scan, rewritable))
+    slm = await fetch_slm_scan()  # None when the SLM cannot be read: logged, and the backend users go ahead alone
+    rewritable, slm_rewritable = scan.rewritable(), slm.rewritable() if slm else []
+    counts = {
+        "rewritable": len(rewritable),
+        "collisions": len(scan.collisions),
+        "slm_rewritable": len(slm_rewritable),
+        "slm_collisions": len(slm.collisions) if slm else 0,
+        "proposed": 0,
+        "pending": 0,
+    }
+    logger.info("#18395: legacy emails found: %s", counts)
+    if rewritable or slm_rewritable:
+        await _raise_proposal(session, _context(scan, rewritable, slm))
         counts["proposed"] = 1
     return counts
 
 
-__all__ = ["ACTION", "PROPOSED_BY", "propose_legacy_email_rewrite", "scan_legacy_emails"]
+__all__ = ["ACTION", "EmailScan", "PROPOSED_BY", "propose_legacy_email_rewrite", "scan_legacy_emails"]

@@ -9,6 +9,9 @@ approves it. It trusts nothing in the proposal but the ids: it scans the users a
 ids whose stored email STILL differs from its normalised form and collides with no other row, and sets
 ``email`` on those rows and nothing else. A listed id that no longer qualifies is skipped, never forced.
 
+On approval it also asks the SLM, through its narrow internal route, to rewrite the listed ``slm_ids``; the SLM
+re-validates them itself. A failed SLM call is recorded and leaves the SLM rows untouched.
+
 The paper trail comes first: a durable "intent" audit entry is committed before the first write, and no
 committed entry means no write. Entries carry counts, never emails.
 """
@@ -28,6 +31,7 @@ from services.audit_logger import audit_log
 from services.kb_approved_delete import require_approved
 from user_management.legacy_email_audit import ACTION, PROPOSED_BY, EmailScan, scan_legacy_emails
 from user_management.models.user import User
+from user_management.slm_legacy_emails import request_slm_rewrite
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -35,15 +39,15 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 
-def _listed_ids(approval: "Approval") -> list[uuid.UUID]:
-    """The user ids the proposal names; a malformed list refuses the whole action."""
-    raw = (approval.context or {}).get("user_ids")
+def _listed_ids(approval: "Approval", key: str = "user_ids") -> list[uuid.UUID]:
+    """The ids the proposal names under *key*; a malformed list refuses the whole action."""
+    raw = (approval.context or {}).get(key) or []
     try:
-        if not isinstance(raw, list) or not raw:
-            raise ValueError("no ids")
+        if not isinstance(raw, list):
+            raise ValueError("not a list")
         return [uuid.UUID(str(item)) for item in raw]
     except ValueError as exc:
-        raise ActionRefused(f"approval {approval.id} lists no valid user ids; the rewrite is refused") from exc
+        raise ActionRefused(f"approval {approval.id} lists malformed {key}; the rewrite is refused") from exc
 
 
 def _plan(listed: list[uuid.UUID], scan: EmailScan) -> dict[uuid.UUID, str]:
@@ -68,16 +72,12 @@ async def _write(session: "AsyncSession", plan: dict[uuid.UUID, str]) -> None:
         await session.execute(update(User).where(User.id == user_id).values(email=email))
 
 
-async def execute_legacy_email_rewrite(approval: "Approval", session: "AsyncSession") -> None:
-    """Rewrite the approved, still-qualifying users' email: intent entry, the writes, then the outcome."""
-    require_approved(approval, ACTION, "the rewrite")
-    if verified_decider(approval) is None:
-        raise ActionRefused(f"approval {approval.id} has no verified decider; the rewrite is refused")
-    listed = _listed_ids(approval)
-    plan = _plan(listed, await scan_legacy_emails(session))
-    counts = {"listed": len(listed), "rewrite": len(plan), "skipped": len(listed) - len(plan)}
-    if not await _audit(approval, "attempted", **counts):
-        raise ActionRefused(f"approval {approval.id}: the audit entry could not be written; the rewrite is refused")
+async def _rewrite_backend(
+    approval: "Approval", session: "AsyncSession", listed: list[uuid.UUID], counts: dict
+) -> int:
+    """Re-validate and write the backend rows (intent entry first); returns how many were rewritten."""
+    plan = _plan(listed, await scan_legacy_emails(session)) if listed else {}
+    counts.update(rewrite=len(plan), skipped=len(listed) - len(plan))
     try:
         await _write(session, plan)
         await session.commit()
@@ -85,10 +85,43 @@ async def execute_legacy_email_rewrite(approval: "Approval", session: "AsyncSess
         await session.rollback()
         await _audit(approval, "failed", error=type(exc).__name__, **counts)
         raise
+    return len(plan)
+
+
+async def _rewrite_slm(approval: "Approval", slm_ids: list[uuid.UUID]) -> tuple[bool, str]:
+    """Ask the SLM to rewrite its listed ids, only now that a human approved. A failure leaves the SLM rows
+    untouched and is recorded in the durable audit entry and logged, never swallowed. Returns (ok, comment)."""
+    if not slm_ids:
+        return True, ""
+    try:
+        result = await request_slm_rewrite(slm_ids, approval.id)
+    except Exception as exc:
+        logger.error("approval %s: the SLM rewrite failed: %s", approval.id, type(exc).__name__)
+        await _audit(approval, "slm_failed", slm_listed=len(slm_ids), error=type(exc).__name__)
+        return False, f" The SLM rewrite FAILED ({type(exc).__name__}); the SLM users are unchanged."
+    await _audit(approval, "slm_success", slm_listed=len(slm_ids), slm_rewritten=result.get("rewritten"))
+    return True, f" The SLM rewrote {result.get('rewritten')} and skipped {result.get('skipped')}."
+
+
+async def execute_legacy_email_rewrite(approval: "Approval", session: "AsyncSession") -> None:
+    """Rewrite the approved, still-qualifying users' email: intent entry, the writes, then the outcome."""
+    require_approved(approval, ACTION, "the rewrite")
+    if verified_decider(approval) is None:
+        raise ActionRefused(f"approval {approval.id} has no verified decider; the rewrite is refused")
+    listed, slm_ids = _listed_ids(approval), _listed_ids(approval, "slm_ids")
+    if not listed and not slm_ids:
+        raise ActionRefused(f"approval {approval.id} lists no user ids; the rewrite is refused")
+    counts = {"listed": len(listed), "slm_listed": len(slm_ids)}
+    if not await _audit(approval, "attempted", **counts):
+        raise ActionRefused(f"approval {approval.id}: the audit entry could not be written; the rewrite is refused")
+    rewritten = await _rewrite_backend(approval, session, listed, counts)
     await _audit(approval, "success", **counts)
-    body = f"Rewrote {counts['rewrite']} user email(s); skipped {counts['skipped']} that no longer qualified."
+    slm_ok, slm_note = await _rewrite_slm(approval, slm_ids)
+    body = f"Rewrote {rewritten} user email(s); skipped {counts['skipped']} that no longer qualified.{slm_note}"
     session.add(ApprovalComment(approval_id=approval.id, author="system", author_type="system", body=body))
     await session.commit()
+    if not slm_ok:
+        logger.error("approval %s: backend users done, SLM users not rewritten", approval.id)
 
 
 def register_legacy_email_rewrite_action() -> None:

@@ -1,0 +1,109 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""#18395: the SLM lists legacy emails without an email, and rewrites only re-validated ids, only for the key holder."""
+
+import importlib.util
+import uuid
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from fastapi import HTTPException
+from sqlalchemy.sql import Update
+
+from autobot_shared.user_management.legacy_email_scan import EmailScan
+
+_SPEC = importlib.util.spec_from_file_location(
+    "_legacy_email_internal", Path(__file__).parents[2] / "api" / "legacy_email_internal.py"
+)
+route = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(route)
+
+_FIX_A, _FIX_B, _COLLIDE = (uuid.uuid4() for _ in range(3))
+
+
+def _scan() -> EmailScan:
+    return EmailScan(
+        fixable={_FIX_A: "a@example.com", _COLLIDE: "dup@example.com"},
+        collisions={_COLLIDE, _FIX_B},
+        groups={_COLLIDE: 0, _FIX_B: 0},
+    )
+
+
+def _session() -> SimpleNamespace:
+    return SimpleNamespace(execute=AsyncMock(), commit=AsyncMock(), rollback=AsyncMock())
+
+
+def _body(*ids: uuid.UUID) -> "route.RewriteRequest":
+    return route.RewriteRequest(approval_id="appr-1", user_ids=list(ids))
+
+
+@pytest.mark.asyncio
+async def test_the_listing_needs_the_internal_key() -> None:
+    session = _session()
+    with patch.object(route, "verify_internal_api_key", return_value=False), pytest.raises(HTTPException) as refused:
+        await route.list_legacy_emails(session, None)
+    assert refused.value.status_code == 403
+    session.execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_the_listing_never_returns_an_email() -> None:
+    with (
+        patch.object(route, "verify_internal_api_key", return_value=True),
+        patch.object(route, "scan_users", AsyncMock(return_value=_scan())),
+    ):
+        rows = await route.list_legacy_emails(_session(), "key")
+    dumped = repr([r.model_dump() for r in rows])
+    assert "@" not in dumped and "example" not in dumped
+    by_id = {r.id: r for r in rows}
+    assert by_id[_FIX_A].needs_normalising and by_id[_FIX_A].collision_group is None
+    assert by_id[_COLLIDE].collision_group == by_id[_FIX_B].collision_group == 0
+    assert not by_id[_FIX_B].needs_normalising
+
+
+@pytest.mark.asyncio
+async def test_the_rewrite_needs_the_internal_key_and_writes_nothing_without_it() -> None:
+    session = _session()
+    with patch.object(route, "verify_internal_api_key", return_value=False), pytest.raises(HTTPException) as refused:
+        await route.rewrite_legacy_emails(_body(_FIX_A), session, None)
+    assert refused.value.status_code == 403
+    session.execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_the_rewrite_revalidates_refuses_collisions_and_sets_only_email() -> None:
+    session, audit = _session(), AsyncMock()
+    stale = uuid.uuid4()  # listed, but no longer differs
+    with (
+        patch.object(route, "verify_internal_api_key", return_value=True),
+        patch.object(route, "scan_users", AsyncMock(return_value=_scan())),
+        patch.object(route, "create_audit_log", audit),
+    ):
+        result = await route.rewrite_legacy_emails(_body(_FIX_A, _COLLIDE, stale), session, "key")
+    updates = [c.args[0] for c in session.execute.await_args_list if isinstance(c.args[0], Update)]
+    assert len(updates) == 1
+    params = updates[0].compile().params
+    assert set(params) - {"id_1"} == {"email"} and params["email"] == "a@example.com"
+    assert (result.listed, result.rewritten, result.skipped) == (3, 1, 2)
+    assert [c.kwargs["extra_data"]["result"] for c in audit.await_args_list] == ["attempted", "success"]
+    assert "@" not in repr(audit.await_args_list)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_write_rolls_back_and_is_audited() -> None:
+    session, audit = _session(), AsyncMock()
+    session.execute = AsyncMock(side_effect=RuntimeError("db"))
+    with (
+        patch.object(route, "verify_internal_api_key", return_value=True),
+        patch.object(route, "scan_users", AsyncMock(return_value=_scan())),
+        patch.object(route, "create_audit_log", audit),
+        pytest.raises(HTTPException) as failed,
+    ):
+        await route.rewrite_legacy_emails(_body(_FIX_A), session, "key")
+    assert failed.value.status_code == 500
+    session.rollback.assert_awaited()
+    assert [c.kwargs["extra_data"]["result"] for c in audit.await_args_list] == ["attempted", "failed"]

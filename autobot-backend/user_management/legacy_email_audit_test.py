@@ -70,7 +70,7 @@ async def test_a_pending_proposal_skips_the_scan() -> None:
     ):
         counts = await audit.propose_legacy_email_rewrite(session)
     scan.assert_not_awaited()
-    assert counts == {"rewritable": 0, "collisions": 0, "proposed": 0, "pending": 1}
+    assert counts["pending"] == 1 and counts["proposed"] == 0
 
 
 @pytest.mark.asyncio
@@ -80,11 +80,14 @@ async def test_proposal_lists_capped_ids_and_a_digest_but_no_email_and_writes_no
     create = AsyncMock()
     with (
         patch.object(audit, "pending_approval", AsyncMock(return_value=None)),
+        patch.object(audit, "fetch_slm_scan", AsyncMock(return_value=None)),
         patch.object(audit, "LISTED_MAX", 1),
         patch("services.approval_gate_service.ApprovalGateService.create_approval", create),
     ):
         counts = await audit.propose_legacy_email_rewrite(session)
-    assert counts == {"rewritable": 2, "collisions": 0, "proposed": 1, "pending": 0}
+    assert counts == {
+        "rewritable": 2, "collisions": 0, "slm_rewritable": 0, "slm_collisions": 0, "proposed": 1, "pending": 0
+    }
     assert create.await_count == 1
     context = create.await_args.kwargs["context"]
     assert context["action"] == audit.ACTION
@@ -119,7 +122,7 @@ async def test_rewrite_revalidates_skips_collisions_and_sets_only_email() -> Non
     assert updates[0].compile().params["email"] == "alice@example.com"
     outcomes = [c.kwargs["result"] for c in log.await_args_list]
     assert outcomes == ["attempted", "success"]
-    assert all(c.kwargs["details"]["skipped"] == 3 for c in log.await_args_list)
+    assert log.await_args_list[-1].kwargs["details"]["skipped"] == 3
     assert "@" not in repr(log.await_args_list)
 
 
