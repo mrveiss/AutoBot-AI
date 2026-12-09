@@ -42,9 +42,15 @@ describe('useCompanyCreation error text (#22965)', () => {
   })
 
   it('shows the translated fallback key for a detail it cannot read', async () => {
-    const text = await failWith(HttpError.withDetail(422, 'Unprocessable', [{ msg: 'bad' }]))
+    const text = await failWith(HttpError.withDetail(400, 'Bad Request', { code: 'WIP' }))
     expect(text).toBe('llc.wizard.createFailed')
     expect(en.llc.wizard.createFailed).toBeTruthy()
+  })
+
+  it('shows a validation message with its field, not its JSON', async () => {
+    const detail = [{ loc: ['body', 'name'], msg: 'field required' }]
+    const text = await failWith(HttpError.withDetail(422, 'Unprocessable', detail))
+    expect(text).toBe('name: field required')
   })
 
   it('navigates to the new company on success and leaves no error', async () => {

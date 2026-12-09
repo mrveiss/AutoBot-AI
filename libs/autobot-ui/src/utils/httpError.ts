@@ -9,7 +9,8 @@
 /**
  * The text of a response `detail` a user may read: a string as is, or the `error.message` of the standard
  * error envelope (`{ error: { message, code, category, trace_id } }`, what `@with_error_handling` raises).
- * A FastAPI validation list yields its `msg` values. Any other object is null, never its JSON, so callers fall back to their own i18n text (#22965).
+ * A FastAPI validation list yields its `msg` values. Any other object is null, never its JSON, so callers
+ * fall back to their own i18n text (#22965).
  */
 export function detailText(raw: unknown): string | null {
   if (typeof raw === 'string') return raw
@@ -98,6 +99,7 @@ export async function extractErrorInfo(response: Response): Promise<ErrorInfo> {
   try {
     const errorData = await response.json()
     const candidates = [errorData.error, errorData.message, errorData.detail]
+    // A top-level envelope puts `{ message }` straight under `error`; re-wrapping it lets detailText read it.
     const readable = candidates.map((c) => detailText(c) ?? detailText({ error: c })).find((text) => text)
     return { status: response.status, message: readable || fallback, details: errorData }
   } catch {
