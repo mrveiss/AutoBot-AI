@@ -31,8 +31,7 @@ from typing import Any
 
 from a2a.pii_pipeline import PIIBlocked, scrub_outbound
 from autobot_shared.egress_allowlist import (
-    internal_origin_cache_warm,
-    internal_origins_snapshot,
+    internal_origins_snapshot_if_complete,
     operator_origins,
     strict_origin,
 )
@@ -76,9 +75,12 @@ def send_refusal(url: str) -> str:
     if reason:
         return reason
     origin = strict_origin(url)
-    if origin not in _listed_origins() and not internal_origin_cache_warm():
-        return "internal service origins are not cached yet; refusing until a provider refresh (fail closed)"
-    if origin not in _listed_origins() and origin in internal_origins_snapshot():
+    if origin in _listed_origins():
+        return ""
+    internal = internal_origins_snapshot_if_complete()
+    if internal is None:
+        return "internal service origins are not fully known; refusing until a provider refresh (fail closed)"
+    if origin in internal:
         return "destination is an internal service origin, not a tracing service"
     return ""
 

@@ -309,7 +309,7 @@ class TestGuardedSendTime:
         with (
             patch("llm_shared.observability.tracing_policy.is_public_url", return_value=True),
             patch(
-                "llm_shared.observability.tracing_policy.internal_origins_snapshot",
+                "llm_shared.observability.tracing_policy.internal_origins_snapshot_if_complete",
                 return_value=frozenset({"http://slm.example:8095"}),
             ),
         ):
@@ -333,6 +333,22 @@ class TestGuardedSendTime:
                     session.get("http://slm.example:8095/x")
         finally:
             al.reset_internal_origin_state()
+        assert seen == []
+
+    def test_a_provider_lost_in_the_last_refresh_does_not_admit_an_unlisted_public_origin(self, monkeypatch):
+        import asyncio
+        from unittest.mock import AsyncMock
+
+        from autobot_shared import egress_allowlist as al
+        from llm_shared.observability.guarded_session import TracingEgressBlocked
+
+        monkeypatch.setenv("AUTOBOT_LLM_TRACING_ALLOW_EXTERNAL", "true")
+        al.register_internal_origin_provider(AsyncMock(side_effect=RuntimeError("down")))
+        asyncio.run(al.internal_origins())  # cache is now set, but partial
+        session, seen = self._session({})
+        with patch("llm_shared.observability.tracing_policy.is_public_url", return_value=True):
+            with pytest.raises(TracingEgressBlocked):
+                session.get("http://slm.example:8095/x")
         assert seen == []
 
     def test_the_langsmith_client_is_given_the_guarded_session(self):

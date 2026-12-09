@@ -12,7 +12,11 @@ caller may want without an ``HTTPClientManager`` at all.
 ``EgressBlockedError`` and :func:`_assert_egress_allowed` moved here verbatim.
 """
 
+import logging
+
 import aiohttp
+
+logger = logging.getLogger(__name__)
 
 
 class EgressBlockedError(aiohttp.ClientError, ValueError):
@@ -36,7 +40,8 @@ def external_apis_disabled() -> bool:
 
     try:
         return env_flag("AUTOBOT_DISABLE_EXTERNAL_APIS", on_invalid="raise")
-    except ValueError:
+    except ValueError as exc:
+        logger.warning("%s; treating AUTOBOT_DISABLE_EXTERNAL_APIS as on (fail closed)", exc)
         return True
 
 

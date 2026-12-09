@@ -67,7 +67,7 @@ _DEFAULT_PORTS = {"http": 80, "https": 443, "ws": 80, "wss": 443}
 OriginProvider = Callable[[], Awaitable[Iterable[str]]]
 
 _providers: list[OriginProvider] = []
-_cache: tuple[float, frozenset[str]] | None = None
+_cache: tuple[float, frozenset[str], bool] | None = None  # (expiry, provider origins, every provider answered)
 
 
 def normalize_origin(url: object) -> Optional[str]:
@@ -192,8 +192,24 @@ def internal_origins_snapshot() -> frozenset[str]:
     provider refresh cannot be driven. A stale cache entry is used as-is (never refreshed here);
     an empty cache means no provider origins are known yet, so only the static set is returned.
     """
-    cached = _cache[1] if _cache is not None else frozenset()
+    cache = _cache
+    cached = cache[1] if cache is not None else frozenset()
     return static_internal_origins() | cached
+
+
+def internal_origins_snapshot_if_complete() -> frozenset[str] | None:
+    """:func:`internal_origins_snapshot`, or ``None`` when provider coverage is unknown (#19822).
+
+    Reads the cache once, so the completeness verdict and the origins come from the same state (a check-then-read
+    pair could straddle an invalidation). ``None`` while providers are registered and the cache is cold, or when
+    the last refresh lost a provider: a caller that must not admit an unlisted destination refuses on ``None``.
+    """
+    cache = _cache
+    if cache is None and _providers:
+        return None
+    if cache is not None and not cache[2]:
+        return None
+    return static_internal_origins() | (cache[1] if cache is not None else frozenset())
 
 
 def internal_origin_cache_warm() -> bool:
@@ -202,7 +218,8 @@ def internal_origin_cache_warm() -> bool:
     A sync caller that needs the full internal set must refuse while this is False: the snapshot then lacks
     the provider origins and would treat them as unknown. No providers means nothing is missing (#19822).
     """
-    return _cache is not None or not _providers
+    cache = _cache
+    return (cache is not None and cache[2]) or (cache is None and not _providers)
 
 
 def register_internal_origin_provider(provider: OriginProvider) -> None:
@@ -228,13 +245,15 @@ async def _provider_origins() -> frozenset[str]:
     if _cache is not None and now < _cache[0]:
         return _cache[1]
     found: set[str] = set()
+    complete = True
     for provider in list(_providers):
         try:
             found |= _normalized(await asyncio.wait_for(provider(), EGRESS_PROVIDER_TIMEOUT_S))
         except Exception:
+            complete = False
             logger.warning("Internal-origin provider %r failed; static origins only", provider, exc_info=True)
     result = frozenset(found)
-    _cache = (now + EGRESS_INTERNAL_ORIGINS_TTL_S, result)
+    _cache = (now + EGRESS_INTERNAL_ORIGINS_TTL_S, result, complete)
     return result
 
 
