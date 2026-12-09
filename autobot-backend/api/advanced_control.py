@@ -223,10 +223,12 @@ async def approve_takeover(
         logger.info("Takeover approved: %s -> %s", request_id, session_id)
         return {"success": True, "session_id": session_id}
 
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
-    except RuntimeError as e:
-        raise HTTPException(status_code=409, detail=str(e))
+    except ValueError:
+        logger.warning("Takeover approval rejected: %s", request_id, exc_info=True)
+        raise HTTPException(status_code=404, detail="Takeover request not found or no longer pending")
+    except RuntimeError:
+        logger.warning("Takeover approval conflict: %s", request_id, exc_info=True)
+        raise HTTPException(status_code=409, detail="Too many concurrent takeover sessions; try again later")
 
 
 @router.post("/takeover/sessions/{session_id}/action", response_model=AdvancedControlTakeoverActionResponse)
@@ -255,8 +257,9 @@ async def execute_takeover_action(
         logger.info(f"Takeover action executed: {action.action_type} in session {session_id}")
         return {"success": True, "result": result}
 
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError:
+        logger.warning("Takeover action rejected: %s", session_id, exc_info=True)
+        raise HTTPException(status_code=404, detail="Takeover session not found or not active")
 
 
 @router.post("/takeover/sessions/{session_id}/pause", response_model=AdvancedControlTakeoverSessionStatusResponse)
@@ -495,11 +498,9 @@ async def get_system_health(
     try:
         dsm = get_desktop_streaming()
         tm = get_takeover_manager()
-        # #12243: reflect the real subsystem state instead of a constant "healthy".
-        # Desktop streaming (VNC) is this control plane's core capability — when it
-        # is unavailable the panel is degraded, not healthy.
+        # #12243: VNC is the core capability; without it the panel is degraded, not healthy.
         streaming_available = dsm.vnc_manager.vnc_available
-        health_status = {
+        return {
             "status": "healthy" if streaming_available else "degraded",
             "desktop_streaming_available": streaming_available,
             "novnc_available": dsm.vnc_manager.novnc_available,
@@ -509,11 +510,10 @@ async def get_system_health(
             "paused_tasks": await tm._paused_count(),
         }
 
-        return health_status
-
-    except Exception as e:
-        logger.error("Health check failed: %s", e)
-        return {"status": "unhealthy", "error": "Internal server error"}
+    except Exception:
+        # Counts unreadable: the model's fields default to None ("unknown"), never a fake 0.
+        logger.exception("Health check failed")
+        return {"status": "unhealthy"}
 
 
 # WebSocket endpoint for real-time monitoring
