@@ -28,9 +28,11 @@ from fastapi.routing import APIRoute
 
 from api import monitoring as monitoring_api
 from api import service_monitor
-from testkit.behaviour_app import LEAK, assert_error_envelope, behaviour_client, build_app
+from autobot_shared.status_enums import Severity
+from tests._behaviour_app import LEAK, assert_error_envelope, behaviour_client, build_app
 
 _MON = "/api/monitoring"
+_UNKNOWN_SEVERITY = "weird"  # a value outside the Severity vocabulary
 _error = partial(assert_error_envelope, prefix="MONITORING")  # error_code_prefix="MONITORING" on every handler
 _THRESHOLD = {"category": "gpu", "metric": "util", "threshold": 90, "comparison": "gt"}
 
@@ -446,8 +448,8 @@ def test_alerts_come_back_newest_first_and_capped_by_the_limit(client, mon) -> N
 def test_alerts_can_be_filtered_by_severity_and_category(client, mon) -> None:
     mon.perf.performance_alerts = [_alert(1, "high"), _alert(2, "warning"), _alert(3, "high", "npu")]
 
-    by_severity = client.get(f"{_MON}/alerts", params={"severity": "high"}).json()
-    by_both = client.get(f"{_MON}/alerts", params={"severity": "high", "category": "npu"}).json()
+    by_severity = client.get(f"{_MON}/alerts", params={"severity": Severity.HIGH.value}).json()
+    by_both = client.get(f"{_MON}/alerts", params={"severity": Severity.HIGH.value, "category": "npu"}).json()
 
     assert [a["timestamp"] for a in by_severity] == [3, 1]
     assert [a["timestamp"] for a in by_both] == [3]
@@ -459,7 +461,7 @@ def test_alerts_refuses_a_limit_outside_one_to_five_hundred(client, mon, limit) 
 
 
 def test_check_alerts_merges_alertmanager_first_and_counts_by_severity_and_source(client, mon) -> None:
-    mon.alerts.return_value = [{"severity": "critical", "source": "alertmanager"}]
+    mon.alerts.return_value = [{"severity": Severity.CRITICAL.value, "source": "alertmanager"}]
     mon.perf.performance_alerts = [_alert(1, "warning"), _alert(2, "high")]
 
     body = client.get(f"{_MON}/alerts/check").json()
@@ -470,14 +472,18 @@ def test_check_alerts_merges_alertmanager_first_and_counts_by_severity_and_sourc
 
 
 def test_the_alertmanager_endpoint_groups_alerts_and_files_an_unknown_severity_under_info(client, mon) -> None:
-    mon.alerts.return_value = [{"severity": "critical"}, {"severity": "weird"}, {"severity": "high"}]
+    mon.alerts.return_value = [
+        {"severity": Severity.CRITICAL.value},
+        {"severity": _UNKNOWN_SEVERITY},
+        {"severity": Severity.HIGH.value},
+    ]
 
     body = client.get(f"{_MON}/alerts/alertmanager").json()
 
     assert (body["source"], body["total_count"]) == ("alertmanager", 3)
     assert body["alertmanager_url"] == monitoring_api.ServiceURLs.ALERTMANAGER_API
     assert body["by_severity"] == {"critical": 1, "high": 1, "warning": 0, "info": 1}
-    assert body["active_alerts"]["info"] == [{"severity": "weird"}]
+    assert body["active_alerts"]["info"] == [{"severity": _UNKNOWN_SEVERITY}]
 
 
 # --------------------------------------------------------------------- POST /thresholds/update

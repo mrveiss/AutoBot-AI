@@ -9,7 +9,7 @@ Replaces the ``inspect.getsource`` assertions of ``TestBatch94AdvancedControlStr
 collaborator is a fixed 500 envelope (``ADVANCED_CONTROL`` prefix, category ``server_error``) that never carries its
 cause, a refusal keeps its status (400 for an unknown trigger, 404 for an unknown session, 409 for a takeover that
 cannot start), the admin gate refuses before any collaborator runs, and a success answers with the shape its response
-model promises. The doubles are in ``_advanced_control_behaviour_doubles.py``.
+model promises. The doubles are in ``tests/_advanced_control_behaviour_doubles.py``.
 
 The system routes and the two WebSockets are in ``advanced_control_system_behaviour_test.py``. Not asserted here:
 the 404/409 ``detail`` text of the takeover approve and execute refusals. Those routes still echo the manager's own
@@ -23,10 +23,10 @@ from unittest.mock import AsyncMock, Mock, NonCallableMock
 
 import pytest
 
-from api._advanced_control_behaviour_doubles import BASE, STREAM, control_client, install_advanced_control_doubles
 from api.advanced_control import TakeoverTrigger, TaskPriority
 from constants.error_constants import ERR_SESSION_NOT_FOUND
-from testkit.behaviour_app import LEAK, assert_error_envelope
+from tests._advanced_control_behaviour_doubles import BASE, STREAM, control_client, install_advanced_control_doubles
+from tests._behaviour_app import LEAK, assert_error_envelope
 
 _error = partial(assert_error_envelope, prefix="ADVANCED_CONTROL")  # on every handler covered
 _SID = "sess-1"

@@ -10,7 +10,7 @@ Replaces the ``inspect.getsource`` assertions of ``TestBatch70AgentMigrations``,
 ``agent_health``). A failing AI Stack call is a fixed 500 envelope (``AGENT`` prefix, category ``server_error``) that
 never carries its cause, an ``AIStackError`` maps to its 400 or 503, a refusal keeps its status, and a success
 answers with the shape its response model promises. The AI Stack, the knowledge base and the local registry are the
-doubles of ``_agent_behaviour_doubles.py``.
+doubles of ``tests/_agent_behaviour_doubles.py``.
 
 The two routes whose success body is not asserted here (``/research/comprehensive``, ``/development/analyze``) are
 judged by what they send to the AI Stack and by their failure modes.
@@ -25,9 +25,9 @@ from unittest.mock import AsyncMock
 import pytest
 
 from api import agent as agent_api
-from api._agent_behaviour_doubles import BASE, agent_client, install_agent_doubles
 from services.ai_stack_client import AIStackError
-from testkit.behaviour_app import LEAK, assert_error_envelope
+from tests._agent_behaviour_doubles import BASE, agent_client, install_agent_doubles
+from tests._behaviour_app import LEAK, assert_error_envelope
 
 _error = partial(assert_error_envelope, prefix="AGENT")  # error_code_prefix="AGENT" on every handler covered
 _GOAL = {"goal": "find the document"}

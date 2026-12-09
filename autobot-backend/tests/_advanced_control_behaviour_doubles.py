@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, Mock
 from fastapi import HTTPException
 
 from api import advanced_control as control_api
-from testkit.behaviour_app import behaviour_client, build_app
+from tests._behaviour_app import behaviour_client, build_app
 
 #: Where the advanced-control router is mounted in these tests.
 BASE = "/api/advanced-control"
