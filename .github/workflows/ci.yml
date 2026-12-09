@@ -64,7 +64,7 @@ on:
         type: string
       # #22910: the per-pull-request tier. Only a dispatch carries it; every other event reads it as empty, i.e. `full`.
       tier:
-        description: "preflight = changes + short-check + code-quality only; full (default) = everything"
+        description: "preflight = changes + short-check + code-quality + generated-types only; full (default) = everything"
         required: false
         default: full
         type: choice
@@ -148,8 +148,10 @@ jobs:
       # or the release promotion pull request without `ci:full`.
       # It starts no expensive work; every gate reports it as held (fails, never passes) in its summary.
       held: ${{ steps.hold.outputs.held }}
-      # preflight (#22910): a dispatch with `tier: preflight` runs only changes, short-check and code-quality. Every other
-      # event, and every other tier value, is full: the heavy jobs add `preflight != 'true'` and the gates are told.
+      # preflight (#22910): a dispatch with `tier: preflight` runs only changes, short-check, code-quality and the
+      # generated-types gate (cheap, deterministic, no secrets); code-quality and verify-generated-types report their
+      # real result there. Every other event, and every other tier value, is full: the heavy jobs add
+      # `preflight != 'true'` and the other gates are told.
       preflight: ${{ inputs.tier == 'preflight' }}
       # D8: python-suite on merge_group is parity -- it runs only when Python changed.
       run_python_suite: ${{ steps.gp.outputs.self == 'true' || steps.suite.outputs.python == 'true' }}
@@ -1624,7 +1626,7 @@ jobs:
 
   run-generated-types:
     needs: [changes, short-check]
-    if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.trusted == 'true' && (needs.changes.outputs.run_types == 'true' || needs.changes.outputs.run_slm_types == 'true') && needs.changes.outputs.preflight != 'true' }}
+    if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.trusted == 'true' && (needs.changes.outputs.run_types == 'true' || needs.changes.outputs.run_slm_types == 'true') }}
     uses: ./.github/workflows/_gate-generated-types.yml
     permissions:
       contents: read
@@ -1635,7 +1637,7 @@ jobs:
   # #20552: regenerate only after verify failed; a green or skipped verify has nothing to fix.
   run-auto-fix-types:
     needs: [changes, run-generated-types]
-    if: ${{ !cancelled() && needs.changes.outputs.is_pr == 'true' && needs.run-generated-types.result == 'failure' }}
+    if: ${{ !cancelled() && needs.changes.outputs.is_pr == 'true' && needs.run-generated-types.result == 'failure' && needs.changes.outputs.preflight != 'true' }}
     uses: ./.github/workflows/auto-fix-generated-types.yml
     with:
       pr_number: ${{ needs.changes.outputs.pr_number }}
@@ -1673,7 +1675,6 @@ jobs:
       - uses: ./.github/actions/gate-verdict
         with:
           context: verify-generated-types
-          preflight: ${{ needs.changes.outputs.preflight }}
           changes-result: ${{ needs.changes.result }}
           applies: ${{ needs.changes.outputs.run_types == 'true' || needs.changes.outputs.run_slm_types == 'true' }}
           work-ok: ${{ (needs.changes.outputs.run_types != 'true' || needs.run-generated-types.outputs.ok == 'true') && (needs.changes.outputs.run_slm_types != 'true' || needs.run-generated-types.outputs.slm_ok == 'true') }}
