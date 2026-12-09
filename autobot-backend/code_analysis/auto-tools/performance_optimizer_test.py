@@ -121,6 +121,16 @@ def test_replace_with_dev_logging_guards_only_the_vue_script_block(tmp_path):
     assert "{{ console.log('t') }}" in out
 
 
+@pytest.mark.parametrize("close", ["</script >", "</SCRIPT>", "</SCRIPT\t>"])
+def test_vue_script_block_end_tag_variants(tmp_path, close):
+    source = (
+        "<template>\n  <p>{{ console.log('t') }}</p>\n</template>\n<SCRIPT setup>\nconsole.log('s');\n" + close + "\n"
+    )
+    out, _ = _run_source(tmp_path, "App.vue", source, replace_with_dev_logging=True)
+    assert f"{GUARD}console.log('s')" in out
+    assert "{{ console.log('t') }}" in out
+
+
 @pytest.mark.parametrize(
     "line",
     [
