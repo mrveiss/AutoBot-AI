@@ -1,10 +1,11 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-"""The self-hosted pool's free slots: capacity minus busy jobs, 0 on any API error (#22912)."""
+"""Free pool slots: capacity minus busy jobs; 0 when the pool looks offline or on any API error (#22912, #22945)."""
 
 from __future__ import annotations
 
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "pipeline-scripts"))
 import ci_heavy_slots as slots  # noqa: E402
+from ci_dispatch_watchdog import DEFAULT_JOB_OVERDUE_MINUTES  # noqa: E402
 from github_api import WatchdogApiError  # noqa: E402
 
 HEAVY = ["self-hosted", "autobot-heavy"]
@@ -64,3 +66,44 @@ def test_api_error_falls_back_to_zero_slots() -> None:
 @pytest.mark.parametrize(("raw", "expected"), [(None, 2), ("", 2), ("3", 3), ("0", 0), ("x", 2), ("-1", 2)])
 def test_capacity_defaults_to_two(raw: str | None, expected: int) -> None:
     assert slots.parse_capacity(raw) == expected
+
+
+def _aged(status: str, minutes: int, labels: list[str] = HEAVY) -> dict[str, Any]:
+    created = datetime.now(timezone.utc) - timedelta(minutes=minutes)
+    stamp = created.strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {"status": status, "labels": labels, "created_at": stamp, "started_at": stamp}
+
+
+STALE = slots.DEFAULT_STALE_QUEUE_MINUTES + 5
+
+
+def test_a_stale_queued_heavy_job_with_none_running_means_offline() -> None:
+    api = FakeApi({"queued": [1]}, {1: [_aged("queued", STALE)]})
+    assert slots.compute_slots(api, 2) == 0  # type: ignore[arg-type]
+
+
+def test_a_running_heavy_job_means_the_pool_is_alive() -> None:
+    api = FakeApi({"queued": [1], "in_progress": [2]}, {1: [_aged("queued", STALE)], 2: [_aged("in_progress", 3)]})
+    assert slots.compute_slots(api, 3) == 1  # type: ignore[arg-type]
+
+
+def test_a_wedged_running_job_is_not_evidence_of_life() -> None:
+    wedged = _aged("in_progress", DEFAULT_JOB_OVERDUE_MINUTES + 5)
+    api = FakeApi({"queued": [1], "in_progress": [2]}, {1: [_aged("queued", STALE)], 2: [wedged]})
+    assert slots.compute_slots(api, 3) == 0  # type: ignore[arg-type]
+
+
+def test_a_bad_stale_queue_value_routes_hosted_instead_of_failing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(slots.STALE_QUEUE_ENV, "soon")
+    api = FakeApi({"queued": [1]}, {1: [_aged("queued", 1)]})
+    assert slots.compute_slots(api, 2) == 0  # type: ignore[arg-type]
+
+
+def test_a_fresh_queue_gives_the_normal_slots() -> None:
+    api = FakeApi({"queued": [1]}, {1: [_aged("queued", 1)]})
+    assert slots.compute_slots(api, 2) == 1  # type: ignore[arg-type]
+
+
+def test_a_stale_queue_of_another_pool_is_not_this_pools_outage() -> None:
+    api = FakeApi({"queued": [1]}, {1: [_aged("queued", STALE, ["self-hosted", "other"])]})
+    assert slots.compute_slots(api, 2) == 2  # type: ignore[arg-type]
