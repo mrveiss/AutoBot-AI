@@ -306,9 +306,11 @@ def _calls_gate_verdict(job):
 def test_every_job_in_gates_ok_is_a_gate_verdict_job_that_cannot_skip():
     jobs, job, names = _release_eligible_gates()
     verdict = {n for n, j in jobs.items() if _calls_gate_verdict(j)}
-    assert set(names) - {"changes", "frontend-tests"} == verdict, "GATES_OK must list exactly the gate-verdict jobs"
+    not_verdict = {"changes", "frontend-tests", "short-check"}  # short-check runs its own checks, no gate-verdict step
+    assert set(names) - not_verdict == verdict, "GATES_OK must list exactly the gate-verdict jobs"
     assert set(names) <= set(job["needs"])
-    for name in set(names) - {"changes", "frontend-tests"}:
+    assert "short-check" in names, "release eligibility must require short-check success"
+    for name in set(names) - not_verdict:
         assert jobs[name]["if"].replace(" ", "") == "${{always()}}", f"{name} can skip on a push to main"
     assert "frontend-tests" in names and "frontend-tests" in job["needs"]
 

@@ -2162,6 +2162,7 @@ jobs:
           # success), so skipped passes for it and a failure still blocks.
           GATES_OK: >-
             ${{ needs.changes.result == 'success'
+            && needs.short-check.result == 'success'
             && needs.python-suite.result == 'success'
             && needs.code-quality.result == 'success'
             && needs.unit-tests.result == 'success'

@@ -52,7 +52,7 @@ echo "context=${GATE_CONTEXT} changes=${GATE_CHANGES_RESULT} applies=${GATE_APPL
 
 if [ "${GATE_ADMITTED}" != "true" ] && [ "${GATE_EVENT}" = "pull_request" ]; then
   echo "::error title=${GATE_CONTEXT}::not admitted to a CI slot: not land-next, not a main->release promotion, not a preflight dispatch"
-  echo "Only admitted pull requests (land-next slot, or a main->release promotion) run any job (#20825), so"
+  echo "Only admitted pull requests (a land-next slot, a main->release promotion, or a workflow_dispatch with tier=preflight) run any job (#20825), so"
   echo "nothing behind '${GATE_CONTEXT}' was verified. It is neither passed nor skipped."
   exit 1
 fi

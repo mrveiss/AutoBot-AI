@@ -148,12 +148,29 @@ def test_changes_job_pool_routing_is_ours_only(event: str, ref: str, var: str, o
     assert _changes_routes(event, ref, var, ours) is expected
 
 
+_BLOCK_INDICATORS = (">", ">-", "|", "|-")
+
+
+def _runs_on_header(line: str) -> bool:
+    """True for a `runs-on:` key whose value is a block scalar (`>`, `>-`, `|`, `|-`), with an optional trailing
+    `# comment`. A `runs-on:` header whose value is anything else is not a block and is skipped; one that looks like a
+    block header but has an unknown indicator fails loudly. Line-by-line string ops only (no backtracking regex)."""
+    stripped = line.strip()
+    if not stripped.startswith("runs-on:"):
+        return False
+    value = stripped[len("runs-on:") :].split(" #", 1)[0].strip()
+    if value in _BLOCK_INDICATORS:
+        return True
+    assert not value.startswith((">", "|")), f"unparseable runs-on block header: {line!r}"
+    return False
+
+
 def _folded_runs_on_bodies(text: str) -> list[str]:
-    """The normalised body of every `runs-on: >-` block: the lines indented deeper than the key, read line by line
+    """The normalised body of every block-scalar `runs-on:` : the lines indented deeper than the key, read line by line
     (a multi-line regex over this shape backtracks exponentially, CodeQL py/redos)."""
     lines, bodies = text.splitlines(), []
     for i, line in enumerate(lines):
-        if line.strip() != "runs-on: >-":
+        if not _runs_on_header(line):
             continue
         indent = len(line) - len(line.lstrip())
         block = []
