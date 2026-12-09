@@ -86,7 +86,12 @@ async def test_proposal_lists_capped_ids_and_a_digest_but_no_email_and_writes_no
     ):
         counts = await audit.propose_legacy_email_rewrite(session)
     assert counts == {
-        "rewritable": 2, "collisions": 0, "slm_rewritable": 0, "slm_collisions": 0, "proposed": 1, "pending": 0
+        "rewritable": 2,
+        "collisions": 0,
+        "slm_rewritable": 0,
+        "slm_collisions": 0,
+        "proposed": 1,
+        "pending": 0,
     }
     assert create.await_count == 1
     context = create.await_args.kwargs["context"]
@@ -114,7 +119,10 @@ async def test_rewrite_revalidates_skips_collisions_and_sets_only_email() -> Non
     scan = audit.EmailScan(fixable={fix: "alice@example.com", collided: "dup@example.com"}, collisions={collided})
     session = _session()
     log = AsyncMock(return_value=True)
-    with patch.object(action, "scan_legacy_emails", AsyncMock(return_value=scan)), patch.object(action, "audit_log", log):
+    with (
+        patch.object(action, "scan_legacy_emails", AsyncMock(return_value=scan)),
+        patch.object(action, "audit_log", log),
+    ):
         await action.execute_legacy_email_rewrite(_approval([fix, collided, healed, unknown]), session)
     updates = [s for s in session.statements if isinstance(s, Update)]
     assert len(updates) == 1  # only the id that still differs and collides with nothing

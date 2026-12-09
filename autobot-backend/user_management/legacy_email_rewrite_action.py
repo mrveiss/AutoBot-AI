@@ -72,9 +72,7 @@ async def _write(session: "AsyncSession", plan: dict[uuid.UUID, str]) -> None:
         await session.execute(update(User).where(User.id == user_id).values(email=email))
 
 
-async def _rewrite_backend(
-    approval: "Approval", session: "AsyncSession", listed: list[uuid.UUID], counts: dict
-) -> int:
+async def _rewrite_backend(approval: "Approval", session: "AsyncSession", listed: list[uuid.UUID], counts: dict) -> int:
     """Re-validate and write the backend rows (intent entry first); returns how many were rewritten."""
     plan = _plan(listed, await scan_legacy_emails(session)) if listed else {}
     counts.update(rewrite=len(plan), skipped=len(listed) - len(plan))

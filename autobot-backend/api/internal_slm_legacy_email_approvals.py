@@ -21,12 +21,12 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
 from sqlalchemy import Update, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import literal
 
+from api.schemas_slm_legacy_email_approvals import LegacyEmailApproval
 from api.user_management.dependencies import get_db_session
 from auth_middleware import get_current_user
 from auth_service_opt_in import service_opt_in
@@ -39,14 +39,6 @@ from services.approval_execution import CONSUMED_KEY
 SLM_CALLER = "slm-legacy-email-rewrite"
 
 router = APIRouter(prefix="/internal/slm", dependencies=[Depends(require_internal_api_key), Depends(get_current_user)])
-
-
-class LegacyEmailApproval(BaseModel):
-    """What the SLM needs to verify a rewrite request, and nothing more."""
-
-    status: str
-    action: str | None = None
-    slm_ids: list[str] = []
 
 
 @router.get("/legacy-email-approvals/{approval_id}", response_model=LegacyEmailApproval)

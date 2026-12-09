@@ -442,9 +442,7 @@ env_registry.register_env_var(
         name="AUTOBOT_USER_EMAIL_AUDIT_BATCH_SIZE",
         type=int,
         default=500,
-        description=(
-            "Users read per query by the legacy-email audit (#18395), scanned in id order. Floored at 50."
-        ),
+        description=("Users read per query by the legacy-email audit (#18395), scanned in id order. Floored at 50."),
         range=(50, None),
         component="orchestrator",
     )

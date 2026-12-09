@@ -60,7 +60,8 @@ def _note_row(scan: EmailScan, seen: dict[str, uuid.UUID], row_id: uuid.UUID, em
 
 async def scan_users(session: AsyncSession, user_model: Any, batch_size: int) -> EmailScan:
     """Read every row of *user_model* in id order, *batch_size* at a time; read only."""
-    scan, seen = EmailScan(), {}
+    scan = EmailScan()
+    seen: dict[str, uuid.UUID] = {}
     last: uuid.UUID | None = None
     while True:
         query = select(user_model.id, user_model.email).order_by(user_model.id).limit(batch_size)

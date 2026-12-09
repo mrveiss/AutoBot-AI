@@ -71,9 +71,7 @@ def _require_key(provided: str | None) -> None:
 def _rows(scan: EmailScan) -> list[LegacyEmailRow]:
     """Only rows that differ or collide, in a stable order."""
     ids = sorted(set(scan.fixable) | scan.collisions)
-    return [
-        LegacyEmailRow(id=i, needs_normalising=i in scan.fixable, collision_group=scan.groups.get(i)) for i in ids
-    ]
+    return [LegacyEmailRow(id=i, needs_normalising=i in scan.fixable, collision_group=scan.groups.get(i)) for i in ids]
 
 
 def _plan(listed: list[uuid.UUID], scan: EmailScan) -> dict[uuid.UUID, str]:

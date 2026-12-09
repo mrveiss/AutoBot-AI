@@ -2929,7 +2929,11 @@ export interface paths {
          * Initialize Rbac Endpoint
          * @description Initialize RBAC system via Ansible playbook (Issue #687).
          *
-         *     Triggers async Celery task to run setup-rbac.yml which creates:
+         *     The playbook is ``autobot-slm-backend/ansible/playbooks/setup-rbac.yml``: it runs on the SLM host against
+         *     the SLM's users database and is part of ``deploy-slm-manager.yml`` (tag ``rbac``). The Celery task this
+         *     endpoint queues still raises ``NotImplementedError`` pointing there (#729); it does not run the playbook.
+         *
+         *     The playbook creates:
          *     - System permissions (23 permissions across 8 resources)
          *     - System roles (admin, user, readonly, guest)
          *     - Role-permission mappings
@@ -19911,6 +19915,46 @@ export interface paths {
          * @description The SLM's last check: a human approved THESE files for this node, unused -- now spent; they come back.
          */
         post: operations["claim_stale_file_approval_api_internal_slm_stale_file_approvals__approval_id__claim_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/internal/slm/legacy-email-approvals/{approval_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Legacy Email Approval
+         * @description The approval's status, action and listed SLM ids; 404 for an unknown approval.
+         */
+        get: operations["read_legacy_email_approval_api_internal_slm_legacy_email_approvals__approval_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/internal/slm/legacy-email-approvals/{approval_id}/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Claim Legacy Email Approval
+         * @description Spend an approved rewrite approval once: the first claim gets its fields, any other 409, unknown 404.
+         */
+        post: operations["claim_legacy_email_approval_api_internal_slm_legacy_email_approvals__approval_id__claim_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -85975,6 +86019,23 @@ export interface components {
             [key: string]: unknown;
         };
         /**
+         * LegacyEmailApproval
+         * @description What the SLM needs to verify a rewrite request, and nothing more.
+         */
+        LegacyEmailApproval: {
+            /** Status */
+            status: string;
+            /** Action */
+            action?: string | null;
+            /**
+             * Slm Ids
+             * @default []
+             */
+            slm_ids: string[];
+        } & {
+            [key: string]: unknown;
+        };
+        /**
          * LinkPrRequest
          * @description Link a GitHub PR to a work item (GH#9625).
          */
@@ -136551,6 +136612,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StaleFileClaimResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_legacy_email_approval_api_internal_slm_legacy_email_approvals__approval_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Internal-API-Key"?: string | null;
+            };
+            path: {
+                approval_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegacyEmailApproval"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    claim_legacy_email_approval_api_internal_slm_legacy_email_approvals__approval_id__claim_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Internal-API-Key"?: string | null;
+            };
+            path: {
+                approval_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegacyEmailApproval"];
                 };
             };
             /** @description Validation Error */

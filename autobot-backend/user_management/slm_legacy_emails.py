@@ -53,8 +53,12 @@ async def _request(method: str, path: str, consequence: str, **kwargs: object) -
         url = client._rest_url(path)
         await assert_egress_policy(url)
         async with session.request(
-            method, url, headers={"X-Internal-API-Key": key}, allow_redirects=False,
-            timeout=ClientTimeout(total=SLM_CALL_TIMEOUT_S), **kwargs,
+            method,
+            url,
+            headers={"X-Internal-API-Key": key},
+            allow_redirects=False,
+            timeout=ClientTimeout(total=SLM_CALL_TIMEOUT_S),
+            **kwargs,
         ) as response:
             response.raise_for_status()
             return await response.json()
