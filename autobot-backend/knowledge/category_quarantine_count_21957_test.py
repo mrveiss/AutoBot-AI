@@ -19,6 +19,7 @@ from autobot_shared.ssot_config import config
 from knowledge import category_quarantine
 from knowledge.category_keys import FACTS_KEY, QUARANTINED_KEY, REBUILT_MARKER
 from knowledge.category_quarantine import (
+    _SET_CATEGORY_LUA,
     INDEX_VERSION,
     add_to_category,
     rebuild_category_quarantine_index,
@@ -562,17 +563,19 @@ def _count(kb, category_id="cat1") -> int:
 
 @pytest.mark.asyncio
 async def test_an_assign_that_resumes_after_the_delete_took_the_hash_leaves_the_count_at_zero(monkeypatch):
-    """#21984: the real assign HSETs category_id, the delete takes the hash, the assign resumes: no join, no count."""
+    """#21984: the real assign writes category_id (#22239: one set-if-exists script, not a bare HSET), the delete
+    takes the hash, the assign resumes: no join, no count."""
     kb = _DeleteKB()
     await kb.redis().hset("fact:x", mapping={"content": "x", "metadata": json.dumps({})})
-    redis, write, hooks = kb.redis(), kb.redis().hset, []
+    redis, run, hooks = kb.redis(), kb.redis().eval, []
 
-    async def hset_then_delete(key, field=None, value=None, mapping=None):
-        await write(key, field, value, mapping)
-        if field == "category_id" and not hooks:  # right after the assign's first step
+    async def eval_then_delete(script, numkeys, *args):
+        result = await run(script, numkeys, *args)
+        if script == _SET_CATEGORY_LUA and not hooks:  # right after the assign's first step
             hooks.append(await kb.delete_fact("x"))
+        return result
 
-    monkeypatch.setattr(redis, "hset", hset_then_delete)
+    monkeypatch.setattr(redis, "eval", eval_then_delete)
     await kb._assign_fact_to_category("x", "cat1")
 
     assert hooks[0]["status"] == "success"
