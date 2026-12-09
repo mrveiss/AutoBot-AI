@@ -216,7 +216,13 @@ def _report(session, findings: list[str]) -> None:
 
 
 def register_data_tree_guard(config) -> None:
-    """Register the attribution (every process) and the snapshot + finish check (controller only)."""
+    """Register the attribution (every process) and the snapshot + finish check (controller only).
+
+    Idempotent (#22990): a second configure on the same config (the conftest reached again through the
+    ``autobot-backend/backend`` symlink) must not re-register the plugins, which pluginmanager rejects.
+    """
+    if config.pluginmanager.get_plugin("data-tree-attribution") is not None:
+        return
     config.pluginmanager.register(_Attribution(config), "data-tree-attribution")
     if _is_controller(config):
         config.stash[_SNAPSHOT_KEY] = capture_state(ignore=pytest_output_paths(config))

@@ -177,3 +177,42 @@ async def test_dry_run_writes_nothing(session_factory):  # noqa: ANN001
         result = await session.execute(select(Workflow))
         rows = result.scalars().all()
     assert rows == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("decode_responses", [True, False])
+async def test_checkpoint_hash_under_the_prefix_is_skipped_not_fetched(
+    session_factory,  # noqa: ANN001
+    decode_responses: bool,
+) -> None:
+    """A step-checkpoint hash shares the key prefix; the run skips it and still migrates (#23003).
+
+    Both client modes: ``TYPE`` and ``SCAN`` reply with bytes when responses are not decoded.
+    """
+    _require_fakeredis()
+    import services.workflow_redis_backfill as mod
+
+    server = fakeredis.FakeServer()
+    await _seed_redis_workflow(server, "wf-1", goal="deploy the app")
+    seeder = fakeredis_async.FakeRedis(server=server, decode_responses=True)
+    checkpoint_key = "autobot:workflow:checkpoint:wf-1"
+    await seeder.hset(checkpoint_key, "step-1", json.dumps({"step_id": "step-1"}))
+    await seeder.aclose()
+
+    async def _fake_client(*_args, **_kwargs):
+        return fakeredis_async.FakeRedis(server=server, decode_responses=decode_responses)
+
+    async with session_factory() as session:
+        with _inject_globals(mod.backfill, get_async_redis_client=_fake_client):
+            report = await mod.backfill(session=session)
+
+    assert report.migrated == ["wf-1"]
+    assert report.skipped_non_string == [checkpoint_key]
+    assert report.scanned == 2
+    assert report.unparseable == []
+
+    async with session_factory() as session:
+        result = await session.execute(select(Workflow).where(Workflow.workflow_id == "wf-1"))
+        row = result.scalar_one()
+    assert row.name == "deploy the app"
+    assert row.definition["goal"] == "deploy the app"
