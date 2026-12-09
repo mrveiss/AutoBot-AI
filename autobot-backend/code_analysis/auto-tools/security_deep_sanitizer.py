@@ -23,9 +23,11 @@ NOTE: __init__ method (~141 lines) is an ACCEPTABLE EXCEPTION per Issue #490 -
 initialization of security agent with comprehensive report structure. Low priority.
 """
 
+# isort: off
+import _bootstrap  # noqa: F401  # one import-path home for the scripts (#19913)
+
+# isort: on
 import logging
-import sys
-from pathlib import Path
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.status_enums import Severity
@@ -34,11 +36,6 @@ from utils.line_index import LineIndex  # #12884
 # Configure logging
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 logger = get_logger(__name__)
-
-# Issue #12660: auto-tools/ has no __init__.py (hyphenated dir name isn't a
-# valid package identifier) — add this directory to sys.path so the shared
-# tool skeleton can be imported by every standalone script here.
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 # Issue #380: Module-level constant for HTML extensions (performance optimization)
 
@@ -127,7 +124,7 @@ class DeepSecurityFixAgent(SecurityFixToolBase):
     """
 
     REPORT_FILE_PREFIX = "enhanced_security_report"
-    USAGE_PROGRAM_NAME = "enhanced_security_tool.py"
+    USAGE_PROGRAM_NAME = "security_deep_sanitizer.py"
 
     @staticmethod
     def _build_xss_patterns() -> Dict[str, Any]:
@@ -232,6 +229,7 @@ class DeepSecurityFixAgent(SecurityFixToolBase):
         }
 
         # Issue #1183: Delegate pattern/enhancement dicts to extracted static methods
+        self.scan_root = ""  # set by run(); vendored-dir matching is relative to it (#19046)
         self.xss_patterns = self._build_xss_patterns()
         self.security_enhancements = self._build_security_enhancements()
 
@@ -244,45 +242,45 @@ class DeepSecurityFixAgent(SecurityFixToolBase):
     def _dom_helper_block(self) -> str:
         return "\n" + self.security_enhancements["dom_purify_script"] + "\n"
 
-    def scan_for_vulnerabilities(self, content: str, file_path: str) -> List[Dict[str, Any]]:
-        """Enhanced vulnerability scanning with context analysis."""
-        vulnerabilities = []
+    @staticmethod
+    def _physical_line(content: str, start: int, end: int) -> str:
+        """The whole physical line(s) a match sits on, not a fixed window around it."""
+        line_end = content.find("\n", end)
+        return content[content.rfind("\n", 0, start) + 1 : len(content) if line_end == -1 else line_end]
 
-        for pattern_name, pattern_info in self.xss_patterns.items():
-            pattern = pattern_info["pattern"]
-            severity = pattern_info["severity"]
-
-            matches = list(re.finditer(pattern, content, re.IGNORECASE | re.MULTILINE))
-
-            # #12884: build the offset->line map once; the per-match
-            # `content[:start].count()` was O(n*m) and held the GIL.
-            _line_index = LineIndex(content)
-            for match in matches:
-                line_num = _line_index.line_of(match.start())
-                match_text = match.group()
-
-                # Skip if this appears to be safe in context
-                if self.analyze_context_safety(match_text, pattern_name):
-                    continue
-
-                # Get surrounding context for analysis
-                context_start = max(0, match.start() - 100)
-                context_end = min(len(content), match.end() + 100)
-                context = content[context_start:context_end].strip()
-
-                vulnerability = {
-                    "type": pattern_name,
-                    "severity": severity,
-                    "line": line_num,
+    def _scan_pattern(
+        self, content: str, name: str, info: Dict[str, Any], file_path: str, scan_root: str
+    ) -> List[Dict[str, Any]]:
+        """Findings of one XSS pattern, minus declared-safe or independently-signalled minified code (#19046)."""
+        found = []
+        # #12884: build the offset->line map once; the per-match `content[:start].count()` was O(n*m).
+        line_index = LineIndex(content)
+        for match in re.finditer(info["pattern"], content, re.IGNORECASE | re.MULTILINE):
+            match_text = match.group()
+            context = content[max(0, match.start() - 100) : min(len(content), match.end() + 100)].strip()
+            line = self._physical_line(content, match.start(), match.end())
+            if self.analyze_context_safety(match_text, name, context, file_path, scan_root, line):
+                continue
+            found.append(
+                {
+                    "type": name,
+                    "severity": info["severity"],
+                    "line": line_index.line_of(match.start()),
                     "match": match_text,
                     "context": context,
                     "file": file_path,
                     "position": {"start": match.start(), "end": match.end()},
-                    "is_library_code": self.is_minified_library_code(context),
+                    "is_library_code": False,  # reported => not skippable as minified (#19046)
                 }
+            )
+        return found
 
-                vulnerabilities.append(vulnerability)
-
+    def scan_for_vulnerabilities(self, content: str, file_path: str, scan_root: str = "") -> List[Dict[str, Any]]:
+        """Enhanced vulnerability scanning with context analysis."""
+        scan_root = scan_root or self.scan_root
+        vulnerabilities: List[Dict[str, Any]] = []
+        for pattern_name, pattern_info in self.xss_patterns.items():
+            vulnerabilities.extend(self._scan_pattern(content, pattern_name, pattern_info, file_path, scan_root))
         return vulnerabilities
 
     def apply_targeted_fixes(
@@ -699,13 +697,17 @@ The Enhanced Security Fix Agent implements a multi-layered defense strategy:
 
         return report_content
 
+    def _set_scan_root(self, target_path: str) -> None:
+        """Vendored-dir matching is relative to the scan root: the directory, or the file's parent (#19046)."""
+        self.scan_root = target_path if os.path.isdir(target_path) else os.path.dirname(target_path)
+
     def run(self, target_path: str) -> None:
         """Main execution method."""
         logger.info("🛡️  AutoBot Enhanced Security Fix Agent v2.0.0")
         logger.info("   Advanced XSS Vulnerability Remediation Suite")
         logger.info("=" * 55)
 
-        # Determine if target is file or directory
+        self._set_scan_root(target_path)
         if os.path.isfile(target_path):
             files_to_process = [target_path]
         elif os.path.isdir(target_path):
