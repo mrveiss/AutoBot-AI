@@ -10,7 +10,7 @@ import threading
 import types
 import uuid
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -18,6 +18,9 @@ from services import kb_wipe_action as action
 from services import kb_wipe_chroma as chroma_mod
 from services import kb_wipe_redis as redis_mod
 from services.approval_execution import set_verified_decider
+from services.audit.taxonomy import AuditAction
+from services.kb_approved_delete import run_audited_delete
+from tests.helpers._audit_double import AuditDouble
 
 
 def _approval():
@@ -46,21 +49,38 @@ def _blocking_worker(started, done, observed):
     return worker
 
 
+def _run_wipe(approval, record):
+    """The wipe as ``execute_kb_wipe_action`` runs it: through ``run_audited_delete``, with its cancelled hook."""
+    scope = {"redis": [], "collections": ["c"]}
+    return run_audited_delete(
+        approval,
+        AuditAction.KNOWLEDGE_WIPE,
+        what="the wipe",
+        intent={},
+        delete=lambda: action._wipe(approval, scope, False, record),
+        failure=lambda exc: {},
+        cancelled=lambda exc: action._cancelled_details(approval, record, False, exc),
+        completion=lambda _: {},
+    )
+
+
 @pytest.mark.asyncio
 async def test_a_cancelled_wipe_writes_the_failed_outcome_stops_the_worker_and_reraises(monkeypatch):
-    audit = AsyncMock(return_value=True)
-    monkeypatch.setattr(action, "audit_log", audit)
+    audit = AuditDouble()
     started, done, observed = threading.Event(), threading.Event(), {}
     monkeypatch.setattr(action, "execute_redis", _blocking_worker(started, done, observed))
-    task = asyncio.create_task(action._wipe(_approval(), {"redis": [], "collections": ["c"]}, False))
-    assert await asyncio.to_thread(started.wait, 5)
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-    kwargs = audit.await_args.kwargs
-    assert kwargs["result"] == "failed" and kwargs["details"]["error"] == "CancelledError"
-    assert "cancelled, in progress" in kwargs["details"]["note"]
-    assert kwargs["details"]["redis"][0]["count"] == 3 and kwargs["details"]["step"] == "redis"
+    record = action._new_record({"redis": [], "collections": ["c"]})
+    with audit.patch():
+        task = asyncio.create_task(_run_wipe(_approval(), record))
+        assert await asyncio.to_thread(started.wait, 5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert audit.results == ["attempted", "failed"]
+    assert audit.events[1].metadata["attempt_id"] == audit.events[0].id  # linked to its attempt (#22410)
+    details = audit.details[1]
+    assert details["error"] == "CancelledError" and "cancelled, in progress" in details["note"]
+    assert details["redis"][0]["count"] == 3 and details["step"] == "redis"
     assert await asyncio.to_thread(done.wait, 5)
     assert observed["stopped"] is True
 
@@ -68,26 +88,30 @@ async def test_a_cancelled_wipe_writes_the_failed_outcome_stops_the_worker_and_r
 @pytest.mark.asyncio
 async def test_a_second_cancellation_during_the_outcome_write_still_ends_with_the_entry_written(monkeypatch):
     entered, gate, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    audit = AuditDouble()
 
-    async def slow_audit(*args, **kwargs):
-        entered.set()
-        await gate.wait()
-        finished.set()
-        return True
+    async def slow_record(event):
+        if event.outcome == "failed":
+            entered.set()
+            await gate.wait()
+            finished.set()
+        return await audit.record(event)
 
-    monkeypatch.setattr(action, "audit_log", slow_audit)
     started, done = threading.Event(), threading.Event()
     monkeypatch.setattr(action, "execute_redis", _blocking_worker(started, done, {}))
-    task = asyncio.create_task(action._wipe(_approval(), {"redis": [], "collections": ["c"]}, False))
-    assert await asyncio.to_thread(started.wait, 5)
-    task.cancel()
-    await asyncio.wait_for(entered.wait(), 5)  # the outcome write is now awaiting
-    task.cancel()  # the second cancellation
-    gate.set()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-    await asyncio.wait_for(finished.wait(), 5)
+    record = action._new_record({"redis": [], "collections": ["c"]})
+    with patch("services.audit.audit.record_committed", slow_record):
+        task = asyncio.create_task(_run_wipe(_approval(), record))
+        assert await asyncio.to_thread(started.wait, 5)
+        task.cancel()
+        await asyncio.wait_for(entered.wait(), 5)  # the outcome write is now awaiting
+        task.cancel()  # the second cancellation
+        gate.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await asyncio.wait_for(finished.wait(), 5)
     assert await asyncio.to_thread(done.wait, 5)
+    assert audit.results == ["attempted", "failed"]
 
 
 class _Redis:
