@@ -182,8 +182,9 @@ async def test_dry_run_writes_nothing(session_factory):  # noqa: ANN001
 @pytest.mark.asyncio
 @pytest.mark.parametrize("decode_responses", [True, False])
 async def test_checkpoint_hash_under_the_prefix_is_skipped_not_fetched(
-    session_factory, decode_responses: bool
-):  # noqa: ANN001
+    session_factory,  # noqa: ANN001
+    decode_responses: bool,
+) -> None:
     """A step-checkpoint hash shares the key prefix; the run skips it and still migrates (#23003).
 
     Both client modes: ``TYPE`` and ``SCAN`` reply with bytes when responses are not decoded.
@@ -203,9 +204,15 @@ async def test_checkpoint_hash_under_the_prefix_is_skipped_not_fetched(
 
     async with session_factory() as session:
         with _inject_globals(mod.backfill, get_async_redis_client=_fake_client):
-            report = await mod.backfill(dry_run=True, session=session)
+            report = await mod.backfill(session=session)
 
     assert report.migrated == ["wf-1"]
     assert report.skipped_non_string == [checkpoint_key]
     assert report.scanned == 2
     assert report.unparseable == []
+
+    async with session_factory() as session:
+        result = await session.execute(select(Workflow).where(Workflow.workflow_id == "wf-1"))
+        row = result.scalar_one()
+    assert row.name == "deploy the app"
+    assert row.definition["goal"] == "deploy the app"
