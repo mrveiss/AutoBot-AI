@@ -291,6 +291,9 @@ jobs:
           system-packages: 'false'
           slm: 'false'
 
+      - name: Create the overlay virtualenv (the shared one stays as cached, #22943)
+        run: bash scripts/ci/overlay_venv.sh
+
       - name: Install Python dependencies
         run: |
           python -m pip install pytest pytest-asyncio pytest-xdist==3.8.0 'fakeredis[lua]'
