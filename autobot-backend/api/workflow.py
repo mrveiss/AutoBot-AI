@@ -318,14 +318,14 @@ _approvals_lock = asyncio.Lock()
 
 def _workflow_state_to_summary(state) -> Dict:
     """Convert a WorkflowState to the API summary format (#1380)."""
-    meta = state.metadata or {}
-    total = len(state.steps_completed) + len(state.steps_remaining)
+    # steps_remaining = planned actions (never consumed); steps_completed = phases left, not actions (#22754)
+    total, meta = len(state.steps_remaining), state.metadata or {}
     return {
         "workflow_id": state.workflow_id,
         "user_message": state.goal,
         "classification": meta.get("classification", "unknown"),
         "total_steps": total,
-        "current_step": len(state.steps_completed),
+        "current_step": total if state.done else 0,
         "status": state.current_step,
         "created_at": state.created_at,
         "estimated_duration": meta.get("estimated_duration", "unknown"),

@@ -179,16 +179,18 @@ def test_listing_returns_a_summary_of_each_in_memory_workflow(client, store) -> 
 
 
 def test_a_redis_persisted_workflow_is_listed_and_wins_over_the_in_memory_copy(client, store) -> None:
-    # Its phase name is the status and its step number counts completed steps; before the fix the phase name
-    # went into the int ``current_step`` and every Redis-persisted workflow made the listing a 500.
+    # Its phase name is the status; before the fix the phase name went into the int ``current_step`` and every
+    # Redis-persisted workflow made the listing a 500. The state is what the real state machine stores: planned
+    # actions as dicts in steps_remaining, and the phase left (planning) appended to steps_completed.
     persisted = SimpleNamespace(
         workflow_id="wf-1",
         goal="deploy it",
         metadata={"classification": "deploy"},
         created_at="t0",
-        steps_completed=["plan"],
-        steps_remaining=["execute", "verify"],
+        steps_completed=["planning"],
+        steps_remaining=[{"name": "execute"}, {"name": "verify"}],
         current_step="executing",
+        done=False,
     )
     store.machine.list_active.return_value = [persisted]
     store.active["wf-1"] = _workflow()
@@ -199,7 +201,10 @@ def test_a_redis_persisted_workflow_is_listed_and_wins_over_the_in_memory_copy(c
     (summary,) = response.json()["workflows"]
     assert (summary["workflow_id"], summary["user_message"]) == ("wf-1", "deploy it")
     assert summary["classification"] == "deploy"
-    assert (summary["total_steps"], summary["current_step"], summary["status"]) == (3, 1, "executing")
+    assert (summary["total_steps"], summary["current_step"], summary["status"]) == (2, 0, "executing")
+    persisted.done = True
+    (done,) = client.get(f"{_WF}/workflows").json()["workflows"]
+    assert (done["total_steps"], done["current_step"]) == (2, 2)
 
 
 def test_listing_survives_an_unreachable_redis_with_the_in_memory_workflows(client, store) -> None:
