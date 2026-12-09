@@ -57,6 +57,8 @@ sys.path.insert(0, str(_ROOT))
 import fastapi  # noqa: E402,F401
 import fastapi.security  # noqa: E402,F401
 
+from testkit.fake_async_session import FakeAsyncSession, FakeResult  # noqa: E402
+
 _PRE_BOOTSTRAP_MODULES = dict(sys.modules)
 _PRE_BOOTSTRAP_SERVICES_HAD_DENYLIST = "services" in sys.modules and hasattr(sys.modules["services"], "token_denylist")
 
@@ -309,3 +311,75 @@ def _epoch_store_answering(error: Exception | None = None):
 # ---------------------------------------------------------------------------
 # token_denylist: bounded Redis access + negative cache (#11443)
 # ---------------------------------------------------------------------------
+
+
+# ---------------------------------------------------------------------------
+# create_user duplicate check is case-insensitive (#18715)
+# ---------------------------------------------------------------------------
+
+
+class _Lowered:
+    """Stand-in for ``func.lower(User.username)``: ``== name`` records a case-folded predicate."""
+
+    def __eq__(self, other):
+        return ("lower_eq", other)
+
+
+class _FakeSelect:
+    def where(self, predicate):
+        self.predicate = predicate
+        return self
+
+    def limit(self, count):
+        self.row_limit = count
+        return self
+
+
+def _answer_from(usernames):
+    """Answer ``execute`` as the DB would: only a case-folded predicate matches ``Mixed`` for ``mixed``."""
+
+    def answer(stmt):
+        kind, wanted = stmt.predicate if isinstance(stmt.predicate, tuple) else ("exact", None)
+        hits = [object() for u in usernames if kind == "lower_eq" and u.lower() == wanted]
+        return FakeResult(hits[: getattr(stmt, "row_limit", None)])
+
+    return answer
+
+
+class TestCreateUserDuplicateIgnoresCase:
+    @staticmethod
+    async def _create(existing, username):
+        from types import SimpleNamespace
+
+        data = SimpleNamespace(username=username, password="longenough1", is_admin=False)
+        db = FakeAsyncSession(assign_ids=True, default_result=_answer_from(existing))
+        fake_func = MagicMock()
+        fake_func.lower.side_effect = lambda _col: _Lowered()
+        with (
+            patch.object(_auth_mod, "select", new=lambda _model: _FakeSelect()),
+            patch.object(_auth_mod, "func", new=fake_func),
+        ):
+            await AuthService().create_user(db, data)
+        return db
+
+    @pytest.mark.asyncio
+    async def test_existing_mixed_case_row_blocks_lowercase_name(self):
+        from fastapi import HTTPException
+
+        with pytest.raises(HTTPException) as exc:
+            await self._create(["Mixed"], "mixed")
+        assert exc.value.status_code == 400
+        assert exc.value.detail == "Username already exists"
+
+    @pytest.mark.asyncio
+    async def test_two_stored_case_variants_still_return_400(self):
+        from fastapi import HTTPException
+
+        with pytest.raises(HTTPException) as exc:
+            await self._create(["mixed", "Mixed"], "mixed")
+        assert exc.value.status_code == 400
+
+    @pytest.mark.asyncio
+    async def test_distinct_name_is_created(self):
+        db = await self._create(["Mixed"], "other")
+        assert len(db.added) == 1
