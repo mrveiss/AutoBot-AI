@@ -135,7 +135,7 @@ jobs:
           # Count open issues
           open_issues=0
           if command -v gh &>/dev/null; then
-            open_issues=$(retry_gh issue list --state open --json number -q 'length' 2>/dev/null || echo "0")
+            open_issues=$(retry_gh issue list --state open --json number -q 'length' || echo "0")
           fi
 
           {

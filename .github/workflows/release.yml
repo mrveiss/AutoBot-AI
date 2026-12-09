@@ -390,7 +390,7 @@ jobs:
           MANUAL="Open it by hand: gh pr create --base release --head ${BRANCH} --title \"chore(release): changelog for ${VERSION}\""
           # A repeat of `pr create` after a 502 cannot duplicate the PR (GitHub refuses a second open PR for one head
           # and base), but it fails with "already exists"; retry_gh_pr_create reads that as success and returns the PR.
-          if grep -q OPEN <<<"$(retry_gh pr view "${BRANCH}" --json state --jq '.state' 2>/dev/null)"; then
+          if grep -q OPEN <<<"$(retry_gh pr view "${BRANCH}" --json state --jq '.state')"; then
             echo "Changelog PR for ${BRANCH} already open."
           else
             if ! CREATE_ERR="$(retry_gh_pr_create "${BRANCH}" --base release \

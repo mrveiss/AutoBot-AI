@@ -183,7 +183,7 @@ jobs:
               fi
 
               # Check issue state
-              issue_state=$(retry_gh issue view "$issue_number" --json state --jq '.state' 2>/dev/null || echo "")
+              issue_state=$(retry_gh issue view "$issue_number" --json state --jq '.state' || echo "")
 
               if [ "$issue_state" = "CLOSED" ]; then
                 # Verify a merged PR actually closes this issue (#10114)

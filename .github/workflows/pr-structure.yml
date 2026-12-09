@@ -45,6 +45,7 @@ jobs:
             autobot_shared
             .github/actions/upsert-pr-comment
             .github/actions/pr-context
+            .github/actions/setup-gh
             scripts/lib
 
       # #20903: the repo scripts import autobot_shared, which refuses an interpreter
