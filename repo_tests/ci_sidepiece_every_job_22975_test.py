@@ -107,6 +107,8 @@ def _changes_routes(event: str, ref: str, var: str, ours: str) -> bool:
     body = expr.removeprefix("${{").removesuffix("}}").split("&& fromJSON(")[0]
     guard = "'x' == 'y'" if "ci/pr-" in ref else "'x' != 'y'"
     body = body.replace("!startsWith(github.ref, 'refs/heads/ci/pr-')", guard)
+    stack = "'x' == 'x'" if ref.startswith("refs/heads/stack/") else "'x' == 'y'"
+    body = body.replace("startsWith(github.ref, 'refs/heads/stack/')", stack)
     ctx = {"github.event_name": event, "github.ref": ref, "vars.HEAVY_RUNNER": var, "inputs.ours": ours}
     return evaluate("${{" + body + "}}", ctx)
 
@@ -120,6 +122,7 @@ def _changes_routes(event: str, ref: str, var: str, ours: str) -> bool:
         ("workflow_dispatch", "refs/heads/stack/x", "on", "false", False),
         ("workflow_dispatch", "refs/heads/stack/x", "on", "", False),
         ("workflow_dispatch", "refs/heads/ci/pr-5", "on", "true", False),
+        ("workflow_dispatch", "refs/heads/feature/x", "on", "true", False),
         ("merge_group", "refs/heads/q", "on", "true", False),
         ("pull_request", "refs/pull/1/merge", "on", "true", False),
     ],

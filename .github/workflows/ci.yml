@@ -117,7 +117,8 @@ jobs:
     runs-on: >-
       ${{ vars.HEAVY_RUNNER == 'on' &&
       ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'workflow_dispatch' && inputs.ours == 'true')) &&
+      (github.event_name == 'workflow_dispatch' && inputs.ours == 'true' &&
+      startsWith(github.ref, 'refs/heads/stack/'))) &&
       !startsWith(github.ref, 'refs/heads/ci/pr-') &&
       fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
@@ -157,6 +158,8 @@ jobs:
       # (the default) keeps every shard on `ubuntu-latest`, so an offline runner cannot queue a run forever.
       # `is-pr != 'true'` below admits an EMPTY output only because `pr-context` has no `if:` and fails the job on
       # any error (a skipped or failed lookup can never reach here as empty); repo_tests pins that.
+      # "ours": a stack = the coordinator verified every PR author and every commit author is the repo owner
+      # (dev-skills stack-land does that); a PR = the PR author.
       # #22975: the last clause is "ours": a push to main, a pull request whose LIVE author is the repository owner,
       # or a stack the coordinator marked `ours` (`inputs.ours`, set only when every PR in it is ours). An external
       # author, a merge_group, or any unknown is false, so it stays hosted. `trusted` above is unchanged: it gates
