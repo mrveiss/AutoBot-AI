@@ -200,14 +200,13 @@ def container_cli_findings(command: str, depth: int = 0) -> List[str]:
 
     A chained line (``echo docker | xargs ...``) is also judged one segment at a time: the whole-line scan stops
     at the FIRST container CLI / shell / runner word, so ``docker`` named as data in an earlier segment would
-    hide a runner in a later one.
+    hide a runner in a later one. A single segment is judged too: ``command_segments`` strips the group
+    openers (``(docker ...)``, ``{ docker ...; }``) that hide the CLI word from the whole-line scan.
     """
     found = _line_findings(command, depth)
-    segments = command_segments(command)
-    if len(segments) > 1:
-        for segment in segments:
-            if segment != UNTERMINATED_HEREDOC:
-                found.extend(_line_findings(segment, depth))
+    for segment in command_segments(command):
+        if segment != UNTERMINATED_HEREDOC:
+            found.extend(_line_findings(segment, depth))
     return list(dict.fromkeys(found))
 
 

@@ -313,6 +313,40 @@ def test_xargs_with_a_placeholder_command_word_is_denied(cmd):
     assert _forbidden(cmd)
 
 
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "echo docker; xargs -I{} {} run --privileged x",
+        "echo docker && xargs -I{} {} run --privileged x",
+        "echo docker\nxargs -I{} {} run --privileged x",
+    ],
+)
+def test_xargs_placeholder_after_a_separator_is_denied(cmd):
+    assert _forbidden(cmd)
+
+
+def test_docker_named_as_data_in_a_pipe_is_allowed():
+    assert not _forbidden("echo docker | grep x")
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "(docker run --privileged x)",
+        "{ docker run --privileged x; }",
+        "( docker run --privileged x )",
+        "(sudo docker run --privileged x)",
+    ],
+)
+def test_a_bare_subshell_or_group_is_denied(cmd):
+    assert _forbidden(cmd)
+
+
+@pytest.mark.parametrize("cmd", ["(ls -la)", "{ echo hi; }"])
+def test_a_harmless_subshell_or_group_is_not_flagged(cmd):
+    assert not _forbidden(cmd)
+
+
 def test_any_replace_string_denies_the_runner_by_design():
     """The blunt rule (#22871 owner decision) parses no runner options, so any replace string denies, even a
     harmless ``echo {}``: telling a placeholder argument from a placeholder command word is the parsing that
