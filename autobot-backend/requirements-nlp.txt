@@ -6,7 +6,10 @@
 #
 # To enable on a py3.12/3.13 host:
 #   pip install -r requirements-nlp.txt
-#   python -m spacy download en_core_web_sm
+#   (the pinned en_core_web_sm model below installs with the same command)
 #
 # Re-fold into requirements.txt once spaCy/blis publish cp314 wheels.
 spacy>=3.8.18                  # Issue #2025: NLP entity extraction
+# The English model entity_extractor.py loads (spacy.load("en_core_web_sm")), pinned to a release wheel so the
+# self-hosted job (#22996) installs the same bytes every time and the download cache can key on the URL (#22924).
+en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl  # model 3.8.0 needs spacy>=3.8.0,<3.9.0
