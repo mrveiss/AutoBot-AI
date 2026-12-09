@@ -35,8 +35,13 @@ from testkit.fake_async_session import FakeAsyncSession
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _real_orm_import import import_modules_with_real_orm  # noqa: E402
 
-scim, base_service, user_service = import_modules_with_real_orm(
-    ("api.scim", "autobot_shared.user_management.base_service", "autobot_shared.user_management.user_service")
+scim, base_service, user_service, provisioning = import_modules_with_real_orm(
+    (
+        "api.scim",
+        "autobot_shared.user_management.base_service",
+        "autobot_shared.user_management.user_service",
+        "user_management.services.scim_provisioning",
+    )
 )
 TenantContext, UserService = base_service.TenantContext, user_service.UserService
 from fastapi import FastAPI  # noqa: E402
@@ -150,7 +155,11 @@ async def test_deprovisioning_answers_a_scim_503_when_the_marker_fails_and_the_c
     assert response.status_code == 503
     # The module's own error shape: the SCIM body sits under ``detail`` (as for its 401 and 409), with no scimType.
     assert response.json() == {
-        "detail": {"schemas": [scim._SCIM_ERROR_SCHEMA], "detail": REVOCATION_INCOMPLETE_MESSAGE, "status": "503"}
+        "detail": {
+            "schemas": [provisioning.SCIM_ERROR_SCHEMA],
+            "detail": REVOCATION_INCOMPLETE_MESSAGE,
+            "status": "503",
+        }
     }
     assert user.is_active is False and session.commits == 1
     assert store.tries == ["alice"] * password_epoch.MEMBERSHIP_EPOCH_BUMP_ATTEMPTS, "run once, not again at scope exit"

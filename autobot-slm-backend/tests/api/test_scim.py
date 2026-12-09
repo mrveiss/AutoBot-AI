@@ -46,6 +46,16 @@ from importlib.util import module_from_spec, spec_from_file_location
 
 _scim_spec = spec_from_file_location("api.scim", _SLM_BACKEND / "api" / "scim.py")
 _scim_mod = module_from_spec(_scim_spec)
+_PROVISIONING_MODULE = "user_management.services.scim_provisioning"
+
+
+def _exec_scim_module():
+    """Run the SCIM module, expose its provisioning module, and never leave that cached under the stubs (#22420)."""
+    try:
+        _scim_spec.loader.exec_module(_scim_mod)
+        _scim_mod._provisioning = sys.modules[_PROVISIONING_MODULE]
+    finally:
+        sys.modules.pop(_PROVISIONING_MODULE, None)
 
 
 def _load_scim_module():
@@ -100,7 +110,7 @@ def _load_scim_module():
     before = set(sys.modules)
     sys.modules.update(stubs)
     try:
-        _scim_spec.loader.exec_module(_scim_mod)
+        _exec_scim_module()
     finally:
         # Shared modules first imported under the stubs hold the stubbed ``fastapi`` (a mock HTTPException):
         # left cached, a later real user of them (the last-platform-admin guard, #21018) raises a mock.
@@ -345,6 +355,51 @@ class TestScimCreateUser:
                 await mock_svc.deactivate_user(created.id)
 
         mock_svc.deactivate_user.assert_awaited_once_with(user.id)
+
+
+class TestScimReservedUsername:
+    """The shared writer refuses reserved names; SCIM maps that to 400 invalidValue (#22420)."""
+
+    @staticmethod
+    def _svc():
+        from autobot_shared.user_management.user_service_errors import ReservedUsernameError
+
+        async def _create(email, username, display_name):
+            if username.lower() == "default":
+                raise ReservedUsernameError(f"Username '{username.lower()}' is reserved")
+            return _make_user()
+
+        svc = MagicMock()
+        svc.create_user = AsyncMock(side_effect=_create)
+        return svc
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("name", ["default", "DEFAULT"])
+    async def test_reserved_name_is_a_400_invalid_value(self, name):
+        class _HTTP(Exception):
+            def __init__(self, status_code, detail):
+                self.status_code, self.detail = status_code, detail
+
+        fields = _scim._extract_scim_user_fields({"userName": name})
+        with (
+            patch.object(_scim._provisioning, "HTTPException", _HTTP),
+            patch.object(_scim._provisioning, "UserService", return_value=self._svc()),
+        ):
+            with pytest.raises(_HTTP) as err:
+                await _scim.provision_user(AsyncMock(), fields)
+        assert err.value.status_code == 400
+        assert err.value.detail["scimType"] == "invalidValue"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("name", ["user@corp.com", "first.last"])
+    async def test_idp_style_names_are_still_accepted(self, name):
+        fields = _scim._extract_scim_user_fields({"userName": name})
+        with (
+            patch.object(_scim._provisioning, "UserService", return_value=self._svc()),
+            patch.object(_scim._provisioning, "commit_new_user", AsyncMock()),
+        ):
+            user = await _scim.provision_user(AsyncMock(), fields)
+        assert user.username == "alice"
 
 
 # ---------------------------------------------------------------------------
