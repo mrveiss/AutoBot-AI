@@ -71,6 +71,16 @@ on:
         options:
           - full
           - preflight
+      # #22975: "trusted" for the self-hosted pool means code WE worked on. The coordinator sets it to `true` only when
+      # every pull request in this run is ours (a stack's whole PR list); empty or `false` is hosted (fail closed).
+      ours:
+        description: "true = every PR in this run is by the repository owner; anything else keeps the run hosted"
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
 
 # #22843: a stack run reads `stack <ref> @ <sha>`; the `PR #<n> @ <sha>` form stays the identity the fan-out lookup
 # matches.
@@ -100,14 +110,14 @@ jobs:
     # promotion) is safe: `admitted` is read LIVE, every gate fails closed, so no required context can
     # report success for a branch the coordinator did not admit (#20825).
     name: Detect changed paths
-    # #22975: the self-hosted runners on a trusted run, else GitHub-hosted. This job has no `needs`, so it cannot
-    # read `heavy_runner`; it repeats only that output's EVENT clause (never a `pull_request` trigger) and refuses
-    # every `ci/pr-*` ref, where a coordinator-mirrored fork head can sit. A same-repository head and a stack run
-    # pass, a fork head never does, so it is never looser than `heavy_runner`.
+    # #22975: the self-hosted runners on a run of OUR code, else GitHub-hosted. This job has no `needs`, so it cannot
+    # read `heavy_runner`; it admits only a push to main or a dispatch the coordinator marked `ours`, and refuses
+    # every `ci/pr-*` ref (a mirrored fork head). An unknown or external run is hosted. `heavy_runner` below re-checks
+    # a pull request's live author, so this pre-filter is never looser than it.
     runs-on: >-
       ${{ vars.HEAVY_RUNNER == 'on' &&
-      (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/main')) &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && inputs.ours == 'true')) &&
       !startsWith(github.ref, 'refs/heads/ci/pr-') &&
       fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
@@ -147,10 +157,21 @@ jobs:
       # (the default) keeps every shard on `ubuntu-latest`, so an offline runner cannot queue a run forever.
       # `is-pr != 'true'` below admits an EMPTY output only because `pr-context` has no `if:` and fails the job on
       # any error (a skipped or failed lookup can never reach here as empty); repo_tests pins that.
+      # #22975: the last clause is "ours": a push to main, a pull request whose LIVE author is the repository owner,
+      # or a stack the coordinator marked `ours` (`inputs.ours`, set only when every PR in it is ours). An external
+      # author, a merge_group, or any unknown is false, so it stays hosted. `trusted` above is unchanged: it gates
+      # secrets and the gates, which an external same-repository or stack run still needs.
       # heavy_slots (#22912): how many python-shard matrix indexes (1..N) the pool can take right now:
       # HEAVY_RUNNER_CAPACITY (default 2) minus its queued and running jobs; 0 when unreadable or switched off.
       heavy_slots: ${{ steps.heavy.outputs.slots }}
-      heavy_runner: ${{ vars.HEAVY_RUNNER == 'on' && (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && (steps.pr.outputs.is-pr != 'true' || steps.pr.outputs.same-repo == 'true') }}
+      heavy_runner: >-
+        ${{ vars.HEAVY_RUNNER == 'on' &&
+        (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'push' && github.ref == 'refs/heads/main')) &&
+        (steps.pr.outputs.is-pr != 'true' || steps.pr.outputs.same-repo == 'true') &&
+        ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+        (steps.pr.outputs.is-pr == 'true' && steps.pr.outputs.author == github.repository_owner) ||
+        (steps.pr.outputs.is-stack == 'true' && inputs.ours == 'true')) }}
       # JSON list of the path-filtered advisory workflows whose paths changed; `fan-out` dispatches them.
       satellites: ${{ steps.sat.outputs.satellites }}
       # ready: not a pull request, or the pull request is admitted (land-next slot, or a main->release

@@ -137,36 +137,48 @@ def evaluate(expr: str, ctx: dict[str, str]) -> bool:
     return bool(result)
 
 
-def _gate_for(event: str, ref: str, is_pr: str, same_repo: str, var: str) -> bool:
-    ctx = {
+def _ctx(event: str, ref: str, is_pr: str, same_repo: str, var: str, author: str, is_stack: str, ours: str) -> dict:
+    return {
         "github.event_name": event,
         "github.ref": ref,
+        "github.repository_owner": "owner",
         "steps.pr.outputs.is-pr": is_pr,
         "steps.pr.outputs.same-repo": same_repo,
+        "steps.pr.outputs.author": author,
+        "steps.pr.outputs.is-stack": is_stack,
+        "inputs.ours": ours,
         "vars.HEAVY_RUNNER": var,
     }
-    return evaluate(_gate(), ctx)
 
 
-@pytest.mark.parametrize(
-    ("event", "ref", "is_pr", "same_repo", "var", "expected"),
-    [
-        ("pull_request", "refs/heads/main", "false", "true", "on", False),
-        ("pull_request", "refs/pull/1/merge", "true", "true", "on", False),
-        ("pull_request_target", "refs/heads/main", "true", "true", "on", False),
-        ("workflow_dispatch", "refs/heads/ci/pr-5", "true", "false", "on", False),
-        ("merge_group", "refs/heads/gh-readonly-queue/main/x", "true", "false", "on", False),
-        ("push", "refs/heads/feature", "false", "false", "on", False),
-        ("push", "refs/heads/main", "false", "false", "off", False),
-        ("push", "refs/heads/main", "false", "false", "", False),
-        ("workflow_dispatch", "refs/heads/ci/pr-5", "true", "true", "on", True),
-        ("workflow_dispatch", "refs/heads/stack/x", "false", "false", "on", True),
-        ("merge_group", "refs/heads/gh-readonly-queue/main/x", "false", "false", "on", True),
-        ("push", "refs/heads/main", "false", "false", "on", True),
-    ],
-)
-def test_gate_truth_table(event: str, ref: str, is_pr: str, same_repo: str, var: str, expected: bool) -> None:
-    assert _gate_for(event, ref, is_pr, same_repo, var) is expected
+# (event, ref, is_pr, same_repo, var, author, is_stack, ours, expected). `ours` = code WE worked on (#22975).
+_ROWS = [
+    ("pull_request", "refs/heads/main", "false", "true", "on", "", "false", "", False),
+    ("pull_request", "refs/pull/1/merge", "true", "true", "on", "owner", "false", "", False),
+    ("pull_request_target", "refs/heads/main", "true", "true", "on", "owner", "false", "", False),
+    ("workflow_dispatch", "refs/heads/ci/pr-5", "true", "false", "on", "owner", "false", "", False),
+    ("merge_group", "refs/heads/gh-readonly-queue/main/x", "true", "false", "on", "owner", "false", "", False),
+    ("merge_group", "refs/heads/gh-readonly-queue/main/x", "false", "false", "on", "", "false", "", False),
+    ("push", "refs/heads/feature", "false", "false", "on", "", "false", "", False),
+    ("push", "refs/heads/main", "false", "false", "off", "", "false", "", False),
+    ("push", "refs/heads/main", "false", "false", "", "", "false", "", False),
+    # an external author on a same-repository branch is hosted; so is an unknown (empty) author
+    ("workflow_dispatch", "refs/heads/feat", "true", "true", "on", "external", "false", "true", False),
+    ("workflow_dispatch", "refs/heads/feat", "true", "true", "on", "", "false", "true", False),
+    # a stack is hosted unless the coordinator marked every PR in it ours; unknown/empty is hosted
+    ("workflow_dispatch", "refs/heads/stack/x", "false", "false", "on", "", "true", "", False),
+    ("workflow_dispatch", "refs/heads/stack/x", "false", "false", "on", "", "true", "false", False),
+    ("workflow_dispatch", "refs/heads/stack/x", "false", "false", "on", "", "false", "true", False),
+    ("workflow_dispatch", "refs/heads/stack/x", "false", "false", "on", "", "true", "true", True),
+    ("workflow_dispatch", "refs/heads/feat", "true", "true", "on", "owner", "false", "", True),
+    ("push", "refs/heads/main", "false", "false", "on", "", "false", "", True),
+]
+
+
+@pytest.mark.parametrize("row", _ROWS)
+def test_gate_truth_table(row: tuple) -> None:
+    *args, expected = row
+    assert evaluate(_gate(), _ctx(*args)) is expected
 
 
 def test_pr_context_step_has_no_if_so_it_fails_the_job_instead_of_skipping() -> None:

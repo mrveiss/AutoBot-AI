@@ -18,6 +18,7 @@ import pytest
 import yaml
 from repo_tests._ci_shards import ci_document
 from repo_tests._paths import repo_root
+from repo_tests.ci_python_shard_heavy_runner_test import evaluate
 
 _WORKFLOWS = repo_root() / ".github" / "workflows"
 _POOL = "fromJSON('[\"self-hosted\",\"autobot-heavy\"]') || 'ubuntu-latest'"
@@ -100,16 +101,31 @@ def test_no_other_workflow_passes_a_pool_runner() -> None:
         assert "autobot-heavy" not in path.read_text(encoding="utf-8"), f"{path.name} reaches the pool by hand"
 
 
-def test_changes_job_never_looser_than_heavy_runner() -> None:
-    changes = _jobs()["changes"]
-    runs_on = _norm(changes["runs-on"])
-    gate = _norm(changes["outputs"]["heavy_runner"])
-    event_clause = re.search(r"\(github\.event_name == 'merge_group'.*?'refs/heads/main'\)\)", gate)
-    assert event_clause, "heavy_runner event clause not found"
-    assert event_clause.group(0) in runs_on, "changes must repeat heavy_runner's event clause exactly"
-    assert "vars.HEAVY_RUNNER == 'on'" in runs_on
-    assert "!startsWith(github.ref, 'refs/heads/ci/pr-')" in runs_on, "a mirrored fork head can sit on ci/pr-*"
-    assert "pull_request" not in runs_on
+def _changes_routes(event: str, ref: str, var: str, ours: str) -> bool:
+    """The `changes` runs-on expression, evaluated; True = it picks the pool."""
+    expr = _norm(_jobs()["changes"]["runs-on"])
+    body = expr.removeprefix("${{").removesuffix("}}").split("&& fromJSON(")[0]
+    guard = "'x' == 'y'" if "ci/pr-" in ref else "'x' != 'y'"
+    body = body.replace("!startsWith(github.ref, 'refs/heads/ci/pr-')", guard)
+    ctx = {"github.event_name": event, "github.ref": ref, "vars.HEAVY_RUNNER": var, "inputs.ours": ours}
+    return evaluate("${{" + body + "}}", ctx)
+
+
+@pytest.mark.parametrize(
+    ("event", "ref", "var", "ours", "expected"),
+    [
+        ("push", "refs/heads/main", "on", "", True),
+        ("push", "refs/heads/main", "off", "", False),
+        ("workflow_dispatch", "refs/heads/stack/x", "on", "true", True),
+        ("workflow_dispatch", "refs/heads/stack/x", "on", "false", False),
+        ("workflow_dispatch", "refs/heads/stack/x", "on", "", False),
+        ("workflow_dispatch", "refs/heads/ci/pr-5", "on", "true", False),
+        ("merge_group", "refs/heads/q", "on", "true", False),
+        ("pull_request", "refs/pull/1/merge", "on", "true", False),
+    ],
+)
+def test_changes_job_pool_routing_is_ours_only(event: str, ref: str, var: str, ours: str, expected: bool) -> None:
+    assert _changes_routes(event, ref, var, ours) is expected
 
 
 def test_every_self_hosted_label_is_behind_the_gate() -> None:
