@@ -1,5 +1,6 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
-# Copyright (c) 2025 mrveiss
 # Author: mrveiss
 """Scan-time bug prediction scoped to the scanned source's own repository (#22133).
 
@@ -18,17 +19,17 @@ never reads git history older than its scan. The key is the resolved path, so tw
 one root share an entry.
 """
 
-import os
 import threading
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 
 logger = get_logger(__name__)
 
-BUG_PREDICTOR_CACHE_SIZE = max(1, int(os.getenv("AUTOBOT_BUG_PREDICTOR_CACHE_SIZE", "8")))
+BUG_PREDICTOR_CACHE_SIZE = env_int_clamped("AUTOBOT_BUG_PREDICTOR_CACHE_SIZE", 8, min_v=1)
 HIGH_RISK_THRESHOLD = 70
 CRITICAL_RISK_THRESHOLD = 85
 

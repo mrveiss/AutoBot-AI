@@ -1,5 +1,6 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
-# Copyright (c) 2025 mrveiss
 # Author: mrveiss
 """Scan-time bug prediction is scoped to each source's own repository (#22133)."""
 
@@ -11,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from api.codebase_analytics import bug_prediction_scope as scope
+from autobot_shared.paths import scrubbed_git_env
 
 
 @pytest.fixture(autouse=True)
@@ -22,7 +24,7 @@ def _fresh_cache():
 
 def _repo(path: Path) -> Path:
     path.mkdir(parents=True)
-    subprocess.run(["git", "init", "-q", str(path)], check=True)
+    subprocess.run(["git", "init", "-q", str(path)], check=True, env=scrubbed_git_env())
     (path / "m.py").write_text("x = 1\n", encoding="utf-8")
     return path
 
@@ -127,7 +129,7 @@ def test_a_root_rejected_in_one_scan_is_accepted_in_the_next_after_git_init(tmp_
     scope.begin_scan(src)
     assert scope.run_bug_prediction(str(src / "m.py"), src, _Predictor) == []
 
-    subprocess.run(["git", "init", "-q", str(src)], check=True)
+    subprocess.run(["git", "init", "-q", str(src)], check=True, env=scrubbed_git_env())
     assert scope.run_bug_prediction(str(src / "m.py"), src, _Predictor) == []  # same scan: cached
     scope.begin_scan(src)
 
@@ -157,3 +159,15 @@ def test_an_unexpected_constructor_failure_yields_no_findings_and_a_warning(tmp_
     with caplog.at_level(logging.WARNING, logger=scope.logger.name):
         assert scope.run_bug_prediction(str(a / "m.py"), a, factory) == []
     assert any("RuntimeError" in r.getMessage() and r.levelno == logging.WARNING for r in caplog.records)
+
+
+@pytest.mark.parametrize("raw, expected", [("", 8), ("many", 8), ("0", 1), ("-4", 1), ("3", 3)])
+def test_the_cache_size_setting_never_fails_the_import(monkeypatch, raw, expected):
+    """A blank or malformed AUTOBOT_BUG_PREDICTOR_CACHE_SIZE falls back to 8 (minimum 1) instead of raising."""
+    import importlib.util
+
+    monkeypatch.setenv("AUTOBOT_BUG_PREDICTOR_CACHE_SIZE", raw)
+    spec = importlib.util.spec_from_file_location("_bug_prediction_scope_fresh", scope.__file__)
+    fresh = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fresh)
+    assert fresh.BUG_PREDICTOR_CACHE_SIZE == expected
