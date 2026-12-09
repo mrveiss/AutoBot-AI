@@ -13,7 +13,7 @@ same three. A rename on either side makes every dispatch answer HTTP 422, so the
 * every satellite declares them (optional: ten of them keep a manual ``workflow_dispatch`` of their own);
 * the keys of ``.github/filters/satellite-paths*.yml`` are exactly the satellite workflow files;
 * a dispatched run validates its pins (``pr-context``) before any step reads a fact it looked up, and keys its
-  concurrency group on the pull request number, cancelling superseded runs in PR mode only.
+  concurrency group on the pull request number, cancelling superseded runs in PR mode (and, #22981, a main push superseding an older main push) only.
 """
 
 from __future__ import annotations
@@ -68,6 +68,12 @@ def unvalidated_reads(job: Dict[str, Any]) -> List[str]:
     defined = next((i for i, s in enumerate(steps) if s.get("id") == "pr" and "pr-context" in str(s.get("uses"))), None)
     reads = [i for i, s in enumerate(steps) if "steps.pr." in yaml.safe_dump(s) and s.get("id") != "pr"]
     return [str(i) for i in reads if defined is None or i < defined]
+
+
+# #22981: a newer push to main supersedes the older main-push run; a PR dispatch never cancels a base-branch run.
+MAIN_PUSH_SUPERSEDE_CANCEL = (
+    "${{ inputs.pr_number != '' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}"
+)
 
 
 def test_the_coordinator_dispatches_six_workflows_with_required_pins() -> None:
@@ -142,8 +148,15 @@ def test_a_dispatched_workflow_calls_pr_context_and_keys_its_group_on_the_pull_r
         cancel = doc["concurrency"].get("cancel-in-progress")
         assert cancel in (
             "${{ inputs.pr_number != '' }}",
+            MAIN_PUSH_SUPERSEDE_CANCEL,
             False,
-        ), f"{name}: cancel-in-progress {cancel!r} must cancel in PR mode only or never"
+        ), f"{name}: cancel-in-progress {cancel!r} must cancel in PR mode, on a main push, or never"
+
+
+def test_main_push_supersede_form_is_pr_mode_or_main_push_only() -> None:
+    """#22981: the one accepted extension cancels a dispatched PR run or a superseded main-push run, nothing else."""
+    assert MAIN_PUSH_SUPERSEDE_CANCEL.startswith("${{ inputs.pr_number != '' || ")
+    assert MAIN_PUSH_SUPERSEDE_CANCEL.endswith("github.event_name == 'push' && github.ref == 'refs/heads/main') }}")
 
 
 def test_ci_is_dispatched_and_the_other_events_keep_their_groups() -> None:
