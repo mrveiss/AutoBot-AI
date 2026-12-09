@@ -1,0 +1,140 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Precision of the CI supersession selector's group key (#18036, #13439).
+
+The selector decides which queued runs are "superseded predecessors", and that
+verdict turns the runner-health probe red. Each case below pins one true or
+false positive so a future key change cannot reintroduce either.
+"""
+
+import importlib.util
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from repo_tests._paths import repo_root
+
+_SCRIPT = repo_root() / "pipeline-scripts" / "ci_run_supersession.py"
+NOW = datetime(2026, 8, 2, 12, 0, 0, tzinfo=timezone.utc)
+REPO = "mrveiss/AutoBot-AI"
+WITH_GROUP = ".github/workflows/ci.yml"
+NO_GROUP = ".github/workflows/_gate-codeql.yml"
+
+
+@pytest.fixture(scope="module")
+def sup():
+    spec = importlib.util.spec_from_file_location("ci_run_supersession", _SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _run(number, minutes_ago, pr=None, **overrides):
+    run = {
+        "id": 1000 + number,
+        "run_number": number,
+        "workflow_id": 77,
+        "head_branch": "feature",
+        "event": "pull_request",
+        "status": "queued",
+        "path": WITH_GROUP,
+        "created_at": (NOW - timedelta(minutes=minutes_ago)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "head_repository": {"full_name": REPO},
+        "pull_requests": [{"number": pr}] if pr is not None else [],
+    }
+    run.update(overrides)
+    return run
+
+
+def _select(sup, runs, paths=None):
+    return sup.superseded_stuck_runs(runs, NOW, REPO, 5, 100, paths)
+
+
+def test_two_pull_requests_on_one_head_branch_do_not_supersede_each_other(sup):
+    older, newer = _run(1, 60, pr=10), _run(2, 30, pr=11)
+
+    assert sup.concurrency_group_key(older) != sup.concurrency_group_key(newer)
+    assert _select(sup, [older, newer]) == []
+
+
+def test_the_same_pull_request_re_pushed_is_one_group(sup):
+    older, newer = _run(1, 60, pr=10), _run(2, 30, pr=10)
+
+    assert sup.concurrency_group_key(older) == sup.concurrency_group_key(newer)
+    assert [r["run_number"] for r in _select(sup, [older, newer])] == [1]
+
+
+def test_a_pull_request_run_is_keyed_on_its_merge_ref(sup):
+    assert sup.concurrency_group_key(_run(1, 5, pr=42))[1] == "refs/pull/42/merge"
+
+
+def test_a_pull_request_run_without_a_number_falls_back_to_the_branch(sup):
+    assert sup.concurrency_group_key(_run(1, 5))[1] == "feature"
+
+
+def test_push_runs_still_group_by_branch(sup):
+    older = _run(1, 60, event="push", head_branch="main")
+    newer = _run(2, 30, event="push", head_branch="main")
+
+    assert [r["run_number"] for r in _select(sup, [older, newer])] == [1]
+
+
+def test_a_push_run_and_a_pull_request_run_on_one_branch_stay_apart(sup):
+    push = _run(1, 60, event="push")
+    pull = _run(2, 30, pr=10)
+
+    assert _select(sup, [push, pull]) == []
+
+
+def test_runs_of_a_workflow_without_concurrency_are_excluded(sup):
+    older, newer = _run(1, 60, pr=10, path=NO_GROUP), _run(2, 30, pr=10, path=NO_GROUP)
+
+    assert _select(sup, [older, newer], {WITH_GROUP}) == []
+
+
+def test_runs_of_a_workflow_with_concurrency_are_still_selected(sup):
+    older, newer = _run(1, 60, pr=10), _run(2, 30, pr=10)
+
+    assert [r["run_number"] for r in _select(sup, [older, newer], {WITH_GROUP})] == [1]
+
+
+def test_an_unknown_workflow_set_does_not_filter(sup):
+    """None means the directory was unreadable: absence cannot be shown."""
+    older, newer = _run(1, 60, pr=10, path=NO_GROUP), _run(2, 30, pr=10, path=NO_GROUP)
+
+    assert len(_select(sup, [older, newer], None)) == 1
+
+
+def test_only_a_top_level_concurrency_key_counts(sup):
+    assert sup.declares_workflow_concurrency("name: x\nconcurrency:\n  group: g\njobs: {}\n")
+    assert not sup.declares_workflow_concurrency("name: x\njobs:\n  a:\n    concurrency: g\n")
+    assert not sup.declares_workflow_concurrency("# concurrency: g\nname: x\n")
+
+
+def test_the_workflow_directory_is_classified_by_declared_concurrency(sup, tmp_path):
+    (tmp_path / "with.yml").write_text("concurrency:\n  group: g\n", encoding="utf-8")
+    (tmp_path / "without.yml").write_text("name: x\n", encoding="utf-8")
+
+    assert sup.concurrency_workflow_paths(str(tmp_path)) == {(tmp_path / "with.yml").as_posix()}
+    assert sup.concurrency_workflow_paths(str(tmp_path / "missing")) is None
+
+
+def test_the_shared_loader_filters_by_predicate_and_suffix(sup, tmp_path):
+    (tmp_path / "a.yml").write_text("hit\n", encoding="utf-8")
+    (tmp_path / "b.yaml").write_text("miss\n", encoding="utf-8")
+    (tmp_path / "c.txt").write_text("hit\n", encoding="utf-8")
+
+    def has_hit(text):
+        return "hit" in text
+
+    assert sup.workflow_paths_matching(str(tmp_path / "missing"), has_hit) is None
+    assert sup.workflow_paths_matching(str(tmp_path), has_hit) == {(tmp_path / "a.yml").as_posix()}
+
+
+def test_the_reported_count_is_the_count_found_not_the_print_cap(sup):
+    found = [_run(n, 100 - n, pr=10) for n in range(1, 6)]
+    lines = sup.superseded_report_lines(found, 9, REPO, NOW, 5, lambda r: "u", reported_cap=2)
+
+    assert "5 stuck predecessor(s)" in lines[0]
+    assert any("and 3 more" in line for line in lines)
