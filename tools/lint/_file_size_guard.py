@@ -41,7 +41,8 @@ import subprocess  # nosec B404  # fixed argv, no shell, no caller input
 from collections.abc import MutableMapping
 from typing import Any
 
-from autobot_shared.paths import scrubbed_git_env
+from autobot_shared.paths import project_root, scrubbed_git_env
+from tools.lint._scan_helpers import configure_logging
 
 
 def normalise(path: str) -> str:
@@ -191,6 +192,45 @@ class FileSizeGuard:
 
     def _get(self, name: str) -> Any:
         return self._ns[name]
+
+    def export(self) -> None:
+        """Bind the shared names into the owning script's namespace (the historical module surface).
+
+        The ratchet tests and ``--audit-ceilings`` callers read ``verdict``, ``count_lines``,
+        ``repo_root`` and the rest as attributes of each script, and substitute them there;
+        this is the one place that surface is declared, rather than a block pasted per script.
+        """
+        self._ns.update(
+            configure_logging=configure_logging,
+            repo_root=project_root,
+            count_lines=count_lines,
+            normalise=normalise,
+            unmeasured=unmeasured,
+            _grandfathered_verdict=self.grandfathered_verdict,
+            verdict=self.verdict,
+            _vanished_entry_problem=self.vanished_entry_problem,
+            _report_unmeasured=self.report_unmeasured,
+            _scan_tracked_files=self.scan_tracked_files,
+            audit_ceilings=self.audit_ceilings,
+            _reach_breach_problem=self.reach_breach_problem,
+            run_audit=self.run_audit,
+            check_paths=self.check_paths,
+        )
+
+    def run(self, argv: list[str] | None, description: str, audit_help: str) -> int:
+        """Entry point of the argparse gates: configure logging, then ``cli``."""
+        self._get("configure_logging")(self._get("logger"))
+        return self.cli(argv, description, audit_help)
+
+    def run_plain(self, argv: list[str]) -> int:
+        """Entry point of the flag-scan gate: either flag anywhere in *argv*, else rule on each path as given."""
+        self._get("configure_logging")(self._get("logger"))
+        if "--repin-ceilings" in argv:
+            return self.repin_ceilings()
+        if "--audit-ceilings" in argv:
+            return self._get("run_audit")()
+        findings = [self.rule_on(normalise(arg), pathlib.Path(arg)) for arg in argv]
+        return self.emit([message for message in findings if message is not None])
 
     def grandfathered_verdict(self, rel: str, line_count: int, ceiling: int) -> str | None:
         """Violation message for a KNOWN_LARGE file, or None when it is at or under its ceiling."""
