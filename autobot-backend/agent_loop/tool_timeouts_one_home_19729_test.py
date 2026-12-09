@@ -280,11 +280,40 @@ async def test_a_human_wait_starting_after_its_iteration_scope_closed_completes_
     assert await child == "answered"
 
 
-def test_the_approval_gate_and_ask_human_both_pause_the_iteration_budget() -> None:
+def test_only_the_human_wait_pauses_the_iteration_budget_not_the_whole_gate() -> None:
+    """The pause sits on the answer / approval-response wait; delivery and cleanup stay inside the budget (#17469)."""
+    import inspect
+
     from agent_loop.loop import AgentLoop
 
-    assert hasattr(AgentLoop._request_approval, "__wrapped__")
-    assert hasattr(AgentLoop.ask_human, "__wrapped__")
+    assert not hasattr(AgentLoop._request_approval, "__wrapped__")
+    assert not hasattr(AgentLoop.ask_human, "__wrapped__")
+    assert "await_human(" in inspect.getsource(AgentLoop._request_approval)
+    assert "await_human(" in inspect.getsource(AgentLoop._wait_for_answer)
+
+
+@pytest.mark.asyncio
+async def test_await_human_excludes_only_the_wait_and_slow_delivery_still_times_out() -> None:
+    import asyncio
+
+    from agent_loop import timeouts
+
+    async def answered_slowly() -> str:
+        await asyncio.sleep(0.25)
+        return "yes"
+
+    async def waits_only() -> str:
+        return await timeouts.await_human(answered_slowly())
+
+    async def slow_delivery_then_wait() -> str:
+        await asyncio.sleep(0.25)  # publishing the question took longer than the iteration budget
+        return await timeouts.await_human(answered_slowly())
+
+    cfg = _tiny_config(iteration_timeout_ms=100)
+    assert await timeouts.bounded_iteration(waits_only(), cfg) == "yes"
+    with pytest.raises(timeouts.AgentLoopTimeout) as exc:
+        await timeouts.bounded_iteration(slow_delivery_then_wait(), cfg)
+    assert exc.value.budget == "iteration"
 
 
 @pytest.mark.asyncio

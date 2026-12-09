@@ -29,7 +29,7 @@ from agent_loop.belief_state import BeliefStateUpdater
 from agent_loop.pre_action_verifier import PreActionVerifier, VerifierResult, VerifierVerdict
 from agent_loop.slack_hook import get_slack_hook
 from agent_loop.think_tool import ThinkTool
-from agent_loop.timeouts import bounded_iteration, bounded_task, dispatch_tool_result, pauses_iteration_budget
+from agent_loop.timeouts import await_human, bounded_iteration, bounded_task, dispatch_tool_result
 from agent_loop.tool_output_spill import bind_task as _bind_spill_task
 from agent_loop.tool_output_spill import spill_results_async as _spill_results_async
 from agent_loop.types import (
@@ -389,6 +389,17 @@ class AgentLoop:
 
         return result
 
+    async def _plan_run_finalize(
+        self, task_description: str | None = None, initial_context: dict | None = None
+    ) -> dict:
+        """Plan (a new run only), run the main loop and finalise: what ``total_task_timeout_ms`` bounds (#17469).
+
+        Failure reporting and terminal cleanup stay outside that scope, in ``_run_teardown``.
+        """
+        if task_description is not None:
+            await self._create_task_plan(task_description, initial_context)
+        return await self._finalize_task(await self._execute_main_loop())
+
     async def run_task(
         self,
         task_description: str,
@@ -424,13 +435,8 @@ class AgentLoop:
 
         async with self._run_teardown(task_id, task_description, _task_start):
             try:
-                # Issue #620: Use helper for plan creation
-                await self._create_task_plan(task_description, initial_context)
-
-                results = await bounded_task(self._execute_main_loop(), self.config)
-
-                # Issue #620: Use helper for task finalization
-                result = await self._finalize_task(results)
+                # Planning, the loop and finalisation share ONE total-task scope (#17469)
+                result = await bounded_task(self._plan_run_finalize(task_description, initial_context), self.config)
 
                 # Issue #4308: notify Slack on successful task completion
                 duration = time.monotonic() - _task_start
@@ -504,7 +510,7 @@ class AgentLoop:
         )
 
         async with self._run_teardown(task_id, self._current_context.description, time.monotonic()):
-            return await self._finalize_task(await bounded_task(self._execute_main_loop(), self.config))
+            return await bounded_task(self._plan_run_finalize(), self.config)
 
     async def cancel(self) -> None:
         """Cancel the current task."""
@@ -1068,7 +1074,6 @@ class AgentLoop:
         # Placeholder - actual implementation would wait for user MESSAGE event
         return ""
 
-    @pauses_iteration_budget
     async def ask_human(
         self,
         question: str,
@@ -1192,7 +1197,7 @@ class AgentLoop:
             return next(iter(done)).result()
 
         try:
-            answer = await asyncio.wait_for(_drain(), timeout=timeout)
+            answer = await await_human(asyncio.wait_for(_drain(), timeout=timeout))
         except asyncio.TimeoutError:
             if policy == "default":
                 answer = default_answer or ""
@@ -1205,7 +1210,7 @@ class AgentLoop:
                 re_ask_task_id = self._current_context.task_id if self._current_context else None
                 await self._emit_human_question(hq, re_ask_task_id, timeout)
                 try:
-                    answer = await asyncio.wait_for(_drain(), timeout=timeout)
+                    answer = await await_human(asyncio.wait_for(_drain(), timeout=timeout))
                 except asyncio.TimeoutError:
                     raise
             else:  # "abandon"
@@ -1744,7 +1749,6 @@ Duration: {self._current_context.get_duration_ms():.0f}ms{belief_summary}
             result.evidence_label(),
         )
 
-    @pauses_iteration_budget
     async def _request_approval(
         self,
         tool: dict[str, Any],
@@ -1829,10 +1833,7 @@ Duration: {self._current_context.get_duration_ms():.0f}ms{belief_summary}
             return False  # iterator exhausted without a match
 
         try:
-            return await asyncio.wait_for(
-                _await_response(),
-                timeout=self.config.approval_timeout_seconds,
-            )
+            return await await_human(asyncio.wait_for(_await_response(), timeout=self.config.approval_timeout_seconds))
         except asyncio.TimeoutError:
             logger.warning(
                 "AgentLoop: approval timed out for tool '%s' (approval_id=%s)",

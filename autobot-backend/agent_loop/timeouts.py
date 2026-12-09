@@ -21,7 +21,7 @@ The defaults are env-backed in ``autobot_shared/tool_timeouts.py``.
 What each budget bounds, and what an overrun does:
 
 * ``iteration_timeout_ms`` bounds the *active* time of one iteration. Human waits (the approval gate
-  and ``ask_human``) are excluded: ``pauses_iteration_budget`` stops the clock while a person
+  and ``ask_human``) are excluded: ``await_human`` stops the clock while a person
   decides and restarts it with the remaining time, so a slow human never fails the task. An overrun
   raises ``AgentLoopTimeout`` *inside* ``_run_iteration``, so it takes the same path as any other
   iteration error (``_handle_iteration_error``, ``context.add_error``, ``IterationResult.error``).
@@ -30,8 +30,10 @@ What each budget bounds, and what an overrun does:
   total budget ends the task.
 * ``tool_timeout_ms`` bounds one sequential tool call; an overrun becomes that tool's error result
   (``tool_timeout_message``, the same wording the parallel executor uses) and the loop continues.
-* ``total_task_timeout_ms`` bounds the wall clock of the whole task, human waits included. It is the
-  fatal budget: ``run_task`` and ``resume_run`` mark the run FAILED and re-raise.
+* ``total_task_timeout_ms`` bounds the wall clock of the whole task, human waits included: planning, the
+  iteration loop and finalisation (``AgentLoop._plan_run_finalize``), for a new and for a resumed run. It is the
+  fatal budget: ``run_task`` and ``resume_run`` mark the run FAILED and re-raise; failure reporting and terminal
+  cleanup run outside the scope.
 """
 
 import asyncio
@@ -110,6 +112,16 @@ def pauses_iteration_budget(fn: Callable[..., Awaitable[T]]) -> Callable[..., Aw
             scope.resume(counted)
 
     return wrapper
+
+
+@pauses_iteration_budget
+async def await_human(aw: Awaitable[T]) -> T:
+    """Await *aw* (a person's answer or approval) with the iteration clock stopped.
+
+    Only the wait itself is excluded: publishing the question, checkpointing it, the Slack notice and the
+    cleanup after the answer run inside the active iteration budget.
+    """
+    return await aw
 
 
 async def _bounded(aw: Awaitable[T], budget: str, limit_ms: int, detail: str = "", pausable: bool = False) -> T:
