@@ -58,6 +58,12 @@ on:
 permissions:
   contents: read
 
+env:
+  # #22975: MB held back from the CodeQL budget for the runner agent, the extractors and the OS. The
+  # self-hosted runner services are capped by a cgroup MemoryMax and share one host; CodeQL sizes --ram from
+  # total host memory, so it overshot the cap and was OOM-killed (exit 137, run 48428267793).
+  CI_MEMORY_RESERVE_MB: "1536"
+
 jobs:
   analyze:
     name: Analyze (${{ matrix.language }})
@@ -79,14 +85,23 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
+      - name: Size CodeQL to the runner's memory limit
+        id: budget
+        if: ${{ runner.environment == 'self-hosted' }}
+        run: bash scripts/ci/cgroup_memory_budget.sh
+
       - name: Initialize CodeQL
         uses: github/codeql-action/init@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea  # v4.39.4
         with:
           languages: ${{ matrix.language }}
           config-file: ./.github/codeql/codeql-config.yml
+          ram: ${{ steps.budget.outputs.ram }}
+          threads: ${{ steps.budget.outputs.threads }}
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea  # v4.39.4
         with:
           category: "/language:${{ matrix.language }}"
           upload: ${{ inputs.upload || 'always' }}
+          ram: ${{ steps.budget.outputs.ram }}
+          threads: ${{ steps.budget.outputs.threads }}
