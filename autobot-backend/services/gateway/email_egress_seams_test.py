@@ -185,11 +185,22 @@ def _is_governed_def(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     return any(_is_governor_call(c) for c in awaited)
 
 
-def _smtp_call(value: ast.AST | None) -> bool:
-    """Whether *value* constructs an ``smtplib`` / ``aiosmtplib`` client."""
-    return isinstance(value, ast.Call) and any(
-        isinstance(n, ast.Name) and n.id in _SMTP_MODULES for n in ast.walk(value.func)
-    )
+def _smtp_names(tree: ast.Module) -> set[str]:
+    """Local names that denote an SMTP module or its client class: ``smtplib``, ``import smtplib as s``, ``from smtplib import SMTP``."""
+    names = set(_SMTP_MODULES)
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import):
+            names |= {a.asname for a in n.names if a.asname and a.name.split(".")[0] in _SMTP_MODULES}
+        elif isinstance(n, ast.ImportFrom) and not n.level and (n.module or "").split(".")[0] in _SMTP_MODULES:
+            names |= {a.asname or a.name for a in n.names}
+    return names
+
+
+def _smtp_call(value: ast.AST | None, names: set[str] | frozenset[str] = frozenset(_SMTP_MODULES)) -> bool:
+    """Whether *value* constructs an ``smtplib`` / ``aiosmtplib`` client (through any of the module's aliases *names*)."""
+    if isinstance(value, ast.Starred):
+        value = value.value
+    return isinstance(value, ast.Call) and any(isinstance(n, ast.Name) and n.id in names for n in ast.walk(value.func))
 
 
 def _bind_key(target: ast.AST) -> str | None:
@@ -197,29 +208,72 @@ def _bind_key(target: ast.AST) -> str | None:
     return target.id if isinstance(target, ast.Name) else getattr(target, "attr", None)
 
 
-def _bound_clients(n: ast.AST) -> list[ast.AST]:
+def _pair_elts(ts: list[ast.expr], vs: list[ast.expr]) -> tuple[list, list, list]:
+    """Pair unpacking targets with values from the start up to a star and from the end after it.
+
+    Returns the determinable (target, value) pairs and the targets / values left unpaired.
+    """
+    star = lambda x: isinstance(x, ast.Starred)  # noqa: E731
+    n, has_star = min(len(ts), len(vs)), any(star(x) for x in (*ts, *vs))
+    head = 0
+    while head < n and not (star(ts[head]) or star(vs[head])):
+        head += 1
+    tail = 0
+    while has_star and tail < n - head and not (star(ts[-1 - tail]) or star(vs[-1 - tail])):
+        tail += 1
+    pairs = list(zip(ts[:head], vs[:head])) + list(zip(ts[len(ts) - tail :], vs[len(vs) - tail :]))
+    return pairs, ts[head : len(ts) - tail], vs[head : len(vs) - tail]
+
+
+def _leaf_targets(t: ast.AST):
+    """Name / attribute targets of *t*, descending into nested tuples and skipping starred ones."""
+    if isinstance(t, ast.Tuple | ast.List):
+        for e in t.elts:
+            yield from _leaf_targets(e)
+    elif not isinstance(t, ast.Starred):
+        yield t
+
+
+def _unpacked_clients(t: ast.Tuple | ast.List, value: ast.AST, names: set[str]) -> list[ast.AST]:
+    """Targets of the tuple *t* bound to an SMTP client by *value*; nested tuples recurse, unpairable ones bind conservatively."""
+    if not isinstance(value, ast.Tuple | ast.List):
+        return []
+    pairs, rest_t, rest_v = _pair_elts(t.elts, value.elts)
+    out: list[ast.AST] = []
+    for tgt, val in pairs:
+        if isinstance(tgt, ast.Tuple | ast.List):
+            out += _unpacked_clients(tgt, val, names)
+        elif _smtp_call(val, names):
+            out.append(tgt)
+    if any(_smtp_call(v, names) for v in rest_v):
+        out += [x for r in rest_t for x in _leaf_targets(r)]
+    return out
+
+
+def _bound_clients(n: ast.AST, names: set[str] | frozenset[str] = frozenset(_SMTP_MODULES)) -> list[ast.AST]:
     """Targets of *n* bound to an SMTP client: Assign / AnnAssign / walrus / ``with as`` / tuple unpacking."""
     if isinstance(n, ast.Assign):
-        out = [t for t in n.targets if _smtp_call(n.value)]
-        for t in n.targets:
-            if isinstance(t, ast.Tuple | ast.List) and isinstance(n.value, ast.Tuple | ast.List):
-                out += [x for x, v in zip(t.elts, n.value.elts) if _smtp_call(v)]
-        return out
+        if _smtp_call(n.value, names):
+            return list(n.targets)
+        return [
+            x for t in n.targets if isinstance(t, ast.Tuple | ast.List) for x in _unpacked_clients(t, n.value, names)
+        ]
     if isinstance(n, ast.AnnAssign | ast.NamedExpr):
-        return [n.target] if _smtp_call(n.value) else []
-    if isinstance(n, ast.withitem) and _smtp_call(n.context_expr) and n.optional_vars is not None:
+        return [n.target] if _smtp_call(n.value, names) else []
+    if isinstance(n, ast.withitem) and _smtp_call(n.context_expr, names) and n.optional_vars is not None:
         return [n.optional_vars]
     return []
 
 
 def _smtp_clients(tree: ast.Module) -> set[str]:
     """Names (``x`` or ``self.x``) bound anywhere in the module to an ``smtplib`` / ``aiosmtplib`` client."""
-    return {k for n in ast.walk(tree) for t in _bound_clients(n) if (k := _bind_key(t))}
+    names = _smtp_names(tree)
+    return {k for n in ast.walk(tree) for t in _bound_clients(n, names) if (k := _bind_key(t))}
 
 
-def _uses_smtp(node: ast.AST) -> bool:
-    """Whether *node* references an SMTP client module (``send_message`` alone is too common a name)."""
-    return any(isinstance(n, ast.Name) and n.id in _SMTP_MODULES for n in ast.walk(node))
+def _uses_smtp(node: ast.AST, names: set[str] | frozenset[str] = frozenset(_SMTP_MODULES)) -> bool:
+    """Whether *node* references an SMTP client module or alias (``send_message`` alone is too common a name)."""
+    return any(isinstance(n, ast.Name) and n.id in names for n in ast.walk(node))
 
 
 def _fstring_text(node: ast.JoinedStr, consts: dict[str, str]) -> str:
@@ -285,10 +339,15 @@ def _is_send_node(sub: ast.AST, posts: bool, consts: dict[str, str]) -> bool:
     return isinstance(sub, ast.Name) and sub.id in consts and _is_send_url(consts[sub.id], posts)
 
 
-def _send_lines(node: ast.AST, consts: dict[str, str] | None = None, clients: set[str] | None = None) -> list[int]:
+def _send_lines(
+    node: ast.AST,
+    consts: dict[str, str] | None = None,
+    clients: set[str] | None = None,
+    smtp_names: set[str] | frozenset[str] = frozenset(_SMTP_MODULES),
+) -> list[int]:
     """Line numbers where *node* reaches an email-send endpoint (*clients*: module-level SMTP client names)."""
     consts, clients = consts or {}, clients or set()
-    smtp_module, posts = _uses_smtp(node), _posts(node)
+    smtp_module, posts = _uses_smtp(node, smtp_names), _posts(node)
     return [
         sub.lineno
         for sub in ast.walk(node)
@@ -329,12 +388,13 @@ def ungoverned_email_sends(source: str, governed: dict[str, set[str]] | None = N
     """
     tree = ast.parse(source)
     consts, owner, clients = _module_str_constants(tree), _class_methods(tree), _smtp_clients(tree)
+    smtp_names = _smtp_names(tree)
     local = {f.name for f, c in owner.items() if c is None and _is_governed_def(f)}
     names = local | _imported_governed(tree, package, governed or {})
     offenders = []
     for func, cls in owner.items():
         methods = {m.name for m in cls.body if m in owner and _is_governed_def(m)} if cls else set()
-        sends, gates = _send_lines(func, consts, clients), _gate_lines(func, names, methods)
+        sends, gates = _send_lines(func, consts, clients, smtp_names), _gate_lines(func, names, methods)
         if sends and not (gates and min(gates) < min(sends)):
             offenders.append(f"{func.name}:{min(sends)}")
     return offenders
@@ -391,11 +451,56 @@ class TestEmailSendGuard:
         gen = "async def f(c):\n    (await egress_governor.gate() for _ in ())\n    await c.post('/me/sendMail')\n"
         assert ungoverned_email_sends(lst) == ["f:3"] and ungoverned_email_sends(gen) == ["f:3"]
 
-    def test_walrus_and_tuple_unpacked_smtp_clients_are_flagged(self):
-        walrus = "import smtplib\ndef f(m):\n    (srv := smtplib.SMTP('h'))\n    srv.send_message(m)\n"
-        tup = "import smtplib\ndef f(m):\n    a, srv = 1, smtplib.SMTP('h')\n    srv.send_message(m)\n"
-        other = "import smtplib\nsrv, a = smtplib.SMTP('h'), 1\ndef f(m):\n    a.send_message(m)\n"
-        assert ungoverned_email_sends(walrus) == ["f:4"] and ungoverned_email_sends(tup) == ["f:4"]
+    @pytest.mark.parametrize(
+        "bind",
+        [
+            "(srv := smtplib.SMTP('h'))",
+            "a, srv = 1, smtplib.SMTP('h')",
+            "srv, a = smtplib.SMTP('h'), 1",
+            "*a, srv = 1, 2, smtplib.SMTP('h')",
+            "a, srv = *xs, smtplib.SMTP('h')",
+            "a, *b = smtplib.SMTP('h'), 1, 2",
+            "(a, b), srv = (1, 2), smtplib.SMTP('h')",
+            "(a, srv), b = (1, smtplib.SMTP('h')), 2",
+            "a, srv = *xs, smtplib.SMTP('h'), *ys",
+        ],
+    )
+    def test_a_module_level_walrus_or_unpacked_smtp_client_is_flagged(self, bind):
+        name = "a" if bind.startswith("a, *b") else "srv"
+        src = f"import smtplib\n{bind}\ndef f(m):\n    {name}.send_message(m)\n"
+        assert ungoverned_email_sends(src) == ["f:4"]
+
+    @pytest.mark.parametrize(
+        "bind",
+        [
+            "srv, a = smtplib.SMTP('h'), 1",
+            "a, srv = *xs, smtplib.SMTP('h')",
+            "*a, srv = 1, 2, smtplib.SMTP('h')",
+            "(srv, b), a = (smtplib.SMTP('h'), 2), 1",
+        ],
+    )
+    def test_an_unpacked_name_not_paired_with_the_client_is_not_flagged(self, bind):
+        src = f"import smtplib\n{bind}\ndef f(m):\n    a.send_message(m)\n"
+        assert ungoverned_email_sends(src) == []
+
+    def test_an_unpairable_unpacking_binds_every_name_conservatively(self):
+        src = "import smtplib\na, srv = *xs, *ys, smtplib.SMTP('h'), 1\ndef f(m):\n    srv.send_message(m)\n"
+        assert ungoverned_email_sends(src) == ["f:4"]
+
+    @pytest.mark.parametrize(
+        "head, ctor",
+        [
+            ("from smtplib import SMTP", "SMTP"),
+            ("from smtplib import SMTP_SSL as Client", "Client"),
+            ("import smtplib as s", "s.SMTP"),
+            ("import aiosmtplib as aio", "aio.SMTP"),
+        ],
+    )
+    def test_an_aliased_smtp_client_send_is_flagged(self, head, ctor):
+        inline = f"{head}\ndef f(m):\n    c = {ctor}('h')\n    c.send_message(m)\n"
+        module = f"{head}\nsrv = {ctor}('h')\ndef f(m):\n    srv.send_message(m)\n"
+        other = f"{head}\nsrv = {ctor}('h')\ndef f(chat, m):\n    chat.send_message(m)\n"
+        assert ungoverned_email_sends(inline) == ["f:4"] and ungoverned_email_sends(module) == ["f:4"]
         assert ungoverned_email_sends(other) == []
 
     def test_a_governor_call_after_the_send_does_not_count(self):
