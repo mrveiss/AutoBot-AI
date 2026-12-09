@@ -42,9 +42,13 @@ def embedding_payload(embedding, modality: str, device_preference, processing_ti
     }
 
 
-def stats_payload(processor_stats: dict, gpu: tuple, search_engine_status: dict, flags: tuple) -> dict:
-    """The ``/stats`` body; ``gpu`` is (available, stats), ``flags`` is (vision, audio) availability (#675)."""
-    model_availability = processor_stats.get("model_availability", {})
+def stats_payload(
+    processor_stats: dict, gpu: tuple, search_engine_status: dict, flags: tuple, model_availability: dict
+) -> dict:
+    """The ``/stats`` body; ``gpu`` is (available, stats), ``flags`` is (vision, audio) availability (#675).
+
+    ``model_availability`` is the handler's own value, computed once for the flags too.
+    """
     return {
         "success": True,
         "timestamp": time.time(),

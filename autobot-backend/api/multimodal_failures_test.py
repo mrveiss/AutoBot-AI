@@ -176,3 +176,28 @@ def test_deliberate_400s_are_kept(client):
 
     assert [r.status_code for r in (wrong_type, empty_image, not_audio, empty_audio, no_input)] == [400] * 5
     assert _LEAK not in "".join(r.text for r in (wrong_type, empty_image, not_audio, empty_audio, no_input))
+
+
+def test_process_audio_builds_its_input_through_the_builder(client):
+    seen = []
+    sentinel = object()
+    result = MagicMock(success=True, result_id="r-1", confidence=0.9, result_data={}, metadata={})
+    result.modality_type.value = "audio"
+    fake = MagicMock()
+    fake.process = AsyncMock(return_value=result)
+
+    def _stub(*args):
+        seen.append(args)
+        return sentinel
+
+    with patch.object(route, "processor", fake), patch.object(route, "_build_audio_modal_input", _stub):
+        response = client.post(_BASE + "/process/audio", files=_AUDIO, data={"intent": "voice_command"})
+
+    assert response.status_code == 200
+    assert len(seen) == 1
+    ((audio_data, upload, intent, user_id),) = seen
+    assert audio_data == b"wav-bytes"
+    assert (upload.filename, upload.content_type) == ("clip.wav", "audio/wav")
+    assert intent == "voice_command"
+    assert user_id == "u1"
+    fake.process.assert_awaited_once_with(sentinel)

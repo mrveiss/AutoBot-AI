@@ -345,6 +345,7 @@ async def get_multimodal_stats(
         _get_gpu_stats(),
         await _search_engine_status(),
         _extract_model_availability_flags(model_availability),
+        model_availability,
     )
 
 
@@ -376,9 +377,8 @@ def _get_gpu_stats() -> tuple:
 
 def _extract_model_availability_flags(model_availability: dict) -> tuple:
     """Helper for get_multimodal_stats. Ref: #1088."""
-    vision_available = model_availability.get("vision", {}).get("clip_available", False) or model_availability.get(
-        "vision", {}
-    ).get("blip_available", False)
+    vision = model_availability.get("vision", {})
+    vision_available = vision.get("clip_available", False) or vision.get("blip_available", False)
     voice_available = model_availability.get("voice", {}).get("whisper_available", False)
     return vision_available, voice_available
 
