@@ -27,7 +27,7 @@ import pytest
 from fastapi.routing import APIRoute
 
 from api import analytics as analytics_api
-from api._analytics_behaviour_doubles import install
+from api._analytics_behaviour_doubles import install_analytics_doubles
 from api._behaviour_helpers import LEAK, assert_error_envelope, behaviour_client, build_app
 from autobot_shared.redis_client import RedisDatabase
 from autobot_shared.status_enums import Severity
@@ -60,7 +60,7 @@ class _Peer:
 @pytest.fixture
 def ana(monkeypatch) -> SimpleNamespace:
     """The doubles, patched in at the names ``api/analytics.py`` uses."""
-    return install(monkeypatch)
+    return install_analytics_doubles(monkeypatch)
 
 
 @pytest.fixture
