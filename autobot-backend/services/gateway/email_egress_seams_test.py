@@ -105,6 +105,22 @@ class TestGmailSeam:
         assert evaluate.await_args.kwargs["channel_id"] == mask_email("a@example.com") == "a***@example.com"
 
     @pytest.mark.asyncio
+    async def test_a_denied_send_does_no_credential_load_or_mime_build(self, gmail_service_module):
+        svc = gmail_service_module.GmailService.__new__(gmail_service_module.GmailService)
+        cls = gmail_service_module.GmailService
+        target = "operator_dashboard.gmail_service.egress_governor.evaluate"
+        with (
+            patch.object(cls, "_get_service") as get_service,
+            patch.object(cls, "_build_payload") as build_payload,
+            patch(target, new=AsyncMock(side_effect=_deny)),
+        ):
+            result = await svc.send_message("a@example.com", "s", "b")
+
+        get_service.assert_not_called()
+        build_payload.assert_not_called()
+        assert result["error"] == "egress_denied"
+
+    @pytest.mark.asyncio
     async def test_an_allowed_send_is_unchanged(self, gmail_service_module):
         svc = self._service(gmail_service_module)
         with patch(
