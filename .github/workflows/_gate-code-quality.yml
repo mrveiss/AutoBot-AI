@@ -926,9 +926,13 @@ jobs:
       uses: actions/checkout@v7
       with:
         sparse-checkout: |
+          .github/actions/setup-gh
           pipeline-scripts
+          scripts/ci
           scripts/lib
         persist-credentials: false
+
+    - uses: ./.github/actions/setup-gh   # #22975: no gh on the self-hosted runners
 
     - name: The open CodeQL alert backlog may not grow (#15333, #17300)
       env:

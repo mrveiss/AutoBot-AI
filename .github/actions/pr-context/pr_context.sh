@@ -18,7 +18,7 @@ emit() { printf '%s=%s\n' "$1" "$2" >> "${GITHUB_OUTPUT}"; }
 fail() { echo "::error::pr-context: $*" >&2; exit 1; }
 # The base pin is the merge base: an ancestor of the head AND of the base branch. An older base only widens
 # the diff; a base that hides changes is refused.
-status() { retry_gh api "repos/${REPO}/compare/$1...$2" --jq '.status' 2>/dev/null || echo unreadable; }
+status() { retry_gh api "repos/${REPO}/compare/$1...$2" --jq '.status' || echo unreadable; }
 PR_FACTS="number head-sha base-sha base-ref head-ref head-repo same-repo author author-type draft labels admitted commits title body-file pull-file"
 
 # A stack run (#22843): the PR coordinator merges up to four individually-green pull requests onto `stack/<ts>`
@@ -35,7 +35,7 @@ stack_run() {
   [ "${BASE_SHA}" != "${HEAD_SHA}" ] || fail "base_sha equals head_sha: the diff would be empty and every gate would pass 'not affected'"
   [ "${RUN_SHA}" = "${HEAD_SHA}" ] || fail "stack run commit ${RUN_SHA} is not the pinned head_sha ${HEAD_SHA}: the stack branch moved after the dispatch"
   local default_branch
-  default_branch="$(retry_gh api "repos/${REPO}" --jq '.default_branch' 2>/dev/null || echo "")"
+  default_branch="$(retry_gh api "repos/${REPO}" --jq '.default_branch' || echo "")"
   [ -n "${default_branch}" ] || fail "cannot read the default branch of ${REPO}"
   case "$(status "${BASE_SHA}" "${HEAD_SHA}")" in ahead) ;; *) fail "base_sha is not an ancestor of the stack head" ;; esac
   case "$(status "${BASE_SHA}" "${default_branch}")" in ahead|identical) ;; *) fail "base_sha is not on ${default_branch}" ;; esac
@@ -117,7 +117,7 @@ emit labels "$(jq -c '[.labels[].name]' <<<"${pr}")"
 # pass; ci.yml still holds the release promotion's expensive work (see its hold step).
 admitted="$(jq -r '[.labels[].name] | index("land-next") != null' <<<"${pr}")"
 if [ "${admitted}" != "true" ] && [ "${base_ref}" = "release" ]; then
-  default_branch="$(retry_gh api "repos/${REPO}" --jq '.default_branch' 2>/dev/null || echo "")"
+  default_branch="$(retry_gh api "repos/${REPO}" --jq '.default_branch' || echo "")"
   admitted="$(jq -r --arg r "${REPO}" --arg d "${default_branch}" \
     '$d != "" and .head.ref == $d and (.head.repo.full_name // "") == $r' <<<"${pr}")"
 fi

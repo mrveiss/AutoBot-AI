@@ -38,6 +38,8 @@ inputs:
 runs:
   using: composite
   steps:
+    # #22975: the self-hosted runners have no gh; a no-op on hosted
+    - uses: ./.github/actions/setup-gh
     - name: Cancel this run if an upstream was cancelled
       shell: bash
       env:

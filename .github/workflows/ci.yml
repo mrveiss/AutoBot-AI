@@ -525,8 +525,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: "scripts/ci\nscripts/lib"
+          sparse-checkout: ".github/actions/setup-gh\nscripts/ci\nscripts/lib"
           persist-credentials: false
+      - uses: ./.github/actions/setup-gh   # #22975: no gh on the self-hosted runners
       - name: Dispatch the satellites whose paths changed
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1271,7 +1272,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: ".github/actions\nscripts/lib"
+          sparse-checkout: ".github/actions\nscripts/lib\nscripts/ci"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1326,6 +1327,7 @@ jobs:
       NODE_OPTIONS: --max-old-space-size=4096
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-gh   # #22975: no gh on the self-hosted runners
 
       # The pull request's own file list (what the pull request changes, not a two-dot diff of two tips); removed files
       # are dropped.
@@ -1490,7 +1492,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: ".github/actions\nscripts/lib"
+          sparse-checkout: ".github/actions\nscripts/lib\nscripts/ci"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1539,7 +1541,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: ".github/actions\nscripts/lib"
+          sparse-checkout: ".github/actions\nscripts/lib\nscripts/ci"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1590,7 +1592,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: ".github/actions\nscripts/lib"
+          sparse-checkout: ".github/actions\nscripts/lib\nscripts/ci"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1636,7 +1638,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: ".github/actions\nscripts/lib"
+          sparse-checkout: ".github/actions\nscripts/lib\nscripts/ci"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1686,7 +1688,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: ".github/actions\nscripts/lib"
+          sparse-checkout: ".github/actions\nscripts/lib\nscripts/ci"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1734,7 +1736,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: ".github/actions\nscripts/lib"
+          sparse-checkout: ".github/actions\nscripts/lib\nscripts/ci"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1804,7 +1806,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: ".github/actions\nscripts/lib"
+          sparse-checkout: ".github/actions\nscripts/lib\nscripts/ci"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1861,7 +1863,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: ".github/actions\nscripts/lib"
+          sparse-checkout: ".github/actions\nscripts/lib\nscripts/ci"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -2146,7 +2148,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: ".github/actions/verified-tree\nscripts/lib"
+          sparse-checkout: ".github/actions/verified-tree\n.github/actions/setup-gh\nscripts/lib\nscripts/ci"
           persist-credentials: false
       - name: Publish release-eligible on the pushed SHA
         env:
