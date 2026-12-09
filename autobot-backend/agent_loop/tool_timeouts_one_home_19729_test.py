@@ -259,11 +259,14 @@ async def test_a_human_wait_starting_after_its_iteration_scope_closed_completes_
     import asyncio
 
     from agent_loop import timeouts
+    from autobot_shared.eventually import eventually
 
     release = asyncio.Event()
+    wait_started = asyncio.Event()
 
     @timeouts.pauses_iteration_budget
     async def late_wait() -> str:
+        wait_started.set()
         await release.wait()
         return "answered"
 
@@ -275,7 +278,7 @@ async def test_a_human_wait_starting_after_its_iteration_scope_closed_completes_
         return asyncio.ensure_future(orphan())
 
     child = await timeouts.bounded_iteration(iteration(), _tiny_config(iteration_timeout_ms=1000))
-    await asyncio.sleep(0.1)
+    await eventually(wait_started.is_set, watch=child)
     release.set()
     assert await child == "answered"
 
