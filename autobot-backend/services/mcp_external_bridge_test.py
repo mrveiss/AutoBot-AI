@@ -18,7 +18,7 @@ import pytest
 from services.mcp_external_bridge import MCPExternalBridge
 from services.mcp_external_servers import MCPServerConfig
 from testkit.mcp_client_doubles import mcp_client_double
-from tests.helpers.audit_double import AuditDouble
+from tests.helpers._audit_double import AuditDouble
 from type_defs.mcp import MCPToolDefinition
 
 

@@ -25,7 +25,7 @@ from services.envelope_secrets_service import (
 )
 from services.secrets_maintenance import MaintenanceActor, MaintenanceAuditError
 from testkit.fake_async_session import FakeAsyncSession
-from tests.helpers.audit_double import AuditDouble, unwritable_attempt
+from tests.helpers._audit_double import AuditDouble, unwritable_attempt
 
 _V = dup.Verdict
 _VAULT = "system"

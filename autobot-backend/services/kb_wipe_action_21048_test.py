@@ -18,7 +18,7 @@ from services import kb_wipe_action as action
 from services import kb_wipe_chroma as chroma_mod
 from services import kb_wipe_redis as redis_mod
 from services.approval_execution import _ADMIN_ONLY, _DECISION_REVIEWS, _REGISTRY, _SERVER_ONLY, set_verified_decider
-from tests.helpers.audit_double import audit_log_shim
+from tests.helpers._audit_double import audit_log_shim
 
 OVERRIDE_KEY = "autobot:kb:embedding_model"
 

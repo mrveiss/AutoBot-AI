@@ -16,7 +16,7 @@ from api import heartbeat, heartbeat_scope
 from api.schemas_heartbeat import HeartbeatConfigResponse
 from models.heartbeat import HeartbeatStatus
 from services.audit import audit as audit_store
-from tests.helpers.audit_double import AuditDouble
+from tests.helpers._audit_double import AuditDouble
 
 _BASE = "/api/heartbeat/a1"
 _CALLER = {"id": "principal-7", "username": "alice", "role": "admin"}

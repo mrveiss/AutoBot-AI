@@ -21,7 +21,7 @@ from services.approval_execution import (
     ActionRefused,
     set_verified_decider,
 )
-from tests.helpers.audit_double import audit_log_shim
+from tests.helpers._audit_double import audit_log_shim
 
 ADMIN = {"id": str(uuid.uuid4()), "role": "admin"}
 

@@ -14,7 +14,7 @@ import pytest
 from autobot_shared.ai_lines import VERIFIED_USER_KEY
 from services.mcp_dispatch import MCPDispatcher
 from services.mcp_external_bridge import MCPExternalBridge, _ExternalToolEntry
-from tests.helpers.audit_double import AuditDouble, patch_audit_log, unwritable_attempt
+from tests.helpers._audit_double import AuditDouble, patch_audit_log, unwritable_attempt
 
 _TOOL = {"name": "search", "bridge": "external", "endpoint": "", "input_schema": {}}
 

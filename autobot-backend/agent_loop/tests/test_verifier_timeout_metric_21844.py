@@ -16,7 +16,7 @@ from autobot_shared.monitoring.metrics.quality_gates import QualityGateMetricsRe
 from autobot_shared.pre_action_verifier_guard import VerifierResult, VerifierVerdict
 from autobot_shared.verifier_degradation import VerifierDegradation
 from services.verifier_audit import audit_verifier_degraded
-from tests.helpers.audit_double import patch_audit_log
+from tests.helpers._audit_double import patch_audit_log
 
 
 def _result(tool: str, degradation: VerifierDegradation) -> VerifierResult:

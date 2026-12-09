@@ -16,7 +16,7 @@ import pytest
 from services import approval_execution
 from services import install_cleanup_actions as acts
 from testkit.fake_async_session import FakeAsyncSession
-from tests.helpers.audit_double import AuditDouble, unwritable_attempt
+from tests.helpers._audit_double import AuditDouble, unwritable_attempt
 
 _ADMIN, _OTHER = uuid.uuid4(), uuid.uuid4()
 _SECRET = "SECRET-VALUE-MUST-NOT-APPEAR"  # pragma: allowlist secret

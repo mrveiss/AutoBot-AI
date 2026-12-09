@@ -16,7 +16,7 @@ from autobot_shared.secrets_vault import VaultRef
 from services.envelope_secrets_service import SecretAccessError
 from services.secrets_coordinator import SecretsCoordinator
 from services.secrets_maintenance import MaintenanceActor, MaintenanceAuditError
-from tests.helpers.audit_double import audit_log_shim
+from tests.helpers._audit_double import audit_log_shim
 
 _ADMIN = uuid.UUID(int=7)
 _SECRET = uuid.UUID(int=1)

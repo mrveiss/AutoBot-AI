@@ -31,7 +31,7 @@ from services.kb_wipe_action_21048_test import (  # noqa: F401  (kb_index is an 
     _session,
     kb_index,
 )
-from tests.helpers.audit_double import audit_log_shim
+from tests.helpers._audit_double import audit_log_shim
 
 #: An index and documents that belong to another component: RediSearch lists them from every connection.
 FOREIGN_INDEX = "idx:agent_memory"

@@ -181,7 +181,7 @@ def test_a_bound_name_is_flagged() -> None:
 
 async def test_record_attempt_writes_the_attempted_row_and_record_outcome_links_to_it() -> None:
     from services.audit.outcome import SUCCESS, record_control_attempt, record_control_outcome
-    from tests.helpers.audit_double import AuditDouble
+    from tests.helpers._audit_double import AuditDouble
 
     audit = AuditDouble()
     with audit.patch():
@@ -197,7 +197,7 @@ async def test_record_attempt_writes_the_attempted_row_and_record_outcome_links_
 
 async def test_an_unwritable_attempt_is_none_so_the_caller_changes_nothing() -> None:
     from services.audit.outcome import record_control_attempt
-    from tests.helpers.audit_double import AuditDouble, unwritable_attempt
+    from tests.helpers._audit_double import AuditDouble, unwritable_attempt
 
     for written in (unwritable_attempt, OSError("store down")):
         with AuditDouble(written).patch():
@@ -206,7 +206,7 @@ async def test_an_unwritable_attempt_is_none_so_the_caller_changes_nothing() -> 
 
 async def test_an_unwritable_outcome_is_logged_not_raised(caplog) -> None:
     from services.audit.outcome import FAILED, OUTCOME_MISSING_MARKER, record_control_attempt, record_control_outcome
-    from tests.helpers.audit_double import AuditDouble
+    from tests.helpers._audit_double import AuditDouble
 
     audit = AuditDouble()
     with audit.patch():
@@ -220,7 +220,7 @@ async def test_an_unwritable_outcome_is_logged_not_raised(caplog) -> None:
 
 async def test_an_unwritable_outcome_with_null_details_is_still_logged_not_raised(caplog) -> None:
     from services.audit.outcome import FAILED, OUTCOME_MISSING_MARKER, record_control_attempt, record_control_outcome
-    from tests.helpers.audit_double import AuditDouble
+    from tests.helpers._audit_double import AuditDouble
 
     audit = AuditDouble()
     with audit.patch():

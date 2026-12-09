@@ -18,7 +18,7 @@ import pytest
 
 from services import claude_md_reindex_action as action
 from services.approval_execution import _ADMIN_ONLY, _REGISTRY, _SERVER_ONLY, set_verified_decider
-from tests.helpers.audit_double import audit_log_shim
+from tests.helpers._audit_double import audit_log_shim
 
 _BACKEND = Path(__file__).resolve().parents[1]
 OTHER_TITLE = "Some other document"

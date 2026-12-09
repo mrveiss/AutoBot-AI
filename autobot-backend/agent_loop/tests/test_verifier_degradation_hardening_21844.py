@@ -15,7 +15,7 @@ from autobot_shared import verifier_model, verifier_prompt
 from autobot_shared.pre_action_verifier_guard import VerifierResult, VerifierVerdict
 from autobot_shared.verifier_degradation import VerifierDegradation, failure_observation
 from services.verifier_audit import audit_verifier_degraded
-from tests.helpers.audit_double import AuditDouble, patch_audit_log, unwritable_attempt
+from tests.helpers._audit_double import AuditDouble, patch_audit_log, unwritable_attempt
 
 
 def _provider(models, name="ollama") -> MagicMock:

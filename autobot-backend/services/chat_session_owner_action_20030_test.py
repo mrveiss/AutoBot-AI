@@ -12,7 +12,7 @@ import pytest
 
 from services import approval_execution
 from services import chat_session_owner_action as action
-from tests.helpers.audit_double import AuditDouble, unwritable_attempt
+from tests.helpers._audit_double import AuditDouble, unwritable_attempt
 
 _ADMIN, _OTHER, _USER_ID = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
 

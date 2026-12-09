@@ -17,7 +17,7 @@ from llc.tests.test_ai_lines_api_18430 import _gates_client, _rows
 from models.approval import Approval, ApprovalComment
 from services import approval_execution
 from services import org_tier_column_action as action
-from tests.helpers.audit_double import AuditDouble, unwritable_attempt
+from tests.helpers._audit_double import AuditDouble, unwritable_attempt
 from user_management.models.organization import Organization
 from user_management.models.user import User
 

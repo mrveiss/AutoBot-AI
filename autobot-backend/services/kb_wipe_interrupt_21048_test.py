@@ -20,7 +20,7 @@ from services import kb_wipe_redis as redis_mod
 from services.approval_execution import set_verified_decider
 from services.audit.taxonomy import AuditAction
 from services.kb_approved_delete import run_audited_delete
-from tests.helpers.audit_double import AuditDouble
+from tests.helpers._audit_double import AuditDouble
 
 
 def _approval():

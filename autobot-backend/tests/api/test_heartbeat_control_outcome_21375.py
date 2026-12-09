@@ -19,7 +19,7 @@ from models.heartbeat import HeartbeatStatus
 from services.audit import audit as audit_store
 from services.audit.outcome import OUTCOME_MISSING_MARKER
 from services.heartbeat_scheduler import _get_or_create_state
-from tests.helpers.audit_double import AuditDouble
+from tests.helpers._audit_double import AuditDouble
 
 CALLER = {"id": "principal-7", "username": "alice", "role": "admin"}
 SCOPE = AgentScope(company_id=None, platform_admin=True)
