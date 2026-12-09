@@ -8,6 +8,8 @@
 #   0. pull request not admitted (no land-next slot or main->release promotion, #20825) -> FAIL, checked
 #      before detection: the work never ran
 #   1. detection did not succeed        -> FAIL  (cannot tell whether the gate applies)
+#   1b. a push to main whose tree a green stack run verified (#22979) -> PASS "carried from run N": GATE_CARRIED_RUN
+#       is set only by the `verified-tree` lookup, which fails closed (empty = every gate runs); push events only
 #   2. draft pull request               -> FAIL  "draft: mark ready for review" (D4)
 #   2b. held pull request (dependabot, or the release promotion, #21519) -> FAIL  "held": the work was not run,
 #       so nothing is verified (#21490)
@@ -43,6 +45,7 @@ GATE_HELD="${GATE_HELD:-false}"
 GATE_ADMITTED="${GATE_ADMITTED:-false}"   # unset is not admitted: fail closed (#20825)
 GATE_WORK_DETAIL="${GATE_WORK_DETAIL:-}"
 GATE_PREFLIGHT="${GATE_PREFLIGHT:-false}"  # unset is the full tier: nothing is excused
+GATE_CARRIED_RUN="${GATE_CARRIED_RUN:-}"   # unset is nothing carried: the gate judges its own work (#22979)
 
 echo "context=${GATE_CONTEXT} changes=${GATE_CHANGES_RESULT} applies=${GATE_APPLIES}" \
   "work_ok=${GATE_WORK_OK} event=${GATE_EVENT} draft=${GATE_DRAFT}"
@@ -58,6 +61,14 @@ if [ "${GATE_CHANGES_RESULT}" != "success" ]; then
   echo "::error title=${GATE_CONTEXT}::path detection ${GATE_CHANGES_RESULT}" \
     "-- cannot tell whether this gate applies, so it cannot pass"
   exit 1
+fi
+
+if [ -n "${GATE_CARRIED_RUN}" ] && [ "${GATE_EVENT}" = "push" ]; then
+  case "${GATE_CARRIED_RUN}" in
+    *[!0-9]*) echo "::error title=${GATE_CONTEXT}::carried run id '${GATE_CARRIED_RUN}' is not a run id"; exit 1 ;;
+  esac
+  echo "'${GATE_CONTEXT}' verified: carried from green stack run ${GATE_CARRIED_RUN}, which tested this exact tree"
+  exit 0
 fi
 
 if [ "${GATE_DRAFT_GATED}" = "true" ] && [ "${GATE_EVENT}" = "pull_request" ] && [ "${GATE_DRAFT}" = "true" ]; then

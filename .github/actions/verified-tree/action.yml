@@ -1,0 +1,30 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+#
+# The green stack run that already verified a push's tree (#22979). One lookup, used by the `changes` job: the answer
+# is the `carried_run` output, and gate-verdict turns it into a carried success. See find_verified_run.sh.
+name: Verified tree
+description: Name the green stack run whose tree equals this push to main, or nothing (every gate runs).
+
+inputs:
+  token:
+    description: The workflow GITHUB_TOKEN with actions read. No other credential.
+    required: true
+
+outputs:
+  source-run:
+    description: Id of the green ci.yml stack run that verified this tree; empty when none did (fail closed).
+    value: ${{ steps.find.outputs.source-run }}
+
+runs:
+  using: composite
+  steps:
+    - id: find
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        EVENT_NAME: ${{ github.event_name }}
+        REF: ${{ github.ref }}
+        SHA: ${{ github.sha }}
+        REPO: ${{ github.repository }}
+      run: bash "${{ github.action_path }}/find_verified_run.sh"

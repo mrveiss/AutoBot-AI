@@ -177,10 +177,14 @@ jobs:
         (steps.pr.outputs.is-stack == 'true' && inputs.ours == 'true')) }}
       # JSON list of the path-filtered advisory workflows whose paths changed; `fan-out` dispatches them.
       satellites: ${{ steps.sat.outputs.satellites }}
+      # carried_run (#22979): a push to main whose tree a green stack run already verified. `ready` is then false, so
+      # no work job starts, and every gate carries that run's verdict. Empty (no match, API error, any event but a
+      # push to main) runs everything.
+      carried_run: ${{ steps.carry.outputs.source-run }}
       # ready: not a pull request, or the pull request is admitted (land-next slot, or a main->release
       # promotion) and is not held. Work behind a required gate is held back until then; the gate itself
       # fails with the reason.
-      ready: ${{ steps.pr.outputs.is-pr != 'true' || (steps.pr.outputs.admitted == 'true' && steps.hold.outputs.held != 'true') }}
+      ready: ${{ steps.carry.outputs.source-run == '' && (steps.pr.outputs.is-pr != 'true' || (steps.pr.outputs.admitted == 'true' && steps.hold.outputs.held != 'true')) }}
       # held (#21490, #21519): a dependabot pull request that is neither a `train-*` head nor labelled `ci:full`,
       # or the release promotion pull request without `ci:full`.
       # It starts no expensive work; every gate reports it as held (fails, never passes) in its summary.
@@ -264,6 +268,13 @@ jobs:
         run: |
           echo "::error title=preflight::tier=preflight is only for a pull request head branch, not '${REF}': it verifies nothing"
           exit 1
+
+      # #22979: a push to main whose tree a green stack run already tested re-runs nothing. Fails closed to "run all".
+      - uses: ./.github/actions/verified-tree
+        id: carry
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        with:
+          token: ${{ github.token }}
 
       # #16320: one of four python-suite shard lanes per pull request. Fails open to lane 0 on a non-numeric number.
       - name: Pick the python-suite shard lane
@@ -1281,6 +1292,8 @@ jobs:
           event: ${{ needs.changes.outputs.is_pr == 'true' && 'pull_request' || github.event_name }}
           draft: ${{ needs.changes.outputs.draft == 'true' }}
           admitted: ${{ needs.changes.outputs.admitted == 'true' }}
+          # #22979: the green stack run that verified this push's tree; empty runs the gate's own work.
+          carried-run: ${{ needs.changes.outputs.carried_run }}
           held: ${{ needs.changes.outputs.held }}
 
   # #22114: the specs that import what a pull request changed, run first. The full frontend suites type-check, lint and
@@ -1491,6 +1504,8 @@ jobs:
           event: ${{ needs.changes.outputs.is_pr == 'true' && 'pull_request' || github.event_name }}
           draft: ${{ needs.changes.outputs.draft == 'true' }}
           admitted: ${{ needs.changes.outputs.admitted == 'true' }}
+          # #22979: the green stack run that verified this push's tree; empty runs the gate's own work.
+          carried-run: ${{ needs.changes.outputs.carried_run }}
           held: ${{ needs.changes.outputs.held }}
 
   run-startup-import-smoke:
@@ -1539,6 +1554,8 @@ jobs:
           event: ${{ needs.changes.outputs.is_pr == 'true' && 'pull_request' || github.event_name }}
           draft: ${{ needs.changes.outputs.draft == 'true' }}
           admitted: ${{ needs.changes.outputs.admitted == 'true' }}
+          # #22979: the green stack run that verified this push's tree; empty runs the gate's own work.
+          carried-run: ${{ needs.changes.outputs.carried_run }}
           held: ${{ needs.changes.outputs.held }}
 
   run-frontend-test:
@@ -1588,6 +1605,8 @@ jobs:
           event: ${{ needs.changes.outputs.is_pr == 'true' && 'pull_request' || github.event_name }}
           draft: ${{ needs.changes.outputs.draft == 'true' }}
           admitted: ${{ needs.changes.outputs.admitted == 'true' }}
+          # #22979: the green stack run that verified this push's tree; empty runs the gate's own work.
+          carried-run: ${{ needs.changes.outputs.carried_run }}
           held: ${{ needs.changes.outputs.held }}
 
   run-docker-smoke:
@@ -1632,6 +1651,8 @@ jobs:
           event: ${{ needs.changes.outputs.is_pr == 'true' && 'pull_request' || github.event_name }}
           draft: ${{ needs.changes.outputs.draft == 'true' }}
           admitted: ${{ needs.changes.outputs.admitted == 'true' }}
+          # #22979: the green stack run that verified this push's tree; empty runs the gate's own work.
+          carried-run: ${{ needs.changes.outputs.carried_run }}
           held: ${{ needs.changes.outputs.held }}
 
   run-api-wiring:
@@ -1680,6 +1701,8 @@ jobs:
           event: ${{ needs.changes.outputs.is_pr == 'true' && 'pull_request' || github.event_name }}
           draft: ${{ needs.changes.outputs.draft == 'true' }}
           admitted: ${{ needs.changes.outputs.admitted == 'true' }}
+          # #22979: the green stack run that verified this push's tree; empty runs the gate's own work.
+          carried-run: ${{ needs.changes.outputs.carried_run }}
           held: ${{ needs.changes.outputs.held }}
 
   run-migration-gate:
@@ -1726,6 +1749,8 @@ jobs:
           event: ${{ needs.changes.outputs.is_pr == 'true' && 'pull_request' || github.event_name }}
           draft: ${{ needs.changes.outputs.draft == 'true' }}
           admitted: ${{ needs.changes.outputs.admitted == 'true' }}
+          # #22979: the green stack run that verified this push's tree; empty runs the gate's own work.
+          carried-run: ${{ needs.changes.outputs.carried_run }}
           held: ${{ needs.changes.outputs.held }}
 
   run-generated-types:
@@ -1793,6 +1818,8 @@ jobs:
           event: ${{ needs.changes.outputs.is_pr == 'true' && 'pull_request' || github.event_name }}
           draft: ${{ needs.changes.outputs.draft == 'true' }}
           admitted: ${{ needs.changes.outputs.admitted == 'true' }}
+          # #22979: the green stack run that verified this push's tree; empty runs the gate's own work.
+          carried-run: ${{ needs.changes.outputs.carried_run }}
           held: ${{ needs.changes.outputs.held }}
 
   # Never filtered and never draft-gated: it carries the SPDX and symlink checks, which must cover EVERY pull
@@ -1848,6 +1875,8 @@ jobs:
           event: ${{ needs.changes.outputs.is_pr == 'true' && 'pull_request' || github.event_name }}
           draft: ${{ needs.changes.outputs.draft == 'true' }}
           admitted: ${{ needs.changes.outputs.admitted == 'true' }}
+          # #22979: the green stack run that verified this push's tree; empty runs the gate's own work.
+          carried-run: ${{ needs.changes.outputs.carried_run }}
           draft-gated: 'false'
 
   # #22910: the two guards that cannot run in short-check's bare interpreter (they import every guard module / need

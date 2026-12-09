@@ -54,6 +54,12 @@ inputs:
       report their real result.
     required: false
     default: 'false'
+  carried-run:
+    description: >-
+      Id of the green stack run that verified this push's tree (#22979, `verified-tree`); empty means none did and the
+      gate judges its own work. Honoured on a push only.
+    required: false
+    default: ''
   draft-gated:
     description: "'false' for the one context that runs on drafts (verify-precommit-config, #17957)."
     required: false
@@ -76,4 +82,5 @@ runs:
         GATE_HELD: ${{ inputs.held }}
         GATE_DRAFT_GATED: ${{ inputs.draft-gated }}
         GATE_PREFLIGHT: ${{ inputs.preflight }}
+        GATE_CARRIED_RUN: ${{ inputs.carried-run }}
       run: bash "${{ github.action_path }}/verdict.sh"
