@@ -20,7 +20,14 @@ import pytest
 
 from api import terminal as terminal_api
 from api._behaviour_helpers import LEAK, assert_error_envelope
-from api._terminal_behaviour_doubles import BASE, USER, break_configs, break_connections, install_terminal_doubles, terminal_client
+from api._terminal_behaviour_doubles import (
+    BASE,
+    USER,
+    break_configs,
+    break_connections,
+    install_terminal_doubles,
+    terminal_client,
+)
 from autobot_shared.status_enums import CommandRisk
 from constants.error_constants import ERR_SESSION_NOT_FOUND
 from constants.terminal_constants import MODERATE_RISK_PATTERNS, RISKY_COMMAND_PATTERNS
