@@ -19,21 +19,10 @@ was measured at, in ``scripts/frontend_file_size_known_large.py``. MAX_LINES
 itself is inherited from the two existing gates rather than picked for this
 one — a third value would have made "600" mean three things.
 
-The ratchet has the same three-way semantics as the other two gates, and turns
-one way only:
-
-* above its ceiling      -> fail; a grandfathered file may not grow
-* below its ceiling      -> pass (#19673); the merge-base gate in the ratchet test bounds it
-* at or below MAX_LINES  -> pass (#22748); the post-merge bot drops the entry (``repin-size-ceilings.yml``)
-
-"Below its ceiling -> pass" (#19673): a ceiling above the measured size is harmless, because the
-ratchet test also bounds the file by its length at the merge base, so the lines just cut cannot
-be spent again.
-
-A file that cannot be read is a violation, not a skip. `count_lines` returns
-None for missing, unreadable, not-a-file and not-UTF-8 alike, and None means
-"never measured" — which is a different claim from "within the limit", and only
-the second one is what exit 0 is entitled to report.
+The ratchet semantics (above its ceiling fails, below its ceiling passes, at or below
+MAX_LINES means delete the entry, an unreadable file is a violation and never a skip) are
+implemented once in ``tools/lint/_file_size_guard.py`` and documented there; this hook only
+supplies the frontend configuration.
 
 GENERATED OUTPUT IS EXCLUDED BY PREFIX, NOT BY SPECIAL CASE. The two
 ``src/types/generated/`` trees hold OpenAPI-derived clients — 178894 and 26584
@@ -66,16 +55,7 @@ logger = logging.getLogger(__name__)
 # git-env scrub is importable when this runs as a bare hook.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from autobot_shared.paths import project_root as repo_root  # noqa: E402, F401  # read via GUARD (live namespace)
-from tools.lint._file_size_guard import (  # noqa: E402, F401  # names read via GUARD (live namespace)
-    FileSizeGuard,
-    count_lines,
-    git_tracked,
-    load_known_large,
-    normalise,
-    unmeasured,
-)
-from tools.lint._scan_helpers import configure_logging  # noqa: E402
+from tools.lint._file_size_guard import FileSizeGuard, git_tracked, load_known_large  # noqa: E402
 
 MAX_LINES = 600
 
@@ -132,21 +112,13 @@ GUARD = FileSizeGuard(
     tracked_name="tracked_frontend_files",
     summary="frontend-file-size ceilings: %d file(s) scanned, %d grandfathered, all live and at size.",
 )
-_grandfathered_verdict = GUARD.grandfathered_verdict
-verdict = GUARD.verdict
-_vanished_entry_problem = GUARD.vanished_entry_problem
-_report_unmeasured = GUARD.report_unmeasured
-_scan_tracked_files = GUARD.scan_tracked_files
-audit_ceilings = GUARD.audit_ceilings
-_reach_breach_problem = GUARD.reach_breach_problem
-run_audit = GUARD.run_audit
+GUARD.export()
 check_paths = GUARD.check_paths
 
 
 def main(argv: list[str] | None = None) -> int:
     """Entry point for the hook path, ``--audit-ceilings`` and ``--repin-ceilings``."""
-    configure_logging(logger)
-    return GUARD.cli(argv, "Reject oversized .ts/.vue files (#17885).", "walk every tracked .ts/.vue file")
+    return GUARD.run(argv, "Reject oversized .ts/.vue files (#17885).", "walk every tracked .ts/.vue file")
 
 
 if __name__ == "__main__":
