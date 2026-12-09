@@ -169,6 +169,8 @@ ALWAYS_RUN = {
 #: The record is sharded under the file-size cap (#22983): one ``REACH_ROOTS`` literal per shard.
 REACH_ROOTS_SHARD_DIR = "repo_tests"
 REACH_ROOTS_SHARD_GLOB = "_reach_roots_record_*.py"
+#: Own copy of repo_tests._reach_roots.SHARD_NAME: the hook cannot import repo_tests.
+REACH_ROOTS_SHARD_NAME = re.compile(r"_reach_roots_record_\d+\.py")
 
 
 def declared_roots(record_text: str) -> Dict[str, tuple]:
@@ -199,7 +201,11 @@ def read_declared_roots(root: Path) -> Dict[str, tuple]:
     No shard is a failed selection, not an empty one (#19312 review): without the record no
     guard is reached through its scan roots, and that must not pass as "nothing to run".
     """
-    shards = sorted((root / REACH_ROOTS_SHARD_DIR).glob(REACH_ROOTS_SHARD_GLOB))
+    shards = sorted(
+        p
+        for p in (root / REACH_ROOTS_SHARD_DIR).glob(REACH_ROOTS_SHARD_GLOB)
+        if REACH_ROOTS_SHARD_NAME.fullmatch(p.name)
+    )
     if not shards:
         raise FileNotFoundError(f"no {REACH_ROOTS_SHARD_GLOB} under {root / REACH_ROOTS_SHARD_DIR}")
     merged: Dict[str, tuple] = {}

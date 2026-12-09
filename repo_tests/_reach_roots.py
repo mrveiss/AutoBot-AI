@@ -15,6 +15,7 @@ repo_tests/reach_roots_record_18808_test.py. Regenerate it with
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -72,6 +73,8 @@ _HEADER = (
 )
 _RECORD_DIR = _ROOT / "repo_tests"
 SHARD_GLOB = "_reach_roots_record_*.py"
+#: Only digit-suffixed names are shards; the glob also matches ``_reach_roots_record_notes.py``.
+SHARD_NAME = re.compile(r"_reach_roots_record_\d+\.py")
 
 
 def _entry(test: str, roots: tuple[str, ...]) -> str:
@@ -123,7 +126,7 @@ def write_record(record: dict[str, tuple[str, ...]]) -> list[Path]:
         path = _RECORD_DIR / f"_reach_roots_record_{n}.py"
         path.write_text(render_shard(part), encoding="utf-8")
         written.append(path)
-    for stale in set(_RECORD_DIR.glob(SHARD_GLOB)) - set(written):
+    for stale in {p for p in _RECORD_DIR.glob(SHARD_GLOB) if SHARD_NAME.fullmatch(p.name)} - set(written):
         stale.unlink()
     RECORD.write_text(render_aggregate(len(parts)), encoding="utf-8")
     return written

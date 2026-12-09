@@ -87,3 +87,27 @@ def test_a_growing_record_gets_another_shard_not_a_longer_one_22983():
     assert len(parts) >= 3
     assert all(len(part) <= SHARD_LINE_BUDGET for part in parts)
     assert {k for part in parts for k in part} == set(big)
+
+
+def test_a_non_digit_suffixed_file_is_not_a_shard_22983(tmp_path, monkeypatch):
+    """``_reach_roots_record_notes.py`` matches the glob but is not a shard: the generator must
+    not unlink it and the hook must not merge it."""
+    from repo_tests import _reach_roots  # noqa: PLC0415
+
+    from tools.lint.prepush_selection import read_declared_roots  # noqa: PLC0415
+
+    monkeypatch.setattr(_reach_roots, "_RECORD_DIR", tmp_path)
+    monkeypatch.setattr(_reach_roots, "RECORD", tmp_path / "_reach_roots_record.py")
+    stray = tmp_path / "_reach_roots_record_x.py"
+    stray.write_text("REACH_ROOTS = {'stray_test.py': ('nowhere',)}\n", encoding="utf-8")
+    stale = tmp_path / "_reach_roots_record_7.py"
+    stale.write_text("REACH_ROOTS = {}\n", encoding="utf-8")
+
+    _reach_roots.write_record({"a_test.py": ("autobot-backend",)})
+
+    assert stray.exists()
+    assert not stale.exists()
+    (tmp_path / "repo_tests").mkdir()
+    for f in tmp_path.glob("_reach_roots_record_*.py"):
+        f.rename(tmp_path / "repo_tests" / f.name)
+    assert read_declared_roots(tmp_path) == {"a_test.py": ("autobot-backend",)}
