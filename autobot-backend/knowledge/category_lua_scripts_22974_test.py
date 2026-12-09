@@ -9,13 +9,14 @@ Lua text alone never reached a test. Here every script the fake mirrors is execu
 lupa) over the same scenarios as the fake, and both must return the same value and leave the same state.
 """
 
+import fakeredis.aioredis as fakeredis_async
 import pytest
 
 from knowledge import category_quarantine as cq
 from testkit.read_path_fakes_16665 import SetRedis
 
-fakeredis_async = pytest.importorskip("fakeredis.aioredis")
-pytest.importorskip("lupa")
+# No importorskip: CI declares fakeredis[lua] (requirements-ci-test.txt), and without lupa every
+# eval below raises, so a dropped dependency fails these tests instead of silently skipping them.
 
 FACT, FACTS, HELD, COUNT = "fact:f1", "cat:facts", "cat:held", "category:c1"
 MEMBERSHIP_ARGS = (FACT, FACTS, HELD, COUNT)
