@@ -44,36 +44,11 @@
 name: duplication-guard
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'autobot-backend/**/*.py'
-      - 'autobot-frontend/src/**/*.ts'
-      - 'autobot-frontend/src/**/*.js'
-      - 'autobot-frontend/src/**/*.vue'
-      - 'autobot_shared/**/*.py'
-      - 'autobot_shared/**/*.vue'
-      - 'autobot-slm-backend/**/*.py'
-      - 'autobot-slm-frontend/src/**/*.ts'
-      - 'autobot-slm-frontend/src/**/*.js'
-      - 'autobot-slm-frontend/src/**/*.vue'
-      # #18559, #18461: the tooling trees, the plugins and the UI kit.
-      - 'scripts/**/*.py'
-      - 'tools/**/*.py'
-      - 'tools/**/*.ts'
-      - 'tools/**/*.js'
-      - 'pipeline-scripts/**/*.py'
-      - 'plugins/**/*.py'
-      - 'autobot-plugins/**/*.ts'
-      - 'autobot-plugins/**/*.vue'
-      - 'libs/autobot-ui/**/*.ts'
-      - 'libs/autobot-ui/**/*.vue'
-      - 'scripts/**/*.ts'
-      - 'scripts/**/*.js'
-      - 'pipeline-scripts/**/*.ts'
-      - 'pipeline-scripts/**/*.js'
-      - 'autobot-plugins/**/*.js'
-      - '.github/duplication-pins.json'
+  # Nightly measurement of main (no push trigger: CI runs only on the landing stack, owner rule 2026-12-09). It feeds
+  # `lower-pins` below, the one job that needs the merged tree's own count; a stack or pull request dispatch measures
+  # a tree that may not land, so it never lowers a pin.
+  schedule:
+    - cron: '23 3 * * *'
 
 # #14434: without this, every push left its predecessors queued. 42 of a 271-run
 # sample were for commits no longer at their branch tip - work nothing would ever
@@ -105,9 +80,8 @@ on:
         type: string
 run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || github.workflow }}"
 concurrency:
-  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || (github.event_name == 'push' && github.ref || github.run_id) }}
-  # #22981: a newer push to main supersedes the still-queued/running run for an older main commit.
-  cancel-in-progress: ${{ inputs.pr_number != '' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.run_id }}
+  cancel-in-progress: ${{ inputs.pr_number != '' }}
 
 permissions:
   contents: read
@@ -118,7 +92,16 @@ jobs:
   pr-context:
     name: pr-context
     if: ${{ inputs.pr_number != '' }}
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -127,7 +110,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: ".github/actions\nscripts/lib"   # + scripts/lib: pr-context sources retry_gh (#22828)
+          sparse-checkout: ".github/actions\nscripts/lib\nscripts/ci"   # + scripts/lib: pr-context sources retry_gh (#22828); scripts/ci: setup-gh (#22910)
           persist-credentials: false
       - uses: ./.github/actions/pr-context
         with:
@@ -137,7 +120,16 @@ jobs:
 
   duplication-guard:
     # Held (dependabot / release promotion), draft and un-admitted pull requests never reach this job: ci.yml's `fan-out` dispatches only what its `changes` job marked ready (#20825).
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     env:
       # Pins live in .github/duplication-pins.json, the ONE home of every pin (the
       # "Load the pins" step exports them). The history below is why each moved.
@@ -291,16 +283,16 @@ jobs:
             -r console 2>&1 | tee /tmp/cross-backend-gate.log
           python3 scripts/duplication_gate.py /tmp/cross-backend-gate.log "${CROSS_BACKEND_MAX_DUP_LINES}"
 
-      # #16324: hand the measured logs to the `lower-pins` job. Only on a push to main,
-      # where the count is the merged tree's; a PR run measures a tree that may not land.
+      # #16324: hand the measured logs to the `lower-pins` job. Only on the nightly run of main,
+      # where the count is the merged tree's; a PR or stack run measures a tree that may not land.
       - name: Keep the measured logs for the pin-lowering job
-        if: ${{ github.event_name == 'push' }}
+        if: ${{ github.event_name == 'schedule' }}
         run: |
           mkdir -p dup-logs
           cp /tmp/main-dup.log /tmp/slm-gate.log /tmp/tooling-gate.log /tmp/cross-gui-gate.log /tmp/cross-backend-gate.log dup-logs/
 
       - name: Upload the measured logs
-        if: ${{ github.event_name == 'push' }}
+        if: ${{ github.event_name == 'schedule' }}
         uses: actions/upload-artifact@v7.0.2
         with:
           name: duplication-logs
@@ -379,16 +371,25 @@ jobs:
           echo "in .github/workflows/duplication-guard.yml with a documented reason."
           echo "See docs/reports/DEDUP_REPORT.md and the dedup methodology in #9794."
 
-  # #16324: after a merge to main, lower every pin that sits above its measured count.
+  # #16324: after the nightly measurement of main, lower every pin that sits above its measured count.
   # A separate job, as in test-durations.yml: the job that runs jscpd stays read-only, and
   # the write token lives only where no scanned code executes. It never pushes to main --
   # one bot branch, one PR, opened or updated in place.
   lower-pins:
     name: Lower pins that main has moved under
     needs: duplication-guard
-    if: ${{ github.event_name == 'push' && needs.duplication-guard.result == 'success' }}
-    runs-on: ubuntu-latest
-    # One bot branch, one PR: two pushes to main must not race on it.
+    if: ${{ github.event_name == 'schedule' && needs.duplication-guard.result == 'success' }}
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
+    # One bot branch, one PR: two nightly runs must not race on it.
     concurrency: duplication-pins
     permissions:
       contents: write
@@ -401,6 +402,7 @@ jobs:
 
       # #20903: the repo scripts import autobot_shared, which refuses an interpreter
       # below the .python-version floor; the runner default python3 is not guaranteed to meet it.
+      - uses: ./.github/actions/setup-gh   # #22910: no gh on the self-hosted pool
       - name: Set up Python from .python-version
         uses: actions/setup-python@v7
         with:

@@ -24,6 +24,12 @@ _A_TO_M: dict[str, tuple[str, str, str]] = {
         "Configs and generators that proxy a public /api location: a small set, so a share of any file count "
         "means nothing.",
     ),
+    "ci-sidepiece-every-job-workflows": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Workflow files are a subset of tracked YAML; compose, ansible and filter files grow at their "
+        "own rate, so a share of all YAML would sink with nothing wrong.",
+    ),
     "ci-requirements-one-install-workflows": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
