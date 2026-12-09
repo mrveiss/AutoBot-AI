@@ -318,10 +318,6 @@ onUnmounted(() => {
 const API_BASE = '/api/heartbeat'
 
 // Base URL, auth and the typed HttpError (status + the server's `detail`) come from the canonical apiClient (#12363, #22186).
-function url(path: string): string {
-  return `${API_BASE}/${agentId.value}${path}`
-}
-
 function failureText(err: unknown): string {
   return heartbeatFailureText(err, t)
 }
@@ -332,9 +328,9 @@ async function loadData(): Promise<void> {
   error.value = null
   try {
     const [cfgRes, runsRes, wakeupsRes] = await Promise.all([
-      apiClient.get(url('/config')),
-      apiClient.get(url('/runs?limit=20')),
-      apiClient.get(url('/wakeup')),
+      apiClient.get(`${API_BASE}/${agentId.value}/config`),
+      apiClient.get(`${API_BASE}/${agentId.value}/runs?limit=20`),
+      apiClient.get(`${API_BASE}/${agentId.value}/wakeup`),
     ])
     config.value = cfgRes as HeartbeatConfig
     runs.value = runsRes as HeartbeatRun[]
@@ -355,7 +351,7 @@ async function saveConfig(): Promise<void> {
   saving.value = true
   error.value = null
   try {
-    const updated = await apiClient.put(url('/config'), {
+    const updated = await apiClient.put(`${API_BASE}/${agentId.value}/config`, {
       heartbeat_enabled: editEnabled.value,
       heartbeat_interval_seconds: editInterval.value,
       max_run_duration_seconds: editMaxDuration.value,
@@ -373,7 +369,7 @@ async function triggerManual(): Promise<void> {
   triggering.value = true
   error.value = null
   try {
-    await apiClient.post(url('/trigger'))
+    await apiClient.post(`${API_BASE}/${agentId.value}/trigger`)
     // Refresh will happen automatically via heartbeat_run_started live event;
     // load immediately to reflect the queued status while we wait.
     void loadData()
@@ -389,8 +385,8 @@ async function queueWakeup(): Promise<void> {
   queueing.value = true
   error.value = null
   try {
-    await apiClient.post(url('/wakeup'), MANUAL_WAKEUP_BODY)
-    const wakeupsRes = await apiClient.get(url('/wakeup'))
+    await apiClient.post(`${API_BASE}/${agentId.value}/wakeup`, MANUAL_WAKEUP_BODY)
+    const wakeupsRes = await apiClient.get(`${API_BASE}/${agentId.value}/wakeup`)
     pendingWakeups.value = wakeupsRes as WakeupRequest[]
   } catch (err) {
     error.value = failureText(err)
@@ -404,7 +400,7 @@ async function pauseAgent(): Promise<void> {
   pausing.value = true
   error.value = null
   try {
-    const updated = await apiClient.post(url('/pause'), MANUAL_PAUSE_BODY)
+    const updated = await apiClient.post(`${API_BASE}/${agentId.value}/pause`, MANUAL_PAUSE_BODY)
     config.value = updated as HeartbeatConfig
   } catch (err) {
     error.value = failureText(err)
@@ -418,7 +414,7 @@ async function resumeAgent(): Promise<void> {
   resuming.value = true
   error.value = null
   try {
-    const updated = await apiClient.post(url('/resume'))
+    const updated = await apiClient.post(`${API_BASE}/${agentId.value}/resume`)
     config.value = updated as HeartbeatConfig
   } catch (err) {
     error.value = failureText(err)
