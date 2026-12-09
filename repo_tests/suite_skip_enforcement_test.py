@@ -82,7 +82,9 @@ def test_exactly_the_skips_the_suite_has_today_are_success_with_skips(tmp_path) 
     result = _verdict(tmp_path, observed)
     assert result["status"] == "success_with_skips", result["problems"]
     assert [s["allowed"] for s in result["skipped_tests"]] == [True] * len(observed)
-    assert result["skip_classes"]["unreviewed"] == 0 and result["unreviewed_skips"] == 0
+    classes = result["skip_classes"]
+    assert classes == {"covered-by-dedicated-step": 5, "equivalent-to-suite": 13, "unreviewed": 0}
+    assert sum(classes.values()) == len(observed) and result["unreviewed_skips"] == 0
 
 
 def test_one_unlisted_skip_makes_that_same_run_red(tmp_path) -> None:

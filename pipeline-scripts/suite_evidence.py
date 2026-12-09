@@ -168,14 +168,18 @@ def read_shards(directory: Path) -> tuple[list[dict[str, Any]], dict[str, Any], 
 
 
 def shard_problems(metas: list[dict[str, Any]], expected_splits: int) -> list[str]:
-    """Reasons the shards do not add up to a complete run: a missing or surplus shard, or a split count that differs.
+    """Reasons the shards do not add up to a complete run: a missing, surplus or duplicated shard, or differing splits.
 
     *expected_splits* of 0 takes the split count the shards themselves report (the matrix length, one source).
     """
     if not metas:
         return ["no shard reported"]
+    numbers = [int(m["shard"]) for m in metas]
+    duplicated = sorted({n for n in numbers if numbers.count(n) > 1})
+    if duplicated:
+        return [f"shard {n} reported more than once" for n in duplicated]
     splits = {int(m["splits"]) for m in metas}
-    reported = {int(m["shard"]) for m in metas}
+    reported = set(numbers)
     expected_splits = expected_splits or max(splits)
     if splits != {expected_splits} or reported != set(range(1, expected_splits + 1)):
         return [f"shards reported {sorted(reported)} of splits {sorted(splits)}, expected 1..{expected_splits}"]
