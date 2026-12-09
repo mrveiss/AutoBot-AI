@@ -156,8 +156,16 @@ def _writes_sys_modules(call: ast.Call) -> bool:
     first_is_modules = bool(call.args) and _is_sys_modules(call.args[0])
     if func.attr == "setitem":
         return first_is_modules
+    return _is_patch_dict(call) and first_is_modules
+
+
+def _is_patch_dict(call: ast.Call) -> bool:
+    """`patch.dict(..)`: constructing it patches nothing; a `with` block or `.start()` activates it."""
+    func = call.func
+    if not (isinstance(func, ast.Attribute) and func.attr == "dict"):
+        return False
     patcher = func.value.attr if isinstance(func.value, ast.Attribute) else getattr(func.value, "id", "")
-    return func.attr == "dict" and patcher == "patch" and first_is_modules
+    return patcher == "patch"
 
 
 def module_scope_sys_modules_writes(tree: ast.Module) -> list[int]:
@@ -189,6 +197,8 @@ def _module_scope_call_writes(tree: ast.Module) -> list[tuple[int, bool]]:
         started = isinstance(call.func, ast.Attribute) and call.func.attr == "start"
         if started and isinstance(call.func.value, ast.Call):
             call = call.func.value
+        if _is_patch_dict(call) and not started:
+            continue  # an inactive patcher never touches `sys.modules`
         if _writes_sys_modules(call):
             found.append((stmt.lineno, call.func.attr == "update"))
     return found
@@ -268,10 +278,14 @@ def test_the_detector_sees_each_module_scope_call_shape() -> None:
 
 
 def test_a_with_block_patch_dict_and_a_function_scope_call_are_not_flagged() -> None:
-    """Contrast pair: a `with` restores on exit, inside the import, and a `def` body never runs at import."""
+    """Contrast set: a `with` restores on exit, a `def` body never runs at import, an unstarted patcher writes nothing.
+
+    The started control is `_BAD_CALL_SHAPES["patch.dict"]`: the same call with `.start()` IS flagged.
+    """
     with_src = "import sys\nfrom unittest.mock import patch\nwith patch.dict(sys.modules, {'x': 1}):\n    pass\n"
     def_src = "import sys\ndef f():\n    sys.modules.update({'x': 1})\n"
-    for src in (with_src, def_src):
+    inactive_src = "import sys\nfrom unittest.mock import patch\npatch.dict(sys.modules, {'x': 1})\n"
+    for src in (with_src, def_src, inactive_src):
         assert not module_scope_sys_modules_call_writes(parse_cache.parse(src))
 
 

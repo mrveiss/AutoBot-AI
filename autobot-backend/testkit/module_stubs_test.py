@@ -315,3 +315,26 @@ def test_import_real_restore_unbinds_the_leaf_from_a_preexisting_parent(clean_mo
     stubs.restore()
     assert "scratchpkg.leaf" not in sys.modules
     assert not hasattr(parent, "leaf"), "restore left the leaf bound on its parent package"
+
+
+def test_import_real_restore_keeps_a_value_a_transitive_import_rebinds(clean_modules, tmp_path, monkeypatch):
+    """``leaf`` imports ``scratchpkg.sibling``: the import rebinds ``scratchpkg.sibling`` over a value the
+    package already held. Restore puts that value back, it does not delete the attribute."""
+    pkg_dir = tmp_path / "scratchpkg"
+    pkg_dir.mkdir()
+    (pkg_dir / "__init__.py").write_text("sibling = 'held-before'\n", encoding="utf-8")
+    (pkg_dir / "leaf.py").write_text("import scratchpkg.sibling\n", encoding="utf-8")
+    (pkg_dir / "sibling.py").write_text("Y = 1\n", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    importlib.invalidate_caches()
+    parent = importlib.import_module("scratchpkg")
+    assert parent.sibling == "held-before"
+
+    stubs = StubSet()
+    stubs.import_real("scratchpkg.leaf")
+    assert parent.sibling.Y == 1  # the import rebound it to the submodule
+
+    stubs.restore()
+    assert "scratchpkg.sibling" not in sys.modules and "scratchpkg.leaf" not in sys.modules
+    assert parent.sibling == "held-before", "restore deleted a value the package held before the import"
+    assert not hasattr(parent, "leaf")
