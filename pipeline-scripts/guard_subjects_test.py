@@ -142,6 +142,70 @@ class TestDeclarationAcceptance:
         )
         assert any("slm" in p for p in gs.declaration_problems(tmp_path, source))
 
+    def test_a_generator_constant_naming_backend_is_seen_22805(self, tmp_path):
+        """A path-loaded generator whose constant names a backend file makes a frontend-only tag dishonest (#22805)."""
+        gen = tmp_path / "autobot-infrastructure" / "shared" / "scripts" / "gen_x.py"
+        gen.parent.mkdir(parents=True)
+        gen.write_text('SCHEMA = "autobot-backend/api/schema.py"\ndef f():\n    return "autobot-slm-backend/y"\n')
+        source = _write(
+            tmp_path,
+            "m_test.py",
+            'SUBJECTS = ("frontend",)\nA = "autobot-frontend/src"\nG = load(root / "gen_x.py")\n',
+        )
+        problems = gs.declaration_problems(tmp_path, source)
+        assert any("backend" in p and "does not declare" in p for p in problems)
+        assert not any("slm" in p for p in problems), "only module-level constants count, not every literal"
+
+    def test_an_autobot_shared_constant_naming_backend_is_seen_22805(self, tmp_path):
+        mod = tmp_path / "autobot_shared" / "paths_x.py"
+        mod.parent.mkdir(parents=True)
+        mod.write_text('ROOT = "autobot-backend/config"\n')
+        text = 'SUBJECTS = ("frontend",)\nA = "autobot-frontend"\nfrom autobot_shared.paths_x import ROOT\n'
+        source = _write(tmp_path, "m_test.py", text)
+        assert any("backend" in p and "does not declare" in p for p in gs.declaration_problems(tmp_path, source))
+
+    def test_an_imported_backend_module_names_backend_by_location_22805(self, tmp_path):
+        mod = tmp_path / "autobot-backend" / "api" / "files.py"
+        mod.parent.mkdir(parents=True)
+        mod.write_text("router = 1\n")
+        source = _write(
+            tmp_path, "m_test.py", 'SUBJECTS = ("backend",)\nA = "autobot-backend"\nfrom api.files import router\n'
+        )
+        assert gs.declaration_problems(tmp_path, source) == []
+        source = _write(
+            tmp_path, "n_test.py", 'SUBJECTS = ("frontend",)\nA = "autobot-frontend"\nfrom api.files import r\n'
+        )
+        assert any("backend" in p for p in gs.declaration_problems(tmp_path, source))
+
+    def test_a_package_init_constant_naming_backend_is_seen_22805(self, tmp_path):
+        init = tmp_path / "tools" / "pkgx" / "__init__.py"
+        init.parent.mkdir(parents=True)
+        init.write_text('ROOT = "autobot-backend/config"\n')
+        text = 'SUBJECTS = ("frontend",)\nA = "autobot-frontend"\nfrom tools.pkgx import ROOT\n'
+        source = _write(tmp_path, "m_test.py", text)
+        assert any("backend" in p and "does not declare" in p for p in gs.declaration_problems(tmp_path, source))
+
+    def test_an_absolute_path_literal_outside_the_repo_is_not_followed_22805(self, tmp_path):
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        outside = tmp_path / "outside_x.py"
+        outside.write_text('ROOT = "autobot-backend/config"\n')
+        head = 'SUBJECTS = ("frontend",)\nA = "autobot-frontend"\n'
+        text = head + f'G = load("{outside}")\nH = load("../outside_x.py")\n'
+        source = _write(repo, "m_test.py", text)
+        assert gs.script_closure(repo, [source]) == {}
+        assert gs.declaration_problems(repo, source) == []
+
+    def test_a_repo_root_named_with_percent_escape_still_follows_files_22805(self, tmp_path):
+        repo = tmp_path / "a%41b"
+        gen = repo / "autobot-infrastructure" / "shared" / "scripts" / "gen_x.py"
+        gen.parent.mkdir(parents=True)
+        gen.write_text('SCHEMA = "autobot-backend/api/schema.py"\n', encoding="utf-8")
+        head = 'SUBJECTS = ("frontend",)\nA = "autobot-frontend/src"\n'
+        source = _write(repo, "m_test.py", head + 'G = load(root / "gen_x.py")\n')
+        assert gs.script_closure(repo, [source]) != {}
+        assert any("backend" in p and "does not declare" in p for p in gs.declaration_problems(repo, source))
+
     def test_an_undeclared_module_has_no_problems(self, tmp_path):
         source = _write(tmp_path, "g_test.py", "list(R.rglob('*'))\n")
         assert gs.declaration_problems(tmp_path, source) == []
@@ -213,6 +277,25 @@ class TestReport:
         plan = report.guard_subject_plan(tmp_path, "b", "h", "")
         assert plan["would_skip"] == ["repo_tests/fe_test.py"] and plan["would_skip_seconds"] == 2.5
         assert plan["everything"] is False
+        assert "| 2.5 / 2.5 |" in report.guard_plan_summary(plan)
+
+    def test_without_a_durations_file_the_seconds_are_unknown_not_zero(self, tmp_path, monkeypatch):
+        """#22743: the file comes from a cache this job does not restore; a cold read must not print 0.0 / 0.0."""
+        self._repo(tmp_path)
+        (tmp_path / ".test_durations").unlink()
+        monkeypatch.setattr(report, "pr_changed_paths_for_subjects", lambda *_: ["autobot-backend/x.py"])
+        plan = report.guard_subject_plan(tmp_path, "b", "h", "")
+        assert plan["would_skip"] == ["repo_tests/fe_test.py"], "the skip decision must not depend on durations"
+        assert plan["would_skip_seconds"] is None and plan["total_guard_seconds"] is None
+        summary = report.guard_plan_summary(plan)
+        assert "unknown (.test_durations not restored in this job)" in summary and "0.0 / 0.0" not in summary
+
+    def test_an_empty_durations_file_is_unknown_too(self, tmp_path):
+        """A file that records no timings is no measurement either: unknown, not 0.0."""
+        self._repo(tmp_path)
+        (tmp_path / ".test_durations").write_text("{}", encoding="utf-8")
+        plan = report.guard_subject_plan(tmp_path, "", "", "")
+        assert plan["would_skip_seconds"] is None and plan["total_guard_seconds"] is None
 
     def test_the_full_label_skips_nothing(self, tmp_path, monkeypatch):
         self._repo(tmp_path)

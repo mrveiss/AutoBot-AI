@@ -16,6 +16,7 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { BaseBadge } from '@autobot/ui'
 import { useProviderFallbackApi } from '@/composables/useProviderFallbackApi'
+import { REASON_CALLER_CREDENTIAL_NOT_FAILED_OVER } from '@/constants/providerFallbackEvents'
 import type {
   ActiveFallbackEntry,
   ConfiguredFallbackChain,
@@ -24,6 +25,18 @@ import type {
 import { createDateFormatter } from '@/utils/formatHelpers'
 
 const { fetchFallbackStatus, subscribeToFallbackEvents } = useProviderFallbackApi()
+
+// A caller-credential failure was audited but never switched models: neutral, no warning (#22265).
+const isNotFailedOver = (ev: ProviderFallbackPayload) =>
+  ev.reason === REASON_CALLER_CREDENTIAL_NOT_FAILED_OVER
+const badgeVariant = (ev: ProviderFallbackPayload) =>
+  ev.exhausted ? 'error' : isNotFailedOver(ev) ? 'neutral' : 'warning'
+const badgeLabelKey = (ev: ProviderFallbackPayload) =>
+  ev.exhausted
+    ? 'admin.providerFallback.exhausted'
+    : isNotFailedOver(ev)
+      ? 'admin.providerFallback.notFailedOver'
+      : 'admin.providerFallback.switched'
 
 // Cap the live timeline so a busy fallback storm can't grow the DOM unbounded.
 const MAX_TIMELINE = 50
@@ -156,17 +169,16 @@ onUnmounted(() => {
         <h2 class="pf-section-title">{{ $t('admin.providerFallback.timeline') }}</h2>
         <ul class="pf-timeline">
           <li v-for="(ev, idx) in timeline" :key="`${ev.conversation_id}-${idx}`" class="pf-event">
-            <BaseBadge :variant="ev.exhausted ? 'error' : 'warning'" size="sm">
-              {{
-                ev.exhausted
-                  ? $t('admin.providerFallback.exhausted')
-                  : $t('admin.providerFallback.switched')
-              }}
+            <BaseBadge :variant="badgeVariant(ev)" size="sm">
+              {{ $t(badgeLabelKey(ev)) }}
             </BaseBadge>
             <span class="pf-event-body">
               <span class="pf-conv">{{ ev.conversation_id }}</span>
               <span class="pf-event-hop">
-                {{ ev.primary_model }} → {{ ev.fallback_model || $t('admin.providerFallback.none') }}
+                <template v-if="isNotFailedOver(ev)">{{ ev.primary_model }}</template>
+                <template v-else>
+                  {{ ev.primary_model }} → {{ ev.fallback_model || $t('admin.providerFallback.none') }}
+                </template>
               </span>
               <span class="pf-reason">{{ ev.reason }}</span>
             </span>

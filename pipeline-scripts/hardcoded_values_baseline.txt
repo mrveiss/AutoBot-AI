@@ -837,7 +837,6 @@
 1|ssot|autobot-infrastructure/shared/tests/quick_frontend_test.js|:5173
 1|ssot|autobot-infrastructure/shared/tests/quick_frontend_test.js|:8001
 2|ssot|autobot-infrastructure/shared/tests/reproduce_frontend_error.js|:8001
-1|ssot|autobot-infrastructure/shared/tests/results/comprehensive_testing_20250909_150149/system_assessment_report.py|:8001
 1|ssot|autobot-infrastructure/shared/tests/run-frontend-test.js|:5173
 1|ssot|autobot-infrastructure/shared/tests/run_phase9_tests.sh|:6080
 2|ssot|autobot-infrastructure/shared/tests/screenshots/test-browser-console-errors.js|:5173
@@ -1185,4 +1184,4 @@
 1|other|scripts/compile_changelog.py|https://github.com/{GITHUB_REPO}/pull/{f[
 1|other|scripts/daily_health_check.py|30
 2|other|scripts/post_health_check.py|30
-1|other|scripts/setup-ci-parity-env.sh|https://download.pytorch.org/whl/cpu
+1|other|scripts/lib/ci-parity-pins.sh|https://download.pytorch.org/whl/cpu

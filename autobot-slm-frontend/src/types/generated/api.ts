@@ -1892,12 +1892,12 @@ export interface paths {
         };
         /**
          * Get Global Default
-         * @description Get a specific global default configuration.
+         * @description Get a specific global default configuration; its version is the ``ETag`` (#18493).
          */
         get: operations["get_global_default_api_config_defaults__key__get"];
         /**
          * Set Global Default
-         * @description Set a global default configuration.
+         * @description Set a global default configuration; a stale ``If-Match`` is a 409 that changes nothing (#18493).
          */
         put: operations["set_global_default_api_config_defaults__key__put"];
         post?: never;
@@ -3679,6 +3679,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/nodes/self-model/node-ids": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Node Ids
+         * @description The SLM node id of each given host address that is a managed node (the mapping ``rename_hosts`` applies).
+         *
+         *     A backend fact names its host by address; the self-model keys its entities by node id. This is the one
+         *     translation, so a fact's link to a ``command`` entity cannot disagree with the entity the SLM wrote.
+         */
+        get: operations["node_ids_api_nodes_self_model_node_ids_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/nodes/self-model/observations": {
         parameters: {
             query?: never;
@@ -3925,11 +3948,14 @@ export interface paths {
         /**
          * Get Node Config Key
          * @description Get a specific config for a node (with fallback to global).
+         *
+         *     A node's own row carries its version as ``ETag``; a global fallback does not, since a write
+         *     to the node would not be a write to that row (#18493).
          */
         get: operations["get_node_config_key_api_nodes__node_id__config__key__get"];
         /**
          * Set Node Config Key
-         * @description Set a config for a specific node.
+         * @description Set a config for a specific node; a stale ``If-Match`` is a 409 that changes nothing (#18493).
          */
         put: operations["set_node_config_key_api_nodes__node_id__config__key__put"];
         post?: never;
@@ -6554,17 +6580,17 @@ export interface paths {
         };
         /**
          * Get Setting
-         * @description Get a setting by key.
+         * @description Get a setting by key; its version is the ``ETag`` (#18493).
          */
         get: operations["get_setting_api_settings__key__get"];
         /**
          * Update Setting
-         * @description Update a setting (admin only).
+         * @description Update a setting (admin only); a stale ``If-Match`` is a 409 that changes nothing (#18493).
          */
         put: operations["update_setting_api_settings__key__put"];
         /**
          * Create Setting
-         * @description Create a new setting (admin only).
+         * @description Create a new setting (admin only); its version is the ``ETag`` (#18493).
          */
         post: operations["create_setting_api_settings__key__post"];
         /**
@@ -14604,7 +14630,7 @@ export interface components {
         };
         /**
          * SlmAdminUserCreate
-         * @description User creation request.
+         * @description User creation request; the username follows the shared rule (#18715).
          */
         SlmAdminUserCreate: {
             /**
@@ -22276,6 +22302,42 @@ export interface operations {
                 content: {
                     "application/json": {
                         [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    node_ids_api_nodes_self_model_node_ids_get: {
+        parameters: {
+            query: {
+                /** @description Comma-separated host addresses */
+                hosts: string;
+            };
+            header?: {
+                "X-Internal-API-Key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
                     };
                 };
             };

@@ -43,19 +43,25 @@ jobs:
     timeout-minutes: 5
     permissions:
       actions: read
+      contents: read  # sparse checkout of scripts/lib for retry_gh (#22828)
     outputs:
       skip: ${{ steps.check.outputs.skip }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/lib
+          persist-credentials: false
       - id: check
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
         run: |
           skip=false
+          source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
           if [ "${EVENT}" = "schedule" ]; then
             q="head_sha=${GITHUB_SHA}&event=push&status=success"
             url="repos/${GITHUB_REPOSITORY}/actions/workflows/coverage.yml/runs?${q}"
-            n=$(gh api "${url}" --jq .total_count || echo 0)
+            n=$(retry_gh api "${url}" --jq .total_count || echo 0)
             [ "${n}" -gt 0 ] && skip=true
           fi
           echo "skip=${skip}" >> "$GITHUB_OUTPUT"
@@ -117,6 +123,7 @@ jobs:
         with:
           fetch-depth: 2  # #19283: down-only ratchets read the base commit (HEAD^1)
 
+      - uses: ./.github/actions/restore-test-durations  # #22743
       - uses: ./.github/actions/setup-python-suite
 
       # #13084: two separate interpreter sessions — autobot-backend/ and

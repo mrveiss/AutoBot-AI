@@ -154,9 +154,11 @@ from ci_run_supersession import (  # noqa: E402
     DEFAULT_SUPERSEDED_REPORTED,
     age_minutes,
     collect_supersession_population,
+    concurrency_workflow_paths,
     run_is_same_repo,
     superseded_report_lines,
     superseded_stuck_runs,
+    workflow_paths_matching,
 )
 from github_api import (  # noqa: E402,F401  # #15411: re-exported for the callers still importing from here
     DEFAULT_API_ROOT,
@@ -184,7 +186,6 @@ UPDATE_BOT_LOGIN = "github-actions[bot]"
 # payload carries the workflow's `path`, and `runs-on` is declared in that file.
 # A run whose jobs can be read is placed by their labels instead (#16309).
 DEFAULT_WORKFLOW_DIR = ".github/workflows"
-WORKFLOW_SUFFIXES = frozenset({".yml", ".yaml"})
 RUNS_ON_RE = re.compile(r"^\s*runs-on:\s*(?P<value>.*)$")
 YAML_LIST_ITEM_RE = re.compile(r"^\s*-\s*(?P<value>.+)$")
 
@@ -246,7 +247,7 @@ class PullHead(NamedTuple):
     same_repo: bool
 
 
-def _env_int(name: str, default: int) -> int:
+def env_positive_int(name: str, default: int) -> int:
     """Read a positive integer from the environment, falling back to *default*."""
     raw = os.environ.get(name, "").strip()
     if not raw:
@@ -316,9 +317,9 @@ def _env_non_negative_int(name: str, default: int) -> int:
     """
     Read a non-negative integer from the environment.
 
-    Separate from :func:`_env_int` because zero is meaningful here — it is how
+    Separate from :func:`env_positive_int` because zero is meaningful here — it is how
     ``WATCHDOG_ONLY_PR`` says "every open PR" — while every threshold read by
-    ``_env_int`` would be nonsense at zero.
+    ``env_positive_int`` would be nonsense at zero.
     """
     raw = os.environ.get(name, "").strip()
     if not raw:
@@ -431,7 +432,7 @@ def declares_self_hosted(text: str) -> bool:
             continue
         inline = _strip_comment(match.group("value"))
         values = [inline] if inline else _block_list_items(lines, index + 1)
-        if any(SELF_HOSTED_LABEL in value.lower() for value in values):
+        if any(SELF_HOSTED_LABEL in v.lower() for v in values if not v.startswith("${{")):  # route (#22910)
             return True
     return False
 
@@ -442,22 +443,7 @@ def self_hosted_workflow_paths(workflow_dir: str) -> Optional[Set[str]]:
     ``None`` means the directory could not be read at all, so no run can be
     attributed to a pool — the caller must say "unknown", never guess.
     """
-    root = Path(workflow_dir)
-    try:
-        files = sorted(path for path in root.iterdir() if path.suffix in WORKFLOW_SUFFIXES)
-    except OSError:
-        return None
-    paths: Set[str] = set()
-    for path in files:
-        try:
-            text = path.read_text(encoding="utf-8")
-        except OSError:
-            # Unreadable file: a self-hosted job cannot be ruled out, so keep it.
-            paths.add(path.as_posix())
-            continue
-        if declares_self_hosted(text):
-            paths.add(path.as_posix())
-    return paths
+    return workflow_paths_matching(workflow_dir, declares_self_hosted)
 
 
 def job_is_overdue(job: Dict[str, Any], now: datetime, overdue_minutes: int) -> bool:
@@ -1076,30 +1062,29 @@ def report_superseded_stuck_runs(
 ) -> List[Dict[str, Any]]:
     """Run the #13439 supersession selection and print its verdict.
 
-    :func:`superseded_stuck_runs`'s production call site. It had no caller at
-    all until now, so the one fault it can name — a queued predecessor holding
-    a concurrency group ``cancel-in-progress`` will never reap — was invisible
-    to the probe whose whole job is "work is queued and nothing is moving".
-
+    :func:`superseded_stuck_runs`'s production call site: a queued predecessor
+    holding a concurrency group ``cancel-in-progress`` will never reap.
     Reports, never cancels: ``ci_run_supersession.__doc__`` holds the three
     reasons, the first being that this check's only workflow has ``actions:
     read``, so a force-cancel POST could not succeed anyway.
     """
     population = collect_supersession_population(api, queued)
+    grace = config.get("grace_minutes", DEFAULT_GRACE_MINUTES)
     # Budget bounds CANCELLING, not printing: capping selection hid 21/21 (#18036).
     superseded = superseded_stuck_runs(
         population,
         now,
         api.repository,
-        config.get("grace_minutes", DEFAULT_GRACE_MINUTES),
+        grace,
         len(population),
+        concurrency_workflow_paths(config.get("workflow_dir", DEFAULT_WORKFLOW_DIR)),
     )
     for line in superseded_report_lines(
         superseded,
         len(population),
         api.repository,
         now,
-        config.get("grace_minutes", DEFAULT_GRACE_MINUTES),
+        grace,
         lambda run: _run_url(api.repository, run),
         reported_cap=config.get("max_superseded_reported", DEFAULT_SUPERSEDED_REPORTED),
     ):
@@ -1189,16 +1174,16 @@ def load_config() -> Dict[str, Any]:
         "api_root": os.environ.get("GITHUB_API_URL", DEFAULT_API_ROOT),
         "base_branch": os.environ.get("WATCHDOG_BASE_BRANCH", DEFAULT_BASE_BRANCH),
         "workflow_dir": os.environ.get("WATCHDOG_WORKFLOW_DIR", DEFAULT_WORKFLOW_DIR),
-        "grace_minutes": _env_int("WATCHDOG_GRACE_MINUTES", DEFAULT_GRACE_MINUTES),
-        "stall_minutes": _env_int("WATCHDOG_STALL_MINUTES", DEFAULT_STALL_MINUTES),
-        "max_approvals": _env_int("WATCHDOG_MAX_APPROVALS", DEFAULT_MAX_APPROVALS),
-        "poll_attempts": _env_int("WATCHDOG_POLL_ATTEMPTS", DEFAULT_POLL_ATTEMPTS),
-        "poll_interval_seconds": _env_int("WATCHDOG_POLL_INTERVAL_SECONDS", DEFAULT_POLL_INTERVAL_SECONDS),
+        "grace_minutes": env_positive_int("WATCHDOG_GRACE_MINUTES", DEFAULT_GRACE_MINUTES),
+        "stall_minutes": env_positive_int("WATCHDOG_STALL_MINUTES", DEFAULT_STALL_MINUTES),
+        "max_approvals": env_positive_int("WATCHDOG_MAX_APPROVALS", DEFAULT_MAX_APPROVALS),
+        "poll_attempts": env_positive_int("WATCHDOG_POLL_ATTEMPTS", DEFAULT_POLL_ATTEMPTS),
+        "poll_interval_seconds": env_positive_int("WATCHDOG_POLL_INTERVAL_SECONDS", DEFAULT_POLL_INTERVAL_SECONDS),
         "status_context": os.environ.get("WATCHDOG_STATUS_CONTEXT", DEFAULT_STATUS_CONTEXT),
-        "max_job_lookups": _env_int("WATCHDOG_MAX_JOB_LOOKUPS", DEFAULT_MAX_JOB_LOOKUPS),
-        "max_queued_job_lookups": _env_int("WATCHDOG_MAX_QUEUED_JOB_LOOKUPS", DEFAULT_QUEUED_JOB_LOOKUPS),
-        "job_overdue_minutes": _env_int("WATCHDOG_JOB_OVERDUE_MINUTES", DEFAULT_JOB_OVERDUE_MINUTES),
-        "max_superseded_reported": _env_int("WATCHDOG_MAX_SUPERSEDED_REPORTED", DEFAULT_SUPERSEDED_REPORTED),
+        "max_job_lookups": env_positive_int("WATCHDOG_MAX_JOB_LOOKUPS", DEFAULT_MAX_JOB_LOOKUPS),
+        "max_queued_job_lookups": env_positive_int("WATCHDOG_MAX_QUEUED_JOB_LOOKUPS", DEFAULT_QUEUED_JOB_LOOKUPS),
+        "job_overdue_minutes": env_positive_int("WATCHDOG_JOB_OVERDUE_MINUTES", DEFAULT_JOB_OVERDUE_MINUTES),
+        "max_superseded_reported": env_positive_int("WATCHDOG_MAX_SUPERSEDED_REPORTED", DEFAULT_SUPERSEDED_REPORTED),
         "only_pr": _env_non_negative_int("WATCHDOG_ONLY_PR", DEFAULT_ONLY_PR),
     }
 

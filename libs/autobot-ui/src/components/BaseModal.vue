@@ -81,6 +81,11 @@ interface Props {
    * because a `role` passed as an attribute would be overridden by the element's own binding.
    */
   role?: ModalRole
+  /**
+   * Bottom sheet on narrow screens: below the `sm` breakpoint (640px) the dialog docks to the
+   * bottom edge with only its top corners rounded; from `sm` up it is the centred dialog.
+   */
+  sheet?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -92,6 +97,7 @@ const props = withDefaults(defineProps<Props>(), {
   closeOnEsc: true,
   locked: false,
   role: 'dialog',
+  sheet: false,
 })
 
 const canOverlayClose = computed(() => props.closeOnOverlay && !props.locked)
@@ -163,6 +169,7 @@ const onAfterEnter = () => focusFirst()
       <div
         v-if="modelValue"
         class="aui-dialog-overlay"
+        :class="{ 'aui-dialog-overlay-sheet': sheet }"
         @click="handleOverlayClick"
         @keydown.esc="canEscClose && handleClose()"
       >
@@ -253,6 +260,20 @@ const onAfterEnter = () => focusFirst()
   box-shadow: var(--aui-shadow-xl);
   font-family: var(--aui-font-sans);
   color: var(--aui-color-text);
+}
+
+/* sheet: bottom-docked full-width dialog below the sm breakpoint (640px) */
+@media (max-width: 639px) {
+  .aui-dialog-overlay-sheet {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .aui-dialog-overlay-sheet .aui-dialog {
+    width: 100%;
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+  }
 }
 
 .aui-dialog-sm {
