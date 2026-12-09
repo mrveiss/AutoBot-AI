@@ -17,6 +17,7 @@ unchanged lock passes and a rewritten one fails the step, so a disabled or inver
 from __future__ import annotations
 
 import copy
+import json
 import os
 import re
 import subprocess
@@ -24,7 +25,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
-from repo_tests._pr_dispatch import WORKFLOWS, load, triggers
+from repo_tests._pr_dispatch import REPO_ROOT, WORKFLOWS, load, triggers
 
 _NAME = "context7-lock-refresh.yml"
 _TOOL = "autobot-infrastructure/shared/mcp/tools/context7"
@@ -33,13 +34,15 @@ _TOOL = "autobot-infrastructure/shared/mcp/tools/context7"
 # `xargs`, optionally behind `NAME=value` assignments. Group 1 is that one command up to the next separator or a `#`
 # comment, so each command of a `then … else …` line is checked on its own and a trailing `# --ignore-scripts`
 # comment does not count. `\`-continued lines are joined first (`_joined`). Prose that mentions bun (an `echo` text)
-# is not in command position, and `npm install --global "bun@…"` installs bun itself. A keyword inside quoted prose
-# (`echo "… then bun install"`) can match; that errs towards flagging, never towards passing. Each `NAME=value`
-# prefix splits one way only: the name has no `=` and does not start with a digit, the value holds no whitespace or
-# separator or command-start character, and only spaces or tabs follow it, so the repetition cannot backtrack; the
-# gap after a start is spaces or tabs only, so no start rescans across lines (CodeQL py/redos alert 1356).
+# is not in command position, and `sh …/install-bun.sh` (which installs bun itself) is no bun command. A keyword
+# inside quoted prose (`echo "… then bun install"`) can match; that errs towards flagging, never towards passing.
+# Each `NAME=value` prefix splits one way only: the name has no `=` and does not start with a digit, the value holds
+# no whitespace or separator or command-start character, and only spaces or tabs follow it, so the repetition cannot
+# backtrack; the gap after a start is spaces or tabs only, so no start rescans across lines (CodeQL py/redos alert
+# 1356); a keyword start never follows `=` or a word character, so it cannot restart inside an assignment run.
 _BUN_INSTALLS = re.compile(
-    r"(?:^|[;&|({!]|\b(?:then|else|do|if|time|env|exec|sudo|nohup|xargs)\b)[ \t]*(?:[A-Za-z_]\w*=[^\s;&|({!]*[ \t]+)*"
+    r"(?:^|[;&|({!]|(?<![=\w])(?:then|else|do|if|time|env|exec|sudo|nohup|xargs)\b)[ \t]*"
+    r"(?:[A-Za-z_]\w*=[^\s;&|({!]*[ \t]+)*"
     r"(bun\s+(?:install|i|update|add)\b[^;&|\n#]*)",
     re.M,
 )
@@ -51,7 +54,7 @@ def _joined(run: str) -> str:
 
 
 # A redirection and its target (`> f`, `>> f`, `2> f`, `< f`): a file name is not an argument to the command.
-_REDIRECT = re.compile(r"\d*(?:>>?|<)\s*\S+")
+_REDIRECT = re.compile(r"(?<!\d)\d*(?:>>?|<)\s*\S+")
 
 
 def _passes_the_flag(command: str) -> bool:
@@ -174,11 +177,15 @@ def test_re_resolve_install_stability_major_guard_and_upload_run_in_that_order()
 
 
 def test_the_checkout_keeps_no_credentials_and_bun_is_pinned() -> None:
+    """bun's version lives once, in package.json `packageManager`; the workflow installs it via install-bun.sh."""
     doc = _doc()
     checkout = [s for s in _steps(doc) if str(s.get("uses", "")).startswith("actions/checkout@")]
     assert checkout and all(s["with"]["persist-credentials"] is False for s in checkout)
-    assert doc["env"]["BUN_VERSION"] == "1.3.0"
-    assert any('"bun@${BUN_VERSION}"' in str(s.get("run", "")) for s in _steps(doc))
+    package = json.loads((REPO_ROOT / _TOOL / "package.json").read_text(encoding="utf-8"))
+    assert re.fullmatch(r"bun@\d+\.\d+\.\d+", package.get("packageManager", "")), package.get("packageManager")
+    assert "BUN_VERSION" not in (doc.get("env") or {}), "a second copy of the bun version"
+    assert any(str(s.get("run", "")).strip() == 'sh "${TOOL_DIR}/scripts/install-bun.sh"' for s in _steps(doc))
+    assert (REPO_ROOT / _TOOL / "scripts" / "install-bun.sh").is_file()
 
 
 def test_the_refreshed_bun_lock_is_uploaded() -> None:

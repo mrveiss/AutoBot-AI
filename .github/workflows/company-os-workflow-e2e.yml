@@ -131,15 +131,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Set up Python
-        uses: ./.github/actions/setup-python-ci
+      - name: Set up the Python suite environment (cached virtualenv, #22924)
+        uses: ./.github/actions/setup-python-suite
         with:
-          cache-dependency-path: |
-            requirements*.txt
-            .github/workflows/company-os-workflow-e2e.yml
+          system-packages: 'false'
+          slm: 'false'
 
-      - name: Install CI requirements
-        uses: ./.github/actions/install-ci-requirements
+      - name: Create the overlay virtualenv (the shared one stays as cached, #22943)
+        run: bash scripts/ci/overlay_venv.sh
 
       # The test is an HTTP client plus a subprocess launcher; the server needs uvicorn.
       - name: Install test dependencies
