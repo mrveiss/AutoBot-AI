@@ -9,8 +9,8 @@ judges the response a caller sees. The pieces every such file needs live here, o
 internal exception carries (so a leak is detectable), the app and client builders, and the assertion
 for the ``@with_error_handling`` envelope.
 
-The file is named ``*_test.py`` on purpose: the route/mount readers skip test-named files, and ``build_app`` includes a
-router it receives as a parameter, which no reader can resolve to a router definition.
+It lives in ``tests/``, the test-support directory the route/mount readers and the unconnected-code gate skip:
+``build_app`` includes a router it receives as a parameter, which no reader can resolve to a router definition.
 """
 
 from __future__ import annotations

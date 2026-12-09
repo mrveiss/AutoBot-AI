@@ -29,7 +29,7 @@ from fastapi.routing import APIRoute
 from api import monitoring as monitoring_api
 from api import service_monitor
 from autobot_shared.status_enums import Severity
-from testkit.behaviour_app_test import LEAK, assert_error_envelope, behaviour_client, build_app
+from tests._behaviour_app import LEAK, assert_error_envelope, behaviour_client, build_app
 
 _MON = "/api/monitoring"
 _UNKNOWN_SEVERITY = "weird"  # a value outside the Severity vocabulary

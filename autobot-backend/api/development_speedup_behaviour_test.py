@@ -24,8 +24,8 @@ from fastapi.testclient import TestClient
 from api import dev_speedup_analysis as analysis
 from api import development_speedup as dev
 from autobot_shared.status_enums import Severity
-from testkit.behaviour_app_test import LEAK as _LEAK
-from testkit.behaviour_app_test import behaviour_client, build_app
+from tests._behaviour_app import LEAK as _LEAK
+from tests._behaviour_app import behaviour_client, build_app
 
 _BASE = "/api/dev-speedup"
 

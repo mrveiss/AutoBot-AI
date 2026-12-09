@@ -11,7 +11,7 @@ collector and the connection registry, and the ``@with_error_handling`` envelope
 ``server_error``) when a collaborator raises, which never echoes the cause. The two WebSocket endpoints are judged in
 ``analytics_realtime_behaviour_test.py``.
 
-The controller, its collector, the hardware monitor and Redis are doubles (``testkit/analytics_behaviour_doubles.py``)
+The controller, its collector, the hardware monitor and Redis are doubles (``tests/_analytics_behaviour_doubles.py``)
 patched at the names ``api/analytics.py`` uses; authentication is overridden, so no host metric or network is touched.
 """
 
@@ -29,8 +29,8 @@ from fastapi.routing import APIRoute
 from api import analytics as analytics_api
 from autobot_shared.redis_client import RedisDatabase
 from autobot_shared.status_enums import Severity
-from testkit.analytics_behaviour_doubles import install_analytics_doubles
-from testkit.behaviour_app_test import LEAK, assert_error_envelope, behaviour_client, build_app
+from tests._analytics_behaviour_doubles import install_analytics_doubles
+from tests._behaviour_app import LEAK, assert_error_envelope, behaviour_client, build_app
 
 _BASE = "/api/analytics"
 _error = partial(assert_error_envelope, prefix="ANALYTICS")  # error_code_prefix="ANALYTICS" on every handler covered
