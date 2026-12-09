@@ -28,7 +28,7 @@ from autobot_shared.ssot_config import config
 # STATEMENT position (never an arrow-expression body, a ``??`` operand or a .vue <template>) (#12678).
 DEV_LOG_GUARD = "import.meta.env.DEV && "
 GUARDABLE_SUFFIXES = frozenset({".ts", ".mjs", ".vue"})
-_VUE_SCRIPT = re.compile(r"<script\b[^>]*>(.*?)</script\s*>", re.DOTALL | re.IGNORECASE)
+_VUE_SCRIPT = re.compile(r"<script\b[^>]*>(.*?)</script[^>]*>", re.DOTALL | re.IGNORECASE)
 # A line ending in one of these continues an expression, so the next line is not statement position.
 _CONTINUATION_ENDS = ("=>", "??", "&&", "||", "=", "(", ",", "?", "+", "-", "*")
 # ``--dev-mode`` keeps a call already behind a POSITIVE dev check only (``DEV &&``, ``if (DEV)``); prod-only
