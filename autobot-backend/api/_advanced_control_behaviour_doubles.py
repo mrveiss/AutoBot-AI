@@ -71,7 +71,7 @@ def _takeover() -> SimpleNamespace:
     )
 
 
-def install(monkeypatch) -> SimpleNamespace:
+def install_advanced_control_doubles(monkeypatch) -> SimpleNamespace:
     """Replace the streaming manager, takeover manager, task tracker and emergency stop; return the doubles."""
     outputs = Mock()
 

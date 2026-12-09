@@ -98,7 +98,7 @@ def make_doubles() -> SimpleNamespace:
     )
 
 
-def install(monkeypatch) -> SimpleNamespace:
+def install_analytics_doubles(monkeypatch) -> SimpleNamespace:
     """Build the doubles and patch them in at the names ``api/analytics.py`` uses; return them."""
     doubles = make_doubles()
 

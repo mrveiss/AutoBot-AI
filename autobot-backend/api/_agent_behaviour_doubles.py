@@ -65,7 +65,7 @@ def _patch_publishers(monkeypatch, events: list) -> None:
     monkeypatch.setattr(agent_api, "scoped_reader", lambda _user: "reader")
 
 
-def install(monkeypatch) -> SimpleNamespace:
+def install_agent_doubles(monkeypatch) -> SimpleNamespace:
     """Replace every collaborator ``api/agent.py`` reaches; return the doubles."""
     security = Mock()
     security.check_permission.return_value = True

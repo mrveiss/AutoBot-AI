@@ -28,7 +28,7 @@ import pytest
 from fastapi.websockets import WebSocketDisconnect
 
 from api import advanced_control as control_api
-from api._advanced_control_behaviour_doubles import BASE, EMERGENCY, control_client, install
+from api._advanced_control_behaviour_doubles import BASE, EMERGENCY, control_client, install_advanced_control_doubles
 from api._behaviour_helpers import LEAK, assert_error_envelope
 
 _error = partial(assert_error_envelope, prefix="ADVANCED_CONTROL")
@@ -40,7 +40,7 @@ _BOOT = 1000.0
 
 @pytest.fixture
 def ns(monkeypatch):
-    doubles = install(monkeypatch)
+    doubles = install_advanced_control_doubles(monkeypatch)
     monkeypatch.setattr("psutil.cpu_percent", lambda: 11.0)
     monkeypatch.setattr("psutil.virtual_memory", lambda: SimpleNamespace(percent=22.0))
     monkeypatch.setattr("psutil.disk_usage", lambda path: SimpleNamespace(percent=33.0))

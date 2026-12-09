@@ -25,7 +25,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from api import agent as agent_api
-from api._agent_behaviour_doubles import BASE, agent_client, install
+from api._agent_behaviour_doubles import BASE, agent_client, install_agent_doubles
 from api._behaviour_helpers import LEAK, assert_error_envelope
 from services.ai_stack_client import AIStackError
 
@@ -37,7 +37,7 @@ _QUERY = {"research_query": "q"}
 
 @pytest.fixture
 def ns(monkeypatch):
-    return install(monkeypatch)
+    return install_agent_doubles(monkeypatch)
 
 
 @pytest.fixture

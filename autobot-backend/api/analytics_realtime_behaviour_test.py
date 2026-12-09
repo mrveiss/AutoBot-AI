@@ -20,7 +20,7 @@ import pytest
 from fastapi.websockets import WebSocketDisconnect
 
 from api import analytics as analytics_api
-from api._analytics_behaviour_doubles import POLICY_VIOLATION, install
+from api._analytics_behaviour_doubles import POLICY_VIOLATION, install_analytics_doubles
 from api._behaviour_helpers import LEAK, behaviour_client, build_app
 
 _BASE = "/api/analytics"
@@ -30,7 +30,7 @@ _LIVE = f"{_BASE}/ws/analytics/live"
 
 @pytest.fixture
 def ana(monkeypatch) -> SimpleNamespace:
-    return install(monkeypatch)
+    return install_analytics_doubles(monkeypatch)
 
 
 @pytest.fixture
