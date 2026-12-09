@@ -113,6 +113,9 @@ jobs:
         with:
           system-packages: 'false'
 
+      - name: Create the overlay virtualenv (the shared one stays as cached, #22943)
+        run: bash scripts/ci/overlay_venv.sh
+
       - name: Install backend dependencies
         run: |
           # Hermetic e2e essentials (no Postgres/Redis/network needed).
