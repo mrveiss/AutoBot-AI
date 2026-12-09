@@ -17,6 +17,7 @@
 # source-run means every gate runs. The script never exits non-zero: a broken lookup must cost CI time, never block it.
 #
 # Inputs (env): EVENT_NAME, REF, SHA (the pushed commit), REPO, MAX_RUNS (default 10), MAX_COMMITS (default 50),
+# EQUIV_WORKFLOW + EQUIV_JOB (the job that does the work; both needed for an equivalent-run),
 # GITHUB_OUTPUT. `gh` reads GH_TOKEN. Output: source-run (a run id, or empty), match
 # (tip | intermediate, or empty), skip, equivalent-run.
 set -uo pipefail
@@ -31,6 +32,7 @@ none() { echo "verified-tree: $* -- every gate runs"; emit "" ""; exit 0; }
 MAX_RUNS="${MAX_RUNS:-10}"
 MAX_COMMITS="${MAX_COMMITS:-50}"
 EQUIV_WORKFLOW="${EQUIV_WORKFLOW:-}"
+EQUIV_JOB="${EQUIV_JOB:-}"
 
 tree="$(git rev-parse "${SHA}^{tree}" 2>/dev/null)" || none "cannot read the tree of ${SHA}"
 
@@ -64,15 +66,29 @@ find_stack_match() {
   done <<< "${runs}"
 }
 
-# Sets equiv_id: a green run of EQUIV_WORKFLOW, on main or a stack branch, whose head tree is this tree.
+# True when the run's work job (EQUIV_JOB) concluded success: a run whose jobs all skipped covered nothing.
+work_job_green() {
+  local ok
+  ok="$(gh api "repos/${REPO}/actions/runs/$1/jobs?per_page=100" \
+    --jq "[.jobs[] | select(.name == \"${EQUIV_JOB}\" and .conclusion == \"success\")] | length" \
+    2>/dev/null)" || return 1
+  [ "${ok:-0}" -ge 1 ] 2>/dev/null
+}
+
+# Sets equiv_id: a green push or scheduled run of EQUIV_WORKFLOW on main, whose head tree is this tree and whose work
+# job concluded success. A PR-dispatched run tested a PR diff, not this tip. At most MAX_RUNS runs and one jobs call
+# per same-tree candidate are made; any lookup error leaves equiv_id empty, so the workflow runs.
 find_equivalent() {
-  local runs id sha
+  local runs id sha n=0
   equiv_id=""
-  [ -n "${EQUIV_WORKFLOW}" ] || return 0
-  runs="$(green_runs "${EQUIV_WORKFLOW}" '.head_branch == "main" or (.head_branch | startswith("stack/"))')" || return 0
+  [ -n "${EQUIV_WORKFLOW}" ] && [ -n "${EQUIV_JOB}" ] || return 0
+  runs="$(green_runs "${EQUIV_WORKFLOW}" \
+    '.head_branch == "main" and (.event == "push" or .event == "schedule")')" || return 0
   while read -r id sha; do
     [ -n "${id}" ] || continue
-    if [ "$(git rev-parse "${sha}^{tree}" 2>/dev/null)" = "${tree}" ]; then equiv_id="${id}"; return; fi
+    n=$((n + 1)); [ "${n}" -le "${MAX_RUNS}" ] || break
+    [ "$(git rev-parse "${sha}^{tree}" 2>/dev/null)" = "${tree}" ] || continue
+    if work_job_green "${id}"; then equiv_id="${id}"; return; fi
   done <<< "${runs}"
 }
 

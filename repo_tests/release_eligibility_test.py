@@ -26,6 +26,12 @@ def mod():
     return module
 
 
+@pytest.fixture(autouse=True)
+def _cutover_set(mod, monkeypatch):
+    """OLD < cutover < NEW; the module reads the repo variable once at import."""
+    monkeypatch.setattr(mod, "CUTOVER", "2026-12-01T00:00:00Z")
+
+
 class FakeApi:
     def __init__(self, statuses=(), date=OLD, runs=()):
         self._statuses, self._date, self._runs = list(statuses), date, list(runs)
@@ -96,3 +102,18 @@ def test_the_sync_workflow_runs_the_check_before_the_push():
     gate = next(i for i, s in enumerate(steps) if "release_eligibility.py" in s.get("run", ""))
     push = next(i for i, s in enumerate(steps) if s.get("id") == "sync")
     assert gate < push and "Refuse a main tip" in names[gate]
+
+
+def test_an_unset_cutover_falls_back_to_the_legacy_rule_for_every_sha(mod, monkeypatch):
+    monkeypatch.setattr(mod, "CUTOVER", "")
+    assert mod.check(FakeApi(date=NEW, runs=GREEN_CI), "a" * 40)[0]
+    red = GREEN_CI + [{"path": ".github/workflows/ci.yml@refs/heads/main", "conclusion": "failure"}]
+    assert not mod.check(FakeApi(date=NEW, runs=red), "a" * 40)[0]
+    assert not mod.check(FakeApi(date=NEW), "a" * 40)[0]
+
+
+def test_no_cutover_date_is_hardcoded_and_the_sync_step_passes_the_repo_variable():
+    assert "2026-12-10" not in SCRIPT.read_text(encoding="utf-8")
+    steps = yaml.safe_load(SYNC.read_text(encoding="utf-8"))["jobs"]["sync"]["steps"]
+    gate = next(s for s in steps if "release_eligibility.py" in s.get("run", ""))
+    assert gate["env"]["RELEASE_ELIGIBLE_CUTOVER"] == "${{ vars.RELEASE_ELIGIBLE_CUTOVER }}"

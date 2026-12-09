@@ -125,6 +125,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
+          # The merge time of the change that added the status, set by the coordinator right after it lands; unset
+          # means the legacy rule for every SHA (all ci.yml runs green) with a warning.
+          RELEASE_ELIGIBLE_CUTOVER: ${{ vars.RELEASE_ELIGIBLE_CUTOVER }}
         run: python3 pipeline-scripts/release_eligibility.py --sha "$(git rev-parse origin/main)"
 
       # #15834: no `if:` on the ahead count. With nothing to sync the script still

@@ -127,6 +127,7 @@ jobs:
         with:
           token: ${{ github.token }}
           equivalent-workflow: import-hermeticity-sweep.yml
+          equivalent-job: sweep
 
   sweep:
     needs: [verified]

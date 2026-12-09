@@ -34,8 +34,11 @@ from github_api import GitHubApi, WatchdogError, build_api  # noqa: E402
 
 CONTEXT = "release-eligible"
 CI_WORKFLOW_PATH = ".github/workflows/ci.yml"
-# The first instant a main push is guaranteed to carry the status; set to the merge time of the change that added it.
-CUTOVER = os.environ.get("RELEASE_ELIGIBLE_CUTOVER", "2026-12-10T00:00:00Z")
+# The first instant a main push is guaranteed to carry the status: the repo variable RELEASE_ELIGIBLE_CUTOVER, set to
+# the merge time of the change that added it. Unset fails safe to the legacy rule (every SHA judged by its ci.yml runs).
+CUTOVER = os.environ.get("RELEASE_ELIGIBLE_CUTOVER", "").strip()
+if not CUTOVER:
+    sys.stderr.write("WARNING: RELEASE_ELIGIBLE_CUTOVER is unset: a SHA with no status gets the legacy rule\n")
 
 
 def latest_state(statuses: Sequence[Dict[str, Any]]) -> Tuple[str, str]:
@@ -56,9 +59,9 @@ def decide(state: str, description: str, commit_date: str, runs: Sequence[Dict[s
         return True, f"{CONTEXT} success: {description}"
     if state:
         return False, f"{CONTEXT} is {state}: {description}"
-    if commit_date and commit_date < CUTOVER and all_ci_runs_green(runs):
-        return True, f"legacy SHA (committed {commit_date}, before {CUTOVER}) with every ci.yml run green"
-    return False, f"no {CONTEXT} status and the SHA is not a green legacy SHA (cutover {CUTOVER})"
+    if (not CUTOVER or (commit_date and commit_date < CUTOVER)) and all_ci_runs_green(runs):
+        return True, f"legacy SHA (committed {commit_date}, cutover {CUTOVER or 'unset'}) with every ci.yml run green"
+    return False, f"no {CONTEXT} status and the SHA is not a green legacy SHA (cutover {CUTOVER or 'unset'})"
 
 
 def check(api: GitHubApi, sha: str) -> Tuple[bool, str]:

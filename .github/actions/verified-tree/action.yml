@@ -16,6 +16,11 @@ inputs:
     required: false
     default: ''
 
+  equivalent-job:
+    description: The job of equivalent-workflow that does the work (coverage-report); it must have concluded success.
+    required: false
+    default: ''
+
 outputs:
   skip:
     description: "true when equivalent-workflow need not run: an intermediate commit, or a green run covered the tree."
@@ -43,4 +48,5 @@ runs:
         SHA: ${{ github.sha }}
         REPO: ${{ github.repository }}
         EQUIV_WORKFLOW: ${{ inputs.equivalent-workflow }}
+        EQUIV_JOB: ${{ inputs.equivalent-job }}
       run: bash "${{ github.action_path }}/find_verified_run.sh"
