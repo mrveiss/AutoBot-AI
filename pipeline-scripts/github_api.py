@@ -22,7 +22,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -62,6 +62,10 @@ class WatchdogError(RuntimeError):
 
 class WatchdogConfigError(WatchdogError):
     """Raised when required environment configuration is absent or unusable."""
+
+
+class DeadlineExceeded(WatchdogError):
+    """The client's run-wide ``deadline`` has passed; no further request is attempted (#20573)."""
 
 
 class WatchdogApiError(WatchdogError):
@@ -134,6 +138,8 @@ class GitHubApi:
         repository: str,
         api_root: str = DEFAULT_API_ROOT,
         timeout: int = DEFAULT_REQUEST_TIMEOUT_SECONDS,
+        deadline: Optional[float] = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         # #15204: validated here as well as in load_config, because this is the
         # object that hands the value to the HTTP layer. Direct construction --
@@ -142,6 +148,10 @@ class GitHubApi:
         self.repository = repository
         self.api_root = api_root.rstrip("/")
         self.timeout = timeout
+        # #20573: an absolute ``clock()`` time after which no request starts and no wait outlasts it.
+        # None (the default) is no bound at all, which is what every other script relies on.
+        self.deadline = deadline
+        self.clock = clock
         # #19548: the last response's headers, so a caller can honour a
         # secondary-rate-limit ``Retry-After`` without a second transport.
         self.last_headers: Dict[str, str] = {}
@@ -171,14 +181,24 @@ class GitHubApi:
                 transient_retries += 1
             else:
                 return status, body
-            self.sleep(min(wait, RATE_LIMIT_MAX_WAIT_SECONDS))
+            self.sleep(self._within_deadline(min(wait, RATE_LIMIT_MAX_WAIT_SECONDS)))
 
     @staticmethod
     def sleep(seconds: float) -> None:
         time.sleep(seconds)
 
+    def _within_deadline(self, seconds: float) -> float:
+        """``seconds`` capped at the time left before ``deadline``; raises once none is left (#20573)."""
+        if self.deadline is None:
+            return seconds
+        remaining = self.deadline - self.clock()
+        if remaining <= 0:
+            raise DeadlineExceeded("run deadline passed; no further GitHub request is made")
+        return min(seconds, remaining)
+
     def _send(self, method: str, path: str, payload: Optional[Dict[str, Any]]) -> Tuple[int, Any, Any]:
         """One attempt: ``(status, decoded body, response headers or None)``."""
+        timeout = self._within_deadline(self.timeout)
         url = path if path.startswith("http") else f"{self.api_root}/{path.lstrip('/')}"
         data = json.dumps(payload).encode("utf-8") if payload is not None else None
         request = urllib.request.Request(url=url, method=method, data=data)
@@ -189,7 +209,7 @@ class GitHubApi:
             request.add_header("Content-Type", "application/json")
         self.last_headers = {}
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:  # noqa: S310 - fixed api host
+            with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - fixed api host
                 self.last_headers = {k.lower(): v for k, v in response.headers.items()}
                 body = response.read().decode("utf-8")
                 return response.status, (json.loads(body) if body else None), None

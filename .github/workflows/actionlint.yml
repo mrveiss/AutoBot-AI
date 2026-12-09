@@ -22,10 +22,18 @@ on:
       - "repo_tests/pr_workflows_are_dispatch_only_test.py"
       - "repo_tests/pr_event_fields_are_gone_test.py"
       - "repo_tests/pr_dispatch_contract_test.py"
+      - "repo_tests/satellite_filter_covers_push_paths_test.py"  # #22841
       - "repo_tests/comment_line_number_citations_test.py"  # #20825: moved off the python-suite debt record
       - "repo_tests/python_version_declaration_drift_test.py"  # #20825
       - "repo_tests/workflow_rc_capture_test.py"  # #20825
       - "repo_tests/durations_cache_save_and_restore_test.py"  # #22743
+      - ".github/actions/**"  # #22828: the gh-retry guard reads every composite action
+      - "repo_tests/gh_calls_go_through_retry_test.py"  # #22828
+      - "repo_tests/python_gh_calls_go_through_retry_test.py"  # #22830
+      - "repo_tests/ci_shared_suite_venv_is_never_mutated_test.py"  # #22943
+      - "repo_tests/ci_venv_cache_trust_boundary_test.py"  # #22944
+      - "repo_tests/ci_download_caches_22924_test.py"  # #22948: the download-cache guard runs from here
+      - "scripts/lib/gh_retry.py"  # #22830
 # Least privilege (#15331). Lints workflow files; no token writes.
   workflow_dispatch:
     inputs:
@@ -67,7 +75,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib"   # + scripts/lib: pr-context sources retry_gh (#22828)
           persist-credentials: false
       - uses: ./.github/actions/pr-context
         with:
@@ -142,7 +150,8 @@ jobs:
       - name: Pull requests are dispatch-only and the dispatch contract holds
         run: >-
           python3 -m pytest repo_tests/_pr_dispatch.py repo_tests/pr_workflows_are_dispatch_only_test.py
-          repo_tests/pr_event_fields_are_gone_test.py repo_tests/pr_dispatch_contract_test.py -q
+          repo_tests/pr_event_fields_are_gone_test.py repo_tests/pr_dispatch_contract_test.py
+          repo_tests/satellite_filter_covers_push_paths_test.py -q
 
       # #20825: these three declared `.github/workflows/*.yml` as debt (the twelve-shard suite skipped them on a
       # workflow-only change); they now run here, where that tree already fires. Each imports only pyyaml, pytest,
@@ -158,3 +167,26 @@ jobs:
           repo_tests/durations_cache_save_and_restore_test.py -q
           --deselect repo_tests/python_version_declaration_drift_test.py::test_startup_validator_derives_the_floor_at_runtime
           --deselect repo_tests/durations_cache_save_and_restore_test.py::test_pytest_split_has_the_same_no_file_path
+
+      # #22828: the gh-retry guard reads every workflow, composite action and CI script, so it runs here on a change to
+      # any of them rather than spending the python suite on each (the `.github/actions/**` filter entry above).
+      - name: Every gh call goes through retry_gh
+        run: python3 -m pytest repo_tests/gh_calls_go_through_retry_test.py -q
+
+      # #22830: its Python sibling: the workflow-run scripts call `gh` through `run_gh` (scripts/lib/gh_retry.py).
+      - name: Every workflow-run Python script calls gh through run_gh
+        run: python3 -m pytest repo_tests/python_gh_calls_go_through_retry_test.py -q
+
+      # #22943/#22944: the venv guards read the setup-python-suite action and every workflow (the trust expression each
+      # caller passes, the pip installs after the suite setup), so they run here on a change to any of them rather than
+      # spending the python suite on each (GLOB_RUN_BY_A_DEDICATED_WORKFLOW in repo_tests/_glob_declared_uncovered.py).
+      - name: The shared suite venv is never mutated and its cache trust boundary holds
+        run: >-
+          python3 -m pytest repo_tests/ci_shared_suite_venv_is_never_mutated_test.py
+          repo_tests/ci_venv_cache_trust_boundary_test.py -q
+
+      # #22924/#22948: the download-cache guard reads every workflow and composite action (and the host cache script),
+      # so it runs here on a change to any of them rather than spending the python suite on each
+      # (GLOB_RUN_BY_A_DEDICATED_WORKFLOW in repo_tests/_glob_declared_uncovered.py).
+      - name: Every CI download is cached by content
+        run: python3 -m pytest repo_tests/ci_download_caches_22924_test.py -q
