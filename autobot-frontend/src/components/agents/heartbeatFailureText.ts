@@ -1,3 +1,5 @@
+// Copyright 2025-2026 mrveiss
+// SPDX-License-Identifier: Apache-2.0
 import { httpErrorText, isHttpError } from '@autobot/ui'
 
 const FAILURE_KEYS: Record<number, string> = {
