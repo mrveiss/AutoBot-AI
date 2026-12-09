@@ -124,3 +124,40 @@ def test_hand_written_innerhtml_on_a_long_comma_padded_line_is_reported():
     assert len(line) > 200
     assert agent.scan_for_vulnerabilities(line, "src/app.js")
     assert agent.scan_for_vulnerabilities(line, "src/app.min.js")  # spaced prose is not minified shape
+
+
+@pytest.mark.parametrize("name", ["page.xhtml", "page.shtml", "PAGE.XHTML"])
+@pytest.mark.parametrize(
+    "module, cls", [("security_sanitizer", "SecurityFixAgent"), ("security_deep_sanitizer", "DeepSecurityFixAgent")]
+)
+def test_an_explicit_xhtml_or_shtml_target_is_never_rewritten(tmp_path, name, module, cls):
+    """A directory scan skips these; an explicit file target is held to the same rule (#19914)."""
+    _load("tool_base")
+    agent = getattr(_load(module), cls)()
+    page = tmp_path / name
+    original = "<!DOCTYPE html><html><head></head><body></body></html>\n"
+    page.write_text(original, encoding="utf-8")
+    agent.run(str(page))
+    assert page.read_text(encoding="utf-8") == original
+    assert list(tmp_path.iterdir()) == [page]  # no backup, no report: nothing was processed
+
+
+def test_an_explicit_html_target_is_still_a_target():
+    _load("tool_base")
+    agent = _load("security_deep_sanitizer").DeepSecurityFixAgent()
+    assert agent._explicit_file_targets("page.html") == ["page.html"]
+
+
+@pytest.mark.parametrize(
+    "var, value, attr, expected",
+    [
+        ("AUTOBOT_MINIFIED_MIN_LENGTH", "invalid", "MINIFIED_MIN_LENGTH", 200),
+        ("AUTOBOT_MINIFIED_MIN_COMMAS", "", "MINIFIED_MIN_COMMAS", 10),
+        ("AUTOBOT_MINIFIED_MAX_WHITESPACE_RATIO", "nope", "MINIFIED_MAX_WHITESPACE_RATIO", 0.1),
+        ("AUTOBOT_MINIFIED_MIN_LENGTH", "350", "MINIFIED_MIN_LENGTH", 350),
+        ("AUTOBOT_MINIFIED_MAX_WHITESPACE_RATIO", "0.25", "MINIFIED_MAX_WHITESPACE_RATIO", 0.25),
+    ],
+)
+def test_a_malformed_minified_setting_falls_back_instead_of_failing_the_import(monkeypatch, var, value, attr, expected):
+    monkeypatch.setenv(var, value)
+    assert getattr(_load("tool_base"), attr) == expected

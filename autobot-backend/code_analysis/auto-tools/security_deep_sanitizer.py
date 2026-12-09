@@ -709,7 +709,7 @@ The Enhanced Security Fix Agent implements a multi-layered defense strategy:
 
         self._set_scan_root(target_path)
         if os.path.isfile(target_path):
-            files_to_process = [target_path]
+            files_to_process = self._explicit_file_targets(target_path)
         elif os.path.isdir(target_path):
             logger.info("📂 Scanning directory: %s", target_path)
             files_to_process = self.scan_directory(target_path)

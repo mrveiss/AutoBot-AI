@@ -40,6 +40,13 @@ _DEV_COND = (
 # A leading positive term may be ANDed with more terms (``if (DEV && verbose)``); ``||`` is excluded (not dev-only).
 _DEV_IF_COND = rf"{_DEV_COND}(?:\s*&&[^()|]*)?"
 _DEV_GUARDED_BEFORE = re.compile(rf"(?:\bif\s*\(\s*{_DEV_IF_COND}\s*\)\s*\{{?\s*|{_DEV_COND}\s*&&\s*)$")
+# A one-statement guard directly in front of a call being REMOVED goes with it: ``if (<cond>) console.log(..)`` and
+# ``<dev/prod check> && console.log(..)`` would otherwise leave an unfinished ``if`` / a dangling ``&&`` that makes
+# the NEXT statement conditional.
+_STATEMENT_GUARD_BEFORE = re.compile(
+    r"(?:\bif\s*\((?:[^()\n]|\([^()\n]*\))*\)\s*"
+    r"|(?:!\s*)?(?:import\.meta\.env\.(?:DEV|PROD)|process\.env\.NODE_ENV\s*[!=]==?\s*['\"]\w+['\"])\s*&&\s*)$"
+)
 # A multi-line ``if (<dev check>) {`` opener: calls until its closing brace are dev code (braces counted naively).
 _DEV_BLOCK_OPEN = re.compile(rf"^\s*if\s*\(\s*{_DEV_IF_COND}\s*\)\s*\{{\s*$")
 
@@ -62,6 +69,12 @@ def _dev_block_lines(lines: List[str]) -> set:
                     inside.add(i)
             i += 1
     return inside
+
+
+def _with_statement_guard(content: str, line_start: int, start: int, end: int, match: str) -> Tuple[int, str]:
+    """Widen a call span to the one-statement guard right before it on its line (see ``_STATEMENT_GUARD_BEFORE``)."""
+    guard = _STATEMENT_GUARD_BEFORE.search(content[line_start:start])
+    return (line_start + guard.start(), content[line_start + guard.start() : end]) if guard else (start, match)
 
 
 class ConsoleLogCleaner(ConsoleLogToolBase):
@@ -150,7 +163,11 @@ class ConsoleLogCleaner(ConsoleLogToolBase):
 
     def _keeps_dev_guarded(self, before_match: str) -> bool:
         """True when the call already sits behind a positive dev check and a dev flag asks to keep it (#12678)."""
-        return (self.dev_mode or self.replace_with_dev_logging) and bool(_DEV_GUARDED_BEFORE.search(before_match))
+        if not (self.dev_mode or self.replace_with_dev_logging):
+            return False
+        found = _DEV_GUARDED_BEFORE.search(before_match)
+        # ``!import.meta.env.DEV && log()`` is a PROD-only call: the suffix matches, the negation says otherwise.
+        return bool(found) and not before_match[: found.start()].rstrip().endswith("!")
 
     def is_in_string_or_comment_on_line(self, before_text: str, full_line: str) -> bool:
         """Check if position is inside string or comment on current line."""
@@ -256,7 +273,7 @@ class ConsoleLogCleaner(ConsoleLogToolBase):
             # Check if it's a standalone statement
             # Look for preceding whitespace to maintain formatting
             line_start = content.rfind("\n", 0, start) + 1
-            indent = content[line_start:start]
+            start, match = _with_statement_guard(content, line_start, start, end, match)
 
             # Check if entire line is just the console.log
             line_end = content.find("\n", end)
@@ -314,8 +331,10 @@ class ConsoleLogCleaner(ConsoleLogToolBase):
         return [m.span(1) for m in _VUE_SCRIPT.finditer(content)]
 
     @staticmethod
-    def _is_guardable_call(content: str, start: int) -> bool:
-        """True when the call at ``start`` is a statement a ``DEV &&`` prefix cannot break (#12678)."""
+    def _is_guardable_call(content: str, start: int, end: int) -> bool:
+        """True when the call at ``start``..``end`` is a statement a ``DEV &&`` prefix cannot break (#12678)."""
+        if content[end:].lstrip().startswith("??"):  # ``log(..)\n  ?? x``: ``&&`` and ``??`` cannot mix unparenthesised
+            return False
         line_start = content.rfind("\n", 0, start) + 1
         line_end = content.find("\n", start)
         if "??" in content[line_start : len(content) if line_end == -1 else line_end]:
@@ -330,7 +349,9 @@ class ConsoleLogCleaner(ConsoleLogToolBase):
         ranges = self._guardable_ranges(content, file_path)
         spans = sorted(self.find_console_logs(content), key=lambda span: span[0], reverse=True)
         spans = [
-            s for s in spans if any(lo <= s[0] < hi for lo, hi in ranges) and self._is_guardable_call(content, s[0])
+            s
+            for s in spans
+            if any(lo <= s[0] < hi for lo, hi in ranges) and self._is_guardable_call(content, s[0], s[1])
         ]
         for start, _end, _text in spans:
             content = content[:start] + DEV_LOG_GUARD + content[start:]

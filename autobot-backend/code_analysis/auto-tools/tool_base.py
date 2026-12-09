@@ -32,19 +32,20 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
+from autobot_shared.env_utils import env_float_clamped, env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.status_enums import Severity
 from code_intelligence.python_files import is_excluded
 from utils.file_categorization import SKIP_DIRS
-from utils.file_types import HTML_REWRITE_EXTENSIONS
+from utils.file_types import HTML_EXTENSIONS, HTML_REWRITE_EXTENSIONS
 
 logger = get_logger(__name__)
 
 # A match's context is "minified" when it is one line longer than this with this many commas (#19046).
-MINIFIED_MIN_LENGTH = int(os.environ.get("AUTOBOT_MINIFIED_MIN_LENGTH", "200"))
-MINIFIED_MIN_COMMAS = int(os.environ.get("AUTOBOT_MINIFIED_MIN_COMMAS", "10"))
+MINIFIED_MIN_LENGTH = env_int_clamped("AUTOBOT_MINIFIED_MIN_LENGTH", 200, min_v=1)
+MINIFIED_MIN_COMMAS = env_int_clamped("AUTOBOT_MINIFIED_MIN_COMMAS", 10, min_v=0)
 # A context with more than this fraction of whitespace is hand-written, not minified (#19046).
-MINIFIED_MAX_WHITESPACE_RATIO = float(os.environ.get("AUTOBOT_MINIFIED_MAX_WHITESPACE_RATIO", "0.1"))
+MINIFIED_MAX_WHITESPACE_RATIO = env_float_clamped("AUTOBOT_MINIFIED_MAX_WHITESPACE_RATIO", 0.1, min_v=0.0, max_v=1.0)
 # Directories holding third-party code the scanners must not rewrite or report (a subset of SKIP_DIRS).
 VENDORED_DIRS = frozenset({"node_modules", "vendor", "bower_components"})
 
@@ -175,6 +176,14 @@ class SecurityFixToolBase:
     # (the exact text inserted, so each tool's output is byte-for-byte kept).
 
     _HTML_EXTENSIONS = tuple(sorted(HTML_REWRITE_EXTENSIONS))  # #19914: rewriters skip .xhtml/.shtml
+    _HTML_NO_REWRITE = tuple(sorted(HTML_EXTENSIONS - HTML_REWRITE_EXTENSIONS))
+
+    def _explicit_file_targets(self, target_path: str) -> List[str]:
+        """An explicit file target is held to the directory scan's rewrite subset: no ``.xhtml``/``.shtml`` (#19914)."""
+        if target_path.lower().endswith(self._HTML_NO_REWRITE):
+            logger.error("Refusing to rewrite %s: XML/server-side-include HTML is not rewritten", target_path)
+            return []
+        return [target_path]
 
     def _csp_header(self) -> str:
         """Hook: the CSP ``<meta>`` tag (without surrounding newlines)."""

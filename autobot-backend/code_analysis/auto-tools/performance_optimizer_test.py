@@ -56,15 +56,15 @@ def _run(tmp_path, js_file, **flags):
 
 def test_default_removes_every_console_log_and_keeps_other_methods(tmp_path, js_file):
     out = _run(tmp_path, js_file)
-    assert "console.log" not in out
-    assert "console.error('kept')" in out
+    # the env-guarded call goes WITH its guard: a leftover ``DEV &&`` would make the next statement dev-only
+    assert out == "function f() {\n  console.error('kept');\n}\n"
 
 
 def test_dev_mode_keeps_env_guarded_logs_and_removes_the_rest(tmp_path, js_file):
     out = _run(tmp_path, js_file, dev_mode=True)
-    assert "console.log('plain')" not in out
-    assert "import.meta.env.DEV && console.log('dev only');" in out
-    assert "console.error('kept')" in out
+    assert out == (
+        "function f() {\n" "  import.meta.env.DEV && console.log('dev only');\n" "  console.error('kept');\n" "}\n"
+    )
 
 
 def test_replace_with_dev_logging_guards_instead_of_deleting(tmp_path, js_file):
@@ -141,7 +141,27 @@ def test_vue_script_block_end_tag_variants(tmp_path, close):
 )
 def test_dev_mode_removes_prod_only_calls(tmp_path, line):
     out, _ = _run_source(tmp_path, "app.ts", line + "\n", dev_mode=True)
-    assert "console.log" not in out
+    assert out == ""  # the whole statement, never an unfinished ``if (...)``
+
+
+def test_dev_mode_removes_a_call_behind_a_negated_dev_check(tmp_path):
+    source = "!import.meta.env.DEV && console.log('production');\nconsole.error('kept');\n"
+    out, _ = _run_source(tmp_path, "app.ts", source, dev_mode=True)
+    assert out == "console.error('kept');\n"
+
+
+def test_replace_with_dev_logging_does_not_stack_a_guard_on_a_negated_dev_check(tmp_path):
+    source = "!import.meta.env.DEV && console.log('production');\n"
+    out, original = _run_source(tmp_path, "app.ts", source, replace_with_dev_logging=True)
+    assert out == original
+
+
+def test_a_call_continued_by_a_nullish_operand_on_the_next_line_is_not_guarded(tmp_path):
+    source = 'console.log("x")\n  ?? fallback();\n'
+    out, original = _run_source(tmp_path, "app.mjs", source, replace_with_dev_logging=True)
+    assert out == original
+    out, _ = _run_source(tmp_path, "b.mjs", 'console.log("x");\n', replace_with_dev_logging=True)
+    assert out == f'{GUARD}console.log("x");\n'
 
 
 @pytest.mark.parametrize(

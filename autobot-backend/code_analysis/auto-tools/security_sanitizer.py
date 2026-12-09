@@ -554,7 +554,7 @@ class SecurityFixAgent(SecurityFixToolBase):
 
         # Determine if target is file or directory
         if os.path.isfile(target_path):
-            files_to_process = [target_path]
+            files_to_process = self._explicit_file_targets(target_path)
         elif os.path.isdir(target_path):
             logger.info("📂 Scanning directory: %s", target_path)
             files_to_process = self.scan_directory(target_path)
