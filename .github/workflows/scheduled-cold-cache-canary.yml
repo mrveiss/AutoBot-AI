@@ -22,13 +22,13 @@
 #
 # No pull-request CI slot: the trigger is `schedule`/`workflow_dispatch`, never `pull_request`,
 # and a scheduled run's ref is `main`, whose runs the PR slot coordinator leaves alone (it skips a fixed set of branch names).
-# 02:47 UTC sits between coverage (02:00) and the failure sweep (07:23).
+# 03:20 UTC sits between coverage (02:00) and the failure sweep (07:23).
 
 name: Scheduled Cold-Cache Canary
 
 on:
   schedule:
-    - cron: '47 2 * * *'
+    - cron: '20 3 * * *'
   workflow_dispatch:
 
 permissions:

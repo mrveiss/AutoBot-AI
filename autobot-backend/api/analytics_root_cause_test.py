@@ -542,7 +542,7 @@ class TestRootCauseAnalyzerErrorHandling:
             report = await analyzer.analyze_task_failure("task-123")
 
             assert report.analysis_status == "failed"
-            assert "Analysis error" in report.error_message
+            assert report.error_message == "Analysis error"  # a fixed message, never the cause (#22947)
 
     @pytest.mark.asyncio
     async def test_causal_chain_traversal_failure(self):
@@ -564,7 +564,7 @@ class TestRootCauseAnalyzerErrorHandling:
             report = await analyzer.analyze_task_failure("task-123")
 
             assert report.analysis_status == "failed"
-            assert "Traversal failed" in report.error_message
+            assert report.error_message == "Analysis error"  # "Traversal failed" stays in the log (#22947)
 
 
 class TestRootCauseAPIEndpoint:

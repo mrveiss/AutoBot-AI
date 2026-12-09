@@ -65,7 +65,7 @@ function copyToClipboard(text: string): void {
 <template>
   <div class="p-6">
     <!-- Connection Test Card -->
-    <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6 mb-6">
+    <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6 mb-6">
       <div class="flex items-center justify-between mb-4">
         <h2 class="text-lg font-semibold">{{ $t('settings.aPISettings.connectionStatus') }}</h2>
         <button
@@ -93,7 +93,7 @@ function copyToClipboard(text: string): void {
     </div>
 
     <!-- API Endpoints -->
-    <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6 mb-6">
+    <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6 mb-6">
       <h2 class="text-lg font-semibold mb-6">{{ $t('settings.aPISettings.aPIEndpoints') }}</h2>
 
       <div class="space-y-4">
@@ -185,7 +185,7 @@ function copyToClipboard(text: string): void {
     </div>
 
     <!-- Configuration Reference -->
-    <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6">
+    <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
       <h2 class="text-lg font-semibold mb-4">{{ $t('settings.aPISettings.configurationReference') }}</h2>
       <p class="text-sm text-autobot-text-tertiary mb-4">
         {{ $t('settings.aPISettings.theseSettingsAreDefined') }}

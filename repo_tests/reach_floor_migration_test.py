@@ -144,8 +144,7 @@ def _candidate_floor_names(source: str) -> list[str]:
 
     A constant named e.g. `MIN_FILES_SCANNED` that is itself passed as
     `declare(..., floor=MIN_FILES_SCANNED, ...)` is not a hand-rolled floor --
-    it is the documented, already-migrated one, exactly the shape
-    `env_var_bare_cast_test.py` uses. Excluding by reference rather than by
+    it is the documented, already-migrated one. Excluding by reference rather than by
     file lets an already-migrated file keep OTHER named constants (`growth=`,
     `skips=`) without those constants being misread as further violations.
     """
@@ -193,10 +192,10 @@ def test_the_detector_finds_a_floor_it_is_shown() -> None:
 def test_the_detector_does_not_flag_an_already_migrated_floor() -> None:
     """Contrast pair: a floor already fed to `declare()` must not double-count.
 
-    `env_var_bare_cast_test.py` names its floor `MIN_FILES_SCANNED` and passes
-    it to `declare(floor=MIN_FILES_SCANNED, ...)` -- the documented pattern.
+    A constant named `MIN_FILES_SCANNED` that is passed to
+    `declare(floor=MIN_FILES_SCANNED, ...)` is the documented pattern.
     """
-    source = (_REPO_ROOT / "repo_tests" / "env_var_bare_cast_test.py").read_text(encoding="utf-8")
+    source = "MIN_FILES_SCANNED = 4070\nREACH = declare(\n    floor=MIN_FILES_SCANNED,\n)\n"
     assert "MIN_FILES_SCANNED" not in _candidate_floor_names(source), (
         "detector flagged a constant already passed to declare(floor=...) -- it double-counts "
         "a migrated floor as unmigrated"

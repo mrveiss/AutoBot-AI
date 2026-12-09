@@ -100,6 +100,8 @@ def test_the_entry_names_the_variable_the_reach_registry_reads() -> None:
         ("push", "", "refs/heads/issue-1-feature", False),
         ("workflow_dispatch", "", "refs/heads/issue-1-feature", False),
         ("workflow_dispatch", "", "refs/heads/train-t1", True),
+        ("workflow_dispatch", "", "refs/heads/stack/20261207T1200", True),  # #22843: a stack tip
+        ("workflow_dispatch", "", "refs/heads/stacked/x", False),  # #22843: only the `stack/` prefix
     ],
 )
 def test_ci_and_the_lane_enforce_the_audit_only_where_main_is_judged(event, head_ref, ref, expected) -> None:
@@ -193,11 +195,12 @@ _RUNNER_SHELL = ["bash", "-e", "-c"]
 
 
 def _run_step(step: dict, tmp_path: Path, exit_code: int) -> subprocess.CompletedProcess:
-    """Run a workflow step's shell with a stub ``python`` that exits *exit_code* after a SKIP line."""
+    """Run a workflow step's shell with a stub ``python`` that exits *exit_code* after a SKIP and a STALE line."""
     make_repo(tmp_path, default_branch="main")
     stub = tmp_path / "bin"
     stub.mkdir(exist_ok=True)
-    (stub / "python").write_text(f'#!/bin/sh\necho "SKIP  floor-x: reason"\nexit {exit_code}\n', encoding="utf-8")
+    script = f'#!/bin/sh\necho "SKIP  floor-y: informational"\necho "STALE floor-x: reason"\nexit {exit_code}\n'
+    (stub / "python").write_text(script, encoding="utf-8")
     (stub / "python").chmod(0o755)
     out = tmp_path / "out"
     out.touch()
