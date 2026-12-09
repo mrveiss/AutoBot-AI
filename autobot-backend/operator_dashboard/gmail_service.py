@@ -24,6 +24,7 @@ from googleapiclient.errors import HttpError
 
 from autobot_shared.logging_manager import get_logger
 from services.gateway.egress_governor import (
+    EGRESS_DENIED_ERROR,
     EGRESS_PLATFORM_GMAIL,
     egress_governor,
     mask_email,
@@ -133,15 +134,23 @@ class GmailService:
         return egress_governor.denial_payload(verdict)
 
     @staticmethod
-    def _encode_mime(to: str, subject: str, body: str, from_address: str) -> str:
-        """Build the plain-text MIME message and return it base64url-encoded."""
+    def _build_payload(to: str, subject: str, body: str, from_address: str, thread_id: str | None) -> Dict[str, Any]:
+        """Build the plain-text MIME message as a base64url Gmail ``raw`` payload (no I/O, no send)."""
         message = MIMEText(body)
         message["to"] = to
         message["from"] = from_address
         message["subject"] = subject
-        return base64.urlsafe_b64encode(message.as_bytes()).decode()
+        payload: Dict[str, Any] = {"raw": base64.urlsafe_b64encode(message.as_bytes()).decode()}
+        if thread_id is not None:
+            payload["threadId"] = thread_id  # Reply to existing thread
+        return payload
 
-    def _send_blocking(
+    def _under_send_lock(self, work):
+        """Run *work* under ``_send_lock`` (``_service_lock`` nests inside); the transport is single-threaded."""
+        with self._send_lock:
+            return work()
+
+    async def _send_gated(
         self,
         to: str,
         subject: str,
@@ -149,17 +158,22 @@ class GmailService:
         from_address: str,
         thread_id: str | None = None,
     ) -> Dict[str, Any]:
-        """Build the message and execute the send in ONE worker, after the governor allowed it.
+        """The one Gmail send: governor verdict first, then the blocking work in a single worker thread.
 
-        Credential load, MIME encoding, request building and ``execute`` all block, so they run
-        together off the event loop; ``_send_lock`` keeps the shared transport single-threaded.
+        A denial returns the payload before any credential load or encoding. Otherwise the credential
+        load, MIME build, request build and ``execute`` run together off the event loop under ``_send_lock``.
         """
-        with self._send_lock:
-            service = self._get_service()
-            payload: Dict[str, Any] = {"raw": self._encode_mime(to, subject, body, from_address)}
-            if thread_id is not None:
-                payload["threadId"] = thread_id  # Reply to existing thread
-            return service.users().messages().send(userId="me", body=payload).execute()
+        denied = await self._gate_send(to)
+        if denied is not None:
+            return denied
+        return await asyncio.to_thread(
+            self._under_send_lock,
+            lambda: self._get_service()
+            .users()
+            .messages()
+            .send(userId="me", body=self._build_payload(to, subject, body, from_address, thread_id))
+            .execute(),
+        )
 
     async def send_reply(
         self,
@@ -191,11 +205,10 @@ class GmailService:
             ValueError: If credentials invalid
             HttpError: If Gmail API request fails
         """
-        denied = await self._gate_send(to)
-        if denied is not None:
-            return denied
         try:
-            result = await asyncio.to_thread(self._send_blocking, to, subject, body, from_address, thread_id)
+            result = await self._send_gated(to, subject, body, from_address, thread_id)
+            if result.get("error") == EGRESS_DENIED_ERROR:
+                return result
 
             logger.info(f"Sent email reply: message_id={result['id']}, " f"thread_id={thread_id}, to={to}")
 
@@ -232,11 +245,10 @@ class GmailService:
             ValueError: If credentials invalid
             HttpError: If Gmail API request fails
         """
-        denied = await self._gate_send(to)
-        if denied is not None:
-            return denied
         try:
-            result = await asyncio.to_thread(self._send_blocking, to, subject, body, from_address)
+            result = await self._send_gated(to, subject, body, from_address)
+            if result.get("error") == EGRESS_DENIED_ERROR:
+                return result
 
             logger.info(f"Sent new email: message_id={result['id']}, to={to}")
 

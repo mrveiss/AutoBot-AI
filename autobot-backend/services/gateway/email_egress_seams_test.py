@@ -14,6 +14,7 @@ the send.
 The guard itself lives in ``email_egress_guard`` (its rules are documented there).
 """
 
+import ast
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -114,6 +115,24 @@ class TestGmailSeam:
 
         assert result == {"id": "m1"}
         svc._service.users().messages().send.assert_called_once()
+
+
+_GUARD_RELPATH = "services/gateway/email_egress_guard.py"
+_FORBIDDEN_IMPORTS = {"smtplib", "aiosmtplib", "httpx", "requests", "aiohttp"}
+_FORBIDDEN_CALLS = {"post", "send", "sendmail", "request"}
+
+
+def test_the_guard_module_the_sweep_skips_contains_no_send_seam():
+    """The sweep skips only the guard's exact relpath, so no real transport may live in it."""
+    tree = ast.parse((_BACKEND / _GUARD_RELPATH).read_text(encoding="utf-8"))
+    imported = {
+        (a.name if isinstance(n, ast.Import) else n.module or "").split(".")[0]
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Import | ast.ImportFrom)
+        for a in (n.names if isinstance(n, ast.Import) else [n])
+    }
+    called = {n.func.attr for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)}
+    assert not imported & _FORBIDDEN_IMPORTS and not called & _FORBIDDEN_CALLS
 
 
 def _dotted(rel: str) -> str:
@@ -364,7 +383,7 @@ class TestEmailSendGuard:
             rel = path.relative_to(_BACKEND).as_posix()
             if (
                 path.name.endswith("_test.py")
-                or path.name == "email_egress_guard.py"
+                or rel == _GUARD_RELPATH
                 or rel.startswith(("tests/", "code_analysis/"))
                 or "venv" in rel
             ):
