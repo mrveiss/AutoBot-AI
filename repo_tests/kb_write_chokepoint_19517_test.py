@@ -320,6 +320,31 @@ for _script in (
     UNSCOPED_SYSTEM["autobot-infrastructure/shared/" + _script] = "operator script outside the backend package"
 
 
+#: The UNSCOPED_SYSTEM keys as first frozen (#20183). The live table may only drop keys from this set, so a
+#: module cannot lose its ``internal_write_scope`` and be re-listed as an exemption: a new key fails here.
+_UNSCOPED_SYSTEM_BASELINE = frozenset(
+    {
+        _B + "agents/web_researcher.py",
+        _B + "api/workflow.py",
+        _B + "intelligence/intelligent_agent.py",
+        _B + "knowledge/adapters/okf_adapter.py",
+        _B + "services/codebase_indexing_service.py",
+        _B + "tasks/knowledge_tasks.py",
+        _B + "knowledge/bulk.py",
+        _B + "knowledge/connectors/base.py",
+        _B + "knowledge_sync_incremental.py",
+        _B + "services/man_page_ingestion.py",
+        _B + "services/fact_extraction_service.py",
+        "autobot-infrastructure/shared/scripts/claude_md_reindex_cli.py",
+        "autobot-infrastructure/shared/scripts/identity_config_utility.py",
+        "autobot-infrastructure/shared/scripts/quick_populate_kb.py",
+        "autobot-infrastructure/shared/scripts/reset_kb_dimensions.py",
+        "autobot-infrastructure/shared/scripts/utilities/integrate_system_knowledge.py",
+        "autobot-infrastructure/shared/scripts/utilities/quick_test_os_context.py",
+    }
+)
+
+
 def unscoped_system_modules(sources: dict[str, str]) -> set[str]:
     system = {p for p, (kind, _) in WRITE_PATHS.items() if kind == SYSTEM}
     return {p for p in system if p in sources and not _spelled(sources[p], frozenset({INTERNAL_SCOPE}))}
@@ -331,8 +356,12 @@ def test_a_system_site_enters_the_internal_scope_and_the_unscoped_set_only_shrin
         f"{sorted(bare - set(UNSCOPED_SYSTEM))} are SYSTEM writes that spell no internal_write_scope. "
         "Wrap the write in knowledge.write_scope.internal_write_scope()."
     )
-    assert not set(UNSCOPED_SYSTEM) - bare, (
-        f"{sorted(set(UNSCOPED_SYSTEM) - bare)} now enter internal_write_scope. Delete them from UNSCOPED_SYSTEM."
+    assert (
+        not set(UNSCOPED_SYSTEM) - bare
+    ), f"{sorted(set(UNSCOPED_SYSTEM) - bare)} now enter internal_write_scope. Delete them from UNSCOPED_SYSTEM."
+    assert set(UNSCOPED_SYSTEM) <= _UNSCOPED_SYSTEM_BASELINE, (
+        f"{sorted(set(UNSCOPED_SYSTEM) - _UNSCOPED_SYSTEM_BASELINE)} are new UNSCOPED_SYSTEM exemptions. "
+        "The set may only shrink: enter internal_write_scope instead of adding an exemption."
     )
 
 
@@ -445,3 +474,16 @@ def test_the_passthrough_check_sees_positional_and_keyword_metadata_and_not_a_li
     assert passthrough_writes("async def f(kb, m):\n    await kb.store_fact('x', m)\n") == {"f"}
     assert passthrough_writes("async def f(kb, m):\n    await kb.add_document(content='x', metadata=m)\n") == {"f"}
     assert not passthrough_writes("async def f(kb, m):\n    await kb.store_fact('x', {'a': m})\n")
+
+
+def test_the_unscoped_system_check_flags_a_bare_write_and_passes_one_in_the_internal_scope():
+    path = next(p for p, (k, _) in WRITE_PATHS.items() if k == SYSTEM)
+    bare = "async def f(kb):\n    await kb.store_fact('x', {})\n"
+    scoped = "async def f(kb):\n    with internal_write_scope():\n        await kb.store_fact('x', {})\n"
+    assert unscoped_system_modules({path: bare}) == {path}
+    assert unscoped_system_modules({path: scoped}) == set()
+
+
+def test_the_unscoped_system_baseline_only_lists_keys_that_are_classified_system():
+    stray = sorted(p for p in _UNSCOPED_SYSTEM_BASELINE if WRITE_PATHS.get(p, ("", ""))[0] != SYSTEM)
+    assert not stray, f"{stray} are in _UNSCOPED_SYSTEM_BASELINE but not classified SYSTEM in WRITE_PATHS."
