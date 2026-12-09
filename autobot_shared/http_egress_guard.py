@@ -27,7 +27,7 @@ class EgressBlockedError(aiohttp.ClientError, ValueError):
     """
 
 
-def _external_apis_disabled() -> bool:
+def external_apis_disabled() -> bool:
     """The privacy switch (#19822) via the canonical flag parser (strips, case-insensitive).
 
     A value that is not a boolean (a typo) fails closed: the switch reads as on.
@@ -51,23 +51,49 @@ def _disallowed(url: str, private_network_hint: bool) -> EgressBlockedError:
     return EgressBlockedError(f"Refusing outbound request to a disallowed address: {url!r}. {advice}")
 
 
+def _external_refusal(url: str) -> EgressBlockedError:
+    return EgressBlockedError(
+        f"Refusing outbound request to an external address: {url!r}. "
+        "AUTOBOT_DISABLE_EXTERNAL_APIS is on; only AutoBot-internal and private-network targets are allowed."
+    )
+
+
 async def _assert_allowed_switch_on(url: str, allow_private: bool, private_network_hint: bool) -> None:
-    """Egress check with the privacy switch on: the target is classified ONCE, failing closed (#19822).
+    """Egress check with the privacy switch on: ONE resolution decides, failing closed (#19822).
 
-    :func:`url_locality_async` calls an unresolvable or timed-out host ``public``, so a DNS failure is refused
-    as external instead of slipping past a second lookup. A non-public target needs no second lookup unless
-    *allow_private* admits it, where :func:`is_public_url_async` still applies the hard blocks (link-local, metadata).
+    The host is resolved once. A public (or unresolvable/timed-out) answer is refused as external. A non-public
+    answer is admitted only with *allow_private*, and only if none of the SAME addresses is hard-blocked
+    (loopback, link-local/metadata, reserved): a second lookup would let a host that answers private and then
+    public (DNS rebinding) through.
     """
-    from autobot_shared.url_safety import PUBLIC, is_public_url_async, url_locality_async
+    from urllib.parse import urlparse
 
-    if await url_locality_async(url) == PUBLIC:
-        raise EgressBlockedError(
-            f"Refusing outbound request to an external address: {url!r}. "
-            "AUTOBOT_DISABLE_EXTERNAL_APIS is on; only AutoBot-internal and private-network targets are allowed."
-        )
-    if allow_private and await is_public_url_async(url, allow_private=True):
+    from autobot_shared.url_safety import PUBLIC, any_hard_blocked, locality_of_addresses, resolve_url_addresses_async
+
+    addresses = await resolve_url_addresses_async(url)
+    if locality_of_addresses(addresses) == PUBLIC:
+        raise _external_refusal(url)
+    if allow_private and urlparse(url).scheme in ("http", "https") and not any_hard_blocked(addresses):
         return
     raise _disallowed(url, private_network_hint)
+
+
+async def assert_switch_allows(url: str) -> None:
+    """With the privacy switch on, refuse a public *url* on a path that carries no other guard (#19822).
+
+    For the unguarded ``guard_egress=None`` route of the shared client: internal service traffic keeps
+    working (private, loopback, internal-origin allowlist), a public destination is refused. A no-op
+    with the switch off.
+    """
+    if not external_apis_disabled():
+        return
+    from autobot_shared.egress_allowlist import is_internal_origin
+    from autobot_shared.url_safety import PUBLIC, url_locality_async
+
+    if await is_internal_origin(url):
+        return
+    if await url_locality_async(url) == PUBLIC:
+        raise _external_refusal(url)
 
 
 async def _assert_egress_allowed(url: str, *, allow_private: bool, private_network_hint: bool = True) -> None:
@@ -78,10 +104,14 @@ async def _assert_egress_allowed(url: str, *, allow_private: bool, private_netwo
     ``AUTOBOT_CONNECTOR_PRIVATE_NETWORK_EGRESS`` setting in the message; pass ``False`` where that setting
     has no effect (:data:`EGRESS_POLICY` and :func:`assert_public_egress` hard-code public-only).
     With ``AUTOBOT_DISABLE_EXTERNAL_APIS`` on, a public target is refused (#19822).
+
+    Callers that admit an allowlisted internal origin (:func:`assert_egress_policy`) do so BEFORE this runs, so
+    such a host is admitted with the switch on even if it resolves publicly: operator-configured internal
+    origins (SSOT / allowlist) are trusted, and the switch only governs destinations nobody configured.
     """
     from autobot_shared.url_safety import is_public_url_async
 
-    if _external_apis_disabled():
+    if external_apis_disabled():
         return await _assert_allowed_switch_on(url, allow_private, private_network_hint)
     if await is_public_url_async(url, allow_private=allow_private):
         return
