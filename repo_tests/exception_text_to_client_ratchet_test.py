@@ -272,11 +272,8 @@ def test_the_baseline_check_fails_on_a_planted_site_and_on_a_stale_entry() -> No
 
 
 def test_the_baseline_file_is_sorted_unique_and_keys_are_well_formed() -> None:
-    lines = [
-        ln.strip()
-        for ln in (repo_root() / _BASELINE_REL).read_text(encoding="utf-8").splitlines()
-        if ln.strip() and not ln.lstrip().startswith("#")
-    ]
+    text = (repo_root() / _BASELINE_REL).read_text(encoding="utf-8")
+    lines = [cl.text.strip() for cl in code_lines(text, name=_BASELINE_REL) if cl.text.strip()]
     assert lines == sorted(set(lines)), "keep the baseline sorted, one key per line"
     assert all(len(k.split("::")) == 4 and k.startswith(f"{_ROOT}/") for k in (k.split("#")[0] for k in lines))
 
