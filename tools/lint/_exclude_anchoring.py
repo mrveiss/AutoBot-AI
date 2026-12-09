@@ -18,7 +18,9 @@ one reader that needs it, so the flake8 guard still runs wherever Python does.
 
 from __future__ import annotations
 
+import argparse
 import configparser
+import logging
 import pathlib
 import re
 import sys
@@ -26,7 +28,7 @@ from typing import Callable, Collection
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-from _scan_helpers import tracked_paths  # noqa: E402
+from _scan_helpers import configure_logging, report_audit, tracked_paths  # noqa: E402
 
 from autobot_shared.paths import project_root  # noqa: E402
 
@@ -192,3 +194,41 @@ def audit_excludes(
     coverage(base, entries, problems)
     problems.extend(message for check in after if (message := check(entries, base)) is not None)
     return len(entries), problems
+
+
+def _audit_args(argv: list[str], description: str, label: str) -> None:
+    """Parse the ``--audit-excludes`` CLI; exit unless the flag is present."""
+    parser = argparse.ArgumentParser(description=description)
+    parser.add_argument(
+        "--audit-excludes",
+        action="store_true",
+        help=f"apply the anchoring invariant to every {label} entry",
+    )
+    if not parser.parse_args(argv).audit_excludes:
+        parser.error("nothing to do — pass --audit-excludes")
+
+
+def audit_main(
+    argv: list[str],
+    *,
+    logger: logging.Logger,
+    description: str,
+    label: str,
+    issue: str,
+    audit: Callable[[], tuple[int, list[str]]],
+) -> int:
+    """The ``--audit-excludes`` CLI both guards share: parse, run *audit*, report.
+
+    *label* names the config key in the help and summary lines (``.flake8 exclude``),
+    *issue* is the ``#N`` the summaries cite.
+    """
+    configure_logging(logger)
+    _audit_args(argv, description, label)
+    reached, problems = audit()
+    return report_audit(
+        logger,
+        problems,
+        f"\n{label} audit FAILED over %d entries ({issue}).",
+        f"{label} audit clean over %d entries ({issue}).",
+        reached,
+    )
