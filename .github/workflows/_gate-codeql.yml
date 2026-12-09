@@ -50,6 +50,10 @@ on:
         description: "'true' when the dispatched pull request is a draft; empty outside a pull request run"
         type: string
         default: ''
+      runner:
+        description: "JSON runner label(s) ci.yml passes: the self-hosted pool on a trusted run (#22910)"
+        type: string
+        default: '"ubuntu-latest"'
 
 permissions:
   contents: read
@@ -58,7 +62,9 @@ jobs:
   analyze:
     name: Analyze (${{ matrix.language }})
     if: ${{ inputs.draft != 'true' }}
-    runs-on: ubuntu-latest
+    # #22910: the pool on a trusted run. The CodeQL bundle and the query packs are downloaded by codeql-action/init itself,
+    # and the three languages (python, javascript-typescript, actions) are interpreted, so there is no build toolchain to add.
+    runs-on: ${{ fromJSON(inputs.runner) }}
     timeout-minutes: 30
     permissions:
       contents: read

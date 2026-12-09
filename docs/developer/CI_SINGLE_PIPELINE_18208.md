@@ -48,7 +48,7 @@ changes (Detect changed paths)           one job, one dorny/paths-filter step pe
 * The two governance checks stay separate workflows: `no-commit-trailers.yml` and
   `pr-blocking-findings.yml`.
 * Workflows that only run on `workflow_dispatch` or a schedule (for example
-  `dispatch-preboard-guards.yml`, `dispatch-generated-types.yml`, `ci-dispatch-watchdog.yml`) are not part of
+  `dispatch-generated-types.yml`, `ci-dispatch-watchdog.yml`) are not part of
   this graph and are unchanged.
 
 ## Required contexts
