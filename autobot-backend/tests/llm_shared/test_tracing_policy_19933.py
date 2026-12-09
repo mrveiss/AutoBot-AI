@@ -311,6 +311,24 @@ class TestGuardedSendTime:
                 session.get("http://slm.example:8095/x")
         assert seen == []
 
+    def test_a_cold_origin_cache_does_not_admit_an_unlisted_public_origin(self, monkeypatch):
+        from unittest.mock import AsyncMock
+
+        from autobot_shared import egress_allowlist as al
+        from llm_shared.observability.guarded_session import TracingEgressBlocked
+
+        monkeypatch.setenv("AUTOBOT_LLM_TRACING_ALLOW_EXTERNAL", "true")
+        al.reset_internal_origin_state()
+        al.register_internal_origin_provider(AsyncMock(return_value=["http://slm.example:8095"]))
+        session, seen = self._session({})
+        try:
+            with patch("llm_shared.observability.tracing_policy.is_public_url", return_value=True):
+                with pytest.raises(TracingEgressBlocked):
+                    session.get("http://slm.example:8095/x")
+        finally:
+            al.reset_internal_origin_state()
+        assert seen == []
+
     def test_the_langsmith_client_is_given_the_guarded_session(self):
         from llm_shared.observability.guarded_session import GuardedTracingSession
         from llm_shared.observability.langsmith_observer import LangSmithObserver

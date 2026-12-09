@@ -196,6 +196,15 @@ def internal_origins_snapshot() -> frozenset[str]:
     return static_internal_origins() | cached
 
 
+def internal_origin_cache_warm() -> bool:
+    """False while providers are registered but their origins are not cached (cold after an invalidation).
+
+    A sync caller that needs the full internal set must refuse while this is False: the snapshot then lacks
+    the provider origins and would treat them as unknown. No providers means nothing is missing (#19822).
+    """
+    return _cache is not None or not _providers
+
+
 def register_internal_origin_provider(provider: OriginProvider) -> None:
     """Add an async callable yielding extra internal URLs/origins (e.g. SLM nodes).
 

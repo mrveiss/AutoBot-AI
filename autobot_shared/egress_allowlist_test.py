@@ -536,3 +536,38 @@ async def test_switch_on_allows_allowlisted_host_resolving_to_public_ip(monkeypa
     monkeypatch.setattr(al, "_ssot_service_urls", lambda: ["http://node.autobot.test:8001"])
     _fake_dns(monkeypatch, PUBLIC_IP)
     await assert_egress_policy("http://node.autobot.test:8001/api/health")
+
+
+@pytest.mark.asyncio
+async def test_switch_on_dns_failure_is_refused_not_retried(monkeypatch):
+    """#19822: a failed lookup is refused as external (fail closed); the host is resolved exactly once."""
+    monkeypatch.setenv("AUTOBOT_DISABLE_EXTERNAL_APIS", "true")
+    calls = []
+
+    def fail_then_public(*a, **k):
+        calls.append(a)
+        if len(calls) == 1:
+            raise socket.gaierror("temporary failure")
+        return [(socket.AF_INET, 0, 0, "", (PUBLIC_IP, 0))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", fail_then_public)
+    with pytest.raises(EgressBlockedError, match="AUTOBOT_DISABLE_EXTERNAL_APIS"):
+        await assert_public_egress("https://flaky.example.com/v1")
+    assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_switch_value_with_spaces_and_case_still_enables_it(monkeypatch):
+    monkeypatch.setenv("AUTOBOT_DISABLE_EXTERNAL_APIS", " True ")
+    _fake_dns(monkeypatch, PUBLIC_IP)
+    with pytest.raises(EgressBlockedError, match="AUTOBOT_DISABLE_EXTERNAL_APIS"):
+        await assert_public_egress("https://api.example.com/v1")
+
+
+@pytest.mark.asyncio
+async def test_cold_cache_with_a_provider_is_not_warm_and_warms_after_refresh(pinned_internal):
+    assert al.internal_origin_cache_warm()
+    al.register_internal_origin_provider(AsyncMock(return_value=["http://10.9.9.9:8095"]))
+    assert not al.internal_origin_cache_warm()
+    await al.internal_origins()
+    assert al.internal_origin_cache_warm()
