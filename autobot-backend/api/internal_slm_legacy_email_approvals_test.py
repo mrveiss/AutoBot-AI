@@ -82,9 +82,9 @@ async def test_concurrent_claims_spend_the_approval_once() -> None:
     assert outcomes == [200, 409, 409]
 
 
-def test_the_claim_statement_carries_all_three_guards() -> None:
+def test_the_legacy_email_claim_statement_carries_all_three_guards() -> None:
     """The route's real UPDATE, compiled for Postgres, is guarded by status, action and an unset consumed_at."""
-    compiled = route.claim_statement(_ID).compile(dialect=postgresql.dialect())
+    compiled = route.legacy_email_claim_statement(_ID).compile(dialect=postgresql.dialect())
     sql, params = str(compiled), compiled.params
     where = sql.split(" WHERE ", 1)[1]
     assert "approvals.status = " in where

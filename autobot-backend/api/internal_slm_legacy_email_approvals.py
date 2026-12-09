@@ -72,7 +72,7 @@ def _answer(approval: Approval) -> LegacyEmailApproval:
     )
 
 
-def claim_statement(approval_id: uuid.UUID) -> Update:
+def legacy_email_claim_statement(approval_id: uuid.UUID) -> Update:
     """The one atomic UPDATE that spends *approval_id*: approved, this action, not yet consumed."""
     spent = {CONSUMED_KEY: datetime.now(timezone.utc).isoformat()}
     return (
@@ -103,7 +103,7 @@ async def claim_legacy_email_approval(
     approval_id: uuid.UUID, session: AsyncSession = Depends(get_db_session)
 ) -> LegacyEmailApproval:
     """Spend an approved rewrite approval once: the first claim gets its fields, any other 409, unknown 404."""
-    result = await session.execute(claim_statement(approval_id))
+    result = await session.execute(legacy_email_claim_statement(approval_id))
     if result.rowcount != 1:
         await session.rollback()
         existing = await session.get(Approval, approval_id)
