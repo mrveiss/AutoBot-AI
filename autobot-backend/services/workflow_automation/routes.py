@@ -36,12 +36,14 @@ from .models import (
     WorkflowStep,
 )
 from .persistence import load_notification_config, save_notification_config
-from .workflow_ownership import caller_id, find_workflow
+from .read_routes import router as read_router
+from .workflow_ownership import caller_id, find_workflow, is_owner_or_admin
 from .ws_endpoint import serve_workflow_socket
 
 logger = get_logger(__name__)
 
 router = APIRouter(tags=["workflow_automation"])
+router.include_router(read_router)
 
 get_workflow_manager = lazy_singleton(WorkflowAutomationManager)
 
@@ -223,11 +225,12 @@ async def get_active_workflows(
 ):
     """Get list of all active workflows"""
     try:
-        workflows = []
-        for workflow_id in get_workflow_manager().active_workflows:
-            status = get_workflow_manager().get_workflow_status(workflow_id)
-            if status:
-                workflows.append(status)
+        # Owner or admin only, like every other read here (#17014, #19806).
+        workflows = [
+            w.to_status_dict()
+            for w in get_workflow_manager().active_workflows.values()
+            if is_owner_or_admin(w, current_user)
+        ]
 
         return {"success": True, "workflows": workflows, "count": len(workflows)}
 
@@ -247,7 +250,9 @@ async def get_completed_workflows(
 ):
     """Return completed workflow history (#1367)."""
     try:
-        workflows = get_workflow_manager().get_completed_workflows()
+        manager = get_workflow_manager()
+        visible = {i for i, w in manager.completed_workflows.items() if is_owner_or_admin(w, current_user)}
+        workflows = [w for w in manager.get_completed_workflows() if w["workflow_id"] in visible]
         return {
             "success": True,
             "workflows": workflows,
