@@ -16,8 +16,11 @@ import sys
 
 import pytest
 
+from autobot_shared.status_enums import Severity
+from autobot_shared.testfile_names import is_test_filename
+
 _DIR = pathlib.Path(__file__).resolve().parent
-SCRIPTS = sorted(p.stem for p in _DIR.glob("*.py") if not p.stem.startswith("_") and not p.stem.endswith("_test"))
+SCRIPTS = sorted(p.stem for p in _DIR.glob("*.py") if not p.stem.startswith("_") and not is_test_filename(p.name))
 
 
 def _load(name):
@@ -168,6 +171,6 @@ def test_scan_pattern_classifies_a_long_minified_line_once_for_all_its_matches(m
     sanitizer = _load("security_deep_sanitizer").DeepSecurityFixAgent()
     calls = []
     monkeypatch.setattr(sanitizer, "is_minified_library_code", lambda line: calls.append(1) or True)
-    info = {"pattern": r"\.innerHTML\s*=", "severity": "high"}
+    info = {"pattern": r"\.innerHTML\s*=", "severity": Severity.HIGH.value}
     assert sanitizer._scan_pattern("a.innerHTML=x;" * 50, "p", info, "lib/app.min.js", "") == []
     assert len(calls) == 1
