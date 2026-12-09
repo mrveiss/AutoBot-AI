@@ -8,7 +8,7 @@ Replaces the ``inspect.getsource`` assertions of ``TestBatch52`` to ``TestBatch5
 command, input, signal, history and audit routes) and the information route of ``TestBatch110TerminalCOMPLETE``:
 a failing collaborator is a fixed 500 envelope that never carries its cause, a deliberate refusal keeps its status,
 and a success answers with the shape its response model promises. The doubles are in
-``_terminal_behaviour_doubles.py``; no test reaches Redis, a PTY or a shell.
+``tests/_terminal_behaviour_doubles.py``; no test reaches Redis, a PTY or a shell.
 """
 
 from __future__ import annotations
@@ -19,7 +19,12 @@ from unittest.mock import AsyncMock
 import pytest
 
 from api import terminal as terminal_api
-from api._terminal_behaviour_doubles import (
+from autobot_shared.status_enums import CommandRisk
+from constants.error_constants import ERR_SESSION_NOT_FOUND
+from constants.terminal_constants import MODERATE_RISK_PATTERNS, RISKY_COMMAND_PATTERNS
+from security.session_ownership import build_owner_metadata
+from tests._behaviour_app import LEAK, assert_error_envelope
+from tests._terminal_behaviour_doubles import (
     BASE,
     USER,
     break_configs,
@@ -27,11 +32,6 @@ from api._terminal_behaviour_doubles import (
     install_terminal_doubles,
     terminal_client,
 )
-from autobot_shared.status_enums import CommandRisk
-from constants.error_constants import ERR_SESSION_NOT_FOUND
-from constants.terminal_constants import MODERATE_RISK_PATTERNS, RISKY_COMMAND_PATTERNS
-from security.session_ownership import build_owner_metadata
-from testkit.behaviour_app import LEAK, assert_error_envelope
 
 _error = partial(assert_error_envelope, prefix="TERMINAL")  # error_code_prefix="TERMINAL" on every handler covered
 _SID = "sess-1"

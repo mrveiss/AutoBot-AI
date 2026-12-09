@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, Mock
 from fastapi import HTTPException
 
 from api import scheduler as scheduler_api
-from testkit.behaviour_app import behaviour_client, build_app
+from tests._behaviour_app import behaviour_client, build_app
 
 #: Where the scheduler router is mounted in these tests.
 BASE = "/api/scheduler"

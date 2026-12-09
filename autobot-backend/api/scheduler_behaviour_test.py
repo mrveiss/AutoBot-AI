@@ -9,7 +9,7 @@ Replaces the ``inspect.getsource`` assertions of ``TestBatch97SchedulerWorkflowC
 envelope (``SCHEDULER`` prefix, category ``server_error``, the handler's operation) that never carries its cause;
 a refusal keeps its status (400 for an unknown priority, status, queue action or malformed variables; 404 for an
 unknown workflow or template); the admin gate refuses before the scheduler is looked up; and a success answers with
-the shape its response model promises. The doubles are in ``_scheduler_behaviour_doubles.py``.
+the shape its response model promises. The doubles are in ``tests/_scheduler_behaviour_doubles.py``.
 
 Not asserted: ``GET /stats`` on success. Its handler rebinds ``status`` in a ``for status in WorkflowStatus`` loop and
 then spreads ``**status``, so it raises whenever the scheduler answers; only its failing-collaborator envelope is
@@ -23,7 +23,10 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from api._scheduler_behaviour_doubles import (
+from api.scheduler import WorkflowPriority
+from constants.error_constants import ERR_TEMPLATE_NOT_FOUND, ERR_WORKFLOW_NOT_FOUND
+from tests._behaviour_app import LEAK, assert_error_envelope
+from tests._scheduler_behaviour_doubles import (
     BASE,
     QUEUE_STATUS,
     SCHEDULER_STATUS,
@@ -31,9 +34,6 @@ from api._scheduler_behaviour_doubles import (
     install_scheduler_doubles,
     scheduler_client,
 )
-from api.scheduler import WorkflowPriority
-from constants.error_constants import ERR_TEMPLATE_NOT_FOUND, ERR_WORKFLOW_NOT_FOUND
-from testkit.behaviour_app import LEAK, assert_error_envelope
 
 _error = partial(assert_error_envelope, prefix="SCHEDULER")  # on every handler covered
 _WORKFLOW = {"user_message": "run", "scheduled_time": "2030-01-01T00:00:00"}

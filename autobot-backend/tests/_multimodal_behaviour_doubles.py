@@ -18,7 +18,7 @@ import numpy as np
 
 from api import multimodal as multimodal_api
 from multimodal_processor import ModalityType, MultimodalProcessingIntent, MultimodalResult
-from testkit.behaviour_app import behaviour_client, build_app
+from tests._behaviour_app import behaviour_client, build_app
 
 #: Where the multimodal router is mounted in these tests.
 BASE = "/api/multimodal"

@@ -7,7 +7,7 @@
 Replaces the ``inspect.getsource`` assertions of the ``test_batch_171_*`` tests (the multimodal block of the
 migration tests): a request the route refuses keeps its status (400 for a wrong or empty upload, or a fusion with no
 input), a failing collaborator never reaches the caller as its cause, and a success answers with the shape its
-response model promises. The doubles are in ``_multimodal_behaviour_doubles.py``; importing ``api.multimodal`` loads no
+response model promises. The doubles are in ``tests/_multimodal_behaviour_doubles.py``; importing ``api.multimodal`` loads no
 model (the processor is a lazy proxy and ``torch`` is imported inside ``_get_gpu_stats``, which the tests patch).
 
 The ``@with_error_handling`` envelope (``MULTIMODAL`` prefix, category ``server_error``, the operation names) that the
@@ -27,7 +27,10 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from api._multimodal_behaviour_doubles import (
+from api.multimodal import HardwareDevice
+from multimodal_processor import ModalityType, MultimodalProcessingIntent
+from tests._behaviour_app import LEAK
+from tests._multimodal_behaviour_doubles import (
     BASE,
     BATCH_SIZES,
     MODELS,
@@ -36,9 +39,6 @@ from api._multimodal_behaviour_doubles import (
     install_multimodal_doubles,
     multimodal_client,
 )
-from api.multimodal import HardwareDevice
-from multimodal_processor import ModalityType, MultimodalProcessingIntent
-from testkit.behaviour_app import LEAK
 
 _PNG = ("pic.png", b"\x89PNG-bytes", "image/png")
 _WAV = ("clip.wav", b"RIFF-bytes", "audio/wav")

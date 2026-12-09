@@ -7,7 +7,7 @@
 Replaces the ``inspect.getsource`` assertions of ``TestBatch108AnalyticsCOMPLETE``: a refused handshake closes the
 socket and registers nothing, a client command is answered, a bad frame is answered or ignored, a failing collector
 never puts its cause on the wire, and every way a session ends unregisters the connection. The doubles are the ones
-the HTTP tests use (``_analytics_behaviour_doubles.py``).
+the HTTP tests use (``tests/_analytics_behaviour_doubles.py``).
 """
 
 from __future__ import annotations
@@ -20,8 +20,8 @@ import pytest
 from fastapi.websockets import WebSocketDisconnect
 
 from api import analytics as analytics_api
-from api._analytics_behaviour_doubles import POLICY_VIOLATION, install_analytics_doubles
-from testkit.behaviour_app import LEAK, behaviour_client, build_app
+from tests._analytics_behaviour_doubles import POLICY_VIOLATION, install_analytics_doubles
+from tests._behaviour_app import LEAK, behaviour_client, build_app
 
 _BASE = "/api/analytics"
 _REALTIME = f"{_BASE}/ws/realtime"
