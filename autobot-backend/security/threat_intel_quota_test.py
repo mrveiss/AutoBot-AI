@@ -243,7 +243,8 @@ class TestRotationReachesTheClients:
         assert client.is_configured is False
 
         created = api.post(
-            "/api/secrets/", json={"name": name, "type": "api_key", "value": "first-v", "visibility": "system"}
+            "/api/secrets/",
+            json={"name": name, "type": "api_key", "scope": "general", "value": "first-v", "visibility": "system"},
         )
         assert created.status_code == 201
         assert [r["name"] for r in vault.rows.values()] == [name]  # landed in the vault, asserted by name
@@ -257,7 +258,13 @@ class TestRotationReachesTheClients:
         api, _vault, audit = secrets_api
         created = api.post(
             "/api/secrets/",
-            json={"name": "VIRUSTOTAL_API_KEY", "type": "api_key", "value": "first-v", "visibility": "system"},
+            json={
+                "name": "VIRUSTOTAL_API_KEY",
+                "type": "api_key",
+                "scope": "general",
+                "value": "first-v",
+                "visibility": "system",
+            },
         )
         api.put(f"/api/secrets/{created.json()['secret']['id']}", json={"value": "second-v"})
 
