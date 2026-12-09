@@ -1,0 +1,121 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""The category Lua scripts run as written, and the Python fake agrees with them (#22974).
+
+``SetRedis.eval`` re-implements each script in Python and dispatches by script identity, so a change to the
+Lua text alone never reached a test. Here every script the fake mirrors is executed for real (fakeredis with
+lupa) over the same scenarios as the fake, and both must return the same value and leave the same state.
+"""
+
+import pytest
+
+from knowledge import category_quarantine as cq
+from testkit.read_path_fakes_16665 import SetRedis
+
+fakeredis_async = pytest.importorskip("fakeredis.aioredis")
+pytest.importorskip("lupa")
+
+FACT, FACTS, HELD, COUNT = "fact:f1", "cat:facts", "cat:held", "category:c1"
+MEMBERSHIP_ARGS = (FACT, FACTS, HELD, COUNT)
+
+#: (id, script, keys, argv, seed hashes, seed sets, expected reply)
+SCENARIOS = [
+    ("set-missing-hash", cq._SET_CATEGORY_LUA, [FACT], ["c1"], {}, {}, 0),
+    ("set-existing-hash", cq._SET_CATEGORY_LUA, [FACT], ["c1"], {FACT: {"content": "x"}}, {}, 1),
+    ("member-moved", cq._MEMBERSHIP_LUA, MEMBERSHIP_ARGS, ["c1", "f1", "1"], {FACT: {"category_id": "c2"}}, {}, 0),
+    ("member-no-hash", cq._MEMBERSHIP_LUA, MEMBERSHIP_ARGS, ["c1", "f1", "1"], {}, {}, 0),
+    ("member-join-held", cq._MEMBERSHIP_LUA, MEMBERSHIP_ARGS, ["c1", "f1", "1"], {FACT: {"category_id": "c1"}}, {}, 1),
+    (
+        "member-join-open",
+        cq._MEMBERSHIP_LUA,
+        MEMBERSHIP_ARGS,
+        ["c1", "f1", "0"],
+        {FACT: {"category_id": "c1"}},
+        {HELD: {"f1"}},
+        1,
+    ),
+    (
+        "member-rejoin-no-double-count",
+        cq._MEMBERSHIP_LUA,
+        MEMBERSHIP_ARGS,
+        ["c1", "f1", "1"],
+        {FACT: {"category_id": "c1"}, COUNT: {"fact_count": "4"}},
+        {FACTS: {"f1"}},
+        1,
+    ),
+    ("floor-missing-field", cq._FLOOR_DECR_LUA, [COUNT], ["fact_count"], {}, {}, None),
+    ("floor-at-zero", cq._FLOOR_DECR_LUA, [COUNT], ["fact_count"], {COUNT: {"fact_count": "0"}}, {}, 0),
+    ("floor-decrements", cq._FLOOR_DECR_LUA, [COUNT], ["fact_count"], {COUNT: {"fact_count": "3"}}, {}, 3),
+]
+IDS = [s[0] for s in SCENARIOS]
+
+
+def _text(value):
+    return value.decode("utf-8") if isinstance(value, bytes) else str(value)
+
+
+def _fake_state(fake: SetRedis):
+    hashes = {k: {_text(f): _text(v) for f, v in row.items()} for k, row in fake.hashes.items() if row}
+    return hashes, {k: {_text(m) for m in v} for k, v in fake.sets.items() if v}
+
+
+async def _real_state(real, hash_keys, set_keys):
+    hashes = {}
+    for key in hash_keys:
+        row = await real.hgetall(key)
+        if row:
+            hashes[key] = {_text(f): _text(v) for f, v in row.items()}
+    sets = {}
+    for key in set_keys:
+        members = await real.smembers(key)
+        if members:
+            sets[key] = {_text(m) for m in members}
+    return hashes, sets
+
+
+@pytest.fixture
+def real():
+    import fakeredis
+
+    return fakeredis_async.FakeRedis(server=fakeredis.FakeServer(), decode_responses=True)
+
+
+async def _seed(real, fake, hashes, sets):
+    for key, row in hashes.items():
+        await real.hset(key, mapping=row)
+        fake.hashes[key] = {k.encode(): v.encode() for k, v in row.items()}
+    for key, members in sets.items():
+        await real.sadd(key, *members)
+        fake.sets[key] = set(members)
+
+
+@pytest.mark.parametrize("scenario", SCENARIOS, ids=IDS)
+async def test_real_script_and_fake_agree(real, scenario):
+    """The real Lua gives the expected reply and the fake leaves identical state (so each moves with the other)."""
+    _, script, keys, argv, hashes, sets, expected = scenario
+    fake = SetRedis()
+    await _seed(real, fake, hashes, sets)
+
+    real_reply = await real.eval(script, len(keys), *keys, *argv)
+    fake_reply = await fake.eval(script, len(keys), *keys, *argv)
+
+    assert real_reply == expected
+    assert fake_reply == expected
+    touched = {FACT, COUNT}, {FACTS, HELD}
+    assert await _real_state(real, *touched) == _fake_state(fake)
+
+
+async def test_set_category_never_recreates_a_deleted_hash(real):
+    """Without the EXISTS guard, an assign after a delete would leave a stub hash holding only category_id."""
+    assert await real.eval(cq._SET_CATEGORY_LUA, 1, FACT, "c1") == 0
+    assert await real.exists(FACT) == 0
+
+
+async def test_take_hash_returns_the_category_it_deleted(real):
+    """``_TAKE_HASH_LUA`` is not mirrored by the fake; its real behaviour is pinned here."""
+    await real.hset(FACT, mapping={"category_id": "c1", "content": "x"})
+    assert await real.eval(cq._TAKE_HASH_LUA, 1, FACT) == [1, "c1"]
+    assert await real.exists(FACT) == 0
+    assert await real.eval(cq._TAKE_HASH_LUA, 1, FACT) == [0, None]
