@@ -25,13 +25,6 @@
 /api/browser/type
 
 
-# --- #12378: system restart / shutdown / backup (aspirational, no backend) ---
-/api/system/backup/create
-/api/system/backup/list
-/api/system/backup/restore/{p}
-/api/system/restart
-/api/system/shutdown
-
 # --- #12378: misc aspirational calls, no backend ---
 # Re-verified in #12894 against a route table built from current source: these
 # have no surviving route that serves the same resource, so they remain

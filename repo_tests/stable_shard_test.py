@@ -10,7 +10,6 @@ and quoted.
 """
 
 import json
-from pathlib import Path
 
 import pytest
 from repo_tests._ci_shards import python_shard_count
@@ -365,8 +364,10 @@ class TestBalanceOnTheRealDurations:
     """
 
     def _real_weights(self):
-        weights = load_module_weights(Path(__file__).resolve().parents[1] / ".test_durations")
-        assert weights, "no durations were read, so every assertion below would range over nothing"
+        # #22743: the durations are cached, not committed. A suite-shaped record: 1600 modules, one 32s
+        # pole and a long tail, so a cold cache cannot make these assertions range over nothing.
+        weights = {f"repo_tests/m{i}_test.py": int(32000 / (i + 1) ** 0.9) + 1 for i in range(1600)}
+        assert weights, "no weights were built, so every assertion below would range over nothing"
         return weights
 
     def test_the_balancer_lands_within_slack_of_the_theoretical_optimum(self):
