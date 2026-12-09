@@ -1004,15 +1004,21 @@ async def update_performance_threshold(
     admin_check: bool = Depends(check_admin_permission),
 ):
     """Update performance monitoring thresholds. Issue #744: Requires admin authentication."""
-    # Update threshold in monitoring system
     threshold_key = f"{threshold.category}_{threshold.metric}"
 
     baselines = performance_monitor.performance_baselines
-    result = {"status": "created", "threshold_key": threshold_key}
-    if threshold_key in baselines:
-        result.update(status="updated", old_value=baselines[threshold_key])
+    if threshold_key not in baselines:
+        # Only keys the alert path reads are accepted; a stored key nothing reads is inert.
+        raise HTTPException(status_code=422, detail="Unknown threshold; only existing thresholds can be updated")
+    old_value = baselines[threshold_key]
     baselines[threshold_key] = threshold.threshold
-    return {**result, "new_value": threshold.threshold, "comparison": threshold.comparison}
+    return {
+        "status": "updated",
+        "threshold_key": threshold_key,
+        "old_value": old_value,
+        "new_value": threshold.threshold,
+        "comparison": threshold.comparison,
+    }
 
 
 @router.get("/export/metrics", response_model=None)
