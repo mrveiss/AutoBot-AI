@@ -482,7 +482,7 @@ watch(() => authStore.user, (newUser: typeof authStore.user) => {
 
     <BaseAlert v-if="success" variant="success" :message="success" />
     <!-- Authentication Status -->
-    <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6">
+    <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
       <h2 class="text-lg font-semibold text-autobot-text-primary mb-4">{{ $t('settings.admin.userManagementSettings.authenticationStatus') }}</h2>
 
       <BaseAlert
@@ -511,7 +511,7 @@ watch(() => authStore.user, (newUser: typeof authStore.user) => {
 
     <!-- Preferences, session timeout and re-auth are hidden until a backend stores them (#18733). -->
     <!-- Security Settings -->
-    <div v-if="authStore.isAuthenticated" class="bg-white rounded-lg shadow-xs border border-autobot-border p-6">
+    <div v-if="authStore.isAuthenticated" class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
       <h2 class="text-lg font-semibold text-autobot-text-primary mb-4">{{ $t('settings.admin.userManagementSettings.security') }}</h2>
 
       <div class="space-y-4">
@@ -531,7 +531,7 @@ watch(() => authStore.user, (newUser: typeof authStore.user) => {
     </div>
 
     <!-- User Management (Admin Only) - Tabbed Interface -->
-    <div v-if="isAdmin" class="bg-white rounded-lg shadow-xs border border-autobot-border p-6">
+    <div v-if="isAdmin" class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
       <!-- Tab Navigation -->
       <div class="border-b border-autobot-border mb-6">
         <nav class="flex gap-1">
@@ -835,7 +835,7 @@ watch(() => authStore.user, (newUser: typeof authStore.user) => {
     </div>
 
     <!-- RBAC Management (Admin Only) -->
-    <div v-if="isAdmin" class="bg-white rounded-lg shadow-xs border border-autobot-border p-6">
+    <div v-if="isAdmin" class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
       <h2 class="text-lg font-semibold text-autobot-text-primary mb-4">{{ $t('settings.admin.userManagementSettings.roleBasedAccessControl') }}</h2>
 
       <BaseAlert

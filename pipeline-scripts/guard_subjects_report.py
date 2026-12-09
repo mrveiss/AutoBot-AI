@@ -5,7 +5,8 @@
 # Author: mrveiss
 """Report which ``repo_tests`` modules a subject-scoped run would skip (#22586, phase 1 of #22584).
 
-REPORT ONLY: it prints a job summary and writes a JSON artifact; it selects, skips and gates nothing.
+It prints a job summary and writes a JSON artifact. Its one gating output is ``frontend_only`` (#22584 phase 2):
+when true, ci.yml runs only the frontend-subject guards instead of the full Python suite.
 A non-pull-request run (no base), a ``ci:full`` label and any unclaimed changed path all report
 "everything runs", which is what the full suite does today.
 """
@@ -28,6 +29,8 @@ logger = get_logger(__name__)
 DURATIONS_FILE = ".test_durations"
 FULL_LABEL = "ci:full"
 SKIP_LIST_LIMIT = 50
+FRONTEND_SUBJECT = "frontend"
+FRONTEND_BASE = "main"
 
 
 def pr_changed_paths_for_subjects(root: Path, base: str, head: str) -> list[str]:
@@ -62,16 +65,25 @@ def declarations(root: Path, modules: list[str]) -> tuple[dict[str, tuple[str, .
     return accepted, rejected
 
 
-def seconds_by_module(root: Path) -> dict[str, float]:
-    """Recorded seconds per test file, from the durations file; empty when it is absent."""
+def seconds_by_module(root: Path) -> dict[str, float] | None:
+    """Recorded seconds per test file, from the durations file; None when it is absent or records nothing.
+
+    The file is no longer committed (#22743): it comes from the Actions cache, which this report's job does not
+    restore. Absent or empty means "not measured here", so it is None rather than an empty map that would total to 0.0.
+    """
     path = root / DURATIONS_FILE
     if not path.is_file():
-        return {}
+        return None
     totals: dict[str, float] = {}
     for node_id, seconds in json.loads(path.read_text(encoding="utf-8")).items():
         file = node_id.split("::", 1)[0]
         totals[file] = totals.get(file, 0.0) + float(seconds)
-    return totals
+    return totals or None  # an empty record is no measurement either
+
+
+def recorded_seconds(seconds: dict[str, float] | None, modules: list[str]) -> float | None:
+    """Total recorded seconds of *modules*; None (unknown) when no durations file was read, never 0.0."""
+    return None if seconds is None else round(sum(seconds.get(m, 0.0) for m in modules), 1)
 
 
 def guard_subject_plan(root: Path, base: str, head: str, labels: str) -> dict:
@@ -94,17 +106,48 @@ def guard_subject_plan(root: Path, base: str, head: str, labels: str) -> dict:
         "declared_modules": len(accepted),
         "rejected_declarations": rejected,
         "would_skip": would_skip,
-        "would_skip_seconds": round(sum(seconds.get(m, 0.0) for m in would_skip), 1),
-        "total_guard_seconds": round(sum(seconds.get(m, 0.0) for m in modules), 1),
-        "skips_nothing": True,
+        "would_skip_seconds": recorded_seconds(seconds, would_skip),
+        "total_guard_seconds": recorded_seconds(seconds, modules),
     }
+
+
+def is_frontend_only(plan: dict, base_ref: str) -> bool:
+    """#22584 phase 2: True only for a pull request into main, not forced by `ci:full`, changing only frontend paths.
+
+    Fail closed: a forced (``ci:full``) run, an unclaimed path, no paths, another base or subject is False.
+    """
+    return base_ref == FRONTEND_BASE and not plan["everything"] and plan["selected_subjects"] == [FRONTEND_SUBJECT]
+
+
+def modules_for_subject(root: Path, subject: str) -> list[str]:
+    """The ``repo_tests`` modules a run scoped to ``subject`` still runs: untagged (global) and tagged for it.
+
+    A rejected declaration counts as untagged, so it runs (fail closed).
+    """
+    modules = sorted(p.relative_to(root).as_posix() for p in gs.guard_modules(root))
+    accepted, _rejected = declarations(root, modules)
+    selected = frozenset({subject})
+    return [m for m in modules if gs.module_runs(accepted.get(m), selected)]
+
+
+def write_frontend_only_output(path: str, value: bool) -> None:
+    """Append ``frontend_only=true|false`` to a ``GITHUB_OUTPUT`` file."""
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(f"frontend_only={'true' if value else 'false'}\n")
+
+
+def _seconds_cell(plan: dict) -> str:
+    """``skip / total`` seconds, or a label saying they are unknown: a cold read must not print as 0.0 / 0.0."""
+    if plan["total_guard_seconds"] is None:
+        return f"unknown ({DURATIONS_FILE} not restored in this job)"
+    return f"{plan['would_skip_seconds']} / {plan['total_guard_seconds']}"
 
 
 def guard_plan_summary(plan: dict) -> str:
     """The job summary: one table of the plan and the modules a scoped run would skip."""
     scope = "everything runs" if plan["everything"] else "scoped to " + ", ".join(plan["selected_subjects"])
     lines = [
-        "### Guard subjects (report only, nothing is skipped)",
+        "### Guard subjects",
         "",
         "| fact | value |",
         "|---|---|",
@@ -112,7 +155,7 @@ def guard_plan_summary(plan: dict) -> str:
         f"| changed paths | {plan['changed_paths']} |",
         f"| repo_tests modules / declaring a subject | {plan['guard_modules']} / {plan['declared_modules']} |",
         f"| modules a scoped run would skip | {len(plan['would_skip'])} |",
-        f"| their recorded seconds / all repo_tests | {plan['would_skip_seconds']} / {plan['total_guard_seconds']} |",
+        f"| their recorded seconds / all repo_tests | {_seconds_cell(plan)} |",
         f"| rejected declarations | {len(plan['rejected_declarations'])} |",
         "",
     ]
@@ -127,11 +170,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base", default="")
     parser.add_argument("--head", default="")
     parser.add_argument("--labels", default="")
-    parser.add_argument("--json-out", required=True)
+    parser.add_argument("--base-ref", default="")
+    parser.add_argument("--json-out", default="")
     parser.add_argument("--summary-out", default="")
+    parser.add_argument("--github-output", default="", help="append frontend_only=true|false (#22584 phase 2)")
+    parser.add_argument("--list-modules-for", default="", help="print the repo_tests modules a run for a subject runs")
     args = parser.parse_args(argv)
+    if args.list_modules_for:
+        sys.stdout.write("\n".join(modules_for_subject(Path(args.root).resolve(), args.list_modules_for)) + "\n")
+        return 0
     plan = guard_subject_plan(Path(args.root).resolve(), args.base, args.head, args.labels)
-    Path(args.json_out).write_text(json.dumps(plan, indent=2, sort_keys=True), encoding="utf-8")
+    plan["frontend_only"] = is_frontend_only(plan, args.base_ref)
+    if args.json_out:
+        Path(args.json_out).write_text(json.dumps(plan, indent=2, sort_keys=True), encoding="utf-8")
+    if args.github_output:
+        write_frontend_only_output(args.github_output, plan["frontend_only"])
     text = guard_plan_summary(plan)
     if args.summary_out:
         with open(args.summary_out, "a", encoding="utf-8") as handle:

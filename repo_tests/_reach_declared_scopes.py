@@ -19,6 +19,7 @@ from __future__ import annotations
 #: Compared as a SET in both directions. Adding a scoped declaration means adding a line here, and that is the point --
 #: the scope is a decision, so it is written twice on purpose.
 DECLARED_SCOPES = {
+    "locale-english-copies": ("autobot-frontend",),
     "env-alias-registry-gap": ("autobot_shared",),
     "edge-configs-proxying-api-20046": ("autobot-infrastructure", "autobot-slm-backend", "docker"),
     "inline-lazy-singleton": (
@@ -113,7 +114,15 @@ DECLARED_SCOPES = {
     ),
     "audit-writer-single-source": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
     "audit-integrity-wording": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
-    "container-hardening-inline": ("autobot-backend", "autobot_shared"),
+    "container-hardening-inline": (
+        "autobot-backend",
+        "autobot-browser-worker",
+        "autobot-infrastructure",
+        "autobot-npu-worker",
+        "autobot-slm-backend",
+        "autobot-tts-worker",
+        "autobot_shared",
+    ),
     "brand-mark-announcer-scan": ("libs/autobot-ui", "autobot-frontend/src", "autobot-slm-frontend/src"),
     "one-content-digest-scan": ("autobot-backend", "autobot_shared"),
     "timeout-message-from-constant": (
@@ -130,6 +139,7 @@ DECLARED_SCOPES = {
     "provider-key-env-read-scan": ("autobot-backend", "autobot_shared", "plugins"),
     "semantic-chunker-fork-scan": ("autobot-backend", "autobot_shared"),
     "migration-gate-test-import-sweep": ("autobot-backend/tests/migrations",),
+    "migration-gate-module-import-sweep": ("autobot-backend/migrations",),
     "paths-filter-workflow-sweep": (".github/workflows",),
     "parse-cache-direct-parse-scan": ("repo_tests",),
     "workflow-visible-name-sweep": (".github/workflows",),
@@ -218,6 +228,7 @@ DECLARED_SCOPES = {
         "scripts/",
         "pipeline-scripts/",
     ),
+    "endpoint-getsource-assertion-scan": ("autobot-backend", "autobot-slm-backend"),
     "ansible-concept-forks-17856-scan": ("autobot-slm-backend/ansible",),
     "ansible-status-queries-check-mode-sweep": ("autobot-slm-backend/ansible",),
     "defined-twice-18094-scan": (
@@ -313,6 +324,7 @@ DECLARED_SCOPES = {
     "frontend-local-date-formatter-scan": ("autobot-frontend/src", "autobot-slm-frontend/src"),
     "frontend-hand-built-relative-time-scan": ("autobot-frontend/src", "autobot-slm-frontend/src"),
     "frontend-hand-rolled-file-save-scan": ("autobot-frontend/src", "autobot-slm-frontend/src"),
+    "frontend-hook-returns-mock-scan": ("autobot-frontend/src", "autobot-slm-frontend/src"),
     "frontend-hand-rolled-spinner-scan": ("autobot-frontend/src", "autobot-slm-frontend/src", "autobot-plugins"),
     "search-mode-copies": ("autobot-backend",),
     "redaction-placeholder-literals": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
@@ -471,5 +483,17 @@ DECLARED_SCOPES = {
         "autobot_shared",
         "autobot-infrastructure",
         "autobot-npu-worker",
+    ),
+    "schema-packages-manifests": (
+        "autobot-backend",
+        "autobot-browser-worker",
+        "autobot-infrastructure",
+        "autobot-npu-worker",
+        "autobot-slm-backend",
+        "autobot-tts-worker",
+        "autobot_shared",
+        "constraints",
+        "pyproject.toml",
+        "requirements",
     ),
 }

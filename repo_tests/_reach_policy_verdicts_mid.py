@@ -275,6 +275,11 @@ MID: dict[str, tuple[str, str, str]] = {
         "same declaration -- a file that will not parse is skipped, and one fraction cannot "
         "serve both bounds until that rate is measured and declared as `skips`.",
     ),
+    "endpoint-getsource-assertion-scan": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Backend test files in both backends, against all tracked backend files.",
+    ),
     "env-var-bare-cast": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
