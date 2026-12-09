@@ -180,11 +180,11 @@ def test_generated_types_runs_on_preflight_and_its_auto_fix_never_does():
 
 
 def _holds(job: dict, **outputs: str) -> bool:
-    """The job's `if`, evaluated: every `needs.changes.outputs.<k>` is 'true' (the exclusions `frontend_only` and `held` 'false') unless `outputs` overrides it, and the
+    """The job's `if`, evaluated: every `needs.changes.outputs.<k>` is 'true' (an `!= 'true'` exclusion, 'false') unless `outputs` overrides it, and the
     always-true status functions are dropped. Behaviour, not text: `||` for `&&` or an extra `|| true` changes it."""
     expr = " ".join(str(job["if"]).split()).replace("!cancelled() &&", "").replace("always() &&", "")
-    ctx = {ref: "true" for ref in re.findall(r"needs\.changes\.outputs\.\w+", expr)}
-    ctx.update({f"needs.changes.outputs.{k}": "false" for k in ("frontend_only", "held")})  # `!= 'true'` exclusions
+    refs = re.findall(r"needs\.changes\.outputs\.\w+", expr)
+    ctx = {ref: "false" if f"{ref} != 'true'" in expr else "true" for ref in refs}  # an exclusion is off by default
     ctx.update({f"needs.changes.outputs.{k}": v for k, v in outputs.items()})
     return bool(evaluate(expr, ctx))
 
