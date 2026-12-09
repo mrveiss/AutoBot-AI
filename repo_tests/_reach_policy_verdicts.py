@@ -47,12 +47,6 @@ _A_TO_M: dict[str, tuple[str, str, str]] = {
         "Playbook references in operational docs and scripts, not files: docs grow at their own rate, so a share "
         "of any file count would sink with nothing wrong.",
     ),
-    "slm-users-db-scan": (
-        ABSOLUTE,
-        "SUBSET_DRIFTS",
-        "Non-test SLM python source, a subset of SLM python whose tests grow at their own rate; the growth "
-        "allowance absorbs #22848's re-homing and is reset to 0 in #22887.",
-    ),
     "chunk-identity-single-home-18142": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
