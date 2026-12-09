@@ -7,6 +7,7 @@
 import asyncio
 import json
 import logging
+import os
 import uuid
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock
@@ -529,7 +530,10 @@ async def test_a_null_root_path_entry_is_removed_and_a_non_json_item_is_kept(sta
 
 @pytest.mark.asyncio
 async def test_the_real_script_removes_what_python_keys_name():
-    """Against a real Redis (the python-suite job's service container); skipped where none answers."""
+    """Against a real Redis (the python-suite job's service container).
+
+    Outside CI an unreachable Redis skips; in CI it fails naming where it looked, so green proves the script.
+    """
     from redis.asyncio import Redis
 
     from autobot_shared.redis_management.endpoint import resolve_redis_endpoint
@@ -540,7 +544,9 @@ async def test_the_real_script_removes_what_python_keys_name():
     try:
         await client.ping()
     except Exception as exc:
-        pytest.skip(f"no Redis to run the script against: {exc}")
+        where = f"{endpoint.host}:{endpoint.port}"
+        assert not os.environ.get("CI"), f"CI has no Redis at {where} to run the queue script against: {exc}"
+        pytest.skip(f"no Redis at {where} to run the script against: {exc}")
     entries = [
         {"source_id": None, "root_path": None},
         {"source_id": 5, "root_path": "/p"},

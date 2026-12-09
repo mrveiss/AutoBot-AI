@@ -204,6 +204,7 @@ local function py_str(v)
   if t == 'string' then return v end
   if t == 'boolean' then return v and 'True' or 'False' end
   if t == 'number' then
+    -- integral floats print without '.0' (unreachable: source_id is str|None)
     if v == math.floor(v) then return string.format('%d', v) end
     return tostring(v)
   end
