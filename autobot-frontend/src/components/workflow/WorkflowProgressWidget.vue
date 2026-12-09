@@ -53,7 +53,7 @@
         <div class="step-info">
           <div class="step-title">{{ currentStepInfo.description }}</div>
           <div class="step-meta">
-            <span class="agent">{{ currentStepInfo.agent_type }}</span>
+            <span class="agent">{{ currentStepInfo.agent_type || $t('common.unknown') }}</span>
             <span class="status" :class="currentStepInfo.status">
               {{ currentStepInfo.status }}
             </span>
@@ -129,9 +129,9 @@ const totalSteps = computed(() => {
 const currentStepInfo = computed(() => {
   if (!activeWorkflow.value) return null
   const info = activeWorkflow.value.current_step_info
-  if (info) return { ...info, agent_type: info.agent_type ?? info.step_type }
+  if (info) return info
   const step = workflowSteps.value[activeWorkflow.value.current_step - 1]
-  return step ? { ...step, agent_type: step.agent_type ?? step.step_type } : null
+  return step ?? null
 })
 
 const hasApprovalPending = computed(() => {

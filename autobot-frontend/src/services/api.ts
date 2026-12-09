@@ -202,6 +202,11 @@ class ApiService {
   }
 
   async approveWorkflowStep(workflowId: string, approval: WorkflowApproval): Promise<ApiResponse> {
+    // control_workflow supports pause/resume/cancel/approve_step/skip_step and has no
+    // reject action or comment field; sending a denial as approve_step would approve it.
+    if (!approval.approved) {
+      throw new Error('Rejecting a workflow step is not supported by /workflow-automation/control_workflow')
+    }
     return this.post(`${getApiBase()}/workflow-automation/control_workflow`, {
       workflow_id: workflowId,
       action: 'approve_step',
