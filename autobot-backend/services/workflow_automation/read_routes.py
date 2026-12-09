@@ -55,8 +55,10 @@ def build_progress(workflow: ActiveWorkflow) -> dict:
     """Progress in the shape ``WorkflowStatusResponse`` declares.
 
     ``current_step`` is 1-based, the automation convention (``ActiveWorkflow.to_status_dict``);
-    the legacy API's 0-based value is not used (#22457). ``progress`` is the fraction of steps
-    completed or skipped, so it does not move until a step finishes.
+    the legacy API's 0-based value is not used (#22457). The executor moves the index past the
+    last step when the workflow ends, so ``current_step`` is bounded by ``total_steps`` (a
+    finished three-step workflow is step 3 of 3, an empty one 0 of 0). ``progress`` is the
+    fraction of steps completed or skipped, so it does not move until a step finishes.
     """
     total = len(workflow.steps)
     done = sum(1 for s in workflow.steps if s.status in _DONE)
@@ -67,7 +69,7 @@ def build_progress(workflow: ActiveWorkflow) -> dict:
         "success": True,
         "workflow_id": workflow.workflow_id,
         "status": workflow_state(workflow),
-        "current_step": index + 1,
+        "current_step": min(index + 1, total),
         "total_steps": total,
         "progress": done / total if total else 0.0,
         "current_step_info": _step_info(current) if current else None,

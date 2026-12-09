@@ -77,6 +77,28 @@ def test_progress_advances_when_a_step_completes(manager):
     assert body["current_step_info"]["step_id"] == "s2"
 
 
+def test_a_finished_workflow_is_its_last_step_of_its_total_never_past_it(manager):
+    workflow_id = _create(manager)
+    workflow = manager.active_workflows[workflow_id]
+    for step in workflow.steps:
+        step.status = WorkflowStepStatus.COMPLETED
+    workflow.current_step_index = 3  # the executor moves past the last step when it ends
+    body = _client(ALICE).get(f"/workflow_progress/{workflow_id}").json()
+    assert (body["current_step"], body["total_steps"], body["progress"]) == (3, 3, 1.0)
+    assert body["current_step_info"] is None
+
+
+def test_a_skipped_step_counts_as_done_and_leaves_the_remaining_estimate(manager):
+    workflow_id = _create(manager)
+    workflow = manager.active_workflows[workflow_id]
+    workflow.steps[0].status = WorkflowStepStatus.SKIPPED
+    workflow.current_step_index = 1
+    expected = sum(s.estimated_duration for s in workflow.steps[1:])
+    body = _client(ALICE).get(f"/workflow_progress/{workflow_id}").json()
+    assert (body["current_step"], body["progress"]) == (2, pytest.approx(1 / 3))
+    assert body["estimated_remaining"] == f"{expected:.0f}s"
+
+
 @pytest.mark.parametrize("path", ["/workflow_progress/{}", "/step_approvals/{}"])
 def test_another_users_workflow_is_a_403_and_an_admin_may_read_it(manager, path):
     url = path.format(_create(manager))

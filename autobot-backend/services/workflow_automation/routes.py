@@ -251,8 +251,8 @@ async def get_completed_workflows(
     """Return completed workflow history (#1367)."""
     try:
         manager = get_workflow_manager()
-        visible = {i for i, w in manager.completed_workflows.items() if is_owner_or_admin(w, current_user)}
-        workflows = [w for w in manager.get_completed_workflows() if w["workflow_id"] in visible]
+        completed = manager.completed_workflows.values()
+        workflows = [w.to_status_dict() for w in completed if is_owner_or_admin(w, current_user)]
         return {
             "success": True,
             "workflows": workflows,
