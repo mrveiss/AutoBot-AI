@@ -104,6 +104,13 @@ def test_the_sync_workflow_runs_the_check_before_the_push():
     assert gate < push and "Refuse a main tip" in names[gate]
 
 
+def test_the_sync_workflow_also_checks_the_head_of_an_open_main_headed_release_pr():
+    steps = yaml.safe_load(SYNC.read_text(encoding="utf-8"))["jobs"]["sync"]["steps"]
+    run = next(s["run"] for s in steps if "Refuse a main tip" in s.get("name", ""))
+    assert "pulls?state=open&base=release&head=" in run and ".head.sha" in run
+    assert run.count("release_eligibility.py --sha") == 2, "the checked tip AND each open PR head"
+
+
 def test_an_unset_cutover_falls_back_to_the_legacy_rule_for_every_sha(mod, monkeypatch):
     monkeypatch.setattr(mod, "CUTOVER", "")
     assert mod.check(FakeApi(date=NEW, runs=GREEN_CI), "a" * 40)[0]
@@ -117,3 +124,36 @@ def test_no_cutover_date_is_hardcoded_and_the_sync_step_passes_the_repo_variable
     steps = yaml.safe_load(SYNC.read_text(encoding="utf-8"))["jobs"]["sync"]["steps"]
     gate = next(s for s in steps if "release_eligibility.py" in s.get("run", ""))
     assert gate["env"]["RELEASE_ELIGIBLE_CUTOVER"] == "${{ vars.RELEASE_ELIGIBLE_CUTOVER }}"
+
+
+_PAGE = 100  # github_api.COMMIT_STATUS_PAGE
+
+
+def _paged_api(mod, pages):
+    """A GitHubApi whose statuses endpoint serves `pages` (page number -> body), recording the pages asked for."""
+    asked = []
+
+    def request(method, path, *args):
+        page = int(path.rsplit("page=", 1)[1])
+        asked.append(page)
+        return pages.get(page, (404, "no such page"))
+
+    api = object.__new__(mod.GitHubApi)
+    api.repository = "o/r"
+    api.request = request
+    return api, asked
+
+
+def test_a_verdict_on_a_later_status_page_is_found(mod):
+    noise = [{"context": "other", "state": "success"}] * _PAGE
+    verdict = [_status("success", "tree verified by stack run 9")]
+    api, asked = _paged_api(mod, {1: (200, noise), 2: (200, verdict)})
+    assert mod.check(api, "a" * 40) == (True, "release-eligible success: tree verified by stack run 9")
+    assert asked == [1, 2]
+
+
+def test_an_unreadable_status_page_is_an_error_not_an_absent_verdict(mod):
+    noise = [{"context": "other", "state": "success"}] * _PAGE
+    api, _ = _paged_api(mod, {1: (200, noise), 2: (500, "boom")})
+    with pytest.raises(mod.WatchdogError):
+        mod.check(api, "a" * 40)

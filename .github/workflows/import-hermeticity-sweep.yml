@@ -128,6 +128,8 @@ jobs:
           token: ${{ github.token }}
           equivalent-workflow: import-hermeticity-sweep.yml
           equivalent-job: sweep
+          # The population floor is read from the preceding push commit (#20825): an equal tree is not equal work.
+          base-sensitive: 'true'
 
   sweep:
     needs: [verified]

@@ -17,7 +17,8 @@
 # source-run means every gate runs. The script never exits non-zero: a broken lookup must cost CI time, never block it.
 #
 # Inputs (env): GITHUB_WORKSPACE (scripts/lib/retry.sh), EVENT_NAME, REF, SHA (the pushed commit), REPO, MAX_RUNS (default 10), MAX_COMMITS (default 50),
-# EQUIV_WORKFLOW + EQUIV_JOB (the job that does the work; both needed for an equivalent-run),
+# EQUIV_WORKFLOW + EQUIV_JOB (the job that does the work; both needed for an equivalent-run), BASE_SENSITIVE (true: the
+# work reads the push's base, so an equal tree never stands in for it; only an intermediate commit skips),
 # GITHUB_OUTPUT. `gh` reads GH_TOKEN. Output: source-run (a run id, or empty), match
 # (tip | intermediate, or empty), skip, equivalent-run.
 set -uo pipefail
@@ -35,6 +36,7 @@ MAX_RUNS="${MAX_RUNS:-10}"
 MAX_COMMITS="${MAX_COMMITS:-50}"
 EQUIV_WORKFLOW="${EQUIV_WORKFLOW:-}"
 EQUIV_JOB="${EQUIV_JOB:-}"
+BASE_SENSITIVE="${BASE_SENSITIVE:-false}"
 
 tree="$(git rev-parse "${SHA}^{tree}" 2>/dev/null)" || none "cannot read the tree of ${SHA}"
 
@@ -54,9 +56,11 @@ stack_trees() {
     "${base}..${tip}" 2>/dev/null | grep -v '^commit ' | sed 's/^/intermediate /'
 }
 
-# Sets run_id and match for the green stack ci.yml run covering this tree; both empty otherwise.
+# Sets run_id and match for the green stack ci.yml run covering this tree; both empty otherwise. A tip match anywhere in
+# the bounded run list wins over an intermediate one (another run tested this exact tree), so an intermediate match is
+# only remembered while the search goes on.
 find_stack_match() {
-  local runs id tip trees n=0
+  local runs id tip trees n=0 mid_id=""
   run_id=""; match=""
   runs="$(green_runs ci.yml '.head_branch | startswith("stack/")')" || { echo "verified-tree: no run list"; return; }
   while read -r id tip; do
@@ -65,9 +69,10 @@ find_stack_match() {
     trees="$(stack_trees "${tip}")"   # captured and matched by `case`: no producer|quiet-grep pipe under pipefail
     case $'\n'"${trees}"$'\n' in
       *$'\n'"tip ${tree}"$'\n'*) run_id="${id}"; match=tip; return ;;
-      *$'\n'"intermediate ${tree}"$'\n'*) run_id="${id}"; match=intermediate; return ;;
+      *$'\n'"intermediate ${tree}"$'\n'*) [ -n "${mid_id}" ] || mid_id="${id}" ;;
     esac
   done <<< "${runs}"
+  [ -z "${mid_id}" ] || { run_id="${mid_id}"; match=intermediate; }
 }
 
 # True when the run's work job (EQUIV_JOB) concluded success: a run whose jobs all skipped covered nothing.
@@ -86,6 +91,9 @@ find_equivalent() {
   local runs id sha n=0
   equiv_id=""
   [ -n "${EQUIV_WORKFLOW}" ] && [ -n "${EQUIV_JOB}" ] || return 0
+  # A work job whose verdict depends on the push's base (a ratchet floor read from the preceding commit) is not the same
+  # work for an equal tree reached from a different base: never reuse it by tree alone.
+  [ "${BASE_SENSITIVE}" != true ] || return 0
   runs="$(green_runs "${EQUIV_WORKFLOW}" \
     '.head_branch == "main" and (.event == "push" or .event == "schedule")')" || return 0
   while read -r id sha; do

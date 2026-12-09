@@ -2137,6 +2137,7 @@ jobs:
       - verify-precommit-config
       - startup-import-smoke
       - frontend-tests
+      - run-security
     if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     timeout-minutes: 5
     permissions:
@@ -2170,7 +2171,8 @@ jobs:
             && needs.verify-generated-types.result == 'success'
             && needs.verify-precommit-config.result == 'success'
             && needs.startup-import-smoke.result == 'success'
-            && (needs.frontend-tests.result == 'success' || needs.frontend-tests.result == 'skipped') }}
+            && (needs.frontend-tests.result == 'success' || needs.frontend-tests.result == 'skipped')
+            && (needs.run-security.result == 'success' || needs.run-security.result == 'skipped') }}
         run: bash .github/actions/verified-tree/publish_release_eligible.sh
 
   notify:

@@ -61,8 +61,14 @@ jobs:
           if [ "${EVENT}" = "schedule" ]; then
             q="head_sha=${GITHUB_SHA}&event=push&status=success"
             url="repos/${GITHUB_REPOSITORY}/actions/workflows/coverage.yml/runs?${q}"
-            n=$(retry_gh api "${url}" --jq .total_count || echo 0)
-            [ "${n}" -gt 0 ] && skip=true
+            # A push run is coverage evidence only when its coverage-report job succeeded (#22979): an intermediate
+            # commit of a landing skips every shard and still concludes success.
+            ids=$(retry_gh api "${url}" --jq '.workflow_runs[].id' || true)
+            for id in ${ids}; do
+              ok=$(retry_gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${id}/jobs?per_page=100" \
+                --jq '[.jobs[] | select(.name == "coverage-report" and .conclusion == "success")] | length' || echo 0)
+              if [ "${ok:-0}" -gt 0 ] 2>/dev/null; then skip=true; break; fi
+            done
           fi
           echo "skip=${skip}" >> "$GITHUB_OUTPUT"
 

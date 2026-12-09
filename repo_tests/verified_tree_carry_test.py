@@ -73,7 +73,19 @@ def _fake_gh(tmp_path, runs, equiv=(), jobs=None):
     gh.chmod(0o755)
 
 
-def _run(tmp_path, repo, sha, runs, event="push", ref="refs/heads/main", fail=False, equiv=None, full=False, jobs=None):
+def _run(
+    tmp_path,
+    repo,
+    sha,
+    runs,
+    event="push",
+    ref="refs/heads/main",
+    fail=False,
+    equiv=None,
+    full=False,
+    jobs=None,
+    base_sensitive=False,
+):
     _fake_gh(tmp_path, runs, equiv or (), jobs)
     out = tmp_path / "out"
     out.write_text("", encoding="utf-8")
@@ -88,6 +100,7 @@ def _run(tmp_path, repo, sha, runs, event="push", ref="refs/heads/main", fail=Fa
         "GH_RETRY_BACKOFF_SECONDS": "0",
         **GIT_ENV,
         **({"FAKE_GH_FAIL": "1"} if fail else {}),
+        **({"BASE_SENSITIVE": "true"} if base_sensitive else {}),
         **({"EQUIV_WORKFLOW": "coverage.yml", "EQUIV_JOB": "coverage-report"} if equiv is not None else {}),
     }
     proc = subprocess.run(["bash", str(SCRIPT)], cwd=repo, env=env, capture_output=True, text=True, check=False)
@@ -110,6 +123,14 @@ def test_tree_equal_to_the_stack_tip_carries_the_source_run(tmp_path):
 def test_an_intermediate_commit_of_the_landing_carries_but_is_marked_intermediate(tmp_path):
     repo, c = _landing(tmp_path)
     assert _run(tmp_path, repo, c["m1"], [_stack_run(c["s2"])]) == ("111", "intermediate")
+
+
+def test_a_tip_match_further_down_the_list_beats_an_intermediate_match_listed_first(tmp_path):
+    repo, c = _landing(tmp_path)
+    later_tip = _stack_run(c["s2"], run_id=112)  # contains m1's tree before its tip: intermediate
+    exact = _stack_run(c["s1"], run_id=111)  # tested m1's tree as its tip
+    assert _run(tmp_path, repo, c["m1"], [later_tip, exact]) == ("111", "tip")
+    assert _run(tmp_path, repo, c["m1"], [later_tip]) == ("112", "intermediate")
 
 
 def test_no_matching_tree_runs_everything(tmp_path):
@@ -257,6 +278,15 @@ def test_a_pr_dispatched_run_is_not_equivalent(tmp_path):
         assert _skip(tmp_path, repo, c["m2"], [_stack_run(c["s2"])], [run]) == ("false", "")
 
 
+def test_a_base_sensitive_workflow_never_reuses_an_equal_tree_but_still_skips_an_intermediate(tmp_path):
+    repo, c = _landing(tmp_path)
+    cov = [_equiv_run(c["m2"])]
+    runs = [_stack_run(c["s2"])]
+    assert _skip(tmp_path, repo, c["m2"], runs, cov, base_sensitive=True) == ("false", "")
+    assert _skip(tmp_path, repo, c["m2"], runs, cov, base_sensitive=False) == ("true", "222")
+    assert _skip(tmp_path, repo, c["m1"], runs, [], base_sensitive=True) == ("true", "")
+
+
 def test_a_run_whose_jobs_all_skipped_is_not_equivalent(tmp_path):
     repo, c = _landing(tmp_path)
     cov = [_equiv_run(c["m2"])]
@@ -283,6 +313,7 @@ def test_coverage_and_hermeticity_use_the_one_action_and_never_lose_the_baseline
         use = next(s for s in steps if s.get("uses") == "./.github/actions/verified-tree")
         assert use["with"]["equivalent-workflow"] == name
         assert use["with"]["equivalent-job"] == job.replace("coverage-shard", "coverage-report")
+        assert (use["with"].get("base-sensitive") == "true") == (name == "import-hermeticity-sweep.yml")
         cond = doc["jobs"][job]["if"]
         assert "!cancelled()" in cond and "needs.verified.outputs.skip != 'true'" in cond
 
@@ -306,22 +337,26 @@ def _calls_gate_verdict(job):
 def test_every_job_in_gates_ok_is_a_gate_verdict_job_that_cannot_skip():
     jobs, job, names = _release_eligible_gates()
     verdict = {n for n, j in jobs.items() if _calls_gate_verdict(j)}
-    not_verdict = {"changes", "frontend-tests", "short-check"}  # short-check runs its own checks, no gate-verdict step
+    # short-check runs its own checks, no gate-verdict step; run-security is a reusable-workflow call (#22979)
+    not_verdict = {"changes", "frontend-tests", "short-check", "run-security"}
     assert set(names) - not_verdict == verdict, "GATES_OK must list exactly the gate-verdict jobs"
     assert set(names) <= set(job["needs"])
     assert "short-check" in names, "release eligibility must require short-check success"
     for name in set(names) - not_verdict:
         assert jobs[name]["if"].replace(" ", "") == "${{always()}}", f"{name} can skip on a push to main"
     assert "frontend-tests" in names and "frontend-tests" in job["needs"]
+    assert "run-security" in names and "run-security" in job["needs"], "a failed security gate must block eligibility"
 
 
-def test_gates_ok_is_only_and_joined_terms_with_one_frontend_or_pair():
+def test_gates_ok_is_only_and_joined_terms_with_the_frontend_and_security_or_pairs():
     expr = _gates_ok_expr().strip()[3:-2].strip()
     assert "!" not in expr.replace("!=", ""), "no negation"
-    assert expr.count("||") == 1
-    pair = "(needs.frontend-tests.result == 'success' || needs.frontend-tests.result == 'skipped')"
-    assert pair in expr
-    terms = [t.strip() for t in expr.replace(pair, "needs.frontend-tests.result == 'success'").split("&&")]
+    assert expr.count("||") == 2
+    for gate in ("frontend-tests", "run-security"):
+        pair = f"(needs.{gate}.result == 'success' || needs.{gate}.result == 'skipped')"
+        assert pair in expr
+        expr = expr.replace(pair, f"needs.{gate}.result == 'success'")
+    terms = [t.strip() for t in expr.split("&&")]
     assert all(re.fullmatch(r"needs\.[\w-]+\.result == 'success'", t) for t in terms), terms
 
 
@@ -349,6 +384,11 @@ def test_a_full_run_with_frontend_not_applicable_publishes_success(tmp_path):
 def test_a_full_run_with_a_failed_gate_publishes_failure(tmp_path):
     for gate in _release_eligible_gates()[2]:
         assert _gates_state(tmp_path, {**_all_success(), gate: "failure"})[0] == "failure", gate
+
+
+def test_a_full_run_with_a_failed_security_scan_publishes_failure_but_a_skipped_one_does_not_block(tmp_path):
+    assert _gates_state(tmp_path, {**_all_success(), "run-security": "failure"})[0] == "failure"
+    assert _gates_state(tmp_path, {**_all_success(), "run-security": "skipped"}) == ["success", "full run"]
 
 
 def test_a_full_run_with_frontend_tests_failed_publishes_failure(tmp_path):

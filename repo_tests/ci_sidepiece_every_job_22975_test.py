@@ -111,11 +111,37 @@ def test_called_workflow_runs_on_the_input_or_is_hosted(fname: str) -> None:
         assert call["inputs"]["runner"]["default"] == '"ubuntu-latest"', "other callers must default to hosted"
 
 
+def _reaches_pool_by_hand(name: str, text: str, called: set[str]) -> bool:
+    """True when a workflow other than ci.yml names the pool label itself. A `_`-prefixed file is exempt only while
+    ci.yml actually calls it (so its runner arrives through the gated input); an uncalled one is not."""
+    if name == "ci.yml" or (name.startswith("_") and name in called):
+        return False
+    return "autobot-heavy" in text
+
+
 def test_no_other_workflow_passes_a_pool_runner() -> None:
+    called = _called_files()
     for path in WORKFLOW_REACH.examined(repo_root()):
-        if path.name == "ci.yml" or path.name.startswith("_"):
-            continue
-        assert "autobot-heavy" not in path.read_text(encoding="utf-8"), f"{path.name} reaches the pool by hand"
+        assert not _reaches_pool_by_hand(
+            path.name, path.read_text(encoding="utf-8"), called
+        ), f"{path.name} reaches the pool by hand"
+
+
+_UNCALLED_POOL = "jobs:\n  x:\n    runs-on: [self-hosted, autobot-heavy]\n"
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "called", "expected"),
+    [
+        ("_uncalled.yml", _UNCALLED_POOL, set(), True),  # underscore alone does not exempt
+        ("_called.yml", _UNCALLED_POOL, {"_called.yml"}, False),  # called by ci.yml: runner is the gated input
+        ("other.yml", _UNCALLED_POOL, set(), True),
+        ("other.yml", "jobs:\n  x:\n    runs-on: ubuntu-latest\n", set(), False),
+        ("ci.yml", _UNCALLED_POOL, set(), False),
+    ],
+)
+def test_pool_by_hand_detector_contrast(name: str, text: str, called: set[str], expected: bool) -> None:
+    assert _reaches_pool_by_hand(name, text, called) is expected
 
 
 def _changes_routes(event: str, ref: str, var: str, ours: str) -> bool:
@@ -182,9 +208,29 @@ def _folded_runs_on_bodies(text: str) -> list[str]:
     return bodies
 
 
+def _ungated_pool_bodies(text: str) -> list[str]:
+    """The folded runs-on bodies that name the pool without the trust gate."""
+    return [
+        body
+        for body in _folded_runs_on_bodies(text)
+        if "autobot-heavy" in body and not ("heavy_runner == 'true'" in body or "vars.HEAVY_RUNNER == 'on'" in body)
+    ]
+
+
 def test_every_self_hosted_label_is_behind_the_gate() -> None:
     for fname in [p.name for p in WORKFLOW_REACH.examined(repo_root())]:
         text = (_WORKFLOWS / fname).read_text(encoding="utf-8")
-        for body in _folded_runs_on_bodies(text):
-            if "autobot-heavy" in body:
-                assert "heavy_runner == 'true'" in body or "vars.HEAVY_RUNNER == 'on'" in body, f"{fname}: ungated"
+        assert not _ungated_pool_bodies(text), f"{fname}: ungated"
+
+
+_FOLDED_UNGATED = 'jobs:\n  x:\n    runs-on: >-\n      ${{ fromJSON(\'["self-hosted","autobot-heavy"]\') }}\n'
+_FOLDED_GATED = (
+    "jobs:\n  x:\n    runs-on: >-\n      ${{ vars.HEAVY_RUNNER == 'on' &&\n"
+    "      fromJSON('[\"self-hosted\",\"autobot-heavy\"]') || 'ubuntu-latest' }}\n"
+)
+
+
+def test_folded_pool_detector_contrast() -> None:
+    assert _ungated_pool_bodies(_FOLDED_UNGATED)
+    assert not _ungated_pool_bodies(_FOLDED_GATED)
+    assert not _ungated_pool_bodies("jobs:\n  x:\n    runs-on: >-\n      ubuntu-latest\n")

@@ -21,6 +21,11 @@ inputs:
     required: false
     default: ''
 
+  base-sensitive:
+    description: "true when equivalent-job reads the push's base (a ratchet floor), so an equal tree never stands in for it."
+    required: false
+    default: 'false'
+
 outputs:
   skip:
     description: "true when equivalent-workflow need not run: an intermediate commit, or a green run covered the tree."
@@ -49,4 +54,5 @@ runs:
         REPO: ${{ github.repository }}
         EQUIV_WORKFLOW: ${{ inputs.equivalent-workflow }}
         EQUIV_JOB: ${{ inputs.equivalent-job }}
+        BASE_SENSITIVE: ${{ inputs.base-sensitive }}
       run: bash "${{ github.action_path }}/find_verified_run.sh"
