@@ -26,7 +26,7 @@ import pytest
 from fastapi import HTTPException
 
 from api import workflow as workflow_api
-from testkit.behaviour_app import LEAK, assert_error_envelope, behaviour_client, build_app
+from tests._behaviour_app import LEAK, assert_error_envelope, behaviour_client, build_app
 
 _WF = "/api/workflow"
 _NOT_FOUND = {"detail": "Workflow not found"}

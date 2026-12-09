@@ -8,7 +8,7 @@ Replaces the ``inspect.getsource`` assertions of ``TestBatch76AgentMigrations`` 
 (``receive_goal``, ``pause_agent_api``, ``resume_agent_api``, ``command_approval``, ``execute_command``). A failing
 collaborator is a fixed 500 envelope (``AGENT`` prefix) that never carries its cause, a deliberate refusal keeps its
 status and message, and a success answers with the shape its response model promises. The doubles are in
-``_agent_behaviour_doubles.py``; the orchestrator, Redis, the event bus and the subprocess are never real.
+``tests/_agent_behaviour_doubles.py``; the orchestrator, Redis, the event bus and the subprocess are never real.
 """
 
 from __future__ import annotations
@@ -22,8 +22,8 @@ import aiohttp
 import pytest
 
 from api import agent as agent_api
-from api._agent_behaviour_doubles import BASE, CHANNEL, agent_client, install_agent_doubles, spawn
-from testkit.behaviour_app import LEAK, assert_error_envelope
+from tests._agent_behaviour_doubles import BASE, CHANNEL, agent_client, install_agent_doubles, spawn
+from tests._behaviour_app import LEAK, assert_error_envelope
 
 _error = partial(assert_error_envelope, prefix="AGENT")  # error_code_prefix="AGENT" on every handler covered
 _INTERNAL = "An internal error occurred"  # ``InternalError.safe_message``
