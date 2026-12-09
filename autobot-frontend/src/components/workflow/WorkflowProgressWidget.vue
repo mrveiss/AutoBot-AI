@@ -4,7 +4,7 @@
       <div class="workflow-info">
         <div class="workflow-title">
           <Icon name="cogs" />
-          {{ activeWorkflow.user_message }}
+          {{ activeWorkflow.user_message || activeWorkflow.name || activeWorkflow.description }}
         </div>
         <div class="workflow-progress">
           <div class="progress-bar">
@@ -32,17 +32,17 @@
 
     <div v-if="expanded" class="widget-content">
       <div class="workflow-details">
-        <div class="detail-row">
+        <div class="detail-row" v-if="activeWorkflow.classification">
           <span class="label">{{ $t('workflow.progress.classification') }}</span>
           <span class="value" :class="activeWorkflow.classification">
             {{ activeWorkflow.classification }}
           </span>
         </div>
-        <div class="detail-row">
-          <span class="label">{{ $t('workflow.progress.estimatedDuration') }}</span>
-          <span class="value">{{ activeWorkflow.estimated_duration }}</span>
+        <div class="detail-row" v-if="activeWorkflow.estimated_remaining">
+          <span class="label">{{ $t('workflow.progress.estimatedRemaining') }}</span>
+          <span class="value">{{ activeWorkflow.estimated_remaining }}</span>
         </div>
-        <div class="detail-row">
+        <div class="detail-row" v-if="activeWorkflow.agents_involved?.length">
           <span class="label">{{ $t('workflow.progress.agentsInvolved') }}</span>
           <span class="value">{{ activeWorkflow.agents_involved.join(', ') }}</span>
         </div>
@@ -110,13 +110,16 @@ const { start: _startRefresh, stop: _stopRefresh } = usePollingJob(
 )
 
 // Computed properties
+// workflow-automation reports `current_step` 1-based and bounded by total_steps.
+const display = computed(() => (activeWorkflow.value ? getWorkflowStepDisplay(activeWorkflow.value, { indexBase: 1 }) : null))
+
 const progressPercentage = computed(() => {
   if (!activeWorkflow.value) return 0
-  return getWorkflowStepDisplay(activeWorkflow.value, { indexBase: 0 }).percent
+  return display.value.percent
 })
 
 const currentStep = computed(() => {
-  return activeWorkflow.value ? getWorkflowStepDisplay(activeWorkflow.value, { indexBase: 0 }).current : 0
+  return display.value ? display.value.current : 0
 })
 
 const totalSteps = computed(() => {
@@ -124,8 +127,11 @@ const totalSteps = computed(() => {
 })
 
 const currentStepInfo = computed(() => {
-  if (!workflowSteps.value || !activeWorkflow.value) return null
-  return workflowSteps.value[activeWorkflow.value.current_step] || null
+  if (!activeWorkflow.value) return null
+  const info = activeWorkflow.value.current_step_info
+  if (info) return { ...info, agent_type: info.agent_type ?? info.step_type }
+  const step = workflowSteps.value[activeWorkflow.value.current_step - 1]
+  return step ? { ...step, agent_type: step.agent_type ?? step.step_type } : null
 })
 
 const hasApprovalPending = computed(() => {
@@ -137,9 +143,16 @@ const loadWorkflowData = async () => {
   if (!props.workflowId) return
 
   try {
-    const response = await apiService.get(`${getApiBase()}/workflow/workflow/${props.workflowId}`)
-    activeWorkflow.value = response.workflow
-    workflowSteps.value = response.workflow.steps || []
+    const base = `${getApiBase()}/workflow-automation`
+    const id = encodeURIComponent(props.workflowId)
+    const [detail, progress] = await Promise.all([
+      apiService.get(`${base}/workflow_status/${id}`),
+      apiService.get(`${base}/workflow_progress/${id}`)
+    ])
+    // Detail carries the steps and lifecycle stamps; progress carries the
+    // bounded 1-based step, the derived status and the current step's info.
+    activeWorkflow.value = { ...detail.workflow, ...progress }
+    workflowSteps.value = detail.workflow.steps || []
   } catch (error) {
     logger.error('Failed to load workflow data:', error)
   }
@@ -162,7 +175,10 @@ const cancelWorkflow = async () => {
   if (!(await confirm({ title: t('common.confirm'), message: t('workflow.progress.cancelConfirm') }))) return
 
   try {
-    await apiService.delete(`${getApiBase()}/workflow/workflow/${props.workflowId}`)
+    await apiService.post(`${getApiBase()}/workflow-automation/control_workflow`, {
+      workflow_id: props.workflowId,
+      action: 'cancel'
+    })
     activeWorkflow.value = null
     emit('workflow-cancelled', props.workflowId)
   } catch (error) {
