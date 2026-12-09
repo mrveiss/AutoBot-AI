@@ -85,11 +85,14 @@ async def _find_credential(db: AsyncSession, user_id: UUID, secret_name: str) ->
 
 
 async def _upsert_credential(
-    db: AsyncSession, user_id: UUID, request: ProviderCredentialCreate, secret_name: str
+    db: AsyncSession,
+    user_id: UUID,
+    request: ProviderCredentialCreate,
+    secret_name: str,
+    existing: Secret | None,
 ) -> tuple[Secret, bool]:
-    """Write the credential row and commit; returns ``(row, created)``."""
+    """Write the credential row (replacing *existing* when given) and commit; returns ``(row, created)``."""
     encrypted_value = _encrypted_credential(request)
-    existing = await _find_credential(db, user_id, secret_name)
     if existing:
         existing.encrypted_value = encrypted_value
         existing.type = SecretType.API_KEY.value
@@ -109,6 +112,47 @@ async def _upsert_credential(
     await db.commit()
     await db.refresh(secret)
     return secret, True
+
+
+async def _audited_upsert(
+    db: AsyncSession, user_id: UUID, request: ProviderCredentialCreate, http_request: Request, secret_name: str
+) -> tuple[Secret, bool]:
+    """Upsert one credential with its audit trail (#22627).
+
+    Replacing an existing credential is a rotation: its ``attempted`` record is written first and is
+    required (503 when unwritable), so the old credential is never replaced without a durable record
+    (#17038, #20557). A new credential has nothing to lose and is recorded best-effort once written.
+    """
+    actor = str(user_id)
+    existing = await _find_credential(db, user_id, secret_name)
+    if existing:
+        await audit_secret_op(
+            "UPDATE",
+            str(existing.id),
+            http_request,
+            "attempted",
+            required=True,
+            actor=actor,
+            phase="before_write",
+            name=secret_name,
+        )
+    try:
+        secret, created = await _upsert_credential(db, user_id, request, secret_name, existing)
+    except Exception as exc:
+        if existing:
+            await audit_secret_op(
+                "UPDATE", str(existing.id), http_request, "failed", actor=actor, reason=type(exc).__name__
+            )
+        raise
+    await audit_secret_op(
+        "CREATE" if created else "UPDATE",
+        str(secret.id),
+        http_request,
+        actor=actor,
+        phase="completed",
+        name=secret_name,
+    )
+    return secret, created
 
 
 @router.post(
@@ -133,15 +177,7 @@ async def create_or_update_credential(
     through the canonical emitter: name, actor and operation, never the value (#22627).
     """
     secret_name = f"provider_credential_{request.provider_name}"
-    final_secret, created = await _upsert_credential(db, user_id, request, secret_name)
-    await audit_secret_op(
-        "CREATE" if created else "UPDATE",
-        str(final_secret.id),
-        http_request,
-        actor=str(user_id),
-        phase="completed",
-        name=secret_name,
-    )
+    final_secret, created = await _audited_upsert(db, user_id, request, http_request, secret_name)
     return ProviderCredentialResponse(
         id=final_secret.id,
         provider_name=request.provider_name,

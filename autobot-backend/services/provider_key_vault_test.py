@@ -191,3 +191,19 @@ async def test_a_failed_dependency_commit_is_labelled_register_dependency_not_op
     )
     assert "stage: register dependency" in logged and "OSError" in logged
     assert "stage: open session" not in logged
+
+
+def test_an_evicted_key_stops_resolving_from_the_process_cache(monkeypatch) -> None:
+    """A deleted vault key is dropped from the cache, not served until restart (#22614)."""
+    from services import provider_key_vault as vault
+
+    name = next(iter(VAULT_RESOLVED_CREDENTIAL_NAMES))
+    monkeypatch.setattr(vault, "_hydrated_keys", {})
+    monkeypatch.setattr(vault, "_unreadable_keys", set())
+    monkeypatch.setattr(vault, "_vault_state", vault.VAULT_REACHABLE)
+    vault.refresh_hydrated_key(name, "vaulted-value")  # pragma: allowlist secret
+    assert vault.resolve_provider_key(name, "") == "vaulted-value"
+    vault.evict_hydrated_key(name)
+    assert name not in vault._hydrated_keys
+    assert vault.resolve_provider_key(name, "") == ""
+    vault.evict_hydrated_key(name)  # evicting an absent key is a no-op

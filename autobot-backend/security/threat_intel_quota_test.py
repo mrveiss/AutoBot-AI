@@ -61,9 +61,12 @@ class TestRateLimitDefaults:
         assert MiscConfig.model_fields["virustotal_rate_limit"].default == 4
         assert MiscConfig.model_fields["urlvoid_rate_limit"].default == 10
 
-    def test_quota_constants_default_to_the_public_api_limits(self):
-        assert quota.VIRUSTOTAL_DAILY_QUOTA == 500
-        assert quota.VIRUSTOTAL_MONTHLY_QUOTA == 15500
+    def test_quota_defaults_are_the_public_api_limits(self):
+        """The declared defaults, read from the env registry: independent of any value set in this process's env."""
+        from autobot_shared.env_registry import REGISTRY
+
+        assert REGISTRY["AUTOBOT_VIRUSTOTAL_DAILY_QUOTA"].default == 500
+        assert REGISTRY["AUTOBOT_VIRUSTOTAL_MONTHLY_QUOTA"].default == 15500
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("client_cls", [VirusTotalClient, URLVoidClient])
@@ -78,6 +81,40 @@ class TestRateLimitDefaults:
         assert result["success"] is False
         assert result["limit_reason"] == "rate_limit_misconfigured"
         client._http_client.get.assert_not_called()
+
+
+class TestSlotAcquisitionOrder:
+    @pytest.mark.asyncio
+    async def test_a_non_positive_minute_limit_spends_no_quota(self, redis):
+        limiter = MagicMock(acquire_window=AsyncMock(return_value=True))
+        for _ in range(3):
+            blocked = await quota.acquire_provider_slot(limiter, "k", quota.VIRUSTOTAL, 0)
+            assert blocked["limit_reason"] == "rate_limit_misconfigured"
+        assert redis.counts == {}
+        limiter.acquire_window.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_a_wait_that_crosses_utc_midnight_spends_a_unit_in_the_new_day(self, redis):
+        stamps = iter([("day-1", "month-1"), ("day-2", "month-1")])
+        limiter = MagicMock(acquire_window=AsyncMock(return_value=True))
+        with patch.object(quota, "_period_stamp", side_effect=lambda provider: next(stamps)):
+            assert await quota.acquire_provider_slot(limiter, "k", quota.VIRUSTOTAL, 4) is None
+        assert sum(v for k, v in redis.counts.items() if ":day:" in k) == 2  # reserved before, and again after
+
+    @pytest.mark.asyncio
+    async def test_a_crossing_into_an_exhausted_period_blocks_the_call(self, redis):
+        stamps = iter([("day-1",), ("day-2",)])
+        limiter = MagicMock(acquire_window=AsyncMock(return_value=True))
+        redis.counts[quota._counter_key(quota.VIRUSTOTAL, "day")] = 1
+        with patch.object(quota, "_period_stamp", side_effect=lambda provider: next(stamps)):
+            blocked = await quota.acquire_provider_slot(limiter, "k", quota.VIRUSTOTAL, 4)
+        assert blocked["limit_reason"] == "quota_exhausted"
+
+    @pytest.mark.asyncio
+    async def test_no_crossing_spends_exactly_one_unit(self, redis):
+        limiter = MagicMock(acquire_window=AsyncMock(return_value=True))
+        assert await quota.acquire_provider_slot(limiter, "k", quota.VIRUSTOTAL, 4) is None
+        assert redis.counts[quota._counter_key(quota.VIRUSTOTAL, "day")] == 1
 
 
 class TestQuotaExhaustion:

@@ -7654,6 +7654,8 @@
       "keyLocationTitle": "Where API keys live",
       "keyLocationInfo": "API keys are entered and rotated only on the Secrets page. A key saved there applies to new lookups on the backend process that handled the save; other workers pick it up after a restart.",
       "refreshStatus": "Refresh Status",
+      "retry": "Retry",
+      "loadFailed": "Could not load the threat intelligence status. The values are not shown because they could not be verified.",
       "manageKey": "Manage key on Secrets",
       "quotaDaily": "Daily quota:",
       "quotaMonthly": "Monthly quota:",

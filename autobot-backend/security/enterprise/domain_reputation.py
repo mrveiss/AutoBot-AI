@@ -22,6 +22,7 @@ from autobot_shared.logging_manager import get_logger
 from constants.path_constants import PATH
 from security.threat_intel_quota import VIRUSTOTAL
 from security.threat_intelligence import get_threat_intelligence_service
+from security.virustotal_domain import check_virustotal_domain
 
 logger = get_logger(__name__)
 
@@ -355,9 +356,11 @@ class DomainReputationService:
             client = (await get_threat_intelligence_service()).clients[name]
             if not client.is_configured:
                 return None
-            check = client.check_url if name == VIRUSTOTAL else client.check_domain
-            result = await check(f"http://{domain}")
-            if not result.get("success"):
+            if name == VIRUSTOTAL:
+                result = await check_virustotal_domain(client, domain)  # the DOMAIN report, not a URL lookup
+            else:
+                result = await client.check_domain(f"http://{domain}")
+            if not result.get("success") or result.get("status") == "submitted_for_analysis":  # pending is no verdict
                 logger.warning("%s check for %s unavailable: %s", name, domain, result.get("error"))
                 return None
             detections = result.get("malicious_count") or result.get("detections") or 0

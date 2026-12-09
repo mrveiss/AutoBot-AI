@@ -408,6 +408,16 @@ def refresh_hydrated_key(name: str, plaintext: str) -> None:
         _unreadable_keys.discard(name)
 
 
+def evict_hydrated_key(name: str) -> None:
+    """Drop a deleted vault key from the process cache, so it stops resolving here at once (#22614).
+
+    Per process, like :func:`refresh_hydrated_key`: other workers drop it at their next
+    hydration until cross-process refresh lands (#22628). Never logs the value.
+    """
+    _hydrated_keys.pop(name, None)
+    _unreadable_keys.discard(name)
+
+
 async def mirror_provider_key_best_effort(name: str, value: str, created_by: uuid.UUID) -> bool:
     """Best-effort System-vault mirror for one legacy ``/api/secrets/`` capture.
 

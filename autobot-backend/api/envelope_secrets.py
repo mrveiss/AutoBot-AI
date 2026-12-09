@@ -29,7 +29,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api._service_principal_refusal import validated_service
-from api.envelope_secrets_audit import audit_secret_write
+from api.envelope_secrets_audit import audit_secret_write, audited_rotate
 from api.envelope_secrets_delete import delete_as_service, delete_as_user
 from api.schemas_envelope_secrets import (  # noqa: F401 -- re-exported: tests and clients import them from here
     DependentOut,
@@ -301,14 +301,18 @@ async def service_rotate_system_secret(
 ) -> SecretMetadata:
     """Rotate a system-vault secret value (re-seal with new DEK) via service identity."""
     logger.info("service CRUD: rotate system secret", extra={"service_id": service_id})
-    try:
-        secret = await coordinator.service_rotate(
+
+    async def rotate() -> Secret:
+        rotated = await coordinator.service_rotate(
             session, secret_id=secret_id, new_plaintext=body.value.encode("utf-8"), vault=_SYSTEM_VAULT
         )
         await session.commit()
+        return rotated
+
+    try:
+        secret = await audited_rotate(request, secret_id, rotate, service=service_id)
     except (SecretAccessError, SecretNotFoundError, ValueError) as exc:
         raise _mapped(exc)
-    await audit_secret_write(request, "UPDATE", secret, service=service_id)
     return SecretMetadata.of(secret)
 
 
@@ -470,14 +474,18 @@ async def rotate_secret(
     coordinator: SecretsCoordinator = Depends(get_coordinator),
 ) -> SecretMetadata:
     user_id, perms = who
-    try:
-        secret = await coordinator.rotate(
+
+    async def rotate() -> Secret:
+        rotated = await coordinator.rotate(
             session, user_id=user_id, permissions=perms, secret_id=secret_id, new_plaintext=body.value.encode("utf-8")
         )
         await session.commit()
+        return rotated
+
+    try:
+        secret = await audited_rotate(request, secret_id, rotate, actor=str(user_id))
     except (SecretAccessError, SecretNotFoundError, ValueError) as exc:
         raise _mapped(exc)
-    await audit_secret_write(request, "UPDATE", secret, actor=str(user_id))
     return SecretMetadata.of(secret)
 
 

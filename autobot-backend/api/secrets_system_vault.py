@@ -30,7 +30,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.secrets_vault import VaultKind, VaultRef
 from models.secret import Secret
 from services.envelope_secrets_service import AmbiguousSecretError, SecretAccessError, SecretConflictError
-from services.provider_key_vault import refresh_hydrated_key
+from services.provider_key_vault import evict_hydrated_key, refresh_hydrated_key
 from services.secret_names import ReservedSecretNameError
 
 logger = get_logger(__name__)
@@ -223,8 +223,11 @@ async def delete_system_vault_secret(
         if not await _is_system_secret(session, vault_id):
             return False
         _refuse_internal_key(headers, "delete")
+        name = (await session.execute(select(Secret.name).where(Secret.id == vault_id))).scalar_one_or_none()
         await _guarded_vault_delete(coordinator, session, vault_id, owner_id, confirmed_digest)
         await session.commit()
+        if name:
+            evict_hydrated_key(name)  # #22614: a deleted provider key stops resolving in this process
         return True
     return False  # pragma: no cover -- defensive, generator always yields
 

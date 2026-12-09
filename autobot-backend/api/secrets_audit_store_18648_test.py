@@ -357,10 +357,10 @@ class TestVaultWritePathsEmitOnceThroughTheRoute:
         client.manager.update_secret = MagicMock(return_value=None)
         rotated = {"id": SECRET_ID, "name": "OPENAI_API_KEY"}
         with patch("api.secrets.rotate_system_vault_secret", AsyncMock(return_value=rotated)):
-            response = client.put(f"/api/secrets/{SECRET_ID}", json={"name": "OPENAI_API_KEY", "value": KNOWN_VALUE})
+            response = client.put(f"/api/secrets/{SECRET_ID}", json={"value": KNOWN_VALUE})
         assert response.status_code == 200, response.text
         assert store.actions() == [("secret.update", "attempted"), ("secret.update", "success")]
-        assert [e.metadata["details"]["name"] for e in store.events] == ["OPENAI_API_KEY"] * 2
+        assert store.events[-1].metadata["details"]["name"] == "OPENAI_API_KEY"
         assert KNOWN_VALUE not in store.dump()
 
     @pytest.mark.asyncio

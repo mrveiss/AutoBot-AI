@@ -96,20 +96,32 @@ async def consume_quota(provider: str) -> str | None:
         return None
 
 
+def _exhausted(provider: str, period: str) -> Dict[str, Any]:
+    logger.warning("threat-intel: %s %s quota exhausted; not calling out", provider, period)
+    return _blocked(f"{provider} {_PERIOD_LABEL[period]} quota exhausted", "quota_exhausted")
+
+
+def _period_stamp(provider: str) -> tuple[str, ...]:
+    """The counter keys of the periods now in force: they change when a UTC day or month rolls over."""
+    return tuple(_counter_key(provider, period) for period in _QUOTAS.get(provider, {}))
+
+
 async def acquire_provider_slot(limiter: Any, rl_key: str, provider: str, per_minute: int) -> Dict[str, Any] | None:
     """Spend a quota unit, then take a per-minute slot; None when granted, else the error result to return.
 
-    The quota is checked first, so an exhausted quota never burns a per-minute slot (#22614).
+    A non-positive minute limit is refused before any quota is spent, so refusals never drain it. The quota is
+    checked before the wait, so an exhausted quota never burns a per-minute slot (#22614). The wait can cross
+    UTC midnight: the request is then sent in a period it holds no unit for, so the unit is spent again there.
     """
-    period = await consume_quota(provider)
-    if period:
-        logger.warning("threat-intel: %s %s quota exhausted; not calling out", provider, period)
-        return _blocked(f"{provider} {_PERIOD_LABEL[period]} quota exhausted", "quota_exhausted")
-    try:
-        await limiter.acquire_window(rl_key, max_requests=per_minute, window_seconds=RATE_WINDOW_SECONDS, wait=True)
-    except ValueError:
+    if per_minute < 1:
         logger.error("threat-intel: %s rate limit %s is not positive; refusing to call out", provider, per_minute)
         return _blocked(f"{provider} rate limit is misconfigured (must be greater than 0)", "rate_limit_misconfigured")
+    stamp = _period_stamp(provider)
+    if period := await consume_quota(provider):
+        return _exhausted(provider, period)
+    await limiter.acquire_window(rl_key, max_requests=per_minute, window_seconds=RATE_WINDOW_SECONDS, wait=True)
+    if _period_stamp(provider) != stamp and (period := await consume_quota(provider)):
+        return _exhausted(provider, period)
     return None
 
 

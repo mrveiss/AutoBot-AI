@@ -6,8 +6,16 @@
       <p class="settings-subtitle">{{ t('security.threatSettings.subtitle') }}</p>
     </div>
 
+    <!-- A failed load is shown as a failure, never as default values (retry via the button below) -->
+    <BaseAlert
+      v-if="loadFailed"
+      variant="error"
+      :message="t('security.threatSettings.loadFailed')"
+      class="load-alert"
+    />
+
     <!-- Current Status -->
-    <div class="status-banner" :class="status.any_service_configured ? 'active' : 'inactive'">
+    <div v-if="loaded" class="status-banner" :class="status.any_service_configured ? 'active' : 'inactive'">
       <span class="status-icon">{{ status.any_service_configured ? '🛡️' : '⚠️' }}</span>
       <span class="status-text">
         {{ status.any_service_configured
@@ -17,7 +25,7 @@
     </div>
 
     <!-- Provider sections: status only, keys live on /secrets -->
-    <div v-for="provider in providers" :key="provider.id" class="settings-section" :data-provider="provider.id">
+    <div v-for="provider in loaded ? providers : []" :key="provider.id" class="settings-section" :data-provider="provider.id">
       <div class="section-header">
         <div class="service-info">
           <h3>{{ t(provider.titleKey) }}</h3>
@@ -69,7 +77,7 @@
     </div>
 
     <!-- Cache -->
-    <div class="settings-section">
+    <div v-if="loaded" class="settings-section">
       <div class="section-header">
         <div class="service-info">
           <h3>{{ t('security.threatSettings.cacheSettings') }}</h3>
@@ -92,7 +100,7 @@
     </div>
 
     <!-- Domain Security (read-only: no write endpoint exists) -->
-    <div class="settings-section">
+    <div v-if="loaded" class="settings-section">
       <div class="section-header">
         <div class="service-info">
           <h3>{{ t('security.threatSettings.domainSecuritySettings') }}</h3>
@@ -132,7 +140,7 @@
     <!-- Actions -->
     <div class="settings-actions">
       <BaseButton variant="secondary" @click="refreshStatus" :disabled="loading">
-        {{ t('security.threatSettings.refreshStatus') }}
+        {{ loadFailed ? t('security.threatSettings.retry') : t('security.threatSettings.refreshStatus') }}
       </BaseButton>
     </div>
   </div>
@@ -175,6 +183,8 @@ const providers = [
 type ProviderId = (typeof providers)[number]['id']
 
 const loading = ref(false)
+const loaded = ref(false) // true only once both requests returned; values shown are never defaults
+const loadFailed = ref(false)
 
 const status = reactive({
   any_service_configured: false,
@@ -238,11 +248,16 @@ async function refreshStatus() {
       apiClient.get(`${getApiBase()}/security/domain-security/stats`)
     ])
     const statusData = (statusResponse as { data?: Record<string, unknown> }).data
-    if (statusData) applyStatus(statusData)
     const statsData = (statsResponse as { data?: Record<string, unknown> }).data
-    if (statsData?.success) applyDomainStats(statsData)
+    if (!statusData || !statsData?.success) throw new Error('threat intel status response was empty')
+    applyStatus(statusData)
+    applyDomainStats(statsData)
+    loaded.value = true
+    loadFailed.value = false
   } catch (error) {
     logger.error('Failed to fetch threat intel status', error)
+    loaded.value = false
+    loadFailed.value = true
   } finally {
     loading.value = false
   }

@@ -26,6 +26,7 @@ from pydantic import BaseModel
 
 from agents.browser_fingerprint import BrowserFingerprint
 from autobot_shared.circuit_breaker import CircuitBreaker, CircuitBreakerConfig
+from autobot_shared.env_utils import parse_int_or_default
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.rate_limiter import RateLimiter as _SharedRateLimiter
 from autobot_shared.url_safety import host_matches
@@ -276,8 +277,7 @@ class WebResearcher:
         self.enabled = self.config.get("enabled", False)
         self.timeout_seconds = self.config.get("timeout_seconds", 30)
         self.max_results_default = self.config.get("max_results", 5)
-        rl = self.config.get("rate_limit_requests", 5)  # non-numeric falls back to the default
-        self._rl_max_requests = max(1, int(rl)) if str(rl).lstrip("-").isdigit() else 5
+        self._rl_max_requests = max(1, parse_int_or_default("rate_limit", self.config.get("rate_limit_requests"), 5))
         self._rl_window_seconds = self.config.get("rate_limit_window", 60)
 
     # -------------------------------------------------------------------

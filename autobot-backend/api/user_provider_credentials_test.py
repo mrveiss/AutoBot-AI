@@ -59,7 +59,7 @@ async def test_first_save_emits_one_create_event(emitted):
 
 
 @pytest.mark.asyncio
-async def test_saving_again_emits_one_update_event(emitted):
+async def test_saving_again_records_the_attempt_before_replacing_then_the_outcome(emitted):
     existing = SimpleNamespace(
         id=uuid.uuid4(),
         encrypted_value="old",
@@ -67,10 +67,32 @@ async def test_saving_again_emits_one_update_event(emitted):
         created_at=datetime.now(timezone.utc),
         updated_at=datetime.now(timezone.utc),
     )
+    seen_at_attempt: list[str] = []
+    calls: list[tuple[str, str]] = []
+
+    async def record(operation, secret_id, request, result="success", **kwargs):
+        calls.append((operation, result))
+        if result == "attempted":
+            seen_at_attempt.append(existing.encrypted_value)
+
     body = routes.ProviderCredentialCreate(provider_name="openai", api_key=_KEY)
-    await routes.create_or_update_credential(body, MagicMock(state=SimpleNamespace()), _USER, _db(existing))
-    _assert_one_clean_event(emitted, "secret.update")
+    with patch.object(routes, "audit_secret_op", record):
+        await routes.create_or_update_credential(body, MagicMock(state=SimpleNamespace()), _USER, _db(existing))
+    assert calls == [("UPDATE", "attempted"), ("UPDATE", "success")]
+    assert seen_at_attempt == ["old"]  # the attempt is on record while the old credential is still in place
     assert existing.encrypted_value == "sealed"
+
+
+@pytest.mark.asyncio
+async def test_an_unrecordable_attempt_leaves_the_existing_credential_untouched(emitted):
+    existing = SimpleNamespace(id=uuid.uuid4(), encrypted_value="old", type="api_key")
+    db = _db(existing)
+    body = routes.ProviderCredentialCreate(provider_name="openai", api_key=_KEY)
+    with patch.object(routes, "audit_secret_op", AsyncMock(side_effect=RuntimeError("audit down"))):
+        with pytest.raises(Exception):
+            await routes.create_or_update_credential(body, MagicMock(state=SimpleNamespace()), _USER, db)
+    assert existing.encrypted_value == "old"
+    db.commit.assert_not_awaited()
 
 
 @pytest.mark.asyncio

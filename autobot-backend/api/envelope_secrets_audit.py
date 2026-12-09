@@ -12,9 +12,13 @@ never the value, the key material or the request body.
 
 from __future__ import annotations
 
+import uuid
+from collections.abc import Awaitable, Callable
+
 from fastapi import Request
 
 from api.secrets_audit import audit_secret_op
+from api.secrets_delete_outcome import outcome_for
 from models.secret import Secret
 
 
@@ -29,3 +33,29 @@ async def audit_secret_write(
     if getattr(secret, "already_existed", False):
         return
     await audit_secret_op(operation, str(secret.id), request, actor=actor, phase="completed", name=secret.name, **who)
+
+
+async def audited_rotate(
+    request: Request,
+    secret_id: uuid.UUID,
+    rotate: Callable[[], Awaitable[Secret]],
+    *,
+    actor: str | None = None,
+    **who: str,
+) -> Secret:
+    """Record the intent, run ``rotate`` (which commits), record the outcome (#22627).
+
+    The ``attempted`` record is written first and required: when it cannot be written nothing is
+    rotated (503), so a credential is never replaced without its durable paper trail (#17038, #20557).
+    A refusal or failure is recorded as ``denied`` / ``failed`` and re-raised for the route to map.
+    """
+    ref = str(secret_id)
+    await audit_secret_op("UPDATE", ref, request, "attempted", required=True, actor=actor, phase="before_write", **who)
+    try:
+        secret = await rotate()
+    except Exception as exc:
+        result, reason = outcome_for(exc)
+        await audit_secret_op("UPDATE", ref, request, result, reason=reason, actor=actor, **who)
+        raise
+    await audit_secret_write(request, "UPDATE", secret, actor=actor, **who)
+    return secret

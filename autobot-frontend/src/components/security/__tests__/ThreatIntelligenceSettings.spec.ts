@@ -135,4 +135,36 @@ describe('ThreatIntelligenceSettings (#22614)', () => {
     expect(wrapper.text()).toContain(en.security.threatSettings.domainSettingsReadOnly)
     expect(wrapper.text()).toContain(en.security.threatSettings.disabledValue)
   })
+
+  it('shows a load error and no default values when a request rejects', async () => {
+    get.mockRejectedValue(new Error('network down'))
+    const wrapper = await mountPage()
+    expect(wrapper.text()).toContain(en.security.threatSettings.loadFailed)
+    expect(wrapper.find('[data-provider="virustotal"]').exists()).toBe(false)
+    expect(wrapper.find('.domain-settings').exists()).toBe(false)
+    expect(wrapper.find('.status-banner').exists()).toBe(false)
+  })
+
+  it('recovers through the retry button once the requests succeed', async () => {
+    get.mockRejectedValueOnce(new Error('network down'))
+    const wrapper = await mountPage()
+    expect(wrapper.text()).toContain(en.security.threatSettings.loadFailed)
+    respond({ configured: true, requests_per_minute: 4, remaining_requests: 2, quota: null }, { configured: false })
+    const retry = wrapper.findAll('button').find((b) => b.text() === en.security.threatSettings.retry)
+    await retry!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).not.toContain(en.security.threatSettings.loadFailed)
+    expect(wrapper.find('[data-provider="virustotal"]').exists()).toBe(true)
+  })
+
+  it('keeps a legitimately returned false flag and zero redirects visible after a successful load', async () => {
+    get.mockImplementation(async (url: string) =>
+      url.endsWith('/security/threat-intel/status')
+        ? { data: { any_service_configured: false, virustotal: null, urlvoid: null, cache_stats: null } }
+        : { data: { success: true, stats: { settings: { require_https: false, check_dns: false, max_redirects: 0 } } } },
+    )
+    const wrapper = await mountPage()
+    const values = wrapper.findAll('.domain-settings .stat-value').map((v) => v.text())
+    expect(values).toEqual([en.security.threatSettings.disabledValue, en.security.threatSettings.disabledValue, '0'])
+  })
 })

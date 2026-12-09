@@ -84,25 +84,54 @@ async def test_an_idempotent_create_that_wrote_nothing_emits_nothing(emitted):
     emitted.assert_not_awaited()
 
 
+@pytest.fixture
+def rotate_ops():
+    """Every ``audit_secret_op`` call of a rotate, as ``(operation, result, kwargs)`` in order."""
+    calls: list[tuple] = []
+
+    async def record(operation, secret_id, request, result="success", **kwargs):
+        calls.append((operation, result, kwargs))
+
+    with (
+        patch("api.envelope_secrets_audit.audit_secret_op", record),
+        patch.object(routes, "_require_system_vault", lambda vault, service_id: None),
+    ):
+        yield calls
+
+
 @pytest.mark.asyncio
-async def test_user_rotate_emits_one_event_with_the_actor(emitted):
+async def test_user_rotate_records_the_attempt_first_then_the_outcome_with_the_actor(rotate_ops):
     coordinator = MagicMock(rotate=AsyncMock(return_value=_secret()))
     await routes.rotate_secret(uuid.uuid4(), _ROTATE, _request(), (_USER, set()), AsyncMock(), coordinator)
-    _assert_one_clean_event(emitted, "secret.update", user_id=str(_USER))
+    assert [(op, result) for op, result, _ in rotate_ops] == [("UPDATE", "attempted"), ("UPDATE", "success")]
+    assert all(kw["actor"] == str(_USER) for _, _, kw in rotate_ops)
+    assert _VALUE not in repr(rotate_ops)
 
 
 @pytest.mark.asyncio
-async def test_service_rotate_emits_one_event_naming_the_service(emitted):
+async def test_service_rotate_records_the_attempt_first_then_the_outcome_naming_the_service(rotate_ops):
     coordinator = MagicMock(service_rotate=AsyncMock(return_value=_secret()))
     await routes.service_rotate_system_secret(uuid.uuid4(), _ROTATE, _request(), "svc-a", AsyncMock(), coordinator)
-    _assert_one_clean_event(emitted, "secret.update", service="svc-a")
+    assert [(op, result) for op, result, _ in rotate_ops] == [("UPDATE", "attempted"), ("UPDATE", "success")]
+    assert all(kw["service"] == "svc-a" for _, _, kw in rotate_ops)
 
 
 @pytest.mark.asyncio
-async def test_a_refused_write_emits_no_success_event(emitted):
+async def test_a_refused_rotate_records_a_failed_outcome_and_no_success(rotate_ops):
     from services.envelope_secrets_service import SecretNotFoundError
 
     coordinator = MagicMock(rotate=AsyncMock(side_effect=SecretNotFoundError("x")))
     with pytest.raises(Exception):
         await routes.rotate_secret(uuid.uuid4(), _ROTATE, _request(), (_USER, set()), AsyncMock(), coordinator)
-    emitted.assert_not_awaited()
+    assert [(op, result) for op, result, _ in rotate_ops] == [("UPDATE", "attempted"), ("UPDATE", "failed")]
+
+
+@pytest.mark.asyncio
+async def test_an_unrecordable_attempt_stops_the_rotation_before_any_change(rotate_ops):
+    session = AsyncMock()
+    coordinator = MagicMock(rotate=AsyncMock(return_value=_secret()))
+    with patch("api.envelope_secrets_audit.audit_secret_op", AsyncMock(side_effect=RuntimeError("audit down"))):
+        with pytest.raises(RuntimeError):
+            await routes.rotate_secret(uuid.uuid4(), _ROTATE, _request(), (_USER, set()), session, coordinator)
+    coordinator.rotate.assert_not_awaited()
+    session.commit.assert_not_awaited()
