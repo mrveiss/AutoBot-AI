@@ -186,6 +186,9 @@
           )
           from src.user_management.models.base import get_session
           from src.user_management.models.user import User
+          from autobot_shared.user_management.email_normalization import normalize_email
+          from autobot_shared.user_management.schemas.user import refuse_reserved_username
+          from autobot_shared.user_management.user_service_errors import ReservedUsernameError
           from sqlalchemy import select
           import uuid
 
@@ -298,6 +301,14 @@
 
           async def create_admin_user(session, username, email, password_hash):
               """Create initial admin user if not exists."""
+              # Same reserved-name and email rules as every other create path (#22420, #18395)
+              try:
+                  refuse_reserved_username(username)
+              except ReservedUsernameError as exc:
+                  print(f"  ✗ Admin username refused: {exc}")
+                  return False
+              email = normalize_email(email)
+
               # Check if user exists
               result = await session.execute(
                   select(User).where(User.username == username)

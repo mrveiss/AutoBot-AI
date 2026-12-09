@@ -14,13 +14,14 @@ import secrets
 import uuid
 from dataclasses import dataclass
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.http_egress_guard import assert_egress_policy
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.node_proxy import internal_api_key
+from autobot_shared.user_management.email_normalization import normalize_email
 from autobot_shared.user_management.schemas.user import refuse_reserved_username
 from autobot_shared.user_management.user_service_errors import DuplicateUserError, ReservedUsernameError
 from user_management.models import User
@@ -109,7 +110,7 @@ async def _main_store_may_hold_them(session: AsyncSession, person: SlmPerson) ->
         or_(
             User.is_platform_admin.is_(True),
             User.username == person.username.lower(),
-            User.email == person.email.lower(),
+            func.lower(User.email) == normalize_email(person.email),
         ),
     )
     return (await session.execute(query.limit(1))).first() is not None
