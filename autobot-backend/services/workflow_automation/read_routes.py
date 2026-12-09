@@ -6,9 +6,10 @@
 
 ``/api/workflow`` read routes consult a module dict nothing writes, so they 404 for every real
 workflow. These two routes read the manager's in-memory ``ActiveWorkflow`` instead, with the
-same owner-or-admin check as the rest of this package (#17014). Detail and listing already
-exist here as ``/workflow_status/{id}`` and ``/active_workflows``; approve and cancel are
-``/control_workflow`` (``approve_step`` / ``cancel``).
+same owner-or-admin check as the rest of this package (#17014). The ``/active_workflows`` and
+``/completed_workflows`` listings live here too, scoped the same way: before #19806 they
+returned every user's workflows to any signed-in caller. Detail is ``/workflow_status/{id}``;
+approve and cancel are ``/control_workflow`` (``approve_step`` / ``cancel``).
 
 Response models are the ones the legacy routes declare (``api.schemas_workflows``), so the
 frontend repoint is a URL change plus the field notes on each route.
@@ -18,11 +19,12 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from api.schemas_workflows import PendingApprovalStep, WorkflowPendingApprovalsResponse, WorkflowStatusResponse
 from auth_middleware import get_current_user
+from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 
 from . import response_models as rm
 from .models import ActiveWorkflow, WorkflowStep, WorkflowStepStatus
-from .workflow_ownership import find_workflow
+from .workflow_ownership import find_workflow, is_owner_or_admin
 
 logger = get_logger(__name__)
 
@@ -93,10 +95,14 @@ def build_pending_approvals(workflow: ActiveWorkflow) -> dict:
     return {"success": True, "workflow_id": workflow.workflow_id, "pending_approvals": pending}
 
 
-def _lookup(workflow_id: str, user: dict) -> ActiveWorkflow:
+def _manager():
     from . import routes  # late: routes includes this router, and tests patch its manager
 
-    return find_workflow(routes.get_workflow_manager(), workflow_id, user)
+    return routes.get_workflow_manager()
+
+
+def _lookup(workflow_id: str, user: dict) -> ActiveWorkflow:
+    return find_workflow(_manager(), workflow_id, user)
 
 
 @router.get("/workflow_progress/{workflow_id}", response_model=WorkflowStatusResponse, responses=rm.STATUS_ERRORS)
@@ -124,4 +130,37 @@ async def get_step_approvals(workflow_id: str, current_user: dict = Depends(get_
         raise
     except Exception as e:
         logger.error("Failed to list step approvals: %s", e)
+        raise HTTPException(status_code=500, detail="Internal server error") from e
+
+
+@with_error_handling(
+    category=ErrorCategory.SERVER_ERROR,
+    operation="get_active_workflows",
+    error_code_prefix="WORKFLOW_AUTOMATION",
+)
+@router.get("/active_workflows", response_model=rm.AutomationWorkflowListResponse, responses=rm.LIST_ERRORS)
+async def get_active_workflows(current_user: dict = Depends(get_current_user)):
+    """Active workflows the caller may read: their own, or every one for an admin (#17014)."""
+    try:
+        active = _manager().active_workflows.values()
+        workflows = [w.to_status_dict() for w in active if is_owner_or_admin(w, current_user)]
+        return {"success": True, "workflows": workflows, "count": len(workflows)}
+    except Exception as e:
+        logger.error("Failed to get active workflows: %s", e)
+        raise HTTPException(status_code=500, detail="Internal server error") from e
+
+
+@with_error_handling(
+    category=ErrorCategory.SERVER_ERROR,
+    operation="get_completed_workflows",
+    error_code_prefix="WORKFLOW_AUTOMATION",
+)
+@router.get("/completed_workflows", response_model=rm.AutomationWorkflowListResponse, responses=rm.LIST_ERRORS)
+async def get_completed_workflows(current_user: dict = Depends(get_current_user)):
+    """Completed workflow history the caller may read (#1367, #17014)."""
+    try:
+        workflows = _manager().get_completed_workflows(current_user)
+        return {"success": True, "workflows": workflows, "count": len(workflows)}
+    except Exception as e:
+        logger.error("Failed to get completed workflows: %s", e)
         raise HTTPException(status_code=500, detail="Internal server error") from e

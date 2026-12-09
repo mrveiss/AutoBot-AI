@@ -37,7 +37,7 @@ from .models import (
 )
 from .persistence import load_notification_config, save_notification_config
 from .read_routes import router as read_router
-from .workflow_ownership import caller_id, find_workflow, is_owner_or_admin
+from .workflow_ownership import caller_id, find_workflow
 from .ws_endpoint import serve_workflow_socket
 
 logger = get_logger(__name__)
@@ -211,55 +211,6 @@ async def get_workflow_status(workflow_id: str, current_user: dict = Depends(get
         raise
     except Exception as e:
         logger.error("Failed to get workflow status: %s", e)
-        raise HTTPException(status_code=500, detail="Internal server error")
-
-
-@with_error_handling(
-    category=ErrorCategory.SERVER_ERROR,
-    operation="get_active_workflows",
-    error_code_prefix="WORKFLOW_AUTOMATION",
-)
-@router.get("/active_workflows", response_model=rm.AutomationWorkflowListResponse, responses=rm.LIST_ERRORS)
-async def get_active_workflows(
-    current_user: dict = Depends(get_current_user),
-):
-    """Get list of all active workflows"""
-    try:
-        # Owner or admin only, like every other read here (#17014, #19806).
-        workflows = [
-            w.to_status_dict()
-            for w in get_workflow_manager().active_workflows.values()
-            if is_owner_or_admin(w, current_user)
-        ]
-
-        return {"success": True, "workflows": workflows, "count": len(workflows)}
-
-    except Exception as e:
-        logger.error("Failed to get active workflows: %s", e)
-        raise HTTPException(status_code=500, detail="Internal server error")
-
-
-@with_error_handling(
-    category=ErrorCategory.SERVER_ERROR,
-    operation="get_completed_workflows",
-    error_code_prefix="WORKFLOW_AUTOMATION",
-)
-@router.get("/completed_workflows", response_model=rm.AutomationWorkflowListResponse, responses=rm.LIST_ERRORS)
-async def get_completed_workflows(
-    current_user: dict = Depends(get_current_user),
-):
-    """Return completed workflow history (#1367)."""
-    try:
-        manager = get_workflow_manager()
-        completed = manager.completed_workflows.values()
-        workflows = [w.to_status_dict() for w in completed if is_owner_or_admin(w, current_user)]
-        return {
-            "success": True,
-            "workflows": workflows,
-            "count": len(workflows),
-        }
-    except Exception as e:
-        logger.error("Failed to get completed workflows: %s", e)
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
