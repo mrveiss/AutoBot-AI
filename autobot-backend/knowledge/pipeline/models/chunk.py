@@ -8,13 +8,14 @@ Chunk Model - ProcessedChunk representation for ECL pipeline.
 Issue #759: Knowledge Pipeline Foundation - Extract, Cognify, Load (ECL).
 """
 
-from datetime import datetime
 from typing import Any, Dict
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from autobot_shared.time_utils import now_utc
+
+from ._serialization import IsoDatetime
 
 
 class ProcessedChunk(BaseModel):
@@ -24,10 +25,6 @@ class ProcessedChunk(BaseModel):
     Each chunk maintains references to its source document and position
     within that document, along with metadata for downstream processing.
     """
-
-    model_config = ConfigDict(
-        json_encoders={datetime: lambda v: v.isoformat(), UUID: str},
-    )
 
     id: UUID = Field(default_factory=uuid4, description="Unique chunk identifier")
     content: str = Field(..., description="Chunk text content")
@@ -43,4 +40,4 @@ class ProcessedChunk(BaseModel):
     )
     start_offset: int = Field(default=0, description="Character offset where chunk starts in document")
     end_offset: int = Field(default=0, description="Character offset where chunk ends in document")
-    created_at: datetime = Field(default_factory=now_utc, description="Chunk creation timestamp")
+    created_at: IsoDatetime = Field(default_factory=now_utc, description="Chunk creation timestamp")
