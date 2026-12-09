@@ -68,7 +68,6 @@ from autobot_shared import (  # noqa: E402,F401
     env_registry_approvals,
     env_registry_audit_chain,
     env_registry_batch,
-    env_registry_category_stale_ids,
     env_registry_chat_attachments,
     env_registry_chat_history,
     env_registry_chat_lease,

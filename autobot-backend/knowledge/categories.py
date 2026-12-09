@@ -24,12 +24,11 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import now_utc
 from knowledge.category_keys import FACTS_KEY, QUARANTINED_KEY
 from knowledge.category_quarantine import (
-    add_to_category,
+    assign_to_category,
     decrement_category_count,
     fact_category_id,
     remove_from_category,
     servable_fact_ids,
-    set_fact_category,
 )
 from knowledge.quarantine import drop_quarantined_hashes
 
@@ -934,15 +933,9 @@ class CategoriesMixin:
 
     async def _assign_fact_to_category(self, fact_id: str, category_id: str) -> None:
         """Internal method to assign a fact to a category."""
-        # category_id first: add_to_category's race handling relies on this order (#21957); only while the
-        # fact hash exists, so a delete landing first leaves no stub hash and no set entry (#22239)
-        if not await set_fact_category(self.redis(), fact_id, category_id):
+        # category_id first, then the set/index/count join; skipped if the fact is gone (#21957, #21984, #22239)
+        if not await assign_to_category(self.redis(), fact_id, category_id):
             logger.info("Fact %s no longer exists; not assigned to category %s", fact_id, category_id)
-            return
-
-        # Join the fact set, its quarantine index entry and the category's fact_count: one script, so the
-        # count moves only when the id actually enters the set (#21984)
-        await add_to_category(self.redis(), fact_id, category_id)
 
     async def _remove_fact_category(self, fact_id: str) -> None:
         """Remove category assignment from a fact."""

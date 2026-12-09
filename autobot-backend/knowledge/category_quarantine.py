@@ -296,3 +296,11 @@ async def rebuild_category_quarantine_index(redis: Any) -> int:
     await redis.set(REBUILT_MARKER, INDEX_VERSION)
     logger.info("Category quarantine index rebuilt over %d categorised facts", visited)
     return visited
+
+
+async def assign_to_category(redis: Any, fact_id: str, category_id: str) -> bool:
+    """Write the fact's ``category_id`` then join the category; False, writing nothing, if the fact is gone (#22239)."""
+    if not await set_fact_category(redis, fact_id, category_id):
+        return False
+    await add_to_category(redis, fact_id, category_id)
+    return True

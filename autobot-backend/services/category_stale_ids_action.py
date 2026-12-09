@@ -31,8 +31,6 @@ logger = get_logger(__name__)
 
 #: The ``context["action"]`` value a proposal names to route here.
 ACTION = "category_stale_ids_drop"
-#: The audit action of the attempt and outcome rows.
-AUDIT_ACTION = "knowledge.category_stale_ids.drop"
 #: The production module that PROPOSES this action (#17315).
 PROPOSED_BY = "services.category_stale_ids_proposals"
 
@@ -47,11 +45,11 @@ def _context(approval: "Approval") -> tuple[str, list[str]]:
 
 
 def _event(approval: "Approval", category_id: str, fact_ids: list[str]):
-    from services.audit.taxonomy import AuditCategory, AuditEvent
+    from services.audit.taxonomy import AuditAction, AuditCategory, AuditEvent
 
     return AuditEvent(
         category=AuditCategory.KNOWLEDGE,
-        action=AUDIT_ACTION,
+        action=AuditAction.KNOWLEDGE_CATEGORY_STALE_IDS_DROP,  # the attempt and outcome rows
         actor_id=str(approval.decided_by_user or "system"),
         resource_type="knowledge_category",
         resource_id=category_id,
