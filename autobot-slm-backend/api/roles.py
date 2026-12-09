@@ -15,7 +15,7 @@ import re
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing_extensions import Annotated
@@ -51,8 +51,7 @@ class RoleDefinitionResponse(BaseModel):
     degraded_without: list = Field(default_factory=list)
     ansible_playbook: str | None = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class RoleDefinitionCreate(BaseModel):
