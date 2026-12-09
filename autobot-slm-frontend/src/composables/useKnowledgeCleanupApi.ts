@@ -9,7 +9,8 @@
  * Both surfaces report read-only and only ever PROPOSE a removal as an approval-gate request; the
  * decision is made in the existing Approvals inbox. Nothing here deletes or rewrites anything.
  * Admin only. The `/autobot-api` proxy strips its prefix, so these reach
- * `/api/knowledge_base/connector_credentials/*` and `/api/knowledge/chroma/empty-collections/*`.
+ * `/api/knowledge_base/connector_credentials/*`, `/api/knowledge/chroma/empty-collections/*` and
+ * `/api/knowledge/chroma/code-graph-unscoped/*`.
  */
 
 import { createAutobotBackendClient } from '@/composables/useAutobotApi'
@@ -39,6 +40,12 @@ export interface EmptyCollectionsReport {
   unreadable: string[]
 }
 
+/** Legacy code-graph rows with no code source (#21010). `available` false: the graph was unreadable, not empty. */
+export interface UnscopedCodeGraphReport {
+  available: boolean
+  unscoped: number
+}
+
 /** The PENDING approval a proposal created (or the one already open for the same target). */
 export interface CleanupProposalResult {
   approval_id: string
@@ -48,6 +55,7 @@ export interface CleanupProposalResult {
 
 const CONNECTOR_BASE = '/knowledge_base/connector_credentials'
 const EMPTY_COLLECTIONS_BASE = '/knowledge/chroma/empty-collections'
+const UNSCOPED_CODE_GRAPH_BASE = '/knowledge/chroma/code-graph-unscoped'
 
 export function useKnowledgeCleanupApi() {
   const client = createAutobotBackendClient()
@@ -69,7 +77,17 @@ export function useKnowledgeCleanupApi() {
     return client.post<CleanupProposalResult>(`${EMPTY_COLLECTIONS_BASE}/cleanup-requests`, { collection })
   }
 
+  function getUnscopedCodeGraph(): Promise<UnscopedCodeGraphReport> {
+    return client.get<UnscopedCodeGraphReport>(UNSCOPED_CODE_GRAPH_BASE)
+  }
+
+  function proposeUnscopedCodeGraphDelete(): Promise<CleanupProposalResult> {
+    return client.post<CleanupProposalResult>(`${UNSCOPED_CODE_GRAPH_BASE}/cleanup-requests`, {})
+  }
+
   return {
+    getUnscopedCodeGraph,
+    proposeUnscopedCodeGraphDelete,
     scanConnectorCredentials,
     proposeConnectorCredentialStrip,
     getEmptyCollections,

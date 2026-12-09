@@ -95,8 +95,10 @@ export function useImpactAnalysis({ withSourceId }: UseImpactAnalysisOptions) {
     result.value = null
 
     try {
-      const query = { source_id: sourceId, node_id: id, ...(maxDepth !== undefined ? { max_depth: maxDepth } : {}) }
-      result.value = (await apiClient.call('get', '/api/analytics/codebase/impact', { query })) as ImpactResponse
+      const depth = maxDepth !== undefined ? { max_depth: maxDepth } : {}
+      result.value = (await apiClient.call('get', '/api/analytics/codebase/impact', {
+        query: { source_id: sourceId, node_id: id, ...depth },
+      })) as ImpactResponse
       logger.info(
         'Impact walk for %s: %d reached%s',
         id,
