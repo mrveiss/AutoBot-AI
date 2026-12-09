@@ -54,6 +54,9 @@ MAIN_ONLY_KEYS=(
 # lines in a frontend .env survive a sync.
 BLOCK_BEGIN="# >>> sync-env managed block"
 BLOCK_END="# <<< sync-env managed block"
+# First line of a file the pre-marker script wrote: the whole file was generated.
+LEGACY_HEADER="# AUTO-GENERATED from master .env - DO NOT EDIT DIRECTLY"
+LEGACY_BACKUP_SUFFIX=".pre-sync-env"
 MAIN_BLOCK=""
 SLM_BLOCK=""
 STAGED_MAIN=""
@@ -141,20 +144,21 @@ app_reads() {
 # Append one VITE_* line to the block of every app that reads the key.
 # $1 = key, $2 = full KEY=value line, $3 = "mapped" (static routing) or
 # "passthrough" (the key is read from the app sources).
-# Returns 0 when the line was written to at least one app, 1 when no app reads it.
+# Returns 0 when the line was written to at least one app, 1 when no app reads
+# it (an intentional skip), 2 when a write to a block file failed.
 emit_line() {
     local key="$1" line="$2" mode="$3" wrote=1
     if [[ "$mode" == "mapped" ]]; then
-        echo "$line" >> "$MAIN_BLOCK"
-        is_main_only "$key" || echo "$line" >> "$SLM_BLOCK"
+        echo "$line" >> "$MAIN_BLOCK" || return 2
+        is_main_only "$key" || echo "$line" >> "$SLM_BLOCK" || return 2
         return 0
     fi
     if app_reads "$MAIN_DIR" "$key"; then
-        echo "$line" >> "$MAIN_BLOCK"
+        echo "$line" >> "$MAIN_BLOCK" || return 2
         wrote=0
     fi
     if app_reads "$SLM_DIR" "$key"; then
-        echo "$line" >> "$SLM_BLOCK"
+        echo "$line" >> "$SLM_BLOCK" || return 2
         wrote=0
     fi
     [[ "$wrote" -eq 0 ]] || log_warning "Skipped $key: no app reads it"
@@ -295,6 +299,31 @@ append_block() {
     emit_block "$2"
 }
 
+# True when env file $1 has no managed block and starts with the header the
+# pre-marker script wrote, i.e. it is a legacy generated file.
+is_legacy_generated() {
+    [[ -f "$1" && -z "$(block_range "$1" 2> /dev/null)" ]] \
+        && [[ "$(head -n1 "$1" | tr -d '\r')" == "$LEGACY_HEADER" ]]
+}
+
+# Print legacy generated file $1 minus what the old script wrote: its leading
+# comment/blank header and every VITE_* assignment. Other lines are kept.
+strip_legacy() {
+    awk 'h && (/^#/ || /^[[:space:]]*\r?$/) { next } { h = 0 }
+        /^[[:space:]]*VITE_[A-Za-z0-9_]*=/ { next } { print }' h=1 "$1"
+}
+
+# Print legacy generated file $1 with its generated lines dropped, then the new
+# block from $2. The caller has already saved a backup of $1.
+migrate_legacy() {
+    local rest rc
+    rest="$(mktemp)" || return 1
+    strip_legacy "$1" > "$rest" && append_block "$rest" "$2"
+    rc=$?
+    rm -f "$rest"
+    return "$rc"
+}
+
 # Print the target file with the managed block replaced by the block in $2
 # (appended when the file has none). Everything outside the markers is copied
 # byte-for-byte. Returns non-zero when the state is malformed or any step fails.
@@ -305,7 +334,11 @@ splice_block() {
         return
     fi
     range="$(block_range "$target")" || return 1
-    [[ -n "$range" ]] || { append_block "$target" "$blockfile"; return; }
+    if [[ -z "$range" ]]; then
+        is_legacy_generated "$target" && { migrate_legacy "$target" "$blockfile"; return; }
+        append_block "$target" "$blockfile"
+        return
+    fi
     read -r begin end <<< "$range"
     head -n $((begin - 1)) "$target" \
         && emit_block "$blockfile" \
@@ -332,6 +365,10 @@ stage_block() {
     target="$(readlink -f -- "$1")" || return 1
     tmp="$(mktemp "$(dirname "$target")/.env.sync.XXXXXX")" || return 1
     printf -v "$3" '%s' "$tmp"
+    if is_legacy_generated "$target"; then
+        cp -p -- "$target" "$target$LEGACY_BACKUP_SUFFIX" || return 1
+        log_warning "Migrating legacy generated $target (backup: $target$LEGACY_BACKUP_SUFFIX)"
+    fi
     splice_block "$target" "$blockfile" > "$tmp" && copy_attrs "$target" "$tmp"
 }
 
@@ -383,7 +420,8 @@ validate_targets() {
 
 # Read the master .env and write the mapped lines into the two block files;
 # sets WRITTEN_COUNT to the number of variables written (no subshell, so
-# warnings reach the terminal and the counter survives).
+# warnings reach the terminal and the counter survives). Returns 1 when a block
+# file could not be written, so a partial block is never installed.
 generate_blocks() {
     local count=0 key value line mode
     while IFS= read -r line || [[ -n "$line" ]]; do
@@ -397,7 +435,7 @@ generate_blocks() {
         [[ "$key" == VITE_* ]] && mode="passthrough"
         line="$(map_key "$key" "$value")"
         [[ -z "$line" ]] && continue
-        emit_line "${line%%=*}" "$line" "$mode" && count=$((count + 1))
+        emit_line "${line%%=*}" "$line" "$mode" && count=$((count + 1)) || [[ $? -eq 1 ]] || return 1
     done < "$MASTER_ENV"
     WRITTEN_COUNT="$count"
 }
@@ -422,7 +460,7 @@ sync_env() {
     MAIN_BLOCK="$(mktemp)" || exit 1
     SLM_BLOCK="$(mktemp)" || exit 1
 
-    generate_blocks
+    generate_blocks || { log_error "Failed to write the generated blocks (temp space?); nothing installed"; exit 1; }
     install_blocks || { log_error "Failed to update $MAIN_ENV / $SLM_ENV"; exit 1; }
 
     log_success "Frontend .env files synchronized: $WRITTEN_COUNT variables written"
