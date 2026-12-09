@@ -161,3 +161,12 @@ async def test_an_slm_admin_without_a_password_hash_is_not_linked(session) -> No
     status, _user, create_user = await _link(session, no_hash)
     assert status == service.LINK_NO_HASH
     create_user.assert_not_awaited()
+
+
+async def test_an_slm_admin_with_a_reserved_username_is_refused_with_a_status_not_a_crash(session) -> None:
+    """The writer would raise ReservedUsernameError; startup reports a status and seeding still follows (#22420)."""
+    reserved = service.SlmPerson(uuid.uuid4(), "Default", "root@example.test", "Root", "$2b$hash")
+    status, _user, create_user = await _link(session, reserved)
+    assert status == service.LINK_RESERVED_USERNAME
+    create_user.assert_not_awaited()
+    assert await _count(session, PersonLink) == 0
