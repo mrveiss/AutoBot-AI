@@ -79,7 +79,10 @@ def gmail_service_module(monkeypatch):
     monkeypatch.delitem(sys.modules, "operator_dashboard.gmail_service", raising=False)
     import operator_dashboard.gmail_service as module
 
-    return module
+    yield module
+
+    # monkeypatch does not track this import, so remove it during teardown.
+    sys.modules.pop("operator_dashboard.gmail_service", None)
 
 
 class TestGmailSeam:
@@ -143,24 +146,64 @@ def _is_helper_call(sub: ast.AST, names: set[str], methods: set[str]) -> bool:
     )
 
 
+def _eager_walk(node: ast.AST):
+    """``ast.walk`` limited to code that always runs: a short-circuit / ternary branch and a lambda body are skipped."""
+    yield node
+    if isinstance(node, ast.BoolOp):
+        children = node.values[:1]
+    elif isinstance(node, ast.IfExp):
+        children = [node.test]
+    elif isinstance(node, ast.Lambda):
+        children = []
+    else:
+        children = list(ast.iter_child_nodes(node))
+    for child in children:
+        yield from _eager_walk(child)
+
+
 def _unconditional_nodes(body: list[ast.stmt]):
-    """Nodes that run on every call of a function body: not under if/try/loops/match or in a nested def."""
+    """Nodes that run on every call of a function body: not under if/try/loops/match, a nested def or a short-circuit."""
     for stmt in body:
         if isinstance(stmt, ast.With | ast.AsyncWith):
             yield from _unconditional_nodes(stmt.body)
         elif not isinstance(stmt, _CONDITIONAL_STMTS):
-            yield from ast.walk(stmt)
+            yield from _eager_walk(stmt)
 
 
 def _gate_lines(func: ast.FunctionDef | ast.AsyncFunctionDef, names: set[str], methods: set[str]) -> list[int]:
-    """Lines of governor / governed-helper calls that run on every call of *func* (same rule as helpers)."""
-    nodes = _unconditional_nodes(func.body)
-    return [n.lineno for n in nodes if _is_governor_call(n) or _is_helper_call(n, names, methods)]
+    """Lines of awaited governor / governed-helper calls that run on every call of *func* (same rule as helpers).
+
+    The governor and its helpers are coroutines: an un-awaited call never runs its decision or audit.
+    """
+    awaited = (n.value for n in _unconditional_nodes(func.body) if isinstance(n, ast.Await))
+    return [c.lineno for c in awaited if _is_governor_call(c) or _is_helper_call(c, names, methods)]
 
 
 def _is_governed_def(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
-    """Whether *func* makes a governor call on every run (so calling it yields a verdict)."""
-    return any(_is_governor_call(n) for n in _unconditional_nodes(func.body))
+    """Whether *func* awaits a governor call on every run (so calling it yields a verdict)."""
+    awaited = (n.value for n in _unconditional_nodes(func.body) if isinstance(n, ast.Await))
+    return any(_is_governor_call(c) for c in awaited)
+
+
+def _smtp_clients(tree: ast.Module) -> set[str]:
+    """Names (``x`` or ``self.x``) bound anywhere in the module to an ``smtplib`` / ``aiosmtplib`` client."""
+
+    def smtp_call(value: ast.AST | None) -> bool:
+        return isinstance(value, ast.Call) and any(
+            isinstance(n, ast.Name) and n.id in _SMTP_MODULES for n in ast.walk(value.func)
+        )
+
+    def key(target: ast.AST) -> str | None:
+        return target.id if isinstance(target, ast.Name) else getattr(target, "attr", None)
+
+    found = set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Assign | ast.AnnAssign) and smtp_call(n.value):
+            targets = n.targets if isinstance(n, ast.Assign) else [n.target]
+            found |= {k for k in map(key, targets) if k}
+        elif isinstance(n, ast.withitem) and smtp_call(n.context_expr) and n.optional_vars is not None:
+            found |= {k for k in [key(n.optional_vars)] if k}
+    return found
 
 
 def _uses_smtp(node: ast.AST) -> bool:
@@ -209,7 +252,7 @@ def _is_graph_message_post(text: str) -> bool:
     return bool(_GRAPH_MESSAGES.search(text))
 
 
-def _is_client_send(call: ast.Call, smtp_module: bool) -> bool:
+def _is_client_send(call: ast.Call, smtp_module: bool, clients: frozenset[str] | set[str] = frozenset()) -> bool:
     """Whether *call* is a Gmail ``messages()/drafts().send``, or an SMTP ``sendmail`` / ``send_message``."""
     if not isinstance(call.func, ast.Attribute):
         return False
@@ -217,7 +260,9 @@ def _is_client_send(call: ast.Call, smtp_module: bool) -> bool:
     gmail = (
         call.func.attr == "send" and isinstance(inner, ast.Call) and getattr(inner.func, "attr", "") in _GMAIL_SENDERS
     )
-    return gmail or call.func.attr == "sendmail" or (smtp_module and call.func.attr == "send_message")
+    receiver = inner.id if isinstance(inner, ast.Name) else getattr(inner, "attr", None)
+    smtp = smtp_module or receiver in clients
+    return gmail or call.func.attr == "sendmail" or (smtp and call.func.attr == "send_message")
 
 
 def _is_send_node(sub: ast.AST, posts: bool, consts: dict[str, str]) -> bool:
@@ -229,14 +274,15 @@ def _is_send_node(sub: ast.AST, posts: bool, consts: dict[str, str]) -> bool:
     return isinstance(sub, ast.Name) and sub.id in consts and _is_send_url(consts[sub.id], posts)
 
 
-def _send_lines(node: ast.AST, consts: dict[str, str] | None = None) -> list[int]:
-    """Line numbers where *node* reaches an email-send endpoint."""
-    consts = consts or {}
+def _send_lines(node: ast.AST, consts: dict[str, str] | None = None, clients: set[str] | None = None) -> list[int]:
+    """Line numbers where *node* reaches an email-send endpoint (*clients*: module-level SMTP client names)."""
+    consts, clients = consts or {}, clients or set()
     smtp_module, posts = _uses_smtp(node), _posts(node)
     return [
         sub.lineno
         for sub in ast.walk(node)
-        if _is_send_node(sub, posts, consts) or (isinstance(sub, ast.Call) and _is_client_send(sub, smtp_module))
+        if _is_send_node(sub, posts, consts)
+        or (isinstance(sub, ast.Call) and _is_client_send(sub, smtp_module, clients))
     ]
 
 
@@ -271,13 +317,13 @@ def ungoverned_email_sends(source: str, governed: dict[str, set[str]] | None = N
     of *source* (to resolve relative imports). An imported helper counts only if its defining module is in ``governed``.
     """
     tree = ast.parse(source)
-    consts, owner = _module_str_constants(tree), _class_methods(tree)
+    consts, owner, clients = _module_str_constants(tree), _class_methods(tree), _smtp_clients(tree)
     local = {f.name for f, c in owner.items() if c is None and _is_governed_def(f)}
     names = local | _imported_governed(tree, package, governed or {})
     offenders = []
     for func, cls in owner.items():
         methods = {m.name for m in cls.body if m in owner and _is_governed_def(m)} if cls else set()
-        sends, gates = _send_lines(func, consts), _gate_lines(func, names, methods)
+        sends, gates = _send_lines(func, consts, clients), _gate_lines(func, names, methods)
         if sends and not (gates and min(gates) < min(sends)):
             offenders.append(f"{func.name}:{min(sends)}")
     return offenders
@@ -310,6 +356,24 @@ class TestEmailSendGuard:
         gmail = "def f(s):\n    s.users().messages().send(userId='me', body={}).execute()\n"
         smtp = "import smtplib\ndef f(m):\n    srv = smtplib.SMTP()\n    srv.send_message(m)\n"
         assert ungoverned_email_sends(gmail) == ["f:2"] and ungoverned_email_sends(smtp) == ["f:4"]
+
+    def test_an_unawaited_governor_call_does_not_count(self):
+        src = "async def f(c):\n    egress_governor.evaluate(platform='x')\n    await c.post('/me/sendMail')\n"
+        assert ungoverned_email_sends(src) == ["f:3"]
+
+    def test_a_short_circuited_governor_call_does_not_count(self):
+        src = "async def f(c, on):\n    on and await egress_governor.evaluate(platform='x')\n    await c.post('/me/sendMail')\n"
+        tern = "async def f(c, on):\n    await (egress_governor.gate() if on else None)\n    await c.post('/me/sendMail')\n"
+        first = "async def f(c, on):\n    await egress_governor.gate() and on\n    await c.post('/me/sendMail')\n"
+        assert ungoverned_email_sends(src) == ["f:3"] and ungoverned_email_sends(tern) == ["f:3"]
+        assert ungoverned_email_sends(first) == []
+
+    def test_a_module_level_smtp_client_send_is_flagged(self):
+        src = "import smtplib\nsmtp = smtplib.SMTP('h')\ndef f(m):\n    smtp.send_message(m)\n"
+        attr = "import smtplib\nclass S:\n    def __init__(self):\n        self.c = smtplib.SMTP('h')\n    def f(self, m):\n        self.c.send_message(m)\n"
+        other = "import smtplib\nsmtp = smtplib.SMTP('h')\ndef f(chat, m):\n    chat.send_message(m)\n"
+        assert ungoverned_email_sends(src) == ["f:4"] and ungoverned_email_sends(attr) == ["f:6"]
+        assert ungoverned_email_sends(other) == []
 
     def test_a_governor_call_after_the_send_does_not_count(self):
         src = "async def f(c):\n    await c.post('/sendMail')\n    await egress_governor.gate(platform='x')\n"
