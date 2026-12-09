@@ -224,6 +224,24 @@ async def test_index_directory_unsupported_extension_skipped(tmp_path) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _fresh_cache_file(tmp_path: Path) -> Path:
+    """Shared cache path with any stale process-level lock for it cleared."""
+    import services.knowledge.code_indexer as _ci_mod
+
+    cache_file = tmp_path / ".code_index_hashes.json"
+    _ci_mod._CACHE_FILE_LOCKS.pop(str(cache_file), None)
+    return cache_file
+
+
+def _make_cache_sharing_indexer(cache_file: Path) -> CodeIndexer:
+    return CodeIndexer(
+        collection=MagicMock(upsert=MagicMock()),
+        embed_model=MagicMock(get_text_embedding=MagicMock(return_value=[0.1] * 384)),
+        source_id=SOURCE,
+        cache_file=cache_file,
+    )
+
+
 @requires_tree_sitter
 @pytest.mark.asyncio
 async def test_concurrent_index_directory_preserves_all_cache_entries(tmp_path) -> None:
@@ -238,25 +256,10 @@ async def test_concurrent_index_directory_preserves_all_cache_entries(tmp_path) 
     await asyncio.to_thread(_write_sources, tmp_path, files)
 
     # Both indexers share the same cache file (mirrors production behaviour).
-    cache_file = tmp_path / ".code_index_hashes.json"
+    cache_file = _fresh_cache_file(tmp_path)
 
-    # Clear any stale process-level lock for this cache path before the test.
-    import services.knowledge.code_indexer as _ci_mod
-
-    _ci_mod._CACHE_FILE_LOCKS.pop(str(cache_file), None)
-
-    indexer_a = CodeIndexer(
-        collection=MagicMock(upsert=MagicMock()),
-        embed_model=MagicMock(get_text_embedding=MagicMock(return_value=[0.1] * 384)),
-        source_id=SOURCE,
-        cache_file=cache_file,
-    )
-    indexer_b = CodeIndexer(
-        collection=MagicMock(upsert=MagicMock()),
-        embed_model=MagicMock(get_text_embedding=MagicMock(return_value=[0.1] * 384)),
-        source_id=SOURCE,
-        cache_file=cache_file,
-    )
+    indexer_a = _make_cache_sharing_indexer(cache_file)
+    indexer_b = _make_cache_sharing_indexer(cache_file)
 
     # Run both concurrently — the lock must serialise the load+index+save cycle.
     await asyncio.gather(
@@ -476,6 +479,14 @@ def _fake_where_matches(meta: dict, where: dict | None) -> bool:
     return all(meta.get(key) == (val["$eq"] if isinstance(val, dict) else val) for key, val in where.items())
 
 
+def _make_fake_indexer(collection: "_FakeCollection", tmp_path: Path) -> CodeIndexer:
+    embed_model = MagicMock()
+    embed_model.get_text_embedding = MagicMock(side_effect=lambda text: [float(len(text) % 7)] * 4)
+    return CodeIndexer(
+        collection=collection, embed_model=embed_model, source_id=SOURCE, cache_file=tmp_path / ".cache.json"
+    )
+
+
 @requires_tree_sitter
 @pytest.mark.asyncio
 async def test_find_callers_traversal(tmp_path) -> None:
@@ -516,26 +527,19 @@ async def test_known_ids_seeded_across_reindex_runs(tmp_path) -> None:
     seeding known ids from the collection, this would regress to "unresolved"
     every run after the first."""
     collection = _FakeCollection()
-    embed_model = MagicMock()
-    embed_model.get_text_embedding = MagicMock(side_effect=lambda text: [float(len(text) % 7)] * 4)
-
     files = {
         "helpers.py": b"def helper() -> None:\n    pass\n",
         "service_a.py": b"def run_a() -> None:\n    helper()\n",
     }
     await asyncio.to_thread(_write_sources, tmp_path, files)
 
-    first_indexer = CodeIndexer(
-        collection=collection, embed_model=embed_model, source_id=SOURCE, cache_file=tmp_path / ".cache.json"
-    )
+    first_indexer = _make_fake_indexer(collection, tmp_path)
     await first_indexer.index_directory(str(tmp_path))
 
     # New file added; helpers.py/service_a.py are unchanged and will be
     # skipped by the hash cache on this second, independent CodeIndexer run.
     await asyncio.to_thread(_write_sources, tmp_path, {"service_c.py": b"def run_c() -> None:\n    helper()\n"})
-    second_indexer = CodeIndexer(
-        collection=collection, embed_model=embed_model, source_id=SOURCE, cache_file=tmp_path / ".cache.json"
-    )
+    second_indexer = _make_fake_indexer(collection, tmp_path)
     result = await second_indexer.index_directory(str(tmp_path))
     assert result.failed == 0
 

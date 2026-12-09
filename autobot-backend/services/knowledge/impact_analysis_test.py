@@ -11,6 +11,7 @@ against is the *actual* persisted graph, not a hand-built one — the true
 transitive set is known by construction of each fixture.
 """
 
+import asyncio
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -77,6 +78,24 @@ def _make_indexer(collection: _FakeCollection, tmp_path: Path) -> CodeIndexer:
     )
 
 
+def _write_chain_sources(tmp_path: Path) -> None:
+    """Sync on purpose: async callers run it through asyncio.to_thread."""
+    (tmp_path / "a_leaf.py").write_bytes(b"def target_fn() -> None:\n    pass\n")
+    (tmp_path / "b_caller_a.py").write_bytes(b"def caller_one() -> None:\n    target_fn()\n")
+    (tmp_path / "c_caller_b.py").write_bytes(b"def caller_two() -> None:\n    caller_one()\n")
+    (tmp_path / "d_caller_c.py").write_bytes(b"def caller_three() -> None:\n    caller_two()\n")
+    (tmp_path / "e_other.py").write_bytes(b"def unrelated() -> None:\n    pass\n")
+
+
+async def _index_chain_fixture(tmp_path: Path) -> _FakeCollection:
+    """Write the a..e chain fixture under tmp_path and index it."""
+    await asyncio.to_thread(_write_chain_sources, tmp_path)
+    collection = _FakeCollection()
+    result = await _make_indexer(collection, tmp_path).index_directory(str(tmp_path))
+    assert result.failed == 0
+    return collection
+
+
 # ---------------------------------------------------------------------------
 # Exact transitive impact set, known by construction of the fixture.
 # ---------------------------------------------------------------------------
@@ -96,16 +115,7 @@ async def test_find_impact_exact_transitive_set(tmp_path) -> None:
     ``code_indexer_test.py::test_find_callers_traversal`` relies on, not a
     property of this module.
     """
-    (tmp_path / "a_leaf.py").write_bytes(b"def target_fn() -> None:\n    pass\n")
-    (tmp_path / "b_caller_a.py").write_bytes(b"def caller_one() -> None:\n    target_fn()\n")
-    (tmp_path / "c_caller_b.py").write_bytes(b"def caller_two() -> None:\n    caller_one()\n")
-    (tmp_path / "d_caller_c.py").write_bytes(b"def caller_three() -> None:\n    caller_two()\n")
-    (tmp_path / "e_other.py").write_bytes(b"def unrelated() -> None:\n    pass\n")
-
-    collection = _FakeCollection()
-    indexer = _make_indexer(collection, tmp_path)
-    result = await indexer.index_directory(str(tmp_path))
-    assert result.failed == 0
+    collection = await _index_chain_fixture(tmp_path)
 
     impact = await find_impact(collection, root_id=_n("a_leaf.target_fn"), source_id=SOURCE, max_depth=5)
 
@@ -124,8 +134,13 @@ async def test_find_impact_exact_transitive_set(tmp_path) -> None:
 async def test_find_impact_seeds_members_so_method_callers_reachable(tmp_path) -> None:
     """Asking about the class must still find a caller that only invokes one
     of its methods (#13471's binding requirement: seed root + members)."""
-    (tmp_path / "a_widget.py").write_bytes(b"class Widget:\n" b"    def render(self) -> None:\n" b"        pass\n")
-    (tmp_path / "b_caller_d.py").write_bytes(b"def caller_four() -> None:\n" b"    w = Widget()\n" b"    w.render()\n")
+    await asyncio.to_thread(
+        (tmp_path / "a_widget.py").write_bytes, b"class Widget:\n" b"    def render(self) -> None:\n" b"        pass\n"
+    )
+    await asyncio.to_thread(
+        (tmp_path / "b_caller_d.py").write_bytes,
+        b"def caller_four() -> None:\n" b"    w = Widget()\n" b"    w.render()\n",
+    )
 
     collection = _FakeCollection()
     indexer = _make_indexer(collection, tmp_path)
@@ -150,8 +165,9 @@ async def test_find_impact_handles_cycles(tmp_path) -> None:
     """func_a calls func_b and func_b calls func_a. The walk must terminate
     (the test itself would hang past its timeout otherwise) and must still
     report the edge that closes the cycle."""
-    (tmp_path / "cyclic.py").write_bytes(
-        b"def func_a() -> None:\n" b"    func_b()\n\n" b"def func_b() -> None:\n" b"    func_a()\n"
+    await asyncio.to_thread(
+        (tmp_path / "cyclic.py").write_bytes,
+        b"def func_a() -> None:\n" b"    func_b()\n\n" b"def func_b() -> None:\n" b"    func_a()\n",
     )
 
     collection = _FakeCollection()
@@ -183,9 +199,9 @@ async def test_find_impact_reports_ambiguous_edge_not_silently_dropped(tmp_path)
     definitions are known before ``c_caller_amb.py`` resolves its call —
     otherwise the ambiguity (2 candidates) would look like a 0-candidate
     unresolved call instead (see the ordering note on the exact-set test)."""
-    (tmp_path / "a_process_one.py").write_bytes(b"def process() -> None:\n    pass\n")
-    (tmp_path / "b_process_two.py").write_bytes(b"def process() -> None:\n    pass\n")
-    (tmp_path / "c_caller_amb.py").write_bytes(b"def call_process() -> None:\n    process()\n")
+    await asyncio.to_thread((tmp_path / "a_process_one.py").write_bytes, b"def process() -> None:\n    pass\n")
+    await asyncio.to_thread((tmp_path / "b_process_two.py").write_bytes, b"def process() -> None:\n    pass\n")
+    await asyncio.to_thread((tmp_path / "c_caller_amb.py").write_bytes, b"def call_process() -> None:\n    process()\n")
 
     collection = _FakeCollection()
     indexer = _make_indexer(collection, tmp_path)
@@ -218,11 +234,11 @@ async def test_find_impact_depth_cap_is_visible(tmp_path) -> None:
     depth limit, not a fixture-wiring gap. Filenames prefixed a../e.. so each
     callee's file is indexed before its caller's (see the ordering note on
     the exact-set test)."""
-    (tmp_path / "a_leaf2.py").write_bytes(b"def target_fn2() -> None:\n    pass\n")
-    (tmp_path / "b_hop1.py").write_bytes(b"def hop_one() -> None:\n    target_fn2()\n")
-    (tmp_path / "c_hop2.py").write_bytes(b"def hop_two() -> None:\n    hop_one()\n")
-    (tmp_path / "d_hop3.py").write_bytes(b"def hop_three() -> None:\n    hop_two()\n")
-    (tmp_path / "e_hop4.py").write_bytes(b"def hop_four() -> None:\n    hop_three()\n")
+    await asyncio.to_thread((tmp_path / "a_leaf2.py").write_bytes, b"def target_fn2() -> None:\n    pass\n")
+    await asyncio.to_thread((tmp_path / "b_hop1.py").write_bytes, b"def hop_one() -> None:\n    target_fn2()\n")
+    await asyncio.to_thread((tmp_path / "c_hop2.py").write_bytes, b"def hop_two() -> None:\n    hop_one()\n")
+    await asyncio.to_thread((tmp_path / "d_hop3.py").write_bytes, b"def hop_three() -> None:\n    hop_two()\n")
+    await asyncio.to_thread((tmp_path / "e_hop4.py").write_bytes, b"def hop_four() -> None:\n    hop_three()\n")
 
     collection = _FakeCollection()
     indexer = _make_indexer(collection, tmp_path)
