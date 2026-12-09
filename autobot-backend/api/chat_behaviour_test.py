@@ -29,8 +29,8 @@ from fastapi.testclient import TestClient
 
 import chat_workflow
 from api import chat
-from testkit.behaviour_app import LEAK as _LEAK
-from testkit.behaviour_app import assert_error_envelope, behaviour_client, build_app
+from testkit.behaviour_app_test import LEAK as _LEAK
+from testkit.behaviour_app_test import assert_error_envelope, behaviour_client, build_app
 
 _SID = "6a1d0b6f-2c3d-4e4f-9a01-1b2c3d4e5f60"
 _USER = {"username": "alice", "user_id": "u-1", "role": "user"}

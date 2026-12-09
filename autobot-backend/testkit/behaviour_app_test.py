@@ -8,6 +8,9 @@ Each behaviour test builds a ``FastAPI`` app around one router, overrides its au
 judges the response a caller sees. The pieces every such file needs live here, once: the marker an
 internal exception carries (so a leak is detectable), the app and client builders, and the assertion
 for the ``@with_error_handling`` envelope.
+
+The file is named ``*_test.py`` on purpose: the route/mount readers skip test-named files, and ``build_app`` includes a
+router it receives as a parameter, which no reader can resolve to a router definition.
 """
 
 from __future__ import annotations
@@ -17,6 +20,8 @@ from collections.abc import Callable, Mapping
 from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
 
+from autobot_shared.fastapi_validation_handlers import register_validation_error_handlers
+
 #: Text an injected failure carries; it must never appear in a response body.
 LEAK = "internal-boom-detail"
 
@@ -24,6 +29,7 @@ LEAK = "internal-boom-detail"
 def build_app(router: APIRouter, prefix: str, overrides: Mapping[Callable, Callable] | None = None) -> FastAPI:
     """An app mounting *router* under *prefix* with *overrides* as its dependency overrides."""
     application = FastAPI()
+    register_validation_error_handlers(application)
     application.include_router(router, prefix=prefix)
     application.dependency_overrides.update(overrides or {})
     return application
