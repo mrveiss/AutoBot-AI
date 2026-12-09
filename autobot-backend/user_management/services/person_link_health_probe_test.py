@@ -26,6 +26,7 @@ from user_management.services import person_link_service as link  # noqa: E402
         (link.LINK_REFUSED, "down"),
         (link.LINK_FAILED, "degraded"),
         (link.LINK_NO_HASH, "degraded"),
+        (link.LINK_RESERVED_USERNAME, "degraded"),
         (None, "idle"),
         ("something_new", "degraded"),
     ],
@@ -35,7 +36,13 @@ def test_status_maps_to_health(status, expected):
 
 
 def test_error_states_carry_a_message():
-    for status in (link.LINK_KEY_MISSING, link.LINK_REFUSED, link.LINK_FAILED, link.LINK_NO_HASH):
+    for status in (
+        link.LINK_KEY_MISSING,
+        link.LINK_REFUSED,
+        link.LINK_FAILED,
+        link.LINK_NO_HASH,
+        link.LINK_RESERVED_USERNAME,
+    ):
         assert probe._status_for(status)[1]
 
 
