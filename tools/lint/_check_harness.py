@@ -31,7 +31,14 @@ from typing import Callable, List, Sequence, Tuple
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from _scan_helpers import EmptyEnumeration, GitEnumerationFailed, configure_logging, enforce_reach  # noqa: E402
+from _scan_helpers import (  # noqa: E402
+    PY_FLOOR,
+    EmptyEnumeration,
+    GitEnumerationFailed,
+    configure_logging,
+    enforce_reach,
+    scan_python_files,
+)
 
 from autobot_shared.paths import (  # noqa: E402
     GitRepoRootUnavailable,
@@ -77,6 +84,23 @@ def resolve_root(file_anchor: Path) -> Path:
     if not cwd_policy_ok(root):
         raise VacuousScan(f"the working directory is not inside {root}")
     return root
+
+
+def repo_root_or_exit() -> Path:
+    """Absolute repo root with the ambient git environment scrubbed, or exit with ``FATAL``.
+
+    Everything a checker resolves is CWD-relative unless anchored here, and a
+    wrong CWD does not produce an *empty* result -- it produces a confidently
+    wrong one: run from a subdirectory, ``git ls-files`` returns paths relative
+    to it, the map is non-empty, and the guard prints a clean bill of health.
+    A hook exports ``GIT_DIR`` without ``GIT_WORK_TREE`` and git then calls the
+    *current directory* the work tree, so the answer comes from
+    ``autobot_shared.paths.git_repo_root``, which scrubs that first (#15176).
+    """
+    try:
+        return git_repo_root()
+    except GitRepoRootUnavailable as exc:
+        sys.exit(f"FATAL: cannot locate the repo root: {exc}")
 
 
 def _vacuous(log: logging.Logger, name: str, why: str) -> int:
@@ -175,3 +199,66 @@ def run_anchored(
     return run_check(
         name, scan, argv, root=root, floor=floor, logger=log, summary=summary, full_repo_of=full_repo_of, unit=unit
     )
+
+
+PerFile = Callable[[Path, Path], List[str]]
+Hits = Callable[[Path, Path], Sequence[Tuple[object, ...]]]
+
+
+def rel_posix(path: Path, repo_root: Path) -> str:
+    """*path* relative to the repo (POSIX) when it is inside it, else as given."""
+    try:
+        rel = path.resolve().relative_to(repo_root)
+    except ValueError:
+        rel = path
+    return str(rel).replace("\\", "/")
+
+
+def collect_python(args: List[str], repo_root: Path, per_file: PerFile) -> Tuple[int, List[str]]:
+    """``(files reached, finding lines)`` over the Python files *args* names (empty = whole repo)."""
+    files, _ = scan_python_files(args, repo_root)
+    return len(files), [line for path in files for line in per_file(path, repo_root)]
+
+
+def hit_findings(hook: str, path: Path, repo_root: Path, hits: Sequence[Tuple[object, ...]]) -> List[str]:
+    """Finding lines for ``(line_no, *label_parts, message)`` hits; the parts join with an em dash."""
+    shown = rel_posix(path, repo_root)
+    return [
+        f"[{hook}] " + format_finding(shown, hit[0], " \u2014 ".join(str(part) for part in hit[1:])) for hit in hits
+    ]
+
+
+def run_python_hook(
+    hook: str,
+    per_file: PerFile,
+    argv: Sequence[str],
+    *,
+    anchor: Path,
+    summary: Callable[[int], str] | None = None,
+) -> int:
+    """:func:`run_anchored` over Python files with the shared vacuity floor (#14896).
+
+    Full-repo mode only: pre-commit legitimately hands a hook an argv with no
+    Python in it, and exit ``2`` means the scan proved nothing.
+    """
+
+    def scan(args: List[str], repo_root: Path) -> Tuple[int, List[str]]:
+        return collect_python(args, repo_root, per_file)
+
+    return run_anchored(hook, scan, argv, anchor=anchor, floor=PY_FLOOR, summary=summary)
+
+
+def run_hit_hook(
+    hook: str,
+    scan_hits: Hits,
+    argv: Sequence[str],
+    *,
+    anchor: Path,
+    summary: Callable[[int], str] | None = None,
+) -> int:
+    """:func:`run_python_hook` for a checker whose per-file result is a list of hits."""
+
+    def per_file(path: Path, repo_root: Path) -> List[str]:
+        return hit_findings(hook, path, repo_root, scan_hits(path, repo_root))
+
+    return run_python_hook(hook, per_file, argv, anchor=anchor, summary=summary)
