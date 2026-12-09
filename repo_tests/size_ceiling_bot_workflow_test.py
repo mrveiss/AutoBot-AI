@@ -205,3 +205,9 @@ def test_a_blank_pr_body_does_not_hide_a_new_entry(tmp_path: Path, body: str) ->
 def test_the_job_runs_only_from_main() -> None:
     """A dispatch from a branch would run that branch's edited copy holding the token (#22748)."""
     assert _doc()["jobs"]["lower"]["if"] == "github.ref == 'refs/heads/main'"
+
+
+def test_the_job_runs_on_main_only() -> None:
+    """A dispatch from a branch would run that branch's modified copy with the PAT (#22748, #22910)."""
+    (job,) = _doc()["jobs"].values()
+    assert job["if"] == "github.ref == 'refs/heads/main'"

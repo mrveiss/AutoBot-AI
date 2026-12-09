@@ -1688,6 +1688,7 @@ jobs:
     with:
       pr_number: ${{ needs.changes.outputs.pr_number }}
       same_repo: ${{ needs.changes.outputs.same_repo }}
+      runner: ${{ needs.changes.outputs.runner }}
     secrets:
       AUTOBOT_PUSH_TOKEN: ${{ secrets.AUTOBOT_PUSH_TOKEN }}
     permissions:
@@ -1804,6 +1805,7 @@ jobs:
     with:
       languages: ${{ needs.changes.outputs.codeql_languages }}
       draft: ${{ needs.changes.outputs.draft }}
+      runner: ${{ needs.changes.outputs.runner }}
 
   run-ai-security-review:
     needs: [changes, short-check]

@@ -33,6 +33,10 @@ on:
         description: "'true' when the pull request's head lives in this repository"
         type: string
         default: ''
+      runner:
+        description: "JSON runner label(s) ci.yml passes: the self-hosted pool on a trusted run (#22910)"
+        type: string
+        default: '"ubuntu-latest"'
     secrets:
       AUTOBOT_PUSH_TOKEN:
         description: "Push token used by the checkout so a regenerated-types report can trigger checks"
@@ -53,7 +57,7 @@ permissions:
 
 jobs:
   autofix-types:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner) }}  # #22910: the pool on a trusted run
     # #14153: fork-hostile by construction — this job pushes a commit back to
     # the PR branch, which needs write access to the head repo that a fork PR
     # never grants. Skip rather than fail. (auto-fix-formatting.yml carried the
@@ -124,7 +128,7 @@ jobs:
   approve-parked-runs:
     needs: autofix-types
     if: inputs.same_repo == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner) }}  # #22910: the pool on a trusted run
     timeout-minutes: 15
     permissions:
       contents: read
@@ -137,6 +141,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-gh   # #22910: no gh on the self-hosted pool
 
       # #20903: the repo scripts import autobot_shared, which refuses an interpreter
       # below the .python-version floor; the runner default python3 is not guaranteed to meet it.

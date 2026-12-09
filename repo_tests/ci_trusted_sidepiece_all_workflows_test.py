@@ -12,8 +12,9 @@ variant:
 
 * a ``pull_request`` is ours only when its AUTHOR is the repository owner AND its head repo is this repo (a Dependabot
   or any bot or external author on a same-repo branch is not ours; a fork is not);
-* a ``push``, ``workflow_dispatch``, ``schedule``, ``merge_group``, ``workflow_run`` or ``release`` is ours when its
-  actor is not a bot (only maintainers can start them);
+* a ``push``, ``workflow_dispatch``, ``schedule``, ``merge_group`` or ``release`` is ours when its actor is
+  not a bot (only maintainers can start them). ``workflow_run`` is NOT: it can be triggered by a fork pull request
+  and runs with the base repository's trust, so it stays hosted;
 * ``pull_request_target`` and every other event (``issues``, comments) is never ours.
 
 A job on a literal hosted runner must sit in ``_HOSTED_ONLY`` with a reason from ``_REASONS``.
@@ -37,7 +38,7 @@ _RUNS_ON = (
     "${{ vars.HEAVY_RUNNER == 'on' && ((github.event_name == 'pull_request' && "
     "github.event.pull_request.user.login == github.repository_owner && "
     "github.event.pull_request.head.repo.full_name == github.repository) || "
-    '(contains(fromJSON(\'["push","workflow_dispatch","schedule","merge_group","workflow_run","release"]\'), '
+    '(contains(fromJSON(\'["push","workflow_dispatch","schedule","merge_group","release"]\'), '
     "github.event_name) && !endsWith(github.actor, '[bot]'))) && "
     "fromJSON('[\"self-hosted\",\"autobot-heavy\"]') || 'ubuntu-latest' }}"
 )
@@ -48,8 +49,6 @@ _REASONS = {
     "pull_request_target": "runs with secrets against fork-controlled refs (the expression itself)",
     "runner-health": "reports or repairs the pool itself: it must not queue behind the outage it detects",
     "shared-host": "fixed host ports, fixed compose names or host-wide sudo: two runners on one host collide",
-    "hosted-toolchain": "the toolchain is provisioned by the hosted image, not by the pool host",
-    "push-token": "holds the PR push token and commits to a branch: never on the shared host",
 }
 _HOSTED_ONLY = {
     "self-hosted-runner-health.yml": "runner-health",
@@ -66,8 +65,6 @@ _HOSTED_ONLY = {
     "marker-tests.yml": "shared-host",
     "scheduled-cold-cache-canary.yml": "shared-host",
     "slm-postgres-copy.yml": "shared-host",
-    "_gate-codeql.yml": "hosted-toolchain",
-    "auto-fix-generated-types.yml": "push-token",
 }
 
 
@@ -166,7 +163,9 @@ def _ctx(event: str, actor: str = "mrveiss", var: str = "on", author: str = "", 
         ("push by the actions bot", _ctx("push", "github-actions[bot]"), False),
         ("schedule", _ctx("schedule"), True),
         ("merge_group", _ctx("merge_group"), True),
-        ("workflow_run", _ctx("workflow_run"), True),
+        ("workflow_run triggered by a fork pull request", _ctx("workflow_run"), False),
+        ("release published by the owner", _ctx("release"), True),
+        ("release published by a bot", _ctx("release", "github-actions[bot]"), False),
         ("issues event", _ctx("issues", "anyone"), False),
         ("owner pull request, switch off", _ctx("pull_request", var="off", author="mrveiss", head="o/r"), False),
         ("dispatch, switch off", _ctx("workflow_dispatch", var=""), False),
@@ -210,18 +209,29 @@ def _run_guard(tmp_path: Path, authors: str, head: str = "abc", ok: bool = True)
         "GH_RETRY_ATTEMPTS": "1",
     }
     env.pop("GITHUB_STEP_SUMMARY", None)
-    cmd = ["bash", str(_GUARD), "automation/x", "bot@x", head]
+    cmd = ["bash", str(_GUARD), "automation/x", "bot@x", head, "github-actions[bot]"]
     return subprocess.run(cmd, env=env, capture_output=True, text=True, check=False).returncode  # noqa: S603
+
+
+_BOT = "bot@x github-actions[bot]"
 
 
 @pytest.mark.parametrize(
     ("authors", "head", "ok", "code"),
     [
-        ("aaaaaaaaaa bot@x\nbbbbbbbbbb bot@x", "abc", True, 0),  # only bot commits: overwrite
-        ("aaaaaaaaaa bot@x\ncccccccccc human@x", "abc", True, 3),  # a hand commit: never overwrite
+        (f"total 2\naaaaaaaaaa {_BOT}\nbbbbbbbbbb {_BOT}", "abc", True, 0),  # only bot commits: overwrite
+        (f"total 2\naaaaaaaaaa {_BOT}\ncccccccccc human@x someone", "abc", True, 3),  # a hand commit: never overwrite
+        (f"total 1\naaaaaaaaaa {_BOT.split()[0]} spoofer", "abc", True, 3),  # the bot's email on another account
+        (f"total 300\naaaaaaaaaa {_BOT}", "abc", True, 4),  # the listing is capped: unseen commits fail closed
         ("", "", True, 0),  # no remote branch
         ("", "abc", False, 1),  # lookup failed: fail closed, neither 0 nor 3
     ],
 )
 def test_guard_exit_codes(tmp_path: Path, authors: str, head: str, ok: bool, code: int) -> None:
     assert _run_guard(tmp_path, authors, head, ok) == code
+
+
+def test_guard_names_the_pr_once() -> None:
+    text = _GUARD.read_text(encoding="utf-8")
+    assert "${pr:+#${pr}}${pr:-none}" not in text, "that prints #1212 for PR 12"
+    assert 'pr_ref="${pr:+#${pr}}"' in text and "${pr_ref:-none}" in text

@@ -42,7 +42,7 @@ jobs:
       ((github.event_name == 'pull_request' &&
       github.event.pull_request.user.login == github.repository_owner &&
       github.event.pull_request.head.repo.full_name == github.repository) ||
-      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","workflow_run","release"]'), github.event_name) &&
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
       !endsWith(github.actor, '[bot]'))) &&
       fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
@@ -69,7 +69,7 @@ jobs:
       ((github.event_name == 'pull_request' &&
       github.event.pull_request.user.login == github.repository_owner &&
       github.event.pull_request.head.repo.full_name == github.repository) ||
-      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","workflow_run","release"]'), github.event_name) &&
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
       !endsWith(github.actor, '[bot]'))) &&
       fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     # Held (dependabot / release promotion), draft and un-admitted pull requests never reach this job: ci.yml's `fan-out` dispatches only what its `changes` job marked ready (#20825).

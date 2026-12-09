@@ -66,7 +66,7 @@ jobs:
       ((github.event_name == 'pull_request' &&
       github.event.pull_request.user.login == github.repository_owner &&
       github.event.pull_request.head.repo.full_name == github.repository) ||
-      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","workflow_run","release"]'), github.event_name) &&
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
       !endsWith(github.actor, '[bot]'))) &&
       fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
@@ -95,7 +95,7 @@ jobs:
       ((github.event_name == 'pull_request' &&
       github.event.pull_request.user.login == github.repository_owner &&
       github.event.pull_request.head.repo.full_name == github.repository) ||
-      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","workflow_run","release"]'), github.event_name) &&
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
       !endsWith(github.actor, '[bot]'))) &&
       fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
@@ -142,7 +142,7 @@ jobs:
       ((github.event_name == 'pull_request' &&
       github.event.pull_request.user.login == github.repository_owner &&
       github.event.pull_request.head.repo.full_name == github.repository) ||
-      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","workflow_run","release"]'), github.event_name) &&
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
       !endsWith(github.actor, '[bot]'))) &&
       fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
@@ -216,7 +216,7 @@ jobs:
       ((github.event_name == 'pull_request' &&
       github.event.pull_request.user.login == github.repository_owner &&
       github.event.pull_request.head.repo.full_name == github.repository) ||
-      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","workflow_run","release"]'), github.event_name) &&
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
       !endsWith(github.actor, '[bot]'))) &&
       fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
@@ -270,10 +270,12 @@ jobs:
           fi
       - name: The default command serves /ping
         run: |
-          docker run --detach --name context7-ci --publish 8080:8080 "$IMAGE"
+          # #22910: a free loopback host port (no fixed 8080 two runners could collide on), read back from docker.
+          docker run --detach --name context7-ci-${GITHUB_RUN_ID} --publish 127.0.0.1::8080 "$IMAGE"
+          port="$(docker port context7-ci-${GITHUB_RUN_ID} 8080/tcp | head -n1 | sed 's/.*://')"
           for _ in $(seq 1 30); do
-            if [ "$(curl -fsS http://localhost:8080/ping 2>/dev/null)" = pong ]; then echo "pong"; docker rm -f context7-ci >/dev/null; exit 0; fi
+            if [ "$(curl -fsS "http://127.0.0.1:${port}/ping" 2>/dev/null)" = pong ]; then echo "pong"; docker rm -f context7-ci-${GITHUB_RUN_ID} >/dev/null; exit 0; fi
             sleep 1
           done
-          echo "::error::no pong from /ping within 30s"; docker logs context7-ci || true; docker rm -f context7-ci >/dev/null || true
+          echo "::error::no pong from /ping within 30s"; docker logs context7-ci-${GITHUB_RUN_ID} || true; docker rm -f context7-ci-${GITHUB_RUN_ID} >/dev/null || true
           exit 1

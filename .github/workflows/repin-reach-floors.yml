@@ -47,7 +47,7 @@ jobs:
       ((github.event_name == 'pull_request' &&
       github.event.pull_request.user.login == github.repository_owner &&
       github.event.pull_request.head.repo.full_name == github.repository) ||
-      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","workflow_run","release"]'), github.event_name) &&
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
       !endsWith(github.actor, '[bot]'))) &&
       fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 45
@@ -125,7 +125,7 @@ jobs:
           # head holds a commit the bot did not author; then nothing is pushed and the open PR stays as it is.
           REMOTE_HEAD="$(git ls-remote "${REMOTE}" "refs/heads/${BRANCH}" | cut -f1)"
           guard=0
-          bash scripts/ci/bot_branch_guard.sh "$BRANCH" "$BOT_EMAIL" "$REMOTE_HEAD" || guard=$?
+          bash scripts/ci/bot_branch_guard.sh "$BRANCH" "$BOT_EMAIL" "$REMOTE_HEAD" "github-actions[bot]" || guard=$?
           if [ "$guard" = 3 ]; then exit 0; fi
           [ "$guard" = 0 ] || exit "$guard"
           git push --force-with-lease="${BRANCH}:${REMOTE_HEAD}" "${REMOTE}" "$BRANCH"

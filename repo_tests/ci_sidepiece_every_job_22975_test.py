@@ -42,11 +42,9 @@ _HOSTED_DIRECT: dict[str, str] = {}
 _HOSTED_CALLS = {
     "run-docker-smoke": "docker compose, fixed network names, shared docker daemon: two runners on one host collide",
     "run-migration-gate": "service container on fixed host port 5432: concurrent jobs on one host collide",
-    "run-codeql": "CodeQL toolchain and SARIF upload are provisioned by the hosted image, not by the pool host",
-    "run-auto-fix-types": "holds the PR push token and commits to a branch: never on the shared host",
 }
 # Reusable workflows whose jobs keep a literal runner, and why (same reasons as the callers above).
-_HOSTED_FILES = {"_gate-docker-smoke.yml", "_gate-migration.yml", "_gate-codeql.yml", "auto-fix-generated-types.yml"}
+_HOSTED_FILES = {"_gate-docker-smoke.yml", "_gate-migration.yml"}
 
 
 def _shared_runs_on() -> str:

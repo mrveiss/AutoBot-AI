@@ -59,7 +59,7 @@ jobs:
       ((github.event_name == 'pull_request' &&
       github.event.pull_request.user.login == github.repository_owner &&
       github.event.pull_request.head.repo.full_name == github.repository) ||
-      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","workflow_run","release"]'), github.event_name) &&
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
       !endsWith(github.actor, '[bot]'))) &&
       fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     # A healthy full run completes well under 30 min. The Playwright config
@@ -103,26 +103,18 @@ jobs:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-${{ steps.pw.outputs.version }}
 
+      # #22910: the self-hosted pool's runner user has no general sudo (only fixed apt-get lines), so the browser
+      # steps run on hosted runners only; on the pool the tests run inside the official Playwright container (below),
+      # which carries Chromium and its OS libraries.
       - name: Install Playwright browsers (cache miss — full)
-        if: steps.pw-cache.outputs.cache-hit != 'true'
+        if: steps.pw-cache.outputs.cache-hit != 'true' && runner.environment != 'self-hosted'
         working-directory: autobot-frontend
-        # #22910: the self-hosted pool may not give the runner user passwordless sudo, which --with-deps needs for apt.
-        run: |
-          if [ "${RUNNER_ENVIRONMENT}" = self-hosted ] && ! sudo -n true 2>/dev/null; then
-            npx playwright install chromium
-          else
-            npx playwright install --with-deps chromium
-          fi
+        run: npx playwright install --with-deps chromium
 
       - name: Install Playwright OS deps (cache hit — browsers cached)
-        if: steps.pw-cache.outputs.cache-hit == 'true'
+        if: steps.pw-cache.outputs.cache-hit == 'true' && runner.environment != 'self-hosted'
         working-directory: autobot-frontend
-        run: |
-          if [ "${RUNNER_ENVIRONMENT}" = self-hosted ] && ! sudo -n true 2>/dev/null; then
-            echo "::notice::no passwordless sudo on this self-hosted runner: the OS libraries Playwright needs are the host image's"
-          else
-            npx playwright install-deps chromium
-          fi
+        run: npx playwright install-deps chromium
 
       - name: Build Storybook (static)
         working-directory: autobot-frontend
@@ -136,25 +128,31 @@ jobs:
         # "Storybook did not become ready" failures (a race, not a real error).
         run: npx --yes http-server --version
 
-      - name: Serve static Storybook on :6006
+      - name: Pick a free port for Storybook (#22910)
+        # Two runners on one host must not both bind 6006: ask the kernel for a free port.
+        run: |
+          port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+          echo "STORYBOOK_PORT=${port}" >> "$GITHUB_ENV"
+
+      - name: Serve static Storybook on the picked port
         working-directory: autobot-frontend
         # Background the server; visual tests connect to it. Run with
         # SKIP_STORYBOOK_START=1 so playwright.visual.config.ts does NOT
         # try to spawn its own `npm run storybook -- --ci`. --no-install uses
         # the binary warmed above so the server binds immediately (#10316).
-        run: npx --no-install http-server storybook-static -p 6006 --silent &
+        run: npx --no-install http-server storybook-static -p "${STORYBOOK_PORT}" --silent &
 
       - name: Wait for Storybook to be ready
         run: |
           set -euo pipefail
           for i in $(seq 1 90); do
-            if curl -fsS http://localhost:6006/index.json >/dev/null 2>&1; then
+            if curl -fsS http://localhost:${STORYBOOK_PORT}/index.json >/dev/null 2>&1; then
               echo "Storybook ready after ${i}s"
               exit 0
             fi
             sleep 1
           done
-          echo "::error::Storybook did not become ready on :6006 within 90s" >&2
+          echo "::error::Storybook did not become ready on :${STORYBOOK_PORT} within 90s" >&2
           exit 1
 
       - name: Run visual regression tests
@@ -166,26 +164,39 @@ jobs:
           # workflow_dispatch sets this to 'true' to force --update-snapshots.
           # Use an env var so the value is never shell-interpolated directly.
           REGENERATE_BASELINES: ${{ inputs.regenerate_baselines || 'false' }}
+          PW_VERSION: ${{ steps.pw.outputs.version }}
         run: |
           set -euo pipefail
+          # #22910: on the self-hosted pool the browser runs in the official Playwright image (docker is available to
+          # the runner user; the image pairs Chromium and its OS libraries with this @playwright/test version), on the
+          # host network so it reaches the Storybook server above. Hosted runners run it directly.
+          test_visual() {
+            if [ "${RUNNER_ENVIRONMENT}" = self-hosted ]; then
+              docker run --rm --network host --ipc=host --user "$(id -u):$(id -g)" -v "${PWD}:/work" -w /work \
+                -e CI -e SKIP_STORYBOOK_START -e STORYBOOK_PORT -e HOME=/tmp \
+                "mcr.microsoft.com/playwright:v${PW_VERSION}-noble" npm run test:visual -- "$@"
+            else
+              npm run test:visual -- "$@"
+            fi
+          }
           if [ "$REGENERATE_BASELINES" = "true" ]; then
             # Manually triggered: regenerate all baselines on the CI runner.
             # Download the uploaded artifact and commit the PNGs to fix
             # renderer-mismatch failures. See tests/visual/README.md.
             echo "::notice::Regenerating all baselines on ubuntu-latest CI runner."
-            npm run test:visual -- --update-snapshots
+            test_visual --update-snapshots
             echo "first_run=regenerated" >> "$GITHUB_OUTPUT"
           elif [ ! -d "tests/visual/__screenshots__" ]; then
             # First run: no baselines committed yet. Regenerate them.
             echo "::warning::No visual baselines committed yet — running with --update-snapshots (will not fail on diff). Commit the generated baselines to enable enforcement."
-            npm run test:visual -- --update-snapshots
+            test_visual --update-snapshots
             echo "first_run=true" >> "$GITHUB_OUTPUT"
           else
             # Baselines exist: enforce diffs for existing stories. Auto-create
             # baselines for new stories added since last committed update
             # (--update-snapshots=missing creates missing files without
             # overwriting existing ones, preserving regression detection).
-            npm run test:visual -- --update-snapshots=missing
+            test_visual --update-snapshots=missing
             echo "first_run=false" >> "$GITHUB_OUTPUT"
           fi
 
