@@ -224,12 +224,6 @@ _BY_DESIGN = (
         )
         for name in (".test_durations", ".test_durations_slm")
     ),
-    _by_design(
-        "repo_tests/one_permission_gate_18263_test.py",
-        "no pending entries: every second definition is retired",
-        "no pending entries: every second definition is retired",
-        "the pending list is empty (#18088), so no stale-entry check applies",
-    ),
     *(
         _by_design(
             "repo_tests/request_schema_fields_are_read_15966_test.py",
