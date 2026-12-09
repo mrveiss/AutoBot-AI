@@ -10594,6 +10594,7 @@
       "chains": "Configured chains",
       "timeline": "Live activity",
       "switched": "Switched",
+      "notFailedOver": "Not failed over: your own credential failed",
       "exhausted": "Exhausted",
       "refresh": "Refresh",
       "loading": "Loading fallback status…",
