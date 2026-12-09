@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import ast
+import pathlib
 from dataclasses import dataclass, field
 from unittest.mock import MagicMock, patch
 
@@ -208,3 +210,33 @@ class TestLangSmithObserverFlush:
         """flush() is a no-op since langsmith client auto-flushes."""
         # Should not raise
         observer.flush()
+
+
+class TestLangSmithObserverClientSurface:
+    def test_observer_only_calls_session_backed_client_methods(self):
+        """Only create_run/update_run use the guarded session; langsmith's v2 httpx sub-client bypasses it (#20144)."""
+        import llm_shared.observability.langsmith_observer as mod
+
+        tree = ast.parse(pathlib.Path(mod.__file__).read_text(encoding="utf-8"))
+        used = {
+            n.attr
+            for n in ast.walk(tree)
+            if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Attribute) and n.value.attr == "_client"
+        }
+        assert used == {"create_run", "update_run"}
+
+
+class TestLangSmithObserverDispatch:
+    @pytest.mark.asyncio
+    async def test_egress_block_never_reaches_llm_path(self, observer, mock_langsmith_module):
+        """registry.notify_* gathers with return_exceptions=True, so a blocked send is swallowed (#20144)."""
+        from llm_shared.observability import registry
+        from llm_shared.observability.guarded_session import TracingEgressBlocked
+
+        mock_langsmith_module.create_run.side_effect = TracingEgressBlocked("refused")
+        registry.clear()
+        registry.register(observer)
+        try:
+            await registry.notify_request(FakeRequest(), {})
+        finally:
+            registry.clear()
