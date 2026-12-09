@@ -13,6 +13,7 @@
 #   not carried (a full main run)  -> success  "full run"
 # Inputs (env): REPO, SHA, GATES_OK, CARRIED_RUN, CARRIED_MATCH, RUN_URL. `gh` reads GH_TOKEN.
 set -uo pipefail
+source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828); the job checks out scripts/lib
 : "${REPO:?}" "${SHA:?}"
 
 if [ "${GATES_OK:-}" != "true" ]; then
@@ -27,5 +28,5 @@ else
   state=failure; desc="carried from stack run ${CARRIED_RUN} with an unknown match: not releasable"
 fi
 echo "release-eligible: ${state}: ${desc}"
-gh api "repos/${REPO}/statuses/${SHA}" -f state="${state}" -f context=release-eligible \
+retry_gh api "repos/${REPO}/statuses/${SHA}" -f state="${state}" -f context=release-eligible \
   -f description="${desc}" -f target_url="${RUN_URL:-}" > /dev/null

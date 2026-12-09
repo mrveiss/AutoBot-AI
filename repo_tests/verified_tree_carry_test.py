@@ -9,7 +9,6 @@ for the carried branch. Fail closed is the contract: every unreadable fact must 
 """
 
 import json
-import os
 import re
 import subprocess
 
@@ -17,7 +16,7 @@ import yaml
 from repo_tests._gate_verdict_driver import run_verdict
 from repo_tests._paths import repo_root
 
-from autobot_shared.paths import scrubbed_git_env
+from autobot_shared.isolated_git import isolated_git_env
 
 SCRIPT = repo_root() / ".github" / "actions" / "verified-tree" / "find_verified_run.sh"
 CI = repo_root() / ".github" / "workflows" / "ci.yml"
@@ -25,7 +24,7 @@ GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAM
 
 
 def _git(repo, *args):
-    env = scrubbed_git_env({**os.environ, **GIT_ENV})
+    env = isolated_git_env()
     return subprocess.run(["git", *args], cwd=repo, env=env, capture_output=True, text=True, check=True).stdout.strip()
 
 
@@ -85,6 +84,8 @@ def _run(tmp_path, repo, sha, runs, event="push", ref="refs/heads/main", fail=Fa
         "SHA": sha,
         "REPO": "o/r",
         "GITHUB_OUTPUT": str(out),
+        "GITHUB_WORKSPACE": str(repo_root()),  # scripts/lib/retry.sh, as the job's checkout provides it
+        "GH_RETRY_BACKOFF_SECONDS": "0",
         **GIT_ENV,
         **({"FAKE_GH_FAIL": "1"} if fail else {}),
         **({"EQUIV_WORKFLOW": "coverage.yml", "EQUIV_JOB": "coverage-report"} if equiv is not None else {}),
@@ -186,6 +187,7 @@ def _publish(tmp_path, **env):
     gh.write_text(f'#!/usr/bin/env bash\nprintf "%s\\n" "$@" > {tmp_path / "args"}\n', encoding="utf-8")
     gh.chmod(0o755)
     base = {"PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin", "REPO": "o/r", "SHA": "a" * 40, "GATES_OK": "true"}
+    base |= {"GITHUB_WORKSPACE": str(repo_root()), "GH_RETRY_BACKOFF_SECONDS": "0"}
     subprocess.run(["bash", str(PUBLISH)], env={**base, **env}, capture_output=True, check=True)
     args = (tmp_path / "args").read_text(encoding="utf-8").split("\n")
     assert "context=release-eligible" in args and f"repos/o/r/statuses/{'a' * 40}" in args

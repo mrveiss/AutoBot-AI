@@ -92,6 +92,7 @@ DECLARED_SCOPES = {
         "scripts/deployment",
     ),
     "ci-requirements-one-install-workflows": (".github/workflows",),
+    "ci-sidepiece-every-job-workflows": (".github/workflows",),
     "no_partial_key_mask_18221.sources": ("autobot_shared", "autobot-backend", "autobot-slm-backend"),
     "analytics-callers-scope-to-source-20513": ("autobot-frontend/src",),
     "autobot-has-no-pro-tier-in-user-text": ("autobot-frontend/src", "autobot-slm-frontend/src"),

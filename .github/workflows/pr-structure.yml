@@ -61,12 +61,6 @@ jobs:
           pr-number: ${{ inputs.pr_number }}
           head-sha: ${{ inputs.head_sha }}
           base-sha: ${{ inputs.base_sha }}
-      - name: Fail closed unless admitted to a CI slot
-        if: ${{ steps.pr.outputs.admitted != 'true' }}
-        run: |
-          echo "::error title=not admitted::not admitted (land-next slot or main->release promotion)"
-          exit 1
-
       - name: Check the milestone and phase label
         env:
           PR_PULL_PATH: ${{ steps.pr.outputs.pull-file }}

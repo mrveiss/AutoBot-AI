@@ -154,6 +154,7 @@ GLOB_DECLARED_UNCOVERED: dict[str, tuple[set[str], str]] = {
             "repo_tests/ansible_shared_tasks_code_source_dir_default_16750_test.py",
             "repo_tests/backend_env_leaves_no_secret_copies_20517_test.py",
             "repo_tests/browser_port_single_home_19324_test.py",
+            "repo_tests/ci_sidepiece_every_job_22975_test.py",
             "repo_tests/documented_playbook_invocations_test.py",
             "repo_tests/draft_gate_reaches_aggregators_17957_test.py",
             "repo_tests/frontend_duplicate_typecheck_compile_guard_test.py",

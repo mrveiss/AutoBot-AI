@@ -16,11 +16,13 @@
 # FAILS CLOSED: any unreadable fact (event, tree, run list, git history) leaves `source-run` EMPTY, and an empty
 # source-run means every gate runs. The script never exits non-zero: a broken lookup must cost CI time, never block it.
 #
-# Inputs (env): EVENT_NAME, REF, SHA (the pushed commit), REPO, MAX_RUNS (default 10), MAX_COMMITS (default 50),
+# Inputs (env): GITHUB_WORKSPACE (scripts/lib/retry.sh), EVENT_NAME, REF, SHA (the pushed commit), REPO, MAX_RUNS (default 10), MAX_COMMITS (default 50),
 # EQUIV_WORKFLOW + EQUIV_JOB (the job that does the work; both needed for an equivalent-run),
 # GITHUB_OUTPUT. `gh` reads GH_TOKEN. Output: source-run (a run id, or empty), match
 # (tip | intermediate, or empty), skip, equivalent-run.
 set -uo pipefail
+# retry_gh (#22828): the calling job checks out scripts/lib. A missing lib leaves the lookup failing, which fails closed.
+source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"
 
 emit() {
   printf 'source-run=%s\nmatch=%s\nskip=%s\nequivalent-run=%s\n' "$1" "$2" "${3:-false}" "${4:-}" >> "${GITHUB_OUTPUT}"
@@ -38,7 +40,7 @@ tree="$(git rev-parse "${SHA}^{tree}" 2>/dev/null)" || none "cannot read the tre
 
 # "<id> <head_sha>" lines of the green runs of one workflow; $2 is the jq head_branch condition.
 green_runs() {
-  gh api "repos/${REPO}/actions/workflows/$1/runs?status=success&per_page=30" \
+  retry_gh api "repos/${REPO}/actions/workflows/$1/runs?status=success&per_page=30" \
     --jq ".workflow_runs[] | select(.conclusion == \"success\" and ($2)) | \"\\(.id) \\(.head_sha)\"" 2>/dev/null
 }
 
@@ -60,16 +62,18 @@ find_stack_match() {
   while read -r id tip; do
     [ -n "${id}" ] || continue
     n=$((n + 1)); [ "${n}" -le "${MAX_RUNS}" ] || break
-    trees="$(stack_trees "${tip}")"   # captured, not piped: `grep -q` closing the pipe early fails it under pipefail
-    if printf '%s\n' "${trees}" | grep -qx "tip ${tree}"; then run_id="${id}"; match=tip; return
-    elif printf '%s\n' "${trees}" | grep -qx "intermediate ${tree}"; then run_id="${id}"; match=intermediate; return; fi
+    trees="$(stack_trees "${tip}")"   # captured and matched by `case`: no producer|quiet-grep pipe under pipefail
+    case $'\n'"${trees}"$'\n' in
+      *$'\n'"tip ${tree}"$'\n'*) run_id="${id}"; match=tip; return ;;
+      *$'\n'"intermediate ${tree}"$'\n'*) run_id="${id}"; match=intermediate; return ;;
+    esac
   done <<< "${runs}"
 }
 
 # True when the run's work job (EQUIV_JOB) concluded success: a run whose jobs all skipped covered nothing.
 work_job_green() {
   local ok
-  ok="$(gh api "repos/${REPO}/actions/runs/$1/jobs?per_page=100" \
+  ok="$(retry_gh api "repos/${REPO}/actions/runs/$1/jobs?per_page=100" \
     --jq "[.jobs[] | select(.name == \"${EQUIV_JOB}\" and .conclusion == \"success\")] | length" \
     2>/dev/null)" || return 1
   [ "${ok:-0}" -ge 1 ] 2>/dev/null

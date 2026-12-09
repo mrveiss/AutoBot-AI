@@ -72,11 +72,6 @@ jobs:
           head-sha: ${{ inputs.head_sha }}
           base-sha: ${{ inputs.base_sha }}
 
-      - name: Fail closed unless admitted to a CI slot
-        if: ${{ steps.pr.outputs.is-pr == 'true' && steps.pr.outputs.admitted != 'true' }}
-        run: |
-          echo "::error title=not admitted::not admitted (land-next slot or main->release promotion); nothing ran"
-          exit 1
       - name: Checkout
         uses: actions/checkout@v7
         with:

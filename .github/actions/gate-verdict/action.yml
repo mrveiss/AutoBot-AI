@@ -43,7 +43,7 @@ inputs:
     default: 'false'
   admitted:
     description: >-
-      'true' when the pull request is admitted (land-next slot, or a main->release promotion, #20825).
+      'true' when the pull request is admitted (land-next slot, a main->release promotion, or a preflight dispatch, #20825, #22910).
       Anything else fails a pull_request gate closed. Required: a caller that forgets it must not read as admitted.
     required: true
   preflight:

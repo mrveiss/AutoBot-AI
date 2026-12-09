@@ -148,10 +148,26 @@ def test_changes_job_pool_routing_is_ours_only(event: str, ref: str, var: str, o
     assert _changes_routes(event, ref, var, ours) is expected
 
 
+def _folded_runs_on_bodies(text: str) -> list[str]:
+    """The normalised body of every `runs-on: >-` block: the lines indented deeper than the key, read line by line
+    (a multi-line regex over this shape backtracks exponentially, CodeQL py/redos)."""
+    lines, bodies = text.splitlines(), []
+    for i, line in enumerate(lines):
+        if line.strip() != "runs-on: >-":
+            continue
+        indent = len(line) - len(line.lstrip())
+        block = []
+        for nxt in lines[i + 1 :]:
+            if nxt.strip() and len(nxt) - len(nxt.lstrip()) <= indent:
+                break
+            block.append(nxt)
+        bodies.append(_norm("\n".join(block) + "\n"))
+    return bodies
+
+
 def test_every_self_hosted_label_is_behind_the_gate() -> None:
     for fname in [p.name for p in WORKFLOW_REACH.examined(repo_root())]:
         text = (_WORKFLOWS / fname).read_text(encoding="utf-8")
-        for m in re.finditer(r"runs-on:\s*>-\n((?:\s+.*\n)+?)\s*(?:\S+:|$)", text):
-            body = _norm(m.group(1))
+        for body in _folded_runs_on_bodies(text):
             if "autobot-heavy" in body:
                 assert "heavy_runner == 'true'" in body or "vars.HEAVY_RUNNER == 'on'" in body, f"{fname}: ungated"
