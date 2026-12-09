@@ -2135,6 +2135,7 @@ jobs:
       - verify-generated-types
       - verify-precommit-config
       - startup-import-smoke
+      - frontend-tests
     if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     timeout-minutes: 5
     permissions:
@@ -2153,9 +2154,9 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           CARRIED_RUN: ${{ needs.changes.outputs.carried_run }}
           CARRIED_MATCH: ${{ needs.changes.outputs.carried_match }}
-          # Exactly the jobs calling gate-verdict: it turns carried / not-applicable into success, so none of them
-          # skips. frontend-tests is NOT listed: it skips on every carried run and on a main push without a
-          # frontend change.
+          # The jobs calling gate-verdict turn carried / not-applicable into success, so none of them skips.
+          # frontend-tests is the one gate that can skip (carried run, or no frontend change; `changes` is already
+          # success), so skipped passes for it and a failure still blocks.
           GATES_OK: >-
             ${{ needs.changes.result == 'success'
             && needs.python-suite.result == 'success'
@@ -2166,7 +2167,8 @@ jobs:
             && needs.migration-matrix.result == 'success'
             && needs.verify-generated-types.result == 'success'
             && needs.verify-precommit-config.result == 'success'
-            && needs.startup-import-smoke.result == 'success' }}
+            && needs.startup-import-smoke.result == 'success'
+            && (needs.frontend-tests.result == 'success' || needs.frontend-tests.result == 'skipped') }}
         run: bash .github/actions/verified-tree/publish_release_eligible.sh
 
   notify:

@@ -285,10 +285,15 @@ def test_coverage_and_hermeticity_use_the_one_action_and_never_lose_the_baseline
         assert "!cancelled()" in cond and "needs.verified.outputs.skip != 'true'" in cond
 
 
+def _gates_ok_expr():
+    jobs = yaml.safe_load(CI.read_text(encoding="utf-8"))["jobs"]
+    return jobs["release-eligible"]["steps"][1]["env"]["GATES_OK"]
+
+
 def _release_eligible_gates():
     jobs = yaml.safe_load(CI.read_text(encoding="utf-8"))["jobs"]
     job = jobs["release-eligible"]
-    expr = job["steps"][1]["env"]["GATES_OK"]
+    expr = _gates_ok_expr()
     return jobs, job, sorted(set(re.findall(r"needs\.([\w-]+)\.result == 'success'", expr)))
 
 
@@ -299,17 +304,28 @@ def _calls_gate_verdict(job):
 def test_every_job_in_gates_ok_is_a_gate_verdict_job_that_cannot_skip():
     jobs, job, names = _release_eligible_gates()
     verdict = {n for n, j in jobs.items() if _calls_gate_verdict(j)}
-    assert set(names) - {"changes"} == verdict, "GATES_OK must list exactly the gate-verdict jobs"
+    assert set(names) - {"changes", "frontend-tests"} == verdict, "GATES_OK must list exactly the gate-verdict jobs"
     assert set(names) <= set(job["needs"])
-    for name in set(names) - {"changes"}:
+    for name in set(names) - {"changes", "frontend-tests"}:
         assert jobs[name]["if"].replace(" ", "") == "${{always()}}", f"{name} can skip on a push to main"
-    assert "frontend-tests" not in names
+    assert "frontend-tests" in names and "frontend-tests" in job["needs"]
+
+
+def test_gates_ok_is_only_and_joined_terms_with_one_frontend_or_pair():
+    expr = _gates_ok_expr().strip()[3:-2].strip()
+    assert "!" not in expr.replace("!=", ""), "no negation"
+    assert expr.count("||") == 1
+    pair = "(needs.frontend-tests.result == 'success' || needs.frontend-tests.result == 'skipped')"
+    assert pair in expr
+    terms = [t.strip() for t in expr.replace(pair, "needs.frontend-tests.result == 'success'").split("&&")]
+    assert all(re.fullmatch(r"needs\.[\w-]+\.result == 'success'", t) for t in terms), terms
 
 
 def _gates_state(tmp_path, results):
     """Evaluate the real GATES_OK expression over `results`, then run the real publisher with it."""
-    _, _, names = _release_eligible_gates()
-    gates_ok = "true" if all(results.get(n) == "success" for n in names) else "false"
+    py = re.sub(r"needs\.([\w-]+)\.result", r"R['\1']", _gates_ok_expr().strip()[3:-2])
+    py = py.replace("&&", " and ").replace("||", " or ")
+    gates_ok = "true" if eval(py, {"__builtins__": {}}, {"R": results}) else "false"  # the real expression
     return _publish(tmp_path, GATES_OK=gates_ok, **results.get("env", {}))
 
 
@@ -329,3 +345,7 @@ def test_a_full_run_with_frontend_not_applicable_publishes_success(tmp_path):
 def test_a_full_run_with_a_failed_gate_publishes_failure(tmp_path):
     for gate in _release_eligible_gates()[2]:
         assert _gates_state(tmp_path, {**_all_success(), gate: "failure"})[0] == "failure", gate
+
+
+def test_a_full_run_with_frontend_tests_failed_publishes_failure(tmp_path):
+    assert _gates_state(tmp_path, {**_all_success(), "frontend-tests": "failure"})[0] == "failure"
