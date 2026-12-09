@@ -210,7 +210,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/knowledge/adapters/okf_adapter.py": 770,
     "autobot-backend/knowledge/base.py": 680,
     "autobot-backend/knowledge/bulk.py": 1893,
-    "autobot-backend/knowledge/categories.py": 953,
+    "autobot-backend/knowledge/categories.py": 950,
     "autobot-backend/knowledge/collections.py": 726,
     "autobot-backend/knowledge/connectors/base.py": 654,
     "autobot-backend/knowledge/connectors/credential_store.py": 745,  # #16444: rotate() validates the merged bundle
