@@ -32,21 +32,13 @@ import re
 import sys
 from pathlib import Path
 
-# The scrubbed root resolver lives in ``autobot_shared`` and this script runs
-# from a pre-commit virtualenv that does not have the repository installed, so
-# the import path is bootstrapped from this file's own location -- the one
-# derivation an inherited GIT_DIR cannot confuse (#15176).
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from autobot_shared.paths import (  # noqa: E402
-    GitRepoRootUnavailable,
-    git_repo_root,
-)
-
 # tools/lint/ is not a package; make the shared enumeration helpers importable
-# rather than growing another copy of `git ls-files` (#14896).
+# rather than growing another copy of `git ls-files` (#14896). _check_harness
+# also puts the repository root on sys.path for ``autobot_shared`` (this script
+# runs from a pre-commit virtualenv that does not have the repository installed).
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "lint"))
 
+from _check_harness import repo_root_or_exit  # noqa: E402
 from _scan_helpers import EmptyEnumeration, GitEnumerationFailed, tracked_paths  # noqa: E402
 
 _REQ = re.compile(r"([A-Za-z0-9_.\-]+)(\[[^\]]*\])?\s*([<>=!~].*)?$")
@@ -55,22 +47,7 @@ _REQ = re.compile(r"([A-Za-z0-9_.\-]+)(\[[^\]]*\])?\s*([<>=!~].*)?$")
 _INCLUDE = re.compile(r"^\s*(?:-r|--requirement)[\s=]+(\S+)")
 
 
-def _repo_root() -> Path:
-    """Absolute repo root, with the ambient git environment scrubbed first.
-
-    Measured for #15176 before the scrub: run from ``repo_tests/`` with
-    ``GIT_DIR`` exported (which is what a hook hands its children), this
-    resolved the root to ``repo_tests/``. ``git ls-files`` still listed the
-    requirements files, so the empty-scope guard below never fired, but every
-    ``root / rel`` join then pointed at a path that does not exist, ``_closure``
-    skipped each one as "not a file", and the check printed its success line
-    having opened **no requirements file at all** -- with a planted
-    ``openpyxl==3.0.0`` conflict standing.
-    """
-    try:
-        return git_repo_root()
-    except GitRepoRootUnavailable as exc:
-        sys.exit(f"FATAL: cannot locate the repo root: {exc}")
+_repo_root = repo_root_or_exit
 
 
 def _declarations(path: Path) -> dict[str, tuple[int, str]]:
