@@ -76,9 +76,9 @@ async def require_member_targets(
     """A named assignee or handoff target stays allowed in the body but must belong to the company (#20521, 422)."""
     if user_id and not await is_company_member(session, company_id, user_id):
         raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY, detail="The named user is not a member of this company"
+            status.HTTP_422_UNPROCESSABLE_CONTENT, detail="The named user is not a member of this company"
         )
     if agent_id and not await agent_in_company(session, company_id, agent_id, slug_ok=slug_ok):
         raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY, detail="The named agent does not belong to this company"
+            status.HTTP_422_UNPROCESSABLE_CONTENT, detail="The named agent does not belong to this company"
         )
