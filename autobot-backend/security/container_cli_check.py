@@ -196,6 +196,22 @@ def _cli_findings(head: List[str], depth: int) -> List[str]:
 
 
 def container_cli_findings(command: str, depth: int = 0) -> List[str]:
+    """Every container-escape finding for a command line.
+
+    A chained line (``echo docker | xargs ...``) is also judged one segment at a time: the whole-line scan stops
+    at the FIRST container CLI / shell / runner word, so ``docker`` named as data in an earlier segment would
+    hide a runner in a later one.
+    """
+    found = _line_findings(command, depth)
+    segments = command_segments(command)
+    if len(segments) > 1:
+        for segment in segments:
+            if segment != UNTERMINATED_HEREDOC:
+                found.extend(_line_findings(segment, depth))
+    return list(dict.fromkeys(found))
+
+
+def _line_findings(command: str, depth: int) -> List[str]:
     """Every container-escape finding for one command (no separators; see ``command_segments``).
 
     Both paths always run: the docker path fails closed on an unknown wrapper flag by scanning every word,
