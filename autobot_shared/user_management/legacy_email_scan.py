@@ -28,6 +28,8 @@ from autobot_shared.user_management.email_normalization import normalize_email
 REWRITE_ACTION = "user_email_normalize_rewrite"
 #: The backend path (internal key only) the SLM reads an approval's status, action and ``slm_ids`` from.
 APPROVAL_PATH_TEMPLATE = "/api/internal/slm/legacy-email-approvals/{approval_id}"
+#: The backend path the SLM POSTs to spend that approval, atomically and once (#18395).
+APPROVAL_CLAIM_PATH_TEMPLATE = APPROVAL_PATH_TEMPLATE + "/claim"
 
 
 @dataclass

@@ -30,10 +30,13 @@ ADMIN_EMAIL = "admin@slm.local"
 _ADMIN_ROLE_NAME = "admin"
 
 
-async def _admin_role_ids(session: AsyncSession) -> list[uuid.UUID]:
-    """The seeded system 'admin' role's id as a list, or empty when the roles are not seeded yet."""
+async def admin_role_ids(session: AsyncSession) -> list[uuid.UUID]:
+    """The seeded system 'admin' role's id as a list, or empty when the roles are not seeded yet.
+
+    ``Role.name`` is unique only within a company, not among system roles, so a duplicate must not raise.
+    """
     result = await session.execute(select(Role.id).where(Role.name == _ADMIN_ROLE_NAME, Role.is_system.is_(True)))
-    role_id = result.scalar_one_or_none()
+    role_id = result.scalars().first()
     return [role_id] if role_id is not None else []
 
 
@@ -43,8 +46,13 @@ async def create_admin_user(
     """Create the platform admin through ``UserService.create_user``, holding the admin role when it is seeded.
 
     Returns False when the user already exists (a race or a repeat run). A reserved username raises
-    ``ReservedUsernameError`` from ``create_user`` for the caller to report.
+    ``ReservedUsernameError`` from ``create_user`` for the caller to report. The row is committed here: the
+    playbook's plain ``async with`` session never commits, and a commit inside ``async_session_scope`` (SLM
+    startup) is harmless because its exit commit then has nothing left to write.
     """
+    role_ids = await admin_role_ids(session)
+    if not role_ids:
+        logger.warning("The system 'admin' role is not seeded: creating the admin without a role")
     service = UserService(session, TenantContext(is_platform_admin=True))
     try:
         await service.create_user(
@@ -53,8 +61,9 @@ async def create_admin_user(
             password=password,
             display_name="SLM Admin",
             is_platform_admin=True,
-            role_ids=await _admin_role_ids(session),
+            role_ids=role_ids,
         )
     except DuplicateUserError:
         return False
+    await session.commit()
     return True

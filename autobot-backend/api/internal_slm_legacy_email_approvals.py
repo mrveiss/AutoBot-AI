@@ -4,26 +4,36 @@
 # Author: mrveiss
 """Internal API: the SLM reads a legacy-email rewrite approval before it writes anything (#18395, #17038).
 
-    GET /api/internal/slm/legacy-email-approvals/{id}     (X-Internal-API-Key only)
+    GET  /api/internal/slm/legacy-email-approvals/{id}          (X-Internal-API-Key only)
+    POST /api/internal/slm/legacy-email-approvals/{id}/claim    (spends the approval once; later claims 409)
 
 The shared internal key proves a service, not a human decision, so the SLM's rewrite asks here first. This
 answers only what the SLM must check: the approval's status, the action it names and the SLM user ids it lists.
-Never an email, a decider or anything else from the approval. Read only; the SLM refuses replays itself.
+Never an email, a decider or anything else from the approval. The claim marks it consumed with one atomic
+UPDATE, so concurrent rewrites cannot both pass. A failed rewrite after a claim is retried by the next audit's
+NEW proposal, never by un-claiming (the re-audit is the retry).
 """
 
 from __future__ import annotations
 
 import uuid
 
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
+from sqlalchemy import update
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql import literal
 
 from api.user_management.dependencies import get_db_session
 from auth_middleware import get_current_user
 from auth_service_opt_in import service_opt_in
 from autobot_shared.auth.internal_api_key import require_internal_api_key
-from models.approval import Approval
+from autobot_shared.user_management.legacy_email_scan import REWRITE_ACTION
+from models.approval import Approval, ApprovalStatus
+from services.slm_credential_claim import CONSUMED_KEY
 
 #: The caller named on the service-key admission audit row (#16333).
 SLM_CALLER = "slm-legacy-email-rewrite"
@@ -48,6 +58,11 @@ async def read_legacy_email_approval(
     approval = await session.get(Approval, approval_id)
     if approval is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "no such approval")
+    return _answer(approval)
+
+
+def _answer(approval: Approval) -> LegacyEmailApproval:
+    """The three fields the SLM may see, from *approval*."""
     context = approval.context or {}
     ids = context.get("slm_ids")
     return LegacyEmailApproval(
@@ -55,3 +70,29 @@ async def read_legacy_email_approval(
         action=context.get("action"),
         slm_ids=[str(i) for i in ids] if isinstance(ids, list) else [],
     )
+
+
+@router.post("/legacy-email-approvals/{approval_id}/claim", response_model=LegacyEmailApproval)
+@service_opt_in(SLM_CALLER)
+async def claim_legacy_email_approval(
+    approval_id: uuid.UUID, session: AsyncSession = Depends(get_db_session)
+) -> LegacyEmailApproval:
+    """Spend an approved rewrite approval once: the first claim gets its fields, any other 409, unknown 404."""
+    spent = {CONSUMED_KEY: datetime.now(timezone.utc).isoformat()}
+    result = await session.execute(
+        update(Approval)
+        .where(
+            Approval.id == approval_id,
+            Approval.status == ApprovalStatus.APPROVED.value,
+            Approval.context["action"].astext == REWRITE_ACTION,
+            Approval.context[CONSUMED_KEY].astext.is_(None),
+        )
+        .values(context=Approval.context.concat(literal(spent, JSONB)))
+    )
+    if result.rowcount != 1:
+        await session.rollback()
+        if await session.get(Approval, approval_id) is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such approval")
+        raise HTTPException(status.HTTP_409_CONFLICT, "approval already used")
+    await session.commit()
+    return _answer(await session.get(Approval, approval_id))

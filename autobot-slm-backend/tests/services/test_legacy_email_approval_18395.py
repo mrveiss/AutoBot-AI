@@ -28,14 +28,19 @@ def _session(prior: list | None = None) -> MagicMock:
     return SimpleNamespace(execute=AsyncMock(return_value=result))
 
 
-async def _verify(answer: object, prior: list | None = None, ids: tuple = (_USER_A,)) -> None:
-    call = AsyncMock(side_effect=answer) if isinstance(answer, Exception) else AsyncMock(return_value=answer)
+async def _verify(
+    answer: object, prior: list | None = None, ids: tuple = (_USER_A,), claim: object | None = None
+) -> AsyncMock:
+    """Run verify_approval with the backend's GET answer, then its claim answer (200 unless *claim* says otherwise)."""
+    claimed = claim if claim is not None else _answer()
+    call = AsyncMock(side_effect=[answer, claimed])
     with (
         patch.object(approval, "call_main_backend", call),
         patch.object(approval, "assert_egress_policy", AsyncMock()),
         patch.object(approval, "backend_url", return_value="https://backend.invalid"),
     ):
         await approval.verify_approval(_session(prior), _ID, list(ids))
+    return call
 
 
 @pytest.mark.asyncio
@@ -82,4 +87,38 @@ async def test_an_unreachable_backend_refuses() -> None:
     unreachable = approval.MainBackendUnavailable(503, "down", "connect")
     with pytest.raises(approval.RewriteRefused) as refused:
         await _verify(unreachable)
+    assert refused.value.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_a_second_claim_409_refuses_403() -> None:
+    with pytest.raises(approval.RewriteRefused) as refused:
+        await _verify(_answer(), claim=_answer(409))
+    assert (refused.value.status_code, refused.value.reason) == (403, "approval already used")
+
+
+@pytest.mark.asyncio
+async def test_the_approval_is_claimed_by_post_after_the_checks_pass() -> None:
+    call = await _verify(_answer())
+    assert [c.args[0] for c in call.await_args_list] == ["GET", "POST"]
+    assert call.await_args_list[1].args[1].endswith(f"legacy-email-approvals/{_ID}/claim")
+
+
+@pytest.mark.asyncio
+async def test_a_mismatch_is_refused_before_anything_is_claimed() -> None:
+    with pytest.raises(approval.RewriteRefused):
+        call = AsyncMock(side_effect=[_answer(status="pending")])
+        with (
+            patch.object(approval, "call_main_backend", call),
+            patch.object(approval, "assert_egress_policy", AsyncMock()),
+            patch.object(approval, "backend_url", return_value="https://backend.invalid"),
+        ):
+            await approval.verify_approval(_session(), _ID, [_USER_A])
+    assert call.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_an_unclaimable_approval_refuses_503() -> None:
+    with pytest.raises(approval.RewriteRefused) as refused:
+        await _verify(_answer(), claim=_answer(500))
     assert refused.value.status_code == 503
