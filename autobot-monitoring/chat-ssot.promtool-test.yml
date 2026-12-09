@@ -127,3 +127,41 @@ tests:
         exp_samples:
           - labels: "autobot_chat_response_store_ratio"
             value: 1
+
+  # Idle counters (conversation finished, nothing moving) yield no sample, so no drift alert.
+  - interval: 1m
+    input_series:
+      - series: 'autobot_chat_messages_sent_total{event_type="chat_send"}'
+        values: "100+0x20"
+      - series: 'autobot_chat_messages_sent_total{event_type="chat_response_stored"}'
+        values: "100+0x20"
+    promql_expr_test:
+      - expr: autobot_chat_response_store_ratio
+        eval_time: 15m
+        exp_samples: []
+    alert_rule_test:
+      - eval_time: 18m
+        alertname: ChatResponseSessionDrift
+        exp_alerts: []
+
+  # Sends continue but responses stop: the ratio stays defined and the drift alert still fires.
+  - interval: 1m
+    input_series:
+      - series: 'autobot_chat_messages_sent_total{event_type="chat_send"}'
+        values: "0+60x20"
+      - series: 'autobot_chat_messages_sent_total{event_type="chat_response_stored"}'
+        values: "0+0x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ChatResponseSessionDrift
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: chat
+              phase: ssot-phase4
+            exp_annotations:
+              summary: "Chat response/send ratio drifted from 1.0"
+              description: >
+                autobot_chat_response_store_ratio=0.
+                Ratio should be 1.0 ± 0.1 when SSOT holds.
+                Values < 0.9 indicate dropped responses; > 1.1 indicate duplicate stores.
