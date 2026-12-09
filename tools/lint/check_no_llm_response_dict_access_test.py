@@ -185,3 +185,18 @@ def parse(payload):
     return payload.get("content")
 """
     assert _scan(src) == []
+
+
+def test_main_reports_a_bad_file_and_passes_a_clean_one(tmp_path: Path, caplog) -> None:
+    """The shared run-loop's verdicts and output line for this checker (#22550)."""
+    head = "from llm_interface_pkg.models import LLMResponse\n\nasync def parse():\n"
+    bad = tmp_path / "bad.py"
+    bad.write_text(
+        head + "    response = await llm_service.chat(prompt)\n    return response.get('content', '')\n", "utf-8"
+    )
+    clean = tmp_path / "clean.py"
+    clean.write_text(head + "    response = await llm_service.chat(prompt)\n    return response.content\n", "utf-8")
+    assert hook.main([str(clean)]) == 0
+    assert caplog.text == ""
+    assert hook.main([str(bad)]) == 1
+    assert f"{bad}:5: response.get('content')" in caplog.text
