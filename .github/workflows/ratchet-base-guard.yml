@@ -138,7 +138,9 @@ jobs:
         # success() check, so without it a failed checkout would leave `rc`
         # unset, compare unequal to '0', and file an issue about a violation
         # that was never measured.
-        if: success() && steps.audit.outputs.rc != '0'
+        # #22910: not on a landing stack (`stack/*`): the stack's red run is the signal there, and an issue per
+        # stack would be filed for a tree that has not merged.
+        if: success() && steps.audit.outputs.rc != '0' && !startsWith(github.ref, 'refs/heads/stack/')
         uses: actions/github-script@v9
         env:
           # Passed through the environment, never interpolated into the script
@@ -199,7 +201,8 @@ jobs:
             }
 
       - name: Close the base-violation issue once the branch is clean again
-        if: success() && steps.audit.outputs.rc == '0'
+        # #22910: a stack run never opened an issue, so its clean tree must not close one a main/schedule run opened.
+        if: success() && steps.audit.outputs.rc == '0' && !startsWith(github.ref, 'refs/heads/stack/')
         uses: actions/github-script@v9
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}

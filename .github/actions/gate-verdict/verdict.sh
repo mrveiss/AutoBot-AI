@@ -12,7 +12,8 @@
 #       so nothing is verified (#21490)
 #   3. the gate does not apply          -> PASS  "not affected"
 #   4. the work finished and passed     -> PASS
-#   5. anything else                    -> FAIL  (failed, cancelled, skipped, timed out)
+#   5. anything else                    -> FAIL  (failed, cancelled, skipped, timed out); the message names the
+#      ROOT failing job(s) only, never one cancelled or skipped because of another (#22910)
 #
 # An unrelated-label event never reaches this script: ci.yml skips the gate job on it (the earlier
 # verdict stands), so there is no "no-op success" path and an un-admitted pull request never exits 0.
@@ -81,5 +82,18 @@ if [ "${GATE_WORK_OK}" = "true" ]; then
   exit 0
 fi
 
-echo "::error title=${GATE_CONTEXT}::upstream failed: ${GATE_WORK_DETAIL:-no result recorded}"
+# Name the ROOT failure (#22910, #23006): a job whose own steps failed (`name=failure`). A job that is `cancelled` or
+# `skipped` is a consequence of another, so it is not named as a cause. Fail closed all the same: when no job reports
+# `failure` (everything cancelled or skipped, or no result recorded) the whole detail is printed instead.
+roots=""
+for token in ${GATE_WORK_DETAIL}; do
+  case "${token}" in
+    *=failure) roots="${roots:+${roots} }${token}" ;;
+  esac
+done
+if [ -n "${roots}" ]; then
+  echo "::error title=${GATE_CONTEXT}::upstream failed: ${roots}"
+else
+  echo "::error title=${GATE_CONTEXT}::upstream failed: no job reported a failure (${GATE_WORK_DETAIL:-no result recorded})"
+fi
 exit 1

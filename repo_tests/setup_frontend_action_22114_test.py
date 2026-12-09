@@ -6,7 +6,7 @@
 
 ``.github/actions/setup-frontend`` is the one home of setup-node on ``.nvmrc``, the npm cache and the dependency install.
 ci.yml's ``frontend-tests`` calls it. This file pins the action's
-install rules (``npm ci``, the opt-in ``npm install`` fallback, a failed install collected and failing the step after the
+install rules (``npm ci`` only, a failed install collected and failing the step after the
 loop) and that the caller passes what it needs. What it does not cover: that the action runs on a runner.
 """
 
@@ -43,15 +43,14 @@ def test_node_is_set_up_by_the_one_setup_action() -> None:
     assert install["env"]["CYPRESS_INSTALL_BINARY"] == "0" and "npm ci" in install["run"]
 
 
-def test_the_setup_action_installs_with_npm_ci_where_a_lock_exists_and_npm_install_only_when_allowed() -> None:
+def test_the_setup_action_always_installs_with_npm_ci_and_has_no_install_fallback() -> None:
+    """The ``allow-install-fallback`` input (``npm install`` where no lock is committed) served only the retired
+    pre-board lane's own-specs job (#22910); no caller uses it, so the input and its branch are gone."""
     action = yaml.safe_load((_ROOT / ".github/actions/setup-frontend/action.yml").read_text(encoding="utf-8"))
-    run = _action_step("Install frontend dependencies")["run"]
-    install = (
-        'if [ "$ALLOW_FALLBACK" = "true" ] && [ ! -f package-lock.json ]; then npm install || exit 1; '
-        "else npm ci || exit 1; fi"
-    )
-    assert install in run, "inside the subshell that is the left side of `||` errexit is off: each install must exit"
-    assert action["inputs"]["allow-install-fallback"]["default"] == "false"
+    install = _action_step("Install frontend dependencies")
+    assert "npm ci || exit 1" in install["run"], "inside the subshell that is the left side of `||` errexit is off"
+    assert "npm install" not in install["run"] and "ALLOW_FALLBACK" not in install["env"]
+    assert "allow-install-fallback" not in action["inputs"]
 
 
 def test_a_failed_install_does_not_stop_the_other_packages_and_fails_the_step_after_the_loop() -> None:

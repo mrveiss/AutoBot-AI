@@ -177,6 +177,22 @@ def _ci_job(name):
     return jobs[name]
 
 
+def test_the_failure_names_the_root_failing_jobs_only():
+    """#22910: a job cancelled or skipped because another failed is a consequence, so it is not named."""
+    detail = "short-check=success python-shard=failure run-x=skipped frontend-guards=cancelled evidence=failure"
+    rc, out = _run(GATE_WORK_OK="false", GATE_WORK_DETAIL=detail)
+    line = next(line for line in out.splitlines() if "upstream failed" in line)
+    assert rc == 1 and line.endswith("upstream failed: python-shard=failure evidence=failure"), line
+    assert "skipped" not in line and "cancelled" not in line and "short-check" not in line
+
+
+@pytest.mark.parametrize("detail", ["run-x=skipped run-y=cancelled", "", "short-check=success"])
+def test_with_no_root_failure_on_record_the_gate_still_fails_and_prints_the_whole_detail(detail):
+    rc, out = _run(GATE_WORK_OK="false", GATE_WORK_DETAIL=detail)
+    line = next(line for line in out.splitlines() if "upstream failed" in line)
+    assert rc == 1 and "no job reported a failure" in line and (detail or "no result recorded") in line
+
+
 def _step_with(job, action):
     return next(s for s in job["steps"] if str(s.get("uses", "")).endswith(action))["with"]
 

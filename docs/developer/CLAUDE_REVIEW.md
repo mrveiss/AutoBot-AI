@@ -328,7 +328,7 @@ The trainmaster (PR-coordinator session) alone builds and lands trains: merge co
 
 ### Pre-board fast lane (retired, #22910)
 
-The dispatch-only pre-board lane is gone: its guards (every pytest guard root, own tests, own specs, license headers, generated types, reach-floor audit) run in the landing stack run (`ci.yml`: `python-shard`, `frontend-tests`/`run-frontend-test`/`run-slm-frontend`, `verify-precommit-config`, `verify-generated-types`). Boarding needs no lane result.
+The dispatch-only pre-board lane is gone: its guards (every pytest guard root, own tests, own specs, license headers, generated types, reach-floor audit) run in the landing stack run (`ci.yml`: `python-shard`, `frontend-tests`/`run-frontend-test`/`run-slm-frontend`, `verify-precommit-config`, `verify-generated-types`). Boarding needs no lane result. The lane's own verdict invariants moved into the stack's `python-suite` gate: the executed floor (90% of the guard-root tests recorded in `.test_durations`, judged over the union of the shards), a test from every recorded file, and a skip allowlist (`pipeline-scripts/suite_skip_allowlist.py`; an unlisted skip is red), all in `pipeline-scripts/suite_evidence.py`; the frontend spec census is `repo_tests/frontend_spec_rules_test.py`.
 
 ## CI Diagnosis
 

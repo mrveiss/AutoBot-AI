@@ -25,7 +25,7 @@ SUPERSEDED_ON_MAIN_PUSH = [
 ]
 
 # Per-commit on purpose (#19283), or they publish something consumed later / queue by design.
-NEVER_CANCEL_ON_MAIN_PUSH = ["ci", "ratchet-base-guard"]
+NEVER_CANCEL_ON_MAIN_PUSH = ["ci", "ratchet-base-guard", "train-content-gate"]
 
 
 def _concurrency(name: str) -> dict:
@@ -168,3 +168,14 @@ def test_per_commit_workflows_do_not_cancel_on_a_main_push(name):
     cancel = _concurrency(name)["cancel-in-progress"]
     assert cancel in (False, "${{ inputs.pr_number != '' }}"), f"{name}.yml must key per commit on main (#19283)"
     assert not _push_run_cancels(name)
+
+
+def test_each_main_push_gets_its_own_train_content_group_keyed_on_its_commit():
+    """#22910: `train-landed` checks that THIS train reached main; a later train's push must not cancel it."""
+    first = {**_context("push"), "github.sha": "a" * 40}
+    second = {**_context("push"), "github.sha": "b" * 40}
+    assert _group("train-content-gate", first) != _group("train-content-gate", second)
+    assert _group("train-content-gate", first) == _group("train-content-gate", {**first, "github.run_id": "2"})
+    assert not _push_run_cancels("train-content-gate")
+    pr = {**_context("workflow_dispatch", pr_number="7"), "github.sha": "c" * 40}
+    assert _eval(_concurrency("train-content-gate")["cancel-in-progress"], pr) is True

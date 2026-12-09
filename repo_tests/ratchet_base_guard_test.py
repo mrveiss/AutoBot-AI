@@ -254,6 +254,19 @@ def test_a_violation_is_filed_as_an_issue():
     assert not unexpected, f"an issue-filing step is gated on neither the audit's exit code nor failure(): {unexpected}"
 
 
+def test_a_landing_stack_files_and_closes_no_issue_and_still_ends_red():
+    """#22910: on `stack/*` the red run is the signal. Filing and closing are skipped there, failing is not."""
+    doc = load_workflow()
+    on_stack = "!startsWith(github.ref, 'refs/heads/stack/')"
+    filing = violation_filing_steps(doc)
+    closing = [s for s in steps(doc) if str(s.get("name", "")).startswith("Close the base-violation issue")]
+    assert filing and closing
+    for step in (*filing, *closing):
+        assert on_stack in str(step.get("if", "")), f"{step.get('name')}: runs on a landing stack"
+    for step in failing_steps(doc):
+        assert on_stack not in str(step.get("if", "")), f"{step.get('name')}: a stack run must still end red"
+
+
 def test_the_filing_step_is_granted_the_permission_it_needs():
     """A step that cannot write an issue fails at the moment it is needed."""
     doc = load_workflow()

@@ -1060,6 +1060,7 @@ jobs:
           -o faulthandler_timeout="$PYTEST_FAULTHANDLER_TIMEOUT_S" \
           --durations=25 \
           --durations-min=10.0 \
+          -o junit_family=xunit1 --junitxml="$RUNNER_TEMP/python-suite-evidence/junit.xml" \
           -q -rs
 
     - name: Run unit tests — slm-backend
@@ -1131,6 +1132,44 @@ jobs:
           exit 1
         fi
 
+    # #22910: the guard tests that read git history skip themselves in the shards' two-commit checkout (the
+    # allowlist names them `covered-by-dedicated-step`, pipeline-scripts/suite_skip_allowlist.py). The pre-board
+    # lane ran them with full history; this step does, and a skip here fails like the ChromaDB step's.
+    - name: Run the git-history guards with full history
+      if: matrix.shard == 1
+      run: |
+        if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+          git fetch --no-tags --unshallow origin '+refs/heads/main:refs/remotes/origin/main'
+        else
+          git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
+        fi
+        out=$(python -m pytest scripts/lint_conventions_test.py repo_tests/one_serving_predicate_18820_test.py \
+          repo_tests/python_filter_covers_its_guards_test.py -q -rs) || { echo "$out"; exit 1; }
+        echo "$out"
+        if grep -q SKIPPED <<< "$out"; then
+          echo "::error::a git-history guard was skipped"
+          exit 1
+        fi
+
+    # #22910: what the pre-board lane proved beyond "pytest exited 0": the executed floor, a test from every
+    # recorded file, and no skip off the reviewed allowlist. Each shard records its junit and floor; the
+    # `python-suite` job below judges the union, because a shard holds only its slice of the roots.
+    - name: Record this shard's evidence
+      run: |
+        python3 pipeline-scripts/suite_evidence.py meta --shard "$SHARD" --splits "$SPLITS" \
+          --out "$RUNNER_TEMP/python-suite-evidence/shard-meta.json"
+      env:
+        SHARD: ${{ matrix.shard }}
+        SPLITS: ${{ strategy.job-total }}
+
+    - name: Upload this shard's evidence
+      uses: actions/upload-artifact@v7.0.2
+      with:
+        name: python-suite-evidence-${{ matrix.shard }}
+        path: ${{ runner.temp }}/python-suite-evidence
+        retention-days: 1
+        if-no-files-found: error
+
     # RETIRED (#15051). This step named `infrastructure/shared/tests/integration`,
     # a path #734 moved to `autobot-infrastructure/shared/tests/integration`
     # without updating this reference — so the `if [ -d "$TEST_DIR" ]` guard
@@ -1187,7 +1226,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: ".github/actions\nscripts/lib\nscripts/ci"
+          sparse-checkout: ".github/actions\nscripts/lib\nscripts/ci\npipeline-scripts\n.python-version"
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream
@@ -1195,16 +1234,37 @@ jobs:
           results: >-
             ${{ needs.changes.result }} ${{ needs.short-check.result }} ${{ needs.provision-packages.result }}
             ${{ needs.python-shard.result }} ${{ needs.run-python-frontend-guards.result }}
+      # #22910: the executed floor, a test from every recorded file and the skip allowlist, judged over the UNION of
+      # the shards (each runs only its slice). `continue-on-error` keeps the gate publishing a verdict; the verdict
+      # below reads this step's outcome, so a red here is a red gate.
+      - name: Download the shards' evidence
+        if: ${{ needs.python-shard.result == 'success' }}
+        uses: actions/download-artifact@v8
+        with:
+          pattern: python-suite-evidence-*
+          path: ${{ runner.temp }}/python-suite-evidence
+      - uses: actions/setup-python@v7
+        if: ${{ needs.python-shard.result == 'success' }}
+        with:
+          python-version-file: '.python-version'
+      - name: Judge the shards' evidence (floor, every recorded file, skip allowlist)
+        id: evidence
+        if: ${{ needs.python-shard.result == 'success' }}
+        continue-on-error: true
+        run: |
+          python3 pipeline-scripts/suite_evidence.py check --shards "$RUNNER_TEMP/python-suite-evidence" \
+            --markdown "$GITHUB_STEP_SUMMARY"
       - uses: ./.github/actions/gate-verdict
         with:
           context: python-suite
           changes-result: ${{ needs.changes.result }}
           applies: ${{ needs.changes.outputs.run_python_suite }}
           # #22584: shards and frontend guards are exclusive (their `if`s): either one's success is the verdict.
-          work-ok: ${{ needs.python-shard.result == 'success' || needs.run-python-frontend-guards.result == 'success' }}
+          # #22910: a shard success counts only with its evidence judged green.
+          work-ok: ${{ (needs.python-shard.result == 'success' && steps.evidence.outcome == 'success') || needs.run-python-frontend-guards.result == 'success' }}
           work-detail: >-
             short-check=${{ needs.short-check.result }} python-shard=${{ needs.python-shard.result }}
-            frontend-guards=${{ needs.run-python-frontend-guards.result }}
+            frontend-guards=${{ needs.run-python-frontend-guards.result }} evidence=${{ steps.evidence.outcome }}
             ${{ needs.python-shard.result == 'success' && 'All 8 python-suite shards passed.' || '' }}
           event: ${{ needs.changes.outputs.is_pr == 'true' && 'pull_request' || github.event_name }}
           draft: ${{ needs.changes.outputs.draft == 'true' }}
