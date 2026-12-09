@@ -9,12 +9,25 @@
 /**
  * The text of a response `detail` a user may read: a string as is, or the `error.message` of the standard
  * error envelope (`{ error: { message, code, category, trace_id } }`, what `@with_error_handling` raises).
- * Any other object is null, never its JSON, so callers fall back to their own i18n text (#22965).
+ * A FastAPI validation list yields its `msg` values. Any other object is null, never its JSON, so callers fall back to their own i18n text (#22965).
  */
 export function detailText(raw: unknown): string | null {
   if (typeof raw === 'string') return raw
+  if (Array.isArray(raw)) return validationText(raw)
   const message = ((raw as { error?: { message?: unknown } } | null)?.error)?.message
   return typeof message === 'string' && message ? message : null
+}
+
+/** FastAPI 422 `detail` list: each `msg`, prefixed by the last `loc` element, joined with '; '; null with no `msg`. */
+function validationText(items: unknown[]): string | null {
+  const parts: string[] = []
+  for (const item of items) {
+    const { msg, loc } = (item ?? {}) as { msg?: unknown; loc?: unknown }
+    if (typeof msg !== 'string' || !msg) continue
+    const field = Array.isArray(loc) ? loc[loc.length - 1] : undefined
+    parts.push(typeof field === 'string' || typeof field === 'number' ? `${field}: ${msg}` : msg)
+  }
+  return parts.length ? parts.join('; ') : null
 }
 
 export class HttpError extends Error {

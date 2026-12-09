@@ -26,9 +26,20 @@ describe('HttpError', () => {
   })
 
   it('reads any other object detail as null, never as JSON (#22965)', () => {
-    expect(new HttpError(422, 'x', { detail: [{ loc: ['body'], msg: 'bad' }] }).detail).toBeNull()
+    expect(new HttpError(422, 'x', { detail: [{ loc: ['body'] }] }).detail).toBeNull()
+    expect(new HttpError(422, 'x', { detail: [{ code: 1 }, null] }).detail).toBeNull()
     expect(new HttpError(500, 'x', { detail: { code: 'WIP' } }).detail).toBeNull()
     expect(new HttpError(500, 'x', { detail: { error: { code: 'X' } } }).detail).toBeNull()
+  })
+
+  it('joins FastAPI validation messages, prefixing the last loc element (#22965)', () => {
+    const detail = [
+      { loc: ['body', 'name'], msg: 'field required', type: 'missing' },
+      { loc: ['body', 'items', 0], msg: 'bad value', type: 'x' },
+      { msg: 'no loc' },
+    ]
+    expect(new HttpError(422, 'x', { detail }).detail).toBe('name: field required; 0: bad value; no loc')
+    expect(detailText([{ msg: 'bad' }])).toBe('bad')
   })
 
   it('withDetail with an unreadable object keeps the status message and the details', () => {
@@ -91,7 +102,7 @@ describe('extractErrorInfo / httpErrorFrom', () => {
   it('takes error, then message, then detail from a JSON body', async () => {
     expect((await extractErrorInfo(res(400, '{"error":"e","detail":"d"}'))).message).toBe('e')
     expect((await extractErrorInfo(res(400, '{"message":"m"}'))).message).toBe('m')
-    expect((await extractErrorInfo(res(422, '{"detail":[{"msg":"bad"}]}')))).message).toBe('Unknown error')
+    expect((await extractErrorInfo(res(422, '{"detail":[{"msg":"bad"}]}'))).message).toBe('bad')
     expect((await extractErrorInfo(res(500, '{"detail":{"error":{"message":"env","code":"C"}}}'))).message).toBe('env')
   })
 
@@ -102,7 +113,7 @@ describe('extractErrorInfo / httpErrorFrom', () => {
   })
 
   it('never renders an unrecognized object as JSON: it reads as the status text, or a generic message', async () => {
-    for (const body of ['{"other":1}', '{"error":{"code":"E"}}', '{"detail":[{"msg":"bad"}]}']) {
+    for (const body of ['{"other":1}', '{"error":{"code":"E"}}', '{"detail":[{"loc":["body"]}]}']) {
       const withText = await extractErrorInfo(res(400, body, 'application/json', 'Bad Request'))
       expect(withText.message).toBe('Bad Request')
       expect(withText.message).not.toContain('{')
