@@ -94,39 +94,64 @@ jobs:
           # asking the question it exists to ask rather than passing by
           # default on the one event where merging actually happens.
           MERGE_GROUP_REF: ${{ github.event.merge_group.head_ref }}
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          MERGE_GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
         shell: bash
         run: |
           set -euo pipefail
           source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
 
-          if [ -z "${PR_NUMBER:-}" ] && [ -n "${MERGE_GROUP_REF:-}" ]; then
-            PR_NUMBER=$(printf '%s' "$MERGE_GROUP_REF" |
+          # A batched merge group (batch size > 1) names only its LAST entrant in the ref, so the
+          # other entrants would pass unchecked on the one event where merging happens (#14054).
+          # Every entrant is a `Merge pull request #N` commit between the group's base and head
+          # (merge method MERGE), so the list is the ref's number plus those.
+          prs=()
+          [ -z "${PR_NUMBER:-}" ] || prs+=("$PR_NUMBER")
+          if [ -n "${MERGE_GROUP_REF:-}" ]; then
+            ref_pr=$(printf '%s' "$MERGE_GROUP_REF" |
               sed -n 's|.*/pr-\([0-9][0-9]*\)-[0-9a-f]*$|\1|p')
-            echo "merge_group entrant resolved to PR #${PR_NUMBER:-<none>}"
+            [ -z "$ref_pr" ] || prs+=("$ref_pr")
+            # The merge group must use the MERGE method: PR numbers are read from "Merge pull request #N" subjects.
+            cmp_err=$(mktemp)
+            if ! group_out=$(retry_gh api --paginate \
+              "repos/${REPO}/compare/${MERGE_GROUP_BASE}...${MERGE_GROUP_HEAD}" \
+              --jq '.commits[].commit.message | split("\n")[0] | capture("^Merge pull request #(?<n>[0-9]+) ").n' \
+              2>"$cmp_err"); then
+              echo "::error::compare call for the merge group failed: $(head -c 300 "$cmp_err" | tr '\n' ' ')"
+              echo "::error::refusing to pass batched entrants unchecked (#14054)."
+              exit 1
+            fi
+            rm -f "$cmp_err"
+            mapfile -t group_prs <<< "$group_out"
+            prs+=("${group_prs[@]:-}")
+            echo "merge_group entrants: ${prs[*]:-<none>}"
           fi
-          if [ -z "${PR_NUMBER:-}" ]; then
+          mapfile -t prs < <(printf '%s\n' "${prs[@]:-}" | sed '/^$/d' | sort -un)
+          if [ "${#prs[@]}" -eq 0 ]; then
             echo "::error::could not resolve a PR number from event"
             echo "::error::ref='${MERGE_GROUP_REF:-}' -- refusing to report"
             echo "::error::this gate green without having run it (#14054)."
             exit 1
           fi
 
-          # Candidate open issues labeled blocks-merge that mention this PR
-          # number somewhere. A missing label / no matches yields an empty list
-          # (fail-safe: the gate stays green).
-          mapfile -t candidates < <(retry_gh issue list --repo "$REPO" --state open \
-            --label "blocks-merge" --search "$PR_NUMBER in:body" \
-            --json number --jq '.[].number' 2>/dev/null || true)
-
           blocking=()
-          for n in "${candidates[@]:-}"; do
-            [ -z "$n" ] && continue
-            body=$(retry_gh issue view "$n" --repo "$REPO" --json body --jq '.body' 2>/dev/null || echo "")
-            # Require an EXACT reference (#NNNN / pull/NNNN), word-bounded so
-            # #1234 does not match #12340.
-            if grep -qE "(#${PR_NUMBER}([^0-9]|$)|/pull/${PR_NUMBER}([^0-9]|$))" <<<"$body"; then
-              blocking+=("$n")
-            fi
+          for PR_NUMBER in "${prs[@]}"; do
+            # Candidate open issues labeled blocks-merge that mention this PR
+            # number somewhere. A missing label / no matches yields an empty list
+            # (fail-safe: the gate stays green).
+            mapfile -t candidates < <(retry_gh issue list --repo "$REPO" --state open \
+              --label "blocks-merge" --search "$PR_NUMBER in:body" \
+              --json number --jq '.[].number' 2>/dev/null || true)
+
+            for n in "${candidates[@]:-}"; do
+              [ -z "$n" ] && continue
+              body=$(retry_gh issue view "$n" --repo "$REPO" --json body --jq '.body' 2>/dev/null || echo "")
+              # Require an EXACT reference (#NNNN / pull/NNNN), word-bounded so
+              # #1234 does not match #12340.
+              if grep -qE "(#${PR_NUMBER}([^0-9]|$)|/pull/${PR_NUMBER}([^0-9]|$))" <<<"$body"; then
+                blocking+=("$n")
+              fi
+            done
           done
 
           if [ "${#blocking[@]}" -gt 0 ]; then
@@ -134,4 +159,4 @@ jobs:
             echo "Resolve/close the issue(s) or remove the blocks-merge label, then re-run this check."
             exit 1
           fi
-          echo "No open blocks-merge issues reference PR #${PR_NUMBER}. OK to merge."
+          echo "No open blocks-merge issues reference PR(s) ${prs[*]}. OK to merge."
