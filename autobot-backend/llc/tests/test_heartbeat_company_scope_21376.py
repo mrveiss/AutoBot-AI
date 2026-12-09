@@ -18,6 +18,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 
 from api import heartbeat, heartbeat_controls
 from api.heartbeat_scope import AgentScope, may_see_user
@@ -25,7 +26,7 @@ from llc.models.enums import MembershipRole
 from llc.models.membership import LLCCompanyMembership
 from llc.tests import test_llc_org_chart as _org_chart
 from models.agent_org import AgentOrgNode
-from models.heartbeat import HeartbeatStatus
+from models.heartbeat import AgentRuntimeState, AgentWakeupRequest, HeartbeatRun, HeartbeatRunEvent, HeartbeatStatus
 from services.audit import audit as audit_store
 from user_management.models.organization import Organization
 
@@ -120,7 +121,13 @@ def harness(session_factory, monkeypatch):  # noqa: ANN001
     monkeypatch.setattr(heartbeat, "_get_or_create_state", get_state)
     monkeypatch.setattr(heartbeat, "_find_state", find_state)
     monkeypatch.setattr(heartbeat, "_paused_by_name", names)
-    scheduler = MagicMock(disable_agent=AsyncMock(), enable_agent=AsyncMock())
+    scheduler = MagicMock(
+        disable_agent=AsyncMock(),
+        enable_agent=AsyncMock(),
+        wakeup=AsyncMock(),
+        _should_skip_heartbeat=AsyncMock(return_value=False),
+        _run_once=MagicMock(),
+    )
     app = FastAPI()
     app.include_router(heartbeat.router, prefix="/api/heartbeat")
     app.dependency_overrides[heartbeat.get_current_user] = lambda: caller["user"]
@@ -149,6 +156,63 @@ _WRITES = [
     pytest.param("error", {"error_detail": "d"}, id="error"),
     pytest.param("recover", {}, id="recover"),
 ]
+
+
+# The seven routes #22091 found untested: (method, path suffix, JSON body). A drop of the scope dependency from any
+# one of them must fail here.
+_RUN_ID = uuid.uuid4()
+# The tables a handler reads or writes; the scope dependency's own lookups (agent_org_node, membership) are not these.
+_STATE_TABLES = tuple(m.__tablename__ for m in (AgentRuntimeState, HeartbeatRun, HeartbeatRunEvent, AgentWakeupRequest))
+
+
+@pytest.fixture
+def state_sql(engine):  # noqa: ANN001
+    """Every SQL statement the engine runs while the test body executes; the listener is removed afterwards."""
+    statements: list[str] = []
+
+    def _record(_conn, _cursor, statement, *_args):  # noqa: ANN001
+        statements.append(statement)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", _record)
+    yield statements
+    event.remove(engine.sync_engine, "before_cursor_execute", _record)
+
+
+def _touches_state_tables(statements: list[str]) -> list[str]:
+    return [s for s in statements if any(table in s for table in _STATE_TABLES)]
+
+
+_OTHER_ROUTES = [
+    pytest.param("put", "config", {"heartbeat_enabled": True}, id="put-config"),
+    pytest.param("patch", "session", {"session_params": {"k": "v"}}, id="patch-session"),
+    pytest.param("get", "runs", None, id="get-runs"),
+    pytest.param("get", f"runs/{_RUN_ID}", None, id="get-run"),
+    pytest.param("get", "wakeup", None, id="get-wakeup"),
+    pytest.param("post", "wakeup", {"priority": 0, "reason": "r"}, id="post-wakeup"),
+    pytest.param("post", "trigger", None, id="post-trigger"),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("method", "suffix", "payload"), _OTHER_ROUTES)
+async def test_cross_company_route_is_404_with_no_state_or_scheduler_touch(
+    harness, session_factory, state_sql, method, suffix, payload  # noqa: ANN001
+):
+    admin_a, _member = await _seed(session_factory)
+    _as(harness, admin_a)  # an admin of company A is still a stranger to company B's agent
+    kwargs = {} if payload is None else {"json": payload}
+    response = getattr(harness.client, method)(f"/api/heartbeat/agent-b/{suffix}", **kwargs)
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Agent not found"
+    assert state_sql, "the scope dependency's own membership queries must have been recorded"
+    assert _touches_state_tables(state_sql) == []  # structural: no runtime-state, run or wakeup SQL ran
+    harness.get_state.assert_not_awaited()
+    harness.find_state.assert_not_awaited()
+    assert harness.audits == []
+    assert harness.states == {}
+    for call in ("disable_agent", "enable_agent", "wakeup", "_should_skip_heartbeat"):
+        getattr(harness.scheduler, call).assert_not_awaited()
+    harness.scheduler._run_once.assert_not_called()
 
 
 @pytest.mark.asyncio
