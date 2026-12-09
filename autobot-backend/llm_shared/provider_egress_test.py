@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import importlib
 import socket
 from typing import AsyncIterator, List
 
@@ -191,3 +192,59 @@ async def test_anthropic_env_base_url_is_the_gated_and_used_destination(switch_o
     assert provider_base_url(provider) == "https://api.example.test"
     with pytest.raises(EgressBlockedError):
         await assert_provider_egress_allowed("anthropic", provider.settings, provider_base_url(provider))
+
+
+def _recording_client(urls: list):
+    """A client factory in the SDK's own httpx flavour over a mock transport: records URLs, no network."""
+
+    def build(default_client_cls):
+        base = next(c for c in default_client_cls.__mro__ if c.__name__ == "AsyncClient")
+        http = importlib.import_module(base.__module__.split(".")[0])
+
+        def handler(request):
+            urls.append(request.url)
+            return http.Response(200, json=_anthropic_message_json())
+
+        return default_client_cls(transport=http.MockTransport(handler))
+
+    return build
+
+
+def _anthropic_message_json() -> dict:
+    return {
+        "id": "msg_1",
+        "type": "message",
+        "role": "assistant",
+        "model": "m",
+        "content": [{"type": "text", "text": "ok"}],
+        "stop_reason": "end_turn",
+        "usage": {"input_tokens": 1, "output_tokens": 1},
+    }
+
+
+@pytest.mark.asyncio
+async def test_anthropic_run_with_loopback_base_url_goes_to_that_host_only(switch_on, monkeypatch):
+    """Run level: the request leaves for the gated loopback host, never the SDK's public default."""
+    from .providers.anthropic import AnthropicProvider
+
+    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
+    _dns(monkeypatch, "127.0.0.1")
+    urls: list = []
+    provider = AnthropicProvider(settings={"api_key": "k", "base_url": "http://127.0.0.1:9"})
+    monkeypatch.setattr(provider, "_headroom_http_client", _recording_client(urls))
+    response = await provider.chat_completion(_req())
+    assert response.error is None, response.error
+    assert urls and {u.host for u in urls} == {"127.0.0.1"}
+
+
+@pytest.mark.asyncio
+async def test_anthropic_run_without_a_private_base_url_is_refused_before_any_request(switch_on, monkeypatch):
+    from .providers.anthropic import AnthropicProvider
+
+    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
+    urls: list = []
+    provider = AnthropicProvider(settings={"api_key": "k"})
+    monkeypatch.setattr(provider, "_headroom_http_client", _recording_client(urls))
+    response = await provider.chat_completion(_req())
+    assert "AUTOBOT_DISABLE_EXTERNAL_APIS" in (response.error or "")
+    assert urls == []
