@@ -8,6 +8,7 @@ average would wait whenever the host is busy. Waits are bounded polls on the slo
 
 from __future__ import annotations
 
+import fcntl
 import os
 import select
 import subprocess
@@ -82,29 +83,34 @@ def test_the_python_side_defaults_to_two_too(tmp_path: Path) -> None:
     assert out.stdout.strip() == "2", out.stderr
 
 
-def test_high_load_waits_and_reports_then_proceeds_when_it_falls(tmp_path: Path) -> None:
-    load = fake_load(tmp_path / "loadavg", "20.50")
+def test_load_rising_while_queued_waits_and_reports_then_proceeds_when_it_falls(tmp_path: Path) -> None:
+    """A load already high at the start skips at once (#21329); one that rises mid-wait keeps the push queued."""
+    load = fake_load(tmp_path / "loadavg")
+    held = [os.open(tmp_path / f"slot-{i}", os.O_CREAT | os.O_WRONLY, 0o600) for i in (1, 2)]
+    for fd in held:
+        fcntl.flock(fd, fcntl.LOCK_EX)
     waiter = _wait(_env(tmp_path, load, AUTOBOT_MACHINE_SLOT_REPORT="1"))
     try:
-        time.sleep(0.5)
+        assert _first_line(waiter).startswith("queued")
+        fake_load(load, "20.50")
+        time.sleep(2.5)
         assert waiter.poll() is None, "it ran while the load was at or above the ceiling"
-        assert not list(tmp_path.glob("slot-*")), "it took a slot while the load was high"
     finally:
         fake_load(load, "3.00")
+        for fd in held:
+            os.close(fd)
     out, _ = waiter.communicate(timeout=_LIMIT)
     assert "load 20.50 is at or above 14" in out and "AUTOBOT_MACHINE_SLOT_MAX_LOAD" in out
-    assert "queued" in out and "GOT" in out
+    assert "GOT" in out
 
 
-def test_the_ceiling_is_configurable_and_equal_load_waits(tmp_path: Path) -> None:
+def test_a_load_equal_to_the_ceiling_is_saturated_not_free(tmp_path: Path) -> None:
+    """At or above the ceiling counts as saturated: the stages are skipped at once and no slot is taken (#21329)."""
     load = fake_load(tmp_path / "loadavg", "5.00")
-    waiter = _wait(_env(tmp_path, load, AUTOBOT_MACHINE_SLOT_MAX_LOAD="5"))
-    try:
-        time.sleep(0.5)
-        assert waiter.poll() is None, "a load equal to the ceiling must wait"
-    finally:
-        waiter.kill()
-        waiter.communicate()
+    waiter = _wait(_env(tmp_path, load, AUTOBOT_MACHINE_SLOT_MAX_LOAD="5"), "machine_slot_skipped && echo SKIPPED")
+    out, _ = waiter.communicate(timeout=_LIMIT)
+    assert "SKIPPED" in out and "machine saturated (load 5.00 >= 5 / waited 0s)" in out, out
+    assert not list(tmp_path.glob("slot-*")), "it took a slot while the load was at the ceiling"
 
 
 def test_low_load_does_not_wait(tmp_path: Path) -> None:

@@ -3,8 +3,9 @@
 """Test Connection Info Widget in isolation"""
 
 import sys
-from PySide6.QtWidgets import QApplication
+
 from gui.widgets.connection_info import ConnectionInfoWidget
+from PySide6.QtWidgets import QApplication
 
 
 def main():

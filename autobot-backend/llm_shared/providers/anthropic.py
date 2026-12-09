@@ -42,6 +42,7 @@ Moved from llm_providers/ as part of Phase 2 consolidation (MVA-178 / GH#7637).
 
 from __future__ import annotations
 
+import os
 import re
 import time
 from typing import Any, AsyncIterator, Dict, List, Optional
@@ -276,6 +277,14 @@ class AnthropicProvider(BaseProvider):
         )
         return self._api_key
 
+    def _resolve_base_url(self) -> str | None:
+        """The endpoint the SDK client calls: the ``base_url`` setting, else ``ANTHROPIC_BASE_URL``, else None.
+
+        ``None`` means the SDK's own (public) endpoint. The same value is handed to the client and read by
+        the AUTOBOT_DISABLE_EXTERNAL_APIS gate, so the gate judges the destination the client really uses (#19822).
+        """
+        return self._get_setting("base_url") or os.environ.get("ANTHROPIC_BASE_URL") or None
+
     def _ensure_client(self):
         """Lazily initialize the async Anthropic client."""
         if self._client is not None:
@@ -295,6 +304,9 @@ class AnthropicProvider(BaseProvider):
         except ImportError as exc:
             raise ImportError("anthropic package not installed. Run: pip install anthropic") from exc
         kwargs: Dict[str, Any] = dict(credential)
+        base_url = self._resolve_base_url()
+        if base_url:
+            kwargs["base_url"] = base_url
         http_client = self._headroom_http_client(getattr(anthropic, "DefaultAsyncHttpxClient", None))
         if http_client is not None:
             kwargs["http_client"] = http_client  # #15026: harvest rate-limit headers

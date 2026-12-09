@@ -16,6 +16,13 @@
 #   3. `base-sha` equals the head, is not an ancestor of the head, or is not on the base branch -> fail
 # The body goes to a file (`body-file`), never to an output or an expression (script injection).
 #
+# A STACK run (#22843): `pr-number` empty, event `workflow_dispatch`, ref `refs/heads/stack/*`. `head-sha` must be
+# the run's commit and `base-sha` an ancestor of it and on the default branch; the output is `is-pr` false,
+# `is-stack` true, `head-sha`, `base-sha`, and every other fact empty. A `workflow_dispatch` with an empty
+# `pr-number` but a non-empty `head-sha` or `base-sha` on any other ref FAILS (fail closed: pins without a pull
+# request are only valid on a stack/* ref). A push, schedule, merge_group, or a manual dispatch with no pins at all
+# (a satellite's own run) keeps the empty-outputs behaviour above.
+#
 # Usage (the job needs `actions: write` and a checkout that holds .github/actions):
 #   - uses: ./.github/actions/pr-context
 #     id: pr
@@ -46,6 +53,9 @@ outputs:
   is-pr:
     description: "'true' for a validated pull-request run, 'false' otherwise."
     value: ${{ steps.ctx.outputs.is-pr }}
+  is-stack:
+    description: "'true' for a validated stack run (#22843): a coordinator dispatch on a stack/* ref with no pull request; 'false' otherwise."
+    value: ${{ steps.ctx.outputs.is-stack }}
   number:
     description: Pull request number.
     value: ${{ steps.ctx.outputs.number }}
@@ -80,7 +90,9 @@ outputs:
     description: JSON array of the label names.
     value: ${{ steps.ctx.outputs.labels }}
   admitted:
-    description: "'true' when the pull request carries land-next (admitted to a CI slot), read live."
+    description: >-
+      'true' when the pull request carries land-next (admitted to a CI slot) or is a main->release
+      promotion (takes no slot, #21519), read live.
     value: ${{ steps.ctx.outputs.admitted }}
   commits:
     description: Number of commits in the pull request (what GitHub counts against the base branch).
@@ -111,4 +123,5 @@ runs:
         RUN_ID: ${{ github.run_id }}
         RUN_SHA: ${{ github.sha }}
         RUN_REF: ${{ github.ref }}
+        EVENT_NAME: ${{ github.event_name }}   # #22843: a workflow_dispatch with no pr-number is a stack run or a refusal
       run: bash "$GITHUB_ACTION_PATH/pr_context.sh"

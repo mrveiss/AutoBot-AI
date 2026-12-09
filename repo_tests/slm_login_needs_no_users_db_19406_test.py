@@ -46,6 +46,7 @@ REACH = declare(
     discover=_source_paths,
     what="non-test SLM python source",
     roots=(SLM.name,),
+    # Exact pin (#22887): #22848's 15-shim deletion (PR #22849) landed with growth=15; the base is now 342.
 )
 
 
