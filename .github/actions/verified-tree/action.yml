@@ -16,6 +16,10 @@ outputs:
     description: Id of the green ci.yml stack run that verified this tree; empty when none did (fail closed).
     value: ${{ steps.find.outputs.source-run }}
 
+  match:
+    description: "tip (the run tested exactly this tree) or intermediate (a mid-landing commit it never tested alone)."
+    value: ${{ steps.find.outputs.match }}
+
 runs:
   using: composite
   steps:

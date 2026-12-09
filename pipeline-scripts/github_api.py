@@ -291,6 +291,20 @@ class GitHubApi:
         remaining = core.get("remaining")
         return int(remaining) if isinstance(remaining, int) else -1
 
+    def commit_statuses(self, sha: str) -> List[Dict[str, Any]]:
+        """Every commit status on one SHA, newest first. Raises on an API error rather than returning ``[]``."""
+        status, body = self.request("GET", f"/repos/{self.repository}/commits/{sha}/statuses?per_page=100")
+        if status != 200 or not isinstance(body, list):
+            raise WatchdogApiError(f"cannot read the statuses of {sha[:12]} (HTTP {status}): {body}")
+        return body
+
+    def commit_date(self, sha: str) -> str:
+        """The committer date (ISO 8601, UTC) of one commit."""
+        status, body = self.request("GET", f"/repos/{self.repository}/commits/{sha}")
+        if status != 200 or not isinstance(body, dict):
+            raise WatchdogApiError(f"cannot read commit {sha[:12]} (HTTP {status}): {body}")
+        return str(((body.get("commit") or {}).get("committer") or {}).get("date") or "")
+
     def set_status(self, sha: str, state: str, context: str, description: str, target_url: str) -> int:
         payload: Dict[str, Any] = {
             "state": state,

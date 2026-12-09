@@ -36,7 +36,7 @@ def _commit(repo, name):
 
 
 def _landing(tmp_path):
-    """main M0; a stack branch with two commits S1, S2 on top; main then lands copies M1 (tree of S1), M2 (tree of S2)."""
+    """main M0; a stack branch with commits S1, S2 on top; main then lands copies M1 (tree of S1), M2 (tree of S2)."""
     repo = tmp_path / "repo"
     repo.mkdir()
     _git(repo, "init", "-q", "-b", "main")
@@ -84,7 +84,8 @@ def _run(tmp_path, repo, sha, runs, event="push", ref="refs/heads/main", fail=Fa
     }
     proc = subprocess.run(["bash", str(SCRIPT)], cwd=repo, env=env, capture_output=True, text=True, check=False)
     assert proc.returncode == 0, "the lookup must never fail the job"
-    return out.read_text(encoding="utf-8").strip()
+    kv = dict(line.split("=", 1) for line in out.read_text(encoding="utf-8").split())
+    return kv["source-run"], kv["match"]
 
 
 def _stack_run(sha, conclusion="success", run_id=111):
@@ -93,46 +94,46 @@ def _stack_run(sha, conclusion="success", run_id=111):
 
 def test_tree_equal_to_the_stack_tip_carries_the_source_run(tmp_path):
     repo, c = _landing(tmp_path)
-    assert _run(tmp_path, repo, c["m2"], [_stack_run(c["s2"])]) == "source-run=111"
+    assert _run(tmp_path, repo, c["m2"], [_stack_run(c["s2"])]) == ("111", "tip")
 
 
-def test_an_intermediate_commit_of_the_landing_is_covered_by_the_tip(tmp_path):
+def test_an_intermediate_commit_of_the_landing_carries_but_is_marked_intermediate(tmp_path):
     repo, c = _landing(tmp_path)
-    assert _run(tmp_path, repo, c["m1"], [_stack_run(c["s2"])]) == "source-run=111"
+    assert _run(tmp_path, repo, c["m1"], [_stack_run(c["s2"])]) == ("111", "intermediate")
 
 
 def test_no_matching_tree_runs_everything(tmp_path):
     repo, c = _landing(tmp_path)
     other = _commit(repo, "unrelated")
-    assert _run(tmp_path, repo, other, [_stack_run(c["s2"])]) == "source-run="
+    assert _run(tmp_path, repo, other, [_stack_run(c["s2"])]) == ("", "")
 
 
 def test_a_failed_or_cancelled_source_run_runs_everything(tmp_path):
     repo, c = _landing(tmp_path)
     for conclusion in ("failure", "cancelled"):
-        assert _run(tmp_path, repo, c["m2"], [_stack_run(c["s2"], conclusion)]) == "source-run="
+        assert _run(tmp_path, repo, c["m2"], [_stack_run(c["s2"], conclusion)]) == ("", "")
 
 
 def test_a_run_api_error_runs_everything(tmp_path):
     repo, c = _landing(tmp_path)
-    assert _run(tmp_path, repo, c["m2"], [_stack_run(c["s2"])], fail=True) == "source-run="
+    assert _run(tmp_path, repo, c["m2"], [_stack_run(c["s2"])], fail=True) == ("", "")
 
 
 def test_an_unreadable_tree_runs_everything(tmp_path):
     repo, c = _landing(tmp_path)
-    assert _run(tmp_path, repo, "0" * 40, [_stack_run(c["s2"])]) == "source-run="
+    assert _run(tmp_path, repo, "0" * 40, [_stack_run(c["s2"])]) == ("", "")
 
 
 def test_a_run_not_on_a_stack_branch_is_never_a_source(tmp_path):
     repo, c = _landing(tmp_path)
     run = {**_stack_run(c["s2"]), "head_branch": "issue-1-feature"}
-    assert _run(tmp_path, repo, c["m2"], [run]) == "source-run="
+    assert _run(tmp_path, repo, c["m2"], [run]) == ("", "")
 
 
 def test_only_a_push_to_main_looks_up_a_source(tmp_path):
     repo, c = _landing(tmp_path)
-    assert _run(tmp_path, repo, c["m2"], [_stack_run(c["s2"])], event="workflow_dispatch") == "source-run="
-    assert _run(tmp_path, repo, c["m2"], [_stack_run(c["s2"])], ref="refs/heads/release") == "source-run="
+    assert _run(tmp_path, repo, c["m2"], [_stack_run(c["s2"])], event="workflow_dispatch") == ("", "")
+    assert _run(tmp_path, repo, c["m2"], [_stack_run(c["s2"])], ref="refs/heads/release") == ("", "")
 
 
 def test_a_gate_carries_success_naming_the_source_run_on_a_push():
@@ -164,3 +165,44 @@ def test_ci_wires_the_lookup_and_every_gate_passes_the_carried_run():
     gates = [s for j in jobs.values() for s in j.get("steps", []) if "gate-verdict" in s.get("uses", "")]
     assert len(gates) >= 9
     assert all(g["with"]["carried-run"] == "${{ needs.changes.outputs.carried_run }}" for g in gates)
+
+
+PUBLISH = repo_root() / ".github" / "actions" / "verified-tree" / "publish_release_eligible.sh"
+
+
+def _publish(tmp_path, **env):
+    """Run the publisher against a fake `gh` that records its arguments; return (state, description)."""
+    gh = tmp_path / "bin" / "gh"
+    gh.parent.mkdir(exist_ok=True)
+    gh.write_text(f'#!/usr/bin/env bash\nprintf "%s\\n" "$@" > {tmp_path / "args"}\n', encoding="utf-8")
+    gh.chmod(0o755)
+    base = {"PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin", "REPO": "o/r", "SHA": "a" * 40, "GATES_OK": "true"}
+    subprocess.run(["bash", str(PUBLISH)], env={**base, **env}, capture_output=True, check=True)
+    args = (tmp_path / "args").read_text(encoding="utf-8").split("\n")
+    assert "context=release-eligible" in args and f"repos/o/r/statuses/{'a' * 40}" in args
+    return [a.split("=", 1)[1] for a in args if a.startswith(("state=", "description="))]
+
+
+def test_a_tip_match_publishes_release_eligible_success(tmp_path):
+    state, desc = _publish(tmp_path, CARRIED_RUN="7", CARRIED_MATCH="tip")
+    assert (state, desc) == ("success", "tree verified by stack run 7")
+
+
+def test_an_intermediate_match_publishes_release_eligible_failure(tmp_path):
+    state, desc = _publish(tmp_path, CARRIED_RUN="7", CARRIED_MATCH="intermediate")
+    assert (state, desc) == ("failure", "intermediate of stack run 7: tree not tested on its own")
+
+
+def test_a_full_run_is_eligible_only_when_its_gates_are_green(tmp_path):
+    assert _publish(tmp_path) == ["success", "full run"]
+    assert _publish(tmp_path, GATES_OK="false")[0] == "failure"
+
+
+def test_a_carried_run_with_no_known_match_fails_closed(tmp_path):
+    assert _publish(tmp_path, CARRIED_RUN="7", CARRIED_MATCH="")[0] == "failure"
+
+
+def test_statuses_write_is_granted_to_the_job_only_never_workflow_wide():
+    doc = yaml.safe_load(CI.read_text(encoding="utf-8"))
+    assert "statuses" not in (doc.get("permissions") or {})
+    assert doc["jobs"]["release-eligible"]["permissions"]["statuses"] == "write"

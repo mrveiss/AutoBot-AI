@@ -181,6 +181,8 @@ jobs:
       # no work job starts, and every gate carries that run's verdict. Empty (no match, API error, any event but a
       # push to main) runs everything.
       carried_run: ${{ steps.carry.outputs.source-run }}
+      # carried_match (#22979): tip or intermediate; only a tip is releasable (see the `release-eligible` job).
+      carried_match: ${{ steps.carry.outputs.match }}
       # ready: not a pull request, or the pull request is admitted (land-next slot, or a main->release
       # promotion) and is not held. Work behind a required gate is held back until then; the gate itself
       # fails with the reason.
@@ -2116,6 +2118,34 @@ jobs:
       if: always()
       run: |
         rm -rf .venv || true
+
+  # #22979: "carry, but not releasable". Every push to main publishes the `release-eligible` status that release
+  # promotion reads. The ONLY job holding `statuses: write`. It runs after the gates, so a full run is eligible only
+  # when its own gates concluded green.
+  release-eligible:
+    runs-on: ubuntu-latest
+    needs: [changes, python-suite, frontend-tests]
+    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/actions/verified-tree
+      - name: Publish release-eligible on the pushed SHA
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CARRIED_RUN: ${{ needs.changes.outputs.carried_run }}
+          CARRIED_MATCH: ${{ needs.changes.outputs.carried_match }}
+          GATES_OK: >-
+            ${{ needs.changes.result == 'success' && needs.python-suite.result == 'success'
+            && needs.frontend-tests.result == 'success' }}
+        run: bash .github/actions/verified-tree/publish_release_eligible.sh
 
   notify:
     runs-on: >-
