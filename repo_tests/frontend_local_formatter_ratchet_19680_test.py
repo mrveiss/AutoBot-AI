@@ -37,13 +37,13 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from repo_tests._frontend_source_scan import TEST_FILE_PATH, drop_comment_lines
 from repo_tests._paths import repo_root
 from repo_tests._ratchet_base import base_file_present, base_table, raised_known_entries
 from repo_tests._reach import declare
 
 _ROOTS = ("autobot-frontend/src", "autobot-slm-frontend/src")
 _FOLDERS = ("components", "views", "composables")
-_EXCLUDED = re.compile(r"(\.test\.|\.spec\.|\.stories\.|/__tests__/)")
 _NAMES = r"(?:formatDuration|formatUptime|formatFileSize|formatBytes|formatSize)"
 _ARROW_TAIL = r"=\s*(?:async\s*)?(?:<[^>]*>\s*)?(?:\(|function\b|[A-Za-z_]\w*\s*=>)"
 # Every declaration form, matched over the whole text so a binding split across lines is seen.
@@ -56,7 +56,6 @@ _DECLARATION = re.compile(
     rf")",
     re.M,
 )
-_COMMENT_LINE = re.compile(r"^[ \t]*(?://|\*|/\*).*$", re.M)
 
 # 16 measured on ee1bfa15dc; 0 after the last two migrated.
 PINS = {"local_formatter_declarations": 0}
@@ -68,13 +67,13 @@ def _sources(src: Path) -> list[Path]:
     for folder in _FOLDERS:
         for path in sorted((src / folder).rglob("*")):
             rel = "/" + path.relative_to(src).as_posix()
-            if path.suffix in (".ts", ".vue") and not _EXCLUDED.search(rel):
+            if path.suffix in (".ts", ".vue") and not TEST_FILE_PATH.search(rel):
                 found.append(path)
     return found
 
 
 def _declarations(path: Path) -> int:
-    return len(_DECLARATION.findall(_COMMENT_LINE.sub("", path.read_text(encoding="utf-8"))))
+    return len(_DECLARATION.findall(drop_comment_lines(path.read_text(encoding="utf-8"))))
 
 
 def scan(src: Path) -> tuple[int, int]:
