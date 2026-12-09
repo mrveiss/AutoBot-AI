@@ -61,9 +61,10 @@ def _evaluate(expr: str, *, changed: str, open_pr: str, fresh: str = "true") -> 
     return bool(eval(expr.replace("&&", " and "), {"__builtins__": {}}))  # noqa: S307 - this repo's own workflow text
 
 
-def test_the_workflow_runs_on_main_only_and_never_on_a_pull_request() -> None:
+def test_the_workflow_runs_daily_on_main_only_and_never_on_a_pull_request() -> None:
     triggers = _doc()[True]  # YAML parses the bare key `on` as the boolean True
-    assert triggers["push"]["branches"] == ["main"]
+    assert "push" not in triggers, "a daily schedule carries it: a stale ceiling is harmless (#22910)"
+    assert triggers["schedule"] == [{"cron": "40 4 * * *"}]
     assert "workflow_dispatch" in triggers and "pull_request" not in triggers
 
 

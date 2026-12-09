@@ -24,7 +24,6 @@ POST_MERGE_AUTOMATION: Dict[str, str] = {
     "ci-dispatch-watchdog.yml": "watches for stuck dispatches and runs that never started",
     "issue-landing-notes.yml": "comments on the issues a merged PR closed",
     "repin-reach-floors.yml": "opens one PR that re-pins reach floors main outgrew; never merges",
-    "repin-size-ceilings.yml": "opens one PR that lowers file-size ceilings main moved under; never merges",
     "release-eligible.yml": "publishes release eligibility from the stack run that verified the pushed tree",
     "ci-image-mirror.yml": "mirrors the CI base images to the registry; publishes, tests nothing",
     "autoresearch-image.yml": "builds and publishes the experiment image",

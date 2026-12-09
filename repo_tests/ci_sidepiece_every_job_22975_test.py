@@ -49,6 +49,15 @@ _HOSTED_CALLS = {
 _HOSTED_FILES = {"_gate-docker-smoke.yml", "_gate-migration.yml", "_gate-codeql.yml", "auto-fix-generated-types.yml"}
 
 
+def _shared_runs_on() -> str:
+    from repo_tests.ci_trusted_sidepiece_all_workflows_test import _RUNS_ON
+
+    return _RUNS_ON
+
+
+_SHARED_RUNS_ON = _shared_runs_on()
+
+
 def _norm(text: object) -> str:
     return re.sub(r"\s+", " ", str(text)).strip()
 
@@ -114,7 +123,8 @@ def _reaches_pool_by_hand(name: str, text: str, called: set[str]) -> bool:
     ci.yml actually calls it (so its runner arrives through the gated input); an uncalled one is not."""
     if name == "ci.yml" or (name.startswith("_") and name in called):
         return False
-    return "autobot-heavy" in text
+    # #22910: the one shared trust expression (every other workflow's runs-on) names the pool; nothing else may.
+    return "autobot-heavy" in _norm(text).replace(_norm(_SHARED_RUNS_ON), "")
 
 
 def test_no_other_workflow_passes_a_pool_runner() -> None:
@@ -136,6 +146,12 @@ _UNCALLED_POOL = "jobs:\n  x:\n    runs-on: [self-hosted, autobot-heavy]\n"
         ("other.yml", _UNCALLED_POOL, set(), True),
         ("other.yml", "jobs:\n  x:\n    runs-on: ubuntu-latest\n", set(), False),
         ("ci.yml", _UNCALLED_POOL, set(), False),
+        (
+            "other.yml",
+            "jobs:\n  x:\n    runs-on: " + _SHARED_RUNS_ON + "\n",
+            set(),
+            False,
+        ),  # #22910: the shared expression
     ],
 )
 def test_pool_by_hand_detector_contrast(name: str, text: str, called: set[str], expected: bool) -> None:
