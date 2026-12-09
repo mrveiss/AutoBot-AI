@@ -504,11 +504,15 @@ def test_updating_a_known_threshold_replaces_it_and_reports_the_old_value(client
     assert mon.perf.performance_baselines == {"gpu_util": 90}
 
 
-def test_an_unknown_threshold_is_reported_as_created_without_being_stored(client, mon) -> None:
-    body = client.post(f"{_MON}/thresholds/update", json=_THRESHOLD).json()
+def test_an_unknown_threshold_is_created_and_stored_then_a_repeat_updates_it(client, mon) -> None:
+    mon.perf.performance_baselines = {}
 
-    assert (body["status"], body["threshold_key"], body["new_value"]) == ("created", "gpu_util", 90.0)
-    assert mon.perf.performance_baselines == {}
+    created = client.post(f"{_MON}/thresholds/update", json=_THRESHOLD).json()
+    repeated = client.post(f"{_MON}/thresholds/update", json=_THRESHOLD).json()
+
+    assert (created["status"], created["threshold_key"], created["new_value"]) == ("created", "gpu_util", 90.0)
+    assert mon.perf.performance_baselines == {"gpu_util": 90}
+    assert (repeated["status"], repeated["old_value"], repeated["new_value"]) == ("updated", 90, 90.0)
 
 
 def test_a_threshold_with_an_unknown_comparison_is_refused_and_changes_nothing(client, mon) -> None:

@@ -201,6 +201,7 @@ def test_a_failing_llm_is_answered_with_a_stored_fallback_reply(client, turn) ->
     assert response.status_code == 200
     assert data["content"].startswith("I encountered an error processing your message")
     assert _LEAK not in response.text
+    turn.llm.chat.assert_awaited_once()
     stored = turn._store_and_log_ai_response.await_args.args[0]
     assert stored["content"] == data["content"]
 
@@ -247,6 +248,7 @@ def test_a_stream_carries_start_messages_and_end(client, app, lazy_workflow, url
     assert response.headers["content-type"].startswith("text/event-stream")
     assert response.headers["x-accel-buffering"] == "no"
     assert [e["type"] for e in events] == ["start", "response", "end"]
+    assert events[1]["content"] == "ok"
     assert events[0]["session_id"] == _SID
     call = workflow.calls[0]
     assert (call["session_id"], call["message"], call["auth_role"]) == (_SID, body["message"], "user")

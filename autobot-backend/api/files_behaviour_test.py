@@ -218,12 +218,14 @@ def test_upload_refuses_an_existing_file_unless_overwrite_is_sent(client, root) 
     (root / "a.txt").write_text("old", encoding="utf-8")
 
     refused = client.post("/api/files/upload", files={"file": ("a.txt", b"new")}, data={"path": ""})
+    kept = (root / "a.txt").read_bytes()
     allowed = client.post(
         "/api/files/upload", files={"file": ("a.txt", b"new")}, data={"path": "", "overwrite": "true"}
     )
 
     assert refused.status_code == 409
     assert "already exists" in refused.json()["detail"]
+    assert kept == b"old"
     assert allowed.status_code == 200
     assert (root / "a.txt").read_bytes() == b"new"
 
@@ -238,7 +240,8 @@ def test_download_returns_the_file_bytes_as_an_attachment_and_audits(client, roo
 
     assert response.status_code == 200
     assert response.content == b"hi"
-    assert "b.txt" in response.headers["content-disposition"]
+    disposition = response.headers["content-disposition"]
+    assert disposition.startswith("attachment") and "b.txt" in disposition
     assert audit.audit_log.call_args.args[:3] == ("file.download", "alice", "success")
 
 
