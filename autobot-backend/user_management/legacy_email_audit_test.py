@@ -1,0 +1,145 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""The legacy-email audit proposes and the approved rewrite acts, on ids only (#18395, #17038)."""
+
+import uuid
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+from sqlalchemy.sql import Select, Update
+
+from models.approval import ApprovalStatus
+from services.approval_execution import ActionRefused, set_verified_decider
+from user_management import legacy_email_audit as audit
+from user_management import legacy_email_rewrite_action as action
+
+FULLWIDTH = "Ａlice@Example.com"  # differs from its normalised form
+PLAIN = "bob@example.com"
+
+
+def _ids(n: int) -> list[uuid.UUID]:
+    return sorted(uuid.uuid4() for _ in range(n))
+
+
+def _session(*pages: list[tuple]) -> MagicMock:
+    """A session whose successive SELECTs return *pages*; every statement is kept in ``statements``."""
+    session = MagicMock()
+    session.statements = []
+    queue = list(pages)
+
+    async def execute(stmt, *a, **k):
+        session.statements.append(stmt)
+        result = MagicMock()
+        result.all.return_value = queue.pop(0) if queue else []
+        return result
+
+    session.execute = AsyncMock(side_effect=execute)
+    session.commit, session.rollback, session.add = AsyncMock(), AsyncMock(), MagicMock()
+    return session
+
+
+@pytest.mark.asyncio
+async def test_scan_finds_rows_that_differ_and_reads_in_batches() -> None:
+    a, b, c = _ids(3)
+    session = _session([(a, FULLWIDTH), (b, PLAIN)], [(c, "  Padded@Example.com ")], [])
+    with patch.object(audit, "BATCH_SIZE", 2):
+        scan = await audit.scan_legacy_emails(session)
+    assert scan.rewritable() == sorted([a, c])
+    assert b not in scan.fixable
+    assert session.execute.await_count == 2  # a full first batch, then a short one
+    assert scan.collisions == set()
+
+
+@pytest.mark.asyncio
+async def test_two_rows_that_normalise_alike_are_collisions_never_rewritable() -> None:
+    a, b, c = _ids(3)
+    session = _session([(a, "carol@example.com"), (b, "CAROL@example.com"), (c, FULLWIDTH)])
+    scan = await audit.scan_legacy_emails(session)
+    assert scan.collisions == {a, b}
+    assert scan.rewritable() == [c]  # b differs but collides with a, so it is never listed
+
+
+@pytest.mark.asyncio
+async def test_a_pending_proposal_skips_the_scan() -> None:
+    session = _session()
+    with (
+        patch.object(audit, "pending_approval", AsyncMock(return_value=MagicMock())),
+        patch.object(audit, "scan_legacy_emails", AsyncMock()) as scan,
+    ):
+        counts = await audit.propose_legacy_email_rewrite(session)
+    scan.assert_not_awaited()
+    assert counts == {"rewritable": 0, "collisions": 0, "proposed": 0, "pending": 1}
+
+
+@pytest.mark.asyncio
+async def test_proposal_lists_capped_ids_and_a_digest_but_no_email_and_writes_no_user() -> None:
+    a, b, c = _ids(3)
+    session = _session([(a, FULLWIDTH), (b, "  X@Example.com"), (c, PLAIN)])
+    create = AsyncMock()
+    with (
+        patch.object(audit, "pending_approval", AsyncMock(return_value=None)),
+        patch.object(audit, "LISTED_MAX", 1),
+        patch("services.approval_gate_service.ApprovalGateService.create_approval", create),
+    ):
+        counts = await audit.propose_legacy_email_rewrite(session)
+    assert counts == {"rewritable": 2, "collisions": 0, "proposed": 1, "pending": 0}
+    assert create.await_count == 1
+    context = create.await_args.kwargs["context"]
+    assert context["action"] == audit.ACTION
+    assert context["count"] == 2 and context["user_ids"] == [str(sorted([a, b])[0])]
+    assert context["user_ids_truncated"] is True and len(context["digest"]) == 64
+    assert "@" not in repr(context) + create.await_args.kwargs["description"]
+    assert all(isinstance(s, (Select,)) or "pg_advisory" in str(s) for s in session.statements)
+    assert not any(isinstance(s, Update) for s in session.statements)
+    session.add.assert_not_called()
+
+
+def _approval(listed: list[uuid.UUID]) -> MagicMock:
+    approval = MagicMock()
+    approval.id, approval.decided_by_user = uuid.uuid4(), "an-admin"
+    approval.status = ApprovalStatus.APPROVED.value
+    approval.context = {"action": action.ACTION, "user_ids": [str(i) for i in listed], "digest": "d"}
+    set_verified_decider(approval, uuid.uuid4())
+    return approval
+
+
+@pytest.mark.asyncio
+async def test_rewrite_revalidates_skips_collisions_and_sets_only_email() -> None:
+    fix, collided, healed, unknown = _ids(4)
+    scan = audit.EmailScan(fixable={fix: "alice@example.com", collided: "dup@example.com"}, collisions={collided})
+    session = _session()
+    log = AsyncMock(return_value=True)
+    with patch.object(action, "scan_legacy_emails", AsyncMock(return_value=scan)), patch.object(action, "audit_log", log):
+        await action.execute_legacy_email_rewrite(_approval([fix, collided, healed, unknown]), session)
+    updates = [s for s in session.statements if isinstance(s, Update)]
+    assert len(updates) == 1  # only the id that still differs and collides with nothing
+    assert set(updates[0].compile().params) - {"id_1"} == {"email"}
+    assert updates[0].compile().params["email"] == "alice@example.com"
+    outcomes = [c.kwargs["result"] for c in log.await_args_list]
+    assert outcomes == ["attempted", "success"]
+    assert all(c.kwargs["details"]["skipped"] == 3 for c in log.await_args_list)
+    assert "@" not in repr(log.await_args_list)
+
+
+@pytest.mark.asyncio
+async def test_rewrite_writes_nothing_when_the_intent_entry_is_not_durable() -> None:
+    fix = _ids(1)[0]
+    session = _session()
+    scan = audit.EmailScan(fixable={fix: "a@example.com"})
+    with (
+        patch.object(action, "scan_legacy_emails", AsyncMock(return_value=scan)),
+        patch.object(action, "audit_log", AsyncMock(return_value=False)),
+        pytest.raises(ActionRefused),
+    ):
+        await action.execute_legacy_email_rewrite(_approval([fix]), session)
+    assert not any(isinstance(s, Update) for s in session.statements)
+
+
+@pytest.mark.asyncio
+async def test_rewrite_refuses_without_a_verified_decider() -> None:
+    approval = _approval(_ids(1))
+    set_verified_decider(approval, None)
+    with pytest.raises(ActionRefused):
+        await action.execute_legacy_email_rewrite(approval, _session())

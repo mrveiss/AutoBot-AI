@@ -422,3 +422,45 @@ env_registry.register_env_var(
         component="orchestrator",
     )
 )
+
+env_registry.register_env_var(
+    env_registry.EnvVarSpec(
+        name="AUTOBOT_USER_EMAIL_AUDIT_SCHEDULE",
+        type=str,
+        default="40 3 * * 0",
+        description=(
+            "5-field cron ('m h dom mon dow') for the audit that proposes a human-approved rewrite of "
+            "user emails stored in a form that differs from their normalised form (#18395, #17038). It "
+            "files at most one pending approval and writes no user row. Default weekly, Sunday 03:40 UTC."
+        ),
+        component="orchestrator",
+    )
+)
+
+env_registry.register_env_var(
+    env_registry.EnvVarSpec(
+        name="AUTOBOT_USER_EMAIL_AUDIT_BATCH_SIZE",
+        type=int,
+        default=500,
+        description=(
+            "Users read per query by the legacy-email audit (#18395), scanned in id order. Floored at 50."
+        ),
+        range=(50, None),
+        component="orchestrator",
+    )
+)
+
+env_registry.register_env_var(
+    env_registry.EnvVarSpec(
+        name="AUTOBOT_USER_EMAIL_AUDIT_LISTED_MAX",
+        type=int,
+        default=200,
+        description=(
+            "Most user ids the legacy-email proposal lists (#18395). The count is always exact; only the "
+            "ids an approval may rewrite are capped, so a larger set is approved and rewritten in rounds. "
+            "Floored at 1."
+        ),
+        range=(1, None),
+        component="orchestrator",
+    )
+)
