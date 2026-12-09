@@ -146,7 +146,6 @@ _HEAVY_RUN_JOBS = [
     "run-docker-smoke",
     "run-api-wiring",
     "run-migration-gate",
-    "run-generated-types",
     "run-precommit",
     "run-security",
     "run-codeql",
@@ -156,17 +155,25 @@ _HEAVY_RUN_JOBS = [
 ]
 
 
-def test_every_required_gate_but_code_quality_passes_preflight_to_the_verdict():
-    """#22910: a gate that forgets `preflight` would read the skipped heavy work as `skipped` -- still red, but code-quality must not."""
+_RUNS_ON_PREFLIGHT = {"code-quality", "verify-generated-types"}
+
+
+def test_every_required_gate_but_the_preflight_ones_passes_preflight_to_the_verdict():
+    """#22910: a gate that forgets `preflight` would read the skipped heavy work as `skipped`; the ones that run on it must not pass it."""
     jobs = yaml.safe_load((_WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))["jobs"]
     seen = set()
     for name, job in jobs.items():
         for step in job.get("steps", []):
             if str(step.get("uses", "")).endswith("actions/gate-verdict"):
                 passes = "preflight" in step["with"]
-                assert passes == (name != "code-quality"), name
+                assert passes == (name not in _RUNS_ON_PREFLIGHT), name
                 seen.add(name)
     assert seen == _PREFLIGHT_GATES | {"code-quality"}
+
+
+def test_generated_types_runs_on_preflight_and_its_auto_fix_never_does():
+    assert "preflight" not in str(_ci_job("run-generated-types")["if"])
+    assert "outputs.preflight != 'true'" in " ".join(str(_ci_job("run-auto-fix-types")["if"]).split())
 
 
 @pytest.mark.parametrize("name", _HEAVY_RUN_JOBS)
