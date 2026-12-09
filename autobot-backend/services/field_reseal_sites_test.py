@@ -30,17 +30,38 @@ def _is_production(path: pathlib.Path) -> bool:
     return rel.as_posix() not in _IMPLEMENTATION
 
 
-def _call_name(node: ast.Call) -> str:
+def _call_name(node: ast.Call, aliases: dict[str, str]) -> str:
+    """The seal function a call reaches, resolving ``from x import seal_tagged as seal`` back to its real name."""
     func = node.func
-    return func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
+    name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
+    return aliases.get(name, name)
+
+
+def _seal_aliases(tree: ast.AST) -> dict[str, str]:
+    """``{local alias: seal function}`` for every ``from .. import <seal function> as <alias>`` in the file."""
+    return {
+        alias.asname: alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+        if alias.asname and alias.name in _SEAL_CALLS
+    }
+
+
+def _count_seal_calls(source: str) -> int:
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return 0
+    aliases = _seal_aliases(tree)
+    return sum(1 for node in ast.walk(tree) if isinstance(node, ast.Call) and _call_name(node, aliases) in _SEAL_CALLS)
 
 
 def _seal_calls_in(path: pathlib.Path) -> int:
     try:
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-    except (OSError, SyntaxError, UnicodeDecodeError):
+        return _count_seal_calls(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
         return 0
-    return sum(1 for node in ast.walk(tree) if isinstance(node, ast.Call) and _call_name(node) in _SEAL_CALLS)
 
 
 def _scan() -> dict[str, int]:
@@ -80,3 +101,11 @@ def test_a_site_this_backend_cannot_reseal_says_why():
     skipped = [s for s in sites.FIELD_SITES if not s.resealable]
     assert [s.name for s in skipped] == ["sso_provider_config"] and skipped[0].reseal_note
     assert "sso_provider_config" not in sites.resealable_names()
+
+
+def test_a_seal_call_through_an_import_alias_is_counted():
+    aliased = "from autobot_shared.field_encryption import seal_field as seal\nseal(value, context=c)\n"
+    assert _count_seal_calls(aliased) == 1
+    assert _count_seal_calls("from x import seal_tagged as s\nfrom y import encrypt_field as e\ns(a)\ne(b)\n") == 2
+    assert _count_seal_calls("import autobot_shared.field_encryption as fe\nfe.seal_field(v)\n") == 1  # attribute form
+    assert _count_seal_calls("from x import other as seal_field_helper\nseal_field_helper(v)\n") == 0

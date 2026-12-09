@@ -202,3 +202,29 @@ async def test_one_malformed_value_is_one_named_failure_and_the_rest_are_reseale
         open_tagged(rotation.redis.data[healthy.location], context=storage_context("redis", healthy.location)) == _VALUE
     )
     assert victim.name in _outcome(session) and len(_written_blobs(session)) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failing_call", ["get", "eval"])
+async def test_a_redis_error_on_one_site_is_that_sites_failure_and_the_rest_are_resealed(rotation, failing_call):
+    victim, healthy = redis_sites()[0], redis_sites()[1]
+    before = rotation.redis.data[victim.location]
+    real = getattr(rotation.redis, failing_call)
+
+    async def flaky(*args):
+        if victim.location in args:
+            raise ConnectionError("redis went away")
+        return await real(*args)
+
+    setattr(rotation.redis, failing_call, flaky)
+    session = _session(rotation.orgs)
+
+    await action.execute_field_reseal(_approval(), session)
+
+    assert rotation.redis.data[victim.location] == before  # untouched
+    assert (
+        open_tagged(rotation.redis.data[healthy.location], context=storage_context("redis", healthy.location)) == _VALUE
+    )
+    body = _outcome(session)
+    assert "did NOT run" in body and victim.name in body and "1 re-sealed" in body  # the healthy site counted
+    assert len(_written_blobs(session)) == 2  # the PM configs re-sealed before it were not lost

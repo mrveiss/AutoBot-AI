@@ -89,6 +89,15 @@ async def _reseal_redis_site(redis: Any, site: FieldSite, previous: bytes) -> Si
     return out
 
 
+async def _reseal_redis_site_isolated(redis: Any, site: FieldSite, previous: bytes) -> SiteOutcome:
+    """One site's Redis error is that site's failure, never the batch's: the others still re-seal and are counted."""
+    try:
+        return await _reseal_redis_site(redis, site, previous)
+    except Exception as exc:  # noqa: BLE001 -- any Redis/transport error; CancelledError still propagates
+        logger.error("Re-seal of %s failed: %s", site.name, type(exc).__name__)
+        return SiteOutcome(site.name, failed=[f"{site.name} (Redis error)"])
+
+
 async def _reseal_pm_row(session: "AsyncSession", row: Any, previous: bytes, out: SiteOutcome) -> None:
     from sqlalchemy import update
 
@@ -136,7 +145,7 @@ async def _reseal_all(session: "AsyncSession", previous: bytes) -> list[SiteOutc
         if redis is None:
             outcomes.append(SiteOutcome(site.name, failed=[f"{site.name} (Redis unavailable)"]))
         else:
-            outcomes.append(await _reseal_redis_site(redis, site, previous))
+            outcomes.append(await _reseal_redis_site_isolated(redis, site, previous))
     return outcomes
 
 
