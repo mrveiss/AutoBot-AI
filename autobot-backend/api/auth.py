@@ -473,10 +473,10 @@ async def signup(request: Request, signup_data: SignupRequest):
         # Re-raise HTTP exceptions (e.g. 409 duplicate)
         if hasattr(exc, "status_code"):
             raise
-        from autobot_shared.user_management.user_service_errors import DuplicateUserError
+        from api.auth_signup_refusal import signup_refusal
 
-        if isinstance(exc, DuplicateUserError):
-            raise HTTPException(status_code=409, detail="Username already taken")
+        if refusal := signup_refusal(exc):  # 400 reserved (#22420), 409 taken
+            raise refusal
         logger.error("Signup error for %s: %s", signup_data.username, exc)
         raise HTTPException(status_code=500, detail="Registration failed. Please try again.")
 
