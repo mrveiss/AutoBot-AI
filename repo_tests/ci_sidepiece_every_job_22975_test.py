@@ -18,13 +18,27 @@ import pytest
 import yaml
 from repo_tests._ci_shards import ci_document
 from repo_tests._paths import repo_root
+from repo_tests._reach import declare
 from repo_tests.ci_python_shard_heavy_runner_test import evaluate
 
 _WORKFLOWS = repo_root() / ".github" / "workflows"
+WORKFLOW_REACH = declare(
+    "ci-sidepiece-every-job-workflows",
+    discover=lambda root: sorted((root / ".github" / "workflows").glob("*.yml")),
+    what="workflow files checked for a self-hosted runner reached outside the trust gate",
+    roots=(".github/workflows",),
+    floor=70,
+    growth=10,
+)
 _POOL = "fromJSON('[\"self-hosted\",\"autobot-heavy\"]') || 'ubuntu-latest'"
 _POOL_INPUT = '\'["self-hosted","autobot-heavy"]\' || \'"ubuntu-latest"\''
 _GATE = "needs.changes.outputs.heavy_runner == 'true' && needs.changes.outputs.heavy_slots"
 _SHARD_JOBS = {"python-shard", "provision-packages"}  # pinned by ci_python_shard_heavy_runner_test.py
+
+# ci.yml direct jobs that stay on GitHub-hosted runners, and why.
+_HOSTED_DIRECT = {
+    "release-eligible": "publishes the release-eligible status with the PR token: never on the shared host"
+}
 
 # ci.yml `uses:` jobs that stay on GitHub-hosted runners, and why.
 _HOSTED_CALLS = {
@@ -56,6 +70,9 @@ def _called_files() -> set[str]:
 def test_every_direct_job_routes_through_the_canonical_gate() -> None:
     for name, job in _jobs().items():
         if "uses" in job or name in _SHARD_JOBS or name == "changes":
+            continue
+        if name in _HOSTED_DIRECT:
+            assert _norm(job["runs-on"]) == "ubuntu-latest", f"{name} is hosted-only but says otherwise"
             continue
         assert _GATE + " != '0' && " + _POOL in _norm(job["runs-on"]), f"{name}: runs-on is not the canonical gate"
         assert "changes" in job["needs"], f"{name}: the gate reads needs.changes"
@@ -95,7 +112,7 @@ def test_called_workflow_runs_on_the_input_or_is_hosted(fname: str) -> None:
 
 
 def test_no_other_workflow_passes_a_pool_runner() -> None:
-    for path in _WORKFLOWS.glob("*.yml"):
+    for path in WORKFLOW_REACH.examined(repo_root()):
         if path.name == "ci.yml" or path.name.startswith("_"):
             continue
         assert "autobot-heavy" not in path.read_text(encoding="utf-8"), f"{path.name} reaches the pool by hand"
@@ -132,7 +149,7 @@ def test_changes_job_pool_routing_is_ours_only(event: str, ref: str, var: str, o
 
 
 def test_every_self_hosted_label_is_behind_the_gate() -> None:
-    for fname in [p.name for p in _WORKFLOWS.glob("*.yml")]:
+    for fname in [p.name for p in WORKFLOW_REACH.examined(repo_root())]:
         text = (_WORKFLOWS / fname).read_text(encoding="utf-8")
         for m in re.finditer(r"runs-on:\s*>-\n((?:\s+.*\n)+?)\s*(?:\S+:|$)", text):
             body = _norm(m.group(1))
