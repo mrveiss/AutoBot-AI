@@ -232,6 +232,7 @@ class TestGuardedSendTime:
         import io
 
         import requests
+
         from llm_shared.observability.guarded_session import GuardedTracingSession
 
         seen: list[str] = []
