@@ -70,9 +70,10 @@ BANNED_DOTTED = frozenset(
 )
 BANNED_ATTR = "run_until_complete"
 _TASK_DECORATORS = ("shared_task", "celery_app.task", "app.task")
-# Resolved import origins a task decorator may come from: the celery package, or the project's
-# celery app module (``autobot-backend/celery_app.py``).
-_TASK_ORIGINS = ("celery", "celery_app")
+# Resolved import origins a task decorator may come from: the celery package (the head of the path),
+# or the project's celery app module (``autobot-backend/celery_app.py``), at any package depth.
+_CELERY_PACKAGE = "celery"
+_CELERY_APP_MODULE = "celery_app"
 _WAIVER = re.compile(r"#\s*canonical:\s*ignore\s+py-celery-private-event-loop\b")
 
 
@@ -222,13 +223,17 @@ def _is_task_decorator(name: str, imported: bool) -> bool:
     """Match whole dotted components, so ``webapp.task`` is not mistaken for ``app.task``.
 
     ``name`` is import-resolved and ``imported`` says whether its head came from an import. An imported
-    decorator must START at the celery package or the project's celery app module, so
-    ``from unrelated.celery import shared_task`` and ``from app import shared_task`` are rejected. A head
+    decorator must start at the celery package or come through a ``celery_app`` module at any package depth
+    (``from autobot_backend.celery_app import celery_app``), so ``from unrelated.celery import shared_task``
+    and ``from app import shared_task`` are rejected. A head
     that is not imported (a local ``app`` / ``celery_app`` variable) is kept.
     """
     if not any(name == d or name.endswith("." + d) for d in _TASK_DECORATORS):
         return False
-    return not imported or name.split(".")[0] in _TASK_ORIGINS
+    if not imported:
+        return True
+    parts = name.split(".")
+    return parts[0] == _CELERY_PACKAGE or _CELERY_APP_MODULE in parts[:-1]
 
 
 def task_functions(tree: ast.AST) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:

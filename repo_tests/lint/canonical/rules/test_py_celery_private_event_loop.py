@@ -349,6 +349,14 @@ def test_project_celery_app_and_bare_names_are_still_tasks():
         assert rule.is_task_module(parse_cache.parse(src)), src
 
 
+def test_package_qualified_celery_app_and_plain_celery_import_are_tasks():
+    for src in (
+        "from autobot_backend.celery_app import celery_app\n\n@celery_app.task\ndef f():\n    pass\n",
+        "import celery\n\n@celery.shared_task\ndef f():\n    pass\n",
+    ):
+        assert rule.is_task_module(parse_cache.parse(src)), src
+
+
 def test_decorator_match_is_on_whole_components_not_a_suffix():
     src = "import webapp as router\n\n@router.task\ndef f():\n    pass\n"
     assert not rule.is_task_module(parse_cache.parse(src))
