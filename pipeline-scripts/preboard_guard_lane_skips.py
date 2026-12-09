@@ -200,6 +200,27 @@ _BY_DESIGN = (
     ),
     *(
         _by_design(
+            "repo_tests/test_durations_represent_the_tree_17886_test.py",
+            f"{name} is not restored (cold Actions cache)",
+            "is not restored (cold Actions cache)",
+            "the durations files are restored from the Actions cache (#22743); a cold cache skips the freshness check",
+        )
+        for name in (".test_durations", ".test_durations_slm")
+    ),
+    _by_design(
+        "repo_tests/preboard_guard_lane_verdict_21359_test.py",
+        ".test_durations is not restored (cold Actions cache)",
+        "is not restored (cold Actions cache)",
+        "a cold Actions cache leaves no durations file; the synthetic record covers it",
+    ),
+    _by_design(
+        "repo_tests/one_permission_gate_18263_test.py",
+        "no pending entries: every second definition is retired",
+        "no pending entries: every second definition is retired",
+        "the pending list is empty (#18088), so no stale-entry check applies",
+    ),
+    *(
+        _by_design(
             "repo_tests/request_schema_fields_are_read_15966_test.py",
             f"{model} has no tracked unread field",
             "has no tracked unread field",
@@ -209,7 +230,7 @@ _BY_DESIGN = (
     ),
 )
 
-#: The lane's reviewed skips, grouped by class above. 1 + 5 + 17 entries (23).
+#: The lane's reviewed skips, grouped by class above.
 SKIP_ALLOWLIST: tuple[AllowedSkip, ...] = (*_COVERED, *_SILENT_GUARDS, *_BY_DESIGN)
 
 

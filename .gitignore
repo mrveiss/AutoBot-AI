@@ -153,6 +153,7 @@ autobot-backend/config/npu_workers.yaml
 config/settings.json
 backend/config/settings.json
 .env
+.env.pre-sync-env
 docker/.env.secrets
 docker/.redis-users.acl
 .env.local

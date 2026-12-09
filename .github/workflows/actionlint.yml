@@ -30,6 +30,8 @@ on:
       - ".github/actions/**"  # #22828: the gh-retry guard reads every composite action
       - "repo_tests/gh_calls_go_through_retry_test.py"  # #22828
       - "repo_tests/python_gh_calls_go_through_retry_test.py"  # #22830
+      - "repo_tests/ci_shared_suite_venv_is_never_mutated_test.py"  # #22943
+      - "repo_tests/ci_venv_cache_trust_boundary_test.py"  # #22944
       - "repo_tests/ci_download_caches_22924_test.py"  # #22948: the download-cache guard runs from here
       - "scripts/lib/gh_retry.py"  # #22830
 # Least privilege (#15331). Lints workflow files; no token writes.
@@ -55,8 +57,9 @@ permissions:
 
 run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || github.workflow }}"
 concurrency:
-  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.ref }}
-  cancel-in-progress: ${{ inputs.pr_number != '' }}
+  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || (github.event_name == 'push' && github.ref || github.run_id) }}
+  # #22981: a newer push to main supersedes the still-queued/running run for an older main commit.
+  cancel-in-progress: ${{ inputs.pr_number != '' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 jobs:
   # #20825: a dispatched run validates its pins and ends CANCELLED when its head is stale. Parallel to the work on
@@ -174,6 +177,14 @@ jobs:
       # #22830: its Python sibling: the workflow-run scripts call `gh` through `run_gh` (scripts/lib/gh_retry.py).
       - name: Every workflow-run Python script calls gh through run_gh
         run: python3 -m pytest repo_tests/python_gh_calls_go_through_retry_test.py -q
+
+      # #22943/#22944: the venv guards read the setup-python-suite action and every workflow (the trust expression each
+      # caller passes, the pip installs after the suite setup), so they run here on a change to any of them rather than
+      # spending the python suite on each (GLOB_RUN_BY_A_DEDICATED_WORKFLOW in repo_tests/_glob_declared_uncovered.py).
+      - name: The shared suite venv is never mutated and its cache trust boundary holds
+        run: >-
+          python3 -m pytest repo_tests/ci_shared_suite_venv_is_never_mutated_test.py
+          repo_tests/ci_venv_cache_trust_boundary_test.py -q
 
       # #22924/#22948: the download-cache guard reads every workflow and composite action (and the host cache script),
       # so it runs here on a change to any of them rather than spending the python suite on each
