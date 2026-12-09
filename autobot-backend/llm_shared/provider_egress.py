@@ -17,6 +17,7 @@ import functools
 import inspect
 from typing import Any, AsyncIterator, Callable, Mapping
 
+from autobot_shared.egress_allowlist import is_internal_origin
 from autobot_shared.http_egress_guard import EgressBlockedError, external_apis_disabled
 from autobot_shared.url_safety import PUBLIC, url_locality_async
 
@@ -40,6 +41,13 @@ def provider_base_url(provider: Any) -> str | None:
     return provider.settings.get("base_url") or None
 
 
+async def _endpoint_is_external(endpoint: str) -> bool:
+    """Public and not on the internal-origin allowlist (an SSOT service that resolves publicly is internal)."""
+    if await is_internal_origin(endpoint):
+        return False
+    return await url_locality_async(endpoint) == PUBLIC
+
+
 async def assert_provider_egress_allowed(
     provider_name: str, settings: Mapping[str, Any], base_url: str | None = None
 ) -> None:
@@ -53,7 +61,7 @@ async def assert_provider_egress_allowed(
         return
     endpoint = base_url or settings.get("base_url")
     if endpoint:
-        external = await url_locality_async(str(endpoint)) == PUBLIC
+        external = await _endpoint_is_external(str(endpoint))
     else:
         external = is_external_provider(provider_name)
     if external:

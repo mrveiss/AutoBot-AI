@@ -68,6 +68,7 @@ OriginProvider = Callable[[], Awaitable[Iterable[str]]]
 
 _providers: list[OriginProvider] = []
 _cache: tuple[float, frozenset[str], bool] | None = None  # (expiry, provider origins, every provider answered)
+_generation = 0  # bumped by every registration/invalidation; a refresh that straddles a bump is not cached
 
 
 def normalize_origin(url: object) -> Optional[str]:
@@ -227,16 +228,18 @@ def register_internal_origin_provider(provider: OriginProvider) -> None:
 
     Registering invalidates the cache so the new provider is consulted at once.
     """
-    global _cache
+    global _cache, _generation
     if provider not in _providers:
         _providers.append(provider)
     _cache = None
+    _generation += 1
 
 
 def invalidate_internal_origin_cache() -> None:
     """Drop the cached provider origins so the next check re-runs the providers (a provider's source changed)."""
-    global _cache
+    global _cache, _generation
     _cache = None
+    _generation += 1
 
 
 async def _provider_origins() -> frozenset[str]:
@@ -244,6 +247,7 @@ async def _provider_origins() -> frozenset[str]:
     now = time.monotonic()
     if _cache is not None and now < _cache[0]:
         return _cache[1]
+    started_at = _generation
     found: set[str] = set()
     complete = True
     for provider in list(_providers):
@@ -253,7 +257,10 @@ async def _provider_origins() -> frozenset[str]:
             complete = False
             logger.warning("Internal-origin provider %r failed; static origins only", provider, exc_info=True)
     result = frozenset(found)
-    _cache = (now + EGRESS_INTERNAL_ORIGINS_TTL_S, result, complete)
+    if _generation == started_at:
+        # A registration or invalidation during the awaits above makes this result stale: the caller may use
+        # it, but the cache stays cold so the next check re-runs the providers (fail closed meanwhile).
+        _cache = (now + EGRESS_INTERNAL_ORIGINS_TTL_S, result, complete)
     return result
 
 
@@ -302,6 +309,7 @@ async def is_internal_origin(url: str) -> bool:
 
 def reset_internal_origin_state() -> None:
     """Drop providers and the cache (test isolation)."""
-    global _cache
+    global _cache, _generation
     _providers.clear()
     _cache = None
+    _generation += 1

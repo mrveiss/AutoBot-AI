@@ -148,3 +148,46 @@ async def test_ssot_url_that_is_public_is_refused_when_settings_have_no_base_url
     with pytest.raises(EgressBlockedError):
         async for _ in provider.stream_completion(_req()):
             pytest.fail("a chunk was produced")
+
+
+@pytest.mark.asyncio
+async def test_internal_origin_that_resolves_publicly_is_not_refused(switch_on, monkeypatch):
+    from autobot_shared import egress_allowlist as al
+
+    _dns(monkeypatch, "93.184.216.34")
+    al.reset_internal_origin_state()
+    monkeypatch.setattr(al, "_ssot_service_urls", lambda: ["http://ollama.example.test:11434"])
+    try:
+        await assert_provider_egress_allowed("ollama", {"base_url": "http://ollama.example.test:11434"})
+        with pytest.raises(EgressBlockedError):
+            await assert_provider_egress_allowed("ollama", {"base_url": "http://other.example.test:11434"})
+    finally:
+        al.reset_internal_origin_state()
+
+
+@pytest.mark.asyncio
+async def test_anthropic_gate_judges_the_url_the_client_is_built_with(switch_on, monkeypatch):
+    from .provider_egress import provider_base_url
+    from .providers.anthropic import AnthropicProvider
+
+    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
+    _dns(monkeypatch, "127.0.0.1")
+    local = AnthropicProvider(settings={"api_key": "k", "base_url": "http://127.0.0.1:9"})
+    await assert_provider_egress_allowed("anthropic", local.settings, provider_base_url(local))
+    assert str(local._new_client(api_key="k").base_url).startswith("http://127.0.0.1:9")
+    default = AnthropicProvider(settings={"api_key": "k"})
+    with pytest.raises(EgressBlockedError):
+        await assert_provider_egress_allowed("anthropic", default.settings, provider_base_url(default))
+
+
+@pytest.mark.asyncio
+async def test_anthropic_env_base_url_is_the_gated_and_used_destination(switch_on, monkeypatch):
+    from .provider_egress import provider_base_url
+    from .providers.anthropic import AnthropicProvider
+
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.example.test")
+    _dns(monkeypatch, "93.184.216.34")
+    provider = AnthropicProvider(settings={"api_key": "k"})
+    assert provider_base_url(provider) == "https://api.example.test"
+    with pytest.raises(EgressBlockedError):
+        await assert_provider_egress_allowed("anthropic", provider.settings, provider_base_url(provider))

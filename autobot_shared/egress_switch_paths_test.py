@@ -145,3 +145,24 @@ async def test_unguarded_client_request_keeps_a_private_destination(monkeypatch)
 
     _answers(monkeypatch, PRIVATE_IP)
     await assert_switch_allows("http://slm.example.test:8000/health")
+
+
+@pytest.mark.asyncio
+async def test_unguarded_client_request_does_not_follow_redirects_while_the_switch_is_on(monkeypatch):
+    """An internal first hop that 302s to a public URL must not be followed (#19822)."""
+    _answers(monkeypatch, PRIVATE_IP)
+    seen: dict = {}
+
+    class _Session:
+        async def request(self, method, url, **kwargs):
+            seen.update(kwargs)
+            return object()
+
+    manager = HTTPClientManager()
+
+    async def _session():
+        return _Session()
+
+    monkeypatch.setattr(manager, "get_session", _session)
+    await manager.request("GET", "http://slm.example.test:8000/x", allow_redirects=True)
+    assert seen["allow_redirects"] is False

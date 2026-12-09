@@ -571,3 +571,28 @@ async def test_cold_cache_with_a_provider_is_not_warm_and_warms_after_refresh(pi
     assert not al.internal_origin_cache_warm()
     await al.internal_origins()
     assert al.internal_origin_cache_warm()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mutate", ["invalidate", "register"])
+async def test_refresh_overlapping_an_invalidation_or_registration_does_not_publish(pinned_internal, mutate):
+    """A refresh that straddles a registration/invalidation returns its result but leaves the cache cold."""
+    import asyncio
+
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def slow_provider():
+        started.set()
+        await release.wait()
+        return ["http://10.8.8.8:8095"]
+
+    al.register_internal_origin_provider(slow_provider)
+    refresh = asyncio.ensure_future(al.internal_origins())
+    await started.wait()
+    if mutate == "invalidate":
+        al.invalidate_internal_origin_cache()
+    else:
+        al.register_internal_origin_provider(AsyncMock(return_value=["http://10.8.8.9:8095"]))
+    release.set()
+    assert "http://10.8.8.8:8095" in await refresh
+    assert al.internal_origins_snapshot_if_complete() is None
