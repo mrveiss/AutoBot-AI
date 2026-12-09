@@ -22,6 +22,11 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.monitoring.metrics.websocket import (
+    DROP_NS_LLC,
+    DROP_REASON_NOTIFICATION_REDIS_UNAVAILABLE,
+    record_message_dropped,
+)
 from autobot_shared.redis_client import get_async_redis_client
 from models.agent_org import AgentOrgNode
 from user_management.database import get_async_session_factory
@@ -229,6 +234,7 @@ class BudgetWatchdog(PollLoopScheduler):
         redis = await get_async_redis_client()
         if redis is None:
             logger.warning("BudgetWatchdog: Redis unavailable, dropping %s", event_type)
+            record_message_dropped(DROP_NS_LLC, DROP_REASON_NOTIFICATION_REDIS_UNAVAILABLE)
             return
         try:
             channel = f"llc:notifications:{company_id}"
