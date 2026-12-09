@@ -8,31 +8,16 @@
  * and the stored value forms the backend accepts.
  */
 
+import { APPROVAL_CATEGORIES } from '@/types/_generated/ssotConstants'
+
 /** Approval categories an administrator has relaxed; read by the chat approval baseline. */
 export const RELAXED_CATEGORIES_KEY = 'chat.relaxed_approval_categories'
 
 /** Chats that used an attached file run tools without asking (off unless explicitly true). */
 export const AUTO_APPROVE_ATTACHMENT_KEY = 'chat.auto_approve_attachment_turns'
 
-/**
- * The approval categories, mirroring `ApprovalCategory` in `autobot_shared/tool_catalogue.py`.
- * A backend test keeps the two lists equal (a category missing here cannot be relaxed from the UI).
- */
-export const APPROVAL_CATEGORIES = [
-  'pushing commits',
-  'publishing',
-  'destructive operations',
-  'rotating credentials',
-  'sending externally',
-  'writing files',
-  'executing code',
-  'deploying infrastructure',
-  'discarding local changes',
-  'writing data',
-  'browser actions',
-  'delegating work',
-  'desktop control',
-] as const
+/** The approval categories, generated from `ApprovalCategory` in `autobot_shared/tool_catalogue.py` (#22750). */
+export { APPROVAL_CATEGORIES }
 
 export type ApprovalCategory = (typeof APPROVAL_CATEGORIES)[number]
 

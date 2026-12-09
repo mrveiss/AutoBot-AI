@@ -76,7 +76,7 @@
 #   - source-reading guard tests that live inside the product trees (for example under
 #     autobot-backend/): they are not run here
 # The skip rule: a skipped test is accepted only when it is on the allowlist in
-# preboard_guard_lane_skips.py (24 entries), by file AND reason prefix, in one of two classes, so that a skip the
+# preboard_guard_lane_skips.py, by file AND reason prefix, in one of two classes, so that a skip the
 # train's suite shares never turns the lane red but is always listed. covered-by-suite-only: the lane
 # skips it and the suite RUNS it (the suite provides the tool or session). equivalent-to-suite: the
 # suite skips it the same way on the same runner image, so the train is no stricter than the lane; of
@@ -119,6 +119,12 @@ name: Dispatch Preboard Guards
 on:
   workflow_dispatch:
     inputs:
+      # The PR coordinator passes `-f pr_number=<n>`; without it the group falls back to github.ref (#22542).
+      pr_number:
+        description: Pull request this dispatch is for; keys the concurrency group per PR (#22542)
+        required: false
+        default: ''
+        type: string
       base:
         description: Branch the head is compared with by guards that read the merge base
         required: false
@@ -128,7 +134,7 @@ on:
 # One run per dispatched ref. Its own group: it never joins, queues behind, or cancels a pull
 # request or train run, and a run of this lane on one ref never cancels another ref's.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -203,6 +209,7 @@ jobs:
         id: base
         run: python3 pipeline-scripts/preboard_guard_lane.py merge --base-sha "$PINNED_BASE_SHA" >> "$GITHUB_OUTPUT"
 
+      - uses: ./.github/actions/restore-test-durations  # #22743: a miss runs the lane on the mean duration
       - uses: ./.github/actions/setup-python-suite
 
       # Same rule, same entry as ci.yml (#22147): the staleness band is enforced only where PR CI enforces it,

@@ -240,7 +240,8 @@ def _grandfathered(gate):
 
 _BRANCHES = {
     "over-ceiling": lambda g: g.verdict(*(lambda r, c: (r, c + 1))(*_grandfathered(g))),
-    "now-compliant": lambda g: g.verdict(_grandfathered(g)[0], g.MAX_LINES),
+    # "now-compliant" is not a message branch: it is silent in every gate, pinned by
+    # test_every_gate_is_silent_on_a_listed_file_at_the_limit below.
     "unlisted-oversized": lambda g: g.verdict(f"probe/unlisted_probe.{g.SELF_REL[-2:]}", g.MAX_LINES + 1),
     "unmeasured": lambda g: g.unmeasured(f"probe/unreadable_probe.{g.SELF_REL[-2:]}"),
     # A REAL entry: the message interpolates KNOWN_LARGE[rel], so a synthetic path raises
@@ -281,12 +282,31 @@ def test_every_gate_passes_a_file_under_its_ceiling() -> None:
     assert verdicts == dict.fromkeys(_GATES), verdicts
 
 
-def test_a_gate_message_asks_for_no_second_edit(gate) -> None:
+def test_every_gate_is_silent_on_a_listed_file_at_the_limit() -> None:
+    """The ``now-compliant`` branch: all gates return None for a listed file at MAX_LINES, identically.
+
+    now-compliant is silent by design since #22748: the size-ceiling bot drops the entry, so no gate asks for an edit
+
+    Parity is still enforced (every gate, the same answer, and an over-ceiling file still gets a message
+    so the silence is not a gate that never speaks); only the expected value changed from a message to None.
+    """
+    silent = {}
+    for name, rel in sorted(_GATES.items()):
+        g = _load(rel)
+        listed, ceiling = _grandfathered(g)
+        assert g.verdict(listed, ceiling + 1), f"{name}: an over-ceiling file must still be reported"
+        silent[name] = g.verdict(listed, g.MAX_LINES)
+    assert silent == dict.fromkeys(_GATES), silent
+
+
+@pytest.mark.parametrize("branch", ["over-ceiling", "vanished-entry"])
+def test_a_gate_message_asks_for_no_second_edit(gate, branch: str) -> None:
     """The gate's own messages send the developer to ``SELF_REL`` alone (#19544).
 
     The Python gate once pointed at a file with no entries (#17377), then at a mirror
-    that had to be edited in step (#17872). With one record, the pointer is gone.
+    that had to be edited in step (#17872). With one record, the pointer is gone. Driven over the messages
+    the gate can still emit for a listed file (the now-compliant one is silent since #22748).
     """
-    assert "RATCHET_BASELINE" not in gate.verdict(
-        sorted(gate.KNOWN_LARGE)[0], gate.MAX_LINES
-    ), "the now-compliant message still asks for a second edit"
+    message = _BRANCHES[branch](gate)
+    assert message, f"{branch}: no message to inspect"
+    assert "RATCHET_BASELINE" not in message, f"the {branch} message still asks for a second edit"

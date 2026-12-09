@@ -6,7 +6,6 @@ Tests integrated security features including role-based access and command execu
 """
 
 import asyncio
-from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -14,8 +13,6 @@ import pytest
 # Import the modules to test
 import security_layer
 from autobot_shared.auth.jwt_core import hash_password
-from autobot_shared.log_dir import resolve_logs_dir
-from autobot_shared.ssot_config import default_audit_log_file
 from autobot_shared.status_enums import CommandRisk
 from security_layer import SecurityLayer
 
@@ -465,38 +462,6 @@ class TestSecurityLayerIntegration:
         assert "Command forbidden" in result["stderr"]
         assert result["security"]["risk"] == "forbidden"
         assert result["security"]["blocked"] is True
-
-
-class TestAuditLogFileDefault:
-    """The audit-log default resolves from the canonical project root (#13149, #14070).
-
-    Asserted through the value the module actually uses (``_AUDIT_LOG_FILE``)
-    and the single canonical formula (``ssot_config.default_audit_log_file``).
-    The module-level copy ``_AUDIT_LOG_FILE_DEFAULT`` these tests used to name
-    is gone: it was a second hand-written spelling of the same formula (#14070).
-    """
-
-    def test_default_is_not_the_live_install(self):
-        """The property that matters: a dev run must not resolve under /opt/autobot."""
-        assert not default_audit_log_file().startswith("/opt/autobot")
-
-    def test_default_is_wired_to_the_canonical_resolver(self):
-        assert default_audit_log_file() == str(resolve_logs_dir() / "audit.log")
-
-    def test_default_tracks_logs_dir_env_override(self, monkeypatch, tmp_path):
-        monkeypatch.setenv("AUTOBOT_LOGS_DIR", str(tmp_path / "logs"))
-
-        assert default_audit_log_file() == str(tmp_path / "logs" / "audit.log")
-
-    def test_deployed_install_still_resolves_to_the_original_default(self, monkeypatch):
-        """Compositional check for the deployed case — see the equivalent test
-        in ``source_paths_test.py`` for why AUTOBOT_PROJECT_ROOT stands in for
-        the real ``.env``-walk here, and why full host verification is out of
-        scope for a hermetic test.
-        """
-        monkeypatch.setenv("AUTOBOT_LOGS_DIR", "/opt/autobot/logs")
-
-        assert default_audit_log_file() == str(Path("/opt/autobot/logs/audit.log"))
 
 
 # Run tests

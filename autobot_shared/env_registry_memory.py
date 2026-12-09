@@ -85,6 +85,44 @@ env_registry.register_env_var(
 
 env_registry.register_env_var(
     env_registry.EnvVarSpec(
+        name="AUTOBOT_ESSENTIAL_STORY_SCAN_PAGE_SIZE",
+        type=int,
+        default=200,
+        description=(
+            "Facts read per store SCAN page while ranking the always-loaded story; min 1 (memory/essential_story.py)."
+        ),
+        component="memory",
+    )
+)
+
+env_registry.register_env_var(
+    env_registry.EnvVarSpec(
+        name="AUTOBOT_ESSENTIAL_STORY_CANDIDATE_POOL_SIZE",
+        type=int,
+        default=200,
+        description=(
+            "Top-ranked facts whose bodies are re-read for the token-budget cut of the "
+            "always-loaded story; min 1 (memory/essential_story.py)."
+        ),
+        component="memory",
+    )
+)
+
+env_registry.register_env_var(
+    env_registry.EnvVarSpec(
+        name="AUTOBOT_ESSENTIAL_STORY_CACHE_TTL_SECONDS",
+        type=int,
+        default=300,
+        description=(
+            "Seconds a rendered always-loaded story is cached per model and principal, so one "
+            "principal triggers at most one store scan per TTL; min 1 (memory/essential_story.py)."
+        ),
+        component="memory",
+    )
+)
+
+env_registry.register_env_var(
+    env_registry.EnvVarSpec(
         name="AUTOBOT_ESSENTIAL_STORY_REINFORCE",
         type=bool,
         default=True,
@@ -159,6 +197,19 @@ env_registry.register_env_var(
         default=200,
         description=(
             "Fact hashes read per round trip while get_all_facts streams the fact keyspace (knowledge/fact_stream.py)."
+        ),
+        component="knowledge",
+    )
+)
+
+env_registry.register_env_var(
+    env_registry.EnvVarSpec(
+        name="AUTOBOT_FACT_AGGREGATE_TTL_SECONDS",
+        type=int,
+        default=30,
+        description=(
+            "Seconds the category counts and detailed stats share one scan of the fact hashes "
+            "(knowledge/fact_aggregate.py); 0 reads every request."
         ),
         component="knowledge",
     )
