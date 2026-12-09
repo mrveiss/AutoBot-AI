@@ -33,6 +33,7 @@ from types import ModuleType
 from typing import Callable
 
 import yaml
+from ci_run_supersession import WORKFLOW_SUFFIXES
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 from repo_tests._release_sync_fakes import load_script
@@ -71,7 +72,7 @@ def scanned_names(directory: Path) -> set[str]:
     """The same question asked of the text: no YAML parse, no glob, no code shared with the script."""
     if not directory.is_dir():
         return set()
-    files = [path for path in directory.iterdir() if path.suffix in {".yml", ".yaml"}]
+    files = [path for path in directory.iterdir() if path.suffix in WORKFLOW_SUFFIXES]
     return {path.name for path in files if _text_reader()(path.read_text(encoding="utf-8"))}
 
 
