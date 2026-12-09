@@ -1,7 +1,8 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
 """Knowledge-graph bucket-section AUTOBOT_* environment variable registrations (#20945), plus the Chroma
-write-lease ones (#20992) and the category quarantine index rebuild one (#21957).
+write-lease ones (#20992), the category quarantine index rebuild one (#21957) and the category stale-id
+sweep ones (#22223).
 
 Sibling of ``env_registry_knowledge`` (which sits at the 600-line ceiling), imported by
 ``env_registry`` itself like every split module, so registration happens whenever it loads.
@@ -169,5 +170,33 @@ register_env_var(
         ),
         component="knowledge",
         range=(1, 50),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CATEGORY_STALE_IDS_PER_PROPOSAL",
+        type=int,
+        default=200,
+        description=(
+            "Stale category-membership ids carried by one cleanup proposal; a larger sweep is split "
+            "across proposals (services/category_stale_ids_proposals.py, #22223)."
+        ),
+        component="knowledge",
+        range=(1, 5000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CATEGORY_STALE_SWEEP_BATCH",
+        type=int,
+        default=500,
+        description=(
+            "Category-membership ids checked against the durable fact store per query during the "
+            "stale-id sweep (knowledge/category_stale_ids.py, #22223)."
+        ),
+        component="knowledge",
+        range=(1, 10000),
     )
 )
