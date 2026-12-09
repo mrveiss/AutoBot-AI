@@ -48,6 +48,8 @@ from __future__ import annotations
 import ast
 import hashlib
 
+from tools.lint import _parse_cache as parse_cache
+
 _TEXT_ATTRS = frozenset({"args", "message", "msg", "reason", "strerror", "detail"})
 _TEXT_FUNCS = frozenset({"str", "repr", "ascii", "format"})
 _TEXT_METHODS = frozenset(
@@ -260,7 +262,7 @@ class _Walker(ast.NodeVisitor):
 def find_sites(path: str, source: str) -> list[str]:
     """The site keys in *source*, in source order; raises ``SyntaxError`` on unparsable text."""
     walker = _Walker(source)
-    walker.visit(ast.parse(source))
+    walker.visit(parse_cache.parse(source))
     seen: dict[str, int] = {}
     keys: list[str] = []
     for _line, _col, function, kind, text in sorted(walker.sites.values(), key=lambda site: site[:2]):
