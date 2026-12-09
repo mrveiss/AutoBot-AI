@@ -44,10 +44,6 @@ inputs:
     description: 'inputs.base_sha: the merge base of the head with the base branch.'
     required: false
     default: ''
-  tier:
-    description: "inputs.tier of the dispatch ('full' or 'preflight'; empty = full). A preflight dispatch is admitted without land-next (#22910)."
-    required: false
-    default: ''
   token:
     description: 'Token allowed to read pull requests and the compare API, and to cancel the run.'
     required: false
@@ -95,8 +91,8 @@ outputs:
     value: ${{ steps.ctx.outputs.labels }}
   admitted:
     description: >-
-      'true' when the pull request carries land-next (admitted to a CI slot), is a main->release
-      promotion (takes no slot, #21519), or the run is a workflow_dispatch with tier preflight (#22910), read live.
+      'true' when the pull request carries land-next (admitted to a CI slot) or is a main->release
+      promotion (takes no slot, #21519), read live.
     value: ${{ steps.ctx.outputs.admitted }}
   commits:
     description: Number of commits in the pull request (what GitHub counts against the base branch).
@@ -127,6 +123,5 @@ runs:
         RUN_ID: ${{ github.run_id }}
         RUN_SHA: ${{ github.sha }}
         RUN_REF: ${{ github.ref }}
-        TIER: ${{ inputs.tier }}
         EVENT_NAME: ${{ github.event_name }}   # #22843: a workflow_dispatch with no pr-number is a stack run or a refusal
       run: bash "$GITHUB_ACTION_PATH/pr_context.sh"

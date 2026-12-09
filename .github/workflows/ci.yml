@@ -2,8 +2,8 @@
 #
 # THE pull-request workflow (#18208, delivering #15360's "8 -> 1"), started ONLY by the PR coordinator
 # (#20825): it dispatches this file (`workflow_dispatch`, inputs `pr_number`, `head_sha`, `base_sha`) for the
-# pull requests that hold a `land-next` slot (and, for `tier: preflight`, any open pull request, #22910). There is NO `pull_request` trigger on purpose: a pull request
-# without a slot creates no full run at all. Change detection runs ONCE here, in the `changes` job; every gate below
+# pull requests that hold a `land-next` slot. There is NO `pull_request` trigger on purpose: a pull request
+# without a slot creates no run at all. Change detection runs ONCE here, in the `changes` job; every gate below
 # reads its answer. Before #18208 about twenty workflows each booted a runner to run the same dorny/paths-filter
 # against the same diff, and a required context was published by a real job plus a "shim" job of the same name.
 #
@@ -41,7 +41,6 @@ on:
     # `merge_queue` ruleset rule is enabled -- this event does not exist before then.
   workflow_dispatch:
     # The ONLY way a pull request gets CI: the PR coordinator dispatches this for a `land-next` pull request
-    # (or a `tier: preflight` run of any open pull request, #22910)
     # (#20825). `head_sha` and `base_sha` are REQUIRED: a hand dispatch must name its head and its merge base,
     # and `pr-context` checks both live. `pr_number` is optional ONLY for a STACK run (#22843): the coordinator
     # merges up to four green pull requests onto `stack/<ts>` and dispatches this file once on that tip with
@@ -107,8 +106,8 @@ permissions:
 
 jobs:
   changes:
-    # A hand dispatch on a pull request that is not admitted (land-next slot, a main->release
-    # promotion, or a `tier: preflight` dispatch, #22910) is safe: `admitted` is read LIVE, every gate fails closed, so no required context can
+    # A hand dispatch on a pull request that is not admitted (land-next slot, or a main->release
+    # promotion) is safe: `admitted` is read LIVE, every gate fails closed, so no required context can
     # report success for a branch the coordinator did not admit (#20825).
     name: Detect changed paths
     # #22975: the self-hosted runners on a run of OUR code, else GitHub-hosted. This job has no `needs`, so it cannot
@@ -184,8 +183,8 @@ jobs:
       carried_run: ${{ steps.carry.outputs.source-run }}
       # carried_match (#22979): tip or intermediate; only a tip is releasable (see the `release-eligible` job).
       carried_match: ${{ steps.carry.outputs.match }}
-      # ready: not a pull request, or the pull request is admitted (land-next slot, a main->release
-      # promotion, or a `tier: preflight` dispatch, #22910) and is not held. Work behind a required gate is held back until then; the gate itself
+      # ready: not a pull request, or the pull request is admitted (land-next slot, or a main->release
+      # promotion) and is not held. Work behind a required gate is held back until then; the gate itself
       # fails with the reason.
       ready: ${{ steps.carry.outputs.source-run == '' && (steps.pr.outputs.is-pr != 'true' || (steps.pr.outputs.admitted == 'true' && steps.hold.outputs.held != 'true')) }}
       # held (#21490, #21519): a dependabot pull request that is neither a `train-*` head nor labelled `ci:full`,
@@ -261,7 +260,6 @@ jobs:
           pr-number: ${{ inputs.pr_number }}
           head-sha: ${{ inputs.head_sha }}
           base-sha: ${{ inputs.base_sha }}
-          tier: ${{ inputs.tier }}   # a preflight dispatch is admitted without land-next (#22910)
 
       # #22910: preflight verifies nothing, so it is only ever for a pull request head branch. A stack tip, main,
       # release or a tag must never be dispatched as preflight: refuse it here, which fails every gate closed.

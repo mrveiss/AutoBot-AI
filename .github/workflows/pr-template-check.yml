@@ -52,6 +52,7 @@ jobs:
       pull-requests: read
     outputs:
       number: ${{ steps.pr.outputs.number }}
+      admitted: ${{ steps.pr.outputs.admitted }}
       author_type: ${{ steps.pr.outputs.author-type }}
       same_repo: ${{ steps.pr.outputs.same-repo }}
       base_ref: ${{ steps.pr.outputs.base-ref }}
@@ -85,6 +86,7 @@ jobs:
     # the point of the check, so fork PRs skip it the same way bot PRs do.
     needs: pr-context
     if: >
+      needs.pr-context.outputs.admitted == 'true' &&
       needs.pr-context.outputs.author_type != 'Bot' &&
       needs.pr-context.outputs.same_repo == 'true'
     runs-on: ubuntu-latest
@@ -185,6 +187,7 @@ jobs:
     # release..main, so a subject ON release is never in a scanned range.
     needs: pr-context
     if: >
+      needs.pr-context.outputs.admitted == 'true' &&
       needs.pr-context.outputs.author_type != 'Bot' &&
       needs.pr-context.outputs.base_ref == 'main'
     runs-on: ubuntu-latest

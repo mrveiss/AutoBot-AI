@@ -5,8 +5,7 @@
 # Verdict of one required-context gate (#18208). Read from the environment so the
 # composite action and the test drive the same code. The ORDER is the contract:
 #
-#   0. pull request not admitted (no land-next slot, main->release promotion or preflight dispatch, #20825, #22910)
-#      -> FAIL, checked before detection: the work never ran
+#   0. pull request not admitted (no land-next slot or main->release promotion, #20825) -> FAIL, checked before detection: the work never ran
 #   1. detection did not succeed        -> FAIL  (cannot tell whether the gate applies)
 #   1b. a push to main whose tree a green stack run verified (#22979) -> PASS "carried from run N": GATE_CARRIED_RUN
 #       is set only by the `verified-tree` lookup, which fails closed (empty = every gate runs); push events only
@@ -51,8 +50,8 @@ echo "context=${GATE_CONTEXT} changes=${GATE_CHANGES_RESULT} applies=${GATE_APPL
   "work_ok=${GATE_WORK_OK} event=${GATE_EVENT} draft=${GATE_DRAFT}"
 
 if [ "${GATE_ADMITTED}" != "true" ] && [ "${GATE_EVENT}" = "pull_request" ]; then
-  echo "::error title=${GATE_CONTEXT}::not admitted to a CI slot: not land-next, not a main->release promotion, not a preflight dispatch"
-  echo "Only admitted pull requests (a land-next slot, a main->release promotion, or a workflow_dispatch with tier=preflight) run any job (#20825), so"
+  echo "::error title=${GATE_CONTEXT}::not admitted to a CI slot: not land-next, not a main->release promotion"
+  echo "Only admitted pull requests (land-next slot, or a main->release promotion) run any job (#20825), so"
   echo "nothing behind '${GATE_CONTEXT}' was verified. It is neither passed nor skipped."
   exit 1
 fi

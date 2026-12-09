@@ -416,9 +416,7 @@ def _verdict_text() -> str:
     return (REPO_ROOT / ".github" / "actions" / "gate-verdict" / "verdict.sh").read_text(encoding="utf-8")
 
 
-#: Required-context jobs outside ci.yml that are cheap metadata checks on ubuntu-latest. They no longer fail closed on an
-#: un-admitted pull request (#22910, owner 2026-12-09: the gate there was pure throttle); the invariant kept is that no
-#: job-level `if:` can skip the context.
+#: Every required-context job outside ci.yml that must fail closed for an un-admitted pull request (#20825).
 ADMISSION_CHECKED_JOBS = (
     ("no-commit-trailers.yml", "check-trailers"),
     ("pr-blocking-findings.yml", "blocking-findings"),
@@ -426,6 +424,20 @@ ADMISSION_CHECKED_JOBS = (
     ("pr-issue-validation.yml", "batching"),
     ("pr-structure.yml", "pr-structure"),
 )
+
+
+def _step_fails_closed_unadmitted(step: dict) -> bool:
+    """A step that exits 1 for a pull request that is not admitted: either its own `if:` tests the live `admitted`
+    output (a dedicated step), or the check is folded INLINE into the step's script, reading the live output through
+    `PR_ADMITTED` (the form pr-issue-validation.yml uses since the fold, #15887)."""
+    run = str(step.get("run", ""))
+    if "exit 1" not in run:
+        return False
+    if "admitted != 'true'" in str(step.get("if", "")):
+        return True
+    env = step.get("env") or {}
+    wired = "steps.pr.outputs.admitted" in str(env.get("PR_ADMITTED", ""))
+    return wired and "\"${PR_ADMITTED}\" != 'true'" in run
 
 
 def _unadmitted_violations(workflows: dict, script: str) -> list:
@@ -443,6 +455,8 @@ def _unadmitted_violations(workflows: dict, script: str) -> list:
             problems.append(f"{context}: passes a noop input")
     for fname, job_id in ADMISSION_CHECKED_JOBS:
         job = ((workflows.get(fname) or {}).get("jobs") or {}).get(job_id) or {}
+        if not any(_step_fails_closed_unadmitted(s) for s in job.get("steps") or []):
+            problems.append(f"{fname} {job_id!r}: no step fails closed for a pull request that is not admitted")
         if "if" in job:
             problems.append(f"{fname} {job_id!r}: a job-level `if:` could skip a required context")
     code = code_text(script, name="verdict.sh")
@@ -474,6 +488,11 @@ def test_control_a_gate_reading_a_event_payload_instead_of_the_lookup_fails_the_
 
 def test_control_a_governance_workflow_that_can_pass_unadmitted_fails_the_checker():
     docs = _fixture()
+    steps = docs["no-commit-trailers.yml"]["jobs"]["check-trailers"]["steps"]
+    for step in steps:
+        step.pop("if", None)
+    assert any("no-commit-trailers.yml 'check-trailers'" in p for p in _unadmitted_violations(docs, _verdict_text()))
+    docs = _fixture()
     docs["pr-blocking-findings.yml"]["jobs"]["blocking-findings"]["if"] = "${{ github.event_name == 'merge_group' }}"
     assert any(
         "pr-blocking-findings.yml" in p and "job-level" in p for p in _unadmitted_violations(docs, _verdict_text())
@@ -486,10 +505,17 @@ def test_control_a_gate_that_ignores_admission_fails_the_checker():
     assert any(p.startswith("G3 'python-suite'") and "admitted" in p for p in _gate_violations(docs))
 
 
-def test_control_a_job_level_if_on_any_required_context_job_fails_the_checker():
-    """The deliberate break for the jobs beyond ci.yml: add a job-level `if:` to each one in turn."""
+def test_control_an_admission_check_removed_from_a_folded_or_dedicated_job_fails_the_checker():
+    """The deliberate break for the jobs beyond ci.yml: strip the admitted check from each one in turn."""
     for fname, job_id in ADMISSION_CHECKED_JOBS:
         docs = _fixture()
-        assert "if" not in docs[fname]["jobs"][job_id], f"{fname} {job_id!r}: already has a job-level `if:`"
-        docs[fname]["jobs"][job_id]["if"] = "${{ github.event_name == 'merge_group' }}"
-        assert any(f"{fname} {job_id!r}: a job-level" in p for p in _unadmitted_violations(docs, _verdict_text()))
+        steps = docs[fname]["jobs"][job_id]["steps"]
+        broken = 0
+        for step in steps:
+            if _step_fails_closed_unadmitted(step):
+                step["run"] = str(step["run"]).replace("exit 1", "true")
+                broken += 1
+        assert broken, f"{fname} {job_id!r}: no admission step found to break -- the control proves nothing"
+        assert any(
+            f"{fname} {job_id!r}: no step fails closed" in p for p in _unadmitted_violations(docs, _verdict_text())
+        )

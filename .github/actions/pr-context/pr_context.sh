@@ -8,8 +8,7 @@
 # repo_tests/pr_context_test.py drives this script against a fake `gh`.
 #
 # Inputs (env): PR_NUMBER, HEAD_SHA, BASE_SHA (the dispatch pins), REPO, RUN_ID, RUN_SHA (github.sha), RUN_REF (github.ref),
-# RUNNER_TEMP, GITHUB_OUTPUT, CANCEL_WAIT_SECONDS (default 120), EVENT_NAME (github.event_name, #22843),
-# TIER (inputs.tier; empty = full, #22910). `gh` reads GH_TOKEN.
+# RUNNER_TEMP, GITHUB_OUTPUT, CANCEL_WAIT_SECONDS (default 120), EVENT_NAME (github.event_name, #22843). `gh` reads GH_TOKEN.
 set -euo pipefail
 
 # shellcheck source=scripts/lib/retry.sh
@@ -112,20 +111,15 @@ emit author "$(jq -r '.user.login' <<<"${pr}")"
 emit author-type "$(jq -r '.user.type' <<<"${pr}")"
 emit draft "$(jq -r '.draft == true' <<<"${pr}")"
 emit labels "$(jq -c '[.labels[].name]' <<<"${pr}")"
-# Admitted = holds a CI slot (land-next) OR is a main->release promotion (head is this repo's default branch) OR is a
-# `preflight` dispatch (#22910, owner 2026-12-09): a preflight verifies nothing and publishes no required context, so
-# it needs no slot. A promotion runs no CI and takes no slot, so its metadata checks must not fail closed on a label
-# it can never carry (#21519). A hotfix branch into release still needs a slot, and a full-tier run still needs
-# land-next. The fork boundary above is unchanged: a fork head still runs only from the coordinator's mirror.
-# Admission only lets the cheap metadata gates pass; ci.yml still holds the release promotion's expensive work.
+# Admitted = holds a CI slot (land-next) OR is a main->release promotion (head is this repo's default branch):
+# a promotion runs no CI and takes no slot, so its metadata checks must not fail closed on a label it can never
+# carry (#21519). A hotfix branch into release still needs a slot. Admission only lets the cheap metadata gates
+# pass; ci.yml still holds the release promotion's expensive work (see its hold step).
 admitted="$(jq -r '[.labels[].name] | index("land-next") != null' <<<"${pr}")"
 if [ "${admitted}" != "true" ] && [ "${base_ref}" = "release" ]; then
   default_branch="$(retry_gh api "repos/${REPO}" --jq '.default_branch' 2>/dev/null || echo "")"
   admitted="$(jq -r --arg r "${REPO}" --arg d "${default_branch}" \
     '$d != "" and .head.ref == $d and (.head.repo.full_name // "") == $r' <<<"${pr}")"
-fi
-if [ "${admitted}" != "true" ] && [ "${EVENT_NAME:-}" = "workflow_dispatch" ] && [ "${TIER:-}" = "preflight" ]; then
-  admitted=true
 fi
 emit admitted "${admitted}"
 emit commits "$(jq -r '.commits' <<<"${pr}")"

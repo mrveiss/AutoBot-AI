@@ -64,6 +64,7 @@ def _decide(tmp_path: Path, *, branch: str, body: str, is_fork: str = "false") -
         env={
             "PATH": "/usr/bin:/bin",
             "PR_BODY_FILE": str(body_file),
+            "PR_ADMITTED": "true",
             "PR_BRANCH": branch,
             "PR_NUMBER": "1",
             "PR_TITLE": "test",
