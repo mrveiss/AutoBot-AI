@@ -71,25 +71,36 @@ class BackfillReport:
     migrated: List[str] = field(default_factory=list)
     already_present: List[str] = field(default_factory=list)
     unparseable: List[str] = field(default_factory=list)
+    skipped_non_string: List[str] = field(default_factory=list)
 
 
-async def _scan_redis_workflow_keys() -> List[str]:
-    """Every persisted workflow key, active or completed-with-TTL.
+async def _scan_redis_workflow_keys(redis, report: BackfillReport) -> List[str]:
+    """Every persisted workflow-state key, active or completed-with-TTL.
 
     ``WorkflowStateMachine.list_active`` only returns the active set — a
     completed workflow is removed from that set (though its key survives
     under its 7-day TTL, see ``COMPLETED_TTL``). SCAN over the key prefix
     reaches both.
+
+    The prefix is shared: ``orchestration/error_handler.py`` stores step
+    checkpoints as hashes under ``autobot:workflow:checkpoint:`` in this same
+    database. Workflow state is always a JSON string, so any key of another
+    type is recorded in ``report.skipped_non_string`` and never fetched with
+    ``GET`` (which raises ``WRONGTYPE`` on a hash and aborted the run, #23003).
     """
-    redis = await get_async_redis_client(database=REDIS_DATABASE)
-    if redis is None:
-        return []
     keys: List[str] = []
     async for raw_key in redis.scan_iter(match=f"{KEY_PREFIX}*"):
         key = raw_key.decode("utf-8") if isinstance(raw_key, bytes) else raw_key
         if key == ACTIVE_SET:
             continue
+        key_type = await redis.type(key)
+        if isinstance(key_type, bytes):
+            key_type = key_type.decode("utf-8")
+        if key_type != "string":
+            report.skipped_non_string.append(key)
+            continue
         keys.append(key)
+    report.scanned = len(keys) + len(report.skipped_non_string)
     return keys
 
 
@@ -126,8 +137,7 @@ async def backfill(*, dry_run: bool = False, session: AsyncSession | None = None
         logger.warning("Redis unavailable for database=%s — nothing to backfill", REDIS_DATABASE)
         return report
 
-    keys = await _scan_redis_workflow_keys()
-    report.scanned = len(keys)
+    keys = await _scan_redis_workflow_keys(redis, report)
 
     owns_session = session is None
     if owns_session:
@@ -190,12 +200,13 @@ async def backfill(*, dry_run: bool = False, session: AsyncSession | None = None
 async def _main(dry_run: bool) -> None:
     report = await backfill(dry_run=dry_run)
     logger.info(
-        "Redis workflow backfill %s: scanned=%d migrated=%d already_present=%d unparseable=%d",
+        "Redis workflow backfill %s: scanned=%d migrated=%d already_present=%d unparseable=%d skipped_non_string=%d",
         "(dry-run)" if dry_run else "complete",
         report.scanned,
         len(report.migrated),
         len(report.already_present),
         len(report.unparseable),
+        len(report.skipped_non_string),
     )
     if report.migrated:
         logger.info(
