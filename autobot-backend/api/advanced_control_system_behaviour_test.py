@@ -29,7 +29,7 @@ from fastapi.websockets import WebSocketDisconnect
 
 from api import advanced_control as control_api
 from api._advanced_control_behaviour_doubles import BASE, EMERGENCY, control_client, install_advanced_control_doubles
-from api._behaviour_helpers import LEAK, assert_error_envelope
+from testkit.behaviour_app import LEAK, assert_error_envelope
 
 _error = partial(assert_error_envelope, prefix="ADVANCED_CONTROL")
 _POLICY_VIOLATION = 1008

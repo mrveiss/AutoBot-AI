@@ -17,8 +17,8 @@ from unittest.mock import AsyncMock, Mock
 import numpy as np
 
 from api import multimodal as multimodal_api
-from api._behaviour_helpers import behaviour_client, build_app
 from multimodal_processor import ModalityType, MultimodalProcessingIntent, MultimodalResult
+from testkit.behaviour_app import behaviour_client, build_app
 
 #: Where the multimodal router is mounted in these tests.
 BASE = "/api/multimodal"

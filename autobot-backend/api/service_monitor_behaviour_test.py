@@ -29,11 +29,11 @@ import aiohttp
 import pytest
 
 from api import service_monitor as monitor_api
-from api._behaviour_helpers import LEAK, assert_error_envelope, behaviour_client, build_app
 from autobot_shared import redis_client as redis_module
 from autobot_shared.chromadb_endpoints import CHROMADB_HEARTBEAT_PATH
 from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.ollama_urls import ollama_version_url
+from testkit.behaviour_app import LEAK, assert_error_envelope, behaviour_client, build_app
 
 _error = partial(assert_error_envelope, prefix="SERVICE_MONITOR")
 BASE = "/api/service-monitor"

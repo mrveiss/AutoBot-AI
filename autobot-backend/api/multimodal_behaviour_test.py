@@ -27,7 +27,6 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from api._behaviour_helpers import LEAK
 from api._multimodal_behaviour_doubles import (
     BASE,
     BATCH_SIZES,
@@ -39,6 +38,7 @@ from api._multimodal_behaviour_doubles import (
 )
 from api.multimodal import HardwareDevice
 from multimodal_processor import ModalityType, MultimodalProcessingIntent
+from testkit.behaviour_app import LEAK
 
 _PNG = ("pic.png", b"\x89PNG-bytes", "image/png")
 _WAV = ("clip.wav", b"RIFF-bytes", "audio/wav")

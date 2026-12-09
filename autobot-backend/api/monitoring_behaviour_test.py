@@ -28,7 +28,7 @@ from fastapi.routing import APIRoute
 
 from api import monitoring as monitoring_api
 from api import service_monitor
-from api._behaviour_helpers import LEAK, assert_error_envelope, behaviour_client, build_app
+from testkit.behaviour_app import LEAK, assert_error_envelope, behaviour_client, build_app
 
 _MON = "/api/monitoring"
 _error = partial(assert_error_envelope, prefix="MONITORING")  # error_code_prefix="MONITORING" on every handler

@@ -23,7 +23,6 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from api._behaviour_helpers import LEAK, assert_error_envelope
 from api._scheduler_behaviour_doubles import (
     BASE,
     QUEUE_STATUS,
@@ -34,6 +33,7 @@ from api._scheduler_behaviour_doubles import (
 )
 from api.scheduler import WorkflowPriority
 from constants.error_constants import ERR_TEMPLATE_NOT_FOUND, ERR_WORKFLOW_NOT_FOUND
+from testkit.behaviour_app import LEAK, assert_error_envelope
 
 _error = partial(assert_error_envelope, prefix="SCHEDULER")  # on every handler covered
 _WORKFLOW = {"user_message": "run", "scheduled_time": "2030-01-01T00:00:00"}
