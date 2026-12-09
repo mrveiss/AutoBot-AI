@@ -44,10 +44,12 @@ def test_shard_runs_on_heavy_runner_only_through_the_gate_output() -> None:
 _HEAVY_JOBS = {"python-shard", "provision-packages", "short-check"}
 
 
-def test_only_the_gated_jobs_select_self_hosted() -> None:
+def test_only_the_gated_jobs_use_a_shard_specific_gate() -> None:
+    # #22975: every other job routes through the one canonical expression (ci_sidepiece_every_job_22975_test.py).
     for name, job in _jobs().items():
-        if name not in _HEAVY_JOBS:
-            assert "self-hosted" not in str(job.get("runs-on")), f"{name} must not select self-hosted"
+        runs_on = str(job.get("runs-on"))
+        if name not in _HEAVY_JOBS and "self-hosted" in runs_on:
+            assert "heavy_slots != '0'" in runs_on or name == "changes", f"{name} uses a non-canonical gate"
 
 
 @pytest.mark.parametrize("name", sorted(_HEAVY_JOBS))

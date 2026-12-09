@@ -100,7 +100,16 @@ jobs:
     # promotion) is safe: `admitted` is read LIVE, every gate fails closed, so no required context can
     # report success for a branch the coordinator did not admit (#20825).
     name: Detect changed paths
-    runs-on: ubuntu-latest
+    # #22975: the self-hosted runners on a trusted run, else GitHub-hosted. This job has no `needs`, so it cannot
+    # read `heavy_runner`; it repeats only that output's EVENT clause (never a `pull_request` trigger) and refuses
+    # every `ci/pr-*` ref, where a coordinator-mirrored fork head can sit. A same-repository head and a stack run
+    # pass, a fork head never does, so it is never looser than `heavy_runner`.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')) &&
+      !startsWith(github.ref, 'refs/heads/ci/pr-') &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -468,7 +477,10 @@ jobs:
     # starts no satellite run.
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.is_pr == 'true' && needs.changes.outputs.ready == 'true' && needs.changes.outputs.trusted == 'true' && needs.changes.outputs.draft != 'true' && needs.changes.outputs.satellites != '[]' && needs.changes.outputs.preflight != 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ needs.changes.outputs.heavy_runner == 'true' &&
+      needs.changes.outputs.heavy_slots != '0' &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -1190,7 +1202,12 @@ jobs:
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.frontend_only == 'true' && needs.changes.outputs.preflight != 'true' }}
     uses: ./.github/workflows/_python-frontend-guards.yml
-    with: {base_sha: "${{ needs.changes.outputs.base_sha }}"}
+    with:
+      base_sha: "${{ needs.changes.outputs.base_sha }}"
+      runner: >-
+        ${{ needs.changes.outputs.heavy_runner == 'true' &&
+        needs.changes.outputs.heavy_slots != '0' &&
+        '["self-hosted","autobot-heavy"]' || '"ubuntu-latest"' }}
     permissions: {contents: read}
 
   # Gate: publishes the REQUIRED `python-suite` context (#10691). Its job id is kept so `deployment-check`
@@ -1209,7 +1226,10 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ needs.changes.outputs.heavy_runner == 'true' &&
+      needs.changes.outputs.heavy_slots != '0' &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -1253,7 +1273,10 @@ jobs:
     name: frontend-related-specs
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.is_pr == 'true' && needs.changes.outputs.ready == 'true' && needs.changes.outputs.held != 'true' && needs.changes.outputs.preflight != 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ needs.changes.outputs.heavy_runner == 'true' &&
+      needs.changes.outputs.heavy_slots != '0' &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -1331,7 +1354,10 @@ jobs:
   frontend-tests:
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.run_frontend_tests == 'true' && needs.changes.outputs.preflight != 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ needs.changes.outputs.heavy_runner == 'true' &&
+      needs.changes.outputs.heavy_slots != '0' &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     steps:
     - uses: actions/checkout@v7
 
@@ -1394,6 +1420,10 @@ jobs:
       contents: read
       security-events: read
     with:
+      runner: >-
+        ${{ needs.changes.outputs.heavy_runner == 'true' &&
+        needs.changes.outputs.heavy_slots != '0' &&
+        '["self-hosted","autobot-heavy"]' || '"ubuntu-latest"' }}
       base_sha: ${{ needs.changes.outputs.base_sha }}
       head_sha: ${{ needs.changes.outputs.head_sha }}
       # #22910: pre-flight skips run-codeql, so the ceiling has no analysis of this head to read;
@@ -1413,7 +1443,10 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ needs.changes.outputs.heavy_runner == 'true' &&
+      needs.changes.outputs.heavy_slots != '0' &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -1440,6 +1473,11 @@ jobs:
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.run_startup_smoke == 'true' && needs.changes.outputs.preflight != 'true' }}
     uses: ./.github/workflows/_gate-startup-import-smoke.yml
+    with:
+      runner: >-
+        ${{ needs.changes.outputs.heavy_runner == 'true' &&
+        needs.changes.outputs.heavy_slots != '0' &&
+        '["self-hosted","autobot-heavy"]' || '"ubuntu-latest"' }}
     permissions:
       contents: read
 
@@ -1452,7 +1490,10 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ needs.changes.outputs.heavy_runner == 'true' &&
+      needs.changes.outputs.heavy_slots != '0' &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -1480,6 +1521,11 @@ jobs:
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.trusted == 'true' && needs.changes.outputs.run_unit_tests == 'true' && needs.changes.outputs.preflight != 'true' }}
     uses: ./.github/workflows/_gate-frontend-test.yml
+    with:
+      runner: >-
+        ${{ needs.changes.outputs.heavy_runner == 'true' &&
+        needs.changes.outputs.heavy_slots != '0' &&
+        '["self-hosted","autobot-heavy"]' || '"ubuntu-latest"' }}
     permissions:
       contents: read
 
@@ -1493,7 +1539,10 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ needs.changes.outputs.heavy_runner == 'true' &&
+      needs.changes.outputs.heavy_slots != '0' &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -1534,7 +1583,10 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ needs.changes.outputs.heavy_runner == 'true' &&
+      needs.changes.outputs.heavy_slots != '0' &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -1562,6 +1614,11 @@ jobs:
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.run_api_wiring == 'true' && needs.changes.outputs.preflight != 'true' }}
     uses: ./.github/workflows/_gate-api-wiring.yml
+    with:
+      runner: >-
+        ${{ needs.changes.outputs.heavy_runner == 'true' &&
+        needs.changes.outputs.heavy_slots != '0' &&
+        '["self-hosted","autobot-heavy"]' || '"ubuntu-latest"' }}
     permissions:
       contents: read
 
@@ -1574,7 +1631,10 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ needs.changes.outputs.heavy_runner == 'true' &&
+      needs.changes.outputs.heavy_slots != '0' &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -1617,7 +1677,10 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ needs.changes.outputs.heavy_runner == 'true' &&
+      needs.changes.outputs.heavy_slots != '0' &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -1648,6 +1711,10 @@ jobs:
     permissions:
       contents: read
     with:
+      runner: >-
+        ${{ needs.changes.outputs.heavy_runner == 'true' &&
+        needs.changes.outputs.heavy_slots != '0' &&
+        '["self-hosted","autobot-heavy"]' || '"ubuntu-latest"' }}
       run_types: ${{ needs.changes.outputs.run_types }}
       run_slm_types: ${{ needs.changes.outputs.run_slm_types }}
 
@@ -1678,7 +1745,10 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ needs.changes.outputs.heavy_runner == 'true' &&
+      needs.changes.outputs.heavy_slots != '0' &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -1710,6 +1780,10 @@ jobs:
     permissions:
       contents: read
     with:
+      runner: >-
+        ${{ needs.changes.outputs.heavy_runner == 'true' &&
+        needs.changes.outputs.heavy_slots != '0' &&
+        '["self-hosted","autobot-heavy"]' || '"ubuntu-latest"' }}
       sweep: ${{ needs.changes.outputs.run_precommit_sweep }}
       # #22843: a stack run scopes the pre-commit sweep to base_sha..HEAD like a pull request, never --all-files (30+
       # min)
@@ -1726,7 +1800,10 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ needs.changes.outputs.heavy_runner == 'true' &&
+      needs.changes.outputs.heavy_slots != '0' &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -1758,7 +1835,10 @@ jobs:
     if: >-
       ${{ needs.changes.outputs.preflight == 'true' && needs.changes.outputs.ready == 'true'
       && needs.changes.outputs.trusted == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ needs.changes.outputs.heavy_runner == 'true' &&
+      needs.changes.outputs.heavy_slots != '0' &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
     - uses: actions/checkout@v7
@@ -1792,7 +1872,10 @@ jobs:
     if: >-
       ${{ needs.changes.outputs.preflight == 'true' && needs.changes.outputs.ready == 'true'
       && needs.changes.outputs.trusted == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ needs.changes.outputs.heavy_runner == 'true' &&
+      needs.changes.outputs.heavy_slots != '0' &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
     - uses: actions/checkout@v7
@@ -1819,6 +1902,10 @@ jobs:
       contents: read
       security-events: write
     with:
+      runner: >-
+        ${{ needs.changes.outputs.heavy_runner == 'true' &&
+        needs.changes.outputs.heavy_slots != '0' &&
+        '["self-hosted","autobot-heavy"]' || '"ubuntu-latest"' }}
       deps: ${{ needs.changes.outputs.preflight != 'true' && needs.changes.outputs.run_deps_scan }}
       static_analysis: ${{ needs.changes.outputs.preflight != 'true' && needs.changes.outputs.run_static_analysis }}
       draft: ${{ needs.changes.outputs.draft }}
@@ -1839,6 +1926,10 @@ jobs:
     if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.trusted == 'true' && needs.changes.outputs.run_ai_review == 'true' && needs.changes.outputs.preflight != 'true' }}
     uses: ./.github/workflows/_gate-ai-security-review.yml
     with:
+      runner: >-
+        ${{ needs.changes.outputs.heavy_runner == 'true' &&
+        needs.changes.outputs.heavy_slots != '0' &&
+        '["self-hosted","autobot-heavy"]' || '"ubuntu-latest"' }}
       pr_number: ${{ needs.changes.outputs.pr_number }}
       base_sha: ${{ needs.changes.outputs.base_sha }}
       head_sha: ${{ needs.changes.outputs.head_sha }}
@@ -1855,6 +1946,10 @@ jobs:
     permissions:
       contents: read
     with:
+      runner: >-
+        ${{ needs.changes.outputs.heavy_runner == 'true' &&
+        needs.changes.outputs.heavy_slots != '0' &&
+        '["self-hosted","autobot-heavy"]' || '"ubuntu-latest"' }}
       browser_worker: ${{ needs.changes.outputs.npm_browser_worker }}
       mcp: ${{ needs.changes.outputs.npm_mcp }}
       sdk_ts: ${{ needs.changes.outputs.npm_sdk_ts }}
@@ -1868,6 +1963,10 @@ jobs:
     permissions:
       contents: read
     with:
+      runner: >-
+        ${{ needs.changes.outputs.heavy_runner == 'true' &&
+        needs.changes.outputs.heavy_slots != '0' &&
+        '["self-hosted","autobot-heavy"]' || '"ubuntu-latest"' }}
       slm_frontend: ${{ needs.changes.outputs.run_slm_frontend }}
       draft: ${{ needs.changes.outputs.draft }}
       is_pr: ${{ needs.changes.outputs.is_pr }}
@@ -1876,7 +1975,10 @@ jobs:
       head_sha: ${{ needs.changes.outputs.head_sha }}
 
   deployment-check:
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ needs.changes.outputs.heavy_runner == 'true' &&
+      needs.changes.outputs.heavy_slots != '0' &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     needs: [changes, short-check, python-suite, frontend-tests]
     if: |
       (github.ref == 'refs/heads/release' || github.ref == 'refs/heads/main') &&
@@ -1963,7 +2065,10 @@ jobs:
         rm -rf .venv || true
 
   notify:
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ needs.changes.outputs.heavy_runner == 'true' &&
+      needs.changes.outputs.heavy_slots != '0' &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     needs: [changes, python-suite, frontend-tests, deployment-check]
     if: ${{ always() && needs.changes.outputs.ready == 'true' && needs.changes.outputs.preflight != 'true' }}
 

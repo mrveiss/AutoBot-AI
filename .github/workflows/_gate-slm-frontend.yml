@@ -22,6 +22,10 @@ name: SLM Frontend Check (reusable body)
 on:
   workflow_call:
     inputs:
+      runner:
+        description: "JSON runner label(s) ci.yml passes: the self-hosted pool on a trusted run (#22975)"
+        type: string
+        default: '"ubuntu-latest"'
       slm_frontend:
         description: "'true' when autobot-slm-frontend or its i18n inputs changed"
         type: string
@@ -54,7 +58,7 @@ jobs:
   slm-frontend-check:
     if: ${{ inputs.draft != 'true' }}
     name: SLM Frontend Check
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner) }}
     defaults:
       run:
         working-directory: autobot-slm-frontend
