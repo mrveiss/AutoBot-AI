@@ -16,6 +16,7 @@ from api.source_scope import CROSS_SOURCE_OPENAPI
 from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_handling
 from autobot_shared.logging_manager import get_logger
 
+from ..index_dedup import release_queued, source_key
 from ..scanner import (
     _active_tasks,
     _current_indexing_task_id,
@@ -91,6 +92,7 @@ async def dequeue_source(source_id: str):
 
     if removed:
         await _remove_queue_entries_redis(source_id)
+        await release_queued(source_key(source_id, None))
     logger.info("Removed %d queue entries for source %s", removed, source_id)
     return JSONResponse(
         {

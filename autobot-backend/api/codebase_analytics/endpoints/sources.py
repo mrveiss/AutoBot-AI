@@ -186,35 +186,14 @@ def _create_sync_cleanup(task_id: str):
 
 
 async def _start_or_queue_indexing(source: CodeSource) -> None:
-    """Start the indexing subprocess now, or queue it behind the running job (#1133)."""
-    from ..scanner import (
-        _active_tasks,
-        _current_indexing_task_id,
-        _index_queue,
-        _persist_queue_entry,
-        _run_indexing_subprocess,
-        _tasks_lock,
-    )
-    from .indexing import _create_cleanup_callback
+    """Start the indexing subprocess now, or queue it behind the running job (#1133).
 
-    task_id = str(uuid.uuid4())
-    async with _tasks_lock:
-        if _current_indexing_task_id is None:
-            import api.codebase_analytics.scanner as _scanner
+    Goes through the one admission check, so a source already running or queued is
+    neither started nor queued twice (#22435).
+    """
+    from .indexing import start_or_queue_index
 
-            _scanner._current_indexing_task_id = task_id
-            task = asyncio.create_task(_run_indexing_subprocess(task_id, source.clone_path, source_id=source.id))
-            _active_tasks[task_id] = task
-            task.add_done_callback(_create_cleanup_callback(task_id))
-        else:
-            entry = {
-                "source_id": source.id,
-                "root_path": source.clone_path,
-                "queued_at": datetime.now(tz=timezone.utc).isoformat(),
-                "requested_by": "sync",
-            }
-            _index_queue.append(entry)
-            await _persist_queue_entry(entry)
+    await start_or_queue_index(source.id, source.clone_path, requested_by="sync")
 
 
 async def _trigger_indexing(source: CodeSource) -> None:

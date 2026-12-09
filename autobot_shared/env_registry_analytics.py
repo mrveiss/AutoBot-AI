@@ -239,3 +239,33 @@ register_env_var(
         range=(60, 604800),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_BUG_PREDICTOR_CACHE_SIZE",
+        type=int,
+        default=8,
+        description=(
+            "How many scan roots keep a bug predictor in the scan-time LRU cache "
+            "(api/codebase_analytics/bug_prediction_scope.py, #22133). One predictor per source checkout, so a "
+            "scan fans out over many files of one root without re-reading its git history. A blank or "
+            "malformed value falls back to the default; minimum 1."
+        ),
+        component="analytics",
+        range=(1, None),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CODEBASE_INDEX_CLAIM_TTL_S",
+        type=int,
+        default=86400,
+        description=(
+            "Seconds a per-source claim (running or queued) on a codebase index job lives in "
+            "Redis. A job releases its claim when it ends; the TTL only bounds a claim left by a "
+            "crashed worker. Read by api/codebase_analytics/index_dedup.py (#23018)."
+        ),
+        component="analytics",
+    )
+)

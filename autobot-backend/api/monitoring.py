@@ -789,8 +789,8 @@ async def get_current_metrics(
     error_code_prefix="MONITORING",
 )
 async def query_metrics(
+    query: MetricsQuery,
     admin_check: bool = Depends(check_admin_permission),
-    query: MetricsQuery = None,
 ):
     """Query historical performance metrics with filters. Issue #744: Requires admin authentication."""
     result = {
@@ -1000,31 +1000,19 @@ async def get_alertmanager_alerts(
     error_code_prefix="MONITORING",
 )
 async def update_performance_threshold(
+    threshold: ThresholdUpdate,
     admin_check: bool = Depends(check_admin_permission),
-    threshold: ThresholdUpdate = None,
 ):
     """Update performance monitoring thresholds. Issue #744: Requires admin authentication."""
     # Update threshold in monitoring system
     threshold_key = f"{threshold.category}_{threshold.metric}"
 
-    if threshold_key in performance_monitor.performance_baselines:
-        old_value = performance_monitor.performance_baselines[threshold_key]
-        performance_monitor.performance_baselines[threshold_key] = threshold.threshold
-
-        return {
-            "status": "updated",
-            "threshold_key": threshold_key,
-            "old_value": old_value,
-            "new_value": threshold.threshold,
-            "comparison": threshold.comparison,
-        }
-    else:
-        return {
-            "status": "created",
-            "threshold_key": threshold_key,
-            "new_value": threshold.threshold,
-            "comparison": threshold.comparison,
-        }
+    baselines = performance_monitor.performance_baselines
+    result = {"status": "created", "threshold_key": threshold_key}
+    if threshold_key in baselines:
+        result.update(status="updated", old_value=baselines[threshold_key])
+    baselines[threshold_key] = threshold.threshold
+    return {**result, "new_value": threshold.threshold, "comparison": threshold.comparison}
 
 
 @router.get("/export/metrics", response_model=None)

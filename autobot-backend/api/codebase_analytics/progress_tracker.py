@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Tuple
 
+from api.codebase_analytics.index_dedup import claim_queued, entry_key, running_task_for, unique_entries
 from api.codebase_analytics.run_status import STATUS_FAILED, STATUS_KILLED, RunKilled
 from autobot_shared.async_compat import fire_and_forget, run_or_schedule
 from autobot_shared.logging_manager import get_logger
@@ -223,8 +224,26 @@ async def _load_queue_from_redis() -> List[Dict]:
         return []
 
 
+async def _rewrite_queue_redis(entries: List[Dict]) -> None:
+    """Replace the Redis queue with ``entries`` (drops the duplicates recovery found, #22435)."""
+    try:
+        redis = await get_async_redis_client(database="analytics")
+        if not redis:
+            return
+        pipe = redis.pipeline()
+        pipe.delete(_QUEUE_REDIS_KEY)
+        for entry in entries:
+            pipe.rpush(_QUEUE_REDIS_KEY, json.dumps(entry, default=str))
+        await pipe.execute()
+    except Exception as e:
+        logger.debug("Redis queue rewrite failed (non-fatal): %s", e)
+
+
 async def recover_index_queue_into(tasks_lock: asyncio.Lock, index_queue) -> int:
     """Restore in-memory queue from Redis on startup (#1717).
+
+    One entry per source: duplicates, and entries for a source already running, are
+    dropped from memory and from Redis (#22435).
 
     Args:
         tasks_lock: The asyncio lock protecting index_queue
@@ -232,18 +251,21 @@ async def recover_index_queue_into(tasks_lock: asyncio.Lock, index_queue) -> int
 
     Returns the number of recovered entries.
     """
-    entries = await _load_queue_from_redis()
-    if not entries:
+    raw = await _load_queue_from_redis()
+    if not raw:
         return 0
+    kept = []
     async with tasks_lock:
-        for entry in entries:
-            if not any(
-                e.get("source_id") == entry.get("source_id") and e.get("root_path") == entry.get("root_path")
-                for e in index_queue
-            ):
-                index_queue.append(entry)
-    logger.info("Recovered %d queued indexing jobs from Redis (#1717)", len(entries))
-    return len(entries)
+        for entry in unique_entries(raw, running_keys=[entry_key(e) for e in index_queue]):
+            if await running_task_for(entry_key(entry)):
+                continue
+            kept.append(entry)
+            index_queue.append(entry)
+            await claim_queued(entry_key(entry))
+    if len(kept) != len(raw):
+        await _rewrite_queue_redis(kept)
+    logger.info("Recovered %d queued indexing jobs from Redis (%d dropped, #1717)", len(kept), len(raw) - len(kept))
+    return len(kept)
 
 
 def _create_initial_task_state(
