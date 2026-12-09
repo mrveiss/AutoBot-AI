@@ -296,6 +296,17 @@ async def test_provider_origins_are_allowed_and_cached_for_the_ttl(pinned_intern
 
 
 @pytest.mark.asyncio
+async def test_snapshot_has_static_origins_and_only_the_cached_provider_origins(pinned_internal):
+    """#20144: the sync snapshot never awaits a provider; it reflects what the last refresh cached."""
+    provider = AsyncMock(return_value=["http://10.9.9.9:8095"])
+    al.register_internal_origin_provider(provider)
+    assert al.internal_origins_snapshot() == al.static_internal_origins()
+    await al.internal_origins()
+    assert "http://10.9.9.9:8095" in al.internal_origins_snapshot()
+    assert provider.await_count == 1
+
+
+@pytest.mark.asyncio
 async def test_slow_provider_is_abandoned_after_the_timeout(pinned_internal, monkeypatch):
     import asyncio
 
@@ -489,3 +500,99 @@ async def test_bool_guard_refusal_keeps_the_private_network_hint():
     with pytest.raises(EgressBlockedError) as refused:
         await apply_egress_guard("http://10.1.2.3:8001/x", False)
     assert "AUTOBOT_CONNECTOR_PRIVATE_NETWORK_EGRESS=true" in str(refused.value)
+
+
+# --- AUTOBOT_DISABLE_EXTERNAL_APIS (#19822) ----------------------------------
+
+
+def _fake_dns(monkeypatch, ip):
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [(socket.AF_INET, 0, 0, "", (ip, 0))])
+
+
+@pytest.mark.asyncio
+async def test_switch_on_refuses_external(monkeypatch):
+    monkeypatch.setenv("AUTOBOT_DISABLE_EXTERNAL_APIS", "true")
+    _fake_dns(monkeypatch, PUBLIC_IP)
+    with pytest.raises(EgressBlockedError, match="AUTOBOT_DISABLE_EXTERNAL_APIS"):
+        await assert_public_egress("https://api.example.com/v1")
+
+
+@pytest.mark.asyncio
+async def test_switch_on_allows_internal(monkeypatch, pinned_internal):
+    monkeypatch.setenv("AUTOBOT_DISABLE_EXTERNAL_APIS", "true")
+    await assert_egress_policy("http://127.0.0.1:11434/api/tags")
+
+
+@pytest.mark.asyncio
+async def test_switch_off_allows_external(monkeypatch):
+    monkeypatch.delenv("AUTOBOT_DISABLE_EXTERNAL_APIS", raising=False)
+    _fake_dns(monkeypatch, PUBLIC_IP)
+    await assert_public_egress("https://api.example.com/v1")
+
+
+@pytest.mark.asyncio
+async def test_switch_on_allows_allowlisted_host_resolving_to_public_ip(monkeypatch):
+    monkeypatch.setenv("AUTOBOT_DISABLE_EXTERNAL_APIS", "true")
+    monkeypatch.setattr(al, "_ssot_service_urls", lambda: ["http://node.autobot.test:8001"])
+    _fake_dns(monkeypatch, PUBLIC_IP)
+    await assert_egress_policy("http://node.autobot.test:8001/api/health")
+
+
+@pytest.mark.asyncio
+async def test_switch_on_dns_failure_is_refused_not_retried(monkeypatch):
+    """#19822: a failed lookup is refused as external (fail closed); the host is resolved exactly once."""
+    monkeypatch.setenv("AUTOBOT_DISABLE_EXTERNAL_APIS", "true")
+    calls = []
+
+    def fail_then_public(*a, **k):
+        calls.append(a)
+        if len(calls) == 1:
+            raise socket.gaierror("temporary failure")
+        return [(socket.AF_INET, 0, 0, "", (PUBLIC_IP, 0))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", fail_then_public)
+    with pytest.raises(EgressBlockedError, match="AUTOBOT_DISABLE_EXTERNAL_APIS"):
+        await assert_public_egress("https://flaky.example.com/v1")
+    assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_switch_value_with_spaces_and_case_still_enables_it(monkeypatch):
+    monkeypatch.setenv("AUTOBOT_DISABLE_EXTERNAL_APIS", " True ")
+    _fake_dns(monkeypatch, PUBLIC_IP)
+    with pytest.raises(EgressBlockedError, match="AUTOBOT_DISABLE_EXTERNAL_APIS"):
+        await assert_public_egress("https://api.example.com/v1")
+
+
+@pytest.mark.asyncio
+async def test_cold_cache_with_a_provider_is_not_warm_and_warms_after_refresh(pinned_internal):
+    assert al.internal_origin_cache_warm()
+    al.register_internal_origin_provider(AsyncMock(return_value=["http://10.9.9.9:8095"]))
+    assert not al.internal_origin_cache_warm()
+    await al.internal_origins()
+    assert al.internal_origin_cache_warm()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mutate", ["invalidate", "register"])
+async def test_refresh_overlapping_an_invalidation_or_registration_does_not_publish(pinned_internal, mutate):
+    """A refresh that straddles a registration/invalidation returns its result but leaves the cache cold."""
+    import asyncio
+
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def slow_provider():
+        started.set()
+        await release.wait()
+        return ["http://10.8.8.8:8095"]
+
+    al.register_internal_origin_provider(slow_provider)
+    refresh = asyncio.ensure_future(al.internal_origins())
+    await started.wait()
+    if mutate == "invalidate":
+        al.invalidate_internal_origin_cache()
+    else:
+        al.register_internal_origin_provider(AsyncMock(return_value=["http://10.8.8.9:8095"]))
+    release.set()
+    assert "http://10.8.8.8:8095" in await refresh
+    assert al.internal_origins_snapshot_if_complete() is None
