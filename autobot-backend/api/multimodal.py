@@ -16,6 +16,12 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 
 from ai_hardware_accelerator import HardwareDevice, accelerated_embedding_generation
 from api.multimodal_outcome import raise_if_failed
+from api.multimodal_payloads import (
+    embedding_payload,
+    fusion_payload,
+    serialize_search_results,
+    stats_payload,
+)
 from api.schemas_ai_stack import (
     MultimodalBatchSizeData,
     MultimodalEmbeddingData,
@@ -165,6 +171,27 @@ async def process_image(
     return _processed_response(result, time.time() - start_time)
 
 
+async def _read_audio_upload(file: UploadFile) -> bytes:
+    """The upload's bytes, or a 400 when it is not audio or is empty."""
+    if not file.content_type or not file.content_type.startswith("audio/"):
+        raise HTTPException(status_code=400, detail="File must be an audio file")
+    audio_data = await read_capped_audio(file)
+    if len(audio_data) == 0:
+        raise HTTPException(status_code=400, detail="Empty audio file")
+    return audio_data
+
+
+def _build_audio_modal_input(audio_data: bytes, file: UploadFile, intent: str, user_id: str | None) -> MultiModalInput:
+    return MultiModalInput(
+        input_id=f"audio_{int(time.time() * 1000)}_{uuid.uuid4().hex[:8]}",
+        modality_type=ModalityType.AUDIO,
+        intent=_get_processing_intent(intent),
+        data=audio_data,
+        metadata={"filename": file.filename, "content_type": file.content_type},
+        user_id=user_id,
+    )
+
+
 @router.post("/process/audio", response_model=MultiModalResponse)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -182,30 +209,9 @@ async def process_audio(
     Issue #744: Requires authenticated user.
     """
     start_time = time.time()
-
-    if not file.content_type or not file.content_type.startswith("audio/"):
-        raise HTTPException(status_code=400, detail="File must be an audio file")
-
-    audio_data = await read_capped_audio(file)
-    if len(audio_data) == 0:
-        raise HTTPException(status_code=400, detail="Empty audio file")
-
-    # Create multi-modal input
-    input_id = f"audio_{int(time.time() * 1000)}_{uuid.uuid4().hex[:8]}"
-    metadata = {"filename": file.filename, "content_type": file.content_type}
-
-    modal_input = MultiModalInput(
-        input_id=input_id,
-        modality_type=ModalityType.AUDIO,
-        intent=_get_processing_intent(intent),
-        data=audio_data,
-        metadata=metadata,
-        user_id=_principal_id(current_user),
-    )
-
-    # Process with unified processor
+    audio_data = await _read_audio_upload(file)
+    modal_input = _build_audio_modal_input(audio_data, file, intent, _principal_id(current_user))
     result = await processor.process(modal_input)
-
     return _processed_response(result, time.time() - start_time)
 
 
@@ -244,6 +250,18 @@ async def process_text(
     return _processed_response(result, time.time() - start_time)
 
 
+def _device_preference(preferred: str | None) -> HardwareDevice | None:
+    """The requested accelerator, or None for auto (and for an unrecognised name)."""
+    if not preferred:
+        return None
+    device_mapping = {
+        "gpu": HardwareDevice.GPU,
+        "npu": HardwareDevice.NPU,
+        "cpu": HardwareDevice.CPU,
+    }
+    return device_mapping.get(preferred.lower())
+
+
 @router.post("/embeddings/generate", response_model=MultimodalEmbeddingData)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -260,34 +278,13 @@ async def generate_embedding(
     Issue #744: Requires authenticated user.
     """
     start_time = time.time()
-
-    # Map device preference
-    device_preference = None
-    if request.preferred_device:
-        device_mapping = {
-            "gpu": HardwareDevice.GPU,
-            "npu": HardwareDevice.NPU,
-            "cpu": HardwareDevice.CPU,
-        }
-        device_preference = device_mapping.get(request.preferred_device.lower())
-
-    # Generate embedding
+    device_preference = _device_preference(request.preferred_device)
     embedding = await accelerated_embedding_generation(
         content=request.content,
         modality=request.modality,
         preferred_device=device_preference,
     )
-
-    processing_time = time.time() - start_time
-
-    return {
-        "success": True,
-        "embedding": embedding.tolist(),
-        "dimension": len(embedding),
-        "modality": request.modality,
-        "processing_time": processing_time,
-        "device_used": str(device_preference) if device_preference else "auto",
-    }
+    return embedding_payload(embedding, request.modality, device_preference, time.time() - start_time)
 
 
 @router.post("/search/cross-modal", response_model=CrossModalSearchResponse)
@@ -307,10 +304,7 @@ async def cross_modal_search(
     """
     start_time = time.time()
 
-    # Get NPU search engine
     search_engine = await get_npu_search_engine()
-
-    # Perform cross-modal search
     results = await search_engine.cross_modal_search(
         query=request.query,
         query_modality=request.query_modality,
@@ -318,28 +312,7 @@ async def cross_modal_search(
         limit=request.limit,
         similarity_threshold=request.similarity_threshold,
     )
-
-    # Convert results to serializable format
-    serialized_results = {}
-    total_found = 0
-
-    for modality, modality_results in results.items():
-        serialized_modality_results = []
-        for result in modality_results:
-            serialized_modality_results.append(
-                {
-                    "content": result.content,
-                    "modality": result.modality,
-                    "metadata": result.metadata,
-                    "score": result.score,
-                    "doc_id": result.doc_id,
-                    "source_modality": result.source_modality,
-                    "fusion_confidence": result.fusion_confidence,
-                }
-            )
-        serialized_results[modality] = serialized_modality_results
-        total_found += len(serialized_modality_results)
-
+    serialized_results, total_found = serialize_search_results(results)
     processing_time = time.time() - start_time
 
     return CrossModalSearchResponse(
@@ -365,40 +338,24 @@ async def get_multimodal_stats(
 
     Issue #744: Requires authenticated user.
     """
-    # Get unified processor stats
     processor_stats = processor.get_stats()
+    model_availability = processor_stats.get("model_availability", {})
+    return stats_payload(
+        processor_stats,
+        _get_gpu_stats(),
+        await _search_engine_status(),
+        _extract_model_availability_flags(model_availability),
+    )
 
-    gpu_available, gpu_stats = _get_gpu_stats()
 
-    # Get search engine status
-    search_engine_status = {}
+async def _search_engine_status() -> dict:
+    """The NPU search engine's health, or an "unavailable" stub when it cannot be reached."""
     try:
         search_engine = await get_npu_search_engine()
-        search_engine_status = await search_engine.get_health_status()
+        return await search_engine.get_health_status()
     except Exception as e:
         logger.exception("Unexpected error: %s", e)
-        search_engine_status = {
-            "error": "Internal server error",
-            "status": "unavailable",
-        }
-
-    # Issue #675: Extract model availability for top-level access
-    model_availability = processor_stats.get("model_availability", {})
-    vision_available, voice_available = _extract_model_availability_flags(model_availability)
-
-    return {
-        "success": True,
-        "timestamp": time.time(),
-        "processor_stats": processor_stats,
-        "gpu_available": gpu_available,
-        "gpu_stats": gpu_stats,
-        "search_engine_status": search_engine_status,
-        # Issue #675: Add top-level model availability flags for easy frontend access
-        "vision_models_available": vision_available,
-        "audio_models_available": voice_available,
-        "model_availability": model_availability,
-        "system_status": "healthy",
-    }
+        return {"error": "Internal server error", "status": "unavailable"}
 
 
 def _get_gpu_stats() -> tuple:
@@ -534,7 +491,6 @@ async def combine_multimodal_inputs(
     if not inputs:
         raise HTTPException(status_code=400, detail="At least one input modality required")
 
-    # Process all inputs
     results = [await processor.process(modal_input) for modal_input in inputs]
 
     # Create combined input and process fusion
@@ -543,24 +499,7 @@ async def combine_multimodal_inputs(
 
     for outcome in (*results, fusion_result):
         raise_if_failed(outcome, "combine_multimodal_inputs")
-    processing_time = time.time() - start_time
-
-    return {
-        "success": True,
-        "fusion_result": fusion_result.result_data,
-        "individual_results": [
-            {
-                "modality": r.modality_type.value,
-                "confidence": r.confidence,
-                "data": r.result_data,
-                "persistence": (r.metadata or {}).get("persistence"),
-            }
-            for r in results
-        ],
-        "processing_time": processing_time,
-        "fusion_confidence": fusion_result.confidence,
-        "modalities_combined": len(inputs),
-    }
+    return fusion_payload(results, fusion_result, time.time() - start_time)
 
 
 # Performance monitoring endpoints

@@ -30011,7 +30011,7 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
         self.assertIn("ModalityType.IMAGE", image_source)
 
         # Verify process_audio uses ModalityType.AUDIO
-        audio_source = inspect.getsource(multimodal.process_audio)
+        audio_source = inspect.getsource(multimodal._build_audio_modal_input)
         self.assertIn("ModalityType.AUDIO", audio_source)
 
         # Verify process_text uses ModalityType.TEXT
@@ -30049,9 +30049,8 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
         # Verify generate_embedding uses accelerated_embedding_generation
         embedding_source = inspect.getsource(multimodal.generate_embedding)
         self.assertIn("accelerated_embedding_generation", embedding_source)
-        self.assertIn("HardwareDevice.GPU", embedding_source)
-        self.assertIn("HardwareDevice.NPU", embedding_source)
-        self.assertIn("HardwareDevice.CPU", embedding_source)
+        for device in ("GPU", "NPU", "CPU"):
+            self.assertIn(f"HardwareDevice.{device}", inspect.getsource(multimodal._device_preference))
 
     def test_batch_171_migration_preserves_npu_search(self):
         """Verify migration preserves NPU search engine integration"""
