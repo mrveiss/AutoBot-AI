@@ -94,6 +94,9 @@ jobs:
         with:
           system-packages: 'false'
 
+      - name: Create the overlay virtualenv (the shared one stays as cached, #22943)
+        run: bash scripts/ci/overlay_venv.sh
+
       - name: Install test dependencies
         run: |
           # Hermetic essentials for both test files (no Postgres/Redis needed).
