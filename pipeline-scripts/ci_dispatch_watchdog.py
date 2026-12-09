@@ -247,7 +247,7 @@ class PullHead(NamedTuple):
     same_repo: bool
 
 
-def _env_int(name: str, default: int) -> int:
+def env_positive_int(name: str, default: int) -> int:
     """Read a positive integer from the environment, falling back to *default*."""
     raw = os.environ.get(name, "").strip()
     if not raw:
@@ -317,9 +317,9 @@ def _env_non_negative_int(name: str, default: int) -> int:
     """
     Read a non-negative integer from the environment.
 
-    Separate from :func:`_env_int` because zero is meaningful here — it is how
+    Separate from :func:`env_positive_int` because zero is meaningful here — it is how
     ``WATCHDOG_ONLY_PR`` says "every open PR" — while every threshold read by
-    ``_env_int`` would be nonsense at zero.
+    ``env_positive_int`` would be nonsense at zero.
     """
     raw = os.environ.get(name, "").strip()
     if not raw:
@@ -1174,16 +1174,16 @@ def load_config() -> Dict[str, Any]:
         "api_root": os.environ.get("GITHUB_API_URL", DEFAULT_API_ROOT),
         "base_branch": os.environ.get("WATCHDOG_BASE_BRANCH", DEFAULT_BASE_BRANCH),
         "workflow_dir": os.environ.get("WATCHDOG_WORKFLOW_DIR", DEFAULT_WORKFLOW_DIR),
-        "grace_minutes": _env_int("WATCHDOG_GRACE_MINUTES", DEFAULT_GRACE_MINUTES),
-        "stall_minutes": _env_int("WATCHDOG_STALL_MINUTES", DEFAULT_STALL_MINUTES),
-        "max_approvals": _env_int("WATCHDOG_MAX_APPROVALS", DEFAULT_MAX_APPROVALS),
-        "poll_attempts": _env_int("WATCHDOG_POLL_ATTEMPTS", DEFAULT_POLL_ATTEMPTS),
-        "poll_interval_seconds": _env_int("WATCHDOG_POLL_INTERVAL_SECONDS", DEFAULT_POLL_INTERVAL_SECONDS),
+        "grace_minutes": env_positive_int("WATCHDOG_GRACE_MINUTES", DEFAULT_GRACE_MINUTES),
+        "stall_minutes": env_positive_int("WATCHDOG_STALL_MINUTES", DEFAULT_STALL_MINUTES),
+        "max_approvals": env_positive_int("WATCHDOG_MAX_APPROVALS", DEFAULT_MAX_APPROVALS),
+        "poll_attempts": env_positive_int("WATCHDOG_POLL_ATTEMPTS", DEFAULT_POLL_ATTEMPTS),
+        "poll_interval_seconds": env_positive_int("WATCHDOG_POLL_INTERVAL_SECONDS", DEFAULT_POLL_INTERVAL_SECONDS),
         "status_context": os.environ.get("WATCHDOG_STATUS_CONTEXT", DEFAULT_STATUS_CONTEXT),
-        "max_job_lookups": _env_int("WATCHDOG_MAX_JOB_LOOKUPS", DEFAULT_MAX_JOB_LOOKUPS),
-        "max_queued_job_lookups": _env_int("WATCHDOG_MAX_QUEUED_JOB_LOOKUPS", DEFAULT_QUEUED_JOB_LOOKUPS),
-        "job_overdue_minutes": _env_int("WATCHDOG_JOB_OVERDUE_MINUTES", DEFAULT_JOB_OVERDUE_MINUTES),
-        "max_superseded_reported": _env_int("WATCHDOG_MAX_SUPERSEDED_REPORTED", DEFAULT_SUPERSEDED_REPORTED),
+        "max_job_lookups": env_positive_int("WATCHDOG_MAX_JOB_LOOKUPS", DEFAULT_MAX_JOB_LOOKUPS),
+        "max_queued_job_lookups": env_positive_int("WATCHDOG_MAX_QUEUED_JOB_LOOKUPS", DEFAULT_QUEUED_JOB_LOOKUPS),
+        "job_overdue_minutes": env_positive_int("WATCHDOG_JOB_OVERDUE_MINUTES", DEFAULT_JOB_OVERDUE_MINUTES),
+        "max_superseded_reported": env_positive_int("WATCHDOG_MAX_SUPERSEDED_REPORTED", DEFAULT_SUPERSEDED_REPORTED),
         "only_pr": _env_non_negative_int("WATCHDOG_ONLY_PR", DEFAULT_ONLY_PR),
     }
 
