@@ -109,6 +109,7 @@ def _client(user, monkeypatch, last_admin=False):
     # The module whose globals the service's own method reads (the helper may load it under another object).
     monkeypatch.setitem(UserService._guard_last_admin.__globals__, "ensure_not_last_platform_admin", database_check)
     monkeypatch.setattr(scim, "UserService", Service)
+    monkeypatch.setattr(provisioning, "UserService", Service)  # provision_user reads its own module's name
     monkeypatch.setattr(scim, "TenantContext", TenantContext)
     session = FakeAsyncSession()
     session.info, session.profile_writes, session.audits = {}, [], []
@@ -276,7 +277,7 @@ async def test_a_user_created_inactive_answers_201_when_the_marker_fails(store, 
     async def create_user(self, **_fields):
         return user
 
-    monkeypatch.setattr(scim.UserService, "create_user", create_user)
+    monkeypatch.setattr(provisioning.UserService, "create_user", create_user)
     store.down = True
     body = {"userName": "alice", "active": False, "emails": [{"value": "a@x.io", "primary": True}]}
     response = await _call(transport, "POST", "/scim/v2/Users", json=body)

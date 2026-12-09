@@ -370,7 +370,8 @@ class TestScimReservedUsername:
 
     @staticmethod
     def _svc():
-        from autobot_shared.user_management.user_service_errors import ReservedUsernameError
+        # The class the loaded provisioning module catches; a fresh import is a different class object.
+        ReservedUsernameError = _scim._provisioning.ReservedUsernameError
 
         async def _create(email, username, display_name):
             if username.lower() == "default":
