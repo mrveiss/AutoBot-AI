@@ -122,7 +122,10 @@ async def _write_membership(redis: Any, fact_id: str, category_id: str, held: bo
 
 
 async def set_fact_category(redis: Any, fact_id: str, category_id: str) -> bool:
-    """Write ``category_id`` on ``fact:{id}`` only while the fact exists; False (nothing written) if it is gone (#22239)."""
+    """Write ``category_id`` on ``fact:{id}`` only while the fact exists (#22239).
+
+    Returns False, writing nothing, if the fact is gone.
+    """
     return bool(await redis.eval(_SET_CATEGORY_LUA, 1, f"fact:{fact_id}", category_id))
 
 

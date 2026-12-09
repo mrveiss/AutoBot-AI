@@ -73,7 +73,10 @@ async def _propose_one(service, category_id: str, fact_ids: list[str]) -> str:
 
 
 async def propose_stale_category_ids(redis) -> list[str]:
-    """Sweep the category indexes and raise proposals (at most ``MAX_IDS_PER_PROPOSAL`` ids each) per category with new stale ids. Never removes anything."""
+    """Sweep the category indexes and raise proposals per category with new stale ids.
+
+    Each proposal carries at most ``MAX_IDS_PER_PROPOSAL`` ids. Never removes anything.
+    """
     from knowledge.category_stale_ids import find_stale_ids
     from services.approval_gate_service import ApprovalGateService
     from user_management.database import get_async_session_factory
