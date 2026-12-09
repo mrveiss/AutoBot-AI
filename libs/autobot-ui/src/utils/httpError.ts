@@ -75,15 +75,20 @@ export interface ErrorInfo {
   details: Record<string, unknown> | null
 }
 
-/** Read a failed Response: the message is the body's `error`, `message` or `detail`. */
+/**
+ * Read a failed Response: the message is the readable text of the body's `error`, `message` or `detail`
+ * (a string, or the standard error envelope, top-level or under `detail`). A body with none of those
+ * reads as the status text, never as the body's JSON (#22965).
+ */
 export async function extractErrorInfo(response: Response): Promise<ErrorInfo> {
+  const fallback = response.statusText || 'Unknown error'
   try {
     const errorData = await response.json()
-    const raw = errorData.error || errorData.message || errorData.detail
-    const message = raw == null ? JSON.stringify(errorData) || 'Unknown error' : detailText(raw) ?? JSON.stringify(raw)
-    return { status: response.status, message, details: errorData }
+    const candidates = [errorData.error, errorData.message, errorData.detail]
+    const readable = candidates.map((c) => detailText(c) ?? detailText({ error: c })).find((text) => text)
+    return { status: response.status, message: readable || fallback, details: errorData }
   } catch {
-    return { status: response.status, message: response.statusText || 'Unknown error', details: null }
+    return { status: response.status, message: fallback, details: null }
   }
 }
 

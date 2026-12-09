@@ -91,9 +91,24 @@ describe('extractErrorInfo / httpErrorFrom', () => {
   it('takes error, then message, then detail from a JSON body', async () => {
     expect((await extractErrorInfo(res(400, '{"error":"e","detail":"d"}'))).message).toBe('e')
     expect((await extractErrorInfo(res(400, '{"message":"m"}'))).message).toBe('m')
-    expect((await extractErrorInfo(res(422, '{"detail":[{"msg":"bad"}]}'))).message).toBe('[{"msg":"bad"}]')
+    expect((await extractErrorInfo(res(422, '{"detail":[{"msg":"bad"}]}')))).message).toBe('Unknown error')
     expect((await extractErrorInfo(res(500, '{"detail":{"error":{"message":"env","code":"C"}}}'))).message).toBe('env')
-    expect((await extractErrorInfo(res(400, '{"other":1}'))).message).toBe('{"other":1}')
+  })
+
+  it('reads the message of a top-level error envelope', async () => {
+    const info = await extractErrorInfo(res(500, '{"error":{"message":"Disk full","code":"E_DISK"}}'))
+    expect(info.message).toBe('Disk full')
+    expect(info.message).not.toContain('{')
+  })
+
+  it('never renders an unrecognized object as JSON: it reads as the status text, or a generic message', async () => {
+    for (const body of ['{"other":1}', '{"error":{"code":"E"}}', '{"detail":[{"msg":"bad"}]}']) {
+      const withText = await extractErrorInfo(res(400, body, 'application/json', 'Bad Request'))
+      expect(withText.message).toBe('Bad Request')
+      expect(withText.message).not.toContain('{')
+      const bare = await extractErrorInfo(res(400, body))
+      expect(bare.message).not.toContain('{')
+    }
   })
 
   it('falls back to statusText with no details when the body is not JSON', async () => {
