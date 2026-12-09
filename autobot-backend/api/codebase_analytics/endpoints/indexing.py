@@ -9,9 +9,8 @@ Codebase indexing endpoints
 import asyncio
 import uuid
 from datetime import datetime, timezone
-from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
 
@@ -19,7 +18,6 @@ from api.source_scope import SourceIdQuery, require_source_id
 from auth_middleware import get_current_user
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.security.path_validator import PROJECT_ALLOWED_ROOTS, validate_path
 from constants.path_constants import PATH
 from security.human_admin import HUMAN_ADMIN_DEPENDENCIES
 
@@ -54,6 +52,7 @@ class IndexCodebaseRequest(BaseModel):
 from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_handling
 
 from ..index_dedup import (
+    CONTENDED,
     claim_queued,
     claim_run,
     entry_key,
@@ -64,7 +63,8 @@ from ..index_dedup import (
     source_key,
     start_keepalive,
 )
-from ..progress_tracker import _save_task_to_redis
+from ..index_target import _SyncNeeded, _validate_and_get_path
+from ..progress_tracker import _rewrite_queue_redis, _save_task_to_redis
 from ..scanner import (
     _active_tasks,
     _index_queue,
@@ -103,7 +103,16 @@ def _job_is_running() -> bool:
 
 
 def _already_running_body(task_id: str) -> dict:
-    """The running job's identity, so the caller follows it instead of starting another (#22435)."""
+    """The running job's identity, so the caller follows it instead of starting another (#22435).
+
+    ``CONTENDED``: another worker won the claim and has not written it yet, so there is no id to name.
+    """
+    if task_id == CONTENDED:
+        return {
+            "task_id": None,
+            "status": "already_running",
+            "message": "Another worker is starting an indexing job for this source.",
+        }
     return {
         "task_id": task_id,
         "status": "already_running",
@@ -131,7 +140,8 @@ async def _enqueue_once(key: str, source_id: str | None, root_path: str, request
 
     Issue #1717: persists the queue entry to Redis for restart survival.
     """
-    if not await claim_queued(key, _index_queue):
+    mark = await claim_queued(key, _index_queue)
+    if mark is None:
         position = await queued_position(key, _index_queue)
         logger.info("Indexing already queued (position %d): %s", position, root_path)
         return _queued_body(position)
@@ -143,7 +153,7 @@ async def _enqueue_once(key: str, source_id: str | None, root_path: str, request
     }
     _index_queue.append(entry)
     await _persist_queue_entry(entry)
-    await release_queued(key)  # the queue entry now says it is queued
+    await release_queued(key, mark)  # the queue entry now says it is queued
     logger.info("Indexing queued (position %d): %s", len(_index_queue), root_path)
     return _queued_body(len(_index_queue))
 
@@ -201,88 +211,51 @@ async def start_or_queue_index(source_id: str | None, root_path: str, requested_
     }
 
 
-class _SyncNeeded:
-    """Sentinel returned when a code source needs syncing before indexing."""
+async def _purge_queued_duplicates(key: str) -> None:
+    """Drop the entries still queued for a source that is starting now, in memory and in Redis."""
+    kept = [entry for entry in _index_queue if entry_key(entry) != key]
+    if len(kept) == len(_index_queue):
+        return
+    _index_queue.clear()
+    _index_queue.extend(kept)
+    await _rewrite_queue_redis(kept)
 
-    def __init__(self, source):
-        self.source = source
 
-
-async def _validate_and_get_path(
-    request: IndexCodebaseRequest,
-) -> "str | _SyncNeeded":
-    """Validate request and return the resolved index path (Issue #398 + #1133).
-
-    Returns the path string when ready. Returns a ``_SyncNeeded`` sentinel when
-    the source's clone directory does not exist and a sync must run first.
-    """
-    if request.source_id:
-        from ..source_storage import get_source
-
-        source = await get_source(request.source_id)
-        if source is None:
-            raise HTTPException(
-                status_code=404,
-                detail=f"Source {request.source_id} not found",
-            )
-        if not source.clone_path:
-            from ..source_models import SourceStatus
-            from ..source_paths import make_clone_path
-
-            source.clone_path = make_clone_path(source.id)
-            source.status = SourceStatus.SYNCING
-            from ..source_storage import save_source as _save
-
-            await _save(source)
-
-        if not Path(source.clone_path).is_dir():
-            return _SyncNeeded(source)
-
-        return source.clone_path
-    if request.root_path:
-        try:
-            safe_path_str = validate_path(request.root_path, must_exist=True, allowed_roots=PROJECT_ALLOWED_ROOTS)
-            target_path = Path(safe_path_str)
-        except (ValueError, PermissionError):
-            raise HTTPException(
-                status_code=400,
-                detail="Invalid or inaccessible path",
-            )
-        try:
-            if not target_path.is_dir():
-                raise HTTPException(
-                    status_code=400,
-                    detail="Path is not a directory",
-                )
-        except OSError:
-            raise HTTPException(
-                status_code=400,
-                detail="Cannot access path",
-            )
-        return str(target_path.resolve())
-    # Unreachable through the route: the request model refuses a body naming neither.
-    raise HTTPException(status_code=400, detail="exactly one of source_id and root_path is required")
+async def _start_queued_entry(job: dict) -> bool:
+    """Start one dequeued entry. False = not started: its source already runs, or the launch failed (re-queued)."""
+    key = entry_key(job)
+    path = job.get("root_path") or str(PATH.PROJECT_ROOT)
+    task_id = str(uuid.uuid4())
+    if holder := await claim_run(key, task_id):
+        logger.info("Dropped queued job for %s: already running as %s", path, holder)
+        return False
+    await _purge_queued_duplicates(key)
+    try:
+        await _launch_job(task_id, key, path, job.get("source_id"))
+    except Exception as exc:
+        logger.warning("Launching the queued index job for %s failed, entry re-queued: %s", key, exc)
+        _index_queue.append(job)
+        await _persist_queue_entry(job)
+        return False
+    logger.info("Auto-started queued job %s for %s", task_id, path)
+    return True
 
 
 async def _start_next_queued_job() -> None:
     """Dequeue and start the next pending indexing job (#1133, #1717).
 
-    A queued entry whose source is already running (another worker, or a request that
-    started it directly meanwhile) is dropped, not run twice (#22435).
+    An entry whose source already runs is dropped, and so is any later entry of the source
+    that starts, so a duplicate never causes a second run (#22435). An entry that fails to
+    launch goes to the back of the queue and the next one is tried.
     """
     async with _tasks_lock:
-        while _index_queue and not _job_is_running():
-            next_job = _index_queue.popleft()
+        for _ in range(len(_index_queue)):
+            if not _index_queue or _job_is_running():
+                break
+            job = _index_queue.popleft()
             await _pop_queue_entry_redis()  # #1717: keep in-memory and Redis in sync
-            key = entry_key(next_job)
-            next_path = next_job.get("root_path") or str(PATH.PROJECT_ROOT)
-            task_id = str(uuid.uuid4())
-            holder = await claim_run(key, task_id)
-            if holder:
-                logger.info("Dropped queued job for %s: already running as %s", next_path, holder)
-                continue
-            await _launch_job(task_id, key, next_path, next_job.get("source_id"))
-            logger.info("Auto-started queued job %s for %s", task_id, next_path)
+            if await _start_queued_entry(job):
+                break
 
 
 async def _finish_job(task_id: str, key: str) -> None:

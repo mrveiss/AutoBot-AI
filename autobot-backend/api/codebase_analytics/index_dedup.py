@@ -17,11 +17,12 @@ refreshes (``start_keepalive``), and a holder counts only while its task is live
 """
 
 import asyncio
+import uuid
 from datetime import datetime, timezone
 from typing import Awaitable, Callable, Iterable
 
 from api.codebase_analytics.run_status import TERMINAL_STATUSES
-from autobot_shared.env_registry_analytics import INDEX_CLAIM_TTL_DEFAULT_S
+from autobot_shared.env_registry_analytics import INDEX_CLAIM_TTL_DEFAULT_S, INDEX_ENQUEUE_MARK_TTL_DEFAULT_S
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
@@ -29,6 +30,9 @@ from autobot_shared.redis_client import get_async_redis_client
 logger = get_logger(__name__)
 
 INDEX_CLAIM_TTL_S = env_int("AUTOBOT_CODEBASE_INDEX_CLAIM_TTL_S", INDEX_CLAIM_TTL_DEFAULT_S)
+INDEX_ENQUEUE_MARK_TTL_S = env_int("AUTOBOT_CODEBASE_INDEX_ENQUEUE_MARK_TTL_S", INDEX_ENQUEUE_MARK_TTL_DEFAULT_S)
+# Answer for a claim that lost a contended SET with no holder to name (the winner is mid-start).
+CONTENDED = "contended"
 _KEEPALIVE_INTERVAL_S = max(1, INDEX_CLAIM_TTL_S // 3)
 
 _RUN_PREFIX = "codebase:index_run:"
@@ -133,31 +137,48 @@ async def running_task_for(key: str) -> str | None:
     return None
 
 
+async def _try_set(key: str, task_id: str) -> bool | None:
+    """SET NX the run claim: True = won, False = another worker holds it, None = Redis unavailable."""
+    redis = await _redis(key)
+    if redis is None:
+        return None
+    try:
+        return bool(await redis.set(f"{_RUN_PREFIX}{key}", task_id, nx=True, ex=INDEX_CLAIM_TTL_S))
+    except Exception as exc:
+        _warn_per_process(key, exc)
+        return None
+
+
 async def claim_run(key: str, task_id: str) -> str | None:
-    """Atomically claim the right to run this source. None = claimed, else the live holder's task id."""
+    """Atomically claim the right to run this source. None = claimed, else the holder's task id (or CONTENDED).
+
+    The process-local claim stands in only when Redis is unavailable; a SET that Redis answered
+    with "no" never becomes a claim, however often it is retried.
+    """
     for _ in range(2):  # a holder that expired between the failed SET and the read gets one retry
         if holder := await running_task_for(key):
             return holder
-        redis = await _redis(key)
-        if redis is None:
-            break
-        try:
-            if await redis.set(f"{_RUN_PREFIX}{key}", task_id, nx=True, ex=INDEX_CLAIM_TTL_S):
-                break
-        except Exception as exc:
-            _warn_per_process(key, exc)
-            break
-    _running[key] = task_id
-    return None
+        won = await _try_set(key, task_id)
+        if won is not False:
+            _running[key] = task_id
+            return None
+    return await _redis_holder(key) or CONTENDED
 
 
 async def refresh_run(key: str, task_id: str) -> None:
-    """Extend this job's claim, if it still holds it."""
+    """Extend this job's claim; if it expired meanwhile, take it again, or name who holds it now."""
     redis = await _redis(key)
     if redis is None:
         return
     try:
-        await redis.eval(_REFRESH_IF_OWNER, 1, f"{_RUN_PREFIX}{key}", task_id, INDEX_CLAIM_TTL_S)
+        if await redis.eval(_REFRESH_IF_OWNER, 1, f"{_RUN_PREFIX}{key}", task_id, INDEX_CLAIM_TTL_S):
+            return
+        if await redis.set(f"{_RUN_PREFIX}{key}", task_id, nx=True, ex=INDEX_CLAIM_TTL_S):
+            logger.warning("Index claim on %s had expired: re-claimed by task %s", key, task_id)
+            return
+        logger.warning(
+            "Index claim on %s lost: task %s runs on, but %s holds it", key, task_id, await _redis_holder(key)
+        )
     except Exception as exc:
         _warn_per_process(key, exc)
 
@@ -206,37 +227,35 @@ async def _shared_position(key: str) -> int | None:
     return local_position(key, await _load_queue_from_redis())
 
 
-async def claim_queued(key: str, queue: Iterable[dict]) -> bool:
-    """Mark this source as being queued. False = it is already queued, here or in another worker.
+async def claim_queued(key: str, queue: Iterable[dict]) -> str | None:
+    """Mark this source as being queued: a token to release with, or None when it is queued or being queued.
 
     The queue itself (this process's, then the shared Redis list) says whether a source is
-    queued. The mark only serialises two workers enqueueing at once, so a mark whose queue
-    entry does not exist is stale (its worker died mid-enqueue) and is cleared once.
+    queued. The mark, an owner-checked SET NX with a short TTL, serialises two workers
+    enqueueing at once: a request that finds it held is answered as queued, and a held mark
+    is never deleted by anyone but its owner (it expires by itself if its owner died).
     """
     if local_position(key, queue) is not None or await _shared_position(key) is not None:
-        return False
+        return None
+    token = uuid.uuid4().hex
     redis = await _redis(key)
     if redis is None:
-        return True
+        return token
     try:
-        mark = f"{_QUEUED_PREFIX}{key}"
-        for _ in range(2):
-            if await redis.set(mark, "1", nx=True, ex=INDEX_CLAIM_TTL_S):
-                return True
-            await redis.delete(mark)  # no queue entry exists for it: stale, from a worker that died
+        won = await redis.set(f"{_QUEUED_PREFIX}{key}", token, nx=True, ex=INDEX_ENQUEUE_MARK_TTL_S)
     except Exception as exc:
         _warn_per_process(key, exc)
-        return True
-    return False
+        return token
+    return token if won else None
 
 
-async def release_queued(key: str) -> None:
-    """Clear the enqueue mark of this source (its queue entry is written)."""
+async def release_queued(key: str, token: str) -> None:
+    """Clear the enqueue mark of this source if ``token`` still owns it (its queue entry is written)."""
     redis = await _redis(key)
     if redis is None:
         return
     try:
-        await redis.delete(f"{_QUEUED_PREFIX}{key}")
+        await redis.eval(_RELEASE_IF_OWNER, 1, f"{_QUEUED_PREFIX}{key}", token)
     except Exception as exc:
         logger.warning("Index queue mark release failed for %s (TTL expires it): %s", key, exc)
 

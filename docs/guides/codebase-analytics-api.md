@@ -2278,7 +2278,7 @@ the file patterns for environment analysis.
 trigger `_start_next_queued_job`.
 
 **Fix:** Cancel the stuck job with `POST /index/cancel`, which resets the
-`_current_indexing_task_id` and allows queued jobs to proceed.
+running-job id (read through `current_indexing_task_id()`) and allows queued jobs to proceed.
 
 ### Source sync fails with "not a git repository"
 

@@ -23,7 +23,7 @@ from ..scanner import (
     _tasks_lock,
     indexing_tasks,
 )
-from .indexing import current_indexing_task_id  # noqa: E402
+from .indexing import current_indexing_task_id
 
 logger = get_logger(__name__)
 

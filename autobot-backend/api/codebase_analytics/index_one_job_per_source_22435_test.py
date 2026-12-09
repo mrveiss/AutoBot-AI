@@ -15,28 +15,48 @@ import pytest
 from api.codebase_analytics import index_dedup, progress_tracker
 from api.codebase_analytics.endpoints import indexing, queue
 
+SHORT_TTL_S = 5  # a claim written with this TTL, before the clock moves
+
 
 class FakeRedis:
-    """The Redis calls index_dedup makes, with SET NX semantics."""
+    """The Redis calls index_dedup makes: SET NX with a TTL on a settable clock, owner-checked delete and expire."""
 
     def __init__(self):
         self.data = {}
+        self.expires = {}  # key -> clock time it lapses; absent = never
+        self.now = 0.0
+
+    def _live(self):
+        for key in [k for k, t in self.expires.items() if t <= self.now]:
+            self.data.pop(key, None)
+            del self.expires[key]
 
     async def set(self, key, value, nx=False, ex=None):
+        self._live()
         if nx and key in self.data:
             return None
         self.data[key] = value
+        if ex:
+            self.expires[key] = self.now + ex
         return True
 
     async def get(self, key):
+        self._live()
         return self.data.get(key)
 
     async def delete(self, key):
+        self._live()
+        self.expires.pop(key, None)
         return int(self.data.pop(key, None) is not None)
 
-    async def eval(self, script, _numkeys, key, task_id, *_ttl):
-        if self.data.get(key) == task_id and "del" in script:
-            del self.data[key]
+    async def eval(self, script, _numkeys, key, token, *args):
+        self._live()
+        if self.data.get(key) != token:
+            return 0
+        if "expire" in script:
+            self.expires[key] = self.now + int(args[0])
+            return 1
+        return await self.delete(key)
 
 
 @pytest.fixture
@@ -243,3 +263,131 @@ async def test_redis_down_warns_once_per_call_naming_the_key(monkeypatch, caplog
         await index_dedup.running_task_for("source:atlas")
     text = " ".join(r.getMessage() for r in caplog.records)
     assert "source:atlas" in text and "per-process dedup only, cross-worker duplicates possible" in text
+
+
+def _fake_task():
+    return asyncio.get_running_loop().create_task(asyncio.Event().wait())
+
+
+@pytest.mark.asyncio
+async def test_the_keepalive_refreshes_the_claim_ttl_and_stamps_the_state(started, monkeypatch):
+    monkeypatch.setattr(index_dedup, "_KEEPALIVE_INTERVAL_S", 0.01)
+    monkeypatch.setattr(index_dedup, "INDEX_CLAIM_TTL_S", 100)
+    claim = f"{index_dedup._RUN_PREFIX}source:atlas"
+    await started.redis.set(claim, "t1", nx=True, ex=SHORT_TTL_S)
+    started.redis.now = 4.0  # 1s left of the original 5
+    job, touch = _fake_task(), AsyncMock()
+    index_dedup.start_keepalive("source:atlas", "t1", job, touch)
+    await asyncio.sleep(0.1)
+    assert started.redis.expires[claim] == 104.0
+    assert touch.await_count >= 1
+    job.cancel()
+
+
+@pytest.mark.asyncio
+async def test_a_second_worker_never_claims_a_source_the_first_holds(started, monkeypatch):
+    assert await index_dedup.claim_run("source:atlas", "t-a") is None
+    monkeypatch.setattr(index_dedup, "_running", {})  # worker B: its own process-local state, the same Redis
+    monkeypatch.setattr(index_dedup, "_local_tasks", {})
+    assert await index_dedup.claim_run("source:atlas", "t-b") == "t-a"
+    assert "source:atlas" not in index_dedup._running
+    assert started.redis.data[f"{index_dedup._RUN_PREFIX}source:atlas"] == "t-a"
+
+
+@pytest.mark.asyncio
+async def test_a_contended_set_with_no_holder_to_name_is_never_a_claim(started, monkeypatch):
+    monkeypatch.setattr(started.redis, "set", AsyncMock(return_value=None))
+    assert await index_dedup.claim_run("source:atlas", "t-b") == index_dedup.CONTENDED
+    assert "source:atlas" not in index_dedup._running
+    answer = await indexing.start_or_queue_index("atlas", "/clone/atlas")
+    assert (answer["status"], answer["task_id"]) == ("already_running", None) and not started.launched
+
+
+@pytest.mark.asyncio
+async def test_redis_unavailable_still_claims_in_process(started, monkeypatch):
+    monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=None))
+    assert await index_dedup.claim_run("source:atlas", "t1") is None
+    assert await index_dedup.claim_run("source:atlas", "t2") == "t1"
+
+
+@pytest.mark.asyncio
+async def test_an_enqueue_during_a_held_mark_makes_no_second_entry(started):
+    await _first_run("atlas", "/clone/atlas")
+    started.redis.data[f"{index_dedup._QUEUED_PREFIX}source:borealis"] = "other-workers-token"
+    answer = await indexing.start_or_queue_index("borealis", "/clone/borealis")
+    assert answer["status"] == "queued" and not indexing._index_queue
+    indexing._persist_queue_entry.assert_not_awaited()
+    assert started.redis.data[f"{index_dedup._QUEUED_PREFIX}source:borealis"] == "other-workers-token"  # not deleted
+
+
+@pytest.mark.asyncio
+async def test_the_enqueue_mark_is_released_by_its_owner_and_lapses_by_ttl(started):
+    await _first_run("atlas", "/clone/atlas")
+    await indexing.start_or_queue_index("borealis", "/clone/borealis")
+    mark = f"{index_dedup._QUEUED_PREFIX}source:borealis"
+    assert mark not in started.redis.data
+    token = await index_dedup.claim_queued("source:cirrus", [])
+    assert token and f"{index_dedup._QUEUED_PREFIX}source:cirrus" in started.redis.data
+    started.redis.now += index_dedup.INDEX_ENQUEUE_MARK_TTL_S + 1
+    assert f"{index_dedup._QUEUED_PREFIX}source:cirrus" not in await _keys(started.redis)
+
+
+async def _keys(redis):
+    await redis.get("")  # expire on read
+    return redis.data
+
+
+@pytest.mark.asyncio
+async def test_dequeue_drops_later_entries_of_the_source_that_starts(started, monkeypatch):
+    indexing._index_queue.extend(
+        [
+            {"source_id": "borealis", "root_path": "/clone/borealis"},
+            {"source_id": "cirrus", "root_path": "/clone/cirrus"},
+            {"source_id": "borealis", "root_path": "/clone/borealis"},
+        ]
+    )
+    rewrite = AsyncMock()
+    monkeypatch.setattr(indexing, "_rewrite_queue_redis", rewrite)
+    await indexing._start_next_queued_job()
+    await asyncio.sleep(0)
+    assert [s for _, s in started.launched] == ["borealis"]
+    assert [e["source_id"] for e in indexing._index_queue] == ["cirrus"]
+    rewrite.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_launch_failure_requeues_the_entry_and_the_next_one_starts(started, monkeypatch, caplog):
+    launch = AsyncMock(side_effect=[RuntimeError("boom"), None])
+    monkeypatch.setattr(indexing, "_launch_job", launch)
+    indexing._index_queue.extend(
+        [
+            {"source_id": "borealis", "root_path": "/clone/borealis"},
+            {"source_id": "cirrus", "root_path": "/clone/cirrus"},
+        ]
+    )
+    with caplog.at_level(logging.WARNING):
+        await indexing._start_next_queued_job()
+    assert launch.await_count == 2
+    assert [e["source_id"] for e in indexing._index_queue] == ["borealis"]
+    indexing._persist_queue_entry.assert_awaited_once()
+    assert "source:borealis" in " ".join(r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_refresh_after_expiry_reclaims_the_source(started):
+    claim = f"{index_dedup._RUN_PREFIX}source:atlas"
+    await started.redis.set(claim, "t1", nx=True, ex=SHORT_TTL_S)
+    started.redis.now = 10.0
+    await index_dedup.refresh_run("source:atlas", "t1")
+    assert started.redis.data[claim] == "t1"
+
+
+@pytest.mark.asyncio
+async def test_refresh_after_another_worker_took_over_names_the_holder(started, caplog):
+    claim = f"{index_dedup._RUN_PREFIX}source:atlas"
+    started.redis.data[claim] = "t-other"
+    with caplog.at_level(logging.WARNING):
+        await index_dedup.refresh_run("source:atlas", "t1")
+    text = " ".join(r.getMessage() for r in caplog.records)
+    assert "source:atlas" in text and "t-other" in text
+    assert started.redis.data[claim] == "t-other"

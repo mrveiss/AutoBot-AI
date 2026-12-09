@@ -274,3 +274,22 @@ register_env_var(
         component="analytics",
     )
 )
+
+# Only serialises two workers enqueueing the same source at once; it never outlives that moment.
+INDEX_ENQUEUE_MARK_TTL_DEFAULT_S = 10
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CODEBASE_INDEX_ENQUEUE_MARK_TTL_S",
+        type=int,
+        default=INDEX_ENQUEUE_MARK_TTL_DEFAULT_S,
+        description=(
+            "Seconds the per-source enqueue mark of a codebase index job lives in Redis. A worker "
+            "holds it only while it appends and persists a queue entry; a request that finds it held "
+            "is answered as queued without a second entry. Read by "
+            "api/codebase_analytics/index_dedup.py (#23018)."
+        ),
+        component="analytics",
+        range=(1, None),
+    )
+)
