@@ -18,6 +18,11 @@ from api.codebase_analytics.endpoints import indexing, queue
 SHORT_TTL_S = 5  # a claim written with this TTL, before the clock moves
 
 
+def _remove_one(items, value):
+    items.remove(value)
+    return 1
+
+
 class FakeRedis:
     """The Redis calls index_dedup makes: SET NX with a TTL on a settable clock, owner-checked delete and expire."""
 
@@ -25,6 +30,7 @@ class FakeRedis:
         self.data = {}
         self.expires = {}  # key -> clock time it lapses; absent = never
         self.now = 0.0
+        self.lists = {}
 
     def _live(self):
         for key in [k for k, t in self.expires.items() if t <= self.now]:
@@ -49,8 +55,36 @@ class FakeRedis:
         self.expires.pop(key, None)
         return int(self.data.pop(key, None) is not None)
 
+    async def rpush(self, key, value):
+        self.lists.setdefault(key, []).append(value)
+
+    async def lrange(self, key, _start, _stop):
+        return list(self.lists.get(key, []))
+
+    async def lrem(self, key, _count, value):
+        items = self.lists.get(key, [])
+        if value in items:
+            items.remove(value)
+            return 1
+        return 0
+
+    async def lpop(self, key):
+        items = self.lists.get(key, [])
+        return items.pop(0) if items else None
+
+    def _remove_by_key(self, key, source_key, mode):
+        removed, seen = 0, False
+        for raw in list(self.lists.get(key, [])):
+            if index_dedup.entry_key(json.loads(raw)) == source_key:
+                if mode == "all" or seen:
+                    removed += _remove_one(self.lists[key], raw)
+                seen = True
+        return removed
+
     async def eval(self, script, _numkeys, key, token, *args):
         self._live()
+        if "cjson" in script:  # the shared-queue filter: only this source's entries go
+            return self._remove_by_key(key, token, args[0])
         if self.data.get(key) != token:
             return 0
         if "expire" in script:
@@ -69,12 +103,12 @@ def started(monkeypatch):
     monkeypatch.setattr(index_dedup, "_keepalives", {})
     states = {}  # task id -> the task state Redis holds; absent = not saved yet
     monkeypatch.setattr(progress_tracker, "_load_task_from_redis", AsyncMock(side_effect=states.get))
-    monkeypatch.setattr(progress_tracker, "_load_queue_from_redis", AsyncMock(return_value=[]))
+    monkeypatch.setattr(progress_tracker, "get_async_redis_client", AsyncMock(return_value=redis))
     monkeypatch.setattr(indexing, "_current_indexing_task_id", None)
     monkeypatch.setattr(indexing, "_active_tasks", {})
     indexing._index_queue.clear()
-    monkeypatch.setattr(indexing, "_persist_queue_entry", AsyncMock())
-    monkeypatch.setattr(indexing, "_pop_queue_entry_redis", AsyncMock())
+    monkeypatch.setattr(indexing, "_persist_queue_entry", AsyncMock(wraps=progress_tracker._persist_queue_entry))
+    monkeypatch.setattr(indexing, "_pop_queue_entry_redis", AsyncMock(wraps=progress_tracker._pop_queue_entry_redis))
     gate, launched = asyncio.Event(), []
 
     async def fake_run(task_id, root_path, source_id=None):
@@ -165,25 +199,32 @@ async def test_start_next_drops_a_queued_entry_for_a_running_source(started):
     assert not indexing._index_queue
 
 
+def _seed_queue(redis, entries):
+    redis.lists[progress_tracker._QUEUE_REDIS_KEY] = [json.dumps(e, default=str) for e in entries]
+
+
+def _shared(redis):
+    return [index_dedup.entry_key(json.loads(raw)) for raw in redis.lists.get(progress_tracker._QUEUE_REDIS_KEY, [])]
+
+
 @pytest.mark.asyncio
-async def test_restore_from_redis_drops_duplicates_and_running_sources(started, monkeypatch):
-    raw = [
-        {"source_id": "atlas", "root_path": "/clone/atlas"},
-        {"source_id": "borealis", "root_path": "/clone/borealis"},
-        {"source_id": "borealis", "root_path": "/clone/borealis"},
-        {"source_id": None, "root_path": "/dev/tree"},
-        {"source_id": None, "root_path": "/dev/tree"},
-    ]
+async def test_restore_from_redis_drops_duplicates_and_running_sources(started):
+    _seed_queue(
+        started.redis,
+        [
+            {"source_id": "atlas", "root_path": "/clone/atlas"},
+            {"source_id": "borealis", "root_path": "/clone/borealis"},
+            {"source_id": "borealis", "root_path": "/clone/borealis"},
+            {"source_id": None, "root_path": "/dev/tree"},
+            {"source_id": None, "root_path": "/dev/tree"},
+        ],
+    )
     started.redis.data[f"{index_dedup._RUN_PREFIX}source:atlas"] = "task-from-worker-b"
-    monkeypatch.setattr(progress_tracker, "_load_queue_from_redis", AsyncMock(return_value=raw))
-    rewrite = AsyncMock()
-    monkeypatch.setattr(progress_tracker, "_rewrite_queue_redis", rewrite)
     queue = indexing._index_queue
     count = await progress_tracker.recover_index_queue_into(asyncio.Lock(), queue)
     assert count == 2
     assert [index_dedup.entry_key(e) for e in queue] == ["source:borealis", "path:/dev/tree"]
-    rewrite.assert_awaited_once()
-    assert json.dumps(rewrite.await_args.args[0], sort_keys=True) == json.dumps(list(queue), sort_keys=True)
+    assert _shared(started.redis) == ["source:borealis", "path:/dev/tree"]
 
 
 def _state(status, age_s):
@@ -211,14 +252,13 @@ async def test_a_recent_running_state_keeps_its_claim(started):
 
 
 @pytest.mark.asyncio
-async def test_restart_recovery_keeps_queued_work_when_the_claim_is_stale(started, monkeypatch):
+async def test_restart_recovery_keeps_queued_work_when_the_claim_is_stale(started):
     started.redis.data[f"{index_dedup._RUN_PREFIX}source:atlas"] = "task-before-restart"
     started.states["task-before-restart"] = _state("running", 10_000)
-    raw = [{"source_id": "atlas", "root_path": "/clone/atlas"}]
-    monkeypatch.setattr(progress_tracker, "_load_queue_from_redis", AsyncMock(return_value=raw))
-    monkeypatch.setattr(progress_tracker, "_rewrite_queue_redis", AsyncMock())
+    _seed_queue(started.redis, [{"source_id": "atlas", "root_path": "/clone/atlas"}])
     count = await progress_tracker.recover_index_queue_into(asyncio.Lock(), indexing._index_queue)
     assert count == 1 and [e["source_id"] for e in indexing._index_queue] == ["atlas"]
+    assert _shared(started.redis) == ["source:atlas"]
 
 
 @pytest.mark.asyncio
@@ -299,8 +339,9 @@ async def test_a_contended_set_with_no_holder_to_name_is_never_a_claim(started, 
     monkeypatch.setattr(started.redis, "set", AsyncMock(return_value=None))
     assert await index_dedup.claim_run("source:atlas", "t-b") == index_dedup.CONTENDED
     assert "source:atlas" not in index_dedup._running
+    monkeypatch.setattr(indexing, "INDEX_CONTENDED_RETRY_S", 0)
     answer = await indexing.start_or_queue_index("atlas", "/clone/atlas")
-    assert (answer["status"], answer["task_id"]) == ("already_running", None) and not started.launched
+    assert (answer["status"], answer["task_id"]) == ("syncing", None) and not started.launched
 
 
 @pytest.mark.asyncio
@@ -337,22 +378,66 @@ async def _keys(redis):
     return redis.data
 
 
+async def _queue_both(redis, entries):
+    """The same entries queued in this worker's memory and pushed to the shared list."""
+    for entry in entries:
+        indexing._index_queue.append(entry)
+        await progress_tracker._persist_queue_entry(entry)
+
+
 @pytest.mark.asyncio
-async def test_dequeue_drops_later_entries_of_the_source_that_starts(started, monkeypatch):
-    indexing._index_queue.extend(
-        [
-            {"source_id": "borealis", "root_path": "/clone/borealis"},
-            {"source_id": "cirrus", "root_path": "/clone/cirrus"},
-            {"source_id": "borealis", "root_path": "/clone/borealis"},
-        ]
-    )
-    rewrite = AsyncMock()
-    monkeypatch.setattr(indexing, "_rewrite_queue_redis", rewrite)
+async def test_dequeue_drops_later_entries_of_the_source_that_starts(started):
+    borealis = {"source_id": "borealis", "root_path": "/clone/borealis"}
+    cirrus = {"source_id": "cirrus", "root_path": "/clone/cirrus"}
+    await _queue_both(started.redis, [borealis, cirrus, dict(borealis)])
     await indexing._start_next_queued_job()
     await asyncio.sleep(0)
     assert [s for _, s in started.launched] == ["borealis"]
     assert [e["source_id"] for e in indexing._index_queue] == ["cirrus"]
-    rewrite.assert_awaited_once()
+    assert _shared(started.redis) == ["source:cirrus"]
+
+
+@pytest.mark.asyncio
+async def test_a_purge_keeps_another_workers_entries_in_the_shared_queue(started):
+    borealis = {"source_id": "borealis", "root_path": "/clone/borealis"}
+    foreign = {"source_id": "delta", "root_path": "/clone/delta"}  # only another worker holds this one
+    await _queue_both(started.redis, [borealis])
+    await progress_tracker._persist_queue_entry(foreign)
+    await progress_tracker._persist_queue_entry(dict(borealis))  # a duplicate of the source that starts
+    await indexing._start_next_queued_job()
+    await asyncio.sleep(0)
+    assert _shared(started.redis) == ["source:delta"]
+
+
+@pytest.mark.asyncio
+async def test_a_pop_removes_this_workers_entry_by_value_not_another_workers_head(started):
+    foreign_head = {"source_id": "delta", "root_path": "/clone/delta"}
+    mine = {"source_id": "borealis", "root_path": "/clone/borealis"}
+    await progress_tracker._persist_queue_entry(foreign_head)
+    await _queue_both(started.redis, [mine])
+    await indexing._start_next_queued_job()
+    await asyncio.sleep(0)
+    assert _shared(started.redis) == ["source:delta"]
+
+
+@pytest.mark.asyncio
+async def test_a_contended_claim_answers_with_the_holder_once_it_appears(started, monkeypatch):
+    monkeypatch.setattr(index_dedup, "INDEX_CONTENDED_RETRY_S", 0)
+    monkeypatch.setattr(indexing, "INDEX_CONTENDED_RETRY_S", 0)
+    monkeypatch.setattr(indexing, "claim_run", AsyncMock(return_value=index_dedup.CONTENDED))
+    reads = iter([None, "task-of-worker-b"])  # absent at the admission check, named at the re-read
+    monkeypatch.setattr(indexing, "running_task_for", AsyncMock(side_effect=lambda _key: next(reads)))
+    answer = await indexing.start_or_queue_index("atlas", "/clone/atlas")
+    assert (answer["status"], answer["task_id"]) == ("already_running", "task-of-worker-b")
+
+
+@pytest.mark.asyncio
+async def test_a_contended_claim_with_no_holder_answers_syncing(started, monkeypatch):
+    monkeypatch.setattr(indexing, "INDEX_CONTENDED_RETRY_S", 0)
+    monkeypatch.setattr(indexing, "claim_run", AsyncMock(return_value=index_dedup.CONTENDED))
+    monkeypatch.setattr(indexing, "running_task_for", AsyncMock(return_value=None))
+    answer = await indexing.start_or_queue_index("atlas", "/clone/atlas")
+    assert (answer["status"], answer["task_id"]) == ("syncing", None) and not started.launched
 
 
 @pytest.mark.asyncio

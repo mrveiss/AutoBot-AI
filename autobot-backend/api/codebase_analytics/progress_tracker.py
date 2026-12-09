@@ -186,31 +186,49 @@ async def _persist_queue_entry(entry: Dict) -> None:
         logger.debug("Redis queue persist failed (non-fatal): %s", e)
 
 
-async def _pop_queue_entry_redis() -> None:
-    """Remove the front entry from the Redis queue (#1717)."""
+# One atomic filter for every removal from the shared queue: only entries of the named source go,
+# whatever other workers have pushed meanwhile (#23018). ARGV[1] = source key, ARGV[2] = "all" or
+# "dups" (keep the first entry of the source, drop the rest). The key matches index_dedup.source_key.
+_REMOVE_BY_KEY_LUA = """
+local removed, seen = 0, false
+for _, raw in ipairs(redis.call('LRANGE', KEYS[1], 0, -1)) do
+  local ok, e = pcall(cjson.decode, raw)
+  if ok and type(e) == 'table' then
+    local k = 'path:' .. tostring(e.root_path)
+    if type(e.source_id) == 'string' and e.source_id ~= '' then k = 'source:' .. e.source_id end
+    if k == ARGV[1] then
+      if ARGV[2] == 'all' or seen then removed = removed + redis.call('LREM', KEYS[1], 1, raw) end
+      seen = true
+    end
+  end
+end
+return removed
+"""
+
+
+async def _pop_queue_entry_redis(entry: Dict) -> None:
+    """Remove this worker's own entry from the Redis queue, by value, never another worker's head (#1717)."""
     try:
         redis = await get_async_redis_client(database="analytics")
         if redis:
-            await redis.lpop(_QUEUE_REDIS_KEY)
+            await redis.lrem(_QUEUE_REDIS_KEY, 1, json.dumps(entry, default=str))
     except Exception as e:
         logger.debug("Redis queue pop failed (non-fatal): %s", e)
 
 
-async def _remove_queue_entries_redis(source_id: str) -> None:
-    """Remove all Redis queue entries matching *source_id* (#1717)."""
+async def _remove_queue_key_redis(key: str, keep_first: bool = False) -> None:
+    """Remove the entries of one source key from the Redis queue, atomically; others are untouched (#23018)."""
     try:
         redis = await get_async_redis_client(database="analytics")
-        if not redis:
-            return
-        raw_items = await redis.lrange(_QUEUE_REDIS_KEY, 0, -1)
-        keep = [item for item in raw_items if json.loads(item).get("source_id") != source_id]
-        pipe = redis.pipeline()
-        pipe.delete(_QUEUE_REDIS_KEY)
-        for item in keep:
-            pipe.rpush(_QUEUE_REDIS_KEY, item)
-        await pipe.execute()
+        if redis:
+            await redis.eval(_REMOVE_BY_KEY_LUA, 1, _QUEUE_REDIS_KEY, key, "dups" if keep_first else "all")
     except Exception as e:
         logger.debug("Redis queue remove failed (non-fatal): %s", e)
+
+
+async def _remove_queue_entries_redis(source_id: str) -> None:
+    """Remove all Redis queue entries matching *source_id* (#1717)."""
+    await _remove_queue_key_redis(f"source:{source_id}")
 
 
 async def _load_queue_from_redis() -> List[Dict]:
@@ -224,21 +242,6 @@ async def _load_queue_from_redis() -> List[Dict]:
     except Exception as e:
         logger.debug("Redis queue load failed (non-fatal): %s", e)
         return []
-
-
-async def _rewrite_queue_redis(entries: List[Dict]) -> None:
-    """Replace the Redis queue with ``entries`` (drops the duplicates recovery found, #22435)."""
-    try:
-        redis = await get_async_redis_client(database="analytics")
-        if not redis:
-            return
-        pipe = redis.pipeline()
-        pipe.delete(_QUEUE_REDIS_KEY)
-        for entry in entries:
-            pipe.rpush(_QUEUE_REDIS_KEY, json.dumps(entry, default=str))
-        await pipe.execute()
-    except Exception as e:
-        logger.debug("Redis queue rewrite failed (non-fatal): %s", e)
 
 
 async def recover_index_queue_into(tasks_lock: asyncio.Lock, index_queue) -> int:
@@ -264,7 +267,9 @@ async def recover_index_queue_into(tasks_lock: asyncio.Lock, index_queue) -> int
             kept.append(entry)
             index_queue.append(entry)
     if len(kept) != len(raw):
-        await _rewrite_queue_redis(kept)
+        kept_keys = {entry_key(e) for e in kept}
+        for key in {entry_key(e) for e in raw}:
+            await _remove_queue_key_redis(key, keep_first=key in kept_keys)
     logger.info("Recovered %d queued indexing jobs from Redis (%d dropped, #1717)", len(kept), len(raw) - len(kept))
     return len(kept)
 

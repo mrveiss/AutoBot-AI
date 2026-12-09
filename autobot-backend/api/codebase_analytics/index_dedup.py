@@ -22,8 +22,12 @@ from datetime import datetime, timezone
 from typing import Awaitable, Callable, Iterable
 
 from api.codebase_analytics.run_status import TERMINAL_STATUSES
-from autobot_shared.env_registry_analytics import INDEX_CLAIM_TTL_DEFAULT_S, INDEX_ENQUEUE_MARK_TTL_DEFAULT_S
-from autobot_shared.env_utils import env_int
+from autobot_shared.env_registry_analytics import (
+    INDEX_CLAIM_TTL_DEFAULT_S,
+    INDEX_CONTENDED_RETRY_DEFAULT_S,
+    INDEX_ENQUEUE_MARK_TTL_DEFAULT_S,
+)
+from autobot_shared.env_utils import env_float, env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 
@@ -31,6 +35,7 @@ logger = get_logger(__name__)
 
 INDEX_CLAIM_TTL_S = env_int("AUTOBOT_CODEBASE_INDEX_CLAIM_TTL_S", INDEX_CLAIM_TTL_DEFAULT_S)
 INDEX_ENQUEUE_MARK_TTL_S = env_int("AUTOBOT_CODEBASE_INDEX_ENQUEUE_MARK_TTL_S", INDEX_ENQUEUE_MARK_TTL_DEFAULT_S)
+INDEX_CONTENDED_RETRY_S = env_float("AUTOBOT_CODEBASE_INDEX_CONTENDED_RETRY_S", INDEX_CONTENDED_RETRY_DEFAULT_S)
 # Answer for a claim that lost a contended SET with no holder to name (the winner is mid-start).
 CONTENDED = "contended"
 _KEEPALIVE_INTERVAL_S = max(1, INDEX_CLAIM_TTL_S // 3)

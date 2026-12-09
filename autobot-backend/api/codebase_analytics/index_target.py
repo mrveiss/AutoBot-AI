@@ -22,6 +22,41 @@ class _SyncNeeded:
         self.source = source
 
 
+async def _resolve_source_path(source_id: str) -> "str | _SyncNeeded":
+    """The clone path of a registered source, or a ``_SyncNeeded`` when its checkout is missing (#1133)."""
+    from ..source_storage import get_source
+
+    source = await get_source(source_id)
+    if source is None:
+        raise HTTPException(status_code=404, detail=f"Source {source_id} not found")
+    if not source.clone_path:
+        from ..source_models import SourceStatus
+        from ..source_paths import make_clone_path
+        from ..source_storage import save_source as _save
+
+        source.clone_path = make_clone_path(source.id)
+        source.status = SourceStatus.SYNCING
+        await _save(source)
+    if not Path(source.clone_path).is_dir():
+        return _SyncNeeded(source)
+    return source.clone_path
+
+
+def _resolve_root_path(root_path: str) -> str:
+    """The resolved directory of a dev-mode ``root_path`` under an allowed project root (#20513)."""
+    try:
+        target_path = Path(validate_path(root_path, must_exist=True, allowed_roots=PROJECT_ALLOWED_ROOTS))
+    except (ValueError, PermissionError):
+        raise HTTPException(status_code=400, detail="Invalid or inaccessible path")
+    try:
+        is_dir = target_path.is_dir()
+    except OSError:
+        raise HTTPException(status_code=400, detail="Cannot access path")
+    if not is_dir:
+        raise HTTPException(status_code=400, detail="Path is not a directory")
+    return str(target_path.resolve())
+
+
 async def _validate_and_get_path(
     request: "IndexCodebaseRequest",
 ) -> "str | _SyncNeeded":
@@ -31,48 +66,8 @@ async def _validate_and_get_path(
     the source's clone directory does not exist and a sync must run first.
     """
     if request.source_id:
-        from ..source_storage import get_source
-
-        source = await get_source(request.source_id)
-        if source is None:
-            raise HTTPException(
-                status_code=404,
-                detail=f"Source {request.source_id} not found",
-            )
-        if not source.clone_path:
-            from ..source_models import SourceStatus
-            from ..source_paths import make_clone_path
-
-            source.clone_path = make_clone_path(source.id)
-            source.status = SourceStatus.SYNCING
-            from ..source_storage import save_source as _save
-
-            await _save(source)
-
-        if not Path(source.clone_path).is_dir():
-            return _SyncNeeded(source)
-
-        return source.clone_path
+        return await _resolve_source_path(request.source_id)
     if request.root_path:
-        try:
-            safe_path_str = validate_path(request.root_path, must_exist=True, allowed_roots=PROJECT_ALLOWED_ROOTS)
-            target_path = Path(safe_path_str)
-        except (ValueError, PermissionError):
-            raise HTTPException(
-                status_code=400,
-                detail="Invalid or inaccessible path",
-            )
-        try:
-            if not target_path.is_dir():
-                raise HTTPException(
-                    status_code=400,
-                    detail="Path is not a directory",
-                )
-        except OSError:
-            raise HTTPException(
-                status_code=400,
-                detail="Cannot access path",
-            )
-        return str(target_path.resolve())
+        return _resolve_root_path(request.root_path)
     # Unreachable through the route: the request model refuses a body naming neither.
     raise HTTPException(status_code=400, detail="exactly one of source_id and root_path is required")

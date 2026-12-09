@@ -293,3 +293,21 @@ register_env_var(
         range=(1, None),
     )
 )
+
+# One short re-read when two workers race for the same source and the winner has not written its claim yet.
+INDEX_CONTENDED_RETRY_DEFAULT_S = 0.5
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CODEBASE_INDEX_CONTENDED_RETRY_S",
+        type=float,
+        default=INDEX_CONTENDED_RETRY_DEFAULT_S,
+        description=(
+            "Seconds POST /index waits before re-reading the holder of a source whose claim it lost "
+            "to another worker that has not named its task yet. Read by "
+            "api/codebase_analytics/endpoints/indexing.py (#23018)."
+        ),
+        component="analytics",
+        range=(0.0, None),
+    )
+)

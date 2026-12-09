@@ -53,6 +53,7 @@ from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_h
 
 from ..index_dedup import (
     CONTENDED,
+    INDEX_CONTENDED_RETRY_S,
     claim_queued,
     claim_run,
     entry_key,
@@ -64,7 +65,7 @@ from ..index_dedup import (
     start_keepalive,
 )
 from ..index_target import _SyncNeeded, _validate_and_get_path
-from ..progress_tracker import _rewrite_queue_redis, _save_task_to_redis
+from ..progress_tracker import _remove_queue_key_redis, _save_task_to_redis
 from ..scanner import (
     _active_tasks,
     _index_queue,
@@ -103,16 +104,7 @@ def _job_is_running() -> bool:
 
 
 def _already_running_body(task_id: str) -> dict:
-    """The running job's identity, so the caller follows it instead of starting another (#22435).
-
-    ``CONTENDED``: another worker won the claim and has not written it yet, so there is no id to name.
-    """
-    if task_id == CONTENDED:
-        return {
-            "task_id": None,
-            "status": "already_running",
-            "message": "Another worker is starting an indexing job for this source.",
-        }
+    """The running job's identity, so the caller follows it instead of starting another (#22435)."""
     return {
         "task_id": task_id,
         "status": "already_running",
@@ -120,6 +112,18 @@ def _already_running_body(task_id: str) -> dict:
             "An indexing job for this source is already running. Poll "
             f"/api/analytics/codebase/index/status/{task_id} for progress."
         ),
+    }
+
+
+async def _settle_contended(key: str) -> dict:
+    """Another worker won the claim and has not named its task: re-read once, else tell the caller to poll."""
+    await asyncio.sleep(INDEX_CONTENDED_RETRY_S)
+    if holder := await running_task_for(key):
+        return _already_running_body(holder)
+    return {
+        "task_id": None,
+        "status": "syncing",
+        "message": "Another worker is starting an indexing job for this source; it will show as running shortly.",
     }
 
 
@@ -181,26 +185,16 @@ async def _launch_job(task_id: str, key: str, root_path: str, source_id: str | N
         raise
 
 
-async def start_or_queue_index(source_id: str | None, root_path: str, requested_by: str = "api") -> dict:
-    """The one admission check for an index request: start, follow the running job, or queue once.
-
-    One job per source (#22435): a source already running anywhere starts nothing and
-    queues nothing, it is answered with the running job's task id; a source already
-    queued is answered with its existing position. Every caller that starts or queues
-    indexing (POST /index, the post-sync trigger, the auto-index hook) comes through here.
-    """
-    key = source_key(source_id, root_path)
-    async with _tasks_lock:
-        holder = await running_task_for(key)
-        if holder:
-            return _already_running_body(holder)
-        if _job_is_running():
-            return await _enqueue_once(key, source_id, root_path, requested_by)
-        task_id = str(uuid.uuid4())
-        holder = await claim_run(key, task_id)
-        if holder:
-            return _already_running_body(holder)
-        await _launch_job(task_id, key, root_path, source_id)
+async def _admit(key: str, source_id: str | None, root_path: str, requested_by: str) -> dict | None:
+    """Admit one request under the lock: follow, queue or start. None = the claim was contended."""
+    if holder := await running_task_for(key):
+        return _already_running_body(holder)
+    if _job_is_running():
+        return await _enqueue_once(key, source_id, root_path, requested_by)
+    task_id = str(uuid.uuid4())
+    if holder := await claim_run(key, task_id):
+        return None if holder == CONTENDED else _already_running_body(holder)
+    await _launch_job(task_id, key, root_path, source_id)
     logger.info("Indexing task %s started for %s", task_id, root_path)
     return {
         "task_id": task_id,
@@ -211,14 +205,26 @@ async def start_or_queue_index(source_id: str | None, root_path: str, requested_
     }
 
 
+async def start_or_queue_index(source_id: str | None, root_path: str, requested_by: str = "api") -> dict:
+    """The one admission check for an index request: start, follow the running job, or queue once.
+
+    One job per source (#22435): a source already running anywhere starts nothing and
+    queues nothing, it is answered with the running job's task id; a source already
+    queued is answered with its existing position. Every caller that starts or queues
+    indexing (POST /index, the post-sync trigger, the auto-index hook) comes through here.
+    """
+    key = source_key(source_id, root_path)
+    async with _tasks_lock:
+        body = await _admit(key, source_id, root_path, requested_by)
+    return body if body is not None else await _settle_contended(key)
+
+
 async def _purge_queued_duplicates(key: str) -> None:
-    """Drop the entries still queued for a source that is starting now, in memory and in Redis."""
+    """Drop the entries still queued for a source that is starting now: here, and in Redis only that source's."""
     kept = [entry for entry in _index_queue if entry_key(entry) != key]
-    if len(kept) == len(_index_queue):
-        return
     _index_queue.clear()
     _index_queue.extend(kept)
-    await _rewrite_queue_redis(kept)
+    await _remove_queue_key_redis(key)
 
 
 async def _start_queued_entry(job: dict) -> bool:
@@ -253,7 +259,7 @@ async def _start_next_queued_job() -> None:
             if not _index_queue or _job_is_running():
                 break
             job = _index_queue.popleft()
-            await _pop_queue_entry_redis()  # #1717: keep in-memory and Redis in sync
+            await _pop_queue_entry_redis(job)  # #1717: this entry, by value; never another worker's head
             if await _start_queued_entry(job):
                 break
 
