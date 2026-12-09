@@ -84,6 +84,15 @@ def _is_real_module(module: Any) -> bool:
     return isinstance(getattr(module, "__file__", None), str)
 
 
+def _package_attrs(root: str) -> dict:
+    """``{module name: its attributes now}`` for *root* and every loaded module under it (a shallow snapshot)."""
+    return {
+        key: dict(vars(mod))
+        for key, mod in list(sys.modules.items())
+        if (key == root or key.startswith(root + ".")) and hasattr(mod, "__dict__")
+    }
+
+
 class StubSet:
     """A group of module stubs owned by one conftest, with an honest lifecycle."""
 
@@ -249,12 +258,30 @@ class StubSet:
         nobody stubbed and are left alone.
         """
         before = set(sys.modules)
-        module = importlib.import_module(name)
         root = name.partition(".")[0]
+        attrs_before = _package_attrs(root)
+        module = importlib.import_module(name)
         for key in [k for k in sys.modules if k not in before and (k == root or k.startswith(root + "."))]:
             self._displaced.setdefault(key, _MISSING)
             self._owned[key] = sys.modules[key]
+            self._record_import_bind(key, before, attrs_before)
         return module
+
+    def _record_import_bind(self, key: str, before: set, attrs_before: dict) -> None:
+        """Remember the parent attribute the import machinery bound for a key we now own.
+
+        Importing ``pkg.leaf`` sets ``pkg.leaf`` as an attribute of an already
+        loaded ``pkg``. Popping the ``sys.modules`` key alone leaves that
+        attribute pointing at the module, so a later ``from pkg import leaf``
+        gets the stale copy. Only a parent that existed before the import needs
+        this: a parent we also own is discarded whole. What the parent held under that name BEFORE the
+        import (``attrs_before``) is what restore puts back, for every key the import added: a transitive
+        ``import pkg.sibling`` rebinds ``pkg.sibling`` over a value it already held.
+        """
+        parent_name, _, leaf = key.rpartition(".")
+        if parent_name in before:
+            previous = attrs_before.get(parent_name, {}).get(leaf, _MISSING)
+            self._binds.append((sys.modules[parent_name], leaf, previous))
 
     def _bind_on_parent(self, name: str, module: types.ModuleType) -> None:
         """Rule 3 — make ``getattr(parent, leaf)`` work, so patch() can resolve."""
