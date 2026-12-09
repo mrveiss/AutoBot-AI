@@ -139,6 +139,43 @@ def test_a_write_the_audit_cannot_record_is_refused(vault):
         _run(vault.module.set_secret(None, KEY, FIRST, secret_type=_TYPE_SYSTEM, actor="admin-1"))
 
 
+def test_a_refused_create_leaves_no_row(vault):
+    vault.audit_fails = True
+    with pytest.raises(vault.module.SlmVaultError):
+        _run(vault.module.set_secret(None, KEY, FIRST, secret_type=_TYPE_SYSTEM, actor="admin-1"))
+    assert vault.names() == []
+
+
+def test_a_refused_rotation_keeps_the_previous_value(vault):
+    _run(vault.module.set_secret(None, KEY, FIRST, secret_type=_TYPE_SYSTEM, actor="admin-1"))
+    sealed_before = dict(vault.rows[KEY].sealed_value)
+    vault.audit_fails = True
+    with pytest.raises(vault.module.SlmVaultError):
+        _run(vault.module.set_secret(None, KEY, SECOND, secret_type=_TYPE_SYSTEM, actor="admin-1"))
+    vault.audit_fails = False
+    assert vault.rows[KEY].sealed_value == sealed_before
+    assert _run(vault.module.get_secret(None, KEY)) == FIRST
+
+
+def test_a_refused_delete_keeps_the_row(vault):
+    _run(vault.module.set_secret(None, KEY, FIRST, secret_type=_TYPE_SYSTEM, actor="admin-1"))
+    vault.audit_fails = True
+    with pytest.raises(vault.module.SlmVaultError):
+        _run(vault.module.delete_secret(None, KEY, actor="admin-1"))
+    vault.audit_fails = False
+    assert vault.names() == [KEY]
+    assert _run(vault.module.get_secret(None, KEY)) == FIRST
+
+
+def test_create_only_never_replaces_a_stored_value(vault):
+    _run(vault.module.set_secret(None, KEY, FIRST, secret_type=_TYPE_SYSTEM, actor="admin-1"))
+    audited = len(vault.audit)
+    with pytest.raises(vault.module.SlmVaultEntryExists):
+        _run(vault.module.set_secret(None, KEY, SECOND, secret_type=_TYPE_SYSTEM, actor="svc", create_only=True))
+    assert _run(vault.module.get_secret(None, KEY)) == FIRST  # the newer value is untouched
+    assert len(vault.audit) == audited
+
+
 def test_without_a_root_key_nothing_is_sealed(vault, monkeypatch):
     monkeypatch.delenv(ROOT_KEY_ENV)
     assert vault.module.root_key_usable() is False

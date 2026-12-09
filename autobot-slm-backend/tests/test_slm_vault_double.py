@@ -17,6 +17,7 @@ Shared by the per-surface tests (system secrets route, LLM keys, SSO secrets); `
 from __future__ import annotations
 
 import base64
+import copy
 import importlib.util
 import os
 import sys
@@ -116,7 +117,15 @@ def _patch_rows(monkeypatch, double: Double) -> None:
 
     @asynccontextmanager
     async def scoped(db):
-        yield db or FakeAsyncSession()
+        # A failure leaving the scope is the caller's session rolling back, which the real vault relies on
+        # (a refused audit leaves the flushed row to be rolled back): the rows return to what they were.
+        before = {name: copy.copy(row) for name, row in double.rows.items()}
+        try:
+            yield db or FakeAsyncSession()
+        except BaseException:
+            double.rows.clear()
+            double.rows.update(before)
+            raise
 
     for name, fn in (("_find", find), ("_list", list_), ("_add", add), ("_remove", remove), ("_scoped", scoped)):
         monkeypatch.setattr(module, name, fn)
