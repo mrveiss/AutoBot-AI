@@ -61,6 +61,11 @@ permissions:
   contents: read
   actions: read
 
+# #22981: a newer push to main cancels the superseded main run; schedule and dispatch runs queue.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
 jobs:
   check:
     # ubuntu-latest, never the self-hosted pool: a runner-outage detector that
