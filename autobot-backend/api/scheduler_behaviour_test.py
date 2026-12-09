@@ -11,9 +11,9 @@ a refusal keeps its status (400 for an unknown priority, status, queue action or
 unknown workflow or template); the admin gate refuses before the scheduler is looked up; and a success answers with
 the shape its response model promises. The doubles are in ``tests/_scheduler_behaviour_doubles.py``.
 
-Not asserted: ``GET /stats`` on success. Its handler rebinds ``status`` in a ``for status in WorkflowStatus`` loop and
-then spreads ``**status``, so it raises whenever the scheduler answers; only its failing-collaborator envelope is
-covered here. Nothing else in the old classes names a handler that no longer exists.
+``GET /stats`` on success answers 200 with the statistics (#22963); that is pinned in ``scheduler_statistics_test.py``,
+so only its failing-collaborator envelope is covered here. Nothing else in the old classes names a handler that no
+longer exists.
 """
 
 from __future__ import annotations

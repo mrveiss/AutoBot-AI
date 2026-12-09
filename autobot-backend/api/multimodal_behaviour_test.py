@@ -5,31 +5,27 @@
 """TestClient behaviour tests for the ``api.multimodal`` routes (#22754).
 
 Replaces the ``inspect.getsource`` assertions of the ``test_batch_171_*`` tests (the multimodal block of the
-migration tests): a request the route refuses keeps its status (400 for a wrong or empty upload, or a fusion with no
-input), a failing collaborator never reaches the caller as its cause, and a success answers with the shape its
-response model promises. The doubles are in ``tests/_multimodal_behaviour_doubles.py``; importing ``api.multimodal`` loads no
-model (the processor is a lazy proxy and ``torch`` is imported inside ``_get_gpu_stats``, which the tests patch).
+migration tests): a request the route refuses keeps its status (400 for a wrong or empty upload, an unusable batch
+size, or a fusion with no input), a success answers with the shape its response model promises, and the health probe
+reports the processor. The doubles are in ``tests/_multimodal_behaviour_doubles.py``; importing ``api.multimodal``
+loads no model (the processor is a lazy proxy and ``torch`` is imported inside ``_get_gpu_stats``, which the tests
+patch).
 
-The ``@with_error_handling`` envelope (``MULTIMODAL`` prefix, category ``server_error``, the operation names) that the
-old strings asserted is not reachable on any of these routes: every handler body sits inside its own ``try`` that
-swallows the failure into a ``success: false`` body, so the decorator never sees an exception. The tests assert that
-body and that the cause never appears in it; the HTTP status of a swallowed failure is deliberately not asserted
-(the old strings pinned the unreachable 500; whether a 200 carrying ``success: false`` is right is reported as a
-defect candidate on #22754). The old ``test_batch_171_health_check_simple_pattern`` and the health check in the
-all-endpoints and 100-percent tests name ``multimodal.health_check``, which no longer exists (the module registers
-``probe_multimodal`` instead), and ``hasattr(multimodal, "torch")`` is false since ``torch`` became a lazy import:
-both were already failing.
+A failing collaborator is not asserted here: since #22964/#22965 it raises the ``@with_error_handling`` envelope (a
+500 with fixed text and no exception text), and ``api/multimodal_failures_test.py`` is the one home for that contract.
+The old ``test_batch_171_health_check_simple_pattern`` and the health check in the all-endpoints and 100-percent tests
+name ``multimodal.health_check``, which no longer exists (the module registers ``probe_multimodal`` instead), and
+``hasattr(multimodal, "torch")`` is false since ``torch`` became a lazy import: both were already failing.
 """
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, Mock
-
 import pytest
 
-from api.multimodal import HardwareDevice
+from api import multimodal as multimodal_api
+from api import system_health
+from api.multimodal import HardwareDevice, probe_multimodal
 from multimodal_processor import ModalityType, MultimodalProcessingIntent
-from tests._behaviour_app import LEAK
 from tests._multimodal_behaviour_doubles import (
     BASE,
     BATCH_SIZES,
@@ -42,7 +38,6 @@ from tests._multimodal_behaviour_doubles import (
 
 _PNG = ("pic.png", b"\x89PNG-bytes", "image/png")
 _WAV = ("clip.wav", b"RIFF-bytes", "audio/wav")
-_GENERIC = "Internal server error"
 
 
 @pytest.fixture
@@ -53,10 +48,6 @@ def ns(monkeypatch):
 @pytest.fixture
 def client(ns):
     return multimodal_client()
-
-
-def _boom(*, asynchronous: bool = True):
-    return (AsyncMock if asynchronous else Mock)(side_effect=KeyError(LEAK))
 
 
 def _processed(response, modality: str) -> dict:
@@ -72,7 +63,7 @@ def test_processing_an_image_hands_the_processor_the_upload_and_answers_its_resu
 
     body = _processed(response, "image")
     assert (body["result_id"], body["confidence"], body["result_data"]) == ("r-1", 0.9, {"label": "cat"})
-    assert (body["device_used"], body["persistence"], body["error_message"]) == ("cpu", "stored", None)
+    assert (body["device_used"], body["persistence"]) == ("cpu", "stored")
     sent = ns.processor.process.call_args.args[0]
     assert (sent.modality_type, sent.intent, sent.data, sent.user_id) == (
         ModalityType.IMAGE,
@@ -131,51 +122,25 @@ def test_processing_text_hands_the_processor_the_text_and_its_metadata(client, n
     )
 
 
-@pytest.mark.parametrize(
-    ("path", "modality", "kwargs", "message"),
-    [
-        ("/process/image", "image", {"files": {"file": _PNG}}, "Image processing failed"),
-        ("/process/audio", "audio", {"files": {"file": _WAV}}, "Audio processing failed"),
-        ("/process/text", "text", {"json": {"text": "hello"}}, "Text processing failed"),
-    ],
-    ids=["image", "audio", "text"],
-)
-def test_a_failing_processor_answers_an_unsuccessful_result_with_fixed_text_and_never_its_cause(
-    client, ns, path, modality, kwargs, message
-) -> None:
-    ns.processor.process = _boom()
-
-    response = client.post(f"{BASE}{path}", **kwargs)
-
-    body = response.json()
-    assert (body["success"], body["modality"], body["confidence"]) == (False, modality, 0.0)
-    assert body["error_message"] == message
-    assert LEAK not in response.text
-
-
-def test_generating_an_embedding_answers_the_vector_and_the_device_asked_for(client, ns) -> None:
+def test_generating_an_embedding_answers_the_vector_with_the_device_chosen_by_the_generator(client, ns) -> None:
     auto = client.post(f"{BASE}/embeddings/generate", json={"content": "hi", "modality": "text"})
-    request = {"content": "hi", "modality": "text", "preferred_device": "GPU"}
-    gpu = client.post(f"{BASE}/embeddings/generate", json=request)
 
     assert (auto.status_code, auto.json()["embedding"], auto.json()["dimension"]) == (200, [0.5, 0.25], 2)
     assert (auto.json()["success"], auto.json()["modality"], auto.json()["device_used"]) == (True, "text", "auto")
-    assert gpu.json()["device_used"] == str(HardwareDevice.GPU)
-    assert ns.embed.await_args_list[1].kwargs == {
-        "content": "hi",
-        "modality": "text",
-        "preferred_device": HardwareDevice.GPU,
-    }
+    assert ns.embed.await_args.kwargs["preferred_device"] is None
 
 
-def test_a_failing_embedding_generator_answers_a_fixed_failure_and_never_its_cause(client, ns) -> None:
-    ns.embed.side_effect = KeyError(LEAK)
+@pytest.mark.parametrize(
+    ("name", "device"),
+    [("GPU", HardwareDevice.GPU), ("NPU", HardwareDevice.NPU), ("cpu", HardwareDevice.CPU)],
+)
+def test_an_embedding_preference_reaches_the_generator_as_the_matching_device(client, ns, name, device) -> None:
+    request = {"content": "hi", "modality": "text", "preferred_device": name}
 
-    response = client.post(f"{BASE}/embeddings/generate", json={"content": "hi", "modality": "text"})
+    response = client.post(f"{BASE}/embeddings/generate", json=request)
 
-    body = response.json()
-    assert (body["success"], body["error"]) == (False, _GENERIC)
-    assert LEAK not in response.text
+    assert response.json()["device_used"] == str(device)
+    assert ns.embed.await_args.kwargs == {"content": "hi", "modality": "text", "preferred_device": device}
 
 
 def test_a_cross_modal_search_answers_the_hits_per_modality(client, ns) -> None:
@@ -206,15 +171,6 @@ def test_a_cross_modal_search_answers_the_hits_per_modality(client, ns) -> None:
     )
 
 
-def test_a_failing_search_engine_answers_no_hits_and_never_its_cause(client, ns) -> None:
-    ns.engine.cross_modal_search = _boom()
-
-    response = client.post(f"{BASE}/search/cross-modal", json={"query": "cat", "query_modality": "text"})
-
-    assert (response.json()["results"], response.json()["total_found"]) == ({}, 0)
-    assert LEAK not in response.text
-
-
 def test_the_stats_answer_the_processor_the_search_engine_and_the_model_flags(client) -> None:
     response = client.get(f"{BASE}/stats")
 
@@ -223,29 +179,6 @@ def test_the_stats_answer_the_processor_the_search_engine_and_the_model_flags(cl
     assert (body["processor_stats"], body["gpu_available"], body["gpu_stats"]) == (STATS, False, {})
     assert (body["search_engine_status"], body["model_availability"]) == ({"status": "ok"}, MODELS)
     assert (body["vision_models_available"], body["audio_models_available"]) == (True, False)
-
-
-def test_stats_with_an_unavailable_search_engine_still_answer_with_a_fixed_engine_status(client, monkeypatch) -> None:
-    from api import multimodal as multimodal_api
-
-    monkeypatch.setattr(multimodal_api, "get_npu_search_engine", _boom())
-
-    response = client.get(f"{BASE}/stats")
-
-    body = response.json()
-    assert (body["success"], body["search_engine_status"]) == (True, {"error": _GENERIC, "status": "unavailable"})
-    assert LEAK not in response.text
-
-
-def test_a_failing_stats_collaborator_answers_a_fixed_failure_and_never_its_cause(client, ns) -> None:
-    ns.processor.get_stats = _boom(asynchronous=False)
-
-    response = client.get(f"{BASE}/stats")
-
-    body = response.json()
-    assert (body["success"], body["error"], body["system_status"]) == (False, _GENERIC, "error")
-    assert (body["vision_models_available"], body["audio_models_available"]) == (False, False)
-    assert LEAK not in response.text
 
 
 def test_combining_inputs_processes_each_one_and_fuses_them(client, ns) -> None:
@@ -280,16 +213,6 @@ def test_combining_nothing_is_a_400_and_a_non_image_upload_is_refused_before_pro
     assert ns.processor.process.called is False
 
 
-def test_a_failing_fusion_answers_a_fixed_failure_and_never_its_cause(client, ns) -> None:
-    ns.processor.process = _boom()
-
-    response = client.post(f"{BASE}/fusion/combine", data={"text": "caption"})
-
-    body = response.json()
-    assert (body["success"], body["error"]) == (False, _GENERIC)
-    assert LEAK not in response.text
-
-
 def test_the_performance_stats_summary_and_optimisation_answer_what_the_monitor_reports(client, ns) -> None:
     stats = client.get(f"{BASE}/performance/stats").json()
     summary = client.get(f"{BASE}/performance/summary").json()
@@ -307,26 +230,6 @@ def test_the_performance_stats_summary_and_optimisation_answer_what_the_monitor_
     assert optimised["message"] == "Performance optimization completed"
 
 
-@pytest.mark.parametrize(
-    ("verb", "path", "breaker"),
-    [
-        ("get", "/performance/stats", ("monitor_processing_performance", True)),
-        ("post", "/performance/optimize", ("optimize_gpu_memory", True)),
-        ("get", "/performance/summary", ("get_performance_summary", False)),
-    ],
-    ids=["stats", "optimize", "summary"],
-)
-def test_a_failing_monitor_answers_a_fixed_failure_and_never_its_cause(client, ns, verb, path, breaker) -> None:
-    name, asynchronous = breaker
-    setattr(ns.processor.performance_monitor, name, _boom(asynchronous=asynchronous))
-
-    response = getattr(client, verb)(f"{BASE}{path}")
-
-    body = response.json()
-    assert (body["success"], body["error"]) == (False, _GENERIC)
-    assert LEAK not in response.text
-
-
 def test_updating_a_batch_size_records_it_and_answers_the_old_and_new_size(client, ns) -> None:
     response = client.post(f"{BASE}/performance/batch-size", params={"modality": "text", "batch_size": 16})
 
@@ -339,27 +242,30 @@ def test_updating_a_batch_size_records_it_and_answers_the_old_and_new_size(clien
 @pytest.mark.parametrize(
     ("params", "error"),
     [
-        ({"modality": "video", "batch_size": 4}, "Unknown modality: video"),
+        ({"modality": "video", "batch_size": 4}, "Unknown modality; available modalities: text, image"),
         ({"modality": "text", "batch_size": 0}, "Batch size must be between 1 and 128"),
         ({"modality": "text", "batch_size": 129}, "Batch size must be between 1 and 128"),
     ],
     ids=["unknown-modality", "too-small", "too-large"],
 )
-def test_a_batch_size_it_cannot_apply_is_reported_and_changes_nothing(client, ns, params, error) -> None:
+def test_a_batch_size_it_cannot_apply_is_a_400_with_its_reason_and_changes_nothing(client, ns, params, error) -> None:
     response = client.post(f"{BASE}/performance/batch-size", params=params)
 
-    assert (response.json()["success"], response.json()["error"]) == (False, error)
+    assert (response.status_code, response.json()["detail"]) == (400, error)
     assert ns.processor.performance_monitor.batch_sizes == BATCH_SIZES
 
 
-def test_a_failing_batch_size_store_answers_a_fixed_failure_and_never_its_cause(client, ns) -> None:
-    class Failing(dict):
-        def __contains__(self, key) -> bool:
-            raise KeyError(LEAK)
+async def test_the_registered_health_probe_reports_ok_while_a_processor_is_bound() -> None:
+    assert system_health._PROBES["multimodal"] is probe_multimodal
 
-    ns.processor.performance_monitor.batch_sizes = Failing()
+    health = await probe_multimodal()
 
-    response = client.post(f"{BASE}/performance/batch-size", params={"modality": "text", "batch_size": 4})
+    assert (health.name, health.status, health.detail) == ("multimodal", "ok", None)
 
-    assert (response.json()["success"], response.json()["error"]) == (False, _GENERIC)
-    assert LEAK not in response.text
+
+async def test_the_health_probe_reports_down_when_the_processor_is_unavailable(monkeypatch) -> None:
+    monkeypatch.setattr(multimodal_api, "processor", None)
+
+    health = await probe_multimodal()
+
+    assert (health.name, health.status, health.detail) == ("multimodal", "down", "processor unavailable")

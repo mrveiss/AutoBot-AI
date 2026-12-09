@@ -33,18 +33,20 @@ from autobot_shared import redis_client as redis_module
 from autobot_shared.chromadb_endpoints import CHROMADB_HEARTBEAT_PATH
 from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.ollama_urls import ollama_version_url
+from autobot_shared.ssot_config import config as _ssot
 from tests._behaviour_app import LEAK, assert_error_envelope, behaviour_client, build_app
 
 _error = partial(assert_error_envelope, prefix="SERVICE_MONITOR")
 BASE = "/api/service-monitor"
-_OLLAMA = "http://ollama.test:11434"
+_PORT = _ssot.port  # the SSOT ports: the hosts below are fake, the ports are never literals
+_OLLAMA = f"http://ollama.test:{_PORT.ollama}"
 # The ``probes`` fixture replaces the module's probes; the probe tests below need the real ones.
 _REAL_HTTP_CHECK = monitor_api._check_http_health
 _REAL_REDIS_CHECK = monitor_api._check_redis_health
 _URLS = {
-    "npu": "http://npu.test:8081/health",
-    "browser": "http://browser.test:3000/health",
-    "chromadb": f"http://chroma.test:8000{CHROMADB_HEARTBEAT_PATH}",
+    "npu": f"http://npu.test:{_PORT.npu}/health",
+    "browser": f"http://browser.test:{_PORT.browser}/health",
+    "chromadb": f"http://chroma.test:{_PORT.chromadb}{CHROMADB_HEARTBEAT_PATH}",
     "ollama": ollama_version_url(_OLLAMA),
 }
 
@@ -54,7 +56,7 @@ def probes(monkeypatch):
     """Config and both probes replaced; ``probes.http`` answers online unless ``probes.offline`` names the URL."""
     config = SimpleNamespace(
         vm=SimpleNamespace(npu="npu.test", browser="browser.test", chromadb="chroma.test"),
-        port=SimpleNamespace(npu=8081, browser=3000, chromadb=8000),
+        port=_PORT,
         ollama_url=_OLLAMA,
     )
     offline: dict[str, str] = {}
