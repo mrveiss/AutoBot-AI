@@ -49,6 +49,7 @@ from repo_tests._reach import declare
 from repo_tests.exception_text_sinks import find_sites
 
 from autobot_shared.testfile_names import is_test_filename
+from tools.lint._comment_syntax import code_lines
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _ROOT = "autobot-backend"
@@ -73,7 +74,7 @@ _BY_DESIGN_FILE = "autobot-backend/api/marketplace_sources.py"
 
 def parse_baseline(text: str) -> frozenset[str]:
     """The site keys in a baseline file; ``#`` lines and blanks are comments."""
-    return frozenset(ln.strip() for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("#"))
+    return frozenset(cl.text.strip() for cl in code_lines(text, name=_BASELINE_REL) if cl.text.strip())
 
 
 def _is_test_path(rel: str) -> bool:
