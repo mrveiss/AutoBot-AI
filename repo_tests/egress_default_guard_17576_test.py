@@ -42,14 +42,12 @@ UNPARSED = "(UNPARSED)"
 BASELINE_FILE = Path(__file__).with_name("egress_unguarded_baseline_17576.json")
 
 #: Implementations of the guard itself -- they construct and drive the session on purpose.
-#: The sticky-comment composite action (#12984) is exempt too: it runs on a bare runner with the standard
-#: library only (so it cannot import the guard, and ``urlopen`` can never be marked guarded), and it talks
-#: only to the runner's own GitHub API root with the job token -- never a user-, LLM- or document-supplied URL.
+#: The sticky-comment composite action is no longer exempt (#22800): it makes no outbound call of its own, its
+#: GitHub calls go through ``pipeline-scripts/github_api.py``, which the baseline below already counts.
 EXEMPT = frozenset(
     {
         "autobot_shared/http_client_manager.py",
         "autobot_shared/security/ssrf_guard.py",
-        ".github/actions/upsert-pr-comment/upsert_pr_comment.py",
     }
 )
 _SKIP_DIRS = frozenset({"tests", "test", "fixtures", "node_modules", "__pycache__"})

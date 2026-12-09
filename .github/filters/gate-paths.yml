@@ -24,7 +24,9 @@ self:
   - '.github/actions/gate-verdict/**'
   - '.github/filters/gate-paths.yml'
 
-# ci.yml `migration-matrix` gate. Run on `!= 'false'`, so an empty output also runs.
+# ci.yml `migration-matrix` gate. Run on `!= 'false'`, so an empty output also runs. A hit runs the
+# app-importing migration tests; the pure alembic/schema tests (PURE_MIGRATION_TESTS in the tests'
+# conftest) run only on a hit of the narrower `migrations_pure` key below (#22820).
 migrations:
   - 'autobot-backend/migrations/**'
   - 'autobot-backend/tests/migrations/**'
@@ -39,12 +41,23 @@ migrations:
   - 'autobot-backend/llc/services/workspace_lease.py'
   - 'autobot-backend/services/__init__.py'
   - 'autobot-backend/services/approval_gate_service.py'
+  # #22827: `from services import approval_execution` (test_workflow_step_approval_20917, test_approval_inbox_query_13421)
+  - 'autobot-backend/services/approval_execution.py'
   # #17219: the audit-chain test imports the chain, its writer, the row builder, the model and the verifier
   - 'autobot_shared/__init__.py'
   - 'autobot_shared/audit_chain*.py'
   - 'autobot_shared/secrets_envelope.py'
+  # #22827: what autobot-backend/migrations itself imports (db_url, env, baseline, secret_unique)
+  - 'autobot_shared/postgres_identity.py'
+  - 'autobot_shared/db_url.py'
+  - 'autobot_shared/async_compat.py'
+  - 'autobot_shared/env_utils.py'
+  - 'autobot_shared/logging_manager.py'
+  - 'autobot-backend/user_management/config.py'
   # #17219: the model and row builder the chain test inserts through
   - 'autobot_shared/user_management/**'
+  # #22820: the shared ORM models the backend models subclass (OrganizationCore, UserCore, Base)
+  - 'autobot_shared/user_management/models/**'
   # #17219: the verifier the chain test runs
   - 'autobot-backend/services/audit/**'
   # #17219: the writer test swaps the SLM session accessor on this module
@@ -63,6 +76,8 @@ migrations:
   # #20168: the cost event foreign key test
   - 'autobot-backend/llc/services/budget.py'
   - 'autobot-backend/llc/exceptions.py'
+  # #22824: the health probe budget-mode test
+  - 'autobot-backend/llc/health/**'
   # #21056: the two-session pause test
   - 'autobot-backend/llc/services/controls_service.py'
   # #19582: the concurrent-claim test
@@ -100,6 +115,36 @@ migrations:
   - 'autobot_shared/user_management/__init__.py'
   # retired #18208: '.github/workflows/migration-gate.yml'
 
+# ci.yml `migration-matrix` gate, the pure alembic/schema tests only (#22820): every test in
+# PURE_MIGRATION_TESTS (autobot-backend/tests/migrations/conftest.py) imports nothing beyond the migration
+# chain, the models and what that conftest imports. A hit runs them; a PR touching only app code under
+# `migrations` runs the app-importing tests alone. Every glob here is also in `migrations`
+# (repo_tests/migration_gate_filter_covers_what_its_tests_import_test.py), so a hit here never runs less.
+migrations_pure:
+  - 'autobot-backend/migrations/**'
+  - 'autobot-backend/tests/migrations/**'
+  - 'autobot-backend/user_management/models/**'
+  - 'autobot-backend/llc/models/**'
+  - 'autobot-backend/canvas/models.py'
+  - 'autobot-backend/models/**'
+  - 'autobot-backend/initialization/lifespan.py'
+  - 'autobot-slm-backend/ansible/setup-user-backend.yml'
+  - 'autobot-slm-backend/ansible/playbooks/update-all-nodes.yml'
+  # the shared conftest imports these
+  - 'autobot_shared/__init__.py'
+  - 'autobot_shared/audit_chain*.py'
+  - 'autobot_shared/secrets_envelope.py'
+  # #22820: the shared ORM models the backend models subclass (what the pure tests' ORM inserts run), and their clock
+  - 'autobot_shared/user_management/models/**'
+  - 'autobot_shared/time_utils.py'
+  # #22827: what autobot-backend/migrations itself imports -- every pure test runs the chain
+  - 'autobot_shared/postgres_identity.py'
+  - 'autobot_shared/db_url.py'
+  - 'autobot_shared/async_compat.py'
+  - 'autobot_shared/env_utils.py'
+  - 'autobot_shared/logging_manager.py'
+  - 'autobot-backend/user_management/config.py'
+
 # ci.yml `verify-generated-types` gate (autobot-frontend). Run on `!= 'false'`.
 types:
   - 'autobot-backend/**/*.py'
@@ -108,6 +153,10 @@ types:
   # #16568: workflow.ts is generated from Python sources by gen_frontend_types.py.
   - 'autobot-frontend/src/types/_generated/**'
   - 'autobot-infrastructure/shared/scripts/gen_frontend_types.py'
+  # #22750: the constant mirrors gen_frontend_constants.py emits, and the files it writes.
+  - 'autobot-infrastructure/shared/scripts/gen_frontend_constants.py'
+  - 'autobot-slm-frontend/src/types/_generated/**'
+  - 'libs/autobot-ui/src/utils/sshPort.ts'
   - 'autobot-frontend/package.json'
   - 'autobot-frontend/package-lock.json'
   - 'scripts/audit_api_wiring.py'
@@ -191,4 +240,5 @@ slm_frontend:
   # reads belong to the same trigger.
   - 'autobot-frontend/src/i18n/locales/**'
   - 'scripts/lift_locale_translations.py'
+  - 'autobot_shared/locale_tree.py'  # #22744: the generator's tree walk
   # retired #18208: '.github/workflows/slm-frontend-check.yml'

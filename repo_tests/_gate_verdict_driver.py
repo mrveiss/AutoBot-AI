@@ -59,7 +59,7 @@ def cancel_decision_script() -> str:
 
 def run_cancel_decision(results: str) -> tuple[int, str]:
     """`(exit code, output)` of the cancel action's decision for a space-separated `results` list."""
-    env = {"PATH": "/usr/bin:/bin", "RESULTS": results, "WAIT_SECONDS": "0"}
+    env = {"PATH": "/usr/bin:/bin", "RESULTS": results, "WAIT_SECONDS": "0", "GITHUB_WORKSPACE": str(repo_root())}
     script = cancel_decision_script()
     proc = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=False)
     return proc.returncode, proc.stdout + proc.stderr

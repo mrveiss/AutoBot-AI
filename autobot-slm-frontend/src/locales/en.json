@@ -3735,6 +3735,10 @@
       "sso": "SSO / OIDC",
       "webResearch": "Web Research",
       "themes": "Themes"
+    },
+    "settingConflict": {
+      "message": "These settings were changed by someone else since you opened them. Reload to see the current values; your unsaved edits will be discarded.",
+      "reload": "Reload settings"
     }
   },
   "settingsView": {
