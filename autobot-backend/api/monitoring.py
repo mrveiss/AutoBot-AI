@@ -789,8 +789,8 @@ async def get_current_metrics(
     error_code_prefix="MONITORING",
 )
 async def query_metrics(
+    query: MetricsQuery,
     admin_check: bool = Depends(check_admin_permission),
-    query: MetricsQuery = None,
 ):
     """Query historical performance metrics with filters. Issue #744: Requires admin authentication."""
     result = {
@@ -1000,8 +1000,8 @@ async def get_alertmanager_alerts(
     error_code_prefix="MONITORING",
 )
 async def update_performance_threshold(
+    threshold: ThresholdUpdate,
     admin_check: bool = Depends(check_admin_permission),
-    threshold: ThresholdUpdate = None,
 ):
     """Update performance monitoring thresholds. Issue #744: Requires admin authentication."""
     # Update threshold in monitoring system
