@@ -26,10 +26,21 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 from testkit.fake_async_session import FakeAsyncSession
 
 _BACKEND = Path(__file__).resolve().parents[1]
+_REPO = _BACKEND.parent
+# Packages the real vault and its consumers import from, as a stand-in test file may have left them in
+# sys.modules without a search path: name -> the directory the real package lives in.
+_PACKAGE_DIRS = {
+    "autobot_shared": _REPO / "autobot_shared",
+    "user_management": _BACKEND / "user_management",
+    "user_management.services": _BACKEND / "user_management" / "services",
+}
+# What a stubbed ``vault_client`` still needs for the vault's consumers to import from it.
+_CLIENT_NAMES = ("delete_backend_copy", "vault_rewrap_kek", "vault_read", "vault_list", "VaultSecretNotFound")
 ROOT_KEY_ENV = "AUTOBOT_SECRETS_ROOT_KEY"  # pragma: allowlist secret -- the env var's name
 
 
@@ -59,6 +70,23 @@ class Double:
         return sorted(self.rows)
 
 
+def _make_packages_importable(monkeypatch) -> None:
+    """Self-contained about sys.path and stubs: a stand-in package left without a search path is given its real one."""
+    for entry in (str(_REPO), str(_BACKEND)):
+        monkeypatch.syspath_prepend(entry)
+    for name, directory in _PACKAGE_DIRS.items():
+        package = sys.modules.get(name)
+        if package is not None and not getattr(package, "__path__", None):
+            monkeypatch.setattr(package, "__path__", [str(directory)], raising=False)
+
+
+def _complete_client_stub(vault_client) -> None:
+    """A stubbed ``vault_client`` gets the names the vault's consumers import, so each import resolves."""
+    for name in _CLIENT_NAMES:
+        if not hasattr(vault_client, name):
+            setattr(vault_client, name, type(name, (Exception,), {}) if name[0].isupper() else AsyncMock())
+
+
 def _stub_dependencies(monkeypatch, double_holder: list) -> None:
     models = types.ModuleType("models.slm_vault_secret")
     models.SlmVaultSecret = Row
@@ -81,6 +109,8 @@ def _stub_dependencies(monkeypatch, double_holder: list) -> None:
         stub.VaultClientError = type("VaultClientError", (Exception,), {})
         monkeypatch.setitem(sys.modules, "user_management.services.vault_client", stub)
         vault_client = stub
+    if not hasattr(vault_client, "__file__"):
+        _complete_client_stub(vault_client)
     if not hasattr(vault_client, "copy_id_or_none"):  # a stubbed client keeps the one real parser
         vault_client.copy_id_or_none = _real_copy_id_or_none()
 
@@ -117,14 +147,16 @@ def _patch_rows(monkeypatch, double: Double) -> None:
 
     @asynccontextmanager
     async def scoped(db):
-        # A failure leaving the scope is the caller's session rolling back, which the real vault relies on
-        # (a refused audit leaves the flushed row to be rolled back): the rows return to what they were.
+        # Like the real _scoped: only a session the vault owns (db is None) rolls back when a failure leaves the
+        # scope. A caller's session is the caller's to roll back, so a route that swallows a vault error and
+        # commits keeps the half-written rows (and its test can see that).
         before = {name: copy.copy(row) for name, row in double.rows.items()}
         try:
             yield db or FakeAsyncSession()
         except BaseException:
-            double.rows.clear()
-            double.rows.update(before)
+            if db is None:
+                double.rows.clear()
+                double.rows.update(before)
             raise
 
     for name, fn in (("_find", find), ("_list", list_), ("_add", add), ("_remove", remove), ("_scoped", scoped)):
@@ -135,6 +167,7 @@ def install(monkeypatch) -> Double:
     """Load the real ``services.slm_vault`` over in-memory rows, bind it where consumers import it; return it."""
     monkeypatch.setenv(ROOT_KEY_ENV, base64.urlsafe_b64encode(os.urandom(32)).decode())
     holder: list = [None]
+    _make_packages_importable(monkeypatch)
     _stub_dependencies(monkeypatch, holder)
     module = _load_module()
     double = holder[0] = Double(module)

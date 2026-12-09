@@ -30,6 +30,13 @@ from _real_audit_actions import load_real_audit_actions  # noqa: E402
 # ---------------------------------------------------------------------------
 
 
+class _PassthroughRouter:
+    """An ``APIRouter`` whose decorators return the route function itself, so a test can call the real route."""
+
+    def __getattr__(self, _name):
+        return lambda *args, **kwargs: lambda function: function
+
+
 def _load_sso_module():
     """Load api/sso.py with all heavy dependencies stubbed out."""
     from pathlib import Path
@@ -38,7 +45,7 @@ def _load_sso_module():
 
     # Minimal fastapi stub
     fastapi_stub = MagicMock()
-    fastapi_stub.APIRouter = MagicMock(return_value=MagicMock())
+    fastapi_stub.APIRouter = lambda *args, **kwargs: _PassthroughRouter()
     fastapi_stub.Depends = lambda dep: dep
     fastapi_stub.HTTPException = Exception
     fastapi_stub.Query = lambda *a, **kw: None

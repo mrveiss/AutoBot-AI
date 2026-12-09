@@ -20,6 +20,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 from test_slm_vault_double import ROOT_KEY_ENV, install  # noqa: E402
 
+from testkit.fake_async_session import FakeAsyncSession  # noqa: E402
+
 _TYPE_SYSTEM = "system-secret"
 _TYPE_SSO = "sso-credential"
 
@@ -155,6 +157,15 @@ def test_a_refused_rotation_keeps_the_previous_value(vault):
     vault.audit_fails = False
     assert vault.rows[KEY].sealed_value == sealed_before
     assert _run(vault.module.get_secret(None, KEY)) == FIRST
+
+
+def test_a_failure_on_a_callers_session_is_not_rolled_back_by_the_vault(vault):
+    """Like the real _scoped: only an owned session rolls back, so a caller's session must roll back itself."""
+    vault.audit_fails = True
+    caller_session = FakeAsyncSession()
+    with pytest.raises(vault.module.SlmVaultError):
+        _run(vault.module.set_secret(caller_session, KEY, FIRST, secret_type=_TYPE_SYSTEM, actor="admin-1"))
+    assert vault.names() == [KEY]  # the flushed row stays: the caller's rollback, not the vault, removes it
 
 
 def test_a_refused_delete_keeps_the_row(vault):

@@ -73,6 +73,9 @@ _STUB_MODULE_NAMES = [
     "autobot_shared",
     "autobot_shared.auth",
     "autobot_shared.auth.permissions",
+    "user_management",  # api/secrets.py imports the main backend's vault client error (#22630)
+    "user_management.services",
+    "user_management.services.vault_client",
 ]
 
 
@@ -134,6 +137,10 @@ def _load_secrets_module():
         sys.modules["models.database"].SystemSecret = MagicMock()
         sys.modules["models.database"].NodeStatus = _NodeStatus
         sys.modules["models.database"].BackupServiceType = _BackupServiceType
+        # an `except` clause needs a real exception class
+        sys.modules["user_management.services.vault_client"].VaultClientError = type(
+            "VaultClientError", (Exception,), {}
+        )
         sys.modules["services.ansible_secrets"]._SECRET_TO_DEPENDENT_ROLES = {"hf_token": ["tts-worker"]}
 
         # Real-load models/schemas.py so response_model=ApplySecretsResponse

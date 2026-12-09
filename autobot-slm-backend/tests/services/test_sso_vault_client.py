@@ -83,7 +83,9 @@ _uvc_stub.vault_read = AsyncMock()  # type: ignore[attr-defined]
 _uvc_stub.vault_delete = AsyncMock()  # type: ignore[attr-defined]
 _uvc_stub.vault_list = AsyncMock()  # type: ignore[attr-defined]
 _uvc_stub.vault_create = AsyncMock()  # type: ignore[attr-defined]
-_uvc_stub.VaultClientError = Exception  # type: ignore[attr-defined]
+_uvc_stub.VaultClientError = type(
+    "VaultClientError", (Exception,), {}
+)  # a distinct class: an `except` on it must not catch every error
 _uvc_stub.VaultSecretNotFound = Exception  # type: ignore[attr-defined]
 _uvc_stub.is_configured = lambda: False  # type: ignore[attr-defined]
 sys.modules["user_management.services.vault_client"] = _uvc_stub
