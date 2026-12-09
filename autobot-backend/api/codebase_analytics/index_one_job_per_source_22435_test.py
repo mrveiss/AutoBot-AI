@@ -6,12 +6,14 @@
 
 import asyncio
 import json
-from unittest.mock import AsyncMock
+import logging
+from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from api.codebase_analytics import index_dedup, progress_tracker
-from api.codebase_analytics.endpoints import indexing
+from api.codebase_analytics.endpoints import indexing, queue
 
 
 class FakeRedis:
@@ -32,8 +34,8 @@ class FakeRedis:
     async def delete(self, key):
         return int(self.data.pop(key, None) is not None)
 
-    async def eval(self, _script, _numkeys, key, task_id):
-        if self.data.get(key) == task_id:
+    async def eval(self, script, _numkeys, key, task_id, *_ttl):
+        if self.data.get(key) == task_id and "del" in script:
             del self.data[key]
 
 
@@ -43,7 +45,11 @@ def started(monkeypatch):
     redis = FakeRedis()
     monkeypatch.setattr(index_dedup, "_redis", AsyncMock(return_value=redis))
     monkeypatch.setattr(index_dedup, "_running", {})
-    monkeypatch.setattr(index_dedup, "_queued", set())
+    monkeypatch.setattr(index_dedup, "_local_tasks", {})
+    monkeypatch.setattr(index_dedup, "_keepalives", {})
+    states = {}  # task id -> the task state Redis holds; absent = not saved yet
+    monkeypatch.setattr(progress_tracker, "_load_task_from_redis", AsyncMock(side_effect=states.get))
+    monkeypatch.setattr(progress_tracker, "_load_queue_from_redis", AsyncMock(return_value=[]))
     monkeypatch.setattr(indexing, "_current_indexing_task_id", None)
     monkeypatch.setattr(indexing, "_active_tasks", {})
     indexing._index_queue.clear()
@@ -56,8 +62,10 @@ def started(monkeypatch):
         await gate.wait()
 
     monkeypatch.setattr(indexing, "_run_indexing_subprocess", fake_run)
-    yield type("S", (), {"redis": redis, "gate": gate, "launched": launched})
+    yield type("S", (), {"redis": redis, "gate": gate, "launched": launched, "states": states})
     gate.set()
+    for beat in list(index_dedup._keepalives.values()):
+        beat.cancel()
     indexing._index_queue.clear()
 
 
@@ -156,3 +164,82 @@ async def test_restore_from_redis_drops_duplicates_and_running_sources(started, 
     assert [index_dedup.entry_key(e) for e in queue] == ["source:borealis", "path:/dev/tree"]
     rewrite.assert_awaited_once()
     assert json.dumps(rewrite.await_args.args[0], sort_keys=True) == json.dumps(list(queue), sort_keys=True)
+
+
+def _state(status, age_s):
+    stamp = (datetime.now(tz=timezone.utc) - timedelta(seconds=age_s)).isoformat()
+    return {"status": status, "updated_at": stamp}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dead_state", [_state("running", 10_000), _state("failed", 0)])
+async def test_a_claim_held_with_no_live_task_lets_a_new_start_succeed(started, dead_state):
+    claim = f"{index_dedup._RUN_PREFIX}source:atlas"
+    started.redis.data[claim] = "task-of-a-dead-worker"
+    started.states["task-of-a-dead-worker"] = dead_state
+    answer = await indexing.start_or_queue_index("atlas", "/clone/atlas")
+    assert answer["status"] == "started"
+    assert started.redis.data[claim] == answer["task_id"]
+
+
+@pytest.mark.asyncio
+async def test_a_recent_running_state_keeps_its_claim(started):
+    started.redis.data[f"{index_dedup._RUN_PREFIX}source:atlas"] = "task-of-worker-b"
+    started.states["task-of-worker-b"] = _state("running", 1)
+    answer = await indexing.start_or_queue_index("atlas", "/clone/atlas")
+    assert (answer["status"], answer["task_id"]) == ("already_running", "task-of-worker-b")
+
+
+@pytest.mark.asyncio
+async def test_restart_recovery_keeps_queued_work_when_the_claim_is_stale(started, monkeypatch):
+    started.redis.data[f"{index_dedup._RUN_PREFIX}source:atlas"] = "task-before-restart"
+    started.states["task-before-restart"] = _state("running", 10_000)
+    raw = [{"source_id": "atlas", "root_path": "/clone/atlas"}]
+    monkeypatch.setattr(progress_tracker, "_load_queue_from_redis", AsyncMock(return_value=raw))
+    monkeypatch.setattr(progress_tracker, "_rewrite_queue_redis", AsyncMock())
+    count = await progress_tracker.recover_index_queue_into(asyncio.Lock(), indexing._index_queue)
+    assert count == 1 and [e["source_id"] for e in indexing._index_queue] == ["atlas"]
+
+
+@pytest.mark.asyncio
+async def test_a_holder_that_expired_between_the_set_and_the_read_is_retried(started, monkeypatch):
+    real_set, calls = started.redis.set, []
+
+    async def set_once_lost(key, value, nx=False, ex=None):
+        calls.append(key)
+        return None if len(calls) == 1 else await real_set(key, value, nx=nx, ex=ex)
+
+    monkeypatch.setattr(started.redis, "set", set_once_lost)
+    assert await index_dedup.claim_run("source:atlas", "t-new") is None
+    assert started.redis.data[f"{index_dedup._RUN_PREFIX}source:atlas"] == "t-new"
+
+
+@pytest.mark.asyncio
+async def test_a_launch_that_raises_gives_the_claim_back(started, monkeypatch):
+    monkeypatch.setattr(indexing, "start_keepalive", MagicMock(side_effect=RuntimeError("boom")))
+    with pytest.raises(RuntimeError):
+        await indexing.start_or_queue_index("atlas", "/clone/atlas")
+    assert indexing.current_indexing_task_id() is None and not indexing._active_tasks
+    assert f"{index_dedup._RUN_PREFIX}source:atlas" not in started.redis.data
+    assert "source:atlas" not in index_dedup._running
+
+
+@pytest.mark.asyncio
+async def test_index_queue_reports_the_running_job_through_the_live_getter(monkeypatch):
+    task = MagicMock()
+    task.done.return_value = False
+    monkeypatch.setattr(indexing, "_current_indexing_task_id", "t1")
+    monkeypatch.setattr(queue, "_active_tasks", {"t1": task})
+    monkeypatch.setattr(queue, "_build_running_info", lambda task_id: {"task_id": task_id})
+    body = json.loads((await queue.get_index_queue()).body)
+    assert body["running"] == {"task_id": "t1"}
+
+
+@pytest.mark.asyncio
+async def test_redis_down_warns_once_per_call_naming_the_key(monkeypatch, caplog):
+    monkeypatch.setattr(index_dedup, "get_async_redis_client", AsyncMock(return_value=None))
+    monkeypatch.setattr(index_dedup, "_running", {})
+    with caplog.at_level(logging.WARNING):
+        await index_dedup.running_task_for("source:atlas")
+    text = " ".join(r.getMessage() for r in caplog.records)
+    assert "source:atlas" in text and "per-process dedup only, cross-worker duplicates possible" in text

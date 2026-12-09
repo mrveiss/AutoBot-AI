@@ -62,10 +62,11 @@ from ..index_dedup import (
     release_run,
     running_task_for,
     source_key,
+    start_keepalive,
 )
+from ..progress_tracker import _save_task_to_redis
 from ..scanner import (
     _active_tasks,
-    _current_indexing_task_id,
     _index_queue,
     _load_task_from_redis,
     _persist_queue_entry,
@@ -80,14 +81,24 @@ logger = get_logger(__name__)
 
 router = APIRouter()
 
+# The one live copy of the running job's id (#23018): read it through current_indexing_task_id().
+_current_indexing_task_id: str | None = None
+
+
+def current_indexing_task_id() -> str | None:
+    """The task id of the job running in this process, or None."""
+    return _current_indexing_task_id
+
+
 _NO_JOB_FOR_SOURCE = "No indexing job is currently running for this source"
 
 
 def _job_is_running() -> bool:
     """Whether this process has an indexing task in flight."""
-    if _current_indexing_task_id is None:
+    task_id = current_indexing_task_id()
+    if task_id is None:
         return False
-    task = _active_tasks.get(_current_indexing_task_id)
+    task = _active_tasks.get(task_id)
     return task is not None and not task.done()
 
 
@@ -120,7 +131,7 @@ async def _enqueue_once(key: str, source_id: str | None, root_path: str, request
 
     Issue #1717: persists the queue entry to Redis for restart survival.
     """
-    if not await claim_queued(key):
+    if not await claim_queued(key, _index_queue):
         position = await queued_position(key, _index_queue)
         logger.info("Indexing already queued (position %d): %s", position, root_path)
         return _queued_body(position)
@@ -132,17 +143,32 @@ async def _enqueue_once(key: str, source_id: str | None, root_path: str, request
     }
     _index_queue.append(entry)
     await _persist_queue_entry(entry)
+    await release_queued(key)  # the queue entry now says it is queued
     logger.info("Indexing queued (position %d): %s", len(_index_queue), root_path)
     return _queued_body(len(_index_queue))
 
 
-def _launch_job(task_id: str, key: str, root_path: str, source_id: str | None) -> None:
-    """Start the indexing task for a claimed source and wire its cleanup. Caller holds the lock."""
+async def _launch_job(task_id: str, key: str, root_path: str, source_id: str | None) -> None:
+    """Start the indexing task for a claimed source and wire its cleanup. Caller holds the lock.
+
+    A launch that raises gives the claim and the running-job id back before re-raising.
+    """
     global _current_indexing_task_id
-    _current_indexing_task_id = task_id
-    task = asyncio.get_running_loop().create_task(_run_indexing_subprocess(task_id, root_path, source_id=source_id))
-    _active_tasks[task_id] = task
-    task.add_done_callback(_create_cleanup_callback(task_id, key))
+    task = None
+    try:
+        _current_indexing_task_id = task_id
+        task = asyncio.get_running_loop().create_task(_run_indexing_subprocess(task_id, root_path, source_id=source_id))
+        _active_tasks[task_id] = task
+        task.add_done_callback(_create_cleanup_callback(task_id, key))
+        start_keepalive(key, task_id, task, lambda: _save_task_to_redis(task_id, indexing_tasks))
+    except Exception:
+        if task is not None:
+            task.cancel()
+        if _current_indexing_task_id == task_id:
+            _current_indexing_task_id = None
+        _active_tasks.pop(task_id, None)
+        await release_run(key, task_id)
+        raise
 
 
 async def start_or_queue_index(source_id: str | None, root_path: str, requested_by: str = "api") -> dict:
@@ -164,7 +190,7 @@ async def start_or_queue_index(source_id: str | None, root_path: str, requested_
         holder = await claim_run(key, task_id)
         if holder:
             return _already_running_body(holder)
-        _launch_job(task_id, key, root_path, source_id)
+        await _launch_job(task_id, key, root_path, source_id)
     logger.info("Indexing task %s started for %s", task_id, root_path)
     return {
         "task_id": task_id,
@@ -249,14 +275,13 @@ async def _start_next_queued_job() -> None:
             next_job = _index_queue.popleft()
             await _pop_queue_entry_redis()  # #1717: keep in-memory and Redis in sync
             key = entry_key(next_job)
-            await release_queued(key)
             next_path = next_job.get("root_path") or str(PATH.PROJECT_ROOT)
             task_id = str(uuid.uuid4())
             holder = await claim_run(key, task_id)
             if holder:
                 logger.info("Dropped queued job for %s: already running as %s", next_path, holder)
                 continue
-            _launch_job(task_id, key, next_path, next_job.get("source_id"))
+            await _launch_job(task_id, key, next_path, next_job.get("source_id"))
             logger.info("Auto-started queued job %s for %s", task_id, next_path)
 
 

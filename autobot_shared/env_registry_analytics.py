@@ -256,15 +256,20 @@ register_env_var(
     )
 )
 
+# Short on purpose: the running job refreshes its claim every third of this, so a claim left by
+# a crashed or restarted worker expires within it instead of blocking the source for a day.
+INDEX_CLAIM_TTL_DEFAULT_S = 120
+
 register_env_var(
     EnvVarSpec(
         name="AUTOBOT_CODEBASE_INDEX_CLAIM_TTL_S",
         type=int,
-        default=86400,
+        default=INDEX_CLAIM_TTL_DEFAULT_S,
         description=(
             "Seconds a per-source claim (running or queued) on a codebase index job lives in "
-            "Redis. A job releases its claim when it ends; the TTL only bounds a claim left by a "
-            "crashed worker. Read by api/codebase_analytics/index_dedup.py (#23018)."
+            "Redis, and how recent a job's last sign of life must be to count as running. The "
+            "running job refreshes the claim every third of this; a claim left by a crashed "
+            "worker expires within it. Read by api/codebase_analytics/index_dedup.py (#23018)."
         ),
         component="analytics",
     )

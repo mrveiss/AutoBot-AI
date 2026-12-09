@@ -128,7 +128,7 @@ _tasks_lock = asyncio.Lock()
 # Threading lock for synchronous callbacks
 _tasks_sync_lock = threading.Lock()
 
-_current_indexing_task_id: str | None = None
+# The running job id lives in endpoints/indexing.py (current_indexing_task_id); a copy here went stale (#23018).
 
 # FIFO queue of pending indexing jobs (#1133)
 # Each item: {"source_id": str, "root_path": str, "queued_at": str, "requested_by": str}

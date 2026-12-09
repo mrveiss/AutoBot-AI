@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Tuple
 
-from api.codebase_analytics.index_dedup import claim_queued, entry_key, running_task_for, unique_entries
+from api.codebase_analytics.index_dedup import entry_key, running_task_for, unique_entries
 from api.codebase_analytics.run_status import STATUS_FAILED, STATUS_KILLED, RunKilled
 from autobot_shared.async_compat import fire_and_forget, run_or_schedule
 from autobot_shared.logging_manager import get_logger
@@ -147,9 +147,11 @@ async def _save_task_to_redis(task_id: str, indexing_tasks: Dict) -> None:
         if redis:
             state = indexing_tasks.get(task_id)
             if state:
+                # #23018: the sign of life a worker reads to tell a running job from a dead one's claim.
+                stamped = {**state, "updated_at": datetime.now(tz=timezone.utc).isoformat()}
                 await redis.set(
                     f"{_TASK_REDIS_PREFIX}{task_id}",
-                    json.dumps(state, default=str),
+                    json.dumps(stamped, default=str),
                     ex=_TASK_REDIS_TTL,
                 )
     except Exception as e:
@@ -261,7 +263,6 @@ async def recover_index_queue_into(tasks_lock: asyncio.Lock, index_queue) -> int
                 continue
             kept.append(entry)
             index_queue.append(entry)
-            await claim_queued(entry_key(entry))
     if len(kept) != len(raw):
         await _rewrite_queue_redis(kept)
     logger.info("Recovered %d queued indexing jobs from Redis (%d dropped, #1717)", len(kept), len(raw) - len(kept))
