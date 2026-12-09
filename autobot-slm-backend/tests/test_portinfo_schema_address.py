@@ -73,7 +73,7 @@ class TestSlmAdminUserCreateUsername:
 
     @staticmethod
     def _make(username: str):
-        return SlmAdminUserCreate(username=username, password="longenough1")
+        return SlmAdminUserCreate(username=username, password="longenough1")  # pragma: allowlist secret
 
     @pytest.mark.parametrize("name", ["default", "Default", "DEFAULT"])
     def test_reserved_name_is_refused(self, name):
