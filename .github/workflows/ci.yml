@@ -1226,14 +1226,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # Non-cone: cone mode takes directories only and `.python-version` is a file (setup-python reads it below).
+          # Cone mode (the default): directories only; it always materialises every root file, so `.python-version` (setup-python) is still there (#22975).
           sparse-checkout: |
-            /.github/actions/
-            /scripts/lib/
-            /scripts/ci/
-            /pipeline-scripts/
-            /.python-version
-          sparse-checkout-cone-mode: false
+            .github/actions
+            scripts/lib
+            scripts/ci
+            pipeline-scripts
           persist-credentials: false
       # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
       - uses: ./.github/actions/cancel-run-on-cancelled-upstream

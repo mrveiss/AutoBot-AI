@@ -247,3 +247,42 @@ def test_guard_names_the_pr_once() -> None:
     text = _GUARD.read_text(encoding="utf-8")
     assert "${pr:+#${pr}}${pr:-none}" not in text, "that prints #1212 for PR 12"
     assert 'pr_ref="${pr:+#${pr}}"' in text and "${pr_ref:-none}" in text
+
+
+def _sparse_files() -> list[Path]:
+    root = _ROOT / ".github"
+    return sorted([*root.glob("workflows/*.yml"), *root.glob("actions/**/action.yml")])
+
+
+# Every workflow and composite action that may carry a sparse checkout (#22975): an empty glob would pass vacuously.
+SPARSE_REACH = declare(
+    "ci-sparse-checkout-cone-mode",
+    discover=lambda root: sorted([*root.glob(".github/workflows/*.yml"), *root.glob(".github/actions/**/action.yml")]),
+    what="workflows and composite actions checked for cone-compatible sparse checkouts",
+    roots=(".github/workflows", ".github/actions"),
+    floor=98,
+    growth=10,
+)
+
+
+def _sparse_steps(path: Path) -> list[dict]:
+    doc = _doc(path)
+    jobs = (doc.get("jobs") or {}).values()
+    steps = [s for j in jobs for s in (j.get("steps") or [])]
+    steps += (doc.get("runs") or {}).get("steps") or []
+    return [s for s in steps if isinstance(s, dict) and "sparse-checkout" in (s.get("with") or {})]
+
+
+@pytest.mark.parametrize("path", _sparse_files(), ids=lambda p: p.relative_to(_ROOT).as_posix())
+def test_sparse_checkout_stays_in_cone_mode(path: Path) -> None:
+    for step in _sparse_steps(path):
+        opts = step["with"]
+        assert str(opts.get("sparse-checkout-cone-mode", "true")).lower() != "false", (
+            f"{path.name}: non-cone sparse-checkout leaves core.sparseCheckout=true in a reused self-hosted "
+            "workspace and hides files from every later job (#22975)"
+        )
+        for entry in (e.strip() for e in str(opts["sparse-checkout"]).splitlines() if e.strip()):
+            name = entry.rstrip("/").rsplit("/", 1)[-1]
+            assert not re.search(r"\.[A-Za-z0-9]+$", name) and not name.startswith(
+                "."
+            ), f"{path.name}: sparse-checkout entry {entry!r} is a file; cone mode takes directories only"
