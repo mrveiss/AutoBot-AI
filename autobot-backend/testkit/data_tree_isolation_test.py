@@ -256,6 +256,8 @@ def test_register_gives_workers_only_the_attribution_and_the_controller_both(mon
     worker = _fake_config(pytest.Stash(), workerinput={}, pluginmanager=pm)
     dti.register_data_tree_guard(worker)
     assert list(plugins) == ["data-tree-attribution"]
+    assert list(plugins) == ["data-tree-attribution"]
+    plugins.clear()  # the controller is a separate process: its own pluginmanager
     controller = _fake_config(pytest.Stash(), pluginmanager=pm)
     dti.register_data_tree_guard(controller)
     assert controller.stash[dti._SNAPSHOT_KEY] == _CLEAN
