@@ -23,7 +23,11 @@ from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
 from autobot_shared.logging_manager import get_logger
-from services.gateway.egress_governor import EGRESS_PLATFORM_GMAIL, egress_governor, mask_email
+from services.gateway.egress_governor import (
+    EGRESS_PLATFORM_GMAIL,
+    egress_governor,
+    mask_email,
+)
 
 logger = get_logger(__name__)
 
@@ -64,6 +68,9 @@ class GmailService:
         self._service = None
 
     _service_lock = threading.Lock()
+    # One send request executes at a time: the cached client shares one httplib2 transport,
+    # which is not thread-safe across concurrent workers.
+    _send_lock = threading.Lock()
 
     def _load_credentials(self) -> Credentials:
         """
@@ -117,7 +124,9 @@ class GmailService:
         """
         masked_to = mask_email(to)
         verdict = await egress_governor.gate(
-            platform=EGRESS_PLATFORM_GMAIL, channel_id=masked_to, subject=f"Gmail send to {masked_to}"
+            platform=EGRESS_PLATFORM_GMAIL,
+            channel_id=masked_to,
+            subject=f"Gmail send to {masked_to}",
         )
         if verdict.allowed:
             return None
@@ -131,6 +140,26 @@ class GmailService:
         message["from"] = from_address
         message["subject"] = subject
         return base64.urlsafe_b64encode(message.as_bytes()).decode()
+
+    def _send_blocking(
+        self,
+        to: str,
+        subject: str,
+        body: str,
+        from_address: str,
+        thread_id: str | None = None,
+    ) -> Dict[str, Any]:
+        """Build the message and execute the send in ONE worker, after the governor allowed it.
+
+        Credential load, MIME encoding, request building and ``execute`` all block, so they run
+        together off the event loop; ``_send_lock`` keeps the shared transport single-threaded.
+        """
+        with self._send_lock:
+            service = self._get_service()
+            payload: Dict[str, Any] = {"raw": self._encode_mime(to, subject, body, from_address)}
+            if thread_id is not None:
+                payload["threadId"] = thread_id  # Reply to existing thread
+            return service.users().messages().send(userId="me", body=payload).execute()
 
     async def send_reply(
         self,
@@ -166,18 +195,7 @@ class GmailService:
         if denied is not None:
             return denied
         try:
-            # Credential load/refresh is blocking HTTP: keep it off the event loop.
-            service = await asyncio.to_thread(self._get_service)
-
-            encoded_message = self._encode_mime(to, subject, body, from_address)
-
-            # Send via Gmail API
-            send_request = {
-                "raw": encoded_message,
-                "threadId": thread_id,  # Reply to existing thread
-            }
-
-            result = await asyncio.to_thread(service.users().messages().send(userId="me", body=send_request).execute)
+            result = await asyncio.to_thread(self._send_blocking, to, subject, body, from_address, thread_id)
 
             logger.info(f"Sent email reply: message_id={result['id']}, " f"thread_id={thread_id}, to={to}")
 
@@ -218,15 +236,7 @@ class GmailService:
         if denied is not None:
             return denied
         try:
-            # Credential load/refresh is blocking HTTP: keep it off the event loop.
-            service = await asyncio.to_thread(self._get_service)
-
-            encoded_message = self._encode_mime(to, subject, body, from_address)
-
-            # Send via Gmail API
-            result = await asyncio.to_thread(
-                service.users().messages().send(userId="me", body={"raw": encoded_message}).execute
-            )
+            result = await asyncio.to_thread(self._send_blocking, to, subject, body, from_address)
 
             logger.info(f"Sent new email: message_id={result['id']}, to={to}")
 
