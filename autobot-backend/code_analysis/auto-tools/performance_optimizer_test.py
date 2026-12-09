@@ -227,3 +227,35 @@ def test_dev_mode_removes_a_dev_check_ored_with_more_terms(tmp_path):
 def test_default_never_leaves_a_dangling_else(tmp_path, source, expected):
     out, _ = _run_source(tmp_path, "app.ts", source)
     assert out == expected
+
+
+def test_dev_mode_removes_a_call_behind_a_ternary_condition(tmp_path):
+    src = "if (import.meta.env.DEV && verbose ? true : true) {\n  console.log('x');\n}\n"
+    out, _ = _run_source(tmp_path, "app.ts", src, dev_mode=True)
+    assert "console.log" not in out
+
+
+def test_dev_mode_ignores_braces_inside_strings_when_tracking_a_block(tmp_path):
+    src = "if (import.meta.env.DEV) {\n  const m = '{';\n  console.log('d');\n}\nconsole.log('p');\n"
+    out, _ = _run_source(tmp_path, "app.ts", src, dev_mode=True)
+    assert "console.log('d')" in out and "console.log('p')" not in out
+
+
+def test_dev_mode_keeps_an_unbraced_next_line_dev_body_and_leaves_following_code(tmp_path):
+    src = "if (import.meta.env.DEV)\n  console.log('d');\nrun();\n"
+    out, original = _run_source(tmp_path, "app.ts", src, dev_mode=True)
+    assert out == original
+
+
+@pytest.mark.parametrize("tail", ["\n  === undefined && run();\n", " /* c */\n  ?? x;\n", " && run();\n", ", run();\n"])
+def test_replace_with_dev_logging_skips_a_call_continued_by_an_operator(tmp_path, tail):
+    src = "console.log('x')" + tail
+    out, original = _run_source(tmp_path, "app.mjs", src, replace_with_dev_logging=True)
+    assert out == original
+
+
+def test_replace_with_dev_logging_still_guards_independent_statements(tmp_path):
+    out, _ = _run_source(
+        tmp_path, "app.mjs", "console.log('a')\nconsole.log('b');\nrun()\n", replace_with_dev_logging=True
+    )
+    assert out.count(GUARD) == 2

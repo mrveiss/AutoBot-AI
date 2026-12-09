@@ -255,12 +255,22 @@ class DeepSecurityFixAgent(SecurityFixToolBase):
         found = []
         # #12884: build the offset->line map once; the per-match `content[:start].count()` was O(n*m).
         line_index = LineIndex(content)
+        # Path check first, once per file; each physical line is classified once and reused for all its matches.
+        vendored = self.is_vendored_path(file_path, scan_root)
+        safe_contexts = info.get("context_safe", [])
+        minified_by_line: Dict[int, bool] = {}
         for match in re.finditer(info["pattern"], content, re.IGNORECASE | re.MULTILINE):
             match_text = match.group()
             context = content[max(0, match.start() - 100) : min(len(content), match.end() + 100)].strip()
-            line = self._physical_line(content, match.start(), match.end())
-            if self.analyze_context_safety(match_text, name, context, file_path, scan_root, line):
+            if any(safe_context in match_text for safe_context in safe_contexts):
                 continue
+            if vendored:
+                line_start = content.rfind("\n", 0, match.start()) + 1
+                if line_start not in minified_by_line:
+                    line = self._physical_line(content, match.start(), match.end())
+                    minified_by_line[line_start] = self.is_minified_library_code(line)
+                if minified_by_line[line_start]:
+                    continue
             found.append(
                 {
                     "type": name,

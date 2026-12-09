@@ -38,7 +38,7 @@ _DEV_COND = (
     r"(?:!==?\s*['\"]production['\"]|===?\s*['\"]development['\"]))"
 )
 # A leading positive term may be ANDed with more terms (``if (DEV && verbose)``); ``||`` is excluded (not dev-only).
-_DEV_IF_COND = rf"{_DEV_COND}(?:\s*&&[^()|]*)?"
+_DEV_IF_COND = rf"{_DEV_COND}(?:\s*&&[^()|?]*)?"
 _DEV_GUARDED_BEFORE = re.compile(rf"(?:\bif\s*\(\s*{_DEV_IF_COND}\s*\)\s*\{{?\s*|{_DEV_COND}\s*&&\s*)$")
 # A one-statement guard directly in front of a call being REMOVED goes with it: ``if (<cond>) console.log(..)`` and
 # ``<dev/prod check> && console.log(..)`` would otherwise leave an unfinished ``if`` / a dangling ``&&`` that makes
@@ -47,15 +47,33 @@ _STATEMENT_GUARD_BEFORE = re.compile(
     r"(?:\bif\s*\((?:[^()\n]|\([^()\n]*\))*\)\s*"
     r"|(?:!\s*)?(?:import\.meta\.env\.(?:DEV|PROD)|process\.env\.NODE_ENV\s*[!=]==?\s*['\"]\w+['\"])\s*&&\s*)$"
 )
-# A multi-line ``if (<dev check>) {`` opener: calls until its closing brace are dev code (braces counted naively).
+# A multi-line ``if (<dev check>) {`` opener: calls until its closing brace are dev code.
 _DEV_BLOCK_OPEN = re.compile(rf"^\s*if\s*\(\s*{_DEV_IF_COND}\s*\)\s*\{{\s*$")
+# ``if (<dev check>)`` alone on a line: the statement on the next non-blank line is the guarded body.
+_DEV_UNBRACED_OPEN = re.compile(rf"^\s*if\s*\(\s*{_DEV_IF_COND}\s*\)\s*$")
+# String / template literals and comments, dropped before counting structural braces.
+_BRACE_NOISE = re.compile(r"'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"|`(?:\\.|[^`\\])*`|/\*.*?\*/|//.*")
+
+
+def _brace_delta(line: str) -> int:
+    """Net structural ``{`` minus ``}`` on a line, ignoring braces inside strings and comments."""
+    code = _BRACE_NOISE.sub("", line)
+    return code.count("{") - code.count("}")
 
 
 def _dev_block_lines(lines: List[str]) -> set:
-    """Indexes of lines inside a multi-line ``if (<dev check>) { ... }`` block."""
+    """Indexes of lines inside a multi-line ``if (<dev check>) { ... }`` block or an unbraced one-statement body."""
     inside: set = set()
     i = 0
     while i < len(lines):
+        if _DEV_UNBRACED_OPEN.match(lines[i]):
+            nxt = i + 1
+            while nxt < len(lines) and not lines[nxt].strip():
+                nxt += 1
+            if nxt < len(lines):
+                inside.add(nxt)
+            i = nxt
+            continue
         if not _DEV_BLOCK_OPEN.match(lines[i]):
             i += 1
             continue
@@ -64,7 +82,7 @@ def _dev_block_lines(lines: List[str]) -> set:
             if depth == 1 and lines[i].lstrip().startswith("}"):
                 depth = 0  # the block's own closing brace, even in ``} else {``
             else:
-                depth += lines[i].count("{") - lines[i].count("}")
+                depth += _brace_delta(lines[i])
                 if depth > 0:
                     inside.add(i)
             i += 1
@@ -83,6 +101,22 @@ _ELSE_TAIL = re.compile(r"(?:^|[^\w$.])else$")
 def _follows_else(content: str, start: int) -> bool:
     """True when the text right before ``start`` is a bare ``else`` (the call is its whole body)."""
     return bool(_ELSE_TAIL.search(content[max(0, start - 64) : start].rstrip()))
+
+
+_AFTER_CALL_GAP = re.compile(r"(?:\s+|//[^\n]*|/\*.*?\*/)*", re.DOTALL)
+# Tokens that continue an expression across a newline (no ASI): operators, member access, call / index / template.
+_CONTINUATION_STARTS = "=!<>&|?+-*/%^.,:([`"
+
+
+def _ends_statement(content: str, end: int) -> bool:
+    """True when the call ending at ``end`` is a whole statement: ``;`` / ``}`` / EOF, or a newline then a new one."""
+    if content[end - 1 : end] == ";":
+        return True
+    gap = _AFTER_CALL_GAP.match(content, end)
+    nxt = content[gap.end() : gap.end() + 1]
+    if not nxt or nxt in ";}":
+        return True
+    return "\n" in gap.group() and nxt not in _CONTINUATION_STARTS
 
 
 class ConsoleLogCleaner(ConsoleLogToolBase):
@@ -344,7 +378,7 @@ class ConsoleLogCleaner(ConsoleLogToolBase):
     @staticmethod
     def _is_guardable_call(content: str, start: int, end: int) -> bool:
         """True when the call at ``start``..``end`` is a statement a ``DEV &&`` prefix cannot break (#12678)."""
-        if content[end:].lstrip().startswith("??"):  # ``log(..)\n  ?? x``: ``&&`` and ``??`` cannot mix unparenthesised
+        if not _ends_statement(content, end):
             return False
         line_start = content.rfind("\n", 0, start) + 1
         line_end = content.find("\n", start)

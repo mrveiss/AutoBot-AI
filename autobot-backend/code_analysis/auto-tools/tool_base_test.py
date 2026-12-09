@@ -161,3 +161,13 @@ def test_an_explicit_html_target_is_still_a_target():
 def test_a_malformed_minified_setting_falls_back_instead_of_failing_the_import(monkeypatch, var, value, attr, expected):
     monkeypatch.setenv(var, value)
     assert getattr(_load("tool_base"), attr) == expected
+
+
+def test_scan_pattern_classifies_a_long_minified_line_once_for_all_its_matches(monkeypatch):
+    _load("tool_base")
+    sanitizer = _load("security_deep_sanitizer").DeepSecurityFixAgent()
+    calls = []
+    monkeypatch.setattr(sanitizer, "is_minified_library_code", lambda line: calls.append(1) or True)
+    info = {"pattern": r"\.innerHTML\s*=", "severity": "high"}
+    assert sanitizer._scan_pattern("a.innerHTML=x;" * 50, "p", info, "lib/app.min.js", "") == []
+    assert len(calls) == 1
