@@ -3,30 +3,25 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The skips the pre-board guard lane accepts, each reviewed against evidence (#21359).
+"""The skips the python suite's guard-root shards accept, each reviewed against evidence (#21359, #22910).
 
-Split from ``preboard_guard_lane_report.py``: the verdict logic stays small, this file is data.
+Restored from the pre-board guard lane that #22910 folded into the stack run: that lane failed on any skip
+nobody had reviewed, and the invariant must run somewhere. It now runs in the stack's python-suite
+(``suite_evidence.py``), over the tests under the guard roots, from the junit file each shard writes.
 
-An entry joins only with evidence, never by guess: the skip reason observed in the ``-rs`` summary of
-the python suite's own shards (ci.yml prints it) -- run 43181148822 on the head of #21361, eight shards,
-443 distinct ``SKIPPED`` lines, 60 of them under the lane's roots in 22 test files -- and a class decided
-by comparing the lane's setup with the suite's (both call ``./.github/actions/setup-python-suite``,
-both start the same Redis service; the lane checks out the full history, the suite two commits):
+An entry joins only with evidence, never by guess: the reason observed in the ``-rs`` summary of the suite's
+own shards (run 43181148822, eight shards), and a class:
 
-* ``covered-by-suite-only`` -- the lane skips it, the train's suite RUNS it (a tool only the
-  suite has). Removed by #21360, which moves that setup into a composite action both workflows call.
-* ``equivalent-to-suite`` -- the suite skips it identically on the same runner image and the lane's
-  environment is the same for that test, so the train exercises nothing more than the lane. It is either
-  a guard that skips on every CI run (a defect, tracked by #21371, which removes the entry) or a skip
-  that is correct by design (the follow-up says why).
+* ``covered-by-dedicated-step`` -- the shard's shared session skips it on purpose and a dedicated step of the
+  python-shard job runs it in its own session and FAILS on any skip: ``ci.yml`` "Run the real-ChromaDB tests
+  in their own session" (autobot-backend's conftest leaves a hollow chromadb stub, #19647) and "Run the
+  git-history guards with full history" (the shards check out two commits).
+* ``equivalent-to-suite`` -- the skip is correct by design, or a guard that skips on every CI run (a defect,
+  tracked by #21371, which removes the entry).
 
 ``source_marker`` is text that must stay in ``file``; :func:`stale_entries` fails an entry whose file is
 gone or whose marker is gone, so a list entry cannot outlive the skip it names. A skip not listed here
-makes the lane's verdict ``red``: add an entry only after reading what the test skips on.
-
-Suite skips that the lane does NOT list, on purpose: tests that read git history (the suite's checkout is
-shallow and skips them, the lane's is not, so it runs them), and the backend's live-service tests (the
-lane does not run the backend tree).
+makes the stack's python-suite ``red``: add an entry only after reading what the test skips on.
 """
 
 from __future__ import annotations
@@ -35,23 +30,23 @@ import re
 from pathlib import Path
 from typing import NamedTuple
 
-#: The lane skips it and the train's suite runs it (the suite provides a tool or session the lane does not).
-COVERED_BY_SUITE_ONLY = "covered-by-suite-only"
+#: A dedicated step of the python-shard job runs it, in its own session, and fails on a skip.
+COVERED_BY_DEDICATED_STEP = "covered-by-dedicated-step"
 
-#: The suite skips it identically on the same runner image: the train exercises nothing more than the lane.
+#: The skip is correct by design, or a guard that skips on every CI run (#21371).
 EQUIVALENT_TO_SUITE = "equivalent-to-suite"
 
-SKIP_CLASSES = (COVERED_BY_SUITE_ONLY, EQUIVALENT_TO_SUITE)
+SKIP_CLASSES = (COVERED_BY_DEDICATED_STEP, EQUIVALENT_TO_SUITE)
 
-#: Removes every ``covered-by-suite-only`` entry, by moving the skipped check into a composite action.
-FOLLOW_UP = "#21360"
+#: Names the ci.yml step that runs the entry's file and fails on a skip (a ``follow_up`` of that class).
+DEDICATED_STEP = "ci.yml step: "
 
 #: Removes every entry for a guard that skips on every CI run (tracked: the guard is to run or to fail).
 SILENT_GUARD = "#21371"
 
 #: What a follow-up looks like: an issue that removes the entry, or ``by design: <why>``.
 BY_DESIGN = "by design: "
-FOLLOW_UP_FORM = re.compile(r"#\d+|by design: \S.+")
+FOLLOW_UP_FORM = re.compile(r"#\d+|by design: \S.+|ci\.yml step: \S.+")
 
 
 class AllowedSkip(NamedTuple):
@@ -65,8 +60,8 @@ class AllowedSkip(NamedTuple):
     why: str
 
 
-def _covered(file: str, reason_prefix: str, source_marker: str, why: str) -> AllowedSkip:
-    return AllowedSkip(file, reason_prefix, source_marker, COVERED_BY_SUITE_ONLY, FOLLOW_UP, why)
+def _dedicated(file: str, reason_prefix: str, source_marker: str, step: str) -> AllowedSkip:
+    return AllowedSkip(file, reason_prefix, source_marker, COVERED_BY_DEDICATED_STEP, DEDICATED_STEP + step, step)
 
 
 def _silent(file: str, reason_prefix: str, source_marker: str, why: str) -> AllowedSkip:
@@ -77,22 +72,44 @@ def _by_design(file: str, reason_prefix: str, source_marker: str, why: str) -> A
     return AllowedSkip(file, reason_prefix, source_marker, EQUIVALENT_TO_SUITE, BY_DESIGN + why, why)
 
 
-#: ``covered-by-suite-only`` -- the check needs a binary the suite's python-shard job provides and this
-#: workflow does not. The suite's own ``-rs`` shows NO promtool skip (it installs the binary and sets
-#: AUTOBOT_REQUIRE_PROMTOOL=1). The two real-ChromaDB modules are NOT listed: the lane loads no backend
-#: conftest and nothing under its roots stubs the library, so they run here against the real one, and a
-#: skip of either (a dependency change dropping chromadb) is an off-list skip, hence red.
-_COVERED = (
-    # Reason derived from the test source: the suite never skips it.
-    _covered(
-        "repo_tests/promtool_rules_test.py",
-        "promtool not found at",
-        "promtool not found at",
-        "promtool is installed by ci.yml's python-shard job only",
+_CHROMA_STEP = "Run the real-ChromaDB tests in their own session"
+_HISTORY_STEP = "Run the git-history guards with full history"
+
+#: ``covered-by-dedicated-step``. Reasons verbatim from the suite's ``-rs``.
+_DEDICATED = (
+    *(
+        _dedicated(
+            f"repo_tests/{name}",
+            "chromadb is stubbed, not the real library",
+            "chromadb is stubbed, not the real library",
+            _CHROMA_STEP,
+        )
+        for name in (
+            "backup_embeddings_on_real_chroma_19647_test.py",
+            "chromadb_missing_key_serving_where_18820_test.py",
+        )
+    ),
+    _dedicated(
+        "scripts/lint_conventions_test.py",
+        "shallow checkout: the object store cannot answer",
+        "shallow checkout: the object store cannot answer",
+        _HISTORY_STEP,
+    ),
+    _dedicated(
+        "repo_tests/one_serving_predicate_18820_test.py",
+        "CI shards are shallow and never fetch origin/main",
+        "CI shards are shallow and never fetch",
+        _HISTORY_STEP,
+    ),
+    _dedicated(
+        "repo_tests/python_filter_covers_its_guards_test.py",
+        "cannot compare against the base revision",
+        "cannot compare against the base revision",
+        _HISTORY_STEP,
     ),
 )
 
-#: ``equivalent-to-suite``, a guard that never runs on the CI runner: a defect (#21371) the lane tolerates
+#: ``equivalent-to-suite``, a guard that never runs on the CI runner: a defect (#21371) the suite tolerates
 #: because the train's suite skips it identically. Each reason is verbatim from the suite's ``-rs``.
 _SILENT_GUARDS = (
     _silent(
@@ -130,13 +147,13 @@ _SILENT_GUARDS = (
 #: ``equivalent-to-suite``, correct by design. Verbatim from the suite's ``-rs`` (pytest words an empty
 #: parametrization ``got empty parameter set for (<argnames>)``, so the marker is the parametrize line).
 _BY_DESIGN = (
-    # The python-suite shards skip this file too (no Postgres 16), so suite and lane are equivalent; the only
-    # run that executes it, with none skipped, is the slm-postgres-copy workflow (#22266).
+    # The python-suite shards skip this file (no Postgres 16); the only run that executes it, with none skipped,
+    # is the slm-postgres-copy workflow (#22266).
     _by_design(
         "repo_tests/slm_postgres_copy_20639_test.py",
         "needs the Postgres 16 binaries and a non-root user",
         "needs the Postgres 16 binaries and a non-root user",
-        why="suite and lane both skip it; the only run that executes it is slm-postgres-copy.yml",
+        why="the shards skip it; the only run that executes it is slm-postgres-copy.yml",
     ),
     _by_design(
         "repo_tests/deployment_script_imports_resolve_test.py",
@@ -207,12 +224,6 @@ _BY_DESIGN = (
         )
         for name in (".test_durations", ".test_durations_slm")
     ),
-    _by_design(
-        "repo_tests/preboard_guard_lane_verdict_21359_test.py",
-        ".test_durations is not restored (cold Actions cache)",
-        "is not restored (cold Actions cache)",
-        "a cold Actions cache leaves no durations file; the synthetic record covers it",
-    ),
     *(
         _by_design(
             "repo_tests/request_schema_fields_are_read_15966_test.py",
@@ -224,8 +235,8 @@ _BY_DESIGN = (
     ),
 )
 
-#: The lane's reviewed skips, grouped by class above.
-SKIP_ALLOWLIST: tuple[AllowedSkip, ...] = (*_COVERED, *_SILENT_GUARDS, *_BY_DESIGN)
+#: The reviewed skips, grouped by class above.
+SKIP_ALLOWLIST: tuple[AllowedSkip, ...] = (*_DEDICATED, *_SILENT_GUARDS, *_BY_DESIGN)
 
 
 def _entry_problems(entry: AllowedSkip, root: Path) -> list[str]:
@@ -235,8 +246,8 @@ def _entry_problems(entry: AllowedSkip, root: Path) -> list[str]:
         problems.append(f"{entry.file}: unknown class {entry.skip_class!r}")
     if not entry.reason_prefix or not FOLLOW_UP_FORM.fullmatch(entry.follow_up) or not entry.why:
         problems.append(f"{entry.file}: needs a reason prefix, a follow-up (#N or 'by design: ...') and a why")
-    if entry.skip_class == COVERED_BY_SUITE_ONLY and entry.follow_up != FOLLOW_UP:
-        problems.append(f"{entry.file}: a covered-by-suite-only skip is removed by {FOLLOW_UP}")
+    if entry.skip_class == COVERED_BY_DEDICATED_STEP and not entry.follow_up.startswith(DEDICATED_STEP):
+        problems.append(f"{entry.file}: a covered-by-dedicated-step skip names the ci.yml step that runs it")
     path = root / entry.file
     if not path.is_file():
         problems.append(f"{entry.file}: the file no longer exists; delete the entry")

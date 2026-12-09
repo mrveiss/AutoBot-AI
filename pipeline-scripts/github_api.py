@@ -51,6 +51,9 @@ TRANSIENT_RETRIES = env_int_clamped("AUTOBOT_GITHUB_API_TRANSIENT_RETRIES", 3, 0
 TRANSIENT_BACKOFF_SECONDS = env_float_clamped("AUTOBOT_GITHUB_API_TRANSIENT_BACKOFF_SECONDS", 1.0, 0.0, 30.0)
 TRANSIENT_BACKOFF_MAX_SECONDS = 30.0
 TRANSIENT_STATUSES = frozenset({NO_RESPONSE_STATUS, 502, 503, 504})
+# Commit statuses are paged: a SHA whose newest page holds other contexts must not read as "no verdict" (#22979).
+COMMIT_STATUS_PAGE = 100
+COMMIT_STATUS_MAX_PAGES = 10  # 1,000 statuses; more is refused, never guessed
 IDEMPOTENT_METHODS = frozenset({"GET", "HEAD", "PUT", "PATCH", "DELETE"})
 
 # The author_association values that mean a maintainer of the repository (#19520, #19522).
@@ -294,6 +297,28 @@ class GitHubApi:
         core = (body.get("resources") or {}).get("core") or {}
         remaining = core.get("remaining")
         return int(remaining) if isinstance(remaining, int) else -1
+
+    def commit_statuses(self, sha: str) -> List[Dict[str, Any]]:
+        """Every commit status on one SHA, newest first, across all pages. Raises on an API error rather than
+        returning ``[]``: a page that cannot be read must never look like an absent verdict."""
+        found: List[Dict[str, Any]] = []
+        for page in range(1, COMMIT_STATUS_MAX_PAGES + 1):
+            status, body = self.request(
+                "GET", f"/repos/{self.repository}/commits/{sha}/statuses?per_page={COMMIT_STATUS_PAGE}&page={page}"
+            )
+            if status != 200 or not isinstance(body, list):
+                raise WatchdogApiError(f"cannot read the statuses of {sha[:12]} (HTTP {status}): {body}")
+            found.extend(body)
+            if len(body) < COMMIT_STATUS_PAGE:
+                return found
+        raise WatchdogApiError(f"the statuses of {sha[:12]} exceed {COMMIT_STATUS_MAX_PAGES} pages: refusing a guess")
+
+    def commit_date(self, sha: str) -> str:
+        """The committer date (ISO 8601, UTC) of one commit."""
+        status, body = self.request("GET", f"/repos/{self.repository}/commits/{sha}")
+        if status != 200 or not isinstance(body, dict):
+            raise WatchdogApiError(f"cannot read commit {sha[:12]} (HTTP {status}): {body}")
+        return str(((body.get("commit") or {}).get("committer") or {}).get("date") or "")
 
     def set_status(self, sha: str, state: str, context: str, description: str, target_url: str) -> int:
         payload: Dict[str, Any] = {
