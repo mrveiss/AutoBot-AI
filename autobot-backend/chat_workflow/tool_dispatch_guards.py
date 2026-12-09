@@ -309,6 +309,33 @@ def _call_params(tool_call: dict[str, Any]) -> dict[str, Any]:
     return params if isinstance(params, dict) else {"value": repr(params)}
 
 
+def _params_anchor(tool_call: dict[str, Any]) -> Any:
+    """The call's own params object: shared by the copy ``_try_mcp_dispatch`` makes of the call (a shallow copy).
+
+    Two calls with equal params are different objects, so the anchor tells a call from its repeat (#22283).
+    ``None`` only for params that are not a dict; ``_grant_second_pass`` records no grant for those.
+    """
+    found = [raw for raw in (tool_call.get("params"), tool_call.get("arguments")) if isinstance(raw, dict)]
+    return next((raw for raw in found if raw), found[0] if found else None)
+
+
+def _is_granted_repeat(tool_call: dict[str, Any], ctx: "LLMIterationContext | None") -> bool:
+    """Spend this call's grant (#22283); any other call passing through voids it, so it never outlives its call.
+
+    A call that is not the granted repeat starts clean: the model's call never carries the person-approved marker.
+    """
+    from services.ai_line_enforcement import shown_call_fingerprint
+
+    grant = getattr(ctx, "consumed_grant", None)
+    if grant is not None:
+        ctx.consumed_grant = None
+        shown = shown_call_fingerprint(tool_call.get("name", ""), _call_params(tool_call))
+        if grant[0] == shown and grant[1] is _params_anchor(tool_call):
+            return True
+    tool_call.pop(COMMAND_APPROVED_KEY, None)  # a person's yes sets it later; the model's call never does
+    return False
+
+
 #: Set on a held ``execute_command`` call: the terminal queues it whatever its own rules say (#19951).
 COMMAND_FORCE_APPROVAL_KEY = "force_approval"
 #: Set on an ``execute_command`` call a person already said yes to in the graph's interrupt (#21959): the
@@ -316,19 +343,53 @@ COMMAND_FORCE_APPROVAL_KEY = "force_approval"
 COMMAND_APPROVED_KEY = "person_approved"
 
 
-def _carry_person_approval(tool_call: dict[str, Any], ctx: "LLMIterationContext | None") -> None:
-    """Mark an ``execute_command`` call whose exact shown fingerprint the person approved (#21959).
+def _carry_person_approval(tool_call: dict[str, Any], ctx: "LLMIterationContext | None", is_command: bool) -> bool:
+    """Consume the person's yes for the call it approved -- the one place every tool kind passes (#22283).
 
-    The fingerprint binds the yes to the call's tool and raw params, so it never covers a different command.
-    The yes is consumed by the call it marks, so a repeat of the same call is not approved by it.
+    The fingerprint binds the yes to the call's tool and raw params, so it never covers a different call.
+    The yes is consumed by the call it covers, so a repeat of the same call is held again, whatever the tool.
+    An ``execute_command`` call is also marked (#21959) so the terminal's own hold does not ask a second time.
+    Returns whether a fingerprint was consumed.
     """
     from services.ai_line_enforcement import shown_call_fingerprint
 
     shown = shown_call_fingerprint(tool_call.get("name", ""), _call_params(tool_call))
     approved = getattr(ctx, "approved_fingerprints", frozenset())
     if shown in approved:
-        tool_call[COMMAND_APPROVED_KEY] = True
+        if is_command:
+            tool_call[COMMAND_APPROVED_KEY] = True
         ctx.approved_fingerprints = approved - {shown}  # one yes, one run: a duplicate call is held again
+        return True
+    return False
+
+
+async def _grant_second_pass(tool_call: dict[str, Any], ctx: "LLMIterationContext | None") -> None:
+    """Let the call just run-approved pass its second enforcement once -- only a tool that takes one (#22283).
+
+    The MCP registry is the only route that enforces again (``_try_mcp_dispatch``); a grant for any other tool
+    would never be spent and would run its next identical call unasked. Membership is the registry's own answer.
+    """
+    from services.ai_line_enforcement import shown_call_fingerprint
+    from services.mcp_dispatch import get_mcp_dispatcher
+
+    name = tool_call.get("name", "")
+    try:
+        in_registry = await get_mcp_dispatcher().has_tool(name)
+    except Exception as exc:  # noqa: BLE001 - unreadable registry: no grant, the second pass holds the call
+        logger.warning("MCP registry unreadable while granting %r its second pass: %s", name, exc)
+        return
+    if not in_registry:
+        return
+    if tool_call.get("params") is None and tool_call.get("arguments") is None:
+        tool_call["params"] = {}  # a param-less call still gets an object only it holds (#22283)
+    if (anchor := _params_anchor(tool_call)) is not None:
+        ctx.consumed_grant = (shown_call_fingerprint(name, _call_params(tool_call)), anchor)
+
+
+async def _settle_run(tool_call: dict[str, Any], ctx: "LLMIterationContext | None", is_command: bool) -> None:
+    """A RUN verdict: consume the person's yes; a non-command call that used it earns its second pass (#22283)."""
+    if _carry_person_approval(tool_call, ctx, is_command) and not is_command:
+        await _grant_second_pass(tool_call, ctx)
 
 
 def is_held_message(message: Any) -> bool:
@@ -353,7 +414,8 @@ async def enforce_ai_line(
 
     tool_name = tool_call.get("name", "")
     is_command = tool_name == TERMINAL_TOOL
-    tool_call.pop(COMMAND_APPROVED_KEY, None)  # a person's yes sets it below; the model's call never does
+    if _is_granted_repeat(tool_call, ctx):
+        return None  # already run-approved by its first enforcement this dispatch; nothing more is consumed
     context = getattr(ctx, "context", None) or {}
     verdict = await enforce_line(
         tool_name=tool_name,
@@ -370,8 +432,7 @@ async def enforce_ai_line(
         floor_waived=bool(getattr(ctx, "attachment_floor_waived", False)),  # #20195: the trail names the setting
     )
     if verdict.outcome is Outcome.RUN:
-        if is_command:
-            _carry_person_approval(tool_call, ctx)
+        await _settle_run(tool_call, ctx, is_command)
         return None
     if is_command and verdict.outcome is Outcome.HOLD:
         # #19951: the terminal's queue is the hold that can run the command: its approval card, its execution,
