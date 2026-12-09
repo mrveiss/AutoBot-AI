@@ -90,6 +90,8 @@ async def kill_and_reap(
     to *grace* seconds, for a caller that must not hang on a child stuck in uninterruptible
     sleep; a wait that times out is logged as a warning.
     """
+    if process.returncode is not None and not process_group:
+        return  # already exited and reaped: nothing to signal, nothing to wait for
     if terminate_first and await _exited_after_sigterm(process, process_group, grace):
         return
     _signal(process, signal.SIGKILL, process_group)
