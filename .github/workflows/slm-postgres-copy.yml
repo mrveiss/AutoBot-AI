@@ -1,5 +1,5 @@
-# The SLM's database copy runs against real Postgres 16 clusters (#22266). The python-suite shards and
-# the pre-board guard lane both skip repo_tests/slm_postgres_copy_20639_test.py (no Postgres 16
+# The SLM's database copy runs against real Postgres 16 clusters (#22266). The python-suite shards
+# skip repo_tests/slm_postgres_copy_20639_test.py (no Postgres 16
 # binaries), so this job is the only place the copy of existing SLM data is exercised.
 ---
 name: slm-postgres-copy

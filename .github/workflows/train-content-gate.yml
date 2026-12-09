@@ -9,10 +9,17 @@
 # `pull_request` trigger (#20825): ci.yml's `fan-out` dispatches it before the train lands, and a push to main checks
 # it after. Making `train-content` a required status on main is a branch-protection setting
 # (maintainer), recorded on #20406.
+#
+# #22910: the `train-landed` job stays a push-to-main run on purpose. `--landed` reads the real merge commit
+# (`^1` main before, `^2` the train tip), which exists only once GitHub merges, so a stack tip cannot stand in
+# for it; it is a correctness check of the landed tree, listed in POST_MERGE_AUTOMATION
+# (repo_tests/no_ci_on_push_to_main_test.py), not CI of a pull request.
 
 name: train-content-gate
 
 on:
+  push:
+    branches: [ main ]
   workflow_dispatch:
     inputs:
       pr_number:
@@ -33,8 +40,9 @@ on:
 
 run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || github.workflow }}"
 concurrency:
-  group: train-content-gate-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.run_id }}
-  cancel-in-progress: ${{ inputs.pr_number != '' }}
+  group: train-content-gate-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || (github.event_name == 'push' && github.ref || github.run_id) }}
+  # #22981: a newer push to main supersedes the still-queued/running run for an older main commit.
+  cancel-in-progress: ${{ inputs.pr_number != '' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 permissions: {}
 
@@ -75,3 +83,41 @@ jobs:
           TITLE: ${{ steps.pr.outputs.title }}
           BODY_FILE: ${{ steps.pr.outputs.body-file }}
         run: python3 pipeline-scripts/train_content_gate.py --range "$(git merge-base "$BASE_SHA" "$HEAD_SHA")..$HEAD_SHA" --title="$TITLE" --body="$(cat "$BODY_FILE")"
+
+  # After the push to main: when the pushed commit is a train's merge, what the train changed reached main.
+  train-landed:
+    name: train-content (landed)
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Check out the full history
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Is the pushed commit a train's merge
+        id: train
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
+          # Only the pull request whose OWN merge commit is the pushed commit, from this repository, with a `train-*` head.
+          n=$(retry_gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" --jq \
+            "[.[] | select(.merge_commit_sha == \"${GITHUB_SHA}\" and .merged_at != null and (.head.ref | startswith(\"train-\")) and .head.repo.full_name == \"${GITHUB_REPOSITORY}\")] | length")
+          echo "train=$([ "${n}" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Python from .python-version
+        if: steps.train.outputs.train == 'true'
+        uses: actions/setup-python@v7
+        with:
+          python-version-file: '.python-version'
+
+      - name: What the train changed reached main
+        if: steps.train.outputs.train == 'true'
+        run: python3 pipeline-scripts/train_content_gate.py --landed "$GITHUB_SHA"

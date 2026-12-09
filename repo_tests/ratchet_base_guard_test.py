@@ -191,15 +191,21 @@ def test_the_helpers_reject_a_workflow_that_lost_its_steps():
 
 
 def test_the_guard_is_dispatch_only_with_no_push_trigger_and_no_paths_filter():
-    """The audit moved to the landing stack, where `code-quality` runs the same script on the stack's tree.
+    """The audit runs on the landing stack, where the fan-out dispatches this satellite on every stack (#22910).
 
-    This workflow stays as the manual audit-and-report entry; a tree-wide invariant is never path-filtered.
+    A tree-wide invariant is never path-filtered here; the filter key is `'**'` (see the next test).
     """
     events = triggers(load_workflow())
     assert "push" not in events and "workflow_dispatch" in events
     assert "paths" not in (events["workflow_dispatch"] or {}) and "paths-ignore" not in (
         events["workflow_dispatch"] or {}
     )
+
+
+def test_the_fan_out_dispatches_the_guard_on_every_stack():
+    """`'**'` in the satellite filter: a stack that touches no Python still gets the whole-tree audit (#22910)."""
+    filters = yaml.safe_load((REPO_ROOT / ".github" / "filters" / "satellite-paths.yml").read_text(encoding="utf-8"))
+    assert filters["ratchet-base-guard"] == ["**"]
 
 
 def test_the_guard_invokes_the_shared_audit_rather_than_reimplementing_it():
@@ -251,8 +257,8 @@ def test_a_violation_is_filed_as_an_issue():
 def test_the_filing_step_is_granted_the_permission_it_needs():
     """A step that cannot write an issue fails at the moment it is needed."""
     doc = load_workflow()
-    jobs = [job for job in doc["jobs"].values() if isinstance(job, dict) and job.get("steps")]
-    assert jobs, "the workflow declares no job with steps"
+    jobs = [job for job in doc["jobs"].values() if isinstance(job, dict) and issue_filing_steps({"jobs": {"j": job}})]
+    assert jobs, "the workflow declares no job with an issue-filing step"
     for job in jobs:
         perms = job.get("permissions") or doc.get("permissions") or {}
         assert perms.get("issues") == "write", (

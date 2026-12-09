@@ -953,8 +953,7 @@ jobs:
       # #22110: a landing stack (and a merge group) enforces it too -- a push to main starts no CI -- so the merge that
       # drove a floor into its bottom band is the one whose stack goes red, never an unrelated later PR;
       # repin-reach-floors.yml then opens the one PR that re-pins it.
-      # #22147: the rule lives in pipeline-scripts/reach_audit_scope.py, which the pre-board lane
-      # (dispatch-preboard-guards.yml) calls too, so the lane judges a head exactly as this run does.
+      # #22147: the rule lives in pipeline-scripts/reach_audit_scope.py.
       run: python3 pipeline-scripts/reach_audit_scope.py
 
     # Static checks (black / isort / flake8 / bandit) deliberately live in
@@ -1049,8 +1048,7 @@ jobs:
         # deselects the marker-carrying tests already covered elsewhere, so nothing
         # here runs twice within the PR gate.
         # #21359: `-rs` prints one `SKIPPED [n] file:line: reason` line per distinct skip in the shard's
-        # final summary. The pre-board guard lane accepts a skip only when it is on its reviewed allowlist,
-        # and no log of this step named a reason before, so that list could not be reviewed against the suite.
+        # final summary, so a skip's reason is in the log.
         python -m pytest \
           autobot-backend autobot_shared autobot-tts-worker repo_tests tools scripts pipeline-scripts autobot-infrastructure/shared/scripts/hooks autobot-infrastructure/shared/scripts/monitoring .claude/skills/claims-audit autobot-infrastructure/shared/tests libs plugins/core-plugins \
           -n auto --dist loadscope \

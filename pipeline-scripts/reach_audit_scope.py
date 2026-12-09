@@ -3,13 +3,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Where the reach-floor staleness audit applies -- ONE definition for PR CI and the pre-board lane (#22147).
+"""Where the reach-floor staleness audit applies -- ONE definition for PR CI (#22147).
 
 A floor the tree outgrew is stale, not lost: it fails where it is fixed (a merge train head, a landing stack tip, a
 merge group) and only warns elsewhere (#19282, #22110). A push to main starts no CI (owner rule 2026-12-09), so
-the stack that verifies the tree is where the merge that crossed the line goes red. ``ci.yml`` and
-``dispatch-preboard-guards.yml`` both call this entry, so the lane judges a member head exactly as PR
-CI does. Stdlib only: it runs before any environment is built.
+the stack that verifies the tree is where the merge that crossed the line goes red. ``ci.yml`` calls this
+entry. Stdlib only: it runs before any environment is built.
 
 The branch is ``GITHUB_HEAD_REF`` when set (a pull request), else the branch of ``GITHUB_REF`` (a
 ``workflow_dispatch``). The audit applies iff the branch starts with ``train-`` or ``stack/`` (#22843), or the event is

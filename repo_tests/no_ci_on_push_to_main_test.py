@@ -32,6 +32,12 @@ POST_MERGE_AUTOMATION: Dict[str, str] = {
     "wiki.yml": "publishes the generated wiki (its build check also runs from the stack's fan-out)",
     "release.yml": "release plumbing: push to the release branch",
     "image-sign.yml": "signs release images on a version tag",
+    "train-content-gate.yml": (
+        "`train-landed`: after a train's merge commit lands, checks what the train changed reached main byte-identical "
+        "(`train_content_gate.py --landed`, #20406). It reads the real merge commit (two parents, `^1` main before, `^2` "
+        "the train tip), which exists only once GitHub merges, so a stack tip cannot stand in for it; a correctness check "
+        "of the landed tree, not CI of a PR. Its pre-landing `train-content` job still runs from the stack fan-out"
+    ),
 }
 
 #: Checks that had a push trigger before the rule; each now runs through the stack fan-out or ci.yml itself.
@@ -40,7 +46,7 @@ FORMER_PUSH_CHECKS = (
     "company-os-workflow-e2e", "constraint-drift", "coverage", "docs-liquid-tags", "duplication-guard",
     "frontend-codegen-drift", "frontend-typecheck-regression", "hardened-smoke-test", "import-hermeticity-sweep",
     "llm-optimization-real-torch", "marker-tests", "mcp-dxt-pack", "phase_validation", "pr-merge-conflict-gate",
-    "ratchet-base-guard", "slm-migration-gate", "slm-postgres-copy", "ssot-coverage", "train-content-gate",
+    "ratchet-base-guard", "slm-migration-gate", "slm-postgres-copy", "ssot-coverage",
     "trajectory-eval", "ci",
 )  # fmt: skip
 
@@ -68,7 +74,7 @@ def test_no_former_push_check_listens_to_a_push() -> None:
         doc = load(WORKFLOWS / f"{name}.yml")
         assert _push(doc) is None and "push" not in triggers(doc), f"{name}.yml listens to a push"
         checked += 1
-    assert checked == len(FORMER_PUSH_CHECKS) >= 25
+    assert checked == len(FORMER_PUSH_CHECKS) >= 24
 
 
 def test_ci_has_no_push_trigger_and_keeps_its_dispatch_and_merge_group() -> None:

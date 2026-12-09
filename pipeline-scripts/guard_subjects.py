@@ -48,14 +48,17 @@ for _entry in (str(Path(__file__).resolve().parent.parent), str(Path(__file__).r
     if _entry not in sys.path:
         sys.path.insert(0, _entry)
 
-from preboard_guard_lane import OWN_TEST_ROOTS, SLM_ROOT  # noqa: E402
 from repo_tests._docstring_restatement import docstring_node_ids  # noqa: E402
 
 from autobot_shared.security.path_validator import validate_path  # noqa: E402
 from tools.lint import _parse_cache as parse_cache  # noqa: E402
 
-#: The subjects a module may declare. Each maps to the roots whose change selects it. The backend and SLM
-#: roots are ``preboard_guard_lane``'s, so there is one copy of those lists.
+#: The product test roots that run in the backend interpreter, and the one that runs under the SLM interpreter
+#: (the python-shard step of ci.yml runs the first set in one session and the second in another).
+OWN_TEST_ROOTS = ("autobot-backend", "autobot-tts-worker", "libs", "plugins/core-plugins")
+SLM_ROOT = "autobot-slm-backend"
+
+#: The subjects a module may declare. Each maps to the roots whose change selects it.
 SUBJECT_ROOTS: dict[str, tuple[str, ...]] = {
     "backend": tuple(OWN_TEST_ROOTS),
     "slm": (SLM_ROOT,),

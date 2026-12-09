@@ -20,17 +20,62 @@ on:
   schedule:
     # Nightly, well clear of the working day.
     - cron: '0 2 * * *'
+  # #22910: a push to main starts no CI (owner rule 2026-12-09), so the figure tracks what lands through the landing
+  # stack instead: ci.yml's `fan-out` dispatches this workflow on every stack whose changes touch the trees it
+  # measures or runs (`coverage` in .github/filters/satellite-paths.yml), and the threshold (`fail_under` in
+  # .coveragerc) and the upload run there. The nightly stays.
   workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request this run is for (set by ci.yml's fan-out; empty on a stack, a schedule or a manual run)
+        required: false
+        default: ''
+        type: string
+      head_sha:
+        description: Head commit the coordinator read; the run cancels itself when the branch tip differs
+        required: false
+        default: ''
+        type: string
+      base_sha:
+        description: Merge base of the head with the pull request's base branch
+        required: false
+        default: ''
+        type: string
+
+run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || github.workflow }}"
 
 permissions:
   contents: read
   packages: read  # pull the ghcr CI image mirror (#18160)
 
+# A stack run, a schedule run and a manual run on one commit never share a group.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.sha }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || format('{0}-{1}', github.event_name, github.sha) }}
+  cancel-in-progress: ${{ inputs.pr_number != '' }}
 
 jobs:
+  # #20825: a dispatched run validates its pins and ends CANCELLED when its head is stale. Parallel to the shards on
+  # purpose: ci.yml's fan-out only passes values its own `changes` job validated.
+  pr-context:
+    name: pr-context
+    if: ${{ inputs.pr_number != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: ".github/actions\nscripts/lib"   # + scripts/lib: pr-context sources retry_gh (#22828)
+          persist-credentials: false
+      - uses: ./.github/actions/pr-context
+        with:
+          pr-number: ${{ inputs.pr_number }}
+          head-sha: ${{ inputs.head_sha }}
+          base-sha: ${{ inputs.base_sha }}
+
   coverage-shard:
     name: coverage shard ${{ matrix.shard }}/12
     runs-on: ubuntu-latest

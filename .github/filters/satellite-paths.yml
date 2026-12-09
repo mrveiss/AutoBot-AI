@@ -135,6 +135,33 @@ constraint-drift:
   - 'scripts/check_constraint_drift.py'
   - 'scripts/check_websockets_cap.py'
   - '.github/workflows/constraint-drift.yml'
+coverage:
+  # #22910: the nightly-only workflow lost its push trigger; a stack that touches what it measures (`--cov=`) or the
+  # trees whose tests it runs (the roots of its two pytest invocations) runs the threshold (`fail_under` in
+  # .coveragerc) and the upload.
+  - 'autobot-backend/**'
+  - 'autobot_shared/**'
+  - 'autobot-slm-backend/**'
+  - 'autobot-tts-worker/**'
+  - 'libs/**'
+  - 'plugins/core-plugins/**'
+  - 'repo_tests/**'
+  - 'tools/**'
+  - 'scripts/**'
+  - 'pipeline-scripts/**'
+  - '.claude/skills/claims-audit/**'
+  - 'autobot-infrastructure/shared/scripts/hooks/**'
+  - 'autobot-infrastructure/shared/scripts/monitoring/**'
+  - 'autobot-infrastructure/shared/tests/**'
+  - '.coveragerc'
+  - 'pytest.ini'
+  - 'requirements*.txt'
+  - 'constraints/**'
+  - '.test_durations'
+  - '.test_durations_slm'
+  - '.github/workflows/coverage.yml'
+  - '.github/actions/setup-python-suite/**'
+  - '.github/actions/restore-test-durations/**'
 docs-liquid-tags:
   - 'docs/**/*.md'
   - 'docs/_config.yml'
@@ -301,6 +328,9 @@ phase_validation:
   - 'tools/lint/**'
   - '.github/workflows/phase_validation.yml'
   - '.github/actions/setup-python-suite/ci-config.yaml'
+ratchet-base-guard:
+  # #22910: a whole-tree invariant is never path-filtered; every stack gets the tree-wide audit.
+  - '**'
 slm-migration-gate:
   - 'autobot-slm-backend/migrations/**'
   - 'autobot-slm-backend/models/database.py'

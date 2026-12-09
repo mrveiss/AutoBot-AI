@@ -109,6 +109,7 @@ jobs:
           cat docker/.env.secrets >> "$GITHUB_ENV"
 
       - name: Build images
+        id: build-images
         # Concurrent bake with a per-image layer cache, including the SLM-only GUI
         # image (#18585), pulling the service images meanwhile (#19527).
         uses: ./.github/actions/build-smoke-images
@@ -246,6 +247,13 @@ jobs:
 
           echo "=== Measured memory, SLM-only service set ==="
           docker stats --no-stream --format '{{.Name}}\t{{.MemUsage}}'
+
+      # #22910: after the smoke passed (success() of every step above), from a trusted ref only.
+      - name: Save Docker layers
+        uses: ./.github/actions/save-smoke-images-cache
+        with:
+          cache-hit: ${{ steps.build-images.outputs.cache-hit }}
+          cache-key: ${{ steps.build-images.outputs.cache-primary-key }}
 
       - name: Dump diagnostics for unhealthy containers on failure
         # #14417: #11516 hardcoded this step to autobot-slm, which was the

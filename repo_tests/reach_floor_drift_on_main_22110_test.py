@@ -7,7 +7,7 @@
 Two halves, one mechanism (the reach registry's own ``staleness`` rule, never a second one):
 
 * B -- the landing stack enforces it. ``ci.yml`` enables the audit (``pipeline-scripts/reach_audit_scope.py``, shared with
-  the pre-board lane, #22147) on a stack tip and on a merge group (a push to main starts no CI), so the merge that
+  #22147) on a stack tip and on a merge group (a push to main starts no CI), so the merge that
   crossed the line is the one whose stack goes red.
 * A -- ``repin-reach-floors.yml`` runs ``scripts/repin_reach_floors.py`` on main and opens, or
   updates, ONE pull request.
@@ -127,8 +127,8 @@ def test_an_audit_with_nowhere_to_write_fails_and_a_warn_only_one_does_not() -> 
     assert _scope().main({"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/release"}) == 0
 
 
-def test_both_workflows_call_the_one_entry_and_nothing_else_sets_the_audit() -> None:
-    for name in ("ci.yml", "dispatch-preboard-guards.yml"):
+def test_the_workflow_calls_the_one_entry_and_nothing_else_sets_the_audit() -> None:
+    for name in ("ci.yml",):
         assert _entry_steps(_workflow(name)), f"{name} does not call the shared entry"
         text = (_WORKFLOWS / name).read_text(encoding="utf-8")
         code = code_text(text, name=name)

@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # ONE home for the frontend toolchain setup (#22114): the Node major from the repo-root .nvmrc (#19328), the npm cache,
-# and the dependency install of each named package. Used by ci.yml (frontend-tests, frontend-related-specs) and
-# dispatch-preboard-guards.yml (own-specs); it used to be written inline in each. The caller checks the repository out first.
+# and the dependency install of each named package. Used by ci.yml (frontend-tests, frontend-related-specs); it
+# used to be written inline in each. The caller checks the repository out first.
 name: Set up the frontend toolchain
 description: >-
   setup-node on .nvmrc with the npm cache, install each package's dependencies,
@@ -63,7 +63,7 @@ runs:
         fi
 
     # #22744: the SLM console's ten non-English locales are untracked build output, and `npx vitest` run directly
-    # (ci.yml related-specs, dispatch-preboard-guards own-specs) bypasses the npm pre-hooks that build them. The
+    # (ci.yml related-specs) bypasses the npm pre-hooks that build them. The
     # generator needs the Python in .python-version (autobot_shared.locale_tree), so it is set up here, once.
     - name: Set up Python for the SLM locale generator
       if: contains(inputs.package-dirs, 'autobot-slm-frontend')
