@@ -152,3 +152,42 @@ def test_sync_env_leaves_both_targets_untouched_when_generation_fails(tree):
     for app in ("autobot-frontend", "autobot-slm-frontend"):
         assert (tree / app / ".env").read_text(encoding="utf-8") == before
         assert not (tree / app / ".env.pre-sync-env").exists()
+
+
+def _unmanaged_edit(tree: Path) -> None:
+    """Append an unmanaged line to both targets, making them newer than the master by mtime."""
+    for app in ("autobot-frontend", "autobot-slm-frontend"):
+        with (tree / app / ".env").open("a", encoding="utf-8") as handle:
+            handle.write("MY_HAND_EDIT=keep\n")
+
+
+def test_unmanaged_edit_after_a_master_change_is_not_taken_for_a_sync(tree):
+    """Master changes, then each target gets an unmanaged edit (newer mtime): the stale block is still detected."""
+    assert _run(tree).returncode == 0
+    assert _run(tree, "--check").returncode == 0
+    (tree / ".env").write_text("AUTOBOT_API_TIMEOUT=99\nAUTOBOT_DEBUG=true\n", encoding="utf-8")
+    _unmanaged_edit(tree)
+    assert _run(tree, "--check").returncode == 1, "--check must report the block as generated from an older master"
+    result = _run(tree)
+    assert result.returncode == 0 and "up to date" not in result.stdout, result.stdout
+    for app in ("autobot-frontend", "autobot-slm-frontend"):
+        text = (tree / app / ".env").read_text(encoding="utf-8")
+        assert "MY_HAND_EDIT=keep" in text
+    assert "VITE_API_TIMEOUT=99" in (tree / "autobot-frontend" / ".env").read_text(encoding="utf-8")  # main-only key
+    assert _run(tree, "--check").returncode == 0
+
+
+def test_unchanged_master_with_an_unmanaged_edit_is_up_to_date(tree):
+    """Contrast: the fingerprint matches, so an unmanaged edit alone triggers no regeneration."""
+    assert _run(tree).returncode == 0
+    _unmanaged_edit(tree)
+    assert _run(tree, "--check").returncode == 0
+    assert "up to date" in _run(tree).stdout
+
+
+def test_the_legacy_backup_suffix_is_git_ignored():
+    """The pre-sync-env backup copy holds the legacy contents; an ordinary ``git add -A`` must not pick it up."""
+    ignored = subprocess.run(
+        ["git", "-C", str(repo_root()), "check-ignore", "-q", "autobot-frontend/.env.pre-sync-env"], check=False
+    )
+    assert ignored.returncode == 0

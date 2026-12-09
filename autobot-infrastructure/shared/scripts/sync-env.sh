@@ -57,6 +57,8 @@ BLOCK_END="# <<< sync-env managed block"
 # First line of a file the pre-marker script wrote: the whole file was generated.
 LEGACY_HEADER="# AUTO-GENERATED from master .env - DO NOT EDIT DIRECTLY"
 LEGACY_BACKUP_SUFFIX=".pre-sync-env"
+# Line inside the block recording the master .env content the block was generated from
+FINGERPRINT_PREFIX="# Master-Fingerprint: "
 MAIN_BLOCK=""
 SLM_BLOCK=""
 STAGED_MAIN=""
@@ -121,9 +123,23 @@ check_frontend_dir() {
     done
 }
 
-# True when the given file path is older than the master .env (or missing)
+# SHA-256 of the master .env content: what a managed block was generated from
+master_fingerprint() {
+    sha256sum -- "$MASTER_ENV" | cut -d' ' -f1
+}
+
+# The master fingerprint recorded inside the managed block of env file $1 (empty when absent)
+block_fingerprint() {
+    local begin end
+    read -r begin end <<< "$(block_range "$1" 2> /dev/null)"
+    [[ -n "$begin" ]] || return 0
+    sed -n "${begin},${end}p" "$1" | tr -d '\r' | sed -n "s/^${FINGERPRINT_PREFIX}//p" | head -n1
+}
+
+# True when env file $1 is missing, has no block, or its block was generated from a different master
+# .env than the current one. Content, not mtime: an unmanaged edit to the file must not look like a sync.
 is_stale() {
-    [[ ! -f "$1" ]] || ! has_block "$1" || [[ "$MASTER_ENV" -nt "$1" ]]
+    [[ ! -f "$1" ]] || ! has_block "$1" || [[ "$(block_fingerprint "$1")" != "$(master_fingerprint)" ]]
 }
 
 # True when $1 (a VITE_* key) is in MAIN_ONLY_KEYS
@@ -259,6 +275,7 @@ emit_block() {
         && echo "# Lines outside this block are never touched." \
         && echo "# Issue: #601 - SSOT Configuration System" \
         && echo "# Generated: $(date '+%Y-%m-%d %H:%M:%S')" \
+        && echo "${FINGERPRINT_PREFIX}$(master_fingerprint)" \
         && cat "$1" \
         && echo "$BLOCK_END"
 }
@@ -446,9 +463,9 @@ sync_env() {
     check_master_env
     check_frontend_dir
 
-    # Skip when every target is newer than the master .env (unless force mode)
+    # Skip when every target's block was generated from the current master .env (unless force mode)
     if [[ "$force" != "true" ]] && ! is_stale "$MAIN_ENV" && ! is_stale "$SLM_ENV"; then
-        log_info "Frontend .env files are up to date (newer than master .env)"
+        log_info "Frontend .env files are up to date (generated from the current master .env)"
         log_info "Use --force to regenerate anyway"
         return 0
     fi
@@ -489,9 +506,9 @@ check_sync() {
             log_info "Run: ./scripts/sync-env.sh to generate"
             exit 1
         fi
-        if [[ "$MASTER_ENV" -nt "$env" ]]; then
+        if is_stale "$env"; then
             log_warning "Frontend .env is out of date: $env"
-            log_info "Master .env is newer than frontend .env"
+            log_info "Its managed block was not generated from the current master .env"
             log_info "Run: ./scripts/sync-env.sh to regenerate"
             exit 1
         fi
@@ -515,7 +532,7 @@ case "${1:-}" in
         echo "Usage: $0 [--check|--force|--help]"
         echo ""
         echo "Options:"
-        echo "  (none)   Sync if master .env is newer"
+        echo "  (none)   Sync if master .env changed since the last sync"
         echo "  --check  Check if sync is needed (exit 1 if needed)"
         echo "  --force  Force sync even if up to date"
         echo "  --help   Show this help message"
