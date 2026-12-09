@@ -21,8 +21,8 @@ from unittest.mock import AsyncMock
 import pytest
 
 from api import terminal as terminal_api
-from api._behaviour_helpers import LEAK, assert_error_envelope
 from api._terminal_behaviour_doubles import BASE, terminal_client
+from testkit.behaviour_app import LEAK, assert_error_envelope
 
 _error = partial(assert_error_envelope, prefix="TERMINAL_TOOLS")  # error_code_prefix on the four tool handlers
 _TOOLS = f"{BASE}/terminal"

@@ -28,9 +28,9 @@ from fastapi.routing import APIRoute
 
 from api import analytics as analytics_api
 from api._analytics_behaviour_doubles import install_analytics_doubles
-from api._behaviour_helpers import LEAK, assert_error_envelope, behaviour_client, build_app
 from autobot_shared.redis_client import RedisDatabase
 from autobot_shared.status_enums import Severity
+from testkit.behaviour_app import LEAK, assert_error_envelope, behaviour_client, build_app
 
 _BASE = "/api/analytics"
 _error = partial(assert_error_envelope, prefix="ANALYTICS")  # error_code_prefix="ANALYTICS" on every handler covered

@@ -26,8 +26,8 @@ import pytest
 
 from api import agent as agent_api
 from api._agent_behaviour_doubles import BASE, agent_client, install_agent_doubles
-from api._behaviour_helpers import LEAK, assert_error_envelope
 from services.ai_stack_client import AIStackError
+from testkit.behaviour_app import LEAK, assert_error_envelope
 
 _error = partial(assert_error_envelope, prefix="AGENT")  # error_code_prefix="AGENT" on every handler covered
 _GOAL = {"goal": "find the document"}

@@ -19,7 +19,6 @@ from unittest.mock import AsyncMock
 import pytest
 
 from api import terminal as terminal_api
-from api._behaviour_helpers import LEAK, assert_error_envelope
 from api._terminal_behaviour_doubles import (
     BASE,
     USER,
@@ -32,6 +31,7 @@ from autobot_shared.status_enums import CommandRisk
 from constants.error_constants import ERR_SESSION_NOT_FOUND
 from constants.terminal_constants import MODERATE_RISK_PATTERNS, RISKY_COMMAND_PATTERNS
 from security.session_ownership import build_owner_metadata
+from testkit.behaviour_app import LEAK, assert_error_envelope
 
 _error = partial(assert_error_envelope, prefix="TERMINAL")  # error_code_prefix="TERMINAL" on every handler covered
 _SID = "sess-1"

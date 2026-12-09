@@ -23,12 +23,12 @@ from unittest.mock import MagicMock
 import pytest
 
 from api import files as files_api
-from api._behaviour_helpers import LEAK, assert_error_envelope, behaviour_client, build_app
 from constants.error_constants import (
     ERR_DIRECTORY_NOT_FOUND,
     ERR_FILE_NOT_FOUND,
     ERR_FILE_OR_DIR_NOT_FOUND,
 )
+from testkit.behaviour_app import LEAK, assert_error_envelope, behaviour_client, build_app
 
 _USER = {"username": "alice", "role": "user"}
 _TRAVERSAL = "Invalid path: path traversal not allowed"

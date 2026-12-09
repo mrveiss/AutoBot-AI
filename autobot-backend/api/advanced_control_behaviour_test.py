@@ -24,9 +24,9 @@ from unittest.mock import AsyncMock, Mock, NonCallableMock
 import pytest
 
 from api._advanced_control_behaviour_doubles import BASE, STREAM, control_client, install_advanced_control_doubles
-from api._behaviour_helpers import LEAK, assert_error_envelope
 from api.advanced_control import TakeoverTrigger, TaskPriority
 from constants.error_constants import ERR_SESSION_NOT_FOUND
+from testkit.behaviour_app import LEAK, assert_error_envelope
 
 _error = partial(assert_error_envelope, prefix="ADVANCED_CONTROL")  # on every handler covered
 _SID = "sess-1"
