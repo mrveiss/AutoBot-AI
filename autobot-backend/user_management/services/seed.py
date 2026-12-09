@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.password_weakness import check_guessable
 from autobot_shared.ssot_config import get_config
-from autobot_shared.user_management.user_service_errors import DuplicateUserError
+from autobot_shared.user_management.user_service_errors import DuplicateUserError, ReservedUsernameError
 from user_management.models import Role, User
 from user_management.services.base_service import TenantContext
 from user_management.services.user_service import UserService
@@ -120,3 +120,5 @@ async def seed_default_admin(session: AsyncSession) -> None:
             "Admin seed: '%s' already exists (race/duplicate) — skipping.",
             username,
         )
+    except ReservedUsernameError as exc:  # AUTOBOT_ADMIN_USERNAME names a reserved identity (#22420)
+        logger.error("Admin seed: the configured admin username was refused, so no admin was created: %s", exc)
