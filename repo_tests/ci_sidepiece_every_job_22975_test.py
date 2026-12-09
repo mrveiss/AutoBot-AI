@@ -24,7 +24,7 @@ from repo_tests.ci_python_shard_heavy_runner_test import evaluate
 _WORKFLOWS = repo_root() / ".github" / "workflows"
 WORKFLOW_REACH = declare(
     "ci-sidepiece-every-job-workflows",
-    discover=lambda root: sorted((root / ".github" / "workflows").glob("*.yml")),
+    discover=lambda root: sorted(root.glob(".github/workflows/*.yml")),
     what="workflow files checked for a self-hosted runner reached outside the trust gate",
     roots=(".github/workflows",),
     floor=82,

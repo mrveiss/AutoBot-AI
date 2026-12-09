@@ -154,7 +154,6 @@ GLOB_DECLARED_UNCOVERED: dict[str, tuple[set[str], str]] = {
             "repo_tests/ansible_shared_tasks_code_source_dir_default_16750_test.py",
             "repo_tests/backend_env_leaves_no_secret_copies_20517_test.py",
             "repo_tests/browser_port_single_home_19324_test.py",
-            "repo_tests/ci_sidepiece_every_job_22975_test.py",
             "repo_tests/documented_playbook_invocations_test.py",
             "repo_tests/draft_gate_reaches_aggregators_17957_test.py",
             "repo_tests/frontend_duplicate_typecheck_compile_guard_test.py",
@@ -302,6 +301,7 @@ GLOB_RUN_BY_A_DEDICATED_WORKFLOW: dict[str, tuple[set[str], str, str]] = {
             "repo_tests/_pr_dispatch.py",
             "repo_tests/ci_download_caches_22924_test.py",
             "repo_tests/ci_shared_suite_venv_is_never_mutated_test.py",
+            "repo_tests/ci_sidepiece_every_job_22975_test.py",
             "repo_tests/ci_venv_cache_trust_boundary_test.py",
             "repo_tests/comment_line_number_citations_test.py",
             "repo_tests/durations_cache_save_and_restore_test.py",
@@ -313,7 +313,7 @@ GLOB_RUN_BY_A_DEDICATED_WORKFLOW: dict[str, tuple[set[str], str, str]] = {
         "actionlint.yml fires on every workflow change, "
         "and covering `.github/workflows/**` in the python filter would run the twelve-shard suite on each one "
         "(#20825; #22743 adds the durations-cache guard; #22924 the download-cache guard; "
-        "#22943/#22944 the venv guards)",
+        "#22943/#22944 the venv guards; #22975 the sidepiece-trust guard)",
     ),
     # #22924/#22948, #22943/#22944: the download-cache and shared-venv guards read every composite action's
     # `action.yml`, as the version-drift guard already did; actionlint.yml fires on `.github/actions/**` and runs
