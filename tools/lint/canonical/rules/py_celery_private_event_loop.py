@@ -218,18 +218,17 @@ def resolve(node: ast.AST, table: dict[str, str]) -> str | None:
     return f"{full}.{rest}" if rest else full
 
 
-def _is_task_decorator(name: str) -> bool:
+def _is_task_decorator(name: str, imported: bool) -> bool:
     """Match whole dotted components, so ``webapp.task`` is not mistaken for ``app.task``.
 
-    ``name`` is import-resolved, so a decorator whose origin is neither celery nor the project's
-    celery app (``from unrelated import shared_task as task``) is rejected. A name that is
-    still a bare, unimported identifier (a local ``app`` / ``celery_app`` variable) is kept.
+    ``name`` is import-resolved and ``imported`` says whether its head came from an import. An imported
+    decorator must START at the celery package or the project's celery app module, so
+    ``from unrelated.celery import shared_task`` and ``from app import shared_task`` are rejected. A head
+    that is not imported (a local ``app`` / ``celery_app`` variable) is kept.
     """
     if not any(name == d or name.endswith("." + d) for d in _TASK_DECORATORS):
         return False
-    parts = name.split(".")
-    # ``startswith("app.")`` deliberately accepts the project's own ``app`` module.
-    return len(parts) == 1 or name.startswith("app.") or bool(set(parts[:-1]) & set(_TASK_ORIGINS))
+    return not imported or name.split(".")[0] in _TASK_ORIGINS
 
 
 def task_functions(tree: ast.AST) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
@@ -239,8 +238,9 @@ def task_functions(tree: ast.AST) -> list[ast.FunctionDef | ast.AsyncFunctionDef
         if not isinstance(node, _FUNCS):
             continue
         for dec in node.decorator_list:
-            name = resolve(dec.func if isinstance(dec, ast.Call) else dec, table) or ""
-            if _is_task_decorator(name):
+            target = dec.func if isinstance(dec, ast.Call) else dec
+            name = resolve(target, table) or ""
+            if _is_task_decorator(name, (_dotted(target) or "").partition(".")[0] in table):
                 found.append(node)
                 break
     return found

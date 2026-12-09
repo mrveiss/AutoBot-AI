@@ -330,11 +330,21 @@ def test_shared_task_from_an_unrelated_origin_is_not_a_task():
     assert not rule.is_task_module(parse_cache.parse(src))
 
 
+def test_an_origin_that_only_contains_celery_or_app_is_not_a_task():
+    for src in (
+        "from unrelated.celery import shared_task\n\n@shared_task\ndef f():\n    pass\n",
+        "from app import shared_task\n\n@shared_task\ndef f():\n    pass\n",
+        "from app import task\n\n@task\ndef f():\n    pass\n",
+    ):
+        assert not rule.is_task_module(parse_cache.parse(src)), src
+
+
 def test_project_celery_app_and_bare_names_are_still_tasks():
     for src in (
         "from celery_app import celery_app\n\n@celery_app.task\ndef f():\n    pass\n",
         "@shared_task\ndef f():\n    pass\n",
         "@app.task(bind=True)\ndef f(self):\n    pass\n",
+        "from celery import shared_task\n\n@shared_task\ndef f():\n    pass\n",
     ):
         assert rule.is_task_module(parse_cache.parse(src)), src
 
