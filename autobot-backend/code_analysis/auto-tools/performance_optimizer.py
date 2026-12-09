@@ -77,6 +77,14 @@ def _with_statement_guard(content: str, line_start: int, start: int, end: int, m
     return (line_start + guard.start(), content[line_start + guard.start() : end]) if guard else (start, match)
 
 
+_ELSE_TAIL = re.compile(r"(?:^|[^\w$.])else$")
+
+
+def _follows_else(content: str, start: int) -> bool:
+    """True when the text right before ``start`` is a bare ``else`` (the call is its whole body)."""
+    return bool(_ELSE_TAIL.search(content[max(0, start - 64) : start].rstrip()))
+
+
 class ConsoleLogCleaner(ConsoleLogToolBase):
     """Removes console.log statements from JavaScript/TypeScript/Vue files.
 
@@ -282,8 +290,11 @@ class ConsoleLogCleaner(ConsoleLogToolBase):
 
             line_content = content[line_start:line_end].strip()
 
+            if _follows_else(content, start):
+                # ``else <call>``: the call is the else body; deleting it would make the NEXT statement the body
+                modified_content = modified_content[:start] + "{}" + modified_content[end:]
             # If the line only contains the console.log, remove the entire line
-            if line_content == match.strip() or line_content == match.strip().rstrip(";"):
+            elif line_content == match.strip() or line_content == match.strip().rstrip(";"):
                 # Remove entire line including newline
                 if line_end < len(content):
                     modified_content = modified_content[:line_start] + modified_content[line_end + 1 :]

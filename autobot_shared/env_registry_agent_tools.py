@@ -406,9 +406,10 @@ register_env_var(
         default=200,
         range=(1, None),
         description=(
-            "Characters a single line must exceed, together with AUTOBOT_MINIFIED_MIN_COMMAS commas, before the "
-            "auto-tools sanitizers treat a match's context as minified third-party code and skip it (#19046). "
-            "A malformed value falls back to the default; minimum 1."
+            "Characters a single line must exceed before the auto-tools sanitizers consider its context minified "
+            "third-party code (#19046). Beyond the length, the line must also hold more than "
+            "AUTOBOT_MINIFIED_MIN_COMMAS commas OR contain a dotted identifier chain such as a.b.c; then the "
+            "match is skipped. A malformed value falls back to the default; minimum 1."
         ),
         component="analytics",
     )
@@ -421,9 +422,9 @@ register_env_var(
         default=10,
         range=(0, None),
         description=(
-            "Commas a long line must hold, together with AUTOBOT_MINIFIED_MIN_LENGTH characters, before the "
-            "auto-tools sanitizers treat a match's context as minified (#19046). A malformed value falls back "
-            "to the default; minimum 0."
+            "Commas a line longer than AUTOBOT_MINIFIED_MIN_LENGTH must exceed to count as minified (#19046). "
+            "Alternatively that long line counts as minified when it contains a dotted identifier chain such as "
+            "a.b.c, regardless of its commas. A malformed value falls back to the default; minimum 0."
         ),
         component="analytics",
     )

@@ -206,3 +206,24 @@ def test_dev_mode_keeps_a_dev_check_anded_with_more_terms(tmp_path):
 def test_dev_mode_removes_a_dev_check_ored_with_more_terms(tmp_path):
     out, _ = _run_source(tmp_path, "app.ts", "if (import.meta.env.DEV || verbose) console.log('p');\n", dev_mode=True)
     assert "console.log" not in out
+
+
+@pytest.mark.parametrize(
+    "source, expected",
+    [
+        ("if (a) { x(); } else if (c) console.log(x);\nnext();\n", "if (a) { x(); } else {}\nnext();\n"),
+        ("if (a) { x(); } else if (c) console.log(x)\nnext();\n", "if (a) { x(); } else {}\nnext();\n"),
+        ("if (a) x();\nelse if (c) console.log(y);\nnext();\n", "if (a) x();\nelse {}\nnext();\n"),
+        ("if (a) x();\nelse console.log(z);\nnext();\n", "if (a) x();\nelse {}\nnext();\n"),
+        ("if (a) {\n  x();\n}\nelse if (c) console.log(y);\nnext();\n", "if (a) {\n  x();\n}\nelse {}\nnext();\n"),
+        ("if (a) x();\nelse\n  console.log(z);\nnext();\n", "if (a) x();\nelse\n  {}\nnext();\n"),
+        ("if (a) x(); else console.log(z); next();\n", "if (a) x(); else {} next();\n"),
+        # not an ``else`` body: removed as before
+        ("if (a) {\n  x();\n} else {\n  console.log(p);\n}\n", "if (a) {\n  x();\n} else {\n}\n"),
+        ("if (c) console.log(x);\nnext();\n", "next();\n"),
+        ("const otherelse = 1; console.log(x);\n", "const otherelse = 1; \n"),
+    ],
+)
+def test_default_never_leaves_a_dangling_else(tmp_path, source, expected):
+    out, _ = _run_source(tmp_path, "app.ts", source)
+    assert out == expected
