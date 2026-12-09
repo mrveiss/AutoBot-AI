@@ -282,7 +282,7 @@ def test_ci_is_dispatched_with_its_pins_and_keeps_merge_group():
     assert "merge_group" in on, "no merge_group trigger: no context can report inside a queue (#14054)"
     assert "pull_request" not in on and "pull_request_target" not in on
     inputs = (on.get("workflow_dispatch") or {}).get("inputs") or {}
-    assert sorted(inputs) == ["base_sha", "head_sha", "pr_number", "tier"]
+    assert sorted(inputs) == ["base_sha", "head_sha", "ours", "pr_number", "tier"]
     # #22910: `tier` is a closed choice, full by default.
     assert inputs["tier"]["type"] == "choice" and inputs["tier"]["options"] == ["full", "preflight"]
     assert inputs["tier"]["default"] == "full"
@@ -290,6 +290,7 @@ def test_ci_is_dispatched_with_its_pins_and_keeps_merge_group():
     assert {name: spec.get("required") is True for name, spec in inputs.items()} == {
         "base_sha": True,
         "head_sha": True,
+        "ours": False,
         "pr_number": False,
         "tier": False,
     }
@@ -395,7 +396,8 @@ def test_the_work_callers_hold_back_until_the_pull_request_is_ready():
     """Work behind a required gate waits for `ready` (admitted and not held); the gate itself says why it did not run."""
     jobs = _load(CI)["jobs"]
     assert jobs["changes"]["outputs"]["ready"].replace(" ", "") == (
-        "${{steps.pr.outputs.is-pr!='true'||(steps.pr.outputs.admitted=='true'&&steps.hold.outputs.held!='true')}}"
+        "${{steps.carry.outputs.source-run==''&&(steps.pr.outputs.is-pr!='true'"
+        "||(steps.pr.outputs.admitted=='true'&&steps.hold.outputs.held!='true'))}}"
     )
     for context, (_, work, _) in GATES.items():
         for w in work:

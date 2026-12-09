@@ -64,15 +64,26 @@ on:
         type: string
       # #22910: the per-pull-request tier. Only a dispatch carries it; every other event reads it as empty, i.e. `full`.
       tier:
-        description: "preflight = changes + short-check + code-quality + generated-types only; full (default) = everything"
+        description: "preflight = the cheap guards only (see changes.outputs.preflight); full (default) = everything"
         required: false
         default: full
         type: choice
         options:
           - full
           - preflight
+      # #22975: "trusted" for the self-hosted pool means code WE worked on. The coordinator sets it to `true` only when
+      # every pull request in this run is ours (a stack's whole PR list); empty or `false` is hosted (fail closed).
+      ours:
+        description: "true = every PR in this run is by the repository owner; anything else keeps the run hosted"
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
 
-# #22843: a stack run reads `stack <ref> @ <sha>`; the `PR #<n> @ <sha>` form stays the identity the fan-out lookup matches.
+# #22843: a stack run reads `stack <ref> @ <sha>`; the `PR #<n> @ <sha>` form stays the identity the fan-out lookup
+# matches.
 run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || (startsWith(github.ref, 'refs/heads/stack/') && format('stack {0} @ {1}', github.ref_name, inputs.head_sha)) || github.workflow }}"
 concurrency:
   # #19283 review: a push keys on its own commit, so no later merge can cancel it. With one
@@ -82,7 +93,8 @@ concurrency:
   # a renamed head or a fork mirror stays one group, and a new head of the same pull request
   # cancels the superseded run. Merge groups keep the per-ref group. A stack run (#22843) has no pull request
   # number: it falls to `github.ref`, one group per `stack/<ts>` branch, and `cancel-in-progress` below is false.
-  # #22910: a preflight dispatch keys on `pr-<n>-preflight`, so it neither cancels nor supersedes a full run of the same pull request.
+  # #22910: a preflight dispatch keys on `pr-<n>-preflight`, so it neither cancels nor supersedes a full run of the same
+  # pull request.
   group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}{1}', inputs.pr_number, inputs.tier == 'preflight' && '-preflight' || '') || (github.event_name == 'push' && github.sha || github.ref) }}
   # #13432: cancel superseded PR runs, but let a push to a base branch finish (each merge gets a verdict).
   # #18558: this is the ONE concurrency block.
@@ -98,7 +110,17 @@ jobs:
     # promotion) is safe: `admitted` is read LIVE, every gate fails closed, so no required context can
     # report success for a branch the coordinator did not admit (#20825).
     name: Detect changed paths
-    runs-on: ubuntu-latest
+    # #22975: the self-hosted runners on a run of OUR code, else GitHub-hosted. This job has no `needs`, so it cannot
+    # read `heavy_runner`; it admits only a push to main or a dispatch the coordinator marked `ours`, and refuses
+    # every `ci/pr-*` ref (a mirrored fork head). An unknown or external run is hosted. `heavy_runner` below re-checks
+    # a pull request's live author, so this pre-filter is never looser than it.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && inputs.ours == 'true' &&
+      startsWith(github.ref, 'refs/heads/stack/'))) &&
+      !startsWith(github.ref, 'refs/heads/ci/pr-') &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -107,8 +129,10 @@ jobs:
     outputs:
       # The facts of the pull request, looked up live by `pr-context` (empty on push / merge_group / manual runs).
       is_pr: ${{ steps.pr.outputs.is-pr }}
-      # #22843: a stack run (coordinator dispatch on stack/* with no pull request). is_pr stays false, so it behaves as a push to main;
-      # this flag lets the gates that scope by "a change under review" (security, CodeQL, pre-commit range) treat its diff the same way.
+      # #22843: a stack run (coordinator dispatch on stack/* with no pull request). is_pr stays false, so it behaves as
+      # a push to main;
+      # this flag lets the gates that scope by "a change under review" (security, CodeQL, pre-commit range) treat its
+      # diff the same way.
       is_stack: ${{ steps.pr.outputs.is-stack }}
       pr_number: ${{ steps.pr.outputs.number }}
       # #16320: the python-suite shard queue lane (pull request number mod 4); expressions have no `%`.
@@ -134,23 +158,43 @@ jobs:
       # (the default) keeps every shard on `ubuntu-latest`, so an offline runner cannot queue a run forever.
       # `is-pr != 'true'` below admits an EMPTY output only because `pr-context` has no `if:` and fails the job on
       # any error (a skipped or failed lookup can never reach here as empty); repo_tests pins that.
+      # "ours": a stack = the coordinator verified every PR author and every commit author is the repo owner
+      # (dev-skills stack-land does that); a PR = the PR author.
+      # #22975: the last clause is "ours": a push to main, a pull request whose LIVE author is the repository owner,
+      # or a stack the coordinator marked `ours` (`inputs.ours`, set only when every PR in it is ours). An external
+      # author, a merge_group, or any unknown is false, so it stays hosted. `trusted` above is unchanged: it gates
+      # secrets and the gates, which an external same-repository or stack run still needs.
       # heavy_slots (#22912): how many python-shard matrix indexes (1..N) the pool can take right now:
       # HEAVY_RUNNER_CAPACITY (default 2) minus its queued and running jobs; 0 when unreadable or switched off.
       heavy_slots: ${{ steps.heavy.outputs.slots }}
-      heavy_runner: ${{ vars.HEAVY_RUNNER == 'on' && (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && (steps.pr.outputs.is-pr != 'true' || steps.pr.outputs.same-repo == 'true') }}
+      heavy_runner: >-
+        ${{ vars.HEAVY_RUNNER == 'on' &&
+        (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'push' && github.ref == 'refs/heads/main')) &&
+        (steps.pr.outputs.is-pr != 'true' || steps.pr.outputs.same-repo == 'true') &&
+        ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+        (steps.pr.outputs.is-pr == 'true' && steps.pr.outputs.author == github.repository_owner) ||
+        (steps.pr.outputs.is-stack == 'true' && inputs.ours == 'true')) }}
       # JSON list of the path-filtered advisory workflows whose paths changed; `fan-out` dispatches them.
       satellites: ${{ steps.sat.outputs.satellites }}
+      # carried_run (#22979): a push to main whose tree a green stack run already verified. `ready` is then false, so
+      # no work job starts, and every gate carries that run's verdict. Empty (no match, API error, any event but a
+      # push to main) runs everything.
+      carried_run: ${{ steps.carry.outputs.source-run }}
+      # carried_match (#22979): tip or intermediate; only a tip is releasable (see the `release-eligible` job).
+      carried_match: ${{ steps.carry.outputs.match }}
       # ready: not a pull request, or the pull request is admitted (land-next slot, or a main->release
       # promotion) and is not held. Work behind a required gate is held back until then; the gate itself
       # fails with the reason.
-      ready: ${{ steps.pr.outputs.is-pr != 'true' || (steps.pr.outputs.admitted == 'true' && steps.hold.outputs.held != 'true') }}
+      ready: ${{ steps.carry.outputs.source-run == '' && (steps.pr.outputs.is-pr != 'true' || (steps.pr.outputs.admitted == 'true' && steps.hold.outputs.held != 'true')) }}
       # held (#21490, #21519): a dependabot pull request that is neither a `train-*` head nor labelled `ci:full`,
       # or the release promotion pull request without `ci:full`.
       # It starts no expensive work; every gate reports it as held (fails, never passes) in its summary.
       held: ${{ steps.hold.outputs.held }}
-      # preflight (#22910): a dispatch with `tier: preflight` runs only changes, short-check, code-quality and the
-      # generated-types gate (cheap, deterministic, no secrets); code-quality and verify-generated-types report their
-      # real result there. Every other event, and every other tier value, is full: the heavy jobs add
+      # preflight (#22910): a dispatch with `tier: preflight` runs only changes, short-check, code-quality, the
+      # generated-types gate, the pre-commit sweep, the whole-tree secret scan and the two `preflight-*` guard jobs
+      # (cheap, deterministic, no secrets); code-quality, verify-generated-types and verify-precommit-config report
+      # their real result there. Every other event, and every other tier value, is full: the heavy jobs add
       # `preflight != 'true'` and the other gates are told.
       preflight: ${{ inputs.tier == 'preflight' }}
       # D8: python-suite on merge_group is parity -- it runs only when Python changed.
@@ -226,6 +270,13 @@ jobs:
         run: |
           echo "::error title=preflight::tier=preflight is only for a pull request head branch, not '${REF}': it verifies nothing"
           exit 1
+
+      # #22979: a push to main whose tree a green stack run already tested re-runs nothing. Fails closed to "run all".
+      - uses: ./.github/actions/verified-tree
+        id: carry
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        with:
+          token: ${{ github.token }}
 
       # #16320: one of four python-suite shard lanes per pull request. Fails open to lane 0 on a non-numeric number.
       - name: Pick the python-suite shard lane
@@ -463,7 +514,10 @@ jobs:
     # starts no satellite run.
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.is_pr == 'true' && needs.changes.outputs.ready == 'true' && needs.changes.outputs.trusted == 'true' && needs.changes.outputs.draft != 'true' && needs.changes.outputs.satellites != '[]' && needs.changes.outputs.preflight != 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ needs.changes.outputs.heavy_runner == 'true' &&
+      needs.changes.outputs.heavy_slots != '0' &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -665,7 +719,8 @@ jobs:
     if: >-
       ${{ needs.changes.outputs.run_python_suite == 'true' && needs.changes.outputs.ready == 'true'
       && needs.changes.outputs.frontend_only != 'true' && needs.changes.outputs.preflight != 'true' }}
-    # #22910: the self-hosted `autobot-heavy` runners for a trusted run (see `changes.outputs.heavy_runner`), else GitHub-hosted.
+    # #22910: the self-hosted `autobot-heavy` runners for a trusted run (see `changes.outputs.heavy_runner`), else
+    # GitHub-hosted.
     runs-on: >-
       ${{ needs.changes.outputs.heavy_runner == 'true' &&
       matrix.shard <= fromJSON(needs.changes.outputs.heavy_slots) &&
@@ -1184,7 +1239,12 @@ jobs:
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.frontend_only == 'true' && needs.changes.outputs.preflight != 'true' }}
     uses: ./.github/workflows/_python-frontend-guards.yml
-    with: {base_sha: "${{ needs.changes.outputs.base_sha }}"}
+    with:
+      base_sha: "${{ needs.changes.outputs.base_sha }}"
+      runner: >-
+        ${{ needs.changes.outputs.heavy_runner == 'true' &&
+        needs.changes.outputs.heavy_slots != '0' &&
+        '["self-hosted","autobot-heavy"]' || '"ubuntu-latest"' }}
     permissions: {contents: read}
 
   # Gate: publishes the REQUIRED `python-suite` context (#10691). Its job id is kept so `deployment-check`
@@ -1203,7 +1263,10 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ needs.changes.outputs.heavy_runner == 'true' &&
+      needs.changes.outputs.heavy_slots != '0' &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -1231,18 +1294,28 @@ jobs:
           event: ${{ needs.changes.outputs.is_pr == 'true' && 'pull_request' || github.event_name }}
           draft: ${{ needs.changes.outputs.draft == 'true' }}
           admitted: ${{ needs.changes.outputs.admitted == 'true' }}
+          # #22979: the green stack run that verified this push's tree; empty runs the gate's own work.
+          carried-run: ${{ needs.changes.outputs.carried_run }}
           held: ${{ needs.changes.outputs.held }}
 
-  # #22114: the specs that import what a pull request changed, run first. The full frontend suites type-check, lint and run
-  # the integration suite before their unit tests, so a spec that cannot load (a `vi.mock` factory missing an export the changed
-  # code now imports) used to turn the pull request red only at the end of that job. This job starts as soon as `changes`
-  # and `short-check` (#20552: a job that starts from detection waits for it) are done, installs only the app a changed file belongs to (both for a shared-kit change), and runs `vitest related` on the files
-  # the pull request changed. It is an early signal, not a gate: no required context depends on it, and the full suites are unchanged.
+  # #22114: the specs that import what a pull request changed, run first. The full frontend suites type-check, lint and
+  # run
+  # the integration suite before their unit tests, so a spec that cannot load (a `vi.mock` factory missing an export the
+  # changed
+  # code now imports) used to turn the pull request red only at the end of that job. This job starts as soon as
+  # `changes`
+  # and `short-check` (#20552: a job that starts from detection waits for it) are done, installs only the app a changed
+  # file belongs to (both for a shared-kit change), and runs `vitest related` on the files
+  # the pull request changed. It is an early signal, not a gate: no required context depends on it, and the full suites
+  # are unchanged.
   frontend-related-specs:
     name: frontend-related-specs
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.is_pr == 'true' && needs.changes.outputs.ready == 'true' && needs.changes.outputs.held != 'true' && needs.changes.outputs.preflight != 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ needs.changes.outputs.heavy_runner == 'true' &&
+      needs.changes.outputs.heavy_slots != '0' &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -1254,10 +1327,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # The pull request's own file list (what the pull request changes, not a two-dot diff of two tips); removed files are dropped.
-      # Each app's files go to `$RUNNER_TEMP/related/<app>.txt`, one per line: the app's own files relative to the app, then the
-      # shared kit's files (libs/autobot-ui) as absolute paths. Both apps pin `@autobot/ui` to the in-tree kit by file path
-      # (libs/autobot-ui/vite-resolve.ts, used by both vite configs), so `vitest related` finds the specs that import a kit file;
+      # The pull request's own file list (what the pull request changes, not a two-dot diff of two tips); removed files
+      # are dropped.
+      # Each app's files go to `$RUNNER_TEMP/related/<app>.txt`, one per line: the app's own files relative to the app,
+      # then the
+      # shared kit's files (libs/autobot-ui) as absolute paths. Both apps pin `@autobot/ui` to the in-tree kit by file
+      # path
+      # (libs/autobot-ui/vite-resolve.ts, used by both vite configs), so `vitest related` finds the specs that import a
+      # kit file;
       # a kit change therefore selects the consumer specs of BOTH apps.
       - name: Changed frontend files
         id: files
@@ -1282,7 +1359,8 @@ jobs:
           fi
           echo "apps=${apps# }" >> "$GITHUB_OUTPUT"
 
-      # The one frontend setup (.github/actions/setup-frontend, #22114): Node from .nvmrc, the npm cache, `npm ci` per app.
+      # The one frontend setup (.github/actions/setup-frontend, #22114): Node from .nvmrc, the npm cache, `npm ci` per
+      # app.
       - name: Set up the frontend toolchain
         if: steps.files.outputs.apps != ''
         uses: ./.github/actions/setup-frontend
@@ -1293,7 +1371,8 @@ jobs:
             autobot-slm-frontend/package-lock.json
 
       # Per app: `vitest related --run` on just the changed files. A file no spec
-      # imports selects no spec (`--passWithNoTests`). Every app runs even after one fails, so the run lists every red spec.
+      # imports selects no spec (`--passWithNoTests`). Every app runs even after one fails, so the run lists every red
+      # spec.
       - name: Run the related specs
         if: steps.files.outputs.apps != ''
         env:
@@ -1314,7 +1393,10 @@ jobs:
   frontend-tests:
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.run_frontend_tests == 'true' && needs.changes.outputs.preflight != 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ needs.changes.outputs.heavy_runner == 'true' &&
+      needs.changes.outputs.heavy_slots != '0' &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     steps:
     - uses: actions/checkout@v7
 
@@ -1377,6 +1459,10 @@ jobs:
       contents: read
       security-events: read
     with:
+      runner: >-
+        ${{ needs.changes.outputs.heavy_runner == 'true' &&
+        needs.changes.outputs.heavy_slots != '0' &&
+        '["self-hosted","autobot-heavy"]' || '"ubuntu-latest"' }}
       base_sha: ${{ needs.changes.outputs.base_sha }}
       head_sha: ${{ needs.changes.outputs.head_sha }}
       # #22910: pre-flight skips run-codeql, so the ceiling has no analysis of this head to read;
@@ -1396,7 +1482,10 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ needs.changes.outputs.heavy_runner == 'true' &&
+      needs.changes.outputs.heavy_slots != '0' &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -1417,12 +1506,19 @@ jobs:
           event: ${{ needs.changes.outputs.is_pr == 'true' && 'pull_request' || github.event_name }}
           draft: ${{ needs.changes.outputs.draft == 'true' }}
           admitted: ${{ needs.changes.outputs.admitted == 'true' }}
+          # #22979: the green stack run that verified this push's tree; empty runs the gate's own work.
+          carried-run: ${{ needs.changes.outputs.carried_run }}
           held: ${{ needs.changes.outputs.held }}
 
   run-startup-import-smoke:
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.run_startup_smoke == 'true' && needs.changes.outputs.preflight != 'true' }}
     uses: ./.github/workflows/_gate-startup-import-smoke.yml
+    with:
+      runner: >-
+        ${{ needs.changes.outputs.heavy_runner == 'true' &&
+        needs.changes.outputs.heavy_slots != '0' &&
+        '["self-hosted","autobot-heavy"]' || '"ubuntu-latest"' }}
     permissions:
       contents: read
 
@@ -1435,7 +1531,10 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ needs.changes.outputs.heavy_runner == 'true' &&
+      needs.changes.outputs.heavy_slots != '0' &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -1457,12 +1556,19 @@ jobs:
           event: ${{ needs.changes.outputs.is_pr == 'true' && 'pull_request' || github.event_name }}
           draft: ${{ needs.changes.outputs.draft == 'true' }}
           admitted: ${{ needs.changes.outputs.admitted == 'true' }}
+          # #22979: the green stack run that verified this push's tree; empty runs the gate's own work.
+          carried-run: ${{ needs.changes.outputs.carried_run }}
           held: ${{ needs.changes.outputs.held }}
 
   run-frontend-test:
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.trusted == 'true' && needs.changes.outputs.run_unit_tests == 'true' && needs.changes.outputs.preflight != 'true' }}
     uses: ./.github/workflows/_gate-frontend-test.yml
+    with:
+      runner: >-
+        ${{ needs.changes.outputs.heavy_runner == 'true' &&
+        needs.changes.outputs.heavy_slots != '0' &&
+        '["self-hosted","autobot-heavy"]' || '"ubuntu-latest"' }}
     permissions:
       contents: read
 
@@ -1476,7 +1582,10 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ needs.changes.outputs.heavy_runner == 'true' &&
+      needs.changes.outputs.heavy_slots != '0' &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -1498,6 +1607,8 @@ jobs:
           event: ${{ needs.changes.outputs.is_pr == 'true' && 'pull_request' || github.event_name }}
           draft: ${{ needs.changes.outputs.draft == 'true' }}
           admitted: ${{ needs.changes.outputs.admitted == 'true' }}
+          # #22979: the green stack run that verified this push's tree; empty runs the gate's own work.
+          carried-run: ${{ needs.changes.outputs.carried_run }}
           held: ${{ needs.changes.outputs.held }}
 
   run-docker-smoke:
@@ -1517,7 +1628,10 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ needs.changes.outputs.heavy_runner == 'true' &&
+      needs.changes.outputs.heavy_slots != '0' &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -1539,12 +1653,19 @@ jobs:
           event: ${{ needs.changes.outputs.is_pr == 'true' && 'pull_request' || github.event_name }}
           draft: ${{ needs.changes.outputs.draft == 'true' }}
           admitted: ${{ needs.changes.outputs.admitted == 'true' }}
+          # #22979: the green stack run that verified this push's tree; empty runs the gate's own work.
+          carried-run: ${{ needs.changes.outputs.carried_run }}
           held: ${{ needs.changes.outputs.held }}
 
   run-api-wiring:
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.run_api_wiring == 'true' && needs.changes.outputs.preflight != 'true' }}
     uses: ./.github/workflows/_gate-api-wiring.yml
+    with:
+      runner: >-
+        ${{ needs.changes.outputs.heavy_runner == 'true' &&
+        needs.changes.outputs.heavy_slots != '0' &&
+        '["self-hosted","autobot-heavy"]' || '"ubuntu-latest"' }}
     permissions:
       contents: read
 
@@ -1557,7 +1678,10 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ needs.changes.outputs.heavy_runner == 'true' &&
+      needs.changes.outputs.heavy_slots != '0' &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -1579,6 +1703,8 @@ jobs:
           event: ${{ needs.changes.outputs.is_pr == 'true' && 'pull_request' || github.event_name }}
           draft: ${{ needs.changes.outputs.draft == 'true' }}
           admitted: ${{ needs.changes.outputs.admitted == 'true' }}
+          # #22979: the green stack run that verified this push's tree; empty runs the gate's own work.
+          carried-run: ${{ needs.changes.outputs.carried_run }}
           held: ${{ needs.changes.outputs.held }}
 
   run-migration-gate:
@@ -1600,7 +1726,10 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ needs.changes.outputs.heavy_runner == 'true' &&
+      needs.changes.outputs.heavy_slots != '0' &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -1622,6 +1751,8 @@ jobs:
           event: ${{ needs.changes.outputs.is_pr == 'true' && 'pull_request' || github.event_name }}
           draft: ${{ needs.changes.outputs.draft == 'true' }}
           admitted: ${{ needs.changes.outputs.admitted == 'true' }}
+          # #22979: the green stack run that verified this push's tree; empty runs the gate's own work.
+          carried-run: ${{ needs.changes.outputs.carried_run }}
           held: ${{ needs.changes.outputs.held }}
 
   run-generated-types:
@@ -1631,6 +1762,10 @@ jobs:
     permissions:
       contents: read
     with:
+      runner: >-
+        ${{ needs.changes.outputs.heavy_runner == 'true' &&
+        needs.changes.outputs.heavy_slots != '0' &&
+        '["self-hosted","autobot-heavy"]' || '"ubuntu-latest"' }}
       run_types: ${{ needs.changes.outputs.run_types }}
       run_slm_types: ${{ needs.changes.outputs.run_slm_types }}
 
@@ -1661,7 +1796,10 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ needs.changes.outputs.heavy_runner == 'true' &&
+      needs.changes.outputs.heavy_slots != '0' &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -1682,19 +1820,26 @@ jobs:
           event: ${{ needs.changes.outputs.is_pr == 'true' && 'pull_request' || github.event_name }}
           draft: ${{ needs.changes.outputs.draft == 'true' }}
           admitted: ${{ needs.changes.outputs.admitted == 'true' }}
+          # #22979: the green stack run that verified this push's tree; empty runs the gate's own work.
+          carried-run: ${{ needs.changes.outputs.carried_run }}
           held: ${{ needs.changes.outputs.held }}
 
   # Never filtered and never draft-gated: it carries the SPDX and symlink checks, which must cover EVERY pull
   # request including docs-only drafts (#17957). Only the repo-wide sweep inside is scoped, by `sweep`.
   run-precommit:
     needs: changes
-    if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.trusted == 'true' && needs.changes.outputs.preflight != 'true' }}
+    if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.trusted == 'true' }}
     uses: ./.github/workflows/_gate-precommit.yml
     permissions:
       contents: read
     with:
+      runner: >-
+        ${{ needs.changes.outputs.heavy_runner == 'true' &&
+        needs.changes.outputs.heavy_slots != '0' &&
+        '["self-hosted","autobot-heavy"]' || '"ubuntu-latest"' }}
       sweep: ${{ needs.changes.outputs.run_precommit_sweep }}
-      # #22843: a stack run scopes the pre-commit sweep to base_sha..HEAD like a pull request, never --all-files (30+ min)
+      # #22843: a stack run scopes the pre-commit sweep to base_sha..HEAD like a pull request, never --all-files (30+
+      # min)
       is_pr: ${{ format('{0}', needs.changes.outputs.is_pr == 'true' || needs.changes.outputs.is_stack == 'true') }}
       base_sha: ${{ needs.changes.outputs.base_sha }}
 
@@ -1708,7 +1853,10 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ needs.changes.outputs.heavy_runner == 'true' &&
+      needs.changes.outputs.heavy_slots != '0' &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -1722,7 +1870,6 @@ jobs:
       - uses: ./.github/actions/gate-verdict
         with:
           context: verify-precommit-config
-          preflight: ${{ needs.changes.outputs.preflight }}
           changes-result: ${{ needs.changes.result }}
           applies: 'true'
           work-ok: ${{ needs.run-precommit.outputs.ok == 'true' }}
@@ -1730,20 +1877,92 @@ jobs:
           event: ${{ needs.changes.outputs.is_pr == 'true' && 'pull_request' || github.event_name }}
           draft: ${{ needs.changes.outputs.draft == 'true' }}
           admitted: ${{ needs.changes.outputs.admitted == 'true' }}
+          # #22979: the green stack run that verified this push's tree; empty runs the gate's own work.
+          carried-run: ${{ needs.changes.outputs.carried_run }}
           draft-gated: 'false'
+
+  # #22910: the two guards that cannot run in short-check's bare interpreter (they import every guard module / need
+  # the frontend toolchain) and failed only in the ~50 minute stack run. Pre-flight only: a full-tier run executes
+  # both in the python shards and in frontend-tests. Not required contexts; `stack-land` reads them by job name.
+  preflight-reach-guards:
+    name: preflight-reach-guards
+    needs: [changes, short-check]
+    if: >-
+      ${{ needs.changes.outputs.preflight == 'true' && needs.changes.outputs.ready == 'true'
+      && needs.changes.outputs.trusted == 'true' }}
+    runs-on: >-
+      ${{ needs.changes.outputs.heavy_runner == 'true' &&
+      needs.changes.outputs.heavy_slots != '0' &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 2
+    - uses: ./.github/actions/release-promotion-base
+      id: release-base
+      with:
+        is-pr: ${{ needs.changes.outputs.is_pr }}
+        base-ref: ${{ needs.changes.outputs.base_ref }}
+        head-sha: ${{ needs.changes.outputs.head_sha }}
+    - name: Ratchet base (#19283)
+      env:
+        EVENT_BASE: ${{ steps.release-base.outputs.base-sha || needs.changes.outputs.base_sha || '' }}
+      run: |
+        if [ -n "${EVENT_BASE//0/}" ]; then
+          git fetch --no-tags --depth=1 origin "$EVENT_BASE"
+          echo "AUTOBOT_RATCHET_BASE_SHA=${EVENT_BASE}" >> "$GITHUB_ENV"
+        fi
+    - uses: ./.github/actions/setup-python-suite
+      with:
+        slm: 'false'
+    # The reach floors (the `reach_floor` tests short-check deselects) and the ALLOWANCE_VERDICTS table. Same
+    # options as a python shard: the suite's own pytest.ini, no xdist (one module).
+    - name: Reach declarations, floors and policy table
+      run: python -m pytest repo_tests/reach_declarations_test.py -q -p no:cacheprovider --tb=short
+
+  preflight-api-contract:
+    name: preflight-api-contract
+    needs: [changes, short-check]
+    if: >-
+      ${{ needs.changes.outputs.preflight == 'true' && needs.changes.outputs.ready == 'true'
+      && needs.changes.outputs.trusted == 'true' }}
+    runs-on: >-
+      ${{ needs.changes.outputs.heavy_runner == 'true' &&
+      needs.changes.outputs.heavy_slots != '0' &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@v7
+    - name: Set up the frontend toolchain
+      uses: ./.github/actions/setup-frontend
+      with:
+        package-dirs: autobot-frontend
+        cache-dependency-path: autobot-frontend/package-lock.json
+    - name: API contract guard (every call names a route and method that api.ts declares)
+      working-directory: autobot-frontend
+      run: npx --no-install vitest run src/__tests__/apiContract.test.ts
 
   # ---- checks that are not required contexts: same bodies, same conditions as before ----
 
   run-security:
     needs: [changes, short-check]
-    if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.run_security == 'true' && needs.changes.outputs.preflight != 'true' }}
+    # #22910: pre-flight runs it for the whole-tree secret scan alone (deps and SAST stay off below), whatever
+    # `run_security` says: that scan is ungated by design (#16275, #17957) and a diff-scope filter must not skip it.
+    if: >-
+      ${{ needs.changes.outputs.ready == 'true'
+      && (needs.changes.outputs.run_security == 'true' || needs.changes.outputs.preflight == 'true') }}
     uses: ./.github/workflows/_gate-security.yml
     permissions:
       contents: read
       security-events: write
     with:
-      deps: ${{ needs.changes.outputs.run_deps_scan }}
-      static_analysis: ${{ needs.changes.outputs.run_static_analysis }}
+      runner: >-
+        ${{ needs.changes.outputs.heavy_runner == 'true' &&
+        needs.changes.outputs.heavy_slots != '0' &&
+        '["self-hosted","autobot-heavy"]' || '"ubuntu-latest"' }}
+      deps: ${{ needs.changes.outputs.preflight != 'true' && needs.changes.outputs.run_deps_scan }}
+      static_analysis: ${{ needs.changes.outputs.preflight != 'true' && needs.changes.outputs.run_static_analysis }}
       draft: ${{ needs.changes.outputs.draft }}
 
   run-codeql:
@@ -1762,6 +1981,10 @@ jobs:
     if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.trusted == 'true' && needs.changes.outputs.run_ai_review == 'true' && needs.changes.outputs.preflight != 'true' }}
     uses: ./.github/workflows/_gate-ai-security-review.yml
     with:
+      runner: >-
+        ${{ needs.changes.outputs.heavy_runner == 'true' &&
+        needs.changes.outputs.heavy_slots != '0' &&
+        '["self-hosted","autobot-heavy"]' || '"ubuntu-latest"' }}
       pr_number: ${{ needs.changes.outputs.pr_number }}
       base_sha: ${{ needs.changes.outputs.base_sha }}
       head_sha: ${{ needs.changes.outputs.head_sha }}
@@ -1778,6 +2001,10 @@ jobs:
     permissions:
       contents: read
     with:
+      runner: >-
+        ${{ needs.changes.outputs.heavy_runner == 'true' &&
+        needs.changes.outputs.heavy_slots != '0' &&
+        '["self-hosted","autobot-heavy"]' || '"ubuntu-latest"' }}
       browser_worker: ${{ needs.changes.outputs.npm_browser_worker }}
       mcp: ${{ needs.changes.outputs.npm_mcp }}
       sdk_ts: ${{ needs.changes.outputs.npm_sdk_ts }}
@@ -1791,6 +2018,10 @@ jobs:
     permissions:
       contents: read
     with:
+      runner: >-
+        ${{ needs.changes.outputs.heavy_runner == 'true' &&
+        needs.changes.outputs.heavy_slots != '0' &&
+        '["self-hosted","autobot-heavy"]' || '"ubuntu-latest"' }}
       slm_frontend: ${{ needs.changes.outputs.run_slm_frontend }}
       draft: ${{ needs.changes.outputs.draft }}
       is_pr: ${{ needs.changes.outputs.is_pr }}
@@ -1799,7 +2030,10 @@ jobs:
       head_sha: ${{ needs.changes.outputs.head_sha }}
 
   deployment-check:
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ needs.changes.outputs.heavy_runner == 'true' &&
+      needs.changes.outputs.heavy_slots != '0' &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     needs: [changes, short-check, python-suite, frontend-tests]
     if: |
       (github.ref == 'refs/heads/release' || github.ref == 'refs/heads/main') &&
@@ -1885,8 +2119,65 @@ jobs:
       run: |
         rm -rf .venv || true
 
-  notify:
+  # #22979: "carry, but not releasable". Every push to main publishes the `release-eligible` status that release
+  # promotion reads. The ONLY job holding `statuses: write`. It runs after the gates, so a full run is eligible only
+  # when its own gates concluded green.
+  release-eligible:
     runs-on: ubuntu-latest
+    needs:
+      - changes
+      - short-check
+      - python-suite
+      - code-quality
+      - unit-tests
+      - smoke-test
+      - api-wiring
+      - migration-matrix
+      - verify-generated-types
+      - verify-precommit-config
+      - startup-import-smoke
+      - frontend-tests
+    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: ".github/actions/verified-tree\nscripts/lib"
+          persist-credentials: false
+      - name: Publish release-eligible on the pushed SHA
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CARRIED_RUN: ${{ needs.changes.outputs.carried_run }}
+          CARRIED_MATCH: ${{ needs.changes.outputs.carried_match }}
+          # The jobs calling gate-verdict turn carried / not-applicable into success, so none of them skips.
+          # frontend-tests is the one gate that can skip (carried run, or no frontend change; `changes` is already
+          # success), so skipped passes for it and a failure still blocks.
+          GATES_OK: >-
+            ${{ needs.changes.result == 'success'
+            && needs.short-check.result == 'success'
+            && needs.python-suite.result == 'success'
+            && needs.code-quality.result == 'success'
+            && needs.unit-tests.result == 'success'
+            && needs.smoke-test.result == 'success'
+            && needs.api-wiring.result == 'success'
+            && needs.migration-matrix.result == 'success'
+            && needs.verify-generated-types.result == 'success'
+            && needs.verify-precommit-config.result == 'success'
+            && needs.startup-import-smoke.result == 'success'
+            && (needs.frontend-tests.result == 'success' || needs.frontend-tests.result == 'skipped') }}
+        run: bash .github/actions/verified-tree/publish_release_eligible.sh
+
+  notify:
+    runs-on: >-
+      ${{ needs.changes.outputs.heavy_runner == 'true' &&
+      needs.changes.outputs.heavy_slots != '0' &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     needs: [changes, python-suite, frontend-tests, deployment-check]
     if: ${{ always() && needs.changes.outputs.ready == 'true' && needs.changes.outputs.preflight != 'true' }}
 

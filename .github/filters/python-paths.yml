@@ -55,6 +55,8 @@ python:
   - '.github/actions/gate-verdict/**'
   - '.github/filters/gate-paths.yml'
   # #20825: pr_context_test.py drives the pr-context script; the dispatch guards read the satellite filters
+  # #22975: verified_tree_carry_test.py drives the verified-tree scripts
+  - '.github/actions/verified-tree/**'
   - '.github/actions/pr-context/**'
   - '.github/filters/satellite-paths.yml'
   - '.github/filters/satellite-paths-ignore.yml'

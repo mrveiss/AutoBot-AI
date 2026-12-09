@@ -1,0 +1,190 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Every ci.yml job reaches the self-hosted runners only through the one trust gate (#22975).
+
+``changes.outputs.heavy_runner`` is the one definition of "trusted and pooled". A job either routes through it
+(directly, or by passing a ``runner`` input to a reusable workflow) or is listed here as hosted-only with a reason.
+Fork code never reaches the host: no job can select ``self-hosted`` without that output (or, for ``changes`` itself,
+its event clause plus a refusal of every ``ci/pr-*`` ref).
+"""
+
+from __future__ import annotations
+
+import re
+
+import pytest
+import yaml
+from repo_tests._ci_shards import ci_document
+from repo_tests._paths import repo_root
+from repo_tests._reach import declare
+from repo_tests.ci_python_shard_heavy_runner_test import evaluate
+
+_WORKFLOWS = repo_root() / ".github" / "workflows"
+WORKFLOW_REACH = declare(
+    "ci-sidepiece-every-job-workflows",
+    discover=lambda root: sorted(root.glob(".github/workflows/*.yml")),
+    what="workflow files checked for a self-hosted runner reached outside the trust gate",
+    roots=(".github/workflows",),
+    floor=82,
+    growth=10,
+)
+_POOL = "fromJSON('[\"self-hosted\",\"autobot-heavy\"]') || 'ubuntu-latest'"
+_POOL_INPUT = '\'["self-hosted","autobot-heavy"]\' || \'"ubuntu-latest"\''
+_GATE = "needs.changes.outputs.heavy_runner == 'true' && needs.changes.outputs.heavy_slots"
+_SHARD_JOBS = {"python-shard", "provision-packages"}  # pinned by ci_python_shard_heavy_runner_test.py
+
+# ci.yml direct jobs that stay on GitHub-hosted runners, and why.
+_HOSTED_DIRECT = {
+    "release-eligible": "publishes the release-eligible status with the PR token: never on the shared host"
+}
+
+# ci.yml `uses:` jobs that stay on GitHub-hosted runners, and why.
+_HOSTED_CALLS = {
+    "run-docker-smoke": "docker compose, fixed network names, shared docker daemon: two runners on one host collide",
+    "run-migration-gate": "service container on fixed host port 5432: concurrent jobs on one host collide",
+    "run-codeql": "CodeQL toolchain and SARIF upload are provisioned by the hosted image, not by the pool host",
+    "run-auto-fix-types": "holds the PR push token and commits to a branch: never on the shared host",
+}
+# Reusable workflows whose jobs keep a literal runner, and why (same reasons as the callers above).
+_HOSTED_FILES = {"_gate-docker-smoke.yml", "_gate-migration.yml", "_gate-codeql.yml", "auto-fix-generated-types.yml"}
+
+
+def _norm(text: object) -> str:
+    return re.sub(r"\s+", " ", str(text)).strip()
+
+
+def _jobs() -> dict:
+    return ci_document()["jobs"]
+
+
+def _load(name: str) -> dict:
+    return yaml.safe_load((_WORKFLOWS / name).read_text(encoding="utf-8"))
+
+
+def _called_files() -> set[str]:
+    return {j["uses"].rsplit("/", 1)[-1] for j in _jobs().values() if "uses" in j}
+
+
+def test_every_direct_job_routes_through_the_canonical_gate() -> None:
+    for name, job in _jobs().items():
+        if "uses" in job or name in _SHARD_JOBS or name == "changes":
+            continue
+        if name in _HOSTED_DIRECT:
+            assert _norm(job["runs-on"]) == "ubuntu-latest", f"{name} is hosted-only but says otherwise"
+            continue
+        assert _GATE + " != '0' && " + _POOL in _norm(job["runs-on"]), f"{name}: runs-on is not the canonical gate"
+        assert "changes" in job["needs"], f"{name}: the gate reads needs.changes"
+
+
+def test_every_called_workflow_gets_the_runner_or_is_listed_hosted() -> None:
+    for name, job in _jobs().items():
+        if "uses" not in job:
+            continue
+        runner = _norm((job.get("with") or {}).get("runner", ""))
+        if name in _HOSTED_CALLS:
+            assert runner == "", f"{name} is hosted-only ({_HOSTED_CALLS[name]}) but passes a runner"
+        else:
+            assert _POOL_INPUT in runner and _GATE + " != '0' && " in runner, f"{name}: non-canonical runner"
+            assert "changes" in job["needs"]
+
+
+def test_hosted_allowlist_matches_the_workflow() -> None:
+    uses = {n for n, j in _jobs().items() if "uses" in j}
+    assert set(_HOSTED_CALLS) <= uses, "stale hosted-only entry"
+    hosted_files = {_jobs()[n]["uses"].rsplit("/", 1)[-1] for n in _HOSTED_CALLS}
+    assert hosted_files == _HOSTED_FILES
+
+
+@pytest.mark.parametrize("fname", sorted(_called_files()))
+def test_called_workflow_runs_on_the_input_or_is_hosted(fname: str) -> None:
+    doc = _load(fname)
+    call = (doc.get("on") or doc.get(True))["workflow_call"]
+    for job_name, job in doc["jobs"].items():
+        runs_on = _norm(job.get("runs-on", ""))
+        if fname in _HOSTED_FILES:
+            assert runs_on == "ubuntu-latest", f"{fname}:{job_name} is hosted-only and must say so literally"
+        else:
+            assert runs_on == "${{ fromJSON(inputs.runner) }}", f"{fname}:{job_name} ignores the runner input"
+    if fname not in _HOSTED_FILES:
+        assert call["inputs"]["runner"]["default"] == '"ubuntu-latest"', "other callers must default to hosted"
+
+
+def test_no_other_workflow_passes_a_pool_runner() -> None:
+    for path in WORKFLOW_REACH.examined(repo_root()):
+        if path.name == "ci.yml" or path.name.startswith("_"):
+            continue
+        assert "autobot-heavy" not in path.read_text(encoding="utf-8"), f"{path.name} reaches the pool by hand"
+
+
+def _changes_routes(event: str, ref: str, var: str, ours: str) -> bool:
+    """The `changes` runs-on expression, evaluated; True = it picks the pool."""
+    expr = _norm(_jobs()["changes"]["runs-on"])
+    body = expr.removeprefix("${{").removesuffix("}}").split("&& fromJSON(")[0]
+    guard = "'x' == 'y'" if "ci/pr-" in ref else "'x' != 'y'"
+    body = body.replace("!startsWith(github.ref, 'refs/heads/ci/pr-')", guard)
+    stack = "'x' == 'x'" if ref.startswith("refs/heads/stack/") else "'x' == 'y'"
+    body = body.replace("startsWith(github.ref, 'refs/heads/stack/')", stack)
+    ctx = {"github.event_name": event, "github.ref": ref, "vars.HEAVY_RUNNER": var, "inputs.ours": ours}
+    return evaluate("${{" + body + "}}", ctx)
+
+
+@pytest.mark.parametrize(
+    ("event", "ref", "var", "ours", "expected"),
+    [
+        ("push", "refs/heads/main", "on", "", True),
+        ("push", "refs/heads/main", "off", "", False),
+        ("workflow_dispatch", "refs/heads/stack/x", "on", "true", True),
+        ("workflow_dispatch", "refs/heads/stack/x", "on", "false", False),
+        ("workflow_dispatch", "refs/heads/stack/x", "on", "", False),
+        ("workflow_dispatch", "refs/heads/ci/pr-5", "on", "true", False),
+        ("workflow_dispatch", "refs/heads/feature/x", "on", "true", False),
+        ("merge_group", "refs/heads/q", "on", "true", False),
+        ("pull_request", "refs/pull/1/merge", "on", "true", False),
+    ],
+)
+def test_changes_job_pool_routing_is_ours_only(event: str, ref: str, var: str, ours: str, expected: bool) -> None:
+    assert _changes_routes(event, ref, var, ours) is expected
+
+
+_BLOCK_INDICATORS = (">", ">-", "|", "|-")
+
+
+def _runs_on_header(line: str) -> bool:
+    """True for a `runs-on:` key whose value is a block scalar (`>`, `>-`, `|`, `|-`), with an optional trailing
+    `# comment`. A `runs-on:` header whose value is anything else is not a block and is skipped; one that looks like a
+    block header but has an unknown indicator fails loudly. Line-by-line string ops only (no backtracking regex)."""
+    stripped = line.strip()
+    if not stripped.startswith("runs-on:"):
+        return False
+    value = stripped[len("runs-on:") :].split(" #", 1)[0].strip()
+    if value in _BLOCK_INDICATORS:
+        return True
+    assert not value.startswith((">", "|")), f"unparseable runs-on block header: {line!r}"
+    return False
+
+
+def _folded_runs_on_bodies(text: str) -> list[str]:
+    """The normalised body of every block-scalar `runs-on:` : the lines indented deeper than the key, read line by line
+    (a multi-line regex over this shape backtracks exponentially, CodeQL py/redos)."""
+    lines, bodies = text.splitlines(), []
+    for i, line in enumerate(lines):
+        if not _runs_on_header(line):
+            continue
+        indent = len(line) - len(line.lstrip())
+        block = []
+        for nxt in lines[i + 1 :]:
+            if nxt.strip() and len(nxt) - len(nxt.lstrip()) <= indent:
+                break
+            block.append(nxt)
+        bodies.append(_norm("\n".join(block) + "\n"))
+    return bodies
+
+
+def test_every_self_hosted_label_is_behind_the_gate() -> None:
+    for fname in [p.name for p in WORKFLOW_REACH.examined(repo_root())]:
+        text = (_WORKFLOWS / fname).read_text(encoding="utf-8")
+        for body in _folded_runs_on_bodies(text):
+            if "autobot-heavy" in body:
+                assert "heavy_runner == 'true'" in body or "vars.HEAVY_RUNNER == 'on'" in body, f"{fname}: ungated"
