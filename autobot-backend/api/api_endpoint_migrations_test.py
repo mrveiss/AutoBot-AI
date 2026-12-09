@@ -8441,7 +8441,7 @@ class TestBatch55TerminalMigrations(unittest.TestCase):
         self.assertIn('"is_active": False', source)
         self.assertIn('"history": []', source)
         self.assertIn('"message": "Session is not active, no command history available"', source)
-        self.assertIn("history = session_manager.get_command_history(session_id)", source)
+        self.assertIn("history = await session_manager.get_command_history(session_id)", source)
         self.assertIn('"total_commands": len(history)', source)
 
     def test_get_terminal_command_history_decorator_configuration(self):
