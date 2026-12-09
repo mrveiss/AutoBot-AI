@@ -83,7 +83,7 @@ async def publish_template(
         await svc.session.commit()
         return result
     except ValueError:
-        raise fixed_refusal(status.HTTP_422_UNPROCESSABLE_ENTITY)
+        raise fixed_refusal(status.HTTP_422_UNPROCESSABLE_CONTENT)
 
 
 @router.get("/search", response_model=LLCTemplateSearchResponse)
@@ -210,11 +210,11 @@ async def import_template(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Template not found")
     except TemplateSecretPlaceholderError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={"message": "Unresolved secret placeholders", "unresolved": exc.unresolved},
         )
     except TemplateImportError as exc:
-        raise http_refusal(status.HTTP_422_UNPROCESSABLE_ENTITY, exc, scope="templates.import_template") from None
+        raise http_refusal(status.HTTP_422_UNPROCESSABLE_CONTENT, exc, scope="templates.import_template") from None
 
 
 @router.delete("/{template_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)

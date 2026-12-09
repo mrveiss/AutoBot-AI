@@ -8,6 +8,7 @@ File watching and callback management for config changes.
 """
 
 import asyncio
+import inspect
 import logging  # stdlib: avoids deadlock — config is on the logging-manager init path (GH#7765 pattern)
 from typing import Any, Callable, Dict
 
@@ -80,7 +81,7 @@ class FileWatcherMixin:
         if config_type in self._callbacks:
             for callback in self._callbacks[config_type]:
                 try:
-                    if asyncio.iscoroutinefunction(callback):
+                    if inspect.iscoroutinefunction(callback):
                         await callback(config_type, data)
                     else:
                         callback(config_type, data)
