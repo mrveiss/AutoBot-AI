@@ -105,7 +105,35 @@ jobs:
           head-sha: ${{ inputs.head_sha }}
           base-sha: ${{ inputs.base_sha }}
 
+  # #22979: a push to main skips this workflow for an intermediate commit of a landing, or when a green run of it
+  # already covered the identical tree. Fails open to "run": a lookup error leaves skip empty.
+  verified:
+    name: verified tree
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      skip: ${{ steps.v.outputs.skip }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/verified-tree
+        id: v
+        with:
+          token: ${{ github.token }}
+          equivalent-workflow: import-hermeticity-sweep.yml
+          equivalent-job: sweep
+          # The population floor is read from the preceding push commit (#20825): an equal tree is not equal work.
+          base-sensitive: 'true'
+
   sweep:
+    needs: [verified]
+    if: ${{ !cancelled() && needs.verified.outputs.skip != 'true' }}
     # Held (dependabot / release promotion), draft and un-admitted pull requests never reach this job: ci.yml's `fan-out` dispatches only what its `changes` job marked ready (#20825).
     runs-on: ubuntu-latest
     timeout-minutes: 45

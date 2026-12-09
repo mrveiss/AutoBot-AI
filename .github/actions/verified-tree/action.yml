@@ -1,0 +1,58 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+#
+# The green stack run that already verified a push's tree (#22979). One lookup, used by the `changes` job: the answer
+# is the `carried_run` output, and gate-verdict turns it into a carried success. See find_verified_run.sh.
+name: Verified tree
+description: Name the green stack run whose tree equals this push to main, or nothing (every gate runs).
+
+inputs:
+  token:
+    description: The workflow GITHUB_TOKEN with actions read. No other credential.
+    required: true
+
+  equivalent-workflow:
+    description: File name of a workflow to skip on a push to main (coverage.yml); empty for the ci.yml carry.
+    required: false
+    default: ''
+
+  equivalent-job:
+    description: The job of equivalent-workflow that does the work (coverage-report); it must have concluded success.
+    required: false
+    default: ''
+
+  base-sensitive:
+    description: "true when equivalent-job reads the push's base (a ratchet floor), so an equal tree never stands in for it."
+    required: false
+    default: 'false'
+
+outputs:
+  skip:
+    description: "true when equivalent-workflow need not run: an intermediate commit, or a green run covered the tree."
+    value: ${{ steps.find.outputs.skip }}
+  equivalent-run:
+    description: Id of the green run of equivalent-workflow that covered this tree; empty when none did.
+    value: ${{ steps.find.outputs.equivalent-run }}
+  source-run:
+    description: Id of the green ci.yml stack run that verified this tree; empty when none did (fail closed).
+    value: ${{ steps.find.outputs.source-run }}
+
+  match:
+    description: "tip (the run tested exactly this tree) or intermediate (a mid-landing commit it never tested alone)."
+    value: ${{ steps.find.outputs.match }}
+
+runs:
+  using: composite
+  steps:
+    - id: find
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        EVENT_NAME: ${{ github.event_name }}
+        REF: ${{ github.ref }}
+        SHA: ${{ github.sha }}
+        REPO: ${{ github.repository }}
+        EQUIV_WORKFLOW: ${{ inputs.equivalent-workflow }}
+        EQUIV_JOB: ${{ inputs.equivalent-job }}
+        BASE_SENSITIVE: ${{ inputs.base-sensitive }}
+      run: bash "${{ github.action_path }}/find_verified_run.sh"

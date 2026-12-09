@@ -33,6 +33,7 @@ on:
       - "repo_tests/ci_shared_suite_venv_is_never_mutated_test.py"  # #22943
       - "repo_tests/ci_venv_cache_trust_boundary_test.py"  # #22944
       - "repo_tests/ci_download_caches_22924_test.py"  # #22948: the download-cache guard runs from here
+      - "repo_tests/ci_sidepiece_every_job_22975_test.py"  # #22975: the sidepiece-trust guard runs from here
       - "scripts/lib/gh_retry.py"  # #22830
 # Least privilege (#15331). Lints workflow files; no token writes.
   workflow_dispatch:
@@ -191,3 +192,8 @@ jobs:
       # (GLOB_RUN_BY_A_DEDICATED_WORKFLOW in repo_tests/_glob_declared_uncovered.py).
       - name: Every CI download is cached by content
         run: python3 -m pytest repo_tests/ci_download_caches_22924_test.py -q
+
+      # #22975: every ci.yml job reaches the self-hosted runners only through the trust gate; the guard reads every
+      # workflow, so it runs here (GLOB_RUN_BY_A_DEDICATED_WORKFLOW in repo_tests/_glob_declared_uncovered.py).
+      - name: Self-hosted runners are reached only through the trust gate
+        run: python3 -m pytest repo_tests/ci_sidepiece_every_job_22975_test.py -q

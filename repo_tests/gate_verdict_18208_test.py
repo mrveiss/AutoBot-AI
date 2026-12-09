@@ -21,6 +21,7 @@ from repo_tests._gate_verdict_driver import BASE, SCRIPT
 from repo_tests._gate_verdict_driver import run_verdict as _run
 from repo_tests._gate_verdict_driver import run_verdict_env
 from repo_tests._paths import repo_root
+from repo_tests.ci_python_shard_heavy_runner_test import evaluate
 
 
 def test_the_script_exists_and_is_executable_shaped():
@@ -147,8 +148,6 @@ _HEAVY_RUN_JOBS = [
     "run-docker-smoke",
     "run-api-wiring",
     "run-migration-gate",
-    "run-precommit",
-    "run-security",
     "run-codeql",
     "run-ai-security-review",
     "run-npm-package-tests",
@@ -156,7 +155,7 @@ _HEAVY_RUN_JOBS = [
 ]
 
 
-_RUNS_ON_PREFLIGHT = {"code-quality", "verify-generated-types"}
+_RUNS_ON_PREFLIGHT = {"code-quality", "verify-generated-types", "verify-precommit-config"}
 
 
 def test_every_required_gate_but_the_preflight_ones_passes_preflight_to_the_verdict():
@@ -180,10 +179,43 @@ def test_generated_types_runs_on_preflight_and_its_auto_fix_never_does():
     assert "outputs.preflight != 'true'" in " ".join(str(_ci_job("run-auto-fix-types")["if"]).split())
 
 
+def _holds(job: dict, **outputs: str) -> bool:
+    """The job's `if`, evaluated: every `needs.changes.outputs.<k>` is 'true' (an `!= 'true'` exclusion, 'false') unless `outputs` overrides it, and the
+    always-true status functions are dropped. Behaviour, not text: `||` for `&&` or an extra `|| true` changes it."""
+    expr = " ".join(str(job["if"]).split()).replace("!cancelled() &&", "").replace("always() &&", "")
+    refs = re.findall(r"needs\.changes\.outputs\.\w+", expr)
+    ctx = {ref: "false" if f"{ref} != 'true'" in expr else "true" for ref in refs}  # an exclusion is off by default
+    ctx.update({f"needs.changes.outputs.{k}": v for k, v in outputs.items()})
+    return bool(evaluate(expr, ctx))
+
+
+def test_precommit_and_the_secret_scan_run_on_preflight_without_the_heavy_scans():
+    """#22910: the pre-commit sweep and the whole-tree secret scan are cheap and secret-free; deps and SAST stay off."""
+    assert "preflight" not in str(_ci_job("run-precommit")["if"])
+    sec = _ci_job("run-security")
+    # The scan runs when ready and EITHER the diff asks for it OR the run is a pre-flight; never when not ready.
+    assert _holds(sec, preflight="true", run_security="false")
+    assert _holds(sec, preflight="false", run_security="true")
+    assert not _holds(sec, preflight="false", run_security="false")
+    assert not _holds(sec, ready="false", preflight="true", run_security="true")
+    with_ = _ci_job("run-security")["with"]
+    for key, flag in (("deps", "run_deps_scan"), ("static_analysis", "run_static_analysis")):
+        assert with_[key] == "${{ needs.changes.outputs.preflight != 'true' && needs.changes.outputs." + flag + " }}"
+
+
+@pytest.mark.parametrize("name", ["preflight-reach-guards", "preflight-api-contract"])
+def test_the_preflight_only_guard_jobs_run_on_preflight_and_nowhere_else(name):
+    job = _ci_job(name)
+    assert _holds(job, preflight="true"), name
+    assert not _holds(job, preflight="false"), name
+    assert "short-check" in job["needs"], name
+
+
 @pytest.mark.parametrize("name", _HEAVY_RUN_JOBS)
 def test_every_heavy_job_carries_the_preflight_clause(name):
     job = _ci_job(name)
-    assert "outputs.preflight != 'true'" in " ".join(str(job["if"]).split()), name
+    assert not _holds(job, preflight="true"), name  # a pre-flight never runs the full tier
+    assert _holds(job, preflight="false"), name  # and the clause is the only thing that stops it
 
 
 def test_changes_refuses_preflight_on_a_ref_that_is_not_a_pull_request_head():
