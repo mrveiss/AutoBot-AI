@@ -27,7 +27,10 @@
 # compares in one find, and a full content record (sha256 per file, link targets) kept as the audit trail. A venv whose
 # metadata no longer matches, or whose link target is not a complete sealed venv, is a miss and the link is dropped.
 # A same-size, same-mtime content edit by a same-uid trusted job is not caught at lookup, by design.
-# The setup action also publishes only from push-to-main and merge_group runs.
+# The setup action publishes only when its caller passes trusted=true (ci.yml's `changes.outputs.heavy_runner`): a
+# push to main, a merge_group run or a same-repo workflow_dispatch of a pull request branch; never a pull_request
+# event, never a fork (#22944). The key also hashes this script and the setup action, so a branch that changes how a
+# venv is built seals it under its own key, not the one main restores.
 # pip's download cache lives beside it (PIP_CACHE_DIR), so a miss only downloads what no earlier build fetched.
 
 set -euo pipefail
