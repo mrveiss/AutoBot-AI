@@ -77,5 +77,5 @@ def test_train_content_gate_groups_main_pushes_by_ref_not_sha():
 @pytest.mark.parametrize("name", NEVER_CANCEL_ON_MAIN_PUSH)
 def test_per_commit_workflows_do_not_cancel_on_a_main_push(name):
     cancel = _concurrency(name)["cancel-in-progress"]
-    assert cancel == "${{ inputs.pr_number != '' }}", f"{name}.yml must key per commit on main (#19283)"
-    assert MAIN_PUSH_CANCEL not in cancel
+    assert cancel in (False, "${{ inputs.pr_number != '' }}"), f"{name}.yml must key per commit on main (#19283)"
+    assert not _push_run_cancels(name)
