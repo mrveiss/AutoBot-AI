@@ -21,7 +21,7 @@ from fastapi.websockets import WebSocketDisconnect
 
 from api import analytics as analytics_api
 from api._analytics_behaviour_doubles import POLICY_VIOLATION, install_analytics_doubles
-from api._behaviour_helpers import LEAK, behaviour_client, build_app
+from testkit.behaviour_app import LEAK, behaviour_client, build_app
 
 _BASE = "/api/analytics"
 _REALTIME = f"{_BASE}/ws/realtime"

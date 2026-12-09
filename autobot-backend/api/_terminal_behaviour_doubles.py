@@ -15,7 +15,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 from api import terminal as terminal_api
-from api._behaviour_helpers import LEAK, behaviour_client, build_app
+from testkit.behaviour_app import LEAK, behaviour_client, build_app
 
 #: Where the terminal router is mounted in these tests.
 BASE = "/api/terminal"

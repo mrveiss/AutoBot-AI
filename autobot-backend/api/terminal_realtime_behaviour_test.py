@@ -22,10 +22,10 @@ import pytest
 from fastapi.websockets import WebSocketDisconnect
 
 from api import terminal as terminal_api
-from api._behaviour_helpers import LEAK
 from api._terminal_behaviour_doubles import BASE, USER, install_terminal_doubles, terminal_client
 from api.schemas_terminal import SecurityLevel
 from autobot_shared import redis_client as redis_module
+from testkit.behaviour_app import LEAK
 
 _WS = f"{BASE}/ws/sess-1"
 _POLICY_VIOLATION = 1008
