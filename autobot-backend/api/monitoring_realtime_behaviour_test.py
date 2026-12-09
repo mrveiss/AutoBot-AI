@@ -21,7 +21,7 @@ import pytest
 from fastapi.websockets import WebSocketDisconnect
 
 from api import monitoring as monitoring_api
-from api._behaviour_helpers import LEAK, behaviour_client, build_app
+from testkit.behaviour_app import LEAK, behaviour_client, build_app
 
 _WS = "/api/monitoring/realtime"
 _POLICY_VIOLATION = 1008

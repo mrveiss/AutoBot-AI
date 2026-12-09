@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from api import diagnostics as diagnostics_api
-from api._behaviour_helpers import LEAK, behaviour_client, build_app
+from testkit.behaviour_app import LEAK, behaviour_client, build_app
 
 _ANALYZE = "/api/diagnostics/analyze-failure"
 
