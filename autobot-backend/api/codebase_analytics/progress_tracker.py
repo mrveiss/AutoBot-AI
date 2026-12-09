@@ -188,18 +188,37 @@ async def _persist_queue_entry(entry: Dict) -> None:
 
 # One atomic filter for every removal from the shared queue: only entries of the named source go,
 # whatever other workers have pushed meanwhile (#23018). ARGV[1] = source key, ARGV[2] = "all" or
-# "dups" (keep the first entry of the source, drop the rest). The key matches index_dedup.source_key.
+# "dups" (keep the first entry of the source, drop the rest).
+# The key is built by the rules of index_dedup.entry_key / source_key, the one definition this mirrors:
+# `source:<source_id>` when source_id is truthy, else `path:<root_path>`, formatted as Python's str() does
+# (None / JSON null / missing -> 'None', integral numbers without a decimal point, booleans True/False).
 _REMOVE_BY_KEY_LUA = """
+local function py_truthy(v)
+  if v == nil or v == cjson.null or v == false or v == 0 or v == '' then return false end
+  if type(v) == 'table' then return next(v) ~= nil end
+  return true
+end
+local function py_str(v)
+  if v == nil or v == cjson.null then return 'None' end
+  local t = type(v)
+  if t == 'string' then return v end
+  if t == 'boolean' then return v and 'True' or 'False' end
+  if t == 'number' then
+    if v == math.floor(v) then return string.format('%d', v) end
+    return tostring(v)
+  end
+  return ''
+end
+local function entry_key(e)
+  if py_truthy(e.source_id) then return 'source:' .. py_str(e.source_id) end
+  return 'path:' .. py_str(e.root_path)
+end
 local removed, seen = 0, false
 for _, raw in ipairs(redis.call('LRANGE', KEYS[1], 0, -1)) do
   local ok, e = pcall(cjson.decode, raw)
-  if ok and type(e) == 'table' then
-    local k = 'path:' .. tostring(e.root_path)
-    if type(e.source_id) == 'string' and e.source_id ~= '' then k = 'source:' .. e.source_id end
-    if k == ARGV[1] then
-      if ARGV[2] == 'all' or seen then removed = removed + redis.call('LREM', KEYS[1], 1, raw) end
-      seen = true
-    end
+  if ok and type(e) == 'table' and entry_key(e) == ARGV[1] then
+    if ARGV[2] == 'all' or seen then removed = removed + redis.call('LREM', KEYS[1], 1, raw) end
+    seen = true
   end
 end
 return removed

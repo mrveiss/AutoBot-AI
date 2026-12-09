@@ -7,6 +7,7 @@
 import asyncio
 import json
 import logging
+import uuid
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock
 
@@ -16,6 +17,34 @@ from api.codebase_analytics import index_dedup, progress_tracker
 from api.codebase_analytics.endpoints import indexing, queue
 
 SHORT_TTL_S = 5  # a claim written with this TTL, before the clock moves
+
+
+def _lua_truthy(value):
+    return not (value is None or value is False or value == 0 or value == "" or value == [] or value == {})
+
+
+def _lua_str(value):
+    """What the script's py_str gives: null/missing -> 'None', integral numbers as %d, booleans as Python."""
+    if value is None:
+        return "None"
+    if isinstance(value, bool):
+        return "True" if value else "False"
+    if isinstance(value, (int, float)):
+        return "%d" % value if float(value) == int(value) else repr(float(value))
+    return value if isinstance(value, str) else ""
+
+
+def lua_key(raw):
+    """The script's key for a queue item, written from its rules and not from entry_key; None = skipped (pcall)."""
+    try:
+        entry = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(entry, dict):
+        return None
+    if _lua_truthy(entry.get("source_id")):
+        return "source:" + _lua_str(entry["source_id"])
+    return "path:" + _lua_str(entry.get("root_path"))
 
 
 def _remove_one(items, value):
@@ -75,7 +104,7 @@ class FakeRedis:
     def _remove_by_key(self, key, source_key, mode):
         removed, seen = 0, False
         for raw in list(self.lists.get(key, [])):
-            if index_dedup.entry_key(json.loads(raw)) == source_key:
+            if lua_key(raw) == source_key:
                 if mode == "all" or seen:
                     removed += _remove_one(self.lists[key], raw)
                 seen = True
@@ -476,3 +505,55 @@ async def test_refresh_after_another_worker_took_over_names_the_holder(started, 
     text = " ".join(r.getMessage() for r in caplog.records)
     assert "source:atlas" in text and "t-other" in text
     assert started.redis.data[claim] == "t-other"
+
+
+_SOURCE_IDS = ["atlas", "", None, "<missing>", 5, 0]
+_ROOT_PATHS = ["/p", None, "<missing>"]
+
+
+@pytest.mark.parametrize("source_id", _SOURCE_IDS, ids=repr)
+@pytest.mark.parametrize("root_path", _ROOT_PATHS, ids=repr)
+def test_the_scripts_key_is_the_python_entry_key(source_id, root_path):
+    entry = {k: v for k, v in (("source_id", source_id), ("root_path", root_path)) if v != "<missing>"}
+    assert lua_key(json.dumps(entry)) == index_dedup.entry_key(entry)
+
+
+@pytest.mark.asyncio
+async def test_a_null_root_path_entry_is_removed_and_a_non_json_item_is_kept(started):
+    nameless = {"source_id": None, "root_path": None}
+    kept = json.dumps({"source_id": "borealis", "root_path": "/clone/borealis"})
+    started.redis.lists[progress_tracker._QUEUE_REDIS_KEY] = [json.dumps(nameless), "not json", kept]
+    await progress_tracker._remove_queue_key_redis(index_dedup.entry_key(nameless))
+    assert started.redis.lists[progress_tracker._QUEUE_REDIS_KEY] == ["not json", kept]
+
+
+@pytest.mark.asyncio
+async def test_the_real_script_removes_what_python_keys_name():
+    """Against a real Redis (the python-suite job's service container); skipped where none answers."""
+    from redis.asyncio import Redis
+
+    from autobot_shared.redis_management.endpoint import resolve_redis_endpoint
+
+    endpoint = resolve_redis_endpoint()
+    client = Redis(host=endpoint.host, port=endpoint.port, username=endpoint.username, password=endpoint.password)
+    list_key = f"test:index_queue_script:{uuid.uuid4().hex}"
+    try:
+        await client.ping()
+    except Exception as exc:
+        pytest.skip(f"no Redis to run the script against: {exc}")
+    entries = [
+        {"source_id": None, "root_path": None},
+        {"source_id": 5, "root_path": "/p"},
+        {"source_id": "", "root_path": "/q"},
+        {"root_path": "/q"},
+        {"source_id": "atlas", "root_path": "/clone/atlas"},
+    ]
+    try:
+        await client.rpush(list_key, "not json", *[json.dumps(e) for e in entries])
+        for entry in entries[:4]:
+            await client.eval(progress_tracker._REMOVE_BY_KEY_LUA, 1, list_key, index_dedup.entry_key(entry), "all")
+        left = [item.decode("utf-8") for item in await client.lrange(list_key, 0, -1)]
+        assert left == ["not json", json.dumps(entries[4])]
+    finally:
+        await client.delete(list_key)
+        await client.aclose()
