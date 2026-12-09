@@ -26,6 +26,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.status_enums import Severity
 
 logger = get_logger(__name__)
 
@@ -94,7 +95,7 @@ def _problem_from(risk_assessment: Any) -> Optional[Dict]:
     recommendations = risk_assessment.recommendations
     return {
         "type": "bug_prediction_high_risk",
-        "severity": "high" if risk >= CRITICAL_RISK_THRESHOLD else "medium",
+        "severity": (Severity.HIGH if risk >= CRITICAL_RISK_THRESHOLD else Severity.MEDIUM).value,
         "line": 1,
         "description": (f"High bug risk score: {risk:.0f}/100. Risk level: {risk_assessment.risk_level.value}"),
         "suggestion": "; ".join(recommendations[:3]) if recommendations else "Review code complexity",

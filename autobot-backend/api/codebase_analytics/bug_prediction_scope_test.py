@@ -5,14 +5,13 @@
 """Scan-time bug prediction is scoped to each source's own repository (#22133)."""
 
 import logging
-import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from api.codebase_analytics import bug_prediction_scope as scope
-from autobot_shared.paths import scrubbed_git_env
+from autobot_shared.isolated_git import make_repo
 
 
 @pytest.fixture(autouse=True)
@@ -23,8 +22,7 @@ def _fresh_cache():
 
 
 def _repo(path: Path) -> Path:
-    path.mkdir(parents=True)
-    subprocess.run(["git", "init", "-q", str(path)], check=True, env=scrubbed_git_env())
+    make_repo(path)
     (path / "m.py").write_text("x = 1\n", encoding="utf-8")
     return path
 
@@ -129,7 +127,7 @@ def test_a_root_rejected_in_one_scan_is_accepted_in_the_next_after_git_init(tmp_
     scope.begin_scan(src)
     assert scope.run_bug_prediction(str(src / "m.py"), src, _Predictor) == []
 
-    subprocess.run(["git", "init", "-q", str(src)], check=True, env=scrubbed_git_env())
+    make_repo(src)
     assert scope.run_bug_prediction(str(src / "m.py"), src, _Predictor) == []  # same scan: cached
     scope.begin_scan(src)
 
