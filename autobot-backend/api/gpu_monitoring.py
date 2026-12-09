@@ -166,7 +166,7 @@ async def update_gpu_config(
 
     if not body.updates:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="'updates' must be a non-empty dict.",
         )
 
