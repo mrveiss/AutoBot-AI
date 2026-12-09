@@ -96,6 +96,8 @@ async def _scan_redis_workflow_keys(redis, report: BackfillReport) -> List[str]:
         key_type = await redis.type(key)
         if isinstance(key_type, bytes):
             key_type = key_type.decode("utf-8")
+        if key_type == "none":
+            continue  # expired between SCAN and TYPE: nothing left to read or report
         if key_type != "string":
             report.skipped_non_string.append(key)
             continue
@@ -215,6 +217,8 @@ async def _main(dry_run: bool) -> None:
         )
     if report.unparseable:
         logger.warning("Unparseable workflow_ids (left untouched in Redis): %s", report.unparseable)
+    if report.skipped_non_string:
+        logger.info("Skipped non-string keys under the prefix (not workflow state): %s", report.skipped_non_string)
 
 
 if __name__ == "__main__":
