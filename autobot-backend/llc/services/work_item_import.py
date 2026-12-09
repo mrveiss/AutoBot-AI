@@ -25,6 +25,7 @@ from llc.services.company_os.errors import CompanyOsError
 from llc.services.work_item_approval_categories import validated_approval_categories
 from llc.services.work_item_hierarchy import HierarchyViolation
 from llc.services.work_item_own_task import STATUS_TIMES
+from security.named_company import parse_uuid
 
 # Reason codes in ``skipped_work_items``; the UI maps each to a translated message.
 REASON_NO_PROJECT = "no_project"
@@ -104,17 +105,9 @@ def _agent_of(value: Any, restore: RestoreMap) -> Tuple[Optional[str], Optional[
     return (new, None) if new else (None, REASON_ASSIGNEE_AGENT_NOT_IMPORTED)
 
 
-def canonical_user_id(value: Any) -> Optional[str]:
-    """The canonical UUID text of a user id (case and hyphens normalised), or None if it is not a UUID."""
-    try:
-        return str(uuid.UUID(str(value)))
-    except ValueError:
-        return None
-
-
 def _user_of(value: Any, restore: RestoreMap) -> Tuple[Optional[str], Optional[str]]:
-    user = canonical_user_id(value)
-    return (user, None) if user in restore["users"] else (None, REASON_ASSIGNEE_USER_NOT_MEMBER)
+    user = parse_uuid(value)
+    return (str(user), None) if user and str(user) in restore["users"] else (None, REASON_ASSIGNEE_USER_NOT_MEMBER)
 
 
 def _moment_of(value: Any, _restore: RestoreMap) -> Tuple[Optional[datetime], Optional[str]]:
@@ -413,9 +406,9 @@ async def _member_users(session: AsyncSession, company_id: uuid.UUID, items: Lis
     """The source user ids on ``items`` that are members of the target company."""
     named = set()
     for item in items:
-        user = canonical_user_id(item["assignee_user_id"]) if item.get("assignee_user_id") else None
+        user = parse_uuid(item.get("assignee_user_id"))
         if user:  # anything else is not a user id: _user_of reports it as not a member
-            named.add(uuid.UUID(user))
+            named.add(user)
     if not named:
         return set()
     rows = await session.execute(
