@@ -44,6 +44,9 @@ jobs:
           system-packages: 'false'
           slm: 'false'
 
+      - name: Create the overlay virtualenv (the shared one stays as cached, #22943)
+        run: bash scripts/ci/overlay_venv.sh
+
       - name: Install backend dependencies
         # #6947: pipefail required so pip install failures surface (was masked by `| tail -5`).
         # #7018: switched from `autobot-backend/requirements.txt` to `requirements-ci.txt`
