@@ -14344,7 +14344,7 @@
         "type": "object"
       },
       "SlmAdminUserCreate": {
-        "description": "User creation request.",
+        "description": "User creation request; the username follows the shared rule (#18715).",
         "properties": {
           "is_admin": {
             "default": false,

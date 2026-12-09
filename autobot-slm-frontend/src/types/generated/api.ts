@@ -14723,7 +14723,7 @@ export interface components {
         };
         /**
          * SlmAdminUserCreate
-         * @description User creation request.
+         * @description User creation request; the username follows the shared rule (#18715).
          */
         SlmAdminUserCreate: {
             /**
