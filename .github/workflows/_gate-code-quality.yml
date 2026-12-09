@@ -14,6 +14,10 @@ name: Code Quality (reusable body)
 on:
   workflow_call:
     inputs:
+      runner:
+        description: "JSON runner label(s) ci.yml passes: the self-hosted pool on a trusted run (#22975)"
+        type: string
+        default: '"ubuntu-latest"'
       base_sha:
         description: "Merge base of the dispatched pull request (ci.yml passes the validated pr-context value); empty outside a pull request run"
         type: string
@@ -53,7 +57,7 @@ jobs:
     # Leg 1 of 4 (#22918). Black, isort, flake8, autoflake and bandit: ~254s + bandit 61s whole tree on the measured
     # run 48132085494, a few seconds of file checks plus bandit on a pre-flight run. The required context is the
     # `audit` job below, never a leg.
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner) }}
     timeout-minutes: 180
     env:
       BASE_SHA: ${{ inputs.base_sha || github.event.merge_group.base_sha }}
@@ -249,7 +253,7 @@ jobs:
     name: Code Quality - type check
     # Leg 2 of 4 (#22918). autobot_shared is required and runs everywhere (~42s). The informational backend (242s)
     # and SLM (33s) checks run on stack, main and merge-group runs only, never on pre-flight.
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner) }}
     timeout-minutes: 180
     env:
       BASE_SHA: ${{ inputs.base_sha || github.event.merge_group.base_sha }}
@@ -372,7 +376,7 @@ jobs:
     name: Code Quality - convention audits
     # Leg 3 of 4 (#22918). Every repo-convention guard and audit: undefined names 98s, utcnow 41s, shell placeholders
     # 40s, the AUTOBOT_* env sweep 31s and the small ones on the measured run, ~4-5 min in all.
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner) }}
     timeout-minutes: 180
     env:
       BASE_SHA: ${{ inputs.base_sha || github.event.merge_group.base_sha }}
@@ -914,7 +918,7 @@ jobs:
     # Leg 4 of 4 (#22918). One API-reading script, no tools: it runs beside the others instead of ahead of them.
     # Skipped on pre-flight (no CodeQL analysis of that head exists yet); the stack's full run checks it.
     if: ${{ inputs.codeql_ceiling }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner) }}
     # Above check_codeql_alert_ceiling.sh's CODEQL_WAIT_S (2400 s): the job must outlive the analysis wait it runs.
     timeout-minutes: 50
     steps:
@@ -952,7 +956,7 @@ jobs:
     name: Code Quality Audit
     needs: [format-lint, type-check, audits, codeql-ceiling]
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner) }}
     timeout-minutes: 5
     outputs:
       ok: ${{ steps.done.outputs.ok }}
