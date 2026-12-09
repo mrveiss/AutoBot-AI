@@ -33,7 +33,7 @@ from typing import Awaitable, Callable, NoReturn
 
 from fastapi import Depends, Header, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.auth.interactive_principal import is_purpose_bound
@@ -206,7 +206,10 @@ class AuthService:
 
     async def create_user(self, db: AsyncSession, user_data: SlmAdminUserCreate) -> SlmAdminUserResponse:
         """Create a new user."""
-        result = await db.execute(select(User).where(User.username == user_data.username))
+        # Case-insensitive, like the shared service: a legacy mixed-case row must still block (#18715).
+        # limit(1): two legacy variants (``mixed`` and ``Mixed``) must still yield 400, not MultipleResultsFound.
+        stmt = select(User).where(func.lower(User.username) == user_data.username).limit(1)
+        result = await db.execute(stmt)
         if result.scalar_one_or_none():
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
