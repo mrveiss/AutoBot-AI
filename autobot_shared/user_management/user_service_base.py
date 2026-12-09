@@ -34,6 +34,7 @@ from autobot_shared.auth.jwt_core import hash_password, verify_password
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.user_management.audit_rows import audit_row
 from autobot_shared.user_management.base_service import BaseService, TenantContext
+from autobot_shared.user_management.email_normalization import normalize_email
 from autobot_shared.user_management.models.role import UserRole
 from autobot_shared.user_management.models.user import UserCore
 from autobot_shared.user_management.user_service_errors import DuplicateUserError
@@ -141,7 +142,8 @@ class UserServiceBase(BaseService):
         with none exact the row is None and the count is above one. Never an arbitrary pick.
         """
         column = getattr(self.user_model, field)
-        query = self._user_with_roles().where(func.lower(column) == value.lower())
+        folded = normalize_email(value) if field == "email" else value.lower()
+        query = self._user_with_roles().where(func.lower(column) == folded)
         matches = list((await self.session.execute(query)).scalars().all())
         if len(matches) <= 1:
             return (matches[0] if matches else None), len(matches)
@@ -199,7 +201,7 @@ class UserServiceBase(BaseService):
         result = await self.session.execute(
             select(user).where(
                 or_(
-                    func.lower(user.email) == email.lower(),
+                    func.lower(user.email) == normalize_email(email),
                     func.lower(user.username) == username.lower(),
                 )
             )
