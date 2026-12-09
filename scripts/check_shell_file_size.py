@@ -12,21 +12,10 @@ scan and the pre-commit hook read, went 787 -> 842 lines in a single PR with
 nothing to say about it. The gate that can say no shapes the change; the one
 that does not exist does not.
 
-The ratchet has the same three-way semantics as the Python one, and turns one
-way only:
-
-* above its ceiling      -> fail; a grandfathered file may not grow
-* below its ceiling      -> pass (#19673); the merge-base gate in the ratchet test bounds it
-* at or below MAX_LINES  -> pass (#22748); the post-merge bot drops the entry (``repin-size-ceilings.yml``)
-
-"Below its ceiling -> pass" (#19673): a ceiling above the measured size is harmless, because the
-ratchet test also bounds the file by its length at the merge base, so the lines just cut cannot
-be spent again.
-
-A file that cannot be read is a violation, not a skip. `count_lines` returns
-None for missing, unreadable, not-a-file and not-UTF-8 alike, and None means
-"never measured" — which is a different claim from "within the limit", and only
-the second one is what exit 0 is entitled to report.
+The ratchet semantics (above its ceiling fails, below its ceiling passes, at or below
+MAX_LINES means delete the entry, an unreadable file is a violation and never a skip) are
+implemented once in ``tools/lint/_file_size_guard.py`` and documented there; this hook only
+supplies the shell configuration.
 
 DELIBERATE DIVERGENCE FROM THE PYTHON GATE — the exclusions.
 `check_python_file_size.py` excludes `autobot-infrastructure/`. Inheriting that
@@ -56,16 +45,7 @@ logger = logging.getLogger(__name__)
 # git-env scrub is importable when this runs as a bare hook.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from autobot_shared.paths import project_root as repo_root  # noqa: E402, F401  # read via GUARD (live namespace)
-from tools.lint._file_size_guard import (  # noqa: E402, F401  # names read via GUARD (live namespace)
-    FileSizeGuard,
-    count_lines,
-    git_tracked,
-    load_known_large,
-    normalise,
-    unmeasured,
-)
-from tools.lint._scan_helpers import configure_logging  # noqa: E402
+from tools.lint._file_size_guard import FileSizeGuard, git_tracked  # noqa: E402
 
 MAX_LINES = 600
 
@@ -94,7 +74,7 @@ MIN_TRACKED_SH_FILES = 180
 #: The file ``--repin-ceilings`` rewrites (#19673): the table is inline, so it is this script.
 KNOWN_LARGE_FILE = pathlib.Path(__file__).resolve()
 KNOWN_LARGE: dict[str, int] = {
-    "autobot-infrastructure/autobot-slm-backend/scripts/bootstrap-slm.sh": 651,
+    "autobot-infrastructure/autobot-slm-backend/scripts/bootstrap-slm.sh": 650,
     "autobot-infrastructure/shared/scripts/bulletproof-frontend/zero-downtime-update.sh": 614,
     "autobot-infrastructure/shared/scripts/cleanup-disk-space.sh": 838,
     "autobot-infrastructure/shared/scripts/deployment/validate_access_control.sh": 659,
@@ -107,7 +87,7 @@ KNOWN_LARGE: dict[str, int] = {
     # source a helper and cannot be split; the exemption's own reason still holds.
     "install.sh": 1168,  # #18653: the uninstaller moved to scripts/uninstall.sh; single-file installer cannot be split
     "scripts/lib/hardcoded-value-rules.sh": 842,
-    "scripts/pr-preflight.sh": 815,
+    "scripts/pr-preflight.sh": 811,
 }
 
 
@@ -123,21 +103,13 @@ GUARD = FileSizeGuard(
     tracked_name="tracked_shell_files",
     summary="shell-file-size ceilings: %d file(s) scanned, %d grandfathered, all live and at size.",
 )
-_grandfathered_verdict = GUARD.grandfathered_verdict
-verdict = GUARD.verdict
-_vanished_entry_problem = GUARD.vanished_entry_problem
-_report_unmeasured = GUARD.report_unmeasured
-_scan_tracked_files = GUARD.scan_tracked_files
-audit_ceilings = GUARD.audit_ceilings
-_reach_breach_problem = GUARD.reach_breach_problem
-run_audit = GUARD.run_audit
+GUARD.export()
 check_paths = GUARD.check_paths
 
 
 def main(argv: list[str] | None = None) -> int:
     """Entry point for the hook path, ``--audit-ceilings`` and ``--repin-ceilings``."""
-    configure_logging(logger)
-    return GUARD.cli(argv, "Reject oversized shell files (#17353).", "walk every tracked .sh file")
+    return GUARD.run(argv, "Reject oversized shell files (#17353).", "walk every tracked .sh file")
 
 
 if __name__ == "__main__":
