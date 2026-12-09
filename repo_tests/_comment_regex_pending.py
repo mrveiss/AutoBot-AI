@@ -7,6 +7,8 @@
 Measured with the guard's own detector over the tree it sweeps: **40 files**, **38** since #22261 moved the
 two `<!--` entries (`pipeline-scripts/issue_structure.py`, `pipeline-scripts/landing_notes.py`) onto the shared
 `autobot_shared.html_comments` pattern (plus `tools/lint/_comment_syntax.py`, the canonical exemption).
+**35** since #22998 folded the four frontend ratchets' private whole-line comment pattern into
+`_frontend_source_scan.py` (one entry replaces four).
 **This list only ever shrinks.**
 
 Not every entry is a source scanner. Some are format parsers where a trailing `#` is part of the
@@ -23,6 +25,7 @@ or `/*` opener; they leave with that opener, onto those helpers.
 PENDING_REGEX_STRIPPERS = frozenset(
     {
         "repo_tests/_filter_entries.py",
+        "repo_tests/_frontend_source_scan.py",
         "repo_tests/_hardcoded_colour_detect.py",
         "repo_tests/_unconnected_clients.py",
         "repo_tests/_unconnected_mounts.py",
@@ -35,16 +38,12 @@ PENDING_REGEX_STRIPPERS = frozenset(
         "repo_tests/env_file_family_18555_test.py",
         "repo_tests/frontend_api_contract_ratchet_test.py",
         "repo_tests/frontend_api_timeout_ssot_17856_test.py",
-        "repo_tests/frontend_hand_built_relative_time_19606_test.py",
-        "repo_tests/frontend_local_date_formatter_ratchet_19905_test.py",
-        "repo_tests/frontend_local_formatter_ratchet_19680_test.py",
         "repo_tests/frontend_reduced_motion_guard_test.py",
         "repo_tests/frontend_single_api_client_12363_test.py",
         "repo_tests/hook_interpreter_resolver_21163_test.py",
         "repo_tests/icon_rule_sets_font_size_only_19875_test.py",
         "repo_tests/internal_paths_denied_at_edge_20046_test.py",
         "repo_tests/kit_export_shadow_ratchet_14908_test.py",
-        "repo_tests/kit_loading_ratchet_19906_test.py",
         "repo_tests/model_tier_single_definition_15502_test.py",
         "repo_tests/monitoring_versions_one_home_19329_test.py",
         "repo_tests/primary_fill_label_reads_text_on_primary_20425_test.py",

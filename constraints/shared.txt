@@ -91,6 +91,9 @@ fakeredis>=2.41.0  # >=2.41.0: handles redis 8.2 deprecated_args wrapper (#22120
 faiss-cpu>=1.15.1
 greenlet>=3.5.6
 httpx>=0.28.1
+# httpx2: the HTTP client authlib.integrations.httpx_client and starlette.testclient now prefer; without it both
+# warn and fall back to the deprecated httpx path (#22933).
+httpx2>=2.14.0,<3.0.0
 jinja2>=3.1.6,<4.0.0
 jsonschema>=4.26.0
 langchain>=1.4.9,<2.0.0

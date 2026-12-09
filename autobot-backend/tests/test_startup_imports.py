@@ -65,40 +65,13 @@ def _schema_modules() -> list[str]:
     return [f"api.{p.stem}" for p in sorted(api_dir.glob("schemas_*.py"))]
 
 
-# Known-broken modules at the time this test was added. Each one is silently
-# skipped at boot via feature-router graceful-fallback (#281), so the
-# affected /api/* endpoints are absent in production. xfail-marking them
-# keeps CI green while ensuring the test still catches NEW regressions of the
-# same shape. Remove an entry when its tracking issue is closed.
-KNOWN_BROKEN_AT_TEST_INTRODUCTION: dict[str, str] = {}
-
-
 @pytest.mark.parametrize("module_name", ALWAYS_IMPORT_AT_BOOT)
 def test_startup_modules_import(module_name: str) -> None:
     """Each module that boot loads must import without error."""
     importlib.import_module(module_name)
 
 
-def _api_module_params() -> list:
-    """Build pytest params with xfail marks for known-broken modules."""
-    params = []
-    for name in _api_modules():
-        if name in KNOWN_BROKEN_AT_TEST_INTRODUCTION:
-            params.append(
-                pytest.param(
-                    name,
-                    marks=pytest.mark.xfail(
-                        reason=f"tracked in {KNOWN_BROKEN_AT_TEST_INTRODUCTION[name]}",
-                        strict=True,
-                    ),
-                )
-            )
-        else:
-            params.append(pytest.param(name))
-    return params
-
-
-@pytest.mark.parametrize("module_name", _api_module_params())
+@pytest.mark.parametrize("module_name", _api_modules())
 def test_api_module_imports(module_name: str) -> None:
     """Every autobot-backend/api/*.py must import without error.
 
@@ -132,31 +105,7 @@ def _agents_modules() -> list[str]:
     return modules
 
 
-# Known-broken agent modules at the time this test was added. Remove an entry
-# when its tracking issue is closed.
-KNOWN_BROKEN_AGENTS: dict[str, str] = {}
-
-
-def _agents_module_params() -> list:
-    """Build pytest params with xfail marks for known-broken agent modules."""
-    params = []
-    for name in _agents_modules():
-        if name in KNOWN_BROKEN_AGENTS:
-            params.append(
-                pytest.param(
-                    name,
-                    marks=pytest.mark.xfail(
-                        reason=f"tracked in {KNOWN_BROKEN_AGENTS[name]}",
-                        strict=True,
-                    ),
-                )
-            )
-        else:
-            params.append(pytest.param(name))
-    return params
-
-
-@pytest.mark.parametrize("module_name", _agents_module_params())
+@pytest.mark.parametrize("module_name", _agents_modules())
 def test_agents_module_imports(module_name: str) -> None:
     """Every autobot-backend/agents/*.py must import without error.
 

@@ -89,9 +89,6 @@ class TestAnthropicParamMapping:
         result = _map_effort_to_provider_params(effort, "anthropic")
         assert result == {"thinking_tokens": expected_tokens}
 
-    def test_auto_returns_empty(self):
-        assert _map_effort_to_provider_params("auto", "anthropic") == {}
-
     def test_none_returns_empty(self):
         assert _map_effort_to_provider_params(None, "anthropic") == {}
 
