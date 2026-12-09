@@ -26,14 +26,14 @@ import textwrap
 from pathlib import Path
 
 import pytest
-
 from repo_tests.uncollected_class_model import (
+    _REPO_ROOT,
     _parse_module,
     _parsed,
-    _REPO_ROOT,
     _unresolvable_bases,
     uncollected_test_methods,
 )
+
 
 def _driver_package(tmp_path: Path) -> Path:
     """A real package holding one class with a constructor and one without.
@@ -66,16 +66,12 @@ def test_a_base_in_a_neighbouring_module_carries_its_init_across(tmp_path: Path)
     assert _swept(
         package,
         "blocked_test.py",
-        "from .driver import Driver\n\n\nclass TestThing(Driver):\n"
-        "    def test_one(self):\n        assert True\n",
-    ) == [("TestThing", "test_one", 5)], (
-        "an __init__ imported from a neighbouring module still blocks collection"
-    )
+        "from .driver import Driver\n\n\nclass TestThing(Driver):\n" "    def test_one(self):\n        assert True\n",
+    ) == [("TestThing", "test_one", 5)], "an __init__ imported from a neighbouring module still blocks collection"
     assert not _swept(
         package,
         "fine_test.py",
-        "from .clean import Clean\n\n\nclass TestThing(Clean):\n"
-        "    def test_one(self):\n        assert True\n",
+        "from .clean import Clean\n\n\nclass TestThing(Clean):\n" "    def test_one(self):\n        assert True\n",
     ), (
         "a resolved base with no constructor must not be reported — over-reporting "
         "gets a guard switched off as surely as under-reporting hides work"
@@ -99,9 +95,7 @@ def test_an_aliased_cross_module_base_resolves_to_its_real_definition(tmp_path: 
         "aliased_blocked_test.py",
         "from .driver import Driver as Engine\n\n\nclass TestThing(Engine):\n"
         "    def test_one(self):\n        assert True\n",
-    ) == [("TestThing", "test_one", 5)], (
-        "the alias hides Driver's constructor, it does not remove it"
-    )
+    ) == [("TestThing", "test_one", 5)], "the alias hides Driver's constructor, it does not remove it"
     assert not _swept(
         package,
         "aliased_fine_test.py",
@@ -137,8 +131,7 @@ def test_the_detector_follows_an_inherited_init_up_the_mro() -> None:
     ) == [("TestThing", "test_one", 11)], "the walk must follow a chain of bases, not just the first link"
 
     assert not uncollected_test_methods(
-        "class Driver:\n    pass\n\n\n"
-        "class TestThing(Driver):\n    def test_one(self):\n        pass\n"
+        "class Driver:\n    pass\n\n\n" "class TestThing(Driver):\n    def test_one(self):\n        pass\n"
     ), "a plain base with no constructor blocks nothing"
 
     assert not uncollected_test_methods(
@@ -146,30 +139,26 @@ def test_the_detector_follows_an_inherited_init_up_the_mro() -> None:
     ), "object is what pytest compares against, so spelling it out blocks nothing"
 
     # An import this model cannot follow is never read as clean -- see _init_state.
-    assert uncollected_test_methods(
-        "class TestThing(SomethingImported):\n    def test_one(self):\n        pass\n"
-    ) == [("TestThing", "test_one", 2)], "an unresolvable base must not be assumed __init__-free"
+    assert uncollected_test_methods("class TestThing(SomethingImported):\n    def test_one(self):\n        pass\n") == [
+        ("TestThing", "test_one", 2)
+    ], "an unresolvable base must not be assumed __init__-free"
 
 
 def test_the_detector_finds_a_planted_method_and_spares_the_legitimate_ones() -> None:
     """Self-test. Every branch is exercised, not merely written down."""
-    assert uncollected_test_methods("class Helper:\n    def test_a(self):\n        pass\n") == [
-        ("Helper", "test_a", 2)
-    ]
+    assert uncollected_test_methods("class Helper:\n    def test_a(self):\n        pass\n") == [("Helper", "test_a", 2)]
 
     # Collected, each for a different reason.
     assert not uncollected_test_methods("class TestX:\n    def test_a(self):\n        pass\n")
     assert not uncollected_test_methods(
-        "import unittest\n\n\nclass Anything(unittest.TestCase):\n"
-        "    def test_a(self):\n        pass\n"
+        "import unittest\n\n\nclass Anything(unittest.TestCase):\n" "    def test_a(self):\n        pass\n"
     ), "unittest.TestCase is collected whatever python_classes says"
     assert not uncollected_test_methods(
         "import unittest\n\n\nclass Base(unittest.TestCase):\n    pass\n\n\n"
         "class Deeper(Base):\n    def test_a(self):\n        pass\n"
     ), "a TestCase subclass reached through another class in the module"
     assert not uncollected_test_methods(
-        "class Mixin:\n    def test_a(self):\n        pass\n\n\n"
-        "class TestReal(Mixin):\n    pass\n"
+        "class Mixin:\n    def test_a(self):\n        pass\n\n\n" "class TestReal(Mixin):\n    pass\n"
     ), "a base contributes its methods through any collected subclass"
     assert not uncollected_test_methods(
         "class _Stub(AbstractConnector):\n    async def test_connection(self):\n        pass\n"
@@ -177,8 +166,7 @@ def test_the_detector_finds_a_planted_method_and_spares_the_legitimate_ones() ->
 
     # The direction #14927 missed entirely.
     assert uncollected_test_methods(
-        "class TestX:\n    def __init__(self):\n        pass\n\n"
-        "    def test_a(self):\n        pass\n"
+        "class TestX:\n    def __init__(self):\n        pass\n\n" "    def test_a(self):\n        pass\n"
     ) == [("TestX", "test_a", 5)], "a Test* class with __init__ is NOT collected by pytest"
 
     # A module-level function is pytest's business, not this guard's.
@@ -187,7 +175,7 @@ def test_the_detector_finds_a_planted_method_and_spares_the_legitimate_ones() ->
     assert uncollected_test_methods("class _Loose:\n    def test_a(self):\n        pass\n")
 
 
-_EVERY_SHAPE = '''
+_EVERY_SHAPE = """
 import unittest
 
 
@@ -240,7 +228,7 @@ class MiddleLink(PlainBaseWithInit):
 class TestInheritsInitTwoLinksUp(MiddleLink):
     def test_blocked_two_links_up(self):
         assert True
-'''
+"""
 
 
 def test_the_model_agrees_with_pytest_on_every_shape(tmp_path: Path) -> None:
@@ -257,16 +245,23 @@ def test_the_model_agrees_with_pytest_on_every_shape(tmp_path: Path) -> None:
     module.write_text(textwrap.dedent(_EVERY_SHAPE), encoding="utf-8")
     config = tmp_path / "pytest.ini"
     config.write_text(
-        "[pytest]\npython_files = test_*.py *_test.py\n"
-        "python_classes = Test*\npython_functions = test_*\n",
+        "[pytest]\npython_files = test_*.py *_test.py\n" "python_classes = Test*\npython_functions = test_*\n",
         encoding="utf-8",
     )
 
     result = subprocess.run(  # nosec B603
         [
-            sys.executable, "-m", "pytest", str(module),
-            "--collect-only", "-q", "--no-header",
-            "-c", str(config), "-p", "no:cacheprovider",
+            sys.executable,
+            "-m",
+            "pytest",
+            str(module),
+            "--collect-only",
+            "-q",
+            "--no-header",
+            "-c",
+            str(config),
+            "-p",
+            "no:cacheprovider",
         ],
         capture_output=True,
         text=True,
@@ -291,8 +286,7 @@ def test_the_model_agrees_with_pytest_on_every_shape(tmp_path: Path) -> None:
         for node in _parse_module(module).body
         if isinstance(node, ast.ClassDef)
         for child in node.body
-        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and child.name.startswith("test_")
+        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) and child.name.startswith("test_")
     }
     predicted_uncollected = {method for _, method, _ in uncollected_test_methods(source)}
     predicted_collected = every_method - predicted_uncollected

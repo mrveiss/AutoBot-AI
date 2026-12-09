@@ -1,0 +1,95 @@
+# The SLM's database copy runs against real Postgres 16 clusters (#22266). The python-suite shards and
+# the pre-board guard lane both skip repo_tests/slm_postgres_copy_20639_test.py (no Postgres 16
+# binaries), so this job is the only place the copy of existing SLM data is exercised.
+---
+name: slm-postgres-copy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docker/postgres/**'
+      - 'docker-compose.yml'
+      - 'repo_tests/slm_postgres_copy_20639_test.py'
+      - '.github/workflows/slm-postgres-copy.yml'
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request this run is for (set by ci.yml's fan-out; empty on a manual run)
+        required: false
+        default: ''
+        type: string
+      head_sha:
+        description: Head commit the coordinator read; the run cancels itself when the branch tip differs
+        required: false
+        default: ''
+        type: string
+      base_sha:
+        description: Merge base of the head with the pull request's base branch
+        required: false
+        default: ''
+        type: string
+run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || github.workflow }}"
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || (github.event_name == 'push' && github.ref || github.run_id) }}
+  # #22981: a newer push to main supersedes the still-queued/running run for an older main commit.
+  cancel-in-progress: ${{ inputs.pr_number != '' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+
+permissions:
+  contents: read
+
+jobs:
+  # #20825: a dispatched run validates its pins and ends CANCELLED when its head is stale. Parallel to the work on
+  # purpose: this workflow is advisory, and ci.yml's fan-out only passes values its own `changes` job validated.
+  pr-context:
+    name: pr-context
+    if: ${{ inputs.pr_number != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: ".github/actions\nscripts/lib"   # + scripts/lib: pr-context sources retry_gh (#22828)
+          persist-credentials: false
+      - uses: ./.github/actions/pr-context
+        with:
+          pr-number: ${{ inputs.pr_number }}
+          head-sha: ${{ inputs.head_sha }}
+          base-sha: ${{ inputs.base_sha }}
+
+  slm-postgres-copy:
+    # Pinned: the test needs the PostgreSQL 16 binaries, and ubuntu-latest moved to a release whose archive has no postgresql-16 (#22266).
+    runs-on: ubuntu-24.04
+    # Held, draft and un-admitted pull requests never reach this job: ci.yml's fan-out dispatches only what its changes job marked ready (#20825).
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-python-suite
+      - name: "Install the Postgres 16 binaries"
+        run: |
+          sudo apt-get -o DPkg::Lock::Timeout=60 update
+          sudo apt-get -o DPkg::Lock::Timeout=60 install -y postgresql-16
+          test -x /usr/lib/postgresql/16/bin/initdb
+      # The runner user is not root, which the test's fixture also requires.
+      - name: "Copy tests run against real clusters, none skipped (#22266)"
+        run: |
+          test "$(id -u)" != 0
+          expected="$(python -m pytest repo_tests/slm_postgres_copy_20639_test.py --collect-only -qq -p no:cacheprovider \
+            | grep -c '::')"
+          python -m pytest repo_tests/slm_postgres_copy_20639_test.py -rs -p no:cacheprovider \
+            --junitxml="${RUNNER_TEMP}/slm-postgres-copy.xml"
+          python - "${RUNNER_TEMP}/slm-postgres-copy.xml" "${expected}" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          suite = ET.parse(sys.argv[1]).getroot()
+          suite = suite if suite.tag == "testsuite" else suite[0]
+          tests, skipped = int(suite.get("tests")), int(suite.get("skipped"))
+          print(f"tests={tests} skipped={skipped}")
+          expected = int(sys.argv[2])
+          if expected == 0 or tests != expected or skipped:
+              raise SystemExit(f"expected all {expected} collected tests to execute with none skipped")
+          PY

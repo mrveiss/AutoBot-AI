@@ -20,7 +20,7 @@ import logging
 import threading
 import warnings
 from enum import Enum
-from typing import Any, Callable, Dict, List
+from typing import Any, Awaitable, Callable, Dict, List
 
 from autobot_shared.plugin_attribution import resolve_owner, scope_for
 
@@ -214,6 +214,26 @@ def is_plugin_active(plugin_name: str | None) -> bool:
     return plugin is None or plugin.status == PluginStatus.ENABLED
 
 
+ActivityRefresher = Callable[[], Awaitable[None]]
+_activity_refresher: ActivityRefresher | None = None
+
+
+def set_activity_refresher(refresher: ActivityRefresher | None) -> None:
+    """Let the host reconcile plugin status with its durable record before each dispatch (#21944)."""
+    global _activity_refresher
+    _activity_refresher = refresher
+
+
+async def refresh_plugin_activity() -> None:
+    """Run the host's refresher, if any; a failing refresher keeps current statuses (fail static)."""
+    if _activity_refresher is None:
+        return
+    try:
+        await _activity_refresher()
+    except Exception as exc:  # noqa: BLE001 -- keeps current statuses (fail static); dispatch never fails on a read
+        logger.warning("Plugin activity refresh failed, keeping current statuses: %s", exc)
+
+
 class HookRegistry:
     """
     Singleton registry for managing hooks and callbacks.
@@ -326,7 +346,7 @@ class HookRegistry:
         """
         if hook_name not in self._hooks:
             return []
-
+        await refresh_plugin_activity()
         results = []
         for callback_info in self._hooks[hook_name]:
             callback = callback_info["callback"]

@@ -198,7 +198,7 @@
     "planning": "planning",
     "debug": "debug",
     "filePanel": {
-      "title": "Chat Files",
+      "title": "Chat files",
       "newFile": "New file",
       "gridView": "Grid view",
       "listView": "List view",
@@ -207,13 +207,13 @@
       "sort": "Sort",
       "nSelected": "{count} selected",
       "deselect": "Deselect",
-      "selectAll": "Select All",
+      "selectAll": "Select all",
       "dropFiles": "Drop files here",
       "clickOrDrag": "Click to browse or drag files here",
       "uploading": "Uploading...",
       "noFiles": "No files yet",
       "loadingFiles": "Loading files...",
-      "aiGenerated": "AI Generated",
+      "aiGenerated": "AI generated",
       "preview": "Preview",
       "previewEmpty": "This file is empty",
       "closePreview": "Close preview",
@@ -231,7 +231,17 @@
       "sortName": "Name",
       "sortDate": "Date",
       "sortSize": "Size",
-      "sortType": "Type"
+      "sortType": "Type",
+      "fileCount": "{count} file | {count} files",
+      "noMatches": "No files match your search",
+      "sortGroupLabel": "Sort files by",
+      "searchLabel": "Search files",
+      "selectFile": "Select {name}",
+      "previewFile": "Preview {name}",
+      "downloadFile": "Download {name}",
+      "deleteFile": "Delete {name}",
+      "moreActions": "More actions for {name}",
+      "editFileTitle": "Edit {name}"
     },
     "sidebar": {
       "expandSidebar": "Expand sidebar",
@@ -802,7 +812,10 @@
       "go": "Navigate"
     },
     "voice": {
-      "title": "Voice Chat",
+      "title": "Voice chat",
+      "inputLevel": "Input level",
+      "silenceValue": "{seconds} s",
+      "connectionLabel": "Connection: {status}",
       "conversationMode": "Conversation mode",
       "walkieTalkie": "Walkie-talkie",
       "handsFree": "Hands-free",
@@ -3016,7 +3029,6 @@
       "addToKnowledgeBase": "Add to knowledge base",
       "browse": "Browse",
       "categoryForAll": "Category for all",
-      "characters": "Characters",
       "clearAll": "Clear all",
       "clearAllTitle": "Clear all title",
       "contentLabel": "Content",
@@ -3052,6 +3064,25 @@
       "visibility": "Visibility",
       "visibilityHint": "Only visible to you",
       "errorAddText": "Failed to add text to knowledge base",
+      "filesSelected": "{count} file selected | {count} files selected",
+      "uploadNFiles": "Upload {count} file | Upload {count} files",
+      "progressUploaded": "Uploaded {done} of {total} files...",
+      "uploadingFiles": "Uploading files",
+      "uploadComplete": "Upload complete!",
+      "uploadSummaryAll": "Successfully uploaded {count} file! | Successfully uploaded {count} files!",
+      "uploadSummaryPartial": "Uploaded {uploaded}, {failed} failed",
+      "importingFromUrl": "Importing from URL",
+      "fetchingContent": "Fetching content...",
+      "importComplete": "Import complete!",
+      "errorOrgRequired": "Organization ID is required when visibility is set to Organization",
+      "errorTeamRequired": "At least one Team ID is required when visibility is set to Group",
+      "errorSharedRequired": "At least one user must be specified when visibility is set to Shared",
+      "urlPlaceholder": "https://example.com/article",
+      "autoDetectedCategory": "Auto-detected category: {category}",
+      "previewChars": "{shown} / {total} chars",
+      "charCount": "{count} characters",
+      "overallProgress": "Overall upload progress",
+      "filesAria": "Selected files",
       "errorFileTooLarge": "File \"{name}\" exceeds the maximum size limit ({max} MB)",
       "chunked": {
         "noSpace": "There isn't enough storage for this upload right now. Ask an admin to review unfinished uploads.",
@@ -3322,6 +3353,36 @@
       "retry": "Retry",
       "tabPath": "Connection Path"
     },
+    "embeddingSwitch": {
+      "title": "Embedding Model Switch",
+      "description": "Rebuild the knowledge base with another embedding model. Search keeps using the current model until the rebuild completes without failures.",
+      "refresh": "Refresh",
+      "currentModel": "Current model: {model}",
+      "targetModel": "Target model: {model}",
+      "progressLabel": "Embedding model switch progress",
+      "progress": "{done} of {total} embedded, {failed} failed",
+      "modelLabel": "Embedding model",
+      "modelPlaceholder": "Choose a model",
+      "start": "Switch model",
+      "cancel": "Cancel switch",
+      "confirmTitle": "Switch embedding model?",
+      "confirmMessage": "This re-embeds the whole knowledge base with {model}. It is heavy and replaces the vector store when it completes.",
+      "pollFailed": "The switch status could not be refreshed. Retrying automatically.",
+      "lockUnknown": "The switch claim could not be read, so an active state may be a build that has stopped.",
+      "orphanedHint": "A switch claim is held with no matching record. It clears when the claim lapses; the lifetime is set by {setting}.",
+      "states": {
+        "idle": "Idle",
+        "building": "Running",
+        "settling": "Finishing",
+        "completed": "Completed",
+        "completed_with_warnings": "Completed with warnings",
+        "failed": "Failed",
+        "cancelled": "Cancelled",
+        "stale": "Stale",
+        "orphaned": "Orphaned",
+        "unknown": "Unknown"
+      }
+    },
     "failedVectorizations": {
       "title": "Failed Vectorizations",
       "refresh": "Refresh",
@@ -3466,19 +3527,12 @@
       "searchPlaceholder": "Search entries...",
       "searchAriaLabel": "Search knowledge base entries",
       "entries": "entries",
-      "categoryLabel": "Category:",
       "allCategories": "All Categories",
-      "typeLabel": "Type:",
       "allTypes": "All Types",
       "documents": "Documents",
       "webPages": "Web Pages",
       "apiDocs": "API Docs",
       "uploads": "Uploads",
-      "sortBy": "Sort by:",
-      "lastUpdated": "Last Updated",
-      "dateCreated": "Date Created",
-      "titleSort": "Title",
-      "categorySort": "Category",
       "clearFilters": "Clear Filters",
       "loadingEntries": "Loading entries...",
       "noEntriesFound": "No entries found",
@@ -3527,8 +3581,19 @@
       "rejected": "Rejected",
       "filterByCategoryAria": "Filter by category",
       "filterByTypeAria": "Filter by entry type",
-      "sortByAria": "Sort entries by",
-      "unknown": "Unknown"
+      "unknown": "Unknown",
+      "tabsLabel": "Manage knowledge",
+      "tableCaption": "Knowledge entries",
+      "thSelect": "Select",
+      "selectEntry": "Select {title}",
+      "previousPage": "Previous page",
+      "nextPage": "Next page",
+      "paginationLabel": "Entries pages",
+      "contentNotLoaded": "The full content of this entry was not loaded, so it cannot be saved. Reload the list and try again.",
+      "exportBtn": "Export",
+      "loadFailed": "Failed to load documents: {error}",
+      "listStale": "The list below could not be refreshed and may be out of date.",
+      "listTruncated": "Only the first part of the knowledge base is listed; more entries exist on the server."
     },
     "graphView": {
       "title": "Knowledge Graph",
@@ -4257,11 +4322,9 @@
     "vectorization": {
       "actionVectorize": "Vectorize",
       "actionRetry": "Retry",
-      "actionInProgress": "Processing...",
       "actionAlreadyDone": "Vectorized",
       "tooltipVectorize": "Vectorize this document",
       "tooltipRetry": "Retry vectorization",
-      "tooltipInProgress": "Vectorization in progress",
       "tooltipAlreadyDone": "Already vectorized",
       "cancelButton": "Cancel button",
       "completed": "Completed",
@@ -4284,16 +4347,7 @@
       "documentProgress": "Vectorization progress for {name}"
     },
     "batchSelection": {
-      "selected": "{count} selected",
-      "eligible": "{count} eligible",
-      "vectorizeSelected": "Vectorize {count}",
-      "vectorizing": "Vectorizing...",
-      "noneEligible": "None eligible",
-      "vectorizeSelectedTooltip": "Vectorize {count} selected documents",
-      "vectorizingTooltip": "Vectorization in progress",
-      "noneEligibleTooltip": "All selected documents are already vectorized or pending",
-      "clearSelection": "Clear",
-      "clearSelectionTitle": "Clear selection"
+      "eligible": "{count} eligible"
     },
     "mainCategories": {
       "facts": "facts",
@@ -5235,6 +5289,13 @@
       "manual_pause_ui": "Manual pause from UI",
       "manual_wakeup_ui": "Manual wakeup from UI"
     },
+    "heartbeatErrors": {
+      "forbidden": "You do not have permission to do that for this agent.",
+      "notFound": "This agent was not found.",
+      "conflict": "The agent is not in a state that allows this action.",
+      "invalid": "Some values are not valid. Check the interval and duration and try again.",
+      "generic": "The action failed. Please try again."
+    },
     "status": "Agent Status",
     "config": "Agent Configuration",
     "orchestrator": "Orchestrator",
@@ -5313,6 +5374,10 @@
         "parallelHint": "Allow multiple agents to execute tasks in parallel",
         "priorityLabel": "Priority Queue",
         "priorityHint": "Use priority-based task scheduling for agents"
+      },
+      "conflict": {
+        "message": "These settings were changed by someone else since you opened them. Reload to see the current values; your unsaved edits will be discarded.",
+        "reload": "Reload settings"
       }
     }
   },
@@ -6813,7 +6878,8 @@
       "allCategories": "All Categories",
       "refresh": "Refresh",
       "variables": "Variables",
-      "noTemplates": "No templates available"
+      "noTemplates": "No templates available",
+      "adminRequired": "Developer tools require an administrator account"
     },
     "plugins": {
       "title": "Plugin Manager",
@@ -8020,6 +8086,27 @@
   },
   "fileBrowser": {
     "zeroSize": "0 B",
+    "fileType": {
+      "txt": "Text",
+      "md": "Markdown",
+      "js": "JavaScript",
+      "ts": "TypeScript",
+      "html": "HTML",
+      "css": "CSS",
+      "vue": "Vue Component",
+      "json": "JSON",
+      "jpg": "JPEG Image",
+      "jpeg": "JPEG Image",
+      "png": "PNG Image",
+      "gif": "GIF Image",
+      "svg": "SVG Image",
+      "pdf": "PDF Document",
+      "zip": "ZIP Archive",
+      "tar": "TAR Archive",
+      "gz": "GZ Archive",
+      "unknown": "Unknown",
+      "extension": "{ext} File"
+    },
     "browser": {
       "contentsOf": "{path} Contents",
       "refresh": "Refresh",
@@ -8030,6 +8117,7 @@
       "renamePrompt": "Enter new name:",
       "createFolderPrompt": "Enter folder name:",
       "errorLoadingContents": "Error loading contents",
+      "errorLoadingPreview": "Error loading preview",
       "errorCreatingFolder": "Error creating folder",
       "errorDeletingFile": "Error deleting file",
       "errorRenamingFile": "Error renaming file",
@@ -8048,6 +8136,7 @@
       "goHome": "Go to home directory"
     },
     "fileList": {
+      "tableLabel": "Files in this folder",
       "name": "Name",
       "type": "Type",
       "size": "Size",
@@ -8068,6 +8157,7 @@
       "deleteItem": "Delete"
     },
     "pathNavigation": {
+      "pathLabel": "Folder path",
       "home": "Home",
       "pathPlaceholder": "Enter path..."
     },
@@ -8312,7 +8402,7 @@
       "failed": "Failed",
       "error": "Error",
       "attempted": "Attempted",
-      "userPlaceholder": "Filter by user...",
+      "userPlaceholder": "Filter by username or user ID...",
       "sessionPlaceholder": "Filter by session...",
       "vmPlaceholder": "Filter by VM...",
       "applyFilters": "Apply Filters",
@@ -9021,6 +9111,7 @@
       "monthlyTokenLimit": "Monthly Token Limit",
       "tokenLimitPlaceholder": "e.g. 1000000",
       "tokenLimitHint": "Recommended: 1M–5M for subscription plans, 100K for free tier",
+      "tokenLimitZeroHint": "This agent is blocked by a stored token limit of 0. Enter a limit of at least 1 that is also at least the tokens already spent to unblock it, because an agent stays blocked while its spend exceeds its limit; an empty field does not clear it.",
       "tokenLimitMin": "The token limit must be at least {min}. An empty field leaves the stored token limit unchanged; it does not remove it.",
       "alertThreshold": "Alert Threshold: {pct}%",
       "cancel": "Cancel",
@@ -10151,6 +10242,20 @@
     "generating": "Generating video…",
     "placeholder": "Video"
   },
+  "canvasExport": {
+    "title": "Export Canvas",
+    "format": "Format",
+    "includeCellTypes": "Include cell types",
+    "markdownCells": "Markdown cells",
+    "chartCells": "Chart cells",
+    "codeCells": "Code cells",
+    "formats": {
+      "markdown": "Markdown",
+      "pdf": "PDF",
+      "html": "HTML",
+      "json": "JSON"
+    }
+  },
   "plugins": {
     "capabilities": {
       "approvalDescription": "Approval description",
@@ -10463,6 +10568,7 @@
       "chains": "Configured chains",
       "timeline": "Live activity",
       "switched": "Switched",
+      "notFailedOver": "Not failed over: your own credential failed",
       "exhausted": "Exhausted",
       "refresh": "Refresh",
       "loading": "Loading fallback status…",
@@ -10626,6 +10732,21 @@
       "proposed": "Proposal pending approval",
       "refusedConflict": "That session is no longer ownerless or already has a pending proposal.",
       "refusedOwner": "That owner is not an active user."
+    },
+    "npuWorkerPair": {
+      "title": "Confirm NPU Worker Profile",
+      "pairedSuccessfully": "Worker {workerId} paired successfully.",
+      "workerProfile": "Worker profile",
+      "why": "Why?",
+      "recommended": "(recommended)",
+      "manualOverride": "Manual override — your choice will be saved.",
+      "saveProfile": "Save profile",
+      "profiles": {
+        "inference": "Inference",
+        "embedding": "Embedding",
+        "mixed": "Mixed (inference + embedding)",
+        "relay": "Relay (CPU-only forwarding)"
+      }
     }
   },
   "components": {
