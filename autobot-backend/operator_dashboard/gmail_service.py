@@ -109,10 +109,6 @@ class GmailService:
                 self._service = build("gmail", "v1", credentials=self._credentials)
             return self._service
 
-    def _execute_send(self, body: Dict[str, Any]) -> Dict[str, Any]:
-        """Blocking Gmail send; runs in a worker thread so credential load/refresh stays off the event loop."""
-        return self._get_service().users().messages().send(userId="me", body=body).execute()
-
     async def _gate_send(self, to: str) -> Dict[str, Any] | None:
         """Egress governance gate for one Gmail send (#14270, #21867).
 
@@ -170,6 +166,9 @@ class GmailService:
         if denied is not None:
             return denied
         try:
+            # Credential load/refresh is blocking HTTP: keep it off the event loop.
+            service = await asyncio.to_thread(self._get_service)
+
             encoded_message = self._encode_mime(to, subject, body, from_address)
 
             # Send via Gmail API
@@ -178,7 +177,7 @@ class GmailService:
                 "threadId": thread_id,  # Reply to existing thread
             }
 
-            result = await asyncio.to_thread(self._execute_send, send_request)
+            result = await asyncio.to_thread(service.users().messages().send(userId="me", body=send_request).execute)
 
             logger.info(f"Sent email reply: message_id={result['id']}, " f"thread_id={thread_id}, to={to}")
 
@@ -219,10 +218,15 @@ class GmailService:
         if denied is not None:
             return denied
         try:
+            # Credential load/refresh is blocking HTTP: keep it off the event loop.
+            service = await asyncio.to_thread(self._get_service)
+
             encoded_message = self._encode_mime(to, subject, body, from_address)
 
             # Send via Gmail API
-            result = await asyncio.to_thread(self._execute_send, {"raw": encoded_message})
+            result = await asyncio.to_thread(
+                service.users().messages().send(userId="me", body={"raw": encoded_message}).execute
+            )
 
             logger.info(f"Sent new email: message_id={result['id']}, to={to}")
 
