@@ -272,3 +272,35 @@ def test_repin_reports_an_entry_it_cannot_rewrite_and_keeps_crlf(tmp_path):
     guard.repin_ceilings()
     assert table.read_bytes() == b"KNOWN_LARGE = {\r\n    'q.py': 10,\r\n    \"a.py\": 6,\r\n}\r\n"
     assert any("q.py" in w for w in ns["logger"].warnings)
+
+
+def test_export_binds_the_historical_module_surface(tmp_path):
+    guard, ns = _guard(tmp_path)
+    ns.clear()
+    ns.update(MAX_LINES=MAX, KNOWN_LARGE={}, SELF_REL="s.py", EXCLUDED_PREFIXES=(), logger=_Log())
+    guard.export()
+    for name in ("verdict", "audit_ceilings", "run_audit", "check_paths", "repo_root", "count_lines", "normalise"):
+        assert name in ns, name
+    assert ns["verdict"] == guard.verdict
+    assert ns["count_lines"] is core.count_lines
+
+
+def test_run_plain_flags_anywhere_and_paths_as_given(tmp_path):
+    guard, ns = _guard(tmp_path)
+    ns["configure_logging"] = lambda _logger: None
+    ns["run_audit"] = lambda: 7
+    big, small = tmp_path / "big.py", tmp_path / "small.py"
+    big.write_text("x\n" * (MAX + 1), encoding="utf-8")
+    small.write_text("x\n" * MAX, encoding="utf-8")
+    assert guard.run_plain([str(small), "--audit-ceilings"]) == 7
+    assert guard.run_plain([str(small)]) == 0
+    assert guard.run_plain([str(big)]) == 1
+    assert guard.run_plain([str(tmp_path / "gone.py")]) == 1  # unreadable is a finding, not a skip
+
+
+def test_run_configures_logging_before_dispatch(tmp_path):
+    guard, ns = _guard(tmp_path)
+    seen = []
+    ns["configure_logging"] = seen.append
+    assert guard.run([], "d", "a") == 0
+    assert seen == [ns["logger"]]

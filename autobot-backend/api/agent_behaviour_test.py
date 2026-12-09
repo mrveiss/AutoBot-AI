@@ -22,7 +22,7 @@ import aiohttp
 import pytest
 
 from api import agent as agent_api
-from api._agent_behaviour_doubles import BASE, CHANNEL, agent_client, install, spawn
+from api._agent_behaviour_doubles import BASE, CHANNEL, agent_client, install_agent_doubles, spawn
 from api._behaviour_helpers import LEAK, assert_error_envelope
 
 _error = partial(assert_error_envelope, prefix="AGENT")  # error_code_prefix="AGENT" on every handler covered
@@ -32,7 +32,7 @@ _NO_ORCHESTRATOR = "Orchestrator not available - application not fully initializ
 
 @pytest.fixture
 def ns(monkeypatch):
-    return install(monkeypatch)
+    return install_agent_doubles(monkeypatch)
 
 
 @pytest.fixture

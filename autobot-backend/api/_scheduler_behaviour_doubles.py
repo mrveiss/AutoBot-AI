@@ -84,7 +84,7 @@ def _template() -> SimpleNamespace:
     )
 
 
-def install(monkeypatch) -> SimpleNamespace:
+def install_scheduler_doubles(monkeypatch) -> SimpleNamespace:
     """Replace the scheduler lookup and the template manager; return the doubles (``lookup`` records each use)."""
     sched = _scheduler()
     templates = SimpleNamespace(get_template=Mock(return_value=_template()))

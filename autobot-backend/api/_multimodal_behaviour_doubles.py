@@ -81,7 +81,7 @@ async def _read_audio(upload) -> bytes:
     return await upload.read()
 
 
-def install(monkeypatch) -> SimpleNamespace:
+def install_multimodal_doubles(monkeypatch) -> SimpleNamespace:
     """Replace every collaborator ``api/multimodal.py`` reaches; return the doubles."""
     ns = SimpleNamespace(
         processor=_processor(),

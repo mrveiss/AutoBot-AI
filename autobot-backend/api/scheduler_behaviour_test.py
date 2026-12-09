@@ -24,7 +24,14 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from api._behaviour_helpers import LEAK, assert_error_envelope
-from api._scheduler_behaviour_doubles import BASE, QUEUE_STATUS, SCHEDULER_STATUS, STATUS, install, scheduler_client
+from api._scheduler_behaviour_doubles import (
+    BASE,
+    QUEUE_STATUS,
+    SCHEDULER_STATUS,
+    STATUS,
+    install_scheduler_doubles,
+    scheduler_client,
+)
 from api.scheduler import WorkflowPriority
 from constants.error_constants import ERR_TEMPLATE_NOT_FOUND, ERR_WORKFLOW_NOT_FOUND
 
@@ -35,7 +42,7 @@ _TEMPLATE = f"{BASE}/templates/schedule/tpl-1?scheduled_time=2030-01-01T00:00:00
 
 @pytest.fixture
 def ns(monkeypatch):
-    return install(monkeypatch)
+    return install_scheduler_doubles(monkeypatch)
 
 
 @pytest.fixture

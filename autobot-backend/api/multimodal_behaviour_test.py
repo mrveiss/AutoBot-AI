@@ -28,7 +28,15 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from api._behaviour_helpers import LEAK
-from api._multimodal_behaviour_doubles import BASE, BATCH_SIZES, MODELS, STATS, USER, install, multimodal_client
+from api._multimodal_behaviour_doubles import (
+    BASE,
+    BATCH_SIZES,
+    MODELS,
+    STATS,
+    USER,
+    install_multimodal_doubles,
+    multimodal_client,
+)
 from api.multimodal import HardwareDevice
 from multimodal_processor import ModalityType, MultimodalProcessingIntent
 
@@ -39,7 +47,7 @@ _GENERIC = "Internal server error"
 
 @pytest.fixture
 def ns(monkeypatch):
-    return install(monkeypatch)
+    return install_multimodal_doubles(monkeypatch)
 
 
 @pytest.fixture
