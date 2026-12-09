@@ -125,7 +125,8 @@ def test_unset_or_false_preflight_has_no_effect(value):
     assert rc == 1 and "preflight" not in out
 
 
-_PREFLIGHT_GATES = {
+_VERDICT_GATES = {
+    "code-quality",
     "python-suite",
     "startup-import-smoke",
     "unit-tests",
@@ -159,7 +160,10 @@ _RUNS_ON_PREFLIGHT = {"code-quality", "verify-generated-types"}
 
 
 def test_every_required_gate_but_the_preflight_ones_passes_preflight_to_the_verdict():
-    """#22910: a gate that forgets `preflight` reads skipped heavy work as `skipped`; the ones that run must not pass it."""
+    """#22910: a gate that forgets `preflight` reads skipped heavy work as `skipped`.
+
+    The gates whose work runs on pre-flight must not pass it.
+    """
     jobs = yaml.safe_load((_WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))["jobs"]
     seen = set()
     for name, job in jobs.items():
@@ -168,7 +172,7 @@ def test_every_required_gate_but_the_preflight_ones_passes_preflight_to_the_verd
                 passes = "preflight" in step["with"]
                 assert passes == (name not in _RUNS_ON_PREFLIGHT), name
                 seen.add(name)
-    assert seen == _PREFLIGHT_GATES | {"code-quality"}
+    assert seen == _VERDICT_GATES
 
 
 def test_generated_types_runs_on_preflight_and_its_auto_fix_never_does():
@@ -199,7 +203,10 @@ def test_a_preflight_dispatch_has_its_own_concurrency_group():
 
 
 def test_the_verdict_has_no_no_op_success_path():
-    """The old `noop` input made an un-admitted PR green on its first routine label, and masked a red on an admitted one."""
+    """The old `noop` input made an un-admitted PR green on its first routine label.
+
+    It also masked a red on an admitted one.
+    """
     assert "NOOP" not in SCRIPT.read_text(encoding="utf-8").upper().replace("NO-OP SUCCESS", "")
     rc, out = _run(GATE_NOOP="true", GATE_ADMITTED="false", GATE_WORK_OK="false")
     assert rc == 1 and "no-op" not in out, "a stale GATE_NOOP must not pass anything"
