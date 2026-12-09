@@ -64,7 +64,7 @@ on:
         type: string
       # #22910: the per-pull-request tier. Only a dispatch carries it; every other event reads it as empty, i.e. `full`.
       tier:
-        description: "preflight = changes + short-check + code-quality + generated-types only; full (default) = everything"
+        description: "preflight = the cheap guards only (see changes.outputs.preflight); full (default) = everything"
         required: false
         default: full
         type: choice
@@ -72,7 +72,8 @@ on:
           - full
           - preflight
 
-# #22843: a stack run reads `stack <ref> @ <sha>`; the `PR #<n> @ <sha>` form stays the identity the fan-out lookup matches.
+# #22843: a stack run reads `stack <ref> @ <sha>`; the `PR #<n> @ <sha>` form stays the identity the fan-out lookup
+# matches.
 run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || (startsWith(github.ref, 'refs/heads/stack/') && format('stack {0} @ {1}', github.ref_name, inputs.head_sha)) || github.workflow }}"
 concurrency:
   # #19283 review: a push keys on its own commit, so no later merge can cancel it. With one
@@ -82,7 +83,8 @@ concurrency:
   # a renamed head or a fork mirror stays one group, and a new head of the same pull request
   # cancels the superseded run. Merge groups keep the per-ref group. A stack run (#22843) has no pull request
   # number: it falls to `github.ref`, one group per `stack/<ts>` branch, and `cancel-in-progress` below is false.
-  # #22910: a preflight dispatch keys on `pr-<n>-preflight`, so it neither cancels nor supersedes a full run of the same pull request.
+  # #22910: a preflight dispatch keys on `pr-<n>-preflight`, so it neither cancels nor supersedes a full run of the same
+  # pull request.
   group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}{1}', inputs.pr_number, inputs.tier == 'preflight' && '-preflight' || '') || (github.event_name == 'push' && github.sha || github.ref) }}
   # #13432: cancel superseded PR runs, but let a push to a base branch finish (each merge gets a verdict).
   # #18558: this is the ONE concurrency block.
@@ -107,8 +109,10 @@ jobs:
     outputs:
       # The facts of the pull request, looked up live by `pr-context` (empty on push / merge_group / manual runs).
       is_pr: ${{ steps.pr.outputs.is-pr }}
-      # #22843: a stack run (coordinator dispatch on stack/* with no pull request). is_pr stays false, so it behaves as a push to main;
-      # this flag lets the gates that scope by "a change under review" (security, CodeQL, pre-commit range) treat its diff the same way.
+      # #22843: a stack run (coordinator dispatch on stack/* with no pull request). is_pr stays false, so it behaves as
+      # a push to main;
+      # this flag lets the gates that scope by "a change under review" (security, CodeQL, pre-commit range) treat its
+      # diff the same way.
       is_stack: ${{ steps.pr.outputs.is-stack }}
       pr_number: ${{ steps.pr.outputs.number }}
       # #16320: the python-suite shard queue lane (pull request number mod 4); expressions have no `%`.
@@ -148,9 +152,10 @@ jobs:
       # or the release promotion pull request without `ci:full`.
       # It starts no expensive work; every gate reports it as held (fails, never passes) in its summary.
       held: ${{ steps.hold.outputs.held }}
-      # preflight (#22910): a dispatch with `tier: preflight` runs only changes, short-check, code-quality and the
-      # generated-types gate (cheap, deterministic, no secrets); code-quality and verify-generated-types report their
-      # real result there. Every other event, and every other tier value, is full: the heavy jobs add
+      # preflight (#22910): a dispatch with `tier: preflight` runs only changes, short-check, code-quality, the
+      # generated-types gate, the pre-commit sweep, the whole-tree secret scan and the two `preflight-*` guard jobs
+      # (cheap, deterministic, no secrets); code-quality, verify-generated-types and verify-precommit-config report
+      # their real result there. Every other event, and every other tier value, is full: the heavy jobs add
       # `preflight != 'true'` and the other gates are told.
       preflight: ${{ inputs.tier == 'preflight' }}
       # D8: python-suite on merge_group is parity -- it runs only when Python changed.
@@ -665,7 +670,8 @@ jobs:
     if: >-
       ${{ needs.changes.outputs.run_python_suite == 'true' && needs.changes.outputs.ready == 'true'
       && needs.changes.outputs.frontend_only != 'true' && needs.changes.outputs.preflight != 'true' }}
-    # #22910: the self-hosted `autobot-heavy` runners for a trusted run (see `changes.outputs.heavy_runner`), else GitHub-hosted.
+    # #22910: the self-hosted `autobot-heavy` runners for a trusted run (see `changes.outputs.heavy_runner`), else
+    # GitHub-hosted.
     runs-on: >-
       ${{ needs.changes.outputs.heavy_runner == 'true' &&
       matrix.shard <= fromJSON(needs.changes.outputs.heavy_slots) &&
@@ -1233,11 +1239,16 @@ jobs:
           admitted: ${{ needs.changes.outputs.admitted == 'true' }}
           held: ${{ needs.changes.outputs.held }}
 
-  # #22114: the specs that import what a pull request changed, run first. The full frontend suites type-check, lint and run
-  # the integration suite before their unit tests, so a spec that cannot load (a `vi.mock` factory missing an export the changed
-  # code now imports) used to turn the pull request red only at the end of that job. This job starts as soon as `changes`
-  # and `short-check` (#20552: a job that starts from detection waits for it) are done, installs only the app a changed file belongs to (both for a shared-kit change), and runs `vitest related` on the files
-  # the pull request changed. It is an early signal, not a gate: no required context depends on it, and the full suites are unchanged.
+  # #22114: the specs that import what a pull request changed, run first. The full frontend suites type-check, lint and
+  # run
+  # the integration suite before their unit tests, so a spec that cannot load (a `vi.mock` factory missing an export the
+  # changed
+  # code now imports) used to turn the pull request red only at the end of that job. This job starts as soon as
+  # `changes`
+  # and `short-check` (#20552: a job that starts from detection waits for it) are done, installs only the app a changed
+  # file belongs to (both for a shared-kit change), and runs `vitest related` on the files
+  # the pull request changed. It is an early signal, not a gate: no required context depends on it, and the full suites
+  # are unchanged.
   frontend-related-specs:
     name: frontend-related-specs
     needs: [changes, short-check]
@@ -1254,10 +1265,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # The pull request's own file list (what the pull request changes, not a two-dot diff of two tips); removed files are dropped.
-      # Each app's files go to `$RUNNER_TEMP/related/<app>.txt`, one per line: the app's own files relative to the app, then the
-      # shared kit's files (libs/autobot-ui) as absolute paths. Both apps pin `@autobot/ui` to the in-tree kit by file path
-      # (libs/autobot-ui/vite-resolve.ts, used by both vite configs), so `vitest related` finds the specs that import a kit file;
+      # The pull request's own file list (what the pull request changes, not a two-dot diff of two tips); removed files
+      # are dropped.
+      # Each app's files go to `$RUNNER_TEMP/related/<app>.txt`, one per line: the app's own files relative to the app,
+      # then the
+      # shared kit's files (libs/autobot-ui) as absolute paths. Both apps pin `@autobot/ui` to the in-tree kit by file
+      # path
+      # (libs/autobot-ui/vite-resolve.ts, used by both vite configs), so `vitest related` finds the specs that import a
+      # kit file;
       # a kit change therefore selects the consumer specs of BOTH apps.
       - name: Changed frontend files
         id: files
@@ -1282,7 +1297,8 @@ jobs:
           fi
           echo "apps=${apps# }" >> "$GITHUB_OUTPUT"
 
-      # The one frontend setup (.github/actions/setup-frontend, #22114): Node from .nvmrc, the npm cache, `npm ci` per app.
+      # The one frontend setup (.github/actions/setup-frontend, #22114): Node from .nvmrc, the npm cache, `npm ci` per
+      # app.
       - name: Set up the frontend toolchain
         if: steps.files.outputs.apps != ''
         uses: ./.github/actions/setup-frontend
@@ -1293,7 +1309,8 @@ jobs:
             autobot-slm-frontend/package-lock.json
 
       # Per app: `vitest related --run` on just the changed files. A file no spec
-      # imports selects no spec (`--passWithNoTests`). Every app runs even after one fails, so the run lists every red spec.
+      # imports selects no spec (`--passWithNoTests`). Every app runs even after one fails, so the run lists every red
+      # spec.
       - name: Run the related specs
         if: steps.files.outputs.apps != ''
         env:
@@ -1688,13 +1705,14 @@ jobs:
   # request including docs-only drafts (#17957). Only the repo-wide sweep inside is scoped, by `sweep`.
   run-precommit:
     needs: changes
-    if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.trusted == 'true' && needs.changes.outputs.preflight != 'true' }}
+    if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.trusted == 'true' }}
     uses: ./.github/workflows/_gate-precommit.yml
     permissions:
       contents: read
     with:
       sweep: ${{ needs.changes.outputs.run_precommit_sweep }}
-      # #22843: a stack run scopes the pre-commit sweep to base_sha..HEAD like a pull request, never --all-files (30+ min)
+      # #22843: a stack run scopes the pre-commit sweep to base_sha..HEAD like a pull request, never --all-files (30+
+      # min)
       is_pr: ${{ format('{0}', needs.changes.outputs.is_pr == 'true' || needs.changes.outputs.is_stack == 'true') }}
       base_sha: ${{ needs.changes.outputs.base_sha }}
 
@@ -1722,7 +1740,6 @@ jobs:
       - uses: ./.github/actions/gate-verdict
         with:
           context: verify-precommit-config
-          preflight: ${{ needs.changes.outputs.preflight }}
           changes-result: ${{ needs.changes.result }}
           applies: 'true'
           work-ok: ${{ needs.run-precommit.outputs.ok == 'true' }}
@@ -1732,18 +1749,78 @@ jobs:
           admitted: ${{ needs.changes.outputs.admitted == 'true' }}
           draft-gated: 'false'
 
+  # #22910: the two guards that cannot run in short-check's bare interpreter (they import every guard module / need
+  # the frontend toolchain) and failed only in the ~50 minute stack run. Pre-flight only: a full-tier run executes
+  # both in the python shards and in frontend-tests. Not required contexts; `stack-land` reads them by job name.
+  preflight-reach-guards:
+    name: preflight-reach-guards
+    needs: [changes, short-check]
+    if: >-
+      ${{ needs.changes.outputs.preflight == 'true' && needs.changes.outputs.ready == 'true'
+      && needs.changes.outputs.trusted == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 2
+    - uses: ./.github/actions/release-promotion-base
+      id: release-base
+      with:
+        is-pr: ${{ needs.changes.outputs.is_pr }}
+        base-ref: ${{ needs.changes.outputs.base_ref }}
+        head-sha: ${{ needs.changes.outputs.head_sha }}
+    - name: Ratchet base (#19283)
+      env:
+        EVENT_BASE: ${{ steps.release-base.outputs.base-sha || needs.changes.outputs.base_sha || '' }}
+      run: |
+        if [ -n "${EVENT_BASE//0/}" ]; then
+          git fetch --no-tags --depth=1 origin "$EVENT_BASE"
+          echo "AUTOBOT_RATCHET_BASE_SHA=${EVENT_BASE}" >> "$GITHUB_ENV"
+        fi
+    - uses: ./.github/actions/setup-python-suite
+      with:
+        slm: 'false'
+    # The reach floors (the `reach_floor` tests short-check deselects) and the ALLOWANCE_VERDICTS table. Same
+    # options as a python shard: the suite's own pytest.ini, no xdist (one module).
+    - name: Reach declarations, floors and policy table
+      run: python -m pytest repo_tests/reach_declarations_test.py -q -p no:cacheprovider --tb=short
+
+  preflight-api-contract:
+    name: preflight-api-contract
+    needs: [changes, short-check]
+    if: >-
+      ${{ needs.changes.outputs.preflight == 'true' && needs.changes.outputs.ready == 'true'
+      && needs.changes.outputs.trusted == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@v7
+    - name: Set up the frontend toolchain
+      uses: ./.github/actions/setup-frontend
+      with:
+        package-dirs: autobot-frontend
+        cache-dependency-path: autobot-frontend/package-lock.json
+    - name: API contract guard (every call names a route and method that api.ts declares)
+      working-directory: autobot-frontend
+      run: npx --no-install vitest run src/__tests__/apiContract.test.ts
+
   # ---- checks that are not required contexts: same bodies, same conditions as before ----
 
   run-security:
     needs: [changes, short-check]
-    if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.run_security == 'true' && needs.changes.outputs.preflight != 'true' }}
+    # #22910: pre-flight runs it for the whole-tree secret scan alone (deps and SAST stay off below), whatever
+    # `run_security` says: that scan is ungated by design (#16275, #17957) and a diff-scope filter must not skip it.
+    if: >-
+      ${{ needs.changes.outputs.ready == 'true'
+      && (needs.changes.outputs.run_security == 'true' || needs.changes.outputs.preflight == 'true') }}
     uses: ./.github/workflows/_gate-security.yml
     permissions:
       contents: read
       security-events: write
     with:
-      deps: ${{ needs.changes.outputs.run_deps_scan }}
-      static_analysis: ${{ needs.changes.outputs.run_static_analysis }}
+      deps: ${{ needs.changes.outputs.preflight != 'true' && needs.changes.outputs.run_deps_scan }}
+      static_analysis: ${{ needs.changes.outputs.preflight != 'true' && needs.changes.outputs.run_static_analysis }}
       draft: ${{ needs.changes.outputs.draft }}
 
   run-codeql:

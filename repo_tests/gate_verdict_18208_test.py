@@ -147,8 +147,6 @@ _HEAVY_RUN_JOBS = [
     "run-docker-smoke",
     "run-api-wiring",
     "run-migration-gate",
-    "run-precommit",
-    "run-security",
     "run-codeql",
     "run-ai-security-review",
     "run-npm-package-tests",
@@ -156,7 +154,7 @@ _HEAVY_RUN_JOBS = [
 ]
 
 
-_RUNS_ON_PREFLIGHT = {"code-quality", "verify-generated-types"}
+_RUNS_ON_PREFLIGHT = {"code-quality", "verify-generated-types", "verify-precommit-config"}
 
 
 def test_every_required_gate_but_the_preflight_ones_passes_preflight_to_the_verdict():
@@ -178,6 +176,23 @@ def test_every_required_gate_but_the_preflight_ones_passes_preflight_to_the_verd
 def test_generated_types_runs_on_preflight_and_its_auto_fix_never_does():
     assert "preflight" not in str(_ci_job("run-generated-types")["if"])
     assert "outputs.preflight != 'true'" in " ".join(str(_ci_job("run-auto-fix-types")["if"]).split())
+
+
+def test_precommit_and_the_secret_scan_run_on_preflight_without_the_heavy_scans():
+    """#22910: the pre-commit sweep and the whole-tree secret scan are cheap and secret-free; deps and SAST stay off."""
+    assert "preflight" not in str(_ci_job("run-precommit")["if"])
+    condition = " ".join(str(_ci_job("run-security")["if"]).split())
+    assert "outputs.preflight == 'true'" in condition and "outputs.run_security == 'true'" in condition
+    with_ = _ci_job("run-security")["with"]
+    for key, flag in (("deps", "run_deps_scan"), ("static_analysis", "run_static_analysis")):
+        assert with_[key] == "${{ needs.changes.outputs.preflight != 'true' && needs.changes.outputs." + flag + " }}"
+
+
+@pytest.mark.parametrize("name", ["preflight-reach-guards", "preflight-api-contract"])
+def test_the_preflight_only_guard_jobs_run_on_preflight_and_nowhere_else(name):
+    job = _ci_job(name)
+    assert "outputs.preflight == 'true'" in " ".join(str(job["if"]).split()), name
+    assert "short-check" in job["needs"], name
 
 
 @pytest.mark.parametrize("name", _HEAVY_RUN_JOBS)
