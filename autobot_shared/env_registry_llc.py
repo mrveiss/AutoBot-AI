@@ -462,3 +462,31 @@ env_registry.register_env_var(
         component="orchestrator",
     )
 )
+
+env_registry.register_env_var(
+    env_registry.EnvVarSpec(
+        name="AUTOBOT_USER_EMAIL_SLM_TIMEOUT_S",
+        type=int,
+        default=60,
+        description=(
+            "Seconds the backend waits on each call to the SLM legacy-email list and rewrite endpoints "
+            "(#18395). Clamped to 5-600."
+        ),
+        range=(5, 600),
+        component="orchestrator",
+    )
+)
+
+env_registry.register_env_var(
+    env_registry.EnvVarSpec(
+        name="AUTOBOT_USER_EMAIL_REWRITE_MAX_IDS",
+        type=int,
+        default=500,
+        description=(
+            "Most user ids one SLM legacy-email rewrite request may carry (#18395). Larger approved sets "
+            "are rewritten in rounds. Floored at 1."
+        ),
+        range=(1, None),
+        component="slm",
+    )
+)
