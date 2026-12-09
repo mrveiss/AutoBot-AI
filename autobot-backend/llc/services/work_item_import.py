@@ -38,6 +38,7 @@ REASON_HIERARCHY = "hierarchy_violation"
 REASON_STATUS_INVALID = "status_invalid"
 REASON_ASSIGNEE_AGENT_NOT_IMPORTED = "assignee_agent_not_imported"
 REASON_ASSIGNEE_USER_NOT_MEMBER = "assignee_user_not_member"
+REASON_ASSIGNEE_CONFLICT = "assignee_conflict"
 REASON_TIMESTAMP_INVALID = "timestamp_invalid"
 REASON_APPROVAL_CATEGORY_UNKNOWN = "approval_category_unknown"
 
@@ -59,6 +60,7 @@ _REASON_TEXT = {
     REASON_STATUS_INVALID: "its status is not a work item status",
     REASON_ASSIGNEE_AGENT_NOT_IMPORTED: "its assignee agent was not imported",
     REASON_ASSIGNEE_USER_NOT_MEMBER: "its assignee is not a member of the target company",
+    REASON_ASSIGNEE_CONFLICT: "it names both an agent and a user assignee, and only one is kept (the user)",
     REASON_TIMESTAMP_INVALID: "its lifecycle timestamp is not a date and time",
     REASON_APPROVAL_CATEGORY_UNKNOWN: "an approval category it requires is not a known category",
 }
@@ -102,8 +104,17 @@ def _agent_of(value: Any, restore: RestoreMap) -> Tuple[Optional[str], Optional[
     return (new, None) if new else (None, REASON_ASSIGNEE_AGENT_NOT_IMPORTED)
 
 
+def canonical_user_id(value: Any) -> Optional[str]:
+    """The canonical UUID text of a user id (case and hyphens normalised), or None if it is not a UUID."""
+    try:
+        return str(uuid.UUID(str(value)))
+    except ValueError:
+        return None
+
+
 def _user_of(value: Any, restore: RestoreMap) -> Tuple[Optional[str], Optional[str]]:
-    return (str(value), None) if str(value) in restore["users"] else (None, REASON_ASSIGNEE_USER_NOT_MEMBER)
+    user = canonical_user_id(value)
+    return (user, None) if user in restore["users"] else (None, REASON_ASSIGNEE_USER_NOT_MEMBER)
 
 
 def _moment_of(value: Any, _restore: RestoreMap) -> Tuple[Optional[datetime], Optional[str]]:
@@ -156,6 +167,10 @@ def restorable(item: Dict[str, Any], restore: RestoreMap) -> Tuple[Dict[str, Any
             clean[field] = value
         if reason:
             dropped.append((field, reason))
+    if clean.get("assignee_agent_id") and clean.get("assignee_user_id"):
+        # One assignee only, as ``WorkItemService.update`` enforces: the user is kept, the agent is reported.
+        clean.pop("assignee_agent_id")
+        dropped.append(("assignee_agent_id", REASON_ASSIGNEE_CONFLICT))
     return clean, dropped
 
 
@@ -398,11 +413,9 @@ async def _member_users(session: AsyncSession, company_id: uuid.UUID, items: Lis
     """The source user ids on ``items`` that are members of the target company."""
     named = set()
     for item in items:
-        try:
-            if item.get("assignee_user_id"):
-                named.add(uuid.UUID(str(item["assignee_user_id"])))
-        except ValueError:
-            continue  # not a user id: _user_of reports it as not a member
+        user = canonical_user_id(item["assignee_user_id"]) if item.get("assignee_user_id") else None
+        if user:  # anything else is not a user id: _user_of reports it as not a member
+            named.add(uuid.UUID(user))
     if not named:
         return set()
     rows = await session.execute(

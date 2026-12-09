@@ -401,3 +401,22 @@ async def test_a_non_string_approval_category_is_rejected_without_raising(sessio
     _, _, skipped_items = await _run(session, {"projects": [{"id": "p1", "name": "P"}], "work_items": [odd, clean]})
     assert set(await _rows(session)) == {"Clean"}
     assert [(s["title"], s["reason"]) for s in skipped_items] == [("Odd", "approval_category_unknown")]
+
+
+async def test_a_member_user_id_in_another_uuid_spelling_is_kept(session) -> None:
+    """A member id written upper-case or without hyphens still matches; the stored id is the canonical text."""
+    member = uuid.uuid4()
+    for spelling in (str(member).upper(), member.hex):
+        seen, report = await _recorded(
+            [{**_item("a", "Item", "epic"), "assignee_user_id": spelling}], _restore(users=[str(member)])
+        )
+        assert seen[0]["assignee_user_id"] == str(member)
+        assert report["skipped_items"] == []
+
+
+async def test_an_item_naming_an_agent_and_a_user_keeps_only_the_user_and_reports_the_agent() -> None:
+    member = str(uuid.uuid4())
+    item = {**_item("a", "Item", "epic"), "assignee_agent_id": "node", "assignee_user_id": member}
+    seen, report = await _recorded([item], _restore(agents={"node": "new-node"}, users=[member]))
+    assert seen[0]["assignee_user_id"] == member and "assignee_agent_id" not in seen[0]
+    assert [(s["field"], s["reason"]) for s in report["skipped_items"]] == [("assignee_agent_id", "assignee_conflict")]
