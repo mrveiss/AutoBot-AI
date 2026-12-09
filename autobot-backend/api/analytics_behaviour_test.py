@@ -27,7 +27,7 @@ import pytest
 from fastapi.routing import APIRoute
 
 from api import analytics as analytics_api
-from api._analytics_behaviour_doubles import install
+from api._analytics_behaviour_doubles import install_analytics_doubles
 from api._behaviour_helpers import LEAK, assert_error_envelope, behaviour_client, build_app
 from autobot_shared.redis_client import RedisDatabase
 from autobot_shared.status_enums import Severity
@@ -60,7 +60,7 @@ class _Peer:
 @pytest.fixture
 def ana(monkeypatch) -> SimpleNamespace:
     """The doubles, patched in at the names ``api/analytics.py`` uses."""
-    return install(monkeypatch)
+    return install_analytics_doubles(monkeypatch)
 
 
 @pytest.fixture
@@ -446,3 +446,15 @@ def test_status_marks_an_unreachable_database_as_error_without_the_cause(client,
 
     assert set(response.json()["integration_status"]["redis_connectivity"].values()) == {"error"}  # #22947
     assert LEAK not in response.text
+
+
+async def test_a_failed_performance_collection_reports_unavailable_without_its_cause() -> None:
+    from api.analytics_controller import AnalyticsController
+
+    controller = object.__new__(AnalyticsController)  # no import-time collectors: only the failing one
+    controller.metrics_collector = SimpleNamespace(collect_all_metrics=AsyncMock(side_effect=RuntimeError(LEAK)))
+
+    metrics = await controller.collect_performance_metrics()
+
+    assert metrics == {"error": "unavailable"}  # #22947: the controller's own caught failure stays generic
+    assert LEAK not in repr(metrics)

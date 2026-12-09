@@ -298,11 +298,11 @@ def test_22803_a_read_still_502_after_the_client_budget_is_re_read_next_pass_not
     assert failures == 0 and verdicts[7].state == "success"
 
 
-def test_22803_a_read_that_never_recovers_is_a_failure_only_after_every_pass() -> None:
+def test_22803_a_read_that_never_recovers_is_re_read_every_pass_then_left_pending_not_failed() -> None:
     api = _FlakyClient(502, 10**6)
     waits: List[float] = []
     verdicts, failures = gate.settle_pulls(api, [7], OWN_RUN, "", sleep=waits.append)
-    assert (verdicts, failures) == ({}, 1) and len(waits) == gate.UNKNOWN_MAX_ATTEMPTS - 1
+    assert (verdicts, failures) == ({}, 0) and len(waits) == gate.UNKNOWN_MAX_ATTEMPTS - 1  # #22977
     assert api.fake.statuses == []
 
 
@@ -353,7 +353,7 @@ def test_20573_the_settling_loop_stops_re_reading_while_one_more_pass_still_fits
     assert [s[1] for s in api.statuses] == ["pending"] * len(numbers)
 
 
-def test_20573_a_lasting_read_error_is_still_failed_when_the_budget_forces_the_final_pass() -> None:
+def test_20573_a_lasting_transient_read_error_is_not_failed_when_the_budget_forces_the_final_pass() -> None:
     api = _FlakyClient(502, 10**6)
     now = [0.0]
     sleeps: List[float] = []
@@ -363,8 +363,8 @@ def test_20573_a_lasting_read_error_is_still_failed_when_the_budget_forces_the_f
         now[0] += 100.0  # the one backoff spends the whole budget
 
     verdicts, failures = gate.settle_pulls(api, [7], OWN_RUN, "", sleep=sleep, clock=lambda: now[0], deadline=100.0)
-    # Pass 1 starts inside the budget (not final, 502 is re-read); pass 2 is forced final and fails.
-    assert len(sleeps) == 1 and (verdicts, failures) == ({}, 1)
+    # Pass 1 starts inside the budget (not final, 502 is re-read); pass 2 is forced final and stays pending (#22977).
+    assert len(sleeps) == 1 and (verdicts, failures) == ({}, 0)
 
 
 class _Logged:
@@ -476,25 +476,22 @@ def _settle(api: _PassApi, numbers: List[int], monkeypatch: Any) -> Tuple[Dict[i
     return verdicts, failures, logged
 
 
-def test_22904_a_deferred_read_error_is_still_a_failure_when_the_deadline_then_hits(monkeypatch: Any) -> None:
+def test_22904_a_deferred_transient_read_error_is_not_a_failure_when_the_deadline_then_hits(monkeypatch: Any) -> None:
     logged = _Logged()
     monkeypatch.setattr(gate, "logger", logged)
     _scripted_check(monkeypatch, {1: gate.ReadError("502", 502), 2: gate_api.DeadlineExceeded("late"), 3: None})
-    waiting, failures = gate._read_pass(None, [1, 2, 3], OWN_RUN, "", False, {}, set())
-    assert (waiting, failures) == ([], 1)  # the 502 on #1 is not dropped; #2 and #3 are only unread
-    assert logged.errors == ["run budget exhausted, unresolved read errors: #1"]
-    # the 502 deferral is logged once; #1 is an unresolved error (above), never also "not read"
+    waiting, failures = gate._read_pass(None, [1, 2, 3], OWN_RUN, "", False, {})
+    assert (waiting, failures) == ([], 0) and logged.errors == []  # #22977
     assert logged.warnings == [
-        "PR #1: 502; re-reading next pass",
-        "run budget exhausted; not read, no new status: #2, #3",
+        "PR #1: 502; retrying next pass",
+        "run budget exhausted; not read, no new status: #2, #3, #1",
     ]
 
 
-def test_22904_across_passes_a_pr_errored_then_hit_by_the_deadline_is_one_failure(monkeypatch: Any) -> None:
+def test_22904_across_passes_a_pr_errored_then_hit_by_the_deadline_is_pending_not_a_failure(monkeypatch: Any) -> None:
     api = _PassApi({1: ["502", "deadline"]})
     verdicts, failures, logged = _settle(api, [1], monkeypatch)
-    assert (verdicts, failures) == ({}, 1)
-    assert logged.errors == ["run budget exhausted, unresolved read errors: #1"]
+    assert (verdicts, failures) == ({}, 0) and logged.errors == []
 
 
 def test_22904_across_passes_a_read_error_cleared_by_a_verdict_does_not_fail_a_later_deadline(
@@ -504,7 +501,7 @@ def test_22904_across_passes_a_read_error_cleared_by_a_verdict_does_not_fail_a_l
     verdicts, failures, logged = _settle(api, [1, 2], monkeypatch)
     assert failures == 0 and logged.errors == [] and verdicts[1].state == "failure"
     assert logged.warnings == [
-        f"PR #1: {_BAD_GATEWAY}; re-reading next pass",
+        f"PR #1: {_BAD_GATEWAY}; retrying next pass",
         "run budget exhausted; not read, no new status: #2",
     ]
 
@@ -516,7 +513,7 @@ def test_22904_across_passes_a_pr_errored_then_published_before_the_deadline_is_
     verdicts, failures, logged = _settle(api, [1], monkeypatch)
     assert failures == 0 and logged.errors == [] and [s[1] for s in api.statuses] == ["failure"]
     assert logged.warnings == [
-        f"PR #1: {_BAD_GATEWAY}; re-reading next pass",
+        f"PR #1: {_BAD_GATEWAY}; retrying next pass",
         "run budget exhausted after PR #1's status was published; its run cancel is incomplete",
     ]
 
@@ -525,7 +522,7 @@ def test_22904_a_pr_whose_status_was_published_is_not_reported_as_unread(monkeyp
     logged = _Logged()
     monkeypatch.setattr(gate, "logger", logged)
     api = _PassApi({1: ["dirty"], 2: ["dirty"]}, deadline_on_runs=(1,))
-    assert gate._read_pass(api, [1, 2], OWN_RUN, "", False, {}, set()) == ([], 0)
+    assert gate._read_pass(api, [1, 2], OWN_RUN, "", False, {}) == ([], 0)
     assert api.statuses[0][1] == "failure" and len(api.statuses) == 1  # the real check_pull set the status first
     assert logged.warnings == [
         "run budget exhausted after PR #1's status was published; its run cancel is incomplete",

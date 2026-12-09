@@ -23,7 +23,7 @@ from fastapi.websockets import WebSocketDisconnect
 
 from api import terminal as terminal_api
 from api._behaviour_helpers import LEAK
-from api._terminal_behaviour_doubles import BASE, USER, install, terminal_client
+from api._terminal_behaviour_doubles import BASE, USER, install_terminal_doubles, terminal_client
 from api.schemas_terminal import SecurityLevel
 from autobot_shared import redis_client as redis_module
 
@@ -55,7 +55,7 @@ class _Handler:
 
 @pytest.fixture
 def ws(monkeypatch) -> SimpleNamespace:
-    term = install(monkeypatch)
+    term = install_terminal_doubles(monkeypatch)
     _Handler.instances = []
     left = threading.Event()
     removed = term.manager.remove_connection

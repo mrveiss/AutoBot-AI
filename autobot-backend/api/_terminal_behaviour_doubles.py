@@ -35,7 +35,7 @@ class BrokenConfigs(dict):
         raise RuntimeError(LEAK)
 
 
-def install(monkeypatch) -> SimpleNamespace:
+def install_terminal_doubles(monkeypatch) -> SimpleNamespace:
     """Replace the session store, connections and secrets service; return the doubles."""
     manager = terminal_api.session_manager
     secrets = SimpleNamespace(
