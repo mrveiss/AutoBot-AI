@@ -48,6 +48,7 @@ from typing import NamedTuple
 
 import pytest
 import yaml
+from ci_run_supersession import WORKFLOW_SUFFIXES
 from repo_tests.npm_test_scripts_allowlist import (
     MAX_WHOLLY_UNGATED_PACKAGES,
     UNINVOKED_TEST_SCRIPTS,
@@ -207,7 +208,7 @@ def yaml_sources(root: Path) -> list[Path]:
         for base in roots
         if base.is_dir()
         for path in base.rglob("*")
-        if path.suffix in (".yml", ".yaml") and path.is_file()
+        if path.suffix in WORKFLOW_SUFFIXES and path.is_file()
     )
 
 
