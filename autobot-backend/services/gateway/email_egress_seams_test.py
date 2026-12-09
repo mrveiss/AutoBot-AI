@@ -484,8 +484,9 @@ class TestEmailSendGuard:
         assert ungoverned_email_sends(src) == []
 
     def test_an_unpairable_unpacking_binds_every_name_conservatively(self):
-        src = "import smtplib\na, srv = *xs, *ys, smtplib.SMTP('h'), 1\ndef f(m):\n    srv.send_message(m)\n"
-        assert ungoverned_email_sends(src) == ["f:4"]
+        for name in ("a", "srv"):
+            src = f"import smtplib\na, srv = *xs, smtplib.SMTP('h'), *ys\ndef f(m):\n    {name}.send_message(m)\n"
+            assert ungoverned_email_sends(src) == ["f:4"]
 
     @pytest.mark.parametrize(
         "head, ctor",
