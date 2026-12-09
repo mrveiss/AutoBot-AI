@@ -8,7 +8,6 @@ Pattern Data Loader (Issue #904)
 Loads code patterns from database and prepares training data.
 """
 
-import re
 from typing import Dict, List, Tuple
 
 import torch
@@ -16,6 +15,7 @@ from sqlalchemy.orm import sessionmaker
 from torch.utils.data import Dataset
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.text_tokens import word_token_list
 from models.code_pattern import CodePattern
 from user_management.database import get_async_engine
 
@@ -32,9 +32,8 @@ class Tokenizer:
 
     def tokenize(self, text: str) -> List[str]:
         """Tokenize code text."""
-        # Split on whitespace and punctuation
-        tokens = re.findall(r"\b\w+\b|[^\w\s]", text, re.UNICODE)
-        return tokens
+        # Case kept and punctuation emitted as tokens; marks stay inside words (#22797)
+        return word_token_list(text, lowercase=False, split_underscore=False, keep_punctuation=True)
 
     def encode(self, text: str, max_length: int = 128) -> List[int]:
         """Encode text to token IDs."""
