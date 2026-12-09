@@ -271,11 +271,16 @@ jobs:
       - name: The default command serves /ping
         run: |
           # #22910: a free loopback host port (no fixed 8080 two runners could collide on), read back from docker.
-          docker run --detach --name context7-ci-${GITHUB_RUN_ID} --publish 127.0.0.1::8080 "$IMAGE"
-          port="$(docker port context7-ci-${GITHUB_RUN_ID} 8080/tcp | head -n1 | sed 's/.*://')"
+          # The name is unique per run and attempt; a leftover of a cancelled earlier run is removed first, and a trap
+          # removes the container however this step ends.
+          name="context7-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          docker rm -f "${name}" >/dev/null 2>&1 || true
+          trap 'docker rm -f "${name}" >/dev/null 2>&1 || true' EXIT
+          docker run --detach --name "${name}" --publish 127.0.0.1::8080 "$IMAGE"
+          port="$(docker port "${name}" 8080/tcp | head -n1 | sed 's/.*://')"
           for _ in $(seq 1 30); do
-            if [ "$(curl -fsS "http://127.0.0.1:${port}/ping" 2>/dev/null)" = pong ]; then echo "pong"; docker rm -f context7-ci-${GITHUB_RUN_ID} >/dev/null; exit 0; fi
+            if [ "$(curl -fsS "http://127.0.0.1:${port}/ping" 2>/dev/null)" = pong ]; then echo "pong"; exit 0; fi
             sleep 1
           done
-          echo "::error::no pong from /ping within 30s"; docker logs context7-ci-${GITHUB_RUN_ID} || true; docker rm -f context7-ci-${GITHUB_RUN_ID} >/dev/null || true
+          echo "::error::no pong from /ping within 30s"; docker logs "${name}" || true
           exit 1

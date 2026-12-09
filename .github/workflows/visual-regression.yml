@@ -88,33 +88,22 @@ jobs:
           CYPRESS_INSTALL_BINARY: '0'
         run: npm ci
 
-      # Cache the Playwright browser binaries across runs (#10365). The cold
-      # download is slow on the serial single runner; key on the installed
-      # @playwright/test version so a bump busts the cache.
+      # #22910: ONE renderer for every runner. The tests run inside the official Playwright image, pinned to the
+      # installed @playwright/test version, on hosted runners and on the self-hosted pool alike, so a baseline rendered
+      # on one is comparable on the other (fonts and Chromium build are the image's, not the host's). That replaces the
+      # host browser install, its ~/.cache/ms-playwright cache and `install-deps` (the pool's runner user has no
+      # general sudo, only fixed apt-get lines, so a host install could not work there anyway).
       - name: Resolve Playwright version
         id: pw
         working-directory: autobot-frontend
         run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
 
-      - name: Cache Playwright browsers
-        id: pw-cache
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ steps.pw.outputs.version }}
-
-      # #22910: the self-hosted pool's runner user has no general sudo (only fixed apt-get lines), so the browser
-      # steps run on hosted runners only; on the pool the tests run inside the official Playwright container (below),
-      # which carries Chromium and its OS libraries.
-      - name: Install Playwright browsers (cache miss — full)
-        if: steps.pw-cache.outputs.cache-hit != 'true' && runner.environment != 'self-hosted'
-        working-directory: autobot-frontend
-        run: npx playwright install --with-deps chromium
-
-      - name: Install Playwright OS deps (cache hit — browsers cached)
-        if: steps.pw-cache.outputs.cache-hit == 'true' && runner.environment != 'self-hosted'
-        working-directory: autobot-frontend
-        run: npx playwright install-deps chromium
+      - name: Docker is available for the Playwright container
+        run: |
+          if ! docker info >/dev/null 2>&1; then
+            echo "::error::docker is not usable by this runner user (docker info failed); the visual tests run in the official Playwright container" >&2
+            exit 1
+          fi
 
       - name: Build Storybook (static)
         working-directory: autobot-frontend
@@ -167,17 +156,12 @@ jobs:
           PW_VERSION: ${{ steps.pw.outputs.version }}
         run: |
           set -euo pipefail
-          # #22910: on the self-hosted pool the browser runs in the official Playwright image (docker is available to
-          # the runner user; the image pairs Chromium and its OS libraries with this @playwright/test version), on the
-          # host network so it reaches the Storybook server above. Hosted runners run it directly.
+          # #22910: the browser runs in the official Playwright image on every runner (see the note above), on the
+          # host network so it reaches the Storybook server above.
           test_visual() {
-            if [ "${RUNNER_ENVIRONMENT}" = self-hosted ]; then
-              docker run --rm --network host --ipc=host --user "$(id -u):$(id -g)" -v "${PWD}:/work" -w /work \
-                -e CI -e SKIP_STORYBOOK_START -e STORYBOOK_PORT -e HOME=/tmp \
-                "mcr.microsoft.com/playwright:v${PW_VERSION}-noble" npm run test:visual -- "$@"
-            else
-              npm run test:visual -- "$@"
-            fi
+            docker run --rm --network host --ipc=host --user "$(id -u):$(id -g)" -v "${PWD}:/work" -w /work \
+              -e CI -e SKIP_STORYBOOK_START -e STORYBOOK_PORT -e HOME=/tmp \
+              "mcr.microsoft.com/playwright:v${PW_VERSION}-noble" npm run test:visual -- "$@"
           }
           if [ "$REGENERATE_BASELINES" = "true" ]; then
             # Manually triggered: regenerate all baselines on the CI runner.

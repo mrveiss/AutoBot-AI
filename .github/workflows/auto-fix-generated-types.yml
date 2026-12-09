@@ -79,6 +79,10 @@ jobs:
           # `approve-parked-runs` job below repairs that fallback case
           # immediately instead of leaving it parked.
           token: ${{ secrets.AUTOBOT_PUSH_TOKEN || secrets.GITHUB_TOKEN }}
+          # #22910: this job no longer pushes (#15362), so the token is used to fetch and is not left in .git/config for
+          # the steps that run PR-branch code on a persistent pool host. Residual: the checkout itself still reads the
+          # PR branch with that token; a push here would have to pass the token explicitly, as the repin workflows do.
+          persist-credentials: false
 
 
       # The steps are the generated-types-autofix composite action, shared with the
@@ -141,6 +145,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false   # #22910: gh uses GH_TOKEN; no git push here
 
       - uses: ./.github/actions/setup-gh   # #22910: no gh on the self-hosted pool
 

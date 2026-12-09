@@ -207,7 +207,9 @@ def test_the_job_runs_only_from_main() -> None:
     assert _doc()["jobs"]["lower"]["if"] == "github.ref == 'refs/heads/main'"
 
 
-def test_the_job_runs_on_main_only() -> None:
-    """A dispatch from a branch would run that branch's modified copy with the PAT (#22748, #22910)."""
+def test_the_dispatch_and_the_job_permissions_are_what_the_bot_needs() -> None:
+    """A manual dispatch is allowed (the `if` above pins it to main); the job writes only contents and PRs (#22910)."""
+    assert "workflow_dispatch" in _doc()[True]
     (job,) = _doc()["jobs"].values()
-    assert job["if"] == "github.ref == 'refs/heads/main'"
+    assert job["permissions"] == {"contents": "write", "pull-requests": "write"}
+    assert _doc()["permissions"] == {"contents": "read"}
