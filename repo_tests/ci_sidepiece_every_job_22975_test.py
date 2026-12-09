@@ -27,7 +27,7 @@ WORKFLOW_REACH = declare(
     discover=lambda root: sorted((root / ".github" / "workflows").glob("*.yml")),
     what="workflow files checked for a self-hosted runner reached outside the trust gate",
     roots=(".github/workflows",),
-    floor=70,
+    floor=82,
     growth=10,
 )
 _POOL = "fromJSON('[\"self-hosted\",\"autobot-heavy\"]') || 'ubuntu-latest'"
