@@ -107,7 +107,7 @@ const FROZEN: FrozenEntry[] = [
 /** Call sites whose path cannot be resolved statically (variable or helper-built paths),
  * plus dynamic-family calls (a verb, action or bridge held in a variable: `{p}` over literal siblings). */
 // 186 less 1: batch-jobs cancel is no longer a dynamic family (#22613), it is a FROZEN no-route.
-const UNRESOLVED_COUNT = 185
+const UNRESOLVED_COUNT = 184
 
 function only(modules: Record<string, string>, what: string): string {
   const text = Object.values(modules)[0]
