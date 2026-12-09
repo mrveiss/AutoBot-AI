@@ -4,14 +4,17 @@
 # Author: mrveiss
 """#18395, #17038: the SLM's read of a rewrite approval returns status, action and slm_ids, and nothing else."""
 
+import re
 import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy.dialects import postgresql
 
 from api import internal_slm_legacy_email_approvals as route
+from autobot_shared.user_management.legacy_email_scan import REWRITE_ACTION
 
 _ID = uuid.uuid4()
 
@@ -77,6 +80,32 @@ async def test_concurrent_claims_spend_the_approval_once() -> None:
         except HTTPException as refused:
             outcomes.append(refused.status_code)
     assert outcomes == [200, 409, 409]
+
+
+def test_the_claim_statement_carries_all_three_guards() -> None:
+    """The route's real UPDATE, compiled for Postgres, is guarded by status, action and an unset consumed_at."""
+    compiled = route.claim_statement(_ID).compile(dialect=postgresql.dialect())
+    sql, params = str(compiled), compiled.params
+    where = sql.split(" WHERE ", 1)[1]
+    assert "approvals.status = " in where
+    assert where.count("approvals.context ->> ") == 2
+    assert re.search(r"approvals\.context ->> \S+\) IS NULL", where)
+    assert {"approved", "action", REWRITE_ACTION, "consumed_at"} <= set(params.values())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("approval", "reason"),
+    [
+        (SimpleNamespace(status="pending", context={"action": REWRITE_ACTION}), "approval is not approved"),
+        (SimpleNamespace(status="approved", context={"action": "other"}), "approval names another action"),
+        (_APPROVED, "approval already used"),
+    ],
+)
+async def test_a_refused_claim_says_why(approval: object, reason: str) -> None:
+    with pytest.raises(HTTPException) as refused:
+        await route.claim_legacy_email_approval(_ID, _claim_session(0, approval))
+    assert (refused.value.status_code, refused.value.detail) == (409, reason)
 
 
 @pytest.mark.asyncio

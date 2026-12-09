@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
-from sqlalchemy import update
+from sqlalchemy import Update, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import literal
@@ -33,7 +33,7 @@ from auth_service_opt_in import service_opt_in
 from autobot_shared.auth.internal_api_key import require_internal_api_key
 from autobot_shared.user_management.legacy_email_scan import REWRITE_ACTION
 from models.approval import Approval, ApprovalStatus
-from services.slm_credential_claim import CONSUMED_KEY
+from services.approval_execution import CONSUMED_KEY
 
 #: The caller named on the service-key admission audit row (#16333).
 SLM_CALLER = "slm-legacy-email-rewrite"
@@ -72,14 +72,10 @@ def _answer(approval: Approval) -> LegacyEmailApproval:
     )
 
 
-@router.post("/legacy-email-approvals/{approval_id}/claim", response_model=LegacyEmailApproval)
-@service_opt_in(SLM_CALLER)
-async def claim_legacy_email_approval(
-    approval_id: uuid.UUID, session: AsyncSession = Depends(get_db_session)
-) -> LegacyEmailApproval:
-    """Spend an approved rewrite approval once: the first claim gets its fields, any other 409, unknown 404."""
+def claim_statement(approval_id: uuid.UUID) -> Update:
+    """The one atomic UPDATE that spends *approval_id*: approved, this action, not yet consumed."""
     spent = {CONSUMED_KEY: datetime.now(timezone.utc).isoformat()}
-    result = await session.execute(
+    return (
         update(Approval)
         .where(
             Approval.id == approval_id,
@@ -89,10 +85,30 @@ async def claim_legacy_email_approval(
         )
         .values(context=Approval.context.concat(literal(spent, JSONB)))
     )
+
+
+def _refusal(approval: Approval) -> str:
+    """Why the guarded UPDATE matched nothing for the existing *approval* (checked in the UPDATE's order)."""
+    context = approval.context or {}
+    if str(approval.status) != ApprovalStatus.APPROVED.value:
+        return "approval is not approved"
+    if context.get("action") != REWRITE_ACTION:
+        return "approval names another action"
+    return "approval already used"
+
+
+@router.post("/legacy-email-approvals/{approval_id}/claim", response_model=LegacyEmailApproval)
+@service_opt_in(SLM_CALLER)
+async def claim_legacy_email_approval(
+    approval_id: uuid.UUID, session: AsyncSession = Depends(get_db_session)
+) -> LegacyEmailApproval:
+    """Spend an approved rewrite approval once: the first claim gets its fields, any other 409, unknown 404."""
+    result = await session.execute(claim_statement(approval_id))
     if result.rowcount != 1:
         await session.rollback()
-        if await session.get(Approval, approval_id) is None:
+        existing = await session.get(Approval, approval_id)
+        if existing is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "no such approval")
-        raise HTTPException(status.HTTP_409_CONFLICT, "approval already used")
+        raise HTTPException(status.HTTP_409_CONFLICT, _refusal(existing))
     await session.commit()
     return _answer(await session.get(Approval, approval_id))

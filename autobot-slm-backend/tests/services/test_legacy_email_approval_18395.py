@@ -90,6 +90,25 @@ async def test_an_unreachable_backend_refuses() -> None:
     assert refused.value.status_code == 503
 
 
+def _refusal(detail: object) -> SimpleNamespace:
+    return SimpleNamespace(status_code=409, json=lambda: {"detail": detail})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason", ["approval is not approved", "approval names another action"])
+async def test_a_409_reason_from_the_backend_is_carried(reason: str) -> None:
+    with pytest.raises(approval.RewriteRefused) as refused:
+        await _verify(_answer(), claim=_refusal(reason))
+    assert (refused.value.status_code, refused.value.reason) == (403, reason)
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_409_detail_is_not_echoed() -> None:
+    with pytest.raises(approval.RewriteRefused) as refused:
+        await _verify(_answer(), claim=_refusal("a@example.test"))
+    assert refused.value.reason == "approval already used"
+
+
 @pytest.mark.asyncio
 async def test_a_second_claim_409_refuses_403() -> None:
     with pytest.raises(approval.RewriteRefused) as refused:

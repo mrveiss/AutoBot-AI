@@ -31,6 +31,9 @@ from services.main_backend_client import MainBackendUnavailable, backend_url, ca
 
 logger = get_logger(__name__)
 
+#: The backend's 409 reasons that may be carried into the 403 detail and the audit row (fixed text, never an email).
+CLAIM_REFUSALS = frozenset({"approval already used", "approval is not approved", "approval names another action"})
+
 #: The approval statuses under which the backend's executor may call the SLM.
 APPROVED_STATUSES = frozenset({"approved", "executing"})
 
@@ -81,6 +84,15 @@ async def _already_rewritten(session: AsyncSession, approval_id: str) -> bool:
     return any((extra or {}).get("result") == "success" for (extra,) in rows.all())
 
 
+def _claim_refusal(response: object) -> str:
+    """The backend's 409 reason when it is one of :data:`CLAIM_REFUSALS`, else ``approval already used``."""
+    try:
+        detail = response.json().get("detail")
+    except (ValueError, AttributeError):
+        detail = None
+    return detail if detail in CLAIM_REFUSALS else "approval already used"
+
+
 async def _claim_approval(approval_id: str) -> None:
     """Spend the approval at the backend; a 409 (already spent) or any other answer refuses the rewrite."""
     path = APPROVAL_CLAIM_PATH_TEMPLATE.format(approval_id=approval_id)
@@ -91,7 +103,7 @@ async def _claim_approval(approval_id: str) -> None:
         logger.error("legacy email rewrite refused: the backend could not claim the approval (%s)", type(exc).__name__)
         raise RewriteRefused(503, "the approval could not be claimed") from exc
     if response.status_code == 409:
-        raise RewriteRefused(403, "approval already used")
+        raise RewriteRefused(403, _claim_refusal(response))
     if response.status_code != 200:
         raise RewriteRefused(503, "the approval could not be claimed")
 

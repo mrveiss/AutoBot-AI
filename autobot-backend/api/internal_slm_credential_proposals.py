@@ -48,8 +48,8 @@ from autobot_shared.slm_credential_actions import (
 )
 from models.approval import Approval, ApprovalComment, ApprovalStatus, ApprovalType
 from services.approval_gate_service import ApprovalGateService
+from services.approval_execution import CONSUMED_KEY
 from services.slm_credential_claim import (
-    CONSUMED_KEY,
     ClaimNotRecorded,
     ClaimRefused,
     OutcomeRefused,
