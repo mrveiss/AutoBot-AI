@@ -105,3 +105,50 @@ def test_generation_write_failure_aborts_before_install(tree):
         check=False,
     )
     assert "rc=0" in ok.stdout, ok.stdout + ok.stderr
+
+
+def test_unread_key_is_skipped_without_failing_and_read_keys_are_routed(tree):
+    """An intentional skip (no app reads the key) is not a failure; a main-only key stays out of the SLM."""
+    (tree / "autobot-frontend" / "src" / "a.ts").write_text("const k = 'VITE_ONLY_MAIN_READS'\n", encoding="utf-8")
+    master = f"{_MASTER}VITE_NOBODY_READS=1\nVITE_ONLY_MAIN_READS=2\n"
+    (tree / ".env").write_text(master, encoding="utf-8")
+    result = _run(tree, "--force")
+    assert result.returncode == 0, result.stdout + result.stderr
+    main = (tree / "autobot-frontend" / ".env").read_text(encoding="utf-8")
+    slm = (tree / "autobot-slm-frontend" / ".env").read_text(encoding="utf-8")
+    assert "VITE_ONLY_MAIN_READS=2" in main and "VITE_ONLY_MAIN_READS" not in slm
+    assert "VITE_NOBODY_READS" not in main + slm
+    assert "Skipped VITE_NOBODY_READS" in result.stdout + result.stderr
+
+
+def _run_with_unwritable_temp_files(tree: Path) -> subprocess.CompletedProcess:
+    """Run sync_env with a zero file-size limit so every temp-file append fails (the disk-full case)."""
+    import resource
+    import signal
+
+    def limit() -> None:
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
+
+    script = tree / "autobot-infrastructure" / "shared" / "scripts" / "sync-env.sh"
+    return subprocess.run(
+        ["bash", str(script), "--force"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+        preexec_fn=limit,
+    )
+
+
+def test_sync_env_leaves_both_targets_untouched_when_generation_fails(tree):
+    """A write failure while generating exits non-zero before install_blocks: targets keep their bytes, no backups."""
+    before = f"A=1\n{_BEGIN}\nVITE_OLD=1\n{_END}\nB=2\n"
+    for app in ("autobot-frontend", "autobot-slm-frontend"):
+        (tree / app / ".env").write_text(before, encoding="utf-8")
+    result = _run_with_unwritable_temp_files(tree)
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert "nothing installed" in result.stdout + result.stderr
+    for app in ("autobot-frontend", "autobot-slm-frontend"):
+        assert (tree / app / ".env").read_text(encoding="utf-8") == before
+        assert not (tree / app / ".env.pre-sync-env").exists()

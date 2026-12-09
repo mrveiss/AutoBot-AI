@@ -157,11 +157,15 @@ def test_write_redirect_regex_catches_every_form():
     assert _WRITE_TO_ENV.search('cp x "$MAIN_ENV"\nnext line'), "cp ending at a newline is a write"
 
 
+def refuses_malformed_markers(block_range_body: str) -> bool:
+    """True when ``block_range`` says Malformed, returns 1 and compares the marker order (``-eq 1``)."""
+    return "Malformed" in block_range_body and "return 1" in block_range_body and "-eq 1" in block_range_body
+
+
 def test_script_refuses_malformed_marker_states():
     """A malformed block is refused (exit 1, no write): splice, validate_targets and --check all use block_range."""
     text = _SCRIPT.read_text(encoding="utf-8")
-    body = _function_body(text, "block_range")
-    assert "Malformed" in body and "return 1" in body and "-eq 1" in body, "block_range lost its refusal"
+    assert refuses_malformed_markers(_function_body(text, "block_range")), "block_range lost its refusal"
     assert "|| return 1" in _function_body(text, "splice_block") and "block_range" in _function_body(
         text, "splice_block"
     )
@@ -170,28 +174,68 @@ def test_script_refuses_malformed_marker_states():
     assert "\\r" in _function_body(text, "marker_lines"), "markers must tolerate CRLF"
 
 
+def test_marker_refusal_detector_contrast():
+    """Contrast pair: a body that refuses trips the detector; one that only warns, or never orders, does not."""
+    assert refuses_malformed_markers('echo "Malformed"; [[ $b -eq 1 ]] || return 1')
+    assert not refuses_malformed_markers('echo "Malformed"; return 0')
+    assert not refuses_malformed_markers("[[ $b -eq 1 ]] || return 1")
+
+
+def installs_atomically(stage: str, install: str) -> bool:
+    """True when staging resolves the link and writes a temp file only, and install resolves it and moves."""
+    return (
+        "readlink -f" in stage
+        and "mktemp" in stage
+        and "readlink -f" in install
+        and "mv -f" in install
+        and '> "$tmp"' in stage
+        and "mv -f" not in stage
+    )
+
+
 def test_script_installs_atomically_and_fails_closed():
     text = _SCRIPT.read_text(encoding="utf-8")
     stage, install = _function_body(text, "stage_block"), _function_body(text, "install_staged")
-    assert "readlink -f" in stage and "mktemp" in stage and "readlink -f" in install and "mv -f" in install
+    assert installs_atomically(stage, install)
     for body in (stage, install, _function_body(text, "install_blocks")):
         assert not _WRITE_TO_ENV.search(body.replace(">>", "")), "writes through $1 / env path directly"
-    assert '> "$tmp"' in stage and "mv -f" not in stage, "phase 1 only writes the temp file"
     assert "chmod --reference" in _function_body(text, "copy_attrs") and "|| return 1" in _function_body(
         text, "copy_attrs"
     )
     assert "trap cleanup EXIT" in text and "INT TERM HUP" in text
 
 
-def test_install_builds_both_targets_before_moving_either():
-    """A late failure must not leave one target updated: every stage_block precedes every install_staged."""
-    body = _function_body(_SCRIPT.read_text(encoding="utf-8"), "install_blocks")
+def test_atomic_install_detector_contrast():
+    """Contrast pair: temp-file staging plus a later mv is accepted; moving during staging is rejected."""
+    stage = 'p="$(readlink -f "$1")"; tmp="$(mktemp)"; cat x > "$tmp"'
+    install = 'p="$(readlink -f "$1")"; mv -f "$2" "$p"'
+    assert installs_atomically(stage, install)
+    assert not installs_atomically(stage + '; mv -f "$tmp" "$p"', install)
+    assert not installs_atomically(stage, 'cp "$2" "$1"')
+
+
+def stages_precede_moves(body: str) -> bool:
+    """True when exactly two ``stage_block`` calls all come before exactly two ``install_staged`` calls."""
     stages = [m.start() for m in re.finditer(r"\bstage_block\b", body)]
     moves = [m.start() for m in re.finditer(r"\binstall_staged\b", body)]
-    assert len(stages) == 2 and len(moves) == 2 and max(stages) < min(moves), body
+    return len(stages) == 2 and len(moves) == 2 and max(stages) < min(moves)
+
+
+def test_install_builds_both_targets_before_moving_either():
+    """A late failure must not leave one target updated: every stage_block precedes every install_staged."""
+    text = _SCRIPT.read_text(encoding="utf-8")
+    body = _function_body(text, "install_blocks")
+    assert stages_precede_moves(body), body
     assert 'rm -f "$STAGED_MAIN" "$STAGED_SLM"' in body and "return 1" in body
-    cleanup = _function_body(_SCRIPT.read_text(encoding="utf-8"), "cleanup")
+    cleanup = _function_body(text, "cleanup")
     assert "STAGED_MAIN" in cleanup and "STAGED_SLM" in cleanup, "cleanup must remove both staged files"
+
+
+def test_staging_order_detector_contrast():
+    """Contrast pair: staging both first is accepted; installing between the two stages is rejected."""
+    assert stages_precede_moves("stage_block a\nstage_block b\ninstall_staged a\ninstall_staged b")
+    assert not stages_precede_moves("stage_block a\ninstall_staged a\nstage_block b\ninstall_staged b")
+    assert not stages_precede_moves("stage_block a\ninstall_staged a")
 
 
 def test_new_env_file_gets_the_named_mode_not_mktemp_0600():
@@ -202,12 +246,24 @@ def test_new_env_file_gets_the_named_mode_not_mktemp_0600():
     assert 'chmod "$NEW_ENV_MODE"' in attrs and attrs.index("NEW_ENV_MODE") < attrs.index("--reference")
 
 
+def long_functions(text: str) -> dict[str, int]:
+    """Shell functions longer than 30 lines, by name."""
+    spans = re.finditer(r"^(\w+)\(\) \{\n.*?^\}", text, re.DOTALL | re.MULTILINE)
+    return {m.group(1): m.group(0).count("\n") + 1 for m in spans if m.group(0).count("\n") + 1 > 30}
+
+
 def test_every_shell_function_is_at_most_30_lines():
     """map_key's pre-existing case table is the only exemption."""
-    text = _SCRIPT.read_text(encoding="utf-8")
-    spans = re.finditer(r"^(\w+)\(\) \{\n.*?^\}", text, re.DOTALL | re.MULTILINE)
-    long = {m.group(1): m.group(0).count("\n") + 1 for m in spans if m.group(0).count("\n") + 1 > 30}
+    long = long_functions(_SCRIPT.read_text(encoding="utf-8"))
     assert set(long) <= {"map_key"}, long
+
+
+def test_function_length_detector_contrast():
+    """Contrast pair: a 29-line function passes, a 40-line one is reported by name."""
+    short = "ok() {\n" + "  :\n" * 27 + "}\n"
+    big = "huge() {\n" + "  :\n" * 38 + "}\n"
+    assert long_functions(short) == {}
+    assert list(long_functions(short + big)) == ["huge"]
 
 
 def _script_read_roots(text: str) -> tuple[set[str], str]:
