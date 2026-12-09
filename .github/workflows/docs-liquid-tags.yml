@@ -39,19 +39,6 @@
 name: docs-liquid-tags
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'docs/**/*.md'
-      - 'docs/_config.yml'
-      - 'repo_tests/docs_liquid_tags_are_defined_17930_test.py'
-      - 'repo_tests/research_doc_linked_issues_18967_test.py'
-      - 'repo_tests/doc_model_tags_15219_test.py'
-      - 'repo_tests/kb_populate_one_home_19339_test.py'
-      - 'README.md'
-      - 'INSTALL.md'
-      - 'autobot-slm-backend/ansible/roles/agent_config/defaults/main.yml'
-      - '.github/workflows/docs-liquid-tags.yml'
 
 # Same rationale as every other path-gated job here (#14434): a superseded run
 # is work nothing will read. Guarded on the event rather than a bare `true`,
@@ -76,9 +63,8 @@ on:
         type: string
 run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || github.workflow }}"
 concurrency:
-  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || (github.event_name == 'push' && github.ref || github.run_id) }}
-  # #22981: a newer push to main supersedes the still-queued/running run for an older main commit.
-  cancel-in-progress: ${{ inputs.pr_number != '' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.run_id }}
+  cancel-in-progress: ${{ inputs.pr_number != '' }}
 
 permissions:
   contents: read
@@ -141,7 +127,7 @@ jobs:
           head-sha: ${{ steps.pr.outputs.head-sha }}
       - name: Ratchet base (#19283)  # #21713
         env:
-          EVENT_BASE: ${{ steps.release-base.outputs.base-sha || inputs.base_sha || github.event.merge_group.base_sha || (github.event_name == 'push' && github.event.before) || '' }}
+          EVENT_BASE: ${{ steps.release-base.outputs.base-sha || inputs.base_sha || github.event.merge_group.base_sha || '' }}
         run: |
           if [ -n "${EVENT_BASE//0/}" ]; then
             git fetch --no-tags --depth=1 origin "$EVENT_BASE"

@@ -18,23 +18,6 @@
 name: Phase Validation Integration
 
 on:
-  push:
-    branches: [ main ]
-    # #12986: the backend-Python entries are the canonical `backend-python`
-    # set from .github/filters/backend-python-paths.yml; GitHub cannot include a file in an event path filter,
-    # so pipeline-scripts/check_workflow_path_filters.py enforces the match.
-    paths:
-      - 'autobot-backend/**/*.py'
-      - 'autobot-slm-backend/**/*.py'
-      - 'autobot_shared/**/*.py'
-      - '.github/filters/backend-python-paths.yml'
-      - '**/requirements*.txt'
-      - 'requirements-ci/**'
-      - 'constraints/shared.txt'  # #21471: CI-plane versions live here
-      - 'pipeline-scripts/**'
-      - 'tools/lint/**'
-      - '.github/workflows/phase_validation.yml'
-      - '.github/actions/setup-python-suite/ci-config.yaml'
   workflow_dispatch:
     inputs:
       pr_number:
@@ -64,9 +47,8 @@ permissions:
 
 run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || github.workflow }}"
 concurrency:
-  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || (github.event_name == 'push' && github.ref || github.run_id) }}
-  # #22981: a newer push to main supersedes the still-queued/running run for an older main commit.
-  cancel-in-progress: ${{ inputs.pr_number != '' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.run_id }}
+  cancel-in-progress: ${{ inputs.pr_number != '' }}
 
 jobs:
   # #20825: a dispatched run validates its pins and ends CANCELLED when its head is stale. Parallel to the work on
@@ -340,7 +322,6 @@ jobs:
     name: Integration Phase Validation
     runs-on: ubuntu-latest
     needs: phase-validation
-    if: github.ref == 'refs/heads/release' || github.ref == 'refs/heads/main'
 
     steps:
     - name: Checkout code

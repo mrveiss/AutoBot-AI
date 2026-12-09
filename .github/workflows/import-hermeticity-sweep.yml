@@ -6,7 +6,7 @@ name: import-hermeticity-sweep
 # by "Choose what to sweep", from repo_tests/_import_hermeticity_scope.py -- the same
 # module the test reads its population from:
 #
-#   push to main, schedule, dispatch          FULL    these read the base
+#   stack run, schedule, dispatch             FULL    these read the base
 #   PR touching the sweep's own files         FULL    only a full run judges every
 #                                                     baseline entry
 #   PR touching an environment input          FULL    requirements-ci*, constraints, the
@@ -22,7 +22,8 @@ name: import-hermeticity-sweep
 # A SUBSET does not reach a module that gets to the changed one only through an
 # intermediate's FUNCTION called at import time, a change confined to a module outside
 # the swept packages, or a deleted module's former importers.
-# The FULL run on the push that merges the PR covers each; the scope module lists them.
+# The FULL run on the landing stack (a ci.yml `fan-out` dispatch without a pull request) covers each; the scope
+# module lists them.
 #
 # Failures are compared with the frozen, shrink-only baseline of the 54 offenders the
 # first full run found (repo_tests/import_hermeticity_known_offenders.py; #16262 drains
@@ -34,23 +35,10 @@ name: import-hermeticity-sweep
 # A schedule runs the DEFAULT branch's copy of a workflow. Since #16221 the default
 # branch is main, which carries this one, and the schedule fires: scheduled runs
 # 43588365281, 43710051996 and 43865400643 (2026-11-14 to 2026-11-16) read main. The
-# push trigger reads main after each merge that can change the answer. Only non-PR runs
+# nightly run reads main, and the landing stack's fan-out runs it FULL before a merge can change the answer
+# (no push trigger: CI runs only on the stack, owner rule 2026-12-09). Only non-PR runs
 # open, update or close an issue: those describe the base, not a diff that may never merge.
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'autobot-backend/**'
-      - 'autobot-slm-backend/**'
-      - 'autobot_shared/**'
-      - 'requirements-ci.txt'
-      - 'requirements-ci/**'
-      - 'constraints/shared.txt'  # #21471: CI-plane versions live here
-      - '.python-version'  # #21471: setup-python-ci reads the interpreter version here
-      - 'repo_tests/_import_hermeticity_scope.py'
-      - 'repo_tests/import_hermeticity_known_offenders.py'
-      - 'repo_tests/import_hermeticity_test.py'
-      - '.github/workflows/import-hermeticity-sweep.yml'
   schedule:
     - cron: "0 4 * * *"  # daily 04:00 UTC
   workflow_dispatch:
@@ -105,35 +93,7 @@ jobs:
           head-sha: ${{ inputs.head_sha }}
           base-sha: ${{ inputs.base_sha }}
 
-  # #22979: a push to main skips this workflow for an intermediate commit of a landing, or when a green run of it
-  # already covered the identical tree. Fails open to "run": a lookup error leaves skip empty.
-  verified:
-    name: verified tree
-    if: ${{ github.event_name == 'push' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      actions: read
-      contents: read
-    outputs:
-      skip: ${{ steps.v.outputs.skip }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/verified-tree
-        id: v
-        with:
-          token: ${{ github.token }}
-          equivalent-workflow: import-hermeticity-sweep.yml
-          equivalent-job: sweep
-          # The population floor is read from the preceding push commit (#20825): an equal tree is not equal work.
-          base-sensitive: 'true'
-
   sweep:
-    needs: [verified]
-    if: ${{ !cancelled() && needs.verified.outputs.skip != 'true' }}
     # Held (dependabot / release promotion), draft and un-admitted pull requests never reach this job: ci.yml's `fan-out` dispatches only what its `changes` job marked ready (#20825).
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -145,7 +105,7 @@ jobs:
       contents: read
       issues: write
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+      - uses: actions/checkout@v7
         with:
           # 2, not 1: the base SHA is fetched on its own at depth 1 by "Choose what to sweep"; no history
           # beyond that is needed (#16207).
@@ -156,7 +116,7 @@ jobs:
       # pull request's run names its merge base; a push or schedule run still reads HEAD^1.
       - name: Ratchet base (#19283)
         env:
-          EVENT_BASE: ${{ inputs.base_sha || (github.event_name == 'push' && github.event.before) || '' }}
+          EVENT_BASE: ${{ inputs.base_sha || '' }}
         run: |
           if [ -n "${EVENT_BASE//0/}" ]; then
             git fetch --no-tags --depth=1 origin "$EVENT_BASE"
@@ -271,7 +231,7 @@ jobs:
 
       - name: Keep the raw output
         if: always() && steps.mode.outputs.mode != 'none'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: import-hermeticity-sweep
           path: sweep-output.txt

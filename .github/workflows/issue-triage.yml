@@ -83,7 +83,7 @@ jobs:
       changed: ${{ steps.window.outputs.changed }}
       until: ${{ steps.window.outputs.until }}
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -92,7 +92,7 @@ jobs:
             .github/actions/upsert-pr-comment
 
       - name: Set up Python from .python-version
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        uses: actions/setup-python@v7
         with:
           python-version-file: '.python-version'
 
@@ -111,19 +111,19 @@ jobs:
       contents: read
       issues: write
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
       # The ask step below runs upsert_pr_comment.py, which imports autobot_shared (#22800).
       - name: Set up Python from .python-version
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        uses: actions/setup-python@v7
         with:
           python-version-file: '.python-version'
 
       - name: Triage issue
         id: triage
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3  # v9.0.0
+        uses: actions/github-script@v9
         env:
           # A deferral lasts at most a few runs (events and the 2h schedule); a week bounds it.
           ASK_MAX_AGE_HOURS: ${{ vars.ISSUE_TRIAGE_ASK_MAX_AGE_HOURS || '168' }}
@@ -202,7 +202,7 @@ jobs:
       contents: read
       issues: write
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -213,7 +213,7 @@ jobs:
       # #20903: the repo scripts import autobot_shared, which refuses an interpreter
       # below the .python-version floor; the runner default python3 is not guaranteed to meet it.
       - name: Set up Python from .python-version
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        uses: actions/setup-python@v7
         with:
           python-version-file: '.python-version'
 
@@ -254,7 +254,7 @@ jobs:
       contents: read
       issues: write
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+      - uses: actions/checkout@v7
         with:
           # A job holding a write token runs code from the default branch only.
           ref: ${{ github.event.repository.default_branch }}
@@ -268,7 +268,7 @@ jobs:
       # #20903: the repo scripts import autobot_shared, which refuses an interpreter
       # below the .python-version floor; the runner default python3 is not guaranteed to meet it.
       - name: Set up Python from .python-version
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        uses: actions/setup-python@v7
         with:
           python-version-file: '.python-version'
 

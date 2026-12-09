@@ -186,15 +186,19 @@ def test_the_helpers_reject_a_workflow_that_lost_its_steps():
 
 
 # ---------------------------------------------------------------------------
-# The guard runs the audit, on the base, on every push
+# The guard runs the audit, on the base, when dispatched: no CI listens to a push to main (owner rule 2026-12-09)
 # ---------------------------------------------------------------------------
 
 
-def test_the_guard_runs_on_a_push_to_the_integration_branch():
-    branches = (triggers(load_workflow()).get("push") or {}).get("branches")
-    assert isinstance(branches, list) and INTEGRATION_BRANCH in branches, (
-        f"the base guard does not trigger on a push to {INTEGRATION_BRANCH}, which is the "
-        "only branch a merge lands on — it would never see the tree it exists to check"
+def test_the_guard_is_dispatch_only_with_no_push_trigger_and_no_paths_filter():
+    """The audit moved to the landing stack, where `code-quality` runs the same script on the stack's tree.
+
+    This workflow stays as the manual audit-and-report entry; a tree-wide invariant is never path-filtered.
+    """
+    events = triggers(load_workflow())
+    assert "push" not in events and "workflow_dispatch" in events
+    assert "paths" not in (events["workflow_dispatch"] or {}) and "paths-ignore" not in (
+        events["workflow_dispatch"] or {}
     )
 
 
@@ -211,32 +215,6 @@ def test_the_guard_invokes_the_shared_audit_rather_than_reimplementing_it():
         f"the audit step does not call {AUDIT_SCRIPT} — a second copy of the ratchet "
         "would drift from the one the pre-commit hook enforces"
     )
-
-
-def test_the_guard_carries_no_paths_filter():
-    """A tree-wide invariant may not be gated on the diff that happened to arrive.
-
-    This is the concrete gap over ``code-quality``, which filters its push
-    trigger *and* its ``changes`` job on the backend-Python set: a merge that
-    touches no Python leaves a violation already sitting on the base entirely
-    unexamined. #14550/#14551 is the same lesson from the other direction — a
-    skipped required check reads to branch protection as a satisfied one.
-    """
-    push = triggers(load_workflow()).get("push") or {}
-    assert "paths" not in push and "paths-ignore" not in push, (
-        "the base guard declares a path filter, so a push that touches no matching "
-        "file skips it — and a skipped guard reports nothing, which is exactly what "
-        "a red base already looked like (#15102)"
-    )
-
-
-def test_the_paths_filter_check_rejects_a_workflow_that_grows_one():
-    """Contrast: prove the absence check can actually see a filter."""
-    mutated = copy.deepcopy(load_workflow())
-    push = mutated.get(True, mutated.get("on"))["push"]
-    push["paths"] = ["**/*.py"]
-
-    assert "paths" in (triggers(mutated).get("push") or {})
 
 
 # ---------------------------------------------------------------------------

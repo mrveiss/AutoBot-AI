@@ -21,7 +21,6 @@ from repo_tests._gate_verdict_driver import BASE, SCRIPT
 from repo_tests._gate_verdict_driver import run_verdict as _run
 from repo_tests._gate_verdict_driver import run_verdict_env
 from repo_tests._paths import repo_root
-from repo_tests.ci_python_shard_heavy_runner_test import evaluate
 
 
 def test_the_script_exists_and_is_executable_shaped():
@@ -94,38 +93,6 @@ def test_an_unadmitted_pull_request_fails_whatever_the_other_inputs_say():
         assert rc == 1 and "not admitted to a CI slot" in out, (changes, applies, work_ok, draft, held, out)
 
 
-def test_preflight_fails_closed_when_the_gate_applies():
-    """#22910: unrun work is neither passed nor skipped (mirrors held, #21490), even with work_ok claimed true."""
-    for work_ok in ("true", "false"):
-        rc, out = _run(GATE_PREFLIGHT="true", GATE_WORK_OK=work_ok)
-        assert rc == 1 and "preflight: not verified, not mergeable" in out, out
-
-
-def test_preflight_still_passes_a_gate_that_does_not_apply():
-    rc, out = _run(GATE_PREFLIGHT="true", GATE_APPLIES="false", GATE_WORK_OK="false")
-    assert rc == 0 and "not affected" in out
-
-
-def test_draft_held_and_unadmitted_win_over_preflight():
-    rc, out = _run(GATE_PREFLIGHT="true", GATE_ADMITTED="false")
-    assert rc == 1 and "not admitted to a CI slot" in out
-    rc, out = _run(GATE_PREFLIGHT="true", GATE_DRAFT="true")
-    assert rc == 1 and "draft: mark ready for review" in out
-    rc, out = _run(GATE_PREFLIGHT="true", GATE_HELD="true")
-    assert rc == 1 and "held:" in out
-    rc, out = _run(GATE_PREFLIGHT="true", GATE_CHANGES_RESULT="failure")
-    assert rc == 1 and "path detection" in out
-
-
-@pytest.mark.parametrize("value", [None, "false", ""])
-def test_unset_or_false_preflight_has_no_effect(value):
-    override = {} if value is None else {"GATE_PREFLIGHT": value}
-    rc, out = _run(**override)
-    assert rc == 0 and "verified" in out
-    rc, out = _run(GATE_WORK_OK="false", **override)
-    assert rc == 1 and "preflight" not in out
-
-
 _VERDICT_GATES = {
     "code-quality",
     "python-suite",
@@ -137,101 +104,23 @@ _VERDICT_GATES = {
     "verify-generated-types",
     "verify-precommit-config",
 }
-_HEAVY_RUN_JOBS = [
-    "provision-packages",
-    "python-shard",
-    "run-python-frontend-guards",
-    "frontend-related-specs",
-    "frontend-tests",
-    "run-startup-import-smoke",
-    "run-frontend-test",
-    "run-docker-smoke",
-    "run-api-wiring",
-    "run-migration-gate",
-    "run-codeql",
-    "run-ai-security-review",
-    "run-npm-package-tests",
-    "run-slm-frontend",
-]
 
 
-_RUNS_ON_PREFLIGHT = {"code-quality", "verify-generated-types", "verify-precommit-config"}
-
-
-def test_every_required_gate_but_the_preflight_ones_passes_preflight_to_the_verdict():
-    """#22910: a gate that forgets `preflight` reads skipped heavy work as `skipped`.
-
-    The gates whose work runs on pre-flight must not pass it.
-    """
+def test_no_gate_passes_a_tier_or_a_carried_run_to_the_verdict():
+    """Owner rule 2026-12-09: no pre-flight tier, and no CI on a push to main, so nothing is excused or carried."""
     jobs = yaml.safe_load((_WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))["jobs"]
     seen = set()
     for name, job in jobs.items():
         for step in job.get("steps", []):
             if str(step.get("uses", "")).endswith("actions/gate-verdict"):
-                passes = "preflight" in step["with"]
-                assert passes == (name not in _RUNS_ON_PREFLIGHT), name
+                assert not {"preflight", "carried-run"} & set(step["with"]), name
                 seen.add(name)
     assert seen == _VERDICT_GATES
 
 
-def test_generated_types_runs_on_preflight_and_its_auto_fix_never_does():
-    assert "preflight" not in str(_ci_job("run-generated-types")["if"])
-    assert "outputs.preflight != 'true'" in " ".join(str(_ci_job("run-auto-fix-types")["if"]).split())
-
-
-def _holds(job: dict, **outputs: str) -> bool:
-    """The job's `if`, evaluated: every `needs.changes.outputs.<k>` is 'true' (an `!= 'true'` exclusion, 'false') unless `outputs` overrides it, and the
-    always-true status functions are dropped. Behaviour, not text: `||` for `&&` or an extra `|| true` changes it."""
-    expr = " ".join(str(job["if"]).split()).replace("!cancelled() &&", "").replace("always() &&", "")
-    refs = re.findall(r"needs\.changes\.outputs\.\w+", expr)
-    ctx = {ref: "false" if f"{ref} != 'true'" in expr else "true" for ref in refs}  # an exclusion is off by default
-    ctx.update({f"needs.changes.outputs.{k}": v for k, v in outputs.items()})
-    return bool(evaluate(expr, ctx))
-
-
-def test_precommit_and_the_secret_scan_run_on_preflight_without_the_heavy_scans():
-    """#22910: the pre-commit sweep and the whole-tree secret scan are cheap and secret-free; deps and SAST stay off."""
-    assert "preflight" not in str(_ci_job("run-precommit")["if"])
-    sec = _ci_job("run-security")
-    # The scan runs when ready and EITHER the diff asks for it OR the run is a pre-flight; never when not ready.
-    assert _holds(sec, preflight="true", run_security="false")
-    assert _holds(sec, preflight="false", run_security="true")
-    assert not _holds(sec, preflight="false", run_security="false")
-    assert not _holds(sec, ready="false", preflight="true", run_security="true")
-    with_ = _ci_job("run-security")["with"]
-    for key, flag in (("deps", "run_deps_scan"), ("static_analysis", "run_static_analysis")):
-        assert with_[key] == "${{ needs.changes.outputs.preflight != 'true' && needs.changes.outputs." + flag + " }}"
-
-
-@pytest.mark.parametrize("name", ["preflight-reach-guards", "preflight-api-contract"])
-def test_the_preflight_only_guard_jobs_run_on_preflight_and_nowhere_else(name):
-    job = _ci_job(name)
-    assert _holds(job, preflight="true"), name
-    assert not _holds(job, preflight="false"), name
-    assert "short-check" in job["needs"], name
-
-
-@pytest.mark.parametrize("name", _HEAVY_RUN_JOBS)
-def test_every_heavy_job_carries_the_preflight_clause(name):
-    job = _ci_job(name)
-    assert not _holds(job, preflight="true"), name  # a pre-flight never runs the full tier
-    assert _holds(job, preflight="false"), name  # and the clause is the only thing that stops it
-
-
-def test_changes_refuses_preflight_on_a_ref_that_is_not_a_pull_request_head():
-    steps = _ci_job("changes")["steps"]
-    refuse = next(s for s in steps if "Refuse a preflight run" in s.get("name", ""))
-    cond = refuse["if"]
-    assert "inputs.tier == 'preflight'" in cond and "steps.pr.outputs.is-pr != 'true'" in cond
-    for ref in ("refs/heads/main", "refs/heads/release", "refs/heads/stack/", "refs/tags/"):
-        assert ref in cond, ref
-    assert "exit 1" in refuse["run"]
-    assert steps.index(refuse) > next(i for i, s in enumerate(steps) if s.get("id") == "pr")
-
-
-def test_a_preflight_dispatch_has_its_own_concurrency_group():
-    group = yaml.safe_load((_WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))["concurrency"]["group"]
-    assert "inputs.tier == 'preflight'" in group and "-preflight" in group
+def test_the_verdict_script_reads_no_tier_and_no_carried_run():
+    text = SCRIPT.read_text(encoding="utf-8")
+    assert "PREFLIGHT" not in text and "CARRIED" not in text
 
 
 def test_the_verdict_has_no_no_op_success_path():
@@ -261,7 +150,7 @@ def test_draft_only_matters_on_pull_request():
 def test_a_skipped_or_failed_suite_that_applies_is_not_evidence(detail):
     """#18106: a draft-era replay once left python-suite `skipped` with zero shards run."""
     rc, out = _run(GATE_WORK_OK="false", GATE_WORK_DETAIL=detail)
-    assert rc == 1 and "did not pass" in out
+    assert rc == 1 and "upstream failed" in out
 
 
 def test_an_unset_admitted_is_not_admitted():

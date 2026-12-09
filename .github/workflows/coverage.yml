@@ -20,10 +20,6 @@ on:
   schedule:
     # Nightly, well clear of the working day.
     - cron: '0 2 * * *'
-  push:
-    # Post-merge on the integration branch, so the figure tracks what actually
-    # landed rather than only what a nightly happened to catch.
-    branches: [ main ]
   workflow_dispatch:
 
 permissions:
@@ -35,74 +31,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # A scheduled run is skipped when this commit already has a successful push run: the same tree
-  # was just instrumented, so a second pass buys nothing (#22542).
-  already-covered:
-    name: already covered by a push run
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: read
-      contents: read  # sparse checkout of scripts/lib for retry_gh (#22828)
-    outputs:
-      skip: ${{ steps.check.outputs.skip }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          sparse-checkout: scripts/lib
-          persist-credentials: false
-      - id: check
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
-        run: |
-          skip=false
-          source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
-          if [ "${EVENT}" = "schedule" ]; then
-            q="head_sha=${GITHUB_SHA}&event=push&status=success"
-            url="repos/${GITHUB_REPOSITORY}/actions/workflows/coverage.yml/runs?${q}"
-            # A push run is coverage evidence only when its coverage-report job succeeded (#22979): an intermediate
-            # commit of a landing skips every shard and still concludes success.
-            ids=$(retry_gh api "${url}" --jq '.workflow_runs[].id' || true)
-            for id in ${ids}; do
-              ok=$(retry_gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${id}/jobs?per_page=100" \
-                --jq '[.jobs[] | select(.name == "coverage-report" and .conclusion == "success")] | length' || echo 0)
-              if [ "${ok:-0}" -gt 0 ] 2>/dev/null; then skip=true; break; fi
-            done
-          fi
-          echo "skip=${skip}" >> "$GITHUB_OUTPUT"
-
-  # #22979: a push to main skips this workflow for an intermediate commit of a landing, or when a green run of it
-  # already covered the identical tree. Fails open to "run": a lookup error leaves skip empty.
-  verified:
-    name: verified tree
-    if: ${{ github.event_name == 'push' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      actions: read
-      contents: read
-    outputs:
-      skip: ${{ steps.v.outputs.skip }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/verified-tree
-        id: v
-        with:
-          token: ${{ github.token }}
-          equivalent-workflow: coverage.yml
-          equivalent-job: coverage-report
-
   coverage-shard:
     name: coverage shard ${{ matrix.shard }}/12
-    needs: [already-covered, verified]
-    # `verified` failing or skipping must never drop the shards (it would lose the baseline): only skip=true does.
-    if: >-
-      ${{ !cancelled() && needs.already-covered.result == 'success'
-      && needs.already-covered.outputs.skip != 'true' && needs.verified.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
     # Instrumentation makes the tail shard far slower than the PR gate's, and
     # observed runner variance on this suite is roughly 2x for identical work.

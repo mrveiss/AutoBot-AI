@@ -4,8 +4,10 @@
 # Author: mrveiss
 """Every ci.yml job reaches the self-hosted runners only through the one trust gate (#22975).
 
-``changes.outputs.heavy_runner`` is the one definition of "trusted and pooled". A job either routes through it
-(directly, or by passing a ``runner`` input to a reusable workflow) or is listed here as hosted-only with a reason.
+``changes.outputs.runner`` (decided once, by the ``route`` step) is the one definition of "trusted and pooled". A job
+either routes through it (directly as ``fromJSON(needs.changes.outputs.runner)``, or by passing it as the ``runner``
+input of a reusable workflow) or is listed here as hosted-only with a reason. There is no slot count and no per-job
+expression: a trusted stack run queues ALL its jobs on the pool (owner rule 2026-12-09).
 Fork code never reaches the host: no job can select ``self-hosted`` without that output (or, for ``changes`` itself,
 its event clause plus a refusal of every ``ci/pr-*`` ref).
 """
@@ -30,15 +32,11 @@ WORKFLOW_REACH = declare(
     floor=82,
     growth=10,
 )
-_POOL = "fromJSON('[\"self-hosted\",\"autobot-heavy\"]') || 'ubuntu-latest'"
-_POOL_INPUT = '\'["self-hosted","autobot-heavy"]\' || \'"ubuntu-latest"\''
-_GATE = "needs.changes.outputs.heavy_runner == 'true' && needs.changes.outputs.heavy_slots"
-_SHARD_JOBS = {"python-shard", "provision-packages"}  # pinned by ci_python_shard_heavy_runner_test.py
+_RUNS_ON = "${{ fromJSON(needs.changes.outputs.runner) }}"
+_RUNNER_INPUT = "${{ needs.changes.outputs.runner }}"
 
-# ci.yml direct jobs that stay on GitHub-hosted runners, and why.
-_HOSTED_DIRECT = {
-    "release-eligible": "publishes the release-eligible status with the PR token: never on the shared host"
-}
+# ci.yml direct jobs that stay on GitHub-hosted runners, and why. None: release-eligible moved to its own workflow.
+_HOSTED_DIRECT: dict[str, str] = {}
 
 # ci.yml `uses:` jobs that stay on GitHub-hosted runners, and why.
 _HOSTED_CALLS = {
@@ -69,12 +67,12 @@ def _called_files() -> set[str]:
 
 def test_every_direct_job_routes_through_the_canonical_gate() -> None:
     for name, job in _jobs().items():
-        if "uses" in job or name in _SHARD_JOBS or name == "changes":
+        if "uses" in job or name == "changes":
             continue
         if name in _HOSTED_DIRECT:
             assert _norm(job["runs-on"]) == "ubuntu-latest", f"{name} is hosted-only but says otherwise"
             continue
-        assert _GATE + " != '0' && " + _POOL in _norm(job["runs-on"]), f"{name}: runs-on is not the canonical gate"
+        assert _norm(job["runs-on"]) == _RUNS_ON, f"{name}: runs-on is not the one routing expression"
         assert "changes" in job["needs"], f"{name}: the gate reads needs.changes"
 
 
@@ -86,7 +84,7 @@ def test_every_called_workflow_gets_the_runner_or_is_listed_hosted() -> None:
         if name in _HOSTED_CALLS:
             assert runner == "", f"{name} is hosted-only ({_HOSTED_CALLS[name]}) but passes a runner"
         else:
-            assert _POOL_INPUT in runner and _GATE + " != '0' && " in runner, f"{name}: non-canonical runner"
+            assert runner == _RUNNER_INPUT, f"{name}: non-canonical runner"
             assert "changes" in job["needs"]
 
 
@@ -159,7 +157,7 @@ def _changes_routes(event: str, ref: str, var: str, ours: str) -> bool:
 @pytest.mark.parametrize(
     ("event", "ref", "var", "ours", "expected"),
     [
-        ("push", "refs/heads/main", "on", "", True),
+        ("push", "refs/heads/main", "on", "", False),  # no CI on a push to main (owner rule 2026-12-09)
         ("push", "refs/heads/main", "off", "", False),
         ("workflow_dispatch", "refs/heads/stack/x", "on", "true", True),
         ("workflow_dispatch", "refs/heads/stack/x", "on", "false", False),

@@ -35,13 +35,13 @@
 # #15100 merged with ZERO required contexts on the head it merged, which only
 # `enforce_admins: false` explains, and only the repo owner can change that.
 
+# OWNER RULE 2026-12-09: no CI runs on a push to main, so this workflow no longer listens to one. The same audit runs on
+# every landing stack's tree (`code-quality`, step "Audit the python-file-size ceilings for drift"), before the merge;
+# this file stays as the manual audit-and-report entry (workflow_dispatch).
+
 name: Ratchet Base Guard
 
 on:
-  push:
-    # No `paths:` filter, deliberately — see the header. `git ls-files` is what
-    # scopes this run, not the diff.
-    branches: [ main ]
   workflow_dispatch:
 
 concurrency:

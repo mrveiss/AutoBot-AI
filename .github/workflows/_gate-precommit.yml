@@ -139,7 +139,7 @@ jobs:
       # Version matches the rest of CI.
       - name: Set up Node
         if: inputs.sweep == 'true'
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020  # v7.0.0
+        uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
 
@@ -175,8 +175,7 @@ jobs:
         env:
           IS_PULL_REQUEST: ${{ inputs.is_pr == 'true' }}
           BASE_SHA: ${{ inputs.base_sha }}
-          PUSH_BEFORE_SHA: >-
-            ${{ github.event_name == 'push' && github.event.before || github.event.merge_group.base_sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.merge_group.base_sha }}
           # #21728: the api.ts regeneration hooks are a commit-time early warning. In CI the
           # verify-generated-types gate is the authority, on the pinned environment it builds; this job
           # has neither the pinned backend packages nor the frontends' node_modules, so the hooks could

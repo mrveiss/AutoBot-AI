@@ -1,5 +1,7 @@
 # A PR with any merge conflict fails CI at once (#19769)
 #
+# Owner rule 2026-12-09: no CI on a push to main. The sweep runs on the schedule (every ten minutes) and on dispatch.
+#
 # Maintainer decision (2026-10-27): "if there is a single conflict in pr ci should
 # autofail". A push to main can put an open PR into conflict while its CI is mid-run;
 # those runs measure a tree that can never merge and hold runner slots.
@@ -35,9 +37,6 @@
 name: pr-merge-conflict-gate
 
 on:
-  push:
-    branches:
-      - main
   schedule:
     - cron: '*/10 * * * *'
   workflow_dispatch:
