@@ -17,22 +17,28 @@
 # source-run means every gate runs. The script never exits non-zero: a broken lookup must cost CI time, never block it.
 #
 # Inputs (env): EVENT_NAME, REF, SHA (the pushed commit), REPO, MAX_RUNS (default 10), MAX_COMMITS (default 50),
-# GITHUB_OUTPUT. `gh` reads GH_TOKEN. Output: source-run (a run id, or empty) and match (tip | intermediate, or empty).
+# GITHUB_OUTPUT. `gh` reads GH_TOKEN. Output: source-run (a run id, or empty), match
+# (tip | intermediate, or empty), skip, equivalent-run.
 set -uo pipefail
 
-emit() { printf 'source-run=%s\nmatch=%s\n' "$1" "$2" >> "${GITHUB_OUTPUT}"; }
+emit() {
+  printf 'source-run=%s\nmatch=%s\nskip=%s\nequivalent-run=%s\n' "$1" "$2" "${3:-false}" "${4:-}" >> "${GITHUB_OUTPUT}"
+}
 none() { echo "verified-tree: $* -- every gate runs"; emit "" ""; exit 0; }
 
 [ "${EVENT_NAME:-}" = "push" ] && [ "${REF:-}" = "refs/heads/main" ] || none "not a push to main"
 : "${SHA:?}" "${REPO:?}"
 MAX_RUNS="${MAX_RUNS:-10}"
 MAX_COMMITS="${MAX_COMMITS:-50}"
+EQUIV_WORKFLOW="${EQUIV_WORKFLOW:-}"
 
 tree="$(git rev-parse "${SHA}^{tree}" 2>/dev/null)" || none "cannot read the tree of ${SHA}"
-runs="$(gh api "repos/${REPO}/actions/workflows/ci.yml/runs?event=workflow_dispatch&status=success&per_page=30" \
-  --jq '.workflow_runs[] | select(.conclusion == "success" and (.head_branch | startswith("stack/")))
-        | "\(.id) \(.head_sha)"' 2>/dev/null)" || none "cannot list the green stack runs"
-[ -n "${runs}" ] || none "no green stack run"
+
+# "<id> <head_sha>" lines of the green runs of one workflow; $2 is the jq head_branch condition.
+green_runs() {
+  gh api "repos/${REPO}/actions/workflows/$1/runs?status=success&per_page=30" \
+    --jq ".workflow_runs[] | select(.conclusion == \"success\" and ($2)) | \"\\(.id) \\(.head_sha)\"" 2>/dev/null
+}
 
 # The commits one stack run introduced: its tip plus the first-parent chain down to the merge base with this push.
 stack_trees() {
@@ -44,18 +50,36 @@ stack_trees() {
     "${base}..${tip}" 2>/dev/null | grep -v '^commit ' | sed 's/^/intermediate /'
 }
 
-n=0
-while read -r id tip; do
-  [ -n "${id}" ] || continue
-  n=$((n + 1)); [ "${n}" -le "${MAX_RUNS}" ] || break
-  trees="$(stack_trees "${tip}")"   # captured, not piped: `grep -q` closing the pipe early fails it under pipefail
-  match=""
-  if printf '%s\n' "${trees}" | grep -qx "tip ${tree}"; then match=tip
-  elif printf '%s\n' "${trees}" | grep -qx "intermediate ${tree}"; then match=intermediate; fi
-  if [ -n "${match}" ]; then
-    echo "verified-tree: tree ${tree} matches green stack run ${id} (tip ${tip}) as ${match} -- gates carry its verdict"
-    emit "${id}" "${match}"
-    exit 0
-  fi
-done <<< "${runs}"
-none "no green stack run covers tree ${tree}"
+# Sets run_id and match for the green stack ci.yml run covering this tree; both empty otherwise.
+find_stack_match() {
+  local runs id tip trees n=0
+  run_id=""; match=""
+  runs="$(green_runs ci.yml '.head_branch | startswith("stack/")')" || { echo "verified-tree: no run list"; return; }
+  while read -r id tip; do
+    [ -n "${id}" ] || continue
+    n=$((n + 1)); [ "${n}" -le "${MAX_RUNS}" ] || break
+    trees="$(stack_trees "${tip}")"   # captured, not piped: `grep -q` closing the pipe early fails it under pipefail
+    if printf '%s\n' "${trees}" | grep -qx "tip ${tree}"; then run_id="${id}"; match=tip; return
+    elif printf '%s\n' "${trees}" | grep -qx "intermediate ${tree}"; then run_id="${id}"; match=intermediate; return; fi
+  done <<< "${runs}"
+}
+
+# Sets equiv_id: a green run of EQUIV_WORKFLOW, on main or a stack branch, whose head tree is this tree.
+find_equivalent() {
+  local runs id sha
+  equiv_id=""
+  [ -n "${EQUIV_WORKFLOW}" ] || return 0
+  runs="$(green_runs "${EQUIV_WORKFLOW}" '.head_branch == "main" or (.head_branch | startswith("stack/"))')" || return 0
+  while read -r id sha; do
+    [ -n "${id}" ] || continue
+    if [ "$(git rev-parse "${sha}^{tree}" 2>/dev/null)" = "${tree}" ]; then equiv_id="${id}"; return; fi
+  done <<< "${runs}"
+}
+
+find_stack_match
+find_equivalent
+skip=false
+{ [ "${match}" = intermediate ] || [ -n "${equiv_id}" ]; } && [ -n "${EQUIV_WORKFLOW}" ] && skip=true
+[ -n "${match}" ] && echo "verified-tree: tree ${tree} matches green stack run ${run_id} as ${match}"
+[ "${skip}" = true ] && echo "verified-tree: ${EQUIV_WORKFLOW} skipped (match=${match:-none} equiv=${equiv_id:-none})"
+emit "${run_id}" "${match}" "${skip}" "${equiv_id}"

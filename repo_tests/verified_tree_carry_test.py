@@ -55,21 +55,23 @@ def _landing(tmp_path):
     return repo, {"m0": m0, "s1": s1, "s2": s2, "m1": m1, "m2": m2}
 
 
-def _fake_gh(tmp_path, runs):
+def _fake_gh(tmp_path, runs, equiv=()):
     (tmp_path / "runs.json").write_text(json.dumps({"workflow_runs": runs}), encoding="utf-8")
+    (tmp_path / "equiv.json").write_text(json.dumps({"workflow_runs": list(equiv)}), encoding="utf-8")
     gh = tmp_path / "bin" / "gh"
     gh.parent.mkdir(exist_ok=True)
     gh.write_text(
         '#!/usr/bin/env bash\n[ -z "$FAKE_GH_FAIL" ] || exit 1\n'
-        'while [ $# -gt 0 ]; do [ "$1" = --jq ] && f="$2"; shift; done\n'
-        f'jq -r "$f" {tmp_path / "runs.json"}\n',
+        'while [ $# -gt 0 ]; do [ "$1" = --jq ] && f="$2"; case "$1" in *workflows/ci.yml/*) w=runs;; esac\n'
+        "shift; done\n"
+        f'jq -r "$f" {tmp_path}/${{w:-equiv}}.json\n',
         encoding="utf-8",
     )
     gh.chmod(0o755)
 
 
-def _run(tmp_path, repo, sha, runs, event="push", ref="refs/heads/main", fail=False):
-    _fake_gh(tmp_path, runs)
+def _run(tmp_path, repo, sha, runs, event="push", ref="refs/heads/main", fail=False, equiv=None, full=False):
+    _fake_gh(tmp_path, runs, equiv or ())
     out = tmp_path / "out"
     out.write_text("", encoding="utf-8")
     env = {
@@ -81,10 +83,13 @@ def _run(tmp_path, repo, sha, runs, event="push", ref="refs/heads/main", fail=Fa
         "GITHUB_OUTPUT": str(out),
         **GIT_ENV,
         **({"FAKE_GH_FAIL": "1"} if fail else {}),
+        **({"EQUIV_WORKFLOW": "coverage.yml"} if equiv is not None else {}),
     }
     proc = subprocess.run(["bash", str(SCRIPT)], cwd=repo, env=env, capture_output=True, text=True, check=False)
     assert proc.returncode == 0, "the lookup must never fail the job"
     kv = dict(line.split("=", 1) for line in out.read_text(encoding="utf-8").split())
+    if full:
+        return kv["skip"], kv["equivalent-run"]
     return kv["source-run"], kv["match"]
 
 
@@ -206,3 +211,50 @@ def test_statuses_write_is_granted_to_the_job_only_never_workflow_wide():
     doc = yaml.safe_load(CI.read_text(encoding="utf-8"))
     assert "statuses" not in (doc.get("permissions") or {})
     assert doc["jobs"]["release-eligible"]["permissions"]["statuses"] == "write"
+
+
+def _equiv_run(sha, run_id=222, branch="main"):
+    return {"id": run_id, "head_sha": sha, "head_branch": branch, "conclusion": "success"}
+
+
+def _skip(tmp_path, repo, sha, runs, equiv, **kw):
+    return _run(tmp_path, repo, sha, runs, equiv=equiv, full=True, **kw)
+
+
+def test_a_path_light_workflow_skips_an_intermediate_commit_of_a_landing(tmp_path):
+    repo, c = _landing(tmp_path)
+    assert _skip(tmp_path, repo, c["m1"], [_stack_run(c["s2"])], []) == ("true", "")
+
+
+def test_a_tip_with_an_equivalent_green_run_of_the_same_workflow_is_skipped(tmp_path):
+    repo, c = _landing(tmp_path)
+    cov = [_equiv_run(c["s2"], branch="stack/1")]
+    assert _skip(tmp_path, repo, c["m2"], [_stack_run(c["s2"])], cov) == ("true", "222")
+
+
+def test_a_tip_without_an_equivalent_run_still_runs(tmp_path):
+    repo, c = _landing(tmp_path)
+    assert _skip(tmp_path, repo, c["m2"], [_stack_run(c["s2"])], []) == ("false", "")
+    other = [_equiv_run(c["s1"], branch="stack/1")]  # a different tree
+    assert _skip(tmp_path, repo, c["m2"], [_stack_run(c["s2"])], other) == ("false", "")
+
+
+def test_a_lookup_error_runs_the_path_light_workflow(tmp_path):
+    repo, c = _landing(tmp_path)
+    assert _skip(tmp_path, repo, c["m1"], [_stack_run(c["s2"])], [_equiv_run(c["m1"])], fail=True) == ("false", "")
+
+
+def test_a_schedule_or_dispatch_is_never_skipped(tmp_path):
+    repo, c = _landing(tmp_path)
+    cov = [_equiv_run(c["m2"])]
+    assert _skip(tmp_path, repo, c["m2"], [], cov, event="schedule", ref="refs/heads/main") == ("false", "")
+
+
+def test_coverage_and_hermeticity_use_the_one_action_and_never_lose_the_baseline_on_a_lookup_failure():
+    for name, job in (("coverage.yml", "coverage-shard"), ("import-hermeticity-sweep.yml", "sweep")):
+        doc = yaml.safe_load((repo_root() / ".github" / "workflows" / name).read_text(encoding="utf-8"))
+        steps = doc["jobs"]["verified"]["steps"]
+        use = next(s for s in steps if s.get("uses") == "./.github/actions/verified-tree")
+        assert use["with"]["equivalent-workflow"] == name
+        cond = doc["jobs"][job]["if"]
+        assert "!cancelled()" in cond and "needs.verified.outputs.skip != 'true'" in cond

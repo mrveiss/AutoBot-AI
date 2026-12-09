@@ -66,10 +66,36 @@ jobs:
           fi
           echo "skip=${skip}" >> "$GITHUB_OUTPUT"
 
+  # #22979: a push to main skips this workflow for an intermediate commit of a landing, or when a green run of it
+  # already covered the identical tree. Fails open to "run": a lookup error leaves skip empty.
+  verified:
+    name: verified tree
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      skip: ${{ steps.v.outputs.skip }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/verified-tree
+        id: v
+        with:
+          token: ${{ github.token }}
+          equivalent-workflow: coverage.yml
+
   coverage-shard:
     name: coverage shard ${{ matrix.shard }}/12
-    needs: already-covered
-    if: needs.already-covered.outputs.skip != 'true'
+    needs: [already-covered, verified]
+    # `verified` failing or skipping must never drop the shards (it would lose the baseline): only skip=true does.
+    if: >-
+      ${{ !cancelled() && needs.already-covered.result == 'success'
+      && needs.already-covered.outputs.skip != 'true' && needs.verified.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
     # Instrumentation makes the tail shard far slower than the PR gate's, and
     # observed runner variance on this suite is roughly 2x for identical work.
