@@ -263,7 +263,7 @@ def test_control_a_stale_deferred_entry_is_detected():
 
 
 def test_the_exempt_paths_are_the_shared_lists():
-    assert _exempt("impact") == "cross-source"
+    assert _exempt("impact") is None  # scoped now (#21010): a caller must send its source
     assert _exempt("patterns/tasks") == "cross-source"
     assert _exempt("index/cancel") == PR2_REASON
     assert _exempt("index/current") is None  # scoped now: a caller must send its source
@@ -305,7 +305,7 @@ def test_control_exempt_and_commented_paths_are_not_examined():
     text = "\n".join(
         [
             "api.get('/api/analytics/codebase/sources')",
-            "api.get('/api/analytics/codebase/impact?x=1')",
+            "api.get('/api/analytics/codebase/patterns/tasks?x=1')",
             "api.post(`/api/analytics/codebase/sources/${id}/sync`)",
             "// api.get('/api/analytics/codebase/stats')",
             "/**",

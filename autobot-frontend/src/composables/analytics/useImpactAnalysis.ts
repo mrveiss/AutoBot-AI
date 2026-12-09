@@ -6,7 +6,9 @@
  * Impact analysis — "what breaks if I change this" (#13506).
  *
  * Wraps `GET /api/analytics/codebase/impact`, which walks the code graph
- * backwards from a node and reports what transitively calls it.
+ * backwards from a node and reports what transitively calls it. The route
+ * requires the code source (#21010): `withSourceId` adds it, so a walk never
+ * reads another source's graph.
  *
  * The engine (#13471) was built so a truncated walk cannot pass for a complete
  * one — that is the defect #13468 was filed to remove. The response therefore
@@ -18,9 +20,10 @@
 
 import { computed, ref } from 'vue'
 
-import { getApiBase } from '@/config/ssot-config'
+import i18n from '@/i18n'
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
+import { sourceIdInUrl } from '@/utils/sourceIdInUrl'
 
 const logger = createLogger('useImpactAnalysis')
 
@@ -44,7 +47,12 @@ export interface ImpactResponse {
   message?: string
 }
 
-export function useImpactAnalysis() {
+export interface UseImpactAnalysisOptions {
+  /** Appends the selected code source to a URL; the route requires `source_id` (#21010). */
+  withSourceId: (url: string) => string
+}
+
+export function useImpactAnalysis({ withSourceId }: UseImpactAnalysisOptions) {
   const loading = ref(false)
   const error = ref<string | null>(null)
   const result = ref<ImpactResponse | null>(null)
@@ -71,7 +79,14 @@ export function useImpactAnalysis() {
   async function analyze(nodeId: string, maxDepth?: number): Promise<void> {
     const id = nodeId.trim()
     if (!id) {
-      error.value = 'A node id is required.'
+      error.value = i18n.global.t('analytics.codebase.impact.needsNodeId')
+      return
+    }
+
+    // The route requires the code source (#21010); the view's scoper holds the selection.
+    const sourceId = sourceIdInUrl(withSourceId('/'))
+    if (!sourceId) {
+      error.value = i18n.global.t('analytics.codebase.impact.needsSource')
       return
     }
 
@@ -80,11 +95,10 @@ export function useImpactAnalysis() {
     result.value = null
 
     try {
-      const params = new URLSearchParams({ node_id: id })
-      if (maxDepth !== undefined) params.set('max_depth', String(maxDepth))
-      result.value = await apiClient.get<ImpactResponse>(
-        `${getApiBase()}/analytics/codebase/impact?${params.toString()}`,
-      )
+      const depth = maxDepth !== undefined ? { max_depth: maxDepth } : {}
+      result.value = (await apiClient.call('get', '/api/analytics/codebase/impact', {
+        query: { source_id: sourceId, node_id: id, ...depth },
+      })) as ImpactResponse
       logger.info(
         'Impact walk for %s: %d reached%s',
         id,

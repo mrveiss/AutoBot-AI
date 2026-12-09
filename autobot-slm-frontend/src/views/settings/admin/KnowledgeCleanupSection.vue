@@ -9,6 +9,7 @@
  *
  *   1. Stored connector credentials: records holding a clear-text copy beside the secrets-store copy.
  *   2. Empty vector collections: knowledge-base collections holding zero vectors.
+ *   3. Unscoped code-graph rows: legacy rows written before the graph was scoped to a code source (#21010).
  *
  * Each row only PROPOSES a removal (an approval-gate request). The decision is made in the existing
  * Approvals inbox; this section has no approve control and removes nothing itself.
@@ -20,6 +21,7 @@ import {
   useKnowledgeCleanupApi,
   type ConnectorCredentialScan,
   type EmptyCollectionsReport,
+  type UnscopedCodeGraphReport,
 } from '@/composables/useKnowledgeCleanupApi'
 import { BaseAlert, BaseButton, BaseTable, type BaseTableColumn, createLogger } from '@autobot/ui'
 
@@ -110,6 +112,42 @@ async function proposeDelete(collection: string): Promise<void> {
   }
 }
 
+// -- Unscoped code-graph rows ---------------------------------------------
+
+const codeGraph = ref<UnscopedCodeGraphReport | null>(null)
+const codeGraphLoading = ref(false)
+const codeGraphProposing = ref(false)
+const codeGraphError = ref('')
+const codeGraphResult = ref<RowResult | null>(null)
+
+async function fetchCodeGraph(): Promise<void> {
+  codeGraphLoading.value = true
+  codeGraphError.value = ''
+  try {
+    codeGraph.value = await api.getUnscopedCodeGraph()
+  } catch (err) {
+    codeGraphError.value = autobotApiErrorMessage(err, t('dataHygiene.knowledge.codeGraph.loadErrorFallback'))
+    logger.error('Error counting unscoped code-graph rows:', err)
+  } finally {
+    codeGraphLoading.value = false
+  }
+}
+
+async function proposeCodeGraphDelete(): Promise<void> {
+  codeGraphProposing.value = true
+  try {
+    const result = await api.proposeUnscopedCodeGraphDelete()
+    codeGraphResult.value = { ok: true, message: t('dataHygiene.knowledge.proposed', { id: result.approval_id }) }
+  } catch (err) {
+    codeGraphResult.value = {
+      ok: false,
+      message: autobotApiErrorMessage(err, t('dataHygiene.knowledge.proposeErrorFallback')),
+    }
+  } finally {
+    codeGraphProposing.value = false
+  }
+}
+
 // BaseTable rows are plain records; the response interfaces carry no index signature.
 const findings = computed(() => (scan.value?.findings ?? []).map((f) => ({ ...f, fieldList: f.fields.join(', ') })))
 const emptyCollections = computed(() => (collections.value?.empty ?? []).map((name) => ({ name })))
@@ -126,8 +164,10 @@ const collectionColumns = computed<BaseTableColumn[]>(() => [
 function refresh(): void {
   credentialResults.value = {}
   collectionResults.value = {}
+  codeGraphResult.value = null
   fetchScan()
   fetchCollections()
+  fetchCodeGraph()
 }
 
 onMounted(refresh)
@@ -142,7 +182,7 @@ onMounted(refresh)
         </h2>
         <p class="text-sm text-autobot-text-secondary mt-1">{{ $t('dataHygiene.knowledge.subtitle') }}</p>
       </div>
-      <BaseButton variant="secondary" size="sm" :disabled="scanLoading || collectionsLoading" @click="refresh">
+      <BaseButton variant="secondary" size="sm" :disabled="scanLoading || collectionsLoading || codeGraphLoading" @click="refresh">
         {{ $t('dataHygiene.refresh') }}
       </BaseButton>
     </div>
@@ -225,6 +265,33 @@ onMounted(refresh)
           </p>
         </template>
       </BaseTable>
+    </div>
+
+    <!-- Unscoped code-graph rows -->
+    <div data-testid="knowledge-code-graph">
+      <h3 class="text-sm font-semibold text-autobot-text-primary mb-1">{{ $t('dataHygiene.knowledge.codeGraph.title') }}</h3>
+      <p class="text-xs text-autobot-text-secondary mb-3">{{ $t('dataHygiene.knowledge.codeGraph.subtitle') }}</p>
+      <BaseAlert v-if="codeGraphError" variant="error" :message="codeGraphError" class="mb-3" />
+      <BaseAlert
+        v-if="codeGraph && !codeGraph.available"
+        variant="warning"
+        :message="$t('dataHygiene.knowledge.codeGraph.unreadable')"
+        class="mb-3"
+      />
+      <p v-else-if="codeGraph && codeGraph.unscoped === 0" class="text-sm text-autobot-text-secondary">
+        {{ $t('dataHygiene.knowledge.codeGraph.empty') }}
+      </p>
+      <div v-else-if="codeGraph" class="flex items-center gap-3">
+        <span class="text-sm text-autobot-text-primary">
+          {{ $t('dataHygiene.knowledge.codeGraph.count', { count: codeGraph.unscoped }) }}
+        </span>
+        <BaseButton size="sm" :loading="codeGraphProposing" @click="proposeCodeGraphDelete">
+          {{ $t('dataHygiene.knowledge.propose') }}
+        </BaseButton>
+      </div>
+      <p v-if="codeGraphResult" class="text-xs mt-1" :class="codeGraphResult.ok ? 'text-autobot-success' : 'text-autobot-error'">
+        {{ codeGraphResult.message }}
+      </p>
     </div>
   </section>
 </template>
