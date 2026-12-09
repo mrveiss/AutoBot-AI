@@ -4,18 +4,17 @@
 # Author: mrveiss
 """SCIM user provisioning: create the user an IdP push describes, refusals as SCIM errors (#22420)."""
 
-import logging
-
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared.logging_manager import get_logger
 from autobot_shared.user_management.revocation_outcome import RevocationIncompleteError, commit_reporting_revocation
 from autobot_shared.user_management.user_service_errors import DuplicateUserError, ReservedUsernameError
 from user_management.models import User
 from user_management.services.base_service import TenantContext
 from user_management.services.user_service import UserService
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 SCIM_ERROR_SCHEMA = "urn:ietf:params:scim:api:messages:2.0:Error"
 

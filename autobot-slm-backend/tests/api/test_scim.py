@@ -50,8 +50,16 @@ _PROVISIONING_MODULE = "user_management.services.scim_provisioning"
 
 
 def _exec_scim_module():
-    """Run the SCIM module, expose its provisioning module, and never leave that cached under the stubs (#22420)."""
+    """Run the SCIM module, expose its provisioning module, and never leave that cached under the stubs (#22420).
+
+    The root conftest stubs ``user_management.services`` as a non-package, so the sibling is file-loaded.
+    """
     try:
+        _provisioning_spec = spec_from_file_location(
+            _PROVISIONING_MODULE, _SLM_BACKEND / "user_management" / "services" / "scim_provisioning.py"
+        )
+        sys.modules[_PROVISIONING_MODULE] = module_from_spec(_provisioning_spec)
+        _provisioning_spec.loader.exec_module(sys.modules[_PROVISIONING_MODULE])
         _scim_spec.loader.exec_module(_scim_mod)
         _scim_mod._provisioning = sys.modules[_PROVISIONING_MODULE]
     finally:
@@ -383,6 +391,9 @@ class TestScimReservedUsername:
         fields = _scim._extract_scim_user_fields({"userName": name})
         with (
             patch.object(_scim._provisioning, "HTTPException", _HTTP),
+            patch.object(
+                _scim._provisioning, "status", SimpleNamespace(HTTP_400_BAD_REQUEST=400, HTTP_409_CONFLICT=409)
+            ),
             patch.object(_scim._provisioning, "UserService", return_value=self._svc()),
         ):
             with pytest.raises(_HTTP) as err:

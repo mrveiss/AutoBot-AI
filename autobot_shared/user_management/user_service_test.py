@@ -138,7 +138,7 @@ async def test_create_user_does_not_apply_the_username_pattern(name):
 
 
 def test_the_writer_uses_the_shared_reserved_constant():
-    from autobot_shared.user_management.schemas.user import RESERVED_USERNAMES
+    from autobot_shared.user_management.schemas import user as user_schemas
 
-    assert user_service.RESERVED_USERNAMES is RESERVED_USERNAMES
+    assert user_service.refuse_reserved_username is user_schemas.refuse_reserved_username
     assert "frozenset" not in inspect.getsource(user_service)
