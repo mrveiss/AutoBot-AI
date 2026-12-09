@@ -294,3 +294,47 @@ def test_evict_only_stubs_leaves_a_genuine_module_in_place(clean_modules):
     stubs.restore()
     assert sys.modules["scratchpkg"] is stub
     assert sys.modules["scratchpkg.child"] is genuine
+
+
+def test_import_real_restore_unbinds_the_leaf_from_a_preexisting_parent(clean_modules, tmp_path, monkeypatch):
+    """The import binds ``parent.leaf``; restore must drop it, or ``from parent import leaf`` is stale."""
+    pkg_dir = tmp_path / "scratchpkg"
+    pkg_dir.mkdir()
+    (pkg_dir / "__init__.py").write_text("", encoding="utf-8")
+    (pkg_dir / "leaf.py").write_text("X = 1\n", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    importlib.invalidate_caches()
+    parent = importlib.import_module("scratchpkg")
+    assert "scratchpkg.leaf" not in sys.modules and not hasattr(parent, "leaf")
+
+    stubs = StubSet()
+    stubs.evict("scratchpkg.leaf", descendants=False)
+    assert stubs.import_real("scratchpkg.leaf").X == 1
+    assert parent.leaf.X == 1
+
+    stubs.restore()
+    assert "scratchpkg.leaf" not in sys.modules
+    assert not hasattr(parent, "leaf"), "restore left the leaf bound on its parent package"
+
+
+def test_import_real_restore_keeps_a_value_a_transitive_import_rebinds(clean_modules, tmp_path, monkeypatch):
+    """``leaf`` imports ``scratchpkg.sibling``: the import rebinds ``scratchpkg.sibling`` over a value the
+    package already held. Restore puts that value back, it does not delete the attribute."""
+    pkg_dir = tmp_path / "scratchpkg"
+    pkg_dir.mkdir()
+    (pkg_dir / "__init__.py").write_text("sibling = 'held-before'\n", encoding="utf-8")
+    (pkg_dir / "leaf.py").write_text("import scratchpkg.sibling\n", encoding="utf-8")
+    (pkg_dir / "sibling.py").write_text("Y = 1\n", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    importlib.invalidate_caches()
+    parent = importlib.import_module("scratchpkg")
+    assert parent.sibling == "held-before"
+
+    stubs = StubSet()
+    stubs.import_real("scratchpkg.leaf")
+    assert parent.sibling.Y == 1  # the import rebound it to the submodule
+
+    stubs.restore()
+    assert "scratchpkg.sibling" not in sys.modules and "scratchpkg.leaf" not in sys.modules
+    assert parent.sibling == "held-before", "restore deleted a value the package held before the import"
+    assert not hasattr(parent, "leaf")
