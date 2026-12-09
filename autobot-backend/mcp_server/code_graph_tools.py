@@ -25,6 +25,7 @@ from typing import Any, Dict
 from fastapi import HTTPException
 from pydantic import BaseModel, Field, model_validator
 
+from api.source_scope import SourceIdBody
 from autobot_shared.code_graph.commit_freshness import COMMIT_PATTERN
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.error_boundaries import DEFAULT_ROUTE_DEADLINE_SECONDS
@@ -97,17 +98,14 @@ CODE_TOOLS: Dict[str, Dict[str, Any]] = {
 }
 
 
-_SOURCE_ID_PATTERN = r"^[A-Za-z0-9_.-]{1,128}$"
-
-
 class _ResolveArgs(BaseModel):
-    source_id: str = Field(..., pattern=_SOURCE_ID_PATTERN)
+    source_id: SourceIdBody
     symbol: str = Field(..., min_length=1, max_length=500)
     expected_commit: str | None = Field(None, pattern=COMMIT_PATTERN)
 
 
 class _AffectedArgs(BaseModel):
-    source_id: str = Field(..., pattern=_SOURCE_ID_PATTERN)
+    source_id: SourceIdBody
     symbol: str | None = Field(None, min_length=1, max_length=500)
     node_id: str | None = Field(None, min_length=1, max_length=1000)
     max_depth: int | None = Field(None, ge=1, le=20)
@@ -122,7 +120,7 @@ class _AffectedArgs(BaseModel):
 
 class _SimilarArgs(BaseModel):
     code: str = Field(..., min_length=1, max_length=20_000)
-    source_id: str = Field(..., pattern=_SOURCE_ID_PATTERN)
+    source_id: SourceIdBody
     pattern_type: str | None = Field(None, max_length=100)
     limit: int = Field(QueryDefaults.DEFAULT_SEARCH_LIMIT, ge=1, le=50)
     expected_commit: str | None = Field(None, pattern=COMMIT_PATTERN)

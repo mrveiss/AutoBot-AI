@@ -735,6 +735,12 @@ class CodeIndexer:
         totals = await self._count_graph_records()
         if totals is None:
             return None
+        return await self._provenance_record(root_dir, aggregate, totals)
+
+    async def _provenance_record(
+        self, root_dir: str, aggregate: CodeIndexResult, totals: "tuple[int, int, int]"
+    ) -> GraphProvenance:
+        """Build the record from the graph totals and the run's own outcome (#13508)."""
         nodes, edges, resolved = totals
         return GraphProvenance(
             source_id=self._source_id,

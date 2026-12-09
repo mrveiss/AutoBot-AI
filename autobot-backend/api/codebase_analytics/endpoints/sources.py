@@ -185,40 +185,45 @@ def _create_sync_cleanup(task_id: str):
     return _cleanup
 
 
+async def _start_or_queue_indexing(source: CodeSource) -> None:
+    """Start the indexing subprocess now, or queue it behind the running job (#1133)."""
+    from ..scanner import (
+        _active_tasks,
+        _current_indexing_task_id,
+        _index_queue,
+        _persist_queue_entry,
+        _run_indexing_subprocess,
+        _tasks_lock,
+    )
+    from .indexing import _create_cleanup_callback
+
+    task_id = str(uuid.uuid4())
+    async with _tasks_lock:
+        if _current_indexing_task_id is None:
+            import api.codebase_analytics.scanner as _scanner
+
+            _scanner._current_indexing_task_id = task_id
+            task = asyncio.create_task(_run_indexing_subprocess(task_id, source.clone_path, source_id=source.id))
+            _active_tasks[task_id] = task
+            task.add_done_callback(_create_cleanup_callback(task_id))
+        else:
+            entry = {
+                "source_id": source.id,
+                "root_path": source.clone_path,
+                "queued_at": datetime.now(tz=timezone.utc).isoformat(),
+                "requested_by": "sync",
+            }
+            _index_queue.append(entry)
+            await _persist_queue_entry(entry)
+
+
 async def _trigger_indexing(source: CodeSource) -> None:
     """Queue an indexing job for the source's clone path (#1133).
 
     Runs _run_indexing_subprocess (#1180; avoids ChromaDB SIGSEGV), sets _current_indexing_task_id for /index/current.
     """
     try:
-        from ..scanner import (
-            _active_tasks,
-            _current_indexing_task_id,
-            _index_queue,
-            _persist_queue_entry,
-            _run_indexing_subprocess,
-            _tasks_lock,
-        )
-        from .indexing import _create_cleanup_callback
-
-        task_id = str(uuid.uuid4())
-        async with _tasks_lock:
-            if _current_indexing_task_id is None:
-                import api.codebase_analytics.scanner as _scanner
-
-                _scanner._current_indexing_task_id = task_id
-                task = asyncio.create_task(_run_indexing_subprocess(task_id, source.clone_path, source_id=source.id))
-                _active_tasks[task_id] = task
-                task.add_done_callback(_create_cleanup_callback(task_id))
-            else:
-                entry = {
-                    "source_id": source.id,
-                    "root_path": source.clone_path,
-                    "queued_at": datetime.now(tz=timezone.utc).isoformat(),
-                    "requested_by": "sync",
-                }
-                _index_queue.append(entry)
-                await _persist_queue_entry(entry)
+        await _start_or_queue_indexing(source)
     except Exception as exc:
         logger.warning("Could not trigger indexing for %s: %s", source.id, exc)
     await trigger_code_graph_index(source.id, source.clone_path)

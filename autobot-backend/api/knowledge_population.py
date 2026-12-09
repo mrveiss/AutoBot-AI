@@ -22,7 +22,7 @@ import asyncio
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Request
 
-from auth_middleware import check_admin_permission
+from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from constants.threshold_constants import TimingConstants
@@ -845,7 +845,7 @@ async def get_populate_status(task_id: str):
 
 
 @router.post("/index/code")
-async def index_code(http_request: Request, request: dict = None):
+async def index_code(request: dict = None, current_user: dict = Depends(get_current_user)):
     """Index a registered code source's files via AST-based CodeIndexer (#4835, #21010).
 
     #4835 closed once with this body complete and undecorated — no HTTP trigger,
@@ -861,12 +861,9 @@ async def index_code(http_request: Request, request: dict = None):
     Returns immediately with task_id. Use /index/code/status/{task_id} to poll (#4912).
     """
     from api.knowledge_code_indexing import queue_code_index, resolve_code_index_request
-    from auth_middleware import get_current_user
 
     params = request or {}
-    source_id, root_dir = await resolve_code_index_request(
-        params.get("source_id"), await get_current_user(http_request)
-    )
+    source_id, root_dir = await resolve_code_index_request(params.get("source_id"), current_user)
     force = bool(params.get("force", False))
     task_id = await queue_code_index(source_id, root_dir, force)  # #4835: extracted (#5060)
 
