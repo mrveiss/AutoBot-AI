@@ -23,6 +23,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.user_management.email_normalization import normalize_email
 
+#: The approval ``context["action"]`` and the SLM audit action of the rewrite: one name for the proposal, the
+#: backend's executor, the approval read below and the SLM's own check (#17038).
+REWRITE_ACTION = "user_email_normalize_rewrite"
+#: The backend path (internal key only) the SLM reads an approval's status, action and ``slm_ids`` from.
+APPROVAL_PATH_TEMPLATE = "/api/internal/slm/legacy-email-approvals/{approval_id}"
+
 
 @dataclass
 class EmailScan:

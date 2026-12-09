@@ -23,6 +23,7 @@ route = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(route)
 
 _FIX_A, _FIX_B, _COLLIDE = (uuid.uuid4() for _ in range(3))
+_APPROVAL = uuid.uuid4()
 
 
 def _scan() -> EmailScan:
@@ -38,7 +39,7 @@ def _session() -> SimpleNamespace:
 
 
 def _body(*ids: uuid.UUID) -> "route.RewriteRequest":
-    return route.RewriteRequest(approval_id="appr-1", user_ids=list(ids))
+    return route.RewriteRequest(approval_id=_APPROVAL, user_ids=list(ids))
 
 
 @pytest.mark.asyncio
@@ -80,6 +81,7 @@ async def test_the_rewrite_revalidates_refuses_collisions_and_sets_only_email() 
     stale = uuid.uuid4()  # listed, but no longer differs
     with (
         patch.object(route, "verify_internal_api_key", return_value=True),
+        patch.object(route, "verify_approval", AsyncMock()),
         patch.object(route, "scan_users", AsyncMock(return_value=_scan())),
         patch.object(route, "create_audit_log", audit),
     ):
@@ -99,6 +101,7 @@ async def test_a_failed_write_rolls_back_and_is_audited() -> None:
     session.execute = AsyncMock(side_effect=RuntimeError("db"))
     with (
         patch.object(route, "verify_internal_api_key", return_value=True),
+        patch.object(route, "verify_approval", AsyncMock()),
         patch.object(route, "scan_users", AsyncMock(return_value=_scan())),
         patch.object(route, "create_audit_log", audit),
         pytest.raises(HTTPException) as failed,
@@ -107,3 +110,30 @@ async def test_a_failed_write_rolls_back_and_is_audited() -> None:
     assert failed.value.status_code == 500
     session.rollback.assert_awaited()
     assert [c.kwargs["extra_data"]["result"] for c in audit.await_args_list] == ["attempted", "failed"]
+
+
+@pytest.mark.asyncio
+async def test_an_unverified_approval_is_refused_audited_and_writes_nothing() -> None:
+    session, audit = _session(), AsyncMock()
+    refusal = route.RewriteRefused(403, "no such approval")
+    with (
+        patch.object(route, "verify_internal_api_key", return_value=True),
+        patch.object(route, "verify_approval", AsyncMock(side_effect=refusal)),
+        patch.object(route, "scan_users", AsyncMock(return_value=_scan())) as scan,
+        patch.object(route, "create_audit_log", audit),
+        pytest.raises(HTTPException) as refused,
+    ):
+        await route.rewrite_legacy_emails(_body(_FIX_A), session, "key")
+    assert refused.value.status_code == 403
+    scan.assert_not_awaited()
+    session.execute.assert_not_awaited()
+    assert [c.kwargs["extra_data"]["result"] for c in audit.await_args_list] == ["refused"]
+    assert audit.await_args_list[0].kwargs["success"] is False
+
+
+def test_the_id_cap_applies_at_parse_time() -> None:
+    too_many = [uuid.uuid4() for _ in range(route.REWRITE_MAX_IDS + 1)]
+    with pytest.raises(ValueError):
+        route.RewriteRequest(approval_id=_APPROVAL, user_ids=too_many)
+    with pytest.raises(ValueError):
+        route.RewriteRequest(approval_id=_APPROVAL, user_ids=[])

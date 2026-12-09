@@ -25,10 +25,8 @@
   hosts: slm_server
   gather_facts: true
   become: true
-  # The slm_manager role defaults: slm_user, slm_backend_dir, slm_shared_dir, slm_base_dir, credential files.
-  vars_files:
-    - ../roles/slm_manager/defaults/main.yml
-    - ../roles/postgresql/defaults/main.yml
+  # slm_user, slm_backend_dir, slm_shared_dir, slm_base_dir and the credential files come from the slm_manager and
+  # postgresql role defaults, loaded by the first two tasks at role-default precedence, so an inventory override wins.
   become_user: "{{ slm_user }}"
   vars:
     # autobot.base_dir comes from inventory/group_vars/all.yml, the one definition (#18880).
@@ -150,6 +148,20 @@
           - "files:view"
 
   tasks:
+    - name: Load the slm_manager role defaults
+      ansible.builtin.include_role:
+        name: slm_manager
+        tasks_from: load_defaults
+        public: true
+      become_user: root
+
+    - name: Load the postgresql role defaults
+      ansible.builtin.include_role:
+        name: postgresql
+        tasks_from: load_defaults
+        public: true
+      become_user: root
+
     - name: Display RBAC setup information
       debug:
         msg:
@@ -200,12 +212,10 @@
           # `user_management` is the SLM backend's package, `autobot_shared` sits under the base dir.
           from user_management.database import close_engines, get_slm_session_maker
           from user_management.models.role import (
-              Permission, Role, RolePermission, UserRole,
+              Permission, Role, RolePermission,
               SYSTEM_PERMISSIONS, SYSTEM_ROLES
           )
-          from user_management.models.user import User
-          from autobot_shared.user_management.email_normalization import normalize_email
-          from autobot_shared.user_management.schemas.user import refuse_reserved_username
+          from user_management.services.admin_bootstrap import create_admin_user
           from autobot_shared.user_management.user_service_errors import ReservedUsernameError
           from sqlalchemy import select
           import uuid
@@ -317,58 +327,15 @@
               return assigned
 
 
-          async def create_admin_user(session, username, email, password_hash):
-              """Create initial admin user if not exists."""
-              # Same reserved-name and email rules as every other create path (#22420, #18395)
+          async def create_admin(session, username, email, password):
+              """Create the initial admin through the one helper SLM startup uses (#22420, #18395)."""
               try:
-                  refuse_reserved_username(username)
+                  created = await create_admin_user(session, password, username, email)
               except ReservedUsernameError as exc:
                   print(f"  ✗ Admin username refused: {exc}")
                   return False
-              email = normalize_email(email)
-
-              # Check if user exists
-              result = await session.execute(
-                  select(User).where(User.username == username)
-              )
-              existing = result.scalar_one_or_none()
-
-              if existing:
-                  print(f"  - Admin user exists: {username}")
-                  return False
-
-              # Get admin role
-              result = await session.execute(
-                  select(Role).where(Role.name == 'admin')
-              )
-              admin_role = result.scalar_one_or_none()
-
-              if not admin_role:
-                  print("  ⚠ Admin role not found!")
-                  return False
-
-              # Create user
-              user = User(
-                  id=uuid.uuid4(),
-                  username=username,
-                  email=email,
-                  password_hash=password_hash,
-                  is_active=True,
-                  is_verified=True
-              )
-              session.add(user)
-              await session.commit()
-
-              # Assign admin role
-              user_role = UserRole(
-                  user_id=user.id,
-                  role_id=admin_role.id
-              )
-              session.add(user_role)
-              await session.commit()
-
-              print(f"  ✓ Created admin user: {username}")
-              return True
+              print(f"  ✓ Created admin user: {username}" if created else f"  - Admin user exists: {username}")
+              return created
 
 
           async def main():
@@ -376,7 +343,7 @@
               parser.add_argument('--create-admin', action='store_true', help='Create admin user')
               parser.add_argument('--admin-username', default='admin', help='Admin username')
               parser.add_argument('--admin-email', default='admin@autobot.local', help='Admin email')
-              parser.add_argument('--admin-password-hash', help='Admin password hash')
+              parser.add_argument('--admin-password-stdin', action='store_true', help='Read the admin password from stdin')
               args = parser.parse_args()
 
               print("\n🔐 AutoBot RBAC Initialization")
@@ -394,13 +361,13 @@
                   print("\n3️⃣  Assigning permissions to roles...")
                   await assign_permissions_to_roles(session)
 
-                  if args.create_admin and args.admin_password_hash:
+                  if args.create_admin and args.admin_password_stdin:
                       print("\n4️⃣  Creating admin user...")
-                      await create_admin_user(
+                      await create_admin(
                           session,
                           args.admin_username,
                           args.admin_email,
-                          args.admin_password_hash
+                          sys.stdin.readline().rstrip("\n"),
                       )
 
               await close_engines()
@@ -422,16 +389,18 @@
           --admin-username {{ admin_username | quote }}
           --admin-email {{ admin_email | quote }}
           {% if admin_password is defined %}
-          --admin-password-hash {{ admin_password | password_hash('bcrypt') | quote }}
+          --admin-password-stdin
           {% endif %}
           {% endif %}
+        # The password goes in on stdin, never on the command line or in the environment; create_user hashes it.
+        stdin: "{{ admin_password | default(omit) }}"
         executable: /bin/bash
       args:
         chdir: "{{ slm_backend_dir }}"
       environment:
         PYTHONPATH: "{{ slm_python_path }}"
       register: rbac_init_result
-      # #19846: the command line carries the admin password hash; the check below keeps a failure readable
+      # #19846: stdin carries the admin password; the check below keeps a failure readable
       no_log: true
       failed_when: false
 

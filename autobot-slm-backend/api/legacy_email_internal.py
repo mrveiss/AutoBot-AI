@@ -10,7 +10,8 @@ the internal service key may call either route, never a user token.
 
 The listing returns ids, a flag and an opaque group ordinal, never an email. The rewrite re-reads the table,
 rewrites only the listed ids that still differ and collide with nothing, sets ``email`` and nothing else, and
-commits an audit entry before the first write.
+commits an audit entry before the first write. It writes nothing until the backend confirms the approval: a
+human approved it, it names this action, it lists every requested id, and it has not been used here (#17038).
 """
 
 import uuid
@@ -25,7 +26,8 @@ from api.security import create_audit_log
 from autobot_shared.auth.internal_api_key import verify_internal_api_key
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.user_management.legacy_email_scan import EmailScan, scan_users
+from autobot_shared.user_management.legacy_email_scan import REWRITE_ACTION, EmailScan, scan_users
+from services.legacy_email_approval import RewriteRefused, verify_approval
 from user_management.database import get_slm_session
 from user_management.models.user import User
 
@@ -35,7 +37,7 @@ router = APIRouter(prefix="/internal", tags=["internal"])
 
 BATCH_SIZE = env_int_clamped("AUTOBOT_USER_EMAIL_AUDIT_BATCH_SIZE", 500, min_v=50)
 REWRITE_MAX_IDS = env_int_clamped("AUTOBOT_USER_EMAIL_REWRITE_MAX_IDS", 500, min_v=1)
-_AUDIT_ACTION = "user_email_normalize_rewrite"
+_AUDIT_ACTION = REWRITE_ACTION
 
 
 class LegacyEmailRow(BaseModel):
@@ -49,8 +51,8 @@ class LegacyEmailRow(BaseModel):
 class RewriteRequest(BaseModel):
     """The ids a human approved, and the approval that says so."""
 
-    approval_id: str = Field(min_length=1, max_length=64)
-    user_ids: list[uuid.UUID] = Field(min_length=1)
+    approval_id: uuid.UUID
+    user_ids: list[uuid.UUID] = Field(min_length=1, max_length=REWRITE_MAX_IDS)
 
 
 class RewriteResponse(BaseModel):
@@ -86,12 +88,21 @@ async def _audit(session: AsyncSession, body: RewriteRequest, result: str, **cou
         category="security",
         action=_AUDIT_ACTION,
         resource_type="users",
-        resource_id=body.approval_id,
+        resource_id=str(body.approval_id),
         description=f"Legacy user emails rewritten to their normalised form: {result}",
-        success=result != "failed",
-        extra_data={"approval_id": body.approval_id, "result": result, **counts},
+        success=result not in ("failed", "refused"),
+        extra_data={"approval_id": str(body.approval_id), "result": result, **counts},
     )
     await session.commit()
+
+
+async def _verified_or_refuse(session: AsyncSession, body: RewriteRequest) -> None:
+    """Refuse, audited and with nothing written, unless the backend's approval authorizes these ids."""
+    try:
+        await verify_approval(session, str(body.approval_id), body.user_ids)
+    except RewriteRefused as refusal:
+        await _audit(session, body, "refused", reason=refusal.reason, listed=len(body.user_ids))
+        raise HTTPException(refusal.status_code, refusal.reason) from refusal
 
 
 @router.get("/legacy-emails", response_model=list[LegacyEmailRow])
@@ -112,8 +123,7 @@ async def rewrite_legacy_emails(
 ) -> RewriteResponse:
     """Rewrite the listed users' email, re-validated against the table now; a skipped id is never forced."""
     _require_key(x_internal_api_key)
-    if len(body.user_ids) > REWRITE_MAX_IDS:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "too many user ids")
+    await _verified_or_refuse(session, body)
     plan = _plan(body.user_ids, await scan_users(session, User, BATCH_SIZE))
     counts = {"listed": len(body.user_ids), "rewritten": len(plan), "skipped": len(body.user_ids) - len(plan)}
     await _audit(session, body, "attempted", **counts)

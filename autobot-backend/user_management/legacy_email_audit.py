@@ -26,7 +26,7 @@ from sqlalchemy import text
 
 from autobot_shared.env_utils import env_int_clamped, env_str
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.user_management.legacy_email_scan import EmailScan, scan_users
+from autobot_shared.user_management.legacy_email_scan import REWRITE_ACTION, EmailScan, scan_users
 from models.approval import Approval, ApprovalType
 from services.kb_approved_delete import pending_approval
 from user_management.models.user import User
@@ -38,7 +38,7 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 #: The ``context["action"]`` the proposal names, so the registry routes its approval to the rewrite.
-ACTION = "user_email_normalize_rewrite"
+ACTION = REWRITE_ACTION
 #: The production module that PROPOSES this action (#17315).
 PROPOSED_BY = "user_management.legacy_email_audit"
 REQUESTER = "user-email-audit"
