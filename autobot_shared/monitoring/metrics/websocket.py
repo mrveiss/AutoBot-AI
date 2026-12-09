@@ -250,9 +250,9 @@ class WebSocketMetricsRecorder(BaseMetricsRecorder):
     def record_message_dropped(self, namespace: str, reason: str) -> None:
         """Increment the messages_dropped counter for a namespace and drop reason.
 
-        Called when an outbound WebSocket message is discarded instead of
-        delivered; the counter is labelled by ``namespace`` and ``reason`` so
-        drops can be broken down per channel and cause.
+        Called when any real-time outbound message (WebSocket send, gateway
+        queue, notification) is discarded instead of delivered; the counter is labelled by ``namespace``
+        and ``reason`` so drops can be broken down per channel and cause.
         """
         self.messages_dropped.labels(namespace=namespace, reason=reason).inc()
 
