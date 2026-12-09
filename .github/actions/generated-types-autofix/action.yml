@@ -80,6 +80,10 @@ runs:
       # already has.
       run: python -m venv .venv-slm
 
+    - name: Create the overlay virtualenv (the shared one stays as cached, #22943)
+      shell: bash
+      run: bash scripts/ci/overlay_venv.sh
+
     - name: Install SLM backend dependencies
       shell: bash
       run: |
