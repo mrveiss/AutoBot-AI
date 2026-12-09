@@ -229,7 +229,8 @@ def _jsonb_as_json(element, compiler, **kw):
 @pytest.fixture
 async def fact_db(monkeypatch):
     """A real SQLite ``knowledge_facts`` table behind ``fact_store``'s session factory."""
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")  # canonical: ignore py-adhoc-db-engine (in-memory test store)
+    # In-memory test store, not a production engine.
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")  # canonical: ignore py-adhoc-db-engine
     async with engine.begin() as conn:
         await conn.run_sync(KnowledgeFact.__table__.create)
     session = AsyncSession(engine, expire_on_commit=False)

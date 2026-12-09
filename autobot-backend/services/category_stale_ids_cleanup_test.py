@@ -12,7 +12,11 @@ from fastapi import HTTPException
 from knowledge import fact_store
 from knowledge.category_keys import FACTS_KEY, QUARANTINED_KEY
 from knowledge.category_stale_ids import drop_stale_ids, find_stale_ids
-from services import approval_gate_service, category_stale_ids_action as action, category_stale_ids_proposals as proposals
+from services import (
+    approval_gate_service,
+)
+from services import category_stale_ids_action as action
+from services import category_stale_ids_proposals as proposals
 from services.audit import audit as audit_store
 from testkit.fake_async_session import FakeAsyncSession, FakeResult
 from testkit.read_path_fakes_16665 import CategoryKB
@@ -89,7 +93,8 @@ def filed(monkeypatch):
 
     monkeypatch.setattr(approval_gate_service, "ApprovalGateService", Service)
     monkeypatch.setattr(
-        "user_management.database.get_async_session_factory", lambda: lambda: FakeAsyncSession(results=[FakeResult(list(contexts))])
+        "user_management.database.get_async_session_factory",
+        lambda: lambda: FakeAsyncSession(results=[FakeResult(list(contexts))]),
     )
     return created, contexts
 
