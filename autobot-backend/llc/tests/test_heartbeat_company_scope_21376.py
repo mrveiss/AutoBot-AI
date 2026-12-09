@@ -162,9 +162,7 @@ _WRITES = [
 # one of them must fail here.
 _RUN_ID = uuid.uuid4()
 # The tables a handler reads or writes; the scope dependency's own lookups (agent_org_node, membership) are not these.
-_STATE_TABLES = tuple(
-    m.__tablename__ for m in (AgentRuntimeState, HeartbeatRun, HeartbeatRunEvent, AgentWakeupRequest)
-)
+_STATE_TABLES = tuple(m.__tablename__ for m in (AgentRuntimeState, HeartbeatRun, HeartbeatRunEvent, AgentWakeupRequest))
 
 
 @pytest.fixture
