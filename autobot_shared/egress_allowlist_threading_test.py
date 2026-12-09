@@ -37,6 +37,7 @@ async def test_invalidation_from_another_thread_blocks_the_publish():
     with al._state_lock:
         worker = threading.Thread(target=invalidate_from_thread)
         worker.start()
+        # fixed sleep on purpose (#16255): the thread staying blocked on the held lock for a window is the subject; a blocked thread emits no event to wait on
         await asyncio.sleep(0.05)
         assert not done.is_set()  # the mutation waits for the lock: it cannot interleave with a publish
     worker.join(timeout=5)
