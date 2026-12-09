@@ -159,7 +159,7 @@ _RUNS_ON_PREFLIGHT = {"code-quality", "verify-generated-types"}
 
 
 def test_every_required_gate_but_the_preflight_ones_passes_preflight_to_the_verdict():
-    """#22910: a gate that forgets `preflight` would read the skipped heavy work as `skipped`; the ones that run on it must not pass it."""
+    """#22910: a gate that forgets `preflight` reads skipped heavy work as `skipped`; the ones that run must not pass it."""
     jobs = yaml.safe_load((_WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))["jobs"]
     seen = set()
     for name, job in jobs.items():
