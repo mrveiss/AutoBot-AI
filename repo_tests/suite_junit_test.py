@@ -255,7 +255,7 @@ def test_a_duplicate_shard_number_is_a_problem_naming_the_shard(tmp_path) -> Non
     other.mkdir()
     (other / "shard-meta.json").write_text(json.dumps(second["meta"]), encoding="utf-8")
     (other / "junit.xml").write_text(second["junit"], encoding="utf-8")
-    result = suite_evidence.evaluate(folder, 2)
+    result = suite_evidence.evaluate_suite_evidence(folder, 2)
     assert result["status"] == "failure"
     assert "shard 1 reported more than once" in result["problems"]
 

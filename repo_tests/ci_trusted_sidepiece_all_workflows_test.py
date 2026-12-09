@@ -31,6 +31,7 @@ from pathlib import Path
 import pytest
 import yaml
 from repo_tests._paths import repo_root
+from repo_tests._reach import declare
 
 _ROOT = repo_root()
 _WORKFLOWS = _ROOT / ".github" / "workflows"
@@ -78,6 +79,17 @@ def _doc(path: Path) -> dict:
 
 def _files() -> list[Path]:
     return sorted(p for p in _WORKFLOWS.glob("*.yml") if p.name != "ci.yml")
+
+
+# Every workflow but ci.yml (82 on disk, #22975): an empty glob would parametrise nothing and pass.
+WORKFLOW_REACH = declare(
+    "ci-trusted-sidepiece-all-workflows",
+    discover=lambda root: sorted(p for p in root.glob(".github/workflows/*.yml") if p.name != "ci.yml"),
+    what="workflow files (all but ci.yml) checked for the shared trust expression",
+    roots=(".github/workflows",),
+    floor=81,
+    growth=10,
+)
 
 
 def _runs_on(job: dict) -> str:

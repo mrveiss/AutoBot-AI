@@ -64,4 +64,4 @@ def write_shards(tmp_path: Path, shards: list[dict[str, Any]]) -> Path:
 
 def verdict(tmp_path: Path, shards: list[dict[str, Any]], splits: int = 0) -> dict[str, Any]:
     """The evidence verdict for *shards* (``splits`` 0: the count the shards themselves report)."""
-    return suite_evidence.evaluate(write_shards(tmp_path, shards), splits)
+    return suite_evidence.evaluate_suite_evidence(write_shards(tmp_path, shards), splits)

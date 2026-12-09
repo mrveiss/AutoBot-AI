@@ -217,7 +217,7 @@ def _floor_problem(executed: int, floor: int) -> list[str]:
     )
 
 
-def evaluate(directory: Path, expected_splits: int) -> dict[str, Any]:
+def evaluate_suite_evidence(directory: Path, expected_splits: int) -> dict[str, Any]:
     """The verdict over every shard directory under *directory*."""
     metas, total, problems = read_shards(directory)
     required = sorted({f for m in metas for f in m.get("required_files") or []})
@@ -242,7 +242,7 @@ def evaluate(directory: Path, expected_splits: int) -> dict[str, Any]:
     }
 
 
-def render_summary(result: dict[str, Any]) -> str:
+def render_suite_evidence_summary(result: dict[str, Any]) -> str:
     """The job summary: status, counts, every problem and every skipped test with its standing."""
     classes = ", ".join(f"{name} {count}" for name, count in result["skip_classes"].items())
     lines = [
@@ -275,8 +275,8 @@ def workflow_commands(result: dict[str, Any]) -> list[str]:
 
 
 def _check(args: argparse.Namespace) -> int:
-    result = evaluate(Path(args.shards), args.splits)
-    markdown = render_summary(result)
+    result = evaluate_suite_evidence(Path(args.shards), args.splits)
+    markdown = render_suite_evidence_summary(result)
     sys.stdout.write(markdown + "\n".join(workflow_commands(result)) + "\n")
     if args.markdown:
         Path(args.markdown).write_text(markdown, encoding="utf-8")

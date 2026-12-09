@@ -89,7 +89,7 @@ def test_an_unreadable_shard_meta_is_a_problem_not_a_crash(tmp_path) -> None:
     broken = tmp_path / "python-suite-evidence-2"
     broken.mkdir()
     (broken / "shard-meta.json").write_text('{"shard": 2,', encoding="utf-8")
-    result = suite_evidence.evaluate(tmp_path, 0)
+    result = suite_evidence.evaluate_suite_evidence(tmp_path, 0)
     assert result["status"] == "failure" and any("python-suite-evidence-2" in p for p in _problems(result))
 
 
