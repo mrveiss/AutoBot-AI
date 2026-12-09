@@ -11,6 +11,7 @@ Contains decorators for function-level error boundaries and API error handling.
 
 import asyncio
 import functools
+import inspect
 import time
 from typing import Any, Callable, Dict, Optional, cast
 
@@ -223,7 +224,7 @@ def error_boundary(
         comp_name = component or func.__module__
         func_name = function or func.__name__
 
-        if asyncio.iscoroutinefunction(func):
+        if inspect.iscoroutinefunction(func):
             return _create_async_boundary_wrapper(func, comp_name, func_name, recovery_strategy, max_retries)
         else:
             return _create_sync_boundary_wrapper(func, comp_name, func_name, recovery_strategy, max_retries)
@@ -514,7 +515,7 @@ def with_error_handling(
         """Inner decorator that wraps function with API error handling."""
         func_operation = operation or func.__name__
 
-        if asyncio.iscoroutinefunction(func):
+        if inspect.iscoroutinefunction(func):
 
             @functools.wraps(func)
             async def async_wrapper(*args, **kwargs):

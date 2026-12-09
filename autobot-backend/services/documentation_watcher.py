@@ -18,6 +18,7 @@ Features:
 
 import asyncio
 import concurrent.futures
+import inspect
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -392,7 +393,7 @@ class DocumentationWatcherService:
 
         for callback in self._event_callbacks:
             try:
-                if asyncio.iscoroutinefunction(callback):
+                if inspect.iscoroutinefunction(callback):
                     await callback(event_data)
                 else:
                     callback(event_data)
