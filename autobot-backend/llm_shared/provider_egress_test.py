@@ -12,9 +12,10 @@ from typing import AsyncIterator, List
 import pytest
 
 from autobot_shared.http_egress_guard import EgressBlockedError
-from llm_shared.base_provider import BaseProvider
-from llm_shared.models import LLMRequest, LLMResponse
-from llm_shared.provider_egress import assert_provider_egress_allowed
+
+from .base_provider import BaseProvider
+from .models import LLMRequest, LLMResponse
+from .provider_egress import assert_provider_egress_allowed
 
 
 class _Probe(BaseProvider):
@@ -96,3 +97,54 @@ async def test_switch_off_cloud_provider_runs(monkeypatch):
     provider = _Probe("anthropic")
     assert (await provider.chat_completion(_req())).error is None
     assert provider.sdk_calls == 1
+
+
+def test_a_non_async_generator_stream_override_is_refused_at_class_creation():
+    with pytest.raises(TypeError, match="async generator"):
+
+        class _Bad(BaseProvider):  # noqa: F841
+            async def _chat_completion_impl(self, request):
+                raise NotImplementedError
+
+            async def stream_completion(self, request):  # coroutine, not a generator
+                return None
+
+            async def is_available(self) -> bool:
+                return True
+
+            async def list_models(self) -> List[str]:
+                return []
+
+
+@pytest.mark.asyncio
+async def test_breaking_out_early_closes_the_inner_stream(monkeypatch):
+    monkeypatch.delenv("AUTOBOT_DISABLE_EXTERNAL_APIS", raising=False)
+    closed: list[bool] = []
+
+    class _Closing(_Probe):
+        async def stream_completion(self, request: LLMRequest) -> AsyncIterator[str]:
+            try:
+                yield "a"
+                yield "b"
+            finally:
+                closed.append(True)
+
+    stream = _Closing("ollama").stream_completion(_req())
+    async for _ in stream:
+        break
+    await stream.aclose()
+    assert closed == [True]
+
+
+@pytest.mark.asyncio
+async def test_ssot_url_that_is_public_is_refused_when_settings_have_no_base_url(switch_on, monkeypatch):
+    from .providers import ollama_provider
+
+    _dns(monkeypatch, "93.184.216.34")
+    monkeypatch.setattr(ollama_provider, "get_ollama_url", lambda: "http://ollama.example.test:11434")
+    provider = ollama_provider.OllamaProvider(settings={})
+    response = await provider.chat_completion(_req())
+    assert "AUTOBOT_DISABLE_EXTERNAL_APIS" in (response.error or "")
+    with pytest.raises(EgressBlockedError):
+        async for _ in provider.stream_completion(_req()):
+            pytest.fail("a chunk was produced")

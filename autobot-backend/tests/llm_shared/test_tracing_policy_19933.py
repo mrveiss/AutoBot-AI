@@ -258,8 +258,14 @@ class TestGuardedSendTime:
 
     @pytest.fixture(autouse=True)
     def _policy(self, monkeypatch):
+        from autobot_shared import egress_allowlist as al
+
+        # Own the global origin state: no providers registered means the cache counts as warm, whatever ran before.
+        al.reset_internal_origin_state()
         monkeypatch.setenv("AUTOBOT_LLM_TRACING_ALLOWED_ORIGINS", self.ALLOWED)
         monkeypatch.delenv("AUTOBOT_LLM_TRACING_ALLOW_EXTERNAL", raising=False)
+        yield
+        al.reset_internal_origin_state()
 
     def test_a_listed_host_still_receives_traces(self):
         session, seen = self._session({})

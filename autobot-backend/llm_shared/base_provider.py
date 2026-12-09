@@ -34,7 +34,7 @@ from .models import LLMRequest, LLMResponse, LLMSettings
 from .observability import registry as obs_registry
 from .provider_auth import ProviderAuthError, ProviderAuthStrategy, StaticApiKeyAuth, TokenExpiredError
 from .provider_degradation import DegradationCause, get_degradation_store
-from .provider_egress import assert_provider_egress_allowed, guard_stream
+from .provider_egress import assert_provider_egress_allowed, guard_stream, provider_base_url
 from .quota_headroom import get_quota_headroom_store
 from .rate_limit_backoff import extract_rate_limit_info, get_backoff_handler, raise_if_rate_limited
 from .rate_limit_headers import has_header_mapping, parse_rate_limit_headers
@@ -159,7 +159,8 @@ class BaseProvider(ABC):
         """
         provider_key = self.provider_name or "default"
         try:
-            await assert_provider_egress_allowed(provider_key, self.settings)  # #19822: before any SDK call
+            # #19822: before any SDK call, against the URL the provider will really call
+            await assert_provider_egress_allowed(provider_key, self.settings, provider_base_url(self))
         except EgressBlockedError as exc:
             return self._breaker_error_response(request, str(exc), time.monotonic())
         # Issue #14211: the request may reach chat_completion without going

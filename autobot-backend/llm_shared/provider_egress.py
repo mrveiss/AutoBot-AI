@@ -23,15 +23,35 @@ from autobot_shared.url_safety import PUBLIC, url_locality_async
 from .failover_policy import is_external_provider
 
 
-async def assert_provider_egress_allowed(provider_name: str, settings: Mapping[str, Any]) -> None:
+def provider_base_url(provider: Any) -> str | None:
+    """The base URL *provider* will actually call, from the provider's own resolver, else its settings.
+
+    Ollama exposes ``resolved_base_url``; the other providers resolve through ``_resolve_base_url``. Both
+    fall back to the SSOT or config endpoint, which ``settings["base_url"]`` alone would miss. A provider
+    that raises ``ValueError`` has no usable URL, and it fails on its own before any request goes out.
+    """
+    for name in ("resolved_base_url", "_resolve_base_url"):
+        resolver = getattr(provider, name, None)
+        if callable(resolver):
+            try:
+                return resolver() or None
+            except ValueError:
+                break
+    return provider.settings.get("base_url") or None
+
+
+async def assert_provider_egress_allowed(
+    provider_name: str, settings: Mapping[str, Any], base_url: str | None = None
+) -> None:
     """Raise :class:`EgressBlockedError` if the switch is on and this provider would reach an external host.
 
-    A configured ``base_url`` decides by where it points (public, or unresolvable, is external); with none,
-    a known hosted provider type is external and a local or unknown one is not.
+    A resolved ``base_url`` (given, else from *settings*) decides by where it points (public, or
+    unresolvable, is external); with none, a known hosted provider type is external and a local or
+    unknown one is not.
     """
     if not external_apis_disabled():
         return
-    endpoint = settings.get("base_url")
+    endpoint = base_url or settings.get("base_url")
     if endpoint:
         external = await url_locality_async(str(endpoint)) == PUBLIC
     else:
@@ -44,15 +64,28 @@ async def assert_provider_egress_allowed(provider_name: str, settings: Mapping[s
 
 
 def guard_stream(stream: Callable[..., AsyncIterator[str]]) -> Callable[..., AsyncIterator[str]]:
-    """Wrap a provider's ``stream_completion`` async generator with the gate; idempotent."""
-    if getattr(stream, "_egress_guarded", False) or not inspect.isasyncgenfunction(stream):
+    """Wrap a provider's ``stream_completion`` async generator with the gate; idempotent.
+
+    Anything but an async generator function cannot be gated before its first chunk, so it is refused
+    at class creation (``TypeError``) rather than returned unwrapped.
+    """
+    if getattr(stream, "_egress_guarded", False):
         return stream
+    if not inspect.isasyncgenfunction(stream):
+        raise TypeError(
+            f"{getattr(stream, '__qualname__', stream)} must be an async generator function "
+            "so the AUTOBOT_DISABLE_EXTERNAL_APIS gate can wrap it (#19822)"
+        )
 
     @functools.wraps(stream)
     async def guarded(self: Any, request: Any) -> AsyncIterator[str]:
-        await assert_provider_egress_allowed(self.provider_name, self.settings)
-        async for chunk in stream(self, request):
-            yield chunk
+        await assert_provider_egress_allowed(self.provider_name, self.settings, provider_base_url(self))
+        inner = stream(self, request)
+        try:
+            async for chunk in inner:
+                yield chunk
+        finally:
+            await inner.aclose()
 
     guarded._egress_guarded = True  # type: ignore[attr-defined]
     return guarded
