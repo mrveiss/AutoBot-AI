@@ -57,7 +57,9 @@ async def test_same_named_sibling_modules_in_different_packages_form_no_cycle(tm
     _write(tmp_path, "shared/plugin_sdk/base.py", "X = 1\n")
 
     components = await ComponentDiscovery().discover_components(str(tmp_path), ["**/*.py"])
-    graph = {c.name: c.dependencies for c in components if c.component_type == "module"}
+    modules = [c for c in components if c.component_type == "module"]
+    graph = {c.graph_key: c.dependencies for c in modules}
+    assert {c.name for c in modules} == {"plugin_manager", "__init__", "base"}  # display name stays the stem
 
     assert "shared.plugin_sdk.plugin_manager" in graph["shared.plugin_sdk"]
     assert "shared.plugin_sdk.base" in graph["shared.plugin_sdk.plugin_manager"]

@@ -230,9 +230,7 @@ class ComponentDiscovery:
         """Analyze a module as an architectural component."""
         try:
             module_path = module_path_from_file(file_path)
-            # Dotted name (package ``__init__`` -> the package): the stem collides across
-            # packages and would not match the resolved dotted dependencies (#17583).
-            module_name = module_path.removesuffix(".__init__")
+            module_name = Path(file_path).stem  # display name stays the stem: reports and caches carry it
             dependencies = self._deps.extract_module_dependencies(tree, module_path)
             interfaces = self._deps.extract_public_interfaces(tree)
 
@@ -240,6 +238,7 @@ class ComponentDiscovery:
                 file_path=file_path,
                 component_type="module",
                 name=module_name,
+                module_path=module_path.removesuffix(".__init__"),  # dotted graph key (#17583)
                 line_number=1,
                 dependencies=list(set(dependencies)),
                 interfaces=interfaces,

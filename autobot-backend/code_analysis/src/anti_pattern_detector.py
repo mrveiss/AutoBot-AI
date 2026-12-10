@@ -678,12 +678,13 @@ class AntiPatternDetector:
             tree = get_or_parse_ast(file_path, content)
             module_name = Path(file_path).stem
 
+            importer = module_path_from_file(file_path)
             imports = []  # top-level names; relative imports resolved level-aware (#17583)
             for node in ast.walk(tree):
                 if isinstance(node, ast.Import):
                     imports.extend(alias.name.split(".")[0] for alias in node.names)
                 elif isinstance(node, ast.ImportFrom):
-                    imports.extend(t.split(".")[0] for t in import_from_targets(node, module_path_from_file(file_path)))
+                    imports.extend(t.split(".")[0] for t in import_from_targets(node, importer))
 
             # Extract classes
             classes = []
