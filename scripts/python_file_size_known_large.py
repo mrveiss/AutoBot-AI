@@ -288,7 +288,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/security/enterprise/compliance_manager.py": 892,
     "autobot-backend/security/enterprise/security_policy_manager.py": 955,
     "autobot-backend/security/enterprise/sso_integration.py": 916,
-    "autobot-backend/security/enterprise/threat_detection/engine.py": 719,
+    "autobot-backend/security/enterprise/threat_detection/engine.py": 711,
     "autobot-backend/security/input_validator.py": 607,
     # #16354: invisible-char table moved to security/unicode_normalization.py
     "autobot-backend/security/prompt_injection_detector.py": 703,
