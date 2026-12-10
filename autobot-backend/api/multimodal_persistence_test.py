@@ -107,13 +107,14 @@ class TestTheProcessEndpointReportsPersistence:
 
         assert answers["tenancy refusal"]["persistence"] != answers["transient failure"]["persistence"]
 
-    def test_a_failed_processing_run_reports_no_persistence(self, proc):
-        """Nothing was produced, so nothing was stored or refused: None, not a guess."""
+    def test_a_failed_processing_run_answers_the_error_envelope(self, proc):
+        """Nothing was produced, so there is no persistence outcome to report: the route answers the envelope."""
         with patch.object(proc, "_route_to_processor", new=AsyncMock(side_effect=RuntimeError("model crashed"))):
-            body = _client({"sub": "alice"}).post("/api/multimodal/process/text", json={"text": "x"}).json()
+            response = _client({"sub": "alice"}).post("/api/multimodal/process/text", json={"text": "x"})
 
-        assert body["success"] is False
-        assert body["persistence"] is None
+        assert response.status_code == 500
+        assert "persistence" not in response.json()
+        assert "model crashed" not in response.text
 
 
 class TestTheFusionEndpointReportsPersistence:
