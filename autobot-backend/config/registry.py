@@ -28,6 +28,7 @@ USAGE:
 Issue: #751 - Consolidate Common Utilities
 """
 
+import asyncio
 import json
 import logging
 import os
@@ -51,6 +52,10 @@ REDIS_CONFIG_PREFIX = "autobot:config:"
 # unreachable opened 29 connections and tripped the 'main' circuit breaker.
 # Bounded so a Redis that comes up after the config layer is still picked up.
 REDIS_RETRY_INTERVAL_SECONDS = env_float("AUTOBOT_CONFIG_REGISTRY_REDIS_RETRY_SECONDS", 30)
+# Deadline for acquiring the async client: pool creation retries with backoff (30s+) when Redis refuses connections.
+REDIS_ACQUIRE_TIMEOUT_SECONDS = env_float_clamped(
+    "AUTOBOT_CONFIG_REGISTRY_REDIS_ACQUIRE_TIMEOUT_SECONDS", 2.0, positive_finite=True
+)
 
 # Issue #18998: how long a resolved value, and the fact that Redis holds nothing
 # for a key, are served from process memory before Redis is asked again. A write
@@ -98,6 +103,9 @@ class ConfigRegistry:
         """
         Get configuration value with fallback chain.
 
+        Blocking: a cache refresh does a sync Redis GET. Code running on the
+        event loop uses :meth:`aget` instead (#18998).
+
         Args:
             key: Config key in dot notation (e.g., "redis.host")
             default: Default value if not found anywhere
@@ -106,26 +114,63 @@ class ConfigRegistry:
             Configuration value from Redis, env, or default
         """
         try:
-            # Check local cache first
-            with cls._lock:
-                if cls._is_cache_valid(key):
-                    return cls._cache[key]
-                redis_missed = cls._is_miss_valid(key)
-
+            hit, cached, redis_missed = cls._lookup_cache(key)
+            if hit:
+                return cached
             # Try Redis, unless it was recently found to hold nothing for key
             if not redis_missed:
-                value = cls._fetch_from_redis(key)
-                if value is not _FETCH_FAILED:
-                    if value is not None:
-                        cls._update_cache(key, value)
-                        return value
-                    cls._remember_miss(key)
-
+                value = cls._absorb_fetch(key, cls._fetch_from_redis(key), remember_miss=cls._remember_miss)
+                if value is not None:
+                    return value
             return cls._resolve_without_redis(key, default)
-
         except Exception as e:
             logger.warning("Config lookup failed for %s: %s", key, e)
             return default
+
+    @classmethod
+    async def aget(cls, key: str, default: Any = None) -> Any:
+        """Non-blocking :meth:`get` for code on the event loop (#18998).
+
+        Same cache, negative cache, TTL and fallback chain as ``get``; only the
+        Redis read differs (async client), so a refresh never blocks the loop and
+        the sync client is never touched.
+        """
+        try:
+            hit, cached, redis_missed = cls._lookup_cache(key)
+            if hit:
+                return cached
+            if not redis_missed:
+                fetched = await cls._afetch_from_redis(key)
+                value = cls._absorb_fetch(key, fetched, remember_miss=cls._store_miss)
+                if value is not None:
+                    return value
+            return cls._resolve_without_redis(key, default)
+        except Exception as e:
+            logger.warning("Config lookup failed for %s: %s", key, e)
+            return default
+
+    @classmethod
+    def _lookup_cache(cls, key: str) -> "tuple[bool, Any, bool]":
+        """``(hit, cached value, redis recently missed)`` for *key*, from process memory only."""
+        with cls._lock:
+            if cls._is_cache_valid(key):
+                return True, cls._cache[key], False
+            return False, None, cls._is_miss_valid(key)
+
+    @classmethod
+    def _absorb_fetch(cls, key: str, fetched: Any, remember_miss) -> Any:
+        """Cache a Redis answer; return the value, or None when there is none to use.
+
+        ``_FETCH_FAILED`` (Redis could not answer) is never remembered; ``None``
+        (Redis answered, holds nothing) is, through *remember_miss*.
+        """
+        if fetched is _FETCH_FAILED:
+            return None
+        if fetched is None:
+            remember_miss(key)
+            return None
+        cls._update_cache(key, fetched)
+        return fetched
 
     @classmethod
     def _resolve_without_redis(cls, key: str, default: Any) -> Any:
@@ -162,6 +207,11 @@ class ConfigRegistry:
         """
         if cls._redis_client is None:
             return
+        cls._store_miss(key)
+
+    @classmethod
+    def _store_miss(cls, key: str) -> None:
+        """Record that a Redis client answered and holds nothing for *key*."""
         with cls._lock:
             cls._miss_timestamps[key] = _now()
 
@@ -194,14 +244,54 @@ class ConfigRegistry:
             redis_client = cls._get_redis()
             if redis_client is None:
                 return None
-            redis_key = f"{REDIS_CONFIG_PREFIX}{key}"
-            value = redis_client.get(redis_key)
-            if value is not None:
-                return value.decode("utf-8") if isinstance(value, bytes) else value
-            return None
+            return cls._decoded(redis_client.get(f"{REDIS_CONFIG_PREFIX}{key}"))
         except Exception as e:
             logger.debug("Redis fetch failed for %s: %s", key, e)
             return _FETCH_FAILED
+
+    @classmethod
+    async def _afetch_from_redis(cls, key: str) -> "str | None | object":
+        """Async twin of ``_fetch_from_redis`` (#18998): same result contract.
+
+        No client (outage, backoff window) is ``_FETCH_FAILED`` here: it must not be
+        remembered as a miss, exactly as the sync path's no-client guard.
+        """
+        try:
+            redis_client = await cls._aget_redis()
+            if redis_client is None:
+                return _FETCH_FAILED
+            return cls._decoded(await redis_client.get(f"{REDIS_CONFIG_PREFIX}{key}"))
+        except Exception as e:
+            logger.debug("Async Redis fetch failed for %s: %s", key, e)
+            return _FETCH_FAILED
+
+    @staticmethod
+    def _decoded(value: Any) -> "str | None":
+        """A Redis reply as text; None stays None."""
+        if value is None:
+            return None
+        return value.decode("utf-8") if isinstance(value, bytes) else value
+
+    @classmethod
+    async def _aget_redis(cls):
+        """Async client for the registry's database, honouring the failed-connect backoff (#12674).
+
+        Not cached on the class: async pools are bound to an event loop.
+        """
+        if time.monotonic() < cls._redis_retry_after:
+            return None
+        try:
+            from autobot_shared.redis_client import get_async_redis_client
+
+            client = await asyncio.wait_for(
+                get_async_redis_client(database="main"), timeout=REDIS_ACQUIRE_TIMEOUT_SECONDS
+            )
+        except Exception as e:
+            logger.debug("Async Redis connection failed: %s", e)
+            client = None
+        if client is None:
+            cls._redis_retry_after = time.monotonic() + REDIS_RETRY_INTERVAL_SECONDS
+        return client
 
     @classmethod
     def _get_redis(cls):
