@@ -21,7 +21,13 @@ from api import chat_session_sharing as _sharing  # #18890, #21898: share routes
 from api.chat_activity_store import _process_activity_batch, _store_single_activity, activity_principal
 from api.chat_session_messages import fetch_session_messages
 from api.chat_session_team_access import require_team_member
-from api.chat_sessions_pagination import SessionListing, _validate_pagination_params, page_listing, resolve_list_page
+from api.chat_sessions_pagination import (
+    DEFAULT_PER_PAGE,
+    SessionListing,
+    _validate_pagination_params,
+    page_listing,
+    resolve_list_page,
+)
 from api.chat_sessions_update import apply_session_update
 from api.schemas_chat import (
     ActivityAddData,
@@ -283,7 +289,7 @@ async def get_session_messages(
     request: Request,
     ownership: Dict = Depends(validate_session_ownership),  # SECURITY: Validate ownership
     page: int = 1,
-    per_page: int = 50,
+    per_page: int = DEFAULT_PER_PAGE,
 ):
     """
     Get messages for a specific chat session.

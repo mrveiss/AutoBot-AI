@@ -4,10 +4,10 @@
 # Author: mrveiss
 """Page bound and opt-in pagination for the chat session routes (#620, #21998, #22100)."""
 
-from autobot_shared.env_utils import env_int
+from autobot_shared.env_utils import env_int_clamped
 from exceptions import get_exceptions_lazy
 
-CHAT_MAX_PER_PAGE = env_int("AUTOBOT_CHAT_MAX_PER_PAGE", default=100)  # one bound, every chat route (#22100)
+CHAT_MAX_PER_PAGE = env_int_clamped("AUTOBOT_CHAT_MAX_PER_PAGE", 100, min_v=1)  # one bound, every chat route (#22100)
 SessionListing = tuple[dict, str]  # the (data, message) one listing branch yields
 DEFAULT_PER_PAGE = 50  # the messages route default; fills a missing partner on the list route
 
