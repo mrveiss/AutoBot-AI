@@ -230,7 +230,10 @@ async def start_switch(kb, model: str, actor: str = "unknown") -> Dict[str, Any]
 
 
 async def request_switch_cancel(actor: str = "unknown") -> str:
-    """Cancel a running build at its next batch, or force-close a stale one; ``none`` when idle, ``orphaned`` (nothing changed) when the claim has no record."""
+    """Cancel a running build at its next batch, or force-close a stale one.
+
+    ``none`` when idle, ``orphaned`` (nothing changed) when the claim has no record.
+    """
     status = await switch_status()
     if status["state"] == "stale":
         # the stale record's owner, so a run that started since the read is neither overwritten nor unclaimed
@@ -299,6 +302,10 @@ async def run_switch(kb, run: _Run) -> None:
         if failed_ids or not converged:
             await _finish(run, "failed", reason=reason, failed=len(failed_ids), failed_ids=failed_ids)
             return
+    except _DeadlineExceeded as exc:  # its message is a fixed string: safe to show the user plainly
+        logger.error("embedding switch to %s failed: %s", run.model, exc)
+        await _finish(run, "failed", reason=str(exc))
+        return
     except Exception as exc:  # noqa: BLE001 - recorded, not raised: nobody awaits a background job
         logger.exception("embedding switch to %s failed", run.model)
         await _finish(run, "failed", reason=f"the build failed ({type(exc).__name__}); see the server log")
