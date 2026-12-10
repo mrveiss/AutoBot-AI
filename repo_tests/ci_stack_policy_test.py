@@ -60,6 +60,15 @@ def test_a_malformed_on_list_cannot_show_absence(policy):
     assert policy.declares_pr_trigger("on: [push, {pull_request: null}]\n") is True
 
 
+def test_a_missing_or_null_on_cannot_show_absence(policy):
+    assert policy.declares_pr_trigger("name: x\njobs: {}\n") is True
+    assert policy.declares_pr_trigger("name: x\non:\njobs: {}\n") is True
+
+
+def test_an_empty_workflow_dir_is_unknown(policy, tmp_path):
+    assert policy.stack_only_policy(str(tmp_path)) is None
+
+
 def test_stack_only_policy_reads_the_whole_directory(policy, tmp_path):
     (tmp_path / "a.yml").write_text(STACK_ONLY_WORKFLOW, encoding="utf-8")
     assert policy.stack_only_policy(str(tmp_path)) is True

@@ -223,7 +223,8 @@ jobs:
             local out
             out="$(jq -n --arg p "$SLM_ADMIN_PASSWORD" '{username: "admin", password: $p}' \
               | fe_http --header 'Content-Type: application/json' "$url/auth/login")"
-            printf '%s\n' "${out#*$'\n'}" > /tmp/slm-login.json
+            # no newline in out means an empty body (the status alone), never the status as body
+            case "$out" in *$'\n'*) printf '%s\n' "${out#*$'\n'}" ;; *) printf '\n' ;; esac > /tmp/slm-login.json
             out="${out%%$'\n'*}"; printf '%s' "${out:-000}"
           }
           read_users() {

@@ -9,10 +9,11 @@ no runs is awaiting its stack by policy, not suffering a dispatch failure.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Optional
 
 import yaml
-from ci_run_supersession import workflow_paths_matching
+from ci_run_supersession import WORKFLOW_SUFFIXES, workflow_paths_matching
 
 PR_TRIGGERS = frozenset({"pull_request", "pull_request_target"})
 STACK_POLICY_DESCRIPTION = "no per-PR CI by policy — awaiting stack dispatch"
@@ -38,10 +39,18 @@ def declares_pr_trigger(text: str) -> bool:
         if not all(isinstance(t, str) for t in triggers):
             return True  # malformed on: — absence of a trigger cannot be shown
         return any(t in PR_TRIGGERS for t in triggers)
-    return triggers is not None
+    return True  # missing or null on: — absence of a trigger cannot be shown
 
 
 def stack_only_policy(workflow_dir: str) -> Optional[bool]:
-    """True when no workflow declares a pull-request trigger; None when unreadable."""
+    """True when no workflow declares a pull-request trigger.
+
+    None when the directory is unreadable or holds no workflow file at all: nothing
+    was enumerated, so the absence of a trigger cannot be shown.
+    """
     paths = workflow_paths_matching(workflow_dir, declares_pr_trigger)
-    return None if paths is None else not paths
+    if paths is None:
+        return None
+    if not paths and not any(p.suffix in WORKFLOW_SUFFIXES for p in Path(workflow_dir).iterdir()):
+        return None
+    return not paths
