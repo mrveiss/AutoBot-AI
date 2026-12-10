@@ -484,11 +484,11 @@ async def _ensure_admin_user():
     """
     import secrets
 
-    from autobot_shared.user_management.user_service_errors import DuplicateUserError
     from services.admin_password_sync import sync_admin_password_at_startup
     from services.admin_seed_password import RANDOM_ADMIN_NOTICE, password_for_existing_admin, password_for_new_admin
     from user_management.database import get_slm_session
     from user_management.services import TenantContext, UserService
+    from user_management.services.admin_bootstrap import create_admin_user
 
     async with get_slm_session() as db:
         context = TenantContext(is_platform_admin=True)
@@ -507,16 +507,9 @@ async def _ensure_admin_user():
             password = secrets.token_urlsafe(16)
             logger.critical(RANDOM_ADMIN_NOTICE)
 
-        try:
-            await user_service.create_user(
-                email="admin@slm.local",
-                username="admin",
-                password=password,
-                display_name="SLM Admin",
-                is_platform_admin=True,
-            )
+        if await create_admin_user(db, password):
             logger.warning("Created default admin user (username: admin)")
-        except DuplicateUserError:
+        else:
             logger.info("Admin user already exists (race condition avoided)")
 
 
