@@ -97,9 +97,8 @@ Check each before sending the PR# and head:
    (#19216, #19259).
 4. **The whole-tree guards pass on the branch:** symbol forks, isolated-git, file size, reach.
    Machine-checked: the pre-push hook runs them on every push that does not skip it (`ALWAYS_RUN` in
-   `tools/lint/prepush_selection.py`, #18808). The preboard guard lane runs the guard roots,
-   which include them, only when dispatched (the coordinator dispatches it per head); a train
-   boards a head only with a green lane result at that head. A new
+   `tools/lint/prepush_selection.py`, #18808). The landing stack run (`ci.yml` `python-shard`) runs the guard roots,
+   which include them. A new
    symbol that reuses an existing name (#19205, #19215) is what the symbol-fork ratchet catches.
 
 5. **Local checks:** see [`OWNER_RULES.md`](OWNER_RULES.md) row 32.
@@ -327,17 +326,9 @@ After merging all PRs in a batch:
 
 The trainmaster (PR-coordinator session) alone builds and lands trains: merge commits, never squash, two CI slots, two trains may run in CI, and only the one landing next is built and fixed. Authors send the PR number and head, then stop pushing to a queued head unless asked; a head moved only by merging main stays in line, and any other new commit needs a fresh look. CodeRabbit never blocks a first CI run; a relaunch answers open threads first. Full list: [`OWNER_RULES.md`](OWNER_RULES.md).
 
-### Pre-board fast lane (#21359)
+### Pre-board fast lane (retired, #22910)
 
-- Dispatch on the member head, outside the train CI slots: `gh workflow run dispatch-preboard-guards.yml --ref <member branch>` (`-f base=<branch>` only if the PR targets another). Read it: `gh run download <run id> -n preboard-guards-result`, then `result.json`.
-- It tests the head merged with the current base tip (a local commit, never pushed) and runs every pytest root except the product trees (the roots are defined in `pipeline-scripts/preboard_guard_lane.py`), with the reach-floor staleness audit on, plus the generated-types check; no fail-fast. Its `own-tests` job also runs the product-tree test files the head adds or changes (backend, tts-worker, libs, plugins, SLM backend) with the suite's xdist options, so a member's own tests, and a collection error only xdist shows, fail here and not first in the train (#21509).
-- Its `own-specs` job runs the Vitest spec files the head adds or changes, in the frontend package whose `vitest.config.*` collects them (`include`/`exclude` read from that config), so a member's new specs execute here and not first in the train (#21509). It installs Node and the package only when the head changes a spec; a spec-looking file outside every package, or one its package's `exclude` names, is a notice, but one inside a package whose `include` does not match it (and no `exclude` names) is `red`, as is a config whose rules cannot be read, and a failing spec, or a selected file Vitest collects nothing from, is `red` (`checks.own_specs`). The rest of the frontend suite (lint, type-check, build, coverage) is not run.
-- Its `added-headers` job fails a head that ADDS (or renames in) a file in the license-header check's scope whose committed text lacks the header (#21535); the train content gate fails the same file, but only after the member has boarded. A modified file is not judged. `result.json` carries it as `checks.added_headers`; a failed or missing job is `red`.
-- NOT covered: the product suites (`autobot-backend`, `autobot-slm-backend`, `autobot-tts-worker`, `libs`, `plugins/core-plugins`), frontend tests other than the specs the head changes, two members that each move a population (only the train sees it), the dependency-floor check, the hardcoded-value baseline audit, Semgrep, source-reading guard tests that live inside the product trees (they are not run), and the promtool tests (they show in `skipped_tests`); follow-up #21360. The two real-ChromaDB modules run in the lane; a skip of either is `red`.
-- Boarding rule: a completed, non-cancelled result at the approved head with `overall` = `green` or `green_with_skips` and `base_sha` equal to the base branch's tip at boarding time (next bullet); read `failed_tests` and `skipped_tests`. `green_with_skips` lists each skip with a `skip_class`: `covered-by-suite-only` (promtool only; the train's suite runs it) or `equivalent-to-suite` (the suite skips it too: by design, or a guard that no CI run executes, #21371, so the lane says nothing about that rule); a skip in neither class is `red`. The reviewed list is `pipeline-scripts/preboard_guard_lane_skips.py`. The `behind_base` (fixed when the lane resolved the base, so not a boarding test) and the skip counts are also on the run's page as a `notice`, `warning` or `error` annotation.
-- Base freshness: compare `result.json`'s `base_sha` with `git rev-parse origin/main` (after `git fetch origin`) or `gh api repos/{owner}/{repo}/commits/main --jq .sha`; unequal means every landing since moved the base, so the result is stale for boarding: dispatch again.
-- Do not rely on the lane for boarding until one dispatched run on `main` after this landed has produced `green` or `green_with_skips`: its first dispatched run is its real test.
-- `red` (a failed test, a `problems` entry, a skip off the reviewed allowlist, a recorded test file that produced nothing, a conflict with base) or `cancelled`: fix it in the PR and dispatch again; a push after the run needs a new run; a types failure uploads `generated-types-patch`.
+The dispatch-only pre-board lane is gone: its guards (every pytest guard root, own tests, own specs, license headers, generated types, reach-floor audit) run in the landing stack run (`ci.yml`: `python-shard`, `frontend-tests`/`run-frontend-test`/`run-slm-frontend`, `verify-precommit-config`, `verify-generated-types`). Boarding needs no lane result. The lane's own verdict invariants moved into the stack's `python-suite` gate: the executed floor (90% of the guard-root tests recorded in `.test_durations`, judged over the union of the shards), a test from every recorded file, and a skip allowlist (`pipeline-scripts/suite_skip_allowlist.py`; an unlisted skip is red), all in `pipeline-scripts/suite_evidence.py`; the frontend spec census is `repo_tests/frontend_spec_rules_test.py`.
 
 ## CI Diagnosis
 

@@ -68,6 +68,10 @@ name: Verify Generated Types (reusable body)
 on:
   workflow_call:
     inputs:
+      runner:
+        description: "JSON runner label(s) ci.yml passes: the self-hosted pool on a trusted run (#22975)"
+        type: string
+        default: '"ubuntu-latest"'
       run_types:
         description: "'false' skips the autobot-frontend freshness job; anything else runs it"
         type: string
@@ -99,7 +103,7 @@ jobs:
     # outright (#13862 review).
     if: inputs.run_types != 'false'
     name: verify-types-run
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner) }}
     timeout-minutes: 30
 
     steps:
@@ -175,7 +179,7 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
-          cache: 'npm'
+          cache: ${{ runner.environment != 'self-hosted' && 'npm' || '' }}
           cache-dependency-path: autobot-frontend/package-lock.json
 
       - name: Install frontend dependencies
@@ -218,7 +222,7 @@ jobs:
     # the check, not at skipping it.
     if: inputs.run_slm_types != 'false'
     name: verify-generated-types-slm
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner) }}
 
     steps:
       - uses: actions/checkout@v7
@@ -235,7 +239,7 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version-file: '.python-version'
-          cache: 'pip'
+          cache: ${{ runner.environment != 'self-hosted' && 'pip' || '' }}
           cache-dependency-path: |
             requirements*.txt
             autobot-slm-backend/requirements*.txt
@@ -276,7 +280,7 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
-          cache: 'npm'
+          cache: ${{ runner.environment != 'self-hosted' && 'npm' || '' }}
           cache-dependency-path: autobot-slm-frontend/package-lock.json
 
       - name: Install frontend dependencies
