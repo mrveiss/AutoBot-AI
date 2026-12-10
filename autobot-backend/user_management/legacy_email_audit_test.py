@@ -85,6 +85,7 @@ async def test_proposal_lists_capped_ids_and_a_digest_but_no_email_and_writes_no
         patch("services.approval_gate_service.ApprovalGateService.create_approval", create),
     ):
         counts = await audit.propose_legacy_email_rewrite(session)
+    assert "pg_advisory_xact_lock" in str(session.statements[0])  # the lock is the first statement, ahead of the scan
     assert counts == {
         "rewritable": 2,
         "collisions": 0,
@@ -127,7 +128,7 @@ async def test_rewrite_revalidates_skips_collisions_and_sets_only_email() -> Non
     updates = [s for s in session.statements if isinstance(s, Update)]
     assert len(updates) == 1  # only the id that still differs and collides with nothing
     # ``email`` is the only column written; ``updated_at`` is the model's own onupdate stamp, added at compile.
-    assert set(updates[0].compile().params) - {"id_1"} == {"email", "updated_at"}
+    assert set(updates[0].compile().params) - {"id_1", "updated_at"} == {"email"}
     assert updates[0].compile().params["email"] == "alice@example.com"
     outcomes = [c.kwargs["result"] for c in log.await_args_list]
     assert outcomes == ["attempted", "success"]

@@ -18,7 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.ssot_config import get_config
+from autobot_shared.ssot_slm_admin import slm_admin_username
 from autobot_shared.user_management.user_service_errors import DuplicateUserError
 from user_management.models.role import Role
 from user_management.services.base_service import TenantContext
@@ -26,7 +26,6 @@ from user_management.services.user_service import UserService
 
 logger = get_logger(__name__)
 
-ADMIN_USERNAME = get_config().auth.admin_username or "admin"  # the SSOT name (AUTOBOT_ADMIN_USERNAME), not a copy of it
 ADMIN_EMAIL = "admin@slm.local"
 _ADMIN_ROLE_NAME = "admin"
 
@@ -42,7 +41,7 @@ async def admin_role_ids(session: AsyncSession) -> list[uuid.UUID]:
 
 
 async def create_admin_user(
-    session: AsyncSession, password: str, username: str = ADMIN_USERNAME, email: str = ADMIN_EMAIL
+    session: AsyncSession, password: str, username: str | None = None, email: str = ADMIN_EMAIL
 ) -> bool:
     """Create the platform admin through ``UserService.create_user``, holding the admin role when it is seeded.
 
@@ -51,6 +50,7 @@ async def create_admin_user(
     playbook's plain ``async with`` session never commits, and a commit inside ``async_session_scope`` (SLM
     startup) is harmless because its exit commit then has nothing left to write.
     """
+    username = username or slm_admin_username()
     role_ids = await admin_role_ids(session)
     if not role_ids:
         logger.warning("The system 'admin' role is not seeded: creating the admin without a role")
