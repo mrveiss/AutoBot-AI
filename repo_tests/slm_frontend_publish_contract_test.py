@@ -463,11 +463,11 @@ def test_the_ansible_build_is_bounded_and_the_flip_requires_a_held_lock() -> Non
 
 
 def test_the_python_build_is_reaped_before_the_lock_is_released() -> None:
-    """#22819: a timed-out or cancelled npm process group is killed and awaited before the lock context ends."""
+    """#22819: a timed-out or cancelled npm process group is killed and reaped before the lock context ends."""
     source = _sources()["python"]
     assert re.search(
-        r"except BaseException:\s*\n\s*with contextlib\.suppress\(ProcessLookupError\):\s*\n\s*"
-        r"os\.killpg\(proc\.pid, signal\.SIGKILL\)\s*\n\s*await proc\.wait\(\)\s*\n\s*raise",
+        r"except BaseException:\s*\n\s*await kill_and_reap\(proc, process_group=True, terminate_first=True,"
+        r" bounded=True, grace=KILL_GRACE_S\)\s*\n\s*raise",
         source,
     )
     assert source.count("start_new_session=True") == 1 and "_run_npm(" in source

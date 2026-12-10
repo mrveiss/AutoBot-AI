@@ -11,7 +11,6 @@ which ``flock`` treats as a different holder exactly as a second process would.
 import asyncio
 import fcntl
 import os
-import signal
 import sys
 import threading
 import time
@@ -220,14 +219,8 @@ class _HungProc:
 
     pid = 424242
 
-    def __init__(self) -> None:
-        self.waited = False
-
     async def communicate(self):
         await asyncio.sleep(3600)
-
-    async def wait(self):
-        self.waited = True
 
 
 def test_a_timed_out_npm_process_group_is_killed_before_the_lock_can_be_released(tmp_path) -> None:
@@ -236,11 +229,11 @@ def test_a_timed_out_npm_process_group_is_killed_before_the_lock_can_be_released
 
     with (
         patch.object(slm_frontend_build.asyncio, "create_subprocess_exec", new=AsyncMock(return_value=proc)) as spawn,
-        patch.object(slm_frontend_build.os, "killpg") as killpg,
+        patch.object(slm_frontend_build, "kill_and_reap", new=AsyncMock()) as reap,
     ):
         with pytest.raises(asyncio.TimeoutError):
             _run(slm_frontend_build._run_npm(["npm", "ci"], str(tmp_path), 0.05))
 
     assert spawn.await_args.kwargs["start_new_session"] is True, "npm must lead its own process group"
-    killpg.assert_called_once_with(proc.pid, signal.SIGKILL)
-    assert proc.waited, "the killed group was not reaped before the lock context could end"
+    reap.assert_awaited_once()
+    assert reap.await_args.args == (proc,) and reap.await_args.kwargs["process_group"] is True

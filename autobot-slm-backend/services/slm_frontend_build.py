@@ -26,13 +26,11 @@ never actually published.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import fcntl
 import logging
 import os
 import re
 import shutil
-import signal
 import stat
 import subprocess
 import time
@@ -42,6 +40,7 @@ from pathlib import Path
 from typing import AsyncIterator
 
 from autobot_shared.env_utils import env_float, env_int_clamped
+from autobot_shared.subprocess_reap import kill_and_reap
 from services.deploy_artifacts import SLM_FRONTEND_BUILD_PREFIX as _BUILD_PREFIX
 from services.deploy_artifacts import SLM_FRONTEND_CURRENT_LINK as _CURRENT_LINK
 from services.deploy_artifacts import SLM_FRONTEND_LEGACY_DIR as _LEGACY_DIR
@@ -50,6 +49,7 @@ from services.deploy_artifacts import SLM_FRONTEND_PREVIOUS_LINK as _PREVIOUS_LI
 from services.deploy_artifacts import SLM_FRONTEND_PUBLISH_LOCK as _PUBLISH_LOCK
 from services.deploy_artifacts import SYSTEMD_UNIT_DIR as _UNIT_DIR
 from services.deployed_dir_resolver import get_release_component_dir
+from services.process_group import KILL_GRACE_S
 
 logger = logging.getLogger(__name__)
 
@@ -427,9 +427,7 @@ async def _run_npm(argv: list[str], frontend_dir: str, timeout: float) -> tuple[
     try:
         stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
     except BaseException:
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(proc.pid, signal.SIGKILL)
-        await proc.wait()
+        await kill_and_reap(proc, process_group=True, terminate_first=True, bounded=True, grace=KILL_GRACE_S)
         raise
     return proc.returncode, stdout.decode(errors="replace")[:2000]
 
