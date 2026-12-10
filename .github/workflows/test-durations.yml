@@ -62,7 +62,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: ".github/actions\nscripts/lib"   # + scripts/lib: pr-context sources retry_gh (#22828)
+          sparse-checkout: ".github/actions\nscripts/lib\nscripts/ci"   # + scripts/lib: pr-context sources retry_gh (#22828); scripts/ci: setup-gh (#22910)
           persist-credentials: false
       - uses: ./.github/actions/pr-context
         with:
@@ -131,7 +131,7 @@ jobs:
           head-sha: ${{ steps.pr.outputs.head-sha }}
       - name: Ratchet base (#19283)  # #21713
         env:
-          EVENT_BASE: ${{ steps.release-base.outputs.base-sha || inputs.base_sha || github.event.merge_group.base_sha || (github.event_name == 'push' && github.event.before) || '' }}
+          EVENT_BASE: ${{ steps.release-base.outputs.base-sha || inputs.base_sha || github.event.merge_group.base_sha || '' }}
         run: |
           if [ -n "${EVENT_BASE//0/}" ]; then
             git fetch --no-tags --depth=1 origin "$EVENT_BASE"

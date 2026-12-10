@@ -14,6 +14,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import pytest
+
 # Ensure repo root is first on sys.path so `tools.lint.canonical.*` resolves.
 _REPO_ROOT = str(Path(__file__).parent)
 if _REPO_ROOT not in sys.path:
@@ -32,6 +34,22 @@ os.environ.setdefault("AUTOBOT_FRONTEND_SERVED_BY", "vite")
 _RUN_LOGS_DIR = None if os.environ.get("AUTOBOT_LOGS_DIR") else tempfile.mkdtemp(prefix="autobot-logs-")
 if _RUN_LOGS_DIR:
     os.environ["AUTOBOT_LOGS_DIR"] = _RUN_LOGS_DIR
+
+
+@pytest.fixture
+def default_redis_port(monkeypatch):
+    """Opt in: the Redis port a clean environment yields (#22975).
+
+    The self-hosted pool exports an ephemeral ``AUTOBOT_REDIS_PORT`` job-wide (ci.yml), because the tests that talk
+    to the service container read it through the one endpoint resolver, so it cannot be dropped from the job. A test
+    that answers for the SSOT DEFAULT (6379) takes this fixture instead of patching the environment its own way: the
+    resolver and ``NetworkConstants.REDIS_PORT`` both read the live environment on access.
+    """
+    from autobot_shared.network_constants import NetworkConstants
+
+    for name in ("AUTOBOT_REDIS_PORT", "REDIS_PORT"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(NetworkConstants, "REDIS_PORT", 6379, raising=False)
 
 
 def pytest_sessionfinish(session, exitstatus) -> None:
