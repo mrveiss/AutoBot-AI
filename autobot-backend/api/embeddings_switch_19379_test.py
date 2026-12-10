@@ -74,6 +74,16 @@ async def test_cancel_without_a_running_switch_is_409(switch, monkeypatch):
     assert exc.value.status_code == 409
 
 
+async def test_cancel_of_an_orphaned_claim_is_409(switch, monkeypatch):
+    async def _orphaned(actor="unknown"):
+        return "orphaned"
+
+    monkeypatch.setattr(embedding_switch, "request_switch_cancel", _orphaned)
+    with pytest.raises(HTTPException) as exc:
+        await embeddings.cancel_embedding_switch(current_user={})
+    assert exc.value.status_code == 409 and "missing" in exc.value.detail
+
+
 async def test_cancel_after_cutover_began_is_409(switch, monkeypatch):
     async def _late(actor="unknown"):
         return "too_late"
