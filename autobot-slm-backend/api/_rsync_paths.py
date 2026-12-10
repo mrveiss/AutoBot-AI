@@ -124,12 +124,27 @@ def _parse_rsync_deletions(output: str) -> List[str]:
     return deletions
 
 
-async def _ensure_dist_writable(frontend_dir: str, steps: List[str]) -> None:
-    """Chown dist/ to the running service user so vite's emptyOutDir can rimraf it (#11364).
+async def _chown_dist(dist_dir: Path, owner_spec: str) -> int:
+    """``sudo chown -R`` *dist_dir* to *owner_spec* and return the exit code."""
+    proc = await asyncio.create_subprocess_exec(
+        "sudo",
+        "chown",
+        "-R",
+        owner_spec,
+        str(dist_dir),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+    )
+    await asyncio.wait_for(proc.communicate(), timeout=_CHOWN_TIMEOUT_S)
+    return proc.returncode
 
-    Root-owned files (from a prior Ansible build) cause EACCES; chown normalises
-    ownership without destroying the live bundle.  Service user = getpass.getuser()
-    (never hardcoded). Failure is non-fatal — step recorded, build still attempted.
+
+async def _ensure_dist_writable(frontend_dir: str, steps: List[str]) -> None:
+    """Chown the legacy dist/ to the running service user (#11364, #15648).
+
+    The build writes ``dist-<id>/`` (#15889); what still touches dist/ is the publish's removal
+    of the pre-#15610 directory, which root-owned files from a prior Ansible build make fail
+    with EACCES. Service user = getpass.getuser(). Failure is non-fatal -- step recorded.
     """
     dist_dir = Path(frontend_dir) / "dist"
     if not dist_dir.exists():
@@ -138,22 +153,13 @@ async def _ensure_dist_writable(frontend_dir: str, steps: List[str]) -> None:
     service_user = getpass.getuser()
     owner_spec = f"{service_user}:{service_user}"
     try:
-        proc = await asyncio.create_subprocess_exec(
-            "sudo",
-            "chown",
-            "-R",
-            owner_spec,
-            str(dist_dir),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-        )
-        _, _ = await asyncio.wait_for(proc.communicate(), timeout=_CHOWN_TIMEOUT_S)
-        if proc.returncode == 0:
+        rc = await _chown_dist(dist_dir, owner_spec)
+        if rc == 0:
             logger.info("dist: chown -R %s %s ok", owner_spec, dist_dir)
             steps.append("dist: normalized ownership")
         else:
-            logger.warning("dist: chown -R %s %s rc=%d", owner_spec, dist_dir, proc.returncode)
-            steps.append(f"dist: chown failed (rc={proc.returncode}) — attempting build anyway")
+            logger.warning("dist: chown -R %s %s rc=%d", owner_spec, dist_dir, rc)
+            steps.append(f"dist: chown failed (rc={rc}) — attempting build anyway")
     except Exception as exc:
         logger.warning("dist: chown error for %s: %s", dist_dir, exc)
         steps.append(f"dist: chown error: {exc} — attempting build anyway")
