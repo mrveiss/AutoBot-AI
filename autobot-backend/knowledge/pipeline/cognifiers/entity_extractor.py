@@ -20,10 +20,12 @@ from knowledge.pipeline.base import BaseCognifier, CognifyError, PipelineContext
 from knowledge.pipeline.cognifiers.llm_utils import (
     batched_chunk_extract,
     parse_llm_json_response,
+    response_failed,
 )
 from knowledge.pipeline.models.chunk import ProcessedChunk
 from knowledge.pipeline.models.entity import Entity, EntityType
 from knowledge.pipeline.registry import TaskRegistry
+from llm_shared.admission import AdmissionPriority
 from llm_shared.types import LLMType
 from services.llm_service import get_llm_service
 
@@ -314,10 +316,15 @@ class EntityExtractor(BaseCognifier):
         prompt = ENTITY_EXTRACTION_PROMPT.format(text=chunk.content)
         try:
             response = await self.llm.chat(
-                [{"role": "user", "content": prompt}], llm_type=LLMType.EXTRACTION, structured_output=True
+                [{"role": "user", "content": prompt}],
+                llm_type=LLMType.EXTRACTION,
+                structured_output=True,
+                priority=AdmissionPriority.BACKGROUND,
             )
         except Exception as e:
             logger.error("Entity extraction LLM call failed (transient): %s", e)
+            return []
+        if response_failed(response, what="Entity extraction"):
             return []
         parsed = parse_llm_json_response(response.content, strict=True)
         raw_entities = parsed if isinstance(parsed, list) else []
