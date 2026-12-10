@@ -34,6 +34,7 @@ from api.monitoring_utils import (
     _calculate_performance_score,
     _convert_metrics_to_csv,
     _identify_bottlenecks,
+    apply_threshold_update,
 )
 from api.schemas_system import (
     AlertCheckResponse,
@@ -1004,21 +1005,7 @@ async def update_performance_threshold(
     admin_check: bool = Depends(check_admin_permission),
 ):
     """Update performance monitoring thresholds. Issue #744: Requires admin authentication."""
-    threshold_key = f"{threshold.category}_{threshold.metric}"
-
-    baselines = performance_monitor.performance_baselines
-    if threshold_key not in baselines:
-        # Only keys the alert path reads are accepted; a stored key nothing reads is inert.
-        raise HTTPException(status_code=422, detail="Unknown threshold; only existing thresholds can be updated")
-    old_value = baselines[threshold_key]
-    baselines[threshold_key] = threshold.threshold
-    return {
-        "status": "updated",
-        "threshold_key": threshold_key,
-        "old_value": old_value,
-        "new_value": threshold.threshold,
-        "comparison": threshold.comparison,
-    }
+    return apply_threshold_update(performance_monitor.performance_baselines, threshold)
 
 
 @router.get("/export/metrics", response_model=None)
