@@ -707,6 +707,13 @@ jobs:
     # repo_tests/ci_faulthandler_timeout_16516_test.py pins the wiring.
     env:
       PYTEST_FAULTHANDLER_TIMEOUT_S: 600
+      # #22975: stack run 48444116929 -- the kernel OOM-killed xdist workers holding 3.2-3.5 GB RSS (3552720 kB peak)
+      # inside a runner service capped at 6 GiB, because `-n auto` started 12 workers on 12 CPUs. The budget is
+      # 6144 MB cap - 1536 MB reserve = 4608 MB; 4608 / 2304 = 2 workers. No value fits two peak workers (2 x 3.5 GB
+      # > 4.6 GB) AND keeps the shard inside its 35 min: raise it only with the memory hog fixed (see the issue linked
+      # on #22975). Hosted runners have no cap this tight and keep `-n auto`.
+      PYTEST_WORKER_MB: 2304
+      CI_MEMORY_RESERVE_MB: 1536
 
     strategy:
       # Never cancel sibling shards. Cancelling them would hide every failure
@@ -986,7 +993,16 @@ jobs:
     # enormous job and one short one, capping the speed-up at roughly 1x. Shards
     # that each run an equal share of BOTH keeps every shard the same shape and
     # keeps the #13084 interpreter separation intact inside each shard.
+    - name: Size the xdist workers to the runner's memory limit (#22975)
+      id: budget
+      if: ${{ runner.environment == 'self-hosted' }}
+      env:
+        CI_WORKER_MB: ${{ env.PYTEST_WORKER_MB }}
+      run: bash scripts/ci/cgroup_memory_budget.sh
+
     - name: Run unit tests — backend, shared, tts-worker, repo_tests
+      env:
+        XDIST_WORKERS: ${{ steps.budget.outputs.workers }}
       run: |
         echo "Running unit tests for autobot-backend / autobot_shared / autobot-tts-worker / repo_tests..."
         # Run all unit tests excluding slow/integration/distributed/performance
@@ -1064,7 +1080,7 @@ jobs:
         # that killed it instead of the job waiting out the timeout.
         python -m pytest \
           autobot-backend autobot_shared autobot-tts-worker repo_tests tools scripts pipeline-scripts autobot-infrastructure/shared/scripts/hooks autobot-infrastructure/shared/scripts/monitoring .claude/skills/claims-audit autobot-infrastructure/shared/tests libs plugins/core-plugins \
-          -n auto --dist loadscope \
+          -n "${XDIST_WORKERS:-auto}" --dist loadscope \
           -p repo_tests.stable_shard \
           --shard-splits ${{ strategy.job-total }} --shard-group ${{ matrix.shard }} \
           --shard-durations .test_durations \

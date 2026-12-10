@@ -17,7 +17,7 @@ _WORKFLOW = repo_root() / ".github" / "workflows" / "_gate-codeql.yml"
 _MIB = 1024 * 1024
 
 
-def _budget(tmp_path, cgroup_path, limits, reserve=1000, meminfo_kb=8 * 1024 * 1024):
+def _budget(tmp_path, cgroup_path, limits, reserve=1000, meminfo_kb=8 * 1024 * 1024, worker_mb=None):
     proc = tmp_path / "proc"
     (proc / "self").mkdir(parents=True)
     (proc / "self" / "cgroup").write_text(f"0::{cgroup_path}\n", encoding="utf-8")
@@ -37,6 +37,9 @@ def _budget(tmp_path, cgroup_path, limits, reserve=1000, meminfo_kb=8 * 1024 * 1
         "CI_THREADS": "4",
         "GITHUB_OUTPUT": str(out),
     }
+    env.pop("CI_WORKER_MB", None)
+    if worker_mb:
+        env["CI_WORKER_MB"] = str(worker_mb)
     subprocess.run(["bash", str(_SCRIPT)], check=True, env=env, capture_output=True)
     return dict(line.split("=") for line in out.read_text(encoding="utf-8").split())
 
@@ -71,3 +74,34 @@ def test_workflow_passes_budget_to_init_and_analyze():
         step = next(s for s in steps if f"codeql-action/{kind}@" in s.get("uses", ""))
         assert step["with"]["ram"] == "${{ steps.budget.outputs.ram }}"
         assert step["with"]["threads"] == "${{ steps.budget.outputs.threads }}"
+
+
+_POOL_WORKFLOWS = (
+    (".github/workflows/ci.yml", "python-shard"),
+    (".github/workflows/_python-frontend-guards.yml", "frontend-guards"),
+)
+
+
+def test_pool_pytest_worker_count_comes_from_the_budget_step():
+    """#22975: `-n auto` started 12 workers in a 6 GiB cgroup and the kernel OOM-killed a 3.5 GB one."""
+    for rel, job_id in _POOL_WORKFLOWS:
+        job = yaml.safe_load((repo_root() / rel).read_text(encoding="utf-8"))["jobs"][job_id]
+        assert int(job["env"]["PYTEST_WORKER_MB"]) > 0 and "CI_MEMORY_RESERVE_MB" in job["env"], rel
+        steps = job["steps"]
+        budget = next(s for s in steps if s.get("id") == "budget")
+        assert budget["if"] == "${{ runner.environment == 'self-hosted' }}", rel
+        assert budget["env"]["CI_WORKER_MB"] == "${{ env.PYTEST_WORKER_MB }}", rel
+        runs = [s for s in steps if "-m pytest" in s.get("run", "") and "--dist loadscope" in s["run"]]
+        assert runs, rel
+        for step in runs:
+            assert step["env"]["XDIST_WORKERS"] == "${{ steps.budget.outputs.workers }}", rel
+            assert '-n "${XDIST_WORKERS:-auto}"' in step["run"], rel
+            assert "-n auto" not in step["run"], rel
+
+
+def test_workers_follow_the_budget_and_never_drop_below_one(tmp_path):
+    limits = {"a": str(5608 * 1024 * 1024)}  # 5608 - 1000 reserve = 4608 MB budget
+    assert _budget(tmp_path / "1", "/a", limits, worker_mb=2304)["workers"] == "2"
+    assert _budget(tmp_path / "2", "/a", limits, worker_mb=1)["workers"] == "4"  # capped at CI_THREADS
+    assert _budget(tmp_path / "3", "/a", limits, worker_mb=9999)["workers"] == "1"
+    assert "workers" not in _budget(tmp_path / "4", "/a", limits)
