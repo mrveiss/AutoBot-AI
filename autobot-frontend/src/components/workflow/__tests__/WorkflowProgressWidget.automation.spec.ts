@@ -30,13 +30,15 @@ const workflow = (over: Record<string, unknown>) => ({
 // /workflow_progress always sends current_step_info (the step plus its agent_type)
 const info = (n: number, agent = 'shell_agent') => ({ current_step_info: { ...STEPS[n - 1], agent_type: agent } })
 
+// The stub declares no emits, like the real BaseButton: the caller's @click falls through to the
+// native <button> once. A stub that also $emit('click')s fires the handler twice.
 async function render(w: ReturnType<typeof workflow>) {
   call.mockImplementation(async (_method: string, key: string) =>
     key.includes('/workflow_status/') ? { workflow: w.detail } : w.progress)
   const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
   const m = mount(WorkflowProgressWidget, {
     props: { workflowId: 'wf-1' },
-    global: { plugins: [i18n], stubs: { BaseButton: { template: '<button @click="$emit(\'click\')"><slot /></button>' }, Icon: true } },
+    global: { plugins: [i18n], stubs: { BaseButton: { template: '<button><slot /></button>' }, Icon: true } },
   })
   await flushPromises()
   return { m, text: m.find('.progress-text').text(), fill: m.find('.progress-fill').attributes('style') ?? '' }
