@@ -48,6 +48,7 @@ async def _get_file_analysis(
     file_path: Path,
     extension: str,
     stats: dict,
+    scan_root: Path | None = None,
 ) -> dict | None:
     """Dispatch file analysis by extension.
 
@@ -57,7 +58,7 @@ async def _get_file_analysis(
         if extension in ext_set:
             stats[stat_key] += 1
             if analyzer_type == "python":
-                return await analyze_python_file(str(file_path))
+                return await analyze_python_file(str(file_path), scan_root=scan_root)
             elif analyzer_type == "js":
                 # Issue #666: Wrap blocking file I/O in asyncio.to_thread
                 return await asyncio.to_thread(analyze_javascript_vue_file, str(file_path))
@@ -133,7 +134,7 @@ async def _process_single_file(
 
     analysis_results["stats"]["total_files"] += 1
 
-    file_analysis = await _get_file_analysis(file_path, extension, analysis_results["stats"])
+    file_analysis = await _get_file_analysis(file_path, extension, analysis_results["stats"], root_path_obj)
     if not file_analysis:
         if current_hash and redis_client:
             await _store_file_hash(redis_client, relative_path, current_hash)
