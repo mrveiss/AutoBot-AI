@@ -156,7 +156,7 @@ def test_baselined_test_that_fails_is_not_reported_stale(tmp_path):
 
 
 def test_stale_does_not_overwrite_a_non_ok_exit_status(tmp_path):
-    # test_drains runs clean (STALE), then test_interrupts_session reaches sessionfinish with exitstatus INTERRUPTED (2).
+    # test_drains runs clean (STALE), then test_interrupts_session reaches sessionfinish with INTERRUPTED (2).
     entries = ["test_leaks.py::test_drains"]
     result = _run(_scratch(tmp_path, entries), "test_leaks.py::test_drains", "test_leaks.py::test_interrupts_session")
     assert result.returncode == pytest.ExitCode.INTERRUPTED, result.stdout + result.stderr
