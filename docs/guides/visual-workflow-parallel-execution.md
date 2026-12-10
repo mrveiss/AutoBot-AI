@@ -132,7 +132,7 @@ in parallel across AutoBot's infrastructure fleet.
 | Component | Path |
 |-----------|------|
 | Workflow API | `autobot-backend/api/workflow.py` |
-| Workflow State Machine | `autobot-backend/api/workflow_state.py` |
+| Workflow State Machine | `autobot-backend/services/workflow_automation/state_machine.py` |
 | Agent Registry | `autobot-backend/orchestration/agent_registry.py` |
 | Orchestration Types | `autobot-backend/orchestration/types.py` |
 | Workflow Planner | `autobot-backend/orchestration/workflow_planner.py` |
@@ -393,24 +393,11 @@ class ToolCall:
 
 ### Workflow State (Redis-persisted)
 
-From `autobot-backend/api/workflow_state.py`, the `WorkflowStateMachine` persists state
-to Redis under `autobot:workflow:{workflow_id}` with a 7-day TTL on completion:
-
-```python
-class WorkflowState(BaseModel):
-    workflow_id: str
-    goal: str
-    current_step: str = "planning"    # planning | awaiting_approval | executing |
-                                      # validating | complete | failed
-    active_service: str = "main-backend"
-    steps_completed: List[str] = []
-    steps_remaining: List[Dict] = []
-    done: bool = False
-    errors: List[str] = []
-    created_at: str
-    updated_at: str
-    metadata: Dict = {}
-```
+Workflow state has one model: workflow_automation's `ActiveWorkflow`
+(`autobot-backend/services/workflow_automation/models.py`), whose phase is persisted by
+`AutomationWorkflowStateMachine` (`services/workflow_automation/state_machine.py`) under
+`autobot:workflow:state:{workflow_id}` with a 24-hour TTL. The earlier `WorkflowStateMachine`
+(`api/workflow_state.py`) had no production writer and was retired by #23002.
 
 ---
 
@@ -694,8 +681,8 @@ GET /api/workflow/workflows
 Authorization: Bearer <token>
 ```
 
-Returns both Redis-persisted workflows (via `WorkflowStateMachine.list_active()`) and
-legacy in-memory workflows, with Redis taking precedence on ID conflicts.
+Returns the in-memory workflows `/execute` runs. Automation workflows are listed by
+`GET /api/workflow-automation/active_workflows` (#23002).
 
 **Response:**
 
@@ -1656,22 +1643,10 @@ report = {
 
 ### Workflow State Recovery
 
-Workflow state is persisted to Redis via `WorkflowStateMachine`. On backend restart,
-active workflows can be recovered:
-
-```python
-sm = get_workflow_state_machine()
-
-# List all active (non-completed) workflows
-active = await sm.list_active()
-for state in active:
-    if state.current_step == "executing":
-        # Resume or mark as failed depending on policy
-        await sm.fail(state.workflow_id, "Backend restart during execution")
-```
-
-Completed workflows are retained in Redis for 7 days (`COMPLETED_TTL = 7 * 24 * 3600`)
-before automatic expiration.
+An automation workflow's phase is persisted by `AutomationWorkflowStateMachine`
+(`load(workflow_id)` reads it back; 24-hour TTL). The retired `WorkflowStateMachine`'s records
+(`autobot:workflow:{id}`) are copied into the durable `workflows` table by
+`python -m services.workflow_redis_backfill` (run with `--dry-run` first) (#14210, #23002).
 
 ### Plan Approval System
 
