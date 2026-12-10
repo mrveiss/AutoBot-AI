@@ -80,10 +80,70 @@ def test_play_three_health_check_can_fail_the_run() -> None:
     raise AssertionError("no 'Check SLM health' task found — this guard would pass vacuously")
 
 
+_INCLUDE_KEYS = (
+    "ansible.builtin.include_tasks",
+    "include_tasks",
+    "ansible.builtin.import_tasks",
+    "import_tasks",
+)
+_BLOCK_KEYS = ("block", "rescue", "always")
+
+
+def _included_file(task: dict):
+    """The task file a task includes (string or `{file: ...}` form), else None."""
+    for key in _INCLUDE_KEYS:
+        value = task.get(key)
+        if value:
+            return value if isinstance(value, str) else value.get("file")
+    return None
+
+
+def _role_tasks(path: Path, root: Path, seen: set | None = None) -> list[dict]:
+    """Every task in `path`, following includes that resolve inside `root`.
+
+    The slm-admin-ui tasks moved from main.yml into an included file (#20505), so a guard that
+    reads main.yml alone sees none of them. Includes pointing outside `root` (shared tasks) are
+    not this role's tasks and are skipped; block/rescue/always are descended into.
+    """
+    seen = set() if seen is None else seen
+    path = path.resolve()
+    if path in seen:
+        return []
+    seen.add(path)
+    out: list[dict] = []
+    stack = list(reversed(_load(path) or []))
+    while stack:
+        task = stack.pop()
+        if not isinstance(task, dict):
+            continue
+        out.append(task)
+        for key in _BLOCK_KEYS:
+            stack.extend(reversed(task.get(key) or []))
+        target = _included_file(task)
+        if isinstance(target, str) and "{{" not in target:
+            child = (path.parent / target).resolve()
+            if child.is_file() and root.resolve() in child.parents:
+                out.extend(_role_tasks(child, root, seen))
+    return out
+
+
 def test_admin_ui_systemd_tasks_escalate() -> None:
     """Same shape as #14693: root-owned writes must not depend on the caller."""
-    tasks = _load(_SLM_MANAGER)
-    admin = [t for t in tasks if isinstance(t, dict) and "slm-admin-ui" in str(t.get("name", ""))]
+    tasks = _role_tasks(_SLM_MANAGER, _SLM_MANAGER.parent)
+    admin = [t for t in tasks if "slm-admin-ui" in str(t.get("name", ""))]
     assert admin, "no slm-admin-ui tasks found — this guard would pass vacuously"
     missing = [t.get("name") for t in admin if t.get("become") is not True]
     assert not missing, f"these tasks write systemd state without escalating: {missing}"
+
+
+def test_admin_ui_guard_follows_includes_and_stays_non_vacuous(tmp_path: Path) -> None:
+    """The include walker finds nested tasks and does not leave the role's task dir."""
+    (tmp_path / "inner.yml").write_text('- name: "slm-admin-ui x"\n  become: true\n', encoding="utf-8")
+    (tmp_path / "main.yml").write_text(
+        "- block:\n    - ansible.builtin.include_tasks: inner.yml\n"
+        "- ansible.builtin.include_tasks: ../outside.yml\n",
+        encoding="utf-8",
+    )
+    (tmp_path.parent / "outside.yml").write_text('- name: "slm-admin-ui y"\n', encoding="utf-8")
+    names = [t.get("name") for t in _role_tasks(tmp_path / "main.yml", tmp_path)]
+    assert "slm-admin-ui x" in names and "slm-admin-ui y" not in names
