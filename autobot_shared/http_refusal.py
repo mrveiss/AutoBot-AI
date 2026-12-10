@@ -15,6 +15,7 @@ from fastapi import HTTPException, status
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.redaction import safe_log_text, sanitize_log_value
+from autobot_shared.user_management.user_service_errors import DuplicateUserError
 
 logger = get_logger(__name__)
 
@@ -69,3 +70,11 @@ def http_refusal(status_code: int, exc: BaseException, *, scope: str) -> HTTPExc
 def fixed_refusal(status_code: int) -> HTTPException:
     """The refusal for *status_code* with its fixed text and nothing from any exception (#21559)."""
     return HTTPException(status_code=status_code, detail=refusal_text(status_code))
+
+
+def duplicate_user_conflict(exc: DuplicateUserError) -> HTTPException:
+    """The 409 for a ``DuplicateUserError``: names the conflicting field, never its value (#15736, #20505)."""
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=f"A user with this {exc.field} already exists",
+    )

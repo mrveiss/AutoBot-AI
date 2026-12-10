@@ -69,6 +69,27 @@ _CHECK_TIMEOUT = 30
 _DISCOVER_TIMEOUT = 60
 
 
+def _parse_catalog(stdout: bytes) -> Optional[Dict[str, Any]]:
+    """Return the first catalog in the discover output, or None.
+
+    A CATALOG message carries it under "catalog"; some connectors emit the
+    catalog object directly (a line with "streams").
+    """
+    for line in stdout.decode("utf-8", errors="replace").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if msg.get("type") == "CATALOG":
+            return msg.get("catalog", {})
+        if "streams" in msg:
+            return msg
+    return None
+
+
 @ConnectorRegistry.register("external_adapter")
 class ExternalConnectorAdapter(AbstractConnector):
     """Wraps a third-party connector package using the subprocess/stdout JSON protocol.
@@ -175,47 +196,10 @@ class ExternalConnectorAdapter(AbstractConnector):
                     if line.strip():
                         self.logger.warning("discover stderr: %s", line)
 
-            catalog = None
-            for line in stdout.decode("utf-8", errors="replace").splitlines():
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    msg = json.loads(line)
-                    if msg.get("type") == "CATALOG":
-                        catalog = msg.get("catalog", {})
-                        break
-                    # Some connectors emit the catalog directly
-                    if "streams" in msg:
-                        catalog = msg
-                        break
-                except json.JSONDecodeError:
-                    continue
-
+            catalog = _parse_catalog(stdout)
             if not catalog:
                 return []
-
-            streams = catalog.get("streams", [])
-            sources: List[SourceInfo] = []
-            for stream_def in streams:
-                name = stream_def.get("stream", {}).get("name") or stream_def.get("name", "")
-                if not name:
-                    continue
-                if self._selected_streams and name not in self._selected_streams:
-                    continue
-                source_id = "stream:%s" % name
-                sources.append(
-                    SourceInfo(
-                        source_id=source_id,
-                        name=name,
-                        path=name,
-                        content_type="application/json",
-                        size_bytes=0,
-                        last_modified=now_utc(),
-                        metadata={"stream_name": name},
-                    )
-                )
-            return sources
+            return self._catalog_to_sources(catalog)
 
         except Exception as exc:
             self.logger.error("discover_sources failed: %s", exc)
@@ -228,6 +212,28 @@ class ExternalConnectorAdapter(AbstractConnector):
                     os.unlink(config_path)
                 except OSError:
                     pass
+
+    def _catalog_to_sources(self, catalog: Dict[str, Any]) -> List[SourceInfo]:
+        """Build one SourceInfo per named, selected stream in *catalog*."""
+        sources: List[SourceInfo] = []
+        for stream_def in catalog.get("streams", []):
+            name = stream_def.get("stream", {}).get("name") or stream_def.get("name", "")
+            if not name:
+                continue
+            if self._selected_streams and name not in self._selected_streams:
+                continue
+            sources.append(
+                SourceInfo(
+                    source_id="stream:%s" % name,
+                    name=name,
+                    path=name,
+                    content_type="application/json",
+                    size_bytes=0,
+                    last_modified=now_utc(),
+                    metadata={"stream_name": name},
+                )
+            )
+        return sources
 
     async def fetch_content(self, source_id: str) -> ContentResult | None:
         """Not meaningful for streaming adapters -- use sync() instead."""
