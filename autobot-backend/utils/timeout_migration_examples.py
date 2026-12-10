@@ -19,6 +19,7 @@ Examples include:
 """
 
 import asyncio
+import inspect
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -74,9 +75,7 @@ def _collect_indexing_files(codebase_path: Path) -> List[Path]:
     return all_files
 
 
-async def _get_indexing_resume_state(
-    context: "OperationExecutionContext",
-) -> tuple[List[Dict[str, Any]], int]:
+async def _get_indexing_resume_state(context: "OperationExecutionContext") -> tuple[List[Dict[str, Any]], int]:
     """Get resume state for indexing operation.
 
     Issue #665: Extracted from migrate_knowledge_base_indexing to reduce function length.
@@ -926,7 +925,7 @@ def _create_operation(func, args, kwargs, progress_callback):
             kwargs["progress_callback"] = _create_progress_wrapper(context)
 
         # Execute original function
-        if asyncio.iscoroutinefunction(func):
+        if inspect.iscoroutinefunction(func):
             return await func(*args, **kwargs)
         return await asyncio.to_thread(func, *args, **kwargs)
 

@@ -16,7 +16,7 @@ license = { text = "Apache-2.0" }
 # drops below. No upper caps: an installer must stay free to take newer compatible releases.
 dependencies = [
     "httpx>=0.28.1",
-    "pydantic>=2.14.3",
+    "pydantic>=2.14.4",
 ]
 
 [project.optional-dependencies]

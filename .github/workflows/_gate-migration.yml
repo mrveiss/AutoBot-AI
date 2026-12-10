@@ -22,6 +22,13 @@ name: Migration Gate (reusable body)
 
 on:
   workflow_call:
+    inputs:
+      pure:
+        description: >-
+          Run the pure alembic/schema tests (marker migration_pure, #22820). False when only app code
+          the app-importing tests import changed; the default is the fail-safe, run everything.
+        type: boolean
+        default: true
     outputs:
       ok:
         description: "'true' only when every step of the migration matrix passed"
@@ -132,20 +139,33 @@ jobs:
           # backend conftest stubs the module and TriggerType becomes a MagicMock. Version: constraints.
           # fakeredis[lua]: the autouse fake_session_lease fixture (testkit/singleton_state.py) binds it for every
           # backend test (#20862); no version is pinned anywhere in constraints/shared.txt, so none is declared here.
+          # scikit-learn: every audited write imports security.enterprise.threat_detection (#13562), whose
+          # engine imports it (and numpy) at top level; it is a declared backend dependency (#22188). Version: constraints.
           python -m pip install -c requirements-ci/storage.txt -c constraints/shared.txt \
             "alembic>=1.13" "sqlalchemy[asyncio]>=2.0" asyncpg aiosqlite croniter \
             pydantic pydantic-settings "email-validator>=2.3.0" \
             bcrypt pyjwt redis httpx aiofiles python-dotenv pyyaml \
             cryptography fastapi structlog aiohttp prometheus_client cachetools \
-            pytest pytest-asyncio "fakeredis[lua]"
+            pytest pytest-asyncio "fakeredis[lua]" scikit-learn
 
+      # #22820: one marker split. The pure alembic/schema tests run only when a path they depend on changed
+      # (inputs.pure); the tests that import app code run whenever this job runs. An unmarked test file is
+      # app-importing (PURE_MIGRATION_TESTS in the tests' conftest), so a new file runs more, never less.
       - name: Run migration matrix
         env:
+          PURE: ${{ inputs.pure }}
           AUTOBOT_MIGRATION_TEST_ADMIN_URL: postgresql+asyncpg://migtest:migtest@127.0.0.1:5432/postgres
           AUTOBOT_MIGRATION_TEST_REQUIRE_DB: "1"  # #20080: a missing URL fails, never skips
         run: |
+          # Both groups always report: a failing pure group must not hide the app-importing group's results.
+          rc=0
+          if [ "$PURE" = "true" ]; then
+            python -m pytest autobot-backend/tests/migrations/ \
+              -m "migration_gate and migration_pure" -v --tb=short -p no:cacheprovider --durations=15 || rc=1
+          fi
           python -m pytest autobot-backend/tests/migrations/ \
-            -m migration_gate -v --tb=short -p no:cacheprovider
+            -m "migration_gate and not migration_pure" -v --tb=short -p no:cacheprovider --durations=15 || rc=1
+          exit "$rc"
 
       - name: Run static gates (no database)
         run: |

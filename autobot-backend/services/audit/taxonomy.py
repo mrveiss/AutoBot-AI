@@ -81,6 +81,7 @@ class AuditAction(str, Enum):
     KNOWLEDGE_COLLECTION_DELETE_REFRESH = "knowledge.collection.delete.refresh"  # #21383: pending plan re-proposed
     KNOWLEDGE_COLLECTION_BULK_DELETE = "knowledge.collection.bulk_delete"  # #21383: a collection's facts deleted
     KNOWLEDGE_COLLECTION_BULK_DELETE_REFRESH = "knowledge.collection.bulk_delete.refresh"  # #21383: plan re-proposed
+    KNOWLEDGE_CATEGORY_STALE_IDS_DROP = "knowledge.category_stale_ids.drop"  # #22223: stale category ids dropped
     API_KEY_CREATE = "api_key.create"  # pragma: allowlist secret -- an action name, not a key
     API_KEY_REVOKE = "api_key.revoke"  # pragma: allowlist secret -- an action name, not a key
     USER_CREATE = "user.create"
@@ -254,11 +255,13 @@ class AuditFilter:
     """One question asked of the audit trail; every field is optional and ANDed.
 
     ``actions`` matches any of a set (the knowledge permission-change view);
-    ``metadata`` matches by key equality (``organization_id``, ``vm_name``).
+    ``metadata`` matches by key equality (``organization_id``, ``vm_name``). ``actor_ids`` matches any of a set: a
+    user's id together with the username older rows stored (#22338).
     """
 
     category: AuditCategory | None = None
     actor_id: str | None = None
+    actor_ids: frozenset[str] | None = None
     action: str | None = None
     actions: frozenset[str] | None = None
     session_id: str | None = None
@@ -288,6 +291,8 @@ class AuditFilter:
         if self.category is not None and event.get("category") != self.category.value:
             return False
         if any(event.get(col) != want for col, want in self._column_values().items()):
+            return False
+        if self.actor_ids is not None and event.get("actor_id") not in self.actor_ids:
             return False
         accepted = self.action_set()
         if accepted is not None and event.get("action") not in accepted:

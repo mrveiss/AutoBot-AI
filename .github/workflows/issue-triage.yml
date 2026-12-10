@@ -89,6 +89,7 @@ jobs:
           sparse-checkout: |
             pipeline-scripts
             autobot_shared
+            .github/actions/upsert-pr-comment
 
       - name: Set up Python from .python-version
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
@@ -113,6 +114,12 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
         with:
           persist-credentials: false
+
+      # The ask step below runs upsert_pr_comment.py, which imports autobot_shared (#22800).
+      - name: Set up Python from .python-version
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        with:
+          python-version-file: '.python-version'
 
       - name: Triage issue
         id: triage
@@ -254,6 +261,8 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/lib
+            pipeline-scripts
+            autobot_shared
             .github/actions/upsert-pr-comment
 
       # #20903: the repo scripts import autobot_shared, which refuses an interpreter
@@ -272,17 +281,18 @@ jobs:
           CHANGED: ${{ needs.window.outputs.changed }}
         run: |
           set -uo pipefail
+          source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
           # An absent label (a human removed it) is the state DELETE wants; any other error is a failure.
           delete_label() {
             local err
-            if ! err=$(gh api --method DELETE "repos/$REPO/issues/$1/labels/$2" 2>&1); then
+            if ! err=$(retry_gh api --method DELETE "repos/$REPO/issues/$1/labels/$2" 2>&1); then
               case "$err" in *404*|*"Not Found"*) return 0 ;; *) echo "$err"; return 1 ;; esac
             fi
           }
           out() { sed -n "s/^$1=//p" "$RUNNER_TEMP/scan.out"; }
           scan_one() {
             local number=$1
-            gh api "repos/$REPO/issues/$number" | jq '{issue: .}' > "$RUNNER_TEMP/event.json" || return 1
+            retry_gh api "repos/$REPO/issues/$number" | jq '{issue: .}' > "$RUNNER_TEMP/event.json" || return 1
             if [ "$(jq '.issue.pull_request != null' "$RUNNER_TEMP/event.json")" = true ]; then return 0; fi
             : > "$RUNNER_TEMP/scan.out"
             GITHUB_OUTPUT="$RUNNER_TEMP/scan.out" python3 scripts/lib/outward_wording.py issue \
@@ -295,7 +305,7 @@ jobs:
             # The REST add-labels call creates the label on first use; `gh issue edit
             # --add-label` refuses a label the repository does not have yet.
             case "$(out label)" in
-              add) gh api --method POST "repos/$REPO/issues/$number/labels" -f "labels[]=$(out label_name)" >/dev/null || return 1 ;;
+              add) retry_gh api --method POST "repos/$REPO/issues/$number/labels" -f "labels[]=$(out label_name)" >/dev/null || return 1 ;;
               remove) delete_label "$number" "$(out label_name)" || return 1 ;;
             esac
           }

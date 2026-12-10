@@ -246,6 +246,24 @@ describe('a tracked job that left the task slot answers idle: its outcome is rea
     expect([deps.analyzing.value, deps.showKnowledgeBaseOptIn.value]).toEqual([false, false])
   })
 
+  it('a tracked job, then a second queued request that never runs: the tracked job is not re-announced', async () => {
+    // A running poll also fetches problems and stats, which would eat queued answers: script /index/current only.
+    const answers = [QUEUED, RUNNING, QUEUED]
+    fetchWithAuth.mockImplementation(async (url: string) =>
+      respond(url.includes('/index/current') ? (answers.shift() ?? IDLE) : {}))
+    const known = { run: ref<CodebaseRunState | null>(record({ run_id: 'earlier' })), readFailed: ref(false) }
+    const start = vi.fn(async () => {
+      known.run.value = record({ run_id: 't9' })
+    })
+    const { job, deps } = build(scoped, start, undefined, known)
+    await job.pollJobStatus() // queued: the run before the request is `earlier`
+    await job.pollJobStatus() // t9 starts and is tracked
+    await job.pollJobStatus() // a second request queues behind another source's job
+    await job.pollJobStatus() // it is gone and never ran; the newest run is still t9's own
+    expect(deps.onIndexComplete).not.toHaveBeenCalled()
+    expect(deps.notify).not.toHaveBeenCalledWith('analytics.codebase.notify.indexingCompleted', 'success')
+  })
+
   it('an idle answer carrying its own error keeps it when the record resolves nothing', async () => {
     fetchWithAuth.mockResolvedValueOnce(respond(RUNNING)).mockResolvedValue(respond({ ...IDLE, error: 'worker lost' }))
     const { job, deps } = reading(null)
