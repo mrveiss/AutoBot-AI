@@ -17,6 +17,7 @@ from types import SimpleNamespace
 import pytest
 
 from autobot_shared.db_session import POST_COMMIT_CALLBACKS, PostCommitCallbackError, async_session_scope
+from autobot_shared.membership_epoch import MembershipEpochBump
 from autobot_shared.user_management import password_epoch
 from autobot_shared.user_management.base_service import TenantContext
 from testkit.fake_async_session import FakeAsyncSession, FakeResult
@@ -136,7 +137,8 @@ async def test_an_organisation_with_no_members_queues_nothing(epochs):
     service = _service(SimpleNamespace(id=empty, name="E", is_active=True, deleted_at=None, updated_at=None))
     await service.deactivate_organization(empty)
 
-    assert service.session.info == {POST_COMMIT_CALLBACKS: []}
+    # no member tokens to void, but the team lookup hides the organisation: its knowledge-base epoch still bumps
+    assert service.session.info == {POST_COMMIT_CALLBACKS: [MembershipEpochBump(empty)]}
 
 
 @pytest.mark.asyncio
