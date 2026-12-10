@@ -68,7 +68,7 @@ if [ -n "$ALERT_REF" ]; then
   # EXIST before a 0 from that ref is believed.
   # #18123: read as a function, because the read may have to be repeated while CodeQL runs.
   read_analyses() {
-    analyses_json=$(retry_gh api "repos/${REPO}/code-scanning/analyses?ref=${ALERT_REF}&per_page=100" 2>/dev/null) \
+    analyses_json=$(retry_gh api "repos/${REPO}/code-scanning/analyses?ref=${ALERT_REF}&per_page=100") \
       || fail "could not read code-scanning analyses for ${ALERT_REF} (token scope, or the API errored)"
     # "An analysis exists for this ref" was NOT enough, and that was a fail-open in
     # the first version of this scoping. A pull request ref keeps its analyses when
@@ -203,7 +203,7 @@ else
 fi
 
 # --paginate: the API caps a page at 100, and the count is the whole point.
-open_json=$(retry_gh api --paginate "$alerts_query" 2>/dev/null) \
+open_json=$(retry_gh api --paginate "$alerts_query") \
   || fail "could not read code-scanning alerts for ${REPO} (token missing the security-events scope, or the API errored)"
 
 # Every page must BE an array before anything is counted. `jq -s 'add | length'`
@@ -225,7 +225,7 @@ printf '[codeql-ceiling] %s open alert(s), ceiling %s\n' "$count" "$ceiling"
 # The numbers of the open alerts on a ref. Every page must be an array, as above; an API error is a failure.
 alert_numbers() {
   local json
-  json=$(retry_gh api --paginate "repos/${REPO}/code-scanning/alerts?state=open&per_page=100&ref=$1" 2>/dev/null) \
+  json=$(retry_gh api --paginate "repos/${REPO}/code-scanning/alerts?state=open&per_page=100&ref=$1") \
     || fail "could not read code-scanning alerts for $1 (token scope, or the API errored)"
   printf '%s' "$json" | jq -s 'if length > 0 and all(.[]; type == "array") then add | map(.number) | sort | .[] else error("expected arrays") end' 2>/dev/null \
     || fail "the alerts API did not return a list of alerts for $1"

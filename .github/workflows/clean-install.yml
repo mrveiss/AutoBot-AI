@@ -55,7 +55,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: ".github/actions\nscripts/lib"   # + scripts/lib: pr-context sources retry_gh (#22828)
+          sparse-checkout: ".github/actions\nscripts/lib\nscripts/ci"   # + scripts/lib: pr-context sources retry_gh (#22828); scripts/ci: setup-gh (#22910)
           persist-credentials: false
       - uses: ./.github/actions/pr-context
         with:

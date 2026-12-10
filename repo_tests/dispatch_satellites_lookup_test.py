@@ -14,7 +14,9 @@ _SCRIPT = repo_root() / "scripts" / "ci" / "dispatch_satellites.sh"
 _TITLE = "PR #7 @ abc123"
 
 
-def _run(tmp_path, pages: dict[int, list[dict]], max_pages: str = "5") -> list[str]:
+def _run(
+    tmp_path, pages: dict[int, list[dict]], max_pages: str = "5", extra: dict[str, str] | None = None
+) -> list[str]:
     """Run the script against a fake `gh` serving *pages*; returns the logged `gh` invocations."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -39,6 +41,7 @@ esac
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "DISPATCH_LOOKUP_MAX_PAGES": max_pages}
     env.update(GITHUB_REPOSITORY="o/r", GITHUB_REF_NAME="main", SATELLITES='["test-durations"]', PR_NUMBER="7")
     env.update(HEAD_SHA="abc123", BASE_SHA="b", BASE_REF="main", HEAD_REF="h")
+    env.update(extra or {})
     subprocess.run([str(_SCRIPT)], env=env, capture_output=True, text=True, check=True, cwd=tmp_path)
     return (tmp_path / "calls").read_text(encoding="utf-8").splitlines()
 
@@ -258,3 +261,29 @@ def test_22885_a_satellite_on_the_default_branch_is_dispatched_as_before(tmp_pat
     done, keys = _dispatch_run(tmp_path, ["ok"], satellites=_TWO)
     assert done.returncode == 0, done.stderr
     assert keys == ["mcp-dxt-pack.yml", "test-durations.yml"], keys
+
+
+# --- a landing stack has no pull request: no `push` trigger exists, so the stack is where satellites run (owner rule
+# 2026-12-09) ---------------------------------------------------------------------------------------------------------
+_STACK = {"PR_NUMBER": "", "IS_STACK": "true", "BASE_REF": "main", "GITHUB_REF_NAME": "stack/1", "HEAD_REF": ""}
+
+
+def test_a_stack_dispatches_a_release_only_satellite_a_pull_request_into_main_skips(tmp_path) -> None:
+    release_only = {"SATELLITES": '["phase_validation"]'}
+    (tmp_path / "s").mkdir()
+    assert _dispatches(_run(tmp_path, {}, extra={**release_only, "PR_NUMBER": "7"})) == 0
+    assert _dispatches(_run(tmp_path / "s", {}, extra={**_STACK, **release_only})) == 1
+
+
+def test_a_stack_matches_its_runs_by_head_sha_and_never_dispatches_twice(tmp_path) -> None:
+    path = ".github/workflows/test-durations.yml"
+    seen = {"display_title": "test-durations", "head_sha": "abc123", "conclusion": None, "path": path}
+    other = {**seen, "head_sha": "zzz"}
+    (tmp_path / "s").mkdir()
+    assert _dispatches(_run(tmp_path, {1: [seen]}, extra=_STACK)) == 0
+    assert _dispatches(_run(tmp_path / "s", {1: [other]}, extra=_STACK)) == 1
+
+
+def test_a_stack_never_dispatches_the_train_gate(tmp_path) -> None:
+    calls = _run(tmp_path, {}, extra={**_STACK, "SATELLITES": '["train-content-gate"]'})
+    assert _dispatches(calls) == 0

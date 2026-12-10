@@ -30,6 +30,18 @@ from config.manager import ConfigManager as ConfigManager
 # config/defaults.py, config/loader.py.
 
 
+@pytest.fixture(autouse=True)
+def _default_redis_port(monkeypatch):
+    """#22975: a self-hosted runner exports an ephemeral AUTOBOT_REDIS_PORT; these tests answer for the defaults.
+
+    NetworkConstants.REDIS_PORT resolves from the live environment on access, so pinning it beside the env
+    keeps the manager and the constant describing the same (default) port, whatever the runner exported.
+    """
+    for name in ("AUTOBOT_REDIS_PORT", "REDIS_PORT"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(NetworkConstants, "REDIS_PORT", 6379, raising=False)
+
+
 class TestConfigManager:
     """Test centralized configuration manager"""
 
