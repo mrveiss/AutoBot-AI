@@ -97,6 +97,7 @@ def _determine_analyzer_type(extension: str) -> Tuple[str | None, str]:
 async def _run_file_analyzer(
     file_path: Path,
     analyzer_type: str | None,
+    scan_root: Path | None = None,
 ) -> Dict | None:
     """
     Run the appropriate analyzer for a file.
@@ -106,13 +107,14 @@ async def _run_file_analyzer(
     Args:
         file_path: Path to the file to analyze
         analyzer_type: Type of analyzer ("python", "js", "doc", None)
+        scan_root: The source's checkout root, for per-source bug prediction (#22133)
 
     Returns:
         Analysis dict or None if no analyzer or error
     """
     try:
         if analyzer_type == "python":
-            return await analyze_python_file(str(file_path))
+            return await analyze_python_file(str(file_path), scan_root=scan_root)
         elif analyzer_type == "js":
             return await asyncio.to_thread(analyze_javascript_vue_file, str(file_path))
         elif analyzer_type == "doc":
@@ -271,6 +273,7 @@ async def _run_analysis_and_build_result(
     current_hash: str,
     redis_client,
     store_file_hash,
+    scan_root: Path | None = None,
 ) -> FileAnalysisResult:
     """Helper for _analyze_single_file. Ref: #1088.
 
@@ -285,33 +288,21 @@ async def _run_analysis_and_build_result(
         current_hash: Current file hash
         redis_client: Redis client for hash storage
         store_file_hash: Async callable to persist file hash
+        scan_root: The source's checkout root (#22133)
 
     Returns:
         FileAnalysisResult populated from analyzer output (or empty if no output)
     """
     analyzer_type, stat_key = _determine_analyzer_type(extension)
-    file_analysis = await _run_file_analyzer(file_path, analyzer_type)
+    file_analysis = await _run_file_analyzer(file_path, analyzer_type, scan_root)
 
     if file_analysis:
         result = _build_file_analysis_result(
-            file_path,
-            relative_path,
-            extension,
-            file_category,
-            current_hash,
-            file_analysis,
-            analyzer_type,
-            stat_key,
+            file_path, relative_path, extension, file_category, current_hash, file_analysis, analyzer_type, stat_key
         )
     else:
         result = _build_empty_analysis_result(
-            file_path,
-            relative_path,
-            extension,
-            file_category,
-            current_hash,
-            analyzer_type,
-            stat_key,
+            file_path, relative_path, extension, file_category, current_hash, analyzer_type, stat_key
         )
 
     if current_hash and redis_client:
@@ -360,13 +351,7 @@ async def _analyze_single_file(
         return _build_unchanged_file_result(file_path, relative_path, extension, file_category, current_hash)
 
     return await _run_analysis_and_build_result(
-        file_path,
-        relative_path,
-        extension,
-        file_category,
-        current_hash,
-        redis_client,
-        store_file_hash,
+        file_path, relative_path, extension, file_category, current_hash, redis_client, store_file_hash, root_path_obj
     )
 
 

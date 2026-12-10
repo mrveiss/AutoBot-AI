@@ -19,14 +19,14 @@ from contextlib import ExitStack
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api import dev_speedup_analysis as analysis
 from api import development_speedup as dev
 from autobot_shared.status_enums import Severity
+from tests._behaviour_app import LEAK as _LEAK
+from tests._behaviour_app import behaviour_client, build_app
 
-_LEAK = "internal-boom-detail"
 _BASE = "/api/dev-speedup"
 
 # (url, where the work happens, name, failure detail)
@@ -52,11 +52,11 @@ _ANALYSIS_TYPES = {
 
 @pytest.fixture
 def client() -> TestClient:
-    app = FastAPI()
-    app.include_router(dev.router, prefix=_BASE)
-    app.dependency_overrides[dev.check_admin_permission] = lambda: None
-    app.dependency_overrides[dev.get_current_user] = lambda: {"username": "root", "role": "admin"}
-    return TestClient(app, raise_server_exceptions=False)
+    overrides = {
+        dev.check_admin_permission: lambda: None,
+        dev.get_current_user: lambda: {"username": "root", "role": "admin"},
+    }
+    return behaviour_client(build_app(dev.router, _BASE, overrides))
 
 
 @pytest.fixture

@@ -11,6 +11,7 @@ partial/full/failed evaluation outcomes.
 """
 
 import asyncio
+import inspect
 import re
 from dataclasses import dataclass, field
 from enum import Enum
@@ -189,7 +190,7 @@ class SuccessCriteriaEvaluator:
         fn: Callable | None = params.get("fn")
         if fn is None:
             return False, "No callable 'fn' supplied in custom criterion parameters"
-        if asyncio.iscoroutinefunction(fn):
+        if inspect.iscoroutinefunction(fn):
             passed = bool(await fn(result))
         else:
             passed = bool(fn(result))
