@@ -57,11 +57,23 @@ release_keep="${SLM_FRONTEND_RELEASE_KEEP:-3}"
 build_script="${SLM_FRONTEND_BUILD_SCRIPT:-build:slm}"
 unit_dir="${SLM_SYSTEMD_UNIT_DIR:-/etc/systemd/system}"
 lock_wait="${SLM_FRONTEND_PUBLISH_LOCK_WAIT_SECONDS:-900}"
-# Same bounds as slm_frontend_build.py (env_int_clamped, 1..3600): a malformed value falls back to the
-# default, an out-of-range one is clamped. The registered range documents this; only code enforces it.
-[[ "${lock_wait}" =~ ^[0-9]{1,9}$ ]] || lock_wait=900
-lock_wait=$((10#${lock_wait}))
-if ((lock_wait < 1)); then lock_wait=1; elif ((lock_wait > 3600)); then lock_wait=3600; fi
+# Same bounds as slm_frontend_build.py (env_int_clamped, 1..3600): a non-numeric value falls back to the
+# default; a negative one clamps to 1 and an over-long digit string to 3600 (compared by length first, so
+# bash integer arithmetic never overflows). The registered range documents this; only code enforces it.
+if [[ "${lock_wait}" =~ ^-?[0-9]+$ ]]; then
+    lock_digits="${lock_wait#-}"
+    lock_digits="${lock_digits#"${lock_digits%%[!0]*}"}"
+    if [[ "${lock_wait}" == -* ]] || ((${#lock_digits} == 0)); then
+        lock_wait=1
+    elif ((${#lock_digits} > 4)); then
+        lock_wait=3600
+    else
+        lock_wait=$((10#${lock_digits}))
+        if ((lock_wait > 3600)); then lock_wait=3600; fi
+    fi
+else
+    lock_wait=900
+fi
 # The per-root lock file (#22819): the same name services/deploy_artifacts.py declares, so this script,
 # the Ansible task and slm_frontend_build.py exclude one another. Not a `dist-*` directory, so the prune
 # below never matches it, and nothing below removes it.

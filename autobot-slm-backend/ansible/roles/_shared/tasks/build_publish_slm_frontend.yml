@@ -169,6 +169,18 @@
     quiet: true
   tags: ['slm', 'frontend', 'slm-frontend']
 
+- name: "{{ slm_frontend_publish_label }} | Frontend: the build timeout stays below the lock hold (#20505)"
+  ansible.builtin.assert:
+    that: >-
+      (slm_frontend_publish_build_timeout_seconds | default(1800) | int) + 30
+      < (slm_frontend_publish_lock_hold_seconds | default(3600) | int)
+    fail_msg: >-
+      slm_frontend_publish_build_timeout_seconds plus the 30s kill-after must stay below
+      slm_frontend_publish_lock_hold_seconds (inventory/group_vars/all.yml), or a build could outlive the lock
+      that excludes other publishes of this directory.
+    quiet: true
+  tags: ['slm', 'frontend', 'slm-frontend']
+
 - name: "{{ slm_frontend_publish_label }} | Frontend: take the per-root publish lock (#22819)"
   ansible.builtin.shell:
     executable: /bin/bash

@@ -33,6 +33,7 @@ from services.slm_frontend_build import (  # noqa: E402
 )
 
 _REAL_NGINX_DUMP = slm_frontend_build._nginx_config_dump  # captured before the autouse patch replaces it
+_REAL_NGINX_RELOAD = slm_frontend_build._nginx_reload
 
 
 def _run(coro):
@@ -172,6 +173,16 @@ def test_nginx_config_dump_is_none_when_nginx_exits_nonzero_or_cannot_run() -> N
     ok = MagicMock(returncode=0, stdout="server {}")
     with patch.object(slm_frontend_build.subprocess, "run", return_value=ok):
         assert _REAL_NGINX_DUMP() == "server {}"
+
+
+def test_nginx_reload_is_true_only_when_nginx_exits_zero() -> None:
+    with patch.object(slm_frontend_build.subprocess, "run", return_value=MagicMock(returncode=0)) as run:
+        assert _REAL_NGINX_RELOAD() is True
+    assert run.call_args.args[0] == ["sudo", "-n", "nginx", "-s", "reload"]
+    with patch.object(slm_frontend_build.subprocess, "run", return_value=MagicMock(returncode=1)):
+        assert _REAL_NGINX_RELOAD() is False
+    with patch.object(slm_frontend_build.subprocess, "run", side_effect=FileNotFoundError("sudo")):
+        assert _REAL_NGINX_RELOAD() is False
 
 
 def test_dist_survives_while_previous_resolves_to_it(tmp_path) -> None:

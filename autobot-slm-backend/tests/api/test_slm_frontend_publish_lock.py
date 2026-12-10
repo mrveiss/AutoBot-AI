@@ -223,17 +223,33 @@ class _HungProc:
         await asyncio.sleep(3600)
 
 
-def test_a_timed_out_npm_process_group_is_killed_before_the_lock_can_be_released(tmp_path) -> None:
-    """#22819: a build that outlives its timeout must not keep writing under a released lock."""
+@pytest.mark.parametrize("outcome", ("timeout", "cancel"))
+def test_an_interrupted_npm_process_group_is_reaped_before_the_lock_can_be_released(tmp_path, outcome) -> None:
+    """#22819: a build that outlives its timeout, or is cancelled, must not keep writing under a released lock."""
     proc = _HungProc()
+    expected = asyncio.TimeoutError if outcome == "timeout" else asyncio.CancelledError
+
+    async def _drive() -> None:
+        timeout = 0.05 if outcome == "timeout" else 30
+        task = asyncio.ensure_future(slm_frontend_build._run_npm(["npm", "ci"], str(tmp_path), timeout))
+        if outcome == "cancel":
+            await asyncio.sleep(0.05)
+            task.cancel()
+        await task
 
     with (
         patch.object(slm_frontend_build.asyncio, "create_subprocess_exec", new=AsyncMock(return_value=proc)) as spawn,
         patch.object(slm_frontend_build, "kill_and_reap", new=AsyncMock()) as reap,
     ):
-        with pytest.raises(asyncio.TimeoutError):
-            _run(slm_frontend_build._run_npm(["npm", "ci"], str(tmp_path), 0.05))
+        with pytest.raises(expected):
+            _run(_drive())
 
     assert spawn.await_args.kwargs["start_new_session"] is True, "npm must lead its own process group"
     reap.assert_awaited_once()
-    assert reap.await_args.args == (proc,) and reap.await_args.kwargs["process_group"] is True
+    assert reap.await_args.args == (proc,)
+    assert reap.await_args.kwargs == {
+        "process_group": True,
+        "terminate_first": True,
+        "bounded": True,
+        "grace": slm_frontend_build.KILL_GRACE_S,
+    }

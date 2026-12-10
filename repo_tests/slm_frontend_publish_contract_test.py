@@ -457,6 +457,10 @@ def test_the_ansible_build_is_bounded_and_the_flip_requires_a_held_lock() -> Non
     """#22819: the build cannot outlive the hold, and nothing is published once the holder has expired."""
     source = _sources()["ansible"]
     assert re.search(r"timeout --kill-after=30 \{\{ slm_frontend_publish_build_timeout_seconds \|", source)
+    assert re.search(
+        r"build_timeout_seconds \| default\(1800\) \| int\) \+ 30\s+< \(slm_frontend_publish_lock_hold_seconds",
+        source,
+    )
     guard = re.search(r'\[ "\$state" != held \][\s\S]*?exit 1', source)
     flip = re.search(r"publish by flipping `current`", source)
     assert guard and flip and guard.start() < flip.start(), "no held-lock guard before the flip"
@@ -480,4 +484,5 @@ def test_the_lock_wait_is_clamped_like_the_python_reader(impl) -> None:
     if impl == "ansible":
         assert "| default(900) | int(900), 1] | max, 3600] | min" in source
     else:
-        assert "=~ ^[0-9]{1,9}$ ]] || lock_wait=900" in source and "lock_wait=3600" in source
+        assert "=~ ^-?[0-9]+$ ]]" in source and "lock_wait=900" in source
+        assert "lock_wait=1" in source and "lock_wait=3600" in source and "${#lock_digits} > 4" in source
