@@ -419,8 +419,14 @@ def _mark_task_failed(task_id: str, error: Exception, indexing_tasks: Dict) -> N
     Issue #398: Extracted from do_indexing_with_progress.
     """
     # #21003: a killed worker is "killed", not a generic failure.
-    indexing_tasks[task_id]["status"] = STATUS_KILLED if isinstance(error, RunKilled) else STATUS_FAILED
-    indexing_tasks[task_id]["error"] = str(error)
+    killed = isinstance(error, RunKilled)
+    indexing_tasks[task_id]["status"] = STATUS_KILLED if killed else STATUS_FAILED
+    # #21416 (CWE-209): the record is served to clients by /index/status and /index/current,
+    # so it carries the failure class only; the full text goes to the log.
+    logger.error("[Task %s] Indexing failed: %s", task_id, error, exc_info=error)
+    indexing_tasks[task_id]["error"] = (
+        "indexing worker was killed" if killed else f"indexing failed ({type(error).__name__})"
+    )
     indexing_tasks[task_id]["failed_at"] = datetime.now(tz=timezone.utc).isoformat()
 
 
