@@ -18,6 +18,7 @@ from starlette.websockets import WebSocketState
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.monitoring.metrics.websocket import (
     DROP_NS_LIVE_EVENTS,
+    DROP_REASON_CLIENT_NOT_CONNECTED,
     DROP_REASON_CLIENT_SEND_FAILED,
     record_message_dropped,
 )
@@ -162,6 +163,7 @@ class LiveEventManager:
         sent = 0
         for ws in clients:
             if ws.client_state != WebSocketState.CONNECTED:
+                record_message_dropped(DROP_NS_LIVE_EVENTS, DROP_REASON_CLIENT_NOT_CONNECTED)
                 disconnected.append(ws)
                 continue
             try:

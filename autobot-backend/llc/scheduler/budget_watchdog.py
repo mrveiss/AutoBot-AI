@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.monitoring.metrics.websocket import (
     DROP_NS_LLC,
+    DROP_REASON_NOTIFICATION_PUBLISH_FAILED,
     DROP_REASON_NOTIFICATION_REDIS_UNAVAILABLE,
     record_message_dropped,
 )
@@ -244,6 +245,7 @@ class BudgetWatchdog(PollLoopScheduler):
             )
         except Exception:
             logger.debug("_notify(%s) publish failed (swallowed)", event_type)
+            record_message_dropped(DROP_NS_LLC, DROP_REASON_NOTIFICATION_PUBLISH_FAILED)
 
     async def _pause_agent(self, agent_id: str, company_id: str) -> None:
         """Best-effort: mark agent inactive in agent_org_nodes, within its company.
