@@ -33,7 +33,8 @@ def register_decoder(conn: sqlite3.Connection) -> None:
 
 def count_undecodable(conn: sqlite3.Connection) -> int:
     """Rows of ``embeddings`` whose seq_id has no INTEGER form (decoder must be registered)."""
-    sql = f"SELECT COUNT(*) FROM embeddings WHERE {SEQ_ID_FN}(seq_id) IS NULL"  # nosec B608  # nosemgrep: autobot-sql-string-format
+    # nosemgrep: autobot-sql-string-format
+    sql = f"SELECT COUNT(*) FROM embeddings WHERE {SEQ_ID_FN}(seq_id) IS NULL"  # nosec B608
     return conn.execute(sql).fetchone()[0]
 
 
