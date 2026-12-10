@@ -50,6 +50,22 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_AGENT_LOOP_TOTAL_TASK_TIMEOUT_MS",
+        type=int,
+        default=600000,
+        range=(1, None),
+        description=(
+            "Milliseconds one whole agent-loop task may run before it is cancelled and fails with "
+            "a timeout (autobot_shared/tool_timeouts.py, agent_loop/timeouts.py, #17469). Default "
+            "600000 (10 minutes). The chat-graph turn keeps its own budget, "
+            "AUTOBOT_CHAT_TURN_TIMEOUT_SECONDS. Minimum 1."
+        ),
+        component="agent_loop",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_ASK_HUMAN_ESCALATION_POLICY",
         type=str,
         default="abandon",
@@ -396,5 +412,50 @@ register_env_var(
             "(config.feature.third_party_search_base_url, #21850)."
         ),
         component="web_research",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_MINIFIED_MIN_LENGTH",
+        type=int,
+        default=200,
+        range=(1, None),
+        description=(
+            "Characters a single line must exceed before the auto-tools sanitizers consider its context minified "
+            "third-party code (#19046). Beyond the length, the line must also hold more than "
+            "AUTOBOT_MINIFIED_MIN_COMMAS commas OR contain a dotted identifier chain such as a.b.c; then the "
+            "match is skipped. A malformed value falls back to the default; minimum 1."
+        ),
+        component="analytics",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_MINIFIED_MIN_COMMAS",
+        type=int,
+        default=10,
+        range=(0, None),
+        description=(
+            "Commas a line longer than AUTOBOT_MINIFIED_MIN_LENGTH must exceed to count as minified (#19046). "
+            "Alternatively that long line counts as minified when it contains a dotted identifier chain such as "
+            "a.b.c, regardless of its commas. A malformed value falls back to the default; minimum 0."
+        ),
+        component="analytics",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_MINIFIED_MAX_WHITESPACE_RATIO",
+        type=float,
+        default=0.1,
+        range=(0.0, 1.0),
+        description=(
+            "Fraction of whitespace above which a long context is hand-written, not minified, so the auto-tools "
+            "sanitizers still scan it (#19046). A malformed value falls back to the default; clamped to 0..1."
+        ),
+        component="analytics",
     )
 )

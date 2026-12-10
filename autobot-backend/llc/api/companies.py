@@ -218,7 +218,7 @@ async def create_company(
         raise fixed_refusal(status.HTTP_409_CONFLICT)
     except (CompanyBudgetError, CompanyCycleError):
         await svc.session.rollback()
-        raise fixed_refusal(status.HTTP_422_UNPROCESSABLE_ENTITY)
+        raise fixed_refusal(status.HTTP_422_UNPROCESSABLE_CONTENT)
     except CompanyNotFoundError:
         await svc.session.rollback()
         raise fixed_refusal(status.HTTP_404_NOT_FOUND)
@@ -272,7 +272,7 @@ async def update_company(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Concurrent move in progress; try again")
     except (CompanyBudgetError, CompanyCycleError):
         await svc.session.rollback()
-        raise fixed_refusal(status.HTTP_422_UNPROCESSABLE_ENTITY)
+        raise fixed_refusal(status.HTTP_422_UNPROCESSABLE_CONTENT)
     except NotAuthorisedError as exc:  # fixed public text only; the ids/roles are logged by the service (#19634)
         await svc.session.rollback()
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=exc.public_detail)
