@@ -130,3 +130,35 @@ def test_the_listings_show_a_user_only_their_own_workflows(manager):
     manager.archive_completed_workflow(theirs)
     assert ids(_client(ALICE), "/completed_workflows") == set()
     assert ids(_client(BOB), "/completed_workflows") == {theirs}
+
+
+def _listed(caller: dict, workflow_id: str) -> dict:
+    workflows = _client(caller).get("/active_workflows").json()["workflows"]
+    return next(w for w in workflows if w["workflow_id"] == workflow_id)
+
+
+def test_the_listing_entry_advances_with_the_workflow(manager):
+    """#23002 AC1: the listing reads ``current_step`` from the ActiveWorkflow the executor advances."""
+    workflow_id = _create(manager)
+    first = _listed(ALICE, workflow_id)
+    assert (first["current_step"], first["total_steps"]) == (1, 3)
+    workflow = manager.active_workflows[workflow_id]
+    workflow.steps[0].status = WorkflowStepStatus.COMPLETED
+    workflow.current_step_index = 1  # what the executor does when a step finishes
+    entry = _listed(ALICE, workflow_id)
+    assert (entry["current_step"], entry["total_steps"]) == (2, 3)
+    assert [s["status"] for s in entry["steps"]] == ["completed", "pending", "pending"]
+
+
+def test_a_finished_workflow_in_the_listing_is_its_last_step_never_past_it(manager):
+    """The executor moves the index past the last step; the listing agrees with /workflow_progress."""
+    workflow_id = _create(manager)
+    workflow = manager.active_workflows[workflow_id]
+    for step in workflow.steps:
+        step.status = WorkflowStepStatus.COMPLETED
+    workflow.current_step_index = 3
+    entry = _listed(ALICE, workflow_id)
+    progress = _client(ALICE).get(f"/workflow_progress/{workflow_id}").json()
+    assert (
+        (entry["current_step"], entry["total_steps"]) == (3, 3) == (progress["current_step"], progress["total_steps"])
+    )

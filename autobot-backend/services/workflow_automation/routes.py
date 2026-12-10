@@ -527,6 +527,7 @@ async def get_workflow_state(
 ):
     """Return the state-machine state for a workflow (#1380)."""
     try:
+        _find_workflow(workflow_id, current_user)  # #17014: owner or admin only
         sm = get_workflow_manager().executor.state_machine
         state = await sm.load(workflow_id)
         if state:
