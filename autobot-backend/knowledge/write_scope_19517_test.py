@@ -327,6 +327,32 @@ def test_an_unscoped_ownership_write_is_logged_once_per_call_site(caplog):
     assert "bulk_site" in caplog.records[0].getMessage() and "other_site" in caplog.records[1].getMessage()
 
 
+@pytest.mark.asyncio
+async def test_the_fact_cache_decorator_frame_is_not_the_write_site(caplog):
+    """#20183: writers reached through ``@invalidates_fact_rows`` are told apart, and each is logged once."""
+    from knowledge.fact_aggregate import invalidates_fact_rows
+
+    class _Store:
+        @invalidates_fact_rows
+        async def store_fact(self, metadata):
+            guard_caller_metadata(metadata)
+
+    async def writer_a(store):
+        await store.store_fact({"owner_id": "svc"})
+
+    async def writer_b(store):
+        await store.store_fact({"owner_id": "svc"})
+
+    store = _Store()
+    with caplog.at_level("INFO"):
+        await writer_a(store)
+        await writer_a(store)
+        await writer_b(store)
+    messages = [r.getMessage() for r in caplog.records]
+    assert len(messages) == 2
+    assert "writer_a" in messages[0] and "writer_b" in messages[1]
+
+
 def _embedded_module():
     import importlib.util
     from pathlib import Path

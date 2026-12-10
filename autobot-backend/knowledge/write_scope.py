@@ -86,6 +86,7 @@ _KB_LAYER_MODULES = frozenset(
     {
         "knowledge.write_scope",
         "knowledge.facts",
+        "knowledge.fact_aggregate",  # the ``invalidates_fact_rows`` wrapper around ``store_fact``/``update_fact``
         "knowledge.documents",
         "knowledge.document_ingest",
         "knowledge.kb_ingest_result",

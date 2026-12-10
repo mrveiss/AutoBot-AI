@@ -495,6 +495,7 @@ class EmbeddedKnowledgeClient:
 
 def create_knowledge_client(
     knowledge_base: Optional["KnowledgeBase"] = None,
+    user: Optional[dict[str, Any]] = None,
 ) -> EmbeddedKnowledgeClient:
     """
     Create an embedded knowledge client.
@@ -504,8 +505,10 @@ def create_knowledge_client(
 
     Args:
         knowledge_base: Optional existing KnowledgeBase instance
+        user: The verified principal writes are made for (user id, org id, role). With none,
+            every write is refused (#20183).
 
     Returns:
         EmbeddedKnowledgeClient instance
     """
-    return EmbeddedKnowledgeClient(knowledge_base=knowledge_base)
+    return EmbeddedKnowledgeClient(knowledge_base=knowledge_base, user=user)
