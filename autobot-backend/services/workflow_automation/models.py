@@ -261,9 +261,9 @@ class ActiveWorkflow:
         """The 1-based step the workflow is on, never past ``len(steps)`` (#22457, #23002).
 
         The executor moves the index past the last step when the workflow ends, so a finished
-        three-step workflow is step 3 of 3, not 4; an empty one is 0 of 0.
+        three-step workflow is step 3 of 3, not 4; an empty one is 0 of 0, and nothing is below 0.
         """
-        return min(self.current_step_index + 1, len(self.steps))
+        return max(0, min(self.current_step_index + 1, len(self.steps)))
 
     def _serialize_notification_config(self) -> Metadata | None:
         """Serialize notification_config to a plain dict for API responses."""

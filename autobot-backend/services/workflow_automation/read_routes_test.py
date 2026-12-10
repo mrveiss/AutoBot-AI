@@ -140,7 +140,8 @@ def _listed(caller: dict, workflow_id: str) -> dict:
 def test_the_listing_entry_advances_with_the_workflow(manager):
     """#23002 AC1: the listing reads ``current_step`` from the ActiveWorkflow the executor advances."""
     workflow_id = _create(manager)
-    assert (_listed(ALICE, workflow_id)["current_step"], _listed(ALICE, workflow_id)["total_steps"]) == (1, 3)
+    first = _listed(ALICE, workflow_id)
+    assert (first["current_step"], first["total_steps"]) == (1, 3)
     workflow = manager.active_workflows[workflow_id]
     workflow.steps[0].status = WorkflowStepStatus.COMPLETED
     workflow.current_step_index = 1  # what the executor does when a step finishes
