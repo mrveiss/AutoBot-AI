@@ -168,4 +168,4 @@ async def test_exported_seed_items_survive_an_import() -> None:
         await svc._import_seed_items(payload, COMPANY, {"p": "proj"}, created, skipped, [])
     assert imported.await_count == 1 and len(created["work_items"]) == 1 and not skipped["work_items"]
     assert {n: payload["seed_work_items"][0][n] for n in STATUS_TIMES} == {n: stamp.isoformat() for n in STATUS_TIMES}
-    assert {n: imported.await_args.args[0][n] for n in STATUS_TIMES} == {n: stamp.isoformat() for n in STATUS_TIMES}
+    assert {n: imported.await_args.args[0][n] for n in STATUS_TIMES} == {n: stamp for n in STATUS_TIMES}
