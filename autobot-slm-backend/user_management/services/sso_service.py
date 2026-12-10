@@ -626,8 +626,7 @@ class SSOService(BaseService):
         except Exception as exc:
             logger.warning("SAML SLO: handle_logout_request failed for provider %s: %s", provider.id, exc)
             return True, None
-        redirect_url = _extract_redirect_url(resp_info)
-        return True, redirect_url
+        return True, _extract_redirect_url(resp_info)
 
     async def _find_existing_sso_link(self, provider_id: uuid.UUID, external_id: str) -> UserSSOLink | None:
         """Find existing SSO link."""
