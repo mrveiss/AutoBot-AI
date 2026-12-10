@@ -91,10 +91,12 @@ def _scratch(tmp_path: Path, baseline: list[str]) -> Path:
     return tmp_path
 
 
-def _run(cwd: Path, *args: str) -> subprocess.CompletedProcess:
+def _run(cwd: Path, nodeids: list[str], *opts: str) -> subprocess.CompletedProcess:
+    """Run the scratch file's named tests only; the whole-file form would collect the fail/exit tests."""
+    assert nodeids and all("::" in n for n in nodeids), nodeids
     env = dict(os.environ, PYTEST_DISABLE_PLUGIN_AUTOLOAD="1", **{_BASELINE_ENV: str(cwd / "baseline.txt")})
     return subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "--no-header", "-p", "no:cacheprovider", *args],
+        [sys.executable, "-m", "pytest", "-q", "--no-header", "-p", "no:cacheprovider", *nodeids, *opts],
         cwd=str(cwd),
         env=env,
         capture_output=True,
@@ -105,7 +107,7 @@ def _run(cwd: Path, *args: str) -> subprocess.CompletedProcess:
 
 
 def test_unbaselined_leaker_fails_naming_its_tasks(tmp_path):
-    result = _run(_scratch(tmp_path, []), "test_leaks.py::test_leaks")
+    result = _run(_scratch(tmp_path, []), ["test_leaks.py::test_leaks"])
     out = result.stdout + result.stderr
     assert result.returncode != 0
     assert "synthetic-leaked-task" in out
@@ -113,19 +115,19 @@ def test_unbaselined_leaker_fails_naming_its_tasks(tmp_path):
 
 
 def test_test_that_drains_its_task_passes(tmp_path):
-    result = _run(_scratch(tmp_path, []), "test_leaks.py::test_drains", "test_leaks.py::test_clean")
+    result = _run(_scratch(tmp_path, []), ["test_leaks.py::test_drains", "test_leaks.py::test_clean"])
     assert result.returncode == 0, result.stdout
     assert "synthetic-drained-task" not in result.stdout
 
 
 def test_baselined_leaker_passes_and_is_still_listed(tmp_path):
-    result = _run(_scratch(tmp_path, ["test_leaks.py::test_leaks"]), "test_leaks.py::test_leaks")
+    result = _run(_scratch(tmp_path, ["test_leaks.py::test_leaks"]), ["test_leaks.py::test_leaks"])
     assert result.returncode == 0, result.stdout
     assert "test_leaks.py::test_leaks\tsynthetic-leaked-task" in result.stdout
 
 
 def test_stale_baseline_entry_is_reported(tmp_path):
-    result = _run(_scratch(tmp_path, ["test_leaks.py::test_drains"]), "test_leaks.py::test_drains")
+    result = _run(_scratch(tmp_path, ["test_leaks.py::test_drains"]), ["test_leaks.py::test_drains"])
     assert result.returncode != 0
     assert "STALE: test_leaks.py::test_drains" in result.stdout
 
@@ -133,7 +135,8 @@ def test_stale_baseline_entry_is_reported(tmp_path):
 def test_skipped_or_deselected_entry_is_not_stale(tmp_path):
     entries = ["test_leaks.py::test_skipped", "test_leaks.py::test_drains"]
     deselect = ("--deselect", "test_leaks.py::test_drains", "--deselect", "test_leaks.py::test_leaks")
-    result = _run(_scratch(tmp_path, entries), "test_leaks.py", *deselect)
+    selected = [f"test_leaks.py::{n}" for n in ("test_skipped", "test_drains", "test_leaks", "test_clean")]
+    result = _run(_scratch(tmp_path, entries), selected, *deselect)
     assert "STALE" not in result.stdout, result.stdout
     assert result.returncode == 0, result.stdout
 
@@ -141,7 +144,7 @@ def test_skipped_or_deselected_entry_is_not_stale(tmp_path):
 def test_stale_detection_works_under_xdist(tmp_path):
     pytest.importorskip("xdist")
     scratch = _scratch(tmp_path, ["test_leaks.py::test_drains", "test_leaks.py::test_leaks"])
-    result = _run(scratch, "test_leaks.py", "-n", "2", "-p", "xdist")
+    result = _run(scratch, ["test_leaks.py::test_drains", "test_leaks.py::test_leaks"], "-n", "2", "-p", "xdist")
     out = result.stdout + result.stderr
     assert result.returncode != 0
     assert "STALE: test_leaks.py::test_drains" in out
@@ -150,7 +153,7 @@ def test_stale_detection_works_under_xdist(tmp_path):
 
 def test_baselined_test_that_fails_is_not_reported_stale(tmp_path):
     entry = "test_leaks.py::test_fails_before_leaking"
-    result = _run(_scratch(tmp_path, [entry]), entry)
+    result = _run(_scratch(tmp_path, [entry]), [entry])
     assert result.returncode == 1, result.stdout
     assert "STALE" not in result.stdout, result.stdout
 
@@ -158,6 +161,7 @@ def test_baselined_test_that_fails_is_not_reported_stale(tmp_path):
 def test_stale_does_not_overwrite_a_non_ok_exit_status(tmp_path):
     # test_drains runs clean (STALE), then test_interrupts_session reaches sessionfinish with INTERRUPTED (2).
     entries = ["test_leaks.py::test_drains"]
-    result = _run(_scratch(tmp_path, entries), "test_leaks.py::test_drains", "test_leaks.py::test_interrupts_session")
+    nodeids = ["test_leaks.py::test_drains", "test_leaks.py::test_interrupts_session"]
+    result = _run(_scratch(tmp_path, entries), nodeids)
     assert result.returncode == pytest.ExitCode.INTERRUPTED, result.stdout + result.stderr
     assert "STALE: test_leaks.py::test_drains" in result.stdout, result.stdout
