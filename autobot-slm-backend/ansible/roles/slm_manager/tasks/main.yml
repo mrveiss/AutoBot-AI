@@ -825,32 +825,16 @@
 # the service could not start once #14544 began raising.
 - name: "SLM | Deploy and enable the backend systemd unit (#14624)"
   ansible.builtin.include_tasks: service_units.yml
-  tags: ['slm', 'backend', 'systemd']
+  # `frontend` too (#15648): the slm-admin-ui probe tasks in it must run for `--tags frontend`; tags inside a
+  # dynamic include do not make a skipped include run. The child tags keep unrelated backend tasks excluded.
+  tags: ['slm', 'backend', 'systemd', 'frontend']
 
 # ==========================================================
 # SLM Admin UI health monitor service
 # ==========================================================
-# #14700: these two need root -- a systemd unit template and a systemd enable
-# with daemon_reload -- and relied on the calling play escalating. That is the
-# exact shape that broke in #14693 once a non-escalating caller appeared, and
-# #14699 means the config-level default has never applied, so nothing else would
-# catch it. Declared here so correctness does not depend on the caller.
-- name: "SLM | Deploy slm-admin-ui health monitor service"
-  ansible.builtin.template:
-    src: slm-admin-ui.service.j2
-    dest: /etc/systemd/system/slm-admin-ui.service
-    mode: "0644"
-  notify:
-    - reload systemd
-  tags: ['slm', 'frontend', 'systemd']
-  become: true
-
-- name: "SLM | Enable slm-admin-ui service"
-  ansible.builtin.systemd:
-    name: slm-admin-ui
-    enabled: true
-    daemon_reload: true
-  tags: ['slm', 'frontend', 'systemd']
+# #15648: rendered and enabled in service_units.yml (included above), which the
+# self-update path also runs, so a host updated by the builtin updater gets the
+# `current` probe before the publish removes the legacy `dist/` it used to name.
 
 # ==========================================================
 # Co-located frontend detection (#3013)
@@ -860,7 +844,6 @@
 # #15610: the detection itself lives in colocated_frontend_detect.yml, because
 # tasks/nginx_site.yml needs the same flag before rendering the site config.
 # ==========================================================
-  become: true
 - name: "SLM | Detect co-located mode before the frontend build (#3013)"
   ansible.builtin.include_tasks: colocated_frontend_detect.yml
   tags: ['slm', 'frontend', 'nginx']

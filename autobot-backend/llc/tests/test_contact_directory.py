@@ -65,19 +65,6 @@ async def session_factory() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
     await engine.dispose()
 
 
-async def _grant_admin(session_factory, company_id: uuid.UUID) -> None:  # noqa: ANN001
-    async with session_factory() as session:
-        session.add(
-            LLCCompanyMembership(
-                id=uuid.uuid4(),
-                company_id=company_id,
-                user_id=_ADMIN_USER,
-                role=MembershipRole.ADMIN.value,
-            )
-        )
-        await session.commit()
-
-
 async def _seed_contact(  # noqa: ANN001
     session_factory, name: str, email: str | None = None, company_id: uuid.UUID | None = None
 ) -> uuid.UUID:
@@ -168,7 +155,7 @@ async def test_delete_is_refused_while_the_contact_holds_a_role(session_factory)
     """A delete is global here — it must not empty another company's org chart."""
     service = ContactDirectoryService()
     company_a, company_b = uuid.uuid4(), uuid.uuid4()
-    await _grant_admin(session_factory, company_a)
+    await harness.grant_admin(session_factory, company_a, _ADMIN_USER)
     contact_id = await _seed_contact(session_factory, "Busy Supplier")
     await _hold_role(session_factory, company_b, contact_id)
 
@@ -185,7 +172,7 @@ async def test_delete_is_refused_while_the_contact_holds_a_role(session_factory)
 async def test_delete_succeeds_once_no_role_is_held(session_factory):  # noqa: ANN001
     service = ContactDirectoryService()
     company = uuid.uuid4()
-    await _grant_admin(session_factory, company)
+    await harness.grant_admin(session_factory, company, _ADMIN_USER)
     contact_id = await _seed_contact(session_factory, "Unused Supplier")
 
     async with session_factory() as session:
@@ -202,7 +189,7 @@ async def test_merge_moves_role_tenures_to_the_survivor(session_factory):  # noq
     """Otherwise merging silently vacates roles in companies nobody looked at."""
     service = ContactDirectoryService()
     company_a, company_b = uuid.uuid4(), uuid.uuid4()
-    await _grant_admin(session_factory, company_a)
+    await harness.grant_admin(session_factory, company_a, _ADMIN_USER)
     keep = await _seed_contact(session_factory, "Ada Lovelace", "ada@supplier.test")
     dupe = await _seed_contact(session_factory, "A. Lovelace", "ada@supplier.test")
     await _hold_role(session_factory, company_b, dupe)
@@ -228,7 +215,7 @@ async def test_merge_moves_role_tenures_to_the_survivor(session_factory):  # noq
 async def test_merge_refuses_a_contact_into_itself(session_factory):  # noqa: ANN001
     service = ContactDirectoryService()
     company = uuid.uuid4()
-    await _grant_admin(session_factory, company)
+    await harness.grant_admin(session_factory, company, _ADMIN_USER)
     contact_id = await _seed_contact(session_factory, "Ada")
 
     async with session_factory() as session:
@@ -392,7 +379,7 @@ async def test_merge_survives_both_contacts_holding_the_same_role(session_factor
     """
     service = ContactDirectoryService()
     company = uuid.uuid4()
-    await _grant_admin(session_factory, company)
+    await harness.grant_admin(session_factory, company, _ADMIN_USER)
     keep = await _seed_contact(session_factory, "Ada Lovelace", "ada@x.test")
     dupe = await _seed_contact(session_factory, "A. Lovelace", "ada@x.test")
 
