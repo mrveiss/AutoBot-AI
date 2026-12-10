@@ -224,6 +224,9 @@ runs:
             echo "::error title=self-hosted host lacks ${tool}::install it on the host; jobs never run apt there" >&2
             exit 1
           done
+          # #22910: the host carries no PostgreSQL; the live-psql tests need a real initdb/pg_ctl/psql, so the
+          # binaries come unprivileged from the host tool cache, never from an apt install on the shared host.
+          bash "${APT_FALLBACK_SCRIPT%/*}/install_pg_tools.sh"
           echo "apt cache verdict: skip (self-hosted, ffmpeg and tesseract preinstalled) -- 0 bytes downloaded"
           exit 0
         fi
