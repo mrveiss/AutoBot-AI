@@ -56,11 +56,14 @@ main() {
     fi
 
     # #21163: the repo interpreter (.python-version), not whichever python3 is on PATH --
-    # autobot_shared refuses to import below that floor.
+    # autobot_shared refuses to import below that floor. The matcher imports autobot_shared
+    # (tools/lint/_comment_syntax.py), so the resolver must prove that import under the same
+    # PYTHONPATH the matcher runs with; no qualifying interpreter fails the hook loudly (return 1).
     local python_cmd status=0
-    python_cmd="$(resolve_repo_python)" || return 1
+    export PYTHONPATH="$TOOL_ROOT${PYTHONPATH:+:$PYTHONPATH}"
+    python_cmd="$(resolve_repo_python --root "$TOOL_ROOT" --require autobot_shared)" || return 1
     # shellcheck disable=SC2086  # one path per line, no spaces in tracked source paths
-    PYTHONPATH="$TOOL_ROOT${PYTHONPATH:+:$PYTHONPATH}" "$python_cmd" -m tools.lint.check_no_direct_redis $files || status=$?
+    "$python_cmd" -m tools.lint.check_no_direct_redis $files || status=$?
 
     echo "================================================"
     if [[ $status -ne 0 ]]; then
