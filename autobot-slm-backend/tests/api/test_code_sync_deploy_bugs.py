@@ -939,6 +939,10 @@ def test_build_npm_calls_ensure_dist_writable_before_install(tmp_path) -> None:
         return True
 
     async def _fake_exec(*cmd, **kw):
+        if "run" in cmd:  # the staged build writes into its own dist-<id>; publishing refuses one with no index.html
+            out_dir = tmp_path / cmd[cmd.index("--outDir") + 1]
+            out_dir.mkdir()
+            (out_dir / "index.html").write_text("BUILT", encoding="utf-8")  # noqa: async_blocking_io
         proc = MagicMock()
         proc.returncode = 0
         proc.communicate = AsyncMock(return_value=(b"", b""))

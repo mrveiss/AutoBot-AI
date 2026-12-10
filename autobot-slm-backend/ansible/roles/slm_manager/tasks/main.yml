@@ -842,7 +842,6 @@
 # #15610: the detection itself lives in colocated_frontend_detect.yml, because
 # tasks/nginx_site.yml needs the same flag before rendering the site config.
 # ==========================================================
-  become: true
 - name: "SLM | Detect co-located mode before the frontend build (#3013)"
   ansible.builtin.include_tasks: colocated_frontend_detect.yml
   tags: ['slm', 'frontend', 'nginx']
