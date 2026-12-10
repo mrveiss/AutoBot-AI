@@ -30,7 +30,7 @@ from integrations.microsoft365_integration import Microsoft365Integration
 from knowledge.connectors import oauth_flow
 from knowledge.connectors.credential_store import get_credential_store
 from services.credential_read import find_connector_secret_id
-from services.gateway.egress_governor import egress_governor
+from services.gateway.egress_governor import EGRESS_DENIED_ERROR
 
 logger = get_logger(__name__)
 
@@ -39,7 +39,6 @@ logger = get_logger(__name__)
 _MAILBOX_PROVIDER = oauth_flow.get_provider("microsoft-mail")
 MAILBOX_OWNER_ID = _MAILBOX_PROVIDER.service_owner_id
 MAILBOX_CONNECTOR_ID = _MAILBOX_PROVIDER.service_connector_id
-_EGRESS_PLATFORM = "microsoft365"
 
 router = APIRouter(
     tags=["integrations-microsoft365"],
@@ -132,12 +131,7 @@ async def list_folders() -> Dict[str, Any]:
     error_code_prefix="INTEGRATION_MICROSOFT365",
 )
 async def send_email(message: SendEmailRequest) -> Dict[str, Any]:
-    """Send a message, after the egress governance gate (#14270)."""
-    verdict = await egress_governor.gate(
-        platform=_EGRESS_PLATFORM, channel_id="outlook", subject="Microsoft 365 mail send"
-    )
-    if not verdict.allowed:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Outbound send denied by egress policy")
+    """Send a message; the integration runs the egress governance gate (#14270, #21867)."""
     params = message.model_dump(exclude_none=True)
     return await _run_action("send_email", params)
 
@@ -186,6 +180,8 @@ async def _run_action(action: str, params: Dict[str, Any]) -> Dict[str, Any]:
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Internal server error",
         ) from exc
+    if result.get("error") == EGRESS_DENIED_ERROR:  # held by the egress governor, never sent
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Outbound send denied by egress policy")
     if "error" in result:
         logger.warning("Microsoft 365 action %s returned an error", action)
         if result.get("status_code", 400) == 0 or result.get("status_code", 400) >= 500:  # Graph unreachable / failing
