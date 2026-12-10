@@ -192,13 +192,13 @@ class TestAutoBotConfig:
             assert ":8001" in config.backend_url
 
     def test_computed_redis_url(self) -> None:
-        """Test that Redis URL is computed correctly."""
+        """Redis URL is computed correctly; #22975: no config-manager tier, which holds the runner's ephemeral port."""
+        from autobot_shared.redis_management import endpoint
         from autobot_shared.ssot_config import AutoBotConfig
 
-        with patch.dict(os.environ, {}, clear=True):
+        with patch.dict(os.environ, {}, clear=True), patch.object(endpoint, "config_manager_redis", return_value={}):
             config = AutoBotConfig(_env_file=None)
-            expected = f"redis://{config.vm.redis}:{config.port.redis}"
-            assert config.redis_url == expected
+            assert config.redis_url == f"redis://{config.vm.redis}:{config.port.redis}"
             assert config.redis_url.startswith("redis://")
 
     def test_computed_redis_url_with_password(self) -> None:

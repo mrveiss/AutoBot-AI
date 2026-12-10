@@ -17,8 +17,15 @@ from repo_tests._paths import repo_root
 _ACTION = repo_root() / ".github" / "actions" / "cancel-run-on-cancelled-upstream" / "action.yml"
 
 
+def _cancel_script() -> str:
+    """The action's `run:` block: the one step with a script, whatever setup steps (setup-gh, #22975) precede it."""
+    steps = yaml.safe_load(_ACTION.read_text(encoding="utf-8"))["runs"]["steps"]
+    (script,) = [s["run"] for s in steps if "run" in s]
+    return script
+
+
 def _run(tmp_path, gh_fails: int, results: str = "cancelled success") -> subprocess.CompletedProcess:
-    script = yaml.safe_load(_ACTION.read_text(encoding="utf-8"))["runs"]["steps"][0]["run"]
+    script = _cancel_script()
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     count = tmp_path / "count"
@@ -83,7 +90,7 @@ def _run_with_jobs(
     """Run the step against a fake `gh` that serves a jobs listing and one check-run annotation (#17764)."""
     import json
 
-    script = yaml.safe_load(_ACTION.read_text(encoding="utf-8"))["runs"]["steps"][0]["run"]
+    script = _cancel_script()
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     (tmp_path / "jobs.json").write_text(json.dumps({"jobs": jobs}), encoding="utf-8")

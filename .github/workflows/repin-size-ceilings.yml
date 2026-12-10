@@ -6,7 +6,7 @@
 # The three size gates (Python, frontend, shell) keep one ceiling table each. A PR that shrinks a
 # grandfathered file no longer edits it: the ratchet test bounds the file by its length at the merge
 # base (#19673) and the hooks pass a file that fell to the limit (#22748), so two shrinking PRs never
-# conflict on adjacent lines of one table. THIS workflow is the other half. After a merge to main it
+# conflict on adjacent lines of one table. THIS workflow is the other half. Once a day it
 # runs each gate's own `--repin-ceilings` (scripts/check_*_file_size.py; the lowering mechanism that
 # already exists, not a second one), which lowers every ceiling above its file's size and drops every
 # entry whose file is now at or under the limit, and opens ONE pull request with the result.
@@ -26,8 +26,11 @@
 name: Lower file-size ceilings
 
 on:
-  push:
-    branches: [ main ]
+  # Daily, not on every merge (#22910): a ceiling above its file's size is harmless (the base gate bounds the file), so
+  # a stale entry costs only a tidy-up and one scheduled sidepiece run a day carries it. GitHub dispatches `schedule`
+  # from the default branch only, which the job's `github.ref` check requires anyway.
+  schedule:
+    - cron: '40 4 * * *'
   workflow_dispatch:
 
 permissions:
@@ -57,7 +60,16 @@ jobs:
     name: Lower the size ceilings
     # workflow_dispatch from a branch would run that branch's modified copy with the PAT; main only (#22748).
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     permissions:
       contents: write
@@ -67,6 +79,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - uses: ./.github/actions/setup-gh   # #22910: no gh on the self-hosted pool
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -118,15 +131,21 @@ jobs:
             exit 1
           fi
           REMOTE="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          BOT_EMAIL="github-actions[bot]@users.noreply.github.com"
           git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git config user.email "${BOT_EMAIL}"
           git checkout -B "$BRANCH"
           # shellcheck disable=SC2086
           git add ${TABLES}
           git commit -m "ci(guards): lower the file-size ceilings main has moved under (#22748)"
           # No open PR, so no review is on this branch: a leftover head from a merged PR is regenerated
-          # from main. The lease names what the remote holds right now (empty when it does not exist).
+          # from main, but never over a hand commit (#22910; the guard exits 3 and nothing is pushed or opened).
+          # The lease names what the remote holds right now (empty when it does not exist).
           REMOTE_HEAD="$(git ls-remote "${REMOTE}" "refs/heads/${BRANCH}" | cut -f1)"
+          guard=0
+          bash scripts/ci/bot_branch_guard.sh "$BRANCH" "$BOT_EMAIL" "$REMOTE_HEAD" "github-actions[bot]" || guard=$?
+          if [ "$guard" = 3 ]; then exit 0; fi
+          [ "$guard" = 0 ] || exit "$guard"
           git push --force-with-lease="${BRANCH}:${REMOTE_HEAD}" "${REMOTE}" "$BRANCH"
           BODY_FILE="$(mktemp)"
           {
