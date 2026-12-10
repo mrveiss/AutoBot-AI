@@ -29,6 +29,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from repo_tests._frontend_source_scan import TEST_FILE_PATH
 from repo_tests._paths import repo_root
 from repo_tests._ratchet_base import base_table
 from repo_tests._reach import declare
@@ -36,7 +37,6 @@ from repo_tests._reach import declare
 from tools.lint._comment_syntax import code_text
 
 _ROOTS = ("autobot-frontend/src", "autobot-slm-frontend/src")
-_EXCLUDED = re.compile(r"(\.test\.|\.spec\.|\.stories\.|/__tests__/)")
 _ASSIGNMENT = re.compile(
     r"\.download\s*=(?!=)"
     r"|\[\s*['\"`]download['\"`]\s*\]\s*=(?!=)"
@@ -182,7 +182,7 @@ def _sources(root: Path) -> list[Path]:
         src = root / rel
         for path in sorted(src.rglob("*")):
             inner = "/" + path.relative_to(src).as_posix()
-            if path.suffix in (".ts", ".vue") and "node_modules" not in path.parts and not _EXCLUDED.search(inner):
+            if path.suffix in (".ts", ".vue") and "node_modules" not in path.parts and not TEST_FILE_PATH.search(inner):
                 found.append(path)
     return found
 
