@@ -442,7 +442,7 @@ def _validate_hire(body: AgentHireRequest) -> str:
     resolved_model = current_claude_model(body.model) or SONNET_MODEL
     if resolved_model not in _VALID_MODELS:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Unsupported model {resolved_model!r}. Supported values: {sorted(_VALID_MODELS)}",
         )
 
@@ -452,7 +452,7 @@ def _validate_hire(body: AgentHireRequest) -> str:
     resolved_adapter = body.adapter_type or "claude_code"
     if resolved_adapter not in registered_adapter_types():
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=(f"Unknown adapter_type {resolved_adapter!r}. " f"Registered types: {registered_adapter_types()}"),
         )
 
@@ -464,7 +464,7 @@ def _validate_hire(body: AgentHireRequest) -> str:
     unavailable = adapter_unavailable_reason(resolved_adapter)
     if unavailable:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=(f"Adapter {resolved_adapter!r} is registered but cannot run on this " f"deployment: {unavailable}"),
         )
     return resolved_model
@@ -545,7 +545,7 @@ async def _require_manager_here(session: AsyncSession, company_id: uuid.UUID, re
     except ValueError as exc:
         logger.warning("Refused hire in company %s: %s", company_id, safe_log_text(repr(exc)))
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="reports_to is not an agent of this company"
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="reports_to is not an agent of this company"
         ) from exc
 
 
