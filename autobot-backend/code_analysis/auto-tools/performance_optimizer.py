@@ -7,23 +7,116 @@ Intelligently removes console.log statements from production code
 while preserving important console methods and handling edge cases.
 """
 
+# isort: off
+import _bootstrap  # noqa: F401  # one import-path home for the scripts (#19913)
+
+# isort: on
+import argparse
+import json
+import os
+import re
 import sys
 from pathlib import Path
+from typing import Dict, List, Tuple
 
-# Issue #12660: auto-tools/ has no __init__.py (hyphenated dir name isn't a
-# valid package identifier) — add this directory to sys.path so the shared
-# tool skeleton can be imported by every standalone script here.
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+from tool_base import ConsoleLogToolBase
 
-import argparse  # noqa: E402
-import json  # noqa: E402
-import os  # noqa: E402
-import re  # noqa: E402
-from typing import Dict, List, Tuple  # noqa: E402
+from autobot_shared.ssot_config import config
 
-from tool_base import ConsoleLogToolBase  # noqa: E402
+# ``--replace-with-dev-logging`` wraps a call in this guard instead of deleting it. ``import.meta`` is only valid in
+# ES modules, so the mode rewrites .ts / .mjs files and the <script> block of .vue files only, and only a call in
+# STATEMENT position (never an arrow-expression body, a ``??`` operand or a .vue <template>) (#12678).
+DEV_LOG_GUARD = "import.meta.env.DEV && "
+GUARDABLE_SUFFIXES = frozenset({".ts", ".mjs", ".vue"})
+_VUE_SCRIPT = re.compile(r"<script\b[^>]*>(.*?)</script[^>]*>", re.DOTALL | re.IGNORECASE)
+# A line ending in one of these continues an expression, so the next line is not statement position.
+_CONTINUATION_ENDS = ("=>", "??", "&&", "||", "=", "(", ",", "?", "+", "-", "*")
+# ``--dev-mode`` keeps a call already behind a POSITIVE dev check only (``DEV &&``, ``if (DEV)``); prod-only
+# checks (``if (!import.meta.env.DEV)``, ``NODE_ENV === 'production'``) are not dev code and are removed.
+_DEV_COND = (
+    r"(?:import\.meta\.env\.DEV|process\.env\.NODE_ENV\s*"
+    r"(?:!==?\s*['\"]production['\"]|===?\s*['\"]development['\"]))"
+)
+# A leading positive term may be ANDed with more terms (``if (DEV && verbose)``); ``||`` is excluded (not dev-only).
+_DEV_IF_COND = rf"{_DEV_COND}(?:\s*&&[^()|?]*)?"
+_DEV_GUARDED_BEFORE = re.compile(rf"(?:\bif\s*\(\s*{_DEV_IF_COND}\s*\)\s*\{{?\s*|{_DEV_COND}\s*&&\s*)$")
+# A one-statement guard directly in front of a call being REMOVED goes with it: ``if (<cond>) console.log(..)`` and
+# ``<dev/prod check> && console.log(..)`` would otherwise leave an unfinished ``if`` / a dangling ``&&`` that makes
+# the NEXT statement conditional.
+_STATEMENT_GUARD_BEFORE = re.compile(
+    r"(?:\bif\s*\((?:[^()\n]|\([^()\n]*\))*\)\s*"
+    r"|(?:!\s*)?(?:import\.meta\.env\.(?:DEV|PROD)|process\.env\.NODE_ENV\s*[!=]==?\s*['\"]\w+['\"])\s*&&\s*)$"
+)
+# A multi-line ``if (<dev check>) {`` opener: calls until its closing brace are dev code.
+_DEV_BLOCK_OPEN = re.compile(rf"^\s*if\s*\(\s*{_DEV_IF_COND}\s*\)\s*\{{\s*$")
+# ``if (<dev check>)`` alone on a line: the statement on the next non-blank line is the guarded body.
+_DEV_UNBRACED_OPEN = re.compile(rf"^\s*if\s*\(\s*{_DEV_IF_COND}\s*\)\s*$")
+# String / template literals and comments, dropped before counting structural braces.
+_BRACE_NOISE = re.compile(r"'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"|`(?:\\.|[^`\\])*`|/\*.*?\*/|//.*")
 
-from autobot_shared.ssot_config import config  # noqa: E402
+
+def _brace_delta(line: str) -> int:
+    """Net structural ``{`` minus ``}`` on a line, ignoring braces inside strings and comments."""
+    code = _BRACE_NOISE.sub("", line)
+    return code.count("{") - code.count("}")
+
+
+def _dev_block_lines(lines: List[str]) -> set:
+    """Indexes of lines inside a multi-line ``if (<dev check>) { ... }`` block or an unbraced one-statement body."""
+    inside: set = set()
+    i = 0
+    while i < len(lines):
+        if _DEV_UNBRACED_OPEN.match(lines[i]):
+            nxt = i + 1
+            while nxt < len(lines) and not lines[nxt].strip():
+                nxt += 1
+            if nxt < len(lines):
+                inside.add(nxt)
+            i = nxt
+            continue
+        if not _DEV_BLOCK_OPEN.match(lines[i]):
+            i += 1
+            continue
+        depth, i = 1, i + 1
+        while i < len(lines) and depth > 0:
+            if depth == 1 and lines[i].lstrip().startswith("}"):
+                depth = 0  # the block's own closing brace, even in ``} else {``
+            else:
+                depth += _brace_delta(lines[i])
+                if depth > 0:
+                    inside.add(i)
+            i += 1
+    return inside
+
+
+def _with_statement_guard(content: str, line_start: int, start: int, end: int, match: str) -> Tuple[int, str]:
+    """Widen a call span to the one-statement guard right before it on its line (see ``_STATEMENT_GUARD_BEFORE``)."""
+    guard = _STATEMENT_GUARD_BEFORE.search(content[line_start:start])
+    return (line_start + guard.start(), content[line_start + guard.start() : end]) if guard else (start, match)
+
+
+_ELSE_TAIL = re.compile(r"(?:^|[^\w$.])else$")
+
+
+def _follows_else(content: str, start: int) -> bool:
+    """True when the text right before ``start`` is a bare ``else`` (the call is its whole body)."""
+    return bool(_ELSE_TAIL.search(content[max(0, start - 64) : start].rstrip()))
+
+
+_AFTER_CALL_GAP = re.compile(r"(?:\s+|//[^\n]*|/\*.*?\*/)*", re.DOTALL)
+# Tokens that continue an expression across a newline (no ASI): operators, member access, call / index / template.
+_CONTINUATION_STARTS = "=!<>&|?+-*/%^.,:([`"
+
+
+def _ends_statement(content: str, end: int) -> bool:
+    """True when the call ending at ``end`` is a whole statement: ``;`` / ``}`` / EOF, or a newline then a new one."""
+    if content[end - 1 : end] == ";":
+        return True
+    gap = _AFTER_CALL_GAP.match(content, end)
+    nxt = content[gap.end() : gap.end() + 1]
+    if not nxt or nxt in ";}":
+        return True
+    return "\n" in gap.group() and nxt not in _CONTINUATION_STARTS
 
 
 class ConsoleLogCleaner(ConsoleLogToolBase):
@@ -45,6 +138,8 @@ class ConsoleLogCleaner(ConsoleLogToolBase):
 
     def __init__(self, project_root: str, backup_dir: str = None):
         super().__init__(project_root, backup_dir)
+        self.dev_mode = False
+        self.replace_with_dev_logging = False
 
         # Console methods to preserve
         self.preserve_methods = {
@@ -88,6 +183,8 @@ class ConsoleLogCleaner(ConsoleLogToolBase):
         """Find all console.log statements in content."""
         console_logs = []
         lines = content.split("\n")
+        keep_flags = self.dev_mode or self.replace_with_dev_logging
+        dev_block = _dev_block_lines(lines) if keep_flags else set()
         current_pos = 0
         for line_num, line in enumerate(lines):
             line_start_pos = current_pos
@@ -99,10 +196,20 @@ class ConsoleLogCleaner(ConsoleLogToolBase):
                 before_match = line[: match.start()]
                 if self.is_in_string_or_comment_on_line(before_match, line):
                     continue
+                if keep_flags and (line_num in dev_block or self._keeps_dev_guarded(before_match)):
+                    continue
                 result = self._resolve_console_log_match(content, line, line_start_pos, match)
                 if result:
                     console_logs.append(result)
         return console_logs
+
+    def _keeps_dev_guarded(self, before_match: str) -> bool:
+        """True when the call already sits behind a positive dev check and a dev flag asks to keep it (#12678)."""
+        if not (self.dev_mode or self.replace_with_dev_logging):
+            return False
+        found = _DEV_GUARDED_BEFORE.search(before_match)
+        # ``!import.meta.env.DEV && log()`` is a PROD-only call: the suffix matches, the negation says otherwise.
+        return bool(found) and not before_match[: found.start()].rstrip().endswith("!")
 
     def is_in_string_or_comment_on_line(self, before_text: str, full_line: str) -> bool:
         """Check if position is inside string or comment on current line."""
@@ -208,7 +315,7 @@ class ConsoleLogCleaner(ConsoleLogToolBase):
             # Check if it's a standalone statement
             # Look for preceding whitespace to maintain formatting
             line_start = content.rfind("\n", 0, start) + 1
-            indent = content[line_start:start]
+            start, match = _with_statement_guard(content, line_start, start, end, match)
 
             # Check if entire line is just the console.log
             line_end = content.find("\n", end)
@@ -217,8 +324,11 @@ class ConsoleLogCleaner(ConsoleLogToolBase):
 
             line_content = content[line_start:line_end].strip()
 
+            if _follows_else(content, start):
+                # ``else <call>``: the call is the else body; deleting it would make the NEXT statement the body
+                modified_content = modified_content[:start] + "{}" + modified_content[end:]
             # If the line only contains the console.log, remove the entire line
-            if line_content == match.strip() or line_content == match.strip().rstrip(";"):
+            elif line_content == match.strip() or line_content == match.strip().rstrip(";"):
                 # Remove entire line including newline
                 if line_end < len(content):
                     modified_content = modified_content[:line_start] + modified_content[line_end + 1 :]
@@ -251,8 +361,46 @@ class ConsoleLogCleaner(ConsoleLogToolBase):
         return modified_content, removed_count
 
     def _transform_content(self, content: str, file_path: Path) -> Tuple[str, int]:
-        """Hook for ``ConsoleLogToolBase.process_file``: remove console.logs."""
+        """Hook for ``ConsoleLogToolBase.process_file``: remove (or, with the flag, guard) console.logs."""
+        if self.replace_with_dev_logging:
+            return self.guard_console_logs(content, file_path)
         return self.remove_console_logs(content, file_path)
+
+    @staticmethod
+    def _guardable_ranges(content: str, file_path: Path) -> List[Tuple[int, int]]:
+        """Spans where ``import.meta`` is valid: .ts/.mjs whole file, .vue ``<script>`` blocks only."""
+        if file_path.suffix not in GUARDABLE_SUFFIXES:
+            return []
+        if file_path.suffix != ".vue":
+            return [(0, len(content))]
+        return [m.span(1) for m in _VUE_SCRIPT.finditer(content)]
+
+    @staticmethod
+    def _is_guardable_call(content: str, start: int, end: int) -> bool:
+        """True when the call at ``start``..``end`` is a statement a ``DEV &&`` prefix cannot break (#12678)."""
+        if not _ends_statement(content, end):
+            return False
+        line_start = content.rfind("\n", 0, start) + 1
+        line_end = content.find("\n", start)
+        if "??" in content[line_start : len(content) if line_end == -1 else line_end]:
+            return False
+        before = content[line_start:start].strip()
+        if before:
+            return before[-1] in ";{"
+        return not content[:line_start].rstrip().endswith(_CONTINUATION_ENDS)
+
+    def guard_console_logs(self, content: str, file_path: Path) -> Tuple[str, int]:
+        """Prefix statement-position console.log calls with the dev-only guard instead of deleting them (#12678)."""
+        ranges = self._guardable_ranges(content, file_path)
+        spans = sorted(self.find_console_logs(content), key=lambda span: span[0], reverse=True)
+        spans = [
+            s
+            for s in spans
+            if any(lo <= s[0] < hi for lo, hi in ranges) and self._is_guardable_call(content, s[0], s[1])
+        ]
+        for start, _end, _text in spans:
+            content = content[:start] + DEV_LOG_GUARD + content[start:]
+        return content, len(spans)
 
     def run_project(self, target_dir: str = None) -> Dict:
         """Hook for ``ConsoleLogToolBase.cli_main``."""
@@ -345,20 +493,16 @@ class ConsoleLogCleaner(ConsoleLogToolBase):
         """Receive the flags declared in :meth:`_extra_cli_args` (#12678).
 
         ``--dry-run`` is honoured by ``ConsoleLogToolBase.process_file``, which
-        reports what would change without writing. ``--dev-mode`` and
-        ``--replace-with-dev-logging`` are still accepted but not implemented --
-        they are recorded here so the gap is visible in one place rather than
-        silently discarded at the parser.
+        reports what would change without writing. ``--dev-mode`` keeps console
+        calls already behind an environment check (the other console methods are
+        never removed); ``--replace-with-dev-logging`` guards the calls with that
+        check instead of deleting them.
         """
         super()._apply_cli_args(args)
         self.dev_mode = bool(getattr(args, "dev_mode", False))
         self.replace_with_dev_logging = bool(getattr(args, "replace_with_dev_logging", False))
         if self.dry_run:
             print("🔎 Dry run: no files will be modified")  # noqa: print
-        for unimplemented in ("dev_mode", "replace_with_dev_logging"):
-            if getattr(self, unimplemented):
-                flag = unimplemented.replace("_", "-")
-                print(f"⚠️  --{flag} is accepted but not yet implemented (#12678)")  # noqa: print
 
     @classmethod
     def _extra_cli_args(cls, parser: argparse.ArgumentParser) -> None:
@@ -371,12 +515,22 @@ class ConsoleLogCleaner(ConsoleLogToolBase):
         parser.add_argument(
             "--dev-mode",
             action="store_true",
-            help="Enable development mode - preserve console.error, console.warn, etc.",
+            help=(
+                "Development mode - keep console.log calls already behind a positive dev check "
+                "(`import.meta.env.DEV &&`, `if (import.meta.env.DEV)`, `if (import.meta.env.DEV) {` blocks, "
+                "NODE_ENV !== 'production' / === 'development'); prod-only checks are removed "
+                "(console.error, console.warn, etc. are never removed)"
+            ),
         )
         parser.add_argument(
             "--replace-with-dev-logging",
             action="store_true",
-            help="Replace console.log with environment-aware logging",
+            help=(
+                "Guard console.log calls with a dev-only environment check instead of deleting them. Only "
+                "statement-position calls in .ts/.mjs files and .vue <script> blocks are guarded (import.meta "
+                "must be valid); arrow-expression bodies, ?? operands, .vue <template> and .js/.cjs files are "
+                "left unchanged. A call inside a multi-line `if (import.meta.env.DEV) {` block is kept."
+            ),
         )
 
     def _print_cli_summary(self, report: Dict) -> None:

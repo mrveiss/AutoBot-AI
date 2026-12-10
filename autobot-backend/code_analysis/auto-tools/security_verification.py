@@ -8,6 +8,10 @@ This script verifies that the security fixes have been properly applied
 to the HTML files and tests the protection mechanisms.
 """
 
+# isort: off
+import _bootstrap  # noqa: F401  # one import-path home for the scripts (#19913)
+
+# isort: on
 import logging
 
 from autobot_shared.logging_manager import get_logger
