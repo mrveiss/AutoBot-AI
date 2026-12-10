@@ -106,14 +106,14 @@ async def _read(worker: TTLCache, table: dict) -> list[str]:
 
 def _user_service(session) -> _UserSvc:
     svc = _UserSvc(session, TenantContext(org_id=ORG_1))
-    svc.get_user = AsyncMock(return_value=SimpleNamespace(username="gone", id=USER_U, org_id=ORG_1))
+    svc.get_user = AsyncMock(return_value=SimpleNamespace(username="gone", id=USER_U, org_id=ORG_1, deleted_at=None))
     svc._audit_log = AsyncMock()
     return svc
 
 
 def _org_service(session) -> _OrgSvc:
     svc = _OrgSvc(session, TenantContext(org_id=ORG_1, is_platform_admin=True))
-    svc.get_organization = AsyncMock(return_value=SimpleNamespace(username="gone", id=ORG_1, name="O"))
+    svc.get_organization = AsyncMock(return_value=SimpleNamespace(username="gone", id=ORG_1, name="O", deleted_at=None))
     svc._audit_log = AsyncMock()
     return svc
 
@@ -214,14 +214,16 @@ async def test_a_reactivated_user_regains_the_team_on_every_worker(redis_db):
     workers = [TTLCache(maxsize=16, ttl=3600), TTLCache(maxsize=16, ttl=3600)]
     for worker in workers:
         assert await _read(worker, table) == []
+    primed = dict(redis_db.tokens)  # the reads above mint the epoch token (SET NX)
     session = _session(table)
     service = _user_service(session)
     await service.activate_user(USER_U)
-    assert redis_db.tokens == {}, "nothing is written before the commit"
+    assert redis_db.tokens == primed, "nothing is written before the commit"
     table["teams"] = [TEAM_T]  # what the lookup now answers for the live user
     await _run_post_commit_callbacks(session)
     for worker in workers:
         assert await _read(worker, table) == [str(TEAM_T)]
+    assert redis_db.tokens != primed, "the commit callbacks replaced the epoch token"
     assert set(redis_db.tokens) == {membership_epoch.membership_epoch_key(ORG_1)}
 
 
