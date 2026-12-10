@@ -41,6 +41,8 @@ docker:
   # #19527: the composite actions the smoke job builds and sizes its disk with.
   - '.github/actions/build-smoke-images/**'
   - '.github/actions/free-disk-space/**'
+  # #23036: the smoke-only compose override the job layers over docker-compose.yml.
+  - '.github/smoke/**'
 
 # Retired with #18208: these workflow files no longer exist (their gates are `_gate-*.yml` bodies called by
 # ci.yml, whose `self` filter in gate-paths.yml forces every gate when one changes), so no change can touch them.
