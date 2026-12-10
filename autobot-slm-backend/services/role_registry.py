@@ -381,13 +381,13 @@ _INFRA_ROLES = [
         "display_name": "SLM Agent",
         "sync_type": SyncType.COMPONENT.value,
         "auto_restart": True,
-        # #14278: the agent's venv, not system pip, and the SAME package set the
-        # ansible role installs. This listed two of six and targeted an
-        # interpreter the unit does not run, so a code-sync of this role could
-        # not update the dependencies the agent actually imports — and on a
-        # PEP 668 distro it fails outright with externally-managed-environment.
+        # #14278: the agent's venv, not system pip, and the SAME package set the ansible role installs.
+        # This listed two of six and targeted an interpreter the unit does not run, so a code-sync of
+        # this role could not update the dependencies the agent actually imports — and on a PEP 668
+        # distro it fails outright with externally-managed-environment.
         "post_sync_cmd": (
-            f"cd {_SLM_AGENT_DIR} && " "venv/bin/pip install aiohttp psutil redis pydantic-settings sqlalchemy pyyaml"
+            f"cd {_SLM_AGENT_DIR} && "
+            "venv/bin/pip install aiohttp psutil redis pydantic-settings sqlalchemy pyyaml prometheus-client"
         ),
         "required": True,
         "degraded_without": [],
