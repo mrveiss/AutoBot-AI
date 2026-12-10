@@ -132,13 +132,14 @@ async def test_the_audit_row_says_how_many_were_queued_not_that_they_are_done(ep
 
 
 @pytest.mark.asyncio
-async def test_an_organisation_with_no_members_queues_nothing(epochs):
+async def test_an_organisation_with_no_members_queues_only_its_epoch_bump(epochs):
     empty = uuid.uuid4()
     service = _service(SimpleNamespace(id=empty, name="E", is_active=True, deleted_at=None, updated_at=None))
     await service.deactivate_organization(empty)
 
     # no member tokens to void, but the team lookup hides the organisation: its knowledge-base epoch still bumps
     assert service.session.info == {POST_COMMIT_CALLBACKS: [MembershipEpochBump(empty)]}
+    assert epochs == {}
 
 
 @pytest.mark.asyncio
