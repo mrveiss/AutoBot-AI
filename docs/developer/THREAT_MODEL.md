@@ -141,7 +141,7 @@ refused `1008` before any RFB byte. Full reasoning is in that function's docstri
 
 - **Egress:** any new outbound HTTP goes through the guarded fetch —
   [`autobot_shared/security/ssrf_guard.py`](../../autobot_shared/security/ssrf_guard.py)
-  `fetch_safe_url` (:305) / `pinned_request_with_redirects` (:230). A bare `aiohttp`/`requests`
+  `fetch_safe_url` (:311) / `pinned_request_with_redirects` (:236). A bare `aiohttp`/`requests`
   call on a user-influenced URL is SSRF (core rule 8).
 - **LLM failover moves prompts (#19753):** [`ModelFallbackCoordinator`](../../autobot-backend/llm_shared/model_fallback_coordinator.py)
   `fail_over` re-sends a turn's prompt to another model. It never carries a prompt from a local provider to an external one unless

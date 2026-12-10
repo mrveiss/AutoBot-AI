@@ -66,6 +66,10 @@ _EXEMPTION_MARKER = "# fixed sleep on purpose (#16255):"
 #: when #18888 moved those caches onto an injectable monotonic clock.
 _EXEMPT_SITES: dict[tuple[str, str], int] = {
     (
+        "autobot_shared/egress_allowlist_threading_test.py",
+        "test_invalidation_from_another_thread_blocks_the_publish",
+    ): 1,  # a thread staying blocked on a held lock for a window is the subject; a blocked thread emits no event
+    (
         "autobot-backend/chat_workflow/turn_control_17273_test.py",
         "test_no_work_happens_after_the_consumer_is_gone",
     ): 1,  # absence of a dispatch across the LLM call's duration is the subject; no event to wait on
