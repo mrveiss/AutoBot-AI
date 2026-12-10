@@ -45,7 +45,7 @@ _ROUTER_PACKAGES = frozenset({"api", "routers"})
 #: Per-file router-handler ``getsource`` assertions on this tree; down-only (#22754). A new file or a rise fails,
 #: and a fall must lower its entry here, so one removal cannot pay for one addition elsewhere.
 BASELINE: dict[str, int] = {
-    "autobot-backend/api/api_endpoint_migrations_test.py": 1521,
+    "autobot-backend/api/api_endpoint_migrations_test.py": 1293,
     "autobot-backend/api/codebase_analytics/endpoints/duplicates_source_resolution_17982_test.py": 1,
     "autobot-backend/api/developer_test.py": 10,
     "autobot-backend/api/embeddings_switch_19379_test.py": 1,
