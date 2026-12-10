@@ -43,7 +43,7 @@
       . {{ slm_credentials_dir }}/{{ slm_credentials_file }} || true ;
       set +a ;
     create_admin: false
-    admin_username: "admin"
+    # admin_username: unset → the SLM_ADMIN_USERNAME SSOT name (default "admin", #22425)
 
     # System permissions matching autobot-slm-backend/user_management/models/role.py
     system_permissions:
@@ -217,6 +217,7 @@
               SYSTEM_PERMISSIONS, SYSTEM_ROLES
           )
           from user_management.services.admin_bootstrap import admin_role_ids, create_admin_user
+          from autobot_shared.ssot_slm_admin import slm_admin_username
           from autobot_shared.user_management.user_service_errors import ReservedUsernameError
           from sqlalchemy import select
           import uuid
@@ -332,6 +333,7 @@
               """Create the initial admin through the one helper SLM startup uses (#22420, #18395)."""
               if not await admin_role_ids(session):
                   print("  ⚠ The system 'admin' role is not seeded: the admin is created without a role")
+              username = username or slm_admin_username()
               extra = {"email": email} if email else {}
               try:
                   created = await create_admin_user(session, password, username, **extra)
@@ -345,7 +347,7 @@
           async def main():
               parser = argparse.ArgumentParser(description='Initialize RBAC system')
               parser.add_argument('--create-admin', action='store_true', help='Create admin user')
-              parser.add_argument('--admin-username', default='admin', help='Admin username')
+              parser.add_argument('--admin-username', default=None, help='Admin username (default: SLM_ADMIN_USERNAME)')
               parser.add_argument('--admin-email', default=None, help='Admin email (default: the helper\'s ADMIN_EMAIL)')
               parser.add_argument('--admin-password-stdin', action='store_true', help='Read the admin password from stdin')
               args = parser.parse_args()
@@ -391,7 +393,9 @@
           {{ python_venv }}/bin/python {{ autobot.base_dir }}/scripts/init_rbac.py
           {% if create_admin %}
           --create-admin
+          {% if admin_username is defined %}
           --admin-username {{ admin_username | quote }}
+          {% endif %}
           {% if admin_email is defined %}
           --admin-email {{ admin_email | quote }}
           {% endif %}
