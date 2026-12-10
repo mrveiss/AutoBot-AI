@@ -42,6 +42,7 @@ try:
     from autobot_shared import postgres_identity as pg  # noqa: E402 -- needs the path entry above
     from autobot_shared.env_file import parse_env_text  # noqa: E402 -- needs the path entry above
     from autobot_shared.postgres_dsn import build_postgres_dsn  # noqa: E402 -- needs the path entry above
+    from autobot_shared.ssot_slm_admin import slm_admin_username  # noqa: E402 -- needs the path entry above
 except ImportError as missing:
     # Not a traceback: name where it looked and the two sanctioned ways to put autobot_shared there.
     sys.exit(
@@ -170,7 +171,7 @@ def _write_hash(psycopg2, users_dsn: str, username: str, password_hash: str) -> 
 
 def _sync_secrets_file(username: str, password: str, secrets_path: str = "/etc/autobot/slm-secrets.env") -> None:
     """Keep SLM_ADMIN_PASSWORD in step so the next SLM restart's seed plays use the new value."""
-    if username != "admin" or not os.path.exists(secrets_path):
+    if username != slm_admin_username() or not os.path.exists(secrets_path):
         return
     with open(secrets_path, encoding="utf-8") as fh:
         content = fh.read()
