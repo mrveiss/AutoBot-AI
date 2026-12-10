@@ -5,6 +5,7 @@
 """Redis clients feed the operation-latency histogram (#18998 AC4)."""
 
 import asyncio
+import types
 from unittest.mock import patch
 
 import pytest
@@ -27,7 +28,17 @@ def _observed(database: str, operation: str) -> float:
 
 
 class _Pool(redis.ConnectionPool):
-    """Never dials: the command layer is replaced under test."""
+    """Never dials: the command layer is replaced under test.
+
+    ``client()`` builds a single-connection copy whose constructor checks a connection out of the pool; the stock
+    ``get_connection`` connects it, so hand out an inert stand-in instead.
+    """
+
+    def get_connection(self, *args, **kwargs):
+        return types.SimpleNamespace(credential_provider=None)
+
+    def release(self, connection):
+        return None
 
 
 def test_a_sync_command_observes_the_histogram_with_the_command_name_not_the_key():
