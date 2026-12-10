@@ -32,7 +32,16 @@ concurrency:
 
 jobs:
   generate-report:
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     # Normal runs take 0-4 min; this caps a GitHub outage where every gh call retries (#22828).
     timeout-minutes: 30
     permissions:
@@ -49,6 +58,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - uses: ./.github/actions/setup-gh   # #22910: no gh on the self-hosted pool
 
       - name: Fetch latest refs
         run: |
@@ -135,7 +145,7 @@ jobs:
           # Count open issues
           open_issues=0
           if command -v gh &>/dev/null; then
-            open_issues=$(retry_gh issue list --state open --json number -q 'length' 2>/dev/null || echo "0")
+            open_issues=$(retry_gh issue list --state open --json number -q 'length' || echo "0")
           fi
 
           {

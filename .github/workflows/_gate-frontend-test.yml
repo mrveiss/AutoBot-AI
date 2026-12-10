@@ -15,6 +15,11 @@ name: Frontend Testing Suite (reusable body)
 
 on:
   workflow_call:
+    inputs:
+      runner:
+        description: "JSON runner label(s) ci.yml passes: the self-hosted pool on a trusted run (#22975)"
+        type: string
+        default: '"ubuntu-latest"'
     outputs:
       ok:
         description: "'true' only when every step of the unit suite passed"
@@ -34,7 +39,7 @@ jobs:
     # pool is down -- the #13401 deadlock, recurring as #15185 and #14444.
     # Nothing here needs self-hosted hardware: the pins carried only the
     # generic [self-hosted, Linux, X64] labels, never an npu/gpu/cuda one.
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner) }}
     timeout-minutes: 30  # #11077: fail fast; not GitHub's 24h default
     # vue-tsc (the `type-check` and `check-ts-delta` steps) is near the default
     # V8 old-space ceiling on this project and intermittently OOMs
@@ -51,7 +56,7 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
-          cache: 'npm'
+          cache: ${{ runner.environment != 'self-hosted' && 'npm' || '' }}
           cache-dependency-path: autobot-frontend/package-lock.json
 
       - name: Install dependencies
@@ -204,7 +209,7 @@ jobs:
   # Job 2: Security Scanning
   security-scan:
     name: Security Scan
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner) }}
     timeout-minutes: 20  # #11077: fail fast; not GitHub's 24h default
 
     steps:
@@ -215,7 +220,7 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
-          cache: 'npm'
+          cache: ${{ runner.environment != 'self-hosted' && 'npm' || '' }}
           cache-dependency-path: autobot-frontend/package-lock.json
 
       # #20903: the npm audit gate is a repo script; run it on the .python-version
@@ -301,7 +306,7 @@ jobs:
   build-test:
     name: Build Test
     needs: [unit-tests]
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner) }}
     timeout-minutes: 30  # #11077: fail fast; not GitHub's 24h default
     steps:
       - name: Checkout code
@@ -311,7 +316,7 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
-          cache: 'npm'
+          cache: ${{ runner.environment != 'self-hosted' && 'npm' || '' }}
           cache-dependency-path: autobot-frontend/package-lock.json
 
       - name: Install dependencies
@@ -346,7 +351,7 @@ jobs:
     needs: [unit-tests, security-scan, build-test]
     # `always()` so the summary still reports when a test job FAILED.
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner) }}
     timeout-minutes: 15  # #11077: fail fast; not GitHub's 24h default
     # ci.yml calls this body only when the frontend filter hit (#18208), so the summary
     # no longer needs its own `changes` gate to stay off a path-untouched PR (#13405).
