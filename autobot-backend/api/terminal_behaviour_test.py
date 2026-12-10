@@ -97,7 +97,7 @@ def test_creating_a_session_stores_an_owned_config_and_returns_its_websocket_url
     assert response.status_code == 200
     assert (body["status"], body["security_level"]) == ("created", "elevated")
     assert body["websocket_url"] == f"/api/terminal/ws/{body['session_id']}"
-    assert "ssh_keys" not in body
+    assert body["ssh_keys"] is None  # the response model emits the unset field as null
     assert stored["owner"] == build_owner_metadata(USER).get("owner")
     assert stored["conversation_id"] == "c1"
 

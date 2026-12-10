@@ -117,7 +117,8 @@ def test_an_orchestrated_goal_picks_the_best_agent_and_answers_its_result(client
     data = response.json()["data"]
     assert response.status_code == 200
     assert (data["agents_used"], data["coordination_mode"], data["priority"]) == (["rag"], "single", "high")
-    assert (data["goal"], data["result"]) == ("search the document knowledge", {"outcome": "done"})
+    # The typed result model also emits its optional fields (as null); the AI Stack's outcome survives as an extra.
+    assert (data["goal"], data["result"]["outcome"]) == ("search the document knowledge", "done")
     assert (data["context_used"], data["knowledge_base_integrated"]) == (False, True)
     ns.ai.multi_agent_query.assert_awaited_once_with(
         query="search the document knowledge", agents=["rag"], coordination_mode="single"
@@ -181,7 +182,7 @@ def test_a_coordinated_task_answers_its_counts_and_forwards_the_strategy(client,
     data = response.json()["data"]
     assert response.status_code == 200
     assert (data["task"], data["agents_used"], data["coordination_strategy"]) == ("t", ["rag", "chat"], "adaptive")
-    assert (data["subtasks_count"], data["dependencies_count"], data["result"]) == (1, 2, {"outcome": "done"})
+    assert (data["subtasks_count"], data["dependencies_count"], data["result"]["outcome"]) == (1, 2, "done")
     ns.ai.multi_agent_query.assert_awaited_once_with(query="t", agents=["rag", "chat"], coordination_mode="adaptive")
 
 

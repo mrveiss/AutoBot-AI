@@ -47,6 +47,13 @@ describe('useCompanyCreation error text (#22965)', () => {
     expect(en.llc.wizard.createFailed).toBeTruthy()
   })
 
+  it('says the details are too large for a body-size refusal, which carries no detail', async () => {
+    const body = { error: 'PAYLOAD_TOO_LARGE', details: 'Request body exceeds the 1048576 byte limit.' }
+    const text = await failWith(new HttpError(413, 'Payload Too Large', body))
+    expect(text).toBe('llc.wizard.tooLarge')
+    expect(en.llc.wizard.tooLarge).toBeTruthy()
+  })
+
   it('shows a validation message with its field, not its JSON', async () => {
     const detail = [{ loc: ['body', 'name'], msg: 'field required' }]
     const text = await failWith(HttpError.withDetail(422, 'Unprocessable', detail))

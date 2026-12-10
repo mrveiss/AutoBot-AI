@@ -9,10 +9,13 @@
 import { ref, type Ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { httpErrorText } from '@autobot/ui'
+import { httpErrorText, isHttpError } from '@autobot/ui'
 import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
 import { useCompanyTemplates, type CompanyTemplate } from '@/composables/llc/useCompanyTemplates'
+
+/** Status the backend's request body-size guard answers with. */
+const HTTP_PAYLOAD_TOO_LARGE = 413
 
 const logger = createLogger('CompanyCreation')
 
@@ -83,7 +86,10 @@ export function useCompanyCreation(
       await router.push({ path: `/llc/companies/${created.id}`, query: { welcome: 'plan' } })
     } catch (err) {
       logger.error('Failed to create company', err)
-      error.value = httpErrorText(err, t('llc.wizard.createFailed'))
+      // The body-size guard answers 413 with no `detail`; say what to change, not a generic failure.
+      error.value = isHttpError(err) && err.status === HTTP_PAYLOAD_TOO_LARGE
+        ? t('llc.wizard.tooLarge')
+        : httpErrorText(err, t('llc.wizard.createFailed'))
     } finally {
       loading.value = false
     }
