@@ -245,9 +245,24 @@ register_env_var(
         default=100,
         range=(1, None),
         description=(
-            "Largest per_page a client may request on any chat session route (api/chat_sessions_pagination.py, #22100). "
+            "Largest per_page a client may request on any chat session route "
+            "(api/chat_sessions_pagination.py, #22100). "
             "A request past it, or with page below 1, is refused with 400 on every such route. Minimum 1."
         ),
         component="chat",
+    )
+)
+
+# --- config registry Redis tier (#22450) ---
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CONFIG_REGISTRY_REDIS_ACQUIRE_TIMEOUT_SECONDS",
+        type=float,
+        default=2.0,
+        description=(
+            "Deadline in seconds for the config registry to acquire its async Redis client. On timeout "
+            "it falls back to env/registry defaults instead of waiting out connection-pool retry delays."
+        ),
+        component="redis",
     )
 )
