@@ -193,6 +193,7 @@ class EmbeddedKnowledgeClient:
         self,
         knowledge_base: Optional["KnowledgeBase"] = None,
         lazy_init: bool = True,
+        user: Optional[dict[str, Any]] = None,
     ):
         """
         Initialize the embedded client.
@@ -200,7 +201,10 @@ class EmbeddedKnowledgeClient:
         Args:
             knowledge_base: Existing KnowledgeBase instance (optional)
             lazy_init: If True, defer KB initialization until first use
+            user: The verified principal writes are made for (user id, org id, role). With none,
+                every write is refused: caller metadata with no one to own it (#20183).
         """
+        self._user = user
         self._kb = knowledge_base
         self._lazy_init = lazy_init
         self._initialized = knowledge_base is not None
@@ -309,6 +313,19 @@ class EmbeddedKnowledgeClient:
     # Write Operations
     # =========================================================================
 
+    async def _write_document(
+        self, kb: "KnowledgeBase", content: str, source: str, metadata: Optional[dict[str, Any]]
+    ) -> str:
+        """Write one document as this client's principal; return its fact id, raise when it was not stored."""
+        from knowledge.write_scope import add_document_as
+
+        # The caller's metadata is theirs: the principal's ownership, never the payload's (#20183).
+        result = await add_document_as(kb, self._user, content=content, metadata=metadata or {}, source=source)
+        # ``duplicate`` is a stored fact (kb_ingest_result contract); ``partial`` is incomplete, so a failure.
+        if result.get("status") not in ("success", "duplicate"):
+            raise RuntimeError(result.get("message") or "Knowledge base write failed: %s" % result.get("status"))
+        return result.get("fact_id", "")
+
     async def add(
         self,
         content: str,
@@ -329,11 +346,7 @@ class EmbeddedKnowledgeClient:
         kb = await self._ensure_initialized()
 
         try:
-            doc_id = await kb.add_document(
-                content=content,
-                metadata=metadata or {},
-                source=source,
-            )
+            doc_id = await self._write_document(kb, content, source, metadata)
 
             logger.info("Added document %s from source '%s'", doc_id, source)
             return AddResult(
@@ -482,6 +495,7 @@ class EmbeddedKnowledgeClient:
 
 def create_knowledge_client(
     knowledge_base: Optional["KnowledgeBase"] = None,
+    user: Optional[dict[str, Any]] = None,
 ) -> EmbeddedKnowledgeClient:
     """
     Create an embedded knowledge client.
@@ -491,8 +505,10 @@ def create_knowledge_client(
 
     Args:
         knowledge_base: Optional existing KnowledgeBase instance
+        user: The verified principal writes are made for (user id, org id, role). With none,
+            every write is refused (#20183).
 
     Returns:
         EmbeddedKnowledgeClient instance
     """
-    return EmbeddedKnowledgeClient(knowledge_base=knowledge_base)
+    return EmbeddedKnowledgeClient(knowledge_base=knowledge_base, user=user)

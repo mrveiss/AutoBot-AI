@@ -26,6 +26,8 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from knowledge.write_scope import internal_write_scope
+
 from .write_guard import assert_not_writing_to_ancestor_kb
 
 logger = logging.getLogger(__name__)
@@ -64,6 +66,19 @@ def _format_diary_entry(
     if comments_count:
         lines.append(f"Comments created: {comments_count}")
     return "\n".join(lines)
+
+
+def _heartbeat_metadata(agent_id: str, run_id: str) -> Dict[str, Any]:
+    """The diary metadata every heartbeat fact carries."""
+    return {
+        "category": "AGENT_DIARY",
+        "source": agent_id,
+        "agent_name": agent_id,
+        "session_id": run_id,
+        "topic": "heartbeat",
+        "diary_timestamp": datetime.now(tz=timezone.utc).isoformat(),
+        "run_id": run_id,
+    }
 
 
 class AgentDiaryKbWriter:
@@ -208,17 +223,12 @@ class AgentDiaryKbWriter:
 
             kb = await get_knowledge_base()
             metadata: Dict[str, Any] = {
-                "category": "AGENT_DIARY",
-                "source": agent_id,
-                "agent_name": agent_id,
-                "session_id": run_id,
-                "topic": "heartbeat",
-                "diary_timestamp": datetime.now(tz=timezone.utc).isoformat(),
-                "run_id": run_id,
+                **_heartbeat_metadata(agent_id, run_id),
                 "work_item_id": work_item_id or "",
                 "date": datetime.now(tz=timezone.utc).date().isoformat(),
             }
-            await kb.store_fact(content=entry, metadata=metadata)
+            with internal_write_scope():
+                await kb.store_fact(content=entry, metadata=metadata)
         except Exception:
             logger.warning("AgentDiaryKbWriter: metadata upsert failed for fact_id=%s", fact_id, exc_info=True)
 
@@ -265,20 +275,11 @@ class AgentDiaryKbWriter:
             from knowledge._composed import get_knowledge_base
 
             kb = await get_knowledge_base()
-            await kb.store_fact(
-                content=pattern_entry,
-                metadata={
-                    "category": "AGENT_DIARY",
-                    "source": agent_id,
-                    "agent_name": agent_id,
-                    "session_id": run_id,
-                    "topic": "heartbeat",
-                    "diary_timestamp": datetime.now(tz=timezone.utc).isoformat(),
-                    "run_id": run_id,
-                    "type": "pattern",
-                    "task_type": task_type,
-                },
-            )
+            with internal_write_scope():
+                await kb.store_fact(
+                    content=pattern_entry,
+                    metadata={**_heartbeat_metadata(agent_id, run_id), "type": "pattern", "task_type": task_type},
+                )
         except Exception:
             logger.warning("AgentDiaryKbWriter: pattern write failed for run_id=%s", run_id, exc_info=True)
 
