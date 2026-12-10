@@ -39,6 +39,7 @@ from autobot_shared.ssot_config import config
 from constants.path_constants import PATH
 from type_defs.common import Metadata
 
+from .bug_prediction_scope import begin_scan as _begin_bug_prediction_scan
 from .chromadb_storage import _recreate_chromadb_collection  # noqa: F401
 from .chromadb_storage import (
     CHROMADB_BATCH_SIZE,
@@ -258,6 +259,44 @@ _analyze_single_file = _analyze_single_file_bound
 # =============================================================================
 
 
+def _finish_scan(analysis_results, files_processed: int, files_skipped: int):
+    """Log incremental stats and compute statistics (#22133)."""
+    _log_incremental_stats(files_processed, files_skipped, INCREMENTAL_INDEXING_ENABLED)
+    if not PARALLEL_MODE_ENABLED:
+        _calculate_analysis_statistics(analysis_results)
+    return analysis_results
+
+
+async def _scan_and_process(
+    root_path_obj: Path,
+    analysis_results,
+    progress_callback,
+    immediate_store_collection,
+    redis_client,
+    source_id: str | None,
+):
+    """Gather, process and summarise files for scan_codebase (#22133)."""
+    _begin_bug_prediction_scan(root_path_obj)
+    total_files, all_files = await _gather_scannable_files(root_path_obj, progress_callback, _run_in_indexing_thread)
+
+    files_processed, files_skipped = await _iterate_and_process_files(
+        all_files,
+        root_path_obj,
+        analysis_results,
+        immediate_store_collection,
+        progress_callback,
+        total_files,
+        _file_needs_reindex_bound,
+        _run_in_indexing_thread,
+        _process_files_parallel_bound,
+        PARALLEL_FILE_PROCESSING,
+        redis_client,
+        source_id=source_id,
+    )
+
+    return _finish_scan(analysis_results, files_processed, files_skipped)
+
+
 async def scan_codebase(
     root_path: str | None = None,
     progress_callback: Callable | None = None,
@@ -271,41 +310,19 @@ async def scan_codebase(
     Issue #539: Added redis_client param for incremental indexing support.
     Issue #620: Refactored to use helper functions.
     """
-    if root_path is None:
-        root_path = str(PATH.PROJECT_ROOT)
-
-    analysis_results = _create_empty_analysis_results()
-
+    root_path = root_path if root_path is not None else str(PATH.PROJECT_ROOT)
     if redis_client is None and INCREMENTAL_INDEXING_ENABLED:
         redis_client = await get_redis_connection()
 
     try:
-        root_path_obj = Path(root_path)
-
-        total_files, all_files = await _gather_scannable_files(
-            root_path_obj, progress_callback, _run_in_indexing_thread
-        )
-
-        files_processed, files_skipped = await _iterate_and_process_files(
-            all_files,
-            root_path_obj,
-            analysis_results,
-            immediate_store_collection,
+        return await _scan_and_process(
+            Path(root_path),
+            _create_empty_analysis_results(),
             progress_callback,
-            total_files,
-            _file_needs_reindex_bound,
-            _run_in_indexing_thread,
-            _process_files_parallel_bound,
-            PARALLEL_FILE_PROCESSING,
+            immediate_store_collection,
             redis_client,
-            source_id=source_id,
+            source_id,
         )
-
-        _log_incremental_stats(files_processed, files_skipped, INCREMENTAL_INDEXING_ENABLED)
-
-        if not PARALLEL_MODE_ENABLED:
-            _calculate_analysis_statistics(analysis_results)
-        return analysis_results
 
     except Exception as e:
         logger.error("Error scanning codebase: %s", e)

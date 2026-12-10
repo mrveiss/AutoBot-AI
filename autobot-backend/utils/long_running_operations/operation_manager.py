@@ -10,6 +10,7 @@ Main manager for long-running operations with background processing.
 """
 
 import asyncio
+import inspect
 import logging
 import uuid
 from dataclasses import dataclass
@@ -363,7 +364,7 @@ class LongRunningOperationManager:
 
     async def _execute_with_context(self, operation_function: Callable, context: OperationExecutionContext) -> Any:
         """Execute operation function with context."""
-        if asyncio.iscoroutinefunction(operation_function):
+        if inspect.iscoroutinefunction(operation_function):
             return await operation_function(context)
         else:
             return await asyncio.to_thread(operation_function, context)

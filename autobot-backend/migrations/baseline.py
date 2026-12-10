@@ -131,6 +131,10 @@ INDEX_MARKERS: dict[str, tuple[tuple[str, str], ...]] = {
     "20261124_124": (("approvals", "uq_approvals_pending_chat_company"),),
     "20261124_125": (("approvals", "uq_approvals_pending_workflow_grant_remap"),),
     "20261205_129": (("approvals", "uq_approvals_pending_kb_sync_removal"),),
+    "20261208_130": (
+        ("secrets", "ix_secrets_owner_scope"),
+        ("llc_work_products", "ix_llc_work_products_work_item_created"),
+    ),
 }
 
 # Structural markers for constraint-only revisions: they create no table and no column, so the AST probe sees
