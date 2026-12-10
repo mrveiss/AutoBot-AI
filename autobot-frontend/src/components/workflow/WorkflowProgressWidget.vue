@@ -143,13 +143,10 @@ const loadWorkflowData = async () => {
 
   try {
     const path = { workflow_id: props.workflowId }
-    // The refs below are untyped, so the detail body is read as an open dictionary.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    type Detail = { workflow: Record<string, any> }
-    const [detail, progress] = (await Promise.all([
+    const [detail, progress] = await Promise.all([
       apiClient.call('get', '/api/workflow-automation/workflow_status/{workflow_id}', { path }),
       apiClient.call('get', '/api/workflow-automation/workflow_progress/{workflow_id}', { path })
-    ])) as [Detail, Record<string, unknown>]
+    ])
     // Detail carries the steps and lifecycle stamps; progress carries the
     // bounded 1-based step, the derived status and the current step's info.
     activeWorkflow.value = { ...detail.workflow, ...progress }
