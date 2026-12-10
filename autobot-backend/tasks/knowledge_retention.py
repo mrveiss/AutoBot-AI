@@ -71,7 +71,10 @@ def _collect_expired_facts(redis_client, cutoff: datetime) -> Tuple[List[Tuple[s
 
 
 async def _delete_expired_fact(kb, fact_id: str, age_days: int, retention_days: int) -> str:
-    """``deleted``, ``skipped`` (already gone: idempotent) or ``error`` (kept, e.g. its vector delete failed, #21261)."""
+    """``deleted``, ``skipped`` (already gone: idempotent) or ``error``.
+
+    ``error`` keeps the fact, e.g. when its vector delete failed (#21261).
+    """
     result = await kb.delete_fact(fact_id, _skip_bm25_refresh=True)
     if result.get("status") == "success":
         emit_deletion_audit(

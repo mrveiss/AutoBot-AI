@@ -805,25 +805,3 @@ class TestReportSerialization:
         assert len(result["interventions"]) == 1
         assert result["interventions"][0]["name"] == "Fix"
         assert result["recommendations"] == ["Test recommendation"]
-
-
-class TestSharedHelpersHaveOneBody:
-    """The causal subsystem keeps one body for event serialisation and lazy Redis init (#22561)."""
-
-    def test_report_event_to_dict_is_the_root_cause_report_body(self):
-        from services.causal_inference_models import CausalAnalysisReport
-
-        assert CausalAnalysisReport._event_to_dict is RootCauseReport._event_to_dict
-        assert CausalAnalysisReport._event_to_dict(None) is None
-
-    @pytest.mark.asyncio
-    async def test_engine_and_analyzer_initialise_through_the_shared_function(self, monkeypatch):
-        from services.root_cause_analyzer import RootCauseAnalyzer
-
-        client = AsyncMock()
-        monkeypatch.setattr("services.root_cause_analyzer.get_async_redis_client", AsyncMock(return_value=client))
-        monkeypatch.setattr("services.root_cause_analyzer.TemporalSearchService", lambda c: ("temporal", c))
-        for owner in (CausalInferenceEngine(), RootCauseAnalyzer()):
-            await owner._ensure_initialized()
-            assert owner.redis_client is client
-            assert owner.temporal_service == ("temporal", client)

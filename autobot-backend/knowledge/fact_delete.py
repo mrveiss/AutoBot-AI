@@ -80,7 +80,8 @@ class FactDeleteMixin:
         """Delete a fact: vector first, then row and mappings (#620, #21261).
 
         ``_skip_bm25_refresh``: bulk callers set it and call ``_schedule_bm25_refresh()`` once after (#2079).
-        Returns ``{"status": "success", ...}`` or ``{"status": "error", "message": ...}``; a vector failure keeps the fact.
+        Returns ``{"status": "success", ...}`` or ``{"status": "error", "message": ...}``;
+        a vector failure keeps the fact.
         """
         self.ensure_initialized()
         try:

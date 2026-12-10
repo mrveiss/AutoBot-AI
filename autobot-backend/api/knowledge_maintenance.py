@@ -1506,7 +1506,6 @@ async def delete_fact(
     # Call delete_fact method
     result = await kb.delete_fact(fact_id=fact_id)
 
-    # Check if deletion was successful
     if result.get("status") == "success":  # delete_fact reports ``status``, never ``success`` (#21261)
         return {
             "status": "success",
