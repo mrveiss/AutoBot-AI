@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from knowledge.write_scope import internal_write_scope
 
 from .types import AgentProfile, DocumentationType, WorkflowDocumentation
 
@@ -113,11 +114,12 @@ class WorkflowDocumenter:
 
         # Store in knowledge base
         if self.knowledge_base and hasattr(self.knowledge_base, "add_document"):
-            await self.knowledge_base.add_document(
-                content=f"Agent Registration: {agent_profile.agent_id}",
-                metadata=doc_content,
-                doc_type="agent_profile",
-            )
+            with internal_write_scope():
+                await self.knowledge_base.add_document(
+                    content=f"Agent Registration: {agent_profile.agent_id}",
+                    metadata=doc_content,
+                    doc_type="agent_profile",
+                )
 
     def _update_workflow_doc_content(
         self,
@@ -269,17 +271,18 @@ class WorkflowDocumenter:
         """
         if knowledge_items and self.knowledge_base:
             if hasattr(self.knowledge_base, "add_document"):
-                await asyncio.gather(
-                    *[
-                        self.knowledge_base.add_document(
-                            content=f"Workflow Knowledge: {item['type']}",
-                            metadata=item,
-                            doc_type="workflow_knowledge",
-                        )
-                        for item in knowledge_items
-                    ],
-                    return_exceptions=True,
-                )
+                with internal_write_scope():
+                    await asyncio.gather(
+                        *[
+                            self.knowledge_base.add_document(
+                                content=f"Workflow Knowledge: {item['type']}",
+                                metadata=item,
+                                doc_type="workflow_knowledge",
+                            )
+                            for item in knowledge_items
+                        ],
+                        return_exceptions=True,
+                    )
 
     async def extract_workflow_knowledge(
         self,

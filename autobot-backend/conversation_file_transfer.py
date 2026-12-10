@@ -88,6 +88,7 @@ async def _to_knowledge_base(
         "owner_id": owner_id,
         "visibility": ScopeLevel.PRIVATE.value,
     }
+    # Runs inside the transferring principal's caller_write_scope (conversation_file_route_api.transfer_files).
     result = await kb.add_document(text, metadata, info["file_id"])
     if result.get("status") != "success":
         raise RuntimeError(result.get("message") or f"Knowledge base ingest {result.get('status')}")
