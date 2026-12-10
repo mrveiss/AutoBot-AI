@@ -6,6 +6,31 @@
 // the backend's `detail` parsed the message or reached for axios. The message text is kept
 // for logs and display; read `status` / `detail` instead of parsing it.
 
+/**
+ * The text of a response `detail` a user may read: a string as is, or the `error.message` of the standard
+ * error envelope (`{ error: { message, code, category, trace_id } }`, what `@with_error_handling` raises).
+ * A FastAPI validation list yields its `msg` values. Any other object is null, never its JSON, so callers
+ * fall back to their own i18n text (#22965).
+ */
+export function detailText(raw: unknown): string | null {
+  if (typeof raw === 'string') return raw
+  if (Array.isArray(raw)) return validationText(raw)
+  const message = ((raw as { error?: { message?: unknown } } | null)?.error)?.message
+  return typeof message === 'string' && message ? message : null
+}
+
+/** FastAPI 422 `detail` list: each `msg`, prefixed by the last `loc` element, joined with '; '; null with no `msg`. */
+function validationText(items: unknown[]): string | null {
+  const parts: string[] = []
+  for (const item of items) {
+    const { msg, loc } = (item ?? {}) as { msg?: unknown; loc?: unknown }
+    if (typeof msg !== 'string' || !msg) continue
+    const field = Array.isArray(loc) ? loc[loc.length - 1] : undefined
+    parts.push(typeof field === 'string' || typeof field === 'number' ? `${field}: ${msg}` : msg)
+  }
+  return parts.length ? parts.join('; ') : null
+}
+
 export class HttpError extends Error {
   /** The response status, e.g. 404. */
   readonly status: number
@@ -24,18 +49,17 @@ export class HttpError extends Error {
    * detail the message is that text exactly (what the user reads) and `details` is `{ detail }`;
    * without one it is the usual `HTTP <status>[: statusText]`. `status` is kept either way.
    */
-  static withDetail(status: number, statusText?: string, detail?: string | null): HttpError {
+  static withDetail(status: number, statusText?: string, detail?: unknown): HttpError {
     if (detail == null) return new HttpError(status, statusText)
     const error = new HttpError(status, statusText, { detail })
-    error.message = String(detail)
+    const text = detailText(detail)
+    if (text != null) error.message = text
     return error
   }
 
   /** The backend's own `detail` text when it sent one (FastAPI's error shape), else null. */
   get detail(): string | null {
-    const raw = this.details?.detail
-    if (raw == null) return null
-    return typeof raw === 'string' ? raw : JSON.stringify(raw)
+    return detailText(this.details?.detail)
   }
 }
 
@@ -65,15 +89,21 @@ export interface ErrorInfo {
   details: Record<string, unknown> | null
 }
 
-/** Read a failed Response: the message is the body's `error`, `message` or `detail`. */
+/**
+ * Read a failed Response: the message is the readable text of the body's `error`, `message` or `detail`
+ * (a string, or the standard error envelope, top-level or under `detail`). A body with none of those
+ * reads as the status text, never as the body's JSON (#22965).
+ */
 export async function extractErrorInfo(response: Response): Promise<ErrorInfo> {
+  const fallback = response.statusText || 'Unknown error'
   try {
     const errorData = await response.json()
-    const raw = errorData.error || errorData.message || errorData.detail
-    const message = raw == null ? JSON.stringify(errorData) || 'Unknown error' : typeof raw === 'string' ? raw : JSON.stringify(raw)
-    return { status: response.status, message, details: errorData }
+    const candidates = [errorData.error, errorData.message, errorData.detail]
+    // A top-level envelope puts `{ message }` straight under `error`; re-wrapping it lets detailText read it.
+    const readable = candidates.map((c) => detailText(c) ?? detailText({ error: c })).find((text) => text)
+    return { status: response.status, message: readable || fallback, details: errorData }
   } catch {
-    return { status: response.status, message: response.statusText || 'Unknown error', details: null }
+    return { status: response.status, message: fallback, details: null }
   }
 }
 
