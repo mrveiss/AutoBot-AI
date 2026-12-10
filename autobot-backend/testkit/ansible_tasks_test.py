@@ -1,0 +1,84 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""The canonical Ansible task walker follows includes safely and stays inside the role (#20505)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+yaml = pytest.importorskip("yaml")
+
+from testkit.ansible_tasks import (  # noqa: E402
+    included_file,
+    leaf_tasks,
+    role_tasks,
+    templated_includes,
+    walk_tasks,
+)
+
+
+def _write(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _names(tasks: list[dict]) -> list:
+    return [t.get("name") for t in tasks]
+
+
+def test_included_file_reads_string_and_mapping_forms() -> None:
+    assert included_file({"include_tasks": "a.yml"}) == "a.yml"
+    assert included_file({"ansible.builtin.import_tasks": {"file": "b.yml"}}) == "b.yml"
+    assert included_file({"name": "plain", "command": "id"}) is None
+
+
+def test_walk_tasks_descends_blocks_and_play_sections() -> None:
+    plays = yaml.safe_load(
+        "- pre_tasks:\n    - name: p\n  tasks:\n    - block:\n        - name: b\n      rescue:\n        - name: r\n"
+        "      always:\n        - name: a\n"
+    )
+    assert {"p", "b", "r", "a"} <= set(_names(list(walk_tasks(plays))))
+
+
+def test_leaf_tasks_inherit_become_from_blocks() -> None:
+    tasks = yaml.safe_load("- become: true\n  block:\n    - name: inner\n- name: bare\n")
+    assert list(leaf_tasks(tasks)) == [("inner", True), ("bare", False)]
+
+
+def test_role_tasks_follows_nested_includes_and_both_forms(tmp_path: Path) -> None:
+    role = tmp_path / "role" / "tasks"
+    _write(role / "inner.yml", '- name: "inner"\n')
+    _write(role / "mapped.yml", '- name: "mapped"\n')
+    _write(
+        role / "main.yml",
+        "- block:\n    - ansible.builtin.include_tasks: inner.yml\n"
+        "- ansible.builtin.include_tasks:\n    file: mapped.yml\n",
+    )
+    assert {"inner", "mapped"} <= set(_names(role_tasks(role / "main.yml", role)))
+
+
+def test_role_tasks_skips_includes_outside_the_role(tmp_path: Path) -> None:
+    role = tmp_path / "role" / "tasks"
+    _write(tmp_path / "shared" / "outside.yml", '- name: "outside"\n')
+    _write(role / "main.yml", "- ansible.builtin.include_tasks: ../../shared/outside.yml\n")
+    assert "outside" not in _names(role_tasks(role / "main.yml", role))
+
+
+def test_role_tasks_terminates_on_an_include_cycle(tmp_path: Path) -> None:
+    role = tmp_path / "role" / "tasks"
+    _write(role / "a.yml", '- name: "a"\n- include_tasks: b.yml\n')
+    _write(role / "b.yml", '- name: "b"\n- include_tasks: a.yml\n')
+    names = _names(role_tasks(role / "a.yml", role))
+    assert names.count("a") == 1 and names.count("b") == 1
+
+
+def test_templated_includes_are_reported_not_followed(tmp_path: Path) -> None:
+    role = tmp_path / "role" / "tasks"
+    _write(role / "main.yml", '- include_tasks: "{{ item }}.yml"\n')
+    tasks = role_tasks(role / "main.yml", role)
+    assert templated_includes(tasks) == ["{{ item }}.yml"]
