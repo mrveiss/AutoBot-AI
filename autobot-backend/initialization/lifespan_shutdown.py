@@ -332,22 +332,8 @@ async def _stop_backfill(app: FastAPI, report: "_ShutdownReport") -> None:
         report.failed("Code-graph backfill stop", _bf_err)
 
 
-async def stop_background_loops(app: FastAPI, report: "_ShutdownReport") -> None:
-    """Stop the process adapter, the autonomous loop and metrics collection."""
-    # Issue #1748: Stop process adapter dispatcher
-    if hasattr(app.state, "process_adapter_service") and app.state.process_adapter_service:
-        if await report.run("Process adapter stop", app.state.process_adapter_service.stop()):
-            logger.info("✅ Process adapter stopped")
-
-    # Issue #11638: Stop autonomous improvement loop background task
-    try:
-        from workflow_scheduler import stop_autonomous_loop
-
-        await stop_autonomous_loop()
-    except Exception as _al_err:
-        report.failed("Autonomous loop shutdown", _al_err)
-
-    # Issue #11638: Stop metrics collection loop and cancel its task
+async def _stop_metrics(app: FastAPI, report: "_ShutdownReport") -> None:
+    """Issue #11638: stop the metrics collection loop and cancel its task. Helper for stop_background_loops."""
     try:
         from api.analytics import analytics_controller
 
@@ -363,6 +349,23 @@ async def stop_background_loops(app: FastAPI, report: "_ShutdownReport") -> None
     except Exception as _mt_err:
         report.failed("Metrics task cancel", _mt_err)
 
+
+async def stop_background_loops(app: FastAPI, report: "_ShutdownReport") -> None:
+    """Stop the process adapter, the autonomous loop and metrics collection."""
+    # Issue #1748: Stop process adapter dispatcher
+    if hasattr(app.state, "process_adapter_service") and app.state.process_adapter_service:
+        if await report.run("Process adapter stop", app.state.process_adapter_service.stop()):
+            logger.info("✅ Process adapter stopped")
+
+    # Issue #11638: Stop autonomous improvement loop background task
+    try:
+        from workflow_scheduler import stop_autonomous_loop
+
+        await stop_autonomous_loop()
+    except Exception as _al_err:
+        report.failed("Autonomous loop shutdown", _al_err)
+
+    await _stop_metrics(app, report)
     await _stop_backfill(app, report)
 
     # #16965: cancel the presence-registry sync loop.

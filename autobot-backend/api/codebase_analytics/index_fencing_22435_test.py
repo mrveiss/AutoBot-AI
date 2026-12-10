@@ -116,6 +116,17 @@ async def test_source_document_deletion_stops_when_the_claim_is_lost(fenced, mon
     collection.delete.assert_not_awaited()
 
 
+async def test_a_lost_claim_during_collection_recreate_is_raised_not_a_failed_init(fenced, monkeypatch):
+    """A lost claim inside _recreate_chromadb_collection ends the run superseded, never as None to retry."""
+    collection = MagicMock(get=AsyncMock(return_value={"ids": ["a"]}), delete=AsyncMock())
+    client = MagicMock(get_or_create_collection=AsyncMock(return_value=collection))
+    monkeypatch.setattr("knowledge.backends.get_async_default_client", AsyncMock(return_value=client))
+    _holder(monkeypatch, "newer")
+    with pytest.raises(RunSuperseded):
+        await _in(fenced, chromadb_storage._recreate_chromadb_collection, "mine", source_id="src-1")
+    collection.delete.assert_not_awaited()
+
+
 async def test_hardcodes_are_not_stored_after_losing_the_claim(fenced, monkeypatch):
     _holder(monkeypatch, "newer")
     connect = AsyncMock()

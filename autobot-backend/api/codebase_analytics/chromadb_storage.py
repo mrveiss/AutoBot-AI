@@ -387,14 +387,10 @@ async def _recreate_chromadb_collection(task_id: str, source_id: str | None = No
             return collection
 
         return await _drop_and_create_collection(async_client, collection_name, collection_meta, task_id)
-
+    except RunSuperseded:
+        raise  # a lost claim ends the run superseded, never as a failed init to retry (#22435)
     except Exception as e:
-        logger.error(
-            "[Task %s] Failed to recreate collection: %s",
-            task_id,
-            e,
-            exc_info=True,
-        )
+        logger.error("[Task %s] Failed to recreate collection: %s", task_id, e, exc_info=True)
         return None
 
 
