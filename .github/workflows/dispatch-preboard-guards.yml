@@ -76,7 +76,7 @@
 #   - source-reading guard tests that live inside the product trees (for example under
 #     autobot-backend/): they are not run here
 # The skip rule: a skipped test is accepted only when it is on the allowlist in
-# preboard_guard_lane_skips.py (24 entries), by file AND reason prefix, in one of two classes, so that a skip the
+# preboard_guard_lane_skips.py, by file AND reason prefix, in one of two classes, so that a skip the
 # train's suite shares never turns the lane red but is always listed. covered-by-suite-only: the lane
 # skips it and the suite RUNS it (the suite provides the tool or session). equivalent-to-suite: the
 # suite skips it the same way on the same runner image, so the train is no stricter than the lane; of

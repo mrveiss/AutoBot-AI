@@ -21188,6 +21188,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflow-automation/workflow_progress/{workflow_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_workflow_progress_api_workflow_automation_workflow_progress__workflow_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflow-automation/step_approvals/{workflow_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_step_approvals_api_workflow_automation_step_approvals__workflow_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflow-automation/active_workflows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_active_workflows_api_workflow_automation_active_workflows_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflow-automation/completed_workflows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_completed_workflows_api_workflow_automation_completed_workflows_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflow-automation/create_workflow": {
         parameters: {
             query?: never;
@@ -21244,38 +21308,6 @@ export interface paths {
             cookie?: never;
         };
         get: operations["get_workflow_status_api_workflow_automation_workflow_status__workflow_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/workflow-automation/active_workflows": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["get_active_workflows_api_workflow_automation_active_workflows_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/workflow-automation/completed_workflows": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["get_completed_workflows_api_workflow_automation_completed_workflows_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -42335,7 +42367,10 @@ export interface components {
         };
         /** Body_agent_upload_attachment_api_llc_agent_attachments_post */
         Body_agent_upload_attachment_api_llc_agent_attachments_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         } & {
             [key: string]: unknown;
@@ -42399,21 +42434,30 @@ export interface components {
         };
         /** Body_install_plugin_zip_api_plugins_install_upload_post */
         Body_install_plugin_zip_api_plugins_install_upload_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         } & {
             [key: string]: unknown;
         };
         /** Body_install_theme_api_themes_post */
         Body_install_theme_api_themes_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         } & {
             [key: string]: unknown;
         };
         /** Body_process_audio_api_multimodal_process_audio_post */
         Body_process_audio_api_multimodal_process_audio_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /**
              * Intent
@@ -42425,7 +42469,10 @@ export interface components {
         };
         /** Body_process_image_api_multimodal_process_image_post */
         Body_process_image_api_multimodal_process_image_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /**
              * Intent
@@ -42499,14 +42546,20 @@ export interface components {
         };
         /** Body_upload_attachment_api_llc_work_items__work_item_id__attachments_post */
         Body_upload_attachment_api_llc_work_items__work_item_id__attachments_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         } & {
             [key: string]: unknown;
         };
         /** Body_upload_conversation_file_api_conversation_files_conversation__session_id__upload_post */
         Body_upload_conversation_file_api_conversation_files_conversation__session_id__upload_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /** Description */
             description?: string | null;
@@ -42515,7 +42568,10 @@ export interface components {
         };
         /** Body_upload_file_api_files_upload_post */
         Body_upload_file_api_files_upload_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /**
              * Path
@@ -42532,7 +42588,10 @@ export interface components {
         };
         /** Body_upload_file_to_chat_api_chat_knowledge_files_upload__chat_id__post */
         Body_upload_file_to_chat_api_chat_knowledge_files_upload__chat_id__post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /**
              * Association Type
@@ -42544,7 +42603,10 @@ export interface components {
         };
         /** Body_upload_recording_api_transcriber_projects__project_id__recordings_post */
         Body_upload_recording_api_transcriber_projects__project_id__recordings_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         } & {
             [key: string]: unknown;
@@ -42553,7 +42615,10 @@ export interface components {
         Body_voice_clone_api_api_voice_clone_voice_post: {
             /** Text */
             text: string;
-            /** Reference Audio */
+            /**
+             * Reference Audio
+             * Format: binary
+             */
             reference_audio: string;
         } & {
             [key: string]: unknown;
@@ -42562,7 +42627,10 @@ export interface components {
         Body_voice_create_api_api_voice_voices_create_post: {
             /** Name */
             name: string;
-            /** Audio */
+            /**
+             * Audio
+             * Format: binary
+             */
             audio: string;
         } & {
             [key: string]: unknown;
@@ -42618,7 +42686,10 @@ export interface components {
         };
         /** Body_voice_transcribe_api_api_voice_transcribe_post */
         Body_voice_transcribe_api_api_voice_transcribe_post: {
-            /** Audio */
+            /**
+             * Audio
+             * Format: binary
+             */
             audio: string;
             /**
              * Language
@@ -53193,7 +53264,7 @@ export interface components {
             /** Analysis Type */
             analysis_type: string;
             /** Target Path */
-            target_path: string;
+            target_path?: string | null;
             /** Include Performance */
             include_performance: boolean;
             /** Include Optimization */
@@ -116589,7 +116660,7 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: {
+        requestBody: {
             content: {
                 "application/json": components["schemas"]["MetricsQuery"];
             };
@@ -116710,7 +116781,7 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: {
+        requestBody: {
             content: {
                 "application/json": components["schemas"]["ThresholdUpdate"];
             };
@@ -121139,6 +121210,214 @@ export interface operations {
             };
         };
     };
+    get_workflow_progress_api_workflow_automation_workflow_progress__workflow_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workflow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowStatusResponse"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+        };
+    };
+    get_step_approvals_api_workflow_automation_step_approvals__workflow_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workflow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowPendingApprovalsResponse"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+        };
+    };
+    get_active_workflows_api_workflow_automation_active_workflows_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutomationWorkflowListResponse"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+        };
+    };
+    get_completed_workflows_api_workflow_automation_completed_workflows_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutomationWorkflowListResponse"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+        };
+    };
     create_workflow_api_workflow_automation_create_workflow_post: {
         parameters: {
             query?: never;
@@ -121379,92 +121658,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkflowErrorResponse"];
-                };
-            };
-        };
-    };
-    get_active_workflows_api_workflow_automation_active_workflows_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AutomationWorkflowListResponse"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkflowErrorResponse"];
-                };
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkflowErrorResponse"];
-                };
-            };
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkflowErrorResponse"];
-                };
-            };
-        };
-    };
-    get_completed_workflows_api_workflow_automation_completed_workflows_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AutomationWorkflowListResponse"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkflowErrorResponse"];
-                };
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkflowErrorResponse"];
                 };
             };
             500: {
