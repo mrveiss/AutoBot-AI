@@ -40,15 +40,12 @@ def _padding(count: int) -> dict[str, str]:
 def _exempt_files() -> dict[str, str]:
     """The three deliberate sites, reproduced with the anchors and counts the guard expects."""
     return {
-        "autobot-backend/security/enterprise/compliance_manager.py": (
-            f'_LEGACY_AUDIT_ROOT = "{FULL}/logs/audit"\n'
-        ),
+        "autobot-backend/security/enterprise/compliance_manager.py": (f'_LEGACY_AUDIT_ROOT = "{FULL}/logs/audit"\n'),
         "repo_tests/compliance_audit_path_test.py": (
             f'_PLACEHOLDER = "{FULL}/logs/audit"\nHAND = "{guard.PLACEHOLDER}:-"\n'
         ),
         "scripts/check_ansible_file_references_test.py": (
-            "def test_paths_that_cannot_be_resolved_statically_are_skipped():\n"
-            f'    assert "{FULL}/"\n'
+            "def test_paths_that_cannot_be_resolved_statically_are_skipped():\n" f'    assert "{FULL}/"\n'
         ),
     }
 

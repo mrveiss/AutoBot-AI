@@ -2,18 +2,33 @@
 # SPDX-License-Identifier: Apache-2.0
 # Validates that a PR whose branch encodes an issue number (issue-NNNN /
 # issue-MVA-NNNN / MVA-NNNN / hotfix-NNNN) links back to that issue in its
-# body. The body must (a) carry a Resolves/Closes/Fixes keyword and (b) name
+# body. The body must (a) carry a Refs/Closes/Fixes/Resolves keyword and (b) name
 # the branch's issue as a #N / MVA-N token — so batch PRs that close several
-# issues with one keyword ("Closes #A, #B, #C") still pass. Manual, promotion
-# (main) and dependabot branches carry no issue token and are skipped,
+# issues with one keyword ("Closes #A, #B, #C") still pass. `Refs #N` is the
+# default (OWNER_RULES row 35: Refs, never Closes); closing keywords still pass, never advised.
+# Manual, promotion (main) and dependabot branches carry no issue token and are skipped,
 # so this never blocks the promotion or dependency-update flows. Not required.
 # Issue: #9464  ·  Umbrella: #9927
 name: Validate PR Issue Link
 
 on:
-  pull_request:
-    types: [opened, edited, synchronize, reopened, ready_for_review]
+  # The PR coordinator dispatches this for a `land-next` pull request and again when its metadata changes (#20825).
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request this run is for
+        required: true
+        type: string
+      head_sha:
+        description: Head commit the coordinator read; the run cancels itself when the branch tip differs
+        required: true
+        type: string
+      base_sha:
+        description: Merge base of the head with the pull request's base branch
+        required: true
+        type: string
 
+run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || github.workflow }}"
 # #14434: without this, every push left its predecessors queued. 42 of a 271-run
 # sample were for commits no longer at their branch tip - work nothing would ever
 # read, each still fetching its actions. During GitHub's 2026-08-17 archive-download
@@ -26,21 +41,28 @@ on:
 # workflows this was applied to also trigger on push to main, so the guard
 # is load-bearing there and harmless where it is not.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.ref }}
+  cancel-in-progress: ${{ inputs.pr_number != '' }}
 
 permissions:
+  contents: read
+  actions: write        # pr-context cancels a stale dispatch
   pull-requests: read
 
 jobs:
   validate:
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     name: Check PR links to its issue
     runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v7
 
+      - uses: ./.github/actions/pr-context
+        id: pr
+        with:
+          pr-number: ${{ inputs.pr_number }}
+          head-sha: ${{ inputs.head_sha }}
+          base-sha: ${{ inputs.base_sha }}
       # #20903: the repo scripts import autobot_shared, which refuses an interpreter
       # below the .python-version floor; the runner default python3 is not guaranteed to meet it.
       - name: Set up Python from .python-version
@@ -51,13 +73,20 @@ jobs:
       - name: Validate PR issue linkage
         id: validate
         env:
-          PR_BODY: ${{ github.event.pull_request.body }}
-          PR_BRANCH: ${{ github.event.pull_request.head.ref }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_IS_FORK: ${{ github.event.pull_request.head.repo.fork }}
+          PR_BODY_FILE: ${{ steps.pr.outputs.body-file }}
+          PR_BRANCH: ${{ steps.pr.outputs.head-ref }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          PR_TITLE: ${{ steps.pr.outputs.title }}
+          PR_IS_FORK: ${{ steps.pr.outputs.same-repo != 'true' }}
+          PR_ADMITTED: ${{ steps.pr.outputs.admitted }}
         run: |
           set -euo pipefail
+
+          # Fails closed unless admitted to a CI slot; folded into this step so the job runs one check (#15887).
+          if [ "${PR_ADMITTED}" != 'true' ]; then
+            echo "::error title=not admitted::not admitted (land-next slot or main->release promotion)"
+            exit 1
+          fi
 
           echo "::group::PR information"
           echo "Branch: $PR_BRANCH"
@@ -82,7 +111,7 @@ jobs:
           fi
           echo "Expected issue from branch: $EXPECTED_ISSUE"
 
-          BODY="${PR_BODY:-}"
+          BODY="$(cat "${PR_BODY_FILE}")"
 
           # (a) The body must link the issue with a recognised keyword, so a PR
           # that merely mentions an issue in prose is not treated as linking it.
@@ -109,8 +138,7 @@ jobs:
           # while both diverged from GitHub is exactly how this went unnoticed.
           if ! grep -iqE "(^|[^[:alnum:]_-])(closes|closed|close|fixes|fixed|fix|resolves|resolved|resolve|refs|references|part of):?[[:space:]]+(#?[0-9]+|MVA-[0-9]+)" <<<"$BODY"; then
             echo "::error::PR body has no issue linkage."
-            echo "::error::Add 'Closes #${EXPECTED_ISSUE}' if this PR fully delivers it,"
-            echo "::error::or 'Refs #${EXPECTED_ISSUE}' if it does not."
+            echo "::error::Add 'Refs #${EXPECTED_ISSUE}' to the PR body (OWNER_RULES row 35: Refs, never Closes)."
             echo "status=failure" >> "$GITHUB_OUTPUT"
             exit 1
           fi
@@ -136,13 +164,15 @@ jobs:
           # which then leaves a false cross-link on an unrelated issue's timeline.
           # Observed on #14146: branch `fix/issue-13162-...`, actual issue #14235.
           #
-          # So for a fork, an explicit CLOSING keyword naming a concrete issue is
-          # accepted as the author's statement of what this PR is for. `Refs`
-          # alone deliberately does not qualify -- otherwise any `Refs #1` would
-          # satisfy the gate for any branch, and requirement (a) already accepts
-          # `Refs`. Same-repo branches keep the strict check: renaming one costs
-          # nothing, and a mismatch there is a real signal rather than an
-          # unfixable accident.
+          # So for a fork, an explicit `Refs` or closing keyword naming a concrete
+          # issue is accepted as the author's statement of what this PR is for.
+          # `Refs` qualifies because OWNER_RULES row 35 makes it the way a PR
+          # links an issue that has ACs; requiring a closing keyword here would
+          # push fork authors back to `Closes`. The keyword must still be
+          # followed by a concrete issue number (`Refs the parser` and `Refs #0`
+          # do not qualify, nor does `part of`). Same-repo branches keep the
+          # strict check: renaming one costs nothing, and a mismatch there is a
+          # real signal rather than an unfixable accident.
           # Fenced code is illustrative, not a claim. A body pasting the PR
           # template inside ``` would otherwise satisfy this with an example.
           PROSE=$(printf '%s' "$BODY" | awk '/^[[:space:]]*```/{f=!f; next} !f')
@@ -156,11 +186,11 @@ jobs:
           # All nine, not the three this line knew while the gate above knew nine:
           # a fork PR whose body said `Fixed #N` took the mismatch path instead of
           # this override and was rejected for closing the issue it named.
-          keyword_re="(^|[^[:alnum:]_-])(closes|closed|close|fixes|fixed|fix|resolves|resolved|resolve):?[[:space:]]+(#[1-9][0-9]*|MVA-[1-9][0-9]*)([^0-9]|$)"
+          keyword_re="(^|[^[:alnum:]_-])(refs|closes|closed|close|fixes|fixed|fix|resolves|resolved|resolve):?[[:space:]]+(#[1-9][0-9]*|MVA-[1-9][0-9]*)([^0-9]|$)"
 
           if [ "${PR_IS_FORK:-false}" = "true" ] \
              && grep -iqE "$keyword_re" <<<"$PROSE"; then
-            echo "::notice::Fork PR: branch implies ${EXPECTED_ISSUE}, but the body explicitly closes a different issue."
+            echo "::notice::Fork PR: branch implies ${EXPECTED_ISSUE}, but the body explicitly links a different issue."
             echo "::notice::Accepting the body over the branch name (#14241)."
             echo "::notice::This gate checks that a claim was MADE, not that it is the right one — that is review's job."
             echo "status=success" >> "$GITHUB_OUTPUT"
@@ -168,7 +198,7 @@ jobs:
           fi
 
           echo "::error::PR links some issue(s) but not ${EXPECTED_ISSUE} (implied by branch ${PR_BRANCH})."
-          echo "::error::Add 'Closes #${EXPECTED_ISSUE}' or 'Refs #${EXPECTED_ISSUE}' to the PR body."
+          echo "::error::Add 'Refs #${EXPECTED_ISSUE}' to the PR body (OWNER_RULES row 35)."
           echo "status=failure" >> "$GITHUB_OUTPUT"
           exit 1
 
@@ -195,13 +225,18 @@ jobs:
   # outright, and 0-with-a-`::warning::` (rather than 1) for any other
   # single-issue or closes-nothing PR that has not stated a rationale.
   batching:
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     name: Check same-scope batching
     runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v7
 
+      - uses: ./.github/actions/pr-context
+        id: pr
+        with:
+          pr-number: ${{ inputs.pr_number }}
+          head-sha: ${{ inputs.head_sha }}
+          base-sha: ${{ inputs.base_sha }}
       # #20903: the repo scripts import autobot_shared, which refuses an interpreter
       # below the .python-version floor; the runner default python3 is not guaranteed to meet it.
       - name: Set up Python from .python-version
@@ -211,8 +246,15 @@ jobs:
 
       - name: Validate same-scope batching
         env:
-          PR_BODY: ${{ github.event.pull_request.body }}
-          PR_BRANCH: ${{ github.event.pull_request.head.ref }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_ACTOR: ${{ github.event.pull_request.user.login }}
-        run: python3 scripts/check_pr_issue_batching.py
+          PR_BODY_FILE: ${{ steps.pr.outputs.body-file }}
+          PR_BRANCH: ${{ steps.pr.outputs.head-ref }}
+          PR_TITLE: ${{ steps.pr.outputs.title }}
+          PR_ACTOR: ${{ steps.pr.outputs.author }}
+          PR_ADMITTED: ${{ steps.pr.outputs.admitted }}
+        run: |
+          # Fails closed unless admitted to a CI slot; folded into this step so the job runs one check (#15887).
+          if [ "${PR_ADMITTED}" != 'true' ]; then
+            echo "::error title=not admitted::not admitted (land-next slot or main->release promotion)"
+            exit 1
+          fi
+          PR_BODY="$(cat "${PR_BODY_FILE}")" python3 scripts/check_pr_issue_batching.py

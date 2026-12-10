@@ -37,12 +37,12 @@ from __future__ import annotations
 import ast
 
 from repo_tests.uncollected_class_model import (
+    _REPO_ROOT,
     _init_state,
     _offenders_by_tree,
     _parsed,
     _population_by_tree,
     _pytest_option,
-    _REPO_ROOT,
     _scan,
     _test_modules,
 )
@@ -122,13 +122,8 @@ def test_the_population_is_present_and_large_enough_to_mean_anything() -> None:
 def test_no_tree_outside_the_known_set_holds_an_uncollected_test_method() -> None:
     """The hard zero, derived — no list to go stale."""
     offenders = _offenders_by_tree()
-    surprises = {
-        tree: sites for tree, sites in offenders.items() if tree not in _KNOWN_OFFENDERS
-    }
-    detail = "\n".join(
-        f"  {tree}:\n    " + "\n    ".join(sorted(sites))
-        for tree, sites in sorted(surprises.items())
-    )
+    surprises = {tree: sites for tree, sites in offenders.items() if tree not in _KNOWN_OFFENDERS}
+    detail = "\n".join(f"  {tree}:\n    " + "\n    ".join(sorted(sites)) for tree, sites in sorted(surprises.items()))
     assert not surprises, (
         "these test_* methods sit in a class pytest will not collect, in a tree "
         f"that was clean:\n{detail}\n"
@@ -263,5 +258,3 @@ def test_an_init_inherited_from_another_module_is_actually_followed() -> None:
                 f"{module.relative_to(_REPO_ROOT)}::{name} — the base walk did not reach "
                 "ConnectorAcceptanceTest through its import and settle its __init__ state"
             )
-
-

@@ -43,9 +43,7 @@ def test_ssot_config_trivial_model():
     print("\n✓ Testing SSOT config trivial_model field...")
     config = get_config()
     assert hasattr(config.llm, "trivial_model"), "LLMConfig missing trivial_model field"
-    assert config.llm.trivial_model == "llama3.2:1b", (
-        f"Expected 'llama3.2:1b', got '{config.llm.trivial_model}'"
-    )
+    assert config.llm.trivial_model == "llama3.2:1b", f"Expected 'llama3.2:1b', got '{config.llm.trivial_model}'"
     print(f"  config.llm.trivial_model = {config.llm.trivial_model}")
 
 
@@ -57,19 +55,17 @@ def test_tier_config_defaults():
     assert tier_config.enabled, "Tiered routing should be enabled by default"
     print(f"  enabled = {tier_config.enabled}")
 
-    assert tier_config.models.trivial == "llama3.2:1b", (
-        f"Expected trivial model 'llama3.2:1b', got '{tier_config.models.trivial}'"
-    )
+    assert (
+        tier_config.models.trivial == "llama3.2:1b"
+    ), f"Expected trivial model 'llama3.2:1b', got '{tier_config.models.trivial}'"
     print(f"  models.trivial = {tier_config.models.trivial}")
 
-    assert tier_config.models.simple == "gemma2:2b", (
-        f"Expected simple model 'gemma2:2b', got '{tier_config.models.simple}'"
-    )
+    assert (
+        tier_config.models.simple == "gemma2:2b"
+    ), f"Expected simple model 'gemma2:2b', got '{tier_config.models.simple}'"
     print(f"  models.simple = {tier_config.models.simple}")
 
-    assert tier_config.trivial_threshold == 1.0, (
-        f"Expected trivial_threshold 1.0, got {tier_config.trivial_threshold}"
-    )
+    assert tier_config.trivial_threshold == 1.0, f"Expected trivial_threshold 1.0, got {tier_config.trivial_threshold}"
     print(f"  trivial_threshold = {tier_config.trivial_threshold}")
 
 
@@ -101,9 +97,9 @@ def main():
         print("✓ All tests passed!")
         print("=" * 60)
         print("\nConfiguration summary:")
-        print(f"  Trivial tier model: llama3.2:1b (1.2B params, 1.3GB)")
-        print(f"  Threshold: < 1.0 score routes to trivial tier")
-        print(f"  Status: Enabled by default")
+        print("  Trivial tier model: llama3.2:1b (1.2B params, 1.3GB)")
+        print("  Threshold: < 1.0 score routes to trivial tier")
+        print("  Status: Enabled by default")
         return 0
 
     except AssertionError as e:
@@ -112,6 +108,7 @@ def main():
     except Exception as e:
         print(f"\n✗ Unexpected error: {e}")
         import traceback
+
         traceback.print_exc()
         return 1
 
