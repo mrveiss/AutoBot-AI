@@ -25,6 +25,8 @@ from typing import Any, Dict, List
 from autobot_shared.async_compat import fire_and_forget_threadsafe
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
+
+# Audit drops use the audit recorder, not record_message_dropped: they are write failures, not websocket deliveries.
 from autobot_shared.monitoring.metrics.audit import record_audit_write_failure_safely
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_write import run_redis_write
@@ -147,6 +149,7 @@ async def _project(event: AuditEvent) -> None:
     redis = await get_async_redis_client(database="main")
     if redis is None:
         logger.warning("audit: Redis unavailable, projection skipped: %s/%s", event.category.value, event.action)
+        record_audit_write_failure_safely(event.action, "projection:redis_unavailable")
         return
     await write_event(redis, event)
 
@@ -260,6 +263,8 @@ async def apply_retention(cap_days: int | None = None, dry_run: bool = False) ->
     redis = await get_async_redis_client(database="main")
     if redis is None:
         logger.warning("audit: Redis unavailable, retention not applied")
+        # No event here, so the constant action "retention" keeps the label bounded.
+        record_audit_write_failure_safely("retention", "redis_unavailable")
         return PurgeResult(errors=1)
     return await purge_expired(redis, time.time(), cap_days=cap_days, dry_run=dry_run)
 
