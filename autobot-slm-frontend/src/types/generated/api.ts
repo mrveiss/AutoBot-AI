@@ -2766,6 +2766,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/internal/legacy-emails": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Legacy Emails
+         * @description Users whose stored email differs from its normalised form, or collides once normalised. Read only.
+         */
+        get: operations["list_legacy_emails_api_internal_legacy_emails_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/internal/legacy-emails/rewrite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rewrite Legacy Emails
+         * @description Rewrite the listed users' email, re-validated against the table now; a skipped id is never forced.
+         */
+        post: operations["rewrite_legacy_emails_api_internal_legacy_emails_rewrite_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/internal/nodes/{node_id}/ssh-password": {
         parameters: {
             query?: never;
@@ -10902,6 +10942,23 @@ export interface components {
             [key: string]: unknown;
         };
         /**
+         * LegacyEmailRow
+         * @description One user the audit must look at. No email, ever.
+         */
+        LegacyEmailRow: {
+            /** Collision Group */
+            collision_group?: number | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Needs Normalising */
+            needs_normalising: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
          * LogEntry
          * @description Log entry from node events.
          */
@@ -13015,6 +13072,35 @@ export interface components {
             successful_restarts: number;
             /** Total Services */
             total_services: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * RewriteRequest
+         * @description The ids a human approved, and the approval that says so.
+         */
+        RewriteRequest: {
+            /**
+             * Approval Id
+             * Format: uuid
+             */
+            approval_id: string;
+            /** User Ids */
+            user_ids: string[];
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * RewriteResponse
+         * @description Counts only.
+         */
+        RewriteResponse: {
+            /** Listed */
+            listed: number;
+            /** Rewritten */
+            rewritten: number;
+            /** Skipped */
+            skipped: number;
         } & {
             [key: string]: unknown;
         };
@@ -20772,6 +20858,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FirstAdminResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_legacy_emails_api_internal_legacy_emails_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-internal-api-key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegacyEmailRow"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rewrite_legacy_emails_api_internal_legacy_emails_rewrite_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-internal-api-key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RewriteRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RewriteResponse"];
                 };
             };
             /** @description Validation Error */

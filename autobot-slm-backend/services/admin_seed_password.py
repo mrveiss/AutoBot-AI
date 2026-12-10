@@ -47,10 +47,12 @@ def _read_password_file(path: str) -> str:
 
 
 #: The way back when an admin was created with a password nobody was shown (#20527).
-RANDOM_ADMIN_NOTICE = (
-    "The SLM admin was created with a random password that is not shown anywhere. "
-    "To log in, run this on the server: sudo autobot-admin reset-password admin"
-)
+def random_admin_notice(username: str) -> str:
+    """The log line for an admin created with a random password, naming the account that exists (#22425)."""
+    return (
+        "The SLM admin was created with a random password that is not shown anywhere. "
+        f"To log in, run this on the server: sudo autobot-admin reset-password {username}"
+    )
 
 
 def password_for_new_admin() -> str:
