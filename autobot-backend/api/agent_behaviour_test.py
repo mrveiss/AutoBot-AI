@@ -303,9 +303,12 @@ def test_a_command_that_cannot_be_started_is_a_fixed_500_envelope_that_never_lea
 def test_a_command_that_times_out_is_killed_and_is_a_fixed_500_envelope(client, ns) -> None:
     process = spawn(ns)
     process.communicate.side_effect = asyncio.TimeoutError()
+    process.returncode = None  # still running when the wait gives up: kill_and_reap skips a process that has exited
 
     response = _run(client)
 
     assert _error(response, 500, "server_error", "execute_command") == {"operation": "execute_command"}
+    # #20924: the shared kill_and_reap (not stubbed) kills the child and waits for it, so no zombie is left
     process.kill.assert_called_once_with()
+    process.wait.assert_awaited_once_with()
     assert ns.security.audit_log.call_args.args[3]["reason"] == "timeout"
