@@ -326,3 +326,19 @@ class TestCompilePatternsDefaultConfig:
     def test_default_blacklist_adult_keyword_mid_domain(self):
         """*adult* matches any domain containing 'adult'."""
         assert self.mgr._check_blacklist("someadultsite.com")["blocked"] is True
+
+
+class TestDefaultConfigPathResolves:
+    """#22623: the default path goes through PATH.get_config_path, not the working directory."""
+
+    def test_default_path_is_the_canonical_resolver_path_and_exists(self):
+        from pathlib import Path
+
+        from autobot_shared.config_file_loading import SOURCE_FILE, load_config_file
+        from autobot_shared.ssot_constants import PATH
+
+        cfg = DomainSecurityConfig()
+        assert cfg.config_path == str(PATH.get_config_path("security", "domain_security.yaml"))
+        assert Path(cfg.config_path).is_absolute()
+        loaded = load_config_file(cfg.config_path, dict, "Domain security")
+        assert loaded.source == SOURCE_FILE
