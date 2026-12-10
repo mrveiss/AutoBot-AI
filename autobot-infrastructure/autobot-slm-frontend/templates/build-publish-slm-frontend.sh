@@ -41,13 +41,39 @@
 #                              same name and default as slm_frontend_build.py
 #                              and inventory/group_vars/all.yml's
 #                              slm_frontend_release_keep).
+#   SLM_FRONTEND_BUILD_SCRIPT  npm script to build with (default build:slm). The user frontend's
+#                              post-sync passes `build`: it has no dedicated production script
+#                              (#15889), the same override roles/_shared/tasks/build_publish_slm_frontend.yml
+#                              takes as slm_frontend_publish_build_script.
+#   SLM_SYSTEMD_UNIT_DIR       where installed units live (default /etc/systemd/system); the legacy
+#                              dist/ is kept while a unit there still names <dir>/dist/index.html (#15648).
+#   SLM_FRONTEND_PUBLISH_LOCK_WAIT_SECONDS  seconds to wait for another publish of this directory to finish
+#                              (default 900 -- same name and default as slm_frontend_build.py). On timeout
+#                              this exits non-zero with `current` untouched (#22819).
 
 set -euo pipefail
 
 release_keep="${SLM_FRONTEND_RELEASE_KEEP:-3}"
+build_script="${SLM_FRONTEND_BUILD_SCRIPT:-build:slm}"
+unit_dir="${SLM_SYSTEMD_UNIT_DIR:-/etc/systemd/system}"
+lock_wait="${SLM_FRONTEND_PUBLISH_LOCK_WAIT_SECONDS:-900}"
+# The per-root lock file (#22819): the same name services/deploy_artifacts.py declares, so this script,
+# the Ansible task and slm_frontend_build.py exclude one another. Not a `dist-*` directory, so the prune
+# below never matches it, and nothing below removes it.
+lock_file=".publish.lock"
 
 if [[ ! -f package.json ]]; then
     echo "FATAL: package.json not found in $(pwd) -- run this from the SLM frontend directory" >&2
+    exit 1
+fi
+
+# Held on fd 9 until this script exits, so it spans the seed, build, flip, prune and legacy removal below:
+# two publishes of one root never interleave (a prune cannot delete a build still being written).
+[[ -e "${lock_file}" ]] || : > "${lock_file}"
+exec 9< "${lock_file}"
+if ! flock -w "${lock_wait}" 9; then
+    echo "FATAL: could not take the publish lock ${lock_file} within ${lock_wait}s" \
+        "-- another publish of $(pwd) is running. current was NOT touched." >&2
     exit 1
 fi
 
@@ -62,13 +88,15 @@ fi
 build_id="$(date -u +%Y%m%dT%H%M%S%3NZ)"
 build_dir="dist-${build_id}"
 
-echo "Building SLM frontend into ${build_dir} (npm run build:slm)..."
+echo "Building the frontend into ${build_dir} (npm run ${build_script})..."
 # build:slm = "VITE_API_URL=/slm vite build". The SLM UI is always served
 # under `location /slm/` and vite.config sets base /slm/; a plain
 # `npm run build` bakes in the wrong API base and the dashboard calls the
 # user backend's endpoints instead (#9563, #9710, #10435, #15650).
 build_rc=0
-npm run build:slm -- --outDir "${build_dir}" --emptyOutDir || build_rc=$?
+# `9>&-`: the build and every process it leaves behind must not inherit the lock descriptor, or a
+# lingering child would keep the lock after this script exits.
+npm run "${build_script}" -- --outDir "${build_dir}" --emptyOutDir 9>&- || build_rc=$?
 if [[ "${build_rc}" -ne 0 ]]; then
     echo "FATAL: SLM frontend build failed (rc=${build_rc}). current was NOT touched -- the previous bundle is still being served." >&2
     exit 1
@@ -117,3 +145,51 @@ find . -maxdepth 1 -type d -name 'dist-*' -printf '%f\n' \
             echo "Pruned ${bundle}"
         fi
     done
+
+# #15648: the pre-#15610 dist/ is build output this helper owns, like dist-<id>. Removed only once
+# nothing serves, rolls back to, or probes it: `current` and `previous` are both symlinks that resolve
+# outside dist/, `current` serves a non-empty index.html, dist/ is a real directory, no installed unit
+# still names <dir>/dist/index.html (an unreadable unit, or a unit directory that does not exist, counts
+# as naming it), and the enabled nginx configuration does not reference <dir>/dist as a path component
+# (dist-<id> and dist.previous do not match). The configuration is read with `sudo -n nginx -T`, which
+# follows every include so no site-config path is spelled here; it needs privilege, and when it cannot be
+# read the removal is refused. Mirrors _remove_legacy_dist in services/slm_frontend_build.py.
+nginx_references_legacy_dist() {
+    local dump p esc pattern="" sep=""
+    dump="$(sudo -n nginx -T 2> /dev/null)" || return 0
+    for p in "$(pwd)" "$(pwd -P)"; do
+        esc="$(printf '%s' "${p}/dist" | sed 's/[][\.*^$+?(){}|]/\\&/g')"
+        pattern="${pattern}${sep}${esc}"
+        sep="|"
+    done
+    local grep_rc=0
+    grep -qE "(${pattern})([^A-Za-z0-9_.-]|\$)" <<< "${dump}" || grep_rc=$?
+    [[ "${grep_rc}" -ne 1 ]]
+}
+
+legacy_dist_is_removable() {
+    [[ -L current && -L previous && -d dist && ! -L dist ]] || return 1
+    local real_dist real_current real_previous
+    real_dist="$(realpath dist)" || return 1
+    real_current="$(realpath current)" || return 1
+    real_previous="$(realpath previous)" || return 1
+    case "${real_current}/" in "${real_dist}/"*) return 1 ;; esac
+    case "${real_previous}/" in "${real_dist}/"*) return 1 ;; esac
+    [[ -s current/index.html ]] || return 1
+    [[ -d "${unit_dir}" ]] || return 1
+    if compgen -G "${unit_dir}/*.service" > /dev/null; then
+        local grep_rc=0
+        grep -qsF -e "$(pwd)/dist/index.html" -e "$(pwd -P)/dist/index.html" "${unit_dir}"/*.service || grep_rc=$?
+        [[ "${grep_rc}" -eq 1 ]] || return 1
+    fi
+    ! nginx_references_legacy_dist
+}
+
+# A failed removal only warns: the publish above has already flipped.
+if legacy_dist_is_removable; then
+    if rm -rf -- dist; then
+        echo "Removed legacy dist (#15648)"
+    else
+        echo "WARNING: could not remove legacy dist" >&2
+    fi
+fi

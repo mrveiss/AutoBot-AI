@@ -18,7 +18,9 @@ import pytest
 from repo_tests.slm_frontend_publish_contract import (
     CLAUSES,
     IMPLEMENTATIONS,
+    LEGACY_DIST_CLAUSES,
     MIN_IMPLEMENTATIONS,
+    PUBLISH_LOCK_CLAUSES,
     REPO_ROOT,
 )
 
@@ -43,15 +45,6 @@ _PUBLISHER_HINTS = (
     # which is the exact case #15724 asks it to catch.
     re.compile(r"os\.replace\(staged, root / link_name\)"),
 )
-
-#: A `build:slm` invocation that does not pass `--outDir` builds into vite's
-#: default `dist`. That is not an outage today, because `dist` is a sibling of
-#: `current` rather than `current` itself -- but it is one config change away
-#: from being one, which is why these are enumerated rather than ignored.
-_UNSTAGED_BUILDERS = {
-    "autobot-slm-backend/services/role_registry.py": "#15889 -- post_sync_cmd builds into dist/, which nothing serves",
-    "autobot-slm-backend/ansible/roles/slm_manager/templates/role.json.j2": "#15889 -- build_steps, same shape",
-}
 
 #: Files that legitimately mention the idiom without being publishers: the
 #: contract itself, the guards, and documentation. Listed by path with the
@@ -384,3 +377,61 @@ def test_the_slm_publish_check_catches_a_flipped_call_site():
     wrong = _slm_sites_with_wrong_script(other_sites + [flipped])
 
     assert wrong == [flipped], f"flipping an SLM site's build_script to 'build' was not caught: {wrong}"
+
+
+_LEGACY_CASES = [(clause, impl) for clause in LEGACY_DIST_CLAUSES for impl in IMPLEMENTATIONS]
+
+
+@pytest.mark.parametrize("clause,impl", _LEGACY_CASES, ids=lambda v: v if isinstance(v, str) else v.name)
+def test_each_legacy_dist_clause_detects_its_removal(clause, impl) -> None:
+    """Planted negative (#15648): delete the condition from one mirror and that clause names it.
+
+    The clause must match the real source (else the deletion is a no-op and this proves nothing), and
+    after the match is cut out, `clause_violations` must report exactly this clause failing for exactly
+    this mirror -- not another clause, and not another mirror.
+    """
+    sources = _sources()
+    assert re.search(clause.patterns[impl], sources[impl]), f"{clause.name!r} does not match the real {impl} source"
+
+    planted = dict(sources)
+    planted[impl] = re.sub(clause.patterns[impl], "", sources[impl])
+
+    reported = [(name, failing) for name, _why, failing in clause_violations(planted) if name == clause.name]
+    assert reported == [(clause.name, [impl])], f"removing {clause.name!r} from {impl} was not caught: {reported}"
+
+
+_LOCK_CASES = [(clause, impl) for clause in PUBLISH_LOCK_CLAUSES for impl in IMPLEMENTATIONS]
+
+
+@pytest.mark.parametrize("clause,impl", _LOCK_CASES, ids=lambda v: v if isinstance(v, str) else v.name)
+def test_each_publish_lock_clause_detects_its_removal(clause, impl) -> None:
+    """Planted negative (#22819): drop the lock from one mirror and that clause names exactly that mirror."""
+    sources = _sources()
+    assert re.search(clause.patterns[impl], sources[impl]), f"{clause.name!r} does not match the real {impl} source"
+
+    planted = dict(sources)
+    planted[impl] = re.sub(clause.patterns[impl], "", sources[impl])
+
+    reported = [(name, failing) for name, _why, failing in clause_violations(planted) if name == clause.name]
+    assert reported == [(clause.name, [impl])], f"removing {clause.name!r} from {impl} was not caught: {reported}"
+
+
+def test_the_ansible_holder_marks_its_expiry_and_the_release_warns() -> None:
+    """#22819: a holder that outlived its hold leaves `expired`; the release surfaces it instead of losing it."""
+    source = _sources()["ansible"]
+    assert re.search(r'\[ -e "\$3/state" \] && echo expired > "\$3/state"', source), "the holder does not mark expiry"
+    assert re.search(r'= expired \]; then\s*\n\s*echo "WARNING: the publish lock hold expired', source)
+    assert re.search(r"\n  always:\n[\s\S]*warn that the publish lock hold expired", source)
+
+
+def test_the_python_chown_runs_before_the_publish_lock_is_taken() -> None:
+    """#22819: the lock's O_CREAT open fails on a root-owned tree, so the chown repair must precede it."""
+    source = _sources()["python"]
+    chown_then_lock = re.search(
+        r"async def build_slm_frontend\(\)[\s\S]*?await _chown_slm_frontend\(frontend_dir\)[\s\S]*?"
+        r"async with _publish_lock\(",
+        source,
+    )
+    assert chown_then_lock, "build_slm_frontend no longer chowns the tree before taking the publish lock"
+    locked_body = re.search(r"async def _install_build_publish_locked[\s\S]*?return await _publish_build\(", source)
+    assert locked_body and "_chown_slm_frontend(" not in locked_body.group(0), "the chown moved back under the lock"

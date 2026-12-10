@@ -738,41 +738,9 @@ def test_npm_install_returns_false_on_nonzero_rc(tmp_path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# #11351 — _build_npm_frontend_for_component: skip install → build still runs
+# #11351 — _build_npm_frontend_for_component: npm ci failure aborts (skip-install-then-build: see
+# tests/api/test_slm_frontend_drift_staged_publish.py, #15889)
 # ---------------------------------------------------------------------------
-
-
-def test_build_skips_install_and_runs_build(tmp_path) -> None:
-    """When lockfile is unchanged, npm ci is skipped but npm run build still runs."""
-    import hashlib
-
-    content = b'{"lockfileVersion":3}'
-    (tmp_path / "package-lock.json").write_bytes(content)
-    nm = tmp_path / "node_modules"
-    nm.mkdir()
-    (nm / _NPM_LOCK_HASH_MARKER).write_text(hashlib.sha256(content).hexdigest(), encoding="utf-8")
-
-    steps: list[str] = []
-    build_called: list[bool] = []
-
-    async def _fake_exec(*cmd, **kw):
-        if "run" in cmd:
-            build_called.append(True)
-        proc = MagicMock()
-        proc.returncode = 0
-        proc.communicate = AsyncMock(return_value=(b"", b""))
-        return proc
-
-    with (
-        patch("api.code_sync._COMPONENT_FRONTEND_DIRS", {"autobot-slm-frontend": str(tmp_path)}),
-        patch("asyncio.create_subprocess_exec", side_effect=_fake_exec),
-    ):
-        result = _run(_build_npm_frontend_for_component("autobot-slm-frontend", steps))
-
-    assert result is True
-    assert build_called, "npm run build must still execute even when npm ci is skipped"
-    assert any("skipped" in s for s in steps)
-    assert any("succeeded" in s for s in steps)
 
 
 def test_build_returns_false_on_npm_ci_failure(tmp_path) -> None:
