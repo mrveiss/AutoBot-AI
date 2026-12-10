@@ -29,6 +29,7 @@ from .chromadb_storage import (
     _store_batches_to_chromadb,
     _store_hardcodes_to_redis,
 )
+from .index_fence import FencedCollection, RunFence
 
 logger = get_logger(__name__)
 
@@ -140,6 +141,7 @@ async def _store_analysis_batches(
     tasks_lock: asyncio.Lock,
     indexing_tasks: dict,
     source_id: str | None = None,
+    fence: RunFence | None = None,
 ) -> int:
     """Prepare and store analysis batches to ChromaDB, then persist hardcodes.
 
@@ -167,6 +169,8 @@ async def _store_analysis_batches(
             tasks_lock,
             indexing_tasks,
         )
+    if fence:
+        await fence.ensure()
     return await _store_hardcodes_to_redis(
         analysis_results.get("all_hardcodes", []),
         task_id,
@@ -185,6 +189,7 @@ async def _run_indexing_phases(
     tasks_lock: asyncio.Lock,
     indexing_tasks: dict,
     source_id: str | None = None,
+    fence: RunFence | None = None,
 ):
     """Execute the core indexing phases: init → scan → store → hardcodes.
 
@@ -193,7 +198,11 @@ async def _run_indexing_phases(
     Issue #1710: source_id scopes cleanup and metadata to one project.
     scan_codebase_fn is injected to avoid circular imports.
     """
+    if fence:
+        await fence.ensure()
     code_collection = await _init_chromadb_with_retry(task_id, update_progress, update_phase, source_id=source_id)
+    if fence:
+        code_collection = FencedCollection(code_collection, fence)
     update_phase("init", "completed")
     update_phase("scan", "running")
 
@@ -219,5 +228,6 @@ async def _run_indexing_phases(
         tasks_lock,
         indexing_tasks,
         source_id=source_id,
+        fence=fence,
     )
     return analysis_results, hardcodes_stored

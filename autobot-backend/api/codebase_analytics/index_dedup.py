@@ -229,6 +229,24 @@ async def refresh_run(key: str, task_id: str) -> bool:
         return True
 
 
+async def holds_run(key: str, task_id: str) -> bool:
+    """Fencing check: False only when another task holds this source's claim now (#22435).
+
+    Read-only, so it never touches the new owner's state. A claim that expired with no new
+    owner, or an unreachable Redis, is not a loss: nobody else is writing, and the job's
+    keepalive re-claims it or cancels the job.
+    """
+    redis = await _redis(key)
+    if redis is None:
+        return True
+    try:
+        holder = _decode(await redis.get(f"{_RUN_PREFIX}{key}"))
+    except Exception as exc:
+        _warn_per_process(key, exc)
+        return True
+    return holder is None or holder == task_id
+
+
 def start_keepalive(key: str, task_id: str, task: asyncio.Task) -> None:
     """While ``task`` runs, refresh its claim every third of the TTL; a job that lost its claim is cancelled.
 
