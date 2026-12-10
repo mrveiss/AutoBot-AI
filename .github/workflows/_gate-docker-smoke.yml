@@ -29,6 +29,9 @@ jobs:
     # of the same context racing the shim is what #17391 and #14922 measured as unsafe.
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      # #23036: no host ports; the probes below run inside the frontend container.
+      COMPOSE_FILE: docker-compose.yml:.github/smoke/compose.smoke.yml
 
     steps:
       - name: Checkout code
@@ -103,9 +106,10 @@ jobs:
             backend_ok=false
             slm_ok=false
 
-            curl -s -f http://localhost > /dev/null 2>&1 && frontend_ok=true
-            curl -s -f http://localhost/api/system/health > /dev/null 2>&1 && backend_ok=true
-            curl -s -f http://localhost/slm/api/health > /dev/null 2>&1 && slm_ok=true
+            fe() { docker compose --env-file docker/.env.docker exec -T autobot-frontend "$@" < /dev/null; }
+            fe wget -q -O /dev/null http://localhost > /dev/null 2>&1 && frontend_ok=true
+            fe wget -q -O /dev/null http://localhost/api/system/health > /dev/null 2>&1 && backend_ok=true
+            fe wget -q -O /dev/null http://localhost/slm/api/health > /dev/null 2>&1 && slm_ok=true
 
             if $frontend_ok && $backend_ok && $slm_ok; then
               echo "✓ Frontend responding on port 80"
@@ -201,17 +205,31 @@ jobs:
         run: |
           set -euo pipefail
           url="http://localhost/slm/api"
+          # #23036: nothing is published on the host, so the SLM is reached from inside the frontend
+          # container. stdin is the request body (a file there, never argv); prints "<status>\n<body>".
+          fe_http() {
+            docker compose --env-file docker/.env.docker exec -T autobot-frontend sh -c \
+              'b=$(mktemp); o=$(mktemp); h=$(mktemp); cat >"$b"
+               [ -s "$b" ] && set -- --post-file="$b" "$@"
+               wget -S --content-on-error -q -O "$o" "$@" 2>"$h" || true
+               sed -n "s/^ *HTTP\/[0-9.]* \([0-9]*\).*/\1/p" "$h" | tail -1
+               cat "$o"; rm -f "$b" "$o" "$h"' sh "$@"
+          }
           users_sql() {
             docker compose --env-file docker/.env.docker exec -T autobot-postgres \
               sh -c 'psql -U "$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1 -q' <<< "$1" > /dev/null
           }
           login() {
-            jq -n --arg p "$SLM_ADMIN_PASSWORD" '{username: "admin", password: $p}' \
-              | curl -s -o /tmp/slm-login.json -w '%{http_code}' -H 'Content-Type: application/json' \
-                  -d @- "$url/auth/login"
+            local out
+            out="$(jq -n --arg p "$SLM_ADMIN_PASSWORD" '{username: "admin", password: $p}' \
+              | fe_http --header 'Content-Type: application/json' "$url/auth/login")"
+            printf '%s\n' "${out#*$'\n'}" > /tmp/slm-login.json
+            printf '%s' "${out%%$'\n'*}"
           }
           read_users() {
-            curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" "$url/autobot-users"
+            local out
+            out="$(fe_http --header "Authorization: Bearer $token" "$url/autobot-users" < /dev/null)"
+            printf '%s' "${out%%$'\n'*}"
           }
           code="$(login)"
           [ "$code" = 200 ] || { echo "::error::SLM login answered $code with autobot_users up"; exit 1; }
@@ -237,21 +255,22 @@ jobs:
           echo "Verifying services..."
           docker compose --env-file docker/.env.docker ps
 
-          # #7066: || true to swallow SIGPIPE from curl when head exits early.
+          # #7066: || true to swallow SIGPIPE from wget when head exits early.
           # These pipelines are informational only — the actual smoke gate is
           # the docker-compose healthchecks above. With set -o pipefail (added
           # by #7019), curl receives SIGPIPE → exit 23 → step fails.
+          fe() { docker compose --env-file docker/.env.docker exec -T autobot-frontend "$@" < /dev/null; }
           echo ""
           echo "=== Frontend Health Check ==="
-          curl -v http://localhost 2>&1 | head -20 || true
+          fe wget -S -O /dev/null http://localhost 2>&1 | head -20 || true
 
           echo ""
           echo "=== Backend Health Check ==="
-          curl -v http://localhost/api/system/health 2>&1 | head -20 || true
+          fe wget -S -O /dev/null http://localhost/api/system/health 2>&1 | head -20 || true
 
           echo ""
           echo "=== SLM Health Check ==="
-          curl -v http://localhost/slm/api/health 2>&1 | head -20 || true
+          fe wget -S -O /dev/null http://localhost/slm/api/health 2>&1 | head -20 || true
 
       - name: Collect logs on failure
         if: failure()
