@@ -76,14 +76,16 @@ async def test_an_unreadable_slm_leaves_the_backend_proposal_alone() -> None:
 async def test_the_slm_is_called_only_by_the_approved_executor_with_the_listed_ids() -> None:
     ids = [uuid.uuid4(), uuid.uuid4()]
     approval = _approval(ids)
-    call = AsyncMock(return_value={"rewritten": 2, "skipped": 0})
+    call, outcome = AsyncMock(return_value={"rewritten": 2, "skipped": 0}), AsyncMock(return_value=True)
     with (
-        patch.object(action, "record_control_outcome", AsyncMock(return_value=True)),
+        patch.object(action, "record_control_outcome", outcome),
         patch.object(action, "record_control_attempt", AsyncMock(return_value=MagicMock())),
         patch.object(action, "request_slm_rewrite", call),
     ):
         await action.execute_legacy_email_rewrite(approval, _session())
     call.assert_awaited_once_with(ids, approval.id)
+    outcome.assert_awaited_once()
+    assert outcome.await_args.args[1] == "success" and outcome.await_args.args[3]["slm_rewritten"] == 2
 
 
 @pytest.mark.asyncio
@@ -108,7 +110,8 @@ async def test_an_slm_failure_is_a_failed_outcome_for_the_slm_phase_and_not_swal
     ):
         with pytest.raises(action.SlmRewriteIncomplete):  # the dispatcher must not report the action done
             await action.execute_legacy_email_rewrite(approval, _session())
-    linked, result, failure, details = outcome.await_args_list[-1].args
+    assert outcome.await_count == 1  # ONE terminal outcome, not a backend success followed by an SLM failure
+    linked, result, failure, details = outcome.await_args.args
     assert linked is marker and result == "failed" and failure == "ConnectionError"
     assert details["phase"] == "slm" and details["error"] == "ConnectionError" and details["slm_listed"] == 1
     assert logged.called

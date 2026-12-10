@@ -88,43 +88,58 @@ async def _write(session: "AsyncSession", plan: dict[uuid.UUID, str], scan: Emai
 async def _rewrite_backend(
     attempt: "AuditEvent", session: "AsyncSession", listed: list[uuid.UUID], counts: dict
 ) -> int:
-    """Re-validate and write the backend rows (intent entry first); returns how many were rewritten."""
-    scan = await scan_legacy_emails(session) if listed else EmailScan()
-    plan = _plan(listed, scan)
-    counts.update(rewrite=len(plan), skipped=len(listed) - len(plan))
+    """Re-validate and write the backend rows; returns how many were rewritten.
+
+    Any failure, a cancelled request included, rolls back and writes the attempt's ONE outcome (FAILED) before it
+    propagates; the SLM is then never called.
+    """
     try:
+        scan = await scan_legacy_emails(session) if listed else EmailScan()
+        plan = _plan(listed, scan)
+        counts.update(rewrite=len(plan), skipped=len(listed) - len(plan))
         written = await _write(session, plan, scan)
         counts.update(rewrite=written, skipped=len(listed) - written)
         await session.commit()
-    except Exception as exc:
+    except BaseException as exc:
         await session.rollback()
         await record_control_outcome(attempt, FAILED, type(exc).__name__, {"phase": _BACKEND, **counts})
         raise
     return written
 
 
-async def _rewrite_slm(approval: "Approval", attempt: "AuditEvent", slm_ids: list[uuid.UUID]) -> tuple[bool, str]:
-    """Ask the SLM to rewrite its listed ids, only now that a human approved. A failure leaves the SLM rows
-    untouched and is recorded in the durable audit entry and logged, never swallowed. Returns (ok, comment)."""
+async def _rewrite_slm(approval: "Approval", slm_ids: list[uuid.UUID]) -> tuple[str | None, str, dict]:
+    """Ask the SLM to rewrite its listed ids, only now that a human approved; never swallowed.
+
+    Returns ``(failure, comment, details)``: *failure* is the error class name or None, *details* is what the
+    attempt's single outcome row records about this phase. Writes no audit row itself.
+    """
     if not slm_ids:
-        return True, ""
+        return None, "", {}
     try:
         result = await request_slm_rewrite(slm_ids, approval.id)
     except Exception as exc:
-        logger.error("approval %s: the SLM rewrite failed: %s", approval.id, type(exc).__name__)
-        details = {"phase": _SLM, "slm_listed": len(slm_ids), "error": type(exc).__name__}
-        await record_control_outcome(attempt, FAILED, type(exc).__name__, details)
-        return False, (
-            f" The SLM rewrite did not complete ({type(exc).__name__}); its outcome could not be confirmed,"
+        name = type(exc).__name__
+        logger.error("approval %s: the SLM rewrite failed: %s", approval.id, name)
+        note = (
+            f" The SLM rewrite did not complete ({name}); its outcome could not be confirmed,"
             " so the SLM users may or may not have changed. Re-run the audit to see their state."
         )
-    details = {"phase": _SLM, "slm_listed": len(slm_ids), "slm_rewritten": result.get("rewritten")}
-    await record_control_outcome(attempt, SUCCESS, None, details)
-    return True, f" The SLM rewrote {result.get('rewritten')} and skipped {result.get('skipped')}."
+        return name, note, {"phase": _SLM, "error": name}
+    return (
+        None,
+        f" The SLM rewrote {result.get('rewritten')} and skipped {result.get('skipped')}.",
+        {"slm_rewritten": result.get("rewritten")},
+    )
+
+
+async def _close_attempt(attempt: "AuditEvent", counts: dict, failure: str | None, slm_details: dict) -> None:
+    """The attempt's ONE terminal outcome: SUCCESS only when the backend wrote and the SLM part is ok or absent."""
+    details = {**counts, **slm_details}
+    await record_control_outcome(attempt, FAILED if failure else SUCCESS, failure, details)
 
 
 async def execute_legacy_email_rewrite(approval: "Approval", session: "AsyncSession") -> None:
-    """Rewrite the approved, still-qualifying users' email: intent entry, the writes, then the outcome."""
+    """Rewrite the approved, still-qualifying users' email: intent entry, the writes, then the one outcome."""
     require_approved(approval, ACTION, "the rewrite")
     if verified_decider(approval) is None:
         raise ActionRefused(f"approval {approval.id} has no verified decider; the rewrite is refused")
@@ -134,12 +149,12 @@ async def execute_legacy_email_rewrite(approval: "Approval", session: "AsyncSess
     counts = {"listed": len(listed), "slm_listed": len(slm_ids)}
     attempt = await _record_attempt(approval, counts)
     rewritten = await _rewrite_backend(attempt, session, listed, counts)
-    await record_control_outcome(attempt, SUCCESS, None, {"phase": _BACKEND, **counts})
-    slm_ok, slm_note = await _rewrite_slm(approval, attempt, slm_ids)
+    failure, slm_note, slm_details = await _rewrite_slm(approval, slm_ids)
+    await _close_attempt(attempt, counts, failure, slm_details)
     body = f"Rewrote {rewritten} user email(s); skipped {counts['skipped']} that no longer qualified.{slm_note}"
     session.add(ApprovalComment(approval_id=approval.id, author="system", author_type="system", body=body))
     await session.commit()
-    if not slm_ok:
+    if failure:
         logger.error("approval %s: backend users done, SLM outcome unconfirmed", approval.id)
         raise SlmRewriteIncomplete(
             f"approval {approval.id}: the backend rewrite is committed, the SLM's is unconfirmed"

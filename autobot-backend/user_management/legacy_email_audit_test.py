@@ -139,10 +139,10 @@ async def test_rewrite_revalidates_skips_collisions_and_sets_only_email() -> Non
     assert updates[0].compile().params["email_1"] == "Alice@Example.com"  # guarded by the email the scan read
     attempt.assert_awaited_once()
     assert attempt.await_args.kwargs["details"]["listed"] == 4
-    outcome.assert_awaited_once()  # the attempt's own outcome, linked by the helper
+    assert outcome.await_count == 1  # ONE terminal outcome, linked to the attempt by the helper
     linked, result, failure, details = outcome.await_args.args
     assert linked is marker and result == "success" and failure is None
-    assert details["phase"] == "backend" and details["skipped"] == 3
+    assert details["skipped"] == 3 and "phase" not in details
     assert "@" not in repr(outcome.await_args_list)
 
 
@@ -161,6 +161,7 @@ async def test_a_backend_write_failure_is_a_failed_outcome_for_the_backend_phase
     ):
         await action.execute_legacy_email_rewrite(_approval([fix]), session)
     session.rollback.assert_awaited_once()
+    assert outcome.await_count == 1
     linked, result, failure, details = outcome.await_args.args
     assert linked is marker and result == "failed" and failure == "RuntimeError" and details["phase"] == "backend"
 
@@ -185,3 +186,22 @@ async def test_rewrite_refuses_without_a_verified_decider() -> None:
     set_verified_decider(approval, None)
     with pytest.raises(ActionRefused):
         await action.execute_legacy_email_rewrite(approval, _session())
+
+
+@pytest.mark.asyncio
+async def test_a_scan_failure_rolls_back_and_closes_the_attempt_with_one_failed_outcome() -> None:
+    marker, session, outcome = MagicMock(), _session(), AsyncMock(return_value=True)
+    slm = AsyncMock()
+    with (
+        patch.object(action, "scan_legacy_emails", AsyncMock(side_effect=ConnectionError("down"))),
+        patch.object(action, "record_control_outcome", outcome),
+        patch.object(action, "record_control_attempt", AsyncMock(return_value=marker)),
+        patch.object(action, "request_slm_rewrite", slm),
+        pytest.raises(ConnectionError),
+    ):
+        await action.execute_legacy_email_rewrite(_approval(_ids(1)), session)
+    session.rollback.assert_awaited_once()
+    assert outcome.await_count == 1
+    linked, result, failure, details = outcome.await_args.args
+    assert linked is marker and result == "failed" and failure == "ConnectionError" and details["phase"] == "backend"
+    slm.assert_not_awaited()  # a backend failure never proceeds to the SLM
