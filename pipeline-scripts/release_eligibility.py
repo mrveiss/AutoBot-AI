@@ -16,8 +16,10 @@ THE RULE (``decide``), fail closed:
   run on that SHA concluded success (all required contexts green). A SHA at or after the cutover with no status is
   refused: a missing publisher is not a pass.
 
-Usage: ``release_eligibility.py --sha <sha>``; exit 0 eligible, 1 refused (reason on stdout), 2 unreadable (also a
-refusal: the caller must not promote).
+Usage: ``release_eligibility.py --sha <sha> [--with-open-release-pr-heads]``; exit 0 eligible, 1 refused (reason on
+stdout), 2 unreadable (also a refusal: the caller must not promote). The flag also checks the ACTUAL head of every open
+main-headed release PR (it may hold a main commit newer than ``--sha``); the lookup lives here, not in the workflow
+shell, so the PR mechanism stays in the scripts (#16246).
 """
 
 from __future__ import annotations
@@ -72,17 +74,29 @@ def check(api: GitHubApi, sha: str) -> Tuple[bool, str]:
     return decide("", "", api.commit_date(sha), runs)
 
 
+def open_release_pr_heads(api: GitHubApi) -> List[str]:
+    """Head SHAs of the open PRs into ``release`` whose head is this repository's ``main`` branch."""
+    label = f"{api.repository.split('/')[0]}:main"
+    return [
+        str(pr["head"]["sha"]) for pr in api.open_pull_requests("release") if pr.get("head", {}).get("label") == label
+    ]
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Exit 0 only if a main SHA may be promoted to release.")
     parser.add_argument("--sha", required=True)
+    parser.add_argument("--with-open-release-pr-heads", action="store_true")
     args = parser.parse_args(argv)
     try:
-        ok, reason = check(build_api(), args.sha)
+        api = build_api()
+        shas = [args.sha] + (open_release_pr_heads(api) if args.with_open_release_pr_heads else [])
+        verdicts = [(sha, *check(api, sha)) for sha in shas]
     except WatchdogError as exc:
         print(f"release-eligibility: cannot decide, refusing: {exc}")  # noqa: print
         return 2
-    print(f"release-eligibility: {'ELIGIBLE' if ok else 'REFUSED'} {args.sha[:12]}: {reason}")  # noqa: print
-    return 0 if ok else 1
+    for sha, ok, reason in verdicts:
+        print(f"release-eligibility: {'ELIGIBLE' if ok else 'REFUSED'} {sha[:12]}: {reason}")  # noqa: print
+    return 0 if all(ok for _, ok, _ in verdicts) else 1
 
 
 if __name__ == "__main__":

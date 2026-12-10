@@ -36,6 +36,7 @@ from repo_tests._reach import declare
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _ROOT = repo_root()
+# Literal full-path globs below on purpose: the glob sweep records a read it can see (#22948).
 _WORKFLOWS = _ROOT / ".github" / "workflows"
 
 
@@ -93,7 +94,7 @@ def _doc(path: Path) -> dict:
 
 
 def _files() -> list[Path]:
-    return sorted(p for p in _WORKFLOWS.glob("*.yml") if p.name != "ci.yml")
+    return sorted(p for p in _ROOT.glob(".github/workflows/*.yml") if p.name != "ci.yml")
 
 
 # Every workflow but ci.yml (82 on disk, #22975): an empty glob would parametrise nothing and pass.
@@ -265,7 +266,7 @@ def test_guard_names_the_pr_once() -> None:
 
 
 def _sparse_files() -> list[Path]:
-    return sorted([*_WORKFLOWS.glob("*.yml"), *_action_files(_ROOT)])
+    return sorted([*_ROOT.glob(".github/workflows/*.yml"), *_action_files(_ROOT)])
 
 
 # Every workflow and composite action that may carry a sparse checkout (#22975): an empty glob would pass vacuously.
@@ -303,7 +304,7 @@ def test_sparse_checkout_stays_in_cone_mode(path: Path) -> None:
 
 
 def _cache_files() -> list[Path]:
-    return sorted([*_WORKFLOWS.glob("*.yml"), *_action_files(_ROOT)])
+    return sorted([*_ROOT.glob(".github/workflows/*.yml"), *_action_files(_ROOT)])
 
 
 def _setup_cache_steps(path: Path) -> list[dict]:

@@ -107,8 +107,8 @@ def test_the_sync_workflow_runs_the_check_before_the_push():
 def test_the_sync_workflow_also_checks_the_head_of_an_open_main_headed_release_pr():
     steps = yaml.safe_load(SYNC.read_text(encoding="utf-8"))["jobs"]["sync"]["steps"]
     run = next(s["run"] for s in steps if "Refuse a main tip" in s.get("name", ""))
-    assert "pulls?state=open&base=release&head=" in run and ".head.sha" in run
-    assert run.count("release_eligibility.py --sha") == 2, "the checked tip AND each open PR head"
+    assert "--with-open-release-pr-heads" in run, "the checked tip AND each open PR head, looked up by the script"
+    assert "gh api" not in run, "the PR lookup lives in the script (#16246)"
 
 
 def test_an_unset_cutover_falls_back_to_the_legacy_rule_for_every_sha(mod, monkeypatch):
@@ -157,3 +157,18 @@ def test_an_unreadable_status_page_is_an_error_not_an_absent_verdict(mod):
     api, _ = _paged_api(mod, {1: (200, noise), 2: (500, "boom")})
     with pytest.raises(mod.WatchdogError):
         mod.check(api, "a" * 40)
+
+
+def test_only_main_headed_open_release_prs_are_looked_up(mod):
+    class Api:
+        repository = "owner/repo"
+
+        def open_pull_requests(self, base):
+            assert base == "release"
+            return [
+                {"head": {"label": "owner:main", "sha": "a" * 40}},
+                {"head": {"label": "fork:main", "sha": "b" * 40}},
+                {"head": {"label": "owner:release-sync-release", "sha": "c" * 40}},
+            ]
+
+    assert mod.open_release_pr_heads(Api()) == ["a" * 40]

@@ -30,6 +30,11 @@ _ON_HOST = "runner.environment == 'self-hosted'"
 _OFF_HOST = "runner.environment != 'self-hosted'"
 # Literal globs on purpose: the tree sweep reads these two and no other (the only workflow and action YAML that
 # carries a cache step), and `repo_tests/_glob_declared_uncovered.py` can only record a read it can see (#22948).
+# #22975: no GitHub cache upload from the pool, so setup-python/setup-node take `cache:` on hosted runners only; on
+# the pool pip/npm reuse their own download cache on the host disk (it persists between jobs there). Both spellings are
+# the same "hosted pip cache" site; any other value (or none) is not.
+_HOSTED_ONLY_PIP = "${{ runner.environment != 'self-hosted' && 'pip' || '' }}"
+_PIP_CACHE_VALUES = ("pip", _HOSTED_ONLY_PIP)
 _YAML_FILES = sorted([*_ROOT.glob(".github/workflows/*.yml"), *_ROOT.glob(".github/actions/*/action.yml")])
 
 
@@ -66,7 +71,7 @@ def _uses(step: dict, prefix: str) -> bool:
 def _pip_cached(steps: list) -> bool:
     """A hosted pip download cache: setup-python with cache pip, or setup-python-ci left at its default."""
     for step in steps:
-        if _uses(step, "actions/setup-python@") and step.get("with", {}).get("cache") == "pip":
+        if _uses(step, "actions/setup-python@") and step.get("with", {}).get("cache") in _PIP_CACHE_VALUES:
             return True
         if _uses(step, "./.github/actions/setup-python-ci"):
             if step.get("with", {}).get("pip-cache") != "false":
@@ -186,7 +191,10 @@ def test_the_autofix_action_uses_the_venv_cache_not_a_pip_directory() -> None:
 def test_the_shared_python_action_caches_pip_on_hosted_and_uses_the_host_cache() -> None:
     steps = _steps(".github/actions/setup-python-ci/action.yml")
     (hosted,) = [s for s in steps if _uses(s, "actions/setup-python@")]
-    assert hosted["with"]["cache"] == "${{ inputs.pip-cache == 'true' && 'pip' || '' }}"
+    assert (
+        hosted["with"]["cache"]
+        == "${{ inputs.pip-cache == 'true' && runner.environment != 'self-hosted' && 'pip' || '' }}"
+    )
     host = _step(steps, "Host pip download cache (self-hosted)")
     assert host["if"] == _ON_HOST and "host_venv_cache.sh" in host["run"] and "pip-cache" in host["run"]
 

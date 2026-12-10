@@ -398,8 +398,7 @@ def test_the_work_callers_hold_back_until_the_pull_request_is_ready():
     """Work behind a required gate waits for `ready` (admitted and not held); the gate itself says why it did not run."""
     jobs = _load(CI)["jobs"]
     assert jobs["changes"]["outputs"]["ready"].replace(" ", "") == (
-        "${{steps.carry.outputs.source-run==''&&(steps.pr.outputs.is-pr!='true'"
-        "||(steps.pr.outputs.admitted=='true'&&steps.hold.outputs.held!='true'))}}"
+        "${{steps.pr.outputs.is-pr!='true'||(steps.pr.outputs.admitted=='true'&&steps.hold.outputs.held!='true')}}"
     )
     for context, (_, work, _) in GATES.items():
         for w in work:
