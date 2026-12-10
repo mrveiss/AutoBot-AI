@@ -12,7 +12,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
-import yaml
 from ci_run_supersession import WORKFLOW_SUFFIXES, workflow_paths_matching
 
 PR_TRIGGERS = frozenset({"pull_request", "pull_request_target"})
@@ -24,8 +23,15 @@ def declares_pr_trigger(text: str) -> bool:
 
     The parsed YAML is read, so a trigger named only in a comment does not count.
     PyYAML parses the bare key ``on`` as boolean ``True``. Text that cannot be
-    parsed returns True: the absence of a trigger cannot be shown.
+    parsed returns True: the absence of a trigger cannot be shown. PyYAML is imported
+    here, not at module level, so watchdog modes that never read workflows (``--check
+    probe``, ``--check runner-starvation``) run on an interpreter without it; when it
+    is missing the policy fails closed (True) rather than crashing.
     """
+    try:
+        import yaml
+    except ImportError:
+        return True
     try:
         doc = yaml.safe_load(text)
     except yaml.YAMLError:

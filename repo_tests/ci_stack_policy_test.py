@@ -56,6 +56,11 @@ def test_unparseable_workflow_text_cannot_show_absence(policy):
     assert policy.declares_pr_trigger("on: [unclosed\n  - : :") is True
 
 
+def test_a_missing_pyyaml_fails_closed(policy, monkeypatch):
+    monkeypatch.setitem(sys.modules, "yaml", None)
+    assert policy.declares_pr_trigger(STACK_ONLY_WORKFLOW) is True
+
+
 def test_a_malformed_on_list_cannot_show_absence(policy):
     assert policy.declares_pr_trigger("on: [push, {pull_request: null}]\n") is True
 
