@@ -46,7 +46,7 @@ from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.ssot_config import config
 from autobot_shared.store_authority import system_of_record
 from constants.ttl_constants import TTL_7_DAYS
-from services.gateway.egress_governor import egress_governor
+from services.gateway.egress_governor import egress_governor, mask_email
 from services.notification_types import NotificationChannel, NotificationEvent  # noqa: F401 -- #19334
 
 logger = get_logger(__name__)
@@ -58,23 +58,7 @@ _NOTIFICATIONS_REDIS_DB = "main"
 _NOTIFICATION_TTL_SECONDS = TTL_7_DAYS
 
 
-def _mask_email(email: str) -> str:
-    """Mask a recipient address for the egress audit record and log line.
-
-    An email address is directly usable outside this system on its own — more
-    identifying than the phone number the WhatsApp seam already masks via
-    ``whatsapp_integration._mask_phone`` (channel-identity rule, #14540, see
-    ``services.gateway.egress_governor``). The local part is redacted; the
-    domain is kept, since "which mailbox" plus "which domain" is enough for
-    an operator to locate the blocked send without a plaintext address
-    sitting in every audit row (#14573).
-    """
-    if not email or "@" not in email:
-        return "<none>"
-    local, _, domain = email.rpartition("@")
-    if not local:
-        return f"***@{domain}"
-    return f"{local[0]}***@{domain}"
+_mask_email = mask_email  # one definition, in services.gateway.egress_governor (#21867)
 
 
 # ---------------------------------------------------------------------------
