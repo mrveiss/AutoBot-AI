@@ -45,7 +45,7 @@ def _old_scripts(explicit, in_container):
 
 @pytest.mark.parametrize(
     "explicit,in_container,kubernetes,distributed",
-    itertools.product(_EXPLICIT, (False, True), (False, True), (False, True)),
+    tuple(itertools.product(_EXPLICIT, (False, True), (False, True), (False, True))),
 )
 def test_matches_old_backend_detector(explicit, in_container, kubernetes, distributed):
     got = detect_deployment_mode(explicit, in_container, kubernetes, distributed)
@@ -57,7 +57,7 @@ def test_matches_old_backend_detector(explicit, in_container, kubernetes, distri
     assert got == _old_backend(explicit, in_container, kubernetes, distributed)
 
 
-@pytest.mark.parametrize("explicit,in_container", itertools.product(_EXPLICIT, (False, True)))
+@pytest.mark.parametrize("explicit,in_container", tuple(itertools.product(_EXPLICIT, (False, True))))
 def test_matches_old_scripts_detector(explicit, in_container):
     got = detect_deployment_mode(explicit, in_container, kubernetes=False, distributed=False)
     assert got == _old_scripts(explicit, in_container)

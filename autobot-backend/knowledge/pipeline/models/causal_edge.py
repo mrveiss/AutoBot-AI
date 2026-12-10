@@ -8,13 +8,14 @@ Causal Edge Model - Causal relationship representation for ECL pipeline.
 Issue #3395: RAG semantic chunking, fact extraction, entity resolution.
 """
 
-from datetime import datetime
 from typing import List, Literal
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from autobot_shared.time_utils import now_utc
+
+from ._serialization import IsoDatetime
 
 EffectType = Literal[
     "CAUSES",
@@ -38,10 +39,6 @@ class CausalEdge(BaseModel):
 
     Issue #3395: Extract causal knowledge for RAG graph structure.
     """
-
-    model_config = ConfigDict(
-        json_encoders={datetime: lambda v: v.isoformat(), UUID: str},
-    )
 
     id: UUID = Field(default_factory=uuid4, description="Unique causal edge ID")
     source_name: str = Field(..., description="Cause entity name (e.g., 'cache_ttl')")
@@ -72,8 +69,8 @@ class CausalEdge(BaseModel):
         default=False,
         description="Whether the inverse relationship also holds (rare for causality)",
     )
-    created_at: datetime = Field(default_factory=now_utc, description="Causal edge creation timestamp")
-    updated_at: datetime = Field(default_factory=now_utc, description="Last update timestamp")
+    created_at: IsoDatetime = Field(default_factory=now_utc, description="Causal edge creation timestamp")
+    updated_at: IsoDatetime = Field(default_factory=now_utc, description="Last update timestamp")
 
     def to_causal_string(self) -> str:
         """Format as human-readable causal statement."""

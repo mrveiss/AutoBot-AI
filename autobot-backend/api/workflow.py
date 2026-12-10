@@ -305,6 +305,12 @@ def _convert_preview_to_steps(workflow_preview: list) -> list:
 active_workflows: Dict[str, Metadata] = {}
 pending_approvals: Dict[str, asyncio.Future] = {}
 
+
+def _approval_key(workflow_id: str, step_id: str) -> str:
+    """The one spelling of a pending-approval key; cancel matches these exactly ("wf-1" must not hit "wf-10")."""
+    return f"{workflow_id}_{step_id}"
+
+
 # Locks for thread-safe access to workflow state
 _workflows_lock = asyncio.Lock()
 _approvals_lock = asyncio.Lock()
@@ -312,14 +318,14 @@ _approvals_lock = asyncio.Lock()
 
 def _workflow_state_to_summary(state) -> Dict:
     """Convert a WorkflowState to the API summary format (#1380)."""
-    meta = state.metadata or {}
-    total = len(state.steps_completed) + len(state.steps_remaining)
+    # steps_remaining = planned actions (never consumed); steps_completed = phases left, not actions (#22754)
+    total, meta = len(state.steps_remaining), state.metadata or {}
     return {
         "workflow_id": state.workflow_id,
         "user_message": state.goal,
         "classification": meta.get("classification", "unknown"),
         "total_steps": total,
-        "current_step": state.current_step,
+        "current_step": total if state.done else 0,
         "status": state.current_step,
         "created_at": state.created_at,
         "estimated_duration": meta.get("estimated_duration", "unknown"),
@@ -497,10 +503,7 @@ async def approve_workflow_step(
         if workflow_id not in active_workflows:
             raise HTTPException(status_code=404, detail=ERR_WORKFLOW_NOT_FOUND)
 
-    approval_key = f"{workflow_id}_{approval.step_id}"
-
-    # Resolve the pending future (Issue #1088: extracted helper)
-    await _resolve_approval_future(approval_key, approval)
+    await _resolve_approval_future(_approval_key(workflow_id, approval.step_id), approval)
 
     # Update step status and record metrics (Issue #1088: extracted helper)
     await _update_step_status_and_metrics(workflow_id, approval)
@@ -594,7 +597,7 @@ async def _wait_for_step_approval(workflow_id: str, workflow: dict, step: dict) 
     """
     from utils.async_cancellation import execute_with_cancellation
 
-    approval_key = f"{workflow_id}_{step['step_id']}"
+    approval_key = _approval_key(workflow_id, step["step_id"])
     approval_future = asyncio.Future()
 
     async with _approvals_lock:
@@ -930,14 +933,11 @@ async def cancel_workflow(workflow_id: str, admin_check: bool = Depends(check_ad
         workflow["status"] = "cancelled"
         workflow["cancelled_at"] = datetime.now(tz=timezone.utc).isoformat()
         user_message = workflow.get("user_message", "")
+        keys = {_approval_key(workflow_id, step["step_id"]) for step in workflow.get("steps", [])}
 
-    # Cancel any pending approvals (thread-safe)
     async with _approvals_lock:
-        for key in list(pending_approvals.keys()):
-            if key.startswith(workflow_id):
-                future = pending_approvals.pop(key)
-                if not future.done():
-                    future.cancel()
+        for key in keys & pending_approvals.keys():
+            pending_approvals.pop(key).cancel()  # a no-op on a done future
 
     await publish_event(
         f"workflow:{workflow_id}",
