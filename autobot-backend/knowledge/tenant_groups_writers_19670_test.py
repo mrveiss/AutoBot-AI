@@ -4,6 +4,9 @@
 # Author: mrveiss
 """A hard user or organisation delete reaches every worker's cached team memberships (#19670).
 
+Deactivating or soft-deleting a user or an organisation does the same, and the team lookup itself hides
+a user or organisation in that state (#20443, closing the membership-cache rows of #19670).
+
 The membership rows go with a database-level cascade, never through ``TeamService``, so the
 delete services queue the per-organisation membership-epoch bump themselves, after the commit.
 The cache, epoch store and read are the real ones (``tenant_group_ids``); only the Redis client and
@@ -13,11 +16,14 @@ the SQL are faked, and the "table" the team lookup reads is changed by the delet
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+import pytest_asyncio
 from cachetools import TTLCache
+from sqlalchemy import select
 
 from autobot_shared import membership_epoch
 from autobot_shared.db_session import POST_COMMIT_CALLBACKS, PostCommitCallbackError, _run_post_commit_callbacks
@@ -100,14 +106,14 @@ async def _read(worker: TTLCache, table: dict) -> list[str]:
 
 def _user_service(session) -> _UserSvc:
     svc = _UserSvc(session, TenantContext(org_id=ORG_1))
-    svc.get_user = AsyncMock(return_value=SimpleNamespace(username="gone", id=USER_U, org_id=ORG_1))
+    svc.get_user = AsyncMock(return_value=SimpleNamespace(username="gone", id=USER_U, org_id=ORG_1, deleted_at=None))
     svc._audit_log = AsyncMock()
     return svc
 
 
 def _org_service(session) -> _OrgSvc:
     svc = _OrgSvc(session, TenantContext(org_id=ORG_1, is_platform_admin=True))
-    svc.get_organization = AsyncMock(return_value=SimpleNamespace(username="gone", id=ORG_1, name="O"))
+    svc.get_organization = AsyncMock(return_value=SimpleNamespace(username="gone", id=ORG_1, name="O", deleted_at=None))
     svc._audit_log = AsyncMock()
     return svc
 
@@ -177,3 +183,131 @@ async def test_a_hard_deleted_organisation_drops_its_cached_teams_on_every_worke
     for worker in workers:
         assert await _read(worker, table) == []
     assert set(redis_db.tokens) == {membership_epoch.membership_epoch_key(ORG_1)}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["deactivate", "soft_delete"])
+async def test_a_deactivated_or_soft_deleted_user_loses_the_team_on_every_worker(redis_db, change):
+    """#20443: the rows stay, so only the bump and the hiding lookup take the team from a cached worker."""
+    table = {"teams": [TEAM_T]}
+    workers = [TTLCache(maxsize=16, ttl=3600), TTLCache(maxsize=16, ttl=3600)]
+    for worker in workers:
+        assert await _read(worker, table) == [str(TEAM_T)]
+    session = _session(table, team_orgs=(ORG_2,))  # a team in another organisation, as for a hard delete
+    service = _user_service(session)
+    service.reassign_sessions = AsyncMock(return_value={})  # chat sessions are #20029's subject
+    if change == "deactivate":
+        await service.deactivate_user(USER_U)
+    else:
+        await service.delete_user(USER_U, hard_delete=False)
+    table["teams"] = []  # what the lookup now answers for this user (see the query test below)
+    await _run_post_commit_callbacks(session)
+    for worker in workers:
+        assert await _read(worker, table) == []
+    assert set(redis_db.tokens) == {membership_epoch.membership_epoch_key(o) for o in (ORG_1, ORG_2)}
+
+
+@pytest.mark.asyncio
+async def test_a_reactivated_user_regains_the_team_on_every_worker(redis_db):
+    """#20443: reactivation bumps the epoch too, so a worker that cached "no teams" resolves again."""
+    table = {"teams": []}  # the lookup hides the inactive user
+    workers = [TTLCache(maxsize=16, ttl=3600), TTLCache(maxsize=16, ttl=3600)]
+    for worker in workers:
+        assert await _read(worker, table) == []
+    primed = dict(redis_db.tokens)  # the reads above mint the epoch token (SET NX)
+    session = _session(table)
+    service = _user_service(session)
+    await service.activate_user(USER_U)
+    assert redis_db.tokens == primed, "nothing is written before the commit"
+    table["teams"] = [TEAM_T]  # what the lookup now answers for the live user
+    await _run_post_commit_callbacks(session)
+    for worker in workers:
+        assert await _read(worker, table) == [str(TEAM_T)]
+    assert redis_db.tokens != primed, "the commit callbacks replaced the epoch token"
+    assert set(redis_db.tokens) == {membership_epoch.membership_epoch_key(ORG_1)}
+
+
+@pytest.mark.asyncio
+async def test_a_soft_deleted_or_deactivated_organisation_drops_its_cached_teams_on_every_worker(redis_db):
+    for change in ("deactivate", "soft_delete"):
+        redis_db.tokens.clear()
+        table = {"teams": [TEAM_T]}
+        worker = TTLCache(maxsize=16, ttl=3600)
+        await _read(worker, table)
+        session = _session(table)
+        service = _org_service(session)
+        if change == "deactivate":
+            await service.deactivate_organization(ORG_1)
+        else:
+            await service.delete_organization(ORG_1, hard_delete=False)
+        table["teams"] = []
+        await _run_post_commit_callbacks(session)
+        assert await _read(worker, table) == [], change
+        assert set(redis_db.tokens) == {membership_epoch.membership_epoch_key(ORG_1)}
+
+
+@pytest.mark.asyncio
+async def test_the_team_lookup_asks_for_a_live_user_and_a_live_organisation():
+    """#20443: ``get_user_teams`` itself excludes an inactive or soft-deleted user.
+
+    The same holds for a team of an inactive or deleted organisation.
+    """
+    from sqlalchemy.dialects import postgresql
+
+    import user_management.models  # noqa: F401, PLC0415 -- registers User, Organization
+    from autobot_shared.user_management.team_service import TeamService
+
+    session = MagicMock()
+    session.execute = AsyncMock(return_value=MagicMock(scalars=lambda: MagicMock(all=lambda: [])))
+    await TeamService(session, TenantContext(org_id=ORG_1, user_id=USER_U)).get_user_teams(USER_U)
+    sql = str(session.execute.call_args.args[0].compile(dialect=postgresql.dialect()))
+    for clause in (
+        "users.is_active IS true",
+        "users.deleted_at IS NULL",
+        "organizations.is_active IS true",
+        "organizations.deleted_at IS NULL",
+    ):
+        assert clause in sql or clause.replace("IS true", "= true") in sql, clause
+
+
+_DELETED = datetime(2026, 1, 1, tzinfo=timezone.utc)
+#: tag -> (organisation columns, user columns); only the first standing is live.
+_STANDINGS = [
+    ("live", {}, {}),
+    ("inactive_user", {}, {"is_active": False}),
+    ("deleted_user", {}, {"deleted_at": _DELETED}),
+    ("inactive_org", {"is_active": False}, {}),
+    ("deleted_org", {"deleted_at": _DELETED}, {}),
+]
+
+
+@pytest_asyncio.fixture
+async def team_rows():
+    """A real in-memory database holding one team per (user, organisation) standing (#20443)."""
+    from tests.helpers._sqlite_test_engine import real_savepoint_session_factory  # noqa: PLC0415
+    from user_management.models import Organization, Team, TeamMembership, User  # noqa: PLC0415
+
+    tables = [m.__table__ for m in (Organization, User, Team, TeamMembership)]
+    async for factory in real_savepoint_session_factory(tables):
+        async with factory() as session:
+            for tag, org_state, user_state in _STANDINGS:
+                org = Organization(id=uuid.uuid4(), name=tag, slug=tag, **org_state)
+                user = User(id=uuid.uuid4(), email=f"{tag}@example.test", username=tag, org_id=org.id, **user_state)
+                team = Team(id=uuid.uuid4(), org_id=org.id, name=tag)
+                session.add_all([org, user, team])
+                await session.flush()
+                session.add(TeamMembership(team_id=team.id, user_id=user.id, role="member"))
+            await session.commit()
+            yield session
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tag, teams", [(t, 1 if t == "live" else 0) for t, _o, _u in _STANDINGS])
+async def test_the_team_lookup_returns_a_team_only_for_a_live_user_in_a_live_organisation(team_rows, tag, teams):
+    """#20443: the real query over real rows; a team's org_id is NOT NULL, so no org-less team exists."""
+    from autobot_shared.user_management.team_service import TeamService  # noqa: PLC0415
+    from user_management.models import User  # noqa: PLC0415
+
+    user_id = (await team_rows.execute(select(User.id).where(User.username == tag))).scalar_one()
+    found = await TeamService(team_rows, TenantContext(org_id=None)).get_user_teams(user_id)
+    assert [t.name for t in found] == ([tag] * teams)

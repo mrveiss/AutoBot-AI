@@ -55,6 +55,7 @@ def _user(active=True):
     return SimpleNamespace(
         id=uuid.uuid4(), username="alice", email="a@x.io", display_name="A", full_name="A B", is_active=active,
         deleted_at=None, scim_external_id=None, created_at=NOW, updated_at=NOW,
+        org_id=None,  # the lifecycle reads it to queue the knowledge-base epoch bump (#20443); none: nothing to bump
     )  # fmt: skip
 
 
