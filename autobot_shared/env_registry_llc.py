@@ -422,3 +422,71 @@ env_registry.register_env_var(
         component="orchestrator",
     )
 )
+
+env_registry.register_env_var(
+    env_registry.EnvVarSpec(
+        name="AUTOBOT_USER_EMAIL_AUDIT_SCHEDULE",
+        type=str,
+        default="40 3 * * 0",
+        description=(
+            "5-field cron ('m h dom mon dow') for the audit that proposes a human-approved rewrite of "
+            "user emails stored in a form that differs from their normalised form (#18395, #17038). It "
+            "files at most one pending approval and writes no user row. Default weekly, Sunday 03:40 UTC."
+        ),
+        component="orchestrator",
+    )
+)
+
+env_registry.register_env_var(
+    env_registry.EnvVarSpec(
+        name="AUTOBOT_USER_EMAIL_AUDIT_BATCH_SIZE",
+        type=int,
+        default=500,
+        description=("Users read per query by the legacy-email audit (#18395), scanned in id order. Floored at 50."),
+        range=(50, None),
+        component="orchestrator",
+    )
+)
+
+env_registry.register_env_var(
+    env_registry.EnvVarSpec(
+        name="AUTOBOT_USER_EMAIL_AUDIT_LISTED_MAX",
+        type=int,
+        default=200,
+        description=(
+            "Most user ids the legacy-email proposal lists (#18395). The count is always exact; only the "
+            "ids an approval may rewrite are capped, so a larger set is approved and rewritten in rounds. "
+            "Floored at 1."
+        ),
+        range=(1, None),
+        component="orchestrator",
+    )
+)
+
+env_registry.register_env_var(
+    env_registry.EnvVarSpec(
+        name="AUTOBOT_USER_EMAIL_SLM_TIMEOUT_S",
+        type=int,
+        default=60,
+        description=(
+            "Seconds the backend waits on each call to the SLM legacy-email list and rewrite endpoints "
+            "(#18395). Clamped to 5-600."
+        ),
+        range=(5, 600),
+        component="orchestrator",
+    )
+)
+
+env_registry.register_env_var(
+    env_registry.EnvVarSpec(
+        name="AUTOBOT_USER_EMAIL_REWRITE_MAX_IDS",
+        type=int,
+        default=500,
+        description=(
+            "Most user ids one SLM legacy-email rewrite request may carry (#18395). Larger approved sets "
+            "are rewritten in rounds. Floored at 1."
+        ),
+        range=(1, None),
+        component="slm",
+    )
+)
