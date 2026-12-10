@@ -4,8 +4,9 @@
 # Author: mrveiss
 """Copy Redis-persisted workflows into the durable ``workflows`` table (#14210).
 
-``api/workflow_state.py``'s ``WorkflowStateMachine`` is the crash-recoverable
-store for workflows created through the orchestration path — real user data,
+``api/workflow_state.py``'s ``WorkflowStateMachine`` (retired by #23002, which
+moved its key names here) was the crash-recoverable store for workflows created
+through the orchestration path — real user data,
 unlike the plain in-memory ``active_workflows`` dict in ``api/workflow.py``
 (process-local, already erased on every restart; nothing here or elsewhere
 can recover that half after the fact, since a script cannot reach another
@@ -51,7 +52,6 @@ from typing import List
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api.workflow_state import ACTIVE_SET, KEY_PREFIX
 from autobot_shared.logging_manager import get_logger, setup_logging
 from autobot_shared.redis_client import get_async_redis_client
 from llc.models.enums import WorkflowStatus
@@ -61,6 +61,9 @@ from user_management.database import get_async_session_factory
 logger = get_logger(__name__)
 
 REDIS_DATABASE = "workflows"
+# The keys the retired ``WorkflowStateMachine`` wrote (#23002): this backfill is their last reader.
+KEY_PREFIX = "autobot:workflow:"
+ACTIVE_SET = "autobot:workflow:active"
 
 
 @dataclass
