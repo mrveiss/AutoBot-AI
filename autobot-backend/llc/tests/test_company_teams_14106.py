@@ -23,7 +23,7 @@ from autobot_shared.db_session import POST_COMMIT_CALLBACKS
 from autobot_shared.user_management.models.audit import AuditLog
 from autobot_shared.user_management.models.team import Team
 from autobot_shared.user_management.revocation_outcome import (
-    MEMBERSHIP_HARD_DELETE_INCOMPLETE_MESSAGE,
+    MEMBERSHIP_NOT_REPEATABLE_MESSAGE,
     MEMBERSHIP_REMOVAL_INCOMPLETE_MESSAGE,
 )
 from llc.api import company_teams as routes
@@ -217,7 +217,7 @@ async def test_team_delete_answers_503_when_the_bump_fails_and_the_change_stands
     ):
         await _call("delete", session, _ctx())
     assert raised.value.status_code == 503
-    assert raised.value.detail == MEMBERSHIP_HARD_DELETE_INCOMPLETE_MESSAGE
+    assert raised.value.detail == MEMBERSHIP_NOT_REPEATABLE_MESSAGE
     assert team.deleted_at is not None, "the soft delete stands"
     session.commit.assert_awaited_once()
     session.rollback.assert_not_awaited()

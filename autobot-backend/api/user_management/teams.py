@@ -42,7 +42,7 @@ from autobot_shared.http_refusal import fixed_refusal
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.models.pagination import PaginationParams
 from autobot_shared.user_management.revocation_outcome import (
-    MEMBERSHIP_HARD_DELETE_INCOMPLETE_MESSAGE,
+    MEMBERSHIP_NOT_REPEATABLE_MESSAGE,
     MEMBERSHIP_REMOVAL_INCOMPLETE_MESSAGE,
     commit_or_503,
 )
@@ -238,7 +238,7 @@ async def delete_team(
     try:
         await team_service.delete_team(team_id, hard_delete=hard_delete)
         # A soft-deleted team is no longer found, so neither kind of delete can be repeated (#20443).
-        await commit_or_503(team_service.session, membership_message=MEMBERSHIP_HARD_DELETE_INCOMPLETE_MESSAGE)
+        await commit_or_503(team_service.session, membership_message=MEMBERSHIP_NOT_REPEATABLE_MESSAGE)
         return TeamDeletedResponse(
             message=f"Team {team_id} deleted successfully",
         )

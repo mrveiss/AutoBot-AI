@@ -40,7 +40,7 @@ from api.schemas_agent import (
 from api.user_management.dependencies import get_current_user, require_org_context
 from api.user_management.teams import _membership_to_response, _team_to_response
 from autobot_shared.user_management.revocation_outcome import (
-    MEMBERSHIP_HARD_DELETE_INCOMPLETE_MESSAGE,
+    MEMBERSHIP_NOT_REPEATABLE_MESSAGE,
     MEMBERSHIP_REMOVAL_INCOMPLETE_MESSAGE,
     commit_or_503,
 )
@@ -122,7 +122,7 @@ async def delete_company_team(
     try:
         await _team_service(session, company_id, ctx).delete_team(team_id, hard_delete=False)
         # A soft-deleted team is no longer found, so a repeat answers 404 and cannot re-queue the bump (#20443).
-        await commit_or_503(session, membership_message=MEMBERSHIP_HARD_DELETE_INCOMPLETE_MESSAGE)
+        await commit_or_503(session, membership_message=MEMBERSHIP_NOT_REPEATABLE_MESSAGE)
     except TeamNotFoundError:
         await session.rollback()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_TEAM_NOT_FOUND)

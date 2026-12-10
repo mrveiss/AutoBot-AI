@@ -48,6 +48,6 @@ async def test_only_unrelated_errors_propagate_unchanged(monkeypatch):
 async def test_the_membership_message_is_chosen_per_route(monkeypatch):
     _failing(monkeypatch, MembershipEpochBumpError("x"))
     with pytest.raises(HTTPException) as caught:
-        await outcome.commit_or_503(object(), membership_message=outcome.MEMBERSHIP_HARD_DELETE_INCOMPLETE_MESSAGE)
+        await outcome.commit_or_503(object(), membership_message=outcome.MEMBERSHIP_NOT_REPEATABLE_MESSAGE)
 
-    assert caught.value.detail == outcome.MEMBERSHIP_HARD_DELETE_INCOMPLETE_MESSAGE
+    assert caught.value.detail == outcome.MEMBERSHIP_NOT_REPEATABLE_MESSAGE

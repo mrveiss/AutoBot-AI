@@ -39,10 +39,18 @@ MEMBERSHIP_INCOMPLETE_MESSAGE = (
     "Repeat the request to retry the invalidation."
 )
 
-#: A hard delete cannot be repeated (the rows are gone, a repeat answers 404): the caches expire on their own.
-MEMBERSHIP_HARD_DELETE_INCOMPLETE_MESSAGE = (
+#: A deletion cannot be repeated (a hard-deleted row is gone and a soft-deleted team is no longer found, so a
+#: repeat answers 404): the caches expire on their own.
+MEMBERSHIP_NOT_REPEATABLE_MESSAGE = (
     "The deletion was applied, but team access caches may not have been invalidated. "
     "They expire on their own; do not repeat the request."
+)
+
+#: A hard delete cannot be repeated (the account or organisation and its username are gone, a repeat answers 404):
+#: the sessions it held end when they expire.
+REVOCATION_NOT_REPEATABLE_MESSAGE = (
+    "The deletion was applied, but existing sessions may not have been revoked. "
+    "They end when they expire; do not repeat the request."
 )
 
 #: A member removal cannot be repeated (the membership row is gone, a repeat answers 400).

@@ -31,11 +31,12 @@ from autobot_shared import membership_epoch
 from autobot_shared.auth.permissions import Role
 from autobot_shared.user_management import password_epoch
 from autobot_shared.user_management.revocation_outcome import (
-    MEMBERSHIP_HARD_DELETE_INCOMPLETE_MESSAGE,
     MEMBERSHIP_INCOMPLETE_MESSAGE,
+    MEMBERSHIP_NOT_REPEATABLE_MESSAGE,
     MEMBERSHIP_REMOVAL_INCOMPLETE_MESSAGE,
     RENAME_REVOCATION_INCOMPLETE_MESSAGE,
     REVOCATION_INCOMPLETE_MESSAGE,
+    REVOCATION_NOT_REPEATABLE_MESSAGE,
 )
 from testkit.fake_async_session import FakeAsyncSession, FakeResult
 
@@ -85,7 +86,7 @@ def _answer(user, org, team=None, membership=None):
         if "FROM team_memberships" in text:
             return FakeResult([membership])
         if "FROM teams" in text:
-            return FakeResult([team])
+            return FakeResult([] if "deleted_at IS NULL" in text and team.deleted_at else [team])
         return FakeResult([] if "deleted_at IS NULL" in text and user.deleted_at else [user])
 
     return answer
@@ -353,7 +354,7 @@ async def test_user_hard_delete_bump_failure_answers_503_saying_not_to_repeat(wo
     bumps.down = True
     response = await _delete(world, f"/users/{world.user.id}?hard_delete=true")
 
-    assert response.status_code == 503 and response.json() == {"detail": MEMBERSHIP_HARD_DELETE_INCOMPLETE_MESSAGE}
+    assert response.status_code == 503 and response.json() == {"detail": MEMBERSHIP_NOT_REPEATABLE_MESSAGE}
     assert world.user in world.session.deleted and world.session.commits == 1
 
 
@@ -362,7 +363,7 @@ async def test_org_hard_delete_bump_failure_answers_503_saying_not_to_repeat(wor
     bumps.down = True
     response = await _delete(world, f"/organizations/{ORG}?hard_delete=true")
 
-    assert response.status_code == 503 and response.json() == {"detail": MEMBERSHIP_HARD_DELETE_INCOMPLETE_MESSAGE}
+    assert response.status_code == 503 and response.json() == {"detail": MEMBERSHIP_NOT_REPEATABLE_MESSAGE}
     assert world.org in world.session.deleted and world.session.commits == 1
 
 
@@ -400,7 +401,7 @@ async def test_team_delete_bump_failure_answers_503_saying_not_to_repeat(world, 
     bumps.down = True
     response = await _delete(world, f"/teams/{TEAM}{query}")
 
-    assert response.status_code == 503 and response.json() == {"detail": MEMBERSHIP_HARD_DELETE_INCOMPLETE_MESSAGE}
+    assert response.status_code == 503 and response.json() == {"detail": MEMBERSHIP_NOT_REPEATABLE_MESSAGE}
     assert world.session.commits == 1
     assert (world.team.deleted_at is not None) or (world.team in world.session.deleted)
 
@@ -419,3 +420,44 @@ async def test_team_member_removal_bump_failure_answers_503_saying_not_to_repeat
 
     assert response.status_code == 503 and response.json() == {"detail": MEMBERSHIP_REMOVAL_INCOMPLETE_MESSAGE}
     assert world.membership in world.session.deleted and world.session.commits == 1
+
+
+@pytest.mark.asyncio
+async def test_user_hard_delete_marker_failure_answers_503_saying_not_to_repeat_and_the_repeat_is_404(world, store):
+    store.down = True
+    response = await _delete(world, f"/users/{world.user.id}?hard_delete=true")
+
+    assert response.status_code == 503 and response.json() == {"detail": REVOCATION_NOT_REPEATABLE_MESSAGE}
+    assert world.user in world.session.deleted and world.session.commits == 1
+    world.session.default_result = lambda stmt: FakeResult([])  # the row is gone
+    _reconnect(world)
+
+    assert (await _delete(world, f"/users/{world.user.id}?hard_delete=true")).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_org_hard_delete_marker_failure_answers_503_saying_not_to_repeat(world, store):
+    store.down = True
+    response = await _delete(world, f"/organizations/{ORG}?hard_delete=true")
+
+    assert response.status_code == 503 and response.json() == {"detail": REVOCATION_NOT_REPEATABLE_MESSAGE}
+    assert world.org in world.session.deleted and world.session.commits == 1
+
+
+@pytest.mark.asyncio
+async def test_a_repeated_team_delete_is_404_so_not_repeating_is_true(world, store):
+    assert (await _delete(world, f"/teams/{TEAM}")).status_code == 200
+    assert world.team.deleted_at is not None
+    _reconnect(world)
+
+    assert (await _delete(world, f"/teams/{TEAM}")).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_a_repeated_member_removal_is_400_so_not_repeating_is_true(world, store):
+    assert (await _delete(world, f"/teams/{TEAM}/members/{world.user.id}")).status_code == 200
+    assert world.membership in world.session.deleted
+    world.session.default_result = lambda stmt: FakeResult([])  # the membership row is gone
+    _reconnect(world)
+
+    assert (await _delete(world, f"/teams/{TEAM}/members/{world.user.id}")).status_code == 400

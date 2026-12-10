@@ -23,7 +23,7 @@ from fastapi import HTTPException
 from autobot_shared import membership_epoch
 from autobot_shared.db_session import POST_COMMIT_CALLBACKS
 from autobot_shared.user_management.revocation_outcome import (
-    MEMBERSHIP_HARD_DELETE_INCOMPLETE_MESSAGE,
+    MEMBERSHIP_NOT_REPEATABLE_MESSAGE,
     MEMBERSHIP_REMOVAL_INCOMPLETE_MESSAGE,
 )
 from testkit.fake_async_session import FakeAsyncSession
@@ -77,7 +77,7 @@ def world(monkeypatch):
 async def test_team_delete_answers_503_not_to_repeat_when_the_bump_fails_and_the_delete_stands(world, bumps):
     with pytest.raises(HTTPException) as raised:
         await autobot_teams.delete_team(_TEAM_ID, {}, world.session)
-    assert raised.value.status_code == 503 and raised.value.detail == MEMBERSHIP_HARD_DELETE_INCOMPLETE_MESSAGE
+    assert raised.value.status_code == 503 and raised.value.detail == MEMBERSHIP_NOT_REPEATABLE_MESSAGE
     assert world.team.deleted_at is not None, "the soft delete stands"
     assert world.session.commits == 1 and world.session.rollbacks == 0
 

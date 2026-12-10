@@ -32,8 +32,10 @@ from autobot_shared.http_refusal import fixed_refusal
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.models.pagination import PaginationParams
 from autobot_shared.user_management.revocation_outcome import (
-    MEMBERSHIP_HARD_DELETE_INCOMPLETE_MESSAGE,
     MEMBERSHIP_INCOMPLETE_MESSAGE,
+    MEMBERSHIP_NOT_REPEATABLE_MESSAGE,
+    REVOCATION_INCOMPLETE_MESSAGE,
+    REVOCATION_NOT_REPEATABLE_MESSAGE,
     commit_or_503,
 )
 from user_management.services import OrganizationService, TenantContext
@@ -220,11 +222,11 @@ async def delete_organization(
     """Delete organization."""
     try:
         await org_service.delete_organization(org_id, hard_delete=hard_delete)
+        # A hard delete cannot be repeated (the rows are gone, a repeat answers 404): both answers say so (#20443).
         await commit_or_503(
-            org_service.session,  # a failed revocation is answered, not only logged (#20443)
-            membership_message=(
-                MEMBERSHIP_HARD_DELETE_INCOMPLETE_MESSAGE if hard_delete else MEMBERSHIP_INCOMPLETE_MESSAGE
-            ),
+            org_service.session,  # a failed revocation is answered, not only logged
+            REVOCATION_NOT_REPEATABLE_MESSAGE if hard_delete else REVOCATION_INCOMPLETE_MESSAGE,
+            membership_message=MEMBERSHIP_NOT_REPEATABLE_MESSAGE if hard_delete else MEMBERSHIP_INCOMPLETE_MESSAGE,
         )
         return OrganizationDeletedResponse(
             message=f"Organization {org_id} deleted successfully",
