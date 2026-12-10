@@ -207,6 +207,7 @@ class _KB:
         if self._delete_raises:
             raise self._delete_raises
         self.deleted.append(fact_id)
+        return {"status": "success", "fact_id": fact_id, "action": "deleted"}
 
 
 @pytest.fixture
@@ -234,6 +235,26 @@ async def test_removing_a_file_deletes_every_document_recording_that_path(remove
     assert result["removed"] == 2
     assert kb.deleted == ["a", "b"]
     assert kb.searched[0][0] == "file_path", "documents are addressed by the metadata the ingest records"
+
+
+@pytest.mark.asyncio
+async def test_a_delete_returning_error_status_is_not_counted_as_removed(remove):
+    """#20183: delete_fact fails closed (status=error, row kept); the watcher must report it."""
+
+    class _FailingKB(_KB):
+        async def delete_fact(self, fact_id):
+            if fact_id == "b":
+                return {"status": "error", "message": "vector delete failed"}
+            if fact_id == "c":
+                return {"status": "error", "message": "Fact not found"}
+            return await super().delete_fact(fact_id)
+
+    kb = _FailingKB({"status": "success", "fact_ids": ["a", "b", "c"], "count": 3})
+    result = await remove(kb)(Path("/watched/gone.txt"))
+
+    assert result["status"] == "error"
+    assert result["removed"] == 2, "a succeeded and c was already gone; b is still searchable"
+    assert "b:" in result["message"] and "c:" not in result["message"]
 
 
 @pytest.mark.asyncio

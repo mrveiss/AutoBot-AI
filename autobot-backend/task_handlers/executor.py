@@ -57,7 +57,9 @@ def submitter_metadata(task_payload: Dict[str, Any]) -> Dict[str, Any]:
 
     Read from the task's top level, the same trust level as ``user_role`` that
     ``WorkerNode.execute_task`` already authorises on; never from the handler's own ``metadata``
-    payload, which is the LLM's. A task submitted without a user (a schedule or system origin) gets
+    payload, which is the LLM's. The envelope is self-asserted: any holder of the Redis password can publish
+    to ``orchestrator_tasks`` and name any user, so the identity is as trustworthy as that password (#20183).
+    A task submitted without a user (a schedule or system origin) gets
     no ``user_id``, and a KB write handler refuses it (#19517).
     """
     return {key: str(task_payload[key]) for key in ("user_id", "org_id") if task_payload.get(key)}
