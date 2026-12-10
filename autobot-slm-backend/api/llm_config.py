@@ -188,7 +188,7 @@ def _require_unique_names(providers: List[LLMProviderConfig]) -> None:
     names = [p.name for p in providers]
     if not all(names) or len(set(names)) != len(names):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="provider names must be unique and non-empty"
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="provider names must be unique and non-empty"
         )
 
 
@@ -212,7 +212,7 @@ async def _merge_providers(
             for p in providers
         ]
     except MaskedKeySubmitted as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     except VaultClientError as exc:
         logger.error("LLM config save: secrets vault unavailable: %s", type(exc).__name__)
         raise HTTPException(
