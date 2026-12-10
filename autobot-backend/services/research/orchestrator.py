@@ -31,6 +31,7 @@ from typing import Any, Dict, List, Tuple
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
+from knowledge.write_scope import internal_write_scope
 from knowledge_base_factory import get_knowledge_base_or_none
 from services.claim_verifier import ClaimVerifier, CorroborationResult
 from services.knowledge_grounding_models import KBSource
@@ -41,7 +42,6 @@ from .extractor import extract_claims
 from .models import ExtractedClaim, ResearchBudget, ResearchFactOut, ResearchResponse, StoredFact
 from .planner import decompose_question, filter_skip_known, prune_low_value
 from .synthesizer import synthesize_answer
-from knowledge.write_scope import internal_write_scope
 
 logger = get_logger(__name__)
 
