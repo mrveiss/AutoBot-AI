@@ -32,6 +32,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.user_management.email_normalization import normalize_email
 from autobot_shared.user_management.models.user import UserCore
 from autobot_shared.user_management.user_service_errors import DuplicateUserError
 
@@ -72,7 +73,7 @@ async def _resolve_conflict(email: str, username: str, find_existing: FindExisti
     """
     existing = await find_existing(email, username)
     if existing is not None:
-        if existing.email.lower() == email.lower():
+        if normalize_email(existing.email) == normalize_email(email):
             return DuplicateUserError(f"User with email '{email}' already exists", field="email")
         return DuplicateUserError(f"User with username '{username}' already exists", field="username")
 
