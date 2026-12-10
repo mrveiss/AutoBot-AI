@@ -154,3 +154,87 @@ async def test_run_task_clears_checkpoint_on_failure():
         with pytest.raises(RuntimeError):
             await loop.run_task("do it", task_id="task-x")
     loop._clear_run_checkpoint.assert_awaited_with("task-x")
+
+
+@pytest.mark.asyncio
+async def test_resume_run_marks_failed_and_drops_the_checkpoint_on_a_total_budget_timeout():
+    """#17469: a resumed run that outlives total_task_timeout_ms ends FAILED, like run_task."""
+    import asyncio
+
+    from agent_loop.timeouts import AgentLoopTimeout
+    from agent_loop.types import LoopState
+
+    loop = _loop()
+    loop.config.total_task_timeout_ms = 20
+
+    async def hang():
+        await asyncio.sleep(30)
+
+    slack = MagicMock()
+    slack.post_task_completion = AsyncMock()
+    loop._execute_main_loop = hang
+    loop._clear_run_checkpoint = AsyncMock()
+    with patch.object(AgentLoop, "load_run_snapshot", AsyncMock(return_value=_ctx().to_snapshot())):
+        with patch.object(_loop_module, "get_slack_hook", return_value=slack):
+            with pytest.raises(AgentLoopTimeout):
+                await loop.resume_run("task-abc")
+    assert loop._state == LoopState.FAILED
+    slack.post_task_completion.assert_awaited_once()
+    loop._clear_run_checkpoint.assert_awaited_once_with("task-abc")
+
+
+def _timed_loop():
+    from unittest.mock import MagicMock
+
+    loop = _loop()
+    loop.config.total_task_timeout_ms = 20
+    loop._execute_main_loop = AsyncMock(return_value=[])
+    loop._clear_run_checkpoint = AsyncMock()
+    slack = MagicMock(post_agent_status=AsyncMock(), post_task_completion=AsyncMock())
+    return loop, slack
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["_create_task_plan", "_finalize_task"])
+async def test_run_task_bounds_planning_and_finalisation_by_the_total_budget(stage):
+    """#17469: a stalled planner or completion-think cannot keep run_task waiting past total_task_timeout_ms."""
+    import asyncio
+
+    from agent_loop.timeouts import AgentLoopTimeout
+    from agent_loop.types import LoopState
+
+    loop, slack = _timed_loop()
+
+    async def hang(*_a, **_k):
+        await asyncio.sleep(30)
+
+    loop._create_task_plan = AsyncMock()
+    loop._finalize_task = AsyncMock(return_value={})
+    setattr(loop, stage, hang)
+    with patch.object(_loop_module, "get_slack_hook", return_value=slack):
+        with pytest.raises(AgentLoopTimeout):
+            await loop.run_task("do it", task_id="task-t")
+    assert loop._state == LoopState.FAILED
+    slack.post_task_completion.assert_awaited_once()  # failure reporting still runs, outside the scope
+    loop._clear_run_checkpoint.assert_awaited_once_with("task-t")
+
+
+@pytest.mark.asyncio
+async def test_resume_run_bounds_finalisation_by_the_total_budget():
+    import asyncio
+
+    from agent_loop.timeouts import AgentLoopTimeout
+    from agent_loop.types import LoopState
+
+    loop, slack = _timed_loop()
+
+    async def hang(*_a, **_k):
+        await asyncio.sleep(30)
+
+    loop._finalize_task = hang
+    with patch.object(AgentLoop, "load_run_snapshot", AsyncMock(return_value=_ctx().to_snapshot())):
+        with patch.object(_loop_module, "get_slack_hook", return_value=slack):
+            with pytest.raises(AgentLoopTimeout):
+                await loop.resume_run("task-abc")
+    assert loop._state == LoopState.FAILED
+    loop._clear_run_checkpoint.assert_awaited_once_with("task-abc")
