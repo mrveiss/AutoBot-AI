@@ -49,7 +49,10 @@ GLOB_DECLARED_UNCOVERED: dict[str, tuple[set[str], str]] = {
         "root-relative `*.conf` sweep; the matching files live outside the python filter's trees",
     ),
     "*.json": (
-        {"repo_tests/i18n_untranslated_ratchet_test.py", "repo_tests/user_mode_values_19437_test.py"},
+        {
+            "repo_tests/i18n_untranslated_ratchet_test.py",
+            "repo_tests/user_mode_values_19437_test.py",
+        },
         "root-relative `*.json` sweep; the matching files live outside the python filter's trees",
     ),
     "*.md": (
@@ -119,21 +122,6 @@ GLOB_DECLARED_UNCOVERED: dict[str, tuple[set[str], str]] = {
     "*.css": (
         {"repo_tests/primary_fill_label_reads_text_on_primary_20425_test.py"},
         "root-relative `*.css` sweep; the matching files live outside the python filter's trees (#20425).",
-    ),
-    "*.vue": (
-        {
-            "repo_tests/primary_fill_label_reads_text_on_primary_20425_test.py",
-            "repo_tests/_hardcoded_colour_detect.py",
-            "repo_tests/_hardcoded_ui_literal_detect.py",
-            "repo_tests/_raw_palette_detect.py",
-            "repo_tests/dead_icon_selector_ratchet_19491_test.py",
-            "repo_tests/icon_rule_sets_font_size_only_19875_test.py",
-            "repo_tests/slm_frontend_bare_ui_literals_test.py",
-            "repo_tests/raw_table_ratchet_17562_test.py",
-            "repo_tests/slm_frontend_calls_reach_served_routes_test.py",
-            "repo_tests/v_html_sanitiser_guard_19118_test.py",
-        },
-        "root-relative `*.vue` sweep; the matching files live outside the python filter's trees",
     ),
     "*.yaml": (
         {
@@ -234,10 +222,6 @@ GLOB_DECLARED_UNCOVERED: dict[str, tuple[set[str], str]] = {
         {"repo_tests/code_quality_guard_reach_test.py"},
         "CI metadata tree; covering it runs twelve shards on almost every pull request (#15900)",
     ),
-    ".github/actions/*/action.yml": (
-        {"repo_tests/python_version_declaration_drift_test.py"},
-        "CI metadata tree; covering it runs twelve shards on almost every pull request (#15900)",
-    ),
     ".github/workflows/*.yaml": (
         {
             "repo_tests/python_version_declaration_drift_test.py",
@@ -315,24 +299,39 @@ GLOB_RUN_BY_A_DEDICATED_WORKFLOW: dict[str, tuple[set[str], str, str]] = {
     ".github/workflows/*.yml": (
         {
             "repo_tests/_pr_dispatch.py",
+            "repo_tests/ci_download_caches_22924_test.py",
+            "repo_tests/ci_shared_suite_venv_is_never_mutated_test.py",
+            "repo_tests/ci_venv_cache_trust_boundary_test.py",
             "repo_tests/comment_line_number_citations_test.py",
+            "repo_tests/durations_cache_save_and_restore_test.py",
             "repo_tests/python_version_declaration_drift_test.py",
             "repo_tests/workflow_rc_capture_test.py",
         },
         ".github/workflows/actionlint.yml",
-        "the dispatch-only guards and the three workflow-tree guards read only workflow YAML and repo files; actionlint.yml fires on every workflow change, "
-        "and covering `.github/workflows/**` in the python filter would run the twelve-shard suite on each one (#20825)",
+        "the dispatch-only guards and the four workflow-tree guards read only workflow YAML and repo files; "
+        "actionlint.yml fires on every workflow change, "
+        "and covering `.github/workflows/**` in the python filter would run the twelve-shard suite on each one "
+        "(#20825; #22743 adds the durations-cache guard; #22924 the download-cache guard; "
+        "#22943/#22944 the venv guards)",
+    ),
+    # #22924/#22948, #22943/#22944: the download-cache and shared-venv guards read every composite action's
+    # `action.yml`, as the version-drift guard already did; actionlint.yml fires on `.github/actions/**` and runs
+    # them, so the python filter need not cover it.
+    ".github/actions/*/action.yml": (
+        {
+            "repo_tests/ci_download_caches_22924_test.py",
+            "repo_tests/ci_shared_suite_venv_is_never_mutated_test.py",
+            "repo_tests/python_version_declaration_drift_test.py",
+        },
+        ".github/workflows/actionlint.yml",
+        "the version-drift, download-cache and shared-venv guards read only workflow and composite-action YAML "
+        "(and one CI script); actionlint.yml fires on `.github/actions/**` and runs them, and covering that tree "
+        "in the python filter would run the twelve-shard suite on each action edit (#22924; #22948; #22943; #22944)",
     ),
     ".github/filters/*.yml": (
         {"repo_tests/_pr_dispatch.py"},
         ".github/workflows/actionlint.yml",
         "the dispatch contract guard reads only the satellite filter files; actionlint.yml fires on them, "
         "and covering `.github/filters/**` in the python filter would run the twelve-shard suite on each edit (#20825)",
-    ),
-    "scripts/*.sh": (
-        {"repo_tests/test_pr_issue_validation_14241.py"},
-        ".github/workflows/actionlint.yml",
-        "the guard reads only shell scripts and repo_tests imports; actionlint.yml is widened to "
-        "fire on scripts, rather than running the twelve-shard suite on each script edit (#22195)",
     ),
 }

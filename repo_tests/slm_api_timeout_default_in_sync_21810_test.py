@@ -16,6 +16,9 @@ from repo_tests._paths import repo_root
 
 from tools.lint._comment_syntax import code_text
 
+# What this guard reads, declared for scoping (#22586): only the frontend trees.
+SUBJECTS = ("frontend",)
+
 SITES = (
     "autobot-frontend/src/utils/slmClient.ts",
     "autobot-slm-frontend/src/utils/ApiClient.ts",

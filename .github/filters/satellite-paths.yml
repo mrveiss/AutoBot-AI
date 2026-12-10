@@ -11,15 +11,31 @@ actionlint:
   - '.github/actions/release-promotion-base/**'
   - 'repo_tests/release_promotion_base_wiring_21713_test.py'
   - 'scripts/**'
+  - '**/*.sh'  # #22195: the pipefail guard reads every tracked shell script (the extensionless ones below)
+  - 'tools/git-hooks/**'
+  - 'autobot-infrastructure/shared/scripts/hooks/**'
+  - 'docker/apt/**'
+  - 'autobot'
+  - 'autobot-infrastructure/shared/scripts/setup/system/**'
+  - '**/*.sh.j2'
   - 'repo_tests/test_pr_issue_validation_14241.py'
   - '.github/filters/**'  # #20825
   - 'repo_tests/_pr_dispatch.py'  # #20825: the dispatch guards
   - 'repo_tests/pr_workflows_are_dispatch_only_test.py'
   - 'repo_tests/pr_event_fields_are_gone_test.py'
   - 'repo_tests/pr_dispatch_contract_test.py'
+  - 'repo_tests/satellite_filter_covers_push_paths_test.py'  # #22841
   - 'repo_tests/comment_line_number_citations_test.py'  # #20825
   - 'repo_tests/python_version_declaration_drift_test.py'  # #20825
   - 'repo_tests/workflow_rc_capture_test.py'  # #20825
+  - 'repo_tests/durations_cache_save_and_restore_test.py'  # #22743
+  - '.github/actions/**'  # #22828: the gh-retry guard reads every composite action
+  - 'repo_tests/gh_calls_go_through_retry_test.py'  # #22828
+  - 'repo_tests/python_gh_calls_go_through_retry_test.py'  # #22830: the Python sibling of the guard above
+  - 'repo_tests/ci_shared_suite_venv_is_never_mutated_test.py'  # #22943
+  - 'repo_tests/ci_venv_cache_trust_boundary_test.py'  # #22944
+  - 'repo_tests/ci_download_caches_22924_test.py'  # #22948: the download-cache guard runs from here
+  - 'scripts/lib/gh_retry.py'  # #22830: the helper that guard holds the workflow-run scripts to
 ansible-file-references:
   - '**/ansible/**/*.yml'
   - '**/ansible/**/*.yaml'
@@ -164,6 +180,18 @@ frontend-codegen-drift:
   - 'autobot-backend/services/workflow_automation/models.py'
   - 'autobot-frontend/src/types/_generated/**'
   - 'autobot-infrastructure/shared/scripts/gen_frontend_types.py'
+  # #22841: the constant mirrors, as in the workflow's own push.paths (#22750)
+  - 'autobot-infrastructure/shared/scripts/gen_frontend_constants.py'
+  - 'autobot-slm-frontend/src/types/_generated/**'
+  - 'libs/autobot-ui/src/utils/sshPort.ts'
+  - 'autobot_shared/ssot_config.py'
+  - 'autobot_shared/category_defaults.py'
+  - 'autobot_shared/tool_catalogue.py'
+  - 'autobot_shared/ssot_ssh.py'
+  - 'autobot_shared/ssot_tls.py'
+  - 'autobot-backend/api/schemas_users_dashboard_layouts.py'
+  - 'autobot-backend/llc/models/budget.py'
+  - 'autobot-backend/services/permission_matcher.py'
   - '.github/workflows/frontend-codegen-drift.yml'
   - 'requirements-ci/framework.txt'
   - 'constraints/shared.txt'
@@ -249,6 +277,17 @@ llm-optimization-real-torch:
   - '.github/workflows/llm-optimization-real-torch.yml'
 marker-tests:
   - '.github/workflows/marker-tests.yml'
+  - '.github/actions/setup-python-suite/ci-config.yaml'  # #22841
+mcp-dxt-pack:
+  - 'autobot-infrastructure/shared/mcp/tools/context7/package.json'  # #22747
+  - 'autobot-infrastructure/shared/mcp/tools/context7/bun.lock'
+  - 'autobot-infrastructure/shared/mcp/tools/context7/tsconfig.json'
+  - 'autobot-infrastructure/shared/mcp/tools/context7/scripts/pack-dxt.sh'
+  - 'autobot-infrastructure/shared/mcp/tools/context7/scripts/install-bun.sh'  # #22907
+  - 'autobot-infrastructure/shared/mcp/tools/context7/Dockerfile'  # #22907
+  - 'autobot-infrastructure/shared/mcp/tools/context7/dxt/**'
+  - 'autobot-infrastructure/shared/mcp/tools/context7/src/**'
+  - '.github/workflows/mcp-dxt-pack.yml'
 phase_validation:
   - 'autobot-backend/**/*.py'
   - 'autobot-slm-backend/**/*.py'

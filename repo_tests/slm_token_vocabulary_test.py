@@ -25,6 +25,7 @@ import itertools
 import re
 
 from repo_tests._paths import repo_root
+
 from tools.lint._comment_syntax import strip_block_comments
 
 _ROOT = repo_root()
@@ -409,13 +410,11 @@ def test_exclusive_ternary_branches_never_repeat_but_a_static_base_with_a_condit
         (3, "hover:bg-autobot-primary")
     ]
     # a double-quoted string with an apostrophe and a colon but no '...' pair is read whole, not dropped
-    lone = "\"don't bg-autobot-primary hover:bg-autobot-primary\"\n"
+    lone = '"don\'t bg-autobot-primary hover:bg-autobot-primary"\n'
     assert [(n, r) for n, s in _line_class_lists(lone) for r in _state_repeats(s, v)] == [
         (1, "hover:bg-autobot-primary")
     ]
-    assert [r for _, s in _element_class_lists(together) for r in _state_repeats(s, v)] == [
-        "hover:bg-autobot-primary"
-    ]
+    assert [r for _, s in _element_class_lists(together) for r in _state_repeats(s, v)] == ["hover:bg-autobot-primary"]
 
 
 def test_no_class_attribute_is_lost_to_quote_mispairing() -> None:
