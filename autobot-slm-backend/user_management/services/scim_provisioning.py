@@ -32,7 +32,9 @@ async def commit_new_user(db: AsyncSession) -> None:
     try:
         await commit_reporting_revocation(db)
     except RevocationIncompleteError:
-        logger.warning("Marker not recorded for a user created inactive; it has no sessions yet (#20443)")
+        logger.warning(
+            "Post-commit invalidation not recorded for a user created inactive; it has no sessions yet (#20443)"
+        )
 
 
 async def provision_user(db: AsyncSession, fields: dict) -> User:

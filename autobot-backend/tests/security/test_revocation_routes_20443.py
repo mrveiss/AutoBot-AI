@@ -30,6 +30,7 @@ from autobot_shared import membership_epoch
 from autobot_shared.auth.permissions import Role
 from autobot_shared.user_management import password_epoch
 from autobot_shared.user_management.revocation_outcome import (
+    MEMBERSHIP_HARD_DELETE_INCOMPLETE_MESSAGE,
     MEMBERSHIP_INCOMPLETE_MESSAGE,
     RENAME_REVOCATION_INCOMPLETE_MESSAGE,
     REVOCATION_INCOMPLETE_MESSAGE,
@@ -307,4 +308,65 @@ async def test_org_deactivate_answers_503_when_the_membership_bump_fails_and_a_r
     _reconnect(world)
 
     assert (await _post(world, f"/organizations/{ORG}/deactivate")).status_code == 200
+    assert bumps.bumped == [ORG]
+
+
+@pytest.mark.asyncio
+async def test_activate_answers_503_when_the_membership_bump_fails_and_a_repeat_bumps(world, store, bumps):
+    world.user.is_active = False
+    bumps.down = True
+    response = await _post(world, f"/users/{world.user.id}/activate")
+
+    assert response.status_code == 503 and response.json() == {"detail": MEMBERSHIP_INCOMPLETE_MESSAGE}
+    assert world.user.is_active is True and world.session.commits == 1
+    bumps.down = False
+    _reconnect(world)
+
+    assert (await _post(world, f"/users/{world.user.id}/activate")).status_code == 200
+    assert bumps.bumped == [ORG], "the repeat meets an already active user and still queues the bump"
+
+
+@pytest.mark.asyncio
+async def test_user_hard_delete_bump_failure_answers_503_saying_not_to_repeat(world, store, bumps):
+    bumps.down = True
+    response = await _delete(world, f"/users/{world.user.id}?hard_delete=true")
+
+    assert response.status_code == 503 and response.json() == {"detail": MEMBERSHIP_HARD_DELETE_INCOMPLETE_MESSAGE}
+    assert world.user in world.session.deleted and world.session.commits == 1
+
+
+@pytest.mark.asyncio
+async def test_org_hard_delete_bump_failure_answers_503_saying_not_to_repeat(world, store, bumps):
+    bumps.down = True
+    response = await _delete(world, f"/organizations/{ORG}?hard_delete=true")
+
+    assert response.status_code == 503 and response.json() == {"detail": MEMBERSHIP_HARD_DELETE_INCOMPLETE_MESSAGE}
+    assert world.org in world.session.deleted and world.session.commits == 1
+
+
+@pytest.mark.asyncio
+async def test_user_soft_delete_bump_failure_answers_503_and_the_repeat_requeues_the_bump(world, store, bumps):
+    bumps.down = True
+    response = await _delete(world, f"/users/{world.user.id}")
+
+    assert response.status_code == 503 and response.json() == {"detail": MEMBERSHIP_INCOMPLETE_MESSAGE}
+    assert world.user.deleted_at is not None
+    bumps.down = False
+    _reconnect(world)
+
+    assert (await _delete(world, f"/users/{world.user.id}")).status_code == 200
+    assert bumps.bumped == [ORG], "the repeat finds the soft-deleted user (include_deleted) and queues the bump"
+
+
+@pytest.mark.asyncio
+async def test_org_soft_delete_bump_failure_answers_503_and_the_repeat_requeues_the_bump(world, store, bumps):
+    bumps.down = True
+    response = await _delete(world, f"/organizations/{ORG}")
+
+    assert response.status_code == 503 and response.json() == {"detail": MEMBERSHIP_INCOMPLETE_MESSAGE}
+    assert world.org.deleted_at is not None
+    bumps.down = False
+    _reconnect(world)
+
+    assert (await _delete(world, f"/organizations/{ORG}")).status_code == 200
     assert bumps.bumped == [ORG]

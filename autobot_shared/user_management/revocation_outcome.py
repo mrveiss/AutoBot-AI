@@ -39,6 +39,12 @@ MEMBERSHIP_INCOMPLETE_MESSAGE = (
     "Repeat the request to retry the invalidation."
 )
 
+#: A hard delete cannot be repeated (the rows are gone, a repeat answers 404): the caches expire on their own.
+MEMBERSHIP_HARD_DELETE_INCOMPLETE_MESSAGE = (
+    "The deletion was applied, but team access caches may not have been invalidated. "
+    "They expire on their own; do not repeat the request."
+)
+
 #: A rename cannot be retried: repeating it changes nothing, so no marker for the old name is queued.
 RENAME_REVOCATION_INCOMPLETE_MESSAGE = (
     "The change was applied, but sessions issued under the old username may not have been revoked. "
@@ -58,7 +64,9 @@ async def commit_reporting_revocation(session: AsyncSession) -> None:
     """Commit and run the post-commit callbacks; raise :class:`RevocationIncompleteError` if a marker failed.
 
     A failed membership-epoch bump raises :class:`MembershipInvalidationIncompleteError`; if a marker failed
-    too, the revocation error wins. Any other failed callback propagates as it was.
+    too, the revocation error wins. A ``PostCommitCallbackError`` holding a marker or bump error plus unrelated
+    errors also answers as incomplete (each failure was already logged by ``_run_post_commit_callbacks``); one
+    holding only unrelated errors propagates as it was.
     """
     try:
         await commit_and_run_post_commit(session)
@@ -70,11 +78,20 @@ async def commit_reporting_revocation(session: AsyncSession) -> None:
         raise
 
 
-async def commit_or_503(session: AsyncSession, message: str = REVOCATION_INCOMPLETE_MESSAGE) -> None:
-    """:func:`commit_reporting_revocation`, answering an incomplete revocation as HTTP 503."""
+async def commit_or_503(
+    session: AsyncSession,
+    message: str = REVOCATION_INCOMPLETE_MESSAGE,
+    *,
+    membership_message: str = MEMBERSHIP_INCOMPLETE_MESSAGE,
+) -> None:
+    """:func:`commit_reporting_revocation`, answering an incomplete revocation as HTTP 503.
+
+    *message* is the 503 detail for a failed revocation marker; *membership_message* the detail for a failed
+    membership-epoch bump (a hard delete passes the one that says not to repeat).
+    """
     try:
         await commit_reporting_revocation(session)
     except MembershipInvalidationIncompleteError as exc:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=MEMBERSHIP_INCOMPLETE_MESSAGE) from exc
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=membership_message) from exc
     except RevocationIncompleteError as exc:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=message) from exc
