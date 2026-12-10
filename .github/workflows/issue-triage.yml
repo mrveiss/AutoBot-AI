@@ -72,7 +72,16 @@ concurrency:
 jobs:
   window:
     name: Issues changed since the last successful run
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -105,7 +114,16 @@ jobs:
 
   triage:
     needs: window
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -196,7 +214,16 @@ jobs:
   structure:
     name: Issue structure (milestone, phase, parent)
     needs: window
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -248,7 +275,16 @@ jobs:
   wording:
     name: Issue wording (session ids, internal roles)
     needs: window
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -261,12 +297,15 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/lib
+            scripts/ci
+            .github/actions/setup-gh
             pipeline-scripts
             autobot_shared
             .github/actions/upsert-pr-comment
 
       # #20903: the repo scripts import autobot_shared, which refuses an interpreter
       # below the .python-version floor; the runner default python3 is not guaranteed to meet it.
+      - uses: ./.github/actions/setup-gh   # #22910: no gh on the self-hosted pool
       - name: Set up Python from .python-version
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
         with:
@@ -322,7 +361,16 @@ jobs:
   cursor:
     name: Window cursor ${{ needs.window.outputs.until }}
     needs: [window, triage, structure, wording]
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 1
     permissions: {}
     steps:

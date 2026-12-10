@@ -15,6 +15,10 @@ name: Enforce Pre-commit Hooks (reusable body)
 on:
   workflow_call:
     inputs:
+      runner:
+        description: "JSON runner label(s) ci.yml passes: the self-hosted pool on a trusted run (#22975)"
+        type: string
+        default: '"ubuntu-latest"'
       sweep:
         description: "'true' runs the repo-wide pre-commit sweep; 'false' (a docs-only diff) skips it. Scheduled and manual runs keep the default."
         type: string
@@ -51,7 +55,7 @@ jobs:
     # pool is down -- the #13401 deadlock, recurring as #15185 and #14444.
     # Nothing here needs self-hosted hardware: the pins carried only the
     # generic [self-hosted, Linux, X64] labels, never an npu/gpu/cuda one.
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner) }}
     # Fail fast, not GitHub's ~360min default (#11077 precedent in
     # frontend-test.yml). This is a required, non-path-filtered context: without a
     # bound, a runner outage queues it for hours and wedges every open PR.
@@ -171,8 +175,7 @@ jobs:
         env:
           IS_PULL_REQUEST: ${{ inputs.is_pr == 'true' }}
           BASE_SHA: ${{ inputs.base_sha }}
-          PUSH_BEFORE_SHA: >-
-            ${{ github.event_name == 'push' && github.event.before || github.event.merge_group.base_sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.merge_group.base_sha }}
           # #21728: the api.ts regeneration hooks are a commit-time early warning. In CI the
           # verify-generated-types gate is the authority, on the pinned environment it builds; this job
           # has neither the pinned backend packages nor the frontends' node_modules, so the hooks could
@@ -419,7 +422,7 @@ jobs:
 
   check-instructions:
     # Self-hosted (#15310) — same reasoning as verify-precommit-config above.
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner) }}
     timeout-minutes: 15
     steps:
       - name: Checkout code
