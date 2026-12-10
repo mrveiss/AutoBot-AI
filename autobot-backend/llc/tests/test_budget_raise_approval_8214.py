@@ -10,6 +10,7 @@ from __future__ import annotations
 import uuid
 from decimal import Decimal
 from typing import AsyncIterator
+from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
@@ -18,8 +19,11 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from llc.api.budget import UpdateLimitRequest
+from llc.models.activity import LLCActivityLog
 from llc.models.budget import TOKEN_LIMIT_MAX, TOKEN_LIMIT_MIN, LLCAgentBudget
 from llc.models.enums import ApprovalStatus
+from llc.services.activity_log import LLCActivityLogService
+from llc.services.actor import ActivityRecordError
 from llc.services.approval import ApprovalHookError
 from llc.services.approval_hooks import BudgetOverridePayload
 from llc.tests.approval_enforcement_support_test import _edges  # noqa: F401 -- autouse fixture
@@ -231,3 +235,30 @@ def test_a_token_limit_below_one_is_refused_at_the_request() -> None:
             BudgetOverridePayload(agent_id="a1", token_limit=bad)
     assert UpdateLimitRequest(token_limit=1).token_limit == 1
     assert BudgetOverridePayload(agent_id="a1", token_limit=1).token_limit == 1
+
+
+@pytest.mark.asyncio
+async def test_the_limit_route_writes_a_budget_limit_updated_row_naming_the_caller(
+    session_factory,
+) -> None:  # noqa: ANN001
+    """#20101: `PATCH /limit` audits the change with the caller and the before/after limits."""
+    await _setup(session_factory, gated=False)
+    resp = await _call(session_factory, ASKER, "PATCH", _URL, {"budget_limit": "50"})
+    assert resp.status_code == 200, resp.text
+    (log,) = [r for r in await _rows(session_factory, LLCActivityLog) if r.action == "budget.limit_updated"]
+    assert str(log.actor_user_id) == str(ASKER)
+    assert Decimal(log.before_state["budget_limit"]) == Decimal("10")
+    assert Decimal(log.after_state["budget_limit"]) == Decimal("50")
+
+
+@pytest.mark.asyncio
+async def test_a_failed_audit_write_fails_the_limit_route_and_leaves_the_limit_unchanged(
+    session_factory,
+) -> None:  # noqa: ANN001
+    """#20101: the audit row is part of the write, so a failed one rolls the limit change back."""
+    await _setup(session_factory, gated=False)
+    with patch.object(LLCActivityLogService, "record", AsyncMock(side_effect=RuntimeError("audit store down"))):
+        with pytest.raises(ActivityRecordError, match="audit store down"):
+            await _call(session_factory, ASKER, "PATCH", _URL, {"budget_limit": "50"})
+    assert (await _budget(session_factory)).budget_limit == Decimal("10")
+    assert [r for r in await _rows(session_factory, LLCActivityLog) if r.action == "budget.limit_updated"] == []
