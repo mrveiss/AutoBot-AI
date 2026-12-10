@@ -122,6 +122,25 @@ def test_the_scan_stops_at_its_file_limit_and_never_follows_a_symlink(tmp_path):
     assert all(not p.is_symlink() for p in every) and len(every) == 3
 
 
+def test_a_file_that_vanishes_or_cannot_be_read_mid_walk_is_skipped_not_fatal(tmp_path):
+    for name in ("gone.txt", "denied.txt", "kept.txt"):
+        _final_file(tmp_path, name)
+    real_stat = Path.stat
+
+    def _stat(self, *args, **kwargs):
+        if self.name == "gone.txt":
+            raise FileNotFoundError(self.name)
+        if self.name == "denied.txt":
+            raise PermissionError(self.name)
+        return real_stat(self, *args, **kwargs)
+
+    with patch.object(Path, "stat", _stat), patch.object(orphans.logger, "warning") as warned:
+        files, truncated = orphans.scan_final_store(tmp_path, 60, 10)
+    assert [p.name for p in files] == ["kept.txt"] and truncated is False
+    warned.assert_called_once()  # an unreadable file is logged with its path, never silent
+    assert warned.call_args.args[1].name == "denied.txt"
+
+
 def _note(events: list[str], name: str):
     return lambda *_args: events.append(name)
 

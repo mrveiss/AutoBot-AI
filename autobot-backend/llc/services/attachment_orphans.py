@@ -52,6 +52,17 @@ ORPHAN_REQUESTER = "llc-attachment-orphan-scan"
 _LOOKUP_CHUNK = 500
 
 
+def _old_enough(path: Path, cutoff: float) -> bool:
+    """Whether *path* is old enough to judge; a file that vanished mid-walk or cannot be read is skipped."""
+    try:
+        return path.stat().st_mtime <= cutoff
+    except FileNotFoundError:
+        return False  # unlinked between the listing and the stat: nothing left to judge
+    except OSError:
+        logger.warning("attachment_orphans.stat_failed path=%s", path, exc_info=True)
+        return False
+
+
 def scan_final_store(root: Path, min_age_seconds: int, max_files: int) -> tuple[list[Path], bool]:
     """Final-store files old enough to judge, and whether the scan stopped at *max_files*.
 
@@ -69,7 +80,7 @@ def scan_final_store(root: Path, min_age_seconds: int, max_files: int) -> tuple[
             dirnames.sort()
             for name in sorted(filenames):
                 path = Path(dirpath) / name
-                if path.is_symlink() or path.stat().st_mtime > cutoff:
+                if path.is_symlink() or not _old_enough(path, cutoff):
                     continue
                 if len(found) >= max_files:
                     return found, True
