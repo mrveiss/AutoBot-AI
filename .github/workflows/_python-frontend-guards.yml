@@ -15,6 +15,10 @@ name: Python suite, frontend-only change (reusable body)
 on:
   workflow_call:
     inputs:
+      runner:
+        description: "JSON runner label(s) ci.yml passes: the self-hosted pool on a trusted run (#22975)"
+        type: string
+        default: '"ubuntu-latest"'
       base_sha:
         description: The pull request's merge base, which the down-only ratchets compare with (#19283).
         required: true
@@ -30,7 +34,7 @@ permissions:
 jobs:
   frontend-guards:
     name: Python guards for a frontend-only change
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner) }}
     timeout-minutes: 60
     outputs:
       ok: ${{ steps.done.outputs.ok }}

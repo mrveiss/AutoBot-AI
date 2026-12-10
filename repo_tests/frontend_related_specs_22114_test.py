@@ -31,8 +31,7 @@ _CI = _ROOT / ".github" / "workflows" / "ci.yml"
 _ACTION = "./.github/actions/setup-frontend"
 _IF = (
     "${{ needs.changes.outputs.is_pr == 'true' && needs.changes.outputs.ready == 'true' "
-    "&& needs.changes.outputs.held != 'true' "
-    "&& needs.changes.outputs.preflight != 'true' }}"  # #22910: not on pre-flight
+    "&& needs.changes.outputs.held != 'true' }}"
 )
 
 
