@@ -492,13 +492,13 @@ if "llm_shared" not in sys.modules:
 
     # GH#8998: Register real fallback_chain and model_fallback_coordinator modules
     # so tests inside llm_shared/ can import them without the full heavy __init__.py chain.
-    # Load in dependency order: types → models → optimization.rate_limiter → fallback_chain → coordinator.
-    # #11661: real-loads go through the canonical _real_load_and_bind helper so
-    # every loaded module is also bound on its parent package stub (patch()
-    # resolves via getattr(parent, child) — see the helper docstring).
+    # Order: types → admission (#21917: models imports AdmissionPriority) → models → optimization.rate_limiter →
+    # fallback_chain → coordinator. #11661: every real-load goes through _real_load_and_bind so it is also bound
+    # on its parent package stub (patch() resolves via getattr(parent, child) — see the helper docstring).
     _llm_root = backend_root / "llm_shared"
 
     _real_load_and_bind("llm_shared.types", _llm_root / "types.py")
+    _real_load_and_bind("llm_shared.admission", _llm_root / "admission.py")
     _real_load_and_bind("llm_shared.models", _llm_root / "models.py")
     # #17305: structured-output builders + the provider capability surface.
     # Imported at module level by base_provider and every payload builder, and
