@@ -38,11 +38,34 @@ def test_each_frontend_role_post_sync_publishes_through_the_staged_helper() -> N
     ], f"the SLM and user frontend roles must post-sync through the staged publish, found {posts}"
 
 
+_POST_SYNC_LITERALS = re.compile(r'"post_sync_cmd":\s*\(?((?:\s*f?"[^"]*")+)')
+
+
+def _post_sync_commands(text: str) -> list[str]:
+    """The COMPLETE value of each literal ``post_sync_cmd``: adjacent string literals are one command in Python."""
+    return ["".join(re.findall(r'"([^"]*)"', run)) for run in _POST_SYNC_LITERALS.findall(text)]
+
+
+def _bare_builds(commands: list[str]) -> list[str]:
+    return [cmd for cmd in commands if re.search(r"npm run build", cmd)]
+
+
 def test_no_role_post_sync_runs_a_bare_npm_build() -> None:
-    commands = re.findall(r'"post_sync_cmd":\s*\(?\s*f?"([^"]*)"', _text(_REGISTRY))
+    commands = _post_sync_commands(_text(_REGISTRY))
     assert commands, "no literal post_sync_cmd found -- the scan itself is broken"
-    bare = [cmd for cmd in commands if re.search(r"npm run build", cmd)]
+    bare = _bare_builds(commands)
     assert not bare, f"these post_sync_cmds build into the unserved dist/: {bare}"
+
+
+_INSTALL_ONLY = '"post_sync_cmd": ("cd /x && npm install"\n  " && touch /y"),'
+_INSTALL_THEN_BARE_BUILD = '"post_sync_cmd": ("cd /x && npm install"\n  " && npm run build"),'
+
+
+def test_the_post_sync_scan_reads_the_whole_command_and_tells_the_contrast_pair_apart() -> None:
+    """A bare build in a LATER adjacent literal runs as part of the one command; the first literal alone hides it."""
+    assert _post_sync_commands(_INSTALL_ONLY) == ["cd /x && npm install && touch /y"]
+    assert _bare_builds(_post_sync_commands(_INSTALL_ONLY)) == []
+    assert _bare_builds(_post_sync_commands(_INSTALL_THEN_BARE_BUILD)) == ["cd /x && npm install && npm run build"]
 
 
 def test_the_drift_resolve_rebuild_publishes_instead_of_spawning_npm() -> None:

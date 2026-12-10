@@ -114,8 +114,8 @@ LEGACY_DIST_CLAUSES: Tuple[Clause, ...] = (
         name="legacy dist: current serves a non-empty index.html",
         why="removing dist/ while current does not serve a working bundle leaves nothing to fall back on.",
         patterns={
-            "ansible": r"\[ -s current/index\.html \] \|\| exit 0",
-            "shell": r"\[\[ -s current/index\.html \]\] \|\| return 1",
+            "ansible": r"\[ -f current/index\.html \] && \[ -s current/index\.html \] \|\| exit 0",
+            "shell": r"\[\[ -f current/index\.html && -s current/index\.html \]\] \|\| return 1",
             "python": r'if not _is_nonempty_file\(current / "index\.html"\):\s*\n\s*return False',
         },
     ),
@@ -132,11 +132,39 @@ LEGACY_DIST_CLAUSES: Tuple[Clause, ...] = (
         name="legacy dist: the unit grep refuses unless it found nothing",
         why="grep exit 2 (unreadable unit) must refuse like exit 0 (a match); only exit 1 proves absence.",
         patterns={
-            "ansible": r'\|\| grep_rc=\$\?\s*\n\s*\[ "\$\{grep_rc\}" -eq 1 \] \|\| exit 0\s*\n\s*fi\s*\n\s*nginx_dump',
-            "shell": r'"\$\{unit_dir\}"/\*\.service \|\| grep_rc=\$\?\s*\n\s*'
-            r'\[\[ "\$\{grep_rc\}" -eq 1 \]\] \|\| return 1',
+            "ansible": r'\|\| grep_rc=\$\?\s*\n\s*\[ "\$\{grep_rc\}" -eq 1 \] \|\| exit 0\s*\n\s*'
+            r"done[^\n]*\n\s*nginx_dump",
+            "shell": r'-- "\$\{unit\}" \|\| grep_rc=\$\?\s*\n\s*' r'\[\[ "\$\{grep_rc\}" -eq 1 \]\] \|\| return 1',
             "python": r'errors="replace"\)\s*\n\s*except OSError:\s*\n\s*return True\s*\n\s*'
             r"if any\(needle in text for needle in needles\):\s*\n\s*return True",
+        },
+    ),
+    Clause(
+        name="legacy dist: an unlistable unit directory refuses the removal",
+        why="a directory that can be stat'ed but not listed reads as 'no unit names dist' with glob or compgen.",
+        patterns={
+            "ansible": r"-name '\*\.service'\)\" \|\| exit 0\s*\n\s*drop_ins=",
+            "shell": r'files="\$\(list_unit_files\)" \|\| return 1',
+            "python": r"units = _installed_unit_files\(_UNIT_DIR\)\s*\n\s*except OSError:\s*\n\s*return True",
+        },
+    ),
+    Clause(
+        name="legacy dist: unit drop-ins are read like the units",
+        why="a *.service.d/*.conf drop-in can override a probe with one that still names dist/index.html.",
+        patterns={
+            "ansible": r"-path '\*\.service\.d/\*' -name '\*\.conf'",
+            "shell": r"-path '\*\.service\.d/\*' -name '\*\.conf'",
+            "python": r'name\.endswith\("\.service\.d"\)',
+        },
+    ),
+    Clause(
+        name="legacy dist: nginx is reloaded before dist/ is removed",
+        why="the config check reads the disc, not the running workers; a skipped reload handler leaves them on dist/.",
+        patterns={
+            "ansible": r"sudo -n nginx -s reload > /dev/null 2>&1 \|\| exit 0[\s\S]*rm -rf -- dist\b",
+            "shell": r"legacy_dist_is_removable && sudo -n nginx -s reload > /dev/null 2>&1; then"
+            r"[\s\S]*rm -rf -- dist\b",
+            "python": r"if not _nginx_reload\(\):[\s\S]*?shutil\.rmtree\(root / _LEGACY_DIR\)",
         },
     ),
     Clause(
@@ -240,17 +268,23 @@ PUBLISH_LOCK_CLAUSES: Tuple[Clause, ...] = (
         patterns={
             "ansible": r'if flock -w "\$2" 9; then',
             "shell": r'if ! flock -w "\$\{lock_wait\}" 9; then',
-            "python": r"deadline = time\.monotonic\(\) \+ _LOCK_WAIT_SECONDS[\s\S]*?"
-            r"fcntl\.flock\(fd, fcntl\.LOCK_EX \| fcntl\.LOCK_NB\)[\s\S]*?if time\.monotonic\(\) >= deadline:",
+            "python": r"fcntl\.flock\(fd, fcntl\.LOCK_EX \| fcntl\.LOCK_NB\)[\s\S]*?"
+            r"deadline = time\.monotonic\(\) \+ _LOCK_WAIT_SECONDS[\s\S]*?"
+            r"await asyncio\.sleep\(min\(_LOCK_POLL_SECONDS, remaining\)\)\s*\n\s*"
+            r"if time\.monotonic\(\) >= deadline:",
         },
     ),
     Clause(
         name="publish lock: a wait timeout fails loudly and leaves current untouched",
         why="proceeding without the lock is the interleaving this clause exists to stop.",
         patterns={
-            "ansible": r"FATAL: could not take the publish lock \$\{lock\} within \$\{wait\}s",
-            "shell": r"FATAL: could not take the publish lock \$\{lock_file\} within \$\{lock_wait\}s",
-            "python": r"raise PublishLockTimeout\(msg\) from None",
+            # The diagnostic AND the terminating exit: a contender that prints and carries on would build and
+            # flip without the lock.
+            "ansible": r'FATAL: could not take the publish lock \$\{lock\} within \$\{wait\}s"[^\n]*\n'
+            r"[^\n]*>&2\s*\n\s*exit 1\b",
+            "shell": r'FATAL: could not take the publish lock \$\{lock_file\} within \$\{lock_wait\}s"[^\n]*\n'
+            r"[^\n]*>&2\s*\n\s*exit 1\b",
+            "python": r"raise PublishLockTimeout\(msg\)",
         },
     ),
     Clause(
@@ -336,7 +370,7 @@ CLAUSES: Tuple[Clause, ...] = (
         ),
         patterns={
             "ansible": r"index\.html",
-            "shell": r'\[\[ ! -s "\$\{build_dir\}/index\.html" \]\]',
+            "shell": r'\[\[ ! -f "\$\{build_dir\}/index\.html" \|\| ! -s "\$\{build_dir\}/index\.html" \]\]',
             "python": r"built_index\.is_file\(\) or built_index\.stat\(\)\.st_size == 0",
         },
     ),

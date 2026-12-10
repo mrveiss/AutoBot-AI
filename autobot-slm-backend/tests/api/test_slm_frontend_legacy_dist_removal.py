@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import sys
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -64,7 +65,10 @@ def _migrated(tmp_path: Path) -> tuple[Path, Path]:
 def _nginx_serves_current(tmp_path):
     """Default: the enabled nginx configuration serves ``current`` (the staged layout, #15610)."""
     config = f"server {{ root {tmp_path}/autobot-slm-frontend/current; }}\n"
-    with patch.object(slm_frontend_build, "_nginx_config_dump", return_value=config) as dump:
+    with (
+        patch.object(slm_frontend_build, "_nginx_config_dump", return_value=config) as dump,
+        patch.object(slm_frontend_build, "_nginx_reload", return_value=True),
+    ):
         yield dump
 
 
@@ -335,3 +339,74 @@ def test_publish_frontend_build_leaves_current_alone_when_the_build_fails(tmp_pa
         assert _run(publish_frontend_build(str(root), "build")) is False
 
     assert (root / "current" / "index.html").read_text(encoding="utf-8") == "dist-old"
+
+
+def test_dist_survives_while_a_unit_drop_in_names_it(tmp_path) -> None:
+    """A ``*.service.d/*.conf`` override can carry the probe, so it is read like the unit it overrides."""
+    root, units = _migrated(tmp_path)
+    (units / "slm-admin-ui.service").write_text("ExecStart=/bin/true\n", encoding="utf-8")
+    (units / "slm-admin-ui.service.d").mkdir()
+    (units / "slm-admin-ui.service.d" / "override.conf").write_text(
+        f"ExecStartPre=/bin/sh -c 'test -f {root}/dist/index.html'\n", encoding="utf-8"
+    )
+
+    _remove(root, units)
+
+    assert (root / "dist").is_dir()
+
+
+def test_dist_is_removed_when_a_drop_in_names_only_current(tmp_path) -> None:
+    root, units = _migrated(tmp_path)
+    (units / "slm-admin-ui.service.d").mkdir()
+    drop_in = units / "slm-admin-ui.service.d" / "override.conf"
+    drop_in.write_text(f"Environment=ROOT={root}/current\n", encoding="utf-8")
+
+    _remove(root, units)
+
+    assert not (root / "dist").exists()
+
+
+def test_dist_survives_when_the_unit_directory_cannot_be_listed(tmp_path) -> None:
+    """A directory that can be stat'ed but not listed must not read as 'no unit names dist'."""
+    root, units = _migrated(tmp_path)
+    (units / "unrelated.service").write_text("ExecStart=/bin/true\n", encoding="utf-8")
+
+    with patch.object(os, "listdir", side_effect=PermissionError("denied")):
+        _remove(root, units)
+
+    assert (root / "dist").is_dir()
+
+
+def test_dist_survives_when_nginx_does_not_reload(tmp_path) -> None:
+    """The config check reads the disc; without a successful reload the workers may still root at dist/."""
+    root, units = _migrated(tmp_path)
+
+    with patch.object(slm_frontend_build, "_nginx_reload", return_value=False):
+        _remove(root, units)
+
+    assert (root / "dist").is_dir()
+
+
+def test_dist_survives_when_current_index_html_is_a_directory(tmp_path) -> None:
+    root, units = _migrated(tmp_path)
+    (root / "dist-bbb" / "index.html").unlink()
+    (root / "dist-bbb" / "index.html").mkdir()
+    (root / "dist-bbb" / "index.html" / "x").write_text("x", encoding="utf-8")
+
+    _remove(root, units)
+
+    assert (root / "dist").is_dir()
+
+
+def test_a_previous_that_cannot_be_replaced_leaves_the_published_bundle_published(tmp_path, caplog) -> None:
+    """``current`` has flipped: the publish is reported as done, and the stale rollback pointer is logged."""
+    root, units = _migrated(tmp_path)
+    (root / "previous").unlink()
+    (root / "previous").mkdir()
+    _bundle(root, "dist-ccc")
+
+    with patch.object(slm_frontend_build, "_UNIT_DIR", units), caplog.at_level(logging.ERROR):
+        assert _run(_publish_build(str(root), "ccc")) is True
+
+    assert os.readlink(root / "current") == "dist-ccc"
+    assert any("was not updated" in r.getMessage() for r in caplog.records)

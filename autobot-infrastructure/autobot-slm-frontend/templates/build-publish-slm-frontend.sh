@@ -57,6 +57,11 @@ release_keep="${SLM_FRONTEND_RELEASE_KEEP:-3}"
 build_script="${SLM_FRONTEND_BUILD_SCRIPT:-build:slm}"
 unit_dir="${SLM_SYSTEMD_UNIT_DIR:-/etc/systemd/system}"
 lock_wait="${SLM_FRONTEND_PUBLISH_LOCK_WAIT_SECONDS:-900}"
+# Same bounds as slm_frontend_build.py (env_int_clamped, 1..3600): a malformed value falls back to the
+# default, an out-of-range one is clamped. The registered range documents this; only code enforces it.
+[[ "${lock_wait}" =~ ^[0-9]{1,9}$ ]] || lock_wait=900
+lock_wait=$((10#${lock_wait}))
+if ((lock_wait < 1)); then lock_wait=1; elif ((lock_wait > 3600)); then lock_wait=3600; fi
 # The per-root lock file (#22819): the same name services/deploy_artifacts.py declares, so this script,
 # the Ansible task and slm_frontend_build.py exclude one another. Not a `dist-*` directory, so the prune
 # below never matches it, and nothing below removes it.
@@ -104,7 +109,8 @@ fi
 
 # Size as well as existence: a zero-byte index.html satisfies nginx's
 # try_files and then serves a blank page, which no health check notices.
-if [[ ! -s "${build_dir}/index.html" ]]; then
+# A regular file too: a directory named index.html has a nonzero size.
+if [[ ! -f "${build_dir}/index.html" || ! -s "${build_dir}/index.html" ]]; then
     echo "FATAL: ${build_dir}/index.html is missing or empty -- publishing it would make every /slm/ path answer 403. current was NOT touched." >&2
     exit 1
 fi
@@ -149,7 +155,8 @@ find . -maxdepth 1 -type d -name 'dist-*' -printf '%f\n' \
 # #15648: the pre-#15610 dist/ is build output this helper owns, like dist-<id>. Removed only once
 # nothing serves, rolls back to, or probes it: `current` and `previous` are both symlinks that resolve
 # outside dist/, `current` serves a non-empty index.html, dist/ is a real directory, no installed unit
-# still names <dir>/dist/index.html (an unreadable unit, or a unit directory that does not exist, counts
+# (or *.service.d drop-in) still names <dir>/dist/index.html (an unreadable unit, or a unit directory that cannot be
+# listed or does not exist, counts
 # as naming it), and the enabled nginx configuration does not reference <dir>/dist as a path component
 # (dist-<id> and dist.previous do not match). The configuration is read with `sudo -n nginx -T`, which
 # follows every include so no site-config path is spelled here; it needs privilege, and when it cannot be
@@ -167,6 +174,27 @@ nginx_references_legacy_dist() {
     [[ "${grep_rc}" -ne 1 ]]
 }
 
+# Every installed *.service and its *.service.d/*.conf drop-ins, one per line. Non-zero when the unit
+# directory cannot be listed: `compgen -G` reads that as "no match", which would skip the unit scan.
+list_unit_files() {
+    find "${unit_dir}" -maxdepth 1 -name '*.service' || return 1
+    find "${unit_dir}" -mindepth 2 -maxdepth 2 -path '*.service.d/*' -name '*.conf'
+}
+
+# 0 when no installed unit or drop-in names <dir>/dist/index.html; 1 otherwise. A file that cannot be read
+# (grep rc 2) or a unit directory that cannot be listed counts as naming it: refuse what cannot be proven safe.
+units_do_not_name_legacy_dist() {
+    local files unit grep_rc
+    files="$(list_unit_files)" || return 1
+    while IFS= read -r unit; do
+        [[ -n "${unit}" ]] || continue
+        grep_rc=0
+        grep -qsF -e "$(pwd)/dist/index.html" -e "$(pwd -P)/dist/index.html" -- "${unit}" || grep_rc=$?
+        [[ "${grep_rc}" -eq 1 ]] || return 1
+    done <<< "${files}"
+    return 0
+}
+
 legacy_dist_is_removable() {
     [[ -L current && -L previous && -d dist && ! -L dist ]] || return 1
     local real_dist real_current real_previous
@@ -175,18 +203,16 @@ legacy_dist_is_removable() {
     real_previous="$(realpath previous)" || return 1
     case "${real_current}/" in "${real_dist}/"*) return 1 ;; esac
     case "${real_previous}/" in "${real_dist}/"*) return 1 ;; esac
-    [[ -s current/index.html ]] || return 1
+    [[ -f current/index.html && -s current/index.html ]] || return 1
     [[ -d "${unit_dir}" ]] || return 1
-    if compgen -G "${unit_dir}/*.service" > /dev/null; then
-        local grep_rc=0
-        grep -qsF -e "$(pwd)/dist/index.html" -e "$(pwd -P)/dist/index.html" "${unit_dir}"/*.service || grep_rc=$?
-        [[ "${grep_rc}" -eq 1 ]] || return 1
-    fi
+    units_do_not_name_legacy_dist || return 1
     ! nginx_references_legacy_dist
 }
 
-# A failed removal only warns: the publish above has already flipped.
-if legacy_dist_is_removable; then
+# The check above reads the configuration on disc; reload nginx so its workers hold it before the removal (a
+# run that rendered the site config but failed before its handler reloaded nginx would leave them on dist/).
+# A failed reload refuses the removal; a failed removal only warns: the publish above has already flipped.
+if legacy_dist_is_removable && sudo -n nginx -s reload > /dev/null 2>&1; then
     if rm -rf -- dist; then
         echo "Removed legacy dist (#15648)"
     else

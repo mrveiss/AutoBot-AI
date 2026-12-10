@@ -19,6 +19,11 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _code_sync_import import import_code_sync  # noqa: E402
+
+# Standalone runs: install the real schema stand-ins before api.code_sync registers its routes.
+import_code_sync()
 
 from api.code_sync import _NPM_LOCK_HASH_MARKER, _build_npm_frontend_for_component  # noqa: E402
 

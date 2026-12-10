@@ -11,11 +11,12 @@ which ``flock`` treats as a different holder exactly as a second process would.
 import asyncio
 import fcntl
 import os
+import signal
 import sys
 import threading
 import time
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -197,3 +198,49 @@ def test_the_chown_repair_runs_before_the_lock_file_is_opened(tmp_path) -> None:
         assert _run(slm_frontend_build.build_slm_frontend()) is True
 
     assert calls == ["chown", "lock"]
+
+
+def test_a_lock_freed_after_the_deadline_is_not_taken() -> None:
+    """The deadline is checked before every retry: a lock that frees after it must not result in a publish."""
+    with (
+        patch.object(slm_frontend_build, "_LOCK_WAIT_SECONDS", 1),
+        patch.object(slm_frontend_build, "time", MagicMock(monotonic=MagicMock(side_effect=[0.0, 0.8, 1.5]))),
+        patch.object(slm_frontend_build.asyncio, "sleep", new=AsyncMock()) as sleeper,
+        patch.object(slm_frontend_build, "_try_flock", side_effect=[False]) as attempt,
+    ):
+        with pytest.raises(slm_frontend_build.PublishLockTimeout):
+            _run(slm_frontend_build._take_lock(0, Path("lock")))
+
+    assert attempt.call_count == 1, "a retry ran after the deadline"
+    assert sleeper.await_args.args[0] == pytest.approx(0.2), "the sleep ran past the deadline"
+
+
+class _HungProc:
+    """A stand-in for an npm process whose output never arrives (no real subprocess is spawned)."""
+
+    pid = 424242
+
+    def __init__(self) -> None:
+        self.waited = False
+
+    async def communicate(self):
+        await asyncio.sleep(3600)
+
+    async def wait(self):
+        self.waited = True
+
+
+def test_a_timed_out_npm_process_group_is_killed_before_the_lock_can_be_released(tmp_path) -> None:
+    """#22819: a build that outlives its timeout must not keep writing under a released lock."""
+    proc = _HungProc()
+
+    with (
+        patch.object(slm_frontend_build.asyncio, "create_subprocess_exec", new=AsyncMock(return_value=proc)) as spawn,
+        patch.object(slm_frontend_build.os, "killpg") as killpg,
+    ):
+        with pytest.raises(asyncio.TimeoutError):
+            _run(slm_frontend_build._run_npm(["npm", "ci"], str(tmp_path), 0.05))
+
+    assert spawn.await_args.kwargs["start_new_session"] is True, "npm must lead its own process group"
+    killpg.assert_called_once_with(proc.pid, signal.SIGKILL)
+    assert proc.waited, "the killed group was not reaped before the lock context could end"

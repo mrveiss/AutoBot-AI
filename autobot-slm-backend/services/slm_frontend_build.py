@@ -26,11 +26,14 @@ never actually published.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import fcntl
 import logging
 import os
 import re
 import shutil
+import signal
+import stat
 import subprocess
 import time
 from contextlib import asynccontextmanager
@@ -110,23 +113,35 @@ class PublishLockTimeout(RuntimeError):
     """Another publish held the per-root lock for the whole bounded wait (#22819)."""
 
 
+def _try_flock(fd: int) -> bool:
+    """One non-blocking exclusive ``flock``; False while another publish holds it."""
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    return True
+
+
 async def _take_lock(fd: int, lock_path: Path) -> None:
     """Take the exclusive ``flock`` on *fd*, polling ``LOCK_NB`` until ``_LOCK_WAIT_SECONDS`` elapse.
 
     A blocking ``flock`` would pin a worker thread with no bound; polling keeps the event loop free and
-    gives the deadline. ``flock(1)`` in the shell and Ansible mirrors excludes this on the same file.
+    gives the deadline. The first attempt is immediate; every retry is preceded by a deadline check and
+    the sleep never runs past the deadline, so a lock freed after it is not taken. ``flock(1)`` in the
+    shell and Ansible mirrors excludes this on the same file.
     """
     deadline = time.monotonic() + _LOCK_WAIT_SECONDS
-    while True:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if _try_flock(fd):
+        return
+    while (remaining := deadline - time.monotonic()) > 0:
+        await asyncio.sleep(min(_LOCK_POLL_SECONDS, remaining))
+        if time.monotonic() >= deadline:
+            break
+        if _try_flock(fd):
             return
-        except BlockingIOError:
-            if time.monotonic() >= deadline:
-                msg = f"could not take the frontend publish lock {lock_path} within {_LOCK_WAIT_SECONDS}s"
-                logger.error("SLM publish: %s -- `current` untouched (#22819)", msg)
-                raise PublishLockTimeout(msg) from None
-        await asyncio.sleep(_LOCK_POLL_SECONDS)
+    msg = f"could not take the frontend publish lock {lock_path} within {_LOCK_WAIT_SECONDS}s"
+    logger.error("SLM publish: %s -- `current` untouched (#22819)", msg)
+    raise PublishLockTimeout(msg)
 
 
 @asynccontextmanager
@@ -230,13 +245,29 @@ def _remove_legacy_previous(root: Path) -> None:
         logger.warning("SLM self-sync: could not remove legacy %s: %s", _LEGACY_PREVIOUS_DIR, exc)
 
 
+def _installed_unit_files(unit_dir: Path) -> list[Path]:
+    """Every ``*.service`` in *unit_dir* plus its ``*.service.d/*.conf`` drop-ins; raises OSError when unlistable.
+
+    ``os.listdir`` raises on a directory that cannot be read, where ``Path.glob`` can return nothing for
+    it, so an unlistable directory is refused rather than read as "no unit names it". A drop-in can
+    override ``ExecStart`` or a probe, so it is read like the unit it overrides.
+    """
+    files: list[Path] = []
+    for name in sorted(os.listdir(unit_dir)):
+        if name.endswith(".service"):
+            files.append(unit_dir / name)
+        elif name.endswith(".service.d"):
+            files.extend(unit_dir / name / n for n in sorted(os.listdir(unit_dir / name)) if n.endswith(".conf"))
+    return files
+
+
 def _unit_names_legacy_dist(root: Path) -> bool:
     """True when an installed systemd unit still names ``<root>/dist/index.html`` (#15648).
 
     The pre-#15610 slm-admin-ui health probe was ``test -f <root>/dist/index.html``;
     removing ``dist/`` under a unit that still runs it fails that unit at its next
-    start. Every ``*.service`` is read rather than one named unit, so the check
-    carries no unit-name list to drift. A unit that cannot be read, or a unit
+    start. Every ``*.service`` and its ``*.service.d/*.conf`` drop-ins are read rather than one named
+    unit, so the check carries no unit-name list to drift. A unit that cannot be read, or a unit
     directory that does not exist (a mistyped ``SLM_SYSTEMD_UNIT_DIR`` would otherwise
     read as "no unit names it"), counts as a reference: a removal that cannot be
     proven safe is refused.
@@ -245,7 +276,7 @@ def _unit_names_legacy_dist(root: Path) -> bool:
     try:
         if not _UNIT_DIR.is_dir():
             return True
-        units = sorted(_UNIT_DIR.glob("*.service"))
+        units = _installed_unit_files(_UNIT_DIR)
     except OSError:
         return True
     for unit in units:
@@ -281,6 +312,27 @@ def _nginx_config_dump() -> str | None:
     return proc.stdout if proc.returncode == 0 else None
 
 
+def _nginx_reload() -> bool:
+    """Reload nginx (``sudo -n nginx -s reload``) so its workers hold the configuration on disc.
+
+    A run that rendered the site config but failed before its handler reloaded nginx leaves the workers on
+    the old root. False (no privilege, a failing reload) refuses the removal.
+    """
+    try:
+        proc = subprocess.run(  # nosec B603 B607  # fixed sudo/nginx argv, no caller input
+            ["sudo", "-n", "nginx", "-s", "reload"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=_NGINX_DUMP_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return proc.returncode == 0
+
+
 def _nginx_serves_legacy_dist(root: Path) -> bool:
     """True when the enabled nginx configuration references ``<root>/dist`` as a path component (#15648).
 
@@ -298,9 +350,10 @@ def _nginx_serves_legacy_dist(root: Path) -> bool:
 
 
 def _is_nonempty_file(path: Path) -> bool:
-    """``test -s``: exists (through symlinks) with a size above zero, as the shell mirrors check."""
+    """``test -f && test -s``: a regular file with a size above zero (a directory has a nonzero size)."""
     try:
-        return path.stat().st_size > 0
+        st = path.stat()
+        return stat.S_ISREG(st.st_mode) and st.st_size > 0
     except OSError:
         return False
 
@@ -329,10 +382,14 @@ def _remove_legacy_dist(root: Path) -> None:
     ``dist-<id>``. Removed only when ``current`` and ``previous`` are both symlinks that
     resolve elsewhere, ``current`` serves a non-empty ``index.html``, ``dist`` is a real directory,
     no installed unit names it, and the enabled nginx configuration does not reference it
-    (``_legacy_dist_is_removable``). A failure only warns -- the flip has already happened.
+    (``_legacy_dist_is_removable``). nginx is then reloaded, so its workers hold that configuration, before
+    the removal. A failure only warns -- the flip has already happened.
     """
     try:
         if not _legacy_dist_is_removable(root):
+            return
+        if not _nginx_reload():
+            logger.warning("SLM self-sync: nginx did not reload; keeping legacy %s (#15648)", _LEGACY_DIR)
             return
         shutil.rmtree(root / _LEGACY_DIR)
         logger.info("SLM self-sync: removed legacy %s (#15648)", _LEGACY_DIR)
@@ -354,23 +411,35 @@ async def _chown_slm_frontend(frontend_dir: str) -> None:
     await asyncio.wait_for(proc.communicate(), timeout=_CHOWN_TIMEOUT_SECONDS)
 
 
-async def _npm_ci_slm_frontend(frontend_dir: str) -> bool:
-    """Install exact lockfile deps. False (loudly logged) on failure — never
-    silently swallowed, so a broken self-sync can be attributed (#15462)."""
+async def _run_npm(argv: list[str], frontend_dir: str, timeout: float) -> tuple[int | None, str]:
+    """Run an npm command in its own process group; (returncode, output).
+
+    On timeout or cancellation the whole group is killed and reaped before this returns, so the publish
+    lock the caller holds is never released while an install or build is still writing (#22819).
+    """
     proc = await asyncio.create_subprocess_exec(
-        "npm",
-        "ci",
+        *argv,
         cwd=frontend_dir,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
+        start_new_session=True,
     )
-    stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=_NPM_TIMEOUT_SECONDS)
-    if proc.returncode != 0:
-        logger.error(
-            "SLM self-sync: npm ci failed (%d): %s",
-            proc.returncode,
-            stdout.decode(errors="replace")[:2000],
-        )
+    try:
+        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    except BaseException:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        await proc.wait()
+        raise
+    return proc.returncode, stdout.decode(errors="replace")[:2000]
+
+
+async def _npm_ci_slm_frontend(frontend_dir: str) -> bool:
+    """Install exact lockfile deps. False (loudly logged) on failure — never
+    silently swallowed, so a broken self-sync can be attributed (#15462)."""
+    returncode, output = await _run_npm(["npm", "ci"], frontend_dir, _NPM_TIMEOUT_SECONDS)
+    if returncode != 0:
+        logger.error("SLM self-sync: npm ci failed (%s): %s", returncode, output)
         return False
     return True
 
@@ -400,21 +469,29 @@ async def _npm_build_slm(
     (VITE_API_URL=/slm) — the SLM UI is served under /slm, and the plain
     `build` script this path used to run bakes in the wrong API base.
     """
-    proc = await asyncio.create_subprocess_exec(
-        *_build_argv(build_script, build_id),
-        cwd=frontend_dir,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.STDOUT,
+    returncode, output = await _run_npm(
+        _build_argv(build_script, build_id), frontend_dir, timeout or _NPM_TIMEOUT_SECONDS
     )
-    stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout or _NPM_TIMEOUT_SECONDS)
-    if proc.returncode != 0:
-        logger.error(
-            "SLM self-sync: frontend build failed (%d) — `current` untouched: %s",
-            proc.returncode,
-            stdout.decode(errors="replace")[:2000],
-        )
+    if returncode != 0:
+        logger.error("SLM self-sync: frontend build failed (%s) — `current` untouched: %s", returncode, output)
         return False
     return True
+
+
+def _point_previous_at(root: Path, replaced: str) -> None:
+    """Keep the bundle `current` just replaced as ``previous``; a failure is reported, not raised.
+
+    ``current`` has already flipped, so the new bundle IS published. Raising would make the caller report
+    an untouched ``current`` and roll back a good publish; only the rollback pointer is stale.
+    """
+    try:
+        _flip(root, _PREVIOUS_LINK, replaced)
+    except OSError as exc:
+        logger.error(
+            "SLM self-sync: the new bundle is published but `%s` was not updated (%s) -- the rollback pointer is stale",
+            _PREVIOUS_LINK,
+            exc,
+        )
 
 
 async def _publish_build(frontend_dir: str, build_id: str) -> bool:
@@ -436,7 +513,7 @@ async def _publish_build(frontend_dir: str, build_id: str) -> bool:
         replaced = os.readlink(current) if current.is_symlink() else ""
         _flip(root, _CURRENT_LINK, f"{_BUILD_PREFIX}{build_id}")
         if replaced:
-            _flip(root, _PREVIOUS_LINK, replaced)
+            _point_previous_at(root, replaced)
         _prune_old_builds(root)
         _remove_legacy_previous(root)
         _remove_legacy_dist(root)

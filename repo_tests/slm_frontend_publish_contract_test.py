@@ -435,3 +435,49 @@ def test_the_python_chown_runs_before_the_publish_lock_is_taken() -> None:
     assert chown_then_lock, "build_slm_frontend no longer chowns the tree before taking the publish lock"
     locked_body = re.search(r"async def _install_build_publish_locked[\s\S]*?return await _publish_build\(", source)
     assert locked_body and "_chown_slm_frontend(" not in locked_body.group(0), "the chown moved back under the lock"
+
+
+@pytest.mark.parametrize("impl", ("ansible", "shell"))
+def test_a_lock_timeout_that_keeps_its_diagnostic_but_loses_its_exit_is_caught(impl) -> None:
+    """#22819: the contender must STOP. Plant the removal of the `exit 1` after the diagnostic, keep the diagnostic."""
+    clause = next(c for c in PUBLISH_LOCK_CLAUSES if c.name.endswith("fails loudly and leaves current untouched"))
+    sources = _sources()
+    match = re.search(clause.patterns[impl], sources[impl])
+    assert match, f"the timeout clause does not match the real {impl} source"
+
+    planted = dict(sources)
+    planted[impl] = sources[impl].replace(match.group(0), re.sub(r"\s*exit 1\b$", "", match.group(0)), 1)
+    assert planted[impl] != sources[impl], "the plant removed nothing"
+
+    reported = [(name, failing) for name, _why, failing in clause_violations(planted) if name == clause.name]
+    assert reported == [(clause.name, [impl])], f"{impl}: a timeout that continues was not caught: {reported}"
+
+
+def test_the_ansible_build_is_bounded_and_the_flip_requires_a_held_lock() -> None:
+    """#22819: the build cannot outlive the hold, and nothing is published once the holder has expired."""
+    source = _sources()["ansible"]
+    assert re.search(r"timeout --kill-after=30 \{\{ slm_frontend_publish_build_timeout_seconds \|", source)
+    guard = re.search(r'\[ "\$state" != held \][\s\S]*?exit 1', source)
+    flip = re.search(r"publish by flipping `current`", source)
+    assert guard and flip and guard.start() < flip.start(), "no held-lock guard before the flip"
+
+
+def test_the_python_build_is_reaped_before_the_lock_is_released() -> None:
+    """#22819: a timed-out or cancelled npm process group is killed and awaited before the lock context ends."""
+    source = _sources()["python"]
+    assert re.search(
+        r"except BaseException:\s*\n\s*with contextlib\.suppress\(ProcessLookupError\):\s*\n\s*"
+        r"os\.killpg\(proc\.pid, signal\.SIGKILL\)\s*\n\s*await proc\.wait\(\)\s*\n\s*raise",
+        source,
+    )
+    assert source.count("start_new_session=True") == 1 and "_run_npm(" in source
+
+
+@pytest.mark.parametrize("impl", ("ansible", "shell"))
+def test_the_lock_wait_is_clamped_like_the_python_reader(impl) -> None:
+    """#22819: registered range 1..3600, malformed falls back to 900 -- enforced by code in every mirror."""
+    source = _sources()[impl]
+    if impl == "ansible":
+        assert "| default(900) | int(900), 1] | max, 3600] | min" in source
+    else:
+        assert "=~ ^[0-9]{1,9}$ ]] || lock_wait=900" in source and "lock_wait=3600" in source

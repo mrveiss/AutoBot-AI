@@ -626,6 +626,11 @@ slm_frontend_release_keep: 3
 # cannot share one source and must be changed together.
 slm_frontend_publish_lock_wait_seconds: 900
 
+# #22819: seconds the npm build of a staged publish may run before it is killed (process group). It must stay
+# below the lock hold limit (slm_frontend_publish_lock_hold_seconds, default 3600), or a build could outlive the
+# lock that excludes other publishes.
+slm_frontend_publish_build_timeout_seconds: 1800
+
 # #15648: where installed systemd units live. The legacy-dist removal in
 # roles/_shared/tasks/build_publish_slm_frontend.yml reads every *.service here, and
 # roles/slm_manager/tasks/service_units.yml installs slm-admin-ui.service into it, so both name the

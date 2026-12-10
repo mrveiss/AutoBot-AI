@@ -825,7 +825,9 @@
 # the service could not start once #14544 began raising.
 - name: "SLM | Deploy and enable the backend systemd unit (#14624)"
   ansible.builtin.include_tasks: service_units.yml
-  tags: ['slm', 'backend', 'systemd']
+  # `frontend` too (#15648): the slm-admin-ui probe tasks in it must run for `--tags frontend`; tags inside a
+  # dynamic include do not make a skipped include run. The child tags keep unrelated backend tasks excluded.
+  tags: ['slm', 'backend', 'systemd', 'frontend']
 
 # ==========================================================
 # SLM Admin UI health monitor service

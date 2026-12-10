@@ -104,15 +104,19 @@
 # build, flip, prune and legacy removal, and a run that cannot get it within
 # slm_frontend_publish_lock_wait_seconds (inventory/group_vars/all.yml, default 900; the shell and Python
 # mirrors read the same number as SLM_FRONTEND_PUBLISH_LOCK_WAIT_SECONDS, as with slm_frontend_release_keep)
-# fails with `current` untouched.
+# fails with `current` untouched. The wait takes the same bounds as the Python mirror (1..3600; a malformed
+# value falls back to 900), so one setting means one wait in every mirror.
 #
 # An Ansible task is a separate process, so a lock taken inside one task is gone when it returns. The lock
 # is therefore held by a detached holder: the first task starts it, waits until it reports `held`, and
 # returns the holder's state directory; the tasks below run inside one block; the block's `always` section
 # deletes the state directory, which ends the holder and frees the lock whether the block passed or failed.
 # The holder expires on its own after slm_frontend_publish_lock_hold_seconds (default 3600), so a killed
-# play cannot hold the lock forever; a holder that expires marks its state file `expired`, and the release
-# warns when it finds that mark (the lock was lost before the block ended). The prune matches `dist-*` only
+# play cannot hold the lock forever. The build is bounded by slm_frontend_publish_build_timeout_seconds
+# (default 1800, `timeout` kills the whole npm process group), which must stay below the hold limit, so no
+# build outlives the lock; a holder that expires marks its state file `expired`, a guard before the flip fails
+# the publish when it finds that mark (nothing is published without the lock), and the release warns when it
+# finds it (the lock was lost before the block ended). The prune matches `dist-*` only
 # and the legacy removal names `dist` only, so neither touches the lock file.
 #
 # Contract:
@@ -137,10 +141,11 @@
 #                                            user frontend, which bakes its
 #                                            backend URL from a deployed
 #                                            .env.production file instead.
-# Also read: slm_frontend_release_keep, slm_frontend_publish_lock_wait_seconds, slm_systemd_unit_dir
-# (inventory/group_vars/all.yml). Each is read with a `default(...)` equal to its group_vars value and to the
-# Python/shell default, because a play that does not load group_vars would otherwise fail templating, which
-# `failed_when: false` does not mask.
+# Also read: slm_frontend_release_keep, slm_frontend_publish_lock_wait_seconds,
+# slm_frontend_publish_build_timeout_seconds, slm_systemd_unit_dir (inventory/group_vars/all.yml). Each but the
+# last is read with a `default(...)` equal to its group_vars value and to the Python/shell default, because a
+# play that does not load group_vars would otherwise fail templating, which `failed_when: false` does not mask.
+# slm_systemd_unit_dir has NO second literal: when it is unset the legacy dist/ is kept and a warning is shown.
 # REQUIRED, with no default of its own: code_source_dir, or autobot.base_dir (inventory/group_vars/all.yml, the
 # SSOT) from which the code_source path is derived. `default(autobot.base_dir ~ ...)` evaluates its argument
 # eagerly, so without group_vars it raises on the undefined `autobot`; the first task asserts it instead.
@@ -171,7 +176,7 @@
       set -eu
       cd "{{ slm_frontend_publish_dir }}"
       lock=".publish.lock"
-      wait="{{ slm_frontend_publish_lock_wait_seconds | default(900) | int }}"
+      wait="{{ [[slm_frontend_publish_lock_wait_seconds | default(900) | int(900), 1] | max, 3600] | min }}"
       hold="{{ slm_frontend_publish_lock_hold_seconds | default(3600) | int }}"
       [ -e "$lock" ] || : > "$lock"
       state_dir="$(mktemp -d "${TMPDIR:-/tmp}/slm-publish-lock.XXXXXX")"
@@ -242,6 +247,9 @@
       ansible.builtin.set_fact:
         _slm_locales_is_slm: "{{ (slm_frontend_publish_build_script | default('build:slm')) == 'build:slm' }}"
         _slm_locales_root: "{{ slm_frontend_publish_dir | dirname }}"
+        # An inline conditional, not default(autobot.base_dir ~ ...): default() evaluates its argument eagerly, so an
+        # explicit code_source_dir with no `autobot` would still raise. Used by the locale delivery and the build env.
+        _slm_code_source: "{{ code_source_dir if code_source_dir is defined else autobot.base_dir ~ '/code_source' }}"
       tags: ['slm', 'frontend', 'slm-frontend']
 
     - name: "{{ slm_frontend_publish_label }} | Frontend: the SLM package dir is named autobot-slm-frontend (#22744)"
@@ -271,7 +279,10 @@
         # The outDir is this build's own directory, never the served path: vite
         # empties the outDir before writing, so building into what nginx serves is
         # the defect itself (#15430).
+        # `timeout` signals the npm process group, so a build that outlasts the bound is reaped before the lock can
+        # be released; rc 124 then fails the publish loudly below.
         cmd: >-
+          timeout --kill-after=30 {{ slm_frontend_publish_build_timeout_seconds | default(1800) | int }}
           npm run {{ slm_frontend_publish_build_script | default('build:slm') }} --
           --outDir dist-{{ _slm_frontend_build_id.stdout }} --emptyOutDir
         chdir: "{{ slm_frontend_publish_dir }}"
@@ -280,7 +291,7 @@
       # #22744: the locale refresh reads the source ansible just delivered from (gen-locales.sh), not a stale default
       environment: >-
         {{ slm_frontend_publish_build_env | default({'VITE_API_URL': '/slm'})
-        | combine({'SLM_LOCALE_CODE_SOURCE': code_source_dir | default(autobot.base_dir ~ '/code_source')}
+        | combine({'SLM_LOCALE_CODE_SOURCE': _slm_code_source}
         if _slm_locales_is_slm | bool else {}) }}
       register: _slm_frontend_staged_build
       # Held so the next task can report the build's own stderr. Diagnosing the
@@ -316,11 +327,30 @@
           produced no usable index.html in
           dist-{{ _slm_frontend_build_id.stdout }} — publishing it would make every
           /slm/ path answer 403. The previous bundle is still being served.
-      # Size as well as existence: a zero-byte index.html satisfies nginx's
+      # Size and file type as well as existence: a directory named index.html has a nonzero size, and a zero-byte index.html satisfies nginx's
       # try_files and then serves a blank page, which no health check notices.
       when: >-
         not _slm_frontend_staged_index.stat.exists
+        or not (_slm_frontend_staged_index.stat.isreg | default(false))
         or (_slm_frontend_staged_index.stat.size | default(0) | int) == 0
+      tags: ['slm', 'frontend', 'slm-frontend']
+
+    # The lock must still be held when the first mutation runs: a holder that expired (the hold limit, a stuck
+    # earlier task) no longer excludes another publish, so nothing is flipped, pruned or removed without it.
+    - name: "{{ slm_frontend_publish_label }} | Frontend: the publish lock is still held before the flip (#22819)"
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set -eu
+          state="$(cat "{{ _slm_frontend_publish_lock.stdout }}/state" 2> /dev/null || true)"
+          if [ "$state" != held ]; then
+              echo "FATAL: the publish lock hold ended (state: ${state:-none}) before the flip." \
+                  "current was NOT touched." >&2
+              exit 1
+          fi
+      become: true
+      become_user: "{{ slm_frontend_publish_user }}"
+      changed_when: false
       tags: ['slm', 'frontend', 'slm-frontend']
 
     # Read before the flip, because after it `current` names the new bundle. This
@@ -421,19 +451,28 @@
         cmd: |
           set -u
           cd "{{ slm_frontend_publish_dir }}" || exit 0
-          unit_dir="{{ slm_systemd_unit_dir | default('/etc/systemd/system') }}"
+          unit_dir="{{ slm_systemd_unit_dir | default('') }}"
+          if [ -z "${unit_dir}" ]; then
+              echo "WARNING: slm_systemd_unit_dir is not set; the legacy dist/ was kept"
+              exit 0
+          fi
           [ -L current ] && [ -L previous ] && [ -d dist ] && [ ! -L dist ] || exit 0
           real_dist="$(realpath dist)" || exit 0
           for link in current previous; do
               case "$(realpath "$link")/" in "${real_dist}/"*) exit 0 ;; esac
           done
-          [ -s current/index.html ] || exit 0
+          [ -f current/index.html ] && [ -s current/index.html ] || exit 0
           [ -d "${unit_dir}" ] || exit 0
-          if compgen -G "${unit_dir}/*.service" > /dev/null; then
+          # find fails on a directory it cannot list (compgen reads that as "no match"): refuse then. Drop-ins
+          # (*.service.d/*.conf) can override a probe, so they are read like the units.
+          unit_files="$(find "${unit_dir}" -maxdepth 1 -name '*.service')" || exit 0
+          drop_ins="$(find "${unit_dir}" -mindepth 2 -maxdepth 2 -path '*.service.d/*' -name '*.conf')" || exit 0
+          while IFS= read -r unit; do
+              [ -n "${unit}" ] || continue
               grep_rc=0
-              grep -qsF -e "$(pwd)/dist/index.html" -e "$(pwd -P)/dist/index.html" "${unit_dir}"/*.service || grep_rc=$?
+              grep -qsF -e "$(pwd)/dist/index.html" -e "$(pwd -P)/dist/index.html" -- "${unit}" || grep_rc=$?
               [ "${grep_rc}" -eq 1 ] || exit 0
-          fi
+          done <<< "${unit_files}"$'\n'"${drop_ins}"
           nginx_dump="$(sudo -n nginx -T 2> /dev/null)" || exit 0
           pattern=""
           sep=""
@@ -445,6 +484,8 @@
           grep_rc=0
           grep -qE "(${pattern})([^A-Za-z0-9_.-]|\$)" <<< "${nginx_dump}" || grep_rc=$?
           [ "${grep_rc}" -eq 1 ] || exit 0
+          # The check read the configuration on disc; reload so nginx's workers hold it before the removal.
+          sudo -n nginx -s reload > /dev/null 2>&1 || exit 0
           if rm -rf -- dist; then
               echo "REMOVED dist"
           else
