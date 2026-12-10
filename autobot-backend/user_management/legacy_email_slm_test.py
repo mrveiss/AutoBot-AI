@@ -79,6 +79,7 @@ async def test_the_slm_is_called_only_by_the_approved_executor_with_the_listed_i
     call = AsyncMock(return_value={"rewritten": 2, "skipped": 0})
     with (
         patch.object(action, "audit_log", AsyncMock(return_value=True)),
+        patch.object(action, "record_control_attempt", AsyncMock(return_value=MagicMock())),
         patch.object(action, "request_slm_rewrite", call),
     ):
         await action.execute_legacy_email_rewrite(approval, _session())
@@ -101,6 +102,7 @@ async def test_an_slm_failure_is_recorded_in_the_audit_entry_and_not_swallowed()
     log = AsyncMock(return_value=True)
     with (
         patch.object(action, "audit_log", log),
+        patch.object(action, "record_control_attempt", AsyncMock(return_value=MagicMock())),
         patch.object(action, "request_slm_rewrite", AsyncMock(side_effect=ConnectionError("down"))),
         patch.object(action.logger, "error") as logged,
     ):

@@ -22,8 +22,9 @@ from _real_orm_import import import_modules_with_real_orm  # noqa: E402
 # statements the test inspects, so import it, with the real User, against the real ORM (stubs restored afterwards).
 _SLM_ROOT = Path(__file__).resolve().parents[2]
 # ``user_management.models`` is a non-package stub, so the User model is exec'd from its file (as in the #21018 tests).
-_USER_MODEL, route = import_modules_with_real_orm(
-    import_names=("api.legacy_email_internal",),
+# The shared scan module is rebuilt here too: its ``update`` must be the real one, or the statement is a mock.
+_USER_MODEL, _SCAN_MODULE, route = import_modules_with_real_orm(
+    import_names=("autobot_shared.user_management.legacy_email_scan", "api.legacy_email_internal"),
     path_loaded={"user_management.models.user": _SLM_ROOT / "user_management/models/user.py"},
 )
 

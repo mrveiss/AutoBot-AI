@@ -123,10 +123,11 @@ async def test_rewrite_revalidates_skips_collisions_and_sets_only_email() -> Non
         collisions={collided},
     )
     session = _session()
-    log = AsyncMock(return_value=True)
+    log, attempt = AsyncMock(return_value=True), AsyncMock(return_value=MagicMock())
     with (
         patch.object(action, "scan_legacy_emails", AsyncMock(return_value=scan)),
         patch.object(action, "audit_log", log),
+        patch.object(action, "record_control_attempt", attempt),
     ):
         await action.execute_legacy_email_rewrite(_approval([fix, collided, healed, unknown]), session)
     updates = [s for s in session.statements if isinstance(s, Update)]
@@ -136,7 +137,9 @@ async def test_rewrite_revalidates_skips_collisions_and_sets_only_email() -> Non
     assert updates[0].compile().params["email"] == "alice@example.com"
     assert updates[0].compile().params["email_1"] == "Alice@Example.com"  # guarded by the email the scan read
     outcomes = [c.kwargs["result"] for c in log.await_args_list]
-    assert outcomes == ["attempted", "success"]
+    assert outcomes == ["success"]  # the attempt row is the shared helper's
+    attempt.assert_awaited_once()
+    assert attempt.await_args.kwargs["details"]["listed"] == 4
     assert log.await_args_list[-1].kwargs["details"]["skipped"] == 3
     assert "@" not in repr(log.await_args_list)
 
@@ -148,7 +151,7 @@ async def test_rewrite_writes_nothing_when_the_intent_entry_is_not_durable() -> 
     scan = audit.EmailScan(fixable={fix: "a@example.com"})
     with (
         patch.object(action, "scan_legacy_emails", AsyncMock(return_value=scan)),
-        patch.object(action, "audit_log", AsyncMock(return_value=False)),
+        patch.object(action, "record_control_attempt", AsyncMock(return_value=None)),
         pytest.raises(ActionRefused),
     ):
         await action.execute_legacy_email_rewrite(_approval([fix]), session)

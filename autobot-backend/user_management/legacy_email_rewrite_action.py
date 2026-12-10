@@ -25,6 +25,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.user_management.legacy_email_scan import guarded_rewrite
 from models.approval import Approval, ApprovalComment
 from services.approval_execution import ActionRefused, register_post_approval_action, verified_decider
+from services.audit.outcome import record_control_attempt
 from services.audit.taxonomy import AuditAction
 from services.audit_logger import audit_log
 from services.kb_approved_delete import require_approved
@@ -68,6 +69,18 @@ async def _audit(approval: "Approval", result: str, **details: object) -> bool:
         durable=True,
         details={"approval_id": str(approval.id), "digest": (approval.context or {}).get("digest"), **details},
     )
+
+
+async def _record_attempt(approval: "Approval", counts: dict) -> None:
+    """The durable ``attempted`` row, through the shared helper; no committed row means no write."""
+    attempt = await record_control_attempt(
+        AuditAction.USER_EMAIL_NORMALIZE_REWRITE.value,
+        user_id=approval.decided_by_user,
+        resource="users",
+        details={"approval_id": str(approval.id), "digest": (approval.context or {}).get("digest"), **counts},
+    )
+    if attempt is None:
+        raise ActionRefused(f"approval {approval.id}: the audit entry could not be written; the rewrite is refused")
 
 
 async def _write(session: "AsyncSession", plan: dict[uuid.UUID, str], scan: EmailScan) -> int:
@@ -122,8 +135,7 @@ async def execute_legacy_email_rewrite(approval: "Approval", session: "AsyncSess
     if not listed and not slm_ids:
         raise ActionRefused(f"approval {approval.id} lists no user ids; the rewrite is refused")
     counts = {"listed": len(listed), "slm_listed": len(slm_ids)}
-    if not await _audit(approval, "attempted", **counts):
-        raise ActionRefused(f"approval {approval.id}: the audit entry could not be written; the rewrite is refused")
+    await _record_attempt(approval, counts)
     rewritten = await _rewrite_backend(approval, session, listed, counts)
     await _audit(approval, "success", **counts)
     slm_ok, slm_note = await _rewrite_slm(approval, slm_ids)
