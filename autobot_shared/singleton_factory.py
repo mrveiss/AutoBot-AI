@@ -13,6 +13,7 @@ Issue #11635: every returned factory carries ``reset()`` and
 """
 
 import asyncio
+import inspect
 from threading import Lock
 from typing import Any, Awaitable, Callable, TypeVar
 
@@ -154,7 +155,7 @@ def async_lazy_singleton(factory: Callable[..., Any]) -> Callable[[], Awaitable[
         if instance is None:
             async with lock:
                 if instance is None:
-                    if asyncio.iscoroutinefunction(factory):
+                    if inspect.iscoroutinefunction(factory):
                         instance = await factory()
                     else:
                         instance = factory()
