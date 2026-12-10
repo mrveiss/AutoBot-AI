@@ -90,7 +90,6 @@ jobs:
 
       # #20903: the repo scripts import autobot_shared, which refuses an interpreter
       # below the .python-version floor; the runner default python3 is not guaranteed to meet it.
-      - uses: ./.github/actions/setup-gh   # #22910: no gh on the self-hosted pool
       - name: Set up Python from .python-version
         uses: actions/setup-python@v7
         with:
