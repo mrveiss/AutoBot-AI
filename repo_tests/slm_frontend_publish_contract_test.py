@@ -484,5 +484,7 @@ def test_the_lock_wait_is_clamped_like_the_python_reader(impl) -> None:
     if impl == "ansible":
         assert "| default(900) | int(900), 1] | max, 3600] | min" in source
     else:
-        assert "=~ ^-?[0-9]+$ ]]" in source and "lock_wait=900" in source
+        assert "=~ ^[-+]?[0-9]+$ ]]" in source and "lock_wait=900" in source
+        assert "=~ ^-?[0-9]+$" not in source  # planted negative: a sign-less-plus pattern rejects "+5"
+        assert "${lock_wait%%[![:space:]]*}" in source  # trims like int(str.strip())
         assert "lock_wait=1" in source and "lock_wait=3600" in source and "${#lock_digits} > 4" in source

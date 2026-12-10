@@ -339,8 +339,8 @@
           produced no usable index.html in
           dist-{{ _slm_frontend_build_id.stdout }} — publishing it would make every
           /slm/ path answer 403. The previous bundle is still being served.
-      # Size and file type as well as existence: a directory named index.html has a nonzero size, and a zero-byte index.html satisfies nginx's
-      # try_files and then serves a blank page, which no health check notices.
+      # Size and file type as well as existence: a directory named index.html has a nonzero size, and a zero-byte
+      # index.html satisfies nginx's try_files and then serves a blank page, which no health check notices.
       when: >-
         not _slm_frontend_staged_index.stat.exists
         or not (_slm_frontend_staged_index.stat.isreg | default(false))
