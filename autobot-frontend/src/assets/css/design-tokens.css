@@ -629,7 +629,7 @@
   /* ============================================
    * TERMINAL COMPONENT TOKENS
    * Issue #11859 (umbrella #11515). Shared by the terminal component family
-   * (TerminalWindow, CompletionSuggestions, BaseXTerminal, TerminalOutput, …).
+   * (the SshTerminal / @autobot/terminal plugin and its BaseXTerminal).
    * The terminal renders a distinct dark-chrome palette plus a literal ANSI
    * content palette. ANSI content colors are INTENTIONALLY literal (they carry
    * terminal semantics) and are NOT mapped to semantic UI tokens.
