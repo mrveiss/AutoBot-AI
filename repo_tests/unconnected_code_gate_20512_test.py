@@ -328,6 +328,11 @@ def test_a_planted_unconnected_case_fires(tmp_path: Path, label: str, files: dic
         ("module imported", _MODULE, {"scripts/use.py": "from pkg import planted\n"}),
         ("module imported relatively", _MODULE, {"autobot-backend/pkg/__init__.py": "from .planted import VALUE\n"}),
         ("module named by dotted string", _MODULE, {"scripts/use.py": 'load("pkg.planted")\n'}),
+        (
+            "module imported bare by a script in its own dashed directory",
+            {"autobot-backend/pkg/dash-tools/planted.py": "VALUE = 1\n"},
+            {"autobot-backend/pkg/dash-tools/run.py": 'import planted\n\nif __name__ == "__main__":\n    pass\n'},
+        ),
         ("module launched by a unit file", _MODULE, {"deploy/x.service": "ExecStart=python -m pkg.planted\n"}),
         (
             "module is a __main__ script",
@@ -362,6 +367,12 @@ def test_the_connected_twin_of_each_planted_case_is_clean(
             "a test importing the module",
             _MODULE,
             {"autobot-backend/pkg/planted_test.py": "from pkg import planted\n"},
+            "module:",
+        ),
+        (
+            "a bare import from a directory that is a package, not a script directory",
+            {"autobot-backend/pkg/planted.py": "VALUE = 1\n"},
+            {"autobot-backend/pkg/__init__.py": "import planted\n"},
             "module:",
         ),
         (
