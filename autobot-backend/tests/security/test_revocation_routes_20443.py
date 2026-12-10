@@ -25,6 +25,7 @@ from fastapi import FastAPI
 import user_management.database as umdb
 from api.user_management import dependencies as deps
 from api.user_management.organizations import router as org_router
+from api.user_management.teams import router as team_router
 from api.user_management.users import router as user_router
 from autobot_shared import membership_epoch
 from autobot_shared.auth.permissions import Role
@@ -32,6 +33,7 @@ from autobot_shared.user_management import password_epoch
 from autobot_shared.user_management.revocation_outcome import (
     MEMBERSHIP_HARD_DELETE_INCOMPLETE_MESSAGE,
     MEMBERSHIP_INCOMPLETE_MESSAGE,
+    MEMBERSHIP_REMOVAL_INCOMPLETE_MESSAGE,
     RENAME_REVOCATION_INCOMPLETE_MESSAGE,
     REVOCATION_INCOMPLETE_MESSAGE,
 )
@@ -57,7 +59,17 @@ def _org():
     )  # fmt: skip
 
 
-def _answer(user, org):
+TEAM = uuid.uuid4()
+
+
+def _team():
+    return SimpleNamespace(
+        id=TEAM, org_id=ORG, name="Core", slug="core", description=None, settings={}, deleted_at=None,
+        created_at=NOW, updated_at=NOW, memberships=[],
+    )  # fmt: skip
+
+
+def _answer(user, org, team=None, membership=None):
     """Answer the statements the routes issue, honouring the soft-delete filter like the database."""
 
     def answer(stmt):
@@ -66,8 +78,14 @@ def _answer(user, org):
             return FakeResult([] if "deleted_at IS NULL" in text and org.deleted_at else [org])
         if text.startswith("SELECT users.username FROM users"):
             return FakeResult(list(MEMBERS))
-        if "teams.org_id FROM teams" in text:
+        if "JOIN team_memberships" in text:
             return FakeResult([ORG])  # the user holds a team in ORG (the membership-epoch bump's read)
+        if "count(" in text.lower() and "team_memberships" in text:
+            return FakeResult([2])  # two owners: removing one is allowed
+        if "FROM team_memberships" in text:
+            return FakeResult([membership])
+        if "FROM teams" in text:
+            return FakeResult([team])
         return FakeResult([] if "deleted_at IS NULL" in text and user.deleted_at else [user])
 
     return answer
@@ -118,18 +136,22 @@ def bumps(monkeypatch):
 @pytest.fixture
 def world(monkeypatch):
     """The user, the organisation, the session they live in, and a client onto the real routers."""
-    user, org = _user(uuid.uuid4()), _org()
-    session = FakeAsyncSession(default_result=_answer(user, org))
+    user, org, team = _user(uuid.uuid4()), _org(), _team()
+    membership = SimpleNamespace(team_id=TEAM, user_id=user.id, role="owner")
+    session = FakeAsyncSession(default_result=_answer(user, org, team, membership))
     session.info = {}
     monkeypatch.setattr(umdb, "get_async_session_factory", lambda: (lambda: session))
     app = FastAPI()
     app.include_router(user_router)
     app.include_router(org_router)
+    app.include_router(team_router)
     admin = {"username": "root", "role": Role.ADMIN.value, "is_platform_admin": True}
     app.dependency_overrides[deps.get_current_user] = lambda: admin
     transport = httpx.ASGITransport(app=app, raise_app_exceptions=True)
     client = httpx.AsyncClient(transport=transport, base_url="http://t")
-    return SimpleNamespace(user=user, org=org, session=session, transport=transport, client=client)
+    return SimpleNamespace(
+        user=user, org=org, team=team, membership=membership, session=session, transport=transport, client=client
+    )
 
 
 def _reconnect(world):
@@ -370,3 +392,30 @@ async def test_org_soft_delete_bump_failure_answers_503_and_the_repeat_requeues_
 
     assert (await _delete(world, f"/organizations/{ORG}")).status_code == 200
     assert bumps.bumped == [ORG]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("query", ["", "?hard_delete=true"])
+async def test_team_delete_bump_failure_answers_503_saying_not_to_repeat(world, store, bumps, query):
+    bumps.down = True
+    response = await _delete(world, f"/teams/{TEAM}{query}")
+
+    assert response.status_code == 503 and response.json() == {"detail": MEMBERSHIP_HARD_DELETE_INCOMPLETE_MESSAGE}
+    assert world.session.commits == 1
+    assert (world.team.deleted_at is not None) or (world.team in world.session.deleted)
+
+
+@pytest.mark.asyncio
+async def test_team_delete_success_bumps_the_organisation_once(world, store, bumps):
+    response = await _delete(world, f"/teams/{TEAM}")
+
+    assert response.status_code == 200 and bumps.bumped == [ORG]
+
+
+@pytest.mark.asyncio
+async def test_team_member_removal_bump_failure_answers_503_saying_not_to_repeat(world, store, bumps):
+    bumps.down = True
+    response = await _delete(world, f"/teams/{TEAM}/members/{world.user.id}")
+
+    assert response.status_code == 503 and response.json() == {"detail": MEMBERSHIP_REMOVAL_INCOMPLETE_MESSAGE}
+    assert world.membership in world.session.deleted and world.session.commits == 1

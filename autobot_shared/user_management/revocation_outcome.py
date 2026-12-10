@@ -45,6 +45,12 @@ MEMBERSHIP_HARD_DELETE_INCOMPLETE_MESSAGE = (
     "They expire on their own; do not repeat the request."
 )
 
+#: A member removal cannot be repeated (the membership row is gone, a repeat answers 400).
+MEMBERSHIP_REMOVAL_INCOMPLETE_MESSAGE = (
+    "The removal was applied, but team access caches may not have been invalidated. "
+    "They expire on their own; do not repeat the request."
+)
+
 #: A rename cannot be retried: repeating it changes nothing, so no marker for the old name is queued.
 RENAME_REVOCATION_INCOMPLETE_MESSAGE = (
     "The change was applied, but sessions issued under the old username may not have been revoked. "
