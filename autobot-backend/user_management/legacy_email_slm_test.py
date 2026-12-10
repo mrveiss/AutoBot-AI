@@ -104,7 +104,8 @@ async def test_an_slm_failure_is_recorded_in_the_audit_entry_and_not_swallowed()
         patch.object(action, "request_slm_rewrite", AsyncMock(side_effect=ConnectionError("down"))),
         patch.object(action.logger, "error") as logged,
     ):
-        await action.execute_legacy_email_rewrite(approval, _session())
+        with pytest.raises(action.SlmRewriteIncomplete):  # the dispatcher must not report the action done
+            await action.execute_legacy_email_rewrite(approval, _session())
     assert "slm_failed" in [c.kwargs["result"] for c in log.await_args_list]
     failed = [c for c in log.await_args_list if c.kwargs["result"] == "slm_failed"][0]
     assert failed.kwargs["details"]["error"] == "ConnectionError"

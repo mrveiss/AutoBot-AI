@@ -23,8 +23,12 @@ _spec = importlib.util.spec_from_file_location(
     "admin_bootstrap_under_test", Path(__file__).resolve().parents[2] / "user_management/services/admin_bootstrap.py"
 )
 bootstrap = importlib.util.module_from_spec(_spec)  # type: ignore[arg-type]
-with patch.dict(sys.modules, {"user_management.models.role": SimpleNamespace(Role=MagicMock(name="Role"))}):
+# Set then pop that one key: a whole-dict restore would also drop modules first imported during the exec.
+sys.modules["user_management.models.role"] = SimpleNamespace(Role=MagicMock(name="Role"))
+try:
     _spec.loader.exec_module(bootstrap)  # type: ignore[union-attr]
+finally:
+    sys.modules.pop("user_management.models.role", None)
 
 
 def _session(role_ids: list[uuid.UUID]) -> SimpleNamespace:

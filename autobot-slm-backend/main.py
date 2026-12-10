@@ -502,12 +502,12 @@ async def _create_admin(db, username: str, password: str) -> None:
     import secrets
 
     from autobot_shared.user_management.user_service_errors import ReservedUsernameError
-    from services.admin_seed_password import RANDOM_ADMIN_NOTICE
+    from services.admin_seed_password import random_admin_notice
     from user_management.services.admin_bootstrap import create_admin_user
 
     if not password:
         password = secrets.token_urlsafe(16)
-        logger.critical(RANDOM_ADMIN_NOTICE)
+        logger.critical(random_admin_notice(username))
     try:
         created = await create_admin_user(db, password, username)
     except ReservedUsernameError as exc:

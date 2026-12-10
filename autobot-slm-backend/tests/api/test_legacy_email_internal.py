@@ -26,15 +26,16 @@ _USER_MODEL, route = import_modules_with_real_orm(
     import_names=("api.legacy_email_internal",),
     path_loaded={"user_management.models.user": _SLM_ROOT / "user_management/models/user.py"},
 )
-_Update = type(route.update(route.User))
 
 _FIX_A, _FIX_B, _COLLIDE = (uuid.uuid4() for _ in range(3))
+_Update = type(route.guarded_rewrite(route.User, _FIX_A, EmailScan(fixable={_FIX_A: "a@example.com"})))
 _APPROVAL = uuid.uuid4()
 
 
 def _scan() -> EmailScan:
     return EmailScan(
         fixable={_FIX_A: "a@example.com", _COLLIDE: "dup@example.com"},
+        originals={_FIX_A: "A@Example.com", _COLLIDE: "DUP@Example.com"},
         collisions={_COLLIDE, _FIX_B},
         groups={_COLLIDE: 0, _FIX_B: 0},
     )
@@ -95,7 +96,8 @@ async def test_the_rewrite_revalidates_refuses_collisions_and_sets_only_email() 
     updates = [c.args[0] for c in session.execute.await_args_list if isinstance(c.args[0], _Update)]
     assert len(updates) == 1
     params = updates[0].compile().params
-    assert set(params) - {"id_1"} == {"email"} and params["email"] == "a@example.com"
+    assert set(params) - {"id_1", "email_1", "updated_at"} == {"email"} and params["email"] == "a@example.com"
+    assert params["email_1"] == "A@Example.com"  # the write is guarded by the email the scan read
     assert (result.listed, result.rewritten, result.skipped) == (3, 1, 2)
     assert [c.kwargs["extra_data"]["result"] for c in audit.await_args_list] == ["attempted", "success"]
     assert "@" not in repr(audit.await_args_list)
@@ -143,3 +145,17 @@ def test_the_id_cap_applies_at_parse_time() -> None:
         route.RewriteRequest(approval_id=_APPROVAL, user_ids=too_many)
     with pytest.raises(ValueError):
         route.RewriteRequest(approval_id=_APPROVAL, user_ids=[])
+
+
+@pytest.mark.asyncio
+async def test_a_row_changed_since_the_scan_is_not_rewritten_nor_counted() -> None:
+    session, audit = _session(), AsyncMock()
+    session.execute = AsyncMock(return_value=SimpleNamespace(rowcount=0))  # the guard matched nothing
+    with (
+        patch.object(route, "verify_internal_api_key", return_value=True),
+        patch.object(route, "verify_approval", AsyncMock()),
+        patch.object(route, "scan_users", AsyncMock(return_value=_scan())),
+        patch.object(route, "create_audit_log", audit),
+    ):
+        result = await route.rewrite_legacy_emails(_body(_FIX_A), session, "key")
+    assert (result.listed, result.rewritten, result.skipped) == (1, 0, 1)

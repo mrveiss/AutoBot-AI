@@ -19,16 +19,21 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel, Field
-from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.security import create_audit_log
 from autobot_shared.auth.internal_api_key import verify_internal_api_key
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.user_management.legacy_email_scan import REWRITE_ACTION, EmailScan, scan_users
+from autobot_shared.user_management.legacy_email_scan import (
+    REWRITE_ACTION,
+    REWRITE_MAX_IDS,
+    EmailScan,
+    guarded_rewrite,
+    scan_users,
+)
 from services.legacy_email_approval import RewriteRefused, verify_approval
-from user_management.database import get_slm_session
+from user_management.database import get_slm_db
 from user_management.models.user import User
 
 logger = get_logger(__name__)
@@ -36,7 +41,6 @@ logger = get_logger(__name__)
 router = APIRouter(prefix="/internal", tags=["internal"])
 
 BATCH_SIZE = env_int_clamped("AUTOBOT_USER_EMAIL_AUDIT_BATCH_SIZE", 500, min_v=50)
-REWRITE_MAX_IDS = env_int_clamped("AUTOBOT_USER_EMAIL_REWRITE_MAX_IDS", 500, min_v=1)
 _AUDIT_ACTION = REWRITE_ACTION
 
 
@@ -105,7 +109,7 @@ async def _verified_or_refuse(session: AsyncSession, body: RewriteRequest) -> No
 
 @router.get("/legacy-emails", response_model=list[LegacyEmailRow])
 async def list_legacy_emails(
-    session: Annotated[AsyncSession, Depends(get_slm_session)],
+    session: Annotated[AsyncSession, Depends(get_slm_db)],
     x_internal_api_key: Annotated[str | None, Header()] = None,
 ) -> list[LegacyEmailRow]:
     """Users whose stored email differs from its normalised form, or collides once normalised. Read only."""
@@ -116,18 +120,21 @@ async def list_legacy_emails(
 @router.post("/legacy-emails/rewrite", response_model=RewriteResponse)
 async def rewrite_legacy_emails(
     body: RewriteRequest,
-    session: Annotated[AsyncSession, Depends(get_slm_session)],
+    session: Annotated[AsyncSession, Depends(get_slm_db)],
     x_internal_api_key: Annotated[str | None, Header()] = None,
 ) -> RewriteResponse:
     """Rewrite the listed users' email, re-validated against the table now; a skipped id is never forced."""
     _require_key(x_internal_api_key)
     await _verified_or_refuse(session, body)
-    plan = _plan(body.user_ids, await scan_users(session, User, BATCH_SIZE))
+    scan = await scan_users(session, User, BATCH_SIZE)
+    plan = _plan(body.user_ids, scan)
     counts = {"listed": len(body.user_ids), "rewritten": len(plan), "skipped": len(body.user_ids) - len(plan)}
     await _audit(session, body, "attempted", **counts)
     try:
-        for user_id, email in plan.items():
-            await session.execute(update(User).where(User.id == user_id).values(email=email))
+        written = 0
+        for user_id in plan:  # only while the row still holds the email the scan read: a newer one is never undone
+            written += int((await session.execute(guarded_rewrite(User, user_id, scan))).rowcount or 0)
+        counts.update(rewritten=written, skipped=len(body.user_ids) - written)
         await session.commit()
     except Exception as exc:
         await session.rollback()

@@ -13,12 +13,15 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from autobot_shared.paths import project_root
+from autobot_shared.slm_admin_name import DEFAULT_SLM_ADMIN_USERNAME
 
 
 class SlmAdminSettings(BaseSettings):
     model_config = SettingsConfigDict(env_file=str(project_root() / ".env"), env_file_encoding="utf-8", extra="ignore")
 
-    slm_admin_username: str = Field(default="admin", alias="SLM_ADMIN_USERNAME")
+    slm_admin_username: str = Field(
+        default=DEFAULT_SLM_ADMIN_USERNAME, alias="SLM_ADMIN_USERNAME"
+    )  # == slm_admin_name.SLM_ADMIN_USERNAME_ENV; pydantic needs a literal
 
 
 def slm_admin_username() -> str:

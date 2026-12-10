@@ -117,7 +117,11 @@ def _approval(listed: list[uuid.UUID]) -> MagicMock:
 @pytest.mark.asyncio
 async def test_rewrite_revalidates_skips_collisions_and_sets_only_email() -> None:
     fix, collided, healed, unknown = _ids(4)
-    scan = audit.EmailScan(fixable={fix: "alice@example.com", collided: "dup@example.com"}, collisions={collided})
+    scan = audit.EmailScan(
+        fixable={fix: "alice@example.com", collided: "dup@example.com"},
+        originals={fix: "Alice@Example.com", collided: "DUP@Example.com"},
+        collisions={collided},
+    )
     session = _session()
     log = AsyncMock(return_value=True)
     with (
@@ -128,8 +132,9 @@ async def test_rewrite_revalidates_skips_collisions_and_sets_only_email() -> Non
     updates = [s for s in session.statements if isinstance(s, Update)]
     assert len(updates) == 1  # only the id that still differs and collides with nothing
     # ``email`` is the only column written; ``updated_at`` is the model's own onupdate stamp, added at compile.
-    assert set(updates[0].compile().params) - {"id_1", "updated_at"} == {"email"}
+    assert set(updates[0].compile().params) - {"id_1", "email_1", "updated_at"} == {"email"}
     assert updates[0].compile().params["email"] == "alice@example.com"
+    assert updates[0].compile().params["email_1"] == "Alice@Example.com"  # guarded by the email the scan read
     outcomes = [c.kwargs["result"] for c in log.await_args_list]
     assert outcomes == ["attempted", "success"]
     assert log.await_args_list[-1].kwargs["details"]["skipped"] == 3

@@ -182,9 +182,11 @@
       when: not venv_check.stat.exists
 
     - name: Create RBAC initialization script
-      become_user: "{{ slm_user }}"
+      # Written as root (the scripts directory can be root-owned, 0755) and handed to the service user; only the
+      # Python run below drops to slm_user.
       copy:
         dest: "{{ autobot.base_dir }}/scripts/init_rbac.py"
+        owner: "{{ slm_user }}"
         mode: '0755'
         content: |
           #!/usr/bin/env python3
@@ -219,6 +221,7 @@
           from user_management.services.admin_bootstrap import admin_role_ids, create_admin_user
           from autobot_shared.ssot_slm_admin import slm_admin_username
           from autobot_shared.user_management.user_service_errors import ReservedUsernameError
+          from user_management.services import TenantContext, UserService
           from sqlalchemy import select
           import uuid
 
@@ -330,7 +333,11 @@
 
 
           async def create_admin(session, username, email, password):
-              """Create the initial admin through the one helper SLM startup uses (#22420, #18395)."""
+              """Create the initial admin through the one helper SLM startup uses (#22420, #18395).
+
+              True when the admin was created or the requested account already exists; False when the request was
+              refused (a reserved name, or its email held by another account), which fails the run.
+              """
               if not await admin_role_ids(session):
                   print("  ⚠ The system 'admin' role is not seeded: the admin is created without a role")
               username = username or slm_admin_username()
@@ -340,8 +347,15 @@
               except ReservedUsernameError as exc:
                   print(f"  ✗ Admin username refused: {exc}")
                   return False
-              print(f"  ✓ Created admin user: {username}" if created else f"  - Admin user exists: {username}")
-              return created
+              if created:
+                  print(f"  ✓ Created admin user: {username}")
+                  return True
+              # create_admin_user answers False for any duplicate: only the requested username makes it a no-op.
+              if await UserService(session, TenantContext(is_platform_admin=True)).get_user_by_username(username):
+                  print(f"  - Admin user exists: {username}")
+                  return True
+              print(f"  ✗ Admin user {username} not created: its email is already used by another account")
+              return False
 
 
           async def main():
@@ -367,9 +381,10 @@
                   print("\n3️⃣  Assigning permissions to roles...")
                   await assign_permissions_to_roles(session)
 
+                  admin_ok = True
                   if args.create_admin and args.admin_password_stdin:
                       print("\n4️⃣  Creating admin user...")
-                      await create_admin(
+                      admin_ok = await create_admin(
                           session,
                           args.admin_username,
                           args.admin_email,
@@ -377,6 +392,9 @@
                       )
 
               await close_engines()
+              if not admin_ok:
+                  print("\n❌ RBAC initialized, but the requested admin was not created")
+                  return 1
               print("\n✅ RBAC initialization complete!")
               print("=" * 40)
               return 0

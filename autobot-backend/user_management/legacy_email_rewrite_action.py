@@ -21,9 +21,8 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING
 
-from sqlalchemy import update
-
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.user_management.legacy_email_scan import guarded_rewrite
 from models.approval import Approval, ApprovalComment
 from services.approval_execution import ActionRefused, register_post_approval_action, verified_decider
 from services.audit.taxonomy import AuditAction
@@ -37,6 +36,10 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = get_logger(__name__)
+
+
+class SlmRewriteIncomplete(RuntimeError):
+    """The backend rows are committed and recorded but the SLM's part did not complete: the dispatch fails."""
 
 
 def _listed_ids(approval: "Approval", key: str = "user_ids") -> list[uuid.UUID]:
@@ -67,23 +70,29 @@ async def _audit(approval: "Approval", result: str, **details: object) -> bool:
     )
 
 
-async def _write(session: "AsyncSession", plan: dict[uuid.UUID, str]) -> None:
-    for user_id, email in plan.items():
-        await session.execute(update(User).where(User.id == user_id).values(email=email))
+async def _write(session: "AsyncSession", plan: dict[uuid.UUID, str], scan: EmailScan) -> int:
+    """Write each planned row only while it still holds the email the scan read; returns the rows really changed."""
+    written = 0
+    for user_id in plan:
+        result = await session.execute(guarded_rewrite(User, user_id, scan))
+        written += int(result.rowcount or 0)
+    return written
 
 
 async def _rewrite_backend(approval: "Approval", session: "AsyncSession", listed: list[uuid.UUID], counts: dict) -> int:
     """Re-validate and write the backend rows (intent entry first); returns how many were rewritten."""
-    plan = _plan(listed, await scan_legacy_emails(session)) if listed else {}
+    scan = await scan_legacy_emails(session) if listed else EmailScan()
+    plan = _plan(listed, scan)
     counts.update(rewrite=len(plan), skipped=len(listed) - len(plan))
     try:
-        await _write(session, plan)
+        written = await _write(session, plan, scan)
+        counts.update(rewrite=written, skipped=len(listed) - written)
         await session.commit()
     except Exception as exc:
         await session.rollback()
         await _audit(approval, "failed", error=type(exc).__name__, **counts)
         raise
-    return len(plan)
+    return written
 
 
 async def _rewrite_slm(approval: "Approval", slm_ids: list[uuid.UUID]) -> tuple[bool, str]:
@@ -96,7 +105,10 @@ async def _rewrite_slm(approval: "Approval", slm_ids: list[uuid.UUID]) -> tuple[
     except Exception as exc:
         logger.error("approval %s: the SLM rewrite failed: %s", approval.id, type(exc).__name__)
         await _audit(approval, "slm_failed", slm_listed=len(slm_ids), error=type(exc).__name__)
-        return False, f" The SLM rewrite FAILED ({type(exc).__name__}); the SLM users are unchanged."
+        return False, (
+            f" The SLM rewrite did not complete ({type(exc).__name__}); its outcome could not be confirmed,"
+            " so the SLM users may or may not have changed. Re-run the audit to see their state."
+        )
     await _audit(approval, "slm_success", slm_listed=len(slm_ids), slm_rewritten=result.get("rewritten"))
     return True, f" The SLM rewrote {result.get('rewritten')} and skipped {result.get('skipped')}."
 
@@ -119,7 +131,10 @@ async def execute_legacy_email_rewrite(approval: "Approval", session: "AsyncSess
     session.add(ApprovalComment(approval_id=approval.id, author="system", author_type="system", body=body))
     await session.commit()
     if not slm_ok:
-        logger.error("approval %s: backend users done, SLM users not rewritten", approval.id)
+        logger.error("approval %s: backend users done, SLM outcome unconfirmed", approval.id)
+        raise SlmRewriteIncomplete(
+            f"approval {approval.id}: the backend rewrite is committed, the SLM's is unconfirmed"
+        )
 
 
 def register_legacy_email_rewrite_action() -> None:

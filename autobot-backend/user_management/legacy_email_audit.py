@@ -26,7 +26,7 @@ from sqlalchemy import text
 
 from autobot_shared.env_utils import env_int_clamped, env_str
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.user_management.legacy_email_scan import REWRITE_ACTION, EmailScan, scan_users
+from autobot_shared.user_management.legacy_email_scan import REWRITE_ACTION, REWRITE_MAX_IDS, EmailScan, scan_users
 from models.approval import Approval, ApprovalType
 from services.kb_approved_delete import pending_approval
 from user_management.models.user import User
@@ -69,6 +69,7 @@ def _context(scan: EmailScan, rewritable: list[uuid.UUID], slm: EmailScan | None
     slm = slm or EmailScan()
     slm_rewritable = slm.rewritable()
     collided = sorted(scan.collisions)
+    slm_max = min(LISTED_MAX, REWRITE_MAX_IDS)  # the SLM refuses a request over its limit, and one approval is one POST
     return {
         "action": ACTION,
         "requested_by": REQUESTER,
@@ -77,8 +78,8 @@ def _context(scan: EmailScan, rewritable: list[uuid.UUID], slm: EmailScan | None
         "user_ids_truncated": len(rewritable) > LISTED_MAX,
         "collision_count": len(collided) + len(slm.collisions),
         "collision_user_ids": [str(i) for i in collided[:LISTED_MAX]],
-        "slm_ids": [str(i) for i in slm_rewritable[:LISTED_MAX]],
-        "slm_ids_truncated": len(slm_rewritable) > LISTED_MAX,
+        "slm_ids": [str(i) for i in slm_rewritable[:slm_max]],
+        "slm_ids_truncated": len(slm_rewritable) > slm_max,
         "slm_collision_ids": [str(i) for i in sorted(slm.collisions)[:LISTED_MAX]],
         "digest": digest_of(rewritable, scan.collisions, slm_rewritable, slm.collisions),
     }
