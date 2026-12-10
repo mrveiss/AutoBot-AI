@@ -11,6 +11,7 @@
 # A second, #21428: following a router included through a package router unmasked twelve routes, added once and frozen.
 # A third, #21651 (2026-11-15/16): judging SLM routes at their real mount unmasked seven routes, added once and frozen.
 # A fourth, #21927 (owner ruling 2026-11-21, recorded on #10603): the collection-wide bulk-delete route, added once and frozen.
+# A fifth, #23002 (owner ruling 2026-12-10): the legacy workflow pending-approvals route, kept until #23002 retires it; added once and frozen.
 #
 # What it cannot see: a function nobody calls inside a module somebody imports; a module imported
 # only by another unused module; callers that build a path or key at runtime; plugins and
@@ -26,7 +27,6 @@ module:autobot-backend/agents/ac_verification_run.py	#10603
 module:autobot-backend/agents/browser/captcha_solver.py	#10603
 module:autobot-backend/agents/dev_loop_issue_gate.py	#10603
 module:autobot-backend/agents/knowledge_retrieval_agent.py	#10603
-module:autobot-backend/code_analysis/auto-tools/tool_base.py	#10603
 module:autobot-backend/code_analysis/setup.py	#10603
 module:autobot-backend/code_analysis/src/performance_analyzer.py	#10603
 module:autobot-backend/code_analysis/src/remediation_loop.py	#10603
@@ -47,11 +47,6 @@ module:autobot-backend/media/manager.py	#10603
 module:autobot-backend/models/document_version.py	#10603
 module:autobot-backend/models/settings.py	#10603
 module:autobot-backend/operator_dashboard/gmail_service.py	#10603
-module:autobot-backend/plugin_sdk/capabilities.py	#10603
-module:autobot-backend/plugin_sdk/extension_manifest.py	#10603
-module:autobot-backend/plugin_sdk/manifest_contract.py	#10603
-module:autobot-backend/plugin_sdk/plugin_manager.py	#10603
-module:autobot-backend/plugin_sdk/registry.py	#10603
 module:autobot-backend/resources/prompts/default/agent.system.tool.call_sub.py	#10603
 module:autobot-backend/services/agent_session_service.py	#10603
 module:autobot-backend/services/claim_classifier.py	#10603
@@ -101,20 +96,6 @@ module:autobot-backend/utils/token_budget_chunking.py	#10603
 module:autobot-backend/utils/traced_http_client.py	#10603
 module:autobot-slm-backend/_slm_stub_lifetime.py	#10603
 module:autobot-slm-backend/monitoring/benchmark_types.py	#10603
-module:autobot-slm-backend/monitoring/metrics/api_requests.py	#10603
-module:autobot-slm-backend/monitoring/metrics/base.py	#10603
-module:autobot-slm-backend/monitoring/metrics/claude_api.py	#10603
-module:autobot-slm-backend/monitoring/metrics/frontend.py	#10603
-module:autobot-slm-backend/monitoring/metrics/github.py	#10603
-module:autobot-slm-backend/monitoring/metrics/knowledge_base.py	#10603
-module:autobot-slm-backend/monitoring/metrics/llm_provider.py	#10603
-module:autobot-slm-backend/monitoring/metrics/performance.py	#10603
-module:autobot-slm-backend/monitoring/metrics/redis.py	#10603
-module:autobot-slm-backend/monitoring/metrics/service_health.py	#10603
-module:autobot-slm-backend/monitoring/metrics/system.py	#10603
-module:autobot-slm-backend/monitoring/metrics/task.py	#10603
-module:autobot-slm-backend/monitoring/metrics/websocket.py	#10603
-module:autobot-slm-backend/monitoring/metrics/workflow.py	#10603
 module:autobot-slm-backend/monitoring/metrics_types.py	#10603
 module:autobot-slm-backend/services/capability_tiers.py	#10603
 module:autobot_shared/api_routing/mount_graph.py	#10603
@@ -359,7 +340,6 @@ route:autobot-backend/api/documents.py:PUT /documents/{doc_id}	#10603
 route:autobot-backend/api/elevation.py:DELETE /session/{session_token}	#10603
 route:autobot-backend/api/elevation.py:GET /status/{request_id}	#10603
 route:autobot-backend/api/elevation.py:POST /execute/{session_token}	#10603
-route:autobot-backend/api/embeddings.py:GET /switch/status	#10603
 route:autobot-backend/api/embeddings.py:POST /providers/{provider_name}/refresh-models	#10603
 route:autobot-backend/api/enterprise_features.py:POST /deployment/zero-downtime	#10603
 route:autobot-backend/api/enterprise_features.py:POST /features/bulk-enable	#10603
@@ -471,8 +451,6 @@ route:autobot-backend/api/knowledge_ai_stack.py:POST /search/rag	#10603
 route:autobot-backend/api/knowledge_audit.py:GET /fact/{fact_id}/access-log	#10603
 route:autobot-backend/api/knowledge_audit.py:GET /organization/audit-log	#10603
 route:autobot-backend/api/knowledge_boards.py:DELETE /boards/{board_id}	#10603
-route:autobot-backend/api/knowledge_categories.py:GET /categories/{category_id}/ancestors	#10603
-route:autobot-backend/api/knowledge_categories.py:GET /categories/{category_id}/children	#10603
 route:autobot-backend/api/knowledge_categories.py:POST /facts/{fact_id}/category	#10603
 route:autobot-backend/api/knowledge_chroma.py:GET /collections/{name}	#10603
 route:autobot-backend/api/knowledge_claude_memory.py:GET /import_claude_memory/status/{task_id}	#10603
@@ -546,7 +524,6 @@ route:autobot-backend/api/knowledge_source_liveness.py:GET 	#10603
 route:autobot-backend/api/knowledge_suggestions.py:POST /facts/{fact_id}/auto-apply	#10603
 route:autobot-backend/api/knowledge_suggestions.py:POST /suggestions/all	#10603
 route:autobot-backend/api/knowledge_suggestions.py:POST /suggestions/categories	#10603
-route:autobot-backend/api/knowledge_suggestions.py:POST /suggestions/context	#10603
 route:autobot-backend/api/knowledge_suggestions.py:POST /suggestions/tags	#10603
 route:autobot-backend/api/knowledge_sync_queue.py:POST /sync-queue/prune	#10603
 route:autobot-backend/api/knowledge_tags.py:DELETE /fact/{fact_id}/tags	#10603
@@ -601,9 +578,6 @@ route:autobot-backend/api/manual_mcp.py:POST /mcp/get_doc_index	#10603
 route:autobot-backend/api/manual_mcp.py:POST /mcp/lookup_man_page	#10603
 route:autobot-backend/api/manual_mcp.py:POST /mcp/search_man_pages	#10603
 route:autobot-backend/api/marketplace.py:GET /catalog/{plugin_name}	#10603
-route:autobot-backend/api/mcp_registry.py:POST /bridges/{name}/disable	#10603
-route:autobot-backend/api/mcp_registry.py:POST /bridges/{name}/enable	#10603
-route:autobot-backend/api/mcp_registry.py:POST /bridges/{name}/reload	#10603
 route:autobot-backend/api/mcp_registry.py:POST /cache/invalidate	#10603
 route:autobot-backend/api/mcp_token_admin.py:DELETE /tokens/{token_id}	#10603
 route:autobot-backend/api/memory.py:PATCH /entities/{entity_id}/invalidate	#10603
@@ -865,8 +839,6 @@ route:autobot-backend/api/admin_oauth_bundle_strip.py:GET /oauth-bundle-strip	#2
 route:autobot-backend/api/admin_retention_policies.py:GET /retention-policies	#20971
 route:autobot-backend/api/admin_retention_policies.py:GET /retention-settings	#20971
 route:autobot-backend/api/admin_retention_policies.py:POST /retention-policies	#20971
-route:autobot-backend/api/agent_config.py:GET /agents/specialized	#20970
-route:autobot-backend/api/agent_config.py:GET /agents/usage	#20970
 route:autobot-backend/api/agent_terminal_host_selection.py:GET /host-selection	#20970
 route:autobot-backend/api/ai_stack_integration.py:GET /agents	#20970
 route:autobot-backend/api/ai_stack_integration.py:POST /chat	#20970
@@ -1028,10 +1000,8 @@ route:autobot-backend/api/development_speedup.py:GET /refactoring	#20973
 route:autobot-backend/api/development_speedup.py:GET /status	#20973
 route:autobot-backend/api/development_speedup.py:POST /analyze	#20973
 route:autobot-backend/api/elevation.py:GET /pending	#20971
-route:autobot-backend/api/embeddings.py:DELETE /switch	#20975
 route:autobot-backend/api/embeddings.py:GET /settings	#20975
 route:autobot-backend/api/embeddings.py:GET /status	#20975
-route:autobot-backend/api/embeddings.py:POST /switch	#20975
 route:autobot-backend/api/embeddings.py:PUT /settings	#20975
 route:autobot-backend/api/enterprise_features.py:GET /features	#20971
 route:autobot-backend/api/entity_extraction.py:POST /extract-batch	#20975
@@ -1482,3 +1452,7 @@ frontend:autobot-slm-frontend/src/composables/useNodeHealth.ts	#21629
 # The one-time addition of #21927 (frozen in unconnected_code_remeasure_21927.txt; owner ruling 2026-11-21 on #10603): the approval-gated
 # collection-wide delete from #21885 has no frontend caller because no collections UI exists yet. It is wired in when that UI is built (#10603).
 route:autobot-backend/api/knowledge_collections.py:POST /collections/{collection_id}/bulk-delete	#10603
+# The one-time addition of #23002 (owner ruling 2026-12-10, frozen in unconnected_code_remeasure_23002.txt): the legacy WorkflowStateMachine
+# pending-approvals route lost its only caller when getPendingApprovals moved to /workflow-automation/step_approvals (#23019).
+# It is kept until the automation path is proven in main, then retired by #23002; nothing is deleted for being listed.
+route:autobot-backend/api/workflow.py:GET /workflow/{workflow_id}/pending_approvals	#23002

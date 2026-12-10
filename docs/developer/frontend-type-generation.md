@@ -88,6 +88,22 @@ See `.github/workflows/frontend-test.yml` for the wired step. The contract is:
 
 This guarantees the repo always reflects the backend's real schema at HEAD.
 
+### A generated `api.ts` is never hand-merged (#22821)
+
+Both `src/types/generated/api.ts` files carry `-merge` in `.gitattributes` (the built-in binary merge). When a
+merge or rebase conflicts on one, git keeps your copy with **no conflict markers** and leaves the path unmerged,
+so it cannot be committed by accident. Resolve it by regenerating, not editing:
+
+```bash
+cd autobot-frontend   # or autobot-slm-frontend (run `npm run gen:types:openapi` first there)
+npm run gen:types
+git add src/types/generated/api.ts
+```
+
+`verify-generated-types` fails a file that still carries conflict markers, or that differs from the regenerated
+output, with "stale generated api.ts" and this recipe. GitHub's server-side merge ignores `.gitattributes`, so
+that gate is the backstop there.
+
 ## How to extend
 
 When you want to consume a new backend type in the frontend:

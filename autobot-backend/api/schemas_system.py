@@ -2,9 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""
-System health, cache, NPU worker, wake-word, and feature-flag schemas.
-"""
+"""System health, cache, NPU worker, wake-word, and feature-flag schemas."""
 
 import re
 import uuid
@@ -1514,8 +1512,8 @@ class MetricsQuery(BaseModel):
 
 
 class ThresholdUpdate(BaseModel):
-    category: str
-    metric: str
+    category: str = Field(..., max_length=64, pattern=r"^[a-z0-9_]{1,64}\z")
+    metric: str = Field(..., max_length=64, pattern=r"^[a-z0-9_]{1,64}\z")
     threshold: float
     comparison: str = Field(..., pattern=r"^(gt|lt|eq)\z")
 
@@ -1706,6 +1704,7 @@ class CacheClearTypeResponse(BaseModel):
     status: str
     message: str
     cache_type: str
+    cleared: dict[str, int]
 
 
 class CacheConfigResponse(BaseModel):

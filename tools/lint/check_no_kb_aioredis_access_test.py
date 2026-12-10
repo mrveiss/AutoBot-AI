@@ -118,3 +118,16 @@ def test_this_test_file_does_not_violate_the_rule_it_tests() -> None:
         "this test file trips the checker it tests — assemble banned patterns "
         "from fragments instead of writing them verbatim"
     )
+
+
+def test_main_reports_a_bad_file_and_passes_a_clean_one(tmp_path: Path, caplog) -> None:
+    """The shared run-loop's verdicts and output line for this checker (#22550)."""
+    from check_no_kb_aioredis_access import main
+
+    bad = _write(tmp_path, "bad.py", "client = kb." + "aioredis" + "_client\n")
+    clean = _write(tmp_path, "clean.py", "client = kb.redis()\n")
+    assert main(["prog", str(clean)]) == 0
+    assert caplog.text == ""
+    assert main(["prog", str(bad)]) == 1
+    assert f"[no-kb-aioredis-access] {bad}:1: " in caplog.text
+    assert "banned pattern(s) found" in caplog.text

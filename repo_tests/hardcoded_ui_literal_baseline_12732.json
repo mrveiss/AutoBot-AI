@@ -1,19 +1,4 @@
 {
- "autobot-frontend/src/components/admin/NpuWorkerPairConfirmDialog.vue": [
-  "11dfc023",
-  "3a4f2d81",
-  "6b92e019",
-  "869af794",
-  "87eedd49",
-  "8d61de85",
-  "ac828535",
-  "b890f9bd",
-  "d61dbf63",
-  "db83f063",
-  "f111403f",
-  "f2e8bd6c",
-  "f9752a06"
- ],
  "autobot-frontend/src/components/agents/AgentAbstentionBadge.vue": [
   "eab2ec7f"
  ],
@@ -263,20 +248,6 @@
   "f0f06612",
   "fa52d740"
  ],
- "autobot-frontend/src/components/canvas/CanvasExportSheet.vue": [
-  "03f79713",
-  "236f3d0a",
-  "2c33911c",
-  "4d29ad26",
-  "54665fe7",
-  "628a4680",
-  "8d61de85",
-  "b13e9b3e",
-  "b903d587",
-  "b903d587",
-  "ba039162",
-  "ea0b350a"
- ],
  "autobot-frontend/src/components/canvas/CanvasPanel.vue": [
   "2bbb0233"
  ],
@@ -318,9 +289,6 @@
  ],
  "autobot-frontend/src/components/chat/ChatBrowser.vue": [
   "e99a4961"
- ],
- "autobot-frontend/src/components/chat/ChatFilePanel.vue": [
-  "605c9515"
  ],
  "autobot-frontend/src/components/chat/ChatInterface.vue": [
   "0486524d",
@@ -636,10 +604,6 @@
  "autobot-frontend/src/components/transcriber/UploadModal.vue": [
   "1d4ef8aa",
   "bb7a1e2b"
- ],
- "autobot-frontend/src/components/ui/ConfirmDialog.vue": [
-  "33d4b48f",
-  "8d61de85"
  ],
  "autobot-frontend/src/components/ui/PreferencesPanel.vue": [
   "fd678690"

@@ -26,7 +26,7 @@ name: Company OS Workflow E2E
 
 on:
   push:
-    branches: [ release, main ]
+    branches: [ main ]
     paths:
       - 'autobot-backend/llc/**'
       - 'autobot-backend/api/llc/**'
@@ -40,7 +40,7 @@ on:
   # Nightly, so a regression the path filter cannot see (a shared module, a dependency bump) still
   # shows up. GitHub registers `schedule` from the default branch only.
   schedule:
-    - cron: "30 2 * * *"
+    - cron: "0 3 * * *"
   workflow_dispatch:
     inputs:
       pr_number:
@@ -59,9 +59,11 @@ on:
         default: ''
         type: string
 
+run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || github.workflow }}"
 concurrency:
-  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.ref }}
-  cancel-in-progress: ${{ inputs.pr_number != '' }}
+  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || (github.event_name == 'push' && github.ref || github.run_id) }}
+  # #22981: a newer push to main supersedes the still-queued/running run for an older main commit.
+  cancel-in-progress: ${{ inputs.pr_number != '' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 permissions:
   contents: read
@@ -82,7 +84,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib"   # + scripts/lib: pr-context sources retry_gh (#22828)
           persist-credentials: false
       - uses: ./.github/actions/pr-context
         with:
@@ -130,15 +132,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Set up Python
-        uses: ./.github/actions/setup-python-ci
+      - name: Set up the Python suite environment (cached virtualenv, #22924)
+        uses: ./.github/actions/setup-python-suite
         with:
-          cache-dependency-path: |
-            requirements*.txt
-            .github/workflows/company-os-workflow-e2e.yml
+          system-packages: 'false'
+          slm: 'false'
 
-      - name: Install CI requirements
-        uses: ./.github/actions/install-ci-requirements
+      - name: Create the overlay virtualenv (the shared one stays as cached, #22943)
+        run: bash scripts/ci/overlay_venv.sh
 
       # The test is an HTTP client plus a subprocess launcher; the server needs uvicorn.
       - name: Install test dependencies
