@@ -132,8 +132,9 @@ _ALLOWED: dict[str, tuple[int, str]] = {
     ),
     "autobot-backend/llc/scheduler/dispatch_gate.py": (
         1,
-        "#21212 -- budget-refusal dedup marker (idempotency, not a lease): SET NX EX records a refused "
-        "dispatch once. No holder, no renewal, its TTL is garbage collection only.",
+        "#21212/#21304 -- budget-refusal dedup claim (idempotency, not a lease): a short SET NX EX claims the "
+        "episode before the row is written, is released on a failed write and extended to the dedup TTL on "
+        "commit. No holder, no renewal, its TTL is garbage collection only.",
     ),
     "autobot_shared/membership_epoch.py": (
         1,

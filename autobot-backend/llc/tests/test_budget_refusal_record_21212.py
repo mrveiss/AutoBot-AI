@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -13,7 +14,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from llc.models.enums import ActivityEventType
-from llc.scheduler.dispatch_gate import BUDGET_EXHAUSTED, note_refused_wake, record_budget_refusal
+from llc.scheduler.dispatch_gate import (
+    BUDGET_EXHAUSTED,
+    BUDGET_REFUSAL_CLAIM_TTL_SECONDS,
+    BUDGET_REFUSAL_DEDUP_TTL_SECONDS,
+    note_refused_wake,
+    record_budget_refusal,
+)
 
 _GATE = "llc.scheduler.dispatch_gate"
 _COMPANY = str(uuid.uuid4())
@@ -24,6 +31,7 @@ _SLUG = "ceo-acme"
 class _Redis:
     def __init__(self) -> None:
         self.data: dict = {}
+        self.ttl: dict = {}
 
     async def get(self, key):
         return self.data.get(key)
@@ -32,6 +40,7 @@ class _Redis:
         if nx and key in self.data:
             return None
         self.data[key] = value
+        self.ttl[key] = ex
         return True
 
     async def exists(self, key):
@@ -39,6 +48,7 @@ class _Redis:
 
     async def delete(self, key):
         self.data.pop(key, None)
+        self.ttl.pop(key, None)
 
 
 class _Savepoint:
@@ -150,7 +160,7 @@ async def test_a_failed_write_sets_no_mark_rolls_back_only_its_savepoint_and_is_
     with _Env() as env:
         env.audit.side_effect = [RuntimeError("db down"), None]
         assert await env.refuse() is False
-        assert env.redis.data == {}  # no mark, so the retry is not deduplicated away
+        assert env.redis.data == {}  # claim released, so the retry is not deduplicated away
         assert env.savepoint_failed is True  # the savepoint undid the write
         env.session.rollback.assert_not_awaited()  # the caller's own pending work is untouched
         assert await env.refuse() is True
@@ -163,7 +173,7 @@ async def test_a_failure_after_the_write_but_before_the_mark_leaves_no_mark_and_
     with _Env() as env:
         env.session.commit.side_effect = [RuntimeError("connection lost at commit"), None]
         assert await env.refuse() is False
-        assert env.redis.data == {}
+        assert env.redis.data == {}  # claim released
         env.session.rollback.assert_awaited_once()  # a failed commit leaves the transaction unusable
         assert await env.refuse() is True
     assert env.audit.await_count == 2
@@ -175,14 +185,14 @@ async def test_the_mark_is_set_only_after_the_commit():
         seen: list = []
         env.session.commit.side_effect = lambda: seen.append(dict(env.redis.data))
         assert await env.refuse() is True
-    assert seen == [{}]  # nothing marked at commit time
-    assert len(env.redis.data) == 1
+    assert [list(v.values()) for v in seen] == [["claimed"]]  # only the short claim exists at commit time
+    assert list(env.redis.data.values()) == ["1"]
 
 
 @pytest.mark.asyncio
 async def test_a_failure_before_any_write_leaves_the_callers_session_untouched():
     with _Env() as env:
-        env.redis.exists = AsyncMock(side_effect=ConnectionError("redis read error"))
+        env.redis.set = AsyncMock(side_effect=ConnectionError("redis read error"))
         env.session.execute = AsyncMock(side_effect=RuntimeError("node lookup failed"))
         assert await env.refuse() is False
     env.session.rollback.assert_not_awaited()
@@ -208,7 +218,7 @@ async def test_a_dedup_store_outage_still_writes_the_record(down):
             with patch(f"{_GATE}.get_async_redis_client", AsyncMock(return_value=None)):
                 assert await env.refuse() is True
         else:
-            env.redis.exists = AsyncMock(side_effect=ConnectionError("redis down"))
+            env.redis.set = AsyncMock(side_effect=ConnectionError("redis down"))
             assert await env.refuse() is True
     env.audit.assert_awaited_once()
 
@@ -218,3 +228,35 @@ async def test_the_scheduler_hook_logs_and_records():
     with _Env() as env:
         await note_refused_wake(env.session, _COMPANY, _SLUG, BUDGET_EXHAUSTED)
     env.audit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_wakes_write_exactly_one_row_and_exactly_one_wins():
+    with _Env() as env:
+
+        async def slow_audit(*a, **k):
+            await asyncio.sleep(0)  # yield mid-write so the other wake interleaves
+
+        env.audit.side_effect = slow_audit
+        results = await asyncio.gather(env.refuse(), env.refuse())
+    assert sorted(results) == [False, True]
+    assert env.audit.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_a_failed_write_releases_the_claim_so_the_next_call_records():
+    with _Env() as env:
+        env.audit.side_effect = [RuntimeError("db down"), None]
+        assert await env.refuse() is False
+        assert env.redis.data == {}
+        assert await env.refuse() is True
+    assert env.audit.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_a_successful_write_leaves_the_key_with_the_full_ttl():
+    with _Env() as env:
+        assert await env.refuse() is True
+    (key,) = env.redis.data
+    assert env.redis.ttl[key] == BUDGET_REFUSAL_DEDUP_TTL_SECONDS
+    assert BUDGET_REFUSAL_CLAIM_TTL_SECONDS < BUDGET_REFUSAL_DEDUP_TTL_SECONDS

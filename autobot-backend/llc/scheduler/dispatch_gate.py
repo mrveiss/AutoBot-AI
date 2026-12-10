@@ -41,6 +41,11 @@ logger = get_logger(__name__)
 #: The reason text a caller may need to tell apart: replay answers it with a 402.
 BUDGET_EXHAUSTED = "budget is exhausted"
 BUDGET_REFUSAL_DEDUP_TTL_SECONDS = max(1, env_int("AUTOBOT_LLC_BUDGET_REFUSAL_DEDUP_TTL_SECONDS", 86400))
+#: A claim outlives only a crash between the claim and the commit, so it is short (a lost record is
+#: re-written once it expires); the commit then extends the mark to the full dedup TTL.
+BUDGET_REFUSAL_CLAIM_TTL_SECONDS = min(
+    BUDGET_REFUSAL_DEDUP_TTL_SECONDS, max(1, env_int("AUTOBOT_LLC_BUDGET_REFUSAL_CLAIM_TTL_SECONDS", 60))
+)
 _activity_log = LLCActivityLogService()
 
 #: What the board did on purpose. ``inactive`` is left out: the budget watchdog
@@ -219,33 +224,38 @@ def budget_refusal_key(company_id: Any, node_id: Any, remaining: Any) -> str:
     """The Redis key marking one exhaustion episode of one agent.
 
     The budget's remaining amount is part of the key, so a changed amount (the limit was raised and spent
-    again) is a new episode and a new key, while the mark is set only once the row is committed (#21304).
+    again) is a new episode and a new key; the claim is extended to the full TTL only once the row is
+    committed (#21304).
     """
     return f"llc:budget_refusal:{company_id}:{node_id}:{remaining}"
 
 
-async def _is_recorded(key: str) -> bool:
-    """True when this episode's refusal is already on record. Read-only: the mark is set by :func:`_mark_recorded`.
+async def _claim(key: str) -> bool:
+    """Atomically claim the episode with a SHORT-lived ``SET NX``; True when this caller won it (#21304).
 
-    Fails OPEN: a dedup store that is down or errors means "not recorded yet", so the record is still
-    written, only without de-duplication. Losing the record is worse than a duplicate.
+    Two concurrent wakes cannot both win, so one billing row is written per episode. A crash between the
+    claim and the commit loses the record only until the claim expires
+    (``AUTOBOT_LLC_BUDGET_REFUSAL_CLAIM_TTL_SECONDS``), not for the whole dedup TTL.
+
+    Fails OPEN: a dedup store that is down or errors means "won", so the record is still written, only
+    without de-duplication. Losing the record is worse than a duplicate.
     """
     try:
         redis = await get_async_redis_client()
         if redis is None:
             logger.warning("Redis unavailable: budget refusal written without de-duplication")
-            return False
-        return bool(await redis.exists(key))
+            return True
+        return bool(await redis.set(key, "claimed", nx=True, ex=BUDGET_REFUSAL_CLAIM_TTL_SECONDS))
     except Exception:
         logger.exception("Budget refusal de-duplication failed: writing the record without it")
-        return False
+        return True
 
 
 async def _mark_recorded(key: str) -> None:
-    """Mark the episode recorded, only AFTER its row is committed (#21304).
+    """Extend the claim to the full dedup TTL, only AFTER its row is committed (#21304).
 
-    A crash between the commit and this mark leaves at worst a duplicate on the next wake; marking first
-    would lose the record for the whole TTL. Best-effort: a failed mark is logged, never raised.
+    A crash between the commit and this call lets the short claim expire, so a later wake may write a
+    duplicate; that is preferred to losing the record. Best-effort: a failure is logged, never raised.
     """
     try:
         redis = await get_async_redis_client()
@@ -253,6 +263,16 @@ async def _mark_recorded(key: str) -> None:
             await redis.set(key, "1", ex=BUDGET_REFUSAL_DEDUP_TTL_SECONDS)
     except Exception:
         logger.exception("Could not mark the budget refusal %s as recorded", key)
+
+
+async def _release_claim(key: str) -> None:
+    """Drop the claim after a failed write so the next wake records. Best-effort, never raised."""
+    try:
+        redis = await get_async_redis_client()
+        if redis is not None:
+            await redis.delete(key)
+    except Exception:
+        logger.exception("Could not release the budget refusal claim %s", key)
 
 
 async def _resolve_node(session: Any, company_id: Any, agent_ref: Any) -> Any:
@@ -308,7 +328,8 @@ async def record_budget_refusal(session: Any, company_id: Any, agent_ref: Any, r
 
     Never raises: a failed record must not stop the wake being rescheduled. The failure is logged with its
     traceback. The caller's session is touched only by the write itself (see :func:`_write_refusal`), and
-    the dedup mark is set only after the commit, so a failure at any point leaves the next wake to record.
+    the episode is claimed first (short ``SET NX``), extended to the full TTL after the commit, and the claim
+    is released when the write fails, so a failure leaves the next wake to record.
     """
     if reason != BUDGET_EXHAUSTED or not agent_ref or as_uuid(company_id) is None:
         return False
@@ -319,14 +340,24 @@ async def record_budget_refusal(session: Any, company_id: Any, agent_ref: Any, r
         node_id, slug = node[0], str(node[1])
         remaining, _, _ = await get_budget_service().check_budget(session, slug, str(company_id))
         key = budget_refusal_key(company_id, node_id, remaining)
-        if await _is_recorded(key):
+        if not await _claim(key):
             return False
-        await _write_refusal(session, company_id, node_id, slug, remaining)
-        await _mark_recorded(key)
-        return True
+        return await _write_claimed(session, company_id, node_id, slug, remaining, key)
     except Exception:
         logger.exception("Could not record the budget refusal of agent %s", agent_ref)
         return False
+
+
+async def _write_claimed(session: Any, company_id: Any, node_id: Any, slug: str, remaining: Any, key: str) -> bool:
+    """Write the row for a won claim: extend the claim on success, release it on failure. Never raises."""
+    try:
+        await _write_refusal(session, company_id, node_id, slug, remaining)
+    except Exception:
+        logger.exception("Could not record the budget refusal of agent %s", slug)
+        await _release_claim(key)
+        return False
+    await _mark_recorded(key)
+    return True
 
 
 async def note_refused_wake(session: AsyncSession, company_id: Any, agent_ref: Any, reason: str) -> None:
@@ -344,9 +375,11 @@ async def note_refused_wake(session: AsyncSession, company_id: Any, agent_ref: A
     * ``assigned agent was not found ...``: a routine's own configuration fault, not the refusal of a known agent.
 
     De-duplication is one record per exhaustion episode, not per wake. A short Redis key per agent and
-    remaining amount, set with ``SET EX`` after the row is committed (so a crash duplicates, never loses),
-    marks the episode. A later refusal is written only when the amount differs (the limit was raised
-    and spent again, so a new key) or the key expired
+    remaining amount marks the episode: a short ``SET NX`` claim is taken before the write (so concurrent
+    wakes write one row), extended to the full TTL after the commit and released if the write fails. A crash
+    before the commit loses the record only for the short claim TTL; a crash after it may duplicate.
+    A later refusal is written only when the amount differs (the limit was raised and spent again, so a
+    new key) or the key expired
     (``AUTOBOT_LLC_BUDGET_REFUSAL_DEDUP_TTL_SECONDS``, default one day, so a long episode is restated
     daily). No schema change, and a budget that stays exhausted writes nothing further.
     """
