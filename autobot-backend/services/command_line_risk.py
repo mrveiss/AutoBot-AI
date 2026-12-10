@@ -62,19 +62,19 @@ def assess_command_risk(command: str) -> Optional[CommandRisk]:
         return None
 
 
-def is_read_only_call(tool_name: str, params: Optional[Mapping[str, Any]]) -> bool:
+def is_read_only_call(tool_name: str, params: Optional[Mapping[str, Any]], cwd: Optional[str] = None) -> bool:
     """Whether this call is a shell command rated SAFE that also only reads (#19950).
 
     The tool name says only "runs a command", so the command decides. SAFE alone is not enough: it covers
     ``git push`` and ``curl -X POST``. No command, or a classifier that cannot answer, is not read-only:
-    the call keeps the tool's own line.
+    the call keeps the tool's own line. *cwd* is the session's working directory (#19990), ``None`` when unknown.
     """
     command = _shell_command(tool_name, params)
     if not command or assess_command_risk(command) is not CommandRisk.SAFE:
         return False
     from security.read_only_commands import is_read_only_command as only_reads
 
-    return only_reads(command)
+    return only_reads(command, cwd)
 
 
 async def lift_by_learned_rule(
