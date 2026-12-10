@@ -158,6 +158,7 @@ class TestLLMExtractionWithMocks:
 
         # Mock LLM response
         mock_response = MagicMock()
+        mock_response.error = None  # a successful LLMResponse carries no error (#21917)
         mock_response.content = """[{
             "source_name": "cache_ttl",
             "target_name": "query_latency",
@@ -187,6 +188,7 @@ class TestLLMExtractionWithMocks:
         extractor = CausalRelationshipExtractor(mode="llm", min_confidence=0.8)
 
         mock_response = MagicMock()
+        mock_response.error = None  # a successful LLMResponse carries no error (#21917)
         mock_response.content = """[{
             "source_name": "cache_size",
             "target_name": "memory",
@@ -211,6 +213,7 @@ class TestLLMExtractionWithMocks:
         extractor = CausalRelationshipExtractor(mode="llm")
 
         mock_response = MagicMock()
+        mock_response.error = None  # a successful LLMResponse carries no error (#21917)
         mock_response.content = """[{
             "source_name": "request_rate",
             "target_name": "cpu_usage",
@@ -236,6 +239,7 @@ class TestLLMExtractionWithMocks:
         extractor = CausalRelationshipExtractor(mode="llm")
 
         mock_response = MagicMock()
+        mock_response.error = None  # a successful LLMResponse carries no error (#21917)
         mock_response.content = "Not valid JSON"
         extractor.llm.chat = AsyncMock(return_value=mock_response)
 
@@ -253,6 +257,7 @@ class TestLLMExtractionWithMocks:
         extractor = CausalRelationshipExtractor(mode="llm")
 
         mock_response = MagicMock()
+        mock_response.error = None  # a successful LLMResponse carries no error (#21917)
         mock_response.content = """[
             {
                 "source_name": "cache_ttl",
