@@ -47,6 +47,7 @@ from .models import (
     ThreatEvent,
     UserProfile,
 )
+from .response_actions import DEFAULT_OFF_KEYS, pause_flooding_agent, run_action, warn_unhandled
 from .types import SEVERITY_PRIORITY
 
 logger = get_logger(__name__)
@@ -195,6 +196,7 @@ class ThreatDetectionEngine:
             },
             "response_actions": {
                 "auto_block_critical": False,
+                "auto_pause_agent": False,
                 "auto_quarantine_files": True,
                 "rate_limit_suspicious_ips": True,
                 "alert_security_team": True,
@@ -548,6 +550,7 @@ class ThreatDetectionEngine:
                 "rate_limit_suspicious_ips",
                 (threat.user_id, threat.source_ip),
             ),
+            "pause_agent": (pause_flooding_agent, "auto_pause_agent", threat),
             "alert_security_team": (
                 self._send_security_alert,
                 "alert_security_team",
@@ -563,24 +566,13 @@ class ThreatDetectionEngine:
         for action in threat.mitigation_actions:
             handler_info = self._get_response_action_handler(action, threat)
             if not handler_info:
+                warn_unhandled(action)
                 continue
 
             handler, config_key, args = handler_info
-            if not response_config.get(config_key, config_key != "auto_block_critical"):
+            if not response_config.get(config_key, config_key not in DEFAULT_OFF_KEYS):
                 continue
-
-            # Execute with proper argument handling
-            success = True
-            try:
-                if isinstance(args, tuple):
-                    await handler(*args)
-                else:
-                    await handler(args)
-            except Exception as exc:
-                success = False
-                logger.error("Response action %s failed: %s", action, exc)
-
-            self._record_mitigation(threat, action, success)
+            self._record_mitigation(threat, action, await run_action(action, handler, args))
 
     def _record_mitigation(self, threat: ThreatEvent, action: str, success: bool) -> None:
         """Record mitigation outcome to the learner. Issue #2110."""
