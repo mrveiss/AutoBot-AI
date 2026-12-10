@@ -4,6 +4,7 @@
 # Author: mrveiss
 """``AuthService.create_user`` refuses a reserved name at the insert, not only in the request schema (#22420)."""
 
+import secrets
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,8 +13,13 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "api"))
+from _real_auth_import import load_real_auth  # noqa: E402
+
 from autobot_shared.user_management.user_service_errors import ReservedUsernameError  # noqa: E402
-from services.auth import AuthService  # noqa: E402
+
+# The slm-backend conftest stubs ``services.auth`` (its AuthService is a mock), so load the real one.
+AuthService = load_real_auth(secrets.token_hex(32)).AuthService
 
 
 @pytest.mark.asyncio

@@ -4,7 +4,7 @@
 # Author: mrveiss
 """#18395: the SLM lists legacy emails without an email, and rewrites only re-validated ids, only for the key holder."""
 
-import importlib.util
+import sys
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,15 +12,18 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy.sql import Update
 
 from autobot_shared.user_management.legacy_email_scan import EmailScan
 
-_SPEC = importlib.util.spec_from_file_location(
-    "_legacy_email_internal", Path(__file__).parents[2] / "api" / "legacy_email_internal.py"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _real_orm_import import import_modules_with_real_orm  # noqa: E402
+
+# The slm-backend conftest stubs ``sqlalchemy`` (a non-package) and the User model; the route builds real ``update()``
+# statements the test inspects, so import it, with the real User, against the real ORM (stubs restored afterwards).
+_USER_MODEL, route = import_modules_with_real_orm(
+    import_names=("user_management.models.user", "api.legacy_email_internal")
 )
-route = importlib.util.module_from_spec(_SPEC)
-_SPEC.loader.exec_module(route)
+_Update = type(route.update(route.User))
 
 _FIX_A, _FIX_B, _COLLIDE = (uuid.uuid4() for _ in range(3))
 _APPROVAL = uuid.uuid4()
@@ -86,7 +89,7 @@ async def test_the_rewrite_revalidates_refuses_collisions_and_sets_only_email() 
         patch.object(route, "create_audit_log", audit),
     ):
         result = await route.rewrite_legacy_emails(_body(_FIX_A, _COLLIDE, stale), session, "key")
-    updates = [c.args[0] for c in session.execute.await_args_list if isinstance(c.args[0], Update)]
+    updates = [c.args[0] for c in session.execute.await_args_list if isinstance(c.args[0], _Update)]
     assert len(updates) == 1
     params = updates[0].compile().params
     assert set(params) - {"id_1"} == {"email"} and params["email"] == "a@example.com"
