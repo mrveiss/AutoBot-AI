@@ -109,6 +109,17 @@ BROWSER_PROMPT_WORDING: "dict[str, tuple[str, str]]" = {
     "extract_structured_data": ('{"url": ..., "schema": {...}}', "fetch a URL and return data matching a JSON schema"),
 }
 DELEGATION_TOOLS = ("compose", "delegate")
+# #21920: the desktop MCP tools (api/vnc_mcp.py). The actuation trio drives the real desktop's mouse and keyboard, the
+# desktop counterpart of BROWSER_ACTION_TOOLS; the rest only observe (status, screenshot, state) and stay unreviewed.
+DESKTOP_ACTION_TOOLS = ("desktop_mouse_click", "desktop_keyboard_type", "desktop_special_key")
+DESKTOP_READ_TOOLS = (
+    "check_vnc_status",
+    "observe_vnc_activity",
+    "get_browser_vnc_context",
+    "desktop_screenshot",
+    "desktop_observe_state",
+    "desktop_control_status",
+)
 
 # --- composed catalogues (each reproduces its former literal exactly) ------
 
@@ -131,6 +142,7 @@ SENSITIVE_TOOLS = frozenset(
     + PROCESS_EXEC_TOOLS
     + DATA_WRITE_TOOLS
     + BROWSER_ACTION_TOOLS
+    + DESKTOP_ACTION_TOOLS
     + DELEGATION_TOOLS
 )
 
@@ -185,6 +197,8 @@ APPROVAL_CATEGORY_TOOLS = {
     "writing data": DATA_WRITE_TOOLS,
     "browser actions": BROWSER_ACTION_TOOLS,
     "delegating work": DELEGATION_TOOLS,
+    # #21920: a mouse click or keystroke on the real desktop, the one action class with no category before.
+    "desktop control": DESKTOP_ACTION_TOOLS,
 }
 
 
@@ -208,6 +222,7 @@ class ApprovalCategory(str, Enum):
     WRITING_DATA = "writing data"
     BROWSER_ACTIONS = "browser actions"
     DELEGATING_WORK = "delegating work"
+    DESKTOP_CONTROL = "desktop control"
 
 
 _VALID_APPROVAL_CATEGORIES = frozenset(c.value for c in ApprovalCategory)
@@ -284,6 +299,7 @@ TOOL_EFFECTS: "dict[str, ToolEffect]" = {
     **_entries(DATA_WRITE_TOOLS, _E.WRITE),
     **_entries(PROCESS_EXEC_TOOLS, _E.EXEC | _E.STATE),
     **_entries(BROWSER_ACTION_TOOLS, _E.STATE),
+    **_entries(DESKTOP_ACTION_TOOLS, _E.STATE),  # #21920: input injected into the live desktop session
     "evaluate": _E.EXEC | _E.STATE,
     **_entries(DELEGATION_TOOLS, _E.DELEGATE),
     **_entries(
@@ -296,7 +312,10 @@ TOOL_EFFECTS: "dict[str, ToolEffect]" = {
     # #18430: tools the live seam dispatches that were declared nowhere. The AI lines treat an unknown tool as
     # mutating (fail closed), so every builtin that only observes must be KNOWN to be a read.
     **_entries(
-        BROWSER_READ_TOOLS + ("extract_content", "crawl_site", "read_spilled_output", "command_manual"), _E.READ
+        BROWSER_READ_TOOLS
+        + DESKTOP_READ_TOOLS  # #21920: classified explicitly so they stay review-free
+        + ("extract_content", "crawl_site", "read_spilled_output", "command_manual"),
+        _E.READ,
     ),
 }
 
