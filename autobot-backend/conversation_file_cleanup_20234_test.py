@@ -13,8 +13,9 @@ from unittest.mock import AsyncMock
 import pytest
 
 from conversation_file_manager import ConversationFileManager
-from services import approval_execution, conversation_file_cleanup_action, conversation_file_cleanup_proposals
+from services import conversation_file_cleanup_action, conversation_file_cleanup_proposals
 from services.approval_gate_service import ApprovalGateService
+from testkit.approval_chain import approval_chain  # noqa: F401 -- fixture
 from testkit.fake_approval_session import ApprovalClaimSession
 
 pytestmark = pytest.mark.asyncio
@@ -47,26 +48,12 @@ async def _deleted_file(mgr, session="s1", name="a.txt", content=b"bytes"):
 
 
 @pytest.fixture
-def gate(monkeypatch, manager):
-    monkeypatch.setattr(approval_execution, "_REGISTRY", {})
-    monkeypatch.setattr(approval_execution, "_PROPOSERS", {})
-    monkeypatch.setattr(ApprovalGateService, "_notify", lambda self, event, approval: _noop())
-    audited = []
-
-    async def _audit(operation, **kwargs):
-        audited.append({"operation": operation, **kwargs})
-        return True
-
-    monkeypatch.setattr(conversation_file_cleanup_action, "audit_log", _audit)
-    monkeypatch.setattr(approval_execution, "audit_log", _audit)
+def gate(approval_chain, monkeypatch, manager):  # noqa: F811
+    approval_chain.capture_audit("services.conversation_file_cleanup_action.audit_log")
     monkeypatch.setattr(conversation_file_cleanup_proposals, "_already_proposed", AsyncMock(return_value=set()))
     monkeypatch.setattr("conversation_file_manager.get_conversation_file_manager", AsyncMock(return_value=manager))
     conversation_file_cleanup_action.register_conversation_file_cleanup_action()
-    return audited
-
-
-async def _noop():
-    return None
+    return approval_chain
 
 
 async def _propose(manager, session):
@@ -104,9 +91,9 @@ async def test_approving_removes_the_bytes_and_records_it(manager, gate):
     await ApprovalGateService(session).approve(uuid.UUID(ids[0]), decided_by="alice", author_type="human", comment=None)
 
     assert not path.exists()
-    assert [a["operation"] for a in gate] == ["conversation_file.cleanup"]
-    assert gate[0]["result"] == "success"
-    assert gate[0]["user_id"] == "alice"
+    assert gate.operations == ["conversation_file.cleanup"]
+    assert gate.audited[0][1]["result"] == "success"
+    assert gate.audited[0][1]["user_id"] == "alice"
     processed = await _sql(
         manager, "SELECT is_processed FROM file_cleanup_queue WHERE file_id = ?", (stored["file_id"],)
     )
@@ -126,7 +113,7 @@ async def test_a_denied_entry_stays_on_disk_and_pending_in_the_stats(manager, ga
 
     await ApprovalGateService(session).reject(uuid.UUID(ids[0]), decided_by="alice", author_type="human", comment=None)
 
-    assert path.exists() and gate == []
+    assert path.exists() and gate.audited == []
     stats = await manager.get_storage_stats()
     assert stats["pending_cleanup_files"] == 1
     assert stats["pending_cleanup_bytes"] == len(b"bytes")
