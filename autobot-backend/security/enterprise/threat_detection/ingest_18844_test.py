@@ -264,8 +264,22 @@ def _two_agent_threat(flooder: str, other: str = "agent-8"):
     from security.enterprise.threat_detection.models import EventHistory
 
     now = utc_timestamp()
-    rows = [{"timestamp": now, "user_id": "alice", "action": "agent_action", "details": {"agent_id": flooder, "company_id": COMPANY}}] * 40
-    rows += [{"timestamp": now, "user_id": "alice", "action": "agent_action", "details": {"agent_id": other, "company_id": COMPANY}}] * 5
+    rows = [
+        {
+            "timestamp": now,
+            "user_id": "alice",
+            "action": "agent_action",
+            "details": {"agent_id": flooder, "company_id": COMPANY},
+        }
+    ] * 40
+    rows += [
+        {
+            "timestamp": now,
+            "user_id": "alice",
+            "action": "agent_action",
+            "details": {"agent_id": other, "company_id": COMPANY},
+        }
+    ] * 5
     ctx = type("Ctx", (), {"config": {"thresholds": {"agent_action_rate_limit_per_minute": 30}}})()
     history = EventHistory(events=deque(rows))
     ctx.count_recent_actions = history.count_recent_actions
