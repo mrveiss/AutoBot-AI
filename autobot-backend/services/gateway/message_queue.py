@@ -19,6 +19,11 @@ from asyncio import Queue
 from typing import Callable, Dict, Tuple
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.monitoring.metrics.websocket import (
+    DROP_NS_GATEWAY,
+    DROP_REASON_QUEUE_FULL,
+    record_message_dropped,
+)
 from autobot_shared.rate_limiter import RateLimiter as _SharedRateLimiter
 
 logger = get_logger(__name__)
@@ -64,6 +69,7 @@ class MessageQueue:
             self.queue.put_nowait(message)
         except asyncio.QueueFull:
             self.logger.error("Message queue full, dropping message")
+            record_message_dropped(DROP_NS_GATEWAY, DROP_REASON_QUEUE_FULL)
 
     async def process_queue(self, handler: Callable[[Dict], None], workers: int = 5) -> None:
         """
