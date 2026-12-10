@@ -28,6 +28,7 @@ USAGE:
 Issue: #751 - Consolidate Common Utilities
 """
 
+import asyncio
 import json
 import logging
 import os
@@ -51,6 +52,8 @@ REDIS_CONFIG_PREFIX = "autobot:config:"
 # unreachable opened 29 connections and tripped the 'main' circuit breaker.
 # Bounded so a Redis that comes up after the config layer is still picked up.
 REDIS_RETRY_INTERVAL_SECONDS = env_float("AUTOBOT_CONFIG_REGISTRY_REDIS_RETRY_SECONDS", 30)
+# Deadline for acquiring the async client: pool creation retries with backoff (30s+) when Redis refuses connections.
+REDIS_ACQUIRE_TIMEOUT_SECONDS = 2.0
 
 # Issue #18998: how long a resolved value, and the fact that Redis holds nothing
 # for a key, are served from process memory before Redis is asked again. A write
@@ -278,7 +281,9 @@ class ConfigRegistry:
         try:
             from autobot_shared.redis_client import get_async_redis_client
 
-            client = await get_async_redis_client(database="main")
+            client = await asyncio.wait_for(
+                get_async_redis_client(database="main"), timeout=REDIS_ACQUIRE_TIMEOUT_SECONDS
+            )
         except Exception as e:
             logger.debug("Async Redis connection failed: %s", e)
             client = None
