@@ -1,0 +1,149 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Self-hosted jobs reuse what the host already has; hosted runners keep actions/cache (#22912).
+
+On the self-hosted host the setup action skips apt (the tools are preinstalled, and a missing one fails
+the step), never runs actions/cache, and takes the virtualenv from a host cache keyed exactly like the
+hosted cache. Hosted runners take the unchanged path. The apt archive artifact is never produced or
+fetched on the host.
+"""
+
+from __future__ import annotations
+
+import shutil
+import subprocess  # nosec B404  # runs bash on the action's own step script
+from pathlib import Path
+
+import pytest
+import yaml
+from repo_tests._ci_shards import ci_document
+from repo_tests._paths import repo_root
+
+_ACTION = repo_root() / ".github/actions/setup-python-suite/action.yml"
+_APT_STEP = "Install CI system packages (#14550, #13896)"
+_ON_HOST = "runner.environment == 'self-hosted' && inputs.cold-cache != 'true'"
+_OFF_HOST = "runner.environment != 'self-hosted'"
+_BASH = shutil.which("bash")
+
+
+def _steps() -> dict:
+    steps = yaml.safe_load(_ACTION.read_text(encoding="utf-8"))["runs"]["steps"]
+    return {s.get("id") or s.get("name"): s for s in steps}
+
+
+@pytest.mark.parametrize(("restore", "lookup"), [("venv-cache", "host-venv"), ("venv-cache-slm", "host-venv-slm")])
+def test_actions_cache_runs_only_off_the_host_and_the_host_cache_only_on_it(restore: str, lookup: str) -> None:
+    steps = _steps()
+    gate = "inputs.slm != 'false' && " if "slm" in restore else ""  # #22924: a job may skip the SLM venv
+    assert steps[restore]["if"] == f"{gate}inputs.cold-cache != 'true' && {_OFF_HOST}"
+    assert steps[restore]["uses"].startswith("actions/cache/restore@")
+    assert steps[lookup]["if"] == f"{gate}{_ON_HOST}"
+    assert steps[lookup]["run"].startswith('bash "$HOST_CACHE" lookup ')
+    assert steps[lookup]["env"]["HOST_CACHE"].endswith("/scripts/ci/host_venv_cache.sh")
+
+
+@pytest.mark.parametrize(
+    ("restore", "lookup", "key"),
+    [
+        ("venv-cache", "host-venv", "steps.env.outputs.venv-key"),
+        ("venv-cache-slm", "host-venv-slm", "steps.env-slm.outputs.slm-venv-key"),
+    ],
+)
+def test_the_host_cache_and_actions_cache_share_one_key(restore: str, lookup: str, key: str) -> None:
+    steps = _steps()
+    assert steps[restore]["with"]["key"] == "${{ " + key + " }}"
+    assert "${{ " + key + " }}" in steps[lookup]["run"]
+
+
+@pytest.mark.parametrize(
+    ("install", "publish", "lookup"),
+    [
+        ("Install Python dependencies", "Publish the virtualenv to the host cache (self-hosted)", "host-venv"),
+        (
+            "Install SLM Python dependencies",
+            "Publish the SLM virtualenv to the host cache (self-hosted)",
+            "host-venv-slm",
+        ),
+    ],
+)
+def test_a_host_miss_installs_into_the_build_path_and_publishes_it(install: str, publish: str, lookup: str) -> None:
+    steps = _steps()
+    assert f"steps.{lookup}.outputs.hit != 'true'" in steps[install]["if"]
+    assert f"steps.{lookup}.outputs.venv ||" in str(steps[install]["env"])
+    # Published only from a trusted run: the caller's heavy_runner, the one trust expression (#22910, #22924).
+    assert f"inputs.trusted == 'true' && steps.{lookup}.outputs.hit == 'false'" in steps[publish]["if"]
+    names = list(steps)
+    assert names.index(install) < names.index(publish)
+
+
+def _run_apt_step(tmp_path: Path, environment: str, tools: tuple) -> tuple:
+    """Run the apt step with stand-ins: the named tools exist, apt-get and sudo record any call."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    calls = tmp_path / "calls"
+    calls.write_text("", encoding="utf-8")
+    for name in (*tools, "apt-get", "sudo"):
+        (bin_dir / name).write_text(f'#!{_BASH}\necho "{name} $*" >> "{calls}"\n', encoding="utf-8")
+        (bin_dir / name).chmod(0o755)
+    script = [s for s in _steps().values() if s.get("name") == _APT_STEP][0]["run"]
+    result = subprocess.run(  # nosec B603  # fixed argv: bash and the action's own step script
+        [_BASH, "-c", script],
+        env={"PATH": str(bin_dir), "RUNNER_ENVIRONMENT": environment},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    return result, calls.read_text(encoding="utf-8")
+
+
+def test_self_hosted_with_both_tools_skips_apt_and_says_so(tmp_path: Path) -> None:
+    result, calls = _run_apt_step(tmp_path, "self-hosted", ("ffmpeg", "tesseract"))
+    assert result.returncode == 0, result.stderr
+    assert "apt cache verdict: skip (self-hosted" in result.stdout
+    assert calls == ""
+
+
+@pytest.mark.parametrize("present", [("ffmpeg",), ("tesseract",), ()])
+def test_self_hosted_missing_a_tool_fails_loudly_and_never_runs_apt(tmp_path: Path, present: tuple) -> None:
+    result, calls = _run_apt_step(tmp_path, "self-hosted", present)
+    assert result.returncode == 1
+    assert "::error title=self-hosted host lacks" in result.stderr
+    assert "apt-get" not in calls
+
+
+def test_hosted_keeps_its_own_early_out(tmp_path: Path) -> None:
+    result, calls = _run_apt_step(tmp_path, "github-hosted", ("ffmpeg", "tesseract"))
+    assert result.returncode == 0
+    assert "ffmpeg and tesseract already present" in result.stdout
+    assert "apt cache verdict" not in result.stdout
+
+
+def _job_steps(job: str) -> list:
+    return ci_document()["jobs"][job]["steps"]
+
+
+def test_provision_packages_skips_every_apt_archive_step_on_the_host() -> None:
+    for step in _job_steps("provision-packages"):
+        label = step.get("name") or step.get("uses", "")
+        if any(word in label.lower() for word in ("apt", ".debs", "upload-artifact")):
+            assert _OFF_HOST in step.get("if", ""), f"{label} must not run on the self-hosted host"
+        if "setup-python-suite" in label:
+            assert "if" not in step, "the host venv cache is built here, before the shards start"
+
+
+def test_a_shard_on_the_host_never_fetches_the_apt_debs() -> None:
+    (fetch,) = [s for s in _job_steps("python-shard") if "download-artifact" in s.get("uses", "")]
+    assert fetch["with"]["name"] == "ci-apt-debs"
+    assert fetch["if"] == _OFF_HOST
+
+
+def test_short_check_on_the_host_installs_into_a_per_job_venv_first() -> None:
+    steps = _job_steps("short-check")
+    names = [s.get("name") or s.get("uses") for s in steps]
+    (venv,) = [s for s in steps if s.get("name") == "Per-job venv and the host pip cache (self-hosted)"]
+    assert venv["if"] == "runner.environment == 'self-hosted'"
+    assert '"$RUNNER_TEMP/short-check-venv"' in venv["run"] and "host_venv_cache.sh pip-cache" in venv["run"]
+    assert names.index(venv["name"]) < names.index("Install what the guards import")

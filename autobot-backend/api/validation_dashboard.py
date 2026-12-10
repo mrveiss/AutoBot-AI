@@ -9,8 +9,6 @@ Provides endpoints for real-time validation dashboard and reports
 
 from __future__ import annotations
 
-import os
-import sys
 from datetime import datetime, timezone
 
 import aiofiles
@@ -39,11 +37,10 @@ from utils.catalog_http_exceptions import (
     raise_service_unavailable,
     raise_validation_error,
 )
-
-sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(__file__))))
+from utils.infra_script_loader import load_infra_script
 
 try:
-    from scripts.validation_dashboard_generator import ValidationDashboardGenerator
+    ValidationDashboardGenerator = load_infra_script("validation_dashboard_generator.py").ValidationDashboardGenerator
 except ImportError as e:
     from autobot_shared.missing_dep import MissingDep as _MissingDep
 

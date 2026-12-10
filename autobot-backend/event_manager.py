@@ -10,7 +10,7 @@ Publishes named events to all registered async callbacks; supports
 both fire-and-forget and awaitable delivery patterns.
 """
 
-import asyncio  # Added back asyncio import
+import inspect
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, Set
 
@@ -138,7 +138,7 @@ class EventManager:
         if event_type in self._listeners:
             for listener in self._listeners[event_type]:
                 # Run listeners in a non-blocking way if they are async
-                if asyncio.iscoroutinefunction(listener):
+                if inspect.iscoroutinefunction(listener):
                     listener_name = getattr(listener, "__name__", "listener")
                     fire_and_forget(listener(event_data), name=f"event-listener-{event_type}-{listener_name}")
                 else:

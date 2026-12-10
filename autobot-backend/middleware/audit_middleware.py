@@ -32,6 +32,7 @@ Usage Examples:
 
 import asyncio
 import functools
+import inspect
 import time
 from typing import Any, Callable
 
@@ -40,7 +41,9 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.types import ASGIApp
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.principal import ANONYMOUS_ACTOR
 from constants.api_constants import PATH_API_HEALTH
+from middleware.audit_actor import audit_actor_for, credential_kind, error_reason
 from middleware.proxy_utils import get_client_ip
 from services.audit_logger import AuditResult, get_audit_logger
 
@@ -176,17 +179,22 @@ class AuditMiddleware(BaseHTTPMiddleware):
             return "denied"
         return "failed"
 
-    def _build_audit_details(self, method: str, response, error_details, request: Request) -> dict:
-        """Helper for dispatch. Ref: #1088.
+    def _build_audit_details(self, method: str, response, error_details, request: Request, actor: str) -> dict:
+        """Helper for dispatch. Ref: #1088, #22622.
 
-        Build the details dict passed to _log_audit.
+        Build the details dict passed to _log_audit: status, the reason a failed request failed, and, for an
+        unauthenticated caller, the kind of credential it presented (never the credential).
         """
-        return {
+        status = response.status_code if response else None
+        details = {
             "method": method,
-            "status_code": response.status_code if response else None,
-            "error": error_details,
+            "status_code": status,
+            "error": error_details or error_reason(status),
             "user_agent": request.headers.get("user-agent"),
         }
+        if actor == ANONYMOUS_ACTOR:
+            details["credential_kind"] = credential_kind(request)
+        return details
 
     async def dispatch(self, request: Request, call_next):
         """Process request with audit logging"""
@@ -200,8 +208,6 @@ class AuditMiddleware(BaseHTTPMiddleware):
         if not self.should_audit(path, method):
             return await call_next(request)
 
-        # Get user context from request
-        user_id = self._get_user_from_request(request)
         session_id = self._get_session_from_request(request)
         ip_address = self._get_client_ip(request)
 
@@ -220,10 +226,11 @@ class AuditMiddleware(BaseHTTPMiddleware):
 
         except Exception as e:
             result = "error"
-            error_details = str(e)
+            error_details = error_reason(None, e)
             raise
 
         finally:
+            user_id = self._get_user_from_request(request)  # after auth ran inside call_next (#22622)
             performance_ms = (time.time() - start_time) * 1000
             task = asyncio.create_task(
                 self._log_audit(
@@ -234,23 +241,15 @@ class AuditMiddleware(BaseHTTPMiddleware):
                     ip_address=ip_address,
                     resource=path,
                     performance_ms=performance_ms,
-                    details=self._build_audit_details(method, response, error_details, request),
+                    details=self._build_audit_details(method, response, error_details, request, user_id),
                 )
             )
             self._background_tasks.add(task)
             task.add_done_callback(self._background_tasks.discard)
 
-    def _get_user_from_request(self, request: Request) -> str | None:
-        """Extract user ID from request"""
-        # Try to get user from state (set by auth middleware)
-        if hasattr(request.state, "user"):
-            user = request.state.user
-            if isinstance(user, dict):
-                return user.get("username")
-            return str(user)
-
-        # Try to get from headers
-        return request.headers.get("X-User-ID") or request.headers.get("X-Username")
+    def _get_user_from_request(self, request: Request) -> str:
+        """The authenticated principal's id, else ``anonymous``; no client header is trusted (#22622)."""
+        return audit_actor_for(request)
 
     def _get_session_from_request(self, request: Request) -> str | None:
         """Extract session ID from request"""
@@ -553,10 +552,9 @@ def audit_operation(
 
     def decorator(func: Callable):
         """Create wrapper function with audit logging and result tracking."""
-        if asyncio.iscoroutinefunction(func):
+        if inspect.iscoroutinefunction(func):
             return _create_async_audit_wrapper(func, operation, result_handler, resource_handler)
-        else:
-            return _create_sync_audit_wrapper(func, operation, result_handler, resource_handler)
+        return _create_sync_audit_wrapper(func, operation, result_handler, resource_handler)
 
     return decorator
 
@@ -606,14 +604,9 @@ async def audit_log_from_request(
 
 
 # Helper functions
-def _extract_user(request: Request) -> str | None:
-    """Extract user ID from request"""
-    if hasattr(request.state, "user"):
-        user = request.state.user
-        if isinstance(user, dict):
-            return user.get("username")
-        return str(user)
-    return request.headers.get("X-User-ID") or request.headers.get("X-Username")
+def _extract_user(request: Request) -> str:
+    """The authenticated principal's id, else ``anonymous``; no client header is trusted (#22622)."""
+    return audit_actor_for(request)
 
 
 def _extract_session(request: Request) -> str | None:

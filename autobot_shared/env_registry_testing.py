@@ -141,6 +141,35 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_GITHUB_API_TRANSIENT_RETRIES",
+        type=int,
+        default=3,
+        description=(
+            "How many times the one GitHub client for the CI pipeline scripts retries a transient 502, 503 or "
+            "504, or a transport failure with no answer, on an idempotent request before returning the last "
+            "answer (pipeline-scripts/github_api.py, #22800). Clamped to 0..10; 0 disables the retry."
+        ),
+        component="tooling",
+        range=(0, 10),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_GITHUB_API_TRANSIENT_BACKOFF_SECONDS",
+        type=float,
+        default=1.0,
+        description=(
+            "Seconds the GitHub client waits before its first transient-failure retry; each later retry "
+            "doubles the wait, capped at 30 seconds (pipeline-scripts/github_api.py, #22800). Clamped to 0..30."
+        ),
+        component="tooling",
+        range=(0, 30),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_REQUIRE_REAL_TORCH",
         type=bool,
         default=False,

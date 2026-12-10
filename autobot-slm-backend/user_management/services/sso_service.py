@@ -17,7 +17,7 @@ import secrets
 import uuid
 from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.ssot_constants import TTL_10_MINUTES
@@ -639,12 +639,15 @@ class SSOService(BaseService):
         return result.scalar_one_or_none()
 
     async def _find_user_by_email(self, email: str) -> User | None:
-        """Find user by email address."""
-        result = await self.session.execute(select(User).where(User.email == email))
-        return result.scalar_one_or_none()
+        """Find user by email address, ignoring case so a case variant links to the account instead of cloning it."""
+        result = await self.session.execute(select(User).where(func.lower(User.email) == email.lower()).limit(2))
+        rows = result.scalars().all()
+        _refuse_if(account_policy.ambiguous_email_refusal(rows))  # never guess which duplicate to sign in to
+        return next(iter(rows), None)
 
     async def _create_sso_user(self, provider: SSOProvider, user_data: dict[str, Any]) -> User:
         """Create new user from SSO authentication."""
+        _refuse_if(account_policy.reserved_username_refusal(user_data))
         user = User(
             email=user_data["email"],
             username=user_data["username"],
@@ -652,20 +655,16 @@ class SSOService(BaseService):
             avatar_url=user_data.get("avatar_url"),
             org_id=provider.org_id,
             is_active=True,
-            is_verified=True,
+            is_verified=account_policy.asserted_email_verified(user_data),  # the IdP's claim, not a given
             password_hash=None,
         )
         self.session.add(user)
         await self.session.flush()
-        logger.info("Created SSO user: %s", user.email)
+        logger.info("Created SSO user: %s", user.id)
         return user
 
     async def _create_sso_link(
-        self,
-        user: User,
-        provider: SSOProvider,
-        external_id: str,
-        metadata: dict[str, Any],
+        self, user: User, provider: SSOProvider, external_id: str, metadata: dict[str, Any]
     ) -> UserSSOLink:
         """Create SSO link between user and provider."""
         link = UserSSOLink(
@@ -759,8 +758,7 @@ class SSOService(BaseService):
         """Link an existing account by email only under the policy; otherwise JIT-provision."""
         if not provider.allow_user_creation:
             raise SSOAuthenticationError("User not found and auto-provisioning is disabled")
-        email = user_data.get("email")
-        if not email:
+        if not (email := user_data.get("email")):
             raise SSOAuthenticationError("Email not provided by SSO provider")
         user = await self._find_user_by_email(email)
         _refuse_if(account_policy.email_link_refusal(provider, user_data, user) if user else None)

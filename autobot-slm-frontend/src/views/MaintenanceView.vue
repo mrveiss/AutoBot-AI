@@ -270,7 +270,7 @@ function getNodeName(nodeId: string | null): string {
 <template>
   <div class="h-full flex flex-col">
     <!-- Tab navigation — Issue #840: Updates moved into Maintenance -->
-    <div class="border-b border-autobot-border bg-white px-6">
+    <div class="border-b border-autobot-border bg-autobot-bg-secondary px-6">
       <nav class="flex gap-0" role="tablist">
         <router-link
           to="/maintenance"
@@ -539,7 +539,7 @@ function getNodeName(nodeId: string | null): string {
               <th class="px-6 py-3 text-right text-xs font-medium text-autobot-text-tertiary uppercase tracking-wider">{{ $t('maintenanceView.actions') }}</th>
             </tr>
           </thead>
-          <tbody class="bg-white divide-y divide-autobot-border">
+          <tbody class="bg-autobot-bg-secondary divide-y divide-autobot-border">
             <tr v-for="window in filteredWindows" :key="window.window_id" class="hover:bg-autobot-bg-hover">
               <td class="px-6 py-4 whitespace-nowrap">
                 <span
