@@ -47,11 +47,12 @@ def test_an_existing_admin_is_never_checked(monkeypatch) -> None:
 
 def test_the_random_password_notice_names_the_way_back() -> None:
     """#20527: the role installs this command at /usr/local/bin/autobot-admin."""
-    assert "autobot-admin reset-password admin" in seed.RANDOM_ADMIN_NOTICE
+    assert "autobot-admin reset-password admin" in seed.random_admin_notice("admin")
+    assert "autobot-admin reset-password operator" in seed.random_admin_notice("operator")
 
 
 def test_the_notice_is_what_startup_logs() -> None:
     main = Path(seed.__file__).resolve().parent.parent / "main.py"
-    assert "logger.critical(RANDOM_ADMIN_NOTICE)" in main.read_text(encoding="utf-8")
+    assert "logger.critical(random_admin_notice(username))" in main.read_text(encoding="utf-8")
     role = main.parent / "ansible/roles/slm_manager/tasks/main.yml"
     assert "dest: /usr/local/bin/autobot-admin" in role.read_text(encoding="utf-8")
