@@ -45,11 +45,12 @@ from agents.base_agent_types import (  # noqa: F401
     serialize_agent_request,
     serialize_agent_response,
 )
+from agents.declared_scope_check import malformed_scope_response
 
 # The exchanged data types live in `base_agent_types` (#15950): this module was
 # at its size ceiling, and they were the part of it that never referenced
 # `BaseAgent`. Re-exported here so the existing import sites keep working.
-from agents.declared_scope_check import malformed_scope_response
+from agents.request_user import request_user_id
 from agents.scope_enforcement import hold_scopes, refused_response
 from protocols.message_origin import acting_for, origin_of
 
@@ -283,7 +284,7 @@ class BaseAgent(ABC):
                     request.request_id,
                     _diary_entry,
                     topic="turn",
-                    user_id=(request.metadata or {}).get("user_id"),  # #16665: the entry is owned by the session's user
+                    user_id=request_user_id(request),  # #16665/#16968: the producer-stamped user, never metadata
                 )
             )
 
