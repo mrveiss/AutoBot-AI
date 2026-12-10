@@ -11,7 +11,6 @@
  * Issue #184: Split oversized Vue components
  */
 
-export { default as AnalyticsHeader } from './AnalyticsHeader.vue'
 export { default as IndexingProgress } from './IndexingProgress.vue'
 export { default as AnalyticsGrid } from './AnalyticsGrid.vue'
 export { default as DuplicatesSection } from './DuplicatesSection.vue'
