@@ -7,7 +7,8 @@
 A sibling of ``env_registry_agent_runtime.py``, which sits too close to the file-size ceiling
 to take them; it imports this module. It also holds the chat-graph and ask-human vars
 (autobot_shared/ssot_chat_graph_settings.py, #21024); ``AUTOBOT_ASK_HUMAN_TIMEOUT_SECONDS`` stays
-registered in ``env_registry_agent_runtime.py`` (one registration).
+registered in ``env_registry_agent_runtime.py`` (one registration). The third-party reader / search vars
+(autobot_shared/ssot_third_party_reach.py, #21850) are registered at the end, with their URL defaults.
 """
 
 from __future__ import annotations
@@ -42,6 +43,22 @@ register_env_var(
             "the agent loop and the parallel tool executor (autobot_shared/tool_timeouts.py, "
             "#19729, #19900). Never below the per-call budget: a smaller value is raised to "
             "AUTOBOT_TOOL_CALL_TIMEOUT_MS where it is read. Minimum 1."
+        ),
+        component="agent_loop",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_AGENT_LOOP_TOTAL_TASK_TIMEOUT_MS",
+        type=int,
+        default=600000,
+        range=(1, None),
+        description=(
+            "Milliseconds one whole agent-loop task may run before it is cancelled and fails with "
+            "a timeout (autobot_shared/tool_timeouts.py, agent_loop/timeouts.py, #17469). Default "
+            "600000 (10 minutes). The chat-graph turn keeps its own budget, "
+            "AUTOBOT_CHAT_TURN_TIMEOUT_SECONDS. Minimum 1."
         ),
         component="agent_loop",
     )
@@ -346,5 +363,99 @@ register_env_var(
         description=("Characters of a collapsed continuation step's output kept at each end, head and tail (#16621)."),
         component="chat_workflow",
         range=(1, 5000),
+    )
+)
+
+#: One home for the two destinations: ``ssot_third_party_reach.py`` reads them back from here, so the
+#: registry, the SSOT field defaults and the generated docs table cannot drift apart.
+THIRD_PARTY_URL_DEFAULTS = {
+    "AUTOBOT_THIRD_PARTY_READER_BASE_URL": "https://r.jina.ai/",
+    "AUTOBOT_THIRD_PARTY_SEARCH_BASE_URL": "https://s.jina.ai/",
+}
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_THIRD_PARTY_FAST_PATHS_ENABLED",
+        type=bool,
+        default=False,
+        description=(
+            "Default for the admin opt-in that lets web fetch, link ingestion and content reach send URLs and "
+            "search queries to a third-party reader or search service (#21850). Off by default: nothing leaves "
+            "unasked. The saved web research setting overrides it (config.feature.third_party_fast_paths_enabled)."
+        ),
+        component="web_research",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_THIRD_PARTY_READER_BASE_URL",
+        type=str,
+        default=THIRD_PARTY_URL_DEFAULTS["AUTOBOT_THIRD_PARTY_READER_BASE_URL"],
+        description=(
+            "Base URL of the third-party reader service: GET <base><page url> returns the page as markdown. "
+            "Used only when the third-party fast paths are enabled "
+            "(config.feature.third_party_reader_base_url, #21850)."
+        ),
+        component="web_research",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_THIRD_PARTY_SEARCH_BASE_URL",
+        type=str,
+        default=THIRD_PARTY_URL_DEFAULTS["AUTOBOT_THIRD_PARTY_SEARCH_BASE_URL"],
+        description=(
+            "Base URL of the third-party search service: GET <base><url-encoded query> returns search results. "
+            "Used only when the third-party fast paths are enabled "
+            "(config.feature.third_party_search_base_url, #21850)."
+        ),
+        component="web_research",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_MINIFIED_MIN_LENGTH",
+        type=int,
+        default=200,
+        range=(1, None),
+        description=(
+            "Characters a single line must exceed before the auto-tools sanitizers consider its context minified "
+            "third-party code (#19046). Beyond the length, the line must also hold more than "
+            "AUTOBOT_MINIFIED_MIN_COMMAS commas OR contain a dotted identifier chain such as a.b.c; then the "
+            "match is skipped. A malformed value falls back to the default; minimum 1."
+        ),
+        component="analytics",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_MINIFIED_MIN_COMMAS",
+        type=int,
+        default=10,
+        range=(0, None),
+        description=(
+            "Commas a line longer than AUTOBOT_MINIFIED_MIN_LENGTH must exceed to count as minified (#19046). "
+            "Alternatively that long line counts as minified when it contains a dotted identifier chain such as "
+            "a.b.c, regardless of its commas. A malformed value falls back to the default; minimum 0."
+        ),
+        component="analytics",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_MINIFIED_MAX_WHITESPACE_RATIO",
+        type=float,
+        default=0.1,
+        range=(0.0, 1.0),
+        description=(
+            "Fraction of whitespace above which a long context is hand-written, not minified, so the auto-tools "
+            "sanitizers still scan it (#19046). A malformed value falls back to the default; clamped to 0..1."
+        ),
+        component="analytics",
     )
 )

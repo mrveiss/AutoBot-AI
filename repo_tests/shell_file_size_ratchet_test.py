@@ -57,8 +57,8 @@ def hook():
 
 
 def test_no_grandfathered_file_grows_past_the_base(hook):
-    """lines(F@HEAD) <= min(ceiling, lines(F@base)) for every entry; a file new at the base is blocked (#19673)."""
-    found = growth_over_base(REPO_ROOT, dict(hook.KNOWN_LARGE))
+    """lines(F@HEAD) <= max(MAX_LINES, min(ceiling, base)) per entry; a file new at the base is blocked (#19673)."""
+    found = growth_over_base(REPO_ROOT, dict(hook.KNOWN_LARGE), max_lines=hook.MAX_LINES)
     assert found == {}, f"grandfathered files grew, or are new, against the merge base: {found}"
 
 
@@ -143,14 +143,14 @@ _CEILING = _load_hook().KNOWN_LARGE["install.sh"]
     ("measured", "expect"),
     [
         (_CEILING + 1, "may not grow"),
-        (500, "within the"),
     ],
 )
 def test_the_three_way_verdict(hook, measured, expect):
-    """Over and compliant are failures, each with its own instruction; under passes (#19673)."""
+    """Over the ceiling fails with its own instruction; under it, or compliant, passes (#19673, #22748)."""
     message = hook.verdict("install.sh", measured)
     assert message is not None, f"{measured} lines against a ceiling of {_CEILING} must not pass silently"
     assert expect in message, f"expected {expect!r} in: {message}"
+    assert hook.verdict("install.sh", 500) is None, "a file that shrank under the limit needs no table edit"
 
 
 def test_a_file_under_its_ceiling_passes(hook):
@@ -200,3 +200,15 @@ def test_no_ceiling_rose_against_the_base(hook):
         f"ceilings raised or added against the base (base, now): {rose}. Split the file instead "
         "of raising its ceiling; raises are refused, against the base and the last green main."
     )
+
+
+def test_checker_verdicts_on_a_fixture_table_shell(hook, monkeypatch):
+    """#22550: the shared core gives this checker the ratchet verdicts it always had."""
+    monkeypatch.setitem(hook.KNOWN_LARGE, "zz_fixture/old.sh", 700)
+    assert "over its recorded ceiling of 700" in hook.verdict("zz_fixture/old.sh", 701)  # grandfathered file that grew
+    assert hook.verdict("zz_fixture/old.sh", 700) is None  # at the ceiling
+    assert hook.verdict("zz_fixture/old.sh", 650) is None  # under the ceiling is not a failure
+    assert hook.verdict("zz_fixture/new.sh", hook.MAX_LINES) is None
+    assert f"{hook.MAX_LINES + 1} lines" in hook.verdict(
+        "zz_fixture/new.sh", hook.MAX_LINES + 1
+    )  # new file over the limit

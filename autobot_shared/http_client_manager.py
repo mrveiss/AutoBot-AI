@@ -32,7 +32,12 @@ from multidict import CIMultiDict
 # until completion and logs a failure that would otherwise vanish. The import
 # is what #15641 could not afford until this file existed.
 from autobot_shared.async_compat import fire_and_forget
-from autobot_shared.http_egress_guard import _EgressPolicy, apply_egress_guard
+from autobot_shared.http_egress_guard import (
+    _EgressPolicy,
+    apply_egress_guard,
+    assert_switch_allows,
+    external_apis_disabled,
+)
 
 # #12656: import from the canonical source directly. This previously went via
 # `constants.threshold_constants`, an autobot-backend module that is itself a
@@ -293,6 +298,12 @@ class HTTPClientManager:
                 )
             kwargs["allow_redirects"] = False
             await apply_egress_guard(url, guard_egress)
+        else:
+            # #19822: the unguarded route still refuses a public destination while the privacy switch is on.
+            await assert_switch_allows(url)
+            if external_apis_disabled():
+                # The check judged this URL only; a followed redirect would reach a destination it never saw.
+                kwargs["allow_redirects"] = False
 
         # Check if pool adjustment needed (non-blocking). #15522: retained by
         # ``fire_and_forget`` — a discarded task can be collected before it

@@ -44,6 +44,7 @@ from autobot_shared.user_management.last_platform_admin import LastPlatformAdmin
 from autobot_shared.user_management.revocation_outcome import RENAME_REVOCATION_INCOMPLETE_MESSAGE, commit_or_503
 from autobot_shared.user_management.user_service_errors import (
     DuplicateUserError,
+    ReservedUsernameError,
     SessionReassignError,
     UserNotFoundError,
 )
@@ -145,6 +146,20 @@ async def _search_users_from_db(user_service: UserService, q: str, limit: int) -
     return UserSearchResponse(users=results, available=True, message="")
 
 
+def _user_write_refusal(exc: ReservedUsernameError | DuplicateUserError) -> HTTPException:
+    """The HTTP refusal for a create or update the user service rejected.
+
+    A reserved name is a 400 (the schema refuses it first; this keeps a direct caller off a 500, #22420); a
+    duplicate is a 409 naming the field, never its value (#15736).
+    """
+    if isinstance(exc, ReservedUsernameError):
+        return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=f"A user with this {exc.field} already exists",
+    )
+
+
 @router.post(
     "",
     response_model=UserCreatedResponse,
@@ -176,11 +191,8 @@ async def create_user(
             user=_user_to_response(user),
         )
 
-    except DuplicateUserError as exc:  # admin-only (#15738): the 409 discloses nothing new (#15736)
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"A user with this {exc.field} already exists",
-        )
+    except (ReservedUsernameError, DuplicateUserError) as exc:  # admin-only (#15738, #15736)
+        raise _user_write_refusal(exc)
 
 
 @router.get(
@@ -281,11 +293,8 @@ async def update_user(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"User {user_id} not found",
         )
-    except DuplicateUserError as exc:  # self-or-admin (#15738): inherent to the operation (#15736)
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"A user with this {exc.field} already exists",
-        )
+    except (ReservedUsernameError, DuplicateUserError) as exc:  # self-or-admin (#15738): inherent to it (#15736)
+        raise _user_write_refusal(exc)
 
 
 @router.delete(
