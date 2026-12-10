@@ -32,6 +32,7 @@ from autobot_shared.paths import project_root
 from autobot_shared.regex_whitespace import NOT_WS, WS
 from autobot_shared.scoping import ScopeLevel
 from knowledge.ownership import AccessLevel
+from knowledge.write_scope import internal_write_scope
 
 logger = get_logger(__name__)
 
@@ -226,6 +227,16 @@ def _fact_metadata(memory: ParsedMemory, owner_id: str) -> Dict[str, Any]:
     }
 
 
+def _warn_legacy_owner_mismatch(legacy_fact_id: str, legacy_owner: Any, owner_id: str) -> None:
+    logger.warning(
+        "claude_memory_importer: legacy fact %s is owned by %r, not the current owner %r -- "
+        "creating a new scoped fact and leaving the legacy fact untouched",
+        legacy_fact_id,
+        legacy_owner,
+        owner_id,
+    )
+
+
 async def import_memory_file(kb: Any, path: Path, owner_id: str) -> str:
     """Upsert one memory file into knowledge_facts.
 
@@ -275,15 +286,12 @@ async def import_memory_file(kb: Any, path: Path, owner_id: str) -> str:
         # create the new scoped fact and leave the legacy one exactly as is.
         # No update, no delete. Cleanup, if any, goes through the human
         # approval queue (#17038), never automatically.
-        logger.warning(
-            "claude_memory_importer: legacy fact %s is owned by %r, not the current owner %r -- "
-            "creating a new scoped fact and leaving the legacy fact untouched",
-            legacy_fact_id,
-            legacy_owner,
-            owner_id,
-        )
+        _warn_legacy_owner_mismatch(legacy_fact_id, legacy_owner, owner_id)
 
-    result = await kb.store_fact(content, metadata=metadata, fact_id=fact_id)
+    # System-internal: the importer builds the metadata; owner_id is the admin who triggered the (admin-only,
+    # fixed-directory) import route, never a request-supplied owner (api/knowledge_claude_memory.py).
+    with internal_write_scope():
+        result = await kb.store_fact(content, metadata=metadata, fact_id=fact_id)
     status = result.get("status")
     if status == "duplicate":
         return "duplicate"

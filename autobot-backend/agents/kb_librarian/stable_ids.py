@@ -16,6 +16,7 @@ from typing import Any, AsyncIterator, Callable, Dict, List, Tuple
 
 from autobot_shared.content_digest import content_digest
 from autobot_shared.logging_manager import get_logger
+from knowledge.write_scope import internal_write_scope
 
 logger = get_logger(__name__)
 
@@ -96,6 +97,17 @@ def _checked(result: Any, what: str) -> Dict[str, Any]:
     return result
 
 
+def _stamped_metadata(metadata: Dict[str, Any], ref: Any, body: str, template_hash: str) -> Dict[str, Any]:
+    """``metadata`` tagged as system knowledge, with the stable link and the import and template hashes."""
+    return {
+        **metadata,
+        "source": SYSTEM_SOURCE,
+        LINK_FIELD: ref.stable_id,
+        IMPORT_HASH_FIELD: text_digest(body),
+        TEMPLATE_HASH_FIELD: template_hash,
+    }
+
+
 async def store_or_update_fact(
     knowledge_base: Any, content: str, metadata: Dict[str, Any], ref: Any = None, template_hash: str = ""
 ):
@@ -110,7 +122,8 @@ async def store_or_update_fact(
     Raises :class:`SystemFactStoreError` when the KB reports anything but success.
     """
     if ref is None:
-        return await knowledge_base.store_fact(content, metadata=metadata)
+        with internal_write_scope():
+            return await knowledge_base.store_fact(content, metadata=metadata)
     action = ref.action(template_hash)
     if action == "skip":
         return {"status": "success", "action": "skipped", "fact_id": ref.fact_id}
@@ -120,19 +133,14 @@ async def store_or_update_fact(
             f"linking {ref.fact_id}",
         )
     body = _stored_body(content, metadata)
-    metadata = {
-        **metadata,
-        "source": SYSTEM_SOURCE,
-        LINK_FIELD: ref.stable_id,
-        IMPORT_HASH_FIELD: text_digest(body),
-        TEMPLATE_HASH_FIELD: template_hash,
-    }
+    metadata = _stamped_metadata(metadata, ref, body, template_hash)
     if action == "refresh":
         return _checked(
             await knowledge_base.update_fact(ref.fact_id, content=body, metadata=metadata),
             f"refreshing {ref.fact_id}",
         )
-    result = await knowledge_base.store_fact(body, metadata=metadata, fact_id=ref.fact_id)
+    with internal_write_scope():
+        result = await knowledge_base.store_fact(body, metadata=metadata, fact_id=ref.fact_id)
     if isinstance(result, dict) and result.get("status") == "duplicate":
         return await _adopt_duplicate(knowledge_base, result, metadata, ref)
     return _checked(result, f"storing {ref.fact_id}")

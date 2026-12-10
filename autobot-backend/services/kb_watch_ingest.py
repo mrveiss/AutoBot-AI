@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict
 
 from autobot_shared.logging_manager import get_logger
+from knowledge.write_scope import internal_write_scope
 
 if TYPE_CHECKING:  # WatchFolderConfig lives in the watcher, which imports this module.
     from services.kb_folder_watcher import WatchFolderConfig
@@ -214,7 +215,8 @@ async def ingest_watched_file(
     # document still sees what the folder was configured with (#17533).
     metadata["collection_name"] = metadata["collection"]
     metadata["collection"] = resolved["collection_id"]
-    return await kb.add_document(content=content, metadata=metadata)
+    with internal_write_scope():
+        return await kb.add_document(content=content, metadata=metadata)
 
 
 def ingest_stored(result: Dict[str, Any]) -> bool:
@@ -224,6 +226,29 @@ def ingest_stored(result: Dict[str, Any]) -> bool:
     a caller that never reads the result counts attempts rather than ingests.
     """
     return result.get("status") in STORED_STATUSES
+
+
+_FACT_NOT_FOUND = "Fact not found"  # delete_fact's message when the row is already gone
+
+
+async def _delete_one(kb: Any, fact_id: str) -> "str | None":
+    """Delete one fact; return None when it is gone, else a failure description (#20183).
+
+    ``delete_fact`` reports failure by ``status="error"`` rather than raising, and a failed
+    vector delete keeps the row (#21261) -- so only ``success`` or an already-absent fact
+    counts as removed; anything else is logged and returned for the caller to report.
+    """
+    try:
+        result = await kb.delete_fact(fact_id)
+    except Exception as exc:  # noqa: BLE001 - one failure must not strand the rest
+        logger.error("watched-file removal: delete_fact raised for %s: %s", fact_id, exc)
+        return f"{type(exc).__name__}: {exc}"
+    status = (result or {}).get("status")
+    message = (result or {}).get("message")
+    if status == "success" or message == _FACT_NOT_FOUND:
+        return None
+    logger.error("watched-file removal: delete_fact failed for %s: %s", fact_id, message or status)
+    return f"delete_fact returned {status}: {message}"
 
 
 async def remove_watched_file(file_path: Path) -> Dict[str, Any]:
@@ -280,11 +305,11 @@ async def remove_watched_file(file_path: Path) -> Dict[str, Any]:
     removed = 0
     failures = []
     for fact_id in fact_ids:
-        try:
-            await kb.delete_fact(fact_id)
+        failure = await _delete_one(kb, fact_id)
+        if failure is None:
             removed += 1
-        except Exception as exc:  # noqa: BLE001 - one failure must not strand the rest
-            failures.append(f"{fact_id}: {type(exc).__name__}: {exc}")
+        else:
+            failures.append(f"{fact_id}: {failure}")
 
     if failures:
         return {
