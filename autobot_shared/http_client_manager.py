@@ -212,6 +212,8 @@ class HTTPClientManager:
         # Only adjust at specified intervals
         if current_time - self._last_adjustment_time < self._pool_adjustment_interval:
             return
+        # #23031: stamped before the work, so a persistent failure retries once per interval, not per request.
+        self._last_adjustment_time = current_time
 
         async with self._counter_lock:
             # Calculate utilization metrics
@@ -221,7 +223,6 @@ class HTTPClientManager:
             # Issue #620: Use helper for pool size calculation
             new_size, adjusted = self._calculate_new_pool_size(utilization, error_rate)
             self._current_pool_size = new_size
-            self._last_adjustment_time = current_time
 
             # Issue #620: Use helper for session recreation
             if adjusted and self._session and not self._session.closed:

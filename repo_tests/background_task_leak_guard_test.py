@@ -72,6 +72,10 @@ def test_skipped():
 
 def test_clean():
     pass
+
+
+def test_fails_before_leaking():
+    raise AssertionError("fails before it spawns anything")
 """
 
 
@@ -138,3 +142,16 @@ def test_stale_detection_works_under_xdist(tmp_path):
     assert result.returncode != 0
     assert "STALE: test_leaks.py::test_drains" in out
     assert "STALE: test_leaks.py::test_leaks" not in out
+
+
+def test_baselined_test_that_fails_is_not_reported_stale(tmp_path):
+    entry = "test_leaks.py::test_fails_before_leaking"
+    result = _run(_scratch(tmp_path, [entry]), entry)
+    assert result.returncode == 1, result.stdout
+    assert "STALE" not in result.stdout, result.stdout
+
+
+def test_stale_does_not_overwrite_a_non_ok_exit_status(tmp_path):
+    entries = ["test_leaks.py::test_drains"]
+    result = _run(_scratch(tmp_path, entries), "test_leaks.py::test_drains", "--no-such-option")
+    assert result.returncode == 4, result.stdout + result.stderr

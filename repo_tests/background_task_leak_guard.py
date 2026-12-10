@@ -43,7 +43,7 @@ _OUTPUT_RAN = "bgtask_ran_baselined"
 _BASELINE: frozenset[str] = frozenset()
 #: nodeid -> sorted task names, for tests that ran in THIS process (workers merge in on the controller).
 _LEAKS: dict[str, list[str]] = {}
-#: nodeids of baselined tests whose body ran to completion (or failed) in this process.
+#: nodeids of baselined tests whose body returned normally in this process.
 _RAN_BASELINED: set[str] = set()
 
 
@@ -80,7 +80,7 @@ def pytest_runtest_call(item: pytest.Item):
     except pytest.skip.Exception:
         raise  # a skipped body did not run to completion: no verdict, and its entry is not stale
     except BaseException:
-        _record(item.nodeid, _leaked_names(before))
+        _record(item.nodeid, _leaked_names(before), completed=False)
         raise  # the test already failed; do not mask its own error with ours
     names = _leaked_names(before)
     _record(item.nodeid, names)
@@ -93,8 +93,9 @@ def pytest_runtest_call(item: pytest.Item):
     return result
 
 
-def _record(nodeid: str, names: list[str]) -> None:
-    if nodeid in _BASELINE:
+def _record(nodeid: str, names: list[str], completed: bool = True) -> None:
+    """Only a body that returned normally counts as ran-and-clean; a raising one may not have spawned yet."""
+    if completed and nodeid in _BASELINE:
         _RAN_BASELINED.add(nodeid)
     if names:
         _LEAKS[nodeid] = names
@@ -111,7 +112,7 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
         workeroutput[_OUTPUT_LEAKS] = dict(_LEAKS)
         workeroutput[_OUTPUT_RAN] = sorted(_RAN_BASELINED)
         return
-    if _stale():
+    if _stale() and session.exitstatus == pytest.ExitCode.OK:
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
