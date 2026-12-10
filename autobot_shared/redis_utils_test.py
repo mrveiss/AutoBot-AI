@@ -12,10 +12,12 @@ import pytest
 from autobot_shared.redis_utils import (
     COMPARE_AND_DELETE_LUA,
     COMPARE_AND_PEXPIRE_LUA,
+    COMPARE_AND_SET_EX_LUA,
     decode_redis_list,
     decode_redis_value,
     delete_if_value,
     expire_if_value,
+    set_if_value,
 )
 
 
@@ -158,3 +160,53 @@ class TestExpireIfValue:
         redis.eval = spy
         await expire_if_value(redis, "lock", "owner-a", _HEARTBEAT_TTL_MS)
         assert script_calls == [(COMPARE_AND_PEXPIRE_LUA, 1, ("lock", "owner-a", _HEARTBEAT_TTL_MS))]
+
+
+_SET_START_TTL_S = 30
+_SET_NEW_TTL_S = 86400
+
+
+class TestSetIfValue:
+    """The atomic extend-own-claim compare-and-set, against fakeredis's real Lua engine (#21304)."""
+
+    @staticmethod
+    def _redis():
+        import fakeredis
+
+        return fakeredis.aioredis.FakeRedis(decode_responses=True)
+
+    @pytest.mark.asyncio
+    async def test_a_matching_token_sets_the_new_value_and_ttl(self):
+        redis = self._redis()
+        await redis.set("claim", "tok-a", ex=_SET_START_TTL_S)
+        assert await set_if_value(redis, "claim", "tok-a", "1", _SET_NEW_TTL_S) is True
+        assert await redis.get("claim") == "1"
+        assert _SET_START_TTL_S < await redis.ttl("claim") <= _SET_NEW_TTL_S
+
+    @pytest.mark.asyncio
+    async def test_a_different_holders_value_and_ttl_are_untouched(self):
+        redis = self._redis()
+        await redis.set("claim", "tok-b", ex=_SET_START_TTL_S)
+        assert await set_if_value(redis, "claim", "tok-a", "1", _SET_NEW_TTL_S) is False
+        assert await redis.get("claim") == "tok-b" and await redis.ttl("claim") <= _SET_START_TTL_S
+
+    @pytest.mark.asyncio
+    async def test_an_absent_key_is_not_created(self):
+        redis = self._redis()
+        assert await set_if_value(redis, "claim", "tok-a", "1", _SET_NEW_TTL_S) is False
+        assert await redis.get("claim") is None
+
+    @pytest.mark.asyncio
+    async def test_the_set_is_one_script_not_a_client_side_get(self):
+        redis = self._redis()
+        await redis.set("claim", "tok-a")
+        script_calls = []
+        real_eval = redis.eval
+
+        async def spy(script, numkeys, *args):
+            script_calls.append((script, numkeys, args))
+            return await real_eval(script, numkeys, *args)
+
+        redis.eval = spy
+        await set_if_value(redis, "claim", "tok-a", "1", _SET_NEW_TTL_S)
+        assert script_calls == [(COMPARE_AND_SET_EX_LUA, 1, ("claim", "tok-a", "1", _SET_NEW_TTL_S))]

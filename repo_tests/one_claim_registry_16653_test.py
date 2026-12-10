@@ -132,9 +132,8 @@ _ALLOWED: dict[str, tuple[int, str]] = {
     ),
     "autobot_shared/redis_utils.py": (
         1,
-        "#21304 -- COMPARE_AND_SET_EX_LUA: a compare-and-set that extends the caller's own dedup claim (value "
-        "equals its token) to the dedup TTL. It acquires nothing: the claim itself is taken in dispatch_gate.py "
-        "and no holder renews it. Not a lock.",
+        "#21304 -- COMPARE_AND_SET_EX_LUA: a generic compare-and-set helper, not an acquire. Acquires stay "
+        "registered at each caller's own SET NX site.",
     ),
     "autobot-backend/llc/scheduler/dispatch_gate.py": (
         1,

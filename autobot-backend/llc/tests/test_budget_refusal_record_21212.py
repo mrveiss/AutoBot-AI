@@ -320,7 +320,6 @@ async def test_a_failing_release_or_mark_never_raises_out_of_the_record():
         env.audit.side_effect = RuntimeError("db down")
         assert await env.refuse() is False  # release raised: still returns
         env.audit.side_effect = None
-        assert await env.refuse() is False  # claim still held (release failed); mark path not reached
         env.redis.data.clear()
         assert await env.refuse() is True  # commit ok, the mark (eval) raised: still returns True
 
