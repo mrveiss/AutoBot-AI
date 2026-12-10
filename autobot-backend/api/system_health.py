@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import enum
+import inspect
 import time
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Literal
@@ -125,7 +126,7 @@ def register_health_probe(name: str) -> Callable[[ProbeFn], ProbeFn]:
     """
 
     def _decorate(fn: ProbeFn) -> ProbeFn:
-        if not asyncio.iscoroutinefunction(fn):
+        if not inspect.iscoroutinefunction(fn):
             raise TypeError(
                 f"register_health_probe({name!r}): probe must be `async def` — "
                 f"sync probes block the event loop and cannot be cancelled by "

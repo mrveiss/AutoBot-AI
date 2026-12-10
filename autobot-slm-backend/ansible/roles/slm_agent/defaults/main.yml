@@ -78,6 +78,11 @@ slm_agent_python_packages:
   #   -> autobot_shared.redis_management.config -> import yaml
   # autobot_shared/pyproject.toml declares pyyaml>=6.0.3 for exactly this reason.
   - pyyaml
+  # #18998: redis_management.connection_manager builds every client through
+  # instrumented_clients, which feeds the Redis latency histogram
+  # (autobot_shared.monitoring.prometheus_metrics -> import prometheus_client).
+  # autobot_shared/pyproject.toml declares prometheus-client for exactly this reason.
+  - prometheus-client
 
 # Services to monitor (systemd service names)
 # Override per-host in inventory, e.g.:

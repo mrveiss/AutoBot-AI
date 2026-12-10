@@ -1,0 +1,167 @@
+# AutoBot - AI-Powered Automation Platform
+# Copyright (c) 2025 mrveiss
+# Author: mrveiss
+#
+# promtool rule tests for alerts-chat-ssot.yml (#22998).
+# Not named alerts-*.yml: see cgroup-memory.promtool-test.yml for why.
+#
+# The two ratio alerts read a recorded series, so the suite feeds that series directly; the
+# recording rule itself is checked separately in the last case.
+---
+
+rule_files:
+  - alerts-chat-ssot.yml
+
+evaluation_interval: 1m
+
+tests:
+  # Cardinality above 200 for more than five minutes fires; at or below it stays quiet.
+  - interval: 1m
+    input_series:
+      - series: "autobot_chat_recent_cardinality"
+        values: "500+0x15"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ChatRecentCardinalityHigh
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: ChatRecentCardinalityHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: chat
+              phase: ssot-phase4
+            exp_annotations:
+              summary: "chat:recent cardinality is unexpectedly high"
+              description: >
+                autobot_chat_recent_cardinality=500 has been above the threshold
+                for 5 minutes. Expected ≤ expected_session_count × 2.
+                Check for session leaks, missing ZREMRANGEBYRANK trim, or a deployment
+                that bypassed Phase 2 session-ID enforcement.
+              runbook_url: "https://github.com/mrveiss/AutoBot-AI/issues/7590"
+
+  - interval: 1m
+    input_series:
+      - series: "autobot_chat_recent_cardinality"
+        values: "200+0x15"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ChatRecentCardinalityHigh
+        exp_alerts: []
+
+  # Responses lost (ratio under 0.9) fire after five minutes; a ratio of 1.0 does not.
+  - interval: 1m
+    input_series:
+      - series: "autobot_chat_response_store_ratio"
+        values: "0.5+0x15"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ChatResponseSessionDrift
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: chat
+              phase: ssot-phase4
+            exp_annotations:
+              summary: "Chat response/send ratio drifted from 1.0"
+              description: >
+                autobot_chat_response_store_ratio=0.5.
+                Ratio should be 1.0 ± 0.1 when SSOT holds.
+                Values < 0.9 indicate dropped responses; > 1.1 indicate duplicate stores.
+
+  - interval: 1m
+    input_series:
+      - series: "autobot_chat_response_store_ratio"
+        values: "1+0x15"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ChatResponseSessionDrift
+        exp_alerts: []
+
+  # More than twice the nightly baseline for ten minutes fires; exactly twice does not.
+  - interval: 1m
+    input_series:
+      - series: "autobot_chat_disk_file_count"
+        values: "30+0x20"
+      - series: "autobot_chat_disk_file_count_baseline"
+        values: "10+0x20"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ChatDiskFileCountSpike
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: ChatDiskFileCountSpike
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: chat
+              phase: ssot-phase4
+            exp_annotations:
+              summary: "Chat disk file count spiked > 2× baseline"
+              description: >
+                autobot_chat_disk_file_count=30.
+                Check data/chats/ for unexpected session files or a runaway writer.
+              runbook_url: "https://github.com/mrveiss/AutoBot-AI/issues/7590"
+
+  - interval: 1m
+    input_series:
+      - series: "autobot_chat_disk_file_count"
+        values: "20+0x20"
+      - series: "autobot_chat_disk_file_count_baseline"
+        values: "10+0x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ChatDiskFileCountSpike
+        exp_alerts: []
+
+  # The recording rule: every send stored once gives a ratio of 1.
+  - interval: 1m
+    input_series:
+      - series: 'autobot_chat_messages_sent_total{event_type="chat_send"}'
+        values: "0+60x10"
+      - series: 'autobot_chat_messages_sent_total{event_type="chat_response_stored"}'
+        values: "0+60x10"
+    promql_expr_test:
+      - expr: autobot_chat_response_store_ratio
+        eval_time: 10m
+        exp_samples:
+          - labels: "autobot_chat_response_store_ratio"
+            value: 1
+
+  # Idle counters (conversation finished, nothing moving) yield no sample, so no drift alert.
+  - interval: 1m
+    input_series:
+      - series: 'autobot_chat_messages_sent_total{event_type="chat_send"}'
+        values: "100+0x20"
+      - series: 'autobot_chat_messages_sent_total{event_type="chat_response_stored"}'
+        values: "100+0x20"
+    promql_expr_test:
+      - expr: autobot_chat_response_store_ratio
+        eval_time: 15m
+        exp_samples: []
+    alert_rule_test:
+      - eval_time: 18m
+        alertname: ChatResponseSessionDrift
+        exp_alerts: []
+
+  # Sends continue but responses stop: the ratio stays defined and the drift alert still fires.
+  - interval: 1m
+    input_series:
+      - series: 'autobot_chat_messages_sent_total{event_type="chat_send"}'
+        values: "0+60x20"
+      - series: 'autobot_chat_messages_sent_total{event_type="chat_response_stored"}'
+        values: "0+0x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ChatResponseSessionDrift
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: chat
+              phase: ssot-phase4
+            exp_annotations:
+              summary: "Chat response/send ratio drifted from 1.0"
+              description: >
+                autobot_chat_response_store_ratio=0.
+                Ratio should be 1.0 ± 0.1 when SSOT holds.
+                Values < 0.9 indicate dropped responses; > 1.1 indicate duplicate stores.
