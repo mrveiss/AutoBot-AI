@@ -152,7 +152,7 @@ async def nl_query(
 
     if "error" in result and result.get("sql") is None:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=result["error"],
         )
 

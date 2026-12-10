@@ -94,8 +94,6 @@ def _store_files(root: Path) -> list[str]:
 MODULES_REACH = declare(
     "unconnected-code-modules",
     discover=_module_files,
-    # Mid-window, from REACH.window(); the arithmetic is on the PR, not here.
-    floor=3116,  # mid-window: population 3266, window (2966, 3266)
     what="non-test python modules of autobot-backend, autobot-slm-backend and autobot_shared that could have a caller",
     roots=modules.BACKEND_ROOTS,
     growth=300,
@@ -103,7 +101,6 @@ MODULES_REACH = declare(
 ROUTES_REACH = declare(
     "unconnected-code-routes",
     discover=_route_files,
-    floor=421,  # mid-window: population 441, window (401, 441)
     what="non-test python files of autobot-backend and autobot-slm-backend that declare a route decorator",
     roots=routes.ROUTE_ROOTS,
     growth=40,
@@ -117,9 +114,6 @@ def _frontend_files(root: Path) -> list[str]:
 FRONTEND_REACH = declare(
     "unconnected-code-frontend",
     discover=_frontend_files,
-    # Measured 1180 candidates (2026-11-15); growth 200 makes the pin mid-window (1180 - 100). A new guard pins
-    # `floor=` until it lands on the base (#19676).
-    floor=1167,  # mid-window: population 1267, window (1067, 1267)
     what="production .ts, .js and .vue files of autobot-frontend and autobot-slm-frontend that could have an importer",
     roots=frontend.FRONTEND_ROOTS,
     growth=200,
@@ -127,7 +121,6 @@ FRONTEND_REACH = declare(
 STORES_REACH = declare(
     "unconnected-code-stores",
     discover=_store_files,
-    floor=79,
     what="non-test files of the backends, shared library and infrastructure that push to a Redis queue or define a table",
     roots=stores.STORE_ROOTS,
     growth=15,
@@ -194,7 +187,7 @@ def test_declared_entries_describe_the_live_references() -> None:
     )
 
 
-#: The frozen one-time re-measures, one list per ruling (#20910, #21428, #21651, #21927): the ONLY baseline additions ever allowed
+#: The frozen one-time re-measures, one list per ruling (#20910, #21428, #21651, #21927, #23002): the ONLY baseline additions ever allowed
 #: against a base. Adding a list here is a decision a reviewer sees; every list is also held to "never grows".
 REMEASURE_RELS = (
     "repo_tests/unconnected_code_remeasure_20910.txt",
@@ -202,6 +195,7 @@ REMEASURE_RELS = (
     "repo_tests/unconnected_code_remeasure_21651.txt",
     "repo_tests/unconnected_code_remeasure_21583.txt",
     "repo_tests/unconnected_code_remeasure_21927.txt",
+    "repo_tests/unconnected_code_remeasure_23002.txt",
 )
 
 
@@ -335,6 +329,11 @@ def test_a_planted_unconnected_case_fires(tmp_path: Path, label: str, files: dic
         ("module imported", _MODULE, {"scripts/use.py": "from pkg import planted\n"}),
         ("module imported relatively", _MODULE, {"autobot-backend/pkg/__init__.py": "from .planted import VALUE\n"}),
         ("module named by dotted string", _MODULE, {"scripts/use.py": 'load("pkg.planted")\n'}),
+        (
+            "module imported bare by a script in its own dashed directory",
+            {"autobot-backend/pkg/dash-tools/planted.py": "VALUE = 1\n"},
+            {"autobot-backend/pkg/dash-tools/run.py": 'import planted\n\nif __name__ == "__main__":\n    pass\n'},
+        ),
         ("module launched by a unit file", _MODULE, {"deploy/x.service": "ExecStart=python -m pkg.planted\n"}),
         (
             "module is a __main__ script",
@@ -369,6 +368,12 @@ def test_the_connected_twin_of_each_planted_case_is_clean(
             "a test importing the module",
             _MODULE,
             {"autobot-backend/pkg/planted_test.py": "from pkg import planted\n"},
+            "module:",
+        ),
+        (
+            "a bare import from a directory that is a package, not a script directory",
+            {"autobot-backend/pkg/planted.py": "VALUE = 1\n"},
+            {"autobot-backend/pkg/__init__.py": "import planted\n"},
             "module:",
         ),
         (

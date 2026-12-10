@@ -124,18 +124,6 @@ export interface SecurityAssessment {
   [key: string]: unknown
 }
 
-/**
- * Metadata for a stored backup from `/api/system/backup/*` (aspirational —
- * these endpoints are not yet implemented on the backend, see #552).
- */
-export interface BackupInfo {
-  id?: string
-  name?: string
-  created_at?: string
-  size?: number
-  [key: string]: unknown
-}
-
 export class SystemRepository extends ApiRepository {
   // Health and status
   // Issue #5212: Backend returns {status, timestamp, initialization, components}.
@@ -251,19 +239,6 @@ export class SystemRepository extends ApiRepository {
   }
 
   // System control
-  // Issue #552: These control endpoints don't exist in backend yet - keeping paths for future implementation
-  async restartBackend(): Promise<unknown> {
-    // Note: Backend doesn't have /api/system/restart - this is aspirational
-    const response = await this.post(`${getApiBase()}/system/restart`)
-    return response.data
-  }
-
-  async shutdownSystem(): Promise<unknown> {
-    // Note: Backend doesn't have /api/system/shutdown - this is aspirational
-    const response = await this.post(`${getApiBase()}/system/shutdown`)
-    return response.data
-  }
-
   async reloadConfiguration(): Promise<unknown> {
     // Issue #552: Backend uses /api/system/reload_config
     const response = await this.post(`${getApiBase()}/system/reload_config`)
@@ -331,28 +306,6 @@ export class SystemRepository extends ApiRepository {
   async getResourceUsage(): Promise<unknown> {
     // #18730: served by monitoring.py get_hardware_system_status (CPU, memory, disk)
     const response = await this.get(`${getApiBase()}/monitoring/hardware/system`)
-    return response.data
-  }
-
-  // Backup and restore
-  // Issue #552: These backup endpoints don't exist in backend yet - keeping paths for future implementation
-  async createBackup(): Promise<unknown> {
-    const response = await this.post(`${getApiBase()}/system/backup/create`)
-    return response.data
-  }
-
-  async listBackups(): Promise<BackupInfo[]> {
-    const response = await this.get<BackupInfo[]>(`${getApiBase()}/system/backup/list`)
-    return (response.data ?? []) as BackupInfo[]
-  }
-
-  async restoreBackup(backupId: string): Promise<unknown> {
-    const response = await this.post(`${getApiBase()}/system/backup/restore/${backupId}`)
-    return response.data
-  }
-
-  async deleteBackup(backupId: string): Promise<unknown> {
-    const response = await this.delete(`${getApiBase()}/system/backup/${backupId}`)
     return response.data
   }
 

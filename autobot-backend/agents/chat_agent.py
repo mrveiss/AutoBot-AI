@@ -24,11 +24,13 @@ from prompt_manager import get_language_instruction, resolve_language
 from services.llm_service import get_llm_service
 
 from .base_agent import AgentRequest
-from .llm_response_content import try_extract_choices_content, try_extract_message_content
+from .llm_response_content import extract_response_content
 from .payloads import AgentOutcome, ChatPayload
 from .standardized_agent import ActionHandler, StandardizedAgent
 
 logger = get_logger(__name__)
+
+_EXTRACT_ERROR_TEXT = "I had trouble generating a proper response. Please try again."
 
 
 class ChatAgent(StandardizedAgent):
@@ -221,40 +223,8 @@ For complex technical tasks, analysis, or system commands, you should "
         return messages
 
     def _extract_response_content(self, response: Any) -> str:
-        """Extract the actual text content from LLM response.
-
-        Issue #4501: handle LLMResponse objects via .content attribute.
-        """
-        try:
-            # LLMResponse dataclass — use .content attribute directly
-            if hasattr(response, "content") and not isinstance(response, dict):
-                content = getattr(response, "content", None)
-                if content and isinstance(content, str):
-                    return content.strip()
-
-            if isinstance(response, dict):
-                # Try message content first
-                content = try_extract_message_content(response)
-                if content:
-                    return content
-
-                # Try choices format
-                content = try_extract_choices_content(response)
-                if content:
-                    return content
-
-                # Check for direct content
-                if "content" in response:
-                    return response["content"].strip()
-
-            if isinstance(response, str):
-                return response.strip()
-
-            return str(response)
-
-        except Exception as e:
-            logger.error("Error extracting response content: %s", e)
-            return "I had trouble generating a proper response. Please try again."
+        """Extract the text content from an LLM response (one home: ``llm_response_content``)."""
+        return extract_response_content(response, error_text=_EXTRACT_ERROR_TEXT)
 
     def _get_chat_patterns(self) -> List[str]:
         """

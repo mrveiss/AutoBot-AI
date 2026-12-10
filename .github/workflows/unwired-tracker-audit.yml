@@ -48,10 +48,7 @@ jobs:
         with:
           python-version-file: '.python-version'
           cache: 'pip'
-          cache-dependency-path: |
-            requirements*.txt
-            autobot-backend/requirements*.txt
-            autobot-slm-backend/requirements*.txt
+          cache-dependency-path: constraints/shared.txt
 
       # #21582: pytest.ini's addopts carries --asyncio-mode=auto, which bare pytest rejects
       # ("unrecognized arguments"), so the asyncio plugin is installed too. Both versions come
