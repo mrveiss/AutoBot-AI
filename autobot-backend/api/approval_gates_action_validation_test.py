@@ -30,7 +30,7 @@ _USER = {"username": "u1", "role": "user", "user_id": "u1"}
 
 
 @pytest.fixture(autouse=True)
-def _isolated_registry(approval_chain):
+def _isolated_registry(approval_chain):  # noqa: F811
     """Both maps, so nothing here leaks into the proposer guard (#17315)."""
 
 

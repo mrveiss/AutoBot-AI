@@ -133,7 +133,7 @@ def test_a_collection_holding_vectors_cannot_be_proposed(chroma):
 
 
 @pytest.fixture
-def chroma_chain(approval_chain: ApprovalChain) -> ApprovalChain:
+def chroma_chain(approval_chain: ApprovalChain) -> ApprovalChain:  # noqa: F811
     approval_chain.capture_audit("services.kb_cleanup_proposals.audit_log")
     svc.register_empty_collection_delete()
     return approval_chain

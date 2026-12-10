@@ -51,7 +51,7 @@ async def db():
 
 
 @pytest.fixture
-def gate(approval_chain, monkeypatch, manager):
+def gate(approval_chain, monkeypatch, manager):  # noqa: F811
     approval_chain.capture_audit("services.conversation_file_cleanup_action.audit_log")
     monkeypatch.setattr("conversation_file_manager.get_conversation_file_manager", AsyncMock(return_value=manager))
     conversation_file_cleanup_action.register_conversation_file_cleanup_action()

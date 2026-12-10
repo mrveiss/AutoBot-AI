@@ -173,7 +173,7 @@ def test_the_action_is_server_only_and_admin_decided():
 
 
 @pytest.fixture
-def connector_chain(approval_chain: ApprovalChain) -> ApprovalChain:
+def connector_chain(approval_chain: ApprovalChain) -> ApprovalChain:  # noqa: F811
     approval_chain.capture_audit("services.kb_cleanup_proposals.audit_log")
     action.register_connector_credential_strip()
     return approval_chain
