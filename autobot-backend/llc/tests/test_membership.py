@@ -139,9 +139,7 @@ class _PgError(Exception):
 
 
 def _integrity(sqlstate: str, message: str) -> IntegrityError:
-    return IntegrityError(
-        "INSERT INTO llc_company_memberships", {}, _PgError(sqlstate, message)
-    )
+    return IntegrityError("INSERT INTO llc_company_memberships", {}, _PgError(sqlstate, message))
 
 
 _UNIQUE = _integrity(
@@ -167,9 +165,7 @@ def _member(role=MembershipRole.MEMBER):
 async def test_add_is_logged_as_membership_added_with_actor_and_after():
     svc, log = _service()
     with patch.object(svc, "get_member", AsyncMock(return_value=None)):
-        await svc.add_member(
-            AsyncMock(), str(_COMPANY), str(_TARGET), MembershipRole.ADMIN, actor_id=str(_ACTOR)
-        )
+        await svc.add_member(AsyncMock(), str(_COMPANY), str(_TARGET), MembershipRole.ADMIN, actor_id=str(_ACTOR))
     kwargs = log.record.await_args.kwargs
     assert kwargs["event_type"] is ActivityEventType.MEMBERSHIP_ADDED
     assert kwargs["actor_id"] == str(_ACTOR)
@@ -180,9 +176,7 @@ async def test_add_is_logged_as_membership_added_with_actor_and_after():
 async def test_role_change_is_logged_as_membership_role_changed_with_before_and_after():
     svc, log = _service()
     with patch.object(svc, "get_member", AsyncMock(return_value=_member())):
-        await svc.change_role(
-            AsyncMock(), str(_COMPANY), str(_TARGET), MembershipRole.ADMIN, actor_id=str(_ACTOR)
-        )
+        await svc.change_role(AsyncMock(), str(_COMPANY), str(_TARGET), MembershipRole.ADMIN, actor_id=str(_ACTOR))
     kwargs = log.record.await_args.kwargs
     assert kwargs["event_type"] is ActivityEventType.MEMBERSHIP_ROLE_CHANGED
     assert kwargs["actor_id"] == str(_ACTOR)
@@ -194,9 +188,7 @@ async def test_role_change_is_logged_as_membership_role_changed_with_before_and_
 async def test_remove_is_logged_as_membership_removed_with_actor_and_before():
     svc, log = _service()
     with patch.object(svc, "get_member", AsyncMock(return_value=_member())):
-        await svc.remove_member(
-            AsyncMock(), str(_COMPANY), str(_TARGET), actor_id=str(_ACTOR)
-        )
+        await svc.remove_member(AsyncMock(), str(_COMPANY), str(_TARGET), actor_id=str(_ACTOR))
     kwargs = log.record.await_args.kwargs
     assert kwargs["event_type"] is ActivityEventType.MEMBERSHIP_REMOVED
     assert kwargs["actor_id"] == str(_ACTOR)
@@ -255,10 +247,6 @@ async def test_the_two_integrity_errors_are_not_answered_alike():
 @pytest.mark.asyncio
 async def test_sqlite_message_text_is_told_apart_too():
     """CI runs SQLite, which has no SQLSTATE: the message prefix has to carry the same distinction."""
-    unique = await _add_failing_with(
-        IntegrityError("i", {}, Exception("UNIQUE constraint failed: m.company_id"))
-    )
-    foreign_key = await _add_failing_with(
-        IntegrityError("i", {}, Exception("FOREIGN KEY constraint failed"))
-    )
+    unique = await _add_failing_with(IntegrityError("i", {}, Exception("UNIQUE constraint failed: m.company_id")))
+    foreign_key = await _add_failing_with(IntegrityError("i", {}, Exception("FOREIGN KEY constraint failed")))
     assert (unique.status_code, foreign_key.status_code) == (409, 404)
