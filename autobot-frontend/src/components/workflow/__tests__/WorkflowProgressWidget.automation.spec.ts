@@ -8,9 +8,9 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import en from '@/i18n/locales/en.json'
 
-const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
+const { call } = vi.hoisted(() => ({ call: vi.fn() }))
 
-vi.mock('@/services/api', () => ({ apiService: { get, post } }))
+vi.mock('@/utils/ApiClient', () => ({ default: { call } }))
 vi.mock('@/composables/usePollingJob', () => ({ usePollingJob: () => ({ start: vi.fn(), stop: vi.fn() }) }))
 vi.mock('@/composables/useConfirmDialog', () => ({ useConfirmDialog: () => ({ confirm: vi.fn().mockResolvedValue(true) }) }))
 vi.mock('@/utils/debugUtils', () => ({
@@ -31,8 +31,8 @@ const workflow = (over: Record<string, unknown>) => ({
 const info = (n: number, agent = 'shell_agent') => ({ current_step_info: { ...STEPS[n - 1], agent_type: agent } })
 
 async function render(w: ReturnType<typeof workflow>) {
-  get.mockImplementation(async (url: string) =>
-    url.includes('/workflow_status/') ? { workflow: w.detail } : w.progress)
+  call.mockImplementation(async (_method: string, key: string) =>
+    key.includes('/workflow_status/') ? { workflow: w.detail } : w.progress)
   const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
   const m = mount(WorkflowProgressWidget, {
     props: { workflowId: 'wf-1' },
@@ -43,14 +43,14 @@ async function render(w: ReturnType<typeof workflow>) {
 }
 
 describe('WorkflowProgressWidget on the automation routes (#23002)', () => {
-  beforeEach(() => { get.mockReset(); post.mockReset() })
+  beforeEach(() => { call.mockReset() })
 
   it('fetches workflow_status and workflow_progress under /workflow-automation', async () => {
     await render(workflow({}))
-    const urls = get.mock.calls.map((c) => c[0] as string)
-    expect(urls.some((u) => u.endsWith('/workflow-automation/workflow_status/wf-1'))).toBe(true)
-    expect(urls.some((u) => u.endsWith('/workflow-automation/workflow_progress/wf-1'))).toBe(true)
-    expect(urls.some((u) => /\/workflow\/workflow\//.test(u))).toBe(false)
+    const path = { workflow_id: 'wf-1' }
+    expect(call).toHaveBeenCalledWith('get', '/api/workflow-automation/workflow_status/{workflow_id}', { path })
+    expect(call).toHaveBeenCalledWith('get', '/api/workflow-automation/workflow_progress/{workflow_id}', { path })
+    expect(call.mock.calls.some((c) => /\/workflow\/workflow\//.test(c[1] as string))).toBe(false)
   })
 
   it('a 1-based current_step selects steps[current_step - 1]', async () => {
@@ -104,15 +104,15 @@ describe('WorkflowProgressWidget on the automation routes (#23002)', () => {
   })
 
   it('cancel posts action cancel to /control_workflow', async () => {
-    post.mockResolvedValue({ success: true })
     const r = await render(workflow({}))
     await r.m.find('.widget-header').trigger('click')
     const cancel = r.m.findAll('.widget-actions button').at(-1)!
     await cancel.trigger('click')
     await flushPromises()
-    expect(post).toHaveBeenCalledTimes(1)
-    expect(post.mock.calls[0][0]).toMatch(/\/workflow-automation\/control_workflow$/)
-    expect(post.mock.calls[0][1]).toEqual({ workflow_id: 'wf-1', action: 'cancel' })
+    const posts = call.mock.calls.filter((c) => c[0] === 'post')
+    expect(posts).toHaveLength(1)
+    expect(posts[0][1]).toBe('/api/workflow-automation/control_workflow')
+    expect(posts[0][2]).toEqual({ body: { workflow_id: 'wf-1', action: 'cancel' } })
   })
 
   it('hides the rows the automation API does not provide', async () => {

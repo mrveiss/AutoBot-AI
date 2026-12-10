@@ -83,8 +83,7 @@ import { useI18n } from 'vue-i18n'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { createLogger } from '@/utils/debugUtils'
 import { getWorkflowStepDisplay } from '@/utils/workflowStepProgress'
-import { apiService } from '@/services/api'
-import { getApiBase } from '@/config/ssot-config'
+import apiClient from '@/utils/ApiClient'
 import { usePollingJob } from '@/composables/usePollingJob'
 
 const { t } = useI18n()
@@ -143,12 +142,14 @@ const loadWorkflowData = async () => {
   if (!props.workflowId) return
 
   try {
-    const base = `${getApiBase()}/workflow-automation`
-    const id = encodeURIComponent(props.workflowId)
-    const [detail, progress] = await Promise.all([
-      apiService.get(`${base}/workflow_status/${id}`),
-      apiService.get(`${base}/workflow_progress/${id}`)
-    ])
+    const path = { workflow_id: props.workflowId }
+    // The refs below are untyped, so the detail body is read as an open dictionary.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    type Detail = { workflow: Record<string, any> }
+    const [detail, progress] = (await Promise.all([
+      apiClient.call('get', '/api/workflow-automation/workflow_status/{workflow_id}', { path }),
+      apiClient.call('get', '/api/workflow-automation/workflow_progress/{workflow_id}', { path })
+    ])) as [Detail, Record<string, unknown>]
     // Detail carries the steps and lifecycle stamps; progress carries the
     // bounded 1-based step, the derived status and the current step's info.
     activeWorkflow.value = { ...detail.workflow, ...progress }
@@ -175,9 +176,8 @@ const cancelWorkflow = async () => {
   if (!(await confirm({ title: t('common.confirm'), message: t('workflow.progress.cancelConfirm') }))) return
 
   try {
-    await apiService.post(`${getApiBase()}/workflow-automation/control_workflow`, {
-      workflow_id: props.workflowId,
-      action: 'cancel'
+    await apiClient.call('post', '/api/workflow-automation/control_workflow', {
+      body: { workflow_id: props.workflowId, action: 'cancel' }
     })
     activeWorkflow.value = null
     emit('workflow-cancelled', props.workflowId)
