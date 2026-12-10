@@ -49,7 +49,7 @@ class _Bound(UserService):
 
 
 def _user(**state):
-    return SimpleNamespace(id=uuid.uuid4(), username="alice", is_active=True, deleted_at=None, **state)
+    return SimpleNamespace(id=uuid.uuid4(), username="alice", is_active=True, deleted_at=None, org_id=None, **state)
 
 
 def _service(user):

@@ -361,7 +361,8 @@ async def _apply_active_flag(user: User, active: bool, user_svc: UserService) ->
     if not active:
         # Also for an inactive user: a repeat of a request whose marker write failed must queue it again (#20443).
         await user_svc.deactivate_user(user.id)  # the last-admin guard already ran, see _refuse_before_changes
-    elif active and not user.is_active:
+    else:
+        # Also for an active user: a repeat of a reactivation whose epoch bump failed must queue it again (#20443).
         await user_svc.activate_user(user.id)
 
 
