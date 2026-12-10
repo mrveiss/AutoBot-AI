@@ -620,6 +620,28 @@ slm_manager_node_id: >-
 # must be changed together.
 slm_frontend_release_keep: 3
 
+# #22819: seconds a publish of one frontend root waits for another publish of the same root before it
+# fails with `current` untouched. The shell and Python mirrors of the same publish read the same number
+# as SLM_FRONTEND_PUBLISH_LOCK_WAIT_SECONDS (default 900); like the release bound above, the halves
+# cannot share one source and must be changed together.
+slm_frontend_publish_lock_wait_seconds: 900
+
+# #22819: seconds the npm build of a staged publish may run before it is killed (process group). Plus the 30s
+# kill-after it must stay below slm_frontend_publish_lock_hold_seconds, or a build could outlive the lock that
+# excludes other publishes; build_publish_slm_frontend.yml asserts it before the lock is taken.
+slm_frontend_publish_build_timeout_seconds: 1800
+
+# #20505: seconds the detached lock holder keeps the per-root publish lock before it expires on its own, so a
+# killed play cannot hold it forever. Read with a `default(3600)` equal to this value in
+# roles/_shared/tasks/build_publish_slm_frontend.yml; keep the two together.
+slm_frontend_publish_lock_hold_seconds: 3600
+
+# #15648: where installed systemd units live. The legacy-dist removal in
+# roles/_shared/tasks/build_publish_slm_frontend.yml reads every *.service here, and
+# roles/slm_manager/tasks/service_units.yml installs slm-admin-ui.service into it, so both name the
+# ONE directory. Python and the shell publisher read it as SLM_SYSTEMD_UNIT_DIR (same default).
+slm_systemd_unit_dir: /etc/systemd/system
+
 # #19317/#19366: the node's flat TLS directory (server-cert.pem, server-key.pem,
 # ca-cert.pem). Python's home is DEFAULT_TLS_REMOTE_CERT_DIR in
 # autobot_shared/env_registry_tls.py; this is the ONE Ansible spelling of it.
