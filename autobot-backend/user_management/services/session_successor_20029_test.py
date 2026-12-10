@@ -301,7 +301,6 @@ def _lifecycle(handover):
     svc.get_user = AsyncMock(return_value=user)
     svc._audit_log = AsyncMock()
     svc._queue_membership_epoch_bumps = AsyncMock()
-    svc._queue_team_cache_drop = MagicMock()
     return svc, user
 
 

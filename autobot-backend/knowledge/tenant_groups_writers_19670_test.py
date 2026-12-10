@@ -193,7 +193,7 @@ async def test_a_deactivated_or_soft_deleted_user_loses_the_team_on_every_worker
     workers = [TTLCache(maxsize=16, ttl=3600), TTLCache(maxsize=16, ttl=3600)]
     for worker in workers:
         assert await _read(worker, table) == [str(TEAM_T)]
-    session = _session(table)
+    session = _session(table, team_orgs=(ORG_2,))  # a team in another organisation, as for a hard delete
     service = _user_service(session)
     service.reassign_sessions = AsyncMock(return_value={})  # chat sessions are #20029's subject
     if change == "deactivate":
@@ -204,7 +204,7 @@ async def test_a_deactivated_or_soft_deleted_user_loses_the_team_on_every_worker
     await _run_post_commit_callbacks(session)
     for worker in workers:
         assert await _read(worker, table) == []
-    assert set(redis_db.tokens) == {membership_epoch.membership_epoch_key(ORG_1)}
+    assert set(redis_db.tokens) == {membership_epoch.membership_epoch_key(o) for o in (ORG_1, ORG_2)}
 
 
 @pytest.mark.asyncio
