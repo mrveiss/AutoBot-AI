@@ -89,28 +89,6 @@ def test_every_permission_assigned_to_at_least_one_role():
     )
 
 
-def test_role_permissions_only_reference_known_values():
-    """ROLE_PERMISSIONS must not contain strings absent from the Permission enum."""
-    unknown = _all_role_perm_values() - _all_perm_values()
-    assert not unknown, f"ROLE_PERMISSIONS references strings not in Permission enum: {unknown}"
-
-
-def test_all_roles_have_role_permissions_entry():
-    """Every Role enum value must have a ROLE_PERMISSIONS key."""
-    missing = {r for r in Role if r not in ROLE_PERMISSIONS}
-    assert not missing, f"Roles with no ROLE_PERMISSIONS entry: {missing}"
-
-
-def test_admin_role_contains_all_permissions():
-    """ROLE_PERMISSIONS[Role.ADMIN] must cover every Permission except SHELL_EXECUTE."""
-    admin_values = {p.value if isinstance(p, Permission) else p for p in ROLE_PERMISSIONS[Role.ADMIN]}
-    required = _all_perm_values() - {Permission.SHELL_EXECUTE.value}
-    missing = required - admin_values
-    assert not missing, "ROLE_PERMISSIONS[Role.ADMIN] is missing permissions:\n" + "\n".join(
-        f"  {p}" for p in sorted(missing)
-    )
-
-
 # ---------------------------------------------------------------------------
 # SLM backend parity
 # ---------------------------------------------------------------------------

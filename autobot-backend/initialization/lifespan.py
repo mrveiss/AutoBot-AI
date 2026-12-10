@@ -853,7 +853,7 @@ async def _run_background_doc_indexing():
         )
 
         # Fix HNSW pickle format after indexing (#1390)
-        from autobot_shared.paths import chromadb_data_dir
+        from autobot_shared.runtime_data_paths import chromadb_data_dir
         from utils.chromadb_store_repairs import repair_hnsw_pickles_locked
 
         chroma_path = chromadb_data_dir()

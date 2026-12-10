@@ -16,7 +16,7 @@
 # happened. If the cancel does not take effect, the step fails, so the gate still fails closed.
 #
 # Usage (the job needs `permissions: actions: write` and `checks: read` (job timeout annotations), plus a
-# sparse checkout of .github/actions):
+# sparse checkout of .github/actions and scripts/lib, which holds the shared retry):
 #   - uses: ./.github/actions/cancel-run-on-cancelled-upstream
 #     with:
 #       results: ${{ needs.changes.result }} ${{ needs.verify-types-run.result }}
@@ -48,16 +48,9 @@ runs:
         RUN_ID: ${{ github.run_id }}
       run: |
         set -euo pipefail
-        # #20067: a transient GitHub error must not turn a gate with no verdict into a red check.
-        retry() {
-          local attempt
-          for attempt in 1 2 3 4; do
-            "$@" && return 0
-            echo "::warning::attempt $attempt failed: $1 ${*:2:2}" >&2  # stderr: a caller captures stdout
-            sleep $((attempt * 5))
-          done
-          "$@"
-        }
+        # #20067: a transient GitHub error must not turn a gate with no verdict into a red check. The one shared
+        # retry_gh (#22803, #22828): 5 tries, 5s * attempt apart, only on a server error, rate limit or network failure.
+        source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"
         echo "upstream results: $RESULTS"
         case " $RESULTS " in
           *" cancelled "*) ;;
@@ -66,13 +59,13 @@ runs:
         # A job that exceeded its timeout-minutes is a real defect: fail red, never cancel the run. The jobs
         # API reports such a job as `cancelled` (a `timed_out` conclusion is not what GitHub emits), so the
         # reliable signal is the check-run annotation "exceeded the maximum execution time" (#17764).
-        jobs_json=$(retry gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" --paginate)
+        jobs_json=$(retry_gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" --paginate)
         timed_out=$(jq -r '.jobs[] | select(.conclusion == "timed_out") | .name' <<<"$jobs_json")
         for id in $(jq -r '.jobs[] | select(.conclusion == "cancelled") | .id' <<<"$jobs_json"); do
           # No `|| true`: an annotation read that keeps failing fails the gate red under `set -e`. Reading it as
           # "no timeout note" would turn a timed-out job into an outside cancel and force-cancel the run (#22542).
           # --paginate: the endpoint returns 30 per page, so the timeout note can sit on a later page.
-          note=$(retry gh api "repos/$REPO/check-runs/$id/annotations?per_page=100" --paginate --jq '.[].message')
+          note=$(retry_gh api "repos/$REPO/check-runs/$id/annotations?per_page=100" --paginate --jq '.[].message')
           if grep -qi "exceeded the maximum execution time" <<<"$note"; then
             timed_out="$timed_out $(jq -r --argjson id "$id" '.jobs[] | select(.id == $id) | .name' <<<"$jobs_json")"
           fi
@@ -82,7 +75,7 @@ runs:
           exit 1
         fi
         echo "::notice::An upstream job was cancelled (the run was parked or superseded), so this gate has no verdict. Cancelling the run: the gate ends cancelled, not failed, and still blocks merge until a real run exists (#17764)."
-        retry gh api -X POST "repos/$REPO/actions/runs/$RUN_ID/force-cancel" >/dev/null
+        retry_gh api -X POST "repos/$REPO/actions/runs/$RUN_ID/force-cancel" >/dev/null
         sleep "$WAIT_SECONDS"
         echo "::error::the force-cancel did not stop this job within ${WAIT_SECONDS}s, so the gate fails closed (#17764)"
         exit 1

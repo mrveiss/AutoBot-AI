@@ -64,6 +64,7 @@ COMMANDS = frozenset(
         "lpush",
         "lrange",
         "ltrim",
+        "rpush",
         "sadd",
         "set",
         "setex",
