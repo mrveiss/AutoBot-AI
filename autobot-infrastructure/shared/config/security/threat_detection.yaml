@@ -261,6 +261,7 @@ api_security:
 response_actions:
   # Automated responses
   auto_block_critical: false       # Automatically block critical threats
+  auto_pause_agent: false          # Pause the flooding agent named by an agent_action volume threat (#21853); off = alert only
   auto_quarantine_files: true      # Automatically quarantine suspicious files
   auto_rate_limit_suspicious: true # Apply rate limiting to suspicious users
   auto_disable_accounts: false     # Automatically disable compromised accounts
