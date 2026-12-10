@@ -66,7 +66,7 @@ async def _validate_if_hf_token(key: str, value: str) -> str | None:
     is_valid, warning = await probe_hf_token(value)
     if is_valid is False:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=HF_REJECTED_DETAIL,
         )
     return warning
@@ -256,7 +256,7 @@ async def apply_secret(
     dependent_roles = _SECRET_TO_DEPENDENT_ROLES.get(payload.key)
     if not dependent_roles:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=(
                 f"Secret '{payload.key}' has no lightweight apply mapping — "
                 "use the role's Migrate/Redeploy action instead"
