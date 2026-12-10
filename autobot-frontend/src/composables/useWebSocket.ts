@@ -377,7 +377,7 @@ export function useWebSocket(
         if (current) reconnectAfterClose(event)
       }
     } catch (err) {
-      // #14989: no upstream scheme validation here (unlike TerminalService),
+      // #14989: no upstream scheme validation here (the terminal plugin checks only for an empty URL),
       // so a misconfigured base URL reaches new WebSocket() and throws a
       // SyntaxError whose .message embeds the full attempted URL -- token
       // included -- verbatim, in every major browser.
