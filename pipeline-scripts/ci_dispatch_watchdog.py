@@ -31,8 +31,8 @@ This module handles both:
   workflow runs at all, approves the parked runs belonging to the current
   head commit of each open *same-repository* PR (bounded), and then publishes
   a commit status on every open PR head describing the dispatch state. A PR
-  whose CI never dispatched therefore carries a visible, named, non-green
-  context instead of silently reading as ready.
+  whose CI never dispatched carries a named, non-green context, except a
+  stack-only head with no runs (none is due, #23032), instead of reading ready.
 * ``--check probe`` — prints nothing but the credential verdict. It POSTs
   ``approve`` against a run that already succeeded, which GitHub rejects on
   state grounds, so it changes nothing and is safe to run from an unreviewed
@@ -160,6 +160,7 @@ from ci_run_supersession import (  # noqa: E402
     superseded_stuck_runs,
     workflow_paths_matching,
 )
+from ci_stack_policy import STACK_POLICY_DESCRIPTION, stack_only_policy  # noqa: E402  # #23032
 from github_api import (  # noqa: E402,F401  # #15411: re-exported for the callers still importing from here
     DEFAULT_API_ROOT,
     NO_RESPONSE_STATUS,
@@ -478,14 +479,14 @@ def classify_dispatch(
     self_hosted_paths: Optional[Set[str]] = None,
     queued_jobs: Optional[Dict[Any, List[Dict[str, Any]]]] = None,
     hosted_running: Optional[int] = None,
+    stack_only: bool = False,
 ) -> Tuple[str, str]:
     """
     Decide the commit-status state for one PR head.
 
     Returns ``(state, description)`` where *state* is a GitHub commit-status
-    state. The watchdog never reports ``success`` for a head whose CI has not
-    demonstrably dispatched, so "no failures" can never be mistaken for
-    "verified" (#12823 option 3, #13045 property 1).
+    state. ``success`` only means dispatched, or (``stack_only``) none is due by
+    policy; it is never "verified" (#12823 option 3, #13045, #23032).
 
     A wedged job is reported as a failure for the same reason (#13341). Until
     now an in-progress required check was rendered identically whether it was
@@ -516,6 +517,8 @@ def classify_dispatch(
     if verdict:
         return verdict[0], _truncate(verdict[1])
 
+    if not runs and stack_only:  # #23032: no pull_request trigger exists, so no run is due until the stack runs
+        return ("success", STACK_POLICY_DESCRIPTION)
     if not runs:
         waited = age_minutes(head_pushed_at, now)
         if waited is None or waited >= grace_minutes:
@@ -903,14 +906,10 @@ def publish_dispatch_states(
     """Write the dispatch commit status for each head. Returns the not-dispatched count."""
     now = datetime.now(timezone.utc)
     wedged = overdue_by_head(overdue)
-    # `.get` with the module default, not `config["workflow_dir"]`: this is an
-    # env-var-backed knob like every other entry in `load_config`, and a caller
-    # that has not overridden it must get the real production directory rather
-    # than a KeyError. `load_config` still sets it explicitly, and
-    # `test_load_config_supplies_the_workflow_dir` pins that, so the default
-    # here is a fallback for partial configs — never the only thing wiring it.
+    # `.get` with the default: a partial config must not KeyError (`load_config` still sets it, pinned by a test).
     workflow_dir = config.get("workflow_dir", DEFAULT_WORKFLOW_DIR)
     self_hosted_paths = self_hosted_workflow_paths(workflow_dir)
+    stack_only = bool(stack_only_policy(workflow_dir))
     if self_hosted_paths is None:
         _emit(
             f"::warning::{workflow_dir} unreadable — a starved run cannot be "
@@ -938,6 +937,7 @@ def publish_dispatch_states(
                 self_hosted_paths,
                 reader.read(starved_runs(runs, now, config["stall_minutes"])),
                 hosted_running,
+                stack_only,
             )
         target = _run_url(api.repository, runs[0]) if runs else head.url
         if dry_run:
