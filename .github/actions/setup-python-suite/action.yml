@@ -296,7 +296,7 @@ runs:
         # prints the state apt resolved against. Each probe reports its own failure, so a broken probe cannot replace
         # the apt error the step exits with.
         apt_index_report() {
-          local f
+          local f lists n
           echo "::group::apt index state after '$1' (last exit $2; succeeded:${apt_ok_labels:- none})"
           for f in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
             [ -f "$f" ] || continue
@@ -305,7 +305,13 @@ runs:
           done
           echo "--- apt-cache policy for this step's install packages (ffmpeg tesseract-ocr)"
           apt-cache policy ffmpeg tesseract-ocr || echo "(apt-cache failed: exit $?)"
-          echo "--- index files in /var/lib/apt/lists: $(ls /var/lib/apt/lists 2>/dev/null | wc -l)"
+          # a missing or unreadable directory is "unknown", never a count of 0 (the status is read apart from wc)
+          if lists=$(ls /var/lib/apt/lists 2>/dev/null); then
+            n=$(printf '%s' "$lists" | grep -c . || true)
+          else
+            n=unknown
+          fi
+          echo "--- index files in /var/lib/apt/lists: $n"
           echo "::endgroup::"
         }
 
