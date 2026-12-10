@@ -1057,6 +1057,11 @@ jobs:
         # here runs twice within the PR gate.
         # #21359: `-rs` prints one `SKIPPED [n] file:line: reason` line per distinct skip in the shard's
         # final summary, so a skip's reason is in the log.
+        # #22975: stack run 48444116929 shards 3 and 6 printed `[gw1] node down: Not properly terminated`, then
+        # `replacing crashed worker gw1`, then nothing for 20+ min until the job timeout. No faulthandler dump came
+        # (it is per test, so no test was running past the limit): the loadscope scheduler stalled after the restart.
+        # A crashed worker is already a failure; 0 restarts ends the session at once so the summary names the test
+        # that killed it instead of the job waiting out the timeout.
         python -m pytest \
           autobot-backend autobot_shared autobot-tts-worker repo_tests tools scripts pipeline-scripts autobot-infrastructure/shared/scripts/hooks autobot-infrastructure/shared/scripts/monitoring .claude/skills/claims-audit autobot-infrastructure/shared/tests libs plugins/core-plugins \
           -n auto --dist loadscope \
@@ -1066,6 +1071,7 @@ jobs:
           -m "not integration and not slow and not distributed and not performance" \
           --tb=short \
           -o faulthandler_timeout="$PYTEST_FAULTHANDLER_TIMEOUT_S" \
+          --max-worker-restart=0 \
           --durations=25 \
           --durations-min=10.0 \
           -o junit_family=xunit1 --junitxml="$RUNNER_TEMP/python-suite-evidence/junit.xml" \
