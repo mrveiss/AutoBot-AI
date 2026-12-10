@@ -707,12 +707,12 @@ jobs:
     # repo_tests/ci_faulthandler_timeout_16516_test.py pins the wiring.
     env:
       PYTEST_FAULTHANDLER_TIMEOUT_S: 600
-      # #22975: stack run 48444116929 -- the kernel OOM-killed xdist workers holding 3.2-3.5 GB RSS (3552720 kB peak)
-      # inside a runner service capped at 6 GiB, because `-n auto` started 12 workers on 12 CPUs. The budget is
-      # 6144 MB cap - 1536 MB reserve = 4608 MB; 4608 / 2304 = 2 workers. No value fits two peak workers (2 x 3.5 GB
-      # > 4.6 GB) AND keeps the shard inside its 35 min: raise it only with the memory hog fixed (see the issue linked
-      # on #22975). Hosted runners have no cap this tight and keep `-n auto`.
-      PYTEST_WORKER_MB: 2304
+      # #22975: the kernel memcg-OOM-killed single xdist workers at 3.2-3.5 GB RSS inside the runner service's 6 GiB cap:
+      # stack run 48444116929 with `-n auto` (12 workers, 3552720 kB peak) and run 48464315449 with 2 workers (3060612 kB,
+      # sidepiece-1 04:21:59Z). Budget 6144 MB cap - 1536 MB reserve = 4608 MB; one worker can need 3.5 GB, so the pool runs
+      # 4608 / 3584 = 1 worker (owner 2026-12-10). Lower it to 2304 (2 workers) only once #23021 removes the memory hog.
+      # Hosted runners have no cap this tight and keep `-n auto`.
+      PYTEST_WORKER_MB: 3584
       CI_MEMORY_RESERVE_MB: 1536
 
     strategy:
