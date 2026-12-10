@@ -64,6 +64,8 @@ def _answer(user, org):
             return FakeResult([] if "deleted_at IS NULL" in text and org.deleted_at else [org])
         if text.startswith("SELECT users.username FROM users"):
             return FakeResult(list(MEMBERS))
+        if "teams.org_id FROM teams" in text:
+            return FakeResult([ORG])  # the user holds a team in ORG (the membership-epoch bump's read)
         return FakeResult([] if "deleted_at IS NULL" in text and user.deleted_at else [user])
 
     return answer
