@@ -115,7 +115,7 @@ runs:
       uses: actions/setup-python@v7
       with:
         python-version: ${{ steps.resolve-version.outputs.version }}
-        cache: ${{ inputs.pip-cache == 'true' && 'pip' || '' }}
+        cache: ${{ inputs.pip-cache == 'true' && runner.environment != 'self-hosted' && 'pip' || '' }}
         cache-dependency-path: ${{ inputs.cache-dependency-path }}
 
     # #15313: no download here. If the requested interpreter is not already

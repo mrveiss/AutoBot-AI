@@ -20,6 +20,11 @@ name: Backend Startup Import Smoke (reusable body)
 
 on:
   workflow_call:
+    inputs:
+      runner:
+        description: "JSON runner label(s) ci.yml passes: the self-hosted pool on a trusted run (#22975)"
+        type: string
+        default: '"ubuntu-latest"'
     outputs:
       ok:
         description: "'true' only when every step of the smoke test passed"
@@ -33,7 +38,7 @@ jobs:
     name: Backend Startup Import Smoke
     outputs:
       ok: ${{ steps.done.outputs.ok }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner) }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
