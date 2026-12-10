@@ -16,6 +16,13 @@ def _source(source_id, clone_path):
     return SimpleNamespace(id=source_id, clone_path=str(clone_path) if clone_path else None)
 
 
+@pytest.fixture(autouse=True)
+def _no_redis(monkeypatch):
+    """The shared claim falls back to this process when Redis is unreachable; no test needs a live one."""
+    monkeypatch.setattr("api.codebase_analytics.index_dedup.get_async_redis_client", AsyncMock(return_value=None))
+    monkeypatch.setattr("api.codebase_analytics.index_dedup._running", {})
+
+
 @pytest.fixture
 def registry(tmp_path):
     (tmp_path / "a").mkdir()
@@ -78,3 +85,46 @@ async def test_start_keeps_the_task_on_app_state(registry):
         backfill.start_code_graph_backfill(app)
         await app.state.code_graph_backfill_task
     run.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_source_claimed_by_another_worker_is_skipped(registry):
+    from api.codebase_analytics import index_dedup
+
+    assert await index_dedup.claim_run("source:missing", "other-worker") is None
+    run = AsyncMock(return_value=True)
+    with (
+        patch("api.knowledge_code_indexing.create_index_task", AsyncMock(return_value="t1")),
+        patch("api.knowledge_code_indexing.run_code_index", run),
+    ):
+        assert await backfill.backfill_code_graphs() == 0
+    run.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_stop_cancels_a_running_backfill_and_waits_for_it():
+    import asyncio
+
+    app = SimpleNamespace(state=SimpleNamespace(code_graph_backfill_task=asyncio.ensure_future(asyncio.sleep(60))))
+    await backfill.stop_code_graph_backfill(app)
+    assert app.state.code_graph_backfill_task.cancelled()
+
+
+@pytest.mark.asyncio
+async def test_a_source_whose_last_build_recorded_failures_is_not_complete():
+    from api.codebase_analytics import code_graph_queries as cgq
+
+    collection = AsyncMock()
+    found = {
+        "metadatas": [
+            {"source_id": "ok", "last_run_failures": 0},
+            {"source_id": "empty-ok"},
+            {"source_id": "failed", "last_run_failures": 2},
+        ]
+    }
+    with (
+        patch.object(cgq, "get_existing_code_graph_collection", return_value=collection),
+        patch.object(cgq.asyncio, "to_thread", AsyncMock(side_effect=[collection, found, collection, found])),
+    ):
+        assert await cgq.graphed_source_ids(complete_only=True) == {"ok", "empty-ok"}
+        assert await cgq.graphed_source_ids() == {"ok", "empty-ok", "failed"}

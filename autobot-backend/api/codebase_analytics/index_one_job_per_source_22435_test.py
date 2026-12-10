@@ -340,17 +340,19 @@ def _fake_task():
 
 
 @pytest.mark.asyncio
-async def test_the_keepalive_refreshes_the_claim_ttl_and_stamps_the_state(started, monkeypatch):
-    monkeypatch.setattr(index_dedup, "_KEEPALIVE_INTERVAL_S", 0.01)
+async def test_the_keepalive_refreshes_the_claim_ttl_and_stamps_a_beat_not_the_state(started, monkeypatch):
+    monkeypatch.setattr(index_dedup, "KEEPALIVE_INTERVAL_S", 0.01)
     monkeypatch.setattr(index_dedup, "INDEX_CLAIM_TTL_S", 100)
     claim = f"{index_dedup._RUN_PREFIX}source:atlas"
     await started.redis.set(claim, "t1", nx=True, ex=SHORT_TTL_S)
     started.redis.now = 4.0  # 1s left of the original 5
-    job, touch = _fake_task(), AsyncMock()
-    index_dedup.start_keepalive("source:atlas", "t1", job, touch)
+    job = _fake_task()
+    index_dedup.start_keepalive("source:atlas", "t1", job)
     await asyncio.sleep(0.1)
     assert started.redis.expires[claim] == 104.0
-    assert touch.await_count >= 1
+    assert (
+        f"{index_dedup._BEAT_PREFIX}t1" in started.redis.expires
+    )  # the sign of life; the child's task state is untouched
     job.cancel()
 
 

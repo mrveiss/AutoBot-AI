@@ -13,7 +13,7 @@ These tests assert local-source creation now triggers indexing itself
 whenever the given path actually exists.
 """
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 from api.codebase_analytics.endpoints import sources as sources_ep
 from api.codebase_analytics.source_models import CodeSource, SourceStatus
@@ -113,12 +113,21 @@ class TestCodeGraphIndexAfterSync:
 
     async def test_trigger_indexing_starts_it_even_when_the_scanner_queue_fails(self, tmp_path):
         source = CodeSource(name="p", source_type="local", clone_path=str(tmp_path))
-        broken_lock = MagicMock()
-        broken_lock.__aenter__ = AsyncMock(side_effect=RuntimeError("lock"))
-        broken_lock.__aexit__ = AsyncMock(return_value=False)
+        admit = AsyncMock(side_effect=RuntimeError("lock"))
         with (
-            patch("api.codebase_analytics.scanner._tasks_lock", broken_lock),
+            patch.object(sources_ep, "_start_or_queue_indexing", admit),
             patch.object(sources_ep, "trigger_code_graph_index", AsyncMock()) as graph_mock,
         ):
-            await sources_ep._trigger_indexing(source)
+            resolved = await sources_ep._trigger_indexing(source)
+        admit.assert_awaited_once()
         graph_mock.assert_awaited_once_with(source.id, source.clone_path)
+        assert resolved is False
+
+    async def test_an_unresolved_admission_is_reported_so_the_one_shot_marker_can_clear(self, tmp_path):
+        source = CodeSource(name="p", source_type="local", clone_path=str(tmp_path))
+        for status, expected in (("syncing", False), ("queued", True), ("already_running", True), ("started", True)):
+            with (
+                patch.object(sources_ep, "_start_or_queue_indexing", AsyncMock(return_value={"status": status})),
+                patch.object(sources_ep, "trigger_code_graph_index", AsyncMock()),
+            ):
+                assert await sources_ep._trigger_indexing(source) is expected

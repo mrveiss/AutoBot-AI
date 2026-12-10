@@ -24,15 +24,15 @@ class _SyncNeeded:
 
 async def _resolve_source_path(source_id: str) -> "str | _SyncNeeded":
     """The clone path of a registered source, or a ``_SyncNeeded`` when its checkout is missing (#1133)."""
-    from ..source_storage import get_source
+    from .source_storage import get_source
 
     source = await get_source(source_id)
     if source is None:
         raise HTTPException(status_code=404, detail=f"Source {source_id} not found")
     if not source.clone_path:
-        from ..source_models import SourceStatus
-        from ..source_paths import make_clone_path
-        from ..source_storage import save_source as _save
+        from .source_models import SourceStatus
+        from .source_paths import make_clone_path
+        from .source_storage import save_source as _save
 
         source.clone_path = make_clone_path(source.id)
         source.status = SourceStatus.SYNCING

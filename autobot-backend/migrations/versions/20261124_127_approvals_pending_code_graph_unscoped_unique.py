@@ -8,7 +8,7 @@ The propose route reads for an open proposal and then creates one, so two reques
 partial unique index on the proposal's ``collection`` is the only thing that makes the second insert fail;
 the proposer reads that failure as "already proposed".
 
-Chain: this revision descends from ``20261205_129`` (pending kb-sync removal, main's head). A single head
+Chain: this revision descends from ``20261208_130`` (query-path indexes, main's head). A single head
 is required, so this one is re-parented whenever the revisions before it change.
 
 ``NO DATA REWRITE``: this adds one partial index only. No row or column is touched, and it constrains
@@ -26,7 +26,7 @@ from alembic import op
 from migrations.guards import has_index, has_table
 
 revision: str = "20261124_127"
-down_revision: Union[str, None] = "20261205_129"
+down_revision: Union[str, None] = "20261208_130"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

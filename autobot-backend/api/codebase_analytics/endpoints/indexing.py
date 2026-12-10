@@ -54,9 +54,11 @@ from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_h
 from ..index_dedup import (
     CONTENDED,
     INDEX_CONTENDED_RETRY_S,
+    KEEPALIVE_INTERVAL_S,
     claim_queued,
     claim_run,
     entry_key,
+    find_queued,
     queued_position,
     release_queued,
     release_run,
@@ -65,7 +67,7 @@ from ..index_dedup import (
     start_keepalive,
 )
 from ..index_target import _SyncNeeded, _validate_and_get_path
-from ..progress_tracker import _remove_queue_key_redis, _save_task_to_redis
+from ..progress_tracker import _remove_queue_key_redis
 from ..scanner import (
     _active_tasks,
     _index_queue,
@@ -90,6 +92,8 @@ def current_indexing_task_id() -> str | None:
     """The task id of the job running in this process, or None."""
     return _current_indexing_task_id
 
+
+_DRAIN_RETRY_MAX = 5  # passes, one claim-expiry apart, before the queue waits for the next finished job
 
 _NO_JOB_FOR_SOURCE = "No indexing job is currently running for this source"
 
@@ -174,7 +178,7 @@ async def _launch_job(task_id: str, key: str, root_path: str, source_id: str | N
         task = asyncio.get_running_loop().create_task(_run_indexing_subprocess(task_id, root_path, source_id=source_id))
         _active_tasks[task_id] = task
         task.add_done_callback(_create_cleanup_callback(task_id, key))
-        start_keepalive(key, task_id, task, lambda: _save_task_to_redis(task_id, indexing_tasks))
+        start_keepalive(key, task_id, task)
     except Exception:
         if task is not None:
             task.cancel()
@@ -191,6 +195,10 @@ async def _admit(key: str, source_id: str | None, root_path: str, requested_by: 
         return _already_running_body(holder)
     if _job_is_running():
         return await _enqueue_once(key, source_id, root_path, requested_by)
+    if (position := await find_queued(key, _index_queue)) is not None:
+        # Queued already, possibly by another worker: the queue consumer promotes it and drops the entry as it starts.
+        fire_and_forget(_start_next_queued_job(), name="codebase-index-promote-queued")
+        return _queued_body(position)
     task_id = str(uuid.uuid4())
     if holder := await claim_run(key, task_id):
         return None if holder == CONTENDED else _already_running_body(holder)
@@ -227,41 +235,69 @@ async def _purge_queued_duplicates(key: str) -> None:
     await _remove_queue_key_redis(key)
 
 
+async def _requeue(job: dict) -> None:
+    """Put a dequeued entry back, in this process and in Redis, behind the others."""
+    _index_queue.append(job)
+    await _persist_queue_entry(job)
+
+
 async def _start_queued_entry(job: dict) -> bool:
     """Start one dequeued entry. False = not started: its source already runs, or the launch failed (re-queued)."""
     key = entry_key(job)
     path = job.get("root_path") or str(PATH.PROJECT_ROOT)
     task_id = str(uuid.uuid4())
     if holder := await claim_run(key, task_id):
-        logger.info("Dropped queued job for %s: already running as %s", path, holder)
+        if holder == CONTENDED:  # the winner has not named its task: not a live holder, keep the entry for a retry
+            logger.info("Queued job for %s kept: its claim is contended", path)
+            await _requeue(job)
+        else:
+            logger.info("Dropped queued job for %s: already running as %s", path, holder)
         return False
     await _purge_queued_duplicates(key)
     try:
         await _launch_job(task_id, key, path, job.get("source_id"))
     except Exception as exc:
         logger.warning("Launching the queued index job for %s failed, entry re-queued: %s", key, exc)
-        _index_queue.append(job)
-        await _persist_queue_entry(job)
+        await _requeue(job)
         return False
     logger.info("Auto-started queued job %s for %s", task_id, path)
     return True
 
 
-async def _start_next_queued_job() -> None:
+async def _drain_once() -> bool:
+    """Try the queued entries in order until one starts. True = one started or a job runs."""
+    for _ in range(len(_index_queue)):
+        if not _index_queue or _job_is_running():
+            break
+        job = _index_queue.popleft()
+        await _pop_queue_entry_redis(job)  # #1717: this entry, by value; never another worker's head
+        if await _start_queued_entry(job):
+            return True
+    return _job_is_running()
+
+
+async def _start_next_queued_job(attempt: int = 0) -> None:
     """Dequeue and start the next pending indexing job (#1133, #1717).
 
     An entry whose source already runs is dropped, and so is any later entry of the source
     that starts, so a duplicate never causes a second run (#22435). An entry that fails to
-    launch goes to the back of the queue and the next one is tried.
+    launch or whose claim is contended goes to the back of the queue and the next one is
+    tried; a pass that leaves entries queued with nothing running is retried after a delay,
+    a bounded number of times, so an accepted job is not left waiting for a finish that
+    never comes.
     """
     async with _tasks_lock:
-        for _ in range(len(_index_queue)):
-            if not _index_queue or _job_is_running():
-                break
-            job = _index_queue.popleft()
-            await _pop_queue_entry_redis(job)  # #1717: this entry, by value; never another worker's head
-            if await _start_queued_entry(job):
-                break
+        running = await _drain_once()
+        stalled = bool(_index_queue) and not running
+    if stalled and attempt < _DRAIN_RETRY_MAX:
+        fire_and_forget(_retry_drain(attempt + 1), name="codebase-index-drain-retry")
+    elif stalled:
+        logger.warning("Queued index jobs still waiting after %d retries; the next finished job starts them", attempt)
+
+
+async def _retry_drain(attempt: int) -> None:
+    await asyncio.sleep(KEEPALIVE_INTERVAL_S)
+    await _start_next_queued_job(attempt)
 
 
 async def _finish_job(task_id: str, key: str) -> None:

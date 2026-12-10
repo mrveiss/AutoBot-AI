@@ -89,9 +89,12 @@ async def scan_unscoped_records() -> UnscopedReport:
         return UnscopedReport(available=False)
 
 
-def _delete_sync(collection: Any, ids: list[str]) -> None:
+def _delete_sync(collection: Any, ids: list[str], completed: list[int]) -> None:
+    """Delete in pages; ``completed[0]`` counts the rows of the pages already deleted, even if a later page raises."""
     for start in range(0, len(ids), PAGE_SIZE):
-        collection.delete(ids=ids[start : start + PAGE_SIZE])
+        page = ids[start : start + PAGE_SIZE]
+        collection.delete(ids=page)
+        completed[0] += len(page)
 
 
 async def delete_unscoped_records() -> tuple[int, str | None]:
@@ -102,11 +105,15 @@ async def delete_unscoped_records() -> tuple[int, str | None]:
     if not report.ids:
         return 0, "no unscoped rows remain"
     collection = await asyncio.to_thread(_open_collection)
+    completed = [0]
     try:
-        await asyncio.to_thread(_delete_sync, collection, report.ids)
+        await asyncio.to_thread(_delete_sync, collection, report.ids, completed)
     except Exception as exc:
         logger.warning("Unscoped code-graph delete did not complete: %s", exc)
-        return 0, f"the delete did not complete ({type(exc).__name__}); some rows may remain"
+        return completed[0], (
+            f"the delete did not complete ({type(exc).__name__}) after {completed[0]} of {len(report.ids)} "
+            "row(s); the rest remain"
+        )
     return len(report.ids), None
 
 
@@ -114,7 +121,7 @@ async def execute_unscoped_delete(approval: "Approval", session: "AsyncSession")
     """Delete the legacy rows an approved gate named, and record what happened."""
     (name,) = require_context(approval, "collection")
     deleted, reason = await delete_unscoped_records() if name == collection_name() else (0, "wrong collection")
-    done = deleted > 0
+    done = deleted > 0 and reason is None
     await record_cleanup_outcome(
         approval,
         session,
@@ -123,6 +130,7 @@ async def execute_unscoped_delete(approval: "Approval", session: "AsyncSession")
         resource=f"chroma:{name}",
         summary=f"Unscoped code-graph cleanup ({deleted} row(s))",
         reason=reason,
+        partial=deleted > 0 and reason is not None,
     )
 
 

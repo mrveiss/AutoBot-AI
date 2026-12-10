@@ -25,6 +25,7 @@ from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_h
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import scrubbed_git_env
 from autobot_shared.security.safe_response import safe_error_reason
+from autobot_shared.subprocess_reap import kill_and_reap
 from security.secrets_store_errors import SecretsStoreUnavailable
 
 from .. import source_service
@@ -97,8 +98,7 @@ async def _run_git_clone(url: str, dest: str, branch: str) -> str:
     try:
         _, stderr = await asyncio.wait_for(proc.communicate(), timeout=_GIT_TIMEOUT_SECONDS)
     except asyncio.TimeoutError:
-        proc.kill()
-        await proc.wait()
+        await kill_and_reap(proc, bounded=True)
         return f"git clone timed out after {_GIT_TIMEOUT_SECONDS}s"
     if proc.returncode != 0:
         return stderr.decode("utf-8", errors="replace")
@@ -113,8 +113,7 @@ async def _run_git_pull(clone_path: str) -> str:
     try:
         _, stderr = await asyncio.wait_for(proc.communicate(), timeout=_GIT_TIMEOUT_SECONDS)
     except asyncio.TimeoutError:
-        proc.kill()
-        await proc.wait()
+        await kill_and_reap(proc, bounded=True)
         return f"git pull timed out after {_GIT_TIMEOUT_SECONDS}s"
     if proc.returncode != 0:
         return stderr.decode("utf-8", errors="replace")
@@ -185,7 +184,7 @@ def _create_sync_cleanup(task_id: str):
     return _cleanup
 
 
-async def _start_or_queue_indexing(source: CodeSource) -> None:
+async def _start_or_queue_indexing(source: CodeSource) -> dict:
     """Start the indexing subprocess now, or queue it behind the running job (#1133).
 
     Goes through the one admission check, so a source already running or queued is
@@ -193,19 +192,23 @@ async def _start_or_queue_indexing(source: CodeSource) -> None:
     """
     from .indexing import start_or_queue_index
 
-    await start_or_queue_index(source.id, source.clone_path, requested_by="sync")
+    return await start_or_queue_index(source.id, source.clone_path, requested_by="sync")
 
 
-async def _trigger_indexing(source: CodeSource) -> None:
+async def _trigger_indexing(source: CodeSource) -> bool:
     """Queue an indexing job for the source's clone path (#1133).
 
     Runs _run_indexing_subprocess (#1180; avoids ChromaDB SIGSEGV), sets _current_indexing_task_id for /index/current.
+    Returns False when admission did not resolve (it raised, or answered "syncing": nothing started or
+    queued), so a caller with a one-shot marker can clear it; ``already_running`` and ``queued`` are successes.
     """
+    resolved = False
     try:
-        await _start_or_queue_indexing(source)
+        resolved = (await _start_or_queue_indexing(source)).get("status") != "syncing"
     except Exception as exc:
         logger.warning("Could not trigger indexing for %s: %s", source.id, exc)
     await trigger_code_graph_index(source.id, source.clone_path)
+    return resolved
 
 
 # ---------------------------------------------------------------------------

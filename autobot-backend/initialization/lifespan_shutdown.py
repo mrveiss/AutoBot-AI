@@ -353,6 +353,14 @@ async def stop_background_loops(app: FastAPI, report: "_ShutdownReport") -> None
     except Exception as _mt_err:
         report.failed("Metrics task cancel", _mt_err)
 
+    # #21010: the startup code-graph backfill runs on its own task: stop it before the executor and pools go.
+    try:
+        from initialization.code_graph_backfill import stop_code_graph_backfill
+
+        await stop_code_graph_backfill(app)
+    except Exception as _bf_err:
+        report.failed("Code-graph backfill stop", _bf_err)
+
     # #16965: cancel the presence-registry sync loop.
     try:
         presence_task = getattr(app.state, "agent_presence_sync_task", None)

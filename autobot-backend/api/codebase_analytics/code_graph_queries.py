@@ -70,10 +70,12 @@ async def load_provenance(collection: Any, source_id: str) -> "GraphProvenance |
     return await load_graph_provenance(collection, source_id)
 
 
-async def graphed_source_ids() -> set[str]:
+async def graphed_source_ids(*, complete_only: bool = False) -> set[str]:
     """The registry ids of the sources that have a build record in the code graph (#21010, #20945).
 
     Empty means no graph, or only legacy unscoped rows (which carry no source and are not returned).
+    ``complete_only`` leaves out a source whose last build recorded failures (a file it could not read):
+    its record exists, but the graph is missing nodes a re-run would add. A successful empty build stays in.
     """
     collection = await asyncio.to_thread(get_existing_code_graph_collection)
     if collection is None:
@@ -81,7 +83,11 @@ async def graphed_source_ids() -> set[str]:
     found = await asyncio.to_thread(
         collection.get, where={"record_type": {"$eq": "graph_provenance"}}, include=["metadatas"]
     )
-    return {m[SOURCE_KEY] for m in found.get("metadatas") or [] if m and m.get(SOURCE_KEY)}
+    return {
+        m[SOURCE_KEY]
+        for m in found.get("metadatas") or []
+        if m and m.get(SOURCE_KEY) and not (complete_only and (m.get("last_run_failures") or 0) > 0)
+    }
 
 
 async def open_graph(extra: dict[str, Any], source_id: str) -> tuple[Any, dict[str, Any] | None]:

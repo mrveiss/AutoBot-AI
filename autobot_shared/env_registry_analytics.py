@@ -266,7 +266,7 @@ register_env_var(
         type=int,
         default=INDEX_CLAIM_TTL_DEFAULT_S,
         description=(
-            "Seconds a per-source claim (running or queued) on a codebase index job lives in "
+            "Seconds a per-source run claim on a codebase index job lives in "
             "Redis, and how recent a job's last sign of life must be to count as running. The "
             "running job refreshes the claim every third of this; a claim left by a crashed "
             "worker expires within it. Read by api/codebase_analytics/index_dedup.py (#23018)."

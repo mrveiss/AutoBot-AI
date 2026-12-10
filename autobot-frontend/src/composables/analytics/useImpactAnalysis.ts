@@ -52,6 +52,15 @@ export interface UseImpactAnalysisOptions {
   withSourceId: (url: string) => string
 }
 
+/**
+ * Node ids are stored namespaced by their source (`<source_id>:<module path>.<name>`, #21010), so a module
+ * path typed by the user is qualified with the selected source; an id that already carries it is left alone.
+ */
+export function qualifyNodeId(sourceId: string, nodeId: string): string {
+  const prefix = `${sourceId}:`
+  return nodeId.startsWith(prefix) ? nodeId : `${prefix}${nodeId}`
+}
+
 export function useImpactAnalysis({ withSourceId }: UseImpactAnalysisOptions) {
   const loading = ref(false)
   const error = ref<string | null>(null)
@@ -97,7 +106,7 @@ export function useImpactAnalysis({ withSourceId }: UseImpactAnalysisOptions) {
     try {
       const depth = maxDepth !== undefined ? { max_depth: maxDepth } : {}
       result.value = (await apiClient.call('get', '/api/analytics/codebase/impact', {
-        query: { source_id: sourceId, node_id: id, ...depth },
+        query: { source_id: sourceId, node_id: qualifyNodeId(sourceId, id), ...depth },
       })) as ImpactResponse
       logger.info(
         'Impact walk for %s: %d reached%s',

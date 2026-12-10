@@ -286,10 +286,10 @@ async def recover_index_queue_into(tasks_lock: asyncio.Lock, index_queue) -> int
                 continue
             kept.append(entry)
             index_queue.append(entry)
-    if len(kept) != len(raw):
-        kept_keys = {entry_key(e) for e in kept}
-        for key in {entry_key(e) for e in raw}:
-            await _remove_queue_key_redis(key, keep_first=key in kept_keys)
+    kept_ids = {id(e) for e in kept}
+    for entry in raw:  # only what recovery dropped, by value: an entry queued since the snapshot stays
+        if id(entry) not in kept_ids:
+            await _pop_queue_entry_redis(entry)
     logger.info("Recovered %d queued indexing jobs from Redis (%d dropped, #1717)", len(kept), len(raw) - len(kept))
     return len(kept)
 

@@ -292,7 +292,7 @@ async def test_index_code_refuses_a_missing_or_malformed_source(body) -> None:
 
     with patch("auth_middleware.get_current_user", AsyncMock(return_value={"username": "admin"})):
         with pytest.raises(HTTPException) as exc_info:
-            await index_code(MagicMock(), body)
+            await index_code(body, {"username": "admin"})
     assert exc_info.value.status_code == 422
 
 
@@ -311,7 +311,7 @@ async def test_index_code_refuses_a_source_the_caller_may_not_use() -> None:
         patch("api.codebase_analytics.endpoints.shared.authorize_source_access", AsyncMock(side_effect=denied)),
     ):
         with pytest.raises(HTTPException) as exc_info:
-            await index_code(MagicMock(), {"source_id": "src-private"})
+            await index_code({"source_id": "src-private"}, {"username": "admin"})
     assert exc_info.value.status_code == 404
 
 
@@ -332,7 +332,7 @@ async def test_index_code_indexes_the_sources_own_checkout_stamped_with_its_id(t
         patch("services.knowledge.task_status_manager.TaskStatusManager.create_task", AsyncMock()),
         patch("api.knowledge_code_indexing.start_code_indexing", started),
     ):
-        response = await index_code(MagicMock(), {"source_id": "src-a", "force": True})
+        response = await index_code({"source_id": "src-a", "force": True}, {"username": "admin"})
 
     assert response["status"] == "queued" and response["task_id"]
     started.assert_called_once_with(response["task_id"], "src-a", str(checkout), True)

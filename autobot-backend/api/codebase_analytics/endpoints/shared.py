@@ -209,8 +209,10 @@ async def trigger_auto_index_if_unindexed(source_id: "str | None") -> None:
 
         from .sources import _trigger_indexing  # noqa: PLC0415
 
-        await _trigger_indexing(source)
+        if not await _trigger_indexing(source):
+            _auto_index_inflight.discard(source_id)  # nothing started or queued: the next request retries
     except Exception as exc:
+        _auto_index_inflight.discard(source_id)
         logger.debug("Auto-index trigger failed for %s: %s", source_id, exc)
 
 

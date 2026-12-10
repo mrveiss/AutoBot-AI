@@ -49,7 +49,8 @@ def graph_where(source_id: str, *clauses: dict[str, Any]) -> dict[str, Any]:
     ``source_id`` and therefore never match.
     """
     scope = {SOURCE_KEY: {"$eq": require_source_id(source_id, "code-graph read")}}
-    return {"$and": [scope, *clauses]}
+    # ChromaDB rejects an ``$and`` of fewer than two operands, so a bare scope is returned as it is.
+    return {"$and": [scope, *clauses]} if clauses else scope
 
 
 def is_scoped_record(meta: dict[str, Any] | None) -> bool:

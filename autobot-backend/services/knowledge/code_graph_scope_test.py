@@ -30,6 +30,11 @@ def test_every_read_filter_carries_the_source_first():
     assert where == {"$and": [{"source_id": {"$eq": "src-a"}}, {"record_type": {"$eq": "node"}}]}
 
 
+def test_a_bare_scope_is_not_wrapped_in_a_one_operand_and():
+    """ChromaDB rejects an ``$and`` of fewer than two operands, so no extra clause means the scope itself."""
+    assert graph_where("src-a") == {"source_id": {"$eq": "src-a"}}
+
+
 def test_legacy_rows_are_not_scoped_and_scoped_rows_are():
     assert not is_scoped_record({"record_type": "node", "node_kind": "function"})
     assert not is_scoped_record({"record_type": "graph_provenance"})

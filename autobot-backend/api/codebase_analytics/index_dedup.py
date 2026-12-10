@@ -17,9 +17,10 @@ refreshes (``start_keepalive``), and a holder counts only while its task is live
 """
 
 import asyncio
+import math
 import uuid
 from datetime import datetime, timezone
-from typing import Awaitable, Callable, Iterable
+from typing import Iterable
 
 from api.codebase_analytics.run_status import TERMINAL_STATUSES
 from autobot_shared.env_registry_analytics import (
@@ -27,21 +28,36 @@ from autobot_shared.env_registry_analytics import (
     INDEX_CONTENDED_RETRY_DEFAULT_S,
     INDEX_ENQUEUE_MARK_TTL_DEFAULT_S,
 )
-from autobot_shared.env_utils import env_float, env_int
+from autobot_shared.env_utils import env_float_clamped, env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 
 logger = get_logger(__name__)
 
-INDEX_CLAIM_TTL_S = env_int("AUTOBOT_CODEBASE_INDEX_CLAIM_TTL_S", INDEX_CLAIM_TTL_DEFAULT_S)
-INDEX_ENQUEUE_MARK_TTL_S = env_int("AUTOBOT_CODEBASE_INDEX_ENQUEUE_MARK_TTL_S", INDEX_ENQUEUE_MARK_TTL_DEFAULT_S)
-INDEX_CONTENDED_RETRY_S = env_float("AUTOBOT_CODEBASE_INDEX_CONTENDED_RETRY_S", INDEX_CONTENDED_RETRY_DEFAULT_S)
+_CONTENDED_RETRY_MAX_S = 5.0  # a re-read delay, not a wait: the POST has a 60 s deadline
+
+
+def _contended_retry_s() -> float:
+    """The delay before re-reading a contended claim: finite, 0 (re-read at once) to the cap; else the default."""
+    value = env_float_clamped(
+        "AUTOBOT_CODEBASE_INDEX_CONTENDED_RETRY_S", INDEX_CONTENDED_RETRY_DEFAULT_S, 0.0, _CONTENDED_RETRY_MAX_S
+    )
+    return value if math.isfinite(value) else INDEX_CONTENDED_RETRY_DEFAULT_S
+
+
+# A TTL below 1 s is refused by Redis (SET ... EX), which the handlers would read as an outage (#22435).
+INDEX_CLAIM_TTL_S = env_int_clamped("AUTOBOT_CODEBASE_INDEX_CLAIM_TTL_S", INDEX_CLAIM_TTL_DEFAULT_S, 1)
+INDEX_ENQUEUE_MARK_TTL_S = env_int_clamped(
+    "AUTOBOT_CODEBASE_INDEX_ENQUEUE_MARK_TTL_S", INDEX_ENQUEUE_MARK_TTL_DEFAULT_S, 1
+)
+INDEX_CONTENDED_RETRY_S = _contended_retry_s()
 # Answer for a claim that lost a contended SET with no holder to name (the winner is mid-start).
 CONTENDED = "contended"
-_KEEPALIVE_INTERVAL_S = max(1, INDEX_CLAIM_TTL_S // 3)
+KEEPALIVE_INTERVAL_S = max(1, INDEX_CLAIM_TTL_S // 3)
 
 _RUN_PREFIX = "codebase:index_run:"
 _QUEUED_PREFIX = "codebase:index_queued:"
+_BEAT_PREFIX = "codebase:index_beat:"  # a job's sign of life; its task state is the child's, never the supervisor's
 
 _running: dict[str, str] = {}  # source key -> task_id
 _local_tasks: dict[str, asyncio.Task] = {}  # task_id -> its task, this process only
@@ -113,7 +129,21 @@ async def _is_live(task_id: str) -> bool:
     state = await _load_task_from_redis(task_id)
     if state is None:
         return True
-    return state.get("status") not in TERMINAL_STATUSES and _recent(state.get("updated_at"))
+    if state.get("status") in TERMINAL_STATUSES:
+        return False
+    return _recent(state.get("updated_at")) or await _beat_is_fresh(task_id)
+
+
+async def _beat_is_fresh(task_id: str) -> bool:
+    """Whether the job's supervisor has refreshed its sign of life within the claim TTL."""
+    redis = await _redis(task_id)
+    if redis is None:
+        return False
+    try:
+        return bool(await redis.get(f"{_BEAT_PREFIX}{task_id}"))
+    except Exception as exc:
+        _warn_per_process(task_id, exc)
+        return False
 
 
 async def _redis_holder(key: str) -> str | None:
@@ -170,34 +200,48 @@ async def claim_run(key: str, task_id: str) -> str | None:
     return await _redis_holder(key) or CONTENDED
 
 
-async def refresh_run(key: str, task_id: str) -> None:
-    """Extend this job's claim; if it expired meanwhile, take it again, or name who holds it now."""
+async def _stamp_beat(redis, task_id: str) -> None:
+    await redis.set(f"{_BEAT_PREFIX}{task_id}", "1", ex=INDEX_CLAIM_TTL_S)
+
+
+async def refresh_run(key: str, task_id: str) -> bool:
+    """Extend this job's claim and stamp its sign of life. False = another task holds the source now.
+
+    If the claim expired meanwhile it is taken again. The task state in Redis is never
+    written here: it belongs to the indexing worker, which reports its own progress.
+    """
     redis = await _redis(key)
     if redis is None:
-        return
+        return True
     try:
+        await _stamp_beat(redis, task_id)
         if await redis.eval(_REFRESH_IF_OWNER, 1, f"{_RUN_PREFIX}{key}", task_id, INDEX_CLAIM_TTL_S):
-            return
+            return True
         if await redis.set(f"{_RUN_PREFIX}{key}", task_id, nx=True, ex=INDEX_CLAIM_TTL_S):
             logger.warning("Index claim on %s had expired: re-claimed by task %s", key, task_id)
-            return
+            return True
         logger.warning(
-            "Index claim on %s lost: task %s runs on, but %s holds it", key, task_id, await _redis_holder(key)
+            "Index claim on %s lost: task %s is stopped, %s holds it", key, task_id, await _redis_holder(key)
         )
+        return False
     except Exception as exc:
         _warn_per_process(key, exc)
+        return True
 
 
-def start_keepalive(key: str, task_id: str, task: asyncio.Task, touch: Callable[[], Awaitable[None]]) -> None:
-    """While ``task`` runs, refresh its claim and stamp its task state, every third of the TTL."""
+def start_keepalive(key: str, task_id: str, task: asyncio.Task) -> None:
+    """While ``task`` runs, refresh its claim every third of the TTL; a job that lost its claim is cancelled.
+
+    Cancelling the task kills and reaps its worker subprocess, so two workers never index one source at once.
+    """
     _local_tasks[task_id] = task
 
     async def _beat() -> None:
         while not task.done():
-            await asyncio.sleep(_KEEPALIVE_INTERVAL_S)
-            if not task.done():
-                await refresh_run(key, task_id)
-                await touch()
+            await asyncio.sleep(KEEPALIVE_INTERVAL_S)
+            if not task.done() and not await refresh_run(key, task_id):
+                task.cancel()
+                return
 
     _keepalives[task_id] = asyncio.get_running_loop().create_task(_beat())
 
@@ -251,7 +295,13 @@ async def claim_queued(key: str, queue: Iterable[dict]) -> str | None:
     except Exception as exc:
         _warn_per_process(key, exc)
         return token
-    return token if won else None
+    if not won:
+        return None
+    # Another worker may have queued and released between the check above and this SET: look again under the mark.
+    if local_position(key, queue) is not None or await _shared_position(key) is not None:
+        await release_queued(key, token)
+        return None
+    return token
 
 
 async def release_queued(key: str, token: str) -> None:
@@ -263,6 +313,12 @@ async def release_queued(key: str, token: str) -> None:
         await redis.eval(_RELEASE_IF_OWNER, 1, f"{_QUEUED_PREFIX}{key}", token)
     except Exception as exc:
         logger.warning("Index queue mark release failed for %s (TTL expires it): %s", key, exc)
+
+
+async def find_queued(key: str, queue: Iterable[dict]) -> int | None:
+    """The position of this source in this process's queue, else in the shared one, else None."""
+    local = local_position(key, queue)
+    return local if local is not None else await _shared_position(key)
 
 
 async def queued_position(key: str, queue: Iterable[dict]) -> int:

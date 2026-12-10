@@ -51,9 +51,9 @@ class CreateTokenRequest(BaseModel):
         description=(
             "List of scopes: kb, memory, agents, code. The code scope is per "
             "source: source_id is required, and only sources readable without "
-            "an owner identity (unowned, public and shared) are served, until "
-            "the token records its minting principal (#22437); another "
-            "owner's private source is refused."
+            "an owner identity (unowned and public) are served, until "
+            "the token records its minting principal (#22437); an owned "
+            "private or shared source is refused."
         ),
     )
     label: str = Field(default="", description="Human-readable label for this token")
@@ -137,8 +137,9 @@ async def create_mcp_token(
 
     Valid scopes: ``kb``, ``memory``, ``agents``, ``code``.  The ``code``
     scope is per source: ``source_id`` is required, and only sources
-    readable without an owner identity (unowned, public and shared) are
-    served, until the token records its minting principal (#22437).
+    readable without an owner identity (unowned and public) are
+    served, until the token records its minting principal (#22437); an
+    owned private or shared source is refused.
     """
     invalid = set(body.scopes) - _VALID_SCOPES
     if invalid:
