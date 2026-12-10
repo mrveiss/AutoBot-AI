@@ -189,3 +189,20 @@ class TestFactTypes:
         )
         triple = fact.as_triple()
         assert triple == ("Entity A", "relates_to", "Entity B")
+
+
+class TestErrorResponseIsTransient:
+    """#21917: an admission-timeout error response is a transient failure, not a parse error."""
+
+    @pytest.mark.asyncio
+    async def test_error_response_returns_empty_and_logs(self, pipeline_context, sample_chunks):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, MagicMock, patch
+
+        extractor = FactExtractor(mode="llm")
+        extractor.llm = MagicMock()
+        extractor.llm.chat = AsyncMock(return_value=SimpleNamespace(content="", error="admission timeout: x"))
+        with patch("knowledge.pipeline.cognifiers.llm_utils.logger") as log:
+            result = await extractor._extract_from_chunk(sample_chunks[0], pipeline_context)
+        assert result == []
+        log.warning.assert_called_once()
