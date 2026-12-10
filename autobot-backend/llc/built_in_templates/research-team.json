@@ -65,7 +65,7 @@
       "title": "Establish Research Methodology",
       "description": "Define research processes, quality standards, and documentation templates",
       "priority": "high",
-      "status": "todo"
+      "status": "ready"
     },
     {
       "title": "Build Knowledge Base",
@@ -86,21 +86,21 @@
       "description": "Document the end-to-end research process from question to published report",
       "assignee_role": "research_lead",
       "priority": "high",
-      "status": "todo"
+      "status": "ready"
     },
     {
       "title": "Create research templates",
       "description": "Develop templates for research briefs, findings, and final reports",
       "assignee_role": "writer",
       "priority": "high",
-      "status": "todo"
+      "status": "ready"
     },
     {
       "title": "Setup source verification process",
       "description": "Establish fact-checking and source validation procedures",
       "assignee_role": "researcher",
       "priority": "medium",
-      "status": "todo"
+      "status": "ready"
     }
   ],
   "kb_collections": [
