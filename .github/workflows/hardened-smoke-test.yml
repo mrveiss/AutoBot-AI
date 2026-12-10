@@ -70,6 +70,10 @@ jobs:
     # Held (dependabot / release promotion), draft and un-admitted pull requests never reach this job: ci.yml's `fan-out` dispatches only what its `changes` job marked ready (#20825).
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      # #23036: the smoke override goes LAST so it layers over the hardened overlay; the frontend publishes no
+      # host port and the probes run inside its container. The `up` step takes this instead of `-f` flags.
+      COMPOSE_FILE: docker-compose.yml:docker-compose.hardened.yml:.github/smoke/compose.smoke.yml
 
     steps:
       - name: Checkout code
@@ -122,16 +126,12 @@ jobs:
           compose-args: -f docker-compose.yml -f docker-compose.hardened.yml --env-file docker/.env.docker
 
       - name: Start services with hardened overlay
-        run: |
-          docker compose \
-            -f docker-compose.yml \
-            -f docker-compose.hardened.yml \
-            --env-file docker/.env.docker \
-            up -d
+        run: docker compose --env-file docker/.env.docker up -d
 
       - name: Wait for services to be healthy
         run: |
           echo "Waiting for hardened services to become healthy..."
+          . .github/smoke/lib.sh  # #23036
           max_attempts=90
           attempt=0
 
@@ -143,9 +143,9 @@ jobs:
             backend_ok=false
             slm_ok=false
 
-            curl -s -f http://localhost > /dev/null 2>&1            && frontend_ok=true
-            curl -s -f http://localhost/api/system/health > /dev/null 2>&1 && backend_ok=true
-            curl -s -f http://localhost/slm/api/health > /dev/null 2>&1    && slm_ok=true
+            fe_ok http://localhost && frontend_ok=true
+            fe_ok http://localhost/api/system/health && backend_ok=true
+            fe_ok http://localhost/slm/api/health && slm_ok=true
 
             if $frontend_ok && $backend_ok && $slm_ok; then
               echo "OK Frontend responding on port 80"
@@ -204,11 +204,12 @@ jobs:
 
           echo ""
           echo "=== Health endpoint checks ==="
-          curl -v http://localhost 2>&1 | head -20 || true
+          . .github/smoke/lib.sh  # #23036: probes run inside the frontend container
+          fe wget -S -O /dev/null http://localhost 2>&1 | head -20 || true
           echo ""
-          curl -v http://localhost/api/system/health 2>&1 | head -20 || true
+          fe wget -S -O /dev/null http://localhost/api/system/health 2>&1 | head -20 || true
           echo ""
-          curl -v http://localhost/slm/api/health 2>&1 | head -20 || true
+          fe wget -S -O /dev/null http://localhost/slm/api/health 2>&1 | head -20 || true
 
       - name: SLM web GUI comes up alone (#18585)
         # The documented SLM-GUI-first path: the full stack is stopped, then only
