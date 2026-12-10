@@ -27,6 +27,7 @@ reclassification (``knowledge.ingestion_visibility``).
 
 from __future__ import annotations
 
+import logging
 import sys
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -34,8 +35,8 @@ from dataclasses import dataclass
 from typing import Any, Dict, Iterator, Optional
 
 from autobot_shared.auth.permissions import is_admin_role
-from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.logging_once import log_once
 from autobot_shared.principal import resolve_principal_id
 from knowledge.ownership_index import OWNERSHIP_KEYS, drop_ownership_unless_admin
 from llm_shared.run_credentials import get_llm_principal
@@ -80,8 +81,6 @@ def internal_write_scope() -> Iterator[None]:
         _INTERNAL_WRITE.reset(token)
 
 
-#: Most distinct unscoped call sites remembered for the once-per-site log; past it new sites go unlogged.
-_UNSCOPED_SITES_MAX = env_int_clamped("AUTOBOT_KB_UNSCOPED_SITES_MAX", 256, min_v=1, max_v=100000)
 #: The KB layer's own modules: the write site is the first frame outside them.
 _KB_LAYER_MODULES = frozenset(
     {
@@ -92,7 +91,6 @@ _KB_LAYER_MODULES = frozenset(
         "knowledge.kb_ingest_result",
     }
 )
-_SEEN_UNSCOPED_SITES: set = set()
 
 
 def _write_site() -> tuple:
@@ -111,10 +109,10 @@ def _note_unscoped_ownership(metadata: Optional[Dict[str, Any]]) -> None:
     if not named or _INTERNAL_WRITE.get():
         return
     site = _write_site()
-    if site in _SEEN_UNSCOPED_SITES or len(_SEEN_UNSCOPED_SITES) >= _UNSCOPED_SITES_MAX:
-        return
-    _SEEN_UNSCOPED_SITES.add(site)
-    logger.info(
+    log_once(
+        logger,
+        logging.INFO,
+        "unscoped-write:%s.%s" % site,
         "Unscoped KB write at %s.%s names ownership %s: enter internal_write_scope or caller_write_scope",
         site[0],
         site[1],
