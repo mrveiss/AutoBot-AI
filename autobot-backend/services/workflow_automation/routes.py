@@ -36,9 +36,9 @@ from .models import (
     WorkflowStep,
 )
 from .persistence import load_notification_config, save_notification_config
+from .read_routes import router as read_router
 from .version_routes import router as version_router
 from .versioning import record_version
-from .read_routes import router as read_router
 from .workflow_ownership import caller_id, find_workflow
 from .ws_endpoint import serve_workflow_socket
 
