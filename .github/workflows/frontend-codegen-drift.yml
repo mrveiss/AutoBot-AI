@@ -115,7 +115,7 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version-file: '.python-version'
-          cache: 'pip'
+          cache: ${{ runner.environment != 'self-hosted' && 'pip' || '' }}
           cache-dependency-path: |
             requirements*.txt
             autobot-backend/requirements*.txt

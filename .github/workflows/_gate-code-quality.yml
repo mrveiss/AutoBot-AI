@@ -88,6 +88,7 @@ jobs:
 
     - name: Restore the lint tool virtualenv
       id: tools
+      if: runner.environment != 'self-hosted'
       uses: actions/cache@v6
       with:
         path: ${{ runner.temp }}/quality-venv
@@ -194,6 +195,7 @@ jobs:
 
     - name: Restore the mypy tool virtualenv
       id: tools
+      if: runner.environment != 'self-hosted'
       uses: actions/cache@v6
       with:
         path: ${{ runner.temp }}/quality-venv
@@ -249,6 +251,7 @@ jobs:
     # restore-keys give a warm partial cache when only some of them changed -- safe, mypy re-checks any file whose
     # own hash changed.
     - name: Restore the mypy incremental cache
+      if: runner.environment != 'self-hosted'
       uses: actions/cache@v6
       with:
         path: .mypy_cache
@@ -313,6 +316,7 @@ jobs:
 
     - name: Restore the lint tool virtualenv
       id: tools
+      if: runner.environment != 'self-hosted'
       uses: actions/cache@v6
       with:
         path: ${{ runner.temp }}/quality-venv

@@ -56,7 +56,7 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
-          cache: 'npm'
+          cache: ${{ runner.environment != 'self-hosted' && 'npm' || '' }}
           cache-dependency-path: autobot-frontend/package-lock.json
 
       - name: Install dependencies
@@ -220,7 +220,7 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
-          cache: 'npm'
+          cache: ${{ runner.environment != 'self-hosted' && 'npm' || '' }}
           cache-dependency-path: autobot-frontend/package-lock.json
 
       # #20903: the npm audit gate is a repo script; run it on the .python-version
@@ -316,7 +316,7 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
-          cache: 'npm'
+          cache: ${{ runner.environment != 'self-hosted' && 'npm' || '' }}
           cache-dependency-path: autobot-frontend/package-lock.json
 
       - name: Install dependencies

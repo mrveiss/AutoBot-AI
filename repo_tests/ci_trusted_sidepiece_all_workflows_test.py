@@ -286,3 +286,55 @@ def test_sparse_checkout_stays_in_cone_mode(path: Path) -> None:
             assert not re.search(r"\.[A-Za-z0-9]+$", name) and not name.startswith(
                 "."
             ), f"{path.name}: sparse-checkout entry {entry!r} is a file; cone mode takes directories only"
+
+
+def _cache_files() -> list[Path]:
+    root = _ROOT / ".github"
+    return sorted([*root.glob("workflows/*.yml"), *root.glob("actions/**/action.yml")])
+
+
+def _setup_cache_steps(path: Path) -> list[dict]:
+    """Steps of one workflow or composite that give actions/setup-node or setup-python a non-empty ``cache:``."""
+    doc = _doc(path)
+    jobs = (doc.get("jobs") or {}).values()
+    if path.name != "action.yml" and not any(
+        "HEAVY_RUNNER" in str(j.get("runs-on")) or "inputs.runner" in str(j.get("runs-on")) for j in jobs
+    ):
+        return []  # no job of this workflow can reach the pool
+    steps = [s for j in jobs for s in (j.get("steps") or [])]
+    steps += (doc.get("runs") or {}).get("steps") or []
+    found = []
+    for step in steps:
+        uses = str(step.get("uses", "")) if isinstance(step, dict) else ""
+        if re.match(r"actions/setup-(node|python)@", uses) and str((step.get("with") or {}).get("cache", "")).strip():
+            found.append(step)
+    return found
+
+
+# Workflows and composites whose setup-node / setup-python steps carry a built-in cache and can run on the pool
+# (#22975): an empty discovery would parametrise nothing and pass.
+SETUP_CACHE_REACH = declare(
+    "ci-pool-setup-action-builtin-cache",
+    discover=lambda root: [
+        p
+        for p in sorted([*root.glob(".github/workflows/*.yml"), *root.glob(".github/actions/**/action.yml")])
+        if _setup_cache_steps(p)
+    ],
+    what="workflows and composites with a setup-node or setup-python built-in cache that a pool job can run",
+    roots=(".github/workflows", ".github/actions"),
+    floor=14,
+    growth=10,
+)
+
+
+@pytest.mark.parametrize(
+    "path", [p for p in _cache_files() if _setup_cache_steps(p)], ids=lambda p: p.relative_to(_ROOT).as_posix()
+)
+def test_pool_jobs_do_not_upload_the_setup_action_cache_to_github(path: Path) -> None:
+    for step in _setup_cache_steps(path):
+        cache = str(step["with"]["cache"])
+        assert "runner.environment" in cache, (
+            f"{path.name}: setup-node/setup-python `cache: {cache}` uploads to the GitHub cache service in its post "
+            "step; the pool's uplink stalls at about 0.2 MB/s and the job is killed by its timeout. Use "
+            "`${{ runner.environment != 'self-hosted' && '<npm|pip>' || '' }}` (#22975)"
+        )
