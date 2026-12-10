@@ -142,7 +142,6 @@ GLOB_DECLARED_UNCOVERED: dict[str, tuple[set[str], str]] = {
     "*.yml": (
         {
             "repo_tests/workflow_jobs_use_python_floor_20903_test.py",
-            "repo_tests/ci_trusted_sidepiece_all_workflows_test.py",
             "repo_tests/access_control_enforcement_provisioning_test.py",
             "repo_tests/ansible_code_source_delegation_17243_test.py",
             "repo_tests/ansible_generated_manifest_paths_17331_test.py",
@@ -330,15 +329,6 @@ GLOB_RUN_BY_A_DEDICATED_WORKFLOW: dict[str, tuple[set[str], str, str]] = {
         "the version-drift, download-cache and shared-venv guards read only workflow and composite-action YAML "
         "(and one CI script); actionlint.yml fires on `.github/actions/**` and runs them, and covering that tree "
         "in the python filter would run the twelve-shard suite on each action edit (#22924; #22948; #22943; #22944)",
-    ),
-    # #22975: the trusted-sidepiece guard reads every workflow and composite action (the reach floors it declares);
-    # actionlint.yml fires on `.github/actions/**` and runs it, so the python filter need not cover that tree.
-    ".github/actions/**/action.yml": (
-        {"repo_tests/ci_trusted_sidepiece_all_workflows_test.py"},
-        ".github/workflows/actionlint.yml",
-        "the trusted-sidepiece guard reads only workflow and composite-action YAML; actionlint.yml fires on "
-        "`.github/actions/**` and runs it, and covering that tree in the python filter would run the "
-        "twelve-shard suite on each action edit (#22975)",
     ),
     ".github/filters/*.yml": (
         {"repo_tests/_pr_dispatch.py"},

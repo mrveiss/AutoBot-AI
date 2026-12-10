@@ -191,8 +191,8 @@ class TestAutoBotConfig:
             assert config.backend_url.startswith("http://")
             assert ":8001" in config.backend_url
 
-    def test_computed_redis_url(self) -> None:
-        """Redis URL is computed correctly; #22975: no config-manager tier, which holds the runner's ephemeral port."""
+    def test_computed_redis_url(self, default_redis_port) -> None:
+        """Redis URL from a clean environment (#22975: the runner's ephemeral port is pinned out by default_redis_port)."""
         from autobot_shared.redis_management import endpoint
         from autobot_shared.ssot_config import AutoBotConfig
 
