@@ -33,7 +33,7 @@ import yaml
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
-from autobot_shared.paths import scrubbed_git_env
+from tools.lint._scan_helpers import tracked_paths
 
 _ROOT = repo_root()
 _WORKFLOWS = _ROOT / ".github" / "workflows"
@@ -41,14 +41,7 @@ _WORKFLOWS = _ROOT / ".github" / "workflows"
 
 def _action_files(root: Path) -> list[Path]:
     """Every tracked composite ``action.yml``, from the index: worktrees live inside the working copy (#15955)."""
-    out = subprocess.run(
-        ["git", "-C", str(root), "ls-files", "-z", "--", ".github/actions"],
-        capture_output=True,
-        text=True,
-        check=True,
-        env=scrubbed_git_env(),
-    ).stdout
-    return sorted(root / n for n in out.split("\0") if n.endswith("/action.yml"))
+    return sorted(root / n for n in tracked_paths(root, ".github/actions") if n.endswith("/action.yml"))
 
 
 _RUNS_ON = (

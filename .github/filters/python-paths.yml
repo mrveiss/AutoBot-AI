@@ -20,6 +20,8 @@ python:
   # Read by repo_tests/duplication_guard_names_the_failing_scope_test.py. Without it a PR touching only this
   # workflow computes `python != true`, python-suite reports green, and the guarding test never runs.
   - '.github/workflows/duplication-guard.yml'
+  # #22975: ci_codeql_cgroup_budget_22975_test.py pins this workflow's memory-sized xdist worker count.
+  - '.github/workflows/_python-frontend-guards.yml'
   # #18559: the duplication-guard pins file, read by
   # duplication_guard_names_the_failing_scope_test.py and duplication_guard_scopes_18559_test.py.
   - '.github/duplication-pins.json'
