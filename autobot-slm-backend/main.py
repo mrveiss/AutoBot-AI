@@ -488,13 +488,13 @@ async def _ensure_admin_user():
     from services.admin_seed_password import RANDOM_ADMIN_NOTICE, password_for_existing_admin, password_for_new_admin
     from user_management.database import get_slm_session
     from user_management.services import TenantContext, UserService
-    from user_management.services.admin_bootstrap import create_admin_user
+    from user_management.services.admin_bootstrap import ADMIN_USERNAME, create_admin_user
 
     async with get_slm_session() as db:
         context = TenantContext(is_platform_admin=True)
         user_service = UserService(db, context)
 
-        existing = await user_service.get_user_by_username("admin")
+        existing = await user_service.get_user_by_username(ADMIN_USERNAME)
 
         if existing:
             env_password = password_for_existing_admin()
@@ -508,7 +508,7 @@ async def _ensure_admin_user():
             logger.critical(RANDOM_ADMIN_NOTICE)
 
         if await create_admin_user(db, password):
-            logger.warning("Created default admin user (username: admin)")
+            logger.warning("Created default admin user (username: %s)", ADMIN_USERNAME)
         else:
             logger.info("Admin user already exists (race condition avoided)")
 

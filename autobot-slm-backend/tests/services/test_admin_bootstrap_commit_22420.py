@@ -4,14 +4,23 @@
 # Author: mrveiss
 """#18395, #22420: the bootstrap admin is committed by the helper, for a caller whose session never commits."""
 
+import importlib.util
 import uuid
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from autobot_shared.user_management.user_service_errors import DuplicateUserError
-from user_management.services import admin_bootstrap as bootstrap
+
+# The slm-backend conftest stubs the ``user_management.services`` package, so ``import admin_bootstrap`` from it
+# would hand back a MagicMock; exec the real file instead (unregistered, so no stub-leak into other test modules).
+_spec = importlib.util.spec_from_file_location(
+    "admin_bootstrap_under_test", Path(__file__).resolve().parents[2] / "user_management/services/admin_bootstrap.py"
+)
+bootstrap = importlib.util.module_from_spec(_spec)  # type: ignore[arg-type]
+_spec.loader.exec_module(bootstrap)  # type: ignore[union-attr]
 
 
 def _session(role_ids: list[uuid.UUID]) -> SimpleNamespace:

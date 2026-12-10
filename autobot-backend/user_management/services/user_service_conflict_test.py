@@ -189,7 +189,7 @@ async def test_case_pair_lookup_with_no_exact_match_refuses_and_logs(pair_sessio
     async with pair_session_factory() as session:
         with caplog.at_level("WARNING"):
             assert await UserService(session).get_user_by_username_for_auth("BOB") is None
-    assert "case-variant accounts" in caplog.text
+    assert "case-variant username accounts" in caplog.text
 
 
 @pytest.mark.asyncio

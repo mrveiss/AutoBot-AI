@@ -4,8 +4,9 @@
 # Author: mrveiss
 """An SSO email links to the existing account across case and compatibility forms (#18395).
 
-Drives the real service loaded by ``test_sso_service``'s bootstrap. No database runs: the executed statement is
-captured and its bound email is the proof, since the comparison is ``lower(column) == <normalised input>``.
+Drives the real service loaded by ``test_sso_service``'s bootstrap, whose ``select``/``func`` are conftest stubs.
+No database runs: the comparison is ``lower(column) == <normalised input>``, so a recording column stands in for
+``lower(column)`` and the value it is compared with is the proof.
 """
 
 import sys
@@ -17,6 +18,13 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_sso_service import SSOService, _make_full_provider, _sso_mod  # noqa: E402
+
+
+class _LoweredColumn:
+    """Stands in for ``func.lower(column)``: ``== value`` records the value it was compared with."""
+
+    def __eq__(self, other):
+        return ("lower(email) ==", other)
 
 
 def _service(existing) -> tuple[SSOService, AsyncMock]:
@@ -32,8 +40,14 @@ class TestEmailLinkLookupNormalises:
     async def test_a_variant_finds_the_existing_account(self, variant):
         existing = MagicMock(email="bob@corp.com")
         service, execute = _service(existing)
-        assert await service._find_user_by_email(variant) is existing
-        assert "bob@corp.com" in execute.await_args.args[0].compile().params.values()
+        select = MagicMock()
+        with (
+            patch.object(_sso_mod, "select", select),
+            patch.object(_sso_mod, "func", MagicMock(lower=lambda _c: _LoweredColumn())),
+        ):
+            assert await service._find_user_by_email(variant) is existing
+        assert select.return_value.where.call_args.args[0] == ("lower(email) ==", "bob@corp.com")
+        execute.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_a_new_account_stores_the_normalised_email(self):

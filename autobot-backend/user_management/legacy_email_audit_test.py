@@ -76,7 +76,7 @@ async def test_a_pending_proposal_skips_the_scan() -> None:
 @pytest.mark.asyncio
 async def test_proposal_lists_capped_ids_and_a_digest_but_no_email_and_writes_no_user() -> None:
     a, b, c = _ids(3)
-    session = _session([(a, FULLWIDTH), (b, "  X@Example.com"), (c, PLAIN)])
+    session = _session([], [(a, FULLWIDTH), (b, "  X@Example.com"), (c, PLAIN)])  # first SELECT: the advisory lock
     create = AsyncMock()
     with (
         patch.object(audit, "pending_approval", AsyncMock(return_value=None)),
@@ -126,7 +126,8 @@ async def test_rewrite_revalidates_skips_collisions_and_sets_only_email() -> Non
         await action.execute_legacy_email_rewrite(_approval([fix, collided, healed, unknown]), session)
     updates = [s for s in session.statements if isinstance(s, Update)]
     assert len(updates) == 1  # only the id that still differs and collides with nothing
-    assert set(updates[0].compile().params) - {"id_1"} == {"email"}
+    # ``email`` is the only column written; ``updated_at`` is the model's own onupdate stamp, added at compile.
+    assert set(updates[0].compile().params) - {"id_1"} == {"email", "updated_at"}
     assert updates[0].compile().params["email"] == "alice@example.com"
     outcomes = [c.kwargs["result"] for c in log.await_args_list]
     assert outcomes == ["attempted", "success"]

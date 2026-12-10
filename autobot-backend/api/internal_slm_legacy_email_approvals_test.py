@@ -90,7 +90,8 @@ def test_the_legacy_email_claim_statement_carries_all_three_guards() -> None:
     assert "approvals.status = " in where
     assert where.count("approvals.context ->> ") == 2
     assert re.search(r"approvals\.context ->> \S+\) IS NULL", where)
-    assert {"approved", "action", REWRITE_ACTION, "consumed_at"} <= set(params.values())
+    bound = list(params.values())  # a JSON path binds as a dict, so values are not hashable into a set
+    assert all(want in bound for want in ("approved", "action", REWRITE_ACTION, "consumed_at"))
 
 
 @pytest.mark.asyncio

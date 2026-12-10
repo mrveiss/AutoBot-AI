@@ -18,6 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_config import get_config
 from autobot_shared.user_management.user_service_errors import DuplicateUserError
 from user_management.models.role import Role
 from user_management.services.base_service import TenantContext
@@ -25,7 +26,7 @@ from user_management.services.user_service import UserService
 
 logger = get_logger(__name__)
 
-ADMIN_USERNAME = "admin"
+ADMIN_USERNAME = get_config().auth.admin_username or "admin"  # the SSOT name (AUTOBOT_ADMIN_USERNAME), not a copy of it
 ADMIN_EMAIL = "admin@slm.local"
 _ADMIN_ROLE_NAME = "admin"
 
