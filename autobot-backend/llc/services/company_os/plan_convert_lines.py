@@ -16,12 +16,12 @@ import uuid
 from typing import List, Optional
 
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.ai_lines import SCOPE_COMPANY, AiLine, LineScope
 from autobot_shared.logging_manager import get_logger
 from models.approval import Approval, ApprovalStatus
 from services.ai_line_change_proposal import propose_line_change
-from user_management.database import get_async_session_factory
 
 from .plan_types import AiLineProposal, ProposalOutcome
 
@@ -58,7 +58,7 @@ def _parse_ids(held: dict) -> List[uuid.UUID]:
     return ids
 
 
-async def refresh_outcomes(company_id: uuid.UUID, proposals: List[AiLineProposal]) -> None:
+async def refresh_outcomes(session: AsyncSession, company_id: uuid.UUID, proposals: List[AiLineProposal]) -> None:
     """Set each filed or declined proposal's outcome from its request's current status (#20240).
 
     The request is the system of record: a person may reject a request the plan recorded as ``filed`` while it
@@ -71,15 +71,19 @@ async def refresh_outcomes(company_id: uuid.UUID, proposals: List[AiLineProposal
     if not ids:
         return
     stmt = select(Approval.id, Approval.status).where(Approval.id.in_(ids), Approval.company_id == company_id)
-    async with get_async_session_factory()() as session:
-        rows = (await session.execute(stmt)).all()
+    rows = (await session.execute(stmt)).all()
     for approval_id, status in rows:
         prop = held[str(approval_id)]
         prop.outcome = _outcome_of(status, prop.outcome)
 
 
 async def file_proposals(
-    company_id: uuid.UUID, plan_key: str, revision: int, proposals: List[AiLineProposal], actor: Optional[uuid.UUID]
+    session: AsyncSession,
+    company_id: uuid.UUID,
+    plan_key: str,
+    revision: int,
+    proposals: List[AiLineProposal],
+    actor: Optional[uuid.UUID],
 ) -> None:
     """Update each not-yet-filed proposal in place with its outcome.
 
@@ -89,7 +93,7 @@ async def file_proposals(
     request's status judged by the plan's identity, not by the line's current state: the line may have been
     changed since by someone else.
     """
-    await refresh_outcomes(company_id, proposals)
+    await refresh_outcomes(session, company_id, proposals)
     for prop in proposals:
         if prop.outcome in _SETTLED:
             continue

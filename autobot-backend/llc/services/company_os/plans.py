@@ -64,7 +64,7 @@ class CompanyOsPlanService(LLCServiceBase):
     ) -> CompanyWorkflowPlan:
         plan = plan_store.read_plan(await plan_store.load_row(session, company_id, plan_key, revision))
         if plan.conversion is not None:  # a request decided after conversion changes the outcome (#20240)
-            await refresh_outcomes(company_id, plan.conversion.ai_line_proposals)
+            await refresh_outcomes(session, company_id, plan.conversion.ai_line_proposals)
         return plan
 
     async def list(

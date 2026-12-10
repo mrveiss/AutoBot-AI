@@ -174,7 +174,8 @@ async def test_a_revision_2_conversion_files_its_own_request_beside_a_pending_re
     second = [
         AiLineProposal(tool_action=p["tool_action"], line=p["line"], sub_step_key=p["sub_step_key"]) for p in first
     ]
-    await file_proposals(COMPANY_A, "intake", 2, second, ADMIN_A)
+    async with factory() as session:
+        await file_proposals(session, COMPANY_A, "intake", 2, second, ADMIN_A)
     assert await _count(factory, Approval, None) == 4  # two new requests, not the pending revision-1 ones
     assert {p.outcome.value for p in second} == {"filed"}
     assert not {p.approval_id for p in second} & before  # revision 2 is not filed against a revision-1 approval
@@ -270,9 +271,6 @@ async def test_a_filed_proposal_reads_declined_once_its_pending_request_is_rejec
 
 
 async def _filed_proposals(admin, role, factory, monkeypatch):
-    import llc.services.company_os.plan_convert_lines as lines_mod
-
-    monkeypatch.setattr(lines_mod, "get_async_session_factory", lambda: factory)
     await _approved(admin, role)
     return (await admin.post(f"{PREFIX}/intake/convert")).json()["conversion"]["ai_line_proposals"]
 
