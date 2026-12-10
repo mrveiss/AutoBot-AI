@@ -26,6 +26,7 @@ from sqlalchemy.orm import selectinload
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_constants import QueryDefaults
 from autobot_shared.time_utils import now_utc
+from autobot_shared.user_management.email_normalization import normalize_email
 from autobot_shared.user_management.models.audit import AuditResourceType, IdentityAuditAction
 from autobot_shared.user_management.models.role import UserRole
 from autobot_shared.user_management.models.user import UserCore
@@ -63,7 +64,7 @@ class UserService(UserLifecycleMixin, UserAccessMixin):
         """Raise ``DuplicateUserError`` naming the field an existing user holds."""
         existing = await self._find_by_email_or_username(email, username)
         if existing:
-            if existing.email.lower() == email_lower:
+            if normalize_email(existing.email) == email_lower:
                 raise DuplicateUserError(f"User with email '{email}' already exists", field="email")
             raise DuplicateUserError(f"User with username '{username}' already exists", field="username")
 
@@ -135,7 +136,7 @@ class UserService(UserLifecycleMixin, UserAccessMixin):
             ReservedUsernameError: the username is reserved (#22420).
         """
         refuse_reserved_username(username)
-        email_lower, username_lower = email.lower(), username.lower()
+        email_lower, username_lower = normalize_email(email), username.lower()
         await self._check_duplicate_user(email, username, email_lower, username_lower)
         effective_org_id = org_id or self.context.org_id
         user = self._build_user_object(
@@ -200,7 +201,7 @@ class UserService(UserLifecycleMixin, UserAccessMixin):
         changes: dict[str, Any],
     ) -> None:
         """Update a unique field, raising ``DuplicateUserError`` if another user holds it."""
-        new_value_lower = new_value.lower()
+        new_value_lower = normalize_email(new_value) if field_name == "email" else new_value.lower()
         current_value = getattr(user, field_name)
         if new_value_lower != current_value.lower():
             existing = await lookup_func(new_value)
