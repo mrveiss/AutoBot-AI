@@ -799,6 +799,14 @@ jobs:
         path: ${{ runner.temp }}/apt-debs
 
     - uses: ./.github/actions/restore-test-durations  # #22743: a miss falls back to the mean duration
+    # #22975: tests in the suite shell out to `node` (preflight_frontend_gates_15933_test via
+    # scripts/check-frontend-deps-current.sh, issue_triage_labels_test, frontend_deps_current_22135_test,
+    # test_openapi_pattern_anchors). Hosted images ship it, the self-hosted pool does not; pin it from .nvmrc on both.
+    # No `cache:` -- the pool must not upload the setup-action cache.
+    - uses: actions/setup-node@v7
+      with:
+        node-version-file: .nvmrc
+
     # #22910: on a self-hosted runner the service's host port is ephemeral. AUTOBOT_REDIS_PORT is the SSOT
     # override (config.yaml's `redis.port` and `ssot.port.redis` both yield to it); the host stays localhost.
     - name: Point the suite at the service container's Redis port (self-hosted)

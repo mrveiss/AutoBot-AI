@@ -36,6 +36,7 @@ actionlint:
   - 'repo_tests/ci_venv_cache_trust_boundary_test.py'  # #22944
   - 'repo_tests/ci_download_caches_22924_test.py'  # #22948: the download-cache guard runs from here
   - 'repo_tests/ci_sidepiece_every_job_22975_test.py'  # #22975: the sidepiece-trust guard runs from here
+  - 'repo_tests/ci_trusted_sidepiece_all_workflows_test.py'  # #22975: the trusted-sidepiece guard runs from here
   - 'scripts/lib/gh_retry.py'  # #22830: the helper that guard holds the workflow-run scripts to
 ansible-file-references:
   - '**/ansible/**/*.yml'

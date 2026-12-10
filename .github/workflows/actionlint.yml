@@ -189,3 +189,8 @@ jobs:
       # workflow, so it runs here (GLOB_RUN_BY_A_DEDICATED_WORKFLOW in repo_tests/_glob_declared_uncovered.py).
       - name: Self-hosted runners are reached only through the trust gate
         run: python3 -m pytest repo_tests/ci_sidepiece_every_job_22975_test.py -q
+
+      # #22975: the trusted-sidepiece guard reads every workflow and composite action, so it runs here
+      # (GLOB_RUN_BY_A_DEDICATED_WORKFLOW in repo_tests/_glob_declared_uncovered.py).
+      - name: Every workflow job reaches the self-hosted pool only on a trusted run
+        run: python3 -m pytest repo_tests/ci_trusted_sidepiece_all_workflows_test.py -q
