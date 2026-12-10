@@ -102,7 +102,7 @@
               'flex-1 flex items-center gap-3 p-4 border-2 rounded-lg cursor-pointer transition-all',
               formData.auth_method === 'password'
                 ? 'border-autobot-primary bg-autobot-primary-bg'
-                : 'border-autobot-border hover:border-autobot-border-strong bg-white'
+                : 'border-autobot-border hover:border-autobot-border-strong bg-autobot-bg-secondary'
             ]"
           >
             <input
@@ -127,7 +127,7 @@
               'flex-1 flex items-center gap-3 p-4 border-2 rounded-lg cursor-pointer transition-all',
               formData.auth_method === 'pki'
                 ? 'border-autobot-primary bg-autobot-primary-bg'
-                : 'border-autobot-border hover:border-autobot-border-strong bg-white'
+                : 'border-autobot-border hover:border-autobot-border-strong bg-autobot-bg-secondary'
             ]"
           >
             <input
@@ -533,7 +533,7 @@
 </template>
 
 <script setup lang="ts">
-import { BaseAlert, BaseModal, createLogger } from '@autobot/ui'
+import { BaseAlert, BaseModal, createLogger, DEFAULT_SSH_PORT } from '@autobot/ui'
 // AutoBot - AI-Powered Automation Platform
 // Copyright (c) 2025 mrveiss
 // Author: mrveiss
@@ -691,7 +691,7 @@ const formData = ref<FormData>({
   hostname: '',
   ip_address: '',
   ssh_user: 'autobot',
-  ssh_port: 22,
+  ssh_port: DEFAULT_SSH_PORT,
   auth_method: 'password',
   ssh_password: '',
   has_sudo: true,
@@ -808,7 +808,7 @@ function populateEditData() {
   formData.value = {
     hostname: props.existingNode.hostname,
     ip_address: props.existingNode.ip_address,
-    ssh_port: props.existingNode.ssh_port || 22,
+    ssh_port: props.existingNode.ssh_port || DEFAULT_SSH_PORT,
     auth_method: props.existingNode.auth_method || 'password',
     ssh_user: props.existingNode.ssh_user || 'autobot',
     ssh_password: '',
@@ -832,7 +832,7 @@ function populateReplaceData() {
   formData.value = {
     hostname: '',
     ip_address: '',
-    ssh_port: 22,
+    ssh_port: DEFAULT_SSH_PORT,
     auth_method: 'password',
     ssh_user: 'autobot',
     ssh_password: '',
@@ -856,7 +856,7 @@ function resetForm() {
     hostname: '',
     ip_address: '',
     ssh_user: 'autobot',
-    ssh_port: 22,
+    ssh_port: DEFAULT_SSH_PORT,
     auth_method: 'password',
     ssh_password: '',
     has_sudo: true,

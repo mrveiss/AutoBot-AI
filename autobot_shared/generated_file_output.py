@@ -7,15 +7,25 @@
 ``write_atomically`` and ``report_output`` were declared verbatim in
 ``enhance_workflow_ui.py`` and ``npu_worker_design.py``; ``write_atomically`` was
 declared a third time in ``optimize_agents.py``.
+
+The live config writers (``ConfigService``, the config manager's sync and async
+writers) share the same helper, under :func:`exclusive_file_lock`, so a reader in
+another process never sees a half-written config (#18482).
 """
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import os
 import tempfile
+import threading
 from pathlib import Path
+from typing import Iterator
 
 _NEW_FILE_MODE = 0o644
+#: Lock paths this thread already holds: ``flock`` on a second open of the same file would block on the first.
+_held_locks = threading.local()
 
 
 def write_atomically(file_path: Path, content: str) -> None:
@@ -33,11 +43,38 @@ def write_atomically(file_path: Path, content: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as tmp_file:
             tmp_file.write(content)
+            tmp_file.flush()
+            os.fsync(tmp_file.fileno())  # durable before the rename makes it the live file (#18482)
         os.chmod(tmp_name, original_mode)
         os.replace(tmp_name, file_path)
     except BaseException:
         Path(tmp_name).unlink(missing_ok=True)
         raise
+
+
+@contextlib.contextmanager
+def exclusive_file_lock(file_path: Path) -> Iterator[None]:
+    """Hold an exclusive ``flock`` on a sidecar ``<name>.lock`` beside ``file_path`` (#18482).
+
+    The lock is on the sidecar, not on ``file_path``: :func:`write_atomically` replaces
+    ``file_path`` by inode, so a lock on the target itself would be lost with the old inode.
+    Reentrant on one thread, so a caller can hold it across a read-check-write whose inner
+    write takes it again.
+    """
+    lock_path = file_path.with_name(f"{file_path.name}.lock")
+    held = _held_locks.__dict__.setdefault("paths", set())
+    if lock_path in held:
+        yield
+        return
+    file_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock_path, "a", encoding="utf-8") as lock_file:
+        fcntl.flock(lock_file, fcntl.LOCK_EX)
+        held.add(lock_path)
+        try:
+            yield
+        finally:
+            held.discard(lock_path)
+            fcntl.flock(lock_file, fcntl.LOCK_UN)
 
 
 def report_output(target: Path, content: str, apply_changes: bool) -> None:

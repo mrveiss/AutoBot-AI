@@ -18,7 +18,9 @@ export function useBacklogItems(companyId: Readonly<Ref<string>>, projectFilterI
   const isLoading = ref(false)
   // A failed load is its own state, never "No items match": the list on screen is not the server's answer.
   const loadFailed = ref(false)
+  // The company AND project the rows on screen answer: a failure under any other pair must not show them (#21792).
   let loadedFor = ''
+  let loadedProject = ''
   let latest = 0
 
   function backlogUrl(): string {
@@ -28,23 +30,25 @@ export function useBacklogItems(companyId: Readonly<Ref<string>>, projectFilterI
     return `/api/llc/backlog?${query.toString()}`
   }
 
-  /** True when the list was refreshed. A superseded request answers true: the newer one reports its own outcome. */
-  async function fetchBacklog(): Promise<boolean> {
+  /** True when refreshed, false when not, null when a newer request superseded this one (it reports its own). */
+  async function fetchBacklog(): Promise<boolean | null> {
     const seq = ++latest
     const company = companyId.value
+    const project = projectFilterId.value
     isLoading.value = true
     loadFailed.value = false
     try {
       const result = await api.get<{ items: WorkItem[] }>(backlogUrl())
-      if (seq !== latest) return true
+      if (seq !== latest) return null
       items.value = result.items ?? []
       loadedFor = company
+      loadedProject = project
       return true
     } catch (err) {
       logger.error('Failed to load backlog', err)
-      if (seq !== latest) return true
+      if (seq !== latest) return null
       loadFailed.value = true
-      if (loadedFor !== company) items.value = [] // never show another company's rows under a failure
+      if (loadedFor !== company || loadedProject !== project) items.value = [] // never show other rows under a failure
       return false
     } finally {
       if (seq === latest) isLoading.value = false

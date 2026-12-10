@@ -20,6 +20,10 @@ import re
 import pytest
 from repo_tests._paths import repo_root
 
+# What this guard reads, declared for scoping (#22586): the frontend composables and the backend routers it
+# imports (#22805).
+SUBJECTS = ("backend", "frontend")
+
 _FRONTEND = repo_root() / "autobot-frontend" / "src" / "composables"
 _FILE_BROWSER = _FRONTEND / "file-browser" / "useFileBrowser.ts"
 _CONVERSATION = _FRONTEND / "useConversationFiles.ts"

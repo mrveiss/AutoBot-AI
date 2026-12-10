@@ -74,7 +74,7 @@ from .run_key import issue_run_key as _issue_run_key
 from .run_key import revoke_run_key as _revoke_run_key
 from .run_status import RunSuperseded, latest_run_in, mark_running
 from .run_workspace import acquire_run_workspace, release_run_workspace, release_workspace_best_effort
-from .schedule_members import agent_due_members, drop_unschedulable_member, reschedule_after_start
+from .schedule_members import agent_due_members, drop_unschedulable_member, record_tick, reschedule_after_start
 from .usage_billing import agent_company_and_model, budget_session_scope, ingest_run_cost
 
 logger = get_logger(__name__)
@@ -257,7 +257,7 @@ class LLCHeartbeatScheduler:
         redis = await get_async_redis_client()
         if redis is None:
             return
-
+        await record_tick(redis)
         now = datetime.now(tz=timezone.utc).timestamp()
         due = agent_due_members(await redis.zrangebyscore(_SCHEDULE_KEY, 0, now))
         if not due:

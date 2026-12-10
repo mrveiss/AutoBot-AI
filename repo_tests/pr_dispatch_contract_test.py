@@ -8,11 +8,12 @@ The coordinator (dev-skills ``scripts/pr-coordinator``, ``dispatch_workflow``) d
 three inputs; ``ci.yml``'s ``fan-out`` dispatches every path-filtered advisory workflow ("satellite") with the
 same three. A rename on either side makes every dispatch answer HTTP 422, so the names are pinned here:
 
-* the six coordinator-dispatched files declare ``pr_number``, ``head_sha``, ``base_sha`` as REQUIRED strings;
+* the six coordinator-dispatched files declare ``pr_number``, ``head_sha``, ``base_sha`` as REQUIRED strings,
+  except ``ci.yml``'s ``pr_number``: optional, because a ``stack/*`` tip is dispatched without one (#22843);
 * every satellite declares them (optional: ten of them keep a manual ``workflow_dispatch`` of their own);
 * the keys of ``.github/filters/satellite-paths*.yml`` are exactly the satellite workflow files;
 * a dispatched run validates its pins (``pr-context``) before any step reads a fact it looked up, and keys its
-  concurrency group on the pull request number, cancelling superseded runs in PR mode only.
+  concurrency group on the pull request number, cancelling superseded runs in PR mode (and, #22981, a main push superseding an older main push) only.
 """
 
 from __future__ import annotations
@@ -23,9 +24,9 @@ from typing import Any, Dict, List, Set
 import pytest
 import yaml
 from repo_tests._pr_dispatch import (
+    ACTIONS,
     COORDINATOR_DISPATCHED,
     PINS,
-    ACTIONS,
     WORKFLOWS,
     dispatch_inputs,
     filter_files,
@@ -34,8 +35,13 @@ from repo_tests._pr_dispatch import (
     workflow_files,
 )
 
+#: Pins a coordinator-dispatched workflow keeps optional on purpose (#22843: ci.yml runs on a stack tip, no pull request).
+STACK_OPTIONAL = {"ci.yml": {"pr_number"}}
+
 #: Dispatched workflows whose concurrency group is deliberately NOT per pull request, with the reason.
-GLOBAL_GROUP = {"marker-tests.yml": "one global queue (a GitHub-hosted, scheduled long suite): runs wait their turn and are never cancelled"}
+GLOBAL_GROUP = {
+    "marker-tests.yml": "one global queue (a GitHub-hosted, scheduled long suite): runs wait their turn and are never cancelled"
+}
 
 FANOUT_BASE_LISTS = re.compile(r'(main_only|main_or_release|release_only)="([^"]*)"')
 
@@ -44,15 +50,15 @@ def _declaring_pins() -> Set[str]:
     return {p.name for p in workflow_files() if set(PINS) <= set(dispatch_inputs(load(p)))}
 
 
-def pin_problems(doc: Dict[Any, Any], *, required: bool) -> List[str]:
+def pin_problems(doc: Dict[Any, Any], *, required: bool, optional: Set[str] = frozenset()) -> List[str]:
     inputs = dispatch_inputs(doc)
     found = [f"missing input `{pin}`" for pin in PINS if pin not in inputs]
     for pin in PINS:
         spec = inputs.get(pin) or {}
         if pin in inputs and spec.get("type") != "string":
             found.append(f"`{pin}` is not a string input")
-        if pin in inputs and bool(spec.get("required")) != required:
-            found.append(f"`{pin}` must be {'required' if required else 'optional'}")
+        if pin in inputs and bool(spec.get("required")) != (required and pin not in optional):
+            found.append(f"`{pin}` must be {'required' if required and pin not in optional else 'optional'}")
     return found
 
 
@@ -64,9 +70,19 @@ def unvalidated_reads(job: Dict[str, Any]) -> List[str]:
     return [str(i) for i in reads if defined is None or i < defined]
 
 
+# #22981: a newer push to main supersedes the older main-push run; a PR dispatch never cancels a base-branch run.
+MAIN_PUSH_SUPERSEDE_CANCEL = (
+    "${{ inputs.pr_number != '' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}"
+)
+
+
 def test_the_coordinator_dispatches_six_workflows_with_required_pins() -> None:
     assert len(COORDINATOR_DISPATCHED) == 6
-    problems = {n: pin_problems(load(WORKFLOWS / n), required=True) for n in COORDINATOR_DISPATCHED}
+    # #22843: ci.yml's `pr_number` is optional (a stack run has none); head_sha and base_sha stay required.
+    problems = {
+        n: pin_problems(load(WORKFLOWS / n), required=True, optional=STACK_OPTIONAL.get(n, set()))
+        for n in COORDINATOR_DISPATCHED
+    }
     assert {n: p for n, p in problems.items() if p} == {}
 
 
@@ -75,9 +91,18 @@ def test_every_satellite_declares_the_pins_and_the_filter_keys_are_the_satellite
     assert len(keys) >= 25, f"the filter files hold {len(keys)} keys; the parse found almost nothing"
     files = {p.stem: p for p in workflow_files()}
     assert not (keys - set(files)), f"filter keys with no workflow file: {sorted(keys - set(files))}"
-    assert {n: pin_problems(load(files[k]), required=False) for k in keys for n in [files[k].name] if pin_problems(load(files[k]), required=False)} == {}
-    declaring = {n.removesuffix(".yml") for n in _declaring_pins()} - {c.removesuffix(".yml") for c in COORDINATOR_DISPATCHED}
-    assert declaring == keys, f"declares the pins without a filter key: {sorted(declaring - keys)}; key without pins: {sorted(keys - declaring)}"
+    assert {
+        n: pin_problems(load(files[k]), required=False)
+        for k in keys
+        for n in [files[k].name]
+        if pin_problems(load(files[k]), required=False)
+    } == {}
+    declaring = {n.removesuffix(".yml") for n in _declaring_pins()} - {
+        c.removesuffix(".yml") for c in COORDINATOR_DISPATCHED
+    }
+    assert (
+        declaring == keys
+    ), f"declares the pins without a filter key: {sorted(declaring - keys)}; key without pins: {sorted(keys - declaring)}"
 
 
 def test_every_filter_key_is_unique_across_the_filter_directory() -> None:
@@ -90,7 +115,8 @@ def test_every_filter_key_is_unique_across_the_filter_directory() -> None:
 
 def test_fan_out_dispatches_only_workflows_that_exist_and_names_their_branches() -> None:
     ci = load(WORKFLOWS / "ci.yml")
-    script = "\n".join(s.get("run", "") for s in ci["jobs"]["fan-out"]["steps"])
+    assert "scripts/ci/dispatch_satellites.sh" in str(ci["jobs"]["fan-out"]["steps"])
+    script = (WORKFLOWS.parents[1] / "scripts/ci/dispatch_satellites.sh").read_text(encoding="utf-8")
     lists = {name: set(body.split()) for name, body in FANOUT_BASE_LISTS.findall(script)}
     assert set(lists) == {"main_only", "main_or_release", "release_only"}, lists
     named = set().union(*lists.values())
@@ -120,7 +146,17 @@ def test_a_dispatched_workflow_calls_pr_context_and_keys_its_group_on_the_pull_r
             continue
         assert "inputs.pr_number" in group, f"{name}: concurrency group {group!r} is not keyed on the pull request"
         cancel = doc["concurrency"].get("cancel-in-progress")
-        assert cancel in ("${{ inputs.pr_number != '' }}", False), f"{name}: cancel-in-progress {cancel!r} must cancel in PR mode only or never"
+        assert cancel in (
+            "${{ inputs.pr_number != '' }}",
+            MAIN_PUSH_SUPERSEDE_CANCEL,
+            False,
+        ), f"{name}: cancel-in-progress {cancel!r} must cancel in PR mode, on a main push, or never"
+
+
+def test_main_push_supersede_form_is_pr_mode_or_main_push_only() -> None:
+    """#22981: the one accepted extension cancels a dispatched PR run or a superseded main-push run, nothing else."""
+    assert MAIN_PUSH_SUPERSEDE_CANCEL.startswith("${{ inputs.pr_number != '' || ")
+    assert MAIN_PUSH_SUPERSEDE_CANCEL.endswith("github.event_name == 'push' && github.ref == 'refs/heads/main') }}")
 
 
 def test_ci_is_dispatched_and_the_other_events_keep_their_groups() -> None:
@@ -129,6 +165,21 @@ def test_ci_is_dispatched_and_the_other_events_keep_their_groups() -> None:
     assert "github.event_name == 'push' && github.sha" in group, "a push run keys on its own commit (#19283)"
     assert ci["concurrency"]["cancel-in-progress"] == "${{ inputs.pr_number != '' }}"
     assert "run-name" in ci and "inputs.head_sha" in ci["run-name"]
+
+
+def test_ci_runs_on_a_stack_tip_without_a_pull_request_number() -> None:
+    """#22843: pr_number is optional, head_sha and base_sha stay required, and pr-context gets the event and ref."""
+    ci = load(WORKFLOWS / "ci.yml")
+    inputs = dispatch_inputs(ci)
+    assert not inputs["pr_number"].get("required"), "a stack run has no pull request number"
+    assert inputs["head_sha"]["required"] is True and inputs["base_sha"]["required"] is True
+    assert "stack/" in ci["run-name"] and "inputs.head_sha" in ci["run-name"], "a stack run is named by ref and sha"
+    action = load(ACTIONS / "pr-context" / "action.yml")
+    env = action["runs"]["steps"][0]["env"]
+    assert env["EVENT_NAME"].startswith("${{ github.event_name }}") and env["RUN_REF"] == "${{ github.ref }}"
+    outputs = ci["jobs"]["changes"]["outputs"]
+    assert outputs["is_stack"] == "${{ steps.pr.outputs.is-stack }}"
+    assert "base_sha" in outputs and "is-stack" in action["outputs"]
 
 
 def test_the_gates_are_always_and_read_the_looked_up_facts() -> None:
@@ -143,9 +194,19 @@ def test_the_gates_are_always_and_read_the_looked_up_facts() -> None:
 
 
 #: ci.yml jobs that hold a secret or run on a self-hosted runner. They run only when `changes` says `trusted`.
-TRUSTED_ONLY_JOBS = ("run-code-quality", "run-ai-security-review", "run-frontend-test", "run-generated-types", "run-precommit", "fan-out")
+TRUSTED_ONLY_JOBS = (
+    "run-code-quality",
+    "run-ai-security-review",
+    "run-frontend-test",
+    "run-generated-types",
+    "run-precommit",
+    "fan-out",
+)
 #: Satellites that build and run containers: their work jobs wait for `pr-context`, which refuses an unmirrored fork head.
-PR_CONTEXT_GATED_SATELLITES = {"co-located-smoke.yml": ("authz-and-selection", "colocated-stack"), "hardened-smoke-test.yml": ("hardened-smoke-test",)}
+PR_CONTEXT_GATED_SATELLITES = {
+    "co-located-smoke.yml": ("authz-and-selection", "colocated-stack"),
+    "hardened-smoke-test.yml": ("hardened-smoke-test",),
+}
 
 
 def not_trusted_only(jobs: Dict[str, Any], names: Any = TRUSTED_ONLY_JOBS) -> List[str]:
@@ -194,10 +255,15 @@ def _spec(required: bool) -> Dict[str, Any]:
 def test_control_a_missing_a_renamed_and_a_mistyped_pin_are_caught() -> None:
     good = {pin: _spec(True) for pin in PINS}
     assert pin_problems(_doc(good), required=True) == []
-    assert any("head_sha" in p for p in pin_problems(_doc({k: v for k, v in good.items() if k != "head_sha"}), required=True))
+    assert any(
+        "head_sha" in p for p in pin_problems(_doc({k: v for k, v in good.items() if k != "head_sha"}), required=True)
+    )
     renamed = {("base" if k == "base_sha" else k): v for k, v in good.items()}
     assert any("base_sha" in p for p in pin_problems(_doc(renamed), required=True))
-    assert any("not a string" in p for p in pin_problems(_doc({**good, "pr_number": {"type": "number", "required": True}}), required=True))
+    assert any(
+        "not a string" in p
+        for p in pin_problems(_doc({**good, "pr_number": {"type": "number", "required": True}}), required=True)
+    )
     assert any("must be optional" in p for p in pin_problems(_doc(good), required=False))
     assert any("must be required" in p for p in pin_problems(_doc({pin: _spec(False) for pin in PINS}), required=True))
 
@@ -214,7 +280,9 @@ def test_control_a_filter_key_without_a_file_and_a_file_without_a_key_are_both_v
     keys = satellite_keys()
     files = {p.stem for p in workflow_files()}
     assert "no-such-workflow" not in files and ("no-such-workflow" in (keys | {"no-such-workflow"}) - files)
-    assert files - keys, "control: most workflow files are not satellites, so a file with pins and no key would be a difference"
+    assert (
+        files - keys
+    ), "control: most workflow files are not satellites, so a file with pins and no key would be a difference"
 
 
 @pytest.mark.parametrize("name", ["ci.yml", "no-commit-trailers.yml", "pr-blocking-findings.yml"])
@@ -223,5 +291,9 @@ def test_control_the_required_context_workflows_are_in_the_dispatched_set(name: 
 
 
 def test_control_a_job_without_the_trusted_condition_is_caught() -> None:
-    jobs = {"a": {"if": "${{ needs.changes.outputs.ready == 'true' }}"}, "b": {"if": "${{ needs.changes.outputs.trusted == 'true' }}"}, "c": {}}
+    jobs = {
+        "a": {"if": "${{ needs.changes.outputs.ready == 'true' }}"},
+        "b": {"if": "${{ needs.changes.outputs.trusted == 'true' }}"},
+        "c": {},
+    }
     assert not_trusted_only(jobs, ("a", "b", "c")) == ["a", "c"]

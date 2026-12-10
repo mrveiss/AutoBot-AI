@@ -34,6 +34,7 @@ logger = get_logger(__name__)
 
 from agents.base_agent_types import (  # noqa: F401
     AVAILABLE_AGENT_STATUSES,
+    PRODUCER_ONLY_FIELDS,
     AgentDeploymentMode,
     AgentHealth,
     AgentRequest,

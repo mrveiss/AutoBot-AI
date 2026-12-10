@@ -106,8 +106,8 @@ def test_no_ceiling_may_exceed_its_baseline(hook):
 
 
 def test_no_grandfathered_file_grows_past_the_base(hook):
-    """lines(F@HEAD) <= min(ceiling, lines(F@base)) for every entry; a file new at the base is blocked (#19673)."""
-    found = growth_over_base(REPO_ROOT, dict(hook.KNOWN_LARGE))
+    """lines(F@HEAD) <= max(MAX_LINES, min(ceiling, base)) per entry; a file new at the base is blocked (#19673)."""
+    found = growth_over_base(REPO_ROOT, dict(hook.KNOWN_LARGE), max_lines=hook.MAX_LINES)
     assert found == {}, f"grandfathered files grew, or are new, against the merge base: {found}"
 
 
@@ -271,14 +271,14 @@ _CEILING = _KNOWN_LARGE[_SUBJECT]
     ("measured", "expect"),
     [
         (_CEILING + 1, "may not grow"),
-        (500, "within the"),
     ],
 )
 def test_the_three_way_verdict(hook, measured, expect):
-    """Over and compliant are failures, each with its own instruction; under passes (#19673)."""
+    """Over the ceiling fails with its own instruction; under it, or compliant, passes (#19673, #22748)."""
     message = hook.verdict(_SUBJECT, measured)
     assert message is not None, f"{measured} lines against a ceiling of {_CEILING} must not pass silently"
     assert expect in message, f"expected {expect!r} in: {message}"
+    assert hook.verdict(_SUBJECT, 500) is None, "a file that shrank under the limit needs no table edit"
 
 
 def test_a_file_under_its_ceiling_passes(hook):
@@ -322,3 +322,17 @@ def test_the_commit_path_reports_an_unreadable_staged_file(hook, tmp_path, monke
     """End to end on the path that blocks a push, not just on the message builder."""
     monkeypatch.setattr(hook, "repo_root", lambda: tmp_path)
     assert hook.check_paths(["autobot-frontend/src/never_written.vue"]) == 1
+
+
+def test_checker_verdicts_on_a_fixture_table_frontend(hook, monkeypatch):
+    """#22550: the shared core gives this checker the ratchet verdicts it always had."""
+    monkeypatch.setitem(hook.KNOWN_LARGE, "autobot-frontend/src/zz_old.vue", 700)
+    assert "over its recorded ceiling of 700" in hook.verdict(
+        "autobot-frontend/src/zz_old.vue", 701
+    )  # grandfathered file that grew
+    assert hook.verdict("autobot-frontend/src/zz_old.vue", 700) is None  # at the ceiling
+    assert hook.verdict("autobot-frontend/src/zz_old.vue", 650) is None  # under the ceiling is not a failure
+    assert hook.verdict("autobot-frontend/src/zz_new.vue", hook.MAX_LINES) is None
+    assert f"{hook.MAX_LINES + 1} lines" in hook.verdict(
+        "autobot-frontend/src/zz_new.vue", hook.MAX_LINES + 1
+    )  # new file over the limit

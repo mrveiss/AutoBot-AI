@@ -132,7 +132,7 @@ class RootCauseAnalyzer:
             return RootCauseReport(
                 task_id=task_id,
                 analysis_status="failed",
-                error_message=f"Analysis error: {str(e)}",
+                error_message="Analysis error",  # the cause is logged above, never sent (#22947)
             )
 
         try:
@@ -168,7 +168,7 @@ class RootCauseAnalyzer:
             return RootCauseReport(
                 task_id=task_id,
                 analysis_status="failed",
-                error_message=f"Analysis error: {str(e)}",
+                error_message="Analysis error",  # the cause is logged above, never sent (#22947)
             )
 
     async def _get_error_event_id(self, task_id: str) -> str | None:

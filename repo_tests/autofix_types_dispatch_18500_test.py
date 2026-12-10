@@ -50,16 +50,22 @@ def test_dispatch_checks_out_the_dispatched_branch_with_no_ref_and_runs_the_acti
         checkout["uses"].startswith("actions/checkout@") and "with" not in checkout
     ), "a dispatch checkout takes no ref"
     assert action["uses"] == _ACTION_USE
-    assert (
-        doc["concurrency"]["group"] == "${{ github.workflow }}-${{ github.ref }}"
+    group = doc["concurrency"]["group"]
+    # Keyed on the PR when the coordinator passes one, else on the branch ref: a PR number names one branch, so
+    # two dispatches on different branches never share a group (#22542).
+    assert group == (
+        "${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.ref }}"
     ), "dispatches on different branches must not cancel each other"
+    assert "pr_number" in doc["on"]["workflow_dispatch"]["inputs"], "the group key reads an input the dispatch declares"
 
 
 def test_the_reusable_caller_checks_out_no_computed_ref() -> None:
     doc = _doc(".github/workflows/auto-fix-generated-types.yml")
     assert "workflow_dispatch" not in doc["on"], "the reusable workflow has no trigger of its own"
     checkout, action = _steps(".github/workflows/auto-fix-generated-types.yml")
-    assert "ref" not in (checkout.get("with") or {}), "ci.yml is dispatch-triggered, so a computed ref is the shape CodeQL ejects"
+    assert "ref" not in (
+        checkout.get("with") or {}
+    ), "ci.yml is dispatch-triggered, so a computed ref is the shape CodeQL ejects"
     assert action["uses"] == _ACTION_USE
 
 
