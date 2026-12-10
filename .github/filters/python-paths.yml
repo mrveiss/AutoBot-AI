@@ -524,6 +524,9 @@ python:
   # it a change confined to this file (e.g. a bot refresh) ran nothing, so the
   # guard added to judge that file could not run on it.
   - '.test_durations_slm'
+  # #22924, #23031: the measurement stamp restored beside the durations; repo_tests/durations_staleness_test.py
+  # reads it by literal path, so a restored copy must count as covered like the durations it dates.
+  - '.test_durations_stamp'
   # Read by repo_tests/durations_cache_save_and_restore_test.py (#22743)
   - '.gitignore'
   # #17798: the test-only dependencies the python suite installs (ci.yml reads
