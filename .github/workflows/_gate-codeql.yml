@@ -90,6 +90,14 @@ jobs:
         if: ${{ runner.environment == 'self-hosted' }}
         run: bash scripts/ci/cgroup_memory_budget.sh
 
+      # #22975: the JS/TS extractor needs `node` on PATH. Hosted images ship it; the self-hosted pool does not. Pinning the
+      # version from .nvmrc on both makes them identical. No `cache:` -- the pool must not upload the setup-action cache.
+      - name: Set up Node.js for the TypeScript extractor
+        if: ${{ matrix.language == 'javascript-typescript' }}
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+
       - name: Initialize CodeQL
         uses: github/codeql-action/init@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea  # v4.39.4
         with:
