@@ -47,6 +47,7 @@ jobs:
         # (#14718) — same idiom as ssot-coverage.yml and trajectory-eval.yml.
         continue-on-error: true
       - uses: ./.github/actions/setup-gh   # #22910: no gh on the self-hosted pool
+        continue-on-error: true   # #22975: a warn-only gate; without gh the run block's retry_gh fails and it degrades quietly
 
       - name: Warn only on a runaway PR queue
         env:

@@ -212,7 +212,9 @@ def test_a_green_run_is_a_single_notice_with_status_and_executed(tmp_path) -> No
 
 
 def test_a_run_with_allowlisted_skips_is_still_a_notice(tmp_path) -> None:
-    case = support.skipped("repo_tests/promtool_rules_test.py", "test_a", "promtool not found at /x: install it")
+    case = support.skipped(
+        _CHROMA_A, "test_a", _STUB_REASON
+    )  # #22975: a skip still on the allowlist (the promtool one was retired)
     lines = suite_evidence.workflow_commands(_result(tmp_path, case, required_files=[_M]))
     assert len(lines) == 1 and lines[0].startswith("::notice::python-suite evidence success")
 

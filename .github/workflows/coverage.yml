@@ -82,6 +82,10 @@ jobs:
     # Instrumentation makes the tail shard far slower than the PR gate's, and
     # observed runner variance on this suite is roughly 2x for identical work.
     timeout-minutes: 90
+    permissions:  # pr-context reads the pull request; no `actions: write` (#17313)
+      contents: read
+      packages: read
+      pull-requests: read
 
     strategy:
       fail-fast: false
@@ -130,6 +134,31 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 2  # #19283: down-only ratchets read the base commit (HEAD^1)
+
+      # #21713: a PR into `release` is ratcheted against the head's merge base with main (#19466), from the rule's one
+      # home; without it base_commit() reads the release tip. Now that ci.yml's fan-out dispatches this workflow for a
+      # pull request (#22910) its base-reading guards are in scope. The same two steps as ci.yml's; held by
+      # repo_tests/release_promotion_base_wiring_21713_test.py. No `actions: write` (#17313): this job runs the suite.
+      - uses: ./.github/actions/pr-context
+        id: pr
+        with:
+          pr-number: ${{ inputs.pr_number }}
+          head-sha: ${{ inputs.head_sha }}
+          base-sha: ${{ inputs.base_sha }}
+      - uses: ./.github/actions/release-promotion-base  # #21713
+        id: release-base
+        with:
+          is-pr: ${{ steps.pr.outputs.is-pr }}
+          base-ref: ${{ steps.pr.outputs.base-ref }}
+          head-sha: ${{ steps.pr.outputs.head-sha }}
+      - name: Ratchet base (#19283)  # #21713
+        env:
+          EVENT_BASE: ${{ steps.release-base.outputs.base-sha || inputs.base_sha || github.event.merge_group.base_sha || '' }}
+        run: |
+          if [ -n "${EVENT_BASE//0/}" ]; then
+            git fetch --no-tags --depth=1 origin "$EVENT_BASE"
+            echo "AUTOBOT_RATCHET_BASE_SHA=${EVENT_BASE}" >> "$GITHUB_ENV"
+          fi
 
       - uses: ./.github/actions/restore-test-durations  # #22743
       - uses: ./.github/actions/setup-python-suite
