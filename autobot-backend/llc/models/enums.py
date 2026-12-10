@@ -427,6 +427,12 @@ class ActivityEventType(str, Enum):
     AGENT_STATUS_CHANGED = "agent.status_changed"
     AGENT_OFFBOARDED = "agent.offboarded"
 
+    # Human membership (#19987): a membership audit filters on these, not on entity_type.
+    # Rows logged before #19987 keep agent.assigned/agent.unassigned: history queries must include both families.
+    MEMBERSHIP_ADDED = "membership.added"
+    MEMBERSHIP_ROLE_CHANGED = "membership.role_changed"
+    MEMBERSHIP_REMOVED = "membership.removed"
+
     # Work item lifecycle
     WORK_ITEM_CREATED = "work_item.created"
     WORK_ITEM_UPDATED = "work_item.updated"
@@ -488,6 +494,21 @@ class ActivityEventType(str, Enum):
     # Template library (#20101: services/template.py named these before they existed)
     TEMPLATE_PUBLISHED = "template.published"
     TEMPLATE_IMPORTED = "template.imported"
+
+    # Smaller services (#20101): API keys, routines, review gate policies, work products.
+    API_KEY_ISSUED = "api_key.issued"  # pragma: allowlist secret — event-name string, not a credential
+    API_KEY_REVOKED = "api_key.revoked"  # pragma: allowlist secret — event-name string, not a credential
+    ROUTINE_CREATED = "routine.created"
+    ROUTINE_UPDATED = "routine.updated"
+    ROUTINE_ARCHIVED = "routine.archived"
+    ROUTINE_RUN_RECORDED = "routine.run_recorded"
+    REVIEW_GATE_POLICY_CREATED = "review_gate_policy.created"
+    REVIEW_GATE_POLICY_UPDATED = "review_gate_policy.updated"
+    REVIEW_GATE_POLICY_DELETED = "review_gate_policy.deleted"
+    WORK_PRODUCT_CREATED = "work_product.created"
+    BACKLOG_REORDERED = "backlog.reordered"
+    BUDGET_PROVISIONED = "budget.provisioned"
+    BUDGET_LIMIT_UPDATED = "budget.limit_updated"
 
 
 class WorkflowStatus(str, Enum):
