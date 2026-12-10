@@ -205,3 +205,22 @@ async def test_a_scan_failure_rolls_back_and_closes_the_attempt_with_one_failed_
     linked, result, failure, details = outcome.await_args.args
     assert linked is marker and result == "failed" and failure == "ConnectionError" and details["phase"] == "backend"
     slm.assert_not_awaited()  # a backend failure never proceeds to the SLM
+
+
+@pytest.mark.asyncio
+async def test_a_failing_rollback_still_writes_the_one_failed_outcome() -> None:
+    fix = _ids(1)[0]
+    scan = audit.EmailScan(fixable={fix: "a@example.com"}, originals={fix: "A@Example.com"})
+    marker, session, outcome = MagicMock(), _session(), AsyncMock(return_value=True)
+    session.rollback = AsyncMock(side_effect=ConnectionError("rollback"))
+    with (
+        patch.object(action, "scan_legacy_emails", AsyncMock(return_value=scan)),
+        patch.object(action, "_write", AsyncMock(side_effect=RuntimeError("boom"))),
+        patch.object(action, "record_control_outcome", outcome),
+        patch.object(action, "record_control_attempt", AsyncMock(return_value=marker)),
+        pytest.raises(ConnectionError),  # the rollback's error replaces the write's, the outcome is written regardless
+    ):
+        await action.execute_legacy_email_rewrite(_approval([fix]), session)
+    assert outcome.await_count == 1
+    linked, result, failure, details = outcome.await_args.args
+    assert linked is marker and result == "failed" and failure == "RuntimeError" and details["phase"] == "backend"

@@ -4,6 +4,7 @@
 # Author: mrveiss
 """The proposal carries SLM user ids; the SLM is called only after approval, and a failure is recorded (#18395)."""
 
+import asyncio
 import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -115,3 +116,33 @@ async def test_an_slm_failure_is_a_failed_outcome_for_the_slm_phase_and_not_swal
     assert linked is marker and result == "failed" and failure == "ConnectionError"
     assert details["phase"] == "slm" and details["error"] == "ConnectionError" and details["slm_listed"] == 1
     assert logged.called
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_slm_call_closes_the_attempt_once_and_propagates() -> None:
+    marker, outcome = MagicMock(), AsyncMock(return_value=True)
+    with (
+        patch.object(action, "record_control_outcome", outcome),
+        patch.object(action, "record_control_attempt", AsyncMock(return_value=marker)),
+        patch.object(action, "request_slm_rewrite", AsyncMock(side_effect=asyncio.CancelledError())),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await action.execute_legacy_email_rewrite(_approval([uuid.uuid4()]), _session())
+    assert outcome.await_count == 1
+    linked, result, failure, details = outcome.await_args.args
+    assert linked is marker and result == "failed" and failure == "CancelledError" and details["phase"] == "slm"
+
+
+@pytest.mark.asyncio
+async def test_a_non_mapping_slm_reply_is_one_failed_outcome() -> None:
+    marker, outcome = MagicMock(), AsyncMock(return_value=True)
+    with (
+        patch.object(action, "record_control_outcome", outcome),
+        patch.object(action, "record_control_attempt", AsyncMock(return_value=marker)),
+        patch.object(action, "request_slm_rewrite", AsyncMock(return_value=None)),
+        pytest.raises(action.SlmRewriteIncomplete),
+    ):
+        await action.execute_legacy_email_rewrite(_approval([uuid.uuid4()]), _session())
+    assert outcome.await_count == 1
+    linked, result, failure, details = outcome.await_args.args
+    assert linked is marker and result == "failed" and failure == "InvalidSlmResponse" and details["phase"] == "slm"
