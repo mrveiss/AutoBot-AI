@@ -46,7 +46,7 @@ WORKFLOWS_DIR = repo_root() / ".github" / "workflows"
 #: reason is non-empty, so an entry cannot be added as a bare silencer.
 ALLOWED: dict[tuple[str, str | None], str] = {
     ("duplication-guard.yml", "lower-pins"): (
-        "runs only on a push to main (`github.event_name == 'push'`), never on the pull_request "
+        "runs only on the nightly run of main (`github.event_name == 'schedule'`), never on the pull_request "
         "trigger, and pushes its own `automation/duplication-pins` branch to open a PR (#16324) -- "
         "never the branch under review and never main"
     ),

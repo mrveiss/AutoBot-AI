@@ -192,11 +192,10 @@ def test_workflow_triggers_permissions_and_no_pat() -> None:
     text = path.read_text(encoding="utf-8")
     spec = yaml.safe_load(text)
     triggers = spec.get("on", spec.get(True))
-    assert triggers["push"]["branches"] == ["main"]
+    assert "push" not in triggers, "no CI on a push to main (owner rule 2026-12-09): the schedule sweeps every open PR"
     assert triggers["schedule"] == [{"cron": "*/10 * * * *"}]
     assert "workflow_dispatch" in triggers
     assert set(triggers) == {
-        "push",
         "schedule",
         "workflow_dispatch",
     }, "no pull_request trigger since #20825: the sweeps cover every open PR"

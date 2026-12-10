@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Read the junit file one pre-board lane shard wrote (#21359).
+"""Read the junit file one python-suite shard wrote (#21359).
 
-Split from ``preboard_guard_lane_report.py`` so the verdict logic and the reading of pytest's writer
+Split from ``suite_evidence.py`` so the verdict logic and the reading of pytest's writer
 each stay small. Every shape below is what pytest's own ``_pytest/junitxml.py`` writes, read at the
-version the suite runs (9.2.0, ``junit_family=xunit1`` as the lane passes it):
+version the suite runs (9.2.0, ``junit_family=xunit1`` as the shards pass it):
 
 * call-time skip (``pytest.skip()``, a ``skip``/``skipif`` mark): ``<skipped type="pytest.skip"
   message="<reason>">path:line: <reason></skipped>``; pytest has already removed ``Skipped: ``.
@@ -108,8 +108,8 @@ def failures_of(case: ET.Element, nodeid: str) -> list[dict[str, str]]:
 
 
 def parse_junit(path: Path) -> dict[str, Any]:
-    """Executed count, failures, raw skips ``{nodeid, reason}`` and the files that ran, of one junit file."""
-    out: dict[str, Any] = {"executed": 0, "failed": [], "skipped": [], "ran": set()}
+    """Executed count, failures, raw skips, the files that ran and the file of each executed test, of one junit file."""
+    out: dict[str, Any] = {"executed": 0, "failed": [], "skipped": [], "ran": set(), "ran_each": []}
     for case in ET.parse(path).getroot().iter("testcase"):  # nosec B314  # our own pytest output
         nodeid, outcome = node_id(case), outcome_of(case)
         if outcome == "skipped":
@@ -117,5 +117,6 @@ def parse_junit(path: Path) -> dict[str, Any]:
             continue
         out["executed"] += 1
         out["ran"].add(file_of(nodeid))
+        out["ran_each"].append(file_of(nodeid))
         out["failed"] += failures_of(case, nodeid)
     return out
