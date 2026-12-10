@@ -30,6 +30,24 @@ _A_TO_M: dict[str, tuple[str, str, str]] = {
         "Workflow files are a subset of tracked YAML; compose, ansible and filter files grow at their "
         "own rate, so a share of all YAML would sink with nothing wrong.",
     ),
+    "ci-trusted-sidepiece-all-workflows": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Workflow files are a subset of tracked YAML (#22975); compose, ansible and filter files grow at "
+        "their own rate, so a share of all YAML would sink with nothing wrong.",
+    ),
+    "ci-sparse-checkout-cone-mode": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Workflows plus composite actions are a subset of tracked YAML (#22975); the rest grows at its own "
+        "rate, so a share of all YAML would sink with nothing wrong.",
+    ),
+    "ci-pool-setup-action-builtin-cache": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Workflows and composites that carry a setup-node or setup-python cache are a subset of tracked "
+        "YAML (#22975); the rest grows at its own rate, so a share of all YAML would sink with nothing wrong.",
+    ),
     "ci-requirements-one-install-workflows": (
         ABSOLUTE,
         "SUBSET_DRIFTS",

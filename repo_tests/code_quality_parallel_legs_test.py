@@ -142,7 +142,10 @@ def _cache_steps(job: str) -> list[dict]:
 def test_the_mypy_cache_is_restored_with_a_content_key_and_a_warm_fallback() -> None:
     mypy_cache = [s for s in _cache_steps("type-check") if s["with"]["path"] == ".mypy_cache"]
     assert len(mypy_cache) == 1
-    assert "if" not in mypy_cache[0]
+    assert mypy_cache[0].get("if") == "runner.environment != 'self-hosted'", (
+        "the cache restores on every GitHub-hosted run and stays on the host for the pool, whose uplink cannot "
+        "upload it (#22975)"
+    )
     assert mypy_cache[0]["with"]["restore-keys"], "restore-keys give a warm partial cache"
     key_step = _step("type-check", "Compute the mypy cache key")
     assert "hashFiles('requirements*.txt'" in str(key_step["env"]), "the key carries the requirements hash"

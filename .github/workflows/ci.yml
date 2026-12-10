@@ -1138,6 +1138,7 @@ jobs:
           -m "not integration and not slow and not distributed and not performance" \
           --tb=short \
           -o faulthandler_timeout="$PYTEST_FAULTHANDLER_TIMEOUT_S" \
+          --max-worker-restart=0 \
           --durations=25 \
           --durations-min=10.0 \
           -q

@@ -33,7 +33,7 @@ import yaml
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
-from tools.lint._scan_helpers import tracked_paths
+from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _ROOT = repo_root()
 _WORKFLOWS = _ROOT / ".github" / "workflows"
@@ -41,7 +41,13 @@ _WORKFLOWS = _ROOT / ".github" / "workflows"
 
 def _action_files(root: Path) -> list[Path]:
     """Every tracked composite ``action.yml``, from the index: worktrees live inside the working copy (#15955)."""
-    return sorted(root / n for n in tracked_paths(root, ".github/actions") if n.endswith("/action.yml"))
+    try:
+        tracked = tracked_paths(root, ".github/actions")
+    except EmptyEnumeration:
+        # An empty repository is what `reach_declarations_test` hands every declaration: it needs an empty RESULT,
+        # and the declaration's floor then raises the typed ReachFloorError (see excluded_tree_size_debt_test).
+        return []
+    return sorted(root / n for n in tracked if n.endswith("/action.yml"))
 
 
 _RUNS_ON = (
