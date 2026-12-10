@@ -53,6 +53,9 @@ scripts/scope_box_artefact_drift.py
 # image, and calls the docs generator that lives in the excluded pipeline-scripts tree
 # (#19674). Same fix as the tools above: keep the tool out of the image.
 scripts/ci/build_wiki.py
+# Test helper for the suite-evidence guards: it imports pipeline-scripts/suite_evidence.py and only pytest
+# loads it (#22975). Same fix as above: keep it out of the image.
+repo_tests/_suite_evidence_support.py
 
 # Documentation (not needed in containers)
 docs

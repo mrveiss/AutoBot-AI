@@ -176,9 +176,9 @@ def _uncovered(paths: list[str], trigger_paths: list[str]) -> list[str]:
 
 def test_every_file_a_scope_scans_is_covered_by_a_trigger_glob() -> None:
     """Per scanned extension, not per tree: a tree can be scanned for .ts yet only trigger on .py."""
-    on = _document()[True]
-    # A pull request reaches this workflow through ci.yml's fan-out, which reads the paths from the satellite filter (#20825).
-    trigger_paths = {"pull_request (satellite filter)": _satellite_paths(), "push": on["push"]["paths"]}
+    # A pull request or a landing stack reaches this workflow through ci.yml's fan-out, which reads the paths from the
+    # satellite filter (#20825); the workflow has no push trigger of its own.
+    trigger_paths = {"pull_request (satellite filter)": _satellite_paths()}
     for event, paths in trigger_paths.items():
         for _id, (trees, _pin, _log) in EXPECTED_SCOPES.items():
             for tree in trees:
@@ -226,7 +226,7 @@ def _lower_job() -> dict:
 def test_the_job_runs_only_on_a_green_push_and_never_pushes_main() -> None:
     job = _lower_job()
     assert job["needs"] == "duplication-guard"
-    assert "github.event_name == 'push'" in job["if"] and "result == 'success'" in job["if"]
+    assert "github.event_name == 'schedule'" in job["if"] and "result == 'success'" in job["if"]
     assert job["permissions"] == {"contents": "write", "pull-requests": "write"}
     run = "\n".join(step.get("run", "") for step in job["steps"])
     assert "git push --force-with-lease" in run

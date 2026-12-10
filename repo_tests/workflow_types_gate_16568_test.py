@@ -143,7 +143,6 @@ def _context(ready="true", types="true", slm="true", result="success", event="pu
             "run_types": types,
             "run_slm_types": slm,
             "is_pr": str(event == "pull_request").lower(),
-            "preflight": "false",
         }
     }
     return {

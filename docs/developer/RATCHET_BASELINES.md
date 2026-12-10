@@ -578,7 +578,7 @@ requires `now <= base`; it keeps no recorded number at all.
   the measured size is harmless (the base gates the file), and so is an entry whose file has reached
   600 lines or fewer (#22748: the hook passes it). A PR that shrinks a grandfathered file, to the
   limit or past it, does not edit the table.
-- **Shrinks are lowered by the bot, not by hand (#22748):** after every merge to main,
+- **Shrinks are lowered by the bot, not by hand (#22748):** once a day (a stale ceiling is harmless),
   `.github/workflows/repin-size-ceilings.yml` runs `--repin-ceilings` of each gate (Python, frontend,
   shell) and opens ONE pull request that lowers every ceiling above its file's size and drops every
   entry whose file is at or under 600. While that PR is open the bot leaves its head alone (#22203: a
