@@ -305,5 +305,5 @@ def write_refusal(exc: ValueError) -> HTTPException:
 
     Any other ``ValueError`` (e.g. an unknown approval category, GH#11206) stays 400.
     """
-    code = status.HTTP_422_UNPROCESSABLE_ENTITY if isinstance(exc, HierarchyViolation) else status.HTTP_400_BAD_REQUEST
+    code = status.HTTP_422_UNPROCESSABLE_CONTENT if isinstance(exc, HierarchyViolation) else status.HTTP_400_BAD_REQUEST
     return http_refusal(code, exc, scope="llc.write_refusal")
