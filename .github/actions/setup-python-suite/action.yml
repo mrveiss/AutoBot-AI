@@ -303,7 +303,7 @@ runs:
             echo "--- $f"
             sed -n '/^[[:space:]]*[^#[:space:]]/p' "$f" || echo "(unreadable: exit $?)"
           done
-          echo "--- apt-cache policy ffmpeg tesseract-ocr"
+          echo "--- apt-cache policy for this step's install packages (ffmpeg tesseract-ocr)"
           apt-cache policy ffmpeg tesseract-ocr || echo "(apt-cache failed: exit $?)"
           echo "--- index files in /var/lib/apt/lists: $(ls /var/lib/apt/lists 2>/dev/null | wc -l)"
           echo "::endgroup::"

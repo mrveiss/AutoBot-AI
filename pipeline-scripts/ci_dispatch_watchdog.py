@@ -31,8 +31,8 @@ This module handles both:
   workflow runs at all, approves the parked runs belonging to the current
   head commit of each open *same-repository* PR (bounded), and then publishes
   a commit status on every open PR head describing the dispatch state. A PR
-  whose CI never dispatched therefore carries a visible, named, non-green
-  context instead of silently reading as ready.
+  whose CI never dispatched carries a named, non-green context, except a
+  stack-only head with no runs (none is due, #23032), instead of reading ready.
 * ``--check probe`` — prints nothing but the credential verdict. It POSTs
   ``approve`` against a run that already succeeded, which GitHub rejects on
   state grounds, so it changes nothing and is safe to run from an unreviewed
