@@ -6,11 +6,16 @@
 # custom driver needs client git config a repo file cannot enforce. See #22748 and #19674.
 # ENV_VARS.md is not listed: only the table between its markers is generated.
 
-autobot-frontend/src/types/generated/api.ts linguist-generated=true
+# The two generated api.ts files also carry `-merge` (#22821): the built-in binary merge, which needs no client
+# config. On a conflict git keeps our copy in the work tree with NO conflict markers and leaves the path
+# unmerged, so `git commit` refuses until the file is regenerated (`npm run gen:types`) and `git add`ed.
+# `merge=ours` was rejected: it resolves silently and would keep a stale file. Server-side merges ignore this.
+autobot-frontend/src/types/generated/api.ts linguist-generated=true -merge
 autobot-frontend/src/types/_generated/workflow.ts linguist-generated=true
-autobot-slm-frontend/src/types/generated/api.ts linguist-generated=true
+autobot-slm-frontend/src/types/generated/api.ts linguist-generated=true -merge
 autobot-slm-frontend/openapi.json linguist-generated=true
 repo_tests/_reach_roots_record.py linguist-generated=true
+repo_tests/_reach_roots_record_*.py linguist-generated=true
 
 .test_durations linguist-generated=true -diff
 .test_durations_slm linguist-generated=true -diff

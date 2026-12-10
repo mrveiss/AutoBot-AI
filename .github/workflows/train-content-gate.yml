@@ -35,8 +35,9 @@ on:
 
 run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || github.workflow }}"
 concurrency:
-  group: train-content-gate-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.sha }}
-  cancel-in-progress: ${{ inputs.pr_number != '' }}
+  group: train-content-gate-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || (github.event_name == 'push' && github.ref || github.run_id) }}
+  # #22981: a newer push to main supersedes the still-queued/running run for an older main commit.
+  cancel-in-progress: ${{ inputs.pr_number != '' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 permissions: {}
 
@@ -100,8 +101,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
           # Only the pull request whose OWN merge commit is the pushed commit, from this repository, with a `train-*` head.
-          n=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" --jq \
+          n=$(retry_gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" --jq \
             "[.[] | select(.merge_commit_sha == \"${GITHUB_SHA}\" and .merged_at != null and (.head.ref | startswith(\"train-\")) and .head.repo.full_name == \"${GITHUB_REPOSITORY}\")] | length")
           echo "train=$([ "${n}" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 

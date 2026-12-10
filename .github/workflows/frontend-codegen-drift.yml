@@ -43,7 +43,10 @@ on:
       - 'autobot_shared/category_defaults.py'
       - 'autobot_shared/tool_catalogue.py'
       - 'autobot_shared/ssot_ssh.py'
+      - 'autobot_shared/ssot_tls.py'
       - 'autobot-backend/api/schemas_users_dashboard_layouts.py'
+      - 'autobot-backend/llc/models/budget.py'
+      - 'autobot-backend/services/permission_matcher.py'
       - 'requirements-ci/framework.txt'
       - 'constraints/shared.txt'  # #21471: CI-plane versions live here
 
@@ -77,8 +80,9 @@ on:
         type: string
 run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || github.workflow }}"
 concurrency:
-  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.ref }}
-  cancel-in-progress: ${{ inputs.pr_number != '' }}
+  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || (github.event_name == 'push' && github.ref || github.run_id) }}
+  # #22981: a newer push to main supersedes the still-queued/running run for an older main commit.
+  cancel-in-progress: ${{ inputs.pr_number != '' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 permissions:
   contents: read
@@ -98,7 +102,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib"   # + scripts/lib: pr-context sources retry_gh (#22828)
           persist-credentials: false
       - uses: ./.github/actions/pr-context
         with:
@@ -123,7 +127,6 @@ jobs:
             autobot-backend/requirements*.txt
             autobot-slm-backend/requirements*.txt
             requirements-ci/framework.txt
-            constraints/shared.txt
 
       - name: Install minimal codegen deps
         # The MANIFEST sources import pydantic, and autobot_shared/workflow/types.py

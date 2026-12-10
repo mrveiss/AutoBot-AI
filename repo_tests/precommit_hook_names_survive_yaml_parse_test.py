@@ -254,3 +254,35 @@ def test_no_two_hooks_print_the_same_name() -> None:
     names = _configured_names(_CONFIG.read_text(encoding="utf-8"))
     duplicates = sorted({name for name in names if names.count(name) > 1})
     assert not duplicates, f"hook names are not unique: {duplicates}"
+
+
+def duplicate_keys(config_text: str) -> list[tuple[int, str]]:
+    """``(line, key)`` for every mapping key repeated within one mapping (#22807).
+
+    ``yaml.safe_load`` keeps the LAST of two equal keys silently, so a second
+    ``exclude:`` on a hook discards the first with no warning.
+    """
+    found: list[tuple[int, str]] = []
+
+    class _Loader(yaml.SafeLoader):
+        pass
+
+    def _construct(loader: "yaml.SafeLoader", node: "yaml.MappingNode") -> dict:
+        seen: set = set()
+        for key_node, _ in node.value:
+            key = loader.construct_object(key_node)
+            if key in seen:
+                found.append((key_node.start_mark.line + 1, str(key)))
+            seen.add(key)
+        return loader.construct_mapping(node)
+
+    _Loader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct)
+    yaml.load(config_text, Loader=_Loader)  # noqa: S506 - SafeLoader subclass
+    return found
+
+
+def test_no_mapping_in_the_config_repeats_a_key() -> None:
+    """A repeated key (e.g. two ``exclude:`` on one hook) keeps only the last (#22807)."""
+    assert not duplicate_keys(_CONFIG.read_text(encoding="utf-8")), "duplicate YAML keys in config"
+    planted = "repos:\n  - hooks:\n      - id: a\n        exclude: x\n        exclude: y\n"
+    assert duplicate_keys(planted) == [(5, "exclude")], "detector missed a planted duplicate key"

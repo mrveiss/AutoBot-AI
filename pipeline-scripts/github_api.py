@@ -22,7 +22,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -45,7 +45,8 @@ SECONDARY_LIMIT_WAIT_SECONDS = 60.0
 
 # Transient-failure backoff (#22800): a 502/503/504, or a transport failure with no answer at all, on an
 # idempotent method is retried TRANSIENT_RETRIES times, waiting BACKOFF * 2**n (capped) between attempts.
-# POST is never retried here: a 502 may arrive after GitHub acted, and a repeat would duplicate the write.
+# POST is not retried here unless the caller says the write is safe to repeat (``idempotent=True``, #22977):
+# a 502 may arrive after GitHub acted, and a repeat of most writes would duplicate it.
 TRANSIENT_RETRIES = env_int_clamped("AUTOBOT_GITHUB_API_TRANSIENT_RETRIES", 3, 0, 10)
 TRANSIENT_BACKOFF_SECONDS = env_float_clamped("AUTOBOT_GITHUB_API_TRANSIENT_BACKOFF_SECONDS", 1.0, 0.0, 30.0)
 TRANSIENT_BACKOFF_MAX_SECONDS = 30.0
@@ -62,6 +63,10 @@ class WatchdogError(RuntimeError):
 
 class WatchdogConfigError(WatchdogError):
     """Raised when required environment configuration is absent or unusable."""
+
+
+class DeadlineExceeded(WatchdogError):
+    """The client's run-wide ``deadline`` has passed; no further request is attempted (#20573)."""
 
 
 class WatchdogApiError(WatchdogError):
@@ -113,12 +118,13 @@ def rate_limit_wait(status: int, body: Any, headers: Any, now: float) -> Optiona
     return SECONDARY_LIMIT_WAIT_SECONDS
 
 
-def transient_wait(method: str, status: int, attempt: int) -> Optional[float]:
+def transient_wait(method: str, status: int, attempt: int, idempotent: bool = False) -> Optional[float]:
     """Seconds to wait before retry number ``attempt`` (from 0) of a transient failure, else None.
 
-    None when the answer is not transient, the method is not idempotent, or the budget is spent.
+    None when the answer is not transient, the call is not idempotent (by method, or ``idempotent``
+    from a caller whose write is safe to repeat), or the budget is spent.
     """
-    if status not in TRANSIENT_STATUSES or method.upper() not in IDEMPOTENT_METHODS:
+    if status not in TRANSIENT_STATUSES or not (idempotent or method.upper() in IDEMPOTENT_METHODS):
         return None
     if attempt >= TRANSIENT_RETRIES:
         return None
@@ -134,6 +140,8 @@ class GitHubApi:
         repository: str,
         api_root: str = DEFAULT_API_ROOT,
         timeout: int = DEFAULT_REQUEST_TIMEOUT_SECONDS,
+        deadline: Optional[float] = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         # #15204: validated here as well as in load_config, because this is the
         # object that hands the value to the HTTP layer. Direct construction --
@@ -142,11 +150,17 @@ class GitHubApi:
         self.repository = repository
         self.api_root = api_root.rstrip("/")
         self.timeout = timeout
+        # #20573: an absolute ``clock()`` time after which no request starts and no wait outlasts it.
+        # None (the default) is no bound at all, which is what every other script relies on.
+        self.deadline = deadline
+        self.clock = clock
         # #19548: the last response's headers, so a caller can honour a
         # secondary-rate-limit ``Retry-After`` without a second transport.
         self.last_headers: Dict[str, str] = {}
 
-    def request(self, method: str, path: str, payload: Optional[Dict[str, Any]] = None) -> Tuple[int, Any]:
+    def request(
+        self, method: str, path: str, payload: Optional[Dict[str, Any]] = None, idempotent: bool = False
+    ) -> Tuple[int, Any]:
         """
         Issue a request and return ``(status_code, decoded_body)``.
 
@@ -167,18 +181,28 @@ class GitHubApi:
             wait = rate_limit_wait(status, body, headers, time.time())
             if wait is not None and rate_retries < RATE_LIMIT_RETRIES:
                 rate_retries += 1
-            elif (wait := transient_wait(method, status, transient_retries)) is not None:
+            elif (wait := transient_wait(method, status, transient_retries, idempotent)) is not None:
                 transient_retries += 1
             else:
                 return status, body
-            self.sleep(min(wait, RATE_LIMIT_MAX_WAIT_SECONDS))
+            self.sleep(self._within_deadline(min(wait, RATE_LIMIT_MAX_WAIT_SECONDS)))
 
     @staticmethod
     def sleep(seconds: float) -> None:
         time.sleep(seconds)
 
+    def _within_deadline(self, seconds: float) -> float:
+        """``seconds`` capped at the time left before ``deadline``; raises once none is left (#20573)."""
+        if self.deadline is None:
+            return seconds
+        remaining = self.deadline - self.clock()
+        if remaining <= 0:
+            raise DeadlineExceeded("run deadline passed; no further GitHub request is made")
+        return min(seconds, remaining)
+
     def _send(self, method: str, path: str, payload: Optional[Dict[str, Any]]) -> Tuple[int, Any, Any]:
         """One attempt: ``(status, decoded body, response headers or None)``."""
+        timeout = self._within_deadline(self.timeout)
         url = path if path.startswith("http") else f"{self.api_root}/{path.lstrip('/')}"
         data = json.dumps(payload).encode("utf-8") if payload is not None else None
         request = urllib.request.Request(url=url, method=method, data=data)
@@ -189,7 +213,7 @@ class GitHubApi:
             request.add_header("Content-Type", "application/json")
         self.last_headers = {}
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:  # noqa: S310 - fixed api host
+            with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - fixed api host
                 self.last_headers = {k.lower(): v for k, v in response.headers.items()}
                 body = response.read().decode("utf-8")
                 return response.status, (json.loads(body) if body else None), None
@@ -279,7 +303,8 @@ class GitHubApi:
         }
         if target_url:
             payload["target_url"] = target_url
-        status, _ = self.request("POST", f"/repos/{self.repository}/statuses/{sha}", payload)
+        # A status is last-wins per context, so a repeat after a lost answer only adds an entry (#22977).
+        status, _ = self.request("POST", f"/repos/{self.repository}/statuses/{sha}", payload, idempotent=True)
         return status
 
 

@@ -114,7 +114,15 @@ DECLARED_SCOPES = {
     ),
     "audit-writer-single-source": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
     "audit-integrity-wording": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
-    "container-hardening-inline": ("autobot-backend", "autobot_shared"),
+    "container-hardening-inline": (
+        "autobot-backend",
+        "autobot-browser-worker",
+        "autobot-infrastructure",
+        "autobot-npu-worker",
+        "autobot-slm-backend",
+        "autobot-tts-worker",
+        "autobot_shared",
+    ),
     "brand-mark-announcer-scan": ("libs/autobot-ui", "autobot-frontend/src", "autobot-slm-frontend/src"),
     "one-content-digest-scan": ("autobot-backend", "autobot_shared"),
     "timeout-message-from-constant": (
@@ -131,6 +139,7 @@ DECLARED_SCOPES = {
     "provider-key-env-read-scan": ("autobot-backend", "autobot_shared", "plugins"),
     "semantic-chunker-fork-scan": ("autobot-backend", "autobot_shared"),
     "migration-gate-test-import-sweep": ("autobot-backend/tests/migrations",),
+    "migration-gate-module-import-sweep": ("autobot-backend/migrations",),
     "paths-filter-workflow-sweep": (".github/workflows",),
     "parse-cache-direct-parse-scan": ("repo_tests",),
     "workflow-visible-name-sweep": (".github/workflows",),
@@ -468,6 +477,13 @@ DECLARED_SCOPES = {
     "one-after-commit-queue-21107": ("autobot-backend", "autobot_shared"),
     "one-done-path": ("autobot-backend",),
     "scheduled-workflows-derived-for-failure-report-21592": (".github/workflows",),
+    "asyncio-subprocess-kill-through-reap": (
+        "autobot-backend",
+        "autobot-slm-backend",
+        "autobot_shared",
+        "autobot-infrastructure",
+        "autobot-npu-worker",
+    ),
     "schema-packages-manifests": (
         "autobot-backend",
         "autobot-browser-worker",

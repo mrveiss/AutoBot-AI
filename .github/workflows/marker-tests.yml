@@ -178,7 +178,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/actions
+          sparse-checkout: ".github/actions\nscripts/lib"   # + scripts/lib: pr-context sources retry_gh (#22828)
           persist-credentials: false
       - uses: ./.github/actions/pr-context
         with:
@@ -285,15 +285,14 @@ jobs:
             echo "AUTOBOT_RATCHET_BASE_SHA=${EVENT_BASE}" >> "$GITHUB_ENV"
           fi
 
-      - name: Set up Python
-        uses: ./.github/actions/setup-python-ci
+      - name: Set up the Python suite environment (cached virtualenv, #22924)
+        uses: ./.github/actions/setup-python-suite
         with:
-          cache-dependency-path: |
-            requirements*.txt
-            autobot-backend/requirements*.txt
+          system-packages: 'false'
+          slm: 'false'
 
-      - name: Install CI requirements
-        uses: ./.github/actions/install-ci-requirements
+      - name: Create the overlay virtualenv (the shared one stays as cached, #22943)
+        run: bash scripts/ci/overlay_venv.sh
 
       - name: Install Python dependencies
         run: |

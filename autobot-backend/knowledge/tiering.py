@@ -32,6 +32,7 @@ off-heap relative to the hot tier.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import time
 from dataclasses import dataclass, field
 from enum import Enum
@@ -306,7 +307,7 @@ class CollectionTierManager:
         if entry is None or entry.index is None:
             raise KeyError(f"Collection {collection_id!r} not loaded in any tier")
 
-        if asyncio.iscoroutinefunction(getattr(entry.index, "search", None)):
+        if inspect.iscoroutinefunction(getattr(entry.index, "search", None)):
             return await entry.index.search(query, k)
         return await asyncio.to_thread(entry.index.search, query, k)
 
@@ -336,7 +337,7 @@ class CollectionTierManager:
         loader = {Tier.HOT: self._hot_loader, Tier.WARM: self._warm_loader, Tier.COLD: self._cold_loader}.get(new_tier)
         if loader:
             try:
-                if asyncio.iscoroutinefunction(loader):
+                if inspect.iscoroutinefunction(loader):
                     entry.index = await loader(entry.collection_id)
                 else:
                     entry.index = await asyncio.to_thread(loader, entry.collection_id)

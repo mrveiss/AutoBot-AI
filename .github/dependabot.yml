@@ -20,7 +20,8 @@
 #
 # Two separate levers: grouping reduces how many PRs EXIST, spreading reduces
 # how many arrive AT ONCE -- and arrival-at-once is what starves the shared
-# cross-PR CI queue (`python-suite-shard-N`, FIFO by push time, #16320).
+# cross-PR CI queue (`python-suite-shard-N-lane-L` on PRs, one lane per PR, FIFO by push time
+# within a lane; `python-suite-shard-N-<ref>` on main and trains, #16320).
 # Only the second is applied here. Peak day goes 20 -> 6.
 #
 #     mon  pip + uv    tue  pip    wed  npm    thu  pip    fri  docker + actions
@@ -439,10 +440,9 @@ updates:
       - dependency-name: "node"
         update-types: ["version-update:semver-major"]
 
-  # context7 MCP tool has its own npm deps — Dockerfile FROM is tracked above
-  # but the package.json runtime deps need their own ecosystem.
-  # (#7170 self-review found this — surfaced after #7163 + #7170 merged)
-  - package-ecosystem: "npm"
+  # context7 MCP tool: its only lockfile is bun.lock, so the `bun` ecosystem (#22892, majors ignored;
+  # #7170 found the npm gap). The Dockerfile FROM is tracked above.
+  - package-ecosystem: "bun"
     directory: "/autobot-infrastructure/shared/mcp/tools/context7"
     target-branch: "main"
     schedule:
@@ -456,6 +456,9 @@ updates:
       all-dependencies:
         patterns:
           - "*"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   # === #7182 P1: Production worker dirs ===
   # Comprehensive audit of all manifest files vs Dependabot coverage caught

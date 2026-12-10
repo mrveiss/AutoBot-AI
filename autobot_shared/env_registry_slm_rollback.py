@@ -1,6 +1,7 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-"""SLM rollback (#20214) and role-provisioning (#22211) environment variable registrations.
+"""SLM rollback (#20214), role-provisioning (#22211) and staged-frontend-publish (#22819) environment
+variable registrations.
 
 A sibling of ``env_registry_slm.py``, which has no room left under the 600-line ceiling.
 """
@@ -104,6 +105,22 @@ register_env_var(
         description=(
             "Seconds the xrdp removal waits for the RDP port to close after the units stop "
             "(roles/xrdp/defaults/main.yml, #22211)."
+        ),
+        component="slm",
+        range=(1, 3600),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="SLM_FRONTEND_PUBLISH_LOCK_WAIT_SECONDS",
+        type=int,
+        default=900,
+        description=(
+            "Seconds a staged frontend publish waits for another publish of the same frontend root to "
+            "release its lock before it fails, leaving `current` untouched. Read by "
+            "services/slm_frontend_build.py, build-publish-slm-frontend.sh and "
+            "roles/_shared/tasks/build_publish_slm_frontend.yml (#22819)."
         ),
         component="slm",
         range=(1, 3600),

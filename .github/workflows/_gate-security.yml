@@ -89,19 +89,17 @@ jobs:
     - name: Checkout code
       uses: actions/checkout@v7
 
-    - name: Set up Python 3.12
-      uses: actions/setup-python@v7
+    # #22924: a content-keyed venv of requirements-ci.txt ONLY (constraints/shared.txt applied, no test packages),
+    # under its own key prefix, so the audited set stays exactly the project's own and is never downloaded twice.
+    - name: Set up the audited environment (cached virtualenv, #22924)
+      uses: ./.github/actions/setup-python-suite
       with:
-        python-version-file: '.python-version'
-        cache: 'pip'
-        cache-dependency-path: |
-          requirements*.txt
-          autobot-backend/requirements*.txt
+        test-packages: 'false'
+        system-packages: 'false'
+        slm: 'false'
 
-    - name: Install CI requirements
-      uses: ./.github/actions/install-ci-requirements
-      with:
-        constraints: constraints/shared.txt
+    - name: Create the overlay virtualenv (the shared one stays as cached, #22943)
+      run: bash scripts/ci/overlay_venv.sh
 
     - name: Install Python dependencies
       run: |
@@ -115,7 +113,10 @@ jobs:
         "$RUNNER_TEMP/scanners/bin/python" -m pip install --upgrade pip
         "$RUNNER_TEMP/scanners/bin/python" -m pip install pip-audit safety
         echo "SCANNER_BIN=$RUNNER_TEMP/scanners/bin" >> "$GITHUB_ENV"
-        echo "PROJECT_PYTHON=$(command -v python)" >> "$GITHUB_ENV"
+        # The audited interpreter is the shared venv (VIRTUAL_ENV, set by setup-python-suite), not the overlay
+        # `python` on PATH: the overlay's own pip would shadow the shared venv's in what pip-audit and pip freeze see.
+        test -x "$VIRTUAL_ENV/bin/python"
+        echo "PROJECT_PYTHON=$VIRTUAL_ENV/bin/python" >> "$GITHUB_ENV"
 
     # GATES (#13543). pip-audit reports no severity field at all, so the gate
     # runs at `any` — filtering by a severity the tool never emits would pass

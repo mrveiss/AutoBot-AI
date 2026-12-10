@@ -153,6 +153,7 @@ autobot-backend/config/npu_workers.yaml
 config/settings.json
 backend/config/settings.json
 .env
+.env.pre-sync-env
 docker/.env.secrets
 docker/.redis-users.acl
 .env.local
@@ -575,6 +576,7 @@ autobot-slm-backend/ansible/tests/inventory/group_vars/
 # Per-test split durations: measurement output, saved to and restored from the Actions cache (#22743)
 /.test_durations
 /.test_durations_slm
+/.test_durations_stamp
 
 # === GENERATED: SLM non-English locales (#22744) ===
 # Built from en.json + autobot-frontend's locales by scripts/lift_locale_translations.py

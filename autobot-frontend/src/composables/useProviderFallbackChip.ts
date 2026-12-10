@@ -25,6 +25,7 @@
 import { reactive } from 'vue'
 import { createLogger } from '@/utils/debugUtils'
 import { useProviderFallbackApi } from '@/composables/useProviderFallbackApi'
+import { REASON_CALLER_CREDENTIAL_NOT_FAILED_OVER } from '@/constants/providerFallbackEvents'
 import type { ProviderFallbackPayload } from '@/constants/providerFallbackEvents'
 
 const logger = createLogger('useProviderFallbackChip')
@@ -58,6 +59,8 @@ export function useProviderFallbackChip(): UseProviderFallbackChipReturn {
 
   function start(resolve: ResolveTargetMessageId): () => void {
     return subscribeToFallbackEvents((payload: ProviderFallbackPayload) => {
+      // No model switch happened for a caller-credential failure, so there is nothing to chip (#22265).
+      if (payload.reason === REASON_CALLER_CREDENTIAL_NOT_FAILED_OVER) return
       const messageId = resolve(payload.conversation_id)
       if (!messageId) {
         logger.debug('PROVIDER_FALLBACK: no target message for conversation', payload.conversation_id)

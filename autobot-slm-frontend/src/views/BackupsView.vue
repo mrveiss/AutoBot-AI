@@ -18,12 +18,10 @@ import { ref, computed, onMounted } from 'vue'
 import { useSlmApi } from '@/composables/useSlmApi'
 import { useFleetStore } from '@/stores/fleet'
 import { formatFleetDateTime } from '@/composables/useTimezone'
-import { useToast } from '@/composables/useToast'
 import { errorText } from '@/utils/errorText'
 import { useI18n } from 'vue-i18n'
 import type { Backup, BackupRequest } from '@/types/slm'
-import { BaseModal, formatBytes } from '@autobot/ui'
-
+import { BaseModal, formatBytes, useToast } from '@autobot/ui'
 const { showToast } = useToast()
 // #13307: confirm/error strings go through i18n like the rest of the view;
 // they were the only hardcoded English left in this file.

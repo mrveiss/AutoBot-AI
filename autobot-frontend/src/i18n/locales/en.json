@@ -5158,6 +5158,7 @@
       "approvalRequired": "Approval Required",
       "classification": "Classification:",
       "estimatedDuration": "Estimated Duration:",
+      "estimatedRemaining": "Estimated Remaining:",
       "agentsInvolved": "Agents Involved:",
       "currentStep": "Current Step:",
       "viewFullWorkflow": "View Full Workflow",
@@ -5288,6 +5289,13 @@
     "heartbeatReasons": {
       "manual_pause_ui": "Manual pause from UI",
       "manual_wakeup_ui": "Manual wakeup from UI"
+    },
+    "heartbeatErrors": {
+      "forbidden": "You do not have permission to do that for this agent.",
+      "notFound": "This agent was not found.",
+      "conflict": "The agent is not in a state that allows this action.",
+      "invalid": "Some values are not valid. Check the interval and duration and try again.",
+      "generic": "The action failed. Please try again."
     },
     "status": "Agent Status",
     "config": "Agent Configuration",
@@ -10235,6 +10243,20 @@
     "generating": "Generating video…",
     "placeholder": "Video"
   },
+  "canvasExport": {
+    "title": "Export Canvas",
+    "format": "Format",
+    "includeCellTypes": "Include cell types",
+    "markdownCells": "Markdown cells",
+    "chartCells": "Chart cells",
+    "codeCells": "Code cells",
+    "formats": {
+      "markdown": "Markdown",
+      "pdf": "PDF",
+      "html": "HTML",
+      "json": "JSON"
+    }
+  },
   "plugins": {
     "capabilities": {
       "approvalDescription": "Approval description",
@@ -10547,6 +10569,7 @@
       "chains": "Configured chains",
       "timeline": "Live activity",
       "switched": "Switched",
+      "notFailedOver": "Not failed over: your own credential failed",
       "exhausted": "Exhausted",
       "refresh": "Refresh",
       "loading": "Loading fallback status…",
@@ -10710,6 +10733,21 @@
       "proposed": "Proposal pending approval",
       "refusedConflict": "That session is no longer ownerless or already has a pending proposal.",
       "refusedOwner": "That owner is not an active user."
+    },
+    "npuWorkerPair": {
+      "title": "Confirm NPU Worker Profile",
+      "pairedSuccessfully": "Worker {workerId} paired successfully.",
+      "workerProfile": "Worker profile",
+      "why": "Why?",
+      "recommended": "(recommended)",
+      "manualOverride": "Manual override — your choice will be saved.",
+      "saveProfile": "Save profile",
+      "profiles": {
+        "inference": "Inference",
+        "embedding": "Embedding",
+        "mixed": "Mixed (inference + embedding)",
+        "relay": "Relay (CPU-only forwarding)"
+      }
     }
   },
   "components": {
