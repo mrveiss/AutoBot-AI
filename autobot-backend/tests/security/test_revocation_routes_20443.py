@@ -30,6 +30,7 @@ from autobot_shared import membership_epoch
 from autobot_shared.auth.permissions import Role
 from autobot_shared.user_management import password_epoch
 from autobot_shared.user_management.revocation_outcome import (
+    MEMBERSHIP_INCOMPLETE_MESSAGE,
     RENAME_REVOCATION_INCOMPLETE_MESSAGE,
     REVOCATION_INCOMPLETE_MESSAGE,
 )
@@ -97,6 +98,22 @@ def store(monkeypatch):
     password_epoch.reset_epoch_store()
 
 
+@pytest.fixture(autouse=True)
+def bumps(monkeypatch):
+    """The membership-epoch store: records bumps, fails them while ``down``; no live Redis is touched."""
+    state = SimpleNamespace(bumped=[], down=False)
+
+    async def bump_once(org_id):
+        if state.down:
+            raise membership_epoch.MembershipEpochBumpError("no Redis client")
+        state.bumped.append(org_id)
+        return "token"
+
+    monkeypatch.setattr(membership_epoch, "MEMBERSHIP_EPOCH_BUMP_BACKOFF_SECONDS", 0.0)
+    monkeypatch.setattr(membership_epoch, "_bump_once", bump_once)
+    return state
+
+
 @pytest.fixture
 def world(monkeypatch):
     """The user, the organisation, the session they live in, and a client onto the real routers."""
@@ -130,11 +147,12 @@ async def _delete(world, path):
 
 
 @pytest.mark.asyncio
-async def test_user_deactivate_success_answers_200_and_writes_the_marker_once(world, store):
+async def test_user_deactivate_success_answers_200_and_writes_the_marker_once(world, store, bumps):
     response = await _post(world, f"/users/{world.user.id}/deactivate")
 
     assert response.status_code == 200 and response.json()["is_active"] is False
     assert store.tries == ["alice"], "written once: the scope's own exit does not run it again"
+    assert bumps.bumped == [ORG]
 
 
 @pytest.mark.asyncio
@@ -184,11 +202,12 @@ async def test_user_soft_delete_503_then_the_repeat_finds_the_soft_deleted_user_
 
 
 @pytest.mark.asyncio
-async def test_org_deactivate_success_marks_every_member_and_answers_200(world, store):
+async def test_org_deactivate_success_marks_every_member_and_answers_200(world, store, bumps):
     response = await _post(world, f"/organizations/{ORG}/deactivate")
 
     assert response.status_code == 200 and response.json()["is_active"] is False
     assert set(store.epochs) == set(MEMBERS)
+    assert bumps.bumped == [ORG]
 
 
 @pytest.mark.asyncio
@@ -250,3 +269,42 @@ async def test_a_rename_answers_503_saying_it_cannot_be_retried_when_the_marker_
     assert response.json()["detail"] == RENAME_REVOCATION_INCOMPLETE_MESSAGE
     assert world.user.username == "alice2" and world.session.commits == 1
     assert set(store.tries) == {"alice"}, "the marker is for the name the tokens carry"
+
+
+@pytest.mark.asyncio
+async def test_user_deactivate_answers_503_when_the_membership_bump_fails_the_change_stands_and_a_repeat_bumps(
+    world, store, bumps
+):
+    bumps.down = True
+    response = await _post(world, f"/users/{world.user.id}/deactivate")
+
+    assert response.status_code == 503 and response.json() == {"detail": MEMBERSHIP_INCOMPLETE_MESSAGE}
+    assert world.user.is_active is False and world.session.commits == 1
+    assert "alice" in store.epochs, "the revocation marker was written; only the bump failed"
+    bumps.down = False
+    _reconnect(world)
+
+    assert (await _post(world, f"/users/{world.user.id}/deactivate")).status_code == 200
+    assert bumps.bumped == [ORG]
+
+
+@pytest.mark.asyncio
+async def test_the_revocation_message_wins_when_both_the_marker_and_the_bump_fail(world, store, bumps):
+    store.down = bumps.down = True
+    response = await _post(world, f"/users/{world.user.id}/deactivate")
+
+    assert response.status_code == 503 and response.json() == {"detail": REVOCATION_INCOMPLETE_MESSAGE}
+
+
+@pytest.mark.asyncio
+async def test_org_deactivate_answers_503_when_the_membership_bump_fails_and_a_repeat_bumps(world, store, bumps):
+    bumps.down = True
+    response = await _post(world, f"/organizations/{ORG}/deactivate")
+
+    assert response.status_code == 503 and response.json() == {"detail": MEMBERSHIP_INCOMPLETE_MESSAGE}
+    assert world.org.is_active is False and world.session.commits == 1
+    bumps.down = False
+    _reconnect(world)
+
+    assert (await _post(world, f"/organizations/{ORG}/deactivate")).status_code == 200
+    assert bumps.bumped == [ORG]
