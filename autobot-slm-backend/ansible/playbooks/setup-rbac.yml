@@ -16,19 +16,36 @@
 #   ansible-playbook playbooks/setup-rbac.yml
 #   ansible-playbook playbooks/setup-rbac.yml -e "create_admin=true admin_username=admin admin_password=changeme"
 
+# Runs on the SLM host, against the SLM's own users database, with the SLM service's own layout: the code
+# directories, the venv, the PYTHONPATH and the credential files all come from the slm_manager role's defaults
+# (the one definition the systemd unit and the smoke test use), never from a second copy here. The SLM
+# starts with its admin user created by main.py:_ensure_admin_user; this play seeds the RBAC permissions and
+# roles and, only when asked, an admin with the admin role. deploy-slm-manager.yml imports it (#18395, #22420).
 - name: "AutoBot RBAC Setup"
-  hosts: backend
+  hosts: slm_server
   gather_facts: true
   become: true
-  become_user: autobot
+  # slm_user, slm_backend_dir, slm_shared_dir, slm_base_dir and the credential files come from the slm_manager and
+  # postgresql role defaults, loaded by the first two tasks at role-default precedence, so an inventory override wins.
+  # The play stays root: slm_user is not defined until those tasks ran, so the tasks that need it set it themselves.
+  become_user: root
   vars:
     # autobot.base_dir comes from inventory/group_vars/all.yml, the one definition (#18880).
-    python_venv: "{{ autobot.base_dir }}/venv"
+    python_venv: "{{ slm_backend_dir }}/venv"
+    # The SLM unit's PYTHONPATH (autobot-slm-backend.service.j2): the backend, autobot_shared, the base dir.
+    slm_python_path: "{{ slm_backend_dir }}:{{ slm_shared_dir }}:{{ slm_base_dir }}"
+    # Source the same env files the service reads, so the DB host and password match the live service.
+    slm_env_source: >-
+      set -a ;
+      test -f {{ postgresql_credentials_dir }}/{{ postgresql_credentials_file }} &&
+      . {{ postgresql_credentials_dir }}/{{ postgresql_credentials_file }} || true ;
+      test -f {{ slm_credentials_dir }}/{{ slm_credentials_file }} &&
+      . {{ slm_credentials_dir }}/{{ slm_credentials_file }} || true ;
+      set +a ;
     create_admin: false
-    admin_username: "admin"
-    admin_email: "admin@autobot.local"
+    # admin_username: unset → the SLM_ADMIN_USERNAME SSOT name (default "admin", #22425)
 
-    # System permissions matching src/user_management/models/role.py
+    # System permissions matching autobot-slm-backend/user_management/models/role.py
     system_permissions:
       # User management
       - { name: "users:read", resource: "users", action: "read", description: "View users" }
@@ -63,7 +80,7 @@
       - { name: "audit:read", resource: "audit", action: "read", description: "View audit logs" }
       - { name: "audit:write", resource: "audit", action: "write", description: "Manage audit logs (cleanup)" }
 
-    # System roles matching src/user_management/models/role.py
+    # System roles matching autobot-slm-backend/user_management/models/role.py
     system_roles:
       admin:
         description: "Full administrative access"
@@ -131,6 +148,20 @@
           - "files:view"
 
   tasks:
+    - name: Load the slm_manager role defaults
+      ansible.builtin.include_role:
+        name: slm_manager
+        tasks_from: load_defaults
+        public: true
+      become_user: root
+
+    - name: Load the postgresql role defaults
+      ansible.builtin.include_role:
+        name: postgresql
+        tasks_from: load_defaults
+        public: true
+      become_user: root
+
     - name: Display RBAC setup information
       debug:
         msg:
@@ -151,8 +182,11 @@
       when: not venv_check.stat.exists
 
     - name: Create RBAC initialization script
+      # Written as root (the scripts directory can be root-owned, 0755) and handed to the service user; only the
+      # Python run below drops to slm_user.
       copy:
         dest: "{{ autobot.base_dir }}/scripts/init_rbac.py"
+        owner: "{{ slm_user }}"
         mode: '0755'
         content: |
           #!/usr/bin/env python3
@@ -177,15 +211,17 @@
           import json
           import argparse
 
-          # Add project root to path
-          sys.path.insert(0, '{{ autobot.base_dir }}')
-
-          from src.user_management.models.role import (
+          # The SLM service's own package paths come from the PYTHONPATH the task sets (the unit's value):
+          # `user_management` is the SLM backend's package, `autobot_shared` sits under the base dir.
+          from user_management.database import close_engines, get_slm_session_maker
+          from user_management.models.role import (
               Permission, Role, RolePermission,
               SYSTEM_PERMISSIONS, SYSTEM_ROLES
           )
-          from src.user_management.models.base import get_session
-          from src.user_management.models.user import User
+          from user_management.services.admin_bootstrap import admin_role_ids, create_admin_user
+          from autobot_shared.ssot_slm_admin import slm_admin_username
+          from autobot_shared.user_management.user_service_errors import ReservedUsernameError
+          from user_management.services import TenantContext, UserService
           from sqlalchemy import select
           import uuid
 
@@ -296,65 +332,44 @@
               return assigned
 
 
-          async def create_admin_user(session, username, email, password_hash):
-              """Create initial admin user if not exists."""
-              # Check if user exists
-              result = await session.execute(
-                  select(User).where(User.username == username)
-              )
-              existing = result.scalar_one_or_none()
+          async def create_admin(session, username, email, password):
+              """Create the initial admin through the one helper SLM startup uses (#22420, #18395).
 
-              if existing:
+              True when the admin was created or the requested account already exists; False when the request was
+              refused (a reserved name, or its email held by another account), which fails the run.
+              """
+              if not await admin_role_ids(session):
+                  print("  ⚠ The system 'admin' role is not seeded: the admin is created without a role")
+              username = username or slm_admin_username()
+              extra = {"email": email} if email else {}
+              try:
+                  created = await create_admin_user(session, password, username, **extra)
+              except ReservedUsernameError as exc:
+                  print(f"  ✗ Admin username refused: {exc}")
+                  return False
+              if created:
+                  print(f"  ✓ Created admin user: {username}")
+                  return True
+              # create_admin_user answers False for any duplicate: only the requested username makes it a no-op.
+              if await UserService(session, TenantContext(is_platform_admin=True)).get_user_by_username(username):
                   print(f"  - Admin user exists: {username}")
-                  return False
-
-              # Get admin role
-              result = await session.execute(
-                  select(Role).where(Role.name == 'admin')
-              )
-              admin_role = result.scalar_one_or_none()
-
-              if not admin_role:
-                  print("  ⚠ Admin role not found!")
-                  return False
-
-              # Create user
-              user = User(
-                  id=uuid.uuid4(),
-                  username=username,
-                  email=email,
-                  password_hash=password_hash,
-                  is_active=True,
-                  is_verified=True
-              )
-              session.add(user)
-              await session.commit()
-
-              # Assign admin role
-              from src.user_management.models.role import UserRole
-              user_role = UserRole(
-                  user_id=user.id,
-                  role_id=admin_role.id
-              )
-              session.add(user_role)
-              await session.commit()
-
-              print(f"  ✓ Created admin user: {username}")
-              return True
+                  return True
+              print(f"  ✗ Admin user {username} not created: its email is already used by another account")
+              return False
 
 
           async def main():
               parser = argparse.ArgumentParser(description='Initialize RBAC system')
               parser.add_argument('--create-admin', action='store_true', help='Create admin user')
-              parser.add_argument('--admin-username', default='admin', help='Admin username')
-              parser.add_argument('--admin-email', default='admin@autobot.local', help='Admin email')
-              parser.add_argument('--admin-password-hash', help='Admin password hash')
+              parser.add_argument('--admin-username', default=None, help='Admin username (default: SLM_ADMIN_USERNAME)')
+              parser.add_argument('--admin-email', default=None, help='Admin email (default: the helper\'s ADMIN_EMAIL)')
+              parser.add_argument('--admin-password-stdin', action='store_true', help='Read the admin password from stdin')
               args = parser.parse_args()
 
               print("\n🔐 AutoBot RBAC Initialization")
               print("=" * 40)
 
-              async with get_session() as session:
+              async with get_slm_session_maker()() as session:
                   print("\n1️⃣  Initializing permissions...")
                   perm_count = await init_permissions(session)
                   print(f"   Created {perm_count} new permissions")
@@ -366,15 +381,20 @@
                   print("\n3️⃣  Assigning permissions to roles...")
                   await assign_permissions_to_roles(session)
 
-                  if args.create_admin and args.admin_password_hash:
+                  admin_ok = True
+                  if args.create_admin and args.admin_password_stdin:
                       print("\n4️⃣  Creating admin user...")
-                      await create_admin_user(
+                      admin_ok = await create_admin(
                           session,
                           args.admin_username,
                           args.admin_email,
-                          args.admin_password_hash
+                          sys.stdin.readline().rstrip("\n"),
                       )
 
+              await close_engines()
+              if not admin_ok:
+                  print("\n❌ RBAC initialized, but the requested admin was not created")
+                  return 1
               print("\n✅ RBAC initialization complete!")
               print("=" * 40)
               return 0
@@ -384,22 +404,32 @@
               sys.exit(asyncio.run(main()))
 
     - name: Run RBAC initialization script
-      command: >
-        {{ python_venv }}/bin/python {{ autobot.base_dir }}/scripts/init_rbac.py
-        {% if create_admin %}
-        --create-admin
-        --admin-username "{{ admin_username }}"
-        --admin-email "{{ admin_email }}"
-        {% if admin_password is defined %}
-        --admin-password-hash "{{ admin_password | password_hash('bcrypt') }}"
-        {% endif %}
-        {% endif %}
+      become_user: "{{ slm_user }}"
+      ansible.builtin.shell:
+        cmd: >-
+          {{ slm_env_source }}
+          {{ python_venv }}/bin/python {{ autobot.base_dir }}/scripts/init_rbac.py
+          {% if create_admin %}
+          --create-admin
+          {% if admin_username is defined %}
+          --admin-username {{ admin_username | quote }}
+          {% endif %}
+          {% if admin_email is defined %}
+          --admin-email {{ admin_email | quote }}
+          {% endif %}
+          {% if admin_password is defined %}
+          --admin-password-stdin
+          {% endif %}
+          {% endif %}
+        # The password goes in on stdin, never on the command line or in the environment; create_user hashes it.
+        stdin: "{{ admin_password | default(omit) }}"
+        executable: /bin/bash
       args:
-        chdir: "{{ autobot.base_dir }}"
+        chdir: "{{ slm_backend_dir }}"
       environment:
-        PYTHONPATH: "{{ autobot.base_dir }}"
+        PYTHONPATH: "{{ slm_python_path }}"
       register: rbac_init_result
-      # #19846: the command line carries the admin password hash; the check below keeps a failure readable
+      # #19846: stdin carries the admin password; the check below keeps a failure readable
       no_log: true
       failed_when: false
 
@@ -445,62 +475,61 @@
           - "  2. Assign roles to users"
           - "  3. Configure organization-specific roles if needed"
 
-# Verification Play
-- name: "Verify RBAC Setup"
-  hosts: backend
-  gather_facts: false
-  become: true
-  become_user: autobot
-  vars:
-    # autobot.base_dir comes from inventory/group_vars/all.yml, the one definition (#18880).
-    python_venv: "{{ autobot.base_dir }}/venv"
 
-  tasks:
+    # Verification: the same SLM layout and database the script just wrote to.
     - name: Verify permissions count in database
-      command: >
-        {{ python_venv }}/bin/python -c "
-        import asyncio
-        import sys
-        sys.path.insert(0, '{{ autobot.base_dir }}')
-        from src.user_management.models.role import Permission
-        from src.user_management.models.base import get_session
-        from sqlalchemy import select, func
+      become_user: "{{ slm_user }}"
+      ansible.builtin.shell:
+        cmd: |
+          {{ slm_env_source }}
+          {{ python_venv }}/bin/python - <<'PY'
+          import asyncio
+          from sqlalchemy import select, func
+          from user_management.database import close_engines, get_slm_session_maker
+          from user_management.models.role import Permission
 
-        async def count():
-            async with get_session() as session:
-                result = await session.execute(select(func.count(Permission.id)))
-                return result.scalar()
+          async def count():
+              async with get_slm_session_maker()() as session:
+                  result = await session.execute(select(func.count(Permission.id)))
+                  total = result.scalar()
+              await close_engines()
+              return total
 
-        print(asyncio.run(count()))
-        "
+          print(asyncio.run(count()))
+          PY
+        executable: /bin/bash
       args:
-        chdir: "{{ autobot.base_dir }}"
+        chdir: "{{ slm_backend_dir }}"
       environment:
-        PYTHONPATH: "{{ autobot.base_dir }}"
+        PYTHONPATH: "{{ slm_python_path }}"
       register: perm_count
       changed_when: false
 
     - name: Verify roles count in database
-      command: >
-        {{ python_venv }}/bin/python -c "
-        import asyncio
-        import sys
-        sys.path.insert(0, '{{ autobot.base_dir }}')
-        from src.user_management.models.role import Role
-        from src.user_management.models.base import get_session
-        from sqlalchemy import select, func
+      become_user: "{{ slm_user }}"
+      ansible.builtin.shell:
+        cmd: |
+          {{ slm_env_source }}
+          {{ python_venv }}/bin/python - <<'PY'
+          import asyncio
+          from sqlalchemy import select, func
+          from user_management.database import close_engines, get_slm_session_maker
+          from user_management.models.role import Role
 
-        async def count():
-            async with get_session() as session:
-                result = await session.execute(select(func.count(Role.id)))
-                return result.scalar()
+          async def count():
+              async with get_slm_session_maker()() as session:
+                  result = await session.execute(select(func.count(Role.id)))
+                  total = result.scalar()
+              await close_engines()
+              return total
 
-        print(asyncio.run(count()))
-        "
+          print(asyncio.run(count()))
+          PY
+        executable: /bin/bash
       args:
-        chdir: "{{ autobot.base_dir }}"
+        chdir: "{{ slm_backend_dir }}"
       environment:
-        PYTHONPATH: "{{ autobot.base_dir }}"
+        PYTHONPATH: "{{ slm_python_path }}"
       register: role_count
       changed_when: false
 
