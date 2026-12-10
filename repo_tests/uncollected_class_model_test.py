@@ -27,9 +27,13 @@ from pathlib import Path
 
 import pytest
 from repo_tests.uncollected_class_model import (
+    _PARSE_CACHE_SIZE,
     _REPO_ROOT,
+    _module_classes,
     _parse_module,
     _parsed,
+    _scan_module,
+    _test_modules,
     _unresolvable_bases,
     uncollected_test_methods,
 )
@@ -323,3 +327,14 @@ def test_an_unparseable_swept_file_fails_loudly_instead_of_reading_as_clean() ->
     message = str(raised.value)
     assert "unparseable_probe_test.py" in message, "the failure must name the file"
     assert "_SKIP" in message, "the failure must say how to exclude a file on purpose"
+
+
+def test_the_parse_caches_are_bounded_and_the_scan_summary_holds_no_tree() -> None:
+    """#23021: unbounded parse caches kept ~4,600 trees in one xdist worker."""
+    assert _parsed.cache_info().maxsize == _PARSE_CACHE_SIZE
+    assert _module_classes.cache_info().maxsize == _PARSE_CACHE_SIZE
+    assert 0 < _PARSE_CACHE_SIZE <= 256, "a large window is the leak again"
+
+    summary = _scan_module(_test_modules()[0])
+    assert not any(isinstance(item, ast.AST) for item in summary)
+    assert all(isinstance(site, str) for part in summary[2:] for site in part)
