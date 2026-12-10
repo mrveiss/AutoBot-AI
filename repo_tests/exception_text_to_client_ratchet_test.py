@@ -218,6 +218,15 @@ class TestTheDetectorWorksBeforeItsOutputIsRead:
         assert len(_keys(text)) == 1 and "return-dict" in _keys(text)[0]
         assert len(_keys(built)) == 1
 
+    def test_a_second_read_of_the_same_source_finds_the_same_sites(self) -> None:
+        """The AST is shared through parse_cache: unpacking targets in place emptied them for every later reader."""
+        text = (
+            "def h():\n    try:\n        run()\n    except Exception as e:\n"
+            "        a, b = str(e), 1\n        raise HTTPException(500, detail=a)\n"
+        )
+        first = _keys(text)
+        assert len(first) == 1 and _keys(text) == first
+
     def test_it_finds_websocket_close_reason_exception_and_bytes(self) -> None:
         text = (
             "async def h(websocket):\n    try:\n        run()\n    except Exception as e:\n"

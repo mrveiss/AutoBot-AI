@@ -134,7 +134,8 @@ def _base_name(target: ast.AST) -> str | None:
 
 
 def _flat_targets(node: ast.AST) -> list[ast.AST]:
-    raw = node.targets if isinstance(node, ast.Assign) else [node.target]
+    """The leaf targets of an assignment, tuples unpacked. Reads a copy: the AST is shared through ``parse_cache``."""
+    raw = list(node.targets) if isinstance(node, ast.Assign) else [node.target]
     flat: list[ast.AST] = []
     while raw:
         item = raw.pop()
