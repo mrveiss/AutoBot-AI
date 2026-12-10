@@ -237,6 +237,7 @@ class _KillableProc:
 
     def __init__(self):
         self.killed = False
+        self.returncode: int | None = None  # kill_and_reap reads it (#20924); None while the worker runs
         self.waiting = asyncio.Event()  # set once the supervisor is waiting on the worker
         self._exited = asyncio.Event()
 
@@ -247,6 +248,7 @@ class _KillableProc:
 
     def kill(self):
         self.killed = True
+        self.returncode = -9
         self._exited.set()
 
 
@@ -255,6 +257,7 @@ class _ExitedProc:
 
     def __init__(self, code):
         self._code = code
+        self.returncode = code
 
     async def wait(self):
         return self._code
