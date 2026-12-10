@@ -378,9 +378,11 @@ def _emitted_labels() -> set[str]:
     import ast
     from pathlib import Path
 
+    from autobot_shared.testfile_names import is_test_filename
+
     labels: set[str] = set()
     for path in (Path(__file__).parent / "analyzers").glob("*.py"):
-        if path.name.endswith("_test.py") or path.name.startswith("test_"):
+        if is_test_filename(path.name, include_js=False, include_conftest=False):
             continue
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.keyword) and node.arg == "mitigation_actions":
