@@ -87,10 +87,21 @@ def _run_apt_step(tmp_path: Path, environment: str, tools: tuple) -> tuple:
     for name in (*tools, "apt-get", "sudo"):
         (bin_dir / name).write_text(f'#!{_BASH}\necho "{name} $*" >> "{calls}"\n', encoding="utf-8")
         (bin_dir / name).chmod(0o755)
+    # #22910: the self-hosted branch hands PostgreSQL to install_pg_tools.sh, found beside the fallback script.
+    (bin_dir / "bash").symlink_to(_BASH)
+    stub_dir = tmp_path / "ci"
+    stub_dir.mkdir()
+    (stub_dir / "install_pg_tools.sh").write_text(
+        f'#!{_BASH}\necho "install_pg_tools" >> "{calls}"\n', encoding="utf-8"
+    )
     script = [s for s in _steps().values() if s.get("name") == _APT_STEP][0]["run"]
     result = subprocess.run(  # nosec B603  # fixed argv: bash and the action's own step script
         [_BASH, "-c", script],
-        env={"PATH": str(bin_dir), "RUNNER_ENVIRONMENT": environment},
+        env={
+            "PATH": str(bin_dir),
+            "RUNNER_ENVIRONMENT": environment,
+            "APT_FALLBACK_SCRIPT": str(stub_dir / "apt_fallback_mirror.sh"),
+        },
         capture_output=True,
         text=True,
         timeout=60,
@@ -103,7 +114,7 @@ def test_self_hosted_with_both_tools_skips_apt_and_says_so(tmp_path: Path) -> No
     result, calls = _run_apt_step(tmp_path, "self-hosted", ("ffmpeg", "tesseract"))
     assert result.returncode == 0, result.stderr
     assert "apt cache verdict: skip (self-hosted" in result.stdout
-    assert calls == ""
+    assert calls == "install_pg_tools\n", "PostgreSQL comes from install_pg_tools.sh, never from apt or sudo"
 
 
 @pytest.mark.parametrize("present", [("ffmpeg",), ("tesseract",), ()])
@@ -112,6 +123,7 @@ def test_self_hosted_missing_a_tool_fails_loudly_and_never_runs_apt(tmp_path: Pa
     assert result.returncode == 1
     assert "::error title=self-hosted host lacks" in result.stderr
     assert "apt-get" not in calls
+    assert "install_pg_tools" not in calls
 
 
 def test_hosted_keeps_its_own_early_out(tmp_path: Path) -> None:
@@ -119,6 +131,7 @@ def test_hosted_keeps_its_own_early_out(tmp_path: Path) -> None:
     assert result.returncode == 0
     assert "ffmpeg and tesseract already present" in result.stdout
     assert "apt cache verdict" not in result.stdout
+    assert "install_pg_tools" not in calls, "hosted images ship PostgreSQL"
 
 
 def _job_steps(job: str) -> list:
@@ -147,3 +160,23 @@ def test_short_check_on_the_host_installs_into_a_per_job_venv_first() -> None:
     assert venv["if"] == "runner.environment == 'self-hosted'"
     assert '"$RUNNER_TEMP/short-check-venv"' in venv["run"] and "host_venv_cache.sh pip-cache" in venv["run"]
     assert names.index(venv["name"]) < names.index("Install what the guards import")
+
+
+def test_install_pg_tools_is_a_no_op_when_the_host_already_has_postgresql(tmp_path: Path) -> None:
+    """#22910: the live-psql tests need real binaries; a host that has them downloads nothing."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name in ("initdb", "pg_ctl", "postgres", "psql", "createdb", "apt-get", "apt-cache"):
+        (bin_dir / name).write_text(f'#!{_BASH}\necho "{name} $*" >> "{tmp_path / "calls"}"\n', encoding="utf-8")
+        (bin_dir / name).chmod(0o755)
+    result = subprocess.run(  # nosec B603  # fixed argv: bash and the repo's own script
+        [_BASH, str(repo_root() / "scripts/ci/install_pg_tools.sh")],
+        env={"PATH": f"{bin_dir}:/usr/bin:/bin", "CI_HOST_CACHE_ROOT": str(tmp_path / "cache")},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "already on this host" in result.stdout
+    assert not (tmp_path / "calls").exists(), "nothing was resolved or downloaded"

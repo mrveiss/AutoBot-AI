@@ -6,7 +6,7 @@ name: import-hermeticity-sweep
 # by "Choose what to sweep", from repo_tests/_import_hermeticity_scope.py -- the same
 # module the test reads its population from:
 #
-#   push to main, schedule, dispatch          FULL    these read the base
+#   stack run, schedule, dispatch             FULL    these read the base
 #   PR touching the sweep's own files         FULL    only a full run judges every
 #                                                     baseline entry
 #   PR touching an environment input          FULL    requirements-ci*, constraints, the
@@ -22,7 +22,8 @@ name: import-hermeticity-sweep
 # A SUBSET does not reach a module that gets to the changed one only through an
 # intermediate's FUNCTION called at import time, a change confined to a module outside
 # the swept packages, or a deleted module's former importers.
-# The FULL run on the push that merges the PR covers each; the scope module lists them.
+# The FULL run on the landing stack (a ci.yml `fan-out` dispatch without a pull request) covers each; the scope
+# module lists them.
 #
 # Failures are compared with the frozen, shrink-only baseline of the 54 offenders the
 # first full run found (repo_tests/import_hermeticity_known_offenders.py; #16262 drains
@@ -34,23 +35,10 @@ name: import-hermeticity-sweep
 # A schedule runs the DEFAULT branch's copy of a workflow. Since #16221 the default
 # branch is main, which carries this one, and the schedule fires: scheduled runs
 # 43588365281, 43710051996 and 43865400643 (2026-11-14 to 2026-11-16) read main. The
-# push trigger reads main after each merge that can change the answer. Only non-PR runs
+# nightly run reads main, and the landing stack's fan-out runs it FULL before a merge can change the answer
+# (no push trigger: CI runs only on the stack, owner rule 2026-12-09). Only non-PR runs
 # open, update or close an issue: those describe the base, not a diff that may never merge.
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'autobot-backend/**'
-      - 'autobot-slm-backend/**'
-      - 'autobot_shared/**'
-      - 'requirements-ci.txt'
-      - 'requirements-ci/**'
-      - 'constraints/shared.txt'  # #21471: CI-plane versions live here
-      - '.python-version'  # #21471: setup-python-ci reads the interpreter version here
-      - 'repo_tests/_import_hermeticity_scope.py'
-      - 'repo_tests/import_hermeticity_known_offenders.py'
-      - 'repo_tests/import_hermeticity_test.py'
-      - '.github/workflows/import-hermeticity-sweep.yml'
   schedule:
     - cron: "0 4 * * *"  # daily 04:00 UTC
   workflow_dispatch:
@@ -88,7 +76,16 @@ jobs:
   pr-context:
     name: pr-context
     if: ${{ inputs.pr_number != '' }}
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -97,7 +94,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: ".github/actions\nscripts/lib"   # + scripts/lib: pr-context sources retry_gh (#22828)
+          sparse-checkout: ".github/actions\nscripts/lib\nscripts/ci"   # + scripts/lib: pr-context sources retry_gh (#22828); scripts/ci: setup-gh (#22910)
           persist-credentials: false
       - uses: ./.github/actions/pr-context
         with:
@@ -107,7 +104,16 @@ jobs:
 
   sweep:
     # Held (dependabot / release promotion), draft and un-admitted pull requests never reach this job: ci.yml's `fan-out` dispatches only what its `changes` job marked ready (#20825).
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 45
     # issues: write so a red sweep on the base reaches a reader. A push or scheduled
     # run has no PR and no author to notify, so without it a regression goes red with
@@ -128,7 +134,7 @@ jobs:
       # pull request's run names its merge base; a push or schedule run still reads HEAD^1.
       - name: Ratchet base (#19283)
         env:
-          EVENT_BASE: ${{ inputs.base_sha || (github.event_name == 'push' && github.event.before) || '' }}
+          EVENT_BASE: ${{ inputs.base_sha || '' }}
         run: |
           if [ -n "${EVENT_BASE//0/}" ]; then
             git fetch --no-tags --depth=1 origin "$EVENT_BASE"
