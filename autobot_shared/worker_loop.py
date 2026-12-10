@@ -232,8 +232,14 @@ _DISPOSERS: tuple[tuple[str, str, str], ...] = (
 )
 
 
+# Disposers abandoned on timeout. The loop holds tasks weakly, so a stalled disposer that
+# nothing else references can be collected mid-flight; keep each until it finishes.
+_ABANDONED_DISPOSERS: set["asyncio.Future[None]"] = set()
+
+
 def _consume_result(task: "asyncio.Future[None]") -> None:
-    """Retrieve an abandoned disposer's outcome so asyncio never logs it as unretrieved."""
+    """Release an abandoned disposer and retrieve its outcome so asyncio never logs it as unretrieved."""
+    _ABANDONED_DISPOSERS.discard(task)
     if not task.cancelled():
         task.exception()
 
@@ -248,6 +254,7 @@ async def _run_disposer(name: str, step: Callable[[], Awaitable[None]], share: f
     task = asyncio.ensure_future(step())
     done, _ = await asyncio.wait({task}, timeout=max(share, 0.0))
     if not done:
+        _ABANDONED_DISPOSERS.add(task)
         task.cancel()
         task.add_done_callback(_consume_result)
         logger.warning("worker loop shutdown: %s disposal exceeded its %.1fs share", name, share)
