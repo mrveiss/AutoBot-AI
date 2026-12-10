@@ -44,6 +44,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.models.pagination import PaginationParams
 from autobot_shared.time_utils import parse_utc_iso
+from autobot_shared.user_management.user_service_errors import DuplicateUserError
 from security.human_admin import refuse_service_principal
 from services.audit.integrity import current_head, last_report, report_summary, verify_chain
 from services.audit_logger import AuditResult, get_audit_logger
@@ -90,7 +91,8 @@ def _build_query_dict(
 
 
 #: A user-DB blip (driver, connection or OS level) must not turn an audit read into a 500.
-_USER_DB_ERRORS = (SQLAlchemyError, OSError)
+# DuplicateUserError: an ambiguous case-variant pair (#22425) must degrade to the raw filter, not a 500.
+_USER_DB_ERRORS = (SQLAlchemyError, OSError, DuplicateUserError)
 
 
 async def _actor_filter(user_id: str | None) -> list[str] | None:
