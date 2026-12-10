@@ -151,6 +151,7 @@ class _FakeProc:
 
     def __init__(self):
         self.killed = False
+        self.returncode: int | None = None  # kill_and_reap reads it (#20924); None while the worker runs
         self._exited = asyncio.Event()
 
     async def wait(self):
@@ -161,10 +162,12 @@ class _FakeProc:
 
     def kill(self):
         self.killed = True
+        self.returncode = -9
         self._exited.set()
 
     def finish(self):
         """Mirror a real subprocess exiting once its task state is terminal."""
+        self.returncode = 0
         self._exited.set()
 
 
