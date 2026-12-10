@@ -56,6 +56,10 @@ def test_unparseable_workflow_text_cannot_show_absence(policy):
     assert policy.declares_pr_trigger("on: [unclosed\n  - : :") is True
 
 
+def test_a_malformed_on_list_cannot_show_absence(policy):
+    assert policy.declares_pr_trigger("on: [push, {pull_request: null}]\n") is True
+
+
 def test_stack_only_policy_reads_the_whole_directory(policy, tmp_path):
     (tmp_path / "a.yml").write_text(STACK_ONLY_WORKFLOW, encoding="utf-8")
     assert policy.stack_only_policy(str(tmp_path)) is True

@@ -35,6 +35,8 @@ def declares_pr_trigger(text: str) -> bool:
     if isinstance(triggers, str):
         return triggers in PR_TRIGGERS
     if isinstance(triggers, (list, dict)):
+        if not all(isinstance(t, str) for t in triggers):
+            return True  # malformed on: — absence of a trigger cannot be shown
         return any(t in PR_TRIGGERS for t in triggers)
     return triggers is not None
 

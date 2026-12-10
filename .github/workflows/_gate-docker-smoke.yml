@@ -224,12 +224,12 @@ jobs:
             out="$(jq -n --arg p "$SLM_ADMIN_PASSWORD" '{username: "admin", password: $p}' \
               | fe_http --header 'Content-Type: application/json' "$url/auth/login")"
             printf '%s\n' "${out#*$'\n'}" > /tmp/slm-login.json
-            printf '%s' "${out%%$'\n'*}"
+            out="${out%%$'\n'*}"; printf '%s' "${out:-000}"
           }
           read_users() {
             local out
             out="$(fe_http --header "Authorization: Bearer $token" "$url/autobot-users" < /dev/null)"
-            printf '%s' "${out%%$'\n'*}"
+            out="${out%%$'\n'*}"; printf '%s' "${out:-000}"
           }
           code="$(login)"
           [ "$code" = 200 ] || { echo "::error::SLM login answered $code with autobot_users up"; exit 1; }
@@ -258,7 +258,7 @@ jobs:
           # #7066: || true to swallow SIGPIPE from wget when head exits early.
           # These pipelines are informational only — the actual smoke gate is
           # the docker-compose healthchecks above. With set -o pipefail (added
-          # by #7019), curl receives SIGPIPE → exit 23 → step fails.
+          # by #7019), a wget killed by SIGPIPE would fail the step.
           fe() { docker compose --env-file docker/.env.docker exec -T autobot-frontend "$@" < /dev/null; }
           echo ""
           echo "=== Frontend Health Check ==="
