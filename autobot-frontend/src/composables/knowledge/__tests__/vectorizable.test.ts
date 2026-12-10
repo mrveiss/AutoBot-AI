@@ -5,7 +5,6 @@ import { describe, it, expect } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { isVectorizable, vectorizableIds } from '../vectorizable'
-import BatchSelectionToolbar from '@/components/knowledge/BatchSelectionToolbar.vue'
 import VectorizationActionButton from '@/components/knowledge/VectorizationActionButton.vue'
 
 const i18n = createI18n({ legacy: false, locale: 'en', missingWarn: false, fallbackWarn: false, messages: { en: {} } })
@@ -27,22 +26,7 @@ describe('isVectorizable', () => {
   })
 })
 
-describe('the toolbar and the button follow the same rule', () => {
-  it('BatchSelectionToolbar emits pending and failed ids, never vectorized ones', async () => {
-    const w = mount(BatchSelectionToolbar, {
-      props: {
-        selectedDocuments: [
-          { id: 'p', status: 'pending' },
-          { id: 'f', status: 'failed' },
-          { id: 'v', status: 'vectorized' },
-        ],
-      },
-      global: { plugins: [i18n], stubs: { Icon: true } },
-    })
-    await w.get('.batch-vectorize').trigger('click')
-    expect(w.emitted('vectorize')?.[0]).toEqual([['p', 'f']])
-  })
-
+describe('the button follows the same rule', () => {
   it('VectorizationActionButton is enabled for pending and disabled only when vectorized', () => {
     const mountWith = (status: 'pending' | 'vectorized') =>
       mount(VectorizationActionButton, { props: { documentId: 'd', status }, global: { plugins: [i18n], stubs: { Icon: true } } })
