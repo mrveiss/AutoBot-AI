@@ -3245,9 +3245,8 @@ before summarizing.
         Returns:
             Dictionary with LLM parameters. Issue #620.
         """
+        self._register_user_message_in_history(session, message)  # before the first await: concurrent turns (#22450)
         lightweight_mode = await decide_lightweight_mode([{"role": "user", "content": message}])  # MVA-1992, GH#9050
-
-        self._register_user_message_in_history(session, message)
 
         use_knowledge = context.get("use_knowledge", True) if context else True
         # Issue #1325: Extract language from context for system prompt
