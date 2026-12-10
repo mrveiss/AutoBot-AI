@@ -99,7 +99,7 @@ async def _known_paths(session: AsyncSession, candidates: list[str]) -> set[str]
     return known
 
 
-async def find_orphans(session: AsyncSession, root: Path) -> tuple[list[str], bool]:
+async def find_orphan_files(session: AsyncSession, root: Path) -> tuple[list[str], bool]:
     """Paths (relative to *root*, sorted) of final-store files with no row; and whether the scan was cut short."""
     resolved = root.resolve()
     files, truncated = await asyncio.to_thread(
@@ -142,7 +142,7 @@ async def propose_orphan_files(session: AsyncSession, root: Path) -> tuple[dict[
     """
     if await _proposals(session, ApprovalStatus.PENDING):
         return {"orphan_files": 0, "orphan_proposed": 0, "orphan_pending": 1}, None
-    orphans, truncated = await find_orphans(session, root)
+    orphans, truncated = await find_orphan_files(session, root)
     logger.info("#20160: %d attachment file(s) have no row (scan truncated: %s)", len(orphans), truncated)
     counts = {"orphan_files": len(orphans), "orphan_proposed": 0, "orphan_pending": 0}
     if not orphans:
