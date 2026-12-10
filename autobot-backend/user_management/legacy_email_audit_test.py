@@ -123,10 +123,11 @@ async def test_rewrite_revalidates_skips_collisions_and_sets_only_email() -> Non
         collisions={collided},
     )
     session = _session()
-    log, attempt = AsyncMock(return_value=True), AsyncMock(return_value=MagicMock())
+    marker = MagicMock()
+    outcome, attempt = AsyncMock(return_value=True), AsyncMock(return_value=marker)
     with (
         patch.object(action, "scan_legacy_emails", AsyncMock(return_value=scan)),
-        patch.object(action, "audit_log", log),
+        patch.object(action, "record_control_outcome", outcome),
         patch.object(action, "record_control_attempt", attempt),
     ):
         await action.execute_legacy_email_rewrite(_approval([fix, collided, healed, unknown]), session)
@@ -136,12 +137,32 @@ async def test_rewrite_revalidates_skips_collisions_and_sets_only_email() -> Non
     assert set(updates[0].compile().params) - {"id_1", "email_1", "updated_at"} == {"email"}
     assert updates[0].compile().params["email"] == "alice@example.com"
     assert updates[0].compile().params["email_1"] == "Alice@Example.com"  # guarded by the email the scan read
-    outcomes = [c.kwargs["result"] for c in log.await_args_list]
-    assert outcomes == ["success"]  # the attempt row is the shared helper's
     attempt.assert_awaited_once()
     assert attempt.await_args.kwargs["details"]["listed"] == 4
-    assert log.await_args_list[-1].kwargs["details"]["skipped"] == 3
-    assert "@" not in repr(log.await_args_list)
+    outcome.assert_awaited_once()  # the attempt's own outcome, linked by the helper
+    linked, result, failure, details = outcome.await_args.args
+    assert linked is marker and result == "success" and failure is None
+    assert details["phase"] == "backend" and details["skipped"] == 3
+    assert "@" not in repr(outcome.await_args_list)
+
+
+@pytest.mark.asyncio
+async def test_a_backend_write_failure_is_a_failed_outcome_for_the_backend_phase() -> None:
+    fix = _ids(1)[0]
+    scan = audit.EmailScan(fixable={fix: "a@example.com"}, originals={fix: "A@Example.com"})
+    marker, session = MagicMock(), _session()
+    outcome = AsyncMock(return_value=True)
+    with (
+        patch.object(action, "scan_legacy_emails", AsyncMock(return_value=scan)),
+        patch.object(action, "_write", AsyncMock(side_effect=RuntimeError("boom"))),
+        patch.object(action, "record_control_outcome", outcome),
+        patch.object(action, "record_control_attempt", AsyncMock(return_value=marker)),
+        pytest.raises(RuntimeError),
+    ):
+        await action.execute_legacy_email_rewrite(_approval([fix]), session)
+    session.rollback.assert_awaited_once()
+    linked, result, failure, details = outcome.await_args.args
+    assert linked is marker and result == "failed" and failure == "RuntimeError" and details["phase"] == "backend"
 
 
 @pytest.mark.asyncio

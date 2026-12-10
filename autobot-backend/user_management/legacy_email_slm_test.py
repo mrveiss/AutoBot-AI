@@ -78,7 +78,7 @@ async def test_the_slm_is_called_only_by_the_approved_executor_with_the_listed_i
     approval = _approval(ids)
     call = AsyncMock(return_value={"rewritten": 2, "skipped": 0})
     with (
-        patch.object(action, "audit_log", AsyncMock(return_value=True)),
+        patch.object(action, "record_control_outcome", AsyncMock(return_value=True)),
         patch.object(action, "record_control_attempt", AsyncMock(return_value=MagicMock())),
         patch.object(action, "request_slm_rewrite", call),
     ):
@@ -97,18 +97,18 @@ async def test_a_refused_approval_never_reaches_the_slm() -> None:
 
 
 @pytest.mark.asyncio
-async def test_an_slm_failure_is_recorded_in_the_audit_entry_and_not_swallowed() -> None:
+async def test_an_slm_failure_is_a_failed_outcome_for_the_slm_phase_and_not_swallowed() -> None:
     approval = _approval([uuid.uuid4()])
-    log = AsyncMock(return_value=True)
+    marker, outcome = MagicMock(), AsyncMock(return_value=True)
     with (
-        patch.object(action, "audit_log", log),
-        patch.object(action, "record_control_attempt", AsyncMock(return_value=MagicMock())),
+        patch.object(action, "record_control_outcome", outcome),
+        patch.object(action, "record_control_attempt", AsyncMock(return_value=marker)),
         patch.object(action, "request_slm_rewrite", AsyncMock(side_effect=ConnectionError("down"))),
         patch.object(action.logger, "error") as logged,
     ):
         with pytest.raises(action.SlmRewriteIncomplete):  # the dispatcher must not report the action done
             await action.execute_legacy_email_rewrite(approval, _session())
-    assert "slm_failed" in [c.kwargs["result"] for c in log.await_args_list]
-    failed = [c for c in log.await_args_list if c.kwargs["result"] == "slm_failed"][0]
-    assert failed.kwargs["details"]["error"] == "ConnectionError"
+    linked, result, failure, details = outcome.await_args_list[-1].args
+    assert linked is marker and result == "failed" and failure == "ConnectionError"
+    assert details["phase"] == "slm" and details["error"] == "ConnectionError" and details["slm_listed"] == 1
     assert logged.called
