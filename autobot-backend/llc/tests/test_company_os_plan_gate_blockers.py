@@ -77,10 +77,17 @@ def test_every_code_has_an_english_key_with_the_same_params(code):
     assert {f.strip("{}") for f in re.findall(r"\{\w+\}", keys[code])} == _fields(BLOCKER_TEXT[code])
 
 
-def test_every_locale_has_every_code():
+def test_a_locale_carries_only_real_translations_of_declared_codes():
+    """A non-en locale omits a key it has not translated (falls back to en, #22746); a key it has keeps its params."""
+    en = _en_blockers()
     for path in sorted(_LOCALES.glob("*.json")):
-        got = json.loads(path.read_text(encoding="utf-8"))["llc"]["workflowPlanner"]["gate"]["blockers"]
-        assert set(BLOCKER_TEXT) <= set(got), (path.name, set(BLOCKER_TEXT) - set(got))
+        if path.name == "en.json":
+            continue
+        got = json.loads(path.read_text(encoding="utf-8"))["llc"]["workflowPlanner"].get("gate", {}).get("blockers", {})
+        assert set(got) <= set(BLOCKER_TEXT), (path.name, set(got) - set(BLOCKER_TEXT))
+        for code, text in got.items():
+            assert text != en[code], (path.name, code, "English copy: omit the key instead")
+            assert _fields(text) == _fields(en[code]), (path.name, code)
 
 
 def test_each_gate_function_emits_a_code_and_its_params():
@@ -113,8 +120,9 @@ def _measure(unit: Unit) -> Measurement:
 
 
 def _sub(key: str, state: SubStepState, label=None, replaces=()) -> SubStep:
-    return SubStep(key=key, step_key="s1", label=key, lane_key="a", state=state, classification=label,
-                   replaces=list(replaces))
+    return SubStep(
+        key=key, step_key="s1", label=key, lane_key="a", state=state, classification=label, replaces=list(replaces)
+    )
 
 
 def _plan(**over) -> CompanyWorkflowPlan:
@@ -134,10 +142,17 @@ def _plan(**over) -> CompanyWorkflowPlan:
         steps=steps,
         edges=edges,
         handoffs=derive_handoffs(steps, edges),
-        step_metrics=[StepMetric(step_key=s.key, frequency=_measure(Unit.PER_WEEK), duration=_measure(Unit.HOURS))
-                      for s in steps],
-        one_number=OneNumber(title="t", step_key="s1", return_kind=ReturnKind.HOURS_BACK, direction=Direction.UP,
-                             unit=Unit.COUNT, baseline=_measure(Unit.COUNT)),
+        step_metrics=[
+            StepMetric(step_key=s.key, frequency=_measure(Unit.PER_WEEK), duration=_measure(Unit.HOURS)) for s in steps
+        ],
+        one_number=OneNumber(
+            title="t",
+            step_key="s1",
+            return_kind=ReturnKind.HOURS_BACK,
+            direction=Direction.UP,
+            unit=Unit.COUNT,
+            baseline=_measure(Unit.COUNT),
+        ),
     )
     return CompanyWorkflowPlan(**{**fields, **over})
 
@@ -176,8 +191,9 @@ def test_g6_by_hand_and_treatment_blockers_from_a_real_plan():
         _sub("agent", SubStepState.PROPOSED, Label.BY_HAND),
     ]
     case = EdgeCase(key="e1", step_key="s1", description="d", classification=Label.BY_HAND, handling="h")
-    proc = ProcessDraft(process_key="pr", name="n", owner_lane_key="a", sub_step_key="agent",
-                        executor=ProcessExecutor.ROLE)
+    proc = ProcessDraft(
+        process_key="pr", name="n", owner_lane_key="a", sub_step_key="agent", executor=ProcessExecutor.ROLE
+    )
     got = _coded(_plan(sub_steps=subs, edge_cases=[case], conversion=PlanConversion(processes=[proc])))
     assert [(m.gate, m.step) for m in got.values() if m.code.startswith("g6_")] == [("G6", "s1")] * 4
     assert ("g6_by_hand_unplaced", (("sub_step", "unplaced"),)) in got
