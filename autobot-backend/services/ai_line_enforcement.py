@@ -293,13 +293,22 @@ async def _file_hold(
 
 
 async def _report(
-    verdict: LineVerdict, requested_by: str, surface: str, floor_waived: bool = False, user_id: Any = None
+    verdict: LineVerdict,
+    requested_by: str,
+    surface: str,
+    floor_waived: bool = False,
+    user_id: Any = None,
+    company_id: Any = None,
+    agent_id: Optional[str] = None,
 ) -> None:
     """Line 1 'then report', and the trail for refusals and holds. Best effort; never blocks the action.
 
     The actor is the verified user when known, else the internal ``ai-line:<session>`` scope (one per session, so
     threat detection's per-user volume rule never pools unrelated sessions into a single bucket); the requester (a chat
     session id) is the audit event's ``session_id`` and never stands in for a user (#18844).
+
+    ``company_id`` and ``agent_id`` (ids only, when the surface has them) name the agent for threat detection's
+    ``pause_agent`` response (#21853); without both it only alerts.
     """
     try:
         await audit_log(
@@ -315,6 +324,8 @@ async def _report(
                 "source": verdict.resolution.source,
                 "approval_id": verdict.approval_id,
                 **({"attachment_floor_waived": True} if floor_waived else {}),  # #20195: ran on the admin's setting
+                **({"company_id": str(company_id)} if company_id else {}),  # #21853
+                **({"agent_id": str(agent_id)} if agent_id else {}),
             },
         )
     except Exception as exc:  # noqa: BLE001
@@ -335,10 +346,15 @@ async def enforce_line(
     hold_in_approvals: bool = True,
     approved_fingerprints: frozenset[str] = frozenset(),
     floor_waived: bool = False,
+    agent_id: Optional[str] = None,
 ) -> LineVerdict:
     """Decide and apply the line for one agent action: line 1 RUN (reported), 2 HOLD, 3 REFUSE.
 
     ``floor_waived``: the admin setting lifted the attachment floor for this call (#20195); the report says so.
+    ``agent_id``: ONLY a platform-assigned company agent id (an ``agent_org_nodes.agent_id`` the platform itself
+    resolved, e.g. a heartbeat/dispatch run); never a caller-supplied string such as a create-session body field, or
+    a caller could name another agent and flood to get it paused. The report carries it for threat detection's
+    ``pause_agent`` (#21853). No surface passes one today, so that response stays alert-only (#21869).
 
     ``hold_in_approvals=False`` is for a surface that holds the action in its own live queue (the terminal):
     the decision is still made here, the hold is not duplicated. ``approved_fingerprints`` are the
@@ -362,7 +378,7 @@ async def enforce_line(
         verdict = await _hold(
             resolution, params or {}, resolve_scope(company_id, user_id), requested_by, surface, hold_in_approvals
         )
-    await _report(verdict, requested_by, surface, floor_waived, user_id)
+    await _report(verdict, requested_by, surface, floor_waived, user_id, company_id, agent_id)
     return verdict
 
 

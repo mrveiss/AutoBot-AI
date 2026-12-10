@@ -99,6 +99,7 @@ co-located-smoke:
   - 'autobot-frontend/src/assets/**'
   - '.github/workflows/co-located-smoke.yml'
   - '.github/actions/build-smoke-images/**'
+  - '.github/smoke/**'  # #23036: compose override and probe helper the job uses
   - '.github/actions/free-disk-space/**'
   - '.github/actions/install-ci-requirements/**'
   - 'scripts/check_colocated_csp.py'
