@@ -27,11 +27,6 @@ import aiohttp
 from aiohttp import ClientSession, ClientTimeout, TCPConnector
 from multidict import CIMultiDict
 
-# #15522: a launch whose handle is discarded can be collected before it runs —
-# the loop holds only a weak reference. ``fire_and_forget`` retains the task
-# until completion and logs a failure that would otherwise vanish. The import
-# is what #15641 could not afford until this file existed.
-from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.http_egress_guard import (
     _EgressPolicy,
     apply_egress_guard,
@@ -305,10 +300,14 @@ class HTTPClientManager:
                 # The check judged this URL only; a followed redirect would reach a destination it never saw.
                 kwargs["allow_redirects"] = False
 
-        # Check if pool adjustment needed (non-blocking). #15522: retained by
-        # ``fire_and_forget`` — a discarded task can be collected before it
-        # runs, and this one sits on the hot path of every guarded request.
-        fire_and_forget(self._adjust_pool_size(), name="http-client-pool-adjust")
+        # #23031: awaited inline. It used to be spawned per request with ``fire_and_forget``, and the
+        # task only runs at the caller's next suspension: a request that returned without one left it
+        # pending. The check is interval-gated (a clock read when nothing is due), so it costs nothing
+        # on the hot path. An adjustment failure must never fail the request it rode on.
+        try:
+            await self._adjust_pool_size()
+        except Exception:
+            logger.exception("http-client pool adjustment failed")
 
         session = await self.get_session()
 
