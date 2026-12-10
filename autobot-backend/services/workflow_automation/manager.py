@@ -31,6 +31,7 @@ from .models import (
     WorkflowStep,
 )
 from .templates import AutomationStepTemplateManager
+from .workflow_ownership import is_owner_or_admin
 
 logger = get_logger(__name__)
 
@@ -293,9 +294,9 @@ class WorkflowAutomationManager:
             del self.completed_workflows[oldest_key]
         logger.info("Archived workflow %s to completed history", workflow_id)
 
-    def get_completed_workflows(self) -> List[Metadata]:
-        """Return all completed workflow statuses (#1367)."""
-        return [wf.to_status_dict() for wf in self.completed_workflows.values()]
+    def get_completed_workflows(self, user: dict | None) -> List[Metadata]:
+        """Completed workflow statuses *user* may read: their own, or every one for an admin (#1367, #17014)."""
+        return [wf.to_status_dict() for wf in self.completed_workflows.values() if is_owner_or_admin(wf, user)]
 
     # =========================================================================
     # Issue #390: Plan Approval System Methods
