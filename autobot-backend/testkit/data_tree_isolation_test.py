@@ -227,13 +227,37 @@ def test_finish_fails_loudly_without_a_start_snapshot(monkeypatch, capsys):
     assert "no start-of-session snapshot" in capsys.readouterr().err
 
 
+def _plugin_manager(plugins):
+    """A pluginmanager that, like pytest's, remembers names and rejects a repeated one."""
+
+    def register(plugin, name):
+        if name in plugins:
+            raise ValueError(f"Plugin name already registered: {name}")
+        plugins[name] = plugin
+
+    return SimpleNamespace(register=register, get_plugin=plugins.get)
+
+
+def test_register_twice_on_one_config_registers_each_plugin_once(monkeypatch):
+    monkeypatch.setattr(dti, "capture_state", lambda *a, **k: _CLEAN)
+    plugins = {}
+    controller = _fake_config(pytest.Stash(), pluginmanager=_plugin_manager(plugins))
+    dti.register_data_tree_guard(controller)
+    first = dict(plugins)
+    dti.register_data_tree_guard(controller)
+    assert sorted(plugins) == ["data-tree-attribution", "data-tree-guard"]
+    assert plugins == first
+
+
 def test_register_gives_workers_only_the_attribution_and_the_controller_both(monkeypatch):
     monkeypatch.setattr(dti, "capture_state", lambda *a, **k: _CLEAN)
     plugins = {}
-    pm = SimpleNamespace(register=lambda plugin, name: plugins.__setitem__(name, plugin))
+    pm = _plugin_manager(plugins)
     worker = _fake_config(pytest.Stash(), workerinput={}, pluginmanager=pm)
     dti.register_data_tree_guard(worker)
     assert list(plugins) == ["data-tree-attribution"]
+    assert list(plugins) == ["data-tree-attribution"]
+    plugins.clear()  # the controller is a separate process: its own pluginmanager
     controller = _fake_config(pytest.Stash(), pluginmanager=pm)
     dti.register_data_tree_guard(controller)
     assert controller.stash[dti._SNAPSHOT_KEY] == _CLEAN

@@ -25,6 +25,7 @@ from autobot_shared.circuit_breaker import (
     get_circuit_breaker_manager,
 )
 from autobot_shared.coordination.run_progress import record_progress
+from autobot_shared.http_egress_guard import EgressBlockedError
 from autobot_shared.logging_manager import get_logger
 from constants import CircuitBreakerDefaults
 
@@ -34,6 +35,7 @@ from .models import LLMRequest, LLMResponse, LLMSettings
 from .observability import registry as obs_registry
 from .provider_auth import ProviderAuthError, ProviderAuthStrategy, StaticApiKeyAuth, TokenExpiredError
 from .provider_degradation import DegradationCause, get_degradation_store
+from .provider_egress import assert_provider_egress_allowed, guard_stream, provider_base_url
 from .quota_headroom import get_quota_headroom_store
 from .rate_limit_backoff import extract_rate_limit_info, get_backoff_handler, raise_if_rate_limited
 from .rate_limit_headers import has_header_mapping, parse_rate_limit_headers
@@ -94,6 +96,12 @@ class BaseProvider(ABC):
     #: without one has nothing to map onto (Anthropic's output_config.format).
     structured_output_requires_schema: bool = False
 
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        """Put the privacy-switch gate (#19822) on every subclass's own ``stream_completion``."""
+        super().__init_subclass__(**kwargs)
+        if "stream_completion" in cls.__dict__:
+            cls.stream_completion = guard_stream(cls.__dict__["stream_completion"])  # type: ignore[method-assign]
+
     def __init__(
         self,
         settings: Dict[str, Any] | None = None,
@@ -151,6 +159,11 @@ class BaseProvider(ABC):
         perform fallback — implementations must not raise.
         """
         provider_key = self.provider_name or "default"
+        try:
+            # #19822: before any SDK call, against the URL the provider will really call
+            await assert_provider_egress_allowed(provider_key, self.settings, provider_base_url(self))
+        except EgressBlockedError as exc:
+            return self._breaker_error_response(request, str(exc), time.monotonic())
         # Issue #14211: the request may reach chat_completion without going
         # through ProviderRegistry.get_provider_for_request (which sets this
         # too) — e.g. direct provider usage in structured_ops/tests. Setting
