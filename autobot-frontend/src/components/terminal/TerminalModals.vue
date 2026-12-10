@@ -242,7 +242,7 @@
 import { onBeforeUnmount, ref, type Ref } from 'vue'
 import { createLogger } from '@/utils/debugUtils'
 import { withTimeout } from '@/utils/withTimeout'
-import { BaseModal, BaseButton } from '@autobot/ui'
+import { BaseModal, BaseButton, detailText } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 
 const logger = createLogger('TerminalModals')
@@ -362,13 +362,13 @@ const handleError = (error: unknown, setter: (msg: string) => void, slot: string
 
   const err = error as {
     message?: string
-    response?: { data?: { detail?: string }; status?: number }
+    response?: { data?: { detail?: unknown }; status?: number }
   }
 
   if (err?.message) {
     errorMessage = err.message
-  } else if (err?.response?.data?.detail) {
-    errorMessage = err.response!.data!.detail!
+  } else if (detailText(err?.response?.data?.detail)) {
+    errorMessage = detailText(err.response!.data!.detail)!
   } else if (err?.response?.status === 408) {
     errorMessage = t('terminal.modals.requestTimedOut')
   } else if (err?.response?.status === 500) {
