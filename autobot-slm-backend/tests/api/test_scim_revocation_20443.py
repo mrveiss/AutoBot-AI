@@ -21,6 +21,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from autobot_shared import membership_epoch
 from autobot_shared.db_session import async_session_scope
 from autobot_shared.user_management import password_epoch
 from autobot_shared.user_management.last_platform_admin import (
@@ -176,6 +177,23 @@ async def test_repeating_the_request_for_an_already_inactive_user_writes_the_mar
     assert user.is_active is False, "the repeat meets an already inactive user"
     assert (await _call(transport, "PATCH", f"/scim/v2/Users/{user.id}", json=_patch_inactive())).status_code == 200
     assert "alice" in store.epochs
+
+
+@pytest.mark.asyncio
+async def test_repeating_the_reactivation_for_an_already_active_user_queues_the_bump_again(monkeypatch):
+    bumped = []
+
+    async def record_bump(org_id):
+        bumped.append(org_id)
+
+    monkeypatch.setattr(membership_epoch, "bump_membership_epoch", record_bump)
+    user = _user(active=True)  # the first reactivation committed; its epoch bump failed and was never stored
+    user.org_id = uuid.uuid4()
+    _session, transport = _client(user, monkeypatch)
+    patch_active = {"Operations": [{"op": "replace", "path": "active", "value": True}]}
+
+    assert (await _call(transport, "PATCH", f"/scim/v2/Users/{user.id}", json=patch_active)).status_code == 200
+    assert bumped == [user.org_id], "the repeat meets an already active user and must still queue the bump"
 
 
 @pytest.mark.asyncio

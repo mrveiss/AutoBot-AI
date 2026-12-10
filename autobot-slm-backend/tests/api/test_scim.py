@@ -448,6 +448,18 @@ class TestScimPatchUser:
 
         mock_svc.activate_user.assert_awaited_once_with(user.id)
 
+    @pytest.mark.asyncio
+    async def test_patch_active_true_repeats_activation_for_active_user(self):
+        user = _make_user(is_active=True)
+        mock_svc = MagicMock()
+        mock_svc.activate_user = AsyncMock()
+        mock_svc.deactivate_user = AsyncMock()
+
+        ops = [{"op": "replace", "path": "active", "value": True}]
+        await _scim._apply_patch_ops(ops, user, mock_svc)
+
+        mock_svc.activate_user.assert_awaited_once_with(user.id)
+
 
 # ---------------------------------------------------------------------------
 # Group → role mapping
