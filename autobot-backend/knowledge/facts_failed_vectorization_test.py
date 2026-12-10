@@ -142,3 +142,146 @@ async def test_a_buffer_stopped_by_a_rebind_sends_the_vector_to_its_own_store():
     kb._write_buffer.write.assert_not_called()
     kb.vector_store.add.assert_called_once()
     kb.redis_client.sadd.assert_not_called()  # not recorded as a failure
+
+
+# ---------------------------------------------------------------------------
+# #21261: delete_fact fails closed on a vector-delete failure, counts it, and never half-deletes.
+# ---------------------------------------------------------------------------
+
+delete_mod = sys.modules["knowledge.fact_delete"]
+
+
+class _DeleteKB(FactsMixin):
+    """A FactsMixin host recording what the delete path did; the stores are stubs."""
+
+    def __init__(self, vector_error: Exception | None = None, row_error: Exception | None = None):
+        self.vector_store = MagicMock()
+        self.vector_store.delete.side_effect = vector_error
+        self.row_deleted = False
+        self.stats: list = []
+        self._row_error = row_error
+        self.redis = MagicMock()
+
+    def ensure_initialized(self):
+        return None
+
+    async def _read_fact_for_write(self, fact_id):
+        return ({"content": "c"}, {})
+
+    async def _durable_delete(self, fact_id):
+        if self._row_error:
+            raise self._row_error
+        self.row_deleted = True
+        return True, None
+
+    async def _cleanup_fact_mappings(self, fact_id, content, metadata):
+        return None
+
+    async def _increment_stat(self, field, amount=1):
+        self.stats.append(("incr", field))
+
+    async def _decrement_stat(self, field, amount=1):
+        self.stats.append(("decr", field))
+
+    def _schedule_bm25_refresh(self):
+        return None
+
+
+async def _delete(kb):
+    with (
+        patch.object(delete_mod, "invalidate_fact_rows") as invalidate,
+        patch.object(delete_mod, "unindex_deleted_fact", AsyncMock()),
+    ):
+        return await kb.delete_fact("f1"), invalidate
+
+
+@pytest.mark.asyncio
+async def test_a_vector_delete_failure_is_reported_and_the_row_is_kept():
+    kb = _DeleteKB(vector_error=RuntimeError("chroma down"))
+
+    result, invalidate = await _delete(kb)
+
+    assert result["status"] == "error"
+    assert "Vector delete failed" in result["message"]
+    assert kb.row_deleted is False  # no half-delete: the fact stays findable and retryable
+    assert ("decr", "total_facts") not in kb.stats
+    invalidate.assert_not_called()  # nothing changed, so the cached rows are still right
+
+
+@pytest.mark.asyncio
+async def test_each_failed_vector_delete_is_counted_durably():
+    kb = _DeleteKB(vector_error=RuntimeError("chroma down"))
+
+    await _delete(kb)
+    await _delete(kb)
+
+    assert kb.stats.count(("incr", "vector_delete_failures")) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_clean_delete_succeeds_counts_nothing_and_invalidates():
+    kb = _DeleteKB()
+
+    result, invalidate = await _delete(kb)
+
+    assert result["status"] == "success"
+    assert kb.row_deleted is True
+    assert ("incr", "vector_delete_failures") not in kb.stats
+    invalidate.assert_called_once_with(kb)
+
+
+@pytest.mark.asyncio
+async def test_a_row_failure_after_the_vector_went_names_that_case_and_invalidates():
+    kb = _DeleteKB(row_error=RuntimeError("redis down"))
+
+    result, invalidate = await _delete(kb)
+
+    assert result["status"] == "error"
+    assert "vector was deleted" in result["message"]
+    invalidate.assert_called_once_with(kb)
+
+
+@pytest.mark.asyncio
+async def test_the_vector_store_helper_raises_instead_of_swallowing():
+    with pytest.raises(RuntimeError):
+        await _DeleteKB(vector_error=RuntimeError("x"))._delete_fact_from_vector_store("f1")
+
+
+class _ErrorKB:
+    def __init__(self, message):
+        self.message = message
+
+    async def delete_fact(self, fact_id, **kwargs):
+        return {"status": "error", "message": self.message}
+
+
+@pytest.mark.asyncio
+async def test_retention_counts_a_kept_fact_as_an_error_not_a_skip():
+    from tasks.knowledge_retention import _delete_expired_fact
+
+    assert await _delete_expired_fact(_ErrorKB(delete_mod._VECTOR_FAILED), "f1", 40, 30) == "error"
+    assert await _delete_expired_fact(_ErrorKB("Fact not found"), "f1", 40, 30) == "skipped"
+
+
+@pytest.mark.asyncio
+async def test_a_replaced_chunk_that_could_not_be_dropped_stops_the_ingest():
+    from knowledge.document_ingest import _drop_orphans
+
+    with pytest.raises(RuntimeError, match="could not drop replaced chunk"):
+        await _drop_orphans(_ErrorKB(delete_mod._VECTOR_FAILED), "doc", 1, {"chunks_total": "3"})
+    await _drop_orphans(_ErrorKB("Fact not found"), "doc", 1, {"chunks_total": "3"})  # never stored: fine
+
+
+@pytest.mark.asyncio
+async def test_temporal_invalidation_keeps_tracking_a_fact_that_was_not_deleted():
+    from types import SimpleNamespace
+
+    from temporal_knowledge_manager import TemporalKnowledgeManager
+
+    job = SimpleNamespace(content_ids=["f1"], priority=SimpleNamespace(value="high"))
+    manager = SimpleNamespace(temporal_metadata={"f1": object()}, temporal_analytics={"total_invalidations": 0})
+
+    await TemporalKnowledgeManager.process_invalidation_job(manager, job, _ErrorKB(delete_mod._VECTOR_FAILED))
+
+    assert "f1" in manager.temporal_metadata
+    assert manager.temporal_analytics["total_invalidations"] == 0
