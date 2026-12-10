@@ -1009,7 +1009,7 @@ jobs:
         # markers. Those markers are NOT a way to retire a test: marker-tests.yml
         # runs exactly the excluded set on a schedule (#13286).
         #
-        # -n auto --dist loadscope is UNCHANGED from the pre-sharding job and
+        # --dist loadscope is UNCHANGED from the pre-sharding job (the worker count is the pool's memory budget, #22975) and
         # must stay that way. --dist worksteal was measured on the same machine:
         # faster (12m36s vs 14m53s) but 352 failures against 246, because
         # loadscope is what keeps same-module tests on one worker so
@@ -1098,6 +1098,7 @@ jobs:
       # testing a separate tree (#13300).
       if: ${{ !cancelled() }}
       env:
+        XDIST_WORKERS: ${{ steps.budget.outputs.workers }}
         # #16394: SLM's tests now run under the SLM venv's OWN interpreter
         # (built from autobot-slm-backend/requirements.txt, not the shared
         # requirements-ci.txt the backend venv above installs), instead of the
@@ -1131,7 +1132,7 @@ jobs:
         set +e
         "$SLM_PYTHON" -m pytest \
           autobot-slm-backend \
-          -n auto --dist loadscope \
+          -n "${XDIST_WORKERS:-auto}" --dist loadscope \
           -p repo_tests.stable_shard \
           --shard-splits ${{ strategy.job-total }} --shard-group ${{ matrix.shard }} \
           --shard-durations .test_durations_slm \
