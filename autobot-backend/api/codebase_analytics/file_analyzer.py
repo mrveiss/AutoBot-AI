@@ -36,6 +36,7 @@ from .analyzers import (
     analyze_javascript_vue_file,
     analyze_python_file,
 )
+from .index_fence import RunSuperseded
 from .types import FileAnalysisResult
 
 logger = get_logger(__name__)
@@ -434,6 +435,8 @@ async def _process_batch_results(
         results: List to append results to
     """
     for i, result in enumerate(batch_results):
+        if isinstance(result, RunSuperseded):
+            raise result  # #22435: the run lost its claim: stop, do not record an error result
         if isinstance(result, Exception):
             file_path = batch_files[i]
             logger.debug("Error processing %s: %s", file_path, result)

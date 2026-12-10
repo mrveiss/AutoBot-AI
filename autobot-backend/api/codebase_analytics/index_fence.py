@@ -7,10 +7,14 @@
 The claim on a source (``index_dedup``) has a TTL. A supervisor that stalls past it
 lets a second worker claim the source and start its own subprocess, so the first
 subprocess must stop writing the moment it no longer holds the claim, without
-waiting for its supervisor to notice. The worker checks ``holds_run`` before each
-write batch; on loss it raises ``RunSuperseded``, which the run ends on as
-superseded (not failed) and never touches the new owner's state.
+waiting for its supervisor to notice. The worker binds a ``RunFence`` for its run
+(``bind_run``) and every write path calls ``ensure_lease`` first; on loss it raises
+``RunSuperseded``, which the run ends on as superseded (not failed) and never
+touches the new owner's state. Accepted: the check precedes the write, so a write
+already in flight at the moment of takeover can still land (check-then-write window).
 """
+
+from contextvars import ContextVar
 
 from api.codebase_analytics.index_dedup import holds_run, source_key
 
@@ -32,22 +36,17 @@ class RunFence:
             raise RunSuperseded(self.key)
 
 
-class FencedCollection:
-    """A vector collection whose every write first checks the lease; reads pass through."""
+_current: ContextVar[RunFence | None] = ContextVar("index_run_fence", default=None)
 
-    _WRITES = frozenset({"add", "upsert", "update", "delete"})
 
-    def __init__(self, collection, fence: RunFence) -> None:
-        self._collection = collection
-        self._fence = fence
+def bind_run(source_id: str | None, root_path: str | None, task_id: str) -> RunFence:
+    """Fence every write made under this task's context (the worker process runs one run)."""
+    fence = RunFence(source_id, root_path, task_id)
+    _current.set(fence)
+    return fence
 
-    def __getattr__(self, name: str):
-        attr = getattr(self._collection, name)
-        if name not in self._WRITES:
-            return attr
 
-        async def _fenced(*args, **kwargs):
-            await self._fence.ensure()
-            return await attr(*args, **kwargs)
-
-        return _fenced
+async def ensure_lease() -> None:
+    """The write boundary's check: a no-op outside an indexing run, ``RunSuperseded`` once the claim is lost."""
+    if (fence := _current.get()) is not None:
+        await fence.ensure()

@@ -16,10 +16,12 @@ from pathlib import Path
 from typing import Dict, List, Tuple
 
 from api.codebase_analytics.index_dedup import entry_key, running_task_for, unique_entries
+from api.codebase_analytics.index_fence import ensure_lease
 from api.codebase_analytics.run_status import STATUS_FAILED, STATUS_KILLED, RunKilled
 from autobot_shared.async_compat import fire_and_forget, run_or_schedule
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from constants.path_constants import PATH
 from constants.ttl_constants import TTL_24_HOURS
 
 logger = get_logger(__name__)
@@ -91,6 +93,7 @@ async def _store_file_hash(redis_client, relative_path: str, file_hash: str) -> 
     """
     if not redis_client or not file_hash:
         return
+    await ensure_lease()  # #22435: a superseded run must not mark files indexed
     try:
         key = f"{FILE_HASH_REDIS_PREFIX}{relative_path}"
         # Issue #666: Wrap blocking Redis call in asyncio.to_thread
@@ -188,9 +191,10 @@ async def _persist_queue_entry(entry: Dict) -> None:
 
 # One atomic filter for every removal from the shared queue: only entries of the named source go,
 # whatever other workers have pushed meanwhile (#23018). ARGV[1] = source key, ARGV[2] = "all" or
-# "dups" (keep the first entry of the source, drop the rest).
+# "dups" (keep the first entry of the source, drop the rest); ARGV[3] = the project root, the key of a rootless entry.
 # The key is built by the rules of index_dedup.entry_key / source_key, the one definition this mirrors:
-# `source:<source_id>` when source_id is truthy, else `path:<root_path>`, formatted as Python's str() does
+# `source:<source_id>` when source_id is truthy, else `path:<root_path>` (ARGV[3], the project root, when it is
+# empty), formatted as Python's str() does
 # (None / JSON null / missing -> 'None', integral numbers without a decimal point, booleans True/False).
 _REMOVE_BY_KEY_LUA = """
 local function py_truthy(v)
@@ -212,7 +216,8 @@ local function py_str(v)
 end
 local function entry_key(e)
   if py_truthy(e.source_id) then return 'source:' .. py_str(e.source_id) end
-  return 'path:' .. py_str(e.root_path)
+  if py_truthy(e.root_path) then return 'path:' .. py_str(e.root_path) end
+  return 'path:' .. ARGV[3]
 end
 local removed, seen = 0, false
 for _, raw in ipairs(redis.call('LRANGE', KEYS[1], 0, -1)) do
@@ -241,7 +246,9 @@ async def _remove_queue_key_redis(key: str, keep_first: bool = False) -> None:
     try:
         redis = await get_async_redis_client(database="analytics")
         if redis:
-            await redis.eval(_REMOVE_BY_KEY_LUA, 1, _QUEUE_REDIS_KEY, key, "dups" if keep_first else "all")
+            await redis.eval(
+                _REMOVE_BY_KEY_LUA, 1, _QUEUE_REDIS_KEY, key, "dups" if keep_first else "all", str(PATH.PROJECT_ROOT)
+            )
     except Exception as e:
         logger.debug("Redis queue remove failed (non-fatal): %s", e)
 

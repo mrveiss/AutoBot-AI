@@ -60,7 +60,7 @@ from .file_counter import (
     _log_incremental_stats,
 )
 from .file_pipeline import _iterate_and_process_files
-from .index_fence import RunFence, RunSuperseded
+from .index_fence import RunSuperseded, bind_run, ensure_lease
 from .indexing_executor import _get_indexing_executor  # noqa: F401
 from .indexing_executor import _run_in_indexing_thread
 from .indexing_phases import _create_progress_updater as _ip_create_progress_updater
@@ -325,6 +325,8 @@ async def scan_codebase(
             source_id,
         )
 
+    except RunSuperseded:
+        raise
     except Exception as e:
         logger.error("Error scanning codebase: %s", e)
         raise HTTPException(status_code=500, detail="Codebase scan failed")
@@ -377,6 +379,28 @@ async def _run_indexing_subprocess(task_id: str, root_path: str, source_id: str 
 # =============================================================================
 
 
+async def _run_cross_file_rules(task_id: str, root_path: str, source_id: str | None, update_progress) -> None:
+    """#6747: run the cross-file rules (LSP + consolidation) and persist findings to ChromaDB.
+
+    The findings surface in /codebase/problems alongside the per-file results. Imported lazily
+    so a missing dep doesn't break the per-file pipeline. A lost claim (#22435) is not a skip.
+    """
+    try:
+        from api.codebase_analytics.cross_file_analysis import analyze_cross_file_with_outcome
+
+        await ensure_lease()
+        outcome = await analyze_cross_file_with_outcome(
+            root_path, source_id=source_id, progress_callback=update_progress
+        )
+        if not outcome.ran:
+            # #18067: a pass that never ran is not "no findings".
+            logger.warning("[Task %s] Cross-file rules did not run: %s", task_id, outcome.reason)
+    except RunSuperseded:
+        raise
+    except Exception as exc:
+        logger.warning("[Task %s] Cross-file analysis skipped: %s", task_id, exc)
+
+
 async def _end_superseded(task_id: str, key: str) -> None:
     """End a run that lost its source claim (#22435): stop, say so once, never report a failure.
 
@@ -416,7 +440,7 @@ async def do_indexing_with_progress(task_id: str, root_path: str, source_id: str
             _update_task_stats_bound(task_id, **kwargs)
 
         update_progress = _create_progress_updater(task_id, update_phase, update_batch_info)
-        fence = RunFence(source_id, root_path, task_id)
+        bind_run(source_id, root_path, task_id)
 
         analysis_results, hardcodes_stored = await _ip_run_indexing_phases(
             task_id,
@@ -429,7 +453,6 @@ async def do_indexing_with_progress(task_id: str, root_path: str, source_id: str
             _tasks_lock,
             indexing_tasks,
             source_id=source_id,
-            fence=fence,
         )
 
         update_phase("finalize", "running")
@@ -438,31 +461,10 @@ async def do_indexing_with_progress(task_id: str, root_path: str, source_id: str
         # mutates in-process state; persist it here.
         await _save_task_to_redis_bound(task_id)
 
-        await fence.ensure()
+        await ensure_lease()
         await _verify_chromadb_storage(task_id, analysis_results)
-
-        # #6747: Run cross-file rules (LSP + consolidation) over the scanned
-        # root and persist findings to ChromaDB so they surface in
-        # /codebase/problems alongside the per-file results.  Imported lazily
-        # so a missing dep doesn't break the existing per-file pipeline.
-        try:
-            from api.codebase_analytics.cross_file_analysis import (
-                analyze_cross_file_with_outcome,
-            )
-
-            await fence.ensure()
-            outcome = await analyze_cross_file_with_outcome(
-                root_path, source_id=source_id, progress_callback=update_progress
-            )
-            if not outcome.ran:
-                # #18067: a pass that never ran is not "no findings".
-                logger.warning("[Task %s] Cross-file rules did not run: %s", task_id, outcome.reason)
-        except RunSuperseded:
-            raise
-        except Exception as exc:
-            logger.warning("[Task %s] Cross-file analysis skipped: %s", task_id, exc)
-
-        await fence.ensure()
+        await _run_cross_file_rules(task_id, root_path, source_id, update_progress)
+        await ensure_lease()
         _mark_task_completed_bound(task_id, analysis_results, hardcodes_stored, "chromadb")
         update_phase("finalize", "completed")
         await _save_task_to_redis_bound(task_id)

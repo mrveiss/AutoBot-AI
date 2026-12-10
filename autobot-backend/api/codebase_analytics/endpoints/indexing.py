@@ -243,8 +243,8 @@ async def _requeue(job: dict) -> None:
 
 async def _start_queued_entry(job: dict) -> bool:
     """Start one dequeued entry. False = not started: its source already runs, or the launch failed (re-queued)."""
-    key = entry_key(job)
     path = job.get("root_path") or str(PATH.PROJECT_ROOT)
+    key = source_key(job.get("source_id"), path)
     task_id = str(uuid.uuid4())
     if holder := await claim_run(key, task_id):
         if holder == CONTENDED:  # the winner has not named its task: not a live holder, keep the entry for a retry

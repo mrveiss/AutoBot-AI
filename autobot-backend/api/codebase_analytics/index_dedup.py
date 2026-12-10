@@ -31,6 +31,7 @@ from autobot_shared.env_registry_analytics import (
 from autobot_shared.env_utils import env_float_clamped, env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from constants.path_constants import PATH
 
 logger = get_logger(__name__)
 
@@ -71,8 +72,8 @@ _REFRESH_IF_OWNER = (
 
 
 def source_key(source_id: str | None, root_path: str | None) -> str:
-    """The identity an index request dedups on: the source id, else the root path."""
-    return f"source:{source_id}" if source_id else f"path:{root_path}"
+    """The identity an index request dedups on: the source id, else the root path (default: the project root)."""
+    return f"source:{source_id}" if source_id else f"path:{root_path or PATH.PROJECT_ROOT}"
 
 
 def entry_key(entry: dict) -> str:

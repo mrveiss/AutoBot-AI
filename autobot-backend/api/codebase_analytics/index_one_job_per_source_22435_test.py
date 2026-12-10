@@ -16,6 +16,7 @@ import pytest
 
 from api.codebase_analytics import index_dedup, progress_tracker
 from api.codebase_analytics.endpoints import indexing, queue
+from constants.path_constants import PATH
 
 SHORT_TTL_S = 5  # a claim written with this TTL, before the clock moves
 
@@ -45,7 +46,9 @@ def lua_key(raw):
         return None
     if _lua_truthy(entry.get("source_id")):
         return "source:" + _lua_str(entry["source_id"])
-    return "path:" + _lua_str(entry.get("root_path"))
+    if _lua_truthy(entry.get("root_path")):
+        return "path:" + _lua_str(entry["root_path"])
+    return "path:" + str(PATH.PROJECT_ROOT)
 
 
 def _remove_one(items, value):
@@ -559,7 +562,14 @@ async def test_the_real_script_removes_what_python_keys_name():
     try:
         await client.rpush(list_key, "not json", *[json.dumps(e) for e in entries])
         for entry in entries[:4]:
-            await client.eval(progress_tracker._REMOVE_BY_KEY_LUA, 1, list_key, index_dedup.entry_key(entry), "all")
+            await client.eval(
+                progress_tracker._REMOVE_BY_KEY_LUA,
+                1,
+                list_key,
+                index_dedup.entry_key(entry),
+                "all",
+                str(PATH.PROJECT_ROOT),
+            )
         left = [item.decode("utf-8") for item in await client.lrange(list_key, 0, -1)]
         assert left == ["not json", json.dumps(entries[4])]
     finally:
