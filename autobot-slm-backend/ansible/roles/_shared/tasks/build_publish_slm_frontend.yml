@@ -147,8 +147,9 @@
 # play that does not load group_vars would otherwise fail templating, which `failed_when: false` does not mask.
 # slm_systemd_unit_dir has NO second literal: when it is unset the legacy dist/ is kept and a warning is shown.
 # REQUIRED, with no default of its own: code_source_dir, or autobot.base_dir (inventory/group_vars/all.yml, the
-# SSOT) from which the code_source path is derived. `default(autobot.base_dir ~ ...)` evaluates its argument
-# eagerly, so without group_vars it raises on the undefined `autobot`; the first task asserts it instead.
+# SSOT) from which the code_source path is derived. `default()` evaluates its argument eagerly, so the fallback
+# nests `(autobot | default({}))` and `| default('')`: it cannot raise on an undefined `autobot` while still
+# satisfying the #16750 guard; the first task asserts that one of the two inputs exists.
 #
 # #15603: the two build_script/build_env variables generalize this file to the
 # user frontend (autobot-frontend) as well as SLM's own. The file keeps its
@@ -259,9 +260,10 @@
       ansible.builtin.set_fact:
         _slm_locales_is_slm: "{{ (slm_frontend_publish_build_script | default('build:slm')) == 'build:slm' }}"
         _slm_locales_root: "{{ slm_frontend_publish_dir | dirname }}"
-        # An inline conditional, not default(autobot.base_dir ~ ...): default() evaluates its argument eagerly, so an
-        # explicit code_source_dir with no `autobot` would still raise. Used by the locale delivery and the build env.
-        _slm_code_source: "{{ code_source_dir if code_source_dir is defined else autobot.base_dir ~ '/code_source' }}"
+        # default() evaluates its argument eagerly; the nested default keeps the fallback from raising when an explicit
+        # code_source_dir is set with no `autobot`, and satisfies the #16750 guard. Used by locale delivery, build env.
+        _slm_code_source: >-
+          {{ code_source_dir | default(((autobot | default({})).base_dir | default('')) ~ '/code_source') }}
       tags: ['slm', 'frontend', 'slm-frontend']
 
     - name: "{{ slm_frontend_publish_label }} | Frontend: the SLM package dir is named autobot-slm-frontend (#22744)"
