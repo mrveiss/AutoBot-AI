@@ -1119,7 +1119,6 @@ async def comprehensive_research_task(
         if request_data.include_code_search:
             research_agents.append("npu_code_search")
 
-        # Add knowledge base context
         research_query = request_data.research_query
         if knowledge_base:
             try:
@@ -1132,12 +1131,12 @@ async def comprehensive_research_task(
                 kb_results = await filter_for_user_id(kb_results, knowledge_base, scoped_reader(current_user))  # #16665
                 if kb_results:
                     kb_context = "\n".join([f"- {item.get('content', '')[:150]}..." for item in kb_results])
-                    research_query = f"{request_data.research_query}\n\nExisting" f"knowledge:\n{kb_context}"
+                    research_query = f"{request_data.research_query}\n\nExisting knowledge:\n{kb_context}"
 
             except Exception as e:
                 logger.warning("KB context failed: %s", e)
 
-        # Execute research using multiple agents
+        research_start = time.monotonic()
         research_result = await ai_client.multi_agent_query(
             query=research_query, agents=research_agents, coordination_mode="sequential"
         )
@@ -1147,6 +1146,7 @@ async def comprehensive_research_task(
                 "research_query": request_data.research_query,
                 "research_depth": request_data.research_depth,
                 "agents_used": research_agents,
+                "execution_time": time.monotonic() - research_start,
                 "include_web": request_data.include_web,
                 "include_code_search": request_data.include_code_search,
                 "sources": request_data.sources,
@@ -1176,8 +1176,7 @@ async def analyze_development_task(
     try:
         ai_client = await get_ai_stack_client()
 
-        # Issue #380: Use module-level constant for dev agents
-        # Execute development analysis
+        analysis_start = time.monotonic()
         analysis_result = await ai_client.analyze_development_speedup(
             code_path=request_data.target_path, analysis_type=request_data.analysis_type
         )
@@ -1189,6 +1188,7 @@ async def analyze_development_task(
                 "include_performance": request_data.include_performance,
                 "include_optimization": request_data.include_optimization,
                 "agents_used": _DEV_AGENTS,  # Issue #380: use module constant
+                "execution_time": time.monotonic() - analysis_start,
                 "result": analysis_result,
             }
         )
