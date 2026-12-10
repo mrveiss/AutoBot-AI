@@ -19,11 +19,13 @@ from knowledge.pipeline.base import BaseCognifier, PipelineContext
 from knowledge.pipeline.cognifiers.llm_utils import (
     build_entity_map,
     parse_llm_json_response,
+    response_failed,
 )
 from knowledge.pipeline.models.chunk import ProcessedChunk
 from knowledge.pipeline.models.entity import Entity
 from knowledge.pipeline.models.summary import Summary, SummaryLevel
 from knowledge.pipeline.registry import TaskRegistry
+from llm_shared.admission import AdmissionPriority
 from llm_shared.types import LLMType
 from services.llm_service import get_llm_service
 
@@ -205,6 +207,16 @@ class HierarchicalSummarizer(BaseCognifier):
 
         return summary
 
+    async def _generate_parsed(self, prompt: str) -> dict | None:
+        """Call the LLM and parse its JSON reply; None when the response carries an error (#21917)."""
+        response = await self.llm.chat(
+            [{"role": "user", "content": prompt}], llm_type=LLMType.ANALYSIS, priority=AdmissionPriority.BACKGROUND
+        )
+        if response_failed(response, what="Summarization"):
+            return None
+        raw = parse_llm_json_response(response.content, fallback_dict=True)
+        return raw if isinstance(raw, dict) else {"summary": "", "key_topics": [], "key_entities": []}
+
     async def _summarize_text(
         self,
         text: str,
@@ -217,9 +229,9 @@ class HierarchicalSummarizer(BaseCognifier):
         """Summarize text using LLM."""
         try:
             prompt = SUMMARY_PROMPT.format(max_words=max_words, text=text)
-            response = await self.llm.chat([{"role": "user", "content": prompt}], llm_type=LLMType.ANALYSIS)
-            raw = parse_llm_json_response(response.content, fallback_dict=True)
-            parsed = raw if isinstance(raw, dict) else {"summary": "", "key_topics": [], "key_entities": []}
+            parsed = await self._generate_parsed(prompt)
+            if parsed is None:
+                return None
 
             key_entity_ids = self._resolve_entity_ids(parsed.get("key_entities", []), entity_map)
 
@@ -293,6 +305,14 @@ class HierarchicalSummarizer(BaseCognifier):
         kmeans = KMeans(n_clusters=n_clusters, random_state=42, n_init=10)
         return kmeans.fit_predict(embeddings)
 
+    @staticmethod
+    def _split_survivors(by_cluster: Dict[int, Summary], groups: Dict[int, list]) -> tuple:
+        """Summaries plus the groups they came from, failed clusters dropped from both.
+
+        Items and embeddings stay index-aligned only if a failed cluster leaves both (#21917).
+        """
+        return list(by_cluster.values()), {cid: groups[cid] for cid in by_cluster}
+
     def _group_by_cluster(
         self,
         items: list,
@@ -329,11 +349,11 @@ class HierarchicalSummarizer(BaseCognifier):
                 break
             labels = self._cluster_embeddings(current_embeddings, n_clusters)
             groups = self._group_by_cluster(current_items, labels)
-            summaries = await self._summarize_groups(groups, level, document_id, entity_map)
-            level_key = f"L{level}"
-            tree[level_key] = summaries
+            by_cluster = await self._summarize_group_map(groups, level, document_id, entity_map)
+            summaries, survivors = self._split_survivors(by_cluster, groups)
+            tree[f"L{level}"] = summaries
             current_items = summaries
-            current_embeddings = self._compute_level_embeddings(groups, labels, current_embeddings)
+            current_embeddings = self._compute_level_embeddings(survivors, labels, current_embeddings)
         return tree
 
     @staticmethod
@@ -386,20 +406,41 @@ class HierarchicalSummarizer(BaseCognifier):
         entity_map: dict,
     ) -> List[Summary]:
         """Summarize each cluster group into a Summary."""
-        summaries = []
+        return list((await self._summarize_group_map(groups, level, document_id, entity_map)).values())
+
+    def _collect_chunk_ids(self, items: list) -> List[UUID]:
+        """Provenance ids of *items*, deduped in first-contribution order (#14968).
+
+        Previously hardcoded to ``[]``, which left every node above L0 uncitable.
+        """
+        chunk_ids: List[UUID] = []
+        seen: set = set()
+        for item in items:
+            for chunk_id in self._provenance_of(item):
+                if chunk_id not in seen:
+                    seen.add(chunk_id)
+                    chunk_ids.append(chunk_id)
+        return chunk_ids
+
+    @staticmethod
+    def _link_children(items: list, summary: Summary) -> None:
+        """Wire parent<->child links so the tree is walkable both ways (#14968)."""
+        for item in items:
+            if isinstance(item, Summary):
+                item.parent_summary_id = summary.id
+                summary.child_summary_ids.append(item.id)
+
+    async def _summarize_group_map(
+        self,
+        groups: Dict[int, list],
+        level: int,
+        document_id: str,
+        entity_map: dict,
+    ) -> Dict[int, Summary]:
+        """Summarize each cluster group; map cluster id -> Summary for successes only."""
+        summaries: Dict[int, Summary] = {}
         for cluster_id, items in sorted(groups.items()):
             text = "\n\n".join(getattr(i, "content", str(i)) for i in items)
-            # #14968: this was hardcoded to [], so every node above L0 was
-            # uncitable by construction -- the ids were in scope at this call
-            # site and thrown away. Deduped in first-contribution order so an
-            # L2 node's ids read in the order its children supplied them.
-            chunk_ids: List[UUID] = []
-            seen: set = set()
-            for item in items:
-                for chunk_id in self._provenance_of(item):
-                    if chunk_id not in seen:
-                        seen.add(chunk_id)
-                        chunk_ids.append(chunk_id)
             summary = await self._summarize_text(
                 text,
                 max_words=self.section_max_words,
@@ -413,15 +454,9 @@ class HierarchicalSummarizer(BaseCognifier):
                 # built at all, which is why nothing ever noticed it had no
                 # provenance. recursive_summarizer.py passes the plain string.
                 level="section",
-                source_chunk_ids=chunk_ids,
+                source_chunk_ids=self._collect_chunk_ids(items),
             )
             if summary:
-                # #14968: children point up and the parent points down, so the
-                # tree is walkable in both directions -- the same wiring
-                # recursive_summarizer.py already does for its own levels.
-                for item in items:
-                    if isinstance(item, Summary):
-                        item.parent_summary_id = summary.id
-                        summary.child_summary_ids.append(item.id)
-                summaries.append(summary)
+                self._link_children(items, summary)
+                summaries[cluster_id] = summary
         return summaries
