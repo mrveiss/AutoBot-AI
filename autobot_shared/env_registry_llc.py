@@ -129,6 +129,8 @@ env_registry.register_env_var(
             "How long the short claim on a budget-refused dispatch episode is held in Redis before its "
             "activity row is committed (#21304). Concurrent wakes cannot both claim it; a crash before the "
             "commit loses the record only this long. The commit extends the mark to the dedup TTL. "
+            "Must exceed the worst-case commit time: a commit that outlasts it lets a concurrent wake claim "
+            "and write a duplicate row, and lowering the value widens that window. "
             "Minimum 1, capped at the dedup TTL."
         ),
         component="orchestrator",

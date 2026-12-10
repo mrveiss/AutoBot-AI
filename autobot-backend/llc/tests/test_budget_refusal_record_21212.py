@@ -13,11 +13,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from autobot_shared.redis_utils import COMPARE_AND_DELETE_LUA, COMPARE_AND_SET_EX_LUA
 from llc.models.enums import ActivityEventType
 from llc.scheduler.dispatch_gate import (
     BUDGET_EXHAUSTED,
     BUDGET_REFUSAL_CLAIM_TTL_SECONDS,
     BUDGET_REFUSAL_DEDUP_TTL_SECONDS,
+    clamp_claim_ttl,
     note_refused_wake,
     record_budget_refusal,
 )
@@ -45,6 +47,18 @@ class _Redis:
 
     async def exists(self, key):
         return int(key in self.data)
+
+    async def eval(self, script, numkeys, key, *args):
+        """The two compare-and-act scripts, with the semantics of their Lua: act only while GET == token."""
+        if self.data.get(key) != args[0]:
+            return 0
+        if script == COMPARE_AND_DELETE_LUA:
+            await self.delete(key)
+        elif script == COMPARE_AND_SET_EX_LUA:
+            await self.set(key, args[1], ex=int(args[2]))
+        else:
+            raise AssertionError("unexpected script")
+        return 1
 
     async def delete(self, key):
         self.data.pop(key, None)
@@ -185,7 +199,7 @@ async def test_the_mark_is_set_only_after_the_commit():
         seen: list = []
         env.session.commit.side_effect = lambda: seen.append(dict(env.redis.data))
         assert await env.refuse() is True
-    assert [list(v.values()) for v in seen] == [["claimed"]]  # only the short claim exists at commit time
+    assert [len(v) for v in seen] == [1] and "1" not in seen[0].values()  # only the token claim at commit time
     assert list(env.redis.data.values()) == ["1"]
 
 
@@ -260,3 +274,60 @@ async def test_a_successful_write_leaves_the_key_with_the_full_ttl():
     (key,) = env.redis.data
     assert env.redis.ttl[key] == BUDGET_REFUSAL_DEDUP_TTL_SECONDS
     assert BUDGET_REFUSAL_CLAIM_TTL_SECONDS < BUDGET_REFUSAL_DEDUP_TTL_SECONDS
+
+
+def _expire_then_reclaim(env, other_token="B-token"):
+    """During A's write: A's claim expires and wake B claims the same key (what the TTL allows)."""
+
+    async def slow_audit(*a, **k):
+        (key,) = env.redis.data
+        env.redis.data.pop(key)
+        env.redis.ttl.pop(key)
+        await env.redis.set(key, other_token, nx=True, ex=BUDGET_REFUSAL_CLAIM_TTL_SECONDS)
+        return key
+
+    return slow_audit
+
+
+@pytest.mark.asyncio
+async def test_an_expired_claim_is_not_overwritten_by_the_late_commit_mark():
+    with _Env() as env:
+        env.audit.side_effect = _expire_then_reclaim(env)
+        assert await env.refuse() is True
+    (key,) = env.redis.data
+    assert env.redis.data[key] == "B-token"  # A's mark did not overwrite B's claim
+    assert env.redis.ttl[key] == BUDGET_REFUSAL_CLAIM_TTL_SECONDS
+
+
+@pytest.mark.asyncio
+async def test_an_expired_claim_is_not_deleted_by_the_late_failed_write_release():
+    with _Env() as env:
+        reclaim = _expire_then_reclaim(env)
+
+        async def fail_after_reclaim(*a, **k):
+            await reclaim()
+            raise RuntimeError("db down")
+
+        env.audit.side_effect = fail_after_reclaim
+        assert await env.refuse() is False
+    assert list(env.redis.data.values()) == ["B-token"]  # A's release did not delete B's claim
+
+
+@pytest.mark.asyncio
+async def test_a_failing_release_or_mark_never_raises_out_of_the_record():
+    with _Env() as env:
+        env.redis.eval = AsyncMock(side_effect=ConnectionError("redis down"))
+        env.audit.side_effect = RuntimeError("db down")
+        assert await env.refuse() is False  # release raised: still returns
+        env.audit.side_effect = None
+        assert await env.refuse() is False  # claim still held (release failed); mark path not reached
+        env.redis.data.clear()
+        assert await env.refuse() is True  # commit ok, the mark (eval) raised: still returns True
+
+
+@pytest.mark.parametrize(
+    ("claim", "dedup", "expected"),
+    [(60, 86400, 60), (100000, 86400, 86400), (0, 86400, 1), (-5, 86400, 1), (60, 30, 30)],
+)
+def test_the_claim_ttl_is_clamped_between_one_second_and_the_dedup_ttl(claim, dedup, expected):
+    assert clamp_claim_ttl(claim, dedup) == expected

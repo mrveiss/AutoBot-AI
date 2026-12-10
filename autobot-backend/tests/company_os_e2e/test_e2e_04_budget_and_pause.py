@@ -69,7 +69,12 @@ def _refusal_rows(scenario, node_id: str) -> list[dict]:  # noqa: ANN001
     """Activity rows of the budget refusal for this agent's node, written after the budget was exhausted."""
     api, since = scenario.api, datetime.fromisoformat(scenario.ids["t_budget"])
     query = urlencode(
-        {"entity_type": "agent", "entity_id": node_id, "action": ActivityEventType.BUDGET_DISPATCH_REFUSED.value}
+        {
+            "entity_type": "agent",
+            "entity_id": node_id,
+            "action": ActivityEventType.BUDGET_DISPATCH_REFUSED.value,
+            "from_date": since.isoformat(),
+        }
     )
     body = api.call("GET", api.company(f"/activity?{query}&page_size=200"))  # filtered, so page size is moot
     return [

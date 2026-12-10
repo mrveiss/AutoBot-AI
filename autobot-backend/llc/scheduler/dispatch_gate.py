@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import delete_if_value, set_if_value
 from models.agent_org import AgentOrgNode
 
 from ..adapters import get_adapter
@@ -41,10 +42,19 @@ logger = get_logger(__name__)
 #: The reason text a caller may need to tell apart: replay answers it with a 402.
 BUDGET_EXHAUSTED = "budget is exhausted"
 BUDGET_REFUSAL_DEDUP_TTL_SECONDS = max(1, env_int("AUTOBOT_LLC_BUDGET_REFUSAL_DEDUP_TTL_SECONDS", 86400))
+
+
+def clamp_claim_ttl(claim_seconds: int, dedup_seconds: int) -> int:
+    """The claim TTL: at least one second and never longer than the dedup TTL it is extended to."""
+    return min(dedup_seconds, max(1, claim_seconds))
+
+
 #: A claim outlives only a crash between the claim and the commit, so it is short (a lost record is
-#: re-written once it expires); the commit then extends the mark to the full dedup TTL.
-BUDGET_REFUSAL_CLAIM_TTL_SECONDS = min(
-    BUDGET_REFUSAL_DEDUP_TTL_SECONDS, max(1, env_int("AUTOBOT_LLC_BUDGET_REFUSAL_CLAIM_TTL_SECONDS", 60))
+#: re-written once it expires); the commit then extends the mark to the full dedup TTL. It MUST exceed the
+#: worst-case commit time: a commit that outlasts it lets a concurrent wake claim and write a duplicate row,
+#: and lowering the value widens that window.
+BUDGET_REFUSAL_CLAIM_TTL_SECONDS = clamp_claim_ttl(
+    env_int("AUTOBOT_LLC_BUDGET_REFUSAL_CLAIM_TTL_SECONDS", 60), BUDGET_REFUSAL_DEDUP_TTL_SECONDS
 )
 _activity_log = LLCActivityLogService()
 
@@ -230,12 +240,13 @@ def budget_refusal_key(company_id: Any, node_id: Any, remaining: Any) -> str:
     return f"llc:budget_refusal:{company_id}:{node_id}:{remaining}"
 
 
-async def _claim(key: str) -> bool:
-    """Atomically claim the episode with a SHORT-lived ``SET NX``; True when this caller won it (#21304).
+async def _claim(key: str, token: str) -> bool:
+    """Atomically claim the episode with a SHORT-lived ``SET NX`` holding *token*; True when won (#21304).
 
     Two concurrent wakes cannot both win, so one billing row is written per episode. A crash between the
     claim and the commit loses the record only until the claim expires
-    (``AUTOBOT_LLC_BUDGET_REFUSAL_CLAIM_TTL_SECONDS``), not for the whole dedup TTL.
+    (``AUTOBOT_LLC_BUDGET_REFUSAL_CLAIM_TTL_SECONDS``), not for the whole dedup TTL. The token lets the
+    later release and extend touch only this caller's own claim.
 
     Fails OPEN: a dedup store that is down or errors means "won", so the record is still written, only
     without de-duplication. Losing the record is worse than a duplicate.
@@ -245,32 +256,36 @@ async def _claim(key: str) -> bool:
         if redis is None:
             logger.warning("Redis unavailable: budget refusal written without de-duplication")
             return True
-        return bool(await redis.set(key, "claimed", nx=True, ex=BUDGET_REFUSAL_CLAIM_TTL_SECONDS))
+        return bool(await redis.set(key, token, nx=True, ex=BUDGET_REFUSAL_CLAIM_TTL_SECONDS))
     except Exception:
         logger.exception("Budget refusal de-duplication failed: writing the record without it")
         return True
 
 
-async def _mark_recorded(key: str) -> None:
-    """Extend the claim to the full dedup TTL, only AFTER its row is committed (#21304).
+async def _mark_recorded(key: str, token: str) -> None:
+    """Extend this caller's claim to the full dedup TTL, only AFTER its row is committed (#21304).
 
-    A crash between the commit and this call lets the short claim expire, so a later wake may write a
-    duplicate; that is preferred to losing the record. Best-effort: a failure is logged, never raised.
+    Compare-and-set on *token*: a claim that expired and was re-taken is left alone. A crash between the
+    commit and this call, or a failed call (logged, never raised), lets the short claim expire, so a later
+    wake may write one more row; a duplicate is preferred to losing the record.
     """
     try:
         redis = await get_async_redis_client()
         if redis is not None:
-            await redis.set(key, "1", ex=BUDGET_REFUSAL_DEDUP_TTL_SECONDS)
+            await set_if_value(redis, key, token, "1", BUDGET_REFUSAL_DEDUP_TTL_SECONDS)
     except Exception:
         logger.exception("Could not mark the budget refusal %s as recorded", key)
 
 
-async def _release_claim(key: str) -> None:
-    """Drop the claim after a failed write so the next wake records. Best-effort, never raised."""
+async def _release_claim(key: str, token: str) -> None:
+    """Drop this caller's claim after a failed write so the next wake records. Best-effort, never raised.
+
+    Compare-and-delete on *token*: a claim that expired and was re-taken by another wake is not deleted.
+    """
     try:
         redis = await get_async_redis_client()
         if redis is not None:
-            await redis.delete(key)
+            await delete_if_value(redis, key, token)
     except Exception:
         logger.exception("Could not release the budget refusal claim %s", key)
 
@@ -340,23 +355,26 @@ async def record_budget_refusal(session: Any, company_id: Any, agent_ref: Any, r
         node_id, slug = node[0], str(node[1])
         remaining, _, _ = await get_budget_service().check_budget(session, slug, str(company_id))
         key = budget_refusal_key(company_id, node_id, remaining)
-        if not await _claim(key):
+        token = uuid.uuid4().hex
+        if not await _claim(key, token):
             return False
-        return await _write_claimed(session, company_id, node_id, slug, remaining, key)
+        return await _write_claimed(session, company_id, node_id, slug, remaining, (key, token))
     except Exception:
         logger.exception("Could not record the budget refusal of agent %s", agent_ref)
         return False
 
 
-async def _write_claimed(session: Any, company_id: Any, node_id: Any, slug: str, remaining: Any, key: str) -> bool:
+async def _write_claimed(
+    session: Any, company_id: Any, node_id: Any, slug: str, remaining: Any, claim: tuple[str, str]
+) -> bool:
     """Write the row for a won claim: extend the claim on success, release it on failure. Never raises."""
     try:
         await _write_refusal(session, company_id, node_id, slug, remaining)
     except Exception:
         logger.exception("Could not record the budget refusal of agent %s", slug)
-        await _release_claim(key)
+        await _release_claim(*claim)
         return False
-    await _mark_recorded(key)
+    await _mark_recorded(*claim)
     return True
 
 
@@ -377,7 +395,9 @@ async def note_refused_wake(session: AsyncSession, company_id: Any, agent_ref: A
     De-duplication is one record per exhaustion episode, not per wake. A short Redis key per agent and
     remaining amount marks the episode: a short ``SET NX`` claim is taken before the write (so concurrent
     wakes write one row), extended to the full TTL after the commit and released if the write fails. A crash
-    before the commit loses the record only for the short claim TTL; a crash after it may duplicate.
+    before the commit loses the record only for the short claim TTL; a crash after it, or a failed extend, lets
+    the claim expire so one more row may follow. The claim TTL must exceed the worst-case commit time: a commit
+    that outlasts it lets a concurrent wake claim and write a duplicate, and a lower value widens that window.
     A later refusal is written only when the amount differs (the limit was raised and spent again, so a
     new key) or the key expired
     (``AUTOBOT_LLC_BUDGET_REFUSAL_DEDUP_TTL_SECONDS``, default one day, so a long episode is restated

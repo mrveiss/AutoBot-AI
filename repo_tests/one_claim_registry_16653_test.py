@@ -130,11 +130,18 @@ _ALLOWED: dict[str, tuple[int, str]] = {
         "#21202 -- the per-command interpretation compare-and-set (absent -> turn:<token> -> done): a state "
         "transition, no holder renews it and its TTL is garbage collection only. Not a work claim.",
     ),
+    "autobot_shared/redis_utils.py": (
+        1,
+        "#21304 -- COMPARE_AND_SET_EX_LUA: a compare-and-set that extends the caller's own dedup claim (value "
+        "equals its token) to the dedup TTL. It acquires nothing: the claim itself is taken in dispatch_gate.py "
+        "and no holder renews it. Not a lock.",
+    ),
     "autobot-backend/llc/scheduler/dispatch_gate.py": (
         1,
-        "#21212/#21304 -- budget-refusal dedup claim (idempotency, not a lease): a short SET NX EX claims the "
-        "episode before the row is written, is released on a failed write and extended to the dedup TTL on "
-        "commit. No holder, no renewal, its TTL is garbage collection only.",
+        "#21212/#21304 -- budget-refusal dedup claim (idempotency, not a lease): a short SET NX EX holding a "
+        "per-call token claims the episode before the row is written; a failed write releases it by "
+        "compare-and-delete on the token and the commit extends it by compare-and-set on the token to the "
+        "dedup TTL. No holder, no renewal, its TTL is garbage collection only.",
     ),
     "autobot_shared/membership_epoch.py": (
         1,
