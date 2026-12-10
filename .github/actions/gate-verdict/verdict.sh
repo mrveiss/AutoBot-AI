@@ -5,19 +5,15 @@
 # Verdict of one required-context gate (#18208). Read from the environment so the
 # composite action and the test drive the same code. The ORDER is the contract:
 #
-#   0. pull request not admitted (no land-next slot or main->release promotion, #20825) -> FAIL, checked
-#      before detection: the work never ran
+#   0. pull request not admitted (no land-next slot or main->release promotion, #20825) -> FAIL, checked before detection: the work never ran
 #   1. detection did not succeed        -> FAIL  (cannot tell whether the gate applies)
 #   2. draft pull request               -> FAIL  "draft: mark ready for review" (D4)
-#   2b. held pull request (dependabot, or the release promotion, #21519) -> FAIL  "held": the work was not run, so nothing is verified (#21490)
+#   2b. held pull request (dependabot, or the release promotion, #21519) -> FAIL  "held": the work was not run,
+#       so nothing is verified (#21490)
 #   3. the gate does not apply          -> PASS  "not affected"
-#   3b. a `tier: preflight` run (#22910) and the gate applies -> FAIL  "preflight: not verified, not mergeable":
-#       the work was not run (mirrors 2b `held`, #21490), so it is neither passed nor skipped. Step 3 stays
-#       before it, so a gate that does not apply still passes. Only a gate whose caller passes
-#       GATE_PREFLIGHT=true gets this; code-quality and verify-generated-types never do (their work runs on
-#       pre-flight), so they keep their real verdict.
 #   4. the work finished and passed     -> PASS
-#   5. anything else                    -> FAIL  (failed, cancelled, skipped, timed out)
+#   5. anything else                    -> FAIL  (failed, cancelled, skipped, timed out); the message names the
+#      ROOT failing job(s) only, never one cancelled or skipped because of another (#22910)
 #
 # An unrelated-label event never reaches this script: ci.yml skips the gate job on it (the earlier
 # verdict stands), so there is no "no-op success" path and an un-admitted pull request never exits 0.
@@ -41,9 +37,9 @@ GATE_DRAFT_GATED="${GATE_DRAFT_GATED:-true}"
 GATE_HELD="${GATE_HELD:-false}"
 GATE_ADMITTED="${GATE_ADMITTED:-false}"   # unset is not admitted: fail closed (#20825)
 GATE_WORK_DETAIL="${GATE_WORK_DETAIL:-}"
-GATE_PREFLIGHT="${GATE_PREFLIGHT:-false}"  # unset is the full tier: nothing is excused
 
-echo "context=${GATE_CONTEXT} changes=${GATE_CHANGES_RESULT} applies=${GATE_APPLIES} work_ok=${GATE_WORK_OK} event=${GATE_EVENT} draft=${GATE_DRAFT}"
+echo "context=${GATE_CONTEXT} changes=${GATE_CHANGES_RESULT} applies=${GATE_APPLIES}" \
+  "work_ok=${GATE_WORK_OK} event=${GATE_EVENT} draft=${GATE_DRAFT}"
 
 if [ "${GATE_ADMITTED}" != "true" ] && [ "${GATE_EVENT}" = "pull_request" ]; then
   echo "::error title=${GATE_CONTEXT}::not admitted to a CI slot: not land-next, not a main->release promotion"
@@ -53,7 +49,8 @@ if [ "${GATE_ADMITTED}" != "true" ] && [ "${GATE_EVENT}" = "pull_request" ]; the
 fi
 
 if [ "${GATE_CHANGES_RESULT}" != "success" ]; then
-  echo "::error title=${GATE_CONTEXT}::path detection ${GATE_CHANGES_RESULT} -- cannot tell whether this gate applies, so it cannot pass"
+  echo "::error title=${GATE_CONTEXT}::path detection ${GATE_CHANGES_RESULT}" \
+    "-- cannot tell whether this gate applies, so it cannot pass"
   exit 1
 fi
 
@@ -66,8 +63,10 @@ if [ "${GATE_DRAFT_GATED}" = "true" ] && [ "${GATE_EVENT}" = "pull_request" ] &&
 fi
 
 if [ "${GATE_HELD}" = "true" ] && [ "${GATE_EVENT}" = "pull_request" ]; then
-  echo "::error title=${GATE_CONTEXT}::held: dependabot or release promotion pull request, the work behind this context was not run"
-  echo "A dependabot or release promotion pull request does not start the full suite on its own (#21490, #21519), so nothing behind"
+  echo "::error title=${GATE_CONTEXT}::held: dependabot or release promotion pull request," \
+    "the work behind this context was not run"
+  echo "A dependabot or release promotion pull request does not start the full suite on its own" \
+    "(#21490, #21519), so nothing behind"
   echo "'${GATE_CONTEXT}' was verified. It is neither passed nor skipped. It runs on a merge-train branch,"
   echo "or when the pull request carries the 'ci:full' label and a new run starts."
   exit 1
@@ -78,17 +77,23 @@ if [ "${GATE_APPLIES}" != "true" ]; then
   exit 0
 fi
 
-if [ "${GATE_PREFLIGHT}" = "true" ]; then
-  echo "::error title=${GATE_CONTEXT}::preflight: not verified, not mergeable"
-  echo "This is a tier=preflight run (#22910): the work behind '${GATE_CONTEXT}' was not run, so nothing is"
-  echo "verified. It is neither passed nor skipped, and it never makes the pull request mergeable."
-  exit 1
-fi
-
 if [ "${GATE_WORK_OK}" = "true" ]; then
   echo "'${GATE_CONTEXT}' verified: ${GATE_WORK_DETAIL:-work passed}"
   exit 0
 fi
 
-echo "::error title=${GATE_CONTEXT}::the work behind this context did not pass (${GATE_WORK_DETAIL:-no result recorded})"
+# Name the ROOT failure (#22910, #23006): a job whose own steps failed (`name=failure`). A job that is `cancelled` or
+# `skipped` is a consequence of another, so it is not named as a cause. Fail closed all the same: when no job reports
+# `failure` (everything cancelled or skipped, or no result recorded) the whole detail is printed instead.
+roots=""
+for token in ${GATE_WORK_DETAIL}; do
+  case "${token}" in
+    *=failure) roots="${roots:+${roots} }${token}" ;;
+  esac
+done
+if [ -n "${roots}" ]; then
+  echo "::error title=${GATE_CONTEXT}::upstream failed: ${roots}"
+else
+  echo "::error title=${GATE_CONTEXT}::upstream failed: no job reported a failure (${GATE_WORK_DETAIL:-no result recorded})"
+fi
 exit 1

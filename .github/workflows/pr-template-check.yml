@@ -44,7 +44,16 @@ jobs:
   # The pull request's facts, looked up live (#20825); a stale dispatch ends the run cancelled here.
   pr-context:
     name: pr-context
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -59,7 +68,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: ".github/actions\nscripts/lib"   # + scripts/lib: pr-context sources retry_gh (#22828)
+          sparse-checkout: ".github/actions\nscripts/lib\nscripts/ci"   # + scripts/lib: pr-context sources retry_gh (#22828); scripts/ci: setup-gh (#22910)
           persist-credentials: false
       - uses: ./.github/actions/pr-context
         id: pr
@@ -89,7 +98,16 @@ jobs:
       needs.pr-context.outputs.admitted == 'true' &&
       needs.pr-context.outputs.author_type != 'Bot' &&
       needs.pr-context.outputs.same_repo == 'true'
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
       pull-requests: read
@@ -99,6 +117,8 @@ jobs:
     # has unit tests, so the two failure states cannot silently collapse back
     # into one message. That needs the repo on disk; the inline awk did not.
     - uses: actions/checkout@v7
+
+    - uses: ./.github/actions/setup-gh   # #22910: no gh on the self-hosted pool
 
     # #20903: the repo scripts import autobot_shared, which refuses an interpreter
     # below the .python-version floor; the runner default python3 is not guaranteed to meet it.
@@ -190,13 +210,24 @@ jobs:
       needs.pr-context.outputs.admitted == 'true' &&
       needs.pr-context.outputs.author_type != 'Bot' &&
       needs.pr-context.outputs.base_ref == 'main'
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
       pull-requests: read
 
     steps:
     - uses: actions/checkout@v7
+
+    - uses: ./.github/actions/setup-gh   # #22910: no gh on the self-hosted pool
 
     # #20903: the repo scripts import autobot_shared, which refuses an interpreter
     # below the .python-version floor; the runner default python3 is not guaranteed to meet it.
