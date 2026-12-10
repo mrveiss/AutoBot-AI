@@ -5,6 +5,7 @@
 """Tests for RAPTOR recursive clustering in HierarchicalSummarizer (#2027, #2051)."""
 
 from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import uuid4
 
 import numpy as np
 import pytest
@@ -83,6 +84,40 @@ class TestBuildRaptorTree:
         assert "L1" not in tree
 
 
+class TestRaptorAlignmentWhenClusterFails:
+    """A failed cluster drops its summary AND its embedding together (#21917)."""
+
+    @pytest.mark.asyncio
+    async def test_next_level_embeddings_follow_surviving_clusters(self):
+        s = HierarchicalSummarizer()
+        chunks = [MagicMock(content=c, id=uuid4()) for c in ("a1", "a2", "b1", "b2", "c1", "c2")]
+        embeddings = np.array([[1.0, 0.0], [3.0, 0.0], [0.0, 1.0], [0.0, 3.0], [5.0, 5.0], [7.0, 7.0]])
+
+        async def fake_summarize(text, **kwargs):
+            if "b1" in text:
+                return None  # the middle cluster fails
+            return MagicMock(content=f"S:{text}", source_chunk_ids=[], id=uuid4())
+
+        seen = []
+
+        def fake_cluster(emb, n_clusters):
+            seen.append(np.array(emb))
+            return np.array([0, 0, 1, 1, 2, 2]) if len(seen) == 1 else np.array([0, 1])
+
+        with (
+            patch.object(s, "_summarize_text", AsyncMock(side_effect=fake_summarize)),
+            patch.object(s, "_cluster_embeddings", side_effect=fake_cluster),
+            patch.object(s, "_compute_n_clusters", return_value=3),
+        ):
+            tree = await s.build_raptor_tree(chunks, embeddings, max_levels=2)
+
+        assert len(tree["L1"]) == 2
+        level2_input = seen[1]
+        assert len(level2_input) == len(tree["L1"])
+        np.testing.assert_allclose(level2_input[0], [2.0, 0.0])  # mean of cluster a
+        np.testing.assert_allclose(level2_input[1], [6.0, 6.0])  # mean of cluster c, not b
+
+
 class TestProcessPopulatesRaptorTree:
     """Verify process() wires build_raptor_tree when embeddings are present (#2051)."""
 
@@ -140,3 +175,19 @@ class TestProcessPopulatesRaptorTree:
 
         mock_brt.assert_not_called()
         assert result.raptor_tree is None
+
+
+class TestErrorResponseIsTransient:
+    """#21917: an admission-timeout error response yields no summary instead of an empty one."""
+
+    @pytest.mark.asyncio
+    async def test_error_response_returns_none_and_logs(self):
+        from types import SimpleNamespace
+
+        s = HierarchicalSummarizer()
+        s.llm = MagicMock()
+        s.llm.chat = AsyncMock(return_value=SimpleNamespace(content="", error="admission timeout: x"))
+        with patch("knowledge.pipeline.cognifiers.llm_utils.logger") as log:
+            result = await s._summarize_text("some text here", [], "doc1", "chunk", 50, {})
+        assert result is None
+        log.warning.assert_called_once()
