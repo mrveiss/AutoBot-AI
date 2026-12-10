@@ -12,20 +12,18 @@ NOTE: create_dev_logger_utility (~144 lines) is an ACCEPTABLE EXCEPTION
 per Issue #490 - code generator producing utility module. Low priority.
 """
 
+# isort: off
+import _bootstrap  # noqa: F401  # one import-path home for the scripts (#19913)
+
+# isort: on
+import json
+import os
+import re
 import sys
 from pathlib import Path
+from typing import Dict, Tuple
 
-# Issue #12660: auto-tools/ has no __init__.py (hyphenated dir name isn't a
-# valid package identifier) — add this directory to sys.path so the shared
-# tool skeleton can be imported by every standalone script here.
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-import json  # noqa: E402
-import os  # noqa: E402
-import re  # noqa: E402
-from typing import Dict, Tuple  # noqa: E402
-
-from tool_base import ConsoleLogToolBase  # noqa: E402
+from tool_base import ConsoleLogToolBase
 
 _DEV_LOGGER_JS_CODE = """/**
  * Development Logger Utility
