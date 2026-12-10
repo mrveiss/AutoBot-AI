@@ -67,7 +67,7 @@ def http_error(exc: Exception) -> HTTPException:
     if isinstance(exc, CompanyOsConflict):
         return http_refusal(status.HTTP_409_CONFLICT, exc, scope="company_os.http_error")
     if isinstance(exc, GraphInvalid):
-        return HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, detail={"errors": exc.errors})
+        return HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail={"errors": exc.errors})
     if isinstance(exc, CompanyOsError):
         return http_refusal(status.HTTP_400_BAD_REQUEST, exc, scope="company_os.http_error")
     raise exc

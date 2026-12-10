@@ -27,7 +27,7 @@ REFUSAL_TEXT: dict[int, str] = {
     status.HTTP_403_FORBIDDEN: "Forbidden",
     status.HTTP_404_NOT_FOUND: "Not found",
     status.HTTP_409_CONFLICT: "Conflict",
-    status.HTTP_422_UNPROCESSABLE_ENTITY: "Unprocessable request",
+    status.HTTP_422_UNPROCESSABLE_CONTENT: "Unprocessable request",
     status.HTTP_429_TOO_MANY_REQUESTS: "Too many requests",
     status.HTTP_503_SERVICE_UNAVAILABLE: "Service unavailable",
 }
