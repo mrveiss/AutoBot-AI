@@ -33,8 +33,24 @@ import yaml
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from autobot_shared.paths import scrubbed_git_env
+
 _ROOT = repo_root()
 _WORKFLOWS = _ROOT / ".github" / "workflows"
+
+
+def _action_files(root: Path) -> list[Path]:
+    """Every tracked composite ``action.yml``, from the index: worktrees live inside the working copy (#15955)."""
+    out = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "-z", "--", ".github/actions"],
+        capture_output=True,
+        text=True,
+        check=True,
+        env=scrubbed_git_env(),
+    ).stdout
+    return sorted(root / n for n in out.split("\0") if n.endswith("/action.yml"))
+
+
 _RUNS_ON = (
     "${{ vars.HEAVY_RUNNER == 'on' && ((github.event_name == 'pull_request' && "
     "github.event.pull_request.user.login == github.repository_owner && "
@@ -250,14 +266,13 @@ def test_guard_names_the_pr_once() -> None:
 
 
 def _sparse_files() -> list[Path]:
-    root = _ROOT / ".github"
-    return sorted([*root.glob("workflows/*.yml"), *root.glob("actions/**/action.yml")])
+    return sorted([*_WORKFLOWS.glob("*.yml"), *_action_files(_ROOT)])
 
 
 # Every workflow and composite action that may carry a sparse checkout (#22975): an empty glob would pass vacuously.
 SPARSE_REACH = declare(
     "ci-sparse-checkout-cone-mode",
-    discover=lambda root: sorted([*root.glob(".github/workflows/*.yml"), *root.glob(".github/actions/**/action.yml")]),
+    discover=lambda root: sorted([*root.glob(".github/workflows/*.yml"), *_action_files(root)]),
     what="workflows and composite actions checked for cone-compatible sparse checkouts",
     roots=(".github/workflows", ".github/actions"),
     floor=98,
@@ -289,8 +304,7 @@ def test_sparse_checkout_stays_in_cone_mode(path: Path) -> None:
 
 
 def _cache_files() -> list[Path]:
-    root = _ROOT / ".github"
-    return sorted([*root.glob("workflows/*.yml"), *root.glob("actions/**/action.yml")])
+    return sorted([*_WORKFLOWS.glob("*.yml"), *_action_files(_ROOT)])
 
 
 def _setup_cache_steps(path: Path) -> list[dict]:
@@ -316,9 +330,7 @@ def _setup_cache_steps(path: Path) -> list[dict]:
 SETUP_CACHE_REACH = declare(
     "ci-pool-setup-action-builtin-cache",
     discover=lambda root: [
-        p
-        for p in sorted([*root.glob(".github/workflows/*.yml"), *root.glob(".github/actions/**/action.yml")])
-        if _setup_cache_steps(p)
+        p for p in sorted([*root.glob(".github/workflows/*.yml"), *_action_files(root)]) if _setup_cache_steps(p)
     ],
     what="workflows and composites with a setup-node or setup-python built-in cache that a pool job can run",
     roots=(".github/workflows", ".github/actions"),

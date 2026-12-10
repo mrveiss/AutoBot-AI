@@ -164,7 +164,7 @@ def test_ci_runs_on_a_stack_tip_without_a_pull_request_number() -> None:
     assert inputs["head_sha"]["required"] is True and inputs["base_sha"]["required"] is True
     assert "stack/" in ci["run-name"] and "inputs.head_sha" in ci["run-name"], "a stack run is named by ref and sha"
     action = load(ACTIONS / "pr-context" / "action.yml")
-    env = action["runs"]["steps"][0]["env"]
+    env = next(s for s in action["runs"]["steps"] if s.get("id") == "ctx")["env"]  # #22975: setup-gh runs first
     assert env["EVENT_NAME"].startswith("${{ github.event_name }}") and env["RUN_REF"] == "${{ github.ref }}"
     outputs = ci["jobs"]["changes"]["outputs"]
     assert outputs["is_stack"] == "${{ steps.pr.outputs.is-stack }}"
