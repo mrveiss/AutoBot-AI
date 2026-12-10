@@ -22,6 +22,7 @@
 #   --tags service      Start/restart services only
 #   --tags postgresql   Database only
 #   --tags monitoring   Prometheus + Grafana only
+#   --tags rbac         Seed RBAC permissions and roles (setup-rbac.yml)
 #   --tags seed         Register fleet nodes in SLM database
 #   --tags provision    Auto-provision fleet nodes by role
 #   --tags code-source  Push code_source from controller only
@@ -63,6 +64,12 @@
         monitoring_install_prometheus: true
         monitoring_install_grafana: true
         monitoring_install_node_exporter: true
+
+# Seed the RBAC permissions and roles in the SLM's users database once the service and its database are up
+# (the SLM's own startup creates only its admin user, main.py:_ensure_admin_user). Idempotent (#18395, #22420).
+- name: Initialise SLM RBAC
+  import_playbook: setup-rbac.yml
+  tags: ['rbac']
 
 # Push code_source from controller to SLM before provisioning (#3604).
 # No-op when controller_repo_root is not set (e.g. triggered from SLM web UI).
