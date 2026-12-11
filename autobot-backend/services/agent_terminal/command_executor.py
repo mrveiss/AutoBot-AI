@@ -31,6 +31,7 @@ from services.pty_command import (  # noqa: F401
     TIMED_OUT_RETURN_CODE,
     TRUNCATED_NOTE,
     await_exit_code,
+    detach_stdin,
     effective_exit_code,
     new_marker,
     output_since,
@@ -39,6 +40,7 @@ from services.pty_command import (  # noqa: F401
 from type_defs.common import Metadata
 
 from .models import AgentTerminalSession
+from .utils import is_interactive_command
 
 logger = get_logger(__name__)
 
@@ -57,6 +59,9 @@ class CommandExecutor:
             chat_history_manager: ChatHistoryManager instance for cancellation notices
         """
         self.chat_history_manager = chat_history_manager
+        # session id -> the lock serializing command execution in that session's PTY (#20249)
+        self._exec_locks: dict[str, asyncio.Lock] = {}
+        self._closing: set[str] = set()  # closed sessions whose lock was still held
 
     def _send_sigint_to_pty(self, session: AgentTerminalSession) -> bool:
         """
@@ -302,7 +307,65 @@ class CommandExecutor:
             "return_code": TIMED_OUT_RETURN_CODE,
         }
 
+    def _exec_lock(self, session_id: str) -> asyncio.Lock:
+        """The session's execution lock, created on first use (no await between lookup and insert, so one per id)."""
+        return self._exec_locks.setdefault(session_id, asyncio.Lock())
+
+    def release_exec_lock(self, session_id: str) -> None:
+        """Forget a closed session's lock, unless a command still holds it; that command's exit forgets it (#20249)."""
+        lock = self._exec_locks.get(session_id)
+        if lock is not None and lock.locked():
+            self._closing.add(session_id)
+        else:
+            self._exec_locks.pop(session_id, None)
+
+    def _forget_if_closing(self, session_id: str) -> None:
+        if session_id in self._closing:
+            self._closing.discard(session_id)
+            self._exec_locks.pop(session_id, None)
+
+    def _session_closed(self, session_id: str, lock: asyncio.Lock) -> bool:
+        """True once close forgot this lock (the forget can run before a queued waiter wakes) (#20249)."""
+        return session_id in self._closing or self._exec_locks.get(session_id) is not lock
+
+    async def _acquire_exec_lock(self, session: AgentTerminalSession, wait: float) -> asyncio.Lock | None:
+        """Take the session's lock, waiting at most ``wait`` seconds; None when it stayed busy (#20249)."""
+        lock = self._exec_lock(session.session_id)
+        if lock.locked():
+            logger.info("waiting for session lock: %s", session.session_id)
+        try:
+            await asyncio.wait_for(lock.acquire(), wait)
+        except asyncio.TimeoutError:
+            return None
+        return lock
+
     async def execute_in_pty(
+        self, session: AgentTerminalSession, command: str, timeout: float | None = None
+    ) -> Metadata:
+        """Execute in the session's PTY, one command at a time per session (#20249).
+
+        The ONE acquisition point: every path (run-line, auto-approved, approved-after-hold) arrives here. A command
+        held for approval has not reached it, so a pending approval never holds the lock. ``running_command_task``
+        (the #16947 busy signal, the #17273 cancel target) is set only once the lock is held, so it always names the
+        running command, never a waiter. The lock is per process: a PTY is owned by one process.
+        """
+        lock = await self._acquire_exec_lock(session, max(AGENT_COMMAND_TIMEOUT_S, timeout or 0))
+        if lock is None:
+            return self._build_pty_error_result("session busy: another command is running")
+        if self._session_closed(session.session_id, lock):
+            lock.release()
+            return self._build_pty_error_result("session closed: the command was not run")
+        task = asyncio.ensure_future(self._execute_in_pty_locked(session, command, timeout))
+        session.running_command_task = task
+        try:
+            return await task
+        finally:
+            if session.running_command_task is task:
+                session.running_command_task = None
+            lock.release()
+            self._forget_if_closing(session.session_id)
+
+    async def _execute_in_pty_locked(
         self, session: AgentTerminalSession, command: str, timeout: float | None = None
     ) -> Metadata:
         """
@@ -316,6 +379,17 @@ class CommandExecutor:
         Returns:
             Dict with status, stdout, stderr, return_code
         """
+        if not is_interactive_command(command)[0]:
+            return await self._run_typed(session, command, command, timeout)
+        # #17076: a stdin reader would take the typed-ahead marker line as its input; the result says it ran detached
+        logger.info("[PTY_EXEC] Interactive command: running with stdin detached")
+        result = await self._run_typed(session, command, detach_stdin(command), timeout)
+        return {**result, "stdin_detached": True}
+
+    async def _run_typed(
+        self, session: AgentTerminalSession, command: str, typed: str, timeout: float | None
+    ) -> Metadata:
+        """Type *typed* (the command, possibly wrapped) into the PTY and read its exit code and output."""
         timeout = AGENT_COMMAND_TIMEOUT_S if timeout is None else timeout
         logger.info("[PTY_EXEC] Executing in PTY: %s", command)
 
@@ -326,9 +400,15 @@ class CommandExecutor:
             logger.error("Error preparing PTY: %s", e)
             pty = None
         start = pty.transcript_position() if pty else 0
-        if pty is None or not pty.write_input(typed_input(command, marker)):
+        if pty is None or not pty.write_input(typed_input(typed, marker)):
             return self._build_pty_error_result("Failed to write command to PTY")
+        return await self._collect_typed_result(session, command, typed, (pty, start, marker), timeout)
 
+    async def _collect_typed_result(
+        self, session: AgentTerminalSession, command: str, typed: str, cursor: tuple, timeout: float
+    ) -> Metadata:
+        """Wait for the typed command's exit code, then slice its output and build the result."""
+        pty, start, marker = cursor
         try:
             return_code, timed_out = await await_exit_code(
                 pty, start, marker, timeout, on_timeout=lambda: self._handle_poll_timeout(session, timeout)
@@ -337,7 +417,7 @@ class CommandExecutor:
             # The shell outlives this task: without Ctrl+C the command it was waiting on runs on (#17273).
             self._send_sigint_to_pty(session)
             raise
-        output = output_since(pty, start, command, marker)
+        output = output_since(pty, start, typed, marker)
         if timed_out:
             return self._build_pty_timeout_result(output, timeout)
         if return_code is None:
