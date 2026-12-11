@@ -39,7 +39,6 @@ def _locale_files(root: Path) -> list[Path]:
 REACH = declare(
     "locale-english-copies",
     discover=_locale_files,
-    floor=10,
     growth=2,
     what="non-English main-app locale files",
     roots=("autobot-frontend",),

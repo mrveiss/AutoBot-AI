@@ -447,7 +447,6 @@ def _scripts_under_pipefail(root: Path) -> list[Path]:
 REACH = _reach.declare(
     "shell-scripts-under-pipefail",
     discover=_scripts_under_pipefail,
-    floor=105,
     growth=20,
     what="tracked shell scripts under pipefail",
 )

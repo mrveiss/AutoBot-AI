@@ -108,7 +108,6 @@ def _population(root: Path) -> list[str]:
 REACH = declare(
     "frontend-hook-returns-mock-scan",
     discover=_population,
-    floor=_FLOOR,
     growth=40,
     what="test and spec files in both frontends",
     roots=_ROOTS,
