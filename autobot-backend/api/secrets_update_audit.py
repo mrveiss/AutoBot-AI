@@ -41,7 +41,7 @@ def _connector_name_sync(secret_id: str, owner_id: str) -> str | None:
     return found[0] or None if found and found[1] == owner_id else None
 
 
-async def connector_secret_name(secret_id: str, owner_id: str) -> str | None:
+async def owned_connector_secret_name(secret_id: str, owner_id: str) -> str | None:
     """The stored name of a connector-bridged secret *owner_id* owns (the owner check the update path applies)."""
     return await asyncio.to_thread(_connector_name_sync, secret_id, owner_id)
 
@@ -73,7 +73,7 @@ async def attempted_secret_name(
     owner_id: str,
     list_legacy: ListLegacy,
     vault: VaultName = system_vault_secret_name,
-    connector: ConnectorName = connector_secret_name,
+    connector: ConnectorName = owned_connector_secret_name,
 ) -> str:
     """The name for the ``attempted`` UPDATE row: the stored name, else the request's, else empty."""
     try:

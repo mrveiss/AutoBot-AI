@@ -145,7 +145,7 @@ async def test_the_real_connector_lookup_names_only_the_owners_row(
     from api import secrets_update_audit as audit
 
     monkeypatch.setattr(audit, "get_secrets_service", lambda: _connector_service(tmp_path, stored_owner))
-    assert await audit.connector_secret_name(secret_id, "owner") == expected
+    assert await audit.owned_connector_secret_name(secret_id, "owner") == expected
 
 
 def test_a_value_only_rotate_of_a_system_vault_secret_names_it_on_both_rows(api, monkeypatch) -> None:
