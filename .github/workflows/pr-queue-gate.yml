@@ -20,7 +20,16 @@ concurrency:
 
 jobs:
   check-pr-limit:
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     permissions:
       # Declaring any `permissions:` sets every unlisted scope to `none`, so the
       # checkout below needs `contents` named explicitly (#14718).
@@ -37,6 +46,8 @@ jobs:
         # so tolerating this step keeps the never-blocks contract whole
         # (#14718) — same idiom as ssot-coverage.yml and trajectory-eval.yml.
         continue-on-error: true
+      - uses: ./.github/actions/setup-gh   # #22910: no gh on the self-hosted pool
+        continue-on-error: true   # #22975: a warn-only gate; without gh the run block's retry_gh fails and it degrades quietly
 
       - name: Warn only on a runaway PR queue
         env:

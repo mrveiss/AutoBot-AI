@@ -1,17 +1,10 @@
-# The SLM's database copy runs against real Postgres 16 clusters (#22266). The python-suite shards and
-# the pre-board guard lane both skip repo_tests/slm_postgres_copy_20639_test.py (no Postgres 16
+# The SLM's database copy runs against real Postgres 16 clusters (#22266). The python-suite shards
+# skip repo_tests/slm_postgres_copy_20639_test.py (no Postgres 16
 # binaries), so this job is the only place the copy of existing SLM data is exercised.
 ---
 name: slm-postgres-copy
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'docker/postgres/**'
-      - 'docker-compose.yml'
-      - 'repo_tests/slm_postgres_copy_20639_test.py'
-      - '.github/workflows/slm-postgres-copy.yml'
   workflow_dispatch:
     inputs:
       pr_number:
@@ -31,9 +24,8 @@ on:
         type: string
 run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || github.workflow }}"
 concurrency:
-  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || (github.event_name == 'push' && github.ref || github.run_id) }}
-  # #22981: a newer push to main supersedes the still-queued/running run for an older main commit.
-  cancel-in-progress: ${{ inputs.pr_number != '' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.run_id }}
+  cancel-in-progress: ${{ inputs.pr_number != '' }}
 
 permissions:
   contents: read
@@ -53,7 +45,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: ".github/actions\nscripts/lib"   # + scripts/lib: pr-context sources retry_gh (#22828)
+          sparse-checkout: ".github/actions\nscripts/lib\nscripts/ci"   # + scripts/lib: pr-context sources retry_gh (#22828); scripts/ci: setup-gh (#22910)
           persist-credentials: false
       - uses: ./.github/actions/pr-context
         with:

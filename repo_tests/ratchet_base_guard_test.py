@@ -186,16 +186,26 @@ def test_the_helpers_reject_a_workflow_that_lost_its_steps():
 
 
 # ---------------------------------------------------------------------------
-# The guard runs the audit, on the base, on every push
+# The guard runs the audit, on the base, when dispatched: no CI listens to a push to main (owner rule 2026-12-09)
 # ---------------------------------------------------------------------------
 
 
-def test_the_guard_runs_on_a_push_to_the_integration_branch():
-    branches = (triggers(load_workflow()).get("push") or {}).get("branches")
-    assert isinstance(branches, list) and INTEGRATION_BRANCH in branches, (
-        f"the base guard does not trigger on a push to {INTEGRATION_BRANCH}, which is the "
-        "only branch a merge lands on — it would never see the tree it exists to check"
+def test_the_guard_is_dispatch_only_with_no_push_trigger_and_no_paths_filter():
+    """The audit runs on the landing stack, where the fan-out dispatches this satellite on every stack (#22910).
+
+    A tree-wide invariant is never path-filtered here; the filter key is `'**'` (see the next test).
+    """
+    events = triggers(load_workflow())
+    assert "push" not in events and "workflow_dispatch" in events
+    assert "paths" not in (events["workflow_dispatch"] or {}) and "paths-ignore" not in (
+        events["workflow_dispatch"] or {}
     )
+
+
+def test_the_fan_out_dispatches_the_guard_on_every_stack():
+    """`'**'` in the satellite filter: a stack that touches no Python still gets the whole-tree audit (#22910)."""
+    filters = yaml.safe_load((REPO_ROOT / ".github" / "filters" / "satellite-paths.yml").read_text(encoding="utf-8"))
+    assert filters["ratchet-base-guard"] == ["**"]
 
 
 def test_the_guard_invokes_the_shared_audit_rather_than_reimplementing_it():
@@ -211,32 +221,6 @@ def test_the_guard_invokes_the_shared_audit_rather_than_reimplementing_it():
         f"the audit step does not call {AUDIT_SCRIPT} — a second copy of the ratchet "
         "would drift from the one the pre-commit hook enforces"
     )
-
-
-def test_the_guard_carries_no_paths_filter():
-    """A tree-wide invariant may not be gated on the diff that happened to arrive.
-
-    This is the concrete gap over ``code-quality``, which filters its push
-    trigger *and* its ``changes`` job on the backend-Python set: a merge that
-    touches no Python leaves a violation already sitting on the base entirely
-    unexamined. #14550/#14551 is the same lesson from the other direction — a
-    skipped required check reads to branch protection as a satisfied one.
-    """
-    push = triggers(load_workflow()).get("push") or {}
-    assert "paths" not in push and "paths-ignore" not in push, (
-        "the base guard declares a path filter, so a push that touches no matching "
-        "file skips it — and a skipped guard reports nothing, which is exactly what "
-        "a red base already looked like (#15102)"
-    )
-
-
-def test_the_paths_filter_check_rejects_a_workflow_that_grows_one():
-    """Contrast: prove the absence check can actually see a filter."""
-    mutated = copy.deepcopy(load_workflow())
-    push = mutated.get(True, mutated.get("on"))["push"]
-    push["paths"] = ["**/*.py"]
-
-    assert "paths" in (triggers(mutated).get("push") or {})
 
 
 # ---------------------------------------------------------------------------
@@ -270,11 +254,24 @@ def test_a_violation_is_filed_as_an_issue():
     assert not unexpected, f"an issue-filing step is gated on neither the audit's exit code nor failure(): {unexpected}"
 
 
+def test_a_landing_stack_files_and_closes_no_issue_and_still_ends_red():
+    """#22910: on `stack/*` the red run is the signal. Filing and closing are skipped there, failing is not."""
+    doc = load_workflow()
+    on_stack = "!startsWith(github.ref, 'refs/heads/stack/')"
+    filing = violation_filing_steps(doc)
+    closing = [s for s in steps(doc) if str(s.get("name", "")).startswith("Close the base-violation issue")]
+    assert filing and closing
+    for step in (*filing, *closing):
+        assert on_stack in str(step.get("if", "")), f"{step.get('name')}: runs on a landing stack"
+    for step in failing_steps(doc):
+        assert on_stack not in str(step.get("if", "")), f"{step.get('name')}: a stack run must still end red"
+
+
 def test_the_filing_step_is_granted_the_permission_it_needs():
     """A step that cannot write an issue fails at the moment it is needed."""
     doc = load_workflow()
-    jobs = [job for job in doc["jobs"].values() if isinstance(job, dict) and job.get("steps")]
-    assert jobs, "the workflow declares no job with steps"
+    jobs = [job for job in doc["jobs"].values() if isinstance(job, dict) and issue_filing_steps({"jobs": {"j": job}})]
+    assert jobs, "the workflow declares no job with an issue-filing step"
     for job in jobs:
         perms = job.get("permissions") or doc.get("permissions") or {}
         assert perms.get("issues") == "write", (
