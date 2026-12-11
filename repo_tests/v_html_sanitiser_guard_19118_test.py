@@ -49,14 +49,6 @@ UNSANITISED_ALLOWLIST: dict[str, tuple[int, str]] = {
         1,
         "formatDiff escapes every line with escapeHtml before adding its own <span> tags",
     ),
-    "autobot-frontend/src/components/terminal/TerminalOutput.vue": (
-        1,
-        "formatTerminalLine strips ANSI then escapeHtml; no markup is added",
-    ),
-    "autobot-frontend/src/components/terminal/TerminalWindow.vue": (
-        1,
-        "formatTerminalLine strips ANSI then escapeHtml; no markup is added (the prompt binding is sanitised)",
-    ),
     "autobot-frontend/src/utils/cacheManagement.ts": (
         4,
         "static toast templates (svg/style/onclick, which a sanitiser would strip); values go through escapeHtml",

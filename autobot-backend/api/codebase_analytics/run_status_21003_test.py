@@ -536,3 +536,29 @@ async def test_a_naive_now_is_read_as_utc_not_an_error(collection):
     assert (await describe_run_state("src", HARD, now=soon))["status"] == "running"  # control: within its limit
     late = base + timedelta(seconds=HARD + run_status.ABANDON_GRACE_SECONDS + 5)
     assert (await describe_run_state("src", HARD, now=late))["status"] == "abandoned"
+
+
+def test_failed_task_serves_the_failure_class_never_the_exception_text(caplog, monkeypatch):
+    """#21416 (CWE-209): neither route may serve exception text; the log keeps it."""
+    import asyncio
+    import logging
+
+    from api.codebase_analytics.endpoints import indexing as indexing_ep
+
+    marker = "/srv/secret/clone-dir/marker.py"
+    tasks = {"t": {"status": "running", "source_id": "src"}}
+    with caplog.at_level(logging.ERROR):
+        _mark_task_failed("t", RuntimeError(f"cannot open {marker}"), tasks)
+    assert tasks["t"]["error"] == "indexing failed (RuntimeError)"
+    assert marker in caplog.text
+
+    async def _no_redis(_task_id):
+        return None
+
+    monkeypatch.setattr(indexing_ep, "_load_task_from_redis", _no_redis)
+    monkeypatch.setattr(indexing_ep, "indexing_tasks", tasks)
+    current = asyncio.run(indexing_ep._finished_job_body("t", "src"))
+    status = asyncio.run(indexing_ep.get_indexing_status("t"))
+    assert current["error"] == "indexing failed (RuntimeError)"
+    assert marker not in str(current)
+    assert marker not in status.body.decode()

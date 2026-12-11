@@ -16,6 +16,12 @@ from fastapi import WebSocket
 from starlette.websockets import WebSocketState
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.monitoring.metrics.websocket import (
+    DROP_NS_LIVE_EVENTS,
+    DROP_REASON_CLIENT_NOT_CONNECTED,
+    DROP_REASON_CLIENT_SEND_FAILED,
+    record_message_dropped,
+)
 from autobot_shared.singleton_factory import lazy_singleton
 from events.channel_stream import get_channel_event_stream
 
@@ -130,6 +136,45 @@ class LiveEventManager:
                         del self._subscriptions[channel]
         logger.debug("Client removed from all channel subscriptions")
 
+    async def _build_message(self, channel: str, event_type: str, payload: dict, durable: bool) -> dict:
+        """Allocate the event id, build the wire message, and record it if durable (#14817, #14818)."""
+        event_id = await get_channel_event_stream().next_event_id(channel)
+        message = {
+            "type": "live_event",
+            "channel": channel,
+            "event_type": event_type,
+            "event_id": event_id,
+            "payload": payload,
+        }
+        if durable:
+            await get_channel_event_stream().append(channel, message)
+        return message
+
+    def _recipients_for(self, channel: str, event_type: str) -> Set[WebSocket]:
+        """Snapshot of subscribers for the channel, plus `global` where mirrored (caller holds the lock)."""
+        recipients: Set[WebSocket] = set(self._subscriptions.get(channel, set()))
+        if channel != "global" and event_type in MIRRORED_TO_GLOBAL_SUBSCRIBERS:
+            recipients.update(self._subscriptions.get("global", set()))
+        return recipients
+
+    async def _send_to_clients(self, clients: Set[WebSocket], message: dict) -> tuple:
+        """Send to each client; return (sent_count, clients to drop)."""
+        disconnected: list = []
+        sent = 0
+        for ws in clients:
+            if ws.client_state != WebSocketState.CONNECTED:
+                record_message_dropped(DROP_NS_LIVE_EVENTS, DROP_REASON_CLIENT_NOT_CONNECTED)
+                disconnected.append(ws)
+                continue
+            try:
+                await ws.send_json(message)
+                sent += 1
+            except Exception as exc:
+                logger.debug("Failed to send live event to client: %s", exc)
+                record_message_dropped(DROP_NS_LIVE_EVENTS, DROP_REASON_CLIENT_SEND_FAILED)
+                disconnected.append(ws)
+        return sent, disconnected
+
     async def publish(self, channel: str, event_type: str, payload: dict, *, durable: bool = False) -> int:
         """Publish to the channel's subscribers, and to `global` only where allowed.
 
@@ -145,43 +190,13 @@ class LiveEventManager:
         if not _is_valid_channel(channel):
             logger.warning("Publish to invalid channel ignored: %s", channel)
             return 0
-        event_id = await get_channel_event_stream().next_event_id(channel)
-        message = {
-            "type": "live_event",
-            "channel": channel,
-            "event_type": event_type,
-            "event_id": event_id,
-            "payload": payload,
-        }
-        if durable:
-            await get_channel_event_stream().append(channel, message)
+        message = await self._build_message(channel, event_type, payload, durable)
         async with self._lock:
-            recipients: Set[WebSocket] = set()
-            recipients.update(self._subscriptions.get(channel, set()))
-            if channel != "global" and event_type in MIRRORED_TO_GLOBAL_SUBSCRIBERS:
-                recipients.update(self._subscriptions.get("global", set()))
-            recipients_copy = set(recipients)
-        disconnected: list = []
-        sent = 0
-        for ws in recipients_copy:
-            if ws.client_state != WebSocketState.CONNECTED:
-                disconnected.append(ws)
-                continue
-            try:
-                await ws.send_json(message)
-                sent += 1
-            except Exception as exc:
-                logger.debug("Failed to send live event to client: %s", exc)
-                disconnected.append(ws)
+            recipients_copy = self._recipients_for(channel, event_type)
+        sent, disconnected = await self._send_to_clients(recipients_copy, message)
         for ws in disconnected:
             await self.remove_client(ws)
-        logger.debug(
-            "Published %s -> %s (event_id=%d, sent=%d)",
-            event_type,
-            channel,
-            event_id,
-            sent,
-        )
+        logger.debug("Published %s -> %s (event_id=%d, sent=%d)", event_type, channel, message["event_id"], sent)
         return sent
 
 

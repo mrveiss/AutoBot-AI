@@ -37,6 +37,7 @@ def user_service(mock_session, mock_context):
 
     service = UserService(session=mock_session, context=mock_context)
     service._guard_last_admin = AsyncMock()  # about the reassign wiring; the last-admin guard has its own (#21018)
+    service._queue_membership_epoch_bumps = AsyncMock()  # reads the membership tables, which this harness lacks
     return service
 
 

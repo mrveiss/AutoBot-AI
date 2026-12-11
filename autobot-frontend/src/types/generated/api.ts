@@ -12452,6 +12452,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/internal/slm/legacy-email-approvals/{approval_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["read_legacy_email_approval_api_internal_slm_legacy_email_approvals__approval_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/internal/slm/legacy-email-approvals/{approval_id}/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["claim_legacy_email_approval_api_internal_slm_legacy_email_approvals__approval_id__claim_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/env-copies-cleanup": {
         parameters: {
             query?: never;
@@ -61573,6 +61605,20 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** LegacyEmailApproval */
+        LegacyEmailApproval: {
+            /** Status */
+            status: string;
+            /** Action */
+            action?: string | null;
+            /**
+             * Slm Ids
+             * @default []
+             */
+            slm_ids: string[];
+        } & {
+            [key: string]: unknown;
+        };
         /** LinkPrRequest */
         LinkPrRequest: {
             /** Pr Url */
@@ -105506,6 +105552,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StaleFileClaimResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_legacy_email_approval_api_internal_slm_legacy_email_approvals__approval_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Internal-API-Key"?: string | null;
+            };
+            path: {
+                approval_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegacyEmailApproval"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    claim_legacy_email_approval_api_internal_slm_legacy_email_approvals__approval_id__claim_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Internal-API-Key"?: string | null;
+            };
+            path: {
+                approval_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegacyEmailApproval"];
                 };
             };
             422: {

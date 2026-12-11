@@ -114,7 +114,7 @@ def test_frontend_components():
         # ``autobot-frontend/`` (it was ``autobot-vue/``) and ``useToast`` is TypeScript (#18289).
         components_to_check = [
             str(_REPO_ROOT / "autobot-frontend/src/components/knowledge/KnowledgePersistenceDialog.vue"),
-            str(_REPO_ROOT / "autobot-frontend/src/components/terminal/AdvancedStepConfirmationModal.vue"),
+            str(_REPO_ROOT / "autobot-frontend/src/components/terminal/SSHTerminal.vue"),
             str(_REPO_ROOT / "autobot-frontend/src/composables/useToast.ts"),
         ]
 

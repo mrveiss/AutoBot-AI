@@ -1956,6 +1956,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/internal/legacy-emails": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_legacy_emails_api_internal_legacy_emails_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/internal/legacy-emails/rewrite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["rewrite_legacy_emails_api_internal_legacy_emails_rewrite_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/internal/nodes/{node_id}/ssh-password": {
         parameters: {
             query?: never;
@@ -8182,6 +8214,20 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** LegacyEmailRow */
+        LegacyEmailRow: {
+            /** Collision Group */
+            collision_group?: number | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Needs Normalising */
+            needs_normalising: boolean;
+        } & {
+            [key: string]: unknown;
+        };
         /** LogEntry */
         LogEntry: {
             /** Event Id */
@@ -9983,6 +10029,29 @@ export interface components {
             successful_restarts: number;
             /** Total Services */
             total_services: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** RewriteRequest */
+        RewriteRequest: {
+            /**
+             * Approval Id
+             * Format: uuid
+             */
+            approval_id: string;
+            /** User Ids */
+            user_ids: string[];
+        } & {
+            [key: string]: unknown;
+        };
+        /** RewriteResponse */
+        RewriteResponse: {
+            /** Listed */
+            listed: number;
+            /** Rewritten */
+            rewritten: number;
+            /** Skipped */
+            skipped: number;
         } & {
             [key: string]: unknown;
         };
@@ -16918,6 +16987,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FirstAdminResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_legacy_emails_api_internal_legacy_emails_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-internal-api-key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegacyEmailRow"][];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rewrite_legacy_emails_api_internal_legacy_emails_rewrite_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-internal-api-key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RewriteRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RewriteResponse"];
                 };
             };
             422: {
