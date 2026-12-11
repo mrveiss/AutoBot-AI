@@ -825,7 +825,10 @@ jobs:
   codeql-ceiling:
     name: Code Quality - CodeQL alert ceiling
     # Leg 4 of 4 (#22918). One API-reading script, no tools: it runs beside the others instead of ahead of them.
-    runs-on: ${{ fromJSON(inputs.runner) }}
+    # #22975: HOSTED on purpose, not the pool. The CodeQL legs run serially (max-parallel: 1) and the ceiling polls the
+    # check-runs API until they finish (up to CODEQL_WAIT_S below, hours): on the self-hosted pool that is one of the few
+    # runners held idle for the whole scan while the legs queue for one. It only reads the API, so a hosted runner loses nothing.
+    runs-on: ubuntu-latest
     # Above CODEQL_WAIT_S (17100 s = 285 min, set on the step below): the job must outlive the analysis wait it runs.
     timeout-minutes: 300
     steps:

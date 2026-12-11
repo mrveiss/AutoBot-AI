@@ -87,6 +87,8 @@ def test_ceiling_waits_for_the_serial_codeql_bound():
     assert analyze["strategy"]["max-parallel"] == 1
     assert wait_s >= serial_s
     assert ceiling["timeout-minutes"] * 60 > wait_s
+    # the long poll must not hold a pooled runner: the ceiling runs hosted
+    assert ceiling["runs-on"] == "ubuntu-latest"
 
 
 def test_vitest_workers_come_from_the_lease():

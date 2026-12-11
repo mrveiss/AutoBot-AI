@@ -56,6 +56,15 @@ def _shared_runs_on() -> str:
 _SHARED_RUNS_ON = _shared_runs_on()
 
 
+#: jobs inside a pool-routed workflow that run hosted on purpose: (workflow, job) -> reason
+_HOSTED_JOBS = {
+    (
+        "_gate-code-quality.yml",
+        "codeql-ceiling",
+    ): "only polls the API for the serial CodeQL legs; on the pool it would idle one runner for hours",
+}
+
+
 def _norm(text: object) -> str:
     return re.sub(r"\s+", " ", str(text)).strip()
 
@@ -108,7 +117,9 @@ def test_called_workflow_runs_on_the_input_or_is_hosted(fname: str) -> None:
     call = (doc.get("on") or doc.get(True))["workflow_call"]
     for job_name, job in doc["jobs"].items():
         runs_on = _norm(job.get("runs-on", ""))
-        if fname in _HOSTED_FILES:
+        if (fname, job_name) in _HOSTED_JOBS:
+            assert runs_on == "ubuntu-latest", f"{fname}:{job_name} is hosted on purpose and must say so literally"
+        elif fname in _HOSTED_FILES:
             assert runs_on == "ubuntu-latest", f"{fname}:{job_name} is hosted-only and must say so literally"
         else:
             assert runs_on == "${{ fromJSON(inputs.runner) }}", f"{fname}:{job_name} ignores the runner input"
