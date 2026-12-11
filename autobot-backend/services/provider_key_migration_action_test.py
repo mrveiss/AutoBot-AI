@@ -1,0 +1,116 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Approving the migration stores the named env keys in the vault, never overwrites or removes anything (#22614 AC4)."""
+
+import os
+import types
+import uuid
+from unittest.mock import AsyncMock
+
+import pytest
+
+from services import approval_execution
+from services import provider_key_migration_action as action
+from testkit.fake_async_session import FakeAsyncSession
+
+_VALUE = "env-secret-value-22614"  # pragma: allowlist secret
+_NAME = "VIRUSTOTAL_API_KEY"
+_OTHER = "URLVOID_API_KEY"
+
+
+def _approval(names, decider=None):
+    return types.SimpleNamespace(
+        id=uuid.uuid4(),
+        decided_by_user=decider or str(uuid.uuid4()),
+        requested_by_agent="proposer",
+        context={"action": action.ACTION, "names": names},
+    )
+
+
+@pytest.fixture
+def run(monkeypatch):
+    """Run the handler with the vault faked: ``held`` names are already in it; ``captured`` records the writes."""
+    captured, outcomes = {}, []
+
+    async def _capture(_session, *, name, plaintext, created_by):
+        if name == "FAIL":
+            raise RuntimeError("vault down")
+        captured[name] = (plaintext, created_by)
+        return True
+
+    async def _record(approval, session, *, operation, done, resource, summary, reason):
+        outcomes.append((operation, done, reason))
+
+    def _go(approval, held=()):
+        monkeypatch.setattr(action, "capture_provider_key", _capture)
+        monkeypatch.setattr(action, "record_cleanup_outcome", _record)
+        monkeypatch.setattr(action, "_find_system_secret_id", AsyncMock(side_effect=lambda s, n: n in held or None))
+        session = FakeAsyncSession()
+        return session
+
+    return types.SimpleNamespace(go=_go, captured=captured, outcomes=outcomes)
+
+
+@pytest.mark.asyncio
+async def test_approval_stores_the_env_key_in_the_vault_and_leaves_the_environment_alone(monkeypatch, run):
+    monkeypatch.setenv(_NAME, _VALUE)
+    approval = _approval([_NAME])
+    await action.execute_provider_key_migration(approval, run.go(approval))
+
+    assert run.captured[_NAME][0] == _VALUE
+    assert os.environ[_NAME] == _VALUE  # never removed or rewritten by code
+    operation, done, reason = run.outcomes[0]
+    assert operation == "provider_key.env_migration" and done is True
+    assert f"migrated: {_NAME}" in reason and "NOT removed" in reason
+    assert _VALUE not in reason
+
+
+@pytest.mark.asyncio
+async def test_a_key_the_vault_already_holds_is_never_overwritten(monkeypatch, run):
+    monkeypatch.setenv(_NAME, _VALUE)
+    approval = _approval([_NAME])
+    await action.execute_provider_key_migration(approval, run.go(approval, held=(_NAME,)))
+    assert run.captured == {} and f"skipped: {_NAME}" in run.outcomes[0][2]
+
+
+@pytest.mark.asyncio
+async def test_only_known_provider_keys_are_ever_migrated(monkeypatch, run):
+    monkeypatch.setenv("PATH_LIKE_SECRET", _VALUE)
+    approval = _approval(["PATH_LIKE_SECRET"])
+    await action.execute_provider_key_migration(approval, run.go(approval))
+    assert run.captured == {}
+
+
+@pytest.mark.asyncio
+async def test_one_failing_key_is_named_and_does_not_stop_the_others(monkeypatch, run):
+    monkeypatch.setenv(_NAME, _VALUE)
+    monkeypatch.setenv(_OTHER, _VALUE)
+    approval = _approval([_NAME, _OTHER])
+    session = run.go(approval)
+
+    async def _flaky(_session, *, name, plaintext, created_by):
+        if name == _NAME:
+            raise RuntimeError("vault down")
+        run.captured[name] = plaintext
+
+    monkeypatch.setattr(action, "capture_provider_key", _flaky)
+    await action.execute_provider_key_migration(approval, session)
+
+    _op, done, reason = run.outcomes[0]
+    assert done is False and f"failed: {_NAME}" in reason and f"migrated: {_OTHER}" in reason
+
+
+@pytest.mark.asyncio
+async def test_an_approver_without_a_user_id_changes_nothing(monkeypatch, run):
+    monkeypatch.setenv(_NAME, _VALUE)
+    approval = _approval([_NAME], decider="alice")
+    await action.execute_provider_key_migration(approval, run.go(approval))
+    assert run.captured == {} and run.outcomes[0][1] is False
+
+
+def test_the_handler_is_registered_server_only_and_admin_only():
+    action.register_provider_key_migration()
+    assert approval_execution._PROPOSERS[action.ACTION] == action.PROPOSED_BY
+    assert action.ACTION in approval_execution._SERVER_ONLY and action.ACTION in approval_execution._ADMIN_ONLY

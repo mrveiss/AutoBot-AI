@@ -69,3 +69,30 @@ register_env_var(
         component="rate_limit",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_URLVOID_DAILY_QUOTA",
+        type=int,
+        default=100,
+        description=(
+            "URLVoid API requests allowed per UTC day (#22614). A conservative default, not the vendor's figure: "
+            "set it to your plan's allowance. Once spent, the threat-intel client returns a quota-exhausted "
+            "result without calling out and the status endpoint reports it."
+        ),
+        component="rate_limit",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_URLVOID_MONTHLY_QUOTA",
+        type=int,
+        default=3000,
+        description=(
+            "URLVoid API requests allowed per UTC month (#22614). Same exhaustion behaviour as the daily quota; "
+            "set it to your plan's allowance."
+        ),
+        component="rate_limit",
+    )
+)

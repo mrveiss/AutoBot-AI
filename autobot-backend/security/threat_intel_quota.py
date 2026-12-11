@@ -22,6 +22,7 @@ from services.provider_key_vault import VaultKeyUnavailableError, resolve_provid
 logger = get_logger(__name__)
 
 VIRUSTOTAL = "virustotal"
+URLVOID = "urlvoid"
 RATE_WINDOW_SECONDS = 60
 _DAY_SECONDS = 86400
 _MONTH_SECONDS = 31 * _DAY_SECONDS
@@ -30,7 +31,14 @@ _MONTH_SECONDS = 31 * _DAY_SECONDS
 VIRUSTOTAL_DAILY_QUOTA = env_int_clamped("AUTOBOT_VIRUSTOTAL_DAILY_QUOTA", 500, min_v=1)
 VIRUSTOTAL_MONTHLY_QUOTA = env_int_clamped("AUTOBOT_VIRUSTOTAL_MONTHLY_QUOTA", 15500, min_v=1)
 
-_QUOTAS: Dict[str, Dict[str, int]] = {VIRUSTOTAL: {"day": VIRUSTOTAL_DAILY_QUOTA, "month": VIRUSTOTAL_MONTHLY_QUOTA}}
+#: URLVoid API request quotas (env AUTOBOT_URLVOID_DAILY_QUOTA / _MONTHLY_QUOTA); set them to the plan's allowance.
+URLVOID_DAILY_QUOTA = env_int_clamped("AUTOBOT_URLVOID_DAILY_QUOTA", 100, min_v=1)
+URLVOID_MONTHLY_QUOTA = env_int_clamped("AUTOBOT_URLVOID_MONTHLY_QUOTA", 3000, min_v=1)
+
+_QUOTAS: Dict[str, Dict[str, int]] = {
+    VIRUSTOTAL: {"day": VIRUSTOTAL_DAILY_QUOTA, "month": VIRUSTOTAL_MONTHLY_QUOTA},
+    URLVOID: {"day": URLVOID_DAILY_QUOTA, "month": URLVOID_MONTHLY_QUOTA},
+}
 _PERIOD_SECONDS = {"day": _DAY_SECONDS, "month": _MONTH_SECONDS}
 _PERIOD_FORMAT = {"day": "%Y%m%d", "month": "%Y%m"}
 _PERIOD_LABEL = {"day": "daily", "month": "monthly"}
