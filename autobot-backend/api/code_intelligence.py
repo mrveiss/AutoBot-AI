@@ -25,6 +25,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 
 from api.analytics_shared import require_source_git_root
+from api.code_intelligence_analysis_store import save_inline_analysis
 from api.code_intelligence_paths import validate_path_exists, validate_path_is_directory
 from api.codebase_analytics.endpoints.shared import require_source_access
 from api.codebase_analytics.task_routes import add_clear_stuck_route
@@ -660,9 +661,8 @@ async def analyze_code_anti_patterns(
     Accepts either a directory path for bulk analysis or inline code.
     Issue #1008: Added inline code analysis support.
     """
-    # Inline code analysis (frontend sends {code, language, filename})
-    if request.code is not None:
-        return _analyze_inline_code(request)
+    if request.code is not None:  # inline: the frontend sends {code, language, filename}
+        return await save_inline_analysis(_analyze_inline_code(request), request.code)
 
     # Directory-based analysis (original behavior)
     if not request.path:
@@ -737,7 +737,7 @@ def _analyze_inline_code(request: CodeIntelAnalysisRequest) -> JSONResponse:
     return JSONResponse(
         status_code=200,
         content={
-            "id": f"inline-{datetime.now(tz=timezone.utc).strftime('%Y%m%d%H%M%S')}",
+            "id": f"inline-{datetime.now(tz=timezone.utc).strftime('%Y%m%d%H%M%S')}-{os.urandom(4).hex()}",
             "code": code[:500],
             "language": language,
             "filename": request.filename or "inline",
