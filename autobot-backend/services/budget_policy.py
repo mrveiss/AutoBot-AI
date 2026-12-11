@@ -35,7 +35,8 @@ _POLICY_TTL = 365 * 24 * 3600
 # Matches LLMCostTracker.AGENT_TOTALS_KEY prefix
 _AGENT_COST_NS = "llm_cost:by_agent"
 
-#: An hourly counter only has to outlive its own hour; a day is the shortest lifetime the shared constants offer (#20586).
+#: An hourly counter only has to outlive its own hour; a day is the shortest lifetime the shared constants offer
+#: (#20586).
 HOURLY_COUNTER_TTL = TTL_24_HOURS
 _HOURLY_STAMP = "%Y-%m-%dT%H"
 #: Outside every ``llm_cost:by_*`` listing scan, which would WRONGTYPE on a string counter (#20586).
@@ -192,7 +193,7 @@ async def get_period_spend(agent_id: str, period: str) -> float:
 
 
 def hourly_spend_key(namespace: str, subject_id: str, when=None) -> str:
-    """``llm_cost:hourly:{scope}:{subject_id}:{YYYY-MM-DDTHH}`` -- the counter the hour window reads and the writers add to.
+    """``llm_cost:hourly:{scope}:{subject_id}:{YYYY-MM-DDTHH}`` -- the counter the hour window reads and writers add to.
 
     ``scope`` (user, agent, tenant) is the tail of ``namespace`` (``llm_cost:by_<scope>``). The key sits outside the
     ``llm_cost:by_*`` namespaces, so the cost listings' SCANs (``get_all_agent_costs``/``get_all_user_costs``), which
