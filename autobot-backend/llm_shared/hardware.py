@@ -13,17 +13,15 @@ from typing import List, Set
 from autobot_shared.logging_manager import get_logger
 
 from .optimization.model_inspector import ModelArchitectureInfo, inspect_model
+from .torch_loader import LazyAttr, modules_available
 
 logger = get_logger(__name__)
 
-# Check for PyTorch availability
-try:
-    import torch
-
-    TORCH_AVAILABLE = True
-except (ImportError, RuntimeError):
+# PyTorch availability, answered without importing it (#22946): torch is resolved on first use.
+torch = LazyAttr("torch")
+TORCH_AVAILABLE = modules_available("torch")
+if not TORCH_AVAILABLE:
     logger.warning("PyTorch not available or CUDA libraries missing")
-    TORCH_AVAILABLE = False
 
 
 class AccelerationDetector:

@@ -21,14 +21,12 @@ from autobot_shared.audio_wav import wav_duration_seconds
 from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_MODEL
+from llm_shared.torch_loader import LazyAttr, modules_available
 
-# Optional: transformers Whisper pipeline for transcription
-try:
-    from transformers import pipeline as hf_pipeline
-
-    _TRANSFORMERS_AVAILABLE = True
-except ImportError:
-    _TRANSFORMERS_AVAILABLE = False
+# Optional: transformers Whisper pipeline for transcription, resolved on first use. Importing transformers here
+# pulled torch in at module import time (#22946).
+hf_pipeline = LazyAttr("transformers", "pipeline")
+_TRANSFORMERS_AVAILABLE = modules_available("transformers")
 
 
 logger = get_logger(__name__)

@@ -37,7 +37,7 @@ from __future__ import annotations
 import re
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Protocol, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, FrozenSet, List, Optional, Protocol, Sequence, Set, Tuple
 
 # Deliberately narrower than the watchdog's ``UNSTARTED_RUN_STATUSES``. A run
 # holding a concurrency group while a newer one waits is ``queued`` or
@@ -136,13 +136,62 @@ def workflow_paths_matching(directory: str, predicate: Callable[[str], bool]) ->
     return paths
 
 
+# The ``group:`` value of a workflow-level ``concurrency:`` block: the column-0 key, then every indented or blank
+# or comment line under it, up to the next column-0 key.
+_CONCURRENCY_BLOCK_RE = re.compile(r"^concurrency\s*:[ \t]*\n((?:[ \t]+.*\n|[ \t]*\n)*)", re.MULTILINE)
+_GROUP_VALUE_RE = re.compile(r"^[ \t]+group\s*:\s*(.+)$", re.MULTILINE)
+_PUSH_ONLY_SHA_RE = re.compile(r"github\.event_name\s*==\s*'push'\s*&&\s*github\.sha")
+
+
+def per_commit_group_events(text: str) -> Optional[FrozenSet[str]]:
+    """Events whose concurrency group is keyed on the commit, for one workflow's text; empty when none.
+
+    ``${{ github.sha }}`` in the group makes every commit its own group, so two runs on different commits
+    hold different groups and neither supersedes the other (ci.yml keys a push on its own commit on purpose,
+    #19283; coverage.yml keys every event on it). A group that names the sha only for a push
+    (``github.event_name == 'push' && github.sha``) is per-commit for ``push`` alone; any other use of the
+    sha is per-commit for every event, returned as ``None``.
+    """
+    block = _CONCURRENCY_BLOCK_RE.search(text)
+    group = _GROUP_VALUE_RE.search(block.group(1)) if block else None
+    if group is None or "github.sha" not in group.group(1):
+        return frozenset()
+    return frozenset({"push"}) if _PUSH_ONLY_SHA_RE.search(group.group(1)) else None
+
+
+class ConcurrencyPaths(set):
+    """The workflows declaring a workflow-level ``concurrency:``, plus which of them key a group per commit.
+
+    A ``set`` of paths, so every existing caller keeps working; ``per_commit`` maps a path to the events its
+    group is commit-keyed for (``None`` = every event). Paths absent from it key on the ref (#22946).
+    """
+
+    per_commit: Dict[str, Optional[FrozenSet[str]]]
+
+    def __init__(self, paths: Set[str], per_commit: Dict[str, Optional[FrozenSet[str]]]) -> None:
+        super().__init__(paths)
+        self.per_commit = per_commit
+
+
 def concurrency_workflow_paths(workflow_dir: str) -> Optional[Set[str]]:
     """Repo-relative paths of workflows declaring a workflow-level ``concurrency:``.
 
     Without one, two queued runs on a branch are both real work: neither holds a
-    group, so neither supersedes the other (#18036).
+    group, so neither supersedes the other (#18036). The result also records the
+    workflows whose group is keyed per commit (:class:`ConcurrencyPaths`).
     """
-    return workflow_paths_matching(workflow_dir, declares_workflow_concurrency)
+    paths = workflow_paths_matching(workflow_dir, declares_workflow_concurrency)
+    if paths is None:
+        return None
+    per_commit: Dict[str, Optional[FrozenSet[str]]] = {}
+    for path in paths:
+        try:
+            events = per_commit_group_events(Path(path).read_text(encoding="utf-8"))
+        except OSError:
+            continue
+        if events is None or events:
+            per_commit[path] = events
+    return ConcurrencyPaths(paths, per_commit)
 
 
 def run_has_concurrency_group(run: Dict[str, Any], concurrency_paths: Optional[Set[str]]) -> bool:
@@ -158,7 +207,9 @@ def _pull_request_number(run: Dict[str, Any]) -> Optional[int]:
     return None
 
 
-def concurrency_group_key(run: Dict[str, Any]) -> Tuple[Any, Any, Any]:
+def concurrency_group_key(
+    run: Dict[str, Any], per_commit: Optional[Dict[str, Optional[FrozenSet[str]]]] = None
+) -> Tuple[Any, Any, Any]:
     """The identity a concurrency group actually has (#13439, #18036).
 
     The group expression is ``${{ github.workflow }}-${{ github.ref }}``. For a
@@ -172,7 +223,16 @@ def concurrency_group_key(run: Dict[str, Any]) -> Tuple[Any, Any, Any]:
 
     A pull_request run with no pull-request number (the API omits it for some
     runs) falls back to the branch: nothing better is known.
+
+    A workflow whose group names ``github.sha`` (*per_commit*, from
+    :func:`concurrency_workflow_paths`) keys on the commit instead: runs on two
+    commits hold two groups, so the older is not a predecessor of the newer (#22946).
     """
+    path = str(run.get("path") or "")
+    if per_commit and path in per_commit:
+        events = per_commit[path]
+        if events is None or run.get("event") in events:
+            return (run.get("workflow_id"), f"sha:{run.get('head_sha')}", run.get("event"))
     number = _pull_request_number(run)
     if run.get("event") in PULL_REQUEST_EVENTS and number is not None:
         return (run.get("workflow_id"), f"refs/pull/{number}/merge", run.get("event"))
@@ -192,7 +252,7 @@ def _same_repo_concurrency_groups(
     for run in runs:
         if not run_is_same_repo(run, repository) or not run_has_concurrency_group(run, concurrency_paths):
             continue
-        groups.setdefault(concurrency_group_key(run), []).append(run)
+        groups.setdefault(concurrency_group_key(run, getattr(concurrency_paths, "per_commit", None)), []).append(run)
     return groups
 
 
