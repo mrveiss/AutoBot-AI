@@ -13,7 +13,8 @@ same three. A rename on either side makes every dispatch answer HTTP 422, so the
 * every satellite declares them (optional: ten of them keep a manual ``workflow_dispatch`` of their own);
 * the keys of ``.github/filters/satellite-paths*.yml`` are exactly the satellite workflow files;
 * a dispatched run validates its pins (``pr-context``) before any step reads a fact it looked up, and keys its
-  concurrency group on the pull request number, cancelling superseded runs in PR mode (and, #22981, a main push superseding an older main push) only.
+  concurrency group on the pull request number, cancelling superseded runs in PR mode only (no `push` trigger exists on a
+  check, owner rule 2026-12-09).
 """
 
 from __future__ import annotations
@@ -68,12 +69,6 @@ def unvalidated_reads(job: Dict[str, Any]) -> List[str]:
     defined = next((i for i, s in enumerate(steps) if s.get("id") == "pr" and "pr-context" in str(s.get("uses"))), None)
     reads = [i for i, s in enumerate(steps) if "steps.pr." in yaml.safe_dump(s) and s.get("id") != "pr"]
     return [str(i) for i in reads if defined is None or i < defined]
-
-
-# #22981: a newer push to main supersedes the older main-push run; a PR dispatch never cancels a base-branch run.
-MAIN_PUSH_SUPERSEDE_CANCEL = (
-    "${{ inputs.pr_number != '' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}"
-)
 
 
 def test_the_coordinator_dispatches_six_workflows_with_required_pins() -> None:
@@ -148,21 +143,15 @@ def test_a_dispatched_workflow_calls_pr_context_and_keys_its_group_on_the_pull_r
         cancel = doc["concurrency"].get("cancel-in-progress")
         assert cancel in (
             "${{ inputs.pr_number != '' }}",
-            MAIN_PUSH_SUPERSEDE_CANCEL,
             False,
-        ), f"{name}: cancel-in-progress {cancel!r} must cancel in PR mode, on a main push, or never"
-
-
-def test_main_push_supersede_form_is_pr_mode_or_main_push_only() -> None:
-    """#22981: the one accepted extension cancels a dispatched PR run or a superseded main-push run, nothing else."""
-    assert MAIN_PUSH_SUPERSEDE_CANCEL.startswith("${{ inputs.pr_number != '' || ")
-    assert MAIN_PUSH_SUPERSEDE_CANCEL.endswith("github.event_name == 'push' && github.ref == 'refs/heads/main') }}")
+        ), f"{name}: cancel-in-progress {cancel!r} must cancel in PR mode or never"
 
 
 def test_ci_is_dispatched_and_the_other_events_keep_their_groups() -> None:
     ci = load(WORKFLOWS / "ci.yml")
     group = ci["concurrency"]["group"]
-    assert "github.event_name == 'push' && github.sha" in group, "a push run keys on its own commit (#19283)"
+    assert "push" not in group, "ci.yml has no push trigger: CI runs only on the landing stack"
+    assert "github.ref" in group, "a stack run keys on its own ref"
     assert ci["concurrency"]["cancel-in-progress"] == "${{ inputs.pr_number != '' }}"
     assert "run-name" in ci and "inputs.head_sha" in ci["run-name"]
 
@@ -175,7 +164,7 @@ def test_ci_runs_on_a_stack_tip_without_a_pull_request_number() -> None:
     assert inputs["head_sha"]["required"] is True and inputs["base_sha"]["required"] is True
     assert "stack/" in ci["run-name"] and "inputs.head_sha" in ci["run-name"], "a stack run is named by ref and sha"
     action = load(ACTIONS / "pr-context" / "action.yml")
-    env = action["runs"]["steps"][0]["env"]
+    env = next(s for s in action["runs"]["steps"] if s.get("id") == "ctx")["env"]  # #22975: setup-gh runs first
     assert env["EVENT_NAME"].startswith("${{ github.event_name }}") and env["RUN_REF"] == "${{ github.ref }}"
     outputs = ci["jobs"]["changes"]["outputs"]
     assert outputs["is_stack"] == "${{ steps.pr.outputs.is-stack }}"
