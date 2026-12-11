@@ -10,7 +10,7 @@ drive the real tool and the real ``KnowledgeBase.store_fact``; only persistence 
 duplicate check are stubbed, so what is asserted is the metadata that would have been written.
 """
 
-from types import SimpleNamespace
+from types import FunctionType, SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
 import pytest
@@ -332,10 +332,17 @@ async def test_the_fact_cache_decorator_frame_is_not_the_write_site(caplog):
     """#20183: writers reached through ``@invalidates_fact_rows`` are told apart, and each is logged once."""
     from knowledge.fact_aggregate import invalidates_fact_rows
 
+    async def store_fact(self, metadata):
+        guard_caller_metadata(metadata)
+
+    # The real ``store_fact`` lives in ``knowledge.facts``, a KB-layer module the write-site walk skips. A method
+    # defined here would be the first frame outside the layer and become the site for every writer, so give it the
+    # module identity it has in production.
+    kb_globals = {**store_fact.__globals__, "__name__": "knowledge.facts"}
+    kb_store_fact = FunctionType(store_fact.__code__, kb_globals, "store_fact")
+
     class _Store:
-        @invalidates_fact_rows
-        async def store_fact(self, metadata):
-            guard_caller_metadata(metadata)
+        store_fact = invalidates_fact_rows(kb_store_fact)
 
     async def writer_a(store):
         await store.store_fact({"owner_id": "svc"})
