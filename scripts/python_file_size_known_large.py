@@ -87,7 +87,6 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/database_mcp.py": 1056,
     "autobot-backend/api/development_speedup.py": 604,
     "autobot-backend/api/enterprise_features.py": 696,
-    "autobot-backend/api/envelope_secrets.py": 604,
     "autobot-backend/api/files.py": 1239,
     "autobot-backend/api/filesystem_mcp.py": 1952,
     "autobot-backend/api/git_mcp.py": 1336,
@@ -295,7 +294,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/security/security_edge_cases_test.py": 609,
     "autobot-backend/security/session_ownership.py": 798,  # #21664: 813 -> 807
     "autobot-backend/security/threat_detection_refactor_test.py": 880,
-    "autobot-backend/security/threat_intelligence.py": 762,
+    "autobot-backend/security/threat_intelligence.py": 757,
     "autobot-backend/security_layer.py": 656,
     "autobot-backend/services/agent_analytics.py": 624,
     "autobot-backend/services/agent_terminal/service.py": 858,
