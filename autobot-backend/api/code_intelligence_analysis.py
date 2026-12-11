@@ -64,11 +64,11 @@ async def get_analysis_history(limit: int = Query(50, ge=1, le=500)) -> dict[str
 
 def _history_entry(summary: dict[str, Any]) -> dict[str, Any]:
     """A summary in the ``CodeAnalysisRecord`` shape the history list reads; ``code`` stays empty."""
-    named = summary.get("filename")
+    named = summary.get("filename") if store.is_named(summary) else None
     return {
         "id": summary["id"],
         "language": summary.get("language", "python"),
-        "filename": None if named == store.INLINE_FILENAME else named,
+        "filename": named,
         "quality_score": summary.get("quality_score", 0.0),
         "metrics": {"maintainability_index": summary.get("maintainability_index", 0.0)},
         "timestamp": summary.get("timestamp", ""),

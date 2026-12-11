@@ -77,6 +77,21 @@ ANALYSIS_MAX_FILENAME_CHARS = env_int_clamped(
     "AUTOBOT_CODE_INTEL_ANALYSIS_MAX_FILENAME_CHARS", 256, min_v=len(INLINE_FILENAME), max_v=1024
 )
 AnalysisFilename = Annotated[str, Field(max_length=ANALYSIS_MAX_FILENAME_CHARS)]
+# The lookup identity of an analysis sent without a filename. A named analysis is always ``file:<name>``, so no
+# real filename (not even one called ``inline``) can take this one (#22784).
+UNNAMED_LOOKUP = "unnamed"
+
+
+def analysis_lookup_key(filename: str | None) -> str:
+    """The filename -> newest id lookup identity: ``file:<name>`` for a named analysis, ``unnamed`` for none."""
+    return f"file:{filename}" if filename else UNNAMED_LOOKUP
+
+
+def is_named(record_or_summary: dict[str, Any]) -> bool:
+    """Whether the caller supplied the filename; records stored without the flag are named unless ``inline``."""
+    if "named" in record_or_summary:
+        return bool(record_or_summary["named"])
+    return str(record_or_summary.get("filename") or INLINE_FILENAME) != INLINE_FILENAME
 
 
 def _key(analysis_id: str) -> str:
@@ -104,9 +119,13 @@ async def _require_redis():
 
 def summarize(record: dict[str, Any], score: float) -> dict[str, Any]:
     """The few fields trends and the filename lookup need, so neither loads the full record."""
+    filename = str(record.get("filename") or INLINE_FILENAME)
+    named = is_named(record)
     return {
         "id": record["id"],
-        "filename": str(record.get("filename") or INLINE_FILENAME),
+        "filename": filename,
+        "named": named,
+        "lookup": analysis_lookup_key(filename if named else None),
         "language": str(record.get("language") or "python"),
         "timestamp": str(record.get("timestamp", "")),
         "score": score,
@@ -128,13 +147,19 @@ async def save_analysis(record: dict[str, Any], code: str) -> None:
         logger.warning("Analysis %s not stored: %s", record.get("id"), exc)
 
 
-async def save_inline_analysis(response, code: str):
+async def save_inline_analysis(response, code: str, named: bool | None = None):
     """Schedule the store of the analyze *response* (a JSONResponse) and hand the response back unchanged.
+
+    *named* is whether the caller supplied a filename: the response's ``filename`` is ``inline`` when they did
+    not, which is a display label and must not become the identity of the record.
 
     The write is retained and its failure logged by ``fire_and_forget``; it is not awaited, because an
     unreachable store retries with backoff for far longer than the caller's own deadline.
     """
-    fire_and_forget(save_analysis(json.loads(response.body), code), name="code-intel-analysis-save")
+    record = json.loads(response.body)
+    if named is not None:
+        record["named"] = named
+    fire_and_forget(save_analysis(record, code), name="code-intel-analysis-save")
     return response
 
 
@@ -156,7 +181,7 @@ def _queue_index(pipe, summary: dict[str, Any]) -> None:
     """Queue the id in the time index, its summary, and the filename -> newest id lookup."""
     pipe.zadd(ANALYSIS_INDEX_KEY, {summary["id"]: summary["score"]})
     pipe.hset(ANALYSIS_SUMMARY_KEY, summary["id"], json.dumps(summary))
-    pipe.hset(ANALYSIS_LATEST_KEY, summary["filename"], summary["id"])
+    pipe.hset(ANALYSIS_LATEST_KEY, summary["lookup"], summary["id"])
     for key in _AUX_KEYS:
         pipe.expire(key, ANALYSIS_RETENTION_SECONDS)
 
@@ -167,7 +192,7 @@ async def _forget(redis, ids: list[str]) -> int:
     if not ids:
         return 0
     raw = await redis.hmget(ANALYSIS_SUMMARY_KEY, ids)
-    names = {json.loads(r).get("filename") for r in raw if r}
+    names = {json.loads(r).get("lookup") for r in raw if r}
     removed = await redis.delete(*[_key(i) for i in ids])
     dropped = await redis.hdel(ANALYSIS_SUMMARY_KEY, *ids)
     await _repoint_latest(redis, names, set(ids))
@@ -185,7 +210,7 @@ async def _repoint_latest(redis, names: set[str | None], gone: set[str]) -> None
         return
     summaries = [json.loads(v) for v in await redis.hvals(ANALYSIS_SUMMARY_KEY)]
     for name in stale:
-        mine = [s for s in summaries if s.get("filename") == name and s["id"] not in gone]
+        mine = [s for s in summaries if s.get("lookup") == name and s["id"] not in gone]
         if mine:
             await _set_latest_unless_newer(redis, name, max(mine, key=lambda s: s["score"]), gone)
         else:
@@ -238,32 +263,44 @@ async def get_analysis(analysis_id: str) -> dict[str, Any] | None:
 
 
 async def get_latest_for_file(filename: str) -> dict[str, Any] | None:
-    """The newest stored analysis of *filename*, or None; a latest id whose record is gone is healed."""
+    """The newest stored analysis of the named file *filename*, or None.
+
+    ``inline`` is the label history shows for an analysis sent without a filename, so when no file of that real
+    name is stored it resolves to the newest unnamed one. A named ``inline`` always wins over the unnamed ones.
+    """
     redis = await _require_redis()
-    latest = await redis.hget(ANALYSIS_LATEST_KEY, filename)
+    found = await _latest_by_lookup(redis, analysis_lookup_key(filename))
+    if found is None and filename == INLINE_FILENAME:
+        found = await _latest_by_lookup(redis, UNNAMED_LOOKUP)
+    return found
+
+
+async def _latest_by_lookup(redis, lookup: str) -> dict[str, Any] | None:
+    """The newest record behind *lookup*; a latest id whose record is gone is healed."""
+    latest = await redis.hget(ANALYSIS_LATEST_KEY, lookup)
     if not latest:
         return None
     dangling = decode_redis_value(latest) or ""
     found = await _load(redis, [dangling])
-    return found[0] if found else await _heal_latest(redis, filename, dangling)
+    return found[0] if found else await _heal_latest(redis, lookup, dangling)
 
 
-async def _heal_latest(redis, filename: str, dangling: str) -> dict[str, Any] | None:
-    """Re-point *filename* at its newest surviving record after its latest id (*dangling*) went missing.
+async def _heal_latest(redis, lookup: str, dangling: str) -> dict[str, Any] | None:
+    """Re-point *lookup* at its newest surviving record after its latest id (*dangling*) went missing.
 
     With none left the pointer is dropped, but only while it still names a missing id: a save that landed
     since the summaries were read keeps its own.
     """
     summaries = [json.loads(v) for v in await redis.hvals(ANALYSIS_SUMMARY_KEY)]
-    mine = sorted((s for s in summaries if s.get("filename") == filename), key=lambda s: s["score"], reverse=True)
+    mine = sorted((s for s in summaries if s.get("lookup") == lookup), key=lambda s: s["score"], reverse=True)
     gone: set[str] = {dangling}
     for summary in mine:
         found = await _load(redis, [summary["id"]])
         if found:
-            await _set_latest_unless_newer(redis, filename, summary, gone)
+            await _set_latest_unless_newer(redis, lookup, summary, gone)
             return found[0]
         gone.add(summary["id"])
-    await _drop_latest_if(redis, filename, gone)
+    await _drop_latest_if(redis, lookup, gone)
     return None
 
 

@@ -86,13 +86,15 @@ describe('CodebaseAnalysisHistoryPanel (#18748)', () => {
     expect(client.deleteAnalysis).toHaveBeenCalledWith('a1')
   })
 
-  it('refreshes the trends after a delete succeeds', async () => {
+  it('reloads the history and the trends after a delete succeeds', async () => {
     const wrapper = mountPanel([entry('a1', 'a.py', 90)])
     await flushPromises()
+    client.getAnalysisHistory.mockClear()
     client.getTrends.mockClear()
     client.confirm.mockResolvedValueOnce(true)
     await wrapper.find(`button[aria-label="${intel.analysisHistoryDelete}"]`).trigger('click')
     await flushPromises()
+    expect(client.getAnalysisHistory).toHaveBeenCalledTimes(1)
     expect(client.getTrends).toHaveBeenCalledTimes(1)
   })
 

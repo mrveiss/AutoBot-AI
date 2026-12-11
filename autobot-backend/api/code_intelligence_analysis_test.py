@@ -456,3 +456,38 @@ def test_a_redis_command_failing_on_connection_or_timeout_answers_503(client, fa
     with patch.object(fake, "get", _boom), patch.object(fake, "hmget", _boom):
         assert client.get("/code-intelligence/analysis/x").status_code == 503
         assert client.get("/code-intelligence/history").status_code == 503
+
+
+def test_a_named_inline_file_and_an_unnamed_analysis_stay_distinct(client):
+    """The display label ``inline`` of an unnamed analysis never becomes the identity of a file called ``inline``."""
+    named = {**_record("named-1", code="named\n", filename="inline"), "named": True}
+    unnamed = {**_record("unnamed-1", code="unnamed\n", filename="inline"), "named": False}
+    asyncio.run(store.save_analysis(named, named["code"]))
+    asyncio.run(store.save_analysis(unnamed, unnamed["code"]))  # the newer one
+
+    assert asyncio.run(store.get_latest_for_file("inline"))["id"] == "named-1"  # the real file wins its own name
+    assert asyncio.run(store.get_latest_for_file("other.py")) is None
+    entries = {a["id"]: a["filename"] for a in client.get("/code-intelligence/history").json()["analyses"]}
+    assert entries == {"named-1": "inline", "unnamed-1": None}  # a real name is shown; an unnamed one has none
+
+
+def test_deleting_the_named_inline_file_leaves_the_unnamed_analysis_resolvable(client):
+    named = {**_record("named-1", code="named\n", filename="inline"), "named": True}
+    unnamed = {**_record("unnamed-1", code="unnamed\n", filename="inline"), "named": False}
+    asyncio.run(store.save_analysis(named, named["code"]))
+    asyncio.run(store.save_analysis(unnamed, unnamed["code"]))
+
+    assert client.delete("/code-intelligence/analysis/named-1").status_code == 200
+
+    assert asyncio.run(store.get_latest_for_file("inline"))["id"] == "unnamed-1"  # falls back to the unnamed label
+
+
+@pytest.mark.asyncio
+async def test_analyze_stores_whether_the_caller_named_the_file(fake):
+    from api import code_intelligence
+
+    for name, expected in (("inline", True), (None, False)):
+        request = SimpleNamespace(code="x = 1\n", language=None, filename=name)
+        response = await code_intelligence.analyze_code_anti_patterns(request, admin_check=True)
+        await asyncio.gather(*pending_background_tasks())
+        assert (await store.get_analysis(json.loads(response.body)["id"]))["named"] is expected

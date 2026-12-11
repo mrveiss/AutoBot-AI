@@ -80,4 +80,37 @@ describe('useCodeIntelligence history ordering (#18748)', () => {
     expect(ci.trends.value).toEqual([{ day: 'new' }])
     expect(api.call).toHaveBeenCalledWith('get', '/api/code-intelligence/trends', { query: { days: 30 } })
   })
+
+  it('ignores the failure of a history request a newer one superseded', async () => {
+    let failOlder: (reason: Error) => void = () => {}
+    const older = new Promise<never>((_, reject) => { failOlder = reject })
+    api.get.mockReturnValueOnce(older).mockResolvedValueOnce({ analyses: [row('n1')] })
+    const ci = useCodeIntelligence()
+    const first = ci.getAnalysisHistory()
+    await ci.getAnalysisHistory()
+    failOlder(new Error('stale history failure'))
+    await first
+    expect(ci.errors.value).toEqual([])
+    expect(ci.analysisHistory.value.map(a => a.id)).toEqual(['n1'])
+  })
+
+  it('ignores the failure of a trends request a newer one superseded', async () => {
+    let failOlder: (reason: Error) => void = () => {}
+    const older = new Promise<never>((_, reject) => { failOlder = reject })
+    api.call.mockReturnValueOnce(older).mockResolvedValueOnce({ trends: [{ day: 'new' }] })
+    const ci = useCodeIntelligence()
+    const first = ci.getTrends()
+    await ci.getTrends()
+    failOlder(new Error('stale trends failure'))
+    await first
+    expect(ci.errors.value).toEqual([])
+    expect(ci.trends.value).toEqual([{ day: 'new' }])
+  })
+
+  it('still reports the failure of the newest request', async () => {
+    api.get.mockRejectedValueOnce(new Error('history down'))
+    const ci = useCodeIntelligence()
+    await ci.getAnalysisHistory()
+    expect(ci.errors.value).toEqual(['history down'])
+  })
 })

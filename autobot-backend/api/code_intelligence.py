@@ -662,7 +662,7 @@ async def analyze_code_anti_patterns(
     Issue #1008: Added inline code analysis support.
     """
     if request.code is not None:  # inline: the frontend sends {code, language, filename}
-        return await save_inline_analysis(_analyze_inline_code(request), request.code)
+        return await save_inline_analysis(_analyze_inline_code(request), request.code, named=bool(request.filename))
 
     # Directory-based analysis (original behavior)
     if not request.path:

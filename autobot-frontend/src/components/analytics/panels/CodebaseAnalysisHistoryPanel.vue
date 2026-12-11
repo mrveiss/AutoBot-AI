@@ -137,9 +137,10 @@ async function removeEntry(id: string): Promise<void> {
   if (deletingId.value !== null) return
   deletingId.value = id
   try {
-    // A failed delete may have completed partway (or on a retry), so reload what the store holds now.
-    if (await deleteAnalysis(id)) await getTrends()
-    else await Promise.all([getAnalysisHistory(), getTrends()])
+    // Success or failure, reload what the store holds now: a failed delete may have completed partway (or on a
+    // retry), and a successful one revoked every list request sent before it.
+    await deleteAnalysis(id)
+    await Promise.all([getAnalysisHistory(), getTrends()])
   } finally {
     deletingId.value = null
   }

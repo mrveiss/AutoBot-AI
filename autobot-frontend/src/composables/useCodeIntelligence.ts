@@ -344,6 +344,7 @@ export function useCodeIntelligence(options: UseCodeIntelligenceOptions = {}) {
       trends.value = data.trends || []
       logger.debug('Fetched trends:', trends.value)
     } catch (err) {
+      if (!trendsLatest.isCurrent(token)) return // a superseded request's failure is not the current state's
       const message = err instanceof Error ? err.message : 'Failed to fetch trends'
       logger.error('Failed to fetch trends:', err)
       errors.value = [...errors.value, message]
@@ -364,6 +365,7 @@ export function useCodeIntelligence(options: UseCodeIntelligenceOptions = {}) {
       analysisHistory.value = data.analyses || []
       logger.debug('Fetched analysis history:', analysisHistory.value.length)
     } catch (err) {
+      if (!historyLatest.isCurrent(token)) return // a superseded request's failure is not the current state's
       const message = err instanceof Error ? err.message : 'Failed to fetch history'
       logger.error('Failed to fetch history:', err)
       errors.value = [...errors.value, message]
