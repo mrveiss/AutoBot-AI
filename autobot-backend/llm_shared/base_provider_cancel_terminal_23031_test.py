@@ -19,6 +19,7 @@ from types import SimpleNamespace
 import pytest
 
 from . import base_provider, notify_delivery
+from .admission import AdmissionTimeout
 from .base_provider import BaseProvider
 from .base_provider_queue_wait_21914_test import _FakeClock, _NoRetry, _OpenGate, _PassthroughBreaker, _TimedProvider
 from .models import LLMRequest
@@ -118,14 +119,124 @@ async def test_uncancelled_failure_is_start_then_error(monkeypatch):
     assert registry.events == ["start", "error"]
 
 
+async def _until(predicate) -> None:
+    """Yield to the loop until *predicate* holds (no timed sleep; bounded only so a failure cannot hang)."""
+
+    async def _spin() -> None:
+        while not predicate():
+            await asyncio.sleep(0)
+
+    await asyncio.wait_for(_spin(), 5)
+
+
 async def test_a_stuck_observer_does_not_hang_a_cancelled_caller(monkeypatch):
     registry, provider = _wire(monkeypatch, park="start")
     monkeypatch.setattr(notify_delivery, "NOTIFY_CANCEL_GRACE_S", 0.01)
     call = asyncio.create_task(provider.chat_completion(_request()))
     await registry.parked.wait()
-    call.cancel()  # the observer is never released
+    call.cancel()  # the observer is not released until the grace has lapsed
 
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(call, 5)
 
+    assert registry.events == ["start", "error"]  # the caller moved on and still sent its one terminal
+    registry.release.set()  # now let the parked observer finish and drain the unwatched delivery
+    await asyncio.gather(*notify_delivery._UNWATCHED_DELIVERIES)
+    assert not notify_delivery._UNWATCHED_DELIVERIES
+    assert registry.events == ["start", "error"]
+
+
+async def test_cancel_while_queued_in_the_admission_gate_sends_one_error(monkeypatch):
+    registry, provider = _wire(monkeypatch, park=None)
+    await provider._admission.acquire()  # another call holds the only slot
+    call = asyncio.create_task(provider.chat_completion(_request()))
+    await _until(lambda: provider._admission.waiting == 1)
+
+    call.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await call
+    provider._admission.release()
+
+    assert registry.events == ["start", "error"]
+
+
+async def test_cancel_during_the_provider_call_sends_start_then_one_error(monkeypatch):
+    registry, provider = _wire(monkeypatch, park=None)
+    inside, never = asyncio.Event(), asyncio.Event()
+
+    async def _parked_call(_request):
+        inside.set()
+        await never.wait()
+
+    monkeypatch.setattr(provider, "_guarded_completion", _parked_call)
+    call = asyncio.create_task(provider.chat_completion(_request()))
+    await inside.wait()
+
+    call.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await call
+
+    assert registry.events == ["start", "error"]
+
+
+async def test_cancel_during_the_error_notify_sends_one_error_and_propagates(monkeypatch):
+    registry, provider = _wire(monkeypatch, park="error")
+
+    async def _raise(_request):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(provider, "_guarded_completion", _raise)
+    call = asyncio.create_task(provider.chat_completion(_request()))
+    await registry.parked.wait()  # parked inside the error delivery
+
+    await _cancel_while_parked_call(registry, call)
+
+    assert registry.events == ["start", "error"]
+
+
+async def _cancel_while_parked_call(registry: _ParkingRegistry, call: asyncio.Task) -> None:
+    call.cancel()
     registry.release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await call
+
+
+async def test_double_cancel_during_the_grace_wait_propagates_with_one_terminal(monkeypatch):
+    registry, provider = _wire(monkeypatch, park="start")
+    in_grace = asyncio.Event()
+    real_grace = notify_delivery._await_grace
+
+    async def _signalling_grace(task):
+        in_grace.set()
+        await real_grace(task)
+
+    monkeypatch.setattr(notify_delivery, "_await_grace", _signalling_grace)
+    call = asyncio.create_task(provider.chat_completion(_request()))
+    await registry.parked.wait()
+    call.cancel()
+    await in_grace.wait()  # the caller is now waiting out the grace behind the parked observer
+
+    call.cancel()  # second cancel, mid-grace
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(call, 5)
+
+    assert registry.events == ["start", "error"]
+    registry.release.set()
+    await asyncio.gather(*notify_delivery._UNWATCHED_DELIVERIES)
+    assert registry.events == ["start", "error"]
+
+
+async def test_admission_timeout_is_start_then_response_and_no_error(monkeypatch):
+    registry, provider = _wire(monkeypatch, park=None)
+
+    @asynccontextmanager
+    async def _timed_out(_priority):
+        raise AdmissionTimeout("no slot")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(provider._admission, "slot", _timed_out)
+
+    response = await provider.chat_completion(_request())
+
+    assert response.error.startswith("admission timeout")
+    assert registry.events == ["start", "response"]
