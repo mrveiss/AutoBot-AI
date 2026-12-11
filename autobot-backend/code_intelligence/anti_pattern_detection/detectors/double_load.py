@@ -27,6 +27,8 @@ import re
 import tokenize
 from typing import Iterator, List, Optional, Sequence, Tuple
 
+from autobot_shared.logging_manager import get_logger
+
 from ..models import AntiPatternResult
 from ..severity_utils import get_double_load_severity
 from ..types import AntiPatternType
@@ -43,6 +45,8 @@ RETRY = "retry_after_failed_import"
 RE_EXEC = "module_re_execution"
 TWO_NAMES = "two_import_names"
 EAGER = "eager_heavy_import"
+
+logger = get_logger(__name__)
 
 _Site = Tuple[int, str]
 _DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
@@ -197,14 +201,18 @@ _MARKER = re.compile(r"#\s*double-load:\s*ok\s*\(\s*\S.*\)")
 
 
 def _comments(lines: List[str]) -> dict:
-    """``{line number: comment text}`` from real COMMENT tokens, so a string literal never counts as a marker."""
+    """``{line number: comment text}`` from real COMMENT tokens, so a string literal never counts as a marker.
+
+    Fails closed: source that cannot be tokenized yields the comments read so far (none after the error), so no
+    marker is honoured and the finding stays reported. The failure is logged at debug.
+    """
     out: dict = {}
     try:
         for tok in tokenize.generate_tokens(iter([line + "\n" for line in lines]).__next__):
             if tok.type == tokenize.COMMENT:
                 out[tok.start[0]] = tok.string
-    except (tokenize.TokenError, IndentationError, StopIteration):
-        pass
+    except (tokenize.TokenError, IndentationError, StopIteration) as exc:
+        logger.debug("double-load: cannot tokenize for markers, none honoured: %s", exc)
     return out
 
 

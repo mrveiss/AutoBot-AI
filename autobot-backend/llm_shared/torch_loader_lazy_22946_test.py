@@ -239,3 +239,18 @@ def test_a_missing_optional_package_does_not_poison_torch(monkeypatch):
     fake = types.ModuleType("torch")
     monkeypatch.setitem(sys.modules, "torch", fake)
     assert lazy_torch() is fake
+
+
+def test_a_failure_from_a_non_torch_frame_does_not_poison_torch(monkeypatch):
+    monkeypatch.setattr(torch_loader, "_FAILED", {})
+    scope = {"__name__": "pyannote.audio.core"}
+    exec("def boom():\n    raise AssertionError('broken pyannote init')", scope)
+    try:
+        scope["boom"]()
+    except AssertionError as exc:
+        failure = exc
+    monkeypatch.setattr(torch_loader.importlib, "import_module", lambda name: (_ for _ in ()).throw(failure))
+    with pytest.raises(ImportError):
+        LazyAttr("pyannote.audio", "Pipeline").anything
+    assert torch_loader.recorded_failure("torch") is None
+    assert torch_loader.recorded_failure("pyannote.audio") is failure
