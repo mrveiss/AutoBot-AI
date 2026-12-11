@@ -3878,7 +3878,8 @@ export interface paths {
          * @description Create or update a user's provider credential.
          *
          *     The credential is stored encrypted with USER scope, accessible only by
-         *     the owner. If a credential for the provider already exists, it is updated.
+         *     the owner; an existing credential for the provider is updated. One audit event per write
+         *     through the canonical emitter: name, actor and operation, never the value (#22627).
          */
         post: operations["create_or_update_credential_api_user_provider_credentials_post"];
         delete?: never;
