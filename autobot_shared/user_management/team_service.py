@@ -553,17 +553,17 @@ class TeamService(TeamMembershipRequestMixin, BaseService):
         return list(result.scalars().all())
 
     async def get_user_teams(self, user_id: uuid.UUID) -> List[Team]:
-        """
-        Get all teams a user is a member of.
+        """Live teams *user_id* belongs to.
 
-        Args:
-            user_id: User ID
-
-        Returns:
-            List of Team instances
+        None once the user or the team's organisation is inactive or deleted (#20443).
         """
         query = (
-            select(Team).join(TeamMembership).where(TeamMembership.user_id == user_id).where(Team.deleted_at.is_(None))
+            select(Team)
+            .join(TeamMembership)
+            .where(TeamMembership.user_id == user_id)
+            .where(Team.deleted_at.is_(None))
+            .where(TeamMembership.user.has(is_active=True, deleted_at=None))
+            .where(Team.organization.has(is_active=True, deleted_at=None))
         )
         query = self.apply_tenant_filter(query, Team)
         query = query.order_by(Team.name)
