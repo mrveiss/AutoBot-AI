@@ -234,8 +234,8 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/llc/api/sprints.py": 1207,
     "autobot-backend/llc/api/work_items.py": 1252,  # #21559: was 1284; #18978: 1302 -> 1287; #19582: wake moved
     "autobot-backend/llc/scheduler/heartbeat_scheduler.py": 961,  # #19240, #20533 (terminal-status raises moved out)
-    "autobot-backend/llc/services/template.py": 639,
-    "autobot-backend/llc/services/work_item_service.py": 966,  # #18978: -19; #20102, #20930: code moved out
+    "autobot-backend/llc/services/template.py": 637,
+    "autobot-backend/llc/services/work_item_service.py": 961,  # #18978: -19; #20102, #20930: code moved out
     "autobot-backend/llc/tests/conftest.py": 832,
     "autobot-backend/llc/tests/test_autobot_agent_adapter.py": 663,
     "autobot-backend/llc/tests/test_heartbeat_scheduler.py": 1007,

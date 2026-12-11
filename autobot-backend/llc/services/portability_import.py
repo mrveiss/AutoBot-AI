@@ -236,8 +236,9 @@ class PortabilityImportMixin:
         *,
         actor_user_id: Optional[str] = None,
     ) -> Optional[uuid.UUID]:
-        who = actor_user_id
-        return await create_work_item(self.session, item, company_id, project_id, parent_id, actor_user_id=who)
+        return await create_work_item(
+            self.session, item, company_id, project_id, parent_id, actor_user_id=actor_user_id
+        )
 
     async def _import_seed_items(
         self,

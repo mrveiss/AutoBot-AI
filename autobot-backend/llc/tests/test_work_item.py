@@ -92,7 +92,7 @@ class TestCreate:
         # The item, then its work_item.created activity row (#20101), both added to the one transaction.
         assert [c.args[0] for c in mock_session.add.call_args_list][0] is item
         assert len(mock_session.add.call_args_list) == 2
-        mock_session.flush.assert_called()
+        assert mock_session.flush.await_count == 2
 
     async def test_create_sets_parent_id(self, service, mock_session):
         parent_id = str(uuid.uuid4())
