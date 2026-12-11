@@ -31,6 +31,7 @@ from typing import Any, Dict, List, Tuple
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
+from knowledge.write_scope import internal_write_scope
 from knowledge_base_factory import get_knowledge_base_or_none
 from services.claim_verifier import ClaimVerifier, CorroborationResult
 from services.knowledge_grounding_models import KBSource
@@ -94,7 +95,8 @@ async def _store_source_document(kb: Any, url: str, title: str, markdown: str) -
         "title": title,
         "collection": config.research_quarantine_collection,
     }
-    result = await kb.add_document(content=markdown, metadata=metadata)
+    with internal_write_scope():
+        result = await kb.add_document(content=markdown, metadata=metadata)
     if result.get("status") not in ("success", "duplicate"):
         logger.warning("ResearchOrchestrator: add_document failed for %s: %s", url, result)
         return None
@@ -111,7 +113,8 @@ async def _store_claim(kb: Any, claim: ExtractedClaim) -> StoredFact | None:
         "confidence": claim.confidence,
         "unique_key": _claim_unique_key(claim.source_url, claim.content),
     }
-    result = await kb.store_fact(claim.content, metadata=metadata)
+    with internal_write_scope():
+        result = await kb.store_fact(claim.content, metadata=metadata)
     if result.get("status") not in ("success", "duplicate"):
         logger.warning("ResearchOrchestrator: store_fact failed: %s", result)
         return None
