@@ -31,6 +31,7 @@ import os
 from pathlib import Path
 
 import pytest
+from repo_tests._ratchet_base import added_entries, base_text
 
 from autobot_shared.async_compat import pending_background_tasks
 from tools.lint._comment_syntax import code_lines
@@ -53,12 +54,25 @@ def _baseline_path() -> Path:
     return Path(override) if override else Path(__file__).with_name(_BASELINE_NAME)
 
 
-def _load_baseline(path: Path) -> frozenset[str]:
-    """One nodeid per line; blank lines and ``#`` comments are ignored; absent file allows nothing."""
-    if not path.is_file():
-        return frozenset()
-    lines = (entry.text.strip() for entry in code_lines(path))
+def _parse_baseline(source: str | Path) -> frozenset[str]:
+    """One nodeid per line; blank lines and ``#`` comments are ignored."""
+    lines = (entry.text.strip() for entry in code_lines(source, name=_BASELINE_NAME))
     return frozenset(line for line in lines if line)
+
+
+def _load_baseline(path: Path) -> frozenset[str]:
+    """The nodeids in *path*; an absent file allows nothing."""
+    return _parse_baseline(path) if path.is_file() else frozenset()
+
+
+def baseline_additions(root: Path, current: frozenset[str]) -> list[str]:
+    """Nodeids in *current* that the base revision's baseline does not hold (#23031, shrink-only).
+
+    Same base as every other ratchet (``_ratchet_base.base_commit``). A base without the file is the initial
+    freeze, so nothing is an addition; removals are never reported.
+    """
+    text = base_text(root, f"repo_tests/{_BASELINE_NAME}")
+    return [] if text is None else added_entries(current, _parse_baseline(text))
 
 
 def pytest_configure(config: pytest.Config) -> None:
