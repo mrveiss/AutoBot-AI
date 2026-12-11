@@ -683,7 +683,8 @@ jobs:
       cancel-in-progress: false
     # The slowest shard of the 2026-12-09 runs took 21.3 minutes (ci-audit); 35 is 1.5x the slowest observed (31.95 min floor) with headroom for the roughly 2x
     # runner variance on identical work without letting a hung shard hold a pooled runner for an hour.
-    timeout-minutes: 35
+    timeout-minutes: 95
+    # #22975: the old 35 min work bound plus the 60 min the memory lease may wait (CI_MEM_LEASE_TIMEOUT_S); each step after the lease carries the old bound itself.
     # #16516: a hung test used this job's whole hour and printed nothing: `-q`
     # prints bare dots, so the log could not say which test was stuck. Both
     # pytest invocations below pass `-o faulthandler_timeout` from this ONE
@@ -722,8 +723,8 @@ jobs:
       CI_MEM_POOL_MB: ${{ vars.CI_MEM_POOL_MB || '10240' }}
       CI_MEM_LEASE_SHARD_MB: ${{ vars.CI_MEM_LEASE_SHARD_MB || '5120' }}
       CI_MEM_LEASE_POLL_S: ${{ vars.CI_MEM_LEASE_POLL_S || '15' }}
-      CI_MEM_LEASE_TIMEOUT_S: ${{ vars.CI_MEM_LEASE_TIMEOUT_S || '1200' }}
-      CI_MEM_LEASE_MAX_AGE_S: ${{ vars.CI_MEM_LEASE_MAX_AGE_S || '7200' }}
+      CI_MEM_LEASE_TIMEOUT_S: ${{ vars.CI_MEM_LEASE_TIMEOUT_S || '3600' }}
+      CI_MEM_LEASE_MAX_AGE_S: ${{ vars.CI_MEM_LEASE_MAX_AGE_S || '4200' }}
 
     strategy:
       # Never cancel sibling shards. Cancelling them would hide every failure
@@ -793,6 +794,7 @@ jobs:
     # the weeks-old release tip, and every ceiling main raised on its own gated PRs read as a raise.
     # The action yields nothing for any other event or base; the step below fetches the base.
     - uses: ./.github/actions/release-promotion-base
+      timeout-minutes: 35
       id: release-base
       with:
         is-pr: ${{ needs.changes.outputs.is_pr }}
@@ -800,6 +802,7 @@ jobs:
         head-sha: ${{ needs.changes.outputs.head_sha }}
 
     - name: Ratchet base (#19283)
+      timeout-minutes: 35
       env:
         EVENT_BASE: ${{ steps.release-base.outputs.base-sha || needs.changes.outputs.base_sha || github.event.merge_group.base_sha || '' }}
       run: |
@@ -813,6 +816,7 @@ jobs:
     # `continue-on-error` keeps the suite alive if the artifact is missing: the action
     # falls back to fetching, which is exactly its behaviour for coverage.yml.
     - uses: actions/download-artifact@v8
+      timeout-minutes: 35
       # #22912: the self-hosted host carries the tools; a shard there never waits on or downloads the .debs.
       if: runner.environment != 'self-hosted'
       continue-on-error: true
@@ -821,17 +825,20 @@ jobs:
         path: ${{ runner.temp }}/apt-debs
 
     - uses: ./.github/actions/restore-test-durations  # #22743: a miss falls back to the mean duration
+      timeout-minutes: 35
     # #22975: tests in the suite shell out to `node` (preflight_frontend_gates_15933_test via
     # scripts/check-frontend-deps-current.sh, issue_triage_labels_test, frontend_deps_current_22135_test,
     # test_openapi_pattern_anchors). Hosted images ship it, the self-hosted pool does not; pin it from .nvmrc on both.
     # No `cache:` -- the pool must not upload the setup-action cache.
     - uses: actions/setup-node@v7
+      timeout-minutes: 35
       with:
         node-version-file: .nvmrc
 
     # #22910: on a self-hosted runner the service's host port is ephemeral. AUTOBOT_REDIS_PORT is the SSOT
     # override (config.yaml's `redis.port` and `ssot.port.redis` both yield to it); the host stays localhost.
     - name: Point the suite at the service container's Redis port (self-hosted)
+      timeout-minutes: 35
       if: runner.environment == 'self-hosted'
       shell: bash
       env:
@@ -840,6 +847,7 @@ jobs:
         test -n "$REDIS_HOST_PORT" || { echo "::error::no host port was mapped for the redis service"; exit 1; }
         echo "AUTOBOT_REDIS_PORT=${REDIS_HOST_PORT}" >> "$GITHUB_ENV"
     - uses: ./.github/actions/setup-python-suite
+      timeout-minutes: 35
       with:
         trusted: ${{ needs.changes.outputs.heavy_runner }}
       # #16394: named so the SLM venv's own path (the `slm-venv` output) is
@@ -850,6 +858,7 @@ jobs:
 
     # Startup check: the endpoint the suite resolves (the repo's own resolver) must carry the exported port.
     - name: Verify the suite resolves the exported Redis port (self-hosted)
+      timeout-minutes: 35
       if: runner.environment == 'self-hosted'
       shell: bash
       env:
@@ -882,6 +891,7 @@ jobs:
     # than silencing it. The SLM venv gets its own scoped check below, judged
     # against its own install.
     - name: Fail on a declared dependency floor the CI install does not meet (#16264)
+      timeout-minutes: 35
       if: matrix.shard == 1
       run: >-
         python pipeline-scripts/check_dependency_floors.py --strict
@@ -895,6 +905,7 @@ jobs:
     # KNOWN_CROSS_VENV_EXEMPTIONS entry removed in this same change
     # unnecessary rather than just quieter.
     - name: Fail on a declared dependency floor the SLM CI install does not meet (#16394)
+      timeout-minutes: 35
       if: matrix.shard == 1
       run: >-
         ${{ steps.setup-python-suite.outputs.slm-venv }}/bin/python pipeline-scripts/check_dependency_floors.py --strict
@@ -919,6 +930,7 @@ jobs:
     # number: which shard they land in is a function of .test_durations and
     # moves silently.
     - name: Resolve the Prometheus version from the monitoring role (#18556)
+      timeout-minutes: 35
       id: promver
       run: |
         set -euo pipefail
@@ -929,6 +941,7 @@ jobs:
     # #22924: a self-hosted runner keeps the binary in a per-version host directory on PATH (no download after the
     # first job there); the Actions cache runs only on GitHub-hosted runners.
     - name: Host promtool directory (self-hosted)
+      timeout-minutes: 35
       id: promtool-host
       if: runner.environment == 'self-hosted'
       env:
@@ -936,6 +949,7 @@ jobs:
       run: bash "$GITHUB_WORKSPACE/scripts/ci/host_venv_cache.sh" tool-dir promtool "$PROM_VERSION"
 
     - name: Cache promtool
+      timeout-minutes: 35
       id: promtool-cache
       if: runner.environment != 'self-hosted'
       uses: actions/cache@v6
@@ -944,6 +958,7 @@ jobs:
         key: promtool-${{ runner.os }}-${{ steps.promver.outputs.version }}
 
     - name: Install promtool (Prometheus rule validation, #13927)
+      timeout-minutes: 35
       if: steps.promtool-cache.outputs.cache-hit != 'true' && steps.promtool-host.outputs.hit != 'true'
       env:
         PROMTOOL_HOST_DIR: ${{ steps.promtool-host.outputs.dir }}
@@ -967,6 +982,7 @@ jobs:
         fi
 
     - name: Require promtool in the rule tests (#13927)
+      timeout-minutes: 35
       # Explicit, rather than keying on the generic CI var: repo_tests also runs
       # in coverage.yml and test-durations.yml, which are equally "CI" and never
       # promised the binary. Keying on CI made those emit a fixture error
@@ -977,6 +993,7 @@ jobs:
         promtool --version
 
     - name: Enforce reach-floor staleness on merge trains and on main (#19282, #22110, #22147)
+      timeout-minutes: 35
       # A floor the tree outgrew is stale, not lost. It fails where it is fixed -- the merge train,
       # which re-pins with scripts/repin_reach_floors.py -- and only warns on other PRs, whose
       # authors did not grow the tree. A real reach loss fails everywhere (repo_tests/_reach.py).
@@ -1009,6 +1026,7 @@ jobs:
     # that each run an equal share of BOTH keeps every shard the same shape and
     # keeps the #13084 interpreter separation intact inside each shard.
     - name: Size the xdist workers to the runner's memory limit (#22975)
+      timeout-minutes: 35
       id: budget
       if: ${{ runner.environment == 'self-hosted' }}
       env:
@@ -1016,6 +1034,7 @@ jobs:
       run: bash scripts/ci/cgroup_memory_budget.sh
 
     - name: Run unit tests — backend, shared, tts-worker, repo_tests
+      timeout-minutes: 35
       env:
         XDIST_WORKERS: ${{ steps.budget.outputs.workers }}
       run: |
@@ -1109,6 +1128,7 @@ jobs:
           -q -rs
 
     - name: Run unit tests — slm-backend
+      timeout-minutes: 35
       # Runs even when the invocation above failed: it is a separate interpreter
       # testing a separate tree (#13300).
       if: ${{ !cancelled() }}
@@ -1169,6 +1189,7 @@ jobs:
     # #19647: autobot-backend/conftest.py leaves a hollow chromadb stub in sys.modules, so in a shared
     # session a test of the real library skips itself and reads as green. Its own session, and a skip fails.
     - name: Run the real-ChromaDB tests in their own session
+      timeout-minutes: 35
       if: matrix.shard == 1
       run: |
         out=$(python -m pytest repo_tests/backup_embeddings_on_real_chroma_19647_test.py \
@@ -1183,6 +1204,7 @@ jobs:
     # allowlist names them `covered-by-dedicated-step`, pipeline-scripts/suite_skip_allowlist.py). The pre-board
     # lane ran them with full history; this step does, and a skip here fails like the ChromaDB step's.
     - name: Run the git-history guards with full history
+      timeout-minutes: 35
       if: matrix.shard == 1
       run: |
         if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
@@ -1202,6 +1224,7 @@ jobs:
     # recorded file, and no skip off the reviewed allowlist. Each shard records its junit and floor; the
     # `python-suite` job below judges the union, because a shard holds only its slice of the roots.
     - name: Record this shard's evidence
+      timeout-minutes: 35
       run: |
         python3 pipeline-scripts/suite_evidence.py meta --shard "$SHARD" --splits "$SPLITS" \
           --out "$RUNNER_TEMP/python-suite-evidence/shard-meta.json"
@@ -1210,6 +1233,7 @@ jobs:
         SPLITS: ${{ strategy.job-total }}
 
     - name: Upload this shard's evidence
+      timeout-minutes: 35
       uses: actions/upload-artifact@v7.0.2
       with:
         name: python-suite-evidence-${{ matrix.shard }}

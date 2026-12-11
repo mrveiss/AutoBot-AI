@@ -35,7 +35,8 @@ jobs:
   frontend-guards:
     name: Python guards for a frontend-only change
     runs-on: ${{ fromJSON(inputs.runner) }}
-    timeout-minutes: 60
+    timeout-minutes: 120
+    # #22975: the old 60 min work bound plus the 60 min the memory lease may wait (CI_MEM_LEASE_TIMEOUT_S); each step after the lease carries the old bound itself.
     outputs:
       ok: ${{ steps.done.outputs.ok }}
     env:
@@ -47,8 +48,8 @@ jobs:
       CI_MEM_POOL_MB: ${{ vars.CI_MEM_POOL_MB || '10240' }}
       CI_MEM_LEASE_SHARD_MB: ${{ vars.CI_MEM_LEASE_SHARD_MB || '5120' }}
       CI_MEM_LEASE_POLL_S: ${{ vars.CI_MEM_LEASE_POLL_S || '15' }}
-      CI_MEM_LEASE_TIMEOUT_S: ${{ vars.CI_MEM_LEASE_TIMEOUT_S || '1200' }}
-      CI_MEM_LEASE_MAX_AGE_S: ${{ vars.CI_MEM_LEASE_MAX_AGE_S || '7200' }}
+      CI_MEM_LEASE_TIMEOUT_S: ${{ vars.CI_MEM_LEASE_TIMEOUT_S || '3600' }}
+      CI_MEM_LEASE_MAX_AGE_S: ${{ vars.CI_MEM_LEASE_MAX_AGE_S || '4200' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -59,6 +60,7 @@ jobs:
         run: bash scripts/ci/mem_lease.sh acquire "$CI_MEM_LEASE_SHARD_MB"
 
       - name: Ratchet base (#19283)
+        timeout-minutes: 60
         env:
           EVENT_BASE: ${{ inputs.base_sha }}
         run: |
@@ -68,13 +70,16 @@ jobs:
           fi
 
       - uses: ./.github/actions/setup-python-suite
+        timeout-minutes: 60
 
       - name: Enforce reach-floor staleness on merge trains and on main (#19282, #22110, #22147)
+        timeout-minutes: 60
         # The same rule the python shards enforce in ci.yml, from the same script, so a frontend-only train
         # head loses no stale-floor failure: it fails on train-*, merge_group and main pushes, warns elsewhere.
         run: python3 pipeline-scripts/reach_audit_scope.py
 
       - name: Size the xdist workers to the runner's memory limit (#22975)
+        timeout-minutes: 60
         id: budget
         if: ${{ runner.environment == 'self-hosted' }}
         env:
@@ -82,6 +87,7 @@ jobs:
         run: bash scripts/ci/cgroup_memory_budget.sh
 
       - name: Run the frontend-subject and global guards, and the non-component test roots
+        timeout-minutes: 60
         env:
           XDIST_WORKERS: ${{ steps.budget.outputs.workers }}
         run: |
@@ -101,5 +107,6 @@ jobs:
 
       # Positive evidence for the `python-suite` gate: reached only when every step above passed.
       - name: Record that every step passed
+        timeout-minutes: 60
         id: done
         run: echo "ok=true" >> "$GITHUB_OUTPUT"

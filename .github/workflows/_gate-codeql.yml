@@ -69,8 +69,8 @@ env:
   CI_MEM_POOL_MB: ${{ vars.CI_MEM_POOL_MB || '10240' }}
   CI_MEM_LEASE_CODEQL_MB: ${{ vars.CI_MEM_LEASE_CODEQL_MB || '8192' }}
   CI_MEM_LEASE_POLL_S: ${{ vars.CI_MEM_LEASE_POLL_S || '15' }}
-  CI_MEM_LEASE_TIMEOUT_S: ${{ vars.CI_MEM_LEASE_TIMEOUT_S || '1200' }}
-  CI_MEM_LEASE_MAX_AGE_S: ${{ vars.CI_MEM_LEASE_MAX_AGE_S || '7200' }}
+  CI_MEM_LEASE_TIMEOUT_S: ${{ vars.CI_MEM_LEASE_TIMEOUT_S || '3600' }}
+  CI_MEM_LEASE_MAX_AGE_S: ${{ vars.CI_MEM_LEASE_MAX_AGE_S || '4200' }}
 
 jobs:
   analyze:
@@ -79,13 +79,17 @@ jobs:
     # #22910: the pool on a trusted run. The CodeQL bundle and the query packs are downloaded by codeql-action/init itself,
     # and the three languages (python, javascript-typescript, actions) are interpreted, so there is no build toolchain to add.
     runs-on: ${{ fromJSON(inputs.runner) }}
-    timeout-minutes: 30
+    timeout-minutes: 90
+    # #22975: the old 30 min work bound plus the 60 min the memory lease may wait (CI_MEM_LEASE_TIMEOUT_S); each step after the lease carries the old bound itself.
     permissions:
       contents: read
       security-events: write  # upload results to code scanning
 
     strategy:
       fail-fast: false
+      # #22975: one language at a time. Each leg leases CI_MEM_LEASE_CODEQL_MB of the 10 GB slice, so two legs could never run together
+      # anyway; running them serially keeps a queued leg from holding a pooled runner while it waits for the lease.
+      max-parallel: 1
       matrix:
         language: ${{ fromJSON(inputs.languages) }}
 
@@ -98,6 +102,7 @@ jobs:
         run: bash scripts/ci/mem_lease.sh acquire "$CI_MEM_LEASE_CODEQL_MB"
 
       - name: Size CodeQL to the runner's memory limit
+        timeout-minutes: 30
         id: budget
         if: ${{ runner.environment == 'self-hosted' }}
         run: bash scripts/ci/cgroup_memory_budget.sh
@@ -105,12 +110,14 @@ jobs:
       # #22975: the JS/TS extractor needs `node` on PATH. Hosted images ship it; the self-hosted pool does not. Pinning the
       # version from .nvmrc on both makes them identical. No `cache:` -- the pool must not upload the setup-action cache.
       - name: Set up Node.js for the TypeScript extractor
+        timeout-minutes: 30
         if: ${{ matrix.language == 'javascript-typescript' }}
         uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
 
       - name: Initialize CodeQL
+        timeout-minutes: 30
         uses: github/codeql-action/init@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea  # v4.39.4
         with:
           languages: ${{ matrix.language }}
@@ -119,6 +126,7 @@ jobs:
           threads: ${{ steps.budget.outputs.threads }}
 
       - name: Perform CodeQL Analysis
+        timeout-minutes: 30
         uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea  # v4.39.4
         with:
           category: "/language:${{ matrix.language }}"

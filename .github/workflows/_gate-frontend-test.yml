@@ -40,7 +40,8 @@ jobs:
     # Nothing here needs self-hosted hardware: the pins carried only the
     # generic [self-hosted, Linux, X64] labels, never an npu/gpu/cuda one.
     runs-on: ${{ fromJSON(inputs.runner) }}
-    timeout-minutes: 30  # #11077: fail fast; not GitHub's 24h default
+    timeout-minutes: 90  # #11077: fail fast; not GitHub's 24h default
+    # #22975: the old 30 min work bound plus the 60 min the memory lease may wait (CI_MEM_LEASE_TIMEOUT_S); each step after the lease carries the old bound itself.
     # vue-tsc (the `type-check` and `check-ts-delta` steps) is near the default
     # V8 old-space ceiling on this project and intermittently OOMs
     # ("Reached heap limit … JavaScript heap out of memory"), flaking this
@@ -52,9 +53,14 @@ jobs:
       # ci.yml's python-shard job; each is a repository variable of the same name when set.
       CI_MEM_POOL_MB: ${{ vars.CI_MEM_POOL_MB || '10240' }}
       CI_MEM_LEASE_FRONTEND_MB: ${{ vars.CI_MEM_LEASE_FRONTEND_MB || '7168' }}
+      # Memory left for the OS and the runner agent, and the budget of one vitest worker (a fork or a type-check heap):
+      # (7168 lease - 1536 reserve) / 3584 per worker = 1 worker, so the unit suite runs one fork at a time inside its lease
+      # (the 2026-12-11 exit 137 was the default fork count, about 7 GB, running inside a host slice other jobs also used).
+      CI_MEMORY_RESERVE_MB: ${{ vars.CI_MEMORY_RESERVE_MB || '1536' }}
+      CI_FRONTEND_WORKER_MB: ${{ vars.CI_FRONTEND_WORKER_MB || '3584' }}
       CI_MEM_LEASE_POLL_S: ${{ vars.CI_MEM_LEASE_POLL_S || '15' }}
-      CI_MEM_LEASE_TIMEOUT_S: ${{ vars.CI_MEM_LEASE_TIMEOUT_S || '1200' }}
-      CI_MEM_LEASE_MAX_AGE_S: ${{ vars.CI_MEM_LEASE_MAX_AGE_S || '7200' }}
+      CI_MEM_LEASE_TIMEOUT_S: ${{ vars.CI_MEM_LEASE_TIMEOUT_S || '3600' }}
+      CI_MEM_LEASE_MAX_AGE_S: ${{ vars.CI_MEM_LEASE_MAX_AGE_S || '4200' }}
 
     steps:
       - name: Checkout code
@@ -64,7 +70,16 @@ jobs:
         if: ${{ runner.environment == 'self-hosted' }}
         run: bash scripts/ci/mem_lease.sh acquire "$CI_MEM_LEASE_FRONTEND_MB"
 
+      - name: Size the vitest workers to the lease (#22975)
+        id: budget
+        if: ${{ runner.environment == 'self-hosted' }}
+        timeout-minutes: 30
+        env:
+          CI_WORKER_MB: ${{ env.CI_FRONTEND_WORKER_MB }}
+        run: bash scripts/ci/cgroup_memory_budget.sh
+
       - name: Setup Node.js
+        timeout-minutes: 30
         uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -72,6 +87,7 @@ jobs:
           cache-dependency-path: autobot-frontend/package-lock.json
 
       - name: Install dependencies
+        timeout-minutes: 30
         working-directory: autobot-frontend
         # #13410: no CI job runs Cypress (only `test:e2e` needs the binary), so
         # skip the ~100MB CDN download — a Cypress CDN 504 must never red out a
@@ -81,6 +97,7 @@ jobs:
         run: npm ci
 
       - name: Verify generated API types exist (#5209)
+        timeout-minutes: 30
         working-directory: autobot-frontend
         run: |
           # Fails if someone edits src/types/generated/api.ts by hand.
@@ -94,6 +111,7 @@ jobs:
           npm run verify:types
 
       - name: Run type checking
+        timeout-minutes: 30
         working-directory: autobot-frontend
         # #14481: this step used to be followed by `check-ts-delta`, which ran
         # this exact vue-tsc project a SECOND time in the same job — the first
@@ -110,6 +128,7 @@ jobs:
           echo 0 > vue-tsc-status.txt
 
       - name: Check TypeScript error delta
+        timeout-minutes: 30
         working-directory: autobot-frontend
         # #14481: reuse the compile `type-check` just captured (vue-tsc-output.log
         # / vue-tsc-status.txt) instead of running the same vue-tsc project a
@@ -144,27 +163,35 @@ jobs:
           TSC_STATUS_FILE: vue-tsc-status.txt
 
       - name: Run linting
+        timeout-minutes: 30
         working-directory: autobot-frontend
         run: npm run lint
 
       - name: Check i18n keys
+        timeout-minutes: 30
         working-directory: autobot-frontend
         run: npm run check:i18n
 
 
       - name: Check locale completeness
+        timeout-minutes: 30
         working-directory: autobot-frontend
         run: npm run check:locales
       # #10365: the unit suite runs once, with coverage — `test:coverage` is
       # `vitest run --coverage` over the same default config as `test:unit`, so a
       # separate `test:unit` step just ran every unit test twice on the self-hosted runner.
       - name: Run integration tests
+        timeout-minutes: 30
         working-directory: autobot-frontend
         run: npm run test:integration
 
       - name: Run unit tests with coverage
+        timeout-minutes: 30
         working-directory: autobot-frontend
-        run: npm run test:coverage
+        # Self-hosted: the worker count from the lease (CI_FRONTEND_WORKER_MB above); hosted: vitest's own default.
+        run: npm run test:coverage ${VITEST_WORKERS:+-- --maxWorkers="$VITEST_WORKERS"}
+        env:
+          VITEST_WORKERS: ${{ steps.budget.outputs.workers }}
 
       # #14786: the shared kit (libs/autobot-ui) has its own package.json, own
       # devDependencies and own vitest.config.ts, separate from autobot-frontend's
@@ -174,14 +201,17 @@ jobs:
       # was still propagating. No coverage step yet -- that is a later AC on
       # #14786, not this batch.
       - name: Install shared UI kit dependencies
+        timeout-minutes: 30
         working-directory: libs/autobot-ui
         run: npm ci
 
       - name: Run shared UI kit tests
+        timeout-minutes: 30
         working-directory: libs/autobot-ui
         run: npm test
 
       - name: Upload coverage reports to Codecov
+        timeout-minutes: 30
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5  # v7.1.1
         with:
           files: ./autobot-frontend/coverage/lcov.info
@@ -191,6 +221,7 @@ jobs:
           fail_ci_if_error: false
 
       - name: Upload test results
+        timeout-minutes: 30
         uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
@@ -201,6 +232,7 @@ jobs:
           retention-days: 30
 
       - name: Cleanup node_modules
+        timeout-minutes: 30
         if: always()
         run: |
           rm -rf autobot-frontend/node_modules || true
@@ -214,6 +246,7 @@ jobs:
       # reached only when every step above it succeeded, so the output below is
       # 'true' on a full pass and empty on a failure, a cancel or a timeout.
       - name: Record that every step passed
+        timeout-minutes: 30
         id: done
         shell: bash
         run: echo "ok=true" >> "$GITHUB_OUTPUT"
