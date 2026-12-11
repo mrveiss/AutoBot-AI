@@ -412,7 +412,10 @@ class HTTPClientManager:
         # Issue #352: Apply deferred recreation outside of lock to avoid deadlock
         if should_recreate:
             logger.info("Applying deferred session recreation " f"(new pool size: {self._current_pool_size})")
-            await self._create_session()
+            # #23031: _counter_lock is released above, so taking _lock here keeps the order
+            # _counter_lock -> _lock and stops a concurrent get_session() creating a second session.
+            async with self._lock:
+                await self._create_session()
 
     @asynccontextmanager
     async def tracked_request(self, method: str, url: str, **kwargs) -> AsyncIterator[aiohttp.ClientResponse]:
