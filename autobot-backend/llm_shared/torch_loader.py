@@ -80,6 +80,9 @@ def modules_available(*names: str) -> bool:
     ``Artifact of type=precompile already registered`` (#22946). ``find_spec`` answers "is it
     installed" and imports nothing; a module already in ``sys.modules`` (a test double, an earlier
     import) counts as present.
+
+    "Present" means INSTALLED, not importable: a broken install passes this and fails at first use, so
+    every first-use site must sit inside a broad ``except`` (see :class:`LazyAttr`).
     """
     for name in names:
         if sys.modules.get(name) is not None:
@@ -92,26 +95,56 @@ def modules_available(*names: str) -> bool:
     return True
 
 
+def cuda_available() -> bool:
+    """True when torch imports AND reports CUDA; any torch failure (missing, broken install) reads as absent."""
+    if not modules_available("torch"):
+        return False
+    try:
+        return bool(lazy_torch().cuda.is_available())
+    except Exception:  # noqa: BLE001 - a broken torch install must report cuda absent, not raise (#22946)
+        return False
+
+
 class LazyAttr:
     """A module, or one attribute of it, imported on first use rather than at import time.
 
     ``LazyAttr("librosa")`` behaves as the ``librosa`` module and ``LazyAttr("transformers", "CLIPModel")``
     as the class: attribute access and calls forward to the real object, resolved through
-    ``importlib.import_module`` at that moment. An import failure surfaces at the use site, where every
-    caller already sits inside a broad ``except`` that reports the model as unavailable.
+    ``importlib.import_module`` on first use. Every caller sits inside a broad ``except`` that reports the
+    model as unavailable. The first success is cached; the first failure is memoised and re-raised as
+    ``ImportError`` on every later use (as :func:`lazy_torch` does), so a half-initialised torch is never
+    imported a second time (#22946).
+
+    Limits (it is a forwarding proxy, not the object): dunder access (``__version__``, ``__name__`` and the
+    rest) is not forwarded except ``__version__``; ``isinstance(x, proxy)`` and subclassing a proxy do not
+    work, so resolve it first (``proxy._resolve()``) where the real class is needed.
     """
 
     def __init__(self, module: str, attr: Optional[str] = None) -> None:
         self._module = module
         self._attr = attr
+        self._target: Any = None
+        self._error: Optional[Exception] = None
+        self._lock = threading.Lock()
 
     def _resolve(self) -> Any:
-        target = importlib.import_module(self._module)
-        return getattr(target, self._attr) if self._attr else target
+        if self._target is None and self._error is None:
+            with self._lock:
+                if self._target is None and self._error is None:
+                    try:
+                        target = importlib.import_module(self._module)
+                        self._target = getattr(target, self._attr) if self._attr else target
+                    except Exception as exc:  # noqa: BLE001 - torch init can raise AssertionError, not only ImportError
+                        self._error = exc
+        if self._error is not None:
+            raise ImportError(f"{self._module} is not importable: {self._error!r}") from self._error
+        return self._target
 
     def __getattr__(self, name: str) -> Any:
         # Dunder and own-slot probes (copy, pickle, inspect.unwrap, hasattr) must never trigger the import.
-        if name.startswith("__") or name in ("_module", "_attr"):
+        if name == "__version__":
+            return getattr(self._resolve(), name)
+        if name.startswith("__") or name in ("_module", "_attr", "_target", "_error", "_lock"):
             raise AttributeError(name)
         return getattr(self._resolve(), name)
 

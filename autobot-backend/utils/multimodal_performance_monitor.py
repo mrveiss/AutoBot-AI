@@ -19,16 +19,12 @@ import numpy as np
 import psutil
 
 from autobot_shared.logging_manager import get_logger
+from llm_shared.torch_loader import LazyAttr, cuda_available, modules_available
 from monitoring.prometheus_metrics import get_metrics_manager
 
-try:
-    import torch
-    import torch.cuda
-
-    TORCH_AVAILABLE = True
-except (ImportError, RuntimeError):
-    TORCH_AVAILABLE = False
-    torch = None
+# torch is resolved on first use, never at import time (#22946): availability is answered without importing it.
+torch = LazyAttr("torch")
+TORCH_AVAILABLE = modules_available("torch")
 
 logger = get_logger(__name__)
 
@@ -83,7 +79,7 @@ class MultiModalPerformanceMonitor:
         # Monitoring state
         self.last_optimization = 0.0
         self.metrics_history: deque = deque(maxlen=1000)
-        self.gpu_available = TORCH_AVAILABLE and torch.cuda.is_available()
+        self.gpu_available = cuda_available()
 
         if self.gpu_available:
             self.device_properties = torch.cuda.get_device_properties(0)

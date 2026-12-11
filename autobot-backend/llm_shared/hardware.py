@@ -13,7 +13,7 @@ from typing import List, Set
 from autobot_shared.logging_manager import get_logger
 
 from .optimization.model_inspector import ModelArchitectureInfo, inspect_model
-from .torch_loader import LazyAttr, modules_available
+from .torch_loader import LazyAttr, cuda_available, modules_available
 
 logger = get_logger(__name__)
 
@@ -52,7 +52,7 @@ class AccelerationDetector:
         detected = set()
 
         # Check CUDA
-        if TORCH_AVAILABLE and torch.cuda.is_available():
+        if cuda_available():
             detected.add("cuda")
 
         # Check CPU (always available)
