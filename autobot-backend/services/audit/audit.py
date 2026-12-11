@@ -22,7 +22,7 @@ import asyncio
 import time
 from typing import Any, Dict, List
 
-from autobot_shared.async_compat import fire_and_forget_threadsafe
+from autobot_shared.async_compat import fire_and_forget_threadsafe, pending_background_tasks
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
 
@@ -50,6 +50,9 @@ logger = get_logger(__name__)
 AUDIT_DURABLE_TIMEOUT_SECONDS = env_float_clamped(
     "AUTOBOT_AUDIT_DURABLE_TIMEOUT_SECONDS", 5.0, 0.1, 60.0, positive_finite=True
 )
+
+#: Name every background audit write carries (``run_redis_write(..., label=...)``); :func:`drain` finds them by it.
+AUDIT_TASK_NAME = "audit"
 
 #: The serving loop, captured the first time a record is made on it, so a
 #: producer on a thread with no loop of its own can hand its write over.
@@ -131,7 +134,7 @@ async def record_committed(event: AuditEvent) -> bool:
         logger.error("audit: durable write of %s timed out after %ss", event.action, AUDIT_DURABLE_TIMEOUT_SECONDS)
         record_audit_write_failure_safely(event.action, "timeout")
         return False
-    run_redis_write(_after_commit(event), label="audit")
+    run_redis_write(_after_commit(event), label=AUDIT_TASK_NAME)
     return written
 
 
@@ -176,9 +179,35 @@ def emit(event: AuditEvent) -> bool:
     -- was recorded as a COMPLIANCE event whose action was the event's repr.
     """
     if _remember_loop() is None:
-        return fire_and_forget_threadsafe(record(event), name="audit", loop=_LOOP) is not None
-    run_redis_write(record(event), label="audit")
+        return fire_and_forget_threadsafe(record(event), name=AUDIT_TASK_NAME, loop=_LOOP) is not None
+    run_redis_write(record(event), label=AUDIT_TASK_NAME)
     return True
+
+
+def _pending_writes(loop: asyncio.AbstractEventLoop) -> list["asyncio.Task[Any]"]:
+    """Background audit writes still in flight on *loop*, never the task that is asking."""
+    me = asyncio.current_task()
+    return [
+        task
+        for task in pending_background_tasks()
+        if task.get_name() == AUDIT_TASK_NAME and not task.done() and task.get_loop() is loop and task is not me
+    ]
+
+
+async def drain(timeout: float = AUDIT_DURABLE_TIMEOUT_SECONDS) -> None:
+    """Wait until the background audit writes started on the running loop have finished (#23031).
+
+    :func:`emit` and :func:`record_committed` return before the Redis projection and the threat
+    analysis land, so a caller that must not leave work behind -- a test that exercises audited
+    code (the testkit hook), and the shutdown flush once wired (tracked in #23031) -- awaits this.
+    Writes started while draining are awaited too. It never
+    raises and never cancels: a write's own failure is already logged and counted by :func:`record`,
+    and one still running after *timeout* seconds is left to run.
+    """
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while (pending := _pending_writes(loop)) and (left := deadline - loop.time()) > 0:
+        await asyncio.wait(pending, timeout=left)
 
 
 # ---------------------------------------------------------------------------

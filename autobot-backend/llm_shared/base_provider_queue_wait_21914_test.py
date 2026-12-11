@@ -30,6 +30,19 @@ HOLD_S = 5.0
 PROVIDER_S = 0.25
 
 
+async def _async_noop(*_args) -> None:
+    """Stand-in for an awaited ``_notify_*`` that records nothing."""
+
+
+def _recorder(record):
+    """Return an awaitable ``_notify_*`` stand-in that calls *record* with its arguments."""
+
+    async def _notify(*args) -> None:
+        record(*args)
+
+    return _notify
+
+
 class _FakeClock:
     def __init__(self) -> None:
         self.now = 1000.0
@@ -96,9 +109,12 @@ def observed(monkeypatch):
     monkeypatch.setattr(base_provider, "get_backoff_handler", lambda: _NoRetry())
     monkeypatch.setattr(base_provider, "get_token_budget_gate", lambda: _OpenGate())
     monkeypatch.setattr(BaseProvider, "_completion_circuit_breaker", lambda self: _PassthroughBreaker())
-    monkeypatch.setattr(BaseProvider, "_notify_request_started", staticmethod(lambda r, k: None))
-    monkeypatch.setattr(BaseProvider, "_notify_error", staticmethod(lambda e, r: errors.append(e)))
-    monkeypatch.setattr(BaseProvider, "_notify_response", staticmethod(lambda resp, ms: seen.append((resp, ms))))
+    monkeypatch.setattr(BaseProvider, "_notify_request_started", staticmethod(_async_noop))
+    monkeypatch.setattr(
+        BaseProvider, "_notify_error", staticmethod(_recorder(lambda exc, _request: errors.append(exc)))
+    )
+    record_response = _recorder(lambda resp, ms: seen.append((resp, ms)))
+    monkeypatch.setattr(BaseProvider, "_notify_response", staticmethod(record_response))
     return clock, seen, errors
 
 
@@ -196,7 +212,8 @@ async def test_a_rate_limited_attempt_ends_in_one_error_and_the_retry_in_one_com
     clock, seen, errors = observed
     started: list = []
     monkeypatch.setattr(base_provider, "get_backoff_handler", lambda: _RetryOnRateLimit())
-    monkeypatch.setattr(BaseProvider, "_notify_request_started", staticmethod(lambda r, k: started.append(k)))
+    record_started = _recorder(lambda r, k: started.append(k))
+    monkeypatch.setattr(BaseProvider, "_notify_request_started", staticmethod(record_started))
     monkeypatch.setattr(rate_limit_backoff, "_persist_headroom_from_429", lambda *a: None)
     provider = _RateLimitedOnceProvider(clock)
 

@@ -35,7 +35,7 @@ sys.path.insert(0, str(project_root))
 # named package in autobot_shared/.
 sys.path.insert(0, str(shared_root))
 sys.path.insert(0, str(backend_root))
-
+from testkit.audit_drain import pytest_runtest_call  # noqa: F401 -- hook: drain audit writes (#23031)
 
 # #16483: both moved to testkit/module_stubs.py — reusable, not conftest-specific
 # (78 call sites across this file alone); keeps this file under the file-size
