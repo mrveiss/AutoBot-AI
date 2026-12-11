@@ -15,6 +15,9 @@ import sqlalchemy as sa
 from llc.models.enums import WorkItemType
 from llc.models.work_item import LLCWorkItem
 from llc.services.actor import ActivityRecordError
+from llc.services.portability import PortabilityService
+from llc.services.portability_import import ImportRun
+from llc.services.work_item_import import import_template_work
 from llc.services.work_item_service import WorkItemService
 from llc.tests import _e2e_harness as harness
 from llc.tests.test_audit_rows_by_default_20101 import USER, _no_network, _rows, session  # noqa: F401
@@ -57,3 +60,26 @@ async def test_a_failed_audit_write_fails_the_work_item_create(session):  # noqa
         await _create(session, service, str(uuid.uuid4()), actor_user_id=USER)
     await session.rollback()
     assert (await session.execute(sa.select(LLCWorkItem))).first() is None
+
+
+_TEMPLATE = {
+    "export_kind": "library",
+    "projects": [{"id": "p1", "name": "Launch"}],
+    "work_items": [{"id": "w1", "title": "Imported", "type": "task", "project_id": "p1"}],
+}
+
+
+async def test_an_import_names_the_user_who_ran_it_on_each_item_row(session):  # noqa: ANN001, F811
+    company, run = uuid.uuid4(), ImportRun()
+    await PortabilityService(session=session)._import_work(_TEMPLATE, company, run, USER)
+    await session.commit()
+    (row,) = [r for r in await _rows(session) if r.action == "work_item.created"]
+    assert (str(row.actor_user_id), row.after_state["title"]) == (USER, "Imported")
+    assert run.created_entities["work_items"]
+
+
+async def test_an_import_with_no_user_is_the_systems_act(session):  # noqa: ANN001, F811
+    created, skipped = {"projects": [], "work_items": []}, {"work_items": []}
+    await import_template_work(session, _TEMPLATE, uuid.uuid4(), created, skipped, [])
+    (row,) = [r for r in await _rows(session) if r.action == "work_item.created"]
+    assert (row.actor_type, row.actor_user_id) == ("system", None)

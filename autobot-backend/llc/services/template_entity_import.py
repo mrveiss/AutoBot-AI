@@ -5,7 +5,7 @@
 """Library and built-in template import: projects and work items, via the one shared import (#20472)."""
 
 import uuid
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,7 +20,12 @@ logger = get_logger(__name__)
 
 
 async def import_template_entities(
-    session: AsyncSession, template_json: Dict[str, Any], company_id: uuid.UUID, counts: Dict[str, int]
+    session: AsyncSession,
+    template_json: Dict[str, Any],
+    company_id: uuid.UUID,
+    counts: Dict[str, int],
+    *,
+    actor_user_id: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Create the template's projects and work items; update ``counts`` to what was created.
 
@@ -31,7 +36,9 @@ async def import_template_entities(
     template_json = {"export_kind": KIND_LIBRARY, **template_json}  # a stored kind, if any, stays
     sp = await session.begin_nested()
     try:
-        skipped_items = await import_template_work(session, template_json, company_id, created, {"work_items": []}, [])
+        skipped_items = await import_template_work(
+            session, template_json, company_id, created, {"work_items": []}, [], actor_user_id=actor_user_id
+        )
         await sp.commit()
     except ValueError as exc:  # an invalid enum value in the template; a programming error propagates
         await sp.rollback()

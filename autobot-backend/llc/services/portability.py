@@ -229,8 +229,7 @@ class PortabilityService(PortabilityExportMixin, PortabilityImportMixin, LLCServ
             await self._link_reporting_lines(template.get("agents", []), run.landed, run.dropped_links, company_id)
             await settle_imported_ceo(self.session, template, company_id, run.landed, actor_user_id=actor_user_id)
             await self._import_goals(template, company_id, run)
-            made, skipped = run.created_entities, run.skipped
-            skipped_items = await self._import_work(template, company_id, made, skipped, run.warnings, run.landed)
+            skipped_items = await self._import_work(template, company_id, run, actor_user_id)
             await sp.commit()
         except Exception as exc:
             await self._fail_import(sp, exc)

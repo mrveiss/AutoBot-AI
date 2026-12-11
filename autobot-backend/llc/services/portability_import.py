@@ -9,6 +9,7 @@ ceiling. Pure move: reporting-line linking, secret resolution and the goal,
 project and work-item inserts. ``_import_agent`` stays on the service.
 """
 
+import functools
 import re
 import uuid
 from dataclasses import dataclass, field
@@ -227,9 +228,16 @@ class PortabilityImportMixin:
         return await create_project(self.session, project, company_id)
 
     async def _import_work_item(
-        self, item: Dict[str, Any], company_id: uuid.UUID, project_id: Optional[str], parent_id: Optional[str] = None
+        self,
+        item: Dict[str, Any],
+        company_id: uuid.UUID,
+        project_id: Optional[str],
+        parent_id: Optional[str] = None,
+        *,
+        actor_user_id: Optional[str] = None,
     ) -> Optional[uuid.UUID]:
-        return await create_work_item(self.session, item, company_id, project_id, parent_id)
+        who = actor_user_id
+        return await create_work_item(self.session, item, company_id, project_id, parent_id, actor_user_id=who)
 
     async def _import_seed_items(
         self,
@@ -248,24 +256,17 @@ class PortabilityImportMixin:
         self,
         template: Dict[str, Any],
         company_id: uuid.UUID,
-        created_entities: Dict[str, Any],
-        skipped: Dict[str, Any],
-        warnings: List[str],
-        landed_agents: Optional[Dict[str, str]] = None,
+        run: ImportRun,
+        actor_user_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """Projects then work items, through the one shared import (#20472); returns the structured skips.
 
-        ``landed_agents`` (source agent slug -> landed slug) lets an item's assignee follow its agent (#21345).
+        ``run.landed`` (source agent slug -> landed slug) lets an item's assignee follow its agent (#21345).
+        *actor_user_id*, the user who ran the import, is bound per call, so no state leaks between imports.
         """
+        create_item = functools.partial(self._import_work_item, actor_user_id=actor_user_id)
         return await import_template_work(
-            self.session,
-            template,
-            company_id,
-            created_entities,
-            skipped,
-            warnings,
-            self._import_work_item,
-            landed_agents,
+            self.session, template, company_id, run.created_entities, run.skipped, run.warnings, create_item, run.landed
         )
 
     async def _goal_titles_exist(self, titles: List[str], company_id: Optional[uuid.UUID] = None) -> List[str]:

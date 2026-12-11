@@ -61,7 +61,7 @@ from .work_item_actor_role import (  # noqa: F401 -- resolve_actor_role is re-ex
 )
 from .work_item_approval_categories import validated_approval_categories as _validated_approval_categories
 from .work_item_completion_effects import index_artifacts_after_commit, release_workspace_for_task
-from .work_item_create import audit_created, resolve_goal_id
+from .work_item_create import audit_created, build_item, resolve_goal_id
 from .work_item_gated_done import DoneGate, default_gate, review_outcome
 from .work_item_hierarchy import reparent, validate_create
 from .work_item_own_task import (
@@ -69,7 +69,6 @@ from .work_item_own_task import (
     InvalidTransition,
     checkout_fence_value,
     claim_conflict_holder,
-    create_assignee_type,
     drop_fence,
     fence_agent,
     is_own_task,
@@ -230,28 +229,25 @@ class WorkItemService(LLCServiceBase):
         project_id, parent = await validate_create(session, self.get, company_id, type, parent_id, project_id)
         resolved_goal_id = resolve_goal_id(goal_id, parent)
         identifier = await self._next_identifier(session, company_id)
-        resolved_assignee_type = create_assignee_type(assignee_user_id, assignee_agent_id)
-        item = LLCWorkItem(
-            id=uuid.uuid4(),
-            company_id=uuid.UUID(company_id),
-            type=type,
-            title=title,
+        item = build_item(
+            company_id,
+            type,
+            title,
+            identifier,
+            resolved_goal_id,
             description=description,
             acceptance_criteria=acceptance_criteria,
             priority=priority,
             story_points=story_points,
-            identifier=identifier,
-            parent_id=uuid.UUID(parent_id) if parent_id else None,
-            project_id=uuid.UUID(project_id) if project_id else None,
-            sprint_id=uuid.UUID(sprint_id) if sprint_id else None,
-            goal_id=resolved_goal_id,
-            assignee_agent_id=uuid.UUID(assignee_agent_id) if assignee_agent_id else None,
-            assignee_user_id=uuid.UUID(assignee_user_id) if assignee_user_id else None,
-            assignee_type=resolved_assignee_type,
-            created_by_agent_id=uuid.UUID(created_by_agent_id) if created_by_agent_id else None,
-            created_by_user_id=uuid.UUID(created_by_user_id) if created_by_user_id else None,
-            labels=labels or [],
-            requires_approval_before=_validated_approval_categories(requires_approval_before),
+            parent_id=parent_id,
+            project_id=project_id,
+            sprint_id=sprint_id,
+            assignee_agent_id=assignee_agent_id,
+            assignee_user_id=assignee_user_id,
+            created_by_agent_id=created_by_agent_id,
+            created_by_user_id=created_by_user_id,
+            labels=labels,
+            requires_approval_before=requires_approval_before,
         )
         if status:
             restore_status(item, status, datetime.now(timezone.utc), status_times)
