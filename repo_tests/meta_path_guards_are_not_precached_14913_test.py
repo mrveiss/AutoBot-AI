@@ -144,7 +144,7 @@ def test_no_new_guard_blocks_a_prefix_its_conftest_precaches() -> None:
 
     Asserted over the list in the body, not parametrized: an empty
     `KNOWN_NEUTRALISED` then passes as "nothing to check" instead of reporting a
-    skip ("got empty parameter set") that the pre-board lane would have to allow.
+    skip ("got empty parameter set") that a skip allowlist would have to carry.
     """
     new = [(g, p, c) for g, p, c in _NEUTRALISED if str(g.relative_to(REPO_ROOT)) not in KNOWN_NEUTRALISED]
     assert not new, "\n".join(
