@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from auth_middleware import get_current_user
 from autobot_shared.logging_manager import get_logger
 from knowledge.search_filters import scoped_reader
+from llm_shared.run_credentials import llm_principal_scope_for
 
 from .models import ResearchRequest, ResearchResponse
 from .orchestrator import ResearchOrchestrator
@@ -52,7 +53,11 @@ async def run_research(
     """
     orchestrator = _get_orchestrator(request)
     try:
-        return await orchestrator.research(body.question, body.options, user_id=scoped_reader(_user))
+        # #20586: the research LLM calls (plan, extract, synthesize) run as the caller, so the budget gate names them.
+        with llm_principal_scope_for(_user):
+            return await orchestrator.research(body.question, body.options, user_id=scoped_reader(_user))
+    except HTTPException:
+        raise  # incl. the 402 a spent budget raises: the caller is told why, not "Research request failed"
     except Exception as exc:  # noqa: BLE001 — user-facing 500, never a bare stack trace
         logger.error("POST /research failed for question %.80s: %s", body.question, exc)
         raise HTTPException(status_code=500, detail="Research request failed") from exc

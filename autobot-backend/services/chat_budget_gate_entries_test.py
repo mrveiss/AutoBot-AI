@@ -5,7 +5,7 @@
 """The chat budget gate at the entries that found it missing in review (#16845).
 
 Compare, the REST send path, the two transcript streams, graph resume, and the
-hourly-policy rule. See ``chat_budget_gate_test.py`` for the gate itself.
+hourly window (#20586). See ``chat_budget_gate_test.py`` for the gate itself.
 """
 
 from __future__ import annotations
@@ -28,12 +28,15 @@ from llm_shared.models import LLMRequest, LLMResponse
 from llm_shared.run_credentials import get_llm_principal, llm_principal_scope
 from services.budget_policy import (
     ACTION_ALERT_THEN_PAUSE,
+    ACTION_PAUSE,
     PERIOD_DAY,
     PERIOD_HOUR,
+    SCOPE_TENANT,
     SCOPE_USER,
     BudgetPolicy,
     create_policy,
 )
+from services.llm_cost_tracker import LLMCostTracker
 
 USER, ORG = "alice", "acme"
 
@@ -64,9 +67,56 @@ async def _over_budget(redis, user=USER, period=PERIOD_DAY, limit=1.0):
     await redis.incrbyfloat(key, limit * 3)
 
 
+async def _spend_this_hour(redis, namespace, subject, usd):
+    await redis.incrbyfloat(bp_mod.hourly_spend_key(namespace, subject), usd)
+
+
 @pytest.mark.asyncio
-async def test_hourly_policy_is_skipped_until_an_hourly_counter_exists(redis):
-    await _over_budget(redis, period=PERIOD_HOUR)
+async def test_hourly_policy_refuses_at_its_limit_from_the_hourly_counter(redis):
+    await _over_budget(redis, period=PERIOD_HOUR)  # a big DAY total, and nothing in the hour
+    with llm_principal_scope(USER, ORG):
+        await gate.enforce_chat_budget()  # the day total is not the hour's spend
+        await _spend_this_hour(redis, gate.USER_SPEND_NS, USER, 1.0)
+        with pytest.raises(gate.ChatBudgetExceeded) as refused:
+            await gate.enforce_chat_budget()
+    assert refused.value.policy.period == PERIOD_HOUR
+
+
+@pytest.mark.asyncio
+async def test_hourly_tenant_policy_refuses_at_its_limit(redis):
+    await create_policy(
+        BudgetPolicy(scope=SCOPE_TENANT, scope_id=ORG, period=PERIOD_HOUR, threshold_usd=2.0, action=ACTION_PAUSE)
+    )
+    with llm_principal_scope("bob", ORG):
+        await _spend_this_hour(redis, gate.TENANT_SPEND_NS, ORG, 1.99)
+        await gate.enforce_chat_budget()
+        await _spend_this_hour(redis, gate.TENANT_SPEND_NS, ORG, 0.02)
+        with pytest.raises(gate.ChatBudgetExceeded):
+            await gate.enforce_chat_budget()
+
+
+@pytest.mark.asyncio
+async def test_recorded_spend_lands_in_the_hourly_counters_of_user_agent_and_tenant(redis):
+    record = SimpleNamespace(cost_usd=1.5, user_id=USER, agent_id="agent-1")
+    with llm_principal_scope(USER, ORG):
+        await gate.record_hourly_spend(record)
+    for namespace, subject in (
+        (gate.USER_SPEND_NS, USER),
+        (gate.LLMCostTracker.AGENT_TOTALS_KEY, "agent-1"),
+        (gate.TENANT_SPEND_NS, ORG),
+    ):
+        key = bp_mod.hourly_spend_key(namespace, subject)
+        assert float(await redis.get(key)) == 1.5
+        assert 0 < await redis.ttl(key) <= bp_mod.HOURLY_COUNTER_TTL
+        assert await bp_mod.get_namespace_period_spend(namespace, subject, PERIOD_HOUR) == 1.5
+
+
+@pytest.mark.asyncio
+async def test_daily_policy_ignores_the_hourly_counter(redis):
+    await create_policy(
+        BudgetPolicy(scope=SCOPE_USER, scope_id=USER, period=PERIOD_DAY, threshold_usd=1.0, action=ACTION_PAUSE)
+    )
+    await _spend_this_hour(redis, gate.USER_SPEND_NS, USER, 5.0)
     with llm_principal_scope(USER, ORG):
         await gate.enforce_chat_budget()
 
@@ -225,3 +275,20 @@ def test_anthropic_gateway_refuses_with_402(redis, monkeypatch):
     response = TestClient(app).post("/messages", json=body)
     assert response.status_code == 402
     assert response.json()["detail"]["i18n_param_keys"]["scope"] == "chat.errors.budgetScope.user"
+
+
+@pytest.mark.asyncio
+async def test_hourly_counters_stay_out_of_the_agent_and_user_cost_listings(redis):
+    """The listings SCAN ``llm_cost:by_agent:*`` / ``by_user:*`` and hgetall each hit; a string counter there
+    raised WRONGTYPE and emptied both listings (#20586)."""
+    tracker = LLMCostTracker()
+    for namespace, subject in ((tracker.AGENT_TOTALS_KEY, "agent-1"), (tracker.USER_TOTALS_KEY, USER)):
+        totals = {"cost_usd": "2.5", "input_tokens": 10, "output_tokens": 20, "call_count": 1}
+        await redis.hset(f"{namespace}:{subject}", mapping=totals)
+    with llm_principal_scope(USER, ORG):
+        await gate.record_hourly_spend(SimpleNamespace(cost_usd=1.5, user_id=USER, agent_id="agent-1"))
+    assert await redis.exists(bp_mod.hourly_spend_key(gate.USER_SPEND_NS, USER))  # the counters exist
+    tracker.get_redis = AsyncMock(return_value=redis)
+    agents, users = await tracker.get_all_agent_costs(), await tracker.get_all_user_costs()
+    assert [(a["agent_id"], a["cost_usd"]) for a in agents] == [("agent-1", 2.5)]
+    assert [(u["user_id"], u["cost_usd"]) for u in users] == [(USER, 2.5)]
