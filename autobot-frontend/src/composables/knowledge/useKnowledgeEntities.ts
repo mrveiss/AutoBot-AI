@@ -8,7 +8,7 @@
  *
  * Entity extraction API calls for knowledge graph population.
  * Extracted from EntityExtractor.vue (#6054) to follow the
- * same composable pattern as useKnowledgeStats / useKnowledgeFacts.
+ * same composable pattern as useKnowledgeStats / the other knowledge/ composables.
  */
 
 import apiClient from '@/utils/ApiClient'

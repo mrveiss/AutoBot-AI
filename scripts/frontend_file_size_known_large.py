@@ -22,7 +22,6 @@ from __future__ import annotations
 
 KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/components/__tests__/ChatInterface.test.ts": 756,
-    "autobot-frontend/src/components/__tests__/TerminalWindow.test.ts": 627,
     "autobot-frontend/src/components/agents/HeartbeatPanel.vue": 705,
     "autobot-frontend/src/components/analytics/AdvancedAnalytics.vue": 895,
     "autobot-frontend/src/components/analytics/CodeEvolutionTimeline.vue": 764,
@@ -77,10 +76,6 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/components/manpage/ManPageManager.vue": 1213,  # #18849: 1214 -> 1213
     "autobot-frontend/src/components/security/SecretsManager.vue": 2750,
     "autobot-frontend/src/components/security/ThreatIntelligenceDashboard.vue": 776,
-    "autobot-frontend/src/components/terminal/AdvancedStepConfirmationModal.vue": 615,  # #18849: 616 -> 615
-    "autobot-frontend/src/components/terminal/BaseXTerminal.vue": 825,
-    "autobot-frontend/src/components/terminal/TerminalModals.vue": 742,  # #18849: 743 -> 742
-    "autobot-frontend/src/components/terminal/TerminalWindow.vue": 1602,
     "autobot-frontend/src/components/ui/HostSelectionDialog.vue": 761,  # #18225: 924 -> 761
     "autobot-frontend/src/components/vision/GUIAutomationControls.vue": 698,
     "autobot-frontend/src/components/vision/MediaGallery.vue": 711,
@@ -117,7 +112,6 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/models/repositories/KnowledgeRepository.ts": 865,
     "autobot-frontend/src/router/index.ts": 1288,  # #20605 + #20631: 1385 -> 1305
     "autobot-frontend/src/services/GlobalWebSocketService.ts": 905,
-    "autobot-frontend/src/services/TerminalService.ts": 1137,
     "autobot-frontend/src/stores/useChatStore.ts": 1143,
     "autobot-frontend/src/stores/useKnowledgeStore.ts": 806,
     "autobot-frontend/src/utils/RumAgent.ts": 851,

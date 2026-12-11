@@ -2927,15 +2927,13 @@ export interface paths {
         put?: never;
         /**
          * Initialize Rbac Endpoint
-         * @description Initialize RBAC system via Ansible playbook (Issue #687).
+         * @description Initialize RBAC via the ``setup-rbac.yml`` Ansible playbook (Issue #687); requires admin:access.
          *
-         *     Triggers async Celery task to run setup-rbac.yml which creates:
-         *     - System permissions (23 permissions across 8 resources)
-         *     - System roles (admin, user, readonly, guest)
-         *     - Role-permission mappings
-         *     - Optional admin user
-         *
-         *     Requires admin:access permission.
+         *     The playbook (``autobot-slm-backend/ansible/playbooks/setup-rbac.yml``) runs on the SLM host against the SLM's
+         *     users database, in ``deploy-slm-manager.yml`` (tag ``rbac``). The Celery task queued here still raises
+         *     ``NotImplementedError`` pointing there (#729); it runs no playbook. The playbook creates the system
+         *     permissions (23 across 8 resources), system roles (admin, user, readonly, guest), role-permission mappings
+         *     and an optional admin user.
          *
          *     Returns:
          *         task_id: Celery task ID for status polling
@@ -19917,6 +19915,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/internal/slm/legacy-email-approvals/{approval_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Legacy Email Approval
+         * @description The approval's status, action and listed SLM ids; 404 for an unknown approval.
+         */
+        get: operations["read_legacy_email_approval_api_internal_slm_legacy_email_approvals__approval_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/internal/slm/legacy-email-approvals/{approval_id}/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Claim Legacy Email Approval
+         * @description Spend an approved rewrite approval once: the first claim gets its fields, any other 409, unknown 404.
+         */
+        post: operations["claim_legacy_email_approval_api_internal_slm_legacy_email_approvals__approval_id__claim_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/env-copies-cleanup": {
         parameters: {
             query?: never;
@@ -32972,6 +33010,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflow-automation/workflow_progress/{workflow_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Workflow Progress
+         * @description Status with progress and the current step; owner or admin only (#17014).
+         */
+        get: operations["get_workflow_progress_api_workflow_automation_workflow_progress__workflow_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflow-automation/step_approvals/{workflow_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Step Approvals
+         * @description Steps waiting for approval. Plan approval is ``/pending_approval/{id}``; this is per step.
+         */
+        get: operations["get_step_approvals_api_workflow_automation_step_approvals__workflow_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflow-automation/active_workflows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Active Workflows
+         * @description Active workflows the caller may read: their own, or every one for an admin (#17014).
+         */
+        get: operations["get_active_workflows_api_workflow_automation_active_workflows_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflow-automation/completed_workflows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Completed Workflows
+         * @description Completed workflow history the caller may read (#1367, #17014).
+         */
+        get: operations["get_completed_workflows_api_workflow_automation_completed_workflows_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflow-automation/create_workflow": {
         parameters: {
             query?: never;
@@ -33050,46 +33168,6 @@ export interface paths {
          * @description Get current workflow status
          */
         get: operations["get_workflow_status_api_workflow_automation_workflow_status__workflow_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/workflow-automation/active_workflows": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Active Workflows
-         * @description Get list of all active workflows
-         */
-        get: operations["get_active_workflows_api_workflow_automation_active_workflows_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/workflow-automation/completed_workflows": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Completed Workflows
-         * @description Return completed workflow history (#1367).
-         */
-        get: operations["get_completed_workflows_api_workflow_automation_completed_workflows_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -75405,7 +75483,7 @@ export interface components {
             /** Analysis Type */
             analysis_type: string;
             /** Target Path */
-            target_path: string;
+            target_path?: string | null;
             /** Include Performance */
             include_performance: boolean;
             /** Include Optimization */
@@ -85971,6 +86049,23 @@ export interface components {
             source: string;
             /** Detail */
             detail: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * LegacyEmailApproval
+         * @description What the SLM needs to verify a rewrite request, and nothing more.
+         */
+        LegacyEmailApproval: {
+            /** Status */
+            status: string;
+            /** Action */
+            action?: string | null;
+            /**
+             * Slm Ids
+             * @default []
+             */
+            slm_ids: string[];
         } & {
             [key: string]: unknown;
         };
@@ -136564,6 +136659,72 @@ export interface operations {
             };
         };
     };
+    read_legacy_email_approval_api_internal_slm_legacy_email_approvals__approval_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Internal-API-Key"?: string | null;
+            };
+            path: {
+                approval_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegacyEmailApproval"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    claim_legacy_email_approval_api_internal_slm_legacy_email_approvals__approval_id__claim_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Internal-API-Key"?: string | null;
+            };
+            path: {
+                approval_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegacyEmailApproval"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     env_copies_status_api_admin_env_copies_cleanup_get: {
         parameters: {
             query?: never;
@@ -153579,6 +153740,234 @@ export interface operations {
             };
         };
     };
+    get_workflow_progress_api_workflow_automation_workflow_progress__workflow_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workflow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowStatusResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+        };
+    };
+    get_step_approvals_api_workflow_automation_step_approvals__workflow_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workflow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowPendingApprovalsResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+        };
+    };
+    get_active_workflows_api_workflow_automation_active_workflows_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutomationWorkflowListResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+        };
+    };
+    get_completed_workflows_api_workflow_automation_completed_workflows_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutomationWorkflowListResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowErrorResponse"];
+                };
+            };
+        };
+    };
     create_workflow_api_workflow_automation_create_workflow_post: {
         parameters: {
             query?: never;
@@ -153842,100 +154231,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkflowErrorResponse"];
-                };
-            };
-        };
-    };
-    get_active_workflows_api_workflow_automation_active_workflows_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AutomationWorkflowListResponse"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkflowErrorResponse"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkflowErrorResponse"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkflowErrorResponse"];
-                };
-            };
-        };
-    };
-    get_completed_workflows_api_workflow_automation_completed_workflows_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AutomationWorkflowListResponse"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkflowErrorResponse"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkflowErrorResponse"];
                 };
             };
             /** @description Internal Server Error */

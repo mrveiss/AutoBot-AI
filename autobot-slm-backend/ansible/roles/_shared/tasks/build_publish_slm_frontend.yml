@@ -95,8 +95,32 @@
 # follows fails. It becomes `previous` on the first publish and is retained as
 # the rollback target for the deploy that migrated the node.
 #
+# ---------------------------------------------------------------------------
+# #22819 — one per-root lock serializes publishes in all three mirrors
+# ---------------------------------------------------------------------------
+# Two publishes of one frontend root must not interleave: a prune could delete a build the other run is
+# still writing, and `previous` would stop being the bundle served before. Every mirror takes an exclusive
+# lock on `<publish dir>/.publish.lock` (the name services/deploy_artifacts.py declares) for the whole
+# build, flip, prune and legacy removal, and a run that cannot get it within
+# slm_frontend_publish_lock_wait_seconds (inventory/group_vars/all.yml, default 900; the shell and Python
+# mirrors read the same number as SLM_FRONTEND_PUBLISH_LOCK_WAIT_SECONDS, as with slm_frontend_release_keep)
+# fails with `current` untouched. The wait takes the same bounds as the Python mirror (1..3600; a malformed
+# value falls back to 900), so one setting means one wait in every mirror.
+#
+# An Ansible task is a separate process, so a lock taken inside one task is gone when it returns. The lock
+# is therefore held by a detached holder: the first task starts it, waits until it reports `held`, and
+# returns the holder's state directory; the tasks below run inside one block; the block's `always` section
+# deletes the state directory, which ends the holder and frees the lock whether the block passed or failed.
+# The holder expires on its own after slm_frontend_publish_lock_hold_seconds (default 3600), so a killed
+# play cannot hold the lock forever. The build is bounded by slm_frontend_publish_build_timeout_seconds
+# (default 1800, `timeout` kills the whole npm process group), which must stay below the hold limit, so no
+# build outlives the lock; a holder that expires marks its state file `expired`, a guard before the flip fails
+# the publish when it finds that mark (nothing is published without the lock), and the release warns when it
+# finds it (the lock was lost before the block ended). The prune matches `dist-*` only
+# and the legacy removal names `dist` only, so neither touches the lock file.
+#
 # Contract:
-#   slm_frontend_publish_label        (str) Display label for task names, e.g. "SLM".
+#   slm_frontend_publish_label       (str) Display label for task names, e.g. "SLM".
 #   slm_frontend_publish_dir          (str) Absolute path of the frontend's own
 #                                            package directory (the one holding
 #                                            package.json and the served `current`).
@@ -117,7 +141,15 @@
 #                                            user frontend, which bakes its
 #                                            backend URL from a deployed
 #                                            .env.production file instead.
-# Also read: slm_frontend_release_keep (inventory/group_vars/all.yml).
+# Also read: slm_frontend_release_keep, slm_frontend_publish_lock_wait_seconds,
+# slm_frontend_publish_build_timeout_seconds, slm_systemd_unit_dir (inventory/group_vars/all.yml). Each but the
+# last is read with a `default(...)` equal to its group_vars value and to the Python/shell default, because a
+# play that does not load group_vars would otherwise fail templating, which `failed_when: false` does not mask.
+# slm_systemd_unit_dir has NO second literal: when it is unset the legacy dist/ is kept and a warning is shown.
+# REQUIRED, with no default of its own: code_source_dir, or autobot.base_dir (inventory/group_vars/all.yml, the
+# SSOT) from which the code_source path is derived. `default()` evaluates its argument eagerly, so the fallback
+# nests `(autobot | default({}))` and `| default('')`: it cannot raise on an undefined `autobot` while still
+# satisfying the #16750 guard; the first task asserts that one of the two inputs exists.
 #
 # #15603: the two build_script/build_env variables generalize this file to the
 # user frontend (autobot-frontend) as well as SLM's own. The file keeps its
@@ -129,197 +161,392 @@
 # rejected for the reason #15557's own header gives for the original
 # four-copy problem: a fix applied to one copy is not applied to the others.
 
-- name: "{{ slm_frontend_publish_label }} | Frontend: allocate a build id (#15610)"
-  ansible.builtin.command:
-    cmd: date -u +%Y%m%dT%H%M%S%3NZ
-  register: _slm_frontend_build_id
+- name: "{{ slm_frontend_publish_label }} | Frontend: the code_source SSOT is loaded (#22819)"
+  ansible.builtin.assert:
+    that: code_source_dir is defined or (autobot is defined and autobot.base_dir is defined)
+    fail_msg: >-
+      code_source_dir is not set and autobot.base_dir is not defined: load inventory/group_vars/all.yml (the SSOT)
+      so the code_source path can be resolved; this publish has no path of its own to fall back to.
+    quiet: true
+  tags: ['slm', 'frontend', 'slm-frontend']
+
+- name: "{{ slm_frontend_publish_label }} | Frontend: the build timeout stays below the lock hold (#20505)"
+  ansible.builtin.assert:
+    that: >-
+      (slm_frontend_publish_build_timeout_seconds | default(1800) | int) + 30
+      < (slm_frontend_publish_lock_hold_seconds | default(3600) | int)
+    fail_msg: >-
+      slm_frontend_publish_build_timeout_seconds plus the 30s kill-after must stay below
+      slm_frontend_publish_lock_hold_seconds (inventory/group_vars/all.yml), or a build could outlive the lock
+      that excludes other publishes of this directory.
+    quiet: true
+  tags: ['slm', 'frontend', 'slm-frontend']
+
+- name: "{{ slm_frontend_publish_label }} | Frontend: take the per-root publish lock (#22819)"
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      set -eu
+      cd "{{ slm_frontend_publish_dir }}"
+      lock=".publish.lock"
+      wait="{{ [[slm_frontend_publish_lock_wait_seconds | default(900) | int(900), 1] | max, 3600] | min }}"
+      hold="{{ slm_frontend_publish_lock_hold_seconds | default(3600) | int }}"
+      [ -e "$lock" ] || : > "$lock"
+      state_dir="$(mktemp -d "${TMPDIR:-/tmp}/slm-publish-lock.XXXXXX")"
+      setsid bash -c '
+        exec 9< "$1"
+        if flock -w "$2" 9; then echo held > "$3/state"; else echo timeout > "$3/state"; exit 0; fi
+        end=$((SECONDS + $4))
+        while [ -e "$3/state" ] && [ "$SECONDS" -lt "$end" ]; do sleep 1; done
+        [ -e "$3/state" ] && echo expired > "$3/state"
+      ' _ "$lock" "$wait" "$state_dir" "$hold" > /dev/null 2>&1 < /dev/null &
+      state=""
+      for _ in $(seq 1 $((wait + 10))); do
+          state="$(cat "$state_dir/state" 2> /dev/null || true)"
+          [ -n "$state" ] && break
+          sleep 1
+      done
+      if [ "$state" != "held" ]; then
+          rm -rf -- "$state_dir"
+          echo "FATAL: could not take the publish lock ${lock} within ${wait}s" \
+              "-- another publish of $(pwd) is running. current was NOT touched." >&2
+          exit 1
+      fi
+      echo "$state_dir"
+  become: true
+  become_user: "{{ slm_frontend_publish_user }}"
+  register: _slm_frontend_publish_lock
   changed_when: false
   tags: ['slm', 'frontend', 'slm-frontend']
 
-# Runs BEFORE the build on purpose. On a node migrating from the pre-#15610
-# layout the served path must resolve even if the build below then fails —
-# "the previous bundle keeps serving" is the #15557 invariant, and a 403 while
-# `current` waited for a successful build would be the #15462 outage again.
-- name: "{{ slm_frontend_publish_label }} | Frontend: make `current` resolve before publishing (#15610)"
-  ansible.builtin.shell:
-    executable: /bin/bash
-    cmd: |
-      set -eu
-      cd "{{ slm_frontend_publish_dir }}"
-      if [ ! -e current ] && [ ! -L current ] && [ -d dist ]; then
-          ln -s dist current
-          echo SEEDED
-      fi
-  become: true
-  become_user: "{{ slm_frontend_publish_user }}"
-  register: _slm_frontend_current_seed
-  changed_when: "'SEEDED' in _slm_frontend_current_seed.stdout"
+# Everything from the build id to the legacy removal runs inside this block, so the lock taken above is
+# held across ALL of those tasks, and the release below runs whether they pass or fail (#22819).
+- name: "{{ slm_frontend_publish_label }} | Frontend: build, flip, prune, retire dist/ under the lock (#22819)"
   tags: ['slm', 'frontend', 'slm-frontend']
+  block:
+    - name: "{{ slm_frontend_publish_label }} | Frontend: allocate a build id (#15610)"
+      ansible.builtin.command:
+        cmd: date -u +%Y%m%dT%H%M%S%3NZ
+      register: _slm_frontend_build_id
+      changed_when: false
+      tags: ['slm', 'frontend', 'slm-frontend']
 
-# #22744: the non-English SLM locales are generated, not tracked. The build's own entry point
-# (autobot-slm-frontend/scripts/gen-locales.sh, the `prebuild:slm` hook) picks the python, verifies the
-# inputs and generates; this only DELIVERS the inputs it declares (slm_locales.yml). After the
-# `current` seed above, so a delivery failure during the dist -> current migration never stops the
-# legacy bundle serving.
-- name: "{{ slm_frontend_publish_label }} | Frontend: resolve the locale input root (#22744)"
-  ansible.builtin.set_fact:
-    _slm_locales_is_slm: "{{ (slm_frontend_publish_build_script | default('build:slm')) == 'build:slm' }}"
-    _slm_locales_root: "{{ slm_frontend_publish_dir | dirname }}"
-  tags: ['slm', 'frontend', 'slm-frontend']
+    # Runs BEFORE the build on purpose. On a node migrating from the pre-#15610
+    # layout the served path must resolve even if the build below then fails —
+    # "the previous bundle keeps serving" is the #15557 invariant, and a 403 while
+    # `current` waited for a successful build would be the #15462 outage again.
+    - name: "{{ slm_frontend_publish_label }} | Frontend: make `current` resolve before publishing (#15610)"
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set -eu
+          cd "{{ slm_frontend_publish_dir }}"
+          if [ ! -e current ] && [ ! -L current ] && [ -d dist ]; then
+              ln -s dist current
+              echo SEEDED
+          fi
+      become: true
+      become_user: "{{ slm_frontend_publish_user }}"
+      register: _slm_frontend_current_seed
+      changed_when: "'SEEDED' in _slm_frontend_current_seed.stdout"
+      tags: ['slm', 'frontend', 'slm-frontend']
 
-- name: "{{ slm_frontend_publish_label }} | Frontend: the SLM package dir must be named autobot-slm-frontend (#22744)"
-  ansible.builtin.assert:
-    that: slm_frontend_publish_dir | basename == 'autobot-slm-frontend'
-    fail_msg: >-
-      {{ slm_frontend_publish_dir }} is not an autobot-slm-frontend directory; the locale inputs are
-      delivered to its parent, which the build reads as the install root.
-  when: _slm_locales_is_slm | bool
-  tags: ['slm', 'frontend', 'slm-frontend']
+    # #22744: the non-English SLM locales are generated, not tracked. The build's own entry point
+    # (autobot-slm-frontend/scripts/gen-locales.sh, the `prebuild:slm` hook) picks the python, verifies the
+    # inputs and generates; this only DELIVERS the inputs it declares (slm_locales.yml). After the
+    # `current` seed above, so a delivery failure during the dist -> current migration never stops the
+    # legacy bundle serving.
+    - name: "{{ slm_frontend_publish_label }} | Frontend: resolve the locale input root (#22744)"
+      ansible.builtin.set_fact:
+        _slm_locales_is_slm: "{{ (slm_frontend_publish_build_script | default('build:slm')) == 'build:slm' }}"
+        _slm_locales_root: "{{ slm_frontend_publish_dir | dirname }}"
+        # default() evaluates its argument eagerly; the nested default keeps the fallback from raising when an explicit
+        # code_source_dir is set with no `autobot`, and satisfies the #16750 guard. Used by locale delivery, build env.
+        _slm_code_source: >-
+          {{ code_source_dir | default(((autobot | default({})).base_dir | default('')) ~ '/code_source') }}
+      tags: ['slm', 'frontend', 'slm-frontend']
 
-- name: "{{ slm_frontend_publish_label }} | Frontend: deliver the SLM locale generator inputs (#22744)"
-  ansible.builtin.include_tasks: slm_locales.yml
-  when: _slm_locales_is_slm | bool
-  tags: ['slm', 'frontend', 'slm-frontend']
+    - name: "{{ slm_frontend_publish_label }} | Frontend: the SLM package dir is named autobot-slm-frontend (#22744)"
+      ansible.builtin.assert:
+        that: slm_frontend_publish_dir | basename == 'autobot-slm-frontend'
+        fail_msg: >-
+          {{ slm_frontend_publish_dir }} is not an autobot-slm-frontend directory; the locale inputs are
+          delivered to its parent, which the build reads as the install root.
+      when: _slm_locales_is_slm | bool
+      tags: ['slm', 'frontend', 'slm-frontend']
 
-- name: "{{ slm_frontend_publish_label }} | Frontend: build into its own directory (#15557, #15610)"
-  ansible.builtin.command:
-    # build:slm = "VITE_API_URL=/slm vite build" — the SLM UI is always served
-    # under `location /slm/` and vite.config sets base /slm/, so a plain
-    # `npm run build` bakes in the wrong API base and the dashboard calls the
-    # user backend's endpoints instead (#9563, #9710, #10435). #15603: the
-    # user frontend has no such dedicated script and passes 'build' — its
-    # backend URL is baked from a deployed .env.production instead, at the
-    # call site, before this task runs.
-    #
-    # The outDir is this build's own directory, never the served path: vite
-    # empties the outDir before writing, so building into what nginx serves is
-    # the defect itself (#15430).
-    cmd: >-
-      npm run {{ slm_frontend_publish_build_script | default('build:slm') }} --
-      --outDir dist-{{ _slm_frontend_build_id.stdout }} --emptyOutDir
-    chdir: "{{ slm_frontend_publish_dir }}"
-  become: true
-  become_user: "{{ slm_frontend_publish_user }}"
-  # #22744: the locale refresh reads the source ansible just delivered from (gen-locales.sh), not a stale default
-  environment: >-
-    {{ slm_frontend_publish_build_env | default({'VITE_API_URL': '/slm'})
-    | combine({'SLM_LOCALE_CODE_SOURCE': code_source_dir | default(autobot.base_dir ~ '/code_source')}
-    if _slm_locales_is_slm | bool else {}) }}
-  register: _slm_frontend_staged_build
-  # Held so the next task can report the build's own stderr. Diagnosing the
-  # #15430 outage needed the filesystem, because the unit exited 2 with no npm
-  # output anywhere in the journal.
-  failed_when: false
-  changed_when: _slm_frontend_staged_build.rc == 0
-  tags: ['slm', 'frontend', 'slm-frontend']
+    - name: "{{ slm_frontend_publish_label }} | Frontend: deliver the SLM locale generator inputs (#22744)"
+      ansible.builtin.include_tasks: slm_locales.yml
+      when: _slm_locales_is_slm | bool
+      tags: ['slm', 'frontend', 'slm-frontend']
 
-- name: "{{ slm_frontend_publish_label }} | Frontend: fail loudly if the build failed (#15557)"
-  ansible.builtin.fail:
-    msg: |
-      SLM frontend build failed in {{ slm_frontend_publish_dir }}
-      (rc={{ _slm_frontend_staged_build.rc | default('?') }}).
-      The previous bundle is still being served — `current` was not touched.
-      stderr:
-      {{ _slm_frontend_staged_build.stderr | default('(no stderr captured)') }}
-      stdout:
-      {{ _slm_frontend_staged_build.stdout | default('(no stdout captured)') }}
-  when: _slm_frontend_staged_build.rc | default(1) != 0
-  tags: ['slm', 'frontend', 'slm-frontend']
+    - name: "{{ slm_frontend_publish_label }} | Frontend: build into its own directory (#15557, #15610)"
+      ansible.builtin.command:
+        # build:slm = "VITE_API_URL=/slm vite build" — the SLM UI is always served
+        # under `location /slm/` and vite.config sets base /slm/, so a plain
+        # `npm run build` bakes in the wrong API base and the dashboard calls the
+        # user backend's endpoints instead (#9563, #9710, #10435). #15603: the
+        # user frontend has no such dedicated script and passes 'build' — its
+        # backend URL is baked from a deployed .env.production instead, at the
+        # call site, before this task runs.
+        #
+        # The outDir is this build's own directory, never the served path: vite
+        # empties the outDir before writing, so building into what nginx serves is
+        # the defect itself (#15430).
+        # `timeout` signals the npm process group, so a build that outlasts the bound is reaped before the lock can
+        # be released; rc 124 then fails the publish loudly below.
+        cmd: >-
+          timeout --kill-after=30 {{ slm_frontend_publish_build_timeout_seconds | default(1800) | int }}
+          npm run {{ slm_frontend_publish_build_script | default('build:slm') }} --
+          --outDir dist-{{ _slm_frontend_build_id.stdout }} --emptyOutDir
+        chdir: "{{ slm_frontend_publish_dir }}"
+      become: true
+      become_user: "{{ slm_frontend_publish_user }}"
+      # #22744: the locale refresh reads the source ansible just delivered from (gen-locales.sh), not a stale default
+      environment: >-
+        {{ slm_frontend_publish_build_env | default({'VITE_API_URL': '/slm'})
+        | combine({'SLM_LOCALE_CODE_SOURCE': _slm_code_source}
+        if _slm_locales_is_slm | bool else {}) }}
+      register: _slm_frontend_staged_build
+      # Held so the next task can report the build's own stderr. Diagnosing the
+      # #15430 outage needed the filesystem, because the unit exited 2 with no npm
+      # output anywhere in the journal.
+      failed_when: false
+      changed_when: _slm_frontend_staged_build.rc == 0
+      tags: ['slm', 'frontend', 'slm-frontend']
 
-- name: "{{ slm_frontend_publish_label }} | Frontend: verify the build produced an entrypoint (#15557)"
-  ansible.builtin.stat:
-    path: "{{ slm_frontend_publish_dir }}/dist-{{ _slm_frontend_build_id.stdout }}/index.html"
-  register: _slm_frontend_staged_index
-  tags: ['slm', 'frontend', 'slm-frontend']
+    - name: "{{ slm_frontend_publish_label }} | Frontend: fail loudly if the build failed (#15557)"
+      ansible.builtin.fail:
+        msg: |
+          SLM frontend build failed in {{ slm_frontend_publish_dir }}
+          (rc={{ _slm_frontend_staged_build.rc | default('?') }}).
+          The previous bundle is still being served — `current` was not touched.
+          stderr:
+          {{ _slm_frontend_staged_build.stderr | default('(no stderr captured)') }}
+          stdout:
+          {{ _slm_frontend_staged_build.stdout | default('(no stdout captured)') }}
+      when: _slm_frontend_staged_build.rc | default(1) != 0
+      tags: ['slm', 'frontend', 'slm-frontend']
 
-- name: "{{ slm_frontend_publish_label }} | Frontend: refuse to publish a bundle with no index.html (#15557)"
-  ansible.builtin.fail:
-    msg: >-
-      SLM frontend build in {{ slm_frontend_publish_dir }} reported success but
-      produced no usable index.html in
-      dist-{{ _slm_frontend_build_id.stdout }} — publishing it would make every
-      /slm/ path answer 403. The previous bundle is still being served.
-  # Size as well as existence: a zero-byte index.html satisfies nginx's
-  # try_files and then serves a blank page, which no health check notices.
-  when: >-
-    not _slm_frontend_staged_index.stat.exists
-    or (_slm_frontend_staged_index.stat.size | default(0) | int) == 0
-  tags: ['slm', 'frontend', 'slm-frontend']
+    - name: "{{ slm_frontend_publish_label }} | Frontend: verify the build produced an entrypoint (#15557)"
+      ansible.builtin.stat:
+        path: "{{ slm_frontend_publish_dir }}/dist-{{ _slm_frontend_build_id.stdout }}/index.html"
+      register: _slm_frontend_staged_index
+      tags: ['slm', 'frontend', 'slm-frontend']
 
-# Read before the flip, because after it `current` names the new bundle. This
-# is what `previous` is pointed at — the rollback target `dist.previous` used
-# to be. `follow: false` so the symlink itself is stat'ed, not its target.
-- name: "{{ slm_frontend_publish_label }} | Frontend: read the bundle being replaced (#15610)"
-  ansible.builtin.stat:
-    path: "{{ slm_frontend_publish_dir }}/current"
-    follow: false
-  register: _slm_frontend_current_before
-  tags: ['slm', 'frontend', 'slm-frontend']
+    - name: "{{ slm_frontend_publish_label }} | Frontend: refuse to publish a bundle with no index.html (#15557)"
+      ansible.builtin.fail:
+        msg: >-
+          SLM frontend build in {{ slm_frontend_publish_dir }} reported success but
+          produced no usable index.html in
+          dist-{{ _slm_frontend_build_id.stdout }} — publishing it would make every
+          /slm/ path answer 403. The previous bundle is still being served.
+      # Size and file type as well as existence: a directory named index.html has a nonzero size, and a zero-byte
+      # index.html satisfies nginx's try_files and then serves a blank page, which no health check notices.
+      when: >-
+        not _slm_frontend_staged_index.stat.exists
+        or not (_slm_frontend_staged_index.stat.isreg | default(false))
+        or (_slm_frontend_staged_index.stat.size | default(0) | int) == 0
+      tags: ['slm', 'frontend', 'slm-frontend']
 
-# THE publish. One rename(2) over a symlink: `current` goes straight from the
-# old bundle to the new one, and there is no instant at which it resolves to
-# nothing. Two directory renames cannot do this, which is #15610.
-- name: "{{ slm_frontend_publish_label }} | Frontend: publish by flipping `current` (#15610)"
-  ansible.builtin.shell:
-    executable: /bin/bash
-    cmd: |
-      set -eu
-      cd "{{ slm_frontend_publish_dir }}"
-      ln -sfn "dist-{{ _slm_frontend_build_id.stdout }}" .current.next
-      mv -T .current.next current
-  become: true
-  become_user: "{{ slm_frontend_publish_user }}"
-  changed_when: true
-  tags: ['slm', 'frontend', 'slm-frontend']
+    # The lock must still be held when the first mutation runs: a holder that expired (the hold limit, a stuck
+    # earlier task) no longer excludes another publish, so nothing is flipped, pruned or removed without it.
+    - name: "{{ slm_frontend_publish_label }} | Frontend: the publish lock is still held before the flip (#22819)"
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set -eu
+          state="$(cat "{{ _slm_frontend_publish_lock.stdout }}/state" 2> /dev/null || true)"
+          if [ "$state" != held ]; then
+              echo "FATAL: the publish lock hold ended (state: ${state:-none}) before the flip." \
+                  "current was NOT touched." >&2
+              exit 1
+          fi
+      become: true
+      become_user: "{{ slm_frontend_publish_user }}"
+      changed_when: false
+      tags: ['slm', 'frontend', 'slm-frontend']
 
-- name: "{{ slm_frontend_publish_label }} | Frontend: keep the replaced bundle as `previous` (#15610)"
-  ansible.builtin.shell:
-    executable: /bin/bash
-    cmd: |
-      set -eu
-      cd "{{ slm_frontend_publish_dir }}"
-      ln -sfn "{{ _slm_frontend_current_before.stat.lnk_target }}" .previous.next
-      mv -T .previous.next previous
-  become: true
-  become_user: "{{ slm_frontend_publish_user }}"
-  changed_when: true
-  # Nothing to preserve on a node publishing for the first time with no legacy
-  # dist/ either — there is no bundle being replaced.
-  when:
-    - _slm_frontend_current_before.stat.islnk | default(false)
-    - (_slm_frontend_current_before.stat.lnk_target | default('')) | length > 0
-  tags: ['slm', 'frontend', 'slm-frontend']
+    # Read before the flip, because after it `current` names the new bundle. This
+    # is what `previous` is pointed at — the rollback target `dist.previous` used
+    # to be. `follow: false` so the symlink itself is stat'ed, not its target.
+    - name: "{{ slm_frontend_publish_label }} | Frontend: read the bundle being replaced (#15610)"
+      ansible.builtin.stat:
+        path: "{{ slm_frontend_publish_dir }}/current"
+        follow: false
+      register: _slm_frontend_current_before
+      tags: ['slm', 'frontend', 'slm-frontend']
 
-# Bounded, or the disk grows by one bundle per deploy forever. Build ids are
-# UTC timestamps, so a reverse lexicographic sort of the names IS newest-first
-# and does not depend on mtimes that a restore or an rsync can rewrite. The
-# targets of `current` and `previous` are excluded explicitly rather than
-# trusted to fall inside the kept window — a rollback moves `current` to an
-# older bundle, and pruning the bundle being served is the outage this file
-# exists to prevent.
-- name: "{{ slm_frontend_publish_label }} | Frontend: prune old bundles, keeping {{ slm_frontend_release_keep }} (#15610)"
-  ansible.builtin.shell:
-    executable: /bin/bash
-    cmd: |
-      # No `pipefail`: the pipeline below cannot fail meaningfully (find reads
-      # the directory the build just wrote), while `rm` failing still aborts
-      # under `set -e`. A cleanup hiccup must not fail a deploy that has
-      # already published.
-      set -eu
-      cd "{{ slm_frontend_publish_dir }}"
-      keep_current=$(readlink current || true)
-      keep_previous=$(readlink previous || true)
-      find . -maxdepth 1 -type d -name 'dist-*' -printf '%f\n' \
-        | LC_ALL=C sort -r \
-        | tail -n +{{ (slm_frontend_release_keep | int) + 1 }} \
-        | while IFS= read -r bundle; do
-              if [ "$bundle" != "$keep_current" ] && [ "$bundle" != "$keep_previous" ]; then
-                  rm -rf -- "$bundle"
-                  echo "PRUNED $bundle"
-              fi
+    # THE publish. One rename(2) over a symlink: `current` goes straight from the
+    # old bundle to the new one, and there is no instant at which it resolves to
+    # nothing. Two directory renames cannot do this, which is #15610.
+    - name: "{{ slm_frontend_publish_label }} | Frontend: publish by flipping `current` (#15610)"
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set -eu
+          cd "{{ slm_frontend_publish_dir }}"
+          ln -sfn "dist-{{ _slm_frontend_build_id.stdout }}" .current.next
+          mv -T .current.next current
+      become: true
+      become_user: "{{ slm_frontend_publish_user }}"
+      changed_when: true
+      tags: ['slm', 'frontend', 'slm-frontend']
+
+    - name: "{{ slm_frontend_publish_label }} | Frontend: keep the replaced bundle as `previous` (#15610)"
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set -eu
+          cd "{{ slm_frontend_publish_dir }}"
+          ln -sfn "{{ _slm_frontend_current_before.stat.lnk_target }}" .previous.next
+          mv -T .previous.next previous
+      become: true
+      become_user: "{{ slm_frontend_publish_user }}"
+      changed_when: true
+      # Nothing to preserve on a node publishing for the first time with no legacy
+      # dist/ either — there is no bundle being replaced.
+      when:
+        - _slm_frontend_current_before.stat.islnk | default(false)
+        - (_slm_frontend_current_before.stat.lnk_target | default('')) | length > 0
+      tags: ['slm', 'frontend', 'slm-frontend']
+
+    # Bounded, or the disk grows by one bundle per deploy forever. Build ids are
+    # UTC timestamps, so a reverse lexicographic sort of the names IS newest-first
+    # and does not depend on mtimes that a restore or an rsync can rewrite. The
+    # targets of `current` and `previous` are excluded explicitly rather than
+    # trusted to fall inside the kept window — a rollback moves `current` to an
+    # older bundle, and pruning the bundle being served is the outage this file
+    # exists to prevent. The `dist-*` match never selects the lock file (#22819).
+    - name: "{{ slm_frontend_publish_label }} | Frontend: prune old bundles (#15610)"
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          # No `pipefail`: the pipeline below cannot fail meaningfully (find reads
+          # the directory the build just wrote), while `rm` failing still aborts
+          # under `set -e`. A cleanup hiccup must not fail a deploy that has
+          # already published.
+          set -eu
+          cd "{{ slm_frontend_publish_dir }}"
+          keep_current=$(readlink current || true)
+          keep_previous=$(readlink previous || true)
+          find . -maxdepth 1 -type d -name 'dist-*' -printf '%f\n' \
+            | LC_ALL=C sort -r \
+            | tail -n +{{ (slm_frontend_release_keep | default(3) | int) + 1 }} \
+            | while IFS= read -r bundle; do
+                  if [ "$bundle" != "$keep_current" ] && [ "$bundle" != "$keep_previous" ]; then
+                      rm -rf -- "$bundle"
+                      echo "PRUNED $bundle"
+                  fi
+              done
+      become: true
+      become_user: "{{ slm_frontend_publish_user }}"
+      register: _slm_frontend_prune
+      changed_when: "'PRUNED' in _slm_frontend_prune.stdout"
+      tags: ['slm', 'frontend', 'slm-frontend']
+
+    # #15648: the pre-#15610 `dist/` is build output this publish owns, like `dist-<id>` above, and nothing
+    # else removes it -- the prune matches `dist-*` only. Removed once nothing serves, rolls back to, or probes
+    # it: `current` and `previous` are both symlinks that resolve outside it, `current` serves a non-empty
+    # index.html, `dist` is a real directory, no installed unit still names `<dir>/dist/index.html` (an
+    # unreadable unit, or a unit directory that does not exist, counts as naming it), and the enabled nginx
+    # configuration does not reference `<dir>/dist` as a path component (`dist-<id>` and `dist.previous` do not
+    # match). The configuration is read with `sudo -n nginx -T`, which follows every include so no site-config
+    # path is spelled here; when it cannot be read the removal is refused. That check is what holds when this
+    # publish ran but the site config was not re-rendered (a run that failed in between). The SLM self-update
+    # path re-renders slm-admin-ui.service first (roles/slm_manager/tasks/service_units.yml), which is what
+    # makes the unit check pass on a node whose unit still probes `dist`. Mirrors _remove_legacy_dist in
+    # services/slm_frontend_build.py and legacy_dist_is_removable in build-publish-slm-frontend.sh. The unit
+    # directory is `slm_systemd_unit_dir` (inventory/group_vars/all.yml). A failed removal only warns: the
+    # publish has already flipped.
+    - name: "{{ slm_frontend_publish_label }} | Frontend: remove the legacy dist/ once unused (#15648)"
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set -u
+          cd "{{ slm_frontend_publish_dir }}" || exit 0
+          unit_dir="{{ slm_systemd_unit_dir | default('') }}"
+          if [ -z "${unit_dir}" ]; then
+              echo "WARNING: slm_systemd_unit_dir is not set; the legacy dist/ was kept"
+              exit 0
+          fi
+          [ -L current ] && [ -L previous ] && [ -d dist ] && [ ! -L dist ] || exit 0
+          real_dist="$(realpath dist)" || exit 0
+          for link in current previous; do
+              case "$(realpath "$link")/" in "${real_dist}/"*) exit 0 ;; esac
           done
-  become: true
-  become_user: "{{ slm_frontend_publish_user }}"
-  register: _slm_frontend_prune
-  changed_when: "'PRUNED' in _slm_frontend_prune.stdout"
-  tags: ['slm', 'frontend', 'slm-frontend']
+          [ -f current/index.html ] && [ -s current/index.html ] || exit 0
+          [ -d "${unit_dir}" ] || exit 0
+          # find fails on a directory it cannot list (compgen reads that as "no match"): refuse then. Drop-ins
+          # (*.service.d/*.conf) can override a probe, so they are read like the units.
+          unit_files="$(find "${unit_dir}" -maxdepth 1 -name '*.service')" || exit 0
+          drop_ins="$(find "${unit_dir}" -mindepth 2 -maxdepth 2 -path '*.service.d/*' -name '*.conf')" || exit 0
+          while IFS= read -r unit; do
+              [ -n "${unit}" ] || continue
+              grep_rc=0
+              grep -qsF -e "$(pwd)/dist/index.html" -e "$(pwd -P)/dist/index.html" -- "${unit}" || grep_rc=$?
+              [ "${grep_rc}" -eq 1 ] || exit 0
+          done <<< "${unit_files}"$'\n'"${drop_ins}"
+          nginx_dump="$(sudo -n nginx -T 2> /dev/null)" || exit 0
+          pattern=""
+          sep=""
+          for p in "$(pwd)" "$(pwd -P)"; do
+              esc="$(printf '%s' "${p}/dist" | sed 's/[][\.*^$+?(){}|]/\\&/g')"
+              pattern="${pattern}${sep}${esc}"
+              sep="|"
+          done
+          grep_rc=0
+          grep -qE "(${pattern})([^A-Za-z0-9_.-]|\$)" <<< "${nginx_dump}" || grep_rc=$?
+          [ "${grep_rc}" -eq 1 ] || exit 0
+          # The check read the configuration on disc; reload so nginx's workers hold it before the removal.
+          sudo -n nginx -s reload > /dev/null 2>&1 || exit 0
+          if rm -rf -- dist; then
+              echo "REMOVED dist"
+          else
+              echo "WARNING: could not remove legacy dist"
+          fi
+      become: true
+      become_user: "{{ slm_frontend_publish_user }}"
+      register: _slm_frontend_legacy_dist
+      changed_when: "'REMOVED' in _slm_frontend_legacy_dist.stdout"
+      # Never fails a publish that has already flipped.
+      failed_when: false
+      tags: ['slm', 'frontend', 'slm-frontend']
+
+    - name: "{{ slm_frontend_publish_label }} | Frontend: report a legacy dist/ that could not be removed (#15648)"
+      ansible.builtin.debug:
+        msg: "{{ _slm_frontend_legacy_dist.stdout | default('') }}{{ _slm_frontend_legacy_dist.stderr | default('') }}"
+      when: >-
+        'WARNING' in (_slm_frontend_legacy_dist.stdout | default(''))
+        or (_slm_frontend_legacy_dist.rc | default(0)) != 0
+      tags: ['slm', 'frontend', 'slm-frontend']
+
+  # Runs whether the block passed or failed: removing the holder's state directory ends its hold loop and
+  # frees the lock within a second. A killed play leaves the holder to expire on its own after
+  # slm_frontend_publish_lock_hold_seconds.
+  always:
+    - name: "{{ slm_frontend_publish_label }} | Frontend: release the per-root publish lock (#22819)"
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set -eu
+          state_dir="{{ _slm_frontend_publish_lock.stdout | default('') }}"
+          case "$state_dir" in
+              */slm-publish-lock.*)
+                  if [ "$(cat "$state_dir/state" 2> /dev/null || true)" = expired ]; then
+                      echo "WARNING: the publish lock hold expired before this release; a publish may have interleaved"
+                  fi
+                  rm -rf -- "$state_dir" ;;
+          esac
+      become: true
+      become_user: "{{ slm_frontend_publish_user }}"
+      register: _slm_frontend_publish_unlock
+      changed_when: false
+      when: (_slm_frontend_publish_lock.stdout | default('')) | length > 0
+      tags: ['slm', 'frontend', 'slm-frontend']
+
+    - name: "{{ slm_frontend_publish_label }} | Frontend: warn that the publish lock hold expired (#22819)"
+      ansible.builtin.debug:
+        msg: "{{ _slm_frontend_publish_unlock.stdout | default('') }}"
+      when: "'WARNING' in (_slm_frontend_publish_unlock.stdout | default(''))"
+      tags: ['slm', 'frontend', 'slm-frontend']

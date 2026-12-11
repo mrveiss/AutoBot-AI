@@ -131,11 +131,17 @@ class TierConfig:
         Returns:
             TierConfig instance with values from config or defaults
         """
-        raw = ConfigRegistry.get(TIERED_ROUTING_KEY, {})
-        if not raw:
-            return cls()
+        return cls.from_raw(ConfigRegistry.get(TIERED_ROUTING_KEY, {}))
 
-        tier_config = _tier_config_mapping(raw)
+    @classmethod
+    async def afrom_config(cls) -> "TierConfig":
+        """``from_config`` for the event loop: the registry read never blocks it (#18998)."""
+        return cls.from_raw(await ConfigRegistry.aget(TIERED_ROUTING_KEY, {}))
+
+    @classmethod
+    def from_raw(cls, raw: Any) -> "TierConfig":
+        """Build from the raw ``TIERED_ROUTING_KEY`` registry value (empty or malformed gives defaults)."""
+        tier_config = _tier_config_mapping(raw) if raw else None
         if not tier_config:
             return cls()
 

@@ -23,6 +23,7 @@ SITES: list[tuple[str, str, str, dict[str, Any]]] = [
     ("llc.scheduler.workspace_lease_sweep", "run_workspace_lease_sweep", "_async_sweep", {}),
     ("llc.scheduler.stalled_run_sweep", "run_stalled_run_sweep", "_async_sweep", {}),
     ("llc.scheduler.trigger_secret_audit", "run_trigger_secret_audit", "_async_audit", {}),
+    ("llc.scheduler.legacy_email_audit", "run_legacy_email_audit", "_async_audit", {}),
     ("llc.scheduler.project_disposal_sweep", "run_disposal_sweep", "_async_sweep", {}),
     ("llc.scheduler.sprint_autoclose", "run_daily_check", "_async_check", {}),
     ("tasks.credential_reconcile", "reconcile_credentials", "_run", {}),

@@ -13,6 +13,10 @@ Author: AutoBot Playwright Security Specialist
 Version: 1.0.0
 """
 
+# isort: off
+import _bootstrap  # noqa: F401  # one import-path home for the scripts (#19913)
+
+# isort: on
 import hashlib
 import json
 import logging
@@ -24,29 +28,24 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
-from autobot_shared.logging_manager import get_logger
-from autobot_shared.status_enums import Severity
-from utils.file_categorization import HTML_EXTENSIONS
-from utils.line_index import LineIndex  # #12884
-
-# Issue #12660: auto-tools/ has no __init__.py (hyphenated dir name isn't a
-# valid package identifier) — add this directory to sys.path so the shared
-# tool skeleton can be imported by every standalone script here.
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-from tool_base import (  # noqa: E402
+from tool_base import (
     SEVERITY_REPORT_ICONS,
     SEVERITY_REPORT_ORDER,
+    SecurityFixToolBase,
     severity_icon,
     severity_label,
 )
+
+from autobot_shared.logging_manager import get_logger
+from autobot_shared.status_enums import Severity
+from utils.line_index import LineIndex  # #12884
 
 # Configure logging for security fixer
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 logger = get_logger(__name__)
 
 # Issue #380: Module-level constant for HTML extensions (performance optimization)
-_HTML_EXTENSIONS = tuple(sorted(HTML_EXTENSIONS))
+_HTML_EXTENSIONS = SecurityFixToolBase._HTML_EXTENSIONS  # #19914: one rewriter set, defined in tool_base
 
 # Issue #1183: Module-level constant extracted from inject_runtime_protection()
 _PLAYWRIGHT_RUNTIME_PROTECTION_SCRIPT = """
@@ -627,10 +626,10 @@ class PlaywrightSecurityFixer:
 def main():
     """Main entry point."""
     if len(sys.argv) != 2:
-        logger.info("Usage: python playwright_security_fixer.py <file_or_directory_path>")
+        logger.info("Usage: python playwright_sanitizer.py <file_or_directory_path>")
         logger.info("\nExamples:")
-        logger.info("  python playwright_security_fixer.py tests/playwright-report/")
-        logger.info("  python playwright_security_fixer.py tests/playwright-report/index.html")
+        logger.info("  python playwright_sanitizer.py tests/playwright-report/")
+        logger.info("  python playwright_sanitizer.py tests/playwright-report/index.html")
         sys.exit(1)
 
     target_path = sys.argv[1]

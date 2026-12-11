@@ -112,7 +112,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/logs.py": 1027,
     "autobot-backend/api/mcp_registry.py": 1173,
     "autobot-backend/api/memory.py": 1512,
-    "autobot-backend/api/monitoring.py": 1315,
+    "autobot-backend/api/monitoring.py": 1296,
     "autobot-backend/api/multimodal.py": 831,
     "autobot-backend/api/natural_language_search.py": 1256,
     "autobot-backend/api/npu_workers.py": 1481,
@@ -288,7 +288,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/security/enterprise/compliance_manager.py": 892,
     "autobot-backend/security/enterprise/security_policy_manager.py": 955,
     "autobot-backend/security/enterprise/sso_integration.py": 916,
-    "autobot-backend/security/enterprise/threat_detection/engine.py": 719,
+    "autobot-backend/security/enterprise/threat_detection/engine.py": 711,
     "autobot-backend/security/input_validator.py": 607,
     # #16354: invisible-char table moved to security/unicode_normalization.py
     "autobot-backend/security/prompt_injection_detector.py": 703,

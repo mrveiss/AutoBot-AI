@@ -5160,6 +5160,7 @@
       "approvalRequired": "Approval Required",
       "classification": "Classification:",
       "estimatedDuration": "Estimated Duration:",
+      "estimatedRemaining": "Estimated Remaining:",
       "agentsInvolved": "Agents Involved:",
       "currentStep": "Current Step:",
       "viewFullWorkflow": "View Full Workflow",

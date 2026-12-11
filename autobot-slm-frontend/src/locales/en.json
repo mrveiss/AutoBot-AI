@@ -3469,7 +3469,8 @@
         "discarding local changes": "Discarding local changes",
         "writing data": "Writing data",
         "browser actions": "Browser actions",
-        "delegating work": "Delegating work"
+        "delegating work": "Delegating work",
+        "desktop control": "Desktop control"
       },
       "autoApproveHelp": "When on, tool calls in a chat turn that used an attached file run without asking for approval. Off by default.",
       "autoApproveLabel": "Auto-approve tool calls in chats that used an attached file",

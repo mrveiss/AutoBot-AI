@@ -10,14 +10,20 @@ drive the real tool and the real ``KnowledgeBase.store_fact``; only persistence 
 duplicate check are stubbed, so what is asserted is the metadata that would have been written.
 """
 
-from types import SimpleNamespace
+from types import FunctionType, SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
 import pytest
 
 from knowledge.ingest_sanitize import guard_update, sanitize_update_metadata
 from knowledge.ingestion_visibility import system_backfill_class
-from knowledge.write_scope import KbWriteDenied, add_document_as, caller_write_scope, guard_caller_metadata
+from knowledge.write_scope import (
+    KbWriteDenied,
+    add_document_as,
+    caller_write_scope,
+    guard_caller_metadata,
+    internal_write_scope,
+)
 from knowledge_base import KnowledgeBase
 from llm_shared.run_credentials import llm_principal_scope
 from task_handlers.executor import TaskExecutor
@@ -256,3 +262,124 @@ def test_a_non_admin_scope_with_no_principal_is_refused():
 def test_outside_a_scope_the_metadata_is_untouched():
     meta = {"visibility": "system"}
     assert guard_caller_metadata(meta) is meta
+
+
+def test_an_internal_scope_keeps_the_sites_own_ownership_and_resets_on_exit(caplog):
+    """#20183: the named internal scope is a ContextVar set by code, reset on exit, never read from metadata."""
+    from knowledge.write_scope import _INTERNAL_WRITE
+
+    meta = {"owner_id": "svc", "visibility": "private"}
+    with caplog.at_level("INFO"):
+        with internal_write_scope():
+            assert _INTERNAL_WRITE.get() is True
+            assert guard_caller_metadata(meta) is meta
+        assert not caplog.records
+        assert _INTERNAL_WRITE.get() is False
+        assert guard_caller_metadata(meta) is meta
+    assert "owner_id" in caplog.text
+
+
+def test_an_internal_scope_does_not_unlock_a_caller_scope():
+    with internal_write_scope(), caller_write_scope("user-1", "org-1", "user"):
+        guarded = guard_caller_metadata(dict(_FORGED))
+    assert guarded["owner_id"] == "user-1" and guarded.get("visibility") != "system"
+
+
+@pytest.mark.asyncio
+async def test_the_embedded_client_refuses_a_write_with_no_principal_and_stamps_a_given_one(kb):
+    """#20183: ``EmbeddedKnowledgeClient.add`` took caller metadata with no principal."""
+    import importlib.util
+    from pathlib import Path
+
+    path = (
+        Path(__file__).resolve().parents[2]
+        / "autobot-infrastructure/shared/mcp/tools/knowledge-base-mcp/autobot_knowledge_mcp/embedded.py"
+    )
+    spec = importlib.util.spec_from_file_location("autobot_knowledge_mcp_embedded_20183", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    refused = await module.EmbeddedKnowledgeClient(knowledge_base=kb).add("text", metadata=dict(_FORGED))
+    assert refused.success is False and not kb.persisted
+
+    user = {"user_id": "user-1", "org_id": "org-1", "role": "user"}
+    added = await module.EmbeddedKnowledgeClient(knowledge_base=kb, user=user).add("text", metadata=dict(_FORGED))
+    assert added.success is True
+    stored = kb.persisted[-1]
+    assert stored["owner_id"] == "user-1" and stored.get("visibility") != "system"
+
+
+def test_an_unscoped_ownership_write_is_logged_once_per_call_site(caplog):
+    """#20183: a bulk site left unwrapped logs on its first fact, not on every one."""
+    meta = {"owner_id": "svc"}
+
+    def bulk_site():
+        guard_caller_metadata(meta)
+
+    def other_site():
+        guard_caller_metadata(meta)
+
+    with caplog.at_level("INFO"):
+        for _ in range(5):
+            bulk_site()
+        other_site()
+    assert len(caplog.records) == 2
+    assert "bulk_site" in caplog.records[0].getMessage() and "other_site" in caplog.records[1].getMessage()
+
+
+@pytest.mark.asyncio
+async def test_the_fact_cache_decorator_frame_is_not_the_write_site(caplog):
+    """#20183: writers reached through ``@invalidates_fact_rows`` are told apart, and each is logged once."""
+    from knowledge.fact_aggregate import invalidates_fact_rows
+
+    async def store_fact(self, metadata):
+        guard_caller_metadata(metadata)
+
+    # The real ``store_fact`` lives in ``knowledge.facts``, a KB-layer module the write-site walk skips. A method
+    # defined here would be the first frame outside the layer and become the site for every writer, so give it the
+    # module identity it has in production.
+    kb_globals = {**store_fact.__globals__, "__name__": "knowledge.facts"}
+    kb_store_fact = FunctionType(store_fact.__code__, kb_globals, "store_fact")
+
+    class _Store:
+        store_fact = invalidates_fact_rows(kb_store_fact)
+
+    async def writer_a(store):
+        await store.store_fact({"owner_id": "svc"})
+
+    async def writer_b(store):
+        await store.store_fact({"owner_id": "svc"})
+
+    store = _Store()
+    with caplog.at_level("INFO"):
+        await writer_a(store)
+        await writer_a(store)
+        await writer_b(store)
+    messages = [r.getMessage() for r in caplog.records]
+    assert len(messages) == 2
+    assert "writer_a" in messages[0] and "writer_b" in messages[1]
+
+
+def _embedded_module():
+    import importlib.util
+    from pathlib import Path
+
+    path = (
+        Path(__file__).resolve().parents[2]
+        / "autobot-infrastructure/shared/mcp/tools/knowledge-base-mcp/autobot_knowledge_mcp/embedded.py"
+    )
+    spec = importlib.util.spec_from_file_location("autobot_knowledge_mcp_embedded_20183_status", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status,ok", [("success", True), ("duplicate", True), ("partial", False)])
+async def test_the_embedded_client_counts_a_duplicate_as_stored_and_a_partial_as_failed(status, ok):
+    """#20183: ``duplicate`` is in the KB already; ``partial`` is an incomplete ingest."""
+    kb = AsyncMock()
+    kb.add_document = AsyncMock(return_value={"status": status, "fact_id": "f1", "message": "m"})
+    user = {"user_id": "user-1", "org_id": "org-1", "role": "user"}
+    added = await _embedded_module().EmbeddedKnowledgeClient(knowledge_base=kb, user=user).add("text")
+    assert added.success is ok

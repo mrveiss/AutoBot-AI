@@ -69,7 +69,7 @@ export const handlers = [
   }),
 
   // Workflow API endpoints
-  http.get(`${API_BASE}/api/workflow/workflows`, () => {
+  http.get(`${API_BASE}/api/workflow-automation/active_workflows`, () => {
     const mockWorkflows = [
       createMockWorkflow({ name: 'Test Workflow 1', status: 'running' }),
       createMockWorkflow({ name: 'Test Workflow 2', status: 'completed' }),
@@ -80,7 +80,7 @@ export const handlers = [
     )
   }),
 
-  http.get(`${API_BASE}/api/workflow/workflow/:id`, ({ params }) => {
+  http.get(`${API_BASE}/api/workflow-automation/workflow_status/:id`, ({ params }) => {
     const mockWorkflow = createMockWorkflow({
       id: params.id,
       steps: [
@@ -94,7 +94,7 @@ export const handlers = [
     )
   }),
 
-  http.get(`${API_BASE}/api/workflow/workflow/:id/status`, ({ params }) => {
+  http.get(`${API_BASE}/api/workflow-automation/workflow_progress/:id`, ({ params }) => {
     return HttpResponse.json(
       createMockApiResponse({
         workflowId: params.id,
@@ -105,20 +105,12 @@ export const handlers = [
     )
   }),
 
-  http.post(`${API_BASE}/api/workflow/workflow/:id/approve`, ({ params }) => {
+  http.post(`${API_BASE}/api/workflow-automation/control_workflow`, async ({ request }) => {
+    const body = (await request.json()) as { workflow_id?: string }
     return HttpResponse.json(
       createMockApiResponse({
-        workflowId: params.id,
+        workflowId: body.workflow_id,
         approved: true,
-      })
-    )
-  }),
-
-  http.delete(`${API_BASE}/api/workflow/workflow/:id`, ({ params }) => {
-    return HttpResponse.json(
-      createMockApiResponse({
-        workflowId: params.id,
-        cancelled: true,
       })
     )
   }),

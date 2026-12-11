@@ -138,6 +138,9 @@ jobs:
     # Held (dependabot / release promotion), draft and un-admitted pull requests never reach this job: ci.yml's `fan-out` dispatches only what its `changes` job marked ready (#20825).
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      # #23036: no host ports; the probes below run inside the frontend container.
+      COMPOSE_FILE: docker-compose.yml:.github/smoke/compose.smoke.yml
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -201,11 +204,12 @@ jobs:
       - name: Wait for services to be healthy
         run: |
           echo "Waiting for frontend, backend, and SLM..."
+          . .github/smoke/lib.sh  # #23036
           for attempt in $(seq 1 90); do
             frontend_ok=false; backend_ok=false; slm_ok=false
-            curl -s -f http://localhost > /dev/null 2>&1 && frontend_ok=true
-            curl -s -f http://localhost/api/system/health > /dev/null 2>&1 && backend_ok=true
-            curl -s -f http://localhost/slm/api/health > /dev/null 2>&1 && slm_ok=true
+            fe_ok http://localhost && frontend_ok=true
+            fe_ok http://localhost/api/system/health && backend_ok=true
+            fe_ok http://localhost/slm/api/health && slm_ok=true
             if $frontend_ok && $backend_ok && $slm_ok; then
               echo "All services healthy after ${attempt} attempt(s)"
               exit 0
@@ -223,8 +227,9 @@ jobs:
           # Must be JSON from the SLM backend. If the /slm/api/ location is
           # lost, the /slm/ SPA catch-all answers 200 text/html instead —
           # so a bare 200 check would false-green; assert content-type too.
-          ctype=$(curl -fsS -o /tmp/slm-health.json -w '%{content_type}' http://localhost/slm/api/health)
-          echo "GET /slm/api/health -> ${ctype}: $(cat /tmp/slm-health.json)"
+          . .github/smoke/lib.sh  # #23036: probes run inside the frontend container
+          ctype=$(fe_ctype http://localhost/slm/api/health)
+          echo "GET /slm/api/health -> ${ctype}: $(fe wget -q -O - http://localhost/slm/api/health)"
           case "$ctype" in
             application/json*) echo "OK: SLM API reachable under /slm" ;;
             *) echo "FAIL: /slm/api/health did not reach the SLM (got ${ctype})"; exit 1 ;;
@@ -238,11 +243,13 @@ jobs:
           # auth-closing (4001), so a correctly routed handshake returns 101.
           # A missing /slm/api/ws/ location falls through to the plain /slm/api/
           # proxy (no Upgrade headers -> 404) or the SPA catch-all (200).
-          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 \
-            -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
-            -H 'Sec-WebSocket-Version: 13' \
-            -H "Sec-WebSocket-Key: $(openssl rand -base64 16)" \
-            http://localhost/slm/api/ws/events || true)
+          . .github/smoke/lib.sh  # #23036: probes run inside the frontend container
+          # wget cannot finish an upgraded connection: its read timeout ends the call, the status line is kept.
+          code=$(fe_http --tries=1 --timeout=20 \
+            --header 'Connection: Upgrade' --header 'Upgrade: websocket' \
+            --header 'Sec-WebSocket-Version: 13' \
+            --header "Sec-WebSocket-Key: $(openssl rand -base64 16)" \
+            http://localhost/slm/api/ws/events < /dev/null | head -n 1)
           echo "WS handshake /slm/api/ws/events -> HTTP ${code}"
           if [ "$code" != "101" ]; then
             echo "FAIL: SLM WebSocket not reachable under /slm (#9967 regression class)"
