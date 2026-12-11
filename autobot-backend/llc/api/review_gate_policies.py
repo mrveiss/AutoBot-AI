@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.user_management.dependencies import get_current_user, require_org_context
 from autobot_shared.http_refusal import fixed_refusal
+from llc.api._common import acting_user_id
 from llc.deps import SESSION_DEP, assert_company_access, service_dep
 from user_management.services import TenantContext
 
@@ -143,6 +144,7 @@ async def create_review_gate_policy(
             requires_human_review=body.requires_human_review,
             reviewer_role=body.reviewer_role.value if body.reviewer_role else None,
             requires_cross_vendor_review=body.requires_cross_vendor_review,
+            actor_user_id=acting_user_id(_current_user),
         )
         await session.commit()
     except ReviewGatePolicyConflictError:
@@ -171,6 +173,7 @@ async def update_review_gate_policy(
             requires_human_review=body.requires_human_review,
             reviewer_role=body.reviewer_role.value if body.reviewer_role else None,
             requires_cross_vendor_review=body.requires_cross_vendor_review,
+            actor_user_id=acting_user_id(_current_user),
         )
         await session.commit()
     except ReviewGatePolicyNotFoundError:
@@ -191,7 +194,7 @@ async def delete_review_gate_policy(
     ctx: TenantContext = Depends(require_org_context),
 ) -> None:
     await _get_authorized_policy(session, svc, company_id, policy_id, ctx)
-    deleted = await svc.delete_policy(session, str(policy_id))
+    deleted = await svc.delete_policy(session, str(policy_id), actor_user_id=acting_user_id(_current_user))
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Policy {policy_id} not found")
     await session.commit()
