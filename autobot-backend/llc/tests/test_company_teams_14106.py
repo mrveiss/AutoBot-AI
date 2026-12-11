@@ -18,8 +18,14 @@ import pytest
 from fastapi import HTTPException
 
 from api.schemas_agent import TeamCreate
+from autobot_shared import membership_epoch
+from autobot_shared.db_session import POST_COMMIT_CALLBACKS
 from autobot_shared.user_management.models.audit import AuditLog
 from autobot_shared.user_management.models.team import Team
+from autobot_shared.user_management.revocation_outcome import (
+    MEMBERSHIP_NOT_REPEATABLE_MESSAGE,
+    MEMBERSHIP_REMOVAL_INCOMPLETE_MESSAGE,
+)
 from llc.api import company_teams as routes
 from user_management.services import TeamService
 
@@ -39,6 +45,7 @@ def _session(company_user: bool = True) -> AsyncMock:
     """A session whose only direct query is 'is this user in the company'."""
     session = AsyncMock()
     session.add = MagicMock()
+    session.info = {POST_COMMIT_CALLBACKS: []}  # what async_session_scope seeds; the route commits through it
     session.execute.return_value = MagicMock(first=MagicMock(return_value=(1,) if company_user else None))
     return session
 
@@ -185,3 +192,52 @@ def test_the_routes_exist_and_the_router_is_mounted():
     assert ("DELETE", "/companies/{company_id}/teams/{team_id}/members/{user_id}") in paths
     mount = Path(routes.__file__).with_name("__init__.py").read_text(encoding="utf-8")
     assert "router.include_router(company_teams_router)" in mount
+
+
+def _bump_down(monkeypatch) -> None:
+    """The membership-epoch store is unreachable: every bump fails."""
+
+    async def bump_once(org_id):
+        raise membership_epoch.MembershipEpochBumpError("no Redis client")
+
+    monkeypatch.setattr(membership_epoch, "MEMBERSHIP_EPOCH_BUMP_BACKOFF_SECONDS", 0.0)
+    monkeypatch.setattr(membership_epoch, "_bump_once", bump_once)
+
+
+@pytest.mark.asyncio
+async def test_team_delete_answers_503_when_the_bump_fails_and_the_change_stands(monkeypatch):
+    """The soft-deleted team is no longer found, so the answer says not to repeat (#20443)."""
+    _bump_down(monkeypatch)
+    session = _session()
+    team = _team()
+    with (
+        _as("admin"),
+        patch.object(TeamService, "get_team", AsyncMock(return_value=team)),
+        pytest.raises(HTTPException) as raised,
+    ):
+        await _call("delete", session, _ctx())
+    assert raised.value.status_code == 503
+    assert raised.value.detail == MEMBERSHIP_NOT_REPEATABLE_MESSAGE
+    assert team.deleted_at is not None, "the soft delete stands"
+    session.commit.assert_awaited_once()
+    session.rollback.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_member_removal_answers_503_when_the_bump_fails_and_the_change_stands(monkeypatch):
+    """The membership row is gone, so the answer says not to repeat (#20443)."""
+    _bump_down(monkeypatch)
+    session = _session()
+    membership = MagicMock(role="member")
+    with (
+        _as("admin"),
+        patch.object(TeamService, "get_team", AsyncMock(return_value=_team())),
+        patch.object(TeamService, "_get_membership", AsyncMock(return_value=membership)),
+        pytest.raises(HTTPException) as raised,
+    ):
+        await _call("remove", session, _ctx())
+    assert raised.value.status_code == 503
+    assert raised.value.detail == MEMBERSHIP_REMOVAL_INCOMPLETE_MESSAGE
+    session.delete.assert_awaited_once_with(membership)
+    session.commit.assert_awaited_once()
+    session.rollback.assert_not_awaited()
