@@ -41,12 +41,16 @@ _BASELINE_NAME = "background_task_leak_baseline.txt"
 _SECTION_TITLE = "background-task leakers (#23031)"
 _OUTPUT_LEAKS = "bgtask_leaks"
 _OUTPUT_RAN = "bgtask_ran_baselined"
+_OUTPUT_MASKED = "bgtask_masked"
 
 _BASELINE: frozenset[str] = frozenset()
 #: nodeid -> sorted task names, for tests that ran in THIS process (workers merge in on the controller).
 _LEAKS: dict[str, list[str]] = {}
 #: nodeids of baselined tests whose body returned normally in this process.
 _RAN_BASELINED: set[str] = set()
+#: xfail-marked, unbaselined tests whose body returned normally AND leaked: the guard's own pytest.fail
+#: becomes XFAIL, so these alone decide the verdict (a raising body is excluded: it did fail).
+_MASKED: set[str] = set()
 
 
 def _baseline_path() -> Path:
@@ -80,6 +84,7 @@ def pytest_configure(config: pytest.Config) -> None:
     _BASELINE = _load_baseline(_baseline_path())
     _LEAKS.clear()
     _RAN_BASELINED.clear()
+    _MASKED.clear()
 
 
 def _leaked_names(before: frozenset) -> list[str]:
@@ -99,6 +104,8 @@ def pytest_runtest_call(item: pytest.Item):
         raise  # the test already failed; do not mask its own error with ours
     names = _leaked_names(before)
     _record(item.nodeid, names)
+    if names and item.get_closest_marker("xfail") is not None and item.nodeid not in _BASELINE:
+        _MASKED.add(item.nodeid)
     if names and item.nodeid not in _BASELINE:
         pytest.fail(
             f"test left background task(s) pending: {', '.join(names)}. Await or cancel what the test "
@@ -126,8 +133,9 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     if workeroutput is not None:
         workeroutput[_OUTPUT_LEAKS] = dict(_LEAKS)
         workeroutput[_OUTPUT_RAN] = sorted(_RAN_BASELINED)
+        workeroutput[_OUTPUT_MASKED] = sorted(_MASKED)
         return
-    if _stale() and session.exitstatus == pytest.ExitCode.OK:
+    if (_stale() or _MASKED) and session.exitstatus == pytest.ExitCode.OK:
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
@@ -137,6 +145,7 @@ def pytest_testnodedown(node: object, error: object) -> None:
     output = getattr(node, "workeroutput", None) or {}
     _LEAKS.update({nodeid: list(names) for nodeid, names in output.get(_OUTPUT_LEAKS, {}).items()})
     _RAN_BASELINED.update(output.get(_OUTPUT_RAN, []))
+    _MASKED.update(output.get(_OUTPUT_MASKED, []))
 
 
 def pytest_terminal_summary(terminalreporter: object, exitstatus: int) -> None:
@@ -144,10 +153,12 @@ def pytest_terminal_summary(terminalreporter: object, exitstatus: int) -> None:
     stale = _stale()
     if not _LEAKS and not stale:
         return
-    terminalreporter.section(_SECTION_TITLE, sep="=", red=bool(stale), bold=True)
+    terminalreporter.section(_SECTION_TITLE, sep="=", red=bool(stale or _MASKED), bold=True)
     for nodeid in sorted(_LEAKS):
         terminalreporter.write_line(f"{nodeid}\t{', '.join(_LEAKS[nodeid])}")
     for nodeid in stale:
         terminalreporter.write_line(
             f"STALE: {nodeid} ran and no longer leaks; remove it from {_BASELINE_NAME}", red=True
         )
+    for nodeid in sorted(_MASKED):
+        terminalreporter.write_line(f"LEAK (masked by xfail): {nodeid}", red=True)
