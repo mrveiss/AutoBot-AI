@@ -263,6 +263,7 @@ async def promote(proposal: LLCFindingProposal, session: AsyncSession, actor_use
         priority=_priority(proposal.severity),
         project_id=str(proposal.project_id),
         labels=["analytics-finding", f"severity:{proposal.severity}"],
+        actor_user_id=str(actor_user_id),
     )
     proposal.status = FindingProposalStatus.PROMOTED
     proposal.work_item_id = item.id

@@ -61,6 +61,7 @@ from .work_item_actor_role import (  # noqa: F401 -- resolve_actor_role is re-ex
 )
 from .work_item_approval_categories import validated_approval_categories as _validated_approval_categories
 from .work_item_completion_effects import index_artifacts_after_commit, release_workspace_for_task
+from .work_item_create import audit_created, resolve_goal_id
 from .work_item_gated_done import DoneGate, default_gate, review_outcome
 from .work_item_hierarchy import reparent, validate_create
 from .work_item_own_task import (
@@ -224,13 +225,10 @@ class WorkItemService(LLCServiceBase):
         wake_agents: bool = True,
         status: Optional[WorkItemStatus] = None,
         status_times: Optional[Dict[str, datetime]] = None,
+        actor_user_id: Optional[str] = None,
     ) -> LLCWorkItem:
         project_id, parent = await validate_create(session, self.get, company_id, type, parent_id, project_id)
-        # GH#6469: inherit goal_id from parent when not explicitly provided
-        resolved_goal_id: Optional[uuid.UUID] = uuid.UUID(goal_id) if goal_id else None
-        if resolved_goal_id is None and parent is not None and parent.goal_id is not None:
-            resolved_goal_id = parent.goal_id
-
+        resolved_goal_id = resolve_goal_id(goal_id, parent)
         identifier = await self._next_identifier(session, company_id)
         resolved_assignee_type = create_assignee_type(assignee_user_id, assignee_agent_id)
         item = LLCWorkItem(
@@ -261,6 +259,7 @@ class WorkItemService(LLCServiceBase):
         if wake_agents:  # an import passes False (#20472): it records work, it assigns none
             await wake_for_item_changes(session, item)  # #19582: before the flush clears the history
         await session.flush()
+        await audit_created(self.activity_log, session, item, actor_user_id)
         return item
 
     async def get(

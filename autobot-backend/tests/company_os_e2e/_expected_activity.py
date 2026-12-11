@@ -43,8 +43,8 @@ EXPECTED: tuple[Expected, ...] = (
     # "goal.created" is a bare string in GoalService.create (ActivityEventType has no goal member), hence action None.
     Expected("3", None, "user", "goal", None, "goal_service.create (goal.created)"),
     Expected("3", None, "user", "project", AUDIT, "no project event type exists"),
-    Expected("3", "work_item.created", "user", "epic", AUDIT, "none"),
-    Expected("3", "work_item.created", "user", "task", AUDIT, "none"),
+    Expected("3", "work_item.created", "user", "epic", None, "work_item_service.create"),
+    Expected("3", "work_item.created", "user", "task", None, "work_item_service.create"),
     Expected(
         "4",
         "work_item.assigned",

@@ -9,7 +9,7 @@ Depends on GH#8245 (export) for the shared template schema version "1.0".
 
 import json
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, NoReturn, Optional
 
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -236,7 +236,7 @@ class PortabilityService(PortabilityExportMixin, PortabilityImportMixin, LLCServ
             await self._fail_import(sp, exc)
         return run.result(company_id, skipped_items)
 
-    async def _fail_import(self, savepoint: Any, exc: Exception) -> None:
+    async def _fail_import(self, savepoint: Any, exc: Exception) -> NoReturn:
         """Roll the import's savepoint back and refuse with the public reason."""
         await savepoint.rollback()
         logger.warning("Template import rolled back: %s: %s", type(exc).__name__, safe_log_text(exc))

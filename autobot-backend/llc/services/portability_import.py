@@ -12,7 +12,7 @@ project and work-item inserts. ``_import_agent`` stays on the service.
 import re
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -65,6 +65,17 @@ class PortabilityImportMixin:
     """Reporting lines, secrets and entity inserts; mixed into ``PortabilityService``."""
 
     session: AsyncSession
+
+    if TYPE_CHECKING:  # declared by ``PortabilityService``; named here so the mixin type-checks alone
+
+        async def _import_agent(
+            self,
+            agent: Dict[str, Any],
+            company_id: uuid.UUID,
+            secret_mapping: Dict[str, str],
+            warnings: List[str],
+            agent_id_map: Optional[Dict[str, str]] = None,
+        ) -> Optional[str]: ...
 
     async def _import_agents(
         self,
