@@ -359,3 +359,26 @@ async def test_a_non_admin_cannot_record_usage_against_another_user(redis, monke
 async def test_an_admin_may_record_usage_against_another_user(redis, monkeypatch):
     result = await _post_usage(redis, monkeypatch, {**CALLER, "role": "admin"}, user_id="bob")
     assert float(await redis.get(bp_mod.hourly_spend_key(gate.USER_SPEND_NS, "bob"))) == result["cost_usd"]
+
+
+@pytest.mark.asyncio
+async def test_the_usage_route_bills_the_principal_id_the_budget_gate_reads(redis, monkeypatch):
+    """A caller whose username is not their principal id: the gate keys a user's budget by the id."""
+    caller = {"user_id": "uuid-A", "username": "alice", "org_id": ORG, "role": "user"}
+    await create_policy(
+        BudgetPolicy(scope=SCOPE_USER, scope_id="uuid-A", period=PERIOD_HOUR, threshold_usd=1.0, action=ACTION_PAUSE)
+    )
+    with llm_principal_scope("uuid-A", ORG):
+        await gate.enforce_chat_budget()  # nothing spent yet
+    result = await _post_usage(redis, monkeypatch, caller)
+    assert await redis.get(bp_mod.hourly_spend_key(gate.USER_SPEND_NS, "alice")) is None
+    assert await guard.cached_spend(gate.USER_SPEND_NS, "uuid-A", PERIOD_HOUR) == result["cost_usd"]
+    with llm_principal_scope("uuid-A", ORG), pytest.raises(gate.ChatBudgetExceeded):
+        await gate.enforce_chat_budget()
+
+
+@pytest.mark.asyncio
+async def test_the_caller_may_name_their_own_username_or_principal_id(redis, monkeypatch):
+    caller = {"user_id": "uuid-A", "username": "alice", "org_id": ORG, "role": "user"}
+    for named in ("alice", "uuid-A"):
+        await _post_usage(redis, monkeypatch, caller, user_id=named)  # neither is another user: no 403

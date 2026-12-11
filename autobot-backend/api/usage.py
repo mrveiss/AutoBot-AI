@@ -34,6 +34,7 @@ from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.principal import resolve_principal_id
 from autobot_shared.time_utils import now_utc, utc_timestamp
 from llm_shared.run_credentials import llm_principal_scope_for
 from services.chat_budget_gate import record_tenant_spend
@@ -159,7 +160,7 @@ async def get_my_usage(
     Issue #1807: Personal usage dashboard data.
     """
     tracker = get_cost_tracker()
-    user_id: str = current_user.get("username", "")
+    user_id: str = _caller_id(current_user)  # the key chat spend and /record keep a caller's usage under
     if not user_id:
         return {"found": False, "message": "User identity not available"}
 
@@ -180,12 +181,21 @@ async def get_my_usage(
 # ============================================================================
 
 
+def _caller_id(current_user: dict) -> str:
+    """The id the caller's spend is kept under: the canonical principal id the chat gate reads, else the username."""
+    return resolve_principal_id(current_user) or current_user.get("username", "")
+
+
 def _event_user(body: UsageRecordEndpointRequest, current_user: dict) -> str:
-    """The user the event is billed to: the caller, or whoever an admin names (403 for anyone else)."""
-    own = current_user.get("username", "")
-    if body.user_id and body.user_id != own and not is_admin_role(current_user.get("role")):
+    """The user the event is billed to: the caller, or whoever an admin names (403 for anyone else).
+
+    The caller is their principal id (what chat spend and the budget gate use) and, as records written before
+    that existed are keyed by it, their username.
+    """
+    own = {_caller_id(current_user), current_user.get("username", "")} - {""}
+    if body.user_id and body.user_id not in own and not is_admin_role(current_user.get("role")):
         raise HTTPException(status_code=403, detail="Only an admin may record usage for another user")
-    return body.user_id or own
+    return body.user_id or _caller_id(current_user)
 
 
 @router.post("/record", response_model=UsageRecordResponse)

@@ -47,15 +47,16 @@ _outage_log = {"last": float("-inf"), "suppressed": 0}
 async def cached_spend(namespace: str, subject_id: str, period: str) -> float:
     """``get_namespace_period_spend`` reused for :data:`SPEND_CACHE_TTL_SECONDS`, never across a period boundary.
 
-    The key carries the period's calendar bucket, so a read of an exhausted hour is not served in the next one.
+    One entry per subject and period, holding the calendar bucket it measured: a read of an exhausted hour is a
+    miss in the next one and is overwritten, so the cache does not grow by an entry per hour.
     """
-    key, now = (namespace, subject_id, period, period_bucket(period)), time.monotonic()
+    key, now, bucket = (namespace, subject_id, period), time.monotonic(), period_bucket(period)
     hit = _spend_cache.get(key)
-    if hit is not None and hit[0] > now:
+    if hit is not None and hit[0] > now and hit[2] == bucket:
         return hit[1]
     spend = await get_namespace_period_spend(namespace, subject_id, period)
     if SPEND_CACHE_TTL_SECONDS > 0:
-        _spend_cache[key] = (now + SPEND_CACHE_TTL_SECONDS, spend)
+        _spend_cache[key] = (now + SPEND_CACHE_TTL_SECONDS, spend, bucket)
     return spend
 
 

@@ -110,6 +110,7 @@ class TestStoreBounds:
         clock["now"] = datetime(2026, 12, 11, 11, 0, 1, tzinfo=timezone.utc)
         assert await guard.cached_spend(gate.USER_SPEND_NS, USER, PERIOD_HOUR) == 0.0
         assert reads.await_count == 2
+        assert len(guard._spend_cache) == 1  # overwritten, not added to, across the hour change
 
     @pytest.mark.asyncio
     async def test_a_hung_store_times_out_and_lets_the_request_through(self, redis, monkeypatch, caplog):
