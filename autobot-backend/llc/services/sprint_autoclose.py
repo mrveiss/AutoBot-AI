@@ -22,10 +22,11 @@ from datetime import date, datetime, timedelta, timezone
 from enum import Enum
 from typing import List, Optional
 
+from redis.exceptions import RedisError
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from autobot_shared.coordination.work_claims import ClaimConflict, release_scope, try_acquire
+from autobot_shared.coordination.work_claims import ClaimConflict, ClaimUnavailable, release_scope, try_acquire
 from autobot_shared.env_utils import env_int_clamped
 
 from ..kb.sprint_summarizer import SprintKbSummarizer
@@ -55,6 +56,9 @@ _INCOMPLETE_STATUSES = frozenset(
 SUMMARY_CLAIM_TTL_SECONDS = env_int_clamped("AUTOBOT_LLC_SPRINT_SUMMARY_CLAIM_TTL_SECONDS", 1800, min_v=60, max_v=86400)
 _SUMMARY_CLAIM_SCOPE = "kb:llc-sprint-summary/{sprint_id}"
 _SUMMARY_CLAIM_AGENT = "llc-sprint-summary"
+_SUMMARY_CLAIM_INTENT = "summarize closed sprint KB"
+# Backend outage only: ScopeError/HolderError are programming errors and must propagate.
+_CLAIM_BACKEND_ERRORS = (ClaimUnavailable, RedisError, OSError)
 
 
 class SummaryOutcome(str, Enum):
@@ -311,7 +315,9 @@ class SprintAutoCloseService(LLCServiceBase):
         The close is the authority; the KB is derived from it. A failure here is logged and leaves the sprint
         closed with its KB collection intact (#20209), so ``rerun_unsummarized_closed_sprints`` picks it up,
         rather than undoing a decision that is already committed. Only one run per sprint holds the claim at a
-        time; a run that cannot claim returns ``SKIPPED``. Redis being down runs the summary unclaimed.
+        time; a run that cannot claim returns ``SKIPPED``.
+        With the claim backend unavailable the summary runs unclaimed;
+        a malformed scope or holder is a programming error and raises.
         """
         scope = _SUMMARY_CLAIM_SCOPE.format(sprint_id=sprint_id)
         task_id = f"summary-{uuid.uuid4()}"
@@ -337,10 +343,10 @@ class SprintAutoCloseService(LLCServiceBase):
                 scope,
                 agent_id=_SUMMARY_CLAIM_AGENT,
                 task_id=task_id,
-                intent="summarize closed sprint KB",
+                intent=_SUMMARY_CLAIM_INTENT,
                 ttl_s=SUMMARY_CLAIM_TTL_SECONDS,
             )
-        except Exception:
+        except _CLAIM_BACKEND_ERRORS:
             logger.warning("Sprint %s summary claim failed; running without a claim", sprint_id, exc_info=True)
             return True, False
         held = not isinstance(outcome, ClaimConflict)
@@ -351,7 +357,7 @@ class SprintAutoCloseService(LLCServiceBase):
         """Release the claim; an error is swallowed (it expires by TTL) so it never replaces the summary result."""
         try:
             await release_scope(scope, agent_id=_SUMMARY_CLAIM_AGENT, task_id=task_id)
-        except Exception:
+        except _CLAIM_BACKEND_ERRORS:
             logger.warning("Sprint %s summary claim release failed; it expires by TTL", sprint_id, exc_info=True)
 
     async def _summarize_in_own_transaction(self, sprint_id: uuid.UUID) -> bool:
