@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING
 from autobot_shared.logging_manager import get_logger
 from services.approval_execution import register_post_approval_action, verified_decider
 from services.kb_cleanup_proposals import record_cleanup_outcome, require_context
-from services.provider_key_vault import VAULT_RESOLVED_CREDENTIAL_NAMES, capture_provider_key, find_system_secret_id
+from services.provider_key_vault import VAULT_RESOLVED_CREDENTIAL_NAMES, _find_system_secret_id, capture_provider_key
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -50,7 +50,7 @@ def env_key_names() -> list[str]:
 
 async def migratable_names(session: "AsyncSession") -> list[str]:
     """The env-held names the vault does not already hold: what a migration would move."""
-    return [name for name in env_key_names() if await find_system_secret_id(session, name) is None]
+    return [name for name in env_key_names() if await _find_system_secret_id(session, name) is None]
 
 
 async def _migrate_one(session: "AsyncSession", name: str, actor: uuid.UUID) -> str:
@@ -59,7 +59,7 @@ async def _migrate_one(session: "AsyncSession", name: str, actor: uuid.UUID) -> 
     if not value or name not in VAULT_RESOLVED_CREDENTIAL_NAMES:
         return "skipped"
     try:
-        if await find_system_secret_id(session, name) is not None:
+        if await _find_system_secret_id(session, name) is not None:
             return "skipped"  # the vault wins: never overwrite what it holds
         await capture_provider_key(session, name=name, plaintext=value, created_by=actor)
         await session.commit()

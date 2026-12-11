@@ -317,7 +317,7 @@ async def test_the_provider_key_lookup_never_returns_a_deactivated_row(monkeypat
 
     row = Secret(id=_A, is_active=active)
     monkeypatch.setattr(EnvelopeSecretsService, "find_by_name", staticmethod(AsyncMock(return_value=row)))
-    assert await provider_key_vault.find_system_secret_id(MagicMock(), _NAME) == expected
+    assert await provider_key_vault._find_system_secret_id(MagicMock(), _NAME) == expected
 
 
 @pytest.mark.asyncio
@@ -329,7 +329,7 @@ async def test_the_provider_key_lookup_judges_ambiguity_before_activity():
     scalars = MagicMock(__iter__=lambda self: iter(rows))
     session = MagicMock(execute=AsyncMock(return_value=MagicMock(scalars=lambda: scalars)))
     with pytest.raises(AmbiguousSecretError):
-        await provider_key_vault.find_system_secret_id(session, _NAME)
+        await provider_key_vault._find_system_secret_id(session, _NAME)
 
 
 def _two_groups(monkeypatch, standing):

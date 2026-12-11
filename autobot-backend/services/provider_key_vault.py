@@ -343,7 +343,7 @@ def plugin_credential_resolvers() -> dict[str, Callable[[str], str]]:
     }
 
 
-async def find_system_secret_id(session: AsyncSession, name: str) -> uuid.UUID | None:
+async def _find_system_secret_id(session: AsyncSession, name: str) -> uuid.UUID | None:
     """Return the id of the ACTIVE System-vault secret named *name*, if any (a deactivated key is never used).
 
     Ambiguity is judged over ALL rows first: same-name duplicates (active or not) raise ``AmbiguousSecretError`` --
@@ -375,7 +375,7 @@ async def capture_provider_key(
     from services.envelope_secrets_service import EnvelopeSecretsService
 
     service = EnvelopeSecretsService(root_key=root_key)
-    existing_id = await find_system_secret_id(session, name)
+    existing_id = await _find_system_secret_id(session, name)
     if existing_id is not None:
         await service.rotate_value(
             session,
@@ -552,7 +552,7 @@ async def _hydrate_all(session: AsyncSession, root_key: bytes | None) -> list[st
     any_dependency_registered = False
     for name in VAULT_RESOLVED_CREDENTIAL_NAMES:
         try:
-            secret_id = await _staged(_STAGE_LIST, find_system_secret_id(session, name))
+            secret_id = await _staged(_STAGE_LIST, _find_system_secret_id(session, name))
         except AmbiguousSecretError:
             unreadable.add(name)  # several copies, none chosen by order (#17850): refuse this key only
             continue

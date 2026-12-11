@@ -30,7 +30,7 @@ def _hydrate_with(monkeypatch, during_read) -> None:
         during_read()
         return value
 
-    monkeypatch.setattr(vault, "find_system_secret_id", _found)
+    monkeypatch.setattr(vault, "_find_system_secret_id", _found)
     monkeypatch.setattr(vault, "_register_credential_dependency", _registered)
     monkeypatch.setattr(vault, "_read_one_key", _read)
     monkeypatch.setattr(vault, "_decrypting_service", lambda _root: None)

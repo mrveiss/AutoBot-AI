@@ -49,7 +49,7 @@ def run(monkeypatch):
     def _go(approval, held=()):
         monkeypatch.setattr(action, "capture_provider_key", _capture)
         monkeypatch.setattr(action, "record_cleanup_outcome", _record)
-        monkeypatch.setattr(action, "find_system_secret_id", AsyncMock(side_effect=lambda s, n: n in held or None))
+        monkeypatch.setattr(action, "_find_system_secret_id", AsyncMock(side_effect=lambda s, n: n in held or None))
         session = FakeAsyncSession()
         return session
 

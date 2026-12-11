@@ -73,7 +73,7 @@ async def test_a_failure_inside_hydration_is_an_outage_too(monkeypatch) -> None:
     session = MagicMock(commit=AsyncMock())
     with (
         patch("services.envelope_secrets_service.EnvelopeSecretsService", autospec=True),
-        patch.object(pkv, "find_system_secret_id", AsyncMock(side_effect=OSError("query failed"))),
+        patch.object(pkv, "_find_system_secret_id", AsyncMock(side_effect=OSError("query failed"))),
     ):
         assert await pkv.hydrate_at_startup(_factory_with(session)) == []
     with pytest.raises(pkv.VaultKeyUnavailableError):
@@ -92,7 +92,7 @@ async def test_root_key_unset_refuses_the_names_the_vault_holds_and_only_those(m
     """Contrast: before, an unset root key meant "no vault" and every key came from env."""
     monkeypatch.delenv(ROOT_KEY_ENV, raising=False)
     with (
-        patch.object(pkv, "find_system_secret_id", side_effect=_rows_for(_NAME)),
+        patch.object(pkv, "_find_system_secret_id", side_effect=_rows_for(_NAME)),
         patch.object(pkv, "_register_credential_dependency", AsyncMock()),
         caplog.at_level(logging.WARNING),
     ):
@@ -110,7 +110,7 @@ async def test_a_deleted_vault_row_leaves_no_stale_cached_value(monkeypatch) -> 
     pkv._hydrated_keys[_NAME] = "stale-vault-value"  # pragma: allowlist secret
     with (
         patch("services.envelope_secrets_service.EnvelopeSecretsService", autospec=True),
-        patch.object(pkv, "find_system_secret_id", AsyncMock(return_value=None)),
+        patch.object(pkv, "_find_system_secret_id", AsyncMock(return_value=None)),
     ):
         await pkv.hydrate_at_startup(_factory_with(MagicMock(commit=AsyncMock())))
     assert _NAME not in pkv._hydrated_keys
@@ -132,7 +132,7 @@ async def test_hydration_swaps_the_cache_atomically(monkeypatch) -> None:
     service = MagicMock(read=AsyncMock(return_value=b"new-vault-value"))
     with (
         patch("services.envelope_secrets_service.EnvelopeSecretsService", return_value=service),
-        patch.object(pkv, "find_system_secret_id", side_effect=_find),
+        patch.object(pkv, "_find_system_secret_id", side_effect=_find),
         patch.object(pkv, "_register_credential_dependency", AsyncMock()),
     ):
         assert await pkv.hydrate_at_startup(_factory_with(MagicMock(commit=AsyncMock()))) == [_NAME]
@@ -145,7 +145,7 @@ async def test_a_reachable_vault_without_the_key_falls_back_to_env(monkeypatch, 
     session = MagicMock(commit=AsyncMock())
     with (
         patch("services.envelope_secrets_service.EnvelopeSecretsService", autospec=True),
-        patch.object(pkv, "find_system_secret_id", AsyncMock(return_value=None)),
+        patch.object(pkv, "_find_system_secret_id", AsyncMock(return_value=None)),
         caplog.at_level(logging.WARNING),
     ):
         assert await pkv.hydrate_at_startup(_factory_with(session)) == []
@@ -160,7 +160,7 @@ async def test_a_successful_hydration_after_an_outage_restores_resolution(monkey
     await pkv.hydrate_at_startup(_db_down)
     with (
         patch("services.envelope_secrets_service.EnvelopeSecretsService", autospec=True),
-        patch.object(pkv, "find_system_secret_id", AsyncMock(return_value=None)),
+        patch.object(pkv, "_find_system_secret_id", AsyncMock(return_value=None)),
     ):
         await pkv.hydrate_at_startup(_factory_with(MagicMock(commit=AsyncMock())))
     assert pkv.resolve_provider_key(_NAME, _ENV_VALUE) == _ENV_VALUE
@@ -203,7 +203,7 @@ def test_without_a_root_key_an_unhydrated_process_still_refuses_held_names(monke
         import asyncio
 
         with (
-            patch.object(pkv, "find_system_secret_id", side_effect=_rows_for(_NAME)),
+            patch.object(pkv, "_find_system_secret_id", side_effect=_rows_for(_NAME)),
             patch.object(pkv, "_register_credential_dependency", AsyncMock()),
         ):
             return asyncio.run(pkv.hydrate_at_startup(_factory_with(MagicMock(commit=AsyncMock()))))

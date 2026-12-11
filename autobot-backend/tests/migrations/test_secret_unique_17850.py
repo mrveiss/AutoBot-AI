@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from autobot_shared.secrets_vault import VaultKind, VaultRef
 from models.secret import Secret
 from services.envelope_secrets_service import AmbiguousSecretError, EnvelopeSecretsService, SecretConflictError
-from services.provider_key_vault import find_system_secret_id
+from services.provider_key_vault import _find_system_secret_id
 from tests.migrations.conftest import requires_postgres, run_alembic
 
 pytestmark = [pytest.mark.migration_gate, requires_postgres]
@@ -85,7 +85,7 @@ async def test_a_deactivated_secret_keeps_its_name_and_is_neither_reused_nor_fou
         with pytest.raises(SecretConflictError) as refused:
             await _create(s)
         assert refused.value.reason == "inactive"
-        assert await find_system_secret_id(s, "SOME_KEY") is None
+        assert await _find_system_secret_id(s, "SOME_KEY") is None
         assert await _count(s) == 1
 
 
