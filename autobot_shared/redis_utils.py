@@ -88,3 +88,21 @@ async def expire_if_value(redis: Any, key: str, expected: str, ttl_ms: int) -> b
     longer holds it (expired, force-closed or re-taken). Redis errors propagate.
     """
     return bool(await redis.eval(COMPARE_AND_PEXPIRE_LUA, 1, key, expected, int(ttl_ms)))
+
+
+#: The set twin of COMPARE_AND_DELETE_LUA: replace the value and TTL only while the key still holds the caller's
+#: token, so a holder whose key expired and was re-taken cannot overwrite the new holder's value.
+COMPARE_AND_SET_EX_LUA = """
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3]) and 1 or 0
+end
+return 0
+"""
+
+
+async def set_if_value(redis: Any, key: str, expected: str, value: str, ttl_seconds: int) -> bool:
+    """Set *key* to *value* with *ttl_seconds* only while it still holds *expected*; True when it was set.
+
+    Redis errors propagate: whether a failed set is fatal is the caller's call.
+    """
+    return bool(await redis.eval(COMPARE_AND_SET_EX_LUA, 1, key, expected, value, int(ttl_seconds)))
