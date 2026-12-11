@@ -32,7 +32,7 @@ _torch: Any = None
 _torch_error: Optional[Exception] = None
 _torch_lock = threading.Lock()
 
-#: Top-level packages whose import runs torch's own initialisation. When one of them fails, torch's
+#: Top-level packages whose import runs torch's own initialisation. When one of them fails INSIDE torch, torch's
 #: half-finished init is gone from sys.modules and the next ``import torch`` re-runs it (#22946).
 _TORCH_DEPENDENT = frozenset(
     {"torch", "torchvision", "torchaudio", "transformers", "sentence_transformers", "pyannote", "vllm", "open_clip"}
@@ -54,11 +54,27 @@ def recorded_failure(module: str) -> Optional[Exception]:
     return _FAILED.get("torch") if top in _TORCH_DEPENDENT else None
 
 
+def _failed_inside_torch(exc: BaseException) -> bool:
+    """True when *exc* was raised from a frame inside the ``torch`` package: torch's own init died partway."""
+    tb = exc.__traceback__
+    while tb is not None:
+        name = tb.tb_frame.f_globals.get("__name__", "")
+        if name == "torch" or name.startswith("torch."):
+            return True
+        tb = tb.tb_next
+    return False
+
+
 def record_failure(module: str, exc: Exception) -> None:
-    """Record *exc* as the one failure of *module*'s package, and of torch when the package runs torch's init."""
+    """Record *exc* as the one failure of *module*'s package.
+
+    It is copied to torch only when the traceback runs through torch's own frames: a plain
+    ``ModuleNotFoundError`` for an uninstalled optional package (pyannote, vllm) says nothing about torch,
+    and must not make ``lazy_torch()`` raise on a host where torch works.
+    """
     top = _top(module)
     _FAILED.setdefault(top, exc)
-    if top in _TORCH_DEPENDENT and "torch" not in sys.modules:
+    if top in _TORCH_DEPENDENT and _failed_inside_torch(exc):
         _FAILED.setdefault("torch", exc)
 
 

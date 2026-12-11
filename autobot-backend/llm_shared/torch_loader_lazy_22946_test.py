@@ -14,10 +14,10 @@ from pathlib import Path
 import pytest
 
 from llm_shared import torch_loader
-from llm_shared.torch_loader import LazyAttr, cuda_available, modules_available
+from llm_shared.torch_loader import LazyAttr, cuda_available, lazy_torch, modules_available
 
 BACKEND = Path(__file__).resolve().parents[1]
-ML_MODULES = {"torch", "transformers", "librosa", "pyannote", "vllm", "cv2", "faiss", "chromadb"}
+ML_MODULES = {"torch", "transformers", "librosa", "pyannote", "vllm", "cv2", "faiss", "chromadb", "diskann"}
 TORCH_FAMILY = {"torch", "transformers", "librosa", "pyannote", "vllm"}
 # `training` imports torch at its top by design, so a module-level import of it is as eager as `import torch`:
 # it counts as an ML module for every file OUTSIDE training/ (the package's own files are the only exemption).
@@ -187,16 +187,26 @@ def test_cuda_available_is_false_for_a_broken_torch_install(monkeypatch):
     assert cuda_available() is False
 
 
-def test_a_failed_import_is_recorded_once_across_proxies_and_torch_dependents(monkeypatch):
+def _raised_inside_torch():
+    """An AssertionError whose traceback runs through a frame of a module named ``torch._inductor``."""
+    scope = {"__name__": "torch._inductor.fake"}
+    exec("def boom():\n    raise AssertionError('Artifact of type=precompile already registered')", scope)
+    try:
+        scope["boom"]()
+    except AssertionError as exc:
+        return exc
+
+
+def test_a_failure_inside_torch_is_recorded_once_for_every_torch_dependent(monkeypatch):
     monkeypatch.setattr(torch_loader, "_FAILED", {})
     seen = []
+    boom = _raised_inside_torch()
 
     def fake_import(name):
         seen.append(name)
-        raise AssertionError("Artifact of type=precompile already registered")
+        raise boom
 
     monkeypatch.setattr(torch_loader.importlib, "import_module", fake_import)
-    monkeypatch.delitem(sys.modules, "torch", raising=False)
     with pytest.raises(ImportError):
         LazyAttr("transformers", "CLIPModel").anything
     for second in (
@@ -206,4 +216,26 @@ def test_a_failed_import_is_recorded_once_across_proxies_and_torch_dependents(mo
     ):
         with pytest.raises(ImportError):
             second.anything
-    assert seen == ["transformers"], "a torch-dependent package that failed must not be imported again by anyone"
+    assert seen == ["transformers"], "torch's failed init must never be re-run by another importer"
+    monkeypatch.setattr(torch_loader, "_torch", None)
+    monkeypatch.setattr(torch_loader, "_torch_error", None)
+    assert lazy_torch(required=False) is None
+
+
+def test_a_missing_optional_package_does_not_poison_torch(monkeypatch):
+    monkeypatch.setattr(torch_loader, "_FAILED", {})
+
+    def fake_import(name):
+        raise ModuleNotFoundError("No module named 'pyannote'", name="pyannote")
+
+    monkeypatch.setattr(torch_loader.importlib, "import_module", fake_import)
+    with pytest.raises(ImportError):
+        LazyAttr("pyannote.audio", "Pipeline").anything
+    assert torch_loader.recorded_failure("torch") is None
+    assert torch_loader.recorded_failure("transformers") is None
+    assert torch_loader.recorded_failure("pyannote.audio") is not None
+    monkeypatch.setattr(torch_loader, "_torch", None)
+    monkeypatch.setattr(torch_loader, "_torch_error", None)
+    fake = types.ModuleType("torch")
+    monkeypatch.setitem(sys.modules, "torch", fake)
+    assert lazy_torch() is fake

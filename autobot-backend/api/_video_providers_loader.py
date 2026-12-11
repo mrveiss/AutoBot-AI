@@ -92,7 +92,7 @@ def load_video_providers() -> Optional[ModuleType]:
             return _cached
         except Exception as exc:  # pragma: no cover - import guard
             logger.warning("Failed loading video providers from %s: %s", path, exc)
-            sys.modules.pop(_MODULE_NAME, None)  # double-load: ok
+            sys.modules.pop(_MODULE_NAME, None)  # double-load: ok (drops the half-built module)
             continue
 
     logger.warning("Video providers module not found in any candidate path")

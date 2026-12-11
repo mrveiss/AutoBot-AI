@@ -18,7 +18,7 @@ from collections.abc import Sequence
 #: re-imports itself by design.
 HEAVY = (
     "torch", "torchvision", "torchaudio", "transformers", "sentence_transformers", "open_clip", "onnxruntime",
-    "librosa", "pyannote", "vllm", "faiss", "chromadb", "tensorflow",
+    "librosa", "pyannote", "vllm", "faiss", "chromadb", "tensorflow", "diskann",
 )  # fmt: skip
 
 _HOOK = """

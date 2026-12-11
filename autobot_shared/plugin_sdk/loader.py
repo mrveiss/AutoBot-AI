@@ -619,9 +619,9 @@ class PluginLoader:
                 return module
             except Exception as exc:
                 logger.warning("File-path fallback failed for %r at %s: %s", entry_point, path, exc)
-                sys.modules.pop(entry_point, None)  # double-load: ok
+                sys.modules.pop(entry_point, None)  # double-load: ok (drops a half-built plugin module)
                 for name in synthesised:
-                    sys.modules.pop(name, None)  # double-load: ok
+                    sys.modules.pop(name, None)  # double-load: ok (drops a half-built plugin module)
                 continue
 
         return None

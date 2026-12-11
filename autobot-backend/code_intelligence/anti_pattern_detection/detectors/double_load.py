@@ -17,11 +17,14 @@ importer re-runs the half-finished initialisation and dies somewhere else (torch
   second name),
 * ``eager_heavy_import`` -- a heavy library imported at module level when a lazy loader exists (lower severity).
 
-A deliberate site is marked ``# double-load: ok (<reason>)`` on the flagged line; the marker is the documented
-exception, not a baseline. The runtime half lives in ``repo_tests/_import_once_hook.py``.
+A deliberate reload or ``sys.modules`` drop is marked ``# double-load: ok (<reason>)`` (a real comment, with a
+reason) on the flagged line; only ``module_re_execution`` honours it, and it is the documented exception, not a
+baseline. The runtime half lives in ``repo_tests/_import_once_hook.py``.
 """
 
 import ast
+import re
+import tokenize
 from typing import Iterator, List, Optional, Sequence, Tuple
 
 from ..models import AntiPatternResult
@@ -32,10 +35,9 @@ from ..types import AntiPatternType
 HEAVY_LIBRARIES = frozenset(
     {
         "torch", "torchvision", "torchaudio", "transformers", "sentence_transformers", "open_clip",
-        "cv2", "onnxruntime", "librosa", "pyannote", "vllm", "faiss", "chromadb", "tensorflow", "whisper",
+        "cv2", "onnxruntime", "librosa", "pyannote", "vllm", "faiss", "chromadb", "tensorflow", "whisper", "diskann",
     }
 )  # fmt: skip
-ALLOW_MARKER = "double-load: ok"
 
 RETRY = "retry_after_failed_import"
 RE_EXEC = "module_re_execution"
@@ -110,7 +112,8 @@ class DoubleLoadDetector:
         ]
         if lines is None:
             return found
-        return [f for f in found if not _marked(lines, f.metrics["sites"])]
+        comments = _comments(lines)
+        return [f for f in found if not _allowed(f, comments)]
 
     def detect_retries(self, tree: ast.AST, file_path: str) -> List[AntiPatternResult]:
         """An import in ``try`` followed by the same module imported again in a handler or later in the block."""
@@ -190,9 +193,29 @@ def _puts_own_dir_on_path(node: ast.AST) -> bool:
     return "__file__" in text and hops == 1
 
 
-def _marked(lines: List[str], sites: List[dict]) -> bool:
-    """True when every flagged site carries the allow marker on its own line."""
-    return all(0 < s["line"] <= len(lines) and ALLOW_MARKER in lines[s["line"] - 1] for s in sites)
+_MARKER = re.compile(r"#\s*double-load:\s*ok\s*\(\s*\S.*\)")
+
+
+def _comments(lines: List[str]) -> dict:
+    """``{line number: comment text}`` from real COMMENT tokens, so a string literal never counts as a marker."""
+    out: dict = {}
+    try:
+        for tok in tokenize.generate_tokens(iter([line + "\n" for line in lines]).__next__):
+            if tok.type == tokenize.COMMENT:
+                out[tok.start[0]] = tok.string
+    except (tokenize.TokenError, IndentationError, StopIteration):
+        pass
+    return out
+
+
+def _allowed(finding: AntiPatternResult, comments: dict) -> bool:
+    """Only a deliberate reload or ``sys.modules`` drop may be excused: ``# double-load: ok (<reason>)``.
+
+    A retried import or a second import name is never excusable, so the marker is ignored for those rules.
+    """
+    if finding.metrics["rule"] != RE_EXEC:
+        return False
+    return all(_MARKER.search(comments.get(s["line"], "")) for s in finding.metrics["sites"])
 
 
 _DESCRIPTIONS = {

@@ -74,10 +74,31 @@ def test_a_retry_names_both_import_sites_with_lines():
     assert found[0].severity is AntiPatternSeverity.HIGH
 
 
-def test_a_marked_site_is_the_documented_exception():
+def test_a_marked_reload_with_a_reason_is_the_documented_exception():
     marked = "import importlib\nimportlib.reload(m)  # double-load: ok (reload is the feature)\n"
     assert RE_EXEC not in _rules(marked)
     assert RE_EXEC in _rules("import importlib\nimportlib.reload(m)\n")
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import importlib\nimportlib.reload(m)  # double-load: ok\n",
+        "import importlib\nimportlib.reload(m)  # double-load: ok ()\n",
+        "import importlib\nx = '# double-load: ok (reason)'; importlib.reload(m)\n",
+    ],
+)
+def test_a_bare_marker_or_one_inside_a_string_is_not_an_exception(source):
+    assert RE_EXEC in _rules(source)
+
+
+def test_the_marker_never_excuses_a_retry_or_a_second_name():
+    retry = (
+        "try:\n    import torch  # double-load: ok (x)\nexcept ImportError:\n    import torch  # double-load: ok (x)\n"
+    )
+    two = "import os, sys\nsys.path.insert(0, os.path.dirname(__file__))  # double-load: ok (x)\n"
+    assert RETRY in _rules(retry)
+    assert TWO_NAMES in _rules(two)
 
 
 def test_an_eager_heavy_import_is_the_lowest_severity():
