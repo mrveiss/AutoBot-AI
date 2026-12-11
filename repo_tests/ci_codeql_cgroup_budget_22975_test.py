@@ -17,7 +17,7 @@ _WORKFLOW = repo_root() / ".github" / "workflows" / "_gate-codeql.yml"
 _MIB = 1024 * 1024
 
 
-def _budget(tmp_path, cgroup_path, limits, reserve=1000, meminfo_kb=8 * 1024 * 1024, worker_mb=None):
+def _budget(tmp_path, cgroup_path, limits, reserve=1000, meminfo_kb=8 * 1024 * 1024, worker_mb=None, leased_mb=None):
     proc = tmp_path / "proc"
     (proc / "self").mkdir(parents=True)
     (proc / "self" / "cgroup").write_text(f"0::{cgroup_path}\n", encoding="utf-8")
@@ -37,7 +37,11 @@ def _budget(tmp_path, cgroup_path, limits, reserve=1000, meminfo_kb=8 * 1024 * 1
         "CI_THREADS": "4",
         "GITHUB_OUTPUT": str(out),
     }
+    # A shard job holds a memory lease and exports CI_MEM_LEASED_MB; it would override the cgroup limit under test.
     env.pop("CI_WORKER_MB", None)
+    env.pop("CI_MEM_LEASED_MB", None)
+    if leased_mb:
+        env["CI_MEM_LEASED_MB"] = str(leased_mb)
     if worker_mb:
         env["CI_WORKER_MB"] = str(worker_mb)
     subprocess.run(["bash", str(_SCRIPT)], check=True, env=env, capture_output=True)
@@ -107,8 +111,7 @@ def test_workers_follow_the_budget_and_never_drop_below_one(tmp_path):
     assert "workers" not in _budget(tmp_path / "4", "/a", limits)
 
 
-def test_a_memory_lease_replaces_the_cgroup_limit(tmp_path, monkeypatch):
+def test_a_memory_lease_replaces_the_cgroup_limit(tmp_path):
     """CI_MEM_LEASED_MB (scripts/ci/mem_lease.sh) wins over the runner's own, host-wide cap: lease - reserve."""
-    monkeypatch.setenv("CI_MEM_LEASED_MB", "5120")
-    got = _budget(tmp_path, "/a", {"a": 10 * 1024 * _MIB}, reserve=1536, worker_mb=3584)
+    got = _budget(tmp_path, "/a", {"a": 10 * 1024 * _MIB}, reserve=1536, worker_mb=3584, leased_mb=5120)
     assert got == {"ram": "3584", "threads": "4", "workers": "1"}

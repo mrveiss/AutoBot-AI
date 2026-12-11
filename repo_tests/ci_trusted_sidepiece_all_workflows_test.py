@@ -83,6 +83,14 @@ _HOSTED_ONLY = {
     "scheduled-cold-cache-canary.yml": "shared-host",
     "slm-postgres-copy.yml": "shared-host",
 }
+# Jobs inside a pool-routed workflow that run hosted on purpose: (workflow, job) -> reason. The one list: the
+# per-job routing test in ci_sidepiece_every_job_22975_test imports it rather than keeping its own (#22975).
+_HOSTED_JOBS = {
+    (
+        "_gate-code-quality.yml",
+        "codeql-ceiling",
+    ): "only polls the API for the serial CodeQL legs; on the pool it would idle one runner for hours",
+}
 
 
 def _norm(text: object) -> str:
@@ -118,7 +126,9 @@ def test_every_job_routes_through_the_shared_expression_or_is_listed_hosted(path
         if "uses" in job:
             continue
         runs_on = _runs_on(job)
-        if path.name in _HOSTED_ONLY:
+        if (path.name, name) in _HOSTED_JOBS:
+            assert runs_on in {"ubuntu-latest", "ubuntu-24.04"}, f"{path.name}:{name} is hosted on purpose, not literal"
+        elif path.name in _HOSTED_ONLY:
             assert runs_on in {"ubuntu-latest", "ubuntu-24.04"}, f"{path.name}:{name} is hosted-only but says otherwise"
         else:
             assert runs_on in {_norm(_RUNS_ON), _CALLED}, f"{path.name}:{name} is not the shared trust expression"

@@ -53,16 +53,15 @@ def _shared_runs_on() -> str:
     return _RUNS_ON
 
 
+def _hosted_jobs() -> dict:
+    """The one list of jobs hosted on purpose inside a pool-routed workflow (owned by the all-workflows test)."""
+    from repo_tests.ci_trusted_sidepiece_all_workflows_test import _HOSTED_JOBS
+
+    return _HOSTED_JOBS
+
+
 _SHARED_RUNS_ON = _shared_runs_on()
-
-
-#: jobs inside a pool-routed workflow that run hosted on purpose: (workflow, job) -> reason
-_HOSTED_JOBS = {
-    (
-        "_gate-code-quality.yml",
-        "codeql-ceiling",
-    ): "only polls the API for the serial CodeQL legs; on the pool it would idle one runner for hours",
-}
+_HOSTED_JOBS = _hosted_jobs()
 
 
 def _norm(text: object) -> str:
