@@ -43,7 +43,7 @@ from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.token_count import estimate_fast
 from llm_shared.models import LLMRequest, LLMResponse
-from services.chat_budget_gate import attributed_user, record_hourly_spend, record_tenant_spend
+from services.chat_budget_gate import attributed_user, record_tenant_spend
 from services.llm_cost_tracker import get_cost_tracker
 
 logger = get_logger(__name__)
@@ -128,7 +128,6 @@ async def record_token_usage(
             metadata=metadata,
         )
         await record_tenant_spend(record)
-        await record_hourly_spend(record)
     except Exception:
         logger.exception(
             "Cost tracking failed for %s/%s: %d in / %d out unrecorded, and budget policy cannot see this spend",
@@ -187,7 +186,6 @@ async def record_response_usage(
             metadata=metadata,
         )
         await record_tenant_spend(record)
-        await record_hourly_spend(record)
     except Exception:
         logger.exception(
             "Cost tracking failed for %s/%s: %d in / %d out unrecorded, and budget policy cannot see this spend",

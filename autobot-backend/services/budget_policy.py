@@ -203,6 +203,18 @@ def hourly_spend_key(namespace: str, subject_id: str, when=None) -> str:
     return f"{_HOURLY_NS}:{scope}:{subject_id}:{(when or now_utc()).strftime(_HOURLY_STAMP)}"
 
 
+_PERIOD_STAMPS = {PERIOD_HOUR: _HOURLY_STAMP, PERIOD_DAY: "%Y-%m-%d", PERIOD_MONTH: "%Y-%m"}
+
+
+def period_bucket(period: str, when=None) -> str:
+    """The calendar bucket ``period`` is in now (``2026-12-11T10`` for an hour): what a spend read is valid for.
+
+    Anything that remembers a spend read keys it by this, so a read cannot outlive the window it measured (#20586).
+    """
+    stamp = _PERIOD_STAMPS.get(period)
+    return (when or now_utc()).strftime(stamp) if stamp else ""
+
+
 async def get_namespace_period_spend(namespace: str, subject_id: str, period: str) -> float:
     """
     Read accumulated spend for the given period from cost tracker Redis keys.

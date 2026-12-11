@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock
 
 import fakeredis
@@ -23,6 +24,7 @@ from llm_shared.run_credentials import llm_principal_scope
 from services.budget_policy import (
     ACTION_ALERT_THEN_PAUSE,
     PERIOD_DAY,
+    PERIOD_HOUR,
     SCOPE_TENANT,
     SCOPE_USER,
     BudgetPolicy,
@@ -96,6 +98,19 @@ class TestSeedOnce:
 
 
 class TestStoreBounds:
+    @pytest.mark.asyncio
+    async def test_an_hour_s_spend_read_is_not_served_in_the_next_hour(self, redis, monkeypatch):
+        reads = AsyncMock(side_effect=[5.0, 0.0])
+        monkeypatch.setattr(guard, "get_namespace_period_spend", reads)
+        monkeypatch.setattr(guard, "SPEND_CACHE_TTL_SECONDS", 60.0)
+        clock = {"now": datetime(2026, 12, 11, 10, 59, 59, tzinfo=timezone.utc)}
+        monkeypatch.setattr(bp_mod, "now_utc", lambda: clock["now"])
+        assert await guard.cached_spend(gate.USER_SPEND_NS, USER, PERIOD_HOUR) == 5.0
+        assert await guard.cached_spend(gate.USER_SPEND_NS, USER, PERIOD_HOUR) == 5.0  # same hour: cached
+        clock["now"] = datetime(2026, 12, 11, 11, 0, 1, tzinfo=timezone.utc)
+        assert await guard.cached_spend(gate.USER_SPEND_NS, USER, PERIOD_HOUR) == 0.0
+        assert reads.await_count == 2
+
     @pytest.mark.asyncio
     async def test_a_hung_store_times_out_and_lets_the_request_through(self, redis, monkeypatch, caplog):
         async def _hang(*_a, **_k):

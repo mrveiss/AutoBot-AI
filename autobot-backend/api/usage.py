@@ -34,7 +34,7 @@ from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import now_utc, utc_timestamp
-from services.chat_budget_gate import record_hourly_spend
+from llm_shared.run_credentials import llm_principal_scope_for
 from services.llm_cost_tracker import get_cost_tracker
 
 logger = get_logger(__name__)
@@ -199,18 +199,18 @@ async def record_usage_event(
     """
     tracker = get_cost_tracker()
     user_id = body.user_id or current_user.get("username", "")
-    record = await tracker.track_usage(
-        provider=body.provider,
-        model=body.model,
-        input_tokens=body.input_tokens,
-        output_tokens=body.output_tokens,
-        session_id=body.session_id,
-        user_id=user_id,
-        agent_id=body.agent_id,
-        latency_ms=body.latency_ms,
-        success=body.success,
-    )
-    await record_hourly_spend(record)  # the hour window an hourly budget policy reads (#20586)
+    with llm_principal_scope_for(current_user):  # the tracker's hourly counters name the caller's organisation (#20586)
+        record = await tracker.track_usage(
+            provider=body.provider,
+            model=body.model,
+            input_tokens=body.input_tokens,
+            output_tokens=body.output_tokens,
+            session_id=body.session_id,
+            user_id=user_id,
+            agent_id=body.agent_id,
+            latency_ms=body.latency_ms,
+            success=body.success,
+        )
     return {
         "recorded": True,
         "cost_usd": record.cost_usd,

@@ -561,7 +561,11 @@ class LLMCostTracker(AsyncRedisClientMixin):
             self._store_usage_record(record),
             self._check_budget_alerts(cost),
         )
-        # Budget policy evaluation — fire-and-forget background task (GH#6470)
+        # Hourly counters first (#20586), so the evaluation dispatched next sees this call; it is a fire-and-forget
+        # background task (GH#6470). The one writer of hourly spend: every tracked call counts once, whoever called.
+        from services.chat_budget_gate import record_hourly_spend
+
+        await record_hourly_spend(record)
         if record.agent_id:
             try:
                 from services.budget_policy import trigger_budget_evaluation
@@ -570,12 +574,7 @@ class LLMCostTracker(AsyncRedisClientMixin):
             except Exception:
                 pass  # never let policy evaluation block cost tracking
         logger.debug(
-            "Tracked LLM usage: %s/%s - %din/%dout = $%.6f",
-            provider,
-            model,
-            input_tokens,
-            output_tokens,
-            cost,
+            "Tracked LLM usage: %s/%s - %din/%dout = $%.6f", provider, model, input_tokens, output_tokens, cost
         )
         return record
 

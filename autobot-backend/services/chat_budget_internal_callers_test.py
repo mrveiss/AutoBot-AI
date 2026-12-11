@@ -51,6 +51,11 @@ def _llm_returning(response: LLMResponse) -> MagicMock:
     return MagicMock(chat=AsyncMock(return_value=response))
 
 
+def _fact() -> StoredFact:
+    """A real fact: ``MagicMock(spec=StoredFact)`` has no ``content`` (a dataclass field), so the prompt build raised."""
+    return StoredFact("f1", "the sky is blue", 0.9, "https://example.org", "doc-1", True)
+
+
 def _assert_budget_402(exc: HTTPException) -> None:
     assert exc.status_code == 402
     assert exc.detail["error_code"] == gate.CHAT_BUDGET_ERROR_CODE
@@ -73,9 +78,10 @@ class TestResearchSteps:
 
     @pytest.mark.asyncio
     async def test_synthesizer_raises_the_budget_402_not_synthesis_failed(self):
-        fact = MagicMock(spec=StoredFact)
+        llm = _llm_returning(_refusal())
         with pytest.raises(HTTPException) as refused:
-            await synthesize_answer(_llm_returning(_refusal()), "q?", [fact])
+            await synthesize_answer(llm, "q?", [_fact()])
+        llm.chat.assert_awaited_once()  # the 402 comes from the refusal response, not from a failure before the call
         _assert_budget_402(refused.value)
 
     @pytest.mark.asyncio
@@ -93,7 +99,7 @@ class TestResearchSteps:
     @pytest.mark.asyncio
     async def test_an_ordinary_llm_error_still_degrades_the_synthesizer_to_its_notice(self):
         failed = LLMResponse(content="", model="m", provider="p", request_id="r", error="boom")
-        result = await synthesize_answer(_llm_returning(failed), "q?", [MagicMock(spec=StoredFact)])
+        result = await synthesize_answer(_llm_returning(failed), "q?", [_fact()])
         assert result.answer.startswith("Synthesis failed") and result.confidence == 0.0
 
 
@@ -104,7 +110,12 @@ class TestResearchRoute:
 
         app = FastAPI()
         app.include_router(router, prefix="/research")
-        app.dependency_overrides[get_current_user] = lambda: {"id": "alice", "org_id": "acme", "role": "user"}
+        app.dependency_overrides[get_current_user] = lambda: {
+            "user_id": "alice",
+            "username": "alice",
+            "org_id": "acme",
+            "role": "user",
+        }
         app.state.research_orchestrator = orchestrator
         return TestClient(app)
 

@@ -22,7 +22,7 @@ from typing import Dict, Tuple
 
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
-from services.budget_policy import get_namespace_period_spend
+from services.budget_policy import get_namespace_period_spend, period_bucket
 
 logger = get_logger(__name__)
 
@@ -40,13 +40,16 @@ OUTAGE_LOG_INTERVAL_SECONDS: float = env_float_clamped(
     "AUTOBOT_CHAT_BUDGET_OUTAGE_LOG_INTERVAL_SECONDS", default=60.0, min_v=1.0, max_v=3600.0
 )
 
-_spend_cache: Dict[Tuple[str, str, str], Tuple[float, float]] = {}  # key -> (expires_at, spend)
+_spend_cache: Dict[Tuple[str, str, str, str], Tuple[float, float]] = {}  # key -> (expires_at, spend)
 _outage_log = {"last": float("-inf"), "suppressed": 0}
 
 
 async def cached_spend(namespace: str, subject_id: str, period: str) -> float:
-    """``get_namespace_period_spend`` reused for :data:`SPEND_CACHE_TTL_SECONDS`."""
-    key, now = (namespace, subject_id, period), time.monotonic()
+    """``get_namespace_period_spend`` reused for :data:`SPEND_CACHE_TTL_SECONDS`, never across a period boundary.
+
+    The key carries the period's calendar bucket, so a read of an exhausted hour is not served in the next one.
+    """
+    key, now = (namespace, subject_id, period, period_bucket(period)), time.monotonic()
     hit = _spend_cache.get(key)
     if hit is not None and hit[0] > now:
         return hit[1]

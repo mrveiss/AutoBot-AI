@@ -292,3 +292,45 @@ async def test_hourly_counters_stay_out_of_the_agent_and_user_cost_listings(redi
     agents, users = await tracker.get_all_agent_costs(), await tracker.get_all_user_costs()
     assert [(a["agent_id"], a["cost_usd"]) for a in agents] == [("agent-1", 2.5)]
     assert [(u["user_id"], u["cost_usd"]) for u in users] == [(USER, 2.5)]
+
+
+def _tracker(redis) -> LLMCostTracker:
+    tracker = LLMCostTracker()
+    tracker.get_redis = AsyncMock(return_value=redis)
+    tracker._redis_pricing_lookup = AsyncMock(return_value=None)
+    tracker.calculate_cost = MagicMock(return_value=2.5)  # pricing is not what these tests are about
+    return tracker
+
+
+@pytest.mark.asyncio
+async def test_a_tracked_call_is_in_the_hour_before_the_evaluation_is_dispatched(redis, monkeypatch):
+    """The evaluator reads the counters; dispatching it before the write left the crossing unseen (#20586)."""
+    order = []
+    write = gate.record_hourly_spend
+
+    async def _write(record):
+        order.append("hourly")
+        await write(record)
+
+    monkeypatch.setattr(gate, "record_hourly_spend", _write)
+    monkeypatch.setattr("services.budget_policy.trigger_budget_evaluation", lambda **_k: order.append("evaluate"))
+    with llm_principal_scope(USER, ORG):
+        record = await _tracker(redis).track_usage(
+            provider="p", model="m", input_tokens=1_000_000, output_tokens=0, user_id=USER, agent_id="agent-1"
+        )
+    assert record.cost_usd > 0 and order == ["hourly", "evaluate"]
+    for namespace, subject in ((gate.USER_SPEND_NS, USER), (gate.TENANT_SPEND_NS, ORG)):
+        assert float(await redis.get(bp_mod.hourly_spend_key(namespace, subject))) == record.cost_usd
+
+
+@pytest.mark.asyncio
+async def test_the_usage_route_counts_the_hour_once_and_for_the_callers_organisation(redis, monkeypatch):
+    from api import usage
+    from api.schemas_analytics import UsageRecordEndpointRequest
+
+    monkeypatch.setattr(usage, "get_cost_tracker", lambda: _tracker(redis))
+    body = UsageRecordEndpointRequest(provider="p", model="m", input_tokens=1_000_000, output_tokens=0)
+    result = await usage.record_usage_event(body, current_user={"user_id": USER, "username": USER, "org_id": ORG})
+    assert result["cost_usd"] > 0
+    for namespace, subject in ((gate.USER_SPEND_NS, USER), (gate.TENANT_SPEND_NS, ORG)):
+        assert float(await redis.get(bp_mod.hourly_spend_key(namespace, subject))) == result["cost_usd"]
