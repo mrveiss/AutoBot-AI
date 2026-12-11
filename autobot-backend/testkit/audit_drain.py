@@ -12,7 +12,8 @@ here instead, through the one production flush, ``services.audit.audit.drain``.
 It is the innermost wrapper (``trylast``), so it completes before the repo-wide guard in
 ``repo_tests/background_task_leak_guard.py`` takes its verdict.
 
-The drain never raises into a test and runs even when the body raised. Known residual: a loop
+The drain never raises into a test and runs even when the body raised. A cross-thread write still
+unfinished after the drain deadline fails the test, because the guard cannot see it. Known residual: a loop
 that is already closed (e.g. a TestClient used without ``with``) is skipped, so its audit tasks
 die with that loop and stay visible to the guard.
 """
@@ -69,9 +70,24 @@ def drain_audit_writes() -> None:
         logger.warning("audit drain failed; the guard reports what is left", exc_info=True)
 
 
+def _residual_cross_thread_writes() -> int:
+    """Handed-over writes still unfinished after the drain; the leak guard only sees loop tasks, never these."""
+    module = sys.modules.get("services.audit.audit")
+    return 0 if module is None else module.pending_cross_thread_writes()
+
+
 @pytest.hookimpl(wrapper=True, trylast=True)
 def pytest_runtest_call(item):  # noqa: ANN001, ANN201
     try:
-        return (yield)
-    finally:
+        result = yield
+    except BaseException:
         drain_audit_writes()
+        raise  # the test already failed; do not mask its own error with ours
+    drain_audit_writes()
+    if left := _residual_cross_thread_writes():
+        pytest.fail(
+            f"test left {left} cross-thread audit write(s) unfinished after the drain deadline; "
+            "the leak guard cannot see them. Release what blocks the audit write.",
+            pytrace=False,
+        )
+    return result

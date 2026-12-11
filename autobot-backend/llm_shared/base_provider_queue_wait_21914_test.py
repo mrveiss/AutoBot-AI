@@ -76,6 +76,15 @@ def observed(monkeypatch):
     return clock, seen, errors
 
 
+async def _until_queued(provider, attempts: int = 200) -> None:
+    """Yield until one call waits for admission; the awaited start notification takes more than one yield."""
+    for _ in range(attempts):
+        if provider._admission.waiting == 1:
+            return
+        await asyncio.sleep(0)
+    raise AssertionError("the call never queued for admission")
+
+
 async def test_latency_excludes_semaphore_wait_and_queue_wait_includes_it(observed):
     clock, seen, _errors = observed
     provider = TimedProvider(clock)
@@ -83,7 +92,7 @@ async def test_latency_excludes_semaphore_wait_and_queue_wait_includes_it(observ
 
     await provider._admission.acquire()  # another call holds the only slot
     call = asyncio.create_task(provider.chat_completion(request))
-    await asyncio.sleep(0)  # let the call reach the semaphore and queue
+    await _until_queued(provider)
     assert not call.done()
 
     clock.advance(HOLD_S)  # the other call holds the slot for a known delay
@@ -130,7 +139,7 @@ async def test_cancellation_while_queued_notifies_error_once(observed):
 
     await provider._admission.acquire()  # the only slot is held
     call = asyncio.create_task(provider.chat_completion(LLMRequest(messages=[{"role": "user", "content": "hi"}])))
-    await asyncio.sleep(0)  # the call is now queued on the semaphore
+    await _until_queued(provider)
     call.cancel()
 
     with pytest.raises(asyncio.CancelledError):

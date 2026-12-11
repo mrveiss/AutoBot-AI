@@ -212,6 +212,13 @@ def pending_audit_loops() -> set[asyncio.AbstractEventLoop]:
     return loops
 
 
+def pending_cross_thread_writes() -> int:
+    """How many handed-over writes are still unfinished (the leak guard cannot see these tasks)."""
+    prune_closed_loop_dispatches(_CROSS_THREAD_WRITES, _CROSS_THREAD_LOCK)
+    with _CROSS_THREAD_LOCK:
+        return sum(1 for future in _CROSS_THREAD_WRITES if not future.done())
+
+
 def emit(event: AuditEvent) -> bool:
     """Schedule :func:`record` without waiting; safe from any thread.
 

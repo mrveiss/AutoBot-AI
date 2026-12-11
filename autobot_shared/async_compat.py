@@ -263,7 +263,7 @@ def pending_background_tasks() -> frozenset[asyncio.Task[Any]]:
 # ``concurrent.futures.Future`` is retained here for exactly the reason a Task
 # is: nothing awaits it, so nothing else holds it or reports how it ended.
 _THREADSAFE_DISPATCHES: dict[concurrent.futures.Future[Any], asyncio.AbstractEventLoop] = {}
-# Unlike ``_BACKGROUND_TASKS`` this set is written from two threads — the caller
+# Unlike ``_BACKGROUND_TASKS`` this registry is written from two threads — the caller
 # adds, the loop thread retires — so the membership changes take a lock.
 _THREADSAFE_LOCK = threading.Lock()
 
@@ -327,8 +327,8 @@ def _retire_threadsafe_dispatch(future: concurrent.futures.Future[Any], name: st
 
 def prune_closed_loop_dispatches(
     registry: dict[concurrent.futures.Future[Any], asyncio.AbstractEventLoop], lock: threading.Lock
-) -> int:
-    """Cancel and release the entries of *registry* whose loop closed before it ran them; return how many.
+) -> None:
+    """Cancel and release the entries of *registry* whose loop closed before it ran them.
 
     A loop that stops or closes after :func:`asyncio.run_coroutine_threadsafe` never runs the callback, so
     the future would stay in its registry forever holding the loop and the coroutine. Cancelling runs the
@@ -339,7 +339,6 @@ def prune_closed_loop_dispatches(
         stale = [future for future, loop in registry.items() if loop.is_closed()]
     for future in stale:
         future.cancel()
-    return len(stale)
 
 
 def _log_threadsafe(level: str, message: str, *args: Any) -> None:

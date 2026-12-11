@@ -105,6 +105,17 @@ async def test_tracked_session_defers_pool_recreation_while_in_flight():
         )
 
 
+@pytest.fixture(autouse=True)
+def _private_class_lock():
+    """Each test gets its own class-level lock: one contended on this test's loop would break the next test's."""
+    saved = HTTPClientManager._lock
+    HTTPClientManager._lock = asyncio.Lock()
+    try:
+        yield
+    finally:
+        HTTPClientManager._lock = saved
+
+
 @pytest.mark.asyncio
 async def test_close_while_recreation_waits_on_the_lock_leaves_no_open_session():
     """#23031: close() holds the lock; a recreation and a get_session() queued behind it must not

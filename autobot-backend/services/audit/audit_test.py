@@ -144,8 +144,10 @@ class TestCrossThreadHandOff:
         future = asyncio.run_coroutine_threadsafe(coro, loop)  # queued; the loop never runs it
         audit._track_cross_thread(future, loop)
         assert loop in audit.pending_audit_loops()
+        assert audit.pending_cross_thread_writes() == 1  # what the testkit hook reports when it stays unfinished
         loop.close()
         assert loop not in audit.pending_audit_loops()
+        assert audit.pending_cross_thread_writes() == 0
         assert future.cancelled()
         assert future not in audit._CROSS_THREAD_WRITES
         coro.close()

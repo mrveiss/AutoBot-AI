@@ -36,6 +36,11 @@ def pending_unwatched() -> frozenset[asyncio.Task]:
     return frozenset(_UNWATCHED_DELIVERIES)
 
 
+def _now() -> float:
+    """The running loop's clock; the one time source of the cancellation deadline (tests replace it)."""
+    return asyncio.get_running_loop().time()
+
+
 class AttemptState:
     """Per-attempt record: whether its one terminal event has begun, and its last delivery task.
 
@@ -54,7 +59,7 @@ class AttemptState:
 
     def grace_left(self) -> float:
         """Seconds of the attempt's cancellation grace still unspent; the first call opens the window."""
-        now = asyncio.get_running_loop().time()
+        now = _now()
         if self.cancel_deadline is None:
             self.cancel_deadline = now + NOTIFY_CANCEL_GRACE_S
         return max(0.0, self.cancel_deadline - now)
