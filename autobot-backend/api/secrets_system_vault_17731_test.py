@@ -225,3 +225,24 @@ class TestListIncludesSystemVaultMetadata:
         body = client.get("/api/secrets/").json()
         assert body["system_vault"] == {"available": False, "secrets": []}
         assert body["secrets"] == [{"id": "legacy-1", "name": "old"}]
+
+
+@pytest.mark.asyncio
+async def test_deleting_a_system_secret_evicts_its_provider_key_from_the_process_cache(monkeypatch):
+    """#22614: a key saved at runtime is cached; its delete must drop it, not serve it until restart."""
+    from services import provider_key_vault
+
+    name = next(iter(provider_key_vault.VAULT_RESOLVED_CREDENTIAL_NAMES))
+    session = MagicMock(commit=AsyncMock(), rollback=AsyncMock())
+    session.execute = AsyncMock(return_value=MagicMock(scalar_one_or_none=MagicMock(return_value=name)))
+
+    async def _one_session():
+        yield session
+
+    monkeypatch.setattr(secrets_system_vault, "_coordinator_or_none", lambda: object())
+    monkeypatch.setattr(secrets_system_vault, "_is_system_secret", AsyncMock(return_value=True))
+    monkeypatch.setattr(secrets_system_vault, "_guarded_vault_delete", AsyncMock())
+    monkeypatch.setattr("llc.deps.get_session", _one_session)
+    monkeypatch.setattr(provider_key_vault, "_hydrated_keys", {name: "cached-value"})  # pragma: allowlist secret
+    assert await secrets_system_vault.delete_system_vault_secret(_SECRET_ID, _ADMIN_ID) is True
+    assert name not in provider_key_vault._hydrated_keys
