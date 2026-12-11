@@ -209,8 +209,8 @@ def fire_and_forget(coro: Coroutine[Any, Any, Any], *, name: str) -> asyncio.Tas
     return task
 
 
-def _retire_background_task(task: asyncio.Task[Any]) -> None:
-    """Release the hard reference and report how *task* ended."""
+def _retire_owned_task(task: asyncio.Task[Any], registry: set[asyncio.Task[Any]], label: str) -> None:
+    """Release the hard reference held in *registry* and report how *task* ended."""
     # Imported here, not at module scope: this module is a low-level utility
     # imported by API modules, and LoggingManager builds a real rotating file
     # handler on first use. Binding it at import time made merely importing
@@ -220,13 +220,32 @@ def _retire_background_task(task: asyncio.Task[Any]) -> None:
     from autobot_shared.logging_manager import get_logger
 
     logger = get_logger(__name__)
-    _BACKGROUND_TASKS.discard(task)
+    registry.discard(task)
     if task.cancelled():
-        logger.warning("background task %s was cancelled", task.get_name())
+        logger.warning("%s was cancelled", label)
         return
     exc = task.exception()
     if exc is not None:
-        logger.error("background task %s failed: %s", task.get_name(), exc, exc_info=exc)
+        logger.error("%s failed: %s", label, exc, exc_info=exc)
+
+
+def _retire_background_task(task: asyncio.Task[Any]) -> None:
+    """Release the hard reference and report how *task* ended."""
+    _retire_owned_task(task, _BACKGROUND_TASKS, f"background task {task.get_name()}")
+
+
+def retain_task(task: asyncio.Task[Any], registry: set[asyncio.Task[Any]], *, label: str) -> asyncio.Task[Any]:
+    """Hold an EXISTING *task* in the caller's *registry* until it finishes.
+
+    For a task the caller already owns (it created and may still await it) that
+    must outlive its awaiter. On completion the reference is released and a
+    cancellation or failure is logged under *label*. The caller's own set is
+    used, never ``_BACKGROUND_TASKS``, so :func:`pending_background_tasks` (the
+    #23031 leak guard) does not count it.
+    """
+    registry.add(task)
+    task.add_done_callback(lambda done: _retire_owned_task(done, registry, label))
+    return task
 
 
 def pending_background_tasks() -> frozenset[asyncio.Task[Any]]:
@@ -243,7 +262,7 @@ def pending_background_tasks() -> frozenset[asyncio.Task[Any]]:
 # what a non-loop thread has to use instead, and the returned
 # ``concurrent.futures.Future`` is retained here for exactly the reason a Task
 # is: nothing awaits it, so nothing else holds it or reports how it ended.
-_THREADSAFE_DISPATCHES: set[concurrent.futures.Future[Any]] = set()
+_THREADSAFE_DISPATCHES: dict[concurrent.futures.Future[Any], asyncio.AbstractEventLoop] = {}
 # Unlike ``_BACKGROUND_TASKS`` this set is written from two threads — the caller
 # adds, the loop thread retires — so the membership changes take a lock.
 _THREADSAFE_LOCK = threading.Lock()
@@ -287,8 +306,9 @@ def fire_and_forget_threadsafe(
         _log_threadsafe("error", "cross-thread task %s could not be scheduled: %s", name, exc)
         coro.close()
         return None
+    prune_closed_loop_dispatches(_THREADSAFE_DISPATCHES, _THREADSAFE_LOCK)
     with _THREADSAFE_LOCK:
-        _THREADSAFE_DISPATCHES.add(future)
+        _THREADSAFE_DISPATCHES[future] = loop
     future.add_done_callback(lambda done: _retire_threadsafe_dispatch(done, name))
     return future
 
@@ -296,13 +316,30 @@ def fire_and_forget_threadsafe(
 def _retire_threadsafe_dispatch(future: concurrent.futures.Future[Any], name: str) -> None:
     """Release the hard reference and report how the cross-thread launch ended."""
     with _THREADSAFE_LOCK:
-        _THREADSAFE_DISPATCHES.discard(future)
+        _THREADSAFE_DISPATCHES.pop(future, None)
     if future.cancelled():
         _log_threadsafe("warning", "cross-thread task %s was cancelled", name)
         return
     exc = future.exception()
     if exc is not None:
         _log_threadsafe("error", "cross-thread task %s failed: %s", name, exc)
+
+
+def prune_closed_loop_dispatches(
+    registry: dict[concurrent.futures.Future[Any], asyncio.AbstractEventLoop], lock: threading.Lock
+) -> int:
+    """Cancel and release the entries of *registry* whose loop closed before it ran them; return how many.
+
+    A loop that stops or closes after :func:`asyncio.run_coroutine_threadsafe` never runs the callback, so
+    the future would stay in its registry forever holding the loop and the coroutine. Cancelling runs the
+    future's own done callbacks, which is how each registry already retires an entry. The cancel happens
+    outside *lock* because those callbacks take it.
+    """
+    with lock:
+        stale = [future for future, loop in registry.items() if loop.is_closed()]
+    for future in stale:
+        future.cancel()
+    return len(stale)
 
 
 def _log_threadsafe(level: str, message: str, *args: Any) -> None:
@@ -320,6 +357,7 @@ def _log_threadsafe(level: str, message: str, *args: Any) -> None:
 
 def pending_threadsafe_dispatches() -> frozenset[concurrent.futures.Future[Any]]:
     """Snapshot of the futures :func:`fire_and_forget_threadsafe` is retaining."""
+    prune_closed_loop_dispatches(_THREADSAFE_DISPATCHES, _THREADSAFE_LOCK)
     with _THREADSAFE_LOCK:
         return frozenset(_THREADSAFE_DISPATCHES)
 
