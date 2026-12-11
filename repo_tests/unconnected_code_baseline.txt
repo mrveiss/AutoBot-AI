@@ -1428,7 +1428,6 @@ frontend:autobot-frontend/src/composables/useConnectionTester.ts	#21629
 frontend:autobot-frontend/src/composables/useDebouncedSearch.ts	#21629
 frontend:autobot-frontend/src/composables/useFakeProgress.ts	#21629
 frontend:autobot-frontend/src/composables/useHostInventory.ts	#21629
-frontend:autobot-frontend/src/composables/useKnowledgeBase.ts	#21629
 frontend:autobot-frontend/src/composables/useKnowledgeCollaboration.ts	#21629
 frontend:autobot-frontend/src/composables/useLocalStorage.ts	#21629
 frontend:autobot-frontend/src/composables/useServiceDiscovery.ts	#21629
@@ -1436,7 +1435,6 @@ frontend:autobot-frontend/src/composables/useSessionSync.ts	#21629
 frontend:autobot-frontend/src/composables/useSettingsHandlers.ts	#21629
 frontend:autobot-frontend/src/composables/useSvgIcons.ts	#21629
 frontend:autobot-frontend/src/composables/useTLSCredentials.ts	#21629
-frontend:autobot-frontend/src/composables/useTerminalHistory.ts	#21629
 frontend:autobot-frontend/src/composables/useVideoGeneration.ts	#21629
 frontend:autobot-frontend/src/utils/StoreMonitor.js	#21629
 frontend:autobot-frontend/src/utils/WebSocketMonitor.js	#21629

@@ -250,6 +250,16 @@ REGISTRY: list[ScheduledJob] = [
         ),
     ),
     ScheduledJob(
+        name="CeleryBeat:legacy_email_audit",
+        interval_seconds="config:SSOT_CRON",
+        owner_file="celery_app.py",
+        runtime="celery_beat",
+        description=(
+            "Proposes a human-approved rewrite of user emails stored in a form that differs from their "
+            "normalised form (#18395); writes no user row. Schedule from AUTOBOT_USER_EMAIL_AUDIT_SCHEDULE (crontab)."
+        ),
+    ),
+    ScheduledJob(
         name="LLCHeartbeatScheduler",
         interval_seconds=5,
         owner_file="llc/scheduler/heartbeat_scheduler.py",
