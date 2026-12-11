@@ -162,7 +162,7 @@ def test_main_push_supersede_form_is_pr_mode_or_main_push_only() -> None:
 def test_ci_is_dispatched_and_the_other_events_keep_their_groups() -> None:
     ci = load(WORKFLOWS / "ci.yml")
     group = ci["concurrency"]["group"]
-    assert "github.event_name == 'push' && github.sha" in group, "a push run keys on its own commit (#19283)"
+    assert "github.event_name" not in group and "github.sha" not in group, "no push run, so no per-commit arm (#23060)"
     assert ci["concurrency"]["cancel-in-progress"] == "${{ inputs.pr_number != '' }}"
     assert "run-name" in ci and "inputs.head_sha" in ci["run-name"]
 

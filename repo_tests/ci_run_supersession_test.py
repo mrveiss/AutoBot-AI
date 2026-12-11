@@ -191,10 +191,10 @@ def test_a_dispatch_run_of_a_push_only_commit_keyed_workflow_keeps_the_ref_group
     assert [r["run_number"] for r in selected] == [1]
 
 
-def test_the_real_workflows_report_ci_and_coverage_as_commit_keyed(sup):
+def test_the_real_workflows_report_only_coverage_as_commit_keyed(sup):
     paths = sup.concurrency_workflow_paths(str(repo_root() / ".github" / "workflows"))
     keyed = {path.rsplit("/", 1)[-1]: events for path, events in paths.per_commit.items()}
 
-    assert keyed["ci.yml"] == frozenset({"push"})
+    assert "ci.yml" not in keyed, "#23060: ci.yml has no push run, so its group is ref-keyed"
     assert keyed["coverage.yml"] is None
     assert "self-hosted-runner-health.yml" not in keyed

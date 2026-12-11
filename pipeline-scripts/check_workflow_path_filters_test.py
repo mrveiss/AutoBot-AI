@@ -96,7 +96,7 @@ def test_dropping_a_canonical_path_from_the_security_scope_key_fails(tmp_path: P
     assert "filter 'security_scope' is missing" in result.stdout
 
 
-@pytest.mark.parametrize("event", ["push", "merge_group", "workflow_dispatch"])
+@pytest.mark.parametrize("event", ["merge_group", "workflow_dispatch"])
 def test_adding_paths_to_a_ci_event_fails(tmp_path: Path, event: str) -> None:
     """#12934's deliberate asymmetry must not be tidied back into a deadlock, on any event that starts ci.yml."""
     root = _sandbox(tmp_path)

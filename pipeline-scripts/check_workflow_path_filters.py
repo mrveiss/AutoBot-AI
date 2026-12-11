@@ -169,15 +169,15 @@ SHARED_TREE_WATCHERS: dict[str, tuple[str, ...]] = {
 }
 
 # `paths:` on these events must stay ABSENT for these workflows (#12934). ci.yml has no `pull_request`
-# trigger since #20825 (the PR coordinator dispatches it), so the events left to police are the three
-# that still start it.
+# trigger since #20825 (the PR coordinator dispatches it), and none for `push` since #23060, so the events left to
+# police are the two that still start it.
 _CI_ABSENCE_REASON = (
     "#12934: a path-filtered required check never triggers, and an absent required context is "
     "treated as unsatisfied rather than passed, so the pull request is permanently blocked. Which "
     "gates have work is decided by the `changes` job instead."
 )
 REQUIRED_ABSENT_PATHS: dict[str, tuple[tuple[str, ...], str]] = {
-    "ci.yml": (("push", "merge_group", "workflow_dispatch"), _CI_ABSENCE_REASON),
+    "ci.yml": (("merge_group", "workflow_dispatch"), _CI_ABSENCE_REASON),
 }
 
 

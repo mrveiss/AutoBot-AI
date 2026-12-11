@@ -130,10 +130,10 @@ def test_a_docker_path_change_needs_the_build_to_have_passed() -> None:
 
 
 def test_the_build_still_runs_off_pull_requests() -> None:
-    """The old real job ran on merge_group, schedule, and a push to main regardless of the filter."""
+    """The real job runs on merge_group, schedule and a stack run (#23060, was a push to main) regardless of the filter."""
     expr = " ".join(str(_ci()["jobs"]["changes"]["outputs"]["run_docker_smoke"]).split())
     assert "github.event_name == 'merge_group'" in expr
-    assert "github.event_name == 'push' && github.ref_name == 'main'" in expr
+    assert "steps.pr.outputs.is-stack == 'true'" in expr
     assert "steps.dk.outputs.docker == 'true'" in expr
     schedule = yaml.safe_load((repo_root() / _WORKFLOWS / "scheduled-docker-smoke.yml").read_text(encoding="utf-8"))
     assert schedule["jobs"]["docker-smoke"]["uses"].endswith("/_gate-docker-smoke.yml")

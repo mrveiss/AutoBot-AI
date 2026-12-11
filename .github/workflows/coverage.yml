@@ -20,10 +20,7 @@ on:
   schedule:
     # Nightly, well clear of the working day.
     - cron: '0 2 * * *'
-  push:
-    # Post-merge on the integration branch, so the figure tracks what actually
-    # landed rather than only what a nightly happened to catch.
-    branches: [ main ]
+  # #23060: no `push` trigger; coverage is the nightly and a manual dispatch.
   workflow_dispatch:
 
 permissions:
@@ -35,41 +32,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # A scheduled run is skipped when this commit already has a successful push run: the same tree
-  # was just instrumented, so a second pass buys nothing (#22542).
-  already-covered:
-    name: already covered by a push run
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: read
-      contents: read  # sparse checkout of scripts/lib for retry_gh (#22828)
-    outputs:
-      skip: ${{ steps.check.outputs.skip }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          sparse-checkout: scripts/lib
-          persist-credentials: false
-      - id: check
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
-        run: |
-          skip=false
-          source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
-          if [ "${EVENT}" = "schedule" ]; then
-            q="head_sha=${GITHUB_SHA}&event=push&status=success"
-            url="repos/${GITHUB_REPOSITORY}/actions/workflows/coverage.yml/runs?${q}"
-            n=$(retry_gh api "${url}" --jq .total_count || echo 0)
-            [ "${n}" -gt 0 ] && skip=true
-          fi
-          echo "skip=${skip}" >> "$GITHUB_OUTPUT"
-
   coverage-shard:
     name: coverage shard ${{ matrix.shard }}/12
-    needs: already-covered
-    if: needs.already-covered.outputs.skip != 'true'
     runs-on: ubuntu-latest
     # Instrumentation makes the tail shard far slower than the PR gate's, and
     # observed runner variance on this suite is roughly 2x for identical work.
@@ -196,7 +160,7 @@ jobs:
   coverage-report:
     name: coverage-report
     needs: coverage-shard
-    if: ${{ !cancelled() && needs.coverage-shard.result != 'skipped' }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
 

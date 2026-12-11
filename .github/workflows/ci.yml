@@ -34,8 +34,7 @@
 name: AutoBot CI/CD Pipeline
 
 on:
-  push:
-    branches: [ main ]
+  # #23060: no `push` trigger. A push to main starts no run: main is proven green by the stack run whose tree equals it.
   merge_group:
     # #14054: every required context reports inside a merge queue. Inert until the
     # `merge_queue` ruleset rule is enabled -- this event does not exist before then.
@@ -75,16 +74,13 @@ on:
 # #22843: a stack run reads `stack <ref> @ <sha>`; the `PR #<n> @ <sha>` form stays the identity the fan-out lookup matches.
 run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || (startsWith(github.ref, 'refs/heads/stack/') && format('stack {0} @ {1}', github.ref_name, inputs.head_sha)) || github.workflow }}"
 concurrency:
-  # #19283 review: a push keys on its own commit, so no later merge can cancel it. With one
-  # group per ref, GitHub's `queue: single` cancelled a PENDING push run when the next merge
-  # queued -- and the ratchets' base for a push is the commit before it, so a raise in the
-  # cancelled merge was accepted for good by the next one. A pull request keys on its NUMBER (#20825):
+  # #23060: there is no push run, so no per-commit group (it existed for main pushes only, #19283). A pull request keys on its NUMBER (#20825):
   # a renamed head or a fork mirror stays one group, and a new head of the same pull request
   # cancels the superseded run. Merge groups keep the per-ref group. A stack run (#22843) has no pull request
   # number: it falls to `github.ref`, one group per `stack/<ts>` branch, and `cancel-in-progress` below is false.
   # #22910: a preflight dispatch keys on `pr-<n>-preflight`, so it neither cancels nor supersedes a full run of the same pull request.
-  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}{1}', inputs.pr_number, inputs.tier == 'preflight' && '-preflight' || '') || (github.event_name == 'push' && github.sha || github.ref) }}
-  # #13432: cancel superseded PR runs, but let a push to a base branch finish (each merge gets a verdict).
+  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}{1}', inputs.pr_number, inputs.tier == 'preflight' && '-preflight' || '') || github.ref }}
+  # #13432: cancel superseded PR runs; a stack or merge-group run is never cancelled by another.
   # #18558: this is the ONE concurrency block.
   cancel-in-progress: ${{ inputs.pr_number != '' }}
 
@@ -137,7 +133,7 @@ jobs:
       # heavy_slots (#22912): how many python-shard matrix indexes (1..N) the pool can take right now:
       # HEAVY_RUNNER_CAPACITY (default 2) minus its queued and running jobs; 0 when unreadable or switched off.
       heavy_slots: ${{ steps.heavy.outputs.slots }}
-      heavy_runner: ${{ vars.HEAVY_RUNNER == 'on' && (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && (steps.pr.outputs.is-pr != 'true' || steps.pr.outputs.same-repo == 'true') }}
+      heavy_runner: ${{ vars.HEAVY_RUNNER == 'on' && (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' ) && (steps.pr.outputs.is-pr != 'true' || steps.pr.outputs.same-repo == 'true') }}
       # JSON list of the path-filtered advisory workflows whose paths changed; `fan-out` dispatches them.
       satellites: ${{ steps.sat.outputs.satellites }}
       # ready: not a pull request, or the pull request is admitted (land-next slot, or a main->release
@@ -161,20 +157,20 @@ jobs:
       run_code_quality: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.cq.outputs.backend == 'true' }}
       run_startup_smoke: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.bp.outputs.startup_smoke == 'true' }}
       run_unit_tests: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.fe.outputs.frontend == 'true' }}
-      # A push to main builds the images unconditionally (as docker-smoke-test.yml did); a
-      # pull request builds them only when an image input changed.
+      # #23060: a stack run (its tree is what lands on main) builds the images unconditionally, as a push to main
+      # did (and docker-smoke-test.yml before it); a pull request builds them only when an image input changed.
       run_docker_smoke: >-
         ${{ github.event_name == 'merge_group'
-            || (github.event_name == 'push' && github.ref_name == 'main')
+            || steps.pr.outputs.is-stack == 'true'
             || steps.gp.outputs.self == 'true'
             || steps.dk.outputs.docker == 'true' }}
       run_api_wiring: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.bp.outputs.wiring == 'true' }}
       # `!= 'false'`, not `== 'true'`: an empty output still RUNS the check (#13862).
-      # #22820: a pull request runs the ~19 min matrix only when `gate-paths.yml` `migrations` matched; a push to
-      # main and a merge group run it unconditionally (as run_docker_smoke does). Schedule: scheduled-migration.
+      # #22820: a pull request runs the ~19 min matrix only when `gate-paths.yml` `migrations` matched; a stack run
+      # (#23060) and a merge group run it unconditionally (as run_docker_smoke does). Schedule: scheduled-migration.
       run_migrations: >-
         ${{ github.event_name == 'merge_group'
-            || (github.event_name == 'push' && github.ref_name == 'main')
+            || steps.pr.outputs.is-stack == 'true'
             || steps.gp.outputs.self == 'true'
             || steps.gp.outputs.migrations != 'false' }}
       # #22820: the pure alembic/schema tests of the matrix. The app-importing ones run on `run_migrations`.
@@ -185,7 +181,7 @@ jobs:
       # verify-precommit-config is never filtered; only its repo-wide sweep is scoped.
       run_precommit_sweep: ${{ steps.docs.outputs.precommit_sweep == 'true' }}
       run_security: >-
-        ${{ (github.event_name == 'push' && github.ref_name == 'main')
+        ${{ steps.pr.outputs.is-stack == 'true'
             || ((steps.pr.outputs.is-pr == 'true' || steps.pr.outputs.is-stack == 'true')
                 && (steps.gp.outputs.self == 'true' || steps.gp.outputs.security_scope == 'true')) }}
       run_deps_scan: ${{ steps.gp.outputs.self == 'true' || steps.bp.outputs.deps == 'true' }}
@@ -420,8 +416,7 @@ jobs:
           # The same trust gate as `heavy_runner` above: an untrusted run reads no pool state at all.
           TRUSTED: >-
             ${{ (github.event_name == 'merge_group' ||
-            github.event_name == 'workflow_dispatch' ||
-            (github.event_name == 'push' && github.ref == 'refs/heads/main')) &&
+            github.event_name == 'workflow_dispatch') &&
             (steps.pr.outputs.is-pr != 'true' ||
             steps.pr.outputs.same-repo == 'true') }}
         run: |
@@ -514,7 +509,7 @@ jobs:
         head-sha: ${{ needs.changes.outputs.head_sha }}
     - name: Ratchet base (#19283)
       env:
-        EVENT_BASE: ${{ steps.release-base.outputs.base-sha || needs.changes.outputs.base_sha || github.event.merge_group.base_sha || (github.event_name == 'push' && github.event.before) || '' }}
+        EVENT_BASE: ${{ steps.release-base.outputs.base-sha || needs.changes.outputs.base_sha || github.event.merge_group.base_sha || '' }}
       run: |
         if [ -n "${EVENT_BASE//0/}" ]; then
           git fetch --no-tags --depth=1 origin "$EVENT_BASE"
@@ -800,7 +795,7 @@ jobs:
 
     - name: Ratchet base (#19283)
       env:
-        EVENT_BASE: ${{ steps.release-base.outputs.base-sha || needs.changes.outputs.base_sha || github.event.merge_group.base_sha || (github.event_name == 'push' && github.event.before) || '' }}
+        EVENT_BASE: ${{ steps.release-base.outputs.base-sha || needs.changes.outputs.base_sha || github.event.merge_group.base_sha || '' }}
       run: |
         if [ -n "${EVENT_BASE//0/}" ]; then
           git fetch --no-tags --depth=1 origin "$EVENT_BASE"

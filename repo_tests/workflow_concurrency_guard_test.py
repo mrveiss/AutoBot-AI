@@ -255,10 +255,12 @@ def test_the_cron_spacing_check_fires_on_a_violation_and_not_on_a_conforming_set
     assert _cron_starts_too_close(starts) is too_close
 
 
-def test_the_nightly_coverage_skips_a_commit_a_push_run_already_covered():
+def test_the_nightly_coverage_runs_every_night_with_no_push_run_to_skip_for():
+    """#23060: coverage.yml has no push trigger, so the `already-covered` skip (#22542) has nothing to read."""
     doc = _doc("coverage.yml")
-    assert "already-covered" in doc["jobs"]["coverage-shard"]["needs"]
-    assert "skipped" in doc["jobs"]["coverage-report"]["if"]
+    assert "push" not in _triggers(doc)
+    assert "already-covered" not in doc["jobs"]
+    assert "needs" not in doc["jobs"]["coverage-shard"]
 
 
 def test_main_and_merge_group_pre_commit_runs_cover_the_pushed_range_not_the_tree():

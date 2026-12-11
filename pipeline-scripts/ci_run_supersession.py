@@ -147,8 +147,8 @@ def per_commit_group_events(text: str) -> Optional[FrozenSet[str]]:
     """Events whose concurrency group is keyed on the commit, for one workflow's text; empty when none.
 
     ``${{ github.sha }}`` in the group makes every commit its own group, so two runs on different commits
-    hold different groups and neither supersedes the other (ci.yml keys a push on its own commit on purpose,
-    #19283; coverage.yml keys every event on it). A group that names the sha only for a push
+    hold different groups and neither supersedes the other (coverage.yml keys every event on it; ci.yml did for a push
+    until #23060 removed that trigger). A group that names the sha only for a push
     (``github.event_name == 'push' && github.sha``) is per-commit for ``push`` alone; any other use of the
     sha is per-commit for every event, returned as ``None``.
     """

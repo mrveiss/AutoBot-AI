@@ -5,8 +5,11 @@
 """A newer push to main cancels the superseded main runs of workflows needing no per-commit result (#22981).
 
 A stack landing pushes 4-5 main commits back to back; each queued a full set of main workflows and starved the
-runners. The workflows below cancel the run of an older main commit; ci.yml and ratchet-base-guard.yml key per
-commit on purpose (#19283) and must NOT.
+runners. The workflows below cancel the run of an older main commit; ratchet-base-guard.yml keys per commit on
+purpose (#19283) and must NOT.
+
+#23060: ci.yml and coverage.yml have NO push trigger (main is proven by the stack run whose tree equals it), so the
+former `ci` per-commit pin is replaced by the invariant pinned at the bottom of this file.
 """
 
 import re
@@ -43,7 +46,7 @@ SUPERSEDED_ON_MAIN_PUSH = [
 ]
 
 # Per-commit on purpose (#19283), or they publish something consumed later / queue by design.
-NEVER_CANCEL_ON_MAIN_PUSH = ["ci", "ratchet-base-guard"]
+NEVER_CANCEL_ON_MAIN_PUSH = ["ratchet-base-guard"]
 
 
 def _concurrency(name: str) -> dict:
@@ -210,3 +213,16 @@ def test_per_commit_workflows_do_not_cancel_on_a_main_push(name):
     cancel = _concurrency(name)["cancel-in-progress"]
     assert cancel in (False, "${{ inputs.pr_number != '' }}"), f"{name}.yml must key per commit on main (#19283)"
     assert not _push_run_cancels(name)
+
+
+@pytest.mark.parametrize("name", ["ci", "coverage"])
+def test_ci_and_coverage_have_no_push_trigger_on_main(name):
+    """#23060: a push to main starts no ci.yml or coverage.yml run; the stack run proving the tree is the evidence."""
+    triggers = yaml.safe_load((WORKFLOW_DIR / f"{name}.yml").read_text(encoding="utf-8"))
+    triggers = triggers.get("on", triggers.get(True))  # YAML 1.1 reads a bare `on` key as True
+    assert "push" not in triggers, f"{name}.yml declares a push trigger"
+    assert "workflow_dispatch" in triggers, f"{name}.yml lost its dispatch trigger"
+
+
+def test_ci_concurrency_has_no_per_commit_push_arm():
+    assert "github.sha" not in _concurrency("ci")["group"]
