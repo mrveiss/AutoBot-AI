@@ -7602,7 +7602,6 @@
       "sourcesChecked": "Sources Checked",
       "cachedResult": "Cached Result",
       "noServicesWarning": "No threat intelligence services configured.",
-      "noServicesEnvHint": "Set VIRUSTOTAL_API_KEY or URLVOID_API_KEY environment variables.",
       "configureSettings": "Configure Settings",
       "domainSecurityConfig": "Domain Security Configuration",
       "domainSecurityDesc": "Current domain validation settings and lists",
@@ -7616,12 +7615,7 @@
       "clearHistory": "Clear History",
       "failedToCheckUrl": "Failed to check URL",
       "setupTitle": "Set up threat intelligence",
-      "setupDesc": "No threat-intelligence providers are configured yet. Add a provider API key to enable URL reputation checks and domain security analysis.",
-      "setupStepVirusTotal": "VirusTotal — set the VIRUSTOTAL_API_KEY environment variable with a free or paid API key from your VirusTotal account.",
-      "setupStepUrlVoid": "URLVoid — set the URLVOID_API_KEY environment variable with an API key from your URLVoid (APIVoid) account.",
-      "setupStepRestart": "Restart the backend so the new provider key is picked up.",
-      "setupStepsHeading": "Configure a provider",
-      "openSettings": "Open threat intelligence settings"
+      "setupDesc": "No threat-intelligence providers are configured yet. Add a provider API key to enable URL reputation checks and domain security analysis."
     },
     "threatSettings": {
       "title": "Threat Intelligence Settings",
