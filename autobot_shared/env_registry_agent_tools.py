@@ -414,3 +414,48 @@ register_env_var(
         component="web_research",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_MINIFIED_MIN_LENGTH",
+        type=int,
+        default=200,
+        range=(1, None),
+        description=(
+            "Characters a single line must exceed before the auto-tools sanitizers consider its context minified "
+            "third-party code (#19046). Beyond the length, the line must also hold more than "
+            "AUTOBOT_MINIFIED_MIN_COMMAS commas OR contain a dotted identifier chain such as a.b.c; then the "
+            "match is skipped. A malformed value falls back to the default; minimum 1."
+        ),
+        component="analytics",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_MINIFIED_MIN_COMMAS",
+        type=int,
+        default=10,
+        range=(0, None),
+        description=(
+            "Commas a line longer than AUTOBOT_MINIFIED_MIN_LENGTH must exceed to count as minified (#19046). "
+            "Alternatively that long line counts as minified when it contains a dotted identifier chain such as "
+            "a.b.c, regardless of its commas. A malformed value falls back to the default; minimum 0."
+        ),
+        component="analytics",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_MINIFIED_MAX_WHITESPACE_RATIO",
+        type=float,
+        default=0.1,
+        range=(0.0, 1.0),
+        description=(
+            "Fraction of whitespace above which a long context is hand-written, not minified, so the auto-tools "
+            "sanitizers still scan it (#19046). A malformed value falls back to the default; clamped to 0..1."
+        ),
+        component="analytics",
+    )
+)

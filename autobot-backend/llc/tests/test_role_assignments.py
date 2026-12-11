@@ -25,7 +25,6 @@ from typing import AsyncIterator
 
 import pytest
 import pytest_asyncio
-import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -66,30 +65,8 @@ async def session_factory() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
 _ADMIN_USER = uuid.uuid4()
 
 
-async def _grant_admin(session_factory, company_id: uuid.UUID) -> None:  # noqa: ANN001
-    """Make ``_ADMIN_USER`` an admin of this company, once."""
-    async with session_factory() as session:
-        existing = await session.execute(
-            sa.select(LLCCompanyMembership.id).where(
-                LLCCompanyMembership.company_id == company_id,
-                LLCCompanyMembership.user_id == _ADMIN_USER,
-            )
-        )
-        if existing.scalar_one_or_none() is not None:
-            return
-        session.add(
-            LLCCompanyMembership(
-                id=uuid.uuid4(),
-                company_id=company_id,
-                user_id=_ADMIN_USER,
-                role=MembershipRole.ADMIN.value,
-            )
-        )
-        await session.commit()
-
-
 async def _seed_role(session_factory, company_id: uuid.UUID, name: str) -> uuid.UUID:  # noqa: ANN001
-    await _grant_admin(session_factory, company_id)
+    await harness.grant_admin(session_factory, company_id, _ADMIN_USER)
     async with session_factory() as session:
         role = await RoleService().create(session, company_id=company_id, name=name, actor_user_id=_ADMIN_USER)
         await session.commit()
@@ -258,7 +235,7 @@ async def test_cannot_assign_to_another_companys_role(session_factory):  # noqa:
     company_a, company_b = uuid.uuid4(), uuid.uuid4()
     # Admin of company_a too: without this the authorisation gate fires
     # first and the test would no longer reach the scoping check.
-    await _grant_admin(session_factory, company_a)
+    await harness.grant_admin(session_factory, company_a, _ADMIN_USER)
     theirs = await _seed_role(session_factory, company_b, "SRE")
 
     async with session_factory() as session:
@@ -302,7 +279,7 @@ async def test_end_tenure_is_company_scoped(session_factory):  # noqa: ANN001
     company_a, company_b = uuid.uuid4(), uuid.uuid4()
     # Admin of company_a too: without this the authorisation gate fires
     # first and the test would no longer reach the scoping check.
-    await _grant_admin(session_factory, company_a)
+    await harness.grant_admin(session_factory, company_a, _ADMIN_USER)
     role_b = await _seed_role(session_factory, company_b, "SRE")
 
     async with session_factory() as session:
@@ -519,7 +496,7 @@ async def test_a_scoped_out_end_tenure_emits_nothing(session_factory):  # noqa: 
     company_a, company_b = uuid.uuid4(), uuid.uuid4()
     # Admin of company_a too: without this the authorisation gate fires
     # first and the test would no longer reach the scoping check.
-    await _grant_admin(session_factory, company_a)
+    await harness.grant_admin(session_factory, company_a, _ADMIN_USER)
     role_b = await _seed_role(session_factory, company_b, "SRE")
 
     async with session_factory() as session:
@@ -703,7 +680,7 @@ async def test_vacate_holder_is_company_scoped(session_factory):  # noqa: ANN001
     service = RoleAssignmentService()
     company_a, company_b = uuid.uuid4(), uuid.uuid4()
     role_b = await _seed_role(session_factory, company_b, "SRE")
-    await _grant_admin(session_factory, company_a)
+    await harness.grant_admin(session_factory, company_a, _ADMIN_USER)
     holder = uuid.uuid4()
 
     async with session_factory() as session:

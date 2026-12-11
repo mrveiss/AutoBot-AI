@@ -232,6 +232,7 @@ runs:
           exit 0
         fi
         export DEBIAN_FRONTEND=noninteractive
+        apt_ok_labels=""   # #23030: labels whose apt call succeeded; printed with any failure
 
         # Every bound this step uses, named once (#15515).
         readonly APT_ATTEMPTS=3           # tries per apt command
@@ -291,6 +292,29 @@ runs:
           printf '%s' "${n:-unknown}"
         }
 
+        # #23030: an "Unable to locate package" was silent, every apt output was discarded. An exhausted apt command now
+        # prints the state apt resolved against. Each probe reports its own failure, so a broken probe cannot replace
+        # the apt error the step exits with.
+        apt_index_report() {
+          local f lists n
+          echo "::group::apt index state after '$1' (last exit $2; succeeded:${apt_ok_labels:- none})"
+          for f in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
+            [ -f "$f" ] || continue
+            echo "--- $f"
+            sed -n '/^[[:space:]]*[^#[:space:]]/p' "$f" || echo "(unreadable: exit $?)"
+          done
+          echo "--- apt-cache policy for this step's install packages (ffmpeg tesseract-ocr)"
+          apt-cache policy ffmpeg tesseract-ocr || echo "(apt-cache failed: exit $?)"
+          # a missing or unreadable directory is "unknown", never a count of 0 (the status is read apart from wc)
+          if lists=$(ls /var/lib/apt/lists 2>/dev/null); then
+            n=$(printf '%s' "$lists" | grep -c . || true)
+          else
+            n=unknown
+          fi
+          echo "--- index files in /var/lib/apt/lists: $n"
+          echo "::endgroup::"
+        }
+
         apt_retry() {
           local label=$1 attempt rc=0 why="" tries="${APT_TRIES:-$APT_ATTEMPTS}" before after
           shift
@@ -298,7 +322,7 @@ runs:
             rc=0
             before=$(apt_cached_bytes)
             "$@" || rc=$?
-            if [ "$rc" -eq 0 ]; then return 0; fi
+            if [ "$rc" -eq 0 ]; then apt_ok_labels+=" ${label}"; return 0; fi
             after=$(apt_cached_bytes)
             why=""
             if [ "$rc" -eq "$TIMEOUT_KILLED" ]; then why=", timed out"; fi
@@ -310,6 +334,8 @@ runs:
             timeout "$APT_TIMEOUT_S" sudo dpkg --configure -a || echo "apt: dpkg --configure -a exited $?; the next attempt reports why" >&2
             sleep $((attempt * APT_BACKOFF_S))
           done
+          # #23030: the state is printed before any fallback changes the mirror list.
+          apt_index_report "$label" "$rc"
           if [ "${APT_NOT_FINAL:-0}" = 1 ]; then
             echo "apt: ${label}: failed ${tries} time(s) on this mirror; the fallback mirror is next (#19308)" >&2
             return 1

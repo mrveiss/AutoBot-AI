@@ -7,8 +7,8 @@
  *
  * WebSocket URLs built by buildAuthenticatedWsUrl (#6700) and its callers carry a
  * JWT in `?token=...` -- the only credential a browser can present on a WS
- * handshake. Composables that connect those URLs (useWebSocket.ts,
- * TerminalService.ts) log the full URL on connect/error for debugging, which
+ * handshake. Composables that connect those URLs (useWebSocket.ts)
+ * log the full URL on connect/error for debugging, which
  * used to be harmless because the URL carried no secret. It no longer is.
  *
  * Redacts the VALUE only -- the parameter name stays visible (`?token=REDACTED`)

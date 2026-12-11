@@ -91,7 +91,7 @@ BASELINE = {
     # number of shared stylesheets, not 381 components each with a private
     # copy of the design system.
     # #22349: -1 (chat panels, voice parts and Files tab onto kit components and utility classes)
-    "components_declaring_styles": 349,  # #18225: -1, a dialog moved onto BaseModal (350 -> 349); #18244 batch 2: -4, the Manage and Upload screens split onto kit components and utility classes, BatchSelectionToolbar and KnowledgeView left their style blocks (355 -> 351); #22200: -4, the composer parts (ChatInput, McpPromptPicker, SlashCommandDropdown, ProviderFallbackChip) onto kit components and utility classes, the new parts declare none (359 -> 355); #18243: -2, the chat frame (header, sidebar, collaboration panel, context bar) onto kit components and utility classes (361 -> 359); #14776: the main-app EmptyState fork retired into the kit adapter (362 -> 361); #19903 AC2: the main app ToastContainer retired into the kit (363 -> 362); #19532: the retired main-GUI SettingsPanel (365 -> 364); #19217: the retired main-app web research editors (366 -> 365); #14780 OrgChart drawer: 367 -> 366 (the slide transition CSS left for BaseDrawer); #14778: -1, the local BaseInput fork retired into the kit (on main's 368); #18849: -1, the local BaseButton fork retired into the kit; #18819: -2 (ErrorBanner and ui/BaseAlert retired into the kit BaseAlert);  #14778: BaseTable and DataTable forks left for the kit (-2);  #14776: the local BaseBadge fork left for the kit (376 -> 375), then the local BaseCard + BasePanel (375 -> 373); #18240: App.vue's scoped <style> went with the header split (lowered from 379).; #18354: DarkModeToggle and the main-app LanguageSwitcher left for the kit
+    "components_declaring_styles": 338,  # #22851: deleted replaced UI (349 -> 338); #18225: -1, a dialog moved onto BaseModal (350 -> 349); #18244 batch 2: -4, the Manage and Upload screens split onto kit components and utility classes, BatchSelectionToolbar and KnowledgeView left their style blocks (355 -> 351); #22200: -4, the composer parts (ChatInput, McpPromptPicker, SlashCommandDropdown, ProviderFallbackChip) onto kit components and utility classes, the new parts declare none (359 -> 355); #18243: -2, the chat frame (header, sidebar, collaboration panel, context bar) onto kit components and utility classes (361 -> 359); #14776: the main-app EmptyState fork retired into the kit adapter (362 -> 361); #19903 AC2: the main app ToastContainer retired into the kit (363 -> 362); #19532: the retired main-GUI SettingsPanel (365 -> 364); #19217: the retired main-app web research editors (366 -> 365); #14780 OrgChart drawer: 367 -> 366 (the slide transition CSS left for BaseDrawer); #14778: -1, the local BaseInput fork retired into the kit (on main's 368); #18849: -1, the local BaseButton fork retired into the kit; #18819: -2 (ErrorBanner and ui/BaseAlert retired into the kit BaseAlert);  #14778: BaseTable and DataTable forks left for the kit (-2);  #14776: the local BaseBadge fork left for the kit (376 -> 375), then the local BaseCard + BasePanel (375 -> 373); #18240: App.vue's scoped <style> went with the header split (lowered from 379).; #18354: DarkModeToggle and the main-app LanguageSwitcher left for the kit
     # Earlier #17020: Terminal.vue removed (dead, zero live callers)
     # Distinct class names declared anywhere in the frontend.
     #
@@ -104,35 +104,8 @@ BASELINE = {
     # as measuring page SIZE, not duplication, and is interim until #15455
     # replaces them with a real duplication measure.
     # #22349: -14 (chat panels, voice parts and Files tab rules left for kit components and tokens)
-    # #18748: -2, the analysis history panel reuses the existing history classes and kit components (5059 -> 5057);
-    # #18225: the dialogs moved onto BaseModal dropped their local class vocabularies (5097 -> 5059);
-    # #18244 batch 2: the Manage and Upload screens, BatchSelectionToolbar and the Knowledge sidebar left their local
-    # class vocabularies for kit components, utilities and SectionShell (5182 -> 5111); #18243 merge with main
-    # (message stream split, #22179): 5201 -> 5182 measured on the merged tree; #22200: the composer rewrite drops its
-    # local class vocabulary (5264 -> 5201); #18244: the advanced-area notice onto the kit BaseCard, -1 (5265 ->
-    # 5264); Knowledge screen port, -48 on the merged tree with #18243 (5313 -> 5265); #18243: -5, the chat header and
-    # sidebar rules left for kit components and utilities (5318 -> 5313); #20670: -1, the admin-status control styles
-    # became utility classes (5319 -> 5318); #20513: -2 on main's 5321 (KnowledgeBaseOptIn onto BaseButton; 5321 - 2 =
-    # 5319); #21032: -1 more, merged tree measures 5321 (main 5322); #20682: -2, the detach button rules left
-    # WorkflowCanvas for utility classes (5324 -> 5322); #17677: -1, WorkflowRunner's own .step-actions left for the
-    # shared approval card (5325 -> 5324); #18978: BacklogCreateModal onto the kit (-5) on main's 5330; T77 merge with
-    # main: 5330 measured on the merged tree; T78 merge of #20579 + #20479: 5334 measured on the merged tree; #14776:
-    # the main-app EmptyState fork retired into the kit adapter (5360 -> 5359); #19904 batch 2: 5381 -> 5360, 29 more
-    # views onto BaseButton; #19904 batch 1: 5391 -> 5388, per-view .btn* rules retired into BaseButton; #19903 AC2:
-    # both app ToastContainers retired into the kit (-14) on 5405; #19903: the retired NotificationConfigModal and the
-    # toast/result reuse (-16) on main's 5421; #17562 batch 2: five tables onto BaseTable (-4) on 5425; #19532: the
-    # retired main-GUI SettingsPanel (-6); #19217: the retired main-app web research editors (-23) on main's 5454;
-    # #17562: six hand-rolled tables onto the kit BaseTable (-12) on main's 5466; #13422: risk-badge, risk-pill, cost-
-    # pill and the level-* risk classes left for the kit RiskBadge (-3) on main's 5476; train-85b: #12741 show-more
-    # rules moved to TruncationNotice (-3) on main's 5479; train-84: #14780 BaseAvatar (-2) on main's 5481; #17829:
-    # the chat input status bar classes became utilities (-3); #14780 drawer adoption: 5492 -> 5484
-    # (SourcePreviewPanel, WorkItemDetail on BaseDrawer); #14778: -10, the local BaseInput fork retired into the kit
-    # (on main's 5502); #18242: -1 on main's 5503 (CustomDashboard onto DashboardGrid); #18849: -14, the local
-    # BaseButton fork retired into the kit; #18819: -14 (ErrorBanner and ui/BaseAlert retired into the kit BaseAlert);
-    # #14778: BaseTable and DataTable forks left for the kit (-26);  #14776: local BaseBadge retired (5594 -> 5585),
-    # then local BaseCard + BasePanel (5585 -> 5557); #17565: App.vue's hand-rolled .skip-links/.skip-link; train-85h
-    # merge: main's 5469 + this train's -3
-    "distinct_class_names": 5057,
+    # #18748: -2, the analysis history panel reuses the existing history classes and kit components (4974 -> 4972, measured on the merged tree)
+    "distinct_class_names": 4972,  # #18748: -2 on main's 4974; #22851: deleted replaced UI (5059 -> 4974); #18225: the dialogs moved onto BaseModal dropped their local class vocabularies (5097 -> 5059); #18244 batch 2: the Manage and Upload screens, BatchSelectionToolbar and the Knowledge sidebar left their local class vocabularies for kit components, utilities and SectionShell (5182 -> 5111); #18243 merge with main (message stream split, #22179): 5201 -> 5182 measured on the merged tree; #22200: the composer rewrite drops its local class vocabulary (5264 -> 5201); #18244: the advanced-area notice onto the kit BaseCard, -1 (5265 -> 5264); Knowledge screen port, -48 on the merged tree with #18243 (5313 -> 5265); #18243: -5, the chat header and sidebar rules left for kit components and utilities (5318 -> 5313); #20670: -1, the admin-status control styles became utility classes (5319 -> 5318); #20513: -2 on main's 5321 (KnowledgeBaseOptIn onto BaseButton; 5321 - 2 = 5319); #21032: -1 more, merged tree measures 5321 (main 5322); #20682: -2, the detach button rules left WorkflowCanvas for utility classes (5324 -> 5322); #17677: -1, WorkflowRunner's own .step-actions left for the shared approval card (5325 -> 5324); #18978: BacklogCreateModal onto the kit (-5) on main's 5330; T77 merge with main: 5330 measured on the merged tree; T78 merge of #20579 + #20479: 5334 measured on the merged tree; #14776: the main-app EmptyState fork retired into the kit adapter (5360 -> 5359); #19904 batch 2: 5381 -> 5360, 29 more views onto BaseButton; #19904 batch 1: 5391 -> 5388, per-view .btn* rules retired into BaseButton; #19903 AC2: both app ToastContainers retired into the kit (-14) on 5405; #19903: the retired NotificationConfigModal and the toast/result reuse (-16) on main's 5421; #17562 batch 2: five tables onto BaseTable (-4) on 5425; #19532: the retired main-GUI SettingsPanel (-6); #19217: the retired main-app web research editors (-23) on main's 5454; #17562: six hand-rolled tables onto the kit BaseTable (-12) on main's 5466; #13422: risk-badge, risk-pill, cost-pill and the level-* risk classes left for the kit RiskBadge (-3) on main's 5476; train-85b: #12741 show-more rules moved to TruncationNotice (-3) on main's 5479; train-84: #14780 BaseAvatar (-2) on main's 5481; #17829: the chat input status bar classes became utilities (-3); #14780 drawer adoption: 5492 -> 5484 (SourcePreviewPanel, WorkItemDetail on BaseDrawer); #14778: -10, the local BaseInput fork retired into the kit (on main's 5502); #18242: -1 on main's 5503 (CustomDashboard onto DashboardGrid); #18849: -14, the local BaseButton fork retired into the kit; #18819: -14 (ErrorBanner and ui/BaseAlert retired into the kit BaseAlert);  #14778: BaseTable and DataTable forks left for the kit (-26);  #14776: local BaseBadge retired (5594 -> 5585), then local BaseCard + BasePanel (5585 -> 5557); #17565: App.vue's hand-rolled .skip-links/.skip-link; train-85h merge: main's 5469 + this train's -3
     # replaced by the shared kit SkipLink (lowered from 5615). Earlier: #17020,
     # Terminal.vue removed -- pure deletion of dead code, lowered, not held.
     # #18354: DarkModeToggle and the main-app LanguageSwitcher left for the kit (5611 -> 5594).
@@ -141,8 +114,8 @@ BASELINE = {
     # so PRs that each remove rules never edit a shared line.
     # Files declaring at least one `.btn-*` CSS rule. Target is 1 — a single
     # shared stylesheet.
-    "button_definition_files": 65,  # #18225: 66 -> 65, a dialog moved onto BaseModal and BaseButton; #19904 batch 2: 79 -> 66, 29 views onto BaseButton, the ones keeping icon or tinted buttons keep those rules; #19904 batch 1: 98 -> 79, 25 views moved to BaseButton; #19217: the retired main-app web research editors (100 -> 99); #18849: 101 -> 100, the local BaseButton fork retired into the kit; Distinct `.btn-*` class names declared anywhere.
-    "button_class_names": 78,  # #18978: 79 -> 78; #19904 batch 2: 100 -> 79; #19904 batch 1: 103 -> 100; #18849: 115 -> 103, the local BaseButton fork retired into the kit; Distinct notification entry points. Target is 1 canonical API, the rest
+    "button_definition_files": 64,  # #22851: deleted replaced UI (65 -> 64); #18225: 66 -> 65, a dialog moved onto BaseModal and BaseButton; #19904 batch 2: 79 -> 66, 29 views onto BaseButton, the ones keeping icon or tinted buttons keep those rules; #19904 batch 1: 98 -> 79, 25 views moved to BaseButton; #19217: the retired main-app web research editors (100 -> 99); #18849: 101 -> 100, the local BaseButton fork retired into the kit; Distinct `.btn-*` class names declared anywhere.
+    "button_class_names": 67,  # #22851: deleted replaced UI (78 -> 67); #18978: 79 -> 78; #19904 batch 2: 100 -> 79; #19904 batch 1: 103 -> 100; #18849: 115 -> 103, the local BaseButton fork retired into the kit; Distinct notification entry points. Target is 1 canonical API, the rest
     # thin shims or removed.
     "notification_entry_points": 4,
     # Distinct date-formatting approaches in use.
@@ -159,17 +132,17 @@ BASELINE = {
 # system shape as `btn` versus `btn-action`, and consolidating them should show
 # up as one number falling to zero rather than as noise in the total.
 FAMILY_BASELINE = {
-    "btn": 79,  # #18978: 80 -> 79; #19904 batch 2: 101 -> 80; #19904 batch 1: 104 -> 101; #18849: 116 -> 104, the local BaseButton fork retired into the kit
-    "status": 112,  # #18244: Knowledge Browser port, 113 -> 112  # #17829: .status-left/.status-right became utilities in ChatInputStatusBar.vue
+    "btn": 68,  # #22851: deleted replaced UI (79 -> 68); #18978: 80 -> 79; #19904 batch 2: 101 -> 80; #19904 batch 1: 104 -> 101; #18849: 116 -> 104, the local BaseButton fork retired into the kit
+    "status": 107,  # #22851: deleted replaced UI (112 -> 107); #18244: Knowledge Browser port, 113 -> 112  # #17829: .status-left/.status-right became utilities in ChatInputStatusBar.vue
     "header": 20,  # #18243: -3, the chat header buttons moved onto the kit (23 -> 20); #14776: local BaseCard + BasePanel merged into the kit card (24 -> 23)
     "card": 57,  # #14776: local BaseCard + BasePanel merged into the kit card (67 -> 57)
     "badge": 41,  # #18243: merged with main (46), chat type badges onto the kit BaseBadge, 41 measured; #18244: Knowledge Browser port, 47 -> 46  # #14776: the local BaseBadge fork left for the kit (58 -> 50)
     "result": 50,  # #18244: Knowledge Browser port, 52 -> 50
-    "progress": 47,
+    "progress": 46,  # #22851: deleted replaced UI (47 -> 46)
     "stat": 38,
     "panel": 19,  # #14780 drawer adoption: 23 -> 19 (SourcePreviewPanel, WorkItemDetail on BaseDrawer); #14776: local BaseCard + BasePanel merged into the kit card (34 -> 23)
     "form": 24,  # #22200: the MCP prompt picker rewrite (25 -> 24); #19217: the retired main-app web research editors (27 -> 26)
-    "action": 25,  # #22200: the composer rewrite (27 -> 25)
+    "action": 24,  # #22851: deleted replaced UI (25 -> 24); #22200: the composer rewrite (27 -> 25)
     "modal": 24,  # #21032: the bulk-assign modal left BacklogView for BacklogBulkAssignModal, on the kit form field (-1)
     "empty": 21,  # #14776: the main-app EmptyState fork retired into the kit adapter (22 -> 21); #14778: DataTable empty-cell left (23 -> 22)
     "error": 30,  # #18819: -5 (ErrorBanner and ui/BaseAlert retired into the kit BaseAlert);
