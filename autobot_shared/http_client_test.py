@@ -8,6 +8,7 @@ Genuine outbound-call failures must log at ERROR by default; only callers that
 opt in (health probes) get the DEBUG downgrade.
 """
 
+import asyncio
 import logging
 from contextlib import contextmanager
 from unittest.mock import AsyncMock, patch
@@ -102,6 +103,58 @@ async def test_tracked_session_defers_pool_recreation_while_in_flight():
             orig_pending,
             orig_pool_size,
         )
+
+
+@pytest.mark.asyncio
+async def test_close_while_recreation_waits_on_the_lock_leaves_no_open_session():
+    """#23031: close() holds the lock; a recreation and a get_session() queued behind it must not
+    build a session after it finishes (nothing would ever close it)."""
+    client = HTTPClientManager()
+    parked, release = asyncio.Event(), asyncio.Event()
+
+    async def _slow_close() -> None:
+        fake_session.closed = True  # a session mid-close reports closed, so get_session() must queue on the lock
+        parked.set()
+        await release.wait()
+
+    fake_session = AsyncMock()
+    fake_session.closed = False
+    fake_session.close = _slow_close
+    saved = (client._session, client._closed, client._active_requests)
+    client._session, client._closed, client._active_requests = fake_session, False, 0
+    try:
+        with patch.object(client, "_create_session", AsyncMock()) as mock_create:
+            closer = asyncio.create_task(client.close())
+            await parked.wait()  # close() holds the lock
+            recreate = asyncio.create_task(client._handle_pool_recreation())
+            getter = asyncio.create_task(client.get_session())
+            await asyncio.sleep(0)  # both are queued on the lock
+            release.set()
+            await closer
+            await recreate
+            with pytest.raises(RuntimeError):
+                await getter
+            mock_create.assert_not_called()
+            assert client._session is None
+    finally:
+        client._session, client._closed, client._active_requests = saved
+
+
+@pytest.mark.asyncio
+async def test_close_before_deferred_recreation_skips_it():
+    """#23031: the deferred recreation in decrement_active() also stops once close() has run."""
+    client = HTTPClientManager()
+    fake_session = AsyncMock()
+    fake_session.closed = False
+    saved = (client._session, client._closed, client._active_requests, client._pending_pool_recreation)
+    client._session, client._active_requests, client._pending_pool_recreation = fake_session, 1, True
+    client._closed = True
+    try:
+        with patch.object(client, "_create_session", AsyncMock()) as mock_create:
+            await client.decrement_active()
+            mock_create.assert_not_called()
+    finally:
+        client._session, client._closed, client._active_requests, client._pending_pool_recreation = saved
 
 
 @pytest.mark.asyncio
