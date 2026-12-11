@@ -114,6 +114,8 @@ class HTTPClientManager:
 
         if self._session is None or self._session.closed:
             async with self._lock:
+                if self._closed:  # close() ran while this call waited for the lock
+                    raise RuntimeError("HTTPClientManager has been closed")
                 # Double-check after acquiring lock
                 if self._session is None or self._session.closed:
                     await self._create_session()
@@ -202,6 +204,8 @@ class HTTPClientManager:
             # instead of creating a second session that this one then overwrites. Lock order is
             # _counter_lock -> _lock; nothing takes them the other way round.
             async with self._lock:
+                if self._closed:  # close() won the lock first: a new session would never be closed
+                    return
                 await self._create_session()
 
     async def _adjust_pool_size(self) -> None:
@@ -415,6 +419,8 @@ class HTTPClientManager:
             # #23031: _counter_lock is released above, so taking _lock here keeps the order
             # _counter_lock -> _lock and stops a concurrent get_session() creating a second session.
             async with self._lock:
+                if self._closed:  # close() won the lock first: a new session would never be closed
+                    return
                 await self._create_session()
 
     @asynccontextmanager
