@@ -19,8 +19,8 @@
 #   |-----------|-------------------------|-------------------------------------|
 #   | bandit    | 0 findings, all severities, against `.bandit` over the three
 #   |           | scanned trees           | GATES at `any`, no allowance        |
-#   | pip-audit | 4 advisories, all in chromadb==1.5.9 (run 32834864623)
-#   |           |                         | GATES at `any`, 4 named allowances  |
+#   | pip-audit | 8 advisories: 4 in chromadb==1.5.9 (run 32834864623), 4 in orjson==3.13.0 (#23048)
+#   |           |                         | GATES at `any`, 8 named allowances  |
 #   | npm audit | scans EVERY workspace with a lockfile (#16131). Blocking
 #   |           | for autobot-frontend; reporting-only for the rest until
 #   |           | each is triaged. Previously autobot-frontend ONLY (#13400),
@@ -122,9 +122,9 @@ jobs:
     # runs at `any` — filtering by a severity the tool never emits would pass
     # everything through while looking like a threshold.
     #
-    # MEASURED BACKLOG: 4 advisories, every one of them in `chromadb==1.5.9`
+    # MEASURED BACKLOG: 8 advisories — 4 in `chromadb==1.5.9` (below) and 4 in `orjson==3.13.0` (#23048).
     # (PYSEC-2026-311, CVE-2026-45830, CVE-2026-45831, CVE-2026-45833). They are
-    # named individually below rather than absorbed by a count, so a FIFTH
+    # named individually below rather than absorbed by a count, so a NINTH
     # advisory — or a different advisory in a different package — turns this step
     # red on the run it appears. An allowance the scanner has stopped reporting
     # also fails, so this list must shrink as the fix lands. Bumping chromadb is
@@ -132,6 +132,11 @@ jobs:
     # verification, not a line in a CI-wiring change.
     #
     # #15520 — the PYSEC-2026-3740 (nltk) allowance is retired: nltk 3.10.4 is no longer reported.
+    #
+    # #23048 — four orjson==3.13.0 advisories (PYSEC-2026-4403, -4404, -4405, -4406, published
+    # 2026-12-10) affect every release through 3.13.0 and no fixed release exists. AutoBot imports no
+    # orjson; langsmith pulls it in (requirements-ci/langchain.txt). Owner decision 2026-12-11:
+    # allowed by name until upstream ships a fix, then bumped and these four lines removed.
     - name: Python Dependency Audit
       run: |
         set -euo pipefail
@@ -153,7 +158,11 @@ jobs:
           --allow-id PYSEC-2026-311 \
           --allow-id CVE-2026-45830 \
           --allow-id CVE-2026-45831 \
-          --allow-id CVE-2026-45833
+          --allow-id CVE-2026-45833 \
+          --allow-id PYSEC-2026-4403 \
+          --allow-id PYSEC-2026-4404 \
+          --allow-id PYSEC-2026-4405 \
+          --allow-id PYSEC-2026-4406
 
     # REPORT ONLY, and the step name says so (#13543). `safety check` without
     # credentials is deprecated upstream and cannot be relied on to produce a
