@@ -114,6 +114,42 @@ class TestCrossThreadHandOff:
             await asyncio.wait_for(recorded.wait(), timeout=2)
         assert results == [True]
 
+    @pytest.mark.asyncio
+    async def test_drain_waits_for_a_cross_thread_write_and_the_hook_finds_its_loop(self) -> None:
+        """#23031: a write handed over from a worker thread is audit work too, even while it runs on the loop."""
+        started, release, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        async def slow_record(event):
+            started.set()
+            await release.wait()
+            finished.set()
+
+        with patch.object(audit, "record", side_effect=slow_record):
+            audit._remember_loop()
+            worker = threading.Thread(target=lambda: audit.emit(_event()))
+            worker.start()
+            worker.join()
+            assert asyncio.get_running_loop() in audit.pending_audit_loops()  # queued, not yet started
+            await asyncio.wait_for(started.wait(), timeout=2)
+            assert asyncio.get_running_loop() in audit.pending_audit_loops()  # running on the loop
+            asyncio.get_running_loop().call_later(0.05, release.set)
+            await audit.drain()
+        assert finished.is_set()
+        assert not audit.pending_audit_loops()
+
+    def test_a_write_whose_loop_closed_is_pruned(self) -> None:
+        """#23031: a loop that closes before running the hand-over leaves no entry holding it forever."""
+        loop = asyncio.new_event_loop()
+        coro = asyncio.sleep(0)
+        future = asyncio.run_coroutine_threadsafe(coro, loop)  # queued; the loop never runs it
+        audit._track_cross_thread(future, loop)
+        assert loop in audit.pending_audit_loops()
+        loop.close()
+        assert loop not in audit.pending_audit_loops()
+        assert future.cancelled()
+        assert future not in audit._CROSS_THREAD_WRITES
+        coro.close()
+
     def test_nothing_to_hand_to_is_reported_not_silent(self) -> None:
         with patch.object(audit, "_LOOP", None), patch.object(audit, "record", new=AsyncMock()):
             assert audit.emit(_event()) is False
