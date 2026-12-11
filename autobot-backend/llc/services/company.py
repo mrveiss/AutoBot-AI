@@ -26,6 +26,7 @@ from user_management.models.organization import Organization
 
 from .authz import NotAuthorisedError, may_attach_under, require_company_admin, require_company_admin_unless_platform
 from .base import LLCServiceBase
+from .company_audit import audit_company_created
 from .company_ceo import CompanyCEOService
 from .company_move_lock import CompanyCycleError, CompanyMoveLockMixin, deadlock_is_contention
 from .company_os.errors import CompanyOsError
@@ -83,8 +84,8 @@ class CompanyService(CompanyMoveLockMixin, LLCServiceBase):
     # CRUD
     # ------------------------------------------------------------------
 
-    async def create(self, data: CompanyCreate) -> Organization:
-        """Create a new company (Organization with LLC fields)."""
+    async def create(self, data: CompanyCreate, *, actor_user_id: Optional[str] = None) -> Organization:
+        """Create a company (an Organization); writes ``company.created`` for ``actor_user_id`` (#20101)."""
         await self._assert_prefix_unique(data.issue_prefix)
 
         if data.parent_org_id is not None:
@@ -108,6 +109,7 @@ class CompanyService(CompanyMoveLockMixin, LLCServiceBase):
         await self.session.flush()
 
         await self._place_in_hierarchy(org)
+        await audit_company_created(self.activity_log, self.session, org, actor_user_id)
 
         logger.info("LLC company created: %s (id=%s)", org.name, org.id)
         return org
