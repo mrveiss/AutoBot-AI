@@ -390,41 +390,6 @@ async def test_a_caller_may_name_their_own_principal_id_but_not_their_username(r
     await _post_usage(redis, monkeypatch, {"username": "alice", "role": "user"}, user_id="alice")  # no principal id
 
 
-VICTIM_ID = "11111111-2222-3333-4444-555555555555"
-
-
-@pytest.mark.asyncio
-async def test_a_username_in_the_id_format_cannot_bill_or_read_another_user(redis, monkeypatch):
-    from fastapi import HTTPException
-
-    attacker = {"user_id": "uuid-X", "username": VICTIM_ID, "org_id": ORG, "role": "user"}
-    with pytest.raises(HTTPException) as refused:
-        await _post_usage(redis, monkeypatch, attacker, user_id=VICTIM_ID)
-    assert refused.value.status_code == 403
-    await _totals(redis, VICTIM_ID, 9.0, 9)
-    result = await _usage_me(redis, monkeypatch, attacker, [{"user_id": VICTIM_ID, "id": "r1"}])
-    assert result.get("found") is not True and result["recent_requests"] == []
-
-
-@pytest.mark.asyncio
-async def test_my_usage_is_an_error_when_one_of_the_keys_cannot_be_read(redis, monkeypatch):
-    from api import usage
-
-    caller = {"user_id": "uuid-A", "username": "alice", "org_id": ORG, "role": "user"}
-    await _totals(redis, "uuid-A", 2.0, 2)
-    tracker = _tracker(redis)
-    tracker.get_recent_usage = AsyncMock(return_value=[])
-    real = tracker.get_cost_by_user
-
-    async def _read(uid):
-        return {"user_id": uid, "error": "Failed to retrieve user cost"} if uid == "alice" else await real(uid)
-
-    tracker.get_cost_by_user = _read
-    monkeypatch.setattr(usage, "get_cost_tracker", lambda: tracker)
-    result = await usage.get_my_usage(current_user=caller)
-    assert result["error"] == "Failed to retrieve user cost" and "cost_usd" not in result
-
-
 async def _usage_me(redis, monkeypatch, user, recent):
     from api import usage
 
@@ -442,14 +407,36 @@ async def _totals(redis, uid, cost, calls):
 
 
 @pytest.mark.asyncio
-async def test_my_usage_keeps_records_written_under_the_username(redis, monkeypatch):
+async def test_my_usage_of_a_caller_with_an_id_reads_only_that_id(redis, monkeypatch):
+    """A username can equal another principal's id, so it is not read; those records stay for admins."""
     caller = {"user_id": "uuid-A", "username": "alice", "org_id": ORG, "role": "user"}
-    await _totals(redis, "alice", 1.5, 1)  # written before the principal id was used
+    await _totals(redis, "alice", 1.5, 1)
     await _totals(redis, "uuid-A", 2.0, 2)
     recent = [{"user_id": "alice", "id": "r1"}, {"user_id": "uuid-A", "id": "r2"}, {"user_id": "bob", "id": "r3"}]
     result = await _usage_me(redis, monkeypatch, caller, recent)
-    assert (result["cost_usd"], result["call_count"], result["input_tokens"]) == (3.5, 3, 20)
-    assert [r["id"] for r in result["recent_requests"]] == ["r1", "r2"]
+    assert (result["cost_usd"], result["call_count"], result["input_tokens"]) == (2.0, 2, 10)
+    assert [r["id"] for r in result["recent_requests"]] == ["r2"]
+
+
+@pytest.mark.asyncio
+async def test_my_usage_of_a_caller_with_no_id_reads_the_username_key(redis, monkeypatch):
+    await _totals(redis, "dev_admin", 1.5, 1)
+    result = await _usage_me(redis, monkeypatch, {"username": "dev_admin", "role": "admin"}, [])
+    assert (result["cost_usd"], result["call_count"]) == (1.5, 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("victim", ["run:victim", "victim-id", "11111111-2222-3333-4444-555555555555"])
+async def test_a_username_equal_to_a_victims_id_can_neither_bill_nor_read_the_victim(redis, monkeypatch, victim):
+    from fastapi import HTTPException
+
+    attacker = {"user_id": "uuid-X", "username": victim, "org_id": ORG, "role": "user"}
+    with pytest.raises(HTTPException) as refused:
+        await _post_usage(redis, monkeypatch, attacker, user_id=victim)
+    assert refused.value.status_code == 403
+    await _totals(redis, victim, 9.0, 9)
+    result = await _usage_me(redis, monkeypatch, attacker, [{"user_id": victim, "id": "r1"}])
+    assert result.get("found") is not True and result["recent_requests"] == []
 
 
 @pytest.mark.asyncio

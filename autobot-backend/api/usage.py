@@ -16,7 +16,6 @@ Issue #1807: Usage metering and cost tracking.
 
 import csv
 import io
-import uuid
 from datetime import timedelta
 from typing import Any
 
@@ -161,15 +160,15 @@ async def get_my_usage(
     Issue #1807: Personal usage dashboard data.
     """
     tracker = get_cost_tracker()
-    ids = _caller_keys(current_user)
-    if not ids:
+    keys = _caller_keys(current_user)
+    if not keys:
         return {"found": False, "message": "User identity not available"}
 
-    data = _merge_totals([await tracker.get_cost_by_user(uid) for uid in ids])
+    data = await tracker.get_cost_by_user(keys[0])
 
-    # Enrich with recent usage records filtered to this user (a record carries exactly one of their keys)
+    # Enrich with recent usage records filtered to this user
     recent = await tracker.get_recent_usage(limit=200)
-    user_recent = [r for r in recent if r.get("user_id") in ids][:50]
+    user_recent = [r for r in recent if r.get("user_id") in keys][:50]
 
     return {
         **data,
@@ -187,43 +186,15 @@ def _caller_id(current_user: dict) -> str:
     return resolve_principal_id(current_user) or current_user.get("username", "")
 
 
-def _is_id_shaped(name: str) -> bool:
-    """True when ``name`` is in the format principal ids are minted in (a UUID), so it could be someone's id."""
-    try:
-        uuid.UUID(name)
-    except ValueError:
-        return False
-    return True
-
-
 def _caller_keys(current_user: dict) -> list[str]:
-    """Every key a caller's usage is kept under, the principal id first.
+    """The keys a caller's usage is read under: their principal id alone, else (no id) their username.
 
-    Records written before the principal id was used are under the username and are still theirs (never hidden),
-    but a username in the id format could be ANOTHER user's id, so it is read only when it is the caller's own id.
+    A username can equal ANOTHER principal's id (ids are not a fixed format: id, user_id or sub, run:/device:
+    names), so a caller with an id never reads the username key. Records stored under a username stay stored
+    and readable by admins (``/by-user/{user_id}``).
     """
-    principal, username = _caller_id(current_user), current_user.get("username", "")
-    if username and username != principal and not _is_id_shaped(username):
-        return [key for key in (principal, username) if key]
-    return [principal] if principal else []
-
-
-_TOTAL_KEYS = ("cost_usd", "input_tokens", "output_tokens", "call_count")
-
-
-def _merge_totals(parts: list[dict]) -> dict:
-    """One user's totals from their per-key reads. The keys are distinct hashes, so no call is counted twice.
-
-    A failed read fails the whole answer: partial totals must not read as complete.
-    """
-    for index, part in enumerate(parts):
-        if part.get("error"):
-            logger.error("Usage totals unreadable under key #%d of %d; no partial totals returned", index, len(parts))
-            return part
-    found = [part for part in parts if part.get("found")]
-    if not found:
-        return parts[0]
-    return {**found[0], **{key: sum(part.get(key, 0) for part in found) for key in _TOTAL_KEYS}}
+    key = _caller_id(current_user)
+    return [key] if key else []
 
 
 def _event_user(body: UsageRecordEndpointRequest, current_user: dict) -> str:
