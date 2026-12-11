@@ -387,9 +387,7 @@ class Orchestrator(_DeprecatedRequestMixin):
 
     async def _validate_llm_model(self, model_name: str) -> bool:
         try:
-            # #6983: migrated to LLMService.chat() — returns LLMResponse with .content/.error attrs
-            # #20586: a startup probe for the orchestrator's model, run for no person or agent, so it has no
-            # LLM principal and the budget gate does not apply; its one-word call is not billed to anyone.
+            # #6983 LLMService.chat(); #20586: startup probe, no person/agent so no LLM principal, no budget gate
             response = await self.llm_service.chat(
                 [{"role": "user", "content": "Test connection"}],
                 model_name=model_name,
