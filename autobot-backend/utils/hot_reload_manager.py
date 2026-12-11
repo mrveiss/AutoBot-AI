@@ -31,7 +31,6 @@ _SRC_ROOT = Path(__file__).parent.parent  # the backend root (historically src/)
 _PROJECT_ROOT = _SRC_ROOT.parent  # project root
 
 
-
 class HotReloadDisabled(RuntimeError):
     """The file watcher is development tooling and is refused unless explicitly enabled (#22946)."""
 

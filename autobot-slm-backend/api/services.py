@@ -44,7 +44,6 @@ from models.schemas import (
 from services.auth import get_current_user
 from services.database import get_db
 from services.journal_fetch import JournalFetchTimeout, build_journal_command, fetch_service_journal
-from services.sync_restart import record_backend_start
 from services.service_restart import (
     build_service_ssh_cmd,
     fetch_failure_diagnostics,
@@ -54,6 +53,7 @@ from services.service_restart import (
 )
 from services.service_upsert import upsert_service
 from services.ssh_utils import ssh_destination_args, ssh_options
+from services.sync_restart import record_backend_start
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/nodes", tags=["services"])

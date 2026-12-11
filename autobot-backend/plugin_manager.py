@@ -327,18 +327,7 @@ async def reload_plugin(
     plugin_name: str,
     admin_check: bool = Depends(check_admin_permission),
 ) -> Dict[str, str]:
-    """
-    Pick up a plugin's changed code by restarting the backend (#22946).
-
-    Nothing is re-imported in a running worker; the restart is scheduled through the SLM on every backend node so
-    every worker loads the plugin once.
-
-    Args:
-        plugin_name: Plugin name
-
-    Returns:
-        ``accepted`` once a restart is scheduled
-    """
+    """Pick up changed plugin code: a backend restart on every backend node, never an in-place reload (#22946)."""
     loader = get_plugin_loader()
 
     try:

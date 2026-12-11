@@ -464,7 +464,7 @@ features:
   enable_rum: false
   enable_analytics: true
   enable_debug_mode: true
-  enable_hot_reload: true
+  enable_hot_reload: false
   semantic_chunking: true
 
 # Development Settings
