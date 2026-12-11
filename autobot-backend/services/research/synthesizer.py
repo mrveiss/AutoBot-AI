@@ -18,6 +18,7 @@ from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from llm_shared.json_utils import extract_json_object
+from services.chat_budget_gate import raise_if_budget_refusal
 
 from .models import ResearchFactCitation, StoredFact
 
@@ -108,6 +109,7 @@ async def synthesize_answer(llm_service: Any, question: str, facts: List[StoredF
         )
 
     response = await llm_service.chat(messages=_build_synthesis_messages(question, facts), temperature=0.0)
+    raise_if_budget_refusal(response)  # an exhausted budget is a 402, not "synthesis failed" (#20586)
     if response.error:
         logger.warning("synthesize_answer: LLM call failed: %s", response.error)
         return SynthesisResult(answer="Synthesis failed; raw facts are available below.", citations=[], confidence=0.0)
