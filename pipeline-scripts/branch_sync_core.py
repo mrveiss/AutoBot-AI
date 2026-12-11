@@ -18,7 +18,7 @@ import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from autobot_shared.git_refs import is_safe_ref  # noqa: E402  # the one argv ref validator (#18125)
@@ -180,6 +180,29 @@ def ci_hold_reason(runs: Any) -> str:
         return f"ci.yml run {latest.get('id')} is {status} at the head"
     if status == "completed" and conclusion == "success":
         return f"ci.yml run {latest.get('id')} succeeded at the head"
+    return ""
+
+
+#: Branches stack-land pushes: main merged with each PR head, tested by one ci.yml run (#23045).
+STACK_BRANCH_PREFIX = "stack/"
+
+
+def stack_hold_reason(runs: Any, contains: Callable[[str], bool]) -> str:
+    """Why a PR must not be synced: a ci.yml run on a ``stack/*`` branch that tests its head is running or green.
+
+    A stack run's head SHA is the stack tip, never the PR head, so ``ci_hold_reason`` cannot see it (#23045).
+    ``contains(tip)`` answers whether the PR head is an ancestor of that tip. Syncing such a PR moves its head
+    and stack-land refuses the whole stack (head moved), throwing the run away. A failed or cancelled stack run
+    holds nothing.
+    """
+    for run in runs or []:
+        if not isinstance(run, dict) or not str(run.get("head_branch") or "").startswith(STACK_BRANCH_PREFIX):
+            continue
+        status, conclusion, tip = run.get("status"), run.get("conclusion"), str(run.get("head_sha") or "")
+        state = status if status in CI_ACTIVE_STATUSES else ""
+        state = state or ("green" if status == "completed" and conclusion == "success" else "")
+        if state and tip and contains(tip):
+            return f"stack run {run.get('id')} on {run['head_branch']} is {state} with the head"
     return ""
 
 
