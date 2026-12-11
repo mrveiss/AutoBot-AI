@@ -17,17 +17,12 @@ importer re-runs the half-finished initialisation and dies somewhere else (torch
   second name),
 * ``eager_heavy_import`` -- a heavy library imported at module level when a lazy loader exists (lower severity).
 
-A deliberate reload or ``sys.modules`` drop is marked ``# double-load: ok (<reason>)`` (a real comment, with a
-reason) on the flagged line; only ``module_re_execution`` honours it, and it is the documented exception, not a
-baseline. The runtime half lives in ``repo_tests/_import_once_hook.py``.
+There is no exemption: nothing executes twice in a process, so every finding is a defect to fix. The runtime
+half lives in ``repo_tests/_import_once_hook.py``.
 """
 
 import ast
-import re
-import tokenize
 from typing import Iterator, List, Optional, Sequence, Tuple
-
-from autobot_shared.logging_manager import get_logger
 
 from ..models import AntiPatternResult
 from ..severity_utils import get_double_load_severity
@@ -45,8 +40,6 @@ RETRY = "retry_after_failed_import"
 RE_EXEC = "module_re_execution"
 TWO_NAMES = "two_import_names"
 EAGER = "eager_heavy_import"
-
-logger = get_logger(__name__)
 
 _Site = Tuple[int, str]
 _DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
@@ -104,20 +97,15 @@ def _blocks(tree: ast.AST) -> Iterator[Sequence[ast.stmt]]:
 class DoubleLoadDetector:
     """Static detector for code that can execute a module twice in one process."""
 
-    def detect_file_level(
-        self, tree: ast.AST, file_path: str, lines: Optional[List[str]] = None
-    ) -> List[AntiPatternResult]:
-        """Every double-load rule for one parsed file; sites marked ``# double-load: ok`` are skipped."""
+    def detect_file_level(self, tree: ast.AST, file_path: str) -> List[AntiPatternResult]:
+        """Every double-load rule for one parsed file."""
         found = [
             *self.detect_retries(tree, file_path),
             *self.detect_re_execution(tree, file_path),
             *self.detect_two_names(tree, file_path),
             *self.detect_eager_heavy(tree, file_path),
         ]
-        if lines is None:
-            return found
-        comments = _comments(lines)
-        return [f for f in found if not _allowed(f, comments)]
+        return found
 
     def detect_retries(self, tree: ast.AST, file_path: str) -> List[AntiPatternResult]:
         """An import in ``try`` followed by the same module imported again in a handler or later in the block."""
@@ -197,35 +185,6 @@ def _puts_own_dir_on_path(node: ast.AST) -> bool:
     return "__file__" in text and hops == 1
 
 
-_MARKER = re.compile(r"#\s*double-load:\s*ok\s*\(\s*\S.*\)")
-
-
-def _comments(lines: List[str]) -> dict:
-    """``{line number: comment text}`` from real COMMENT tokens, so a string literal never counts as a marker.
-
-    Fails closed: source that cannot be tokenized yields the comments read so far (none after the error), so no
-    marker is honoured and the finding stays reported. The failure is logged at debug.
-    """
-    out: dict = {}
-    try:
-        for tok in tokenize.generate_tokens(iter([line + "\n" for line in lines]).__next__):
-            if tok.type == tokenize.COMMENT:
-                out[tok.start[0]] = tok.string
-    except (tokenize.TokenError, IndentationError, StopIteration) as exc:
-        logger.debug("double-load: cannot tokenize for markers, none honoured: %s", exc)
-    return out
-
-
-def _allowed(finding: AntiPatternResult, comments: dict) -> bool:
-    """Only a deliberate reload or ``sys.modules`` drop may be excused: ``# double-load: ok (<reason>)``.
-
-    A retried import or a second import name is never excusable, so the marker is ignored for those rules.
-    """
-    if finding.metrics["rule"] != RE_EXEC:
-        return False
-    return all(_MARKER.search(comments.get(s["line"], "")) for s in finding.metrics["sites"])
-
-
 _DESCRIPTIONS = {
     RETRY: "{name} is imported again after a try/except import: a failed first import is re-run",
     RE_EXEC: "{name} re-executes modules in one process",
@@ -234,7 +193,7 @@ _DESCRIPTIONS = {
 }
 _SUGGESTIONS = {
     RETRY: "Import once through llm_shared.torch_loader (LazyAttr): it records the first failure, never re-runs it",
-    RE_EXEC: "Keep one module identity; if reload is the feature, mark the line '# double-load: ok (reason)'",
+    RE_EXEC: "Restart the worker through the builtin updater (services.backend_restart) instead of re-executing",
     TWO_NAMES: "Import it under one dotted name from one sys.path root",
     EAGER: "Resolve it on first use with LazyAttr / lazy_torch / modules_available",
 }

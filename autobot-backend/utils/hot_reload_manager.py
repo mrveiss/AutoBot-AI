@@ -5,23 +5,23 @@
 # Author: mrveiss
 """
 Hot Reload Manager for AutoBot Development
-Enables reloading of chat workflow modules without backend restart
+Picks up changed chat workflow modules by scheduling a backend restart (#22946): nothing is re-imported in a
+running worker, so every worker loads each module exactly once.
 """
 
 import asyncio
 import concurrent.futures
 import importlib
-import inspect
-import sys
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, FrozenSet, Set
+from typing import Any, Dict, FrozenSet, Set
 
 from watchdog.events import FileSystemEventHandler
 from watchdog.observers import Observer
 
 from autobot_shared.async_compat import fire_and_forget_threadsafe
 from autobot_shared.logging_manager import get_logger
+from services.backend_restart import BackendRestartUnavailable, schedule_backend_restart
 
 logger = get_logger(__name__)
 
@@ -79,7 +79,6 @@ class HotReloadManager:
     def __init__(self):
         """Initialize hot reload manager with module tracking structures."""
         self.watched_modules: Dict[str, Any] = {}
-        self.module_callbacks: Dict[str, Set[Callable]] = {}
         self.observer: Observer | None = None
         self.watched_paths: Set[Path] = set()
         self.reload_lock = asyncio.Lock()
@@ -138,7 +137,6 @@ class HotReloadManager:
                 self._loop = None
 
                 self.watched_modules.clear()
-                self.module_callbacks.clear()
                 self.watched_paths.clear()
 
             logger.info("Hot reload manager stopped")
@@ -146,65 +144,41 @@ class HotReloadManager:
         except Exception as e:
             logger.error("Error stopping hot reload manager: %s", e)
 
-    def register_module(self, module_name: str, callback: Callable | None = None) -> None:
-        """Register a module for hot reloading"""
+    def register_module(self, module_name: str) -> None:
+        """Register a module whose changes should schedule a backend restart"""
         try:
-            # Import the module initially
-            module = importlib.import_module(module_name)
-            self.watched_modules[module_name] = module
-
-            # Register callback for reload notifications
-            if callback:
-                if module_name not in self.module_callbacks:
-                    self.module_callbacks[module_name] = set()
-                self.module_callbacks[module_name].add(callback)
-
+            self.watched_modules[module_name] = importlib.import_module(module_name)
             logger.debug("Registered module for hot reload: %s", module_name)
-
         except ImportError as e:
             logger.warning("Could not register module %s: %s", module_name, e)
 
-    def register_chat_workflow_modules(self, callback: Callable | None = None) -> None:
+    def register_chat_workflow_modules(self) -> None:
         """Register all chat workflow modules for hot reloading"""
         for module_name in self.chat_workflow_modules:
-            self.register_module(module_name, callback)
+            self.register_module(module_name)
 
     async def reload_module(self, module_name: str) -> bool:
-        """Manually reload a specific module"""
+        """Pick up changed code for a registered module by scheduling a backend restart (#22946).
+
+        True when a restart is scheduled or already pending; False when the module is not registered or
+        the updater cannot be asked. The module is never re-imported in this process.
+        """
+        if module_name not in self.watched_modules:
+            logger.warning("Module %s not registered for hot reload", module_name)
+            return False
         async with self.reload_lock:
             try:
-                if module_name in self.watched_modules:
-                    # Clear module from sys.modules to force reload
-                    if module_name in sys.modules:
-                        del sys.modules[module_name]  # double-load: ok (hot reload IS the feature)
-
-                    # Clear any submodules
-                    submodules_to_clear = [name for name in sys.modules.keys() if name.startswith(module_name + ".")]
-                    for submodule in submodules_to_clear:
-                        del sys.modules[submodule]  # double-load: ok (hot reload IS the feature)
-
-                    # Reload the module
-                    new_module = importlib.import_module(module_name)
-                    self.watched_modules[module_name] = new_module
-
-                    # Notify callbacks
-                    await self._notify_callbacks(module_name, new_module)
-
-                    logger.info("Successfully reloaded module: %s", module_name)
-                    return True
-                else:
-                    logger.warning(f"Module {module_name} not registered for hot reload")
-                    return False
-
-            except Exception as e:
-                logger.error("Failed to reload module %s: %s", module_name, e)
+                await schedule_backend_restart(f"hot reload of {module_name}")
+                return True
+            except BackendRestartUnavailable as e:
+                logger.error("Cannot restart the backend for %s: %s", module_name, e)
                 return False
 
     async def reload_chat_workflow(self) -> Dict[str, bool]:
         """Reload all chat workflow modules"""
         results = {}
 
-        logger.info("Reloading chat workflow modules...")
+        logger.info("Scheduling a backend restart for the chat workflow modules...")
 
         for module_name in self.chat_workflow_modules:
             if module_name in self.watched_modules:
@@ -212,7 +186,7 @@ class HotReloadManager:
                 results[module_name] = success
 
         successful_reloads = sum(1 for success in results.values() if success)
-        logger.info(f"Chat workflow reload complete: {successful_reloads}/{len(results)} modules reloaded")
+        logger.info(f"Chat workflow reload complete: {successful_reloads}/{len(results)} modules covered by the restart")
 
         return results
 
@@ -257,18 +231,6 @@ class HotReloadManager:
         except (ValueError, IndexError):
             return None
 
-    async def _notify_callbacks(self, module_name: str, new_module: Any) -> None:
-        """Notify registered callbacks of module reload"""
-        if module_name in self.module_callbacks:
-            for callback in self.module_callbacks[module_name]:
-                try:
-                    if inspect.iscoroutinefunction(callback):
-                        await callback(module_name, new_module)
-                    else:
-                        callback(module_name, new_module)
-                except Exception as e:
-                    logger.error("Callback error for %s: %s", module_name, e)
-
     def get_module(self, module_name: str) -> Any | None:
         """Get a registered module"""
         return self.watched_modules.get(module_name)
@@ -283,7 +245,6 @@ class HotReloadManager:
             "running": self.observer is not None and self.observer.is_alive(),
             "watched_modules": list(self.watched_modules.keys()),
             "watched_paths": [str(path) for path in self.watched_paths],
-            "callback_count": {module: len(callbacks) for module, callbacks in self.module_callbacks.items()},
         }
 
 
@@ -305,11 +266,6 @@ async def stop_hot_reload() -> None:
 async def reload_chat_workflow() -> Dict[str, bool]:
     """Reload chat workflow modules"""
     return await hot_reload_manager.reload_chat_workflow()
-
-
-def register_chat_workflow_callback(callback: Callable) -> None:
-    """Register a callback for chat workflow reloads"""
-    hot_reload_manager.register_chat_workflow_modules(callback)
 
 
 async def get_hot_reload_status() -> Dict[str, Any]:

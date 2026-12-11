@@ -34,7 +34,7 @@ router = APIRouter(
 )
 async def reload_chat_workflow():
     """
-    Reload all chat workflow modules without restarting the backend
+    Pick up changed chat workflow modules: schedules a backend restart (#22946), so every worker loads them once
     """
     try:
         # Import hot reload manager (lazy import to avoid circular dependencies)
@@ -51,7 +51,7 @@ async def reload_chat_workflow():
 
         overall_success = len(successful_reloads) > 0
 
-        message = f"Reloaded {len(successful_reloads)} chat workflow modules"
+        message = f"Backend restart scheduled for {len(successful_reloads)} chat workflow modules"
         if failed_reloads:
             message += f", {len(failed_reloads)} failed"
 
@@ -76,7 +76,7 @@ async def reload_chat_workflow():
 )
 async def reload_module(request: ReloadRequest):
     """
-    Reload a specific module
+    Pick up a changed module: schedules a backend restart (#22946); the module is not re-imported in place
     """
     try:
         if not request.module_name:
@@ -98,13 +98,13 @@ async def reload_module(request: ReloadRequest):
         if success:
             return ReloadResponse(
                 success=True,
-                message=f"Successfully reloaded {request.module_name}",
+                message=f"Backend restart scheduled for {request.module_name}",
                 reloaded_modules=[request.module_name],
             )
         else:
             return ReloadResponse(
                 success=False,
-                message=f"Failed to reload {request.module_name}",
+                message=f"Could not schedule a backend restart for {request.module_name}",
                 errors=[request.module_name],
             )
 

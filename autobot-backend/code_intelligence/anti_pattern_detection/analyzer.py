@@ -17,7 +17,7 @@ import ast
 import asyncio
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from code_intelligence.python_files import cache_covers_exclusions, collect_python_files, is_excluded, read_source_text
@@ -150,7 +150,7 @@ class AntiPatternSuiteAnalyzer(SemanticAnalysisMixin):
             self._coupler.collect_imports(file_path)
 
         patterns.extend(self._analyze_ast_nodes(tree, file_path, lines))
-        patterns.extend(self._run_file_level_detections(tree, file_path, lines))
+        patterns.extend(self._run_file_level_detections(tree, file_path))
 
     def analyze_directory(self, directory: str) -> AnalysisReport:
         """
@@ -273,7 +273,7 @@ class AntiPatternSuiteAnalyzer(SemanticAnalysisMixin):
 
             classes, functions, node_patterns = self._analyze_file_nodes(tree, file_path, lines)
             patterns.extend(node_patterns)
-            patterns.extend(self._run_file_level_detections(tree, file_path, lines))
+            patterns.extend(self._run_file_level_detections(tree, file_path))
 
         except SyntaxError as e:
             logger.debug("Syntax error in %s: %s", file_path, e)
@@ -378,7 +378,6 @@ class AntiPatternSuiteAnalyzer(SemanticAnalysisMixin):
         self,
         tree: ast.AST,
         file_path: str,
-        lines: Optional[List[str]] = None,
     ) -> List[AntiPatternResult]:
         """Run file-level detections."""
         patterns: List[AntiPatternResult] = []
@@ -386,7 +385,7 @@ class AntiPatternSuiteAnalyzer(SemanticAnalysisMixin):
         if self.detect_naming:
             patterns.extend(self._naming.detect_missing_docstrings(tree, file_path))
             patterns.extend(self._naming.detect_magic_numbers(tree, file_path))
-        patterns.extend(self._double_load.detect_file_level(tree, file_path, lines))  # #22946
+        patterns.extend(self._double_load.detect_file_level(tree, file_path))  # #22946
         patterns.extend(self._bloater.detect_data_clumps(tree, file_path))
         return patterns
 
@@ -462,7 +461,7 @@ class AntiPatternSuiteAnalyzer(SemanticAnalysisMixin):
             self._coupler.collect_imports(file_path)
 
         patterns.extend(self._analyze_ast_nodes(tree, file_path, lines))
-        patterns.extend(self._run_file_level_detections(tree, file_path, lines))
+        patterns.extend(self._run_file_level_detections(tree, file_path))
         return True
 
     def _create_analysis_report(

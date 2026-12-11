@@ -51,6 +51,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_mixin import AsyncRedisClientMixin
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config
+from services.backend_restart import BackendRestartUnavailable, schedule_backend_restart
 from services.mcp_bridge_manifest import MCPBridgeManifest
 from type_defs.common import Metadata
 
@@ -1008,50 +1009,30 @@ async def disable_mcp_bridge(name: str) -> Metadata:
     error_code_prefix="MCP_REGISTRY",
 )
 async def reload_mcp_bridge(name: str) -> Metadata:
-    """Hot-reload a bridge module and refresh its manifest (Issue #4462).
+    """Pick up a changed bridge by restarting the backend (Issue #4462, #22946).
 
-    Returns 202 because importlib.reload only affects the current uvicorn worker;
-    other workers retain the previous state until they are restarted.
+    Nothing is re-imported in a running worker: ``importlib.reload`` reached only the worker that took the
+    request. The restart is scheduled through the builtin updater, so every worker loads the bridge once and
+    the manifest registry is rebuilt from the fresh module at boot. Returns 202: accepted, restart scheduled.
     """
     _find_bridge_by_name(name)
-    manifest_entry = _MANIFEST_REGISTRY.get(name)
-    if not manifest_entry:
+    if not _MANIFEST_REGISTRY.get(name):
         raise HTTPException(status_code=404, detail=f"Bridge '{name}' not found in manifest registry")
-    _, module_path = manifest_entry
-    if not module_path:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"Bridge '{name}' was registered via an entry-point (module path unknown) "
-                "and cannot be hot-reloaded. Restart the server to pick up changes."
-            ),
-        )
-    logger.warning(
-        "reload_mcp_bridge('%s'): importlib.reload affects only this uvicorn worker; others keep the old module.",
-        name,
-    )
     try:
-        mod = importlib.import_module(module_path)
-        importlib.reload(mod)  # double-load: ok (reload IS the feature: operator-triggered MCP bridge reload)
-        new_manifest = getattr(mod, "MANIFEST", None)
-        if isinstance(new_manifest, MCPBridgeManifest):
-            _MANIFEST_REGISTRY[name] = (new_manifest, module_path)
-            logger.info("Reloaded bridge '%s' — MANIFEST updated", name)
-        else:
-            logger.warning("Reloaded bridge '%s' has no MANIFEST attribute", name)
-    except Exception as e:
-        logger.error("Failed to reload bridge '%s': %s", name, e)
-        raise HTTPException(status_code=500, detail=safe_http_detail(e, f"Failed to reload bridge '{name}'"))
+        scheduled = await schedule_backend_restart(f"reload of MCP bridge '{name}'")
+    except BackendRestartUnavailable as e:
+        logger.error("reload_mcp_bridge('%s'): %s", name, e)
+        raise HTTPException(status_code=503, detail=safe_http_detail(e, "Backend restart is unavailable"))
     mcp_cache.invalidate_all()
-    toggle_svc = get_toggle_service()
-    enabled = await toggle_svc.is_bridge_enabled(name)
+    enabled = await get_toggle_service().is_bridge_enabled(name)
     return {
         "status": "accepted",
         "bridge": name,
         "enabled": enabled,
         "message": (
-            f"Bridge '{name}' reloaded on this worker. "
-            "Other uvicorn workers retain the previous state until restarted."
+            f"Restart scheduled so bridge '{name}' reloads on every worker."
+            if scheduled
+            else f"A backend restart is already scheduled; bridge '{name}' reloads with it."
         ),
         "timestamp": datetime.now(tz=timezone.utc).isoformat(),
     }

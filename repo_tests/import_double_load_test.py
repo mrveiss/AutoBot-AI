@@ -3,8 +3,8 @@
 """No module may execute twice in one process (#22946): the static and the runtime half of one guard.
 
 * Static: ``DoubleLoadDetector`` (codebase analytics' anti-pattern suite) over the first-party tree. Its
-  retry, re-execution and second-name findings are the failures; a deliberate site carries
-  ``# double-load: ok (reason)`` on the flagged line. There is no baseline, so a new double load fails.
+  retry, re-execution and second-name findings are the failures. There is no baseline and no exemption: any
+  double load fails.
 * Runtime: ``_import_once_hook`` inside the import-hermeticity sandbox counts executions per ``__file__``
   and fails the probe naming the file and both module names. The controls prove it can fail; the full-
   population sweep runs when ``AUTOBOT_IMPORT_HERMETICITY_SWEEP`` is set, as the hermeticity sweep does.
@@ -47,12 +47,12 @@ def test_no_first_party_module_can_execute_twice_by_construction() -> None:
     detector = DoubleLoadDetector()
     found = []
     for rel, source in _first_party_sources():
-        for item in detector.detect_file_level(ast.parse(source), rel, source.split("\n")):
+        for item in detector.detect_file_level(ast.parse(source), rel):
             if item.metrics["rule"] in _STATIC_RULES:
                 found.append(item.description)
     assert (
         not found
-    ), "module(s) can execute twice in one process (fix, or mark '# double-load: ok (reason)'):\n" + "\n".join(found)
+    ), "module(s) can execute twice in one process (fix it):\n" + "\n".join(found)
 
 
 def _sandbox_with_hook(tmp: str, roots: list[str]) -> str:

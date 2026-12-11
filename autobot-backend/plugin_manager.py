@@ -28,13 +28,14 @@ from autobot_shared.plugin_sdk import (
     TrustTier,
 )
 from autobot_shared.plugin_sdk.base import PluginLoadError
-from autobot_shared.plugin_sdk.lifecycle import enable_attributed
+from autobot_shared.plugin_sdk.lifecycle import RestartRequired, enable_attributed
 from autobot_shared.plugin_sdk.loader import validate_plugin_config
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
 from plugin_enable_state import decide_plugin_enabled, plugin_decision_message, require_enabled
 from plugin_install import install_from_git, install_from_zip
 from plugin_paths import plugin_search_dirs, trusted_plugin_roots
+from services.backend_restart import BackendRestartUnavailable, schedule_backend_restart
 from services.provider_key_vault import plugin_credential_resolvers
 
 logger = get_logger(__name__)
@@ -326,28 +327,32 @@ async def reload_plugin(
     admin_check: bool = Depends(check_admin_permission),
 ) -> Dict[str, str]:
     """
-    Reload a plugin.
+    Pick up a plugin's changed code by restarting the backend (#22946).
+
+    Nothing is re-imported in a running worker; the restart is scheduled through the builtin updater so
+    every worker loads the plugin once.
 
     Args:
         plugin_name: Plugin name
 
     Returns:
-        Success message
+        ``accepted`` once a restart is scheduled
     """
     loader = get_plugin_loader()
 
-    success = await loader.reload_plugin(plugin_name)
+    try:
+        await loader.reload_plugin(plugin_name)  # False (unknown plugin) falls through to the 404
+    except RestartRequired:
+        try:
+            await schedule_backend_restart(f"reload of plugin {plugin_name}")
+        except BackendRestartUnavailable as exc:
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+        return {
+            "status": "accepted",
+            "message": f"Restart scheduled so plugin {plugin_name} loads its current code on every worker",
+        }
 
-    if not success:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Plugin not found: {plugin_name}",
-        )
-
-    return {
-        "status": "success",
-        "message": f"Plugin {plugin_name} reloaded successfully",
-    }
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Plugin not found: {plugin_name}")
 
 
 @router.post("/plugins/{plugin_name}/enable")
