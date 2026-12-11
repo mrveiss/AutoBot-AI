@@ -41,28 +41,38 @@ class AttemptState:
 
     ``last`` chains the attempt's deliveries: each one waits for the one before it, so the terminal
     never starts before the start finishes, even after the caller stopped waiting (#23031).
+    ``cancel_deadline`` is the one grace window a cancelled caller gets for the whole attempt: it opens
+    at the first wait and every later delivery spends only what is left of it.
     """
 
-    __slots__ = ("terminal_started", "last")
+    __slots__ = ("terminal_started", "last", "cancel_deadline")
 
     def __init__(self) -> None:
         self.terminal_started = False
         self.last: asyncio.Task | None = None
+        self.cancel_deadline: float | None = None
+
+    def grace_left(self) -> float:
+        """Seconds of the attempt's cancellation grace still unspent; the first call opens the window."""
+        now = asyncio.get_running_loop().time()
+        if self.cancel_deadline is None:
+            self.cancel_deadline = now + NOTIFY_CANCEL_GRACE_S
+        return max(0.0, self.cancel_deadline - now)
 
 
 def _keep_unwatched(task: asyncio.Task) -> None:
     retain_task(task, _UNWATCHED_DELIVERIES, label=_UNWATCHED_LABEL)
 
 
-async def _await_grace(task: asyncio.Task) -> None:
-    """Wait up to the grace period for *task*; it keeps running if this is interrupted."""
-    await asyncio.wait_for(asyncio.shield(task), NOTIFY_CANCEL_GRACE_S)
+async def _await_grace(task: asyncio.Task, timeout: float) -> None:
+    """Wait up to *timeout* seconds for *task*; it keeps running if this is interrupted."""
+    await asyncio.wait_for(asyncio.shield(task), timeout)
 
 
-async def _wait_out_cancellation(task: asyncio.Task) -> None:
-    """The caller was cancelled mid-delivery: give the delivery its grace period, then move on."""
+async def _wait_out_cancellation(task: asyncio.Task, attempt: AttemptState | None = None) -> None:
+    """The caller was cancelled mid-delivery: give the delivery what is left of the attempt's grace, then move on."""
     try:
-        await _await_grace(task)
+        await _await_grace(task, attempt.grace_left() if attempt is not None else NOTIFY_CANCEL_GRACE_S)
     except asyncio.TimeoutError:
         _keep_unwatched(task)
         logger.warning("observer delivery still running after %ss grace; not waiting for it", NOTIFY_CANCEL_GRACE_S)
@@ -115,7 +125,7 @@ async def deliver(notify: Awaitable[None], attempt: AttemptState | None = None, 
     *cancelled* says the caller is already handling a cancellation: it waits at most the grace period
     at once, an unfinished delivery is retained, and the result is True. If the attempt's previous delivery is
     still unfinished the new one cannot start yet: it is retained without waiting, so one grace is the most a
-    cancelled caller ever spends.
+    cancelled caller ever spends: the attempt's deliveries share one cancellation deadline.
 
     Returns True when the caller was cancelled meanwhile, after the delivery finished (or the grace lapsed);
     the caller must then raise CancelledError itself. A delivery that cancelled ITSELF is not the caller
@@ -127,7 +137,7 @@ async def deliver(notify: Awaitable[None], attempt: AttemptState | None = None, 
         _keep_unwatched(task)  # chained behind the unfinished start: waiting would not help, leave at once
         return True
     if cancelled:
-        await _wait_out_cancellation(task)
+        await _wait_out_cancellation(task, attempt)
         return True
     try:
         await asyncio.shield(task)
@@ -135,7 +145,7 @@ async def deliver(notify: Awaitable[None], attempt: AttemptState | None = None, 
     except asyncio.CancelledError:
         if task.cancelled():
             return _self_cancel_outcome()
-        await _wait_out_cancellation(task)
+        await _wait_out_cancellation(task, attempt)
         return True
 
 

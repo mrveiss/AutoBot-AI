@@ -26,7 +26,6 @@ import threading
 
 import pytest
 
-from autobot_shared.async_compat import pending_background_tasks
 from autobot_shared.logging_manager import get_logger
 
 logger = get_logger(__name__)
@@ -37,8 +36,7 @@ def _audit_loops() -> set[asyncio.AbstractEventLoop]:
     module = sys.modules.get("services.audit.audit")
     if module is None:
         return set()  # never imported, so no body can have spawned a write
-    name = module.AUDIT_TASK_NAME
-    return {t.get_loop() for t in pending_background_tasks() if t.get_name() == name and not t.done()}
+    return module.pending_audit_loops()
 
 
 def _owned_by_this_thread(loop: asyncio.AbstractEventLoop) -> bool:

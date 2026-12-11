@@ -19,6 +19,8 @@ Every producer -- ``emit``, ``emit_security``, ``emit_compliance``,
 """
 
 import asyncio
+import concurrent.futures
+import threading
 import time
 from typing import Any, Dict, List
 
@@ -167,6 +169,43 @@ def _remember_loop() -> asyncio.AbstractEventLoop | None:
     return _LOOP
 
 
+#: Writes handed over from a thread with no loop of its own, with the loop each runs on. The helper that
+#: hands them over keeps only a bare future, and the loop's task for one carries no audit name, so
+#: :func:`drain` and the testkit hook would otherwise never see it (#23031).
+_CROSS_THREAD_WRITES: dict["concurrent.futures.Future[Any]", asyncio.AbstractEventLoop] = {}
+_CROSS_THREAD_LOCK = threading.Lock()
+
+
+def _track_cross_thread(future: "concurrent.futures.Future[Any]", loop: asyncio.AbstractEventLoop) -> None:
+    """Register *future* until it is done; the callback runs at once if it already is."""
+    with _CROSS_THREAD_LOCK:
+        _CROSS_THREAD_WRITES[future] = loop
+
+    def _forget(done: "concurrent.futures.Future[Any]") -> None:
+        with _CROSS_THREAD_LOCK:
+            _CROSS_THREAD_WRITES.pop(done, None)
+
+    future.add_done_callback(_forget)
+
+
+def _hand_to_loop(event: AuditEvent) -> bool:
+    """Hand the write to the remembered serving loop from a thread without one."""
+    loop = _LOOP
+    future = fire_and_forget_threadsafe(record(event), name=AUDIT_TASK_NAME, loop=loop)
+    if future is None or loop is None:
+        return False
+    _track_cross_thread(future, loop)
+    return True
+
+
+def pending_audit_loops() -> set[asyncio.AbstractEventLoop]:
+    """Loops that own an in-flight audit write, background or handed over from another thread."""
+    loops = {t.get_loop() for t in pending_background_tasks() if t.get_name() == AUDIT_TASK_NAME and not t.done()}
+    with _CROSS_THREAD_LOCK:
+        loops.update(loop for future, loop in _CROSS_THREAD_WRITES.items() if not future.done())
+    return loops
+
+
 def emit(event: AuditEvent) -> bool:
     """Schedule :func:`record` without waiting; safe from any thread.
 
@@ -179,19 +218,22 @@ def emit(event: AuditEvent) -> bool:
     -- was recorded as a COMPLIANCE event whose action was the event's repr.
     """
     if _remember_loop() is None:
-        return fire_and_forget_threadsafe(record(event), name=AUDIT_TASK_NAME, loop=_LOOP) is not None
+        return _hand_to_loop(event)
     run_redis_write(record(event), label=AUDIT_TASK_NAME)
     return True
 
 
-def _pending_writes(loop: asyncio.AbstractEventLoop) -> list["asyncio.Task[Any]"]:
-    """Background audit writes still in flight on *loop*, never the task that is asking."""
+def _pending_writes(loop: asyncio.AbstractEventLoop) -> list["asyncio.Future[Any]"]:
+    """Audit writes still in flight on *loop* (background or cross-thread), never the task that is asking."""
     me = asyncio.current_task()
-    return [
+    writes: list[asyncio.Future[Any]] = [
         task
         for task in pending_background_tasks()
         if task.get_name() == AUDIT_TASK_NAME and not task.done() and task.get_loop() is loop and task is not me
     ]
+    with _CROSS_THREAD_LOCK:
+        handed = [f for f, owner in _CROSS_THREAD_WRITES.items() if owner is loop and not f.done()]
+    return writes + [asyncio.wrap_future(f, loop=loop) for f in handed]
 
 
 async def drain(timeout: float = AUDIT_DURABLE_TIMEOUT_SECONDS) -> None:

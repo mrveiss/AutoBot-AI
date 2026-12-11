@@ -113,6 +113,7 @@ async def test_close_while_recreation_waits_on_the_lock_leaves_no_open_session()
     parked, release = asyncio.Event(), asyncio.Event()
 
     async def _slow_close() -> None:
+        fake_session.closed = True  # a session mid-close reports closed, so get_session() must queue on the lock
         parked.set()
         await release.wait()
 

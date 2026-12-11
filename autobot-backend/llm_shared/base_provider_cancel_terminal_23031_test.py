@@ -221,9 +221,9 @@ async def test_double_cancel_during_the_grace_wait_propagates_with_one_terminal(
     in_grace = asyncio.Event()
     real_grace = notify_delivery._await_grace
 
-    async def _signalling_grace(task):
+    async def _signalling_grace(task, timeout):
         in_grace.set()
-        await real_grace(task)
+        await real_grace(task, timeout)
 
     monkeypatch.setattr(notify_delivery, "_await_grace", _signalling_grace)
     call = asyncio.create_task(provider.chat_completion(_request()))
@@ -324,7 +324,7 @@ async def test_a_caught_cancellation_with_a_stalled_error_hook_waits_only_the_gr
 async def test_a_cancelled_caller_behind_an_unfinished_start_waits_no_second_grace(monkeypatch):
     graces: list[object] = []
 
-    async def _counting_grace(task):
+    async def _counting_grace(task, timeout):
         graces.append(task)
 
     monkeypatch.setattr(notify_delivery, "_await_grace", _counting_grace)
@@ -363,3 +363,25 @@ async def test_a_delivery_cancelled_while_waiting_on_prev_closes_its_coroutine()
     assert coro.cr_frame is None  # closed, so no "never awaited" warning
     release.set()
     await prev
+
+
+async def test_start_and_terminal_share_one_cancellation_deadline(monkeypatch):
+    """A start that ends late in its grace leaves the terminal only the rest of it, never a second full grace."""
+    monkeypatch.setattr(notify_delivery, "NOTIFY_CANCEL_GRACE_S", 0.4)
+    attempt = notify_delivery.AttemptState()
+    release_start, release_terminal = asyncio.Event(), asyncio.Event()
+
+    async def _start() -> None:
+        await release_start.wait()
+
+    async def _terminal() -> None:
+        await release_terminal.wait()
+
+    loop = asyncio.get_running_loop()
+    loop.call_later(0.3, release_start.set)  # the start finishes late in its grace
+    began = loop.time()
+    assert await notify_delivery.deliver(_start(), attempt, cancelled=True)
+    await notify_delivery.deliver(_terminal(), attempt, cancelled=True)  # stalled terminal
+    assert loop.time() - began < 0.6  # one grace (0.4) plus slack, not 0.3 + 0.4
+    release_terminal.set()
+    await asyncio.gather(*notify_delivery.pending_unwatched())
