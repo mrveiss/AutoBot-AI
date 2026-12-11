@@ -25,9 +25,9 @@ from . import base_provider, rate_limit_backoff
 from .base_provider import BaseProvider
 from .models import LLMRequest, LLMResponse
 from .rate_limit_backoff import RateLimitError
+from testkit.provider_call_doubles import PROVIDER_S, FakeClock, NoRetry, OpenGate, PassthroughBreaker, TimedProvider
 
 HOLD_S = 5.0
-PROVIDER_S = 0.25
 
 
 async def _async_noop(*_args) -> None:
@@ -43,60 +43,10 @@ def _recorder(record):
     return _notify
 
 
-class _FakeClock:
-    def __init__(self) -> None:
-        self.now = 1000.0
-
-    def monotonic(self) -> float:
-        return self.now
-
-
-class _TimedProvider(BaseProvider):
-    """Provider whose call takes ``PROVIDER_S`` of fake time."""
-
-    def __init__(self, clock: _FakeClock) -> None:
-        super().__init__({"max_concurrent_requests": 1})
-        self.provider_name = "qwtest-21914"
-        self._clock = clock
-
-    async def _chat_completion_impl(self, request: LLMRequest) -> LLMResponse:
-        self._clock.now += PROVIDER_S
-        return LLMResponse(content="ok", provider=self.provider_name)
-
-    async def stream_completion(self, request: LLMRequest) -> AsyncIterator[str]:
-        yield ""
-
-    async def is_available(self) -> bool:
-        return True
-
-    async def list_models(self) -> List[str]:
-        return []
-
-
-class _PassthroughBreaker:
-    is_rejecting = False
-
-    async def call_async(self, fn):
-        return await fn()
-
-
-class _NoRetry:
-    async def execute_with_retry(self, fn, provider=None):
-        return await fn()
-
-
-class _OpenGate:
-    async def evaluate(self, request):
-        return None
-
-    async def record(self, request, response):
-        return None
-
-
 @pytest.fixture
 def observed(monkeypatch):
     """Patch every collaborator of chat_completion; return the recorded observations."""
-    clock = _FakeClock()
+    clock = FakeClock()
     seen: list = []
     errors: list = []
 
@@ -106,9 +56,9 @@ def observed(monkeypatch):
 
     monkeypatch.setattr(base_provider, "time", SimpleNamespace(monotonic=clock.monotonic))
     monkeypatch.setattr(base_provider, "get_llm_rate_limiter", lambda: SimpleNamespace(acquire=_token))
-    monkeypatch.setattr(base_provider, "get_backoff_handler", lambda: _NoRetry())
-    monkeypatch.setattr(base_provider, "get_token_budget_gate", lambda: _OpenGate())
-    monkeypatch.setattr(BaseProvider, "_completion_circuit_breaker", lambda self: _PassthroughBreaker())
+    monkeypatch.setattr(base_provider, "get_backoff_handler", lambda: NoRetry())
+    monkeypatch.setattr(base_provider, "get_token_budget_gate", lambda: OpenGate())
+    monkeypatch.setattr(BaseProvider, "_completion_circuit_breaker", lambda self: PassthroughBreaker())
     monkeypatch.setattr(BaseProvider, "_notify_request_started", staticmethod(_async_noop))
     monkeypatch.setattr(
         BaseProvider, "_notify_error", staticmethod(_recorder(lambda exc, _request: errors.append(exc)))
@@ -120,7 +70,7 @@ def observed(monkeypatch):
 
 async def test_latency_excludes_semaphore_wait_and_queue_wait_includes_it(observed):
     clock, seen, _errors = observed
-    provider = _TimedProvider(clock)
+    provider = TimedProvider(clock)
     request = LLMRequest(messages=[{"role": "user", "content": "hi"}])
 
     await provider._admission.acquire()  # another call holds the only slot
@@ -140,7 +90,7 @@ async def test_latency_excludes_semaphore_wait_and_queue_wait_includes_it(observ
 
 async def test_uncontended_call_records_zero_queue_wait(observed):
     clock, seen, _errors = observed
-    provider = _TimedProvider(clock)
+    provider = TimedProvider(clock)
     request = LLMRequest(messages=[{"role": "user", "content": "hi"}])
 
     response = await provider.chat_completion(request)
@@ -151,7 +101,7 @@ async def test_uncontended_call_records_zero_queue_wait(observed):
 
 async def test_failure_in_guarded_completion_notifies_error_once(observed, monkeypatch):
     clock, seen, errors = observed
-    provider = _TimedProvider(clock)
+    provider = TimedProvider(clock)
     boom = RuntimeError("boom")
 
     async def _raise(_request):
@@ -168,7 +118,7 @@ async def test_failure_in_guarded_completion_notifies_error_once(observed, monke
 
 async def test_cancellation_while_queued_notifies_error_once(observed):
     clock, seen, errors = observed
-    provider = _TimedProvider(clock)
+    provider = TimedProvider(clock)
 
     await provider._admission.acquire()  # the only slot is held
     call = asyncio.create_task(provider.chat_completion(LLMRequest(messages=[{"role": "user", "content": "hi"}])))
@@ -184,10 +134,10 @@ async def test_cancellation_while_queued_notifies_error_once(observed):
     provider._admission.release()
 
 
-class _RateLimitedOnceProvider(_TimedProvider):
+class _RateLimitedOnceProvider(TimedProvider):
     """Answers a provider rate limit once, then succeeds (#21929)."""
 
-    def __init__(self, clock: _FakeClock) -> None:
+    def __init__(self, clock: FakeClock) -> None:
         super().__init__(clock)
         self.calls = 0
 

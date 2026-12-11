@@ -555,11 +555,10 @@ if "llm_shared" not in sys.modules:
     _real_load_and_bind("llm_shared.observability", _llm_root / "observability" / "__init__.py")
     # #15026: header -> headroom-window mapping, imported at module level by base_provider.
     _real_load_and_bind("llm_shared.rate_limit_headers", _llm_root / "rate_limit_headers.py")
-    # #11541: pre-request cumulative token budget gate — base_provider imports it
-    # at module level (`from .token_budget import get_token_budget_gate`); light
-    # dep (autobot_shared.env_utils/logging_manager/singleton_factory + .models),
-    # load real before base_provider so the gate isn't a MagicMock stub.
+    # #11541/#23031: token budget gate + notify_delivery, both imported at module level by
+    # base_provider; the stub's empty __path__ cannot resolve them, and a miss fails its whole load.
     _real_load_and_bind("llm_shared.token_budget", _llm_root / "token_budget.py")
+    _real_load_and_bind("llm_shared.notify_delivery", _llm_root / "notify_delivery.py")
     _real_load_and_bind("llm_shared.base_provider", _llm_root / "base_provider.py")
     _real_load_and_bind("llm_shared.model_param_registry", _llm_root / "model_param_registry.py")
     _real_load_and_bind("llm_shared.provider_registry", _llm_root / "provider_registry.py")

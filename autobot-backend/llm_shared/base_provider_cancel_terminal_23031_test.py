@@ -21,8 +21,8 @@ import pytest
 from . import base_provider, notify_delivery
 from .admission import AdmissionTimeout
 from .base_provider import BaseProvider
-from .base_provider_queue_wait_21914_test import _FakeClock, _NoRetry, _OpenGate, _PassthroughBreaker, _TimedProvider
 from .models import LLMRequest
+from testkit.provider_call_doubles import FakeClock, NoRetry, OpenGate, PassthroughBreaker, TimedProvider
 
 
 class _ParkingRegistry:
@@ -50,8 +50,8 @@ class _ParkingRegistry:
         await self._deliver("error")
 
 
-def _wire(monkeypatch, park: str | None) -> tuple[_ParkingRegistry, _TimedProvider]:
-    clock = _FakeClock()
+def _wire(monkeypatch, park: str | None) -> tuple[_ParkingRegistry, TimedProvider]:
+    clock = FakeClock()
     registry = _ParkingRegistry(park)
 
     @asynccontextmanager
@@ -60,18 +60,18 @@ def _wire(monkeypatch, park: str | None) -> tuple[_ParkingRegistry, _TimedProvid
 
     monkeypatch.setattr(base_provider, "time", SimpleNamespace(monotonic=clock.monotonic))
     monkeypatch.setattr(base_provider, "get_llm_rate_limiter", lambda: SimpleNamespace(acquire=_token))
-    monkeypatch.setattr(base_provider, "get_backoff_handler", lambda: _NoRetry())
-    monkeypatch.setattr(base_provider, "get_token_budget_gate", lambda: _OpenGate())
-    monkeypatch.setattr(BaseProvider, "_completion_circuit_breaker", lambda self: _PassthroughBreaker())
+    monkeypatch.setattr(base_provider, "get_backoff_handler", lambda: NoRetry())
+    monkeypatch.setattr(base_provider, "get_token_budget_gate", lambda: OpenGate())
+    monkeypatch.setattr(BaseProvider, "_completion_circuit_breaker", lambda self: PassthroughBreaker())
     monkeypatch.setattr(base_provider, "obs_registry", registry)
-    return registry, _TimedProvider(clock)
+    return registry, TimedProvider(clock)
 
 
 def _request() -> LLMRequest:
     return LLMRequest(messages=[{"role": "user", "content": "hi"}])
 
 
-async def _cancel_while_parked(registry: _ParkingRegistry, provider: _TimedProvider) -> None:
+async def _cancel_while_parked(registry: _ParkingRegistry, provider: TimedProvider) -> None:
     call = asyncio.create_task(provider.chat_completion(_request()))
     await registry.parked.wait()
     call.cancel()
