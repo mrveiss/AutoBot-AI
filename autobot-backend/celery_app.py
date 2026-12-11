@@ -215,6 +215,11 @@ celery_app.conf.beat_schedule = {
         "task": "llc.scheduler.sprint_autoclose.run_daily_check",
         "schedule": crontab(hour=0, minute=5),
     },
+    # #20209: re-run the KB summary of a closed sprint whose summary failed after the close committed
+    "llc-sprint-summary-rerun": {
+        "task": "llc.scheduler.sprint_autoclose.run_summary_rerun",
+        "schedule": crontab(minute=40),
+    },
     # #11129 P2: dispose pending_disposal projects whose retention has elapsed
     "llc-project-disposal-sweep": {
         "task": "llc.scheduler.project_disposal_sweep.run_disposal_sweep",
