@@ -119,6 +119,17 @@ async def test_uncancelled_failure_is_start_then_error(monkeypatch):
     assert registry.events == ["start", "error"]
 
 
+@pytest.fixture(autouse=True)
+async def _drain_unwatched_deliveries():
+    """A failed test must not leak unwatched deliveries into the next one."""
+    yield
+    pending = notify_delivery.pending_unwatched()
+    for task in pending:
+        task.cancel()
+    await asyncio.gather(*pending, return_exceptions=True)
+    notify_delivery._UNWATCHED_DELIVERIES.clear()
+
+
 async def _until(predicate) -> None:
     """Yield to the loop until *predicate* holds (no timed sleep; bounded only so a failure cannot hang)."""
 
@@ -240,3 +251,25 @@ async def test_admission_timeout_is_start_then_response_and_no_error(monkeypatch
 
     assert response.error.startswith("admission timeout")
     assert registry.events == ["start", "response"]
+
+
+async def test_a_caller_cancel_racing_an_observer_self_cancel_still_propagates():
+    park = asyncio.Event()
+
+    async def _observer() -> None:
+        await park.wait()
+        raise asyncio.CancelledError  # the observer cancels ITSELF
+
+    caller = asyncio.create_task(notify_delivery.deliver(_observer()))
+    await asyncio.sleep(0)  # the delivery is parked
+    park.set()  # the observer's self-cancel is now scheduled ahead of the caller's wake-up...
+    caller.cancel()  # ...and the caller is cancelled in the same step
+
+    assert await caller is True  # the caller cancel was not swallowed
+
+
+async def test_an_observer_self_cancel_alone_does_not_cancel_the_caller():
+    async def _observer() -> None:
+        raise asyncio.CancelledError
+
+    assert await notify_delivery.deliver(_observer()) is False

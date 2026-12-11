@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 from typing import Awaitable
 
+from autobot_shared.async_compat import retain_task
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
 
@@ -27,6 +28,12 @@ NOTIFY_CANCEL_GRACE_S: float = env_float_clamped("LLM_NOTIFY_CANCEL_GRACE_S", 5.
 # Deliveries the caller stopped waiting for. Held so they are not garbage-collected mid-flight and so a late
 # failure is logged. Deliberately not fire_and_forget/_BACKGROUND_TASKS: those are the #23031 leak guard's set.
 _UNWATCHED_DELIVERIES: set[asyncio.Task] = set()
+_UNWATCHED_LABEL = "observer delivery after its caller stopped waiting"
+
+
+def pending_unwatched() -> frozenset[asyncio.Task]:
+    """Snapshot of the deliveries still running with nobody waiting on them."""
+    return frozenset(_UNWATCHED_DELIVERIES)
 
 
 class AttemptState:
@@ -38,16 +45,8 @@ class AttemptState:
         self.terminal_started = False
 
 
-def _retire_unwatched(task: asyncio.Task) -> None:
-    """Drop the reference to a finished unwatched delivery and log a failure nobody else will see."""
-    _UNWATCHED_DELIVERIES.discard(task)
-    if not task.cancelled() and task.exception() is not None:
-        logger.error("observer delivery failed after its caller stopped waiting", exc_info=task.exception())
-
-
 def _keep_unwatched(task: asyncio.Task) -> None:
-    _UNWATCHED_DELIVERIES.add(task)
-    task.add_done_callback(_retire_unwatched)
+    retain_task(task, _UNWATCHED_DELIVERIES, label=_UNWATCHED_LABEL)
 
 
 async def _await_grace(task: asyncio.Task) -> None:
@@ -72,6 +71,16 @@ async def _wait_out_cancellation(task: asyncio.Task) -> None:
         logger.exception("observer delivery failed after cancellation")
 
 
+def _self_cancel_outcome() -> bool:
+    """The delivery cancelled itself: True only if a caller cancel raced in (it must still propagate)."""
+    current = asyncio.current_task()
+    if current is not None and current.cancelling() > 0:
+        logger.warning("observer delivery cancelled itself while its caller was also cancelled")
+        return True
+    logger.warning("observer delivery cancelled itself; the caller was not cancelled")
+    return False
+
+
 async def deliver(notify: Awaitable[None]) -> bool:
     """Run one delivery to completion even if the caller is cancelled.
 
@@ -85,8 +94,7 @@ async def deliver(notify: Awaitable[None]) -> bool:
         return False
     except asyncio.CancelledError:
         if task.cancelled():
-            logger.warning("observer delivery cancelled itself; the caller was not cancelled")
-            return False
+            return _self_cancel_outcome()
         await _wait_out_cancellation(task)
         return True
 
