@@ -40,6 +40,11 @@ _AGENT_ID = uuid.uuid4()
 _CRON = "*/5 * * * *"
 
 
+def _quiet_log() -> MagicMock:
+    """An activity log that accepts every row: these tests drive a mocked session, not the audit table (#20101)."""
+    return MagicMock(record=AsyncMock())
+
+
 def _routine(
     routine_id: Optional[uuid.UUID] = None,
     status: RoutineStatus = RoutineStatus.ACTIVE,
@@ -96,7 +101,7 @@ def _session(scalar=None, scalars: Optional[List[Any]] = None) -> AsyncMock:
 @pytest.mark.asyncio
 async def test_routine_create() -> None:
     session = _session()
-    svc = RoutineService()
+    svc = RoutineService(activity_log=_quiet_log())
     routine = await svc.create(
         session,
         _COMPANY_ID,
@@ -123,7 +128,7 @@ async def test_routine_list() -> None:
     session = _session(scalars=[active])
     session.execute.return_value.scalars.return_value.all.return_value = [active]
 
-    svc = RoutineService()
+    svc = RoutineService(activity_log=_quiet_log())
     results = await svc.list(session, company_id=_COMPANY_ID, status=RoutineStatus.ACTIVE)
 
     assert len(results) == 1
@@ -141,7 +146,7 @@ async def test_routine_update() -> None:
     row = _routine(routine_id=routine_id)
     session = _session(scalar=row)
 
-    svc = RoutineService()
+    svc = RoutineService(activity_log=_quiet_log())
     updated = await svc.update(session, routine_id, cron_schedule="0 0 * * *")
 
     assert updated.cron_schedule == "0 0 * * *"
@@ -159,7 +164,7 @@ async def test_routine_soft_delete() -> None:
     row = _routine(routine_id=routine_id)
     session = _session(scalar=row)
 
-    svc = RoutineService()
+    svc = RoutineService(activity_log=_quiet_log())
     await svc.delete(session, routine_id)
 
     assert row.status == RoutineStatus.ARCHIVED
@@ -180,7 +185,7 @@ async def test_env_overlay_order() -> None:
     routine = _routine(env={"KEY": "routine_val", "ONLY_ROUTINE": "r"})
     session = _session()
 
-    svc = RoutineService()
+    svc = RoutineService(activity_log=_quiet_log())
     merged = await svc.resolve_env(
         session,
         routine,
@@ -212,7 +217,7 @@ async def test_secret_ref_resolution() -> None:
     mock_secret_service = AsyncMock()
     mock_secret_service.get.return_value = "supersecret"
 
-    svc = RoutineService()
+    svc = RoutineService(activity_log=_quiet_log())
     merged = await svc.resolve_env(session, routine, secret_service=mock_secret_service)
 
     mock_secret_service.get.assert_awaited_once_with(session, str(_COMPANY_ID), "db_password")
@@ -229,7 +234,7 @@ async def test_routine_run_record() -> None:
     routine_id = uuid.uuid4()
     session = _session()
 
-    svc = RoutineService()
+    svc = RoutineService(activity_log=_quiet_log())
     run = await svc.record_run(session, routine_id, status="queued")
 
     session.add.assert_called_once()
@@ -250,7 +255,7 @@ async def test_routine_runs_list() -> None:
     session = _session()
     session.execute.return_value.scalars.return_value.all.return_value = runs
 
-    svc = RoutineService()
+    svc = RoutineService(activity_log=_quiet_log())
     result = await svc.list_runs(session, routine_id, limit=10, offset=0)
 
     assert len(result) == 3
