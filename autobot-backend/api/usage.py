@@ -160,15 +160,15 @@ async def get_my_usage(
     Issue #1807: Personal usage dashboard data.
     """
     tracker = get_cost_tracker()
-    user_id: str = _caller_id(current_user)  # the key chat spend and /record keep a caller's usage under
-    if not user_id:
+    ids = _caller_keys(current_user)
+    if not ids:
         return {"found": False, "message": "User identity not available"}
 
-    data = await tracker.get_cost_by_user(user_id)
+    data = _merge_totals([await tracker.get_cost_by_user(uid) for uid in ids])
 
-    # Enrich with recent usage records filtered to this user
+    # Enrich with recent usage records filtered to this user (a record carries exactly one of their keys)
     recent = await tracker.get_recent_usage(limit=200)
-    user_recent = [r for r in recent if r.get("user_id") == user_id][:50]
+    user_recent = [r for r in recent if r.get("user_id") in ids][:50]
 
     return {
         **data,
@@ -184,6 +184,24 @@ async def get_my_usage(
 def _caller_id(current_user: dict) -> str:
     """The id the caller's spend is kept under: the canonical principal id the chat gate reads, else the username."""
     return resolve_principal_id(current_user) or current_user.get("username", "")
+
+
+def _caller_keys(current_user: dict) -> list[str]:
+    """Every key a caller's usage is kept under, the principal id first: records written before the principal id
+    was used are under the username, and are still theirs (never hidden)."""
+    keys = [_caller_id(current_user), current_user.get("username", "")]
+    return [key for i, key in enumerate(keys) if key and key not in keys[:i]]
+
+
+_TOTAL_KEYS = ("cost_usd", "input_tokens", "output_tokens", "call_count")
+
+
+def _merge_totals(parts: list[dict]) -> dict:
+    """One user's totals from their per-key reads. The keys are distinct hashes, so no call is counted twice."""
+    found = [part for part in parts if part.get("found")]
+    if not found:
+        return parts[0]
+    return {**found[0], **{key: sum(part.get(key, 0) for part in found) for key in _TOTAL_KEYS}}
 
 
 def _event_user(body: UsageRecordEndpointRequest, current_user: dict) -> str:

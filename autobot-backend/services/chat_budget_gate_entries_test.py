@@ -382,3 +382,37 @@ async def test_the_caller_may_name_their_own_username_or_principal_id(redis, mon
     caller = {"user_id": "uuid-A", "username": "alice", "org_id": ORG, "role": "user"}
     for named in ("alice", "uuid-A"):
         await _post_usage(redis, monkeypatch, caller, user_id=named)  # neither is another user: no 403
+
+
+async def _usage_me(redis, monkeypatch, user, recent):
+    from api import usage
+
+    tracker = _tracker(redis)
+    tracker.get_recent_usage = AsyncMock(return_value=recent)
+    monkeypatch.setattr(usage, "get_cost_tracker", lambda: tracker)
+    return await usage.get_my_usage(current_user=user)
+
+
+async def _totals(redis, uid, cost, calls):
+    await redis.hset(
+        f"{LLMCostTracker.USER_TOTALS_KEY}:{uid}",
+        mapping={"cost_usd": cost, "input_tokens": 10, "output_tokens": 20, "call_count": calls},
+    )
+
+
+@pytest.mark.asyncio
+async def test_my_usage_keeps_records_written_under_the_username(redis, monkeypatch):
+    caller = {"user_id": "uuid-A", "username": "alice", "org_id": ORG, "role": "user"}
+    await _totals(redis, "alice", 1.5, 1)  # written before the principal id was used
+    await _totals(redis, "uuid-A", 2.0, 2)
+    recent = [{"user_id": "alice", "id": "r1"}, {"user_id": "uuid-A", "id": "r2"}, {"user_id": "bob", "id": "r3"}]
+    result = await _usage_me(redis, monkeypatch, caller, recent)
+    assert (result["cost_usd"], result["call_count"], result["input_tokens"]) == (3.5, 3, 20)
+    assert [r["id"] for r in result["recent_requests"]] == ["r1", "r2"]
+
+
+@pytest.mark.asyncio
+async def test_my_usage_with_username_equal_to_id_is_one_read(redis, monkeypatch):
+    await _totals(redis, USER, 1.5, 1)
+    result = await _usage_me(redis, monkeypatch, {"user_id": USER, "username": USER, "role": "user"}, [])
+    assert (result["cost_usd"], result["call_count"]) == (1.5, 1)
