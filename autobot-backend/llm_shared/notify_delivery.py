@@ -37,12 +37,17 @@ def pending_unwatched() -> frozenset[asyncio.Task]:
 
 
 class AttemptState:
-    """Per-attempt record of whether its one terminal event has begun delivery."""
+    """Per-attempt record: whether its one terminal event has begun, and its last delivery task.
 
-    __slots__ = ("terminal_started",)
+    ``last`` chains the attempt's deliveries: each one waits for the one before it, so the terminal
+    never starts before the start finishes, even after the caller stopped waiting (#23031).
+    """
+
+    __slots__ = ("terminal_started", "last")
 
     def __init__(self) -> None:
         self.terminal_started = False
+        self.last: asyncio.Task | None = None
 
 
 def _keep_unwatched(task: asyncio.Task) -> None:
@@ -81,14 +86,37 @@ def _self_cancel_outcome() -> bool:
     return False
 
 
-async def deliver(notify: Awaitable[None]) -> bool:
+async def _after(prev: asyncio.Task | None, notify: Awaitable[None]) -> None:
+    """Run *notify* once *prev* is over; prev's failure or cancellation is its own business."""
+    if prev is not None and not prev.done():
+        # wait() does not cancel prev if this task is cancelled, and never raises prev's outcome
+        await asyncio.wait({prev})
+    await notify
+
+
+def _start_delivery(notify: Awaitable[None], attempt: AttemptState | None) -> asyncio.Task:
+    """Schedule *notify* behind the attempt's previous delivery and record it as the new last one."""
+    task = asyncio.ensure_future(_after(attempt.last if attempt is not None else None, notify))
+    if attempt is not None:
+        attempt.last = task
+    return task
+
+
+async def deliver(notify: Awaitable[None], attempt: AttemptState | None = None, *, cancelled: bool = False) -> bool:
     """Run one delivery to completion even if the caller is cancelled.
+
+    With *attempt*, the delivery starts only after the attempt's previous one has ended (ordering).
+    *cancelled* says the caller is already handling a cancellation: it waits at most the grace period
+    at once, an unfinished delivery is retained, and the result is True.
 
     Returns True when the caller was cancelled meanwhile, after the delivery finished (or the grace lapsed);
     the caller must then raise CancelledError itself. A delivery that cancelled ITSELF is not the caller
     being cancelled: it is logged and the caller carries on.
     """
-    task = asyncio.ensure_future(notify)
+    task = _start_delivery(notify, attempt)
+    if cancelled:
+        await _wait_out_cancellation(task)
+        return True
     try:
         await asyncio.shield(task)
         return False
@@ -99,8 +127,11 @@ async def deliver(notify: Awaitable[None]) -> bool:
         return True
 
 
-async def deliver_terminal(attempt: AttemptState, notify: Awaitable[None]) -> None:
-    """Deliver the attempt's one terminal event; re-raise a cancellation that arrived meanwhile."""
+async def deliver_terminal(attempt: AttemptState, notify: Awaitable[None], *, cancelled: bool = False) -> None:
+    """Deliver the attempt's one terminal event; re-raise a cancellation that arrived meanwhile.
+
+    *cancelled*: the caller's cancellation is already caught, so the wait is bounded by the grace period.
+    """
     attempt.terminal_started = True
-    if await deliver(notify):
+    if await deliver(notify, attempt, cancelled=cancelled):
         raise asyncio.CancelledError

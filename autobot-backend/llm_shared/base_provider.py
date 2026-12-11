@@ -191,9 +191,10 @@ class BaseProvider(ABC):
                 # notify_response/notify_error below, so the recorder's in-flight
                 # gauge stays balanced.
                 attempt = AttemptState()
-                if await deliver(self._notify_request_started(request, provider_key)):
-                    # Cancelled during the start delivery (now finished): the start needs its terminal.
-                    await deliver_terminal(attempt, self._notify_error(asyncio.CancelledError(), request))
+                if await deliver(self._notify_request_started(request, provider_key), attempt):
+                    # Cancelled during the start delivery: the start needs its terminal, sequenced after it.
+                    err = self._notify_error(asyncio.CancelledError(), request)
+                    await deliver_terminal(attempt, err, cancelled=True)
                     raise asyncio.CancelledError
                 return await self._complete_in_slot(request, provider_key, entered, attempt)
             finally:
@@ -231,7 +232,8 @@ class BaseProvider(ABC):
             return await self._admission_timeout_response(request, exc, entered, attempt)
         except (Exception, asyncio.CancelledError) as exc:
             if not attempt.terminal_started:
-                await deliver_terminal(attempt, self._notify_error(exc, request))
+                cancelled = isinstance(exc, asyncio.CancelledError)
+                await deliver_terminal(attempt, self._notify_error(exc, request), cancelled=cancelled)
             raise
 
     async def _timed_completion(self, request: LLMRequest, entered: float, attempt: AttemptState) -> LLMResponse:

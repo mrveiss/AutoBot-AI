@@ -150,8 +150,10 @@ async def test_a_stuck_observer_does_not_hang_a_cancelled_caller(monkeypatch):
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(call, 5)
 
-    assert registry.events == ["start", "error"]  # the caller moved on and still sent its one terminal
-    registry.release.set()  # now let the parked observer finish and drain the unwatched delivery
+    # the caller moved on; its one terminal is queued BEHIND the stalled start, never ahead of it
+    assert registry.events == ["start"]
+    assert len(notify_delivery.pending_unwatched()) == 2
+    registry.release.set()  # now let the parked observer finish and drain the unwatched deliveries
     await asyncio.gather(*notify_delivery._UNWATCHED_DELIVERIES)
     assert not notify_delivery._UNWATCHED_DELIVERIES
     assert registry.events == ["start", "error"]
@@ -228,11 +230,12 @@ async def test_double_cancel_during_the_grace_wait_propagates_with_one_terminal(
     await in_grace.wait()  # the caller is now waiting out the grace behind the parked observer
 
     call.cancel()  # second cancel, mid-grace
+    registry.release.set()  # the start finishes, so the queued terminal can follow at once
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(call, 5)
 
+    await asyncio.gather(*notify_delivery._UNWATCHED_DELIVERIES)
     assert registry.events == ["start", "error"]
-    registry.release.set()
     await asyncio.gather(*notify_delivery._UNWATCHED_DELIVERIES)
     assert registry.events == ["start", "error"]
 
@@ -273,3 +276,44 @@ async def test_an_observer_self_cancel_alone_does_not_cancel_the_caller():
         raise asyncio.CancelledError
 
     assert await notify_delivery.deliver(_observer()) is False
+
+
+async def test_the_terminal_never_runs_before_a_stalled_start_finishes(monkeypatch):
+    registry, provider = _wire(monkeypatch, park="start")
+    monkeypatch.setattr(notify_delivery, "NOTIFY_CANCEL_GRACE_S", 0.01)
+    call = asyncio.create_task(provider.chat_completion(_request()))
+    await registry.parked.wait()
+    call.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(call, 5)  # the caller has left, with the start still parked
+
+    assert registry.events == ["start"]
+    registry.release.set()
+    await asyncio.gather(*notify_delivery.pending_unwatched())
+    assert registry.events == ["start", "error"]
+
+
+async def test_a_caught_cancellation_with_a_stalled_error_hook_waits_only_the_grace(monkeypatch):
+    registry, provider = _wire(monkeypatch, park="error")
+    monkeypatch.setattr(notify_delivery, "NOTIFY_CANCEL_GRACE_S", 0.01)
+    inside, never = asyncio.Event(), asyncio.Event()
+
+    async def _parked_call(_request):
+        inside.set()
+        await never.wait()
+
+    monkeypatch.setattr(provider, "_guarded_completion", _parked_call)
+    call = asyncio.create_task(provider.chat_completion(_request()))
+    await inside.wait()
+    call.cancel()  # caught in _complete_in_slot; the error hook then stalls
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(call, 5)  # released within the grace, not after the stalled hook
+
+    assert registry.events == ["start", "error"]
+    stalled = notify_delivery.pending_unwatched()
+    assert len(stalled) == 1  # the unfinished delivery is retained, not dropped
+    registry.release.set()
+    await asyncio.gather(*stalled)
+    assert not notify_delivery.pending_unwatched()
