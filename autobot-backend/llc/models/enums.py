@@ -515,6 +515,7 @@ class ActivityEventType(str, Enum):
     PROCESS_CREATED = "process.created"
     PROCESS_UPDATED = "process.updated"
     PROCESS_DELETED = "process.deleted"
+    WORKFLOW_CREATED = "workflow.created"
     WORKFLOW_UPDATED = "workflow.updated"
     WORKFLOW_DELETED = "workflow.deleted"
     WORKFLOW_GRAPH_REPLACED = "workflow.graph_replaced"

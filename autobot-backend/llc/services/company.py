@@ -220,17 +220,21 @@ class CompanyService(CompanyMoveLockMixin, LLCServiceBase):
             # ``populate_existing``, which replaces any pre-lock copy in the identity map.
             org = await self._get_or_404(company_id, for_update=True)
             await self._authorize_locked_move(org, parent_org_id, actor_user_id, platform_admin)
-            if parent_org_id is not None:
-                await self._get_or_404(parent_org_id)
-                await self._assert_no_cycle(company_id, parent_org_id)
-            was_company = org.parent_org_id is None
-            org.parent_org_id = parent_org_id
-            await self.session.flush()
-            if (parent_org_id is None) != was_company:
-                await CompanyCEOService().sync_with_parent(
-                    self.session, org.id, parent_org_id, actor_user_id=actor_user_id
-                )
+            await self._reparent(org, parent_org_id, actor_user_id)
         return org
+
+    async def _reparent(
+        self, org: Organization, parent_org_id: Optional[uuid.UUID], actor: Optional[uuid.UUID]
+    ) -> None:
+        """Set the parent; the CEO follows a move between top level and sub-organization, naming the mover."""
+        if parent_org_id is not None:
+            await self._get_or_404(parent_org_id)
+            await self._assert_no_cycle(org.id, parent_org_id)
+        was_company = org.parent_org_id is None
+        org.parent_org_id = parent_org_id
+        await self.session.flush()
+        if (parent_org_id is None) != was_company:
+            await CompanyCEOService().sync_with_parent(self.session, org.id, parent_org_id, actor_user_id=actor)
 
     async def _authorize_move_target(
         self,

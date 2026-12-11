@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from llc.models.activity import LLCActivityLog
 from llc.models.company_os import LLCProcess, LLCRoleSkill
+from llc.models.enums import ActivityEventType
 from llc.services.actor import ActivityRecordError
 from llc.services.company_os.graph_types import GraphSpec
 from llc.services.company_os.graphs import GraphService
@@ -127,7 +128,8 @@ async def test_granting_and_revoking_a_skill_each_write_a_row(factory):  # noqa:
     assert [r.action for r in rows] == ["role_skill.granted", "role_skill.revoked"]
     assert {r.entity_id for r in rows} == {grant.id}
     assert _named(rows, "role_skill.granted").after_state["skill_name"] == "sql"
-    assert _named(rows, "role_skill.revoked").before_state == {"role_id": str(role)}
+    revoked = _named(rows, "role_skill.revoked").before_state
+    assert (revoked["role_id"], revoked["skill_name"], revoked["meta_skill_row_id"]) == (str(role), "sql", None)
 
 
 async def test_a_failed_audit_write_fails_a_skill_grant(factory):  # noqa: ANN001, F811
@@ -153,7 +155,10 @@ async def test_a_company_os_workflow_update_status_and_delete_reuse_the_legacy_e
         await s.commit()
         assert (await s.execute(sa.select(Workflow).where(Workflow.id == wf.id))).first() is None
     rows = await _actions(factory)
-    assert [r.action for r in rows] == ["workflow.created", "workflow.updated", "workflow.updated", "workflow.deleted"]
+    events = ActivityEventType
+    created, updated, deleted = events.WORKFLOW_CREATED, events.WORKFLOW_UPDATED, events.WORKFLOW_DELETED
+    assert [r.action for r in rows] == [created, updated, updated, deleted]
+    assert rows[3].before_state == {"workflow_id": "wf", "status": "running", "kind": "workflow"}
     assert {r.entity_id for r in rows} == {wf.id}
     assert rows[1].after_state["changed"] == ["name"] and rows[2].after_state["status"] == "running"
 

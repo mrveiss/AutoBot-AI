@@ -34,8 +34,8 @@ from .skill_resolution import HeldSkill, resolve_held_skills
 logger = get_logger(__name__)
 
 
-def _view(grant: LLCRoleSkill) -> dict:
-    """The audited fields of a grant."""
+def _view(grant) -> dict:  # noqa: ANN001
+    """The audited fields of a grant (a row, or the columns a DELETE returned)."""
     return {
         "role_id": str(grant.role_id),
         "skill_name": grant.skill_name,
@@ -151,12 +151,12 @@ class RoleSkillService(LLCServiceBase):
     ) -> None:
         await require_company_admin(session, company_id, actor)
         result = await session.execute(
-            delete(LLCRoleSkill).where(
-                LLCRoleSkill.id == grant_id, LLCRoleSkill.role_id == role_id, LLCRoleSkill.company_id == company_id
-            )
+            delete(LLCRoleSkill)
+            .where(LLCRoleSkill.id == grant_id, LLCRoleSkill.role_id == role_id, LLCRoleSkill.company_id == company_id)
+            .returning(LLCRoleSkill.role_id, LLCRoleSkill.skill_name, LLCRoleSkill.meta_skill_row_id)
         )
-        if result.rowcount == 0:
+        gone = result.first()
+        if gone is None:
             raise CompanyOsNotFound("grant not found")
-        await self._audit(
-            session, company_id, ActivityEventType.ROLE_SKILL_REVOKED, grant_id, actor, before={"role_id": str(role_id)}
-        )
+        event = ActivityEventType.ROLE_SKILL_REVOKED
+        await self._audit(session, company_id, event, grant_id, actor, before=_view(gone))

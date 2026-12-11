@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.user_management.dependencies import get_current_user, require_org_context
 from autobot_shared.http_refusal import fixed_refusal, http_refusal
+from llc.api._common import acting_user_id
 from llc.deps import SESSION_DEP, assert_company_access
 from llc.services.portability import ImportNeedsApprovalError, PortabilityService
 from llc.services.portability import TemplateImportError as LLCImportError
@@ -117,6 +118,7 @@ async def execute_import(
             target_company_id=body.target_company_id,
             remapping_options=remapping,
             secret_mapping=body.secret_mapping or {},
+            actor_user_id=acting_user_id(_current_user),
         )
     except ImportNeedsApprovalError as exc:
         raise http_refusal(status.HTTP_409_CONFLICT, exc, scope="portability.execute_import") from None

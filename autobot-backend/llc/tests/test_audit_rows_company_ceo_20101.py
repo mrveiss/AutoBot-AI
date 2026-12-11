@@ -19,6 +19,7 @@ from llc.services.actor import ActivityRecordError
 from llc.services.company import CompanyService
 from llc.services.company_ceo import CompanyCEOService, default_ceo_slug
 from llc.services.membership_service import MembershipService
+from llc.services.portability_ceo import settle_imported_ceo
 from llc.tests import test_llc_org_chart as _org_chart_harness
 from models.agent_org import AgentOrgNode
 
@@ -70,7 +71,9 @@ async def test_set_ceo_and_clear_each_write_a_row(session_factory):  # noqa: ANN
         assert await svc.clear(session, company, actor_user_id=str(USER))
         assert not await svc.clear(session, company, actor_user_id=str(USER))
         await session.commit()
-    assert len(await _rows(session_factory, "company_ceo.set")) == 2  # provisioned at creation, then replaced
+    created, replaced = sorted(await _rows(session_factory, "company_ceo.set"), key=lambda r: r.occurred_at)
+    assert created.before_state is None  # provisioned at creation: nothing was replaced
+    assert replaced.before_state["holder_type"] == "agent" and replaced.after_state["holder_id"] == str(USER)
     cleared = _by_user(await _rows(session_factory, "company_ceo.cleared"), company)
     assert cleared.after_state == {"holder_type": "user", "holder_id": str(USER)}
 
@@ -119,3 +122,11 @@ async def test_a_failed_audit_write_fails_set_ceo_and_leaves_no_designation(sess
             await svc.set_ceo(session, company, RoleHolderType.AGENT.value, node.id)
         await session.rollback()
         assert await svc.designation(session, company) is None
+
+
+async def test_an_import_names_the_user_who_ran_it_on_the_ceo_row(session_factory):  # noqa: ANN001
+    company = uuid.uuid4()
+    async with session_factory() as session:
+        await settle_imported_ceo(session, {"company": {}}, company, {}, actor_user_id=str(USER))
+        await session.commit()
+    _by_user(await _rows(session_factory, "company_ceo.set"), company)

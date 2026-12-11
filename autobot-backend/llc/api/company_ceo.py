@@ -151,6 +151,24 @@ async def get_company_ceo(
     )
 
 
+async def _designate_or_refuse(
+    svc: CompanyCEOService,
+    session: AsyncSession,
+    company_id: uuid.UUID,
+    body: "CEODesignationWrite",
+    actor: Optional[str],
+):  # noqa: ANN202
+    """``set_ceo``, answering a holder that cannot hold the position with 422 (rolling back first)."""
+    try:
+        return await svc.set_ceo(session, company_id, body.holder_type, body.holder_id, actor_user_id=actor)
+    except ValueError as exc:
+        await session.rollback()
+        detail = await _explain_refusal(
+            session, body, http_refusal(422, exc, scope="company_ceo.set_company_ceo").detail
+        )
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=detail) from exc
+
+
 @router.put("/{company_id}/ceo", response_model=CEODesignationRead)
 async def set_company_ceo(
     company_id: uuid.UUID,
@@ -162,8 +180,7 @@ async def set_company_ceo(
     """Designate a user or an agent as CEO, replacing any existing designation.
 
     PUT rather than POST: the position is single-valued and the write is
-    idempotent -- setting the same holder twice leaves one row, which is what
-    the unique constraint on `company_id` enforces anyway.
+    idempotent -- setting the same holder twice leaves one row.
 
     422 rather than 404 for a holder outside the company. The company is the
     caller's own (`assert_company_access` has already run), so this is a
@@ -173,34 +190,15 @@ async def set_company_ceo(
     """
     assert_company_access(ctx, company_id)
     await _require_owner_or_admin(session, ctx, company_id)
-
     svc = CompanyCEOService()
-    try:
-        row = await svc.set_ceo(
-            session, company_id, body.holder_type, body.holder_id, actor_user_id=acting_user_id(_current_user)
-        )
-    except ValueError as exc:
-        await session.rollback()
-        detail = await _explain_refusal(
-            session, body, http_refusal(422, exc, scope="company_ceo.set_company_ceo").detail
-        )
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=detail) from exc
-
-    holder_type, holder_id = row.holder_type, row.holder_id
-    # Derived, not hardcoded `True`. `set_ceo` has just validated the holder via
-    # `_require_in_company`, so this will be True -- but a field that means
-    # "resolves now" in the GET response and "was valid at write time" here is a
-    # field a client cannot interpret without knowing which route produced it.
-    # One extra query buys one meaning.
+    row = await _designate_or_refuse(svc, session, company_id, body, acting_user_id(_current_user))
+    # `resolved` is derived, not hardcoded `True`: the field must mean "resolves now" as it does on GET.
     resolved = await svc.resolve(session, company_id)
     await session.commit()
 
-    logger.info("CEO designation set for company %s: %s", company_id, holder_type)
+    logger.info("CEO designation set for company %s: %s", company_id, row.holder_type)
     return CEODesignationRead(
-        company_id=company_id,
-        holder_type=holder_type,
-        holder_id=holder_id,
-        holder_exists=resolved is not None,
+        company_id=company_id, holder_type=row.holder_type, holder_id=row.holder_id, holder_exists=resolved is not None
     )
 
 

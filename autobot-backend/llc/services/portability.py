@@ -212,6 +212,7 @@ class PortabilityService(PortabilityExportMixin, PortabilityImportMixin, LLCServ
         target_company_id: Optional[uuid.UUID] = None,
         remapping_options: Optional[Dict[str, Any]] = None,
         secret_mapping: Optional[Dict[str, str]] = None,
+        actor_user_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Transactional import.  Rolls back entirely on any entity failure."""
         self._validate_schema(template)
@@ -267,7 +268,7 @@ class PortabilityService(PortabilityExportMixin, PortabilityImportMixin, LLCServ
 
             # The company's CEO (#19588): the template's own, designated, or the default
             # when it carries none -- never both. In the savepoint, so it rolls back too.
-            await settle_imported_ceo(self.session, template, company_id, landed)
+            await settle_imported_ceo(self.session, template, company_id, landed, actor_user_id=actor_user_id)
 
             # goals
             for goal in template.get("goals", []):

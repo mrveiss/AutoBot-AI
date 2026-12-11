@@ -173,9 +173,12 @@ class CompanyCEOService(LLCServiceBase):
         entity: tuple[str, uuid.UUID],
         actor_user_id: ActingUser,
         after: dict,
+        before: Optional[dict] = None,
     ) -> None:
         """Record a CEO change in the caller's transaction (#20101); no acting user is the system's act."""
-        await audit_company_os(self.activity_log, session, company_id, event, entity, actor_user_id, after=after)
+        await audit_company_os(
+            self.activity_log, session, company_id, event, entity, actor_user_id, before=before, after=after
+        )
 
     async def _write_designation(
         self, session: AsyncSession, company_id: uuid.UUID, holder_type: str, holder_id: uuid.UUID
@@ -211,10 +214,13 @@ class CompanyCEOService(LLCServiceBase):
             raise CompanyOsError(f"a {holder_type} cannot hold the CEO position")
         await self._require_in_company(session, company_id, holder_type, holder_id)
 
+        old = await self.designation(session, company_id)
+        before = {"holder_type": old.holder_type, "holder_id": str(old.holder_id)} if old is not None else None
         row = await self._write_designation(session, company_id, holder_type, holder_id)
         after = {"holder_type": holder_type, "holder_id": str(holder_id)}
         entity = ("llc_company_ceo", row.id)
-        await self._audit(session, company_id, ActivityEventType.COMPANY_CEO_SET, entity, actor_user_id, after)
+        event = ActivityEventType.COMPANY_CEO_SET
+        await self._audit(session, company_id, event, entity, actor_user_id, after, before)
         return row
 
     async def clear(self, session: AsyncSession, company_id: uuid.UUID, *, actor_user_id: ActingUser = None) -> bool:
