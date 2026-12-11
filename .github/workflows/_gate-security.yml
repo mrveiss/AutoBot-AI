@@ -124,7 +124,7 @@ jobs:
     #
     # MEASURED BACKLOG: 8 advisories — 4 in `chromadb==1.5.9` (below) and 4 in `orjson==3.13.0` (#23048).
     # (PYSEC-2026-311, CVE-2026-45830, CVE-2026-45831, CVE-2026-45833). They are
-    # named individually below rather than absorbed by a count, so a FIFTH
+    # named individually below rather than absorbed by a count, so a NINTH
     # advisory — or a different advisory in a different package — turns this step
     # red on the run it appears. An allowance the scanner has stopped reporting
     # also fails, so this list must shrink as the fix lands. Bumping chromadb is
