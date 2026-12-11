@@ -80,7 +80,7 @@ class TestRateLimitDefaults:
         )
         assert result["success"] is False
         assert result["limit_reason"] == "rate_limit_misconfigured"
-        client._http_client.get.assert_not_called()
+        client._http_client.tracked_request.assert_not_called()
 
 
 class TestSlotAcquisitionOrder:
@@ -94,16 +94,17 @@ class TestSlotAcquisitionOrder:
         limiter.acquire_window.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_a_wait_that_crosses_utc_midnight_spends_a_unit_in_the_new_day(self, redis):
-        stamps = iter([("day-1", "month-1"), ("day-2", "month-1")])
+    async def test_a_midnight_crossing_spends_a_daily_unit_and_no_second_monthly_unit(self, redis):
+        stamps = iter([{"day": "day-1", "month": "m"}, {"day": "day-2", "month": "m"}])
         limiter = MagicMock(acquire_window=AsyncMock(return_value=True))
         with patch.object(quota, "_period_stamp", side_effect=lambda provider: next(stamps)):
             assert await quota.acquire_provider_slot(limiter, "k", quota.VIRUSTOTAL, 4) is None
         assert sum(v for k, v in redis.counts.items() if ":day:" in k) == 2  # reserved before, and again after
+        assert redis.counts[quota._counter_key(quota.VIRUSTOTAL, "month")] == 1  # the month did not roll over
 
     @pytest.mark.asyncio
     async def test_a_crossing_into_an_exhausted_period_blocks_the_call(self, redis):
-        stamps = iter([("day-1",), ("day-2",)])
+        stamps = iter([{"day": "day-1"}, {"day": "day-2"}])
         limiter = MagicMock(acquire_window=AsyncMock(return_value=True))
         redis.counts[quota._counter_key(quota.VIRUSTOTAL, "day")] = 1
         with patch.object(quota, "_period_stamp", side_effect=lambda provider: next(stamps)):
@@ -141,7 +142,7 @@ class TestQuotaExhaustion:
         assert result["success"] is False
         assert result["limit_reason"] == "quota_exhausted"
         assert "daily quota exhausted" in result["error"]
-        client._http_client.get.assert_not_called()
+        client._http_client.tracked_request.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_status_surfaces_exhaustion_and_limits(self, redis):
@@ -227,6 +228,7 @@ def secrets_api(monkeypatch):
     app.include_router(secrets_module.router, prefix="/api/secrets")
     app.dependency_overrides[secrets_module.check_admin_permission] = lambda: True
     with (
+        patch.object(quota, "_ssot", SimpleNamespace(virustotal_api_key="", urlvoid_api_key="")),  # no SSOT fallback
         patch.dict(provider_key_vault._hydrated_keys, {}, clear=True),
         patch.object(provider_key_vault, "_vault_state", provider_key_vault.VAULT_REACHABLE),
     ):
@@ -307,7 +309,7 @@ class TestUnavailableVaultAndKeyRedaction:
         client = URLVoidClient(api_key=secret)
         client._rate_limiter.acquire_window = AsyncMock(return_value=True)
         client._http_client = MagicMock()
-        client._http_client.get = AsyncMock(
+        client._http_client.tracked_request = MagicMock(
             side_effect=RuntimeError(f"cannot reach {client.BASE_URL}/{secret}/host/x/")
         )
         result = await client.check_domain("https://x.test")

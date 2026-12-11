@@ -110,7 +110,6 @@ async def _upsert_credential(
     db.add(secret)
     logger.info("Created provider credential for user %s, provider %s", user_id, request.provider_name)
     await db.commit()
-    await db.refresh(secret)
     return secret, True
 
 
@@ -125,10 +124,11 @@ async def _audited_upsert(
     """
     actor = str(user_id)
     existing = await _find_credential(db, user_id, secret_name)
+    existing_id = str(existing.id) if existing else ""  # scalar: a failed commit expires the row (#22641)
     if existing:
         await audit_secret_op(
             "UPDATE",
-            str(existing.id),
+            existing_id,
             http_request,
             "attempted",
             required=True,
@@ -140,9 +140,7 @@ async def _audited_upsert(
         secret, created = await _upsert_credential(db, user_id, request, secret_name, existing)
     except Exception as exc:
         if existing:
-            await audit_secret_op(
-                "UPDATE", str(existing.id), http_request, "failed", actor=actor, reason=type(exc).__name__
-            )
+            await audit_secret_op("UPDATE", existing_id, http_request, "failed", actor=actor, reason=type(exc).__name__)
         raise
     await audit_secret_op(
         "CREATE" if created else "UPDATE",
@@ -152,6 +150,8 @@ async def _audited_upsert(
         phase="completed",
         name=secret_name,
     )
+    if created:  # after the CREATE record: a failed refresh must not lose the committed row's event
+        await db.refresh(secret)
     return secret, created
 
 

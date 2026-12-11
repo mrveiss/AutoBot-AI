@@ -101,3 +101,43 @@ async def test_delete_emits_one_delete_event(emitted):
     await routes.delete_credential("openai", MagicMock(state=SimpleNamespace()), _USER, _db(row))
     row.deactivate.assert_called_once()
     _assert_one_clean_event(emitted, "secret.delete")
+
+
+@pytest.mark.asyncio
+async def test_a_failed_response_refresh_still_leaves_the_committed_create_on_record(emitted):
+    """The commit succeeded, so the CREATE is recorded before the refresh that can fail (#22641)."""
+    db = _db()
+    db.refresh = AsyncMock(side_effect=RuntimeError("refresh failed"))
+    body = routes.ProviderCredentialCreate(provider_name="openai", api_key=_KEY)
+    with pytest.raises(Exception):
+        await routes.create_or_update_credential(body, MagicMock(state=SimpleNamespace()), _USER, db)
+    _assert_one_clean_event(emitted, "secret.create")
+
+
+@pytest.mark.asyncio
+async def test_a_failed_rotation_records_its_outcome_from_the_saved_id(emitted):
+    """A failed commit expires the row: the handler uses the id saved before the write, never the row (#22641)."""
+    saved = uuid.uuid4()
+
+    class Expiring(SimpleNamespace):
+        reads = 0
+
+        @property
+        def id(self):
+            Expiring.reads += 1
+            if Expiring.reads > 1:  # only the first read (before the write) works; later ones would raise
+                raise RuntimeError("PendingRollbackError")
+            return saved
+
+    existing = Expiring(encrypted_value="old", type="api_key")
+    db = _db(existing)
+    db.commit = AsyncMock(side_effect=ValueError("flush failed"))
+    calls: list[tuple[str, str, str]] = []
+
+    async def record(operation, secret_id, request, result="success", **kwargs):
+        calls.append((operation, secret_id, result))
+
+    body = routes.ProviderCredentialCreate(provider_name="openai", api_key=_KEY)
+    with patch.object(routes, "audit_secret_op", record), pytest.raises(Exception):
+        await routes.create_or_update_credential(body, MagicMock(state=SimpleNamespace()), _USER, db)
+    assert calls == [("UPDATE", str(saved), "attempted"), ("UPDATE", str(saved), "failed")]

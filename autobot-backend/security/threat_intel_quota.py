@@ -66,10 +66,12 @@ def _blocked(error: str, reason: str) -> Dict[str, Any]:
     return {"success": False, "error": error, "score": None, "limit_reason": reason}
 
 
-async def _consume(redis: Any, provider: str) -> str | None:
-    """Spend one request from every period; return the exhausted period (refunding) or None."""
+async def _consume(redis: Any, provider: str, only: frozenset[str] | None = None) -> str | None:
+    """Spend one request from every period (or just *only*); return the exhausted period (refunding) or None."""
     spent = []
     for period, limit in _QUOTAS[provider].items():
+        if only is not None and period not in only:
+            continue
         key = _counter_key(provider, period)
         used = await redis.incr(key)
         await redis.expire(key, _PERIOD_SECONDS[period] * 2)
@@ -81,8 +83,8 @@ async def _consume(redis: Any, provider: str) -> str | None:
     return None
 
 
-async def consume_quota(provider: str) -> str | None:
-    """Spend one daily and monthly request; return the exhausted period or None (fail-open on Redis loss)."""
+async def consume_quota(provider: str, only: frozenset[str] | None = None) -> str | None:
+    """Spend one request from each period (or just *only*); return the exhausted period or None (fail-open)."""
     if provider not in _QUOTAS:
         return None
     try:
@@ -90,7 +92,7 @@ async def consume_quota(provider: str) -> str | None:
         if redis is None:
             logger.warning("threat-intel quota: Redis unavailable, %s quota not enforced", provider)
             return None
-        return await _consume(redis, provider)
+        return await _consume(redis, provider, only)
     except Exception as exc:
         logger.warning("threat-intel quota: %s check failed (%s), not enforced", provider, type(exc).__name__)
         return None
@@ -101,9 +103,9 @@ def _exhausted(provider: str, period: str) -> Dict[str, Any]:
     return _blocked(f"{provider} {_PERIOD_LABEL[period]} quota exhausted", "quota_exhausted")
 
 
-def _period_stamp(provider: str) -> tuple[str, ...]:
-    """The counter keys of the periods now in force: they change when a UTC day or month rolls over."""
-    return tuple(_counter_key(provider, period) for period in _QUOTAS.get(provider, {}))
+def _period_stamp(provider: str) -> Dict[str, str]:
+    """The counter key of each period now in force: a key changes when a UTC day or month rolls over."""
+    return {period: _counter_key(provider, period) for period in _QUOTAS.get(provider, {})}
 
 
 async def acquire_provider_slot(limiter: Any, rl_key: str, provider: str, per_minute: int) -> Dict[str, Any] | None:
@@ -111,7 +113,8 @@ async def acquire_provider_slot(limiter: Any, rl_key: str, provider: str, per_mi
 
     A non-positive minute limit is refused before any quota is spent, so refusals never drain it. The quota is
     checked before the wait, so an exhausted quota never burns a per-minute slot (#22614). The wait can cross
-    UTC midnight: the request is then sent in a period it holds no unit for, so the unit is spent again there.
+    UTC midnight: the request is then sent in a period it holds no unit for, so a unit is spent again there,
+    in only the periods that rolled over.
     """
     if per_minute < 1:
         logger.error("threat-intel: %s rate limit %s is not positive; refusing to call out", provider, per_minute)
@@ -120,7 +123,9 @@ async def acquire_provider_slot(limiter: Any, rl_key: str, provider: str, per_mi
     if period := await consume_quota(provider):
         return _exhausted(provider, period)
     await limiter.acquire_window(rl_key, max_requests=per_minute, window_seconds=RATE_WINDOW_SECONDS, wait=True)
-    if _period_stamp(provider) != stamp and (period := await consume_quota(provider)):
+    now = _period_stamp(provider)
+    changed = frozenset(period for period, key in now.items() if stamp.get(period) != key)
+    if changed and (period := await consume_quota(provider, changed)):
         return _exhausted(provider, period)
     return None
 

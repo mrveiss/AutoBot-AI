@@ -32,16 +32,24 @@ async def _read_report(client: "VirusTotalClient", domain: str, api_key: str) ->
     endpoint = f"{client.BASE_URL}/domains/{quote(domain, safe='')}"
     headers = {"x-apikey": api_key, "Accept": "application/json"}
     timeout = aiohttp.ClientTimeout(total=client._timeout)
-    async with await client._http_client.get(
-        endpoint, headers=headers, timeout=timeout, guard_egress=EGRESS_POLICY
-    ) as response:
+    async with client._http_client.tracked_request(
+        "GET", endpoint, headers=headers, timeout=timeout, guard_egress=EGRESS_POLICY
+    ) as response:  # releases the manager's active-request slot, parse failure included (#22641)
         if response.status == 200:
-            return client._parse_url_response(await response.json())
+            return _verdict(client, await response.json())
         if response.status == 404:
             return client._build_error_response("VirusTotal has no report for this domain yet")
         if response.status == 429:
             return client._build_error_response("VirusTotal rate limit exceeded")
         return client._build_error_response(f"VirusTotal API error: HTTP {response.status}")
+
+
+def _verdict(client: "VirusTotalClient", report: Dict[str, Any]) -> Dict[str, Any]:
+    """The parsed report, or an unavailable result when it holds no analysis (never a clean verdict, #22641)."""
+    stats = ((report.get("data") or {}).get("attributes") or {}).get("last_analysis_stats")
+    if not stats or not sum(stats.values()):
+        return client._build_error_response("VirusTotal has no analysis for this domain yet")
+    return client._parse_url_response(report)
 
 
 async def check_virustotal_domain(client: "VirusTotalClient", domain: str) -> Dict[str, Any]:

@@ -294,7 +294,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/security/security_edge_cases_test.py": 609,
     "autobot-backend/security/session_ownership.py": 798,  # #21664: 813 -> 807
     "autobot-backend/security/threat_detection_refactor_test.py": 880,
-    "autobot-backend/security/threat_intelligence.py": 762,
+    "autobot-backend/security/threat_intelligence.py": 757,
     "autobot-backend/security_layer.py": 656,
     "autobot-backend/services/agent_analytics.py": 624,
     "autobot-backend/services/agent_terminal/service.py": 858,

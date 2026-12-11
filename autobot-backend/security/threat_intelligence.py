@@ -27,6 +27,7 @@ import aiohttp
 
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.http_client import get_http_client
+from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.monotonic_clock import Clock, monotonic_now
 from autobot_shared.rate_limiter import RateLimiter as _SharedRateLimiter
@@ -115,6 +116,12 @@ class ThreatIntelligenceCache:
             self._cache = {k: v for k, v in self._cache.items() if v["expires_at"] > now}
 
 
+def _guarded(client: Any, method: str, url: str, **kwargs: Any):
+    """One outbound call to a fixed threat-intel host: egress-policy guarded, active-request slot released on exit."""
+    timeout = aiohttp.ClientTimeout(total=client._timeout)
+    return client._http_client.tracked_request(method, url, timeout=timeout, guard_egress=EGRESS_POLICY, **kwargs)
+
+
 class VirusTotalClient:
     """VirusTotal API v3 client for URL/domain reputation checking"""
 
@@ -198,11 +205,7 @@ class VirusTotalClient:
             endpoint = f"{self.BASE_URL}/urls/{url_id}"
             headers = {"x-apikey": api_key, "Accept": "application/json"}
 
-            async with await self._http_client.get(
-                endpoint,
-                headers=headers,
-                timeout=aiohttp.ClientTimeout(total=self._timeout),
-            ) as response:
+            async with _guarded(self, "GET", endpoint, headers=headers) as response:
                 return await self._handle_url_response(response, url, api_key)
 
         except asyncio.TimeoutError:
@@ -225,12 +228,7 @@ class VirusTotalClient:
                 "Content-Type": "application/x-www-form-urlencoded",
             }
 
-            async with await self._http_client.post(
-                endpoint,
-                headers=headers,
-                data={"url": url},
-                timeout=aiohttp.ClientTimeout(total=self._timeout),
-            ) as response:
+            async with _guarded(self, "POST", endpoint, headers=headers, data={"url": url}) as response:
                 if response.status in (200, 201):
                     return {
                         "success": True,
@@ -377,10 +375,7 @@ class URLVoidClient:
                 return blocked
             endpoint = f"{self.BASE_URL}/{api_key}/host/{domain}/"
 
-            async with await self._http_client.get(
-                endpoint,
-                timeout=aiohttp.ClientTimeout(total=self._timeout),
-            ) as response:
+            async with _guarded(self, "GET", endpoint) as response:
                 return await self._handle_domain_response(response, domain)
 
         except asyncio.TimeoutError:

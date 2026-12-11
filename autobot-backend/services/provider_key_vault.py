@@ -71,6 +71,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from autobot_shared.logging_once import log_once
 from autobot_shared.plugin_sdk.credential_binding import CredentialUnavailableError
 from autobot_shared.secrets_vault import VaultKind, VaultRef
+from services.provider_key_publication import mark_changed, publication_lock, reconcile, snapshot
 
 if TYPE_CHECKING:  # pragma: no cover -- annotation-only; zero runtime import cost
     from services.envelope_secrets_service import EnvelopeSecretsService
@@ -404,8 +405,10 @@ def refresh_hydrated_key(name: str, plaintext: str) -> None:
     their next hydration (restart) until cross-process refresh lands (#22628).
     """
     if name in VAULT_RESOLVED_CREDENTIAL_NAMES:
-        _hydrated_keys[name] = plaintext
-        _unreadable_keys.discard(name)
+        with publication_lock:  # a hydration that read before this write must not publish over it (#22641)
+            _hydrated_keys[name] = plaintext
+            _unreadable_keys.discard(name)
+            mark_changed(name)
 
 
 def evict_hydrated_key(name: str) -> None:
@@ -414,8 +417,10 @@ def evict_hydrated_key(name: str) -> None:
     Per process, like :func:`refresh_hydrated_key`: other workers drop it at their next
     hydration until cross-process refresh lands (#22628). Never logs the value.
     """
-    _hydrated_keys.pop(name, None)
-    _unreadable_keys.discard(name)
+    with publication_lock:  # a hydration that read before this delete must not reinstate the name (#22641)
+        _hydrated_keys.pop(name, None)
+        _unreadable_keys.discard(name)
+        mark_changed(name)
 
 
 async def mirror_provider_key_best_effort(name: str, value: str, created_by: uuid.UUID) -> bool:
@@ -534,6 +539,7 @@ async def _hydrate_all(session: AsyncSession, root_key: bytes | None) -> list[st
     from services.envelope_secrets_service import AmbiguousSecretError
 
     service = _decrypting_service(root_key)
+    seen = snapshot()  # before any read: an evict/refresh after this is newer than what is read
     keys: dict[str, str] = {}
     unreadable: set[str] = set()
     any_dependency_registered = False
@@ -554,7 +560,9 @@ async def _hydrate_all(session: AsyncSession, root_key: bytes | None) -> list[st
             keys[name] = value
     if any_dependency_registered:
         await _staged(_STAGE_REGISTER, session.commit())  # the edge is only durable once committed (#21156)
-    _hydrated_keys, _unreadable_keys = keys, unreadable
+    with publication_lock:
+        reconcile(keys, unreadable, seen, _hydrated_keys, _unreadable_keys)
+        _hydrated_keys, _unreadable_keys = keys, unreadable
     return list(keys)
 
 
