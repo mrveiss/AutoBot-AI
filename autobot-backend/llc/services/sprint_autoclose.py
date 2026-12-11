@@ -58,6 +58,9 @@ _SUMMARY_CLAIM_SCOPE = "kb:llc-sprint-summary/{sprint_id}"
 _SUMMARY_CLAIM_AGENT = "llc-sprint-summary"
 _SUMMARY_CLAIM_INTENT = "summarize closed sprint KB"
 # Backend outage only: ScopeError/HolderError are programming errors and must propagate.
+# A redis ResponseError (e.g. a Lua script error) is a RedisError, so it is also treated as a backend failure
+# and the summary runs unclaimed. A corrupt holder payload in the conflict path (decode_claim raising
+# ValueError or KeyError) deliberately propagates: it is corrupt data, not an outage.
 _CLAIM_BACKEND_ERRORS = (ClaimUnavailable, RedisError, OSError)
 
 
