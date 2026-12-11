@@ -10,16 +10,18 @@ Run with: python -m pytest autobot-backend/llc/ -k sprint_close
 
 import uuid
 from datetime import date
+from types import SimpleNamespace
 from typing import Optional
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from autobot_shared.coordination.work_claims import ClaimConflict
 from llc.kb.collections import KbCollectionManager
 from llc.kb.sprint_summarizer import SprintKbSummarizer
 from llc.models.enums import ApprovalStatus, ApprovalType, SprintStatus
 from llc.models.sprint import LLCSprint
-from llc.services.sprint_autoclose import SprintAutoCloseService, SummaryOutcome
+from llc.services.sprint_autoclose import SUMMARY_CLAIM_TTL_SECONDS, SprintAutoCloseService, SummaryOutcome
 
 # ------------------------------------------------------------------ Helpers
 
@@ -300,19 +302,18 @@ async def test_kb_summarizer_stub_is_called() -> None:
 # ------------------------------------------------------------------ summary re-run (#20209)
 
 
-def _redis_claiming(*, claimed: bool = True) -> AsyncMock:
-    """A fake async redis whose ``set(nx=True)`` claim succeeds or loses, and whose ``eval`` records releases."""
-    redis = AsyncMock()
-    redis.set.return_value = claimed
-    redis.eval.return_value = 1
-    return redis
-
-
 @pytest.fixture(autouse=True)
-def _summary_claim_redis():
-    redis = _redis_claiming()
-    with patch("llc.services.sprint_autoclose.get_async_redis_client", AsyncMock(return_value=redis)):
-        yield redis
+def _summary_claim():
+    """Fake claim registry: ``acquire`` wins by default; tests flip it to a conflict or an error."""
+    with (
+        patch("llc.services.sprint_autoclose.try_acquire", AsyncMock(return_value=MagicMock())) as acquire,
+        patch("llc.services.sprint_autoclose.release_scope", AsyncMock(return_value=True)) as release,
+    ):
+        yield SimpleNamespace(acquire=acquire, release=release)
+
+
+def _conflict() -> ClaimConflict:
+    return ClaimConflict(requested="kb:x", holder=MagicMock())
 
 
 def _factory_returning(session: AsyncMock) -> MagicMock:
@@ -362,40 +363,41 @@ async def test_rerun_counts_a_sprint_whose_summary_fails_again() -> None:
 
 
 @pytest.mark.asyncio
-async def test_summary_claims_the_sprint_then_releases_it(_summary_claim_redis) -> None:
+async def test_summary_claims_the_sprint_then_releases_it(_summary_claim) -> None:
     summarizer = MagicMock(summarize_and_merge=AsyncMock())
     svc = SprintAutoCloseService(summarizer=summarizer)
     sprint_id = uuid.uuid4()
     with patch("user_management.database.get_async_session_factory", _factory_returning(_make_session())):
         assert await svc.summarize_closed_sprint(sprint_id) is SummaryOutcome.DONE
-    key = f"llc:sprint:summary:claim:{sprint_id}"
-    assert _summary_claim_redis.set.await_args.args[0] == key
-    assert _summary_claim_redis.set.await_args.kwargs["nx"] is True
-    assert _summary_claim_redis.eval.await_args.args[2] == key  # released, compare-and-delete
+    scope = f"kb:llc-sprint-summary/{sprint_id}"
+    assert _summary_claim.acquire.await_args.args[0] == scope
+    assert _summary_claim.acquire.await_args.kwargs["ttl_s"] == SUMMARY_CLAIM_TTL_SECONDS
+    assert _summary_claim.release.await_args.args[0] == scope  # released by the same holder
+    assert _summary_claim.release.await_args.kwargs["task_id"] == _summary_claim.acquire.await_args.kwargs["task_id"]
 
 
 @pytest.mark.asyncio
-async def test_summary_releases_the_claim_when_it_fails(_summary_claim_redis) -> None:
+async def test_summary_releases_the_claim_when_it_fails(_summary_claim) -> None:
     summarizer = MagicMock(summarize_and_merge=AsyncMock(side_effect=RuntimeError("llm down")))
     svc = SprintAutoCloseService(summarizer=summarizer)
     with patch("user_management.database.get_async_session_factory", _factory_returning(_make_session())):
         assert await svc.summarize_closed_sprint(uuid.uuid4()) is SummaryOutcome.FAILED
-    _summary_claim_redis.eval.assert_awaited_once()
+    _summary_claim.release.assert_awaited_once()
 
 
 @pytest.mark.asyncio
-async def test_summary_that_cannot_claim_does_not_run(_summary_claim_redis) -> None:
-    _summary_claim_redis.set.return_value = False
+async def test_summary_that_cannot_claim_does_not_run(_summary_claim) -> None:
+    _summary_claim.acquire.return_value = _conflict()
     summarizer = MagicMock(summarize_and_merge=AsyncMock())
     svc = SprintAutoCloseService(summarizer=summarizer)
     assert await svc.summarize_closed_sprint(uuid.uuid4()) is SummaryOutcome.SKIPPED
     summarizer.summarize_and_merge.assert_not_called()
-    _summary_claim_redis.eval.assert_not_called()  # it never held the claim, so it releases nothing
+    _summary_claim.release.assert_not_called()  # it never held the claim, so it releases nothing
 
 
 @pytest.mark.asyncio
-async def test_summary_runs_unclaimed_when_the_claim_set_raises(_summary_claim_redis) -> None:
-    _summary_claim_redis.set.side_effect = ConnectionError("redis down")
+async def test_summary_runs_unclaimed_when_the_claim_set_raises(_summary_claim) -> None:
+    _summary_claim.acquire.side_effect = ConnectionError("redis down")
     summarizer = MagicMock(summarize_and_merge=AsyncMock())
     svc = SprintAutoCloseService(summarizer=summarizer)
     with patch("user_management.database.get_async_session_factory", _factory_returning(_make_session())):
@@ -404,8 +406,8 @@ async def test_summary_runs_unclaimed_when_the_claim_set_raises(_summary_claim_r
 
 
 @pytest.mark.asyncio
-async def test_summary_result_survives_a_release_error(_summary_claim_redis) -> None:
-    _summary_claim_redis.eval.side_effect = ConnectionError("redis down")
+async def test_summary_result_survives_a_release_error(_summary_claim) -> None:
+    _summary_claim.release.side_effect = ConnectionError("redis down")
     summarizer = MagicMock(summarize_and_merge=AsyncMock())
     svc = SprintAutoCloseService(summarizer=summarizer)
     with patch("user_management.database.get_async_session_factory", _factory_returning(_make_session())):
@@ -413,8 +415,8 @@ async def test_summary_result_survives_a_release_error(_summary_claim_redis) -> 
 
 
 @pytest.mark.asyncio
-async def test_rerun_counts_a_claimed_sprint_as_skipped_not_failed(_summary_claim_redis) -> None:
-    _summary_claim_redis.set.return_value = False
+async def test_rerun_counts_a_claimed_sprint_as_skipped_not_failed(_summary_claim) -> None:
+    _summary_claim.acquire.return_value = _conflict()
     summarizer = MagicMock(summarize_and_merge=AsyncMock(), has_unarchived_collection=AsyncMock(return_value=True))
     svc = SprintAutoCloseService(summarizer=summarizer)
     session = _make_session(scalars=[uuid.uuid4()])

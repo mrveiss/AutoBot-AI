@@ -25,9 +25,8 @@ from typing import List, Optional
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared.coordination.work_claims import ClaimConflict, release_scope, try_acquire
 from autobot_shared.env_utils import env_int_clamped
-from autobot_shared.redis_client import get_async_redis_client
-from autobot_shared.redis_utils import delete_if_value
 
 from ..kb.sprint_summarizer import SprintKbSummarizer
 from ..models.activity import ActorType, LLCActivityLog
@@ -54,7 +53,8 @@ _INCOMPLETE_STATUSES = frozenset(
 # timeout of 60 s (services/llm_service.py), plus the direct-merge fallback and DB commit, so 1800 s is ample.
 # Raise it with any longer LLM timeout; it still expires on its own if the holder dies.
 SUMMARY_CLAIM_TTL_SECONDS = env_int_clamped("AUTOBOT_LLC_SPRINT_SUMMARY_CLAIM_TTL_SECONDS", 1800, min_v=60, max_v=86400)
-_SUMMARY_CLAIM_KEY = "llc:sprint:summary:claim:{sprint_id}"
+_SUMMARY_CLAIM_SCOPE = "kb:llc-sprint-summary/{sprint_id}"
+_SUMMARY_CLAIM_AGENT = "llc-sprint-summary"
 
 
 class SummaryOutcome(str, Enum):
@@ -313,37 +313,44 @@ class SprintAutoCloseService(LLCServiceBase):
         rather than undoing a decision that is already committed. Only one run per sprint holds the claim at a
         time; a run that cannot claim returns ``SKIPPED``. Redis being down runs the summary unclaimed.
         """
-        redis = await get_async_redis_client()
-        key = _SUMMARY_CLAIM_KEY.format(sprint_id=sprint_id)
-        token = str(uuid.uuid4())
-        if not await self._try_claim(redis, key, token, sprint_id):
+        scope = _SUMMARY_CLAIM_SCOPE.format(sprint_id=sprint_id)
+        task_id = f"summary-{uuid.uuid4()}"
+        claimed, held = await self._try_claim(scope, task_id, sprint_id)
+        if not claimed:
             logger.info("Sprint %s summary already running; skipping this run", sprint_id)
             return SummaryOutcome.SKIPPED
         try:
             done = await self._summarize_in_own_transaction(sprint_id)
         finally:
-            await self._release_claim(redis, key, token, sprint_id)
+            if held:
+                await self._release_claim(scope, task_id, sprint_id)
         return SummaryOutcome.DONE if done else SummaryOutcome.FAILED
 
     @staticmethod
-    async def _try_claim(redis: object, key: str, token: str, sprint_id: uuid.UUID) -> bool:
-        """Take the per-sprint claim; with Redis missing or erroring, run unclaimed (True) rather than not at all."""
-        if redis is None:
-            logger.warning("Redis unavailable; running sprint %s summary without a claim", sprint_id)
-            return True
+    async def _try_claim(scope: str, task_id: str, sprint_id: uuid.UUID) -> tuple[bool, bool]:
+        """Take the per-sprint claim through the claim registry; returns ``(may_run, holds_claim)``.
+
+        With the claim backend unavailable or erroring, run unclaimed (True, False) rather than not at all.
+        """
         try:
-            return bool(await redis.set(key, token, nx=True, ex=SUMMARY_CLAIM_TTL_SECONDS))
+            outcome = await try_acquire(
+                scope,
+                agent_id=_SUMMARY_CLAIM_AGENT,
+                task_id=task_id,
+                intent="summarize closed sprint KB",
+                ttl_s=SUMMARY_CLAIM_TTL_SECONDS,
+            )
         except Exception:
             logger.warning("Sprint %s summary claim failed; running without a claim", sprint_id, exc_info=True)
-            return True
+            return True, False
+        held = not isinstance(outcome, ClaimConflict)
+        return held, held
 
     @staticmethod
-    async def _release_claim(redis: object, key: str, token: str, sprint_id: uuid.UUID) -> None:
+    async def _release_claim(scope: str, task_id: str, sprint_id: uuid.UUID) -> None:
         """Release the claim; an error is swallowed (it expires by TTL) so it never replaces the summary result."""
-        if redis is None:
-            return
         try:
-            await delete_if_value(redis, key, token)
+            await release_scope(scope, agent_id=_SUMMARY_CLAIM_AGENT, task_id=task_id)
         except Exception:
             logger.warning("Sprint %s summary claim release failed; it expires by TTL", sprint_id, exc_info=True)
 
