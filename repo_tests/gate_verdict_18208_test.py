@@ -93,38 +93,6 @@ def test_an_unadmitted_pull_request_fails_whatever_the_other_inputs_say():
         assert rc == 1 and "not admitted to a CI slot" in out, (changes, applies, work_ok, draft, held, out)
 
 
-def test_preflight_fails_closed_when_the_gate_applies():
-    """#22910: unrun work is neither passed nor skipped (mirrors held, #21490), even with work_ok claimed true."""
-    for work_ok in ("true", "false"):
-        rc, out = _run(GATE_PREFLIGHT="true", GATE_WORK_OK=work_ok)
-        assert rc == 1 and "preflight: not verified, not mergeable" in out, out
-
-
-def test_preflight_still_passes_a_gate_that_does_not_apply():
-    rc, out = _run(GATE_PREFLIGHT="true", GATE_APPLIES="false", GATE_WORK_OK="false")
-    assert rc == 0 and "not affected" in out
-
-
-def test_draft_held_and_unadmitted_win_over_preflight():
-    rc, out = _run(GATE_PREFLIGHT="true", GATE_ADMITTED="false")
-    assert rc == 1 and "not admitted to a CI slot" in out
-    rc, out = _run(GATE_PREFLIGHT="true", GATE_DRAFT="true")
-    assert rc == 1 and "draft: mark ready for review" in out
-    rc, out = _run(GATE_PREFLIGHT="true", GATE_HELD="true")
-    assert rc == 1 and "held:" in out
-    rc, out = _run(GATE_PREFLIGHT="true", GATE_CHANGES_RESULT="failure")
-    assert rc == 1 and "path detection" in out
-
-
-@pytest.mark.parametrize("value", [None, "false", ""])
-def test_unset_or_false_preflight_has_no_effect(value):
-    override = {} if value is None else {"GATE_PREFLIGHT": value}
-    rc, out = _run(**override)
-    assert rc == 0 and "verified" in out
-    rc, out = _run(GATE_WORK_OK="false", **override)
-    assert rc == 1 and "preflight" not in out
-
-
 _VERDICT_GATES = {
     "code-quality",
     "python-suite",
@@ -136,70 +104,23 @@ _VERDICT_GATES = {
     "verify-generated-types",
     "verify-precommit-config",
 }
-_HEAVY_RUN_JOBS = [
-    "provision-packages",
-    "python-shard",
-    "run-python-frontend-guards",
-    "frontend-related-specs",
-    "frontend-tests",
-    "run-startup-import-smoke",
-    "run-frontend-test",
-    "run-docker-smoke",
-    "run-api-wiring",
-    "run-migration-gate",
-    "run-precommit",
-    "run-security",
-    "run-codeql",
-    "run-ai-security-review",
-    "run-npm-package-tests",
-    "run-slm-frontend",
-]
 
 
-_RUNS_ON_PREFLIGHT = {"code-quality", "verify-generated-types"}
-
-
-def test_every_required_gate_but_the_preflight_ones_passes_preflight_to_the_verdict():
-    """#22910: a gate that forgets `preflight` reads skipped heavy work as `skipped`.
-
-    The gates whose work runs on pre-flight must not pass it.
-    """
+def test_no_gate_passes_a_tier_or_a_carried_run_to_the_verdict():
+    """Owner rule 2026-12-09: no pre-flight tier, and no CI on a push to main, so nothing is excused or carried."""
     jobs = yaml.safe_load((_WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))["jobs"]
     seen = set()
     for name, job in jobs.items():
         for step in job.get("steps", []):
             if str(step.get("uses", "")).endswith("actions/gate-verdict"):
-                passes = "preflight" in step["with"]
-                assert passes == (name not in _RUNS_ON_PREFLIGHT), name
+                assert not {"preflight", "carried-run"} & set(step["with"]), name
                 seen.add(name)
     assert seen == _VERDICT_GATES
 
 
-def test_generated_types_runs_on_preflight_and_its_auto_fix_never_does():
-    assert "preflight" not in str(_ci_job("run-generated-types")["if"])
-    assert "outputs.preflight != 'true'" in " ".join(str(_ci_job("run-auto-fix-types")["if"]).split())
-
-
-@pytest.mark.parametrize("name", _HEAVY_RUN_JOBS)
-def test_every_heavy_job_carries_the_preflight_clause(name):
-    job = _ci_job(name)
-    assert "outputs.preflight != 'true'" in " ".join(str(job["if"]).split()), name
-
-
-def test_changes_refuses_preflight_on_a_ref_that_is_not_a_pull_request_head():
-    steps = _ci_job("changes")["steps"]
-    refuse = next(s for s in steps if "Refuse a preflight run" in s.get("name", ""))
-    cond = refuse["if"]
-    assert "inputs.tier == 'preflight'" in cond and "steps.pr.outputs.is-pr != 'true'" in cond
-    for ref in ("refs/heads/main", "refs/heads/release", "refs/heads/stack/", "refs/tags/"):
-        assert ref in cond, ref
-    assert "exit 1" in refuse["run"]
-    assert steps.index(refuse) > next(i for i, s in enumerate(steps) if s.get("id") == "pr")
-
-
-def test_a_preflight_dispatch_has_its_own_concurrency_group():
-    group = yaml.safe_load((_WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))["concurrency"]["group"]
-    assert "inputs.tier == 'preflight'" in group and "-preflight" in group
+def test_the_verdict_script_reads_no_tier_and_no_carried_run():
+    text = SCRIPT.read_text(encoding="utf-8")
+    assert "PREFLIGHT" not in text and "CARRIED" not in text
 
 
 def test_the_verdict_has_no_no_op_success_path():
@@ -229,7 +150,7 @@ def test_draft_only_matters_on_pull_request():
 def test_a_skipped_or_failed_suite_that_applies_is_not_evidence(detail):
     """#18106: a draft-era replay once left python-suite `skipped` with zero shards run."""
     rc, out = _run(GATE_WORK_OK="false", GATE_WORK_DETAIL=detail)
-    assert rc == 1 and "did not pass" in out
+    assert rc == 1 and "upstream failed" in out
 
 
 def test_an_unset_admitted_is_not_admitted():
@@ -254,6 +175,22 @@ _WORKFLOWS = repo_root() / ".github" / "workflows"
 def _ci_job(name):
     jobs = yaml.safe_load((_WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))["jobs"]
     return jobs[name]
+
+
+def test_the_failure_names_the_root_failing_jobs_only():
+    """#22910: a job cancelled or skipped because another failed is a consequence, so it is not named."""
+    detail = "short-check=success python-shard=failure run-x=skipped frontend-guards=cancelled evidence=failure"
+    rc, out = _run(GATE_WORK_OK="false", GATE_WORK_DETAIL=detail)
+    line = next(line for line in out.splitlines() if "upstream failed" in line)
+    assert rc == 1 and line.endswith("upstream failed: python-shard=failure evidence=failure"), line
+    assert "skipped" not in line and "cancelled" not in line and "short-check" not in line
+
+
+@pytest.mark.parametrize("detail", ["run-x=skipped run-y=cancelled", "", "short-check=success"])
+def test_with_no_root_failure_on_record_the_gate_still_fails_and_prints_the_whole_detail(detail):
+    rc, out = _run(GATE_WORK_OK="false", GATE_WORK_DETAIL=detail)
+    line = next(line for line in out.splitlines() if "upstream failed" in line)
+    assert rc == 1 and "no job reported a failure" in line and (detail or "no result recorded") in line
 
 
 def _step_with(job, action):

@@ -35,28 +35,86 @@
 # #15100 merged with ZERO required contexts on the head it merged, which only
 # `enforce_admins: false` explains, and only the repo owner can change that.
 
+# OWNER RULE 2026-12-09: no CI runs on a push to main, so this workflow no longer listens to one. It is now a satellite
+# (#22910): `ratchet-base-guard: '**'` in .github/filters/satellite-paths.yml makes ci.yml's `fan-out` dispatch it on
+# EVERY landing stack, whatever the stack changed, so the tree-wide audit still runs unfiltered, on the tree that
+# becomes main, before the merge. It is also the manual audit-and-report entry (workflow_dispatch). The same audit
+# runs inside `code-quality` on stacks that change Python; this one has no path filter at all.
+
 name: Ratchet Base Guard
 
 on:
-  push:
-    # No `paths:` filter, deliberately — see the header. `git ls-files` is what
-    # scopes this run, not the diff.
-    branches: [ main ]
   workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request this run is for (set by ci.yml's fan-out; empty on a stack or a manual run)
+        required: false
+        default: ''
+        type: string
+      head_sha:
+        description: Head commit the coordinator read; the run cancels itself when the branch tip differs
+        required: false
+        default: ''
+        type: string
+      base_sha:
+        description: Merge base of the head with the pull request's base branch
+        required: false
+        default: ''
+        type: string
 
+run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || github.workflow }}"
+# Never cancels: two merges in quick succession must each be audited (#13432).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  # Never cancel: a cancelled base guard reports nothing, and "nothing" is what
-  # this workflow exists to stop the base being verified with (#13432).
+  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.ref }}
   cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
+  # #20825: a dispatched run validates its pins and ends CANCELLED when its head is stale. Parallel to the audit on
+  # purpose: ci.yml's fan-out only passes values its own `changes` job validated.
+  pr-context:
+    name: pr-context
+    if: ${{ inputs.pr_number != '' }}
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: ".github/actions\nscripts/lib\nscripts/ci"   # + scripts/lib: pr-context sources retry_gh (#22828); scripts/ci: setup-gh (#22910)
+          persist-credentials: false
+      - uses: ./.github/actions/pr-context
+        with:
+          pr-number: ${{ inputs.pr_number }}
+          head-sha: ${{ inputs.head_sha }}
+          base-sha: ${{ inputs.base_sha }}
+
   audit-base:
     name: base ratchet audit
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
       issues: write
@@ -98,7 +156,9 @@ jobs:
         # success() check, so without it a failed checkout would leave `rc`
         # unset, compare unequal to '0', and file an issue about a violation
         # that was never measured.
-        if: success() && steps.audit.outputs.rc != '0'
+        # #22910: not on a landing stack (`stack/*`): the stack's red run is the signal there, and an issue per
+        # stack would be filed for a tree that has not merged.
+        if: success() && steps.audit.outputs.rc != '0' && !startsWith(github.ref, 'refs/heads/stack/')
         uses: actions/github-script@v9
         env:
           # Passed through the environment, never interpolated into the script
@@ -159,7 +219,8 @@ jobs:
             }
 
       - name: Close the base-violation issue once the branch is clean again
-        if: success() && steps.audit.outputs.rc == '0'
+        # #22910: a stack run never opened an issue, so its clean tree must not close one a main/schedule run opened.
+        if: success() && steps.audit.outputs.rc == '0' && !startsWith(github.ref, 'refs/heads/stack/')
         uses: actions/github-script@v9
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
