@@ -12,6 +12,7 @@ mapping and sanitiser run; only the final write is faked.
 
 import json
 import logging
+import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -334,3 +335,46 @@ class TestTheOldLocalFunctionRecordedNothing:
     def test_the_route_now_reaches_the_store(self, client, store):
         _delete(client)
         assert [e.metadata["details"].get("phase") for e in store.events] == ["before_write", "completed"]
+
+
+class TestVaultWritePathsEmitOnceThroughTheRoute:
+    """#22627: the System vault and the provider-key mirror write through the route's one event, never their own."""
+
+    def test_a_system_vault_create_emits_one_create_event_with_the_name_and_no_value(self, client, store):
+        created = {"id": SECRET_ID, "name": "OPENAI_API_KEY"}
+        with patch("api.secrets._create_system_vault_secret", AsyncMock(return_value=created)):
+            response = client.post(
+                "/api/secrets/",
+                json={"name": "OPENAI_API_KEY", "type": "api_key", "scope": "general", "value": KNOWN_VALUE}
+                | {"visibility": "system"},
+            )
+        assert response.status_code == 201, response.text
+        assert store.actions() == [("secret.create", "success")]
+        assert store.events[0].metadata["details"]["name"] == "OPENAI_API_KEY"
+        assert KNOWN_VALUE not in store.dump()
+
+    def test_a_system_vault_rotate_emits_the_intent_and_one_update_outcome_with_the_name(self, client, store):
+        client.manager.update_secret = MagicMock(return_value=None)
+        rotated = {"id": SECRET_ID, "name": "OPENAI_API_KEY"}
+        with patch("api.secrets.rotate_system_vault_secret", AsyncMock(return_value=rotated)):
+            response = client.put(f"/api/secrets/{SECRET_ID}", json={"value": KNOWN_VALUE})
+        assert response.status_code == 200, response.text
+        assert store.actions() == [("secret.update", "attempted"), ("secret.update", "success")]
+        assert store.events[-1].metadata["details"]["name"] == "OPENAI_API_KEY"
+        assert KNOWN_VALUE not in store.dump()
+
+    @pytest.mark.asyncio
+    async def test_the_provider_key_mirror_emits_nothing_of_its_own(self, store):
+        from services import provider_key_vault
+
+        session = MagicMock(commit=AsyncMock())
+        factory = MagicMock(return_value=MagicMock(__aenter__=AsyncMock(return_value=session), __aexit__=AsyncMock()))
+        with (
+            patch("user_management.database.get_async_session_factory", return_value=factory),
+            patch.object(provider_key_vault, "capture_provider_key", AsyncMock(return_value=True)) as capture,
+        ):
+            wrote = await provider_key_vault.mirror_provider_key_best_effort(
+                "OPENAI_API_KEY", KNOWN_VALUE, uuid.uuid4()
+            )
+        assert wrote is True and capture.await_count == 1
+        assert store.events == []  # the route's single CREATE record is the one event for this write
