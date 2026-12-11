@@ -8,6 +8,9 @@ Reuses ConnectorCredentialStore (ADR-007) — the same encrypted-credential
 store connectors use — rather than a second credential path. A credential is
 decrypted only at connection time, in resolve_extra_headers_for_server();
 MCPServerConfig itself never carries plaintext secrets.
+
+The store reads the vault first and the legacy store only as the fallback for a credential not yet migrated
+(#22629), so a rotation in the vault reaches the next connection.
 """
 
 from __future__ import annotations

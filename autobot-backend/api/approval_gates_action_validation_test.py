@@ -23,22 +23,15 @@ from api.user_management.dependencies import get_db_session
 from auth_middleware import get_current_user
 from models.approval import Approval
 from services import approval_execution
-from services.approval_gate_service import ApprovalGateService
+from testkit.approval_chain import approval_chain  # noqa: F401 -- fixture
 from testkit.fake_async_session import FakeAsyncSession
 
 _USER = {"username": "u1", "role": "user", "user_id": "u1"}
 
 
 @pytest.fixture(autouse=True)
-def _isolated_registry(monkeypatch):
+def _isolated_registry(approval_chain):
     """Both maps, so nothing here leaks into the proposer guard (#17315)."""
-    monkeypatch.setattr(approval_execution, "_REGISTRY", {})
-    monkeypatch.setattr(approval_execution, "_PROPOSERS", {})
-    monkeypatch.setattr(ApprovalGateService, "_notify", lambda self, event, approval: _noop())
-
-
-async def _noop():
-    return None
 
 
 def _client(session):

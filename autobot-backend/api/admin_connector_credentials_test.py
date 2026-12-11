@@ -2,7 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Clear-text connector credentials: read-only scan, admin-only route, rewrite only after approval (#20701)."""
+"""Clear-text connector credentials: read-only scan, admin-only route, rewrite only after approval (#20701).
+
+#22629: copying legacy credentials into the vault is likewise only PROPOSED here and runs only after approval.
+"""
 
 import json
 import uuid
@@ -19,7 +22,9 @@ from models.approval import Approval, ApprovalComment
 from services import approval_execution
 from services import connector_credential_cleanup_action as action
 from services import connector_credential_scan as scan
+from services import connector_vault_import_action as vault_import
 from services.approval_gate_service import ApprovalGateService
+from testkit.approval_chain import ApprovalChain, approval_chain  # noqa: F401 -- fixture
 from testkit.canonical_gate import canonical_resolver, real_admin_gate
 from testkit.fake_approval_session import ApprovalClaimSession
 from testkit.fake_async_session import FakeAsyncSession
@@ -142,7 +147,7 @@ def test_a_non_admin_is_refused_on_both_routes(world):
         assert client.post(f"{_URL}/cleanup-requests", json={"connector_id": "c1"}).status_code in (401, 403)
 
 
-def test_a_proposal_is_pending_names_rotation_and_rewrites_nothing(world, chain):
+def test_a_proposal_is_pending_names_rotation_and_rewrites_nothing(world, connector_chain):
     redis = world({"c1": _record()})
     before = dict(redis.data)
     session = FakeAsyncSession(assign_ids=uuid.uuid4)
@@ -172,20 +177,10 @@ def test_the_action_is_server_only_and_admin_decided():
 
 
 @pytest.fixture
-def chain(monkeypatch):
-    monkeypatch.setattr(approval_execution, "_REGISTRY", {})
-    monkeypatch.setattr(approval_execution, "_PROPOSERS", {})
-    monkeypatch.setattr(ApprovalGateService, "_notify", lambda self, event, approval: _noop())
-    audited = []
-
-    async def _audit_log(operation, **kwargs):
-        audited.append(operation)
-        return True
-
-    monkeypatch.setattr(approval_execution, "audit_log", _audit_log)
-    monkeypatch.setattr("services.kb_cleanup_proposals.audit_log", _audit_log)
+def connector_chain(approval_chain: ApprovalChain) -> ApprovalChain:  # noqa: F811 -- the fixture is injected by name
+    approval_chain.capture_audit("services.kb_cleanup_proposals.audit_log")
     action.register_connector_credential_strip()
-    return audited
+    return approval_chain
 
 
 async def _propose(session):
@@ -201,7 +196,7 @@ async def _decide(session, proposal, approve):
 
 
 @pytest.mark.asyncio
-async def test_only_an_approved_proposal_rewrites_the_record(world, chain):
+async def test_only_an_approved_proposal_rewrites_the_record(world, connector_chain):
     redis = world({"c1": _record()})
     session = ApprovalClaimSession()
     proposal = await _propose(session)
@@ -213,11 +208,11 @@ async def test_only_an_approved_proposal_rewrites_the_record(world, chain):
     assert "token" not in stored["config"] and stored["config"]["base_url"] == "https://git.example.org"
     assert stored["secret_id"] == "s1"
     assert any(isinstance(o, ApprovalComment) and "done" in o.body for o in session.added)
-    assert "connector_credentials.strip" in chain
+    assert "connector_credentials.strip" in connector_chain.operations
 
 
 @pytest.mark.asyncio
-async def test_a_rejected_proposal_rewrites_nothing(world, chain):
+async def test_a_rejected_proposal_rewrites_nothing(world, connector_chain):
     redis = world({"c1": _record()})
     session = ApprovalClaimSession()
     proposal = await _propose(session)
@@ -228,7 +223,7 @@ async def test_a_rejected_proposal_rewrites_nothing(world, chain):
 
 
 @pytest.mark.asyncio
-async def test_an_approved_strip_is_refused_when_the_secrets_store_lost_the_credential(world, chain):
+async def test_an_approved_strip_is_refused_when_the_secrets_store_lost_the_credential(world, connector_chain):
     redis = world({"c1": _record()}, held=False)
     done, reason = await scan.strip_sensitive_fields("c1")
     assert done is False and "secrets store" in reason
@@ -278,7 +273,7 @@ async def test_a_write_between_the_validation_and_the_rewrite_is_not_overwritten
 
 
 @pytest.mark.asyncio
-async def test_a_proposal_is_audit_logged_when_created(world, chain, monkeypatch):
+async def test_a_proposal_is_audit_logged_when_created(world, connector_chain, monkeypatch):
     world({"c1": _record()})
     rows = []
 
@@ -294,7 +289,7 @@ async def test_a_proposal_is_audit_logged_when_created(world, chain, monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_no_audit_row_means_no_proposal(world, chain, monkeypatch):
+async def test_no_audit_row_means_no_proposal(world, connector_chain, monkeypatch):
     world({"c1": _record()})
 
     async def _refused(operation, **kwargs):
@@ -309,13 +304,13 @@ async def test_no_audit_row_means_no_proposal(world, chain, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_second_proposal_for_the_same_connector_returns_the_pending_one(world, chain):
+async def test_a_second_proposal_for_the_same_connector_returns_the_pending_one(world, connector_chain):
     world({"c1": _record()})
     session = ApprovalClaimSession()
     first = await _propose(session)
     second = await _propose(session)
     assert second.approval_id == first.approval_id
-    assert len([a for a in chain if a.endswith("_proposed")]) == 1
+    assert len([a for a in connector_chain.operations if a.endswith("_proposed")]) == 1
 
 
 def test_a_record_deleted_before_the_rewrite_gives_a_reason_not_a_crash(world):
@@ -324,5 +319,95 @@ def test_a_record_deleted_before_the_rewrite_gives_a_reason_not_a_crash(world):
     assert scan._rewrite("c1", ("token",), "stale") == "the connector record is gone"
 
 
-async def _noop():
-    return None
+@pytest.fixture
+def import_runs(connector_chain, monkeypatch):
+    """The vault-import action registered, with the copy itself recorded instead of performed."""
+    runs = []
+
+    async def _import(session):
+        runs.append(session)
+        return True, "2 added, 0 already in the vault, 0 failed"
+
+    monkeypatch.setattr(vault_import, "import_legacy_credentials", _import)
+    vault_import.register_connector_vault_import()
+    return runs
+
+
+async def _propose_import(session):
+    return await route.propose_connector_vault_import(current_user=_ADMIN, session=session)
+
+
+def test_the_vault_import_action_is_server_only_and_admin_decided():
+    vault_import.register_connector_vault_import()
+    assert approval_execution.is_server_only_action(vault_import.ACTION)
+    assert approval_execution.action_needs_elevated_approver(vault_import.ACTION)
+
+
+def test_the_vault_import_proposal_route_is_pending_and_copies_nothing(import_runs):
+    session = FakeAsyncSession(assign_ids=uuid.uuid4)
+    with _as_admin():
+        response = _client(session).post(f"{_URL}/vault-import-requests")
+    assert response.status_code == 201, response.text
+    approval = next(o for o in session.added if isinstance(o, Approval))
+    assert approval.status == "pending" and approval.approval_type == "destructive_action"
+    assert approval.context == {"action": "connector_vault_import", "scope": "legacy_credential_store"}
+    assert "deleted" in approval.description and import_runs == [], "proposing copies nothing (#17038)"
+
+
+@pytest.mark.asyncio
+async def test_only_an_approved_vault_import_runs_and_the_outcome_is_audited(import_runs, connector_chain):
+    session = ApprovalClaimSession()
+    proposal = await _propose_import(session)
+    assert import_runs == [], "pending: nothing copied"
+
+    await _decide(session, proposal, approve=True)
+
+    assert len(import_runs) == 1
+    assert any(isinstance(o, ApprovalComment) and "done" in o.body for o in session.added)
+    assert "connector_credentials.vault_import" in connector_chain.operations
+
+
+@pytest.mark.asyncio
+async def test_a_rejected_vault_import_copies_nothing(import_runs):
+    session = ApprovalClaimSession()
+    proposal = await _propose_import(session)
+    await _decide(session, proposal, approve=False)
+    assert import_runs == []
+
+
+@pytest.mark.asyncio
+async def test_a_second_vault_import_proposal_returns_the_pending_one(import_runs):
+    session = ApprovalClaimSession()
+    first = await _propose_import(session)
+    assert (await _propose_import(session)).approval_id == first.approval_id
+
+
+@pytest.mark.asyncio
+async def test_the_import_reports_counts_only_and_never_a_failure_detail(monkeypatch):
+    from types import SimpleNamespace
+
+    committed = []
+
+    async def _commit():
+        committed.append(True)
+
+    async def _importer(session, **kwargs):
+        return SimpleNamespace(imported=1, skipped_existing=2, failed=["row-9: decrypt failed (secret-detail)"])
+
+    monkeypatch.setattr("autobot_shared.secrets_envelope.load_root_key", lambda: b"k")
+    monkeypatch.setattr("services.sqlite_secrets_importer.import_sqlite_secrets", _importer)
+    monkeypatch.setattr(
+        "services.secrets_service.get_secrets_service", lambda: SimpleNamespace(db_path="legacy.db", cipher=object())
+    )
+    done, reason = await vault_import.import_legacy_credentials(SimpleNamespace(commit=_commit))
+    assert done is False and reason == "1 added, 2 already in the vault, 1 failed" and committed == [True]
+
+
+@pytest.mark.asyncio
+async def test_the_import_is_refused_without_a_vault_root_key(monkeypatch):
+    def _no_key():
+        raise RuntimeError("unset")
+
+    monkeypatch.setattr("autobot_shared.secrets_envelope.load_root_key", _no_key)
+    done, reason = await vault_import.import_legacy_credentials(object())
+    assert done is False and "root key" in reason

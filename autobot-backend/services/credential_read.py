@@ -14,72 +14,78 @@ test environment.
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 
 logger = logging.getLogger(__name__)
 
 
-async def read_imported_credential_in_session(session, secret_id: str, owner_id: str, root_key: bytes) -> dict | None:
-    """Resolve + decrypt an imported credential within *session* (the testable core).
-
-    Matches the legacy SQLite id via the ``imported_from_sqlite`` marker the 3c-1 import
-    stamped (scoped to *owner_id* for defence in depth), then decrypts through the owner's
-    user vault. Returns a SecretsService-shaped dict (``{"created_by", "value"}``), or
-    ``None`` to fall back to SQLite. Any envelope-read failure — not imported, not
-    accessible, or a corrupt/partial row — returns ``None`` so the fallback can never be
-    fatal while SQLite is still authoritative.
-    """
+async def _imported_row(session, secret_id: str, owner_id: str):
+    """The active envelope row marked as the import of legacy *secret_id* for *owner_id*, or ``None``."""
     import uuid
 
     from sqlalchemy import select
 
-    from autobot_shared.secrets_envelope import DecryptionError, UnsupportedFormatError
-    from autobot_shared.secrets_vault import VaultKind, VaultRef
     from models.secret import Secret
-    from services.envelope_secrets_service import EnvelopeSecretsService, SecretAccessError, SecretNotFoundError
 
     try:
         owner_uuid = uuid.UUID(str(owner_id))
     except ValueError:
         return None  # owner isn't a uuid → cannot match an imported row
-
     marker = Secret.extra_data["imported_from_sqlite"].astext
-    row = (
-        (
-            await session.execute(
-                select(Secret).where(
-                    marker == str(secret_id), Secret.owner_id == owner_uuid, Secret.is_active.is_(True)
-                )
-            )
-        )
-        .scalars()
-        .first()
-    )
-    if row is None:
-        return None  # not yet imported → SQLite fallback
+    query = select(Secret).where(marker == str(secret_id), Secret.owner_id == owner_uuid, Secret.is_active.is_(True))
+    return (await session.execute(query)).scalars().first()
+
+
+async def _decrypt_imported(session, row, secret_id: str, owner_id: str, root_key: bytes) -> bytes | None:
+    """Decrypt *row* through the owner's user vault; ``None`` (logged) when the envelope read is unusable."""
+    from autobot_shared.secrets_envelope import DecryptionError, UnsupportedFormatError
+    from autobot_shared.secrets_vault import VaultKind, VaultRef
+    from services.envelope_secrets_service import EnvelopeSecretsService, SecretAccessError, SecretNotFoundError
+
+    unusable = (SecretAccessError, SecretNotFoundError, DecryptionError, UnsupportedFormatError, KeyError, ValueError)
     try:
-        plaintext = await EnvelopeSecretsService(root_key=root_key).read(
+        return await EnvelopeSecretsService(root_key=root_key).read(
             session, secret_id=row.id, accessible_vaults={VaultRef(VaultKind.USER, str(owner_id))}
         )
-    except (
-        SecretAccessError,
-        SecretNotFoundError,
-        DecryptionError,
-        UnsupportedFormatError,
-        KeyError,
-        ValueError,
-    ) as exc:
+    except unusable as exc:
         logger.warning(
             "Envelope read unusable for imported secret %s (owner %s): %s — falling back", secret_id, owner_id, exc
         )
         return None
-    return {"created_by": str(owner_id), "value": plaintext.decode("utf-8")}
+
+
+async def read_imported_credential_with_stamp_in_session(
+    session, secret_id: str, owner_id: str, root_key: bytes
+) -> tuple[dict, datetime | None] | None:
+    """Resolve + decrypt an imported credential, with the vault row's ``updated_at`` (the freshness stamp).
+
+    Matches the legacy SQLite id via the ``imported_from_sqlite`` marker the 3c-1 import stamped (scoped to
+    *owner_id* for defence in depth), then decrypts through the owner's user vault. Returns ``(secret, stamp)``
+    where *secret* is SecretsService-shaped (``{"created_by", "value"}``), or ``None`` to fall back to SQLite.
+    Any envelope-read failure (not imported, not accessible, corrupt/partial row) returns ``None``.
+    """
+    row = await _imported_row(session, secret_id, owner_id)
+    if row is None:
+        return None  # not yet imported → SQLite fallback
+    plaintext = await _decrypt_imported(session, row, secret_id, owner_id, root_key)
+    if plaintext is None:
+        return None
+    return {"created_by": str(owner_id), "value": plaintext.decode("utf-8")}, row.updated_at
+
+
+async def read_imported_credential_in_session(session, secret_id: str, owner_id: str, root_key: bytes) -> dict | None:
+    """The secret half of :func:`read_imported_credential_with_stamp_in_session`, or ``None`` to fall back."""
+    found = await read_imported_credential_with_stamp_in_session(session, secret_id, owner_id, root_key)
+    return found[0] if found else None
 
 
 async def load_imported_credential(secret_id: str, owner_id: str) -> dict | None:
     """Acquire a session and read an imported credential from the envelope store.
 
-    Returns ``None`` to fall back to SQLite when the envelope store is not configured
-    (root key unset) on this deployment. See :func:`read_imported_credential_in_session`.
+    Returns ``None`` to fall back to the legacy store when the envelope store is not configured
+    (root key unset) or cannot be reached (#22629: the vault read is on by default), and when the
+    legacy row is revoked, expired, absent, or newer than the vault copy (#10337).
+    See :func:`read_imported_credential_with_stamp_in_session`.
     """
     from autobot_shared.secrets_envelope import load_root_key
     from user_management.database import get_async_session_factory
@@ -89,9 +95,17 @@ async def load_imported_credential(secret_id: str, owner_id: str) -> dict | None
     except RuntimeError:
         return None  # envelope store not configured on this deployment
 
-    factory = get_async_session_factory()
-    async with factory() as session:
-        return await read_imported_credential_in_session(session, secret_id, owner_id, root_key)
+    try:
+        factory = get_async_session_factory()
+        async with factory() as session:
+            found = await read_imported_credential_with_stamp_in_session(session, secret_id, owner_id, root_key)
+    except Exception as exc:  # the vault read is on by default (#22629): an unreachable store falls back, logged
+        logger.warning("Vault read unavailable (%s) -- falling back to the legacy store", type(exc).__name__)
+        return None
+    if found is None:
+        return None
+    secret, vault_stamp = found
+    return secret if await _legacy_allows_vault_copy(secret_id, vault_stamp) else None
 
 
 def _active_secret_ids_newest_first(db_path: str, name: str) -> list[str]:
@@ -110,6 +124,45 @@ def _active_secret_ids_newest_first(db_path: str, name: str) -> list[str]:
     finally:
         conn.close()
     return [row[0] for row in rows]
+
+
+def _legacy_row_is_live_sync(db_path: str, secret_id: str, vault_stamp: datetime | None = None) -> bool:
+    """True when legacy row *secret_id* is active, unexpired and not newer than the vault copy (no value read).
+
+    A legacy ``updated_at`` after *vault_stamp* means a rotation reached SQLite but not the vault (mirror and
+    copy-delete both failed): the vault copy is stale and must not be served (#10337). Clock skew only ever
+    errs towards the legacy fallback, which is authoritative.
+    """
+    import sqlite3
+
+    from autobot_shared.time_utils import now_utc, parse_utc_iso
+
+    conn = sqlite3.connect(db_path)
+    try:
+        row = conn.execute(
+            "SELECT is_active, expires_at, updated_at FROM secrets WHERE id = ?", (secret_id,)
+        ).fetchone()
+    finally:
+        conn.close()
+    if row is None or not row[0]:
+        return False
+    if row[1] is not None and parse_utc_iso(row[1]) <= now_utc():
+        return False
+    return not (vault_stamp is not None and row[2] and parse_utc_iso(row[2]) > vault_stamp)
+
+
+async def _legacy_allows_vault_copy(secret_id: str, vault_stamp: datetime | None) -> bool:
+    """Off-loop :func:`_legacy_row_is_live_sync`; a SQLite/parse error is "not live" (WARNING)."""
+    import asyncio
+    import sqlite3
+
+    from services.secrets_service import get_secrets_service
+
+    try:
+        return await asyncio.to_thread(_legacy_row_is_live_sync, get_secrets_service().db_path, secret_id, vault_stamp)
+    except (sqlite3.Error, ValueError) as exc:
+        logger.warning("Legacy liveness check failed (%s) -- the vault copy is not served", type(exc).__name__)
+        return False
 
 
 async def find_connector_secret_ids(connector_id: str) -> list[str]:

@@ -35,7 +35,7 @@ from typing import Any, Dict, List
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from redis.exceptions import RedisError
 
-from api._connector_auth_validation import validated_connector_auth
+from api._connector_auth_validation import apply_credential_update, served_config, validated_connector_auth
 from api._connector_keys import (
     _REDIS_KEY_PREFIX,
     _connector_key,
@@ -627,18 +627,8 @@ async def update_connector(connector_id: str, request: UpdateConnectorRequest):
     if cfg is None:
         raise HTTPException(status_code=404, detail=ERR_CONNECTOR_NOT_FOUND)
 
-    # ADR-007: if request includes sensitive fields, rotate the stored secret.
-    if request.config is not None and cfg.secret_id and cfg.auth_type:
-        klass = ConnectorRegistry.get_registered_class(cfg.connector_type)
-        auth_cls = klass.auth_schema() if klass else None
-        if auth_cls is not None and hasattr(auth_cls, "__sensitive_fields__"):
-            sensitive = auth_cls.__sensitive_fields__
-            new_creds = {k: v for k, v in request.config.items() if k in sensitive}
-            if new_creds:
-                owner_id = cfg.owner_id or "system"
-                await get_credential_store().rotate(cfg.secret_id, new_creds, owner_id)
-                # Strip sensitive fields from the config that goes to Redis.
-                request.config = {k: v for k, v in request.config.items() if k not in sensitive}
+    # ADR-007 / #22629: credential fields go to the credential store (rotate, or create), never into Redis.
+    await apply_credential_update(cfg, request)
 
     _apply_updates(cfg, request)
     await _save_connector(cfg)
@@ -847,7 +837,7 @@ def _cfg_to_dict(cfg: ConnectorConfig) -> Dict[str, Any]:
         "connector_id": cfg.connector_id,
         "connector_type": cfg.connector_type,
         "name": cfg.name,
-        "config": cfg.config,
+        "config": served_config(cfg),
         "enabled": cfg.enabled,
         "verification_mode": cfg.verification_mode,
         "schedule_cron": cfg.schedule_cron,

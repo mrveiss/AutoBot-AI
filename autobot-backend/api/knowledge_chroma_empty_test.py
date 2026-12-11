@@ -19,6 +19,7 @@ from models.approval import Approval, ApprovalComment
 from services import approval_execution
 from services import chroma_empty_collections as svc
 from services.approval_gate_service import ApprovalGateService
+from testkit.approval_chain import ApprovalChain, approval_chain  # noqa: F401 -- fixture
 from testkit.canonical_gate import canonical_resolver, real_admin_gate
 from testkit.fake_approval_session import ApprovalClaimSession
 from testkit.fake_async_session import FakeAsyncSession
@@ -112,7 +113,7 @@ def test_a_non_admin_is_refused_on_both_routes(chroma):
         assert client.post(f"{_URL}/cleanup-requests", json={"collection": _EMPTY}).status_code in (401, 403)
 
 
-def test_a_proposal_is_pending_and_deletes_nothing(chroma, chain):
+def test_a_proposal_is_pending_and_deletes_nothing(chroma, chroma_chain):
     client = chroma({_EMPTY: 0})
     session = FakeAsyncSession(assign_ids=uuid.uuid4)
     with _as_admin():
@@ -132,21 +133,10 @@ def test_a_collection_holding_vectors_cannot_be_proposed(chroma):
 
 
 @pytest.fixture
-def chain(monkeypatch):
-    monkeypatch.setattr(approval_execution, "_REGISTRY", {})
-    monkeypatch.setattr(approval_execution, "_PROPOSERS", {})
-    monkeypatch.setattr(ApprovalGateService, "_notify", lambda self, event, approval: _noop())
-
-    audited = []
-
-    async def _audit_log(operation, **kwargs):
-        audited.append((operation, kwargs))
-        return True
-
-    monkeypatch.setattr(approval_execution, "audit_log", _audit_log)
-    monkeypatch.setattr("services.kb_cleanup_proposals.audit_log", _audit_log)
+def chroma_chain(approval_chain: ApprovalChain) -> ApprovalChain:
+    approval_chain.capture_audit("services.kb_cleanup_proposals.audit_log")
     svc.register_empty_collection_delete()
-    return audited
+    return approval_chain
 
 
 async def _propose(session):
@@ -163,7 +153,7 @@ async def _propose_and_decide(session, approve):
 
 
 @pytest.mark.asyncio
-async def test_only_an_approved_proposal_deletes_the_collection(chroma, chain):
+async def test_only_an_approved_proposal_deletes_the_collection(chroma, chroma_chain):
     client = chroma({_EMPTY: 0})
     session = ApprovalClaimSession()
     await _propose_and_decide(session, approve=True)
@@ -172,7 +162,7 @@ async def test_only_an_approved_proposal_deletes_the_collection(chroma, chain):
 
 
 @pytest.mark.asyncio
-async def test_a_rejected_proposal_deletes_nothing(chroma, chain):
+async def test_a_rejected_proposal_deletes_nothing(chroma, chroma_chain):
     client = chroma({_EMPTY: 0})
     await _propose_and_decide(ApprovalClaimSession(), approve=False)
     assert client.deleted == []
@@ -200,26 +190,26 @@ def test_a_foreign_empty_collection_cannot_be_proposed(chroma):
     assert response.status_code == 409
 
 
-def test_the_deletion_is_admin_decided(chain):
+def test_the_deletion_is_admin_decided(chroma_chain):
     assert approval_execution.is_server_only_action(svc.ACTION)
     assert approval_execution.action_needs_elevated_approver(svc.ACTION)
 
 
 @pytest.mark.asyncio
-async def test_a_proposal_is_audit_logged_when_created(chroma, chain):
+async def test_a_proposal_is_audit_logged_when_created(chroma, chroma_chain):
     chroma({_EMPTY: 0})
     session = ApprovalClaimSession()
     proposal = await route.propose_empty_collection_cleanup(
         route.EmptyCollectionCleanupRequest(collection=_EMPTY), current_user=_ADMIN, session=session
     )
-    operation, kwargs = chain[0]
+    operation, kwargs = chroma_chain.audited[0]
     assert operation == "chroma.empty_collection_delete_proposed"
     assert kwargs["details"] == {"approval_id": proposal.approval_id} and kwargs["durable"] is True
     assert kwargs["resource"] == f"chroma:{_EMPTY}"
 
 
 @pytest.mark.asyncio
-async def test_no_audit_row_means_no_proposal(chroma, chain, monkeypatch):
+async def test_no_audit_row_means_no_proposal(chroma, chroma_chain, monkeypatch):
     chroma({_EMPTY: 0})
 
     async def _refused(operation, **kwargs):
@@ -236,17 +226,17 @@ async def test_no_audit_row_means_no_proposal(chroma, chain, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_second_proposal_for_the_same_collection_returns_the_pending_one(chroma, chain):
+async def test_a_second_proposal_for_the_same_collection_returns_the_pending_one(chroma, chroma_chain):
     chroma({_EMPTY: 0})
     session = ApprovalClaimSession()
     first = await _propose(session)
     second = await _propose(session)
     assert second.approval_id == first.approval_id
-    assert len([c for c in chain if c[0].endswith("_proposed")]) == 1
+    assert len([o for o in chroma_chain.operations if o.endswith("_proposed")]) == 1
 
 
 @pytest.mark.asyncio
-async def test_a_failed_outcome_audit_is_logged_and_shown_on_the_approval(chroma, chain, monkeypatch):
+async def test_a_failed_outcome_audit_is_logged_and_shown_on_the_approval(chroma, chroma_chain, monkeypatch):
     chroma({_EMPTY: 0})
 
     async def _raises(operation, **kwargs):
@@ -258,10 +248,6 @@ async def test_a_failed_outcome_audit_is_logged_and_shown_on_the_approval(chroma
     session = ApprovalClaimSession()
     await _propose_and_decide(session, approve=True)
     assert any(isinstance(o, ApprovalComment) and "audit entry" in o.body for o in session.added)
-
-
-async def _noop():
-    return None
 
 
 @pytest.mark.asyncio

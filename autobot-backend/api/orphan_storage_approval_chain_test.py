@@ -18,14 +18,16 @@ context shape, the registration, the dispatch key -- and this fails.
 """
 
 import uuid
+from types import SimpleNamespace
 
 import pytest
 
 import api.admin_orphan_storage as admin_route
 from api.schemas_orphan_storage import OrphanStorageDeletionRequest
 from models.approval import ApprovalComment
-from services import approval_execution, orphan_storage, orphan_storage_cleanup_action
+from services import orphan_storage, orphan_storage_cleanup_action
 from services.approval_gate_service import ApprovalGateService
+from testkit.approval_chain import ApprovalChain, approval_chain  # noqa: F401 -- fixture
 from testkit.fake_approval_session import ApprovalClaimSession
 
 pytestmark = pytest.mark.asyncio
@@ -34,15 +36,12 @@ _ADMIN = {"username": "admin", "role": "admin", "user_id": "admin-1"}
 
 
 @pytest.fixture
-def chain(monkeypatch):
+def orphan_chain(approval_chain: ApprovalChain, monkeypatch):
     """The real executor registered against a detector that records deletes."""
-    monkeypatch.setattr(approval_execution, "_REGISTRY", {})
-    monkeypatch.setattr(approval_execution, "_PROPOSERS", {})
     monkeypatch.setattr(orphan_storage, "_REGISTRY", {})
-    monkeypatch.setattr(ApprovalGateService, "_notify", lambda self, event, approval: _noop())
+    approval_chain.capture_audit("services.orphan_storage_cleanup_action.audit_log")
 
     deleted: list = []
-    audited: list = []
 
     async def _list():
         return []
@@ -55,23 +54,12 @@ def chain(monkeypatch):
         orphan_storage.OrphanDetector(provider="code_source_clone", list_candidates=_list, delete=_delete)
     )
 
-    async def _audit_log(operation, **kwargs):
-        audited.append({"operation": operation, **kwargs})
-        return True
-
-    monkeypatch.setattr(orphan_storage_cleanup_action, "audit_log", _audit_log)
-    monkeypatch.setattr(approval_execution, "audit_log", _audit_log)
-
     # Exactly what importing the admin router does at app startup.
     orphan_storage_cleanup_action.register_cleanup_action()
-    return {"deleted": deleted, "audited": audited}
+    return SimpleNamespace(deleted=deleted, audit=approval_chain)
 
 
-async def _noop():
-    return None
-
-
-async def test_proposing_then_approving_deletes_the_named_candidate(chain):
+async def test_proposing_then_approving_deletes_the_named_candidate(orphan_chain):
     session = ApprovalClaimSession()
 
     proposal = await admin_route.propose_orphan_storage_deletion(
@@ -81,7 +69,7 @@ async def test_proposing_then_approving_deletes_the_named_candidate(chain):
     )
 
     assert proposal.status == "pending"
-    assert chain["deleted"] == [], "nothing may be deleted while a human has not decided"
+    assert orphan_chain.deleted == [], "nothing may be deleted while a human has not decided"
 
     await ApprovalGateService(session).approve(
         uuid.UUID(proposal.approval_id),
@@ -90,7 +78,7 @@ async def test_proposing_then_approving_deletes_the_named_candidate(chain):
         comment=None,
     )
 
-    assert chain["deleted"] == ["abc"], "approving must reach the registered executor"
+    assert orphan_chain.deleted == ["abc"], "approving must reach the registered executor"
     assert session.approval.status == "approved"
     assert session.approval.decided_by_user == "alice"
 
@@ -98,11 +86,11 @@ async def test_proposing_then_approving_deletes_the_named_candidate(chain):
     assert any(
         "deleted" in c.body and "abc" in c.body for c in comments
     ), "the outcome lands on the approval itself, in the inbox that showed the proposal"
-    assert [a["operation"] for a in chain["audited"]] == ["orphan_storage.delete"]
-    assert chain["audited"][0]["result"] == "success"
+    assert orphan_chain.audit.operations == ["orphan_storage.delete"]
+    assert orphan_chain.audit.audited[0][1]["result"] == "success"
 
 
-async def test_rejecting_deletes_nothing(chain):
+async def test_rejecting_deletes_nothing(orphan_chain):
     """The other half of the rule: a human saying no is the end of it."""
     session = ApprovalClaimSession()
 
@@ -119,5 +107,5 @@ async def test_rejecting_deletes_nothing(chain):
     )
 
     assert session.approval.status == "rejected"
-    assert chain["deleted"] == []
-    assert chain["audited"] == []
+    assert orphan_chain.deleted == []
+    assert orphan_chain.audit.audited == []

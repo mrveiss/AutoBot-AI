@@ -131,7 +131,7 @@ class GitLabConnector(AbstractConnector):
     def __init__(self, config: ConnectorConfig) -> None:
         super().__init__(config)
         cfg = config.config
-        self._token: str = cfg.get("token", "")
+        self._token: str = cfg.get("key") or cfg.get("token", "")  # ApiKeyAuth stores `key` (#22629)
         self._base_url: str = cfg.get("gitlab_url", "https://gitlab.com").rstrip("/")
         self._api_base: str = "%s/api/v4" % self._base_url
         self._project_ids: List[str] = [str(p) for p in cfg.get("project_ids", [])]
@@ -488,7 +488,7 @@ class GiteaConnector(AbstractConnector):
     def __init__(self, config: ConnectorConfig) -> None:
         super().__init__(config)
         cfg = config.config
-        self._token: str = cfg.get("token", "")
+        self._token: str = cfg.get("key") or cfg.get("token", "")  # ApiKeyAuth stores `key` (#22629)
         self._base_url: str = cfg.get("gitea_url", "").rstrip("/")
         self._api_base: str = "%s/api/v1" % self._base_url
         raw_repos: List[str] = cfg.get("repos", [])

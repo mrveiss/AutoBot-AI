@@ -19,6 +19,7 @@ from sqlalchemy.ext.compiler import compiles
 from models.approval import Approval, ApprovalComment, TaskApprovalLink
 from services import approval_execution, chat_company_assignment_action, chat_company_proposals
 from services.approval_gate_service import ApprovalGateService
+from testkit.approval_chain import approval_chain  # noqa: F401 -- fixture
 
 pytestmark = pytest.mark.asyncio
 
@@ -84,13 +85,8 @@ async def db():
 
 
 @pytest.fixture
-def audit(monkeypatch, db):
-    sink = AsyncMock(return_value=True)
-    monkeypatch.setattr(approval_execution, "_REGISTRY", {})
-    monkeypatch.setattr(approval_execution, "_PROPOSERS", {})
-    monkeypatch.setattr(ApprovalGateService, "_notify", AsyncMock())
-    monkeypatch.setattr(approval_execution, "audit_log", AsyncMock(return_value=True))
-    monkeypatch.setattr("security.session_share_audit.audit_log", sink)
+def audit(approval_chain, monkeypatch, db):
+    approval_chain.capture_audit("security.session_share_audit.audit_log")
     monkeypatch.setattr(
         "chat_history.session_scope_backfill.load_known_company_ids", AsyncMock(return_value={CO_A, CO_B})
     )
@@ -101,7 +97,7 @@ def audit(monkeypatch, db):
     monkeypatch.setattr("security.session_company.company_exists", AsyncMock(return_value=True))
     monkeypatch.setattr("api.session_events.publish_session_updated", AsyncMock())
     chat_company_assignment_action.register_chat_company_assignment_action()
-    return sink
+    return approval_chain
 
 
 @pytest.fixture
@@ -109,6 +105,11 @@ def chats(monkeypatch):
     store = _chats()
     monkeypatch.setattr("chat_history.ChatHistoryManager", lambda: store)
     return store
+
+
+def _rows(audit):
+    """The ``session.*`` audit rows: what the old sink (``session_share_audit.audit_log``) alone saw."""
+    return [(operation, kw) for operation, kw in audit.audited if operation.startswith("session.")]
 
 
 async def _approve(db, approval_id):
@@ -137,7 +138,7 @@ async def test_files_one_proposal_per_legacy_ceo_chat_and_none_for_the_rest(db, 
 async def test_nothing_is_written_before_approval(db, audit, chats):
     await chat_company_proposals.propose_company_assignments(chats)
     assert chats.writes == []
-    assert audit.await_count == 0
+    assert _rows(audit) == []
     assert all("companyId" not in chats.docs[s] for s in ("legacy-1", "legacy-2"))
 
 
@@ -154,12 +155,11 @@ async def test_approval_assigns_through_the_audited_path(db, audit, chats):
     assert len(chats.writes) == 1
     session_id, key, value = chats.writes[0]
     assert key == "company_id" and chats.docs[session_id]["companyId"] == value
-    results = [c.args[1] for c in audit.await_args_list]
-    assert results == ["attempted", "success"]
-    attempted = audit.await_args_list[0]
-    assert attempted.args[0] == "session.company_assign" and attempted.kwargs["durable"] is True
-    assert attempted.kwargs["user_id"] == str(DECIDER) and attempted.kwargs["details"]["username"] == "alice"
-    assert attempted.kwargs["details"]["company_id"] == value
+    assert [kw["result"] for _, kw in _rows(audit)] == ["attempted", "success"]
+    operation, attempted = _rows(audit)[0]
+    assert operation == "session.company_assign" and attempted["durable"] is True
+    assert attempted["user_id"] == str(DECIDER) and attempted["details"]["username"] == "alice"
+    assert attempted["details"]["company_id"] == value
     other = {"legacy-1", "legacy-2"} - {session_id}
     assert all("companyId" not in chats.docs[s] for s in other)
 
@@ -167,7 +167,7 @@ async def test_approval_assigns_through_the_audited_path(db, audit, chats):
 async def test_rejection_is_a_no_op_and_stays_rejected_on_rerun(db, audit, chats):
     created = (await chat_company_proposals.propose_company_assignments(chats))["proposed"]
     await ApprovalGateService(db).reject(uuid.UUID(created[0]), decided_by="alice", author_type="human")
-    assert chats.writes == [] and audit.await_count == 0
+    assert chats.writes == [] and _rows(audit) == []
     again = await chat_company_proposals.propose_company_assignments(chats)
     assert again["proposed"] == []  # a denial is a person's decision and stays one
 
@@ -179,11 +179,11 @@ async def test_a_chat_tagged_in_the_meantime_is_stale_and_unchanged(db, audit, c
     target = next(str(r.id) for r in rows if r.context["session_id"] == "legacy-1")
     await _approve(db, target)
     assert chats.docs["legacy-1"]["companyId"] == CO_B and chats.writes == []
-    assert [c.args[1] for c in audit.await_args_list] == ["failed"]  # one durable failed row, no attempted row
-    failed = audit.await_args_list[0]
-    assert failed.args[0] == "session.company_assign" and failed.kwargs["durable"] is True
-    assert failed.kwargs["details"]["reason"] == "the chat already has a company"
-    assert failed.kwargs["user_id"] == str(DECIDER) and failed.kwargs["resource"] == "legacy-1"
+    assert [kw["result"] for _, kw in _rows(audit)] == ["failed"]  # one durable failed row, no attempted row
+    operation, failed = _rows(audit)[0]
+    assert operation == "session.company_assign" and failed["durable"] is True
+    assert failed["details"]["reason"] == "the chat already has a company"
+    assert failed["user_id"] == str(DECIDER) and failed["resource"] == "legacy-1"
     assert any("Stale" in body for body in await _comments(db, target))
     assert created  # the other proposal is untouched and still pending
 
@@ -195,7 +195,7 @@ async def test_a_lost_race_at_write_time_is_recorded_failed_and_stale(db, audit,
     rows = (await db.execute(select(Approval))).scalars().all()
     target = next(str(r.id) for r in rows if r.context["session_id"] == "legacy-1")
     await _approve(db, target)
-    assert [c.args[1] for c in audit.await_args_list] == ["attempted", "failed"]
+    assert [kw["result"] for _, kw in _rows(audit)] == ["attempted", "failed"]
     assert chats.writes == [] and chats.docs["legacy-1"]["companyId"] == CO_B
     assert created
 

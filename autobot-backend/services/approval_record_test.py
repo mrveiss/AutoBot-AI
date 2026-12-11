@@ -14,6 +14,7 @@ from models.approval import Approval, ApprovalSource
 from services import approval_execution
 from services.approval_gate_service import ApprovalGateService
 from services.approval_record_fields import payload_hash_of, record_fields
+from testkit.approval_chain import approval_chain  # noqa: F401 -- fixture
 from testkit.fake_async_session import FakeAsyncSession
 
 pytestmark = pytest.mark.asyncio
@@ -25,20 +26,8 @@ def _fields(**over):
 
 
 @pytest.fixture(autouse=True)
-def _isolated(monkeypatch):
+def _isolated(approval_chain, monkeypatch):
     monkeypatch.setattr(approval_execution, "_RESUME_HANDLERS", {})
-    monkeypatch.setattr(approval_execution, "_REGISTRY", {})
-    monkeypatch.setattr(approval_execution, "_PROPOSERS", {})
-
-    async def _audit(*a, **k):
-        return True
-
-    monkeypatch.setattr(approval_execution, "audit_log", _audit)
-
-    async def _noop(self, event, approval):
-        return None
-
-    monkeypatch.setattr(ApprovalGateService, "_notify", _noop)
 
 
 def _session(existing=None):
