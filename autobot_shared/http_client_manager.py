@@ -198,7 +198,11 @@ class HTTPClientManager:
         else:
             self._pending_pool_recreation = False
             logger.info("Recreating session with new pool size")
-            await self._create_session()
+            # #23031: same lock as get_session(), so a concurrent request waits for the replacement
+            # instead of creating a second session that this one then overwrites. Lock order is
+            # _counter_lock -> _lock; nothing takes them the other way round.
+            async with self._lock:
+                await self._create_session()
 
     async def _adjust_pool_size(self) -> None:
         """
