@@ -11,7 +11,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const api = vi.hoisted(() => ({ get: vi.fn(), call: vi.fn(), delete: vi.fn() }))
 
 vi.mock('@/utils/ApiClient', () => ({ default: api }))
-vi.mock('@/config/ssot-config', () => ({ getApiBase: () => 'http://backend.test/api' }))
+vi.mock('@/config/ssot-config', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/config/ssot-config')>()),
+  getApiBase: () => 'http://backend.test/api',
+}))
 
 import { useCodeIntelligence } from '../useCodeIntelligence'
 
