@@ -65,6 +65,11 @@ def test_drains():
     _spawn("synthetic-drained-task", drain=True)
 
 
+@pytest.mark.xfail(strict=True)
+def test_xfail_leaks():
+    _spawn("synthetic-xfail-leaked-task", drain=False)
+
+
 @pytest.mark.skip(reason="never runs")
 def test_skipped():
     pass
@@ -165,3 +170,26 @@ def test_stale_does_not_overwrite_a_non_ok_exit_status(tmp_path):
     result = _run(_scratch(tmp_path, entries), nodeids)
     assert result.returncode == pytest.ExitCode.INTERRUPTED, result.stdout + result.stderr
     assert "STALE: test_leaks.py::test_drains" in result.stdout, result.stdout
+
+
+_MASKED_LINE = "LEAK (masked by xfail): test_leaks.py::test_xfail_leaks"
+_XFAIL = "test_leaks.py::test_xfail_leaks"
+
+
+def test_unbaselined_xfail_leaker_is_reported_masked_and_fails_the_session(tmp_path):
+    result = _run(_scratch(tmp_path, []), [_XFAIL])
+    assert result.returncode == pytest.ExitCode.TESTS_FAILED, result.stdout + result.stderr
+    assert _MASKED_LINE in result.stdout, result.stdout
+
+
+def test_baselined_xfail_leaker_is_not_reported_masked(tmp_path):
+    result = _run(_scratch(tmp_path, [_XFAIL]), [_XFAIL])
+    assert "masked by xfail" not in result.stdout, result.stdout
+
+
+def test_masked_xfail_leak_is_detected_under_xdist(tmp_path):
+    pytest.importorskip("xdist")
+    result = _run(_scratch(tmp_path, []), [_XFAIL, "test_leaks.py::test_clean"], "-n", "2", "-p", "xdist")
+    out = result.stdout + result.stderr
+    assert result.returncode == pytest.ExitCode.TESTS_FAILED, out
+    assert out.count(_MASKED_LINE) == 1, out

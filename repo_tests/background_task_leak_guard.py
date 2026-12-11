@@ -48,8 +48,12 @@ _BASELINE: frozenset[str] = frozenset()
 _LEAKS: dict[str, list[str]] = {}
 #: nodeids of baselined tests whose body returned normally in this process.
 _RAN_BASELINED: set[str] = set()
-#: xfail-marked, unbaselined tests whose body returned normally AND leaked: the guard's own pytest.fail
-#: becomes XFAIL, so these alone decide the verdict (a raising body is excluded: it did fail).
+#: unbaselined tests whose body returned normally AND leaked: the guard fails them with pytest.fail.
+#: A raising body is excluded: it did fail. Only meaningful in the process that ran the body.
+_CANDIDATES: set[str] = set()
+#: the candidates whose call report became XFAIL: the guard's own pytest.fail was swallowed, so these
+#: alone decide the verdict. Decided from the outcome, never the marker (``condition=False`` or a
+#: non-matching ``raises=`` leaves the failure real).
 _MASKED: set[str] = set()
 
 
@@ -84,6 +88,7 @@ def pytest_configure(config: pytest.Config) -> None:
     _BASELINE = _load_baseline(_baseline_path())
     _LEAKS.clear()
     _RAN_BASELINED.clear()
+    _CANDIDATES.clear()
     _MASKED.clear()
 
 
@@ -104,15 +109,25 @@ def pytest_runtest_call(item: pytest.Item):
         raise  # the test already failed; do not mask its own error with ours
     names = _leaked_names(before)
     _record(item.nodeid, names)
-    if names and item.get_closest_marker("xfail") is not None and item.nodeid not in _BASELINE:
-        _MASKED.add(item.nodeid)
     if names and item.nodeid not in _BASELINE:
+        _CANDIDATES.add(item.nodeid)
         pytest.fail(
             f"test left background task(s) pending: {', '.join(names)}. Await or cancel what the test "
             f"owns, or make the code path stop spawning it; the baseline only shrinks.",
             pytrace=False,
         )
     return result
+
+
+def pytest_runtest_logreport(report: pytest.TestReport) -> None:
+    """A candidate whose call report is an xfail outcome had its leak failure masked.
+
+    Decided in the process that ran the body (the xdist worker): only it holds the candidates, and a
+    worker's masked set reaches the controller once, through ``workeroutput``. The controller also gets
+    this hook for every relayed report, but its candidate set is empty, so it can never count twice.
+    """
+    if report.when == "call" and hasattr(report, "wasxfail") and report.nodeid in _CANDIDATES:
+        _MASKED.add(report.nodeid)
 
 
 def _record(nodeid: str, names: list[str], completed: bool = True) -> None:
