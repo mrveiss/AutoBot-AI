@@ -211,7 +211,7 @@ async def test_the_handle_names_the_running_command_and_cancel_stops_it_not_the_
 
     Cancel hits the holder (SIGINT), then the waiter runs.
     """
-    shell = FakeShell(hangs={"sleep 999"}, results={"echo next": ("n", 0)})
+    shell = FakeShell(hangs={"sleep 999"}, finishes_after=("echo next", HELD), results={"echo next": ("n", 0)})
     monkeypatch.setattr(simple_pty_module, "simple_pty_manager", FakeManager(shell))
     executor, session = CommandExecutor(), _session()
 
@@ -226,7 +226,9 @@ async def test_the_handle_names_the_running_command_and_cancel_stops_it_not_the_
     assert "\x03" in shell.writes, "the RUNNING command receives the cancel"
     shell.busy = False  # Ctrl+C ended it, as in a real shell
     await _until(lambda: _typed(shell, "echo next"))
+    # the waiter's command is held, so it is still the running one here; the test decides when it ends
     assert session.has_running_task() and session.running_command_task is not handle
+    _release(shell, "echo next")
     assert (await asyncio.wait_for(waiter, 5))["status"] == "success"
     assert not session.has_running_task()
     holder.cancel()
