@@ -66,8 +66,13 @@ def _blocked(error: str, reason: str) -> Dict[str, Any]:
     return {"success": False, "error": error, "score": None, "limit_reason": reason}
 
 
-async def _consume(redis: Any, provider: str, only: frozenset[str] | None = None) -> str | None:
-    """Spend one request from every period (or just *only*); return the exhausted period (refunding) or None."""
+async def _consume(
+    redis: Any, provider: str, only: frozenset[str] | None = None, spent_keys: Dict[str, str] | None = None
+) -> str | None:
+    """Spend one request from every period (or just *only*); return the exhausted period (refunding) or None.
+
+    ``spent_keys``, when given, receives the counter key actually incremented for each period.
+    """
     spent = []
     for period, limit in _QUOTAS[provider].items():
         if only is not None and period not in only:
@@ -76,6 +81,8 @@ async def _consume(redis: Any, provider: str, only: frozenset[str] | None = None
         used = await redis.incr(key)
         await redis.expire(key, _PERIOD_SECONDS[period] * 2)
         spent.append(key)
+        if spent_keys is not None:
+            spent_keys[period] = key
         if used > limit:
             for refund in spent:
                 await redis.decr(refund)
@@ -83,7 +90,9 @@ async def _consume(redis: Any, provider: str, only: frozenset[str] | None = None
     return None
 
 
-async def consume_quota(provider: str, only: frozenset[str] | None = None) -> str | None:
+async def consume_quota(
+    provider: str, only: frozenset[str] | None = None, spent_keys: Dict[str, str] | None = None
+) -> str | None:
     """Spend one request from each period (or just *only*); return the exhausted period or None (fail-open)."""
     if provider not in _QUOTAS:
         return None
@@ -92,7 +101,7 @@ async def consume_quota(provider: str, only: frozenset[str] | None = None) -> st
         if redis is None:
             logger.warning("threat-intel quota: Redis unavailable, %s quota not enforced", provider)
             return None
-        return await _consume(redis, provider, only)
+        return await _consume(redis, provider, only, spent_keys)
     except Exception as exc:
         logger.warning("threat-intel quota: %s check failed (%s), not enforced", provider, type(exc).__name__)
         return None
@@ -119,12 +128,12 @@ async def acquire_provider_slot(limiter: Any, rl_key: str, provider: str, per_mi
     if per_minute < 1:
         logger.error("threat-intel: %s rate limit %s is not positive; refusing to call out", provider, per_minute)
         return _blocked(f"{provider} rate limit is misconfigured (must be greater than 0)", "rate_limit_misconfigured")
-    stamp = _period_stamp(provider)
-    if period := await consume_quota(provider):
+    spent: Dict[str, str] = {}  # the counter keys the first reservation really incremented
+    if period := await consume_quota(provider, spent_keys=spent):
         return _exhausted(provider, period)
     await limiter.acquire_window(rl_key, max_requests=per_minute, window_seconds=RATE_WINDOW_SECONDS, wait=True)
     now = _period_stamp(provider)
-    changed = frozenset(period for period, key in now.items() if stamp.get(period) != key)
+    changed = frozenset(period for period, key in spent.items() if now.get(period) != key)
     if changed and (period := await consume_quota(provider, changed)):
         return _exhausted(provider, period)
     return None

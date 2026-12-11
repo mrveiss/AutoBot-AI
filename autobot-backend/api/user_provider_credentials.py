@@ -113,6 +113,20 @@ async def _upsert_credential(
     return secret, True
 
 
+async def _record_attempt(secret_id: str, http_request: Request, actor: str, secret_name: str) -> None:
+    """The required intent record of a rotation, written before the old credential is replaced (#20557)."""
+    await audit_secret_op(
+        "UPDATE",
+        secret_id,
+        http_request,
+        "attempted",
+        required=True,
+        actor=actor,
+        phase="before_write",
+        name=secret_name,
+    )
+
+
 async def _audited_upsert(
     db: AsyncSession, user_id: UUID, request: ProviderCredentialCreate, http_request: Request, secret_name: str
 ) -> tuple[Secret, bool]:
@@ -126,22 +140,21 @@ async def _audited_upsert(
     existing = await _find_credential(db, user_id, secret_name)
     existing_id = str(existing.id) if existing else ""  # scalar: a failed commit expires the row (#22641)
     if existing:
-        await audit_secret_op(
-            "UPDATE",
-            existing_id,
-            http_request,
-            "attempted",
-            required=True,
-            actor=actor,
-            phase="before_write",
-            name=secret_name,
-        )
+        await _record_attempt(existing_id, http_request, actor, secret_name)
     try:
         secret, created = await _upsert_credential(db, user_id, request, secret_name, existing)
     except Exception as exc:
         if existing:
             await audit_secret_op("UPDATE", existing_id, http_request, "failed", actor=actor, reason=type(exc).__name__)
         raise
+    await _record_completed(db, secret, created, http_request, actor, secret_name)
+    return secret, created
+
+
+async def _record_completed(
+    db: AsyncSession, secret: Secret, created: bool, http_request: Request, actor: str, secret_name: str
+) -> None:
+    """The committed write's outcome record, then (for a new row) the response refresh, which may fail."""
     await audit_secret_op(
         "CREATE" if created else "UPDATE",
         str(secret.id),
@@ -152,7 +165,6 @@ async def _audited_upsert(
     )
     if created:  # after the CREATE record: a failed refresh must not lose the committed row's event
         await db.refresh(secret)
-    return secret, created
 
 
 @router.post(

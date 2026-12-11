@@ -533,9 +533,16 @@ async def _staged(stage: str, awaitable):
         raise
 
 
+def _publish(keys: dict[str, str], unreadable: set[str], seen: dict[str, int]) -> None:
+    """Swap the hydrated state in, deferring to any evict/refresh made since *seen* (#22641)."""
+    global _hydrated_keys, _unreadable_keys
+    with publication_lock:
+        reconcile(keys, unreadable, seen, _hydrated_keys, _unreadable_keys)
+        _hydrated_keys, _unreadable_keys = keys, unreadable
+
+
 async def _hydrate_all(session: AsyncSession, root_key: bytes | None) -> list[str]:
     """List and read every held name into a new cache, then swap it in; any exception = held-state unknown."""
-    global _hydrated_keys, _unreadable_keys
     from services.envelope_secrets_service import AmbiguousSecretError
 
     service = _decrypting_service(root_key)
@@ -560,9 +567,7 @@ async def _hydrate_all(session: AsyncSession, root_key: bytes | None) -> list[st
             keys[name] = value
     if any_dependency_registered:
         await _staged(_STAGE_REGISTER, session.commit())  # the edge is only durable once committed (#21156)
-    with publication_lock:
-        reconcile(keys, unreadable, seen, _hydrated_keys, _unreadable_keys)
-        _hydrated_keys, _unreadable_keys = keys, unreadable
+    _publish(keys, unreadable, seen)
     return list(keys)
 
 

@@ -9,6 +9,8 @@ VirusTotal daily and monthly quota exhaustion (no outbound call, surfaced on the
 result), and a vault key applying without a restart.
 """
 
+import calendar
+import time
 import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -93,21 +95,48 @@ class TestSlotAcquisitionOrder:
         assert redis.counts == {}
         limiter.acquire_window.assert_not_called()
 
+    @staticmethod
+    def _limiter_that_advances(clock: list, to: float) -> MagicMock:
+        """A limiter whose wait moves the (patched) UTC clock to *to*, so the real counter keys roll over."""
+
+        async def wait(*_a, **_k) -> bool:
+            clock[0] = to
+            return True
+
+        return MagicMock(acquire_window=AsyncMock(side_effect=wait))
+
+    @staticmethod
+    def _at(clock: list):
+        real = time.gmtime
+        return patch.object(quota.time, "gmtime", side_effect=lambda *_a: real(clock[0]))
+
     @pytest.mark.asyncio
     async def test_a_midnight_crossing_spends_a_daily_unit_and_no_second_monthly_unit(self, redis):
-        stamps = iter([{"day": "day-1", "month": "m"}, {"day": "day-2", "month": "m"}])
-        limiter = MagicMock(acquire_window=AsyncMock(return_value=True))
-        with patch.object(quota, "_period_stamp", side_effect=lambda provider: next(stamps)):
+        clock = [calendar.timegm((2026, 12, 10, 23, 59, 50))]
+        limiter = self._limiter_that_advances(clock, calendar.timegm((2026, 12, 11, 0, 0, 10)))
+        with self._at(clock):
             assert await quota.acquire_provider_slot(limiter, "k", quota.VIRUSTOTAL, 4) is None
-        assert sum(v for k, v in redis.counts.items() if ":day:" in k) == 2  # reserved before, and again after
-        assert redis.counts[quota._counter_key(quota.VIRUSTOTAL, "month")] == 1  # the month did not roll over
+        assert {k: v for k, v in redis.counts.items() if ":day:" in k} == {
+            "threat_intel:quota:virustotal:day:20261210": 1,
+            "threat_intel:quota:virustotal:day:20261211": 1,
+        }
+        assert redis.counts["threat_intel:quota:virustotal:month:202612"] == 1  # one monthly unit, not two
+
+    @pytest.mark.asyncio
+    async def test_a_month_crossing_spends_one_unit_in_each_month(self, redis):
+        clock = [calendar.timegm((2026, 12, 31, 23, 59, 50))]
+        limiter = self._limiter_that_advances(clock, calendar.timegm((2027, 1, 1, 0, 0, 10)))
+        with self._at(clock):
+            assert await quota.acquire_provider_slot(limiter, "k", quota.VIRUSTOTAL, 4) is None
+        assert redis.counts["threat_intel:quota:virustotal:month:202612"] == 1
+        assert redis.counts["threat_intel:quota:virustotal:month:202701"] == 1
 
     @pytest.mark.asyncio
     async def test_a_crossing_into_an_exhausted_period_blocks_the_call(self, redis):
-        stamps = iter([{"day": "day-1"}, {"day": "day-2"}])
-        limiter = MagicMock(acquire_window=AsyncMock(return_value=True))
-        redis.counts[quota._counter_key(quota.VIRUSTOTAL, "day")] = 1
-        with patch.object(quota, "_period_stamp", side_effect=lambda provider: next(stamps)):
+        clock = [calendar.timegm((2026, 12, 10, 23, 59, 50))]
+        limiter = self._limiter_that_advances(clock, calendar.timegm((2026, 12, 11, 0, 0, 10)))
+        redis.counts["threat_intel:quota:virustotal:day:20261211"] = 2  # the new day is already used up
+        with self._at(clock):
             blocked = await quota.acquire_provider_slot(limiter, "k", quota.VIRUSTOTAL, 4)
         assert blocked["limit_reason"] == "quota_exhausted"
 
