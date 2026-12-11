@@ -12,18 +12,23 @@ here instead, through the one production flush, ``services.audit.audit.drain``.
 It is the innermost wrapper (``trylast``), so it completes before the repo-wide guard in
 ``repo_tests/background_task_leak_guard.py`` takes its verdict.
 
-The drain never raises into a test and runs even when the body raised. A cross-thread write still
-unfinished after the drain deadline fails the test, because the guard cannot see it. Known residual: a loop
-that is already closed (e.g. a TestClient used without ``with``) is skipped, so its audit tasks
-die with that loop and stay visible to the guard.
+:func:`drain_audit_writes` never raises and runs even when the body raised, but it reports how it
+went (:class:`DrainOutcome`). The hook may still fail the test: a cross-thread write left after the
+drain is invisible to the guard. After a clean drain that is a real leak; after a skipped, errored or
+timed-out drain the failure names the loop state and the error instead, so a hanging store or a
+starved portal loop is not mistaken for a leak. Known residual: a loop that is already closed (e.g. a
+TestClient used without ``with``) is skipped, so its audit tasks die with that loop and stay visible
+to the guard.
 """
 
 from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import enum
 import sys
 import threading
+from dataclasses import dataclass, field
 
 import pytest
 
@@ -45,35 +50,89 @@ def _owned_by_this_thread(loop: asyncio.AbstractEventLoop) -> bool:
     return loop.is_running() and getattr(loop, "_thread_id", None) == threading.get_ident()
 
 
-def _drain_loop(loop: asyncio.AbstractEventLoop) -> None:
-    """Drain one loop; a closed loop or one this thread is running is skipped."""
+class DrainVerdict(enum.Enum):
+    """How a drain went; only CLEAN means every owning loop finished its writes."""
+
+    CLEAN = "clean"
+    SKIPPED = "skipped"
+    ERRORED = "errored"
+
+
+@dataclass
+class DrainOutcome:
+    """Aggregate result of one :func:`drain_audit_writes`; ``causes`` name each loop state and error."""
+
+    causes: list[str] = field(default_factory=list)
+    errored: bool = False
+
+    @property
+    def status(self) -> DrainVerdict:
+        if self.errored:
+            return DrainVerdict.ERRORED
+        return DrainVerdict.SKIPPED if self.causes else DrainVerdict.CLEAN
+
+    def note(self, cause: str, *, error: bool = False) -> None:
+        self.causes.append(cause)
+        self.errored = self.errored or error
+
+
+def _loop_state(loop: asyncio.AbstractEventLoop) -> str:
+    if loop.is_closed():
+        return "closed"
+    return "running" if loop.is_running() else "idle"
+
+
+def _drain_loop(loop: asyncio.AbstractEventLoop, outcome: DrainOutcome) -> None:
+    """Drain one loop, recording on *outcome* why a closed or this-thread-owned loop was skipped."""
     from services.audit import audit
 
+    state = _loop_state(loop)
     if loop.is_closed() or _owned_by_this_thread(loop):
-        return
-    if loop.is_running():  # a TestClient portal thread owns it
+        outcome.note(f"loop {state}, skipped (closed or owned by this thread)")
+    elif loop.is_running():  # a TestClient portal thread owns it
         wait = audit.AUDIT_DURABLE_TIMEOUT_SECONDS + 1
         try:
             asyncio.run_coroutine_threadsafe(audit.drain(), loop).result(timeout=wait)
         except concurrent.futures.TimeoutError:
-            logger.warning("audit drain timed out after %.1fs; the guard reports what is left", wait)
+            logger.warning("audit drain timed out after %.1fs; the hook reports what is left", wait)
+            outcome.note(f"loop {state}, drain timed out after {wait:.1f}s", error=True)
     else:
         loop.run_until_complete(audit.drain())
 
 
-def drain_audit_writes() -> None:
-    """Finish the in-flight audit writes on the loops that own them; never raises."""
+def drain_audit_writes() -> DrainOutcome:
+    """Finish the in-flight audit writes on the loops that own them; never raises, reports the outcome."""
+    outcome = DrainOutcome()
     try:
         for loop in _audit_loops():
-            _drain_loop(loop)
-    except Exception:  # noqa: BLE001 -- a drain failure must never replace the test's own outcome
-        logger.warning("audit drain failed; the guard reports what is left", exc_info=True)
+            try:
+                _drain_loop(loop, outcome)
+            except Exception as exc:  # noqa: BLE001 -- a drain failure must never replace the test's own outcome
+                logger.warning("audit drain failed; the hook reports what is left", exc_info=True)
+                outcome.note(f"loop {_loop_state(loop)}, drain raised {exc!r}", error=True)
+    except Exception as exc:  # noqa: BLE001 -- same: listing the loops failed
+        logger.warning("audit drain failed; the hook reports what is left", exc_info=True)
+        outcome.note(f"could not list audit loops: {exc!r}", error=True)
+    return outcome
 
 
 def _residual_cross_thread_writes() -> int:
     """Handed-over writes still unfinished after the drain; the leak guard only sees loop tasks, never these."""
     module = sys.modules.get("services.audit.audit")
     return 0 if module is None else module.pending_cross_thread_writes()
+
+
+def unfinished_message(left: int, outcome: DrainOutcome) -> str:
+    """Failure text: a clean drain names the leak, any other names the loop state and error."""
+    if outcome.status is DrainVerdict.CLEAN:
+        return (
+            f"test left {left} cross-thread audit write(s) unfinished after a clean drain; "
+            "the leak guard cannot see them. Release what blocks the audit write."
+        )
+    return (
+        f"test left {left} cross-thread audit write(s) unfinished and the drain was "
+        f"{outcome.status.value}: {'; '.join(outcome.causes)}. This is the drain's cause, not proof of a leak."
+    )
 
 
 @pytest.hookimpl(wrapper=True, trylast=True)
@@ -83,11 +142,7 @@ def pytest_runtest_call(item):  # noqa: ANN001, ANN201
     except BaseException:
         drain_audit_writes()
         raise  # the test already failed; do not mask its own error with ours
-    drain_audit_writes()
+    outcome = drain_audit_writes()
     if left := _residual_cross_thread_writes():
-        pytest.fail(
-            f"test left {left} cross-thread audit write(s) unfinished after the drain deadline; "
-            "the leak guard cannot see them. Release what blocks the audit write.",
-            pytrace=False,
-        )
+        pytest.fail(unfinished_message(left, outcome), pytrace=False)
     return result
