@@ -189,7 +189,7 @@ class BaseProvider(ABC):
                 # Issue #14211: only reached once the breaker guarantees a matching
                 # notify_response/notify_error below, so the recorder's in-flight
                 # gauge stays balanced.
-                self._notify_request_started(request, provider_key)
+                await self._notify_request_started(request, provider_key)
                 return await self._complete_in_slot(request, provider_key, entered)
             finally:
                 record_progress()  # every exit of every attempt is progress (#15950 AC4)
@@ -220,9 +220,9 @@ class BaseProvider(ABC):
                 async with get_llm_rate_limiter().acquire(provider_key):
                     return await self._timed_completion(request, entered)
         except AdmissionTimeout as exc:
-            return self._admission_timeout_response(request, exc, entered)
+            return await self._admission_timeout_response(request, exc, entered)
         except (Exception, asyncio.CancelledError) as exc:
-            self._notify_error(exc, request)
+            await self._notify_error(exc, request)
             raise
 
     async def _timed_completion(self, request: LLMRequest, entered: float) -> LLMResponse:
@@ -235,10 +235,12 @@ class BaseProvider(ABC):
         # GH#8502: raise so the backoff handler can retry. Checked before notify_response so a
         # rate-limited attempt ends in ONE terminal event, the notify_error below (#21929).
         raise_if_rate_limited(response)
-        self._notify_response(response, latency_ms)
+        await self._notify_response(response, latency_ms)
         return response
 
-    def _admission_timeout_response(self, request: LLMRequest, exc: AdmissionTimeout, entered: float) -> LLMResponse:
+    async def _admission_timeout_response(
+        self, request: LLMRequest, exc: AdmissionTimeout, entered: float
+    ) -> LLMResponse:
         """Error response for a call that never got a slot (#21917).
 
         Returned, not raised, per the ``chat_completion`` contract. The call never reached the provider, so the
@@ -259,7 +261,7 @@ class BaseProvider(ABC):
                 "queue_wait_ms": waited * 1000,  # the queue wait, kept out of provider latency (#21914)
             },
         )
-        self._notify_response(response, 0.0)  # the one terminal event; the provider never ran, so latency is 0
+        await self._notify_response(response, 0.0)  # the one terminal event; the provider never ran, so latency is 0
         return response
 
     def applied_structured_output_mode(self, request: LLMRequest) -> StructuredOutputMode:
@@ -291,28 +293,24 @@ class BaseProvider(ABC):
         return llm_type.value if hasattr(llm_type, "value") else str(llm_type)
 
     @staticmethod
-    def _notify_request_started(request: LLMRequest, provider_key: str) -> None:
-        """Fire-and-forget notify_request (GH#6593, #14211)."""
-        try:
-            fire_and_forget(obs_registry.notify_request(request, {"provider": provider_key}), name="llm-notify-request")
-        except RuntimeError:
-            pass
+    async def _notify_request_started(request: LLMRequest, provider_key: str) -> None:
+        """Notify observers of the request, awaited inline (GH#6593, #14211, #23031).
+
+        Observers are awaited, not spawned: the registry fan-out isolates each observer's
+        exception (``return_exceptions``), so one bad observer cannot fail the request, and
+        awaiting leaves no pending task behind. Request-before-terminal order is now guaranteed.
+        """
+        await obs_registry.notify_request(request, {"provider": provider_key})
 
     @staticmethod
-    def _notify_response(response: LLMResponse, latency_ms: float) -> None:
-        """Fire-and-forget notify_response (GH#6593)."""
-        try:
-            fire_and_forget(obs_registry.notify_response(response, latency_ms, 0.0), name="llm-notify-response")
-        except RuntimeError:
-            pass
+    async def _notify_response(response: LLMResponse, latency_ms: float) -> None:
+        """Notify observers of the terminal response, awaited inline (GH#6593, #23031)."""
+        await obs_registry.notify_response(response, latency_ms, 0.0)
 
     @staticmethod
-    def _notify_error(exc: Exception, request: LLMRequest) -> None:
-        """Fire-and-forget notify_error (GH#6593)."""
-        try:
-            fire_and_forget(obs_registry.notify_error(exc, request), name="llm-notify-error")
-        except RuntimeError:
-            pass
+    async def _notify_error(exc: Exception, request: LLMRequest) -> None:
+        """Notify observers of the terminal error, awaited inline (GH#6593, #23031)."""
+        await obs_registry.notify_error(exc, request)
 
     def _completion_circuit_breaker(self) -> "CircuitBreaker":
         """Return this provider's completion circuit breaker (GH#11488).
