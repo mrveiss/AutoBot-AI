@@ -108,13 +108,13 @@ class CompanyService(CompanyMoveLockMixin, LLCServiceBase):
         self.session.add(org)
         await self.session.flush()
 
-        await self._place_in_hierarchy(org)
+        await self._place_in_hierarchy(org, actor_user_id)
         await audit_company_created(self.activity_log, self.session, org, actor_user_id)
 
         logger.info("LLC company created: %s (id=%s)", org.name, org.id)
         return org
 
-    async def _place_in_hierarchy(self, org: Organization) -> None:
+    async def _place_in_hierarchy(self, org: Organization, actor_user_id: Optional[str] = None) -> None:
         """Cycle-check a sub-organization; give a company -- and only a company -- its CEO.
 
         #15770: a company with no CEO is a disconnected forest, so it is provisioned
@@ -124,7 +124,7 @@ class CompanyService(CompanyMoveLockMixin, LLCServiceBase):
         """
         if org.parent_org_id is not None:
             await self._assert_no_cycle(org.id, org.parent_org_id)
-        await CompanyCEOService().sync_with_parent(self.session, org.id, org.parent_org_id)
+        await CompanyCEOService().sync_with_parent(self.session, org.id, org.parent_org_id, actor_user_id=actor_user_id)
 
     async def get(self, company_id: uuid.UUID) -> Organization:
         """Return the company or raise CompanyNotFoundError."""
@@ -227,7 +227,9 @@ class CompanyService(CompanyMoveLockMixin, LLCServiceBase):
             org.parent_org_id = parent_org_id
             await self.session.flush()
             if (parent_org_id is None) != was_company:
-                await CompanyCEOService().sync_with_parent(self.session, org.id, parent_org_id)
+                await CompanyCEOService().sync_with_parent(
+                    self.session, org.id, parent_org_id, actor_user_id=actor_user_id
+                )
         return org
 
     async def _authorize_move_target(

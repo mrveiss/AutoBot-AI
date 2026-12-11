@@ -21,15 +21,26 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from autobot_shared.logging_manager import get_logger
 from llc.models.company_os import LLCRoleSkill
 from llc.models.company_os_enums import WorkflowKind
+from llc.models.enums import ActivityEventType
 from llc.services.authz import require_company_admin
 from llc.services.base import LLCServiceBase
 from models.workflow import Workflow
 
+from .audit import audit_company_os
 from .errors import CompanyOsConflict, CompanyOsError, CompanyOsNotFound
 from .loaders import get_workflow_row, load_meta_skills, require_role_in_company
 from .skill_resolution import HeldSkill, resolve_held_skills
 
 logger = get_logger(__name__)
+
+
+def _view(grant: LLCRoleSkill) -> dict:
+    """The audited fields of a grant."""
+    return {
+        "role_id": str(grant.role_id),
+        "skill_name": grant.skill_name,
+        "meta_skill_row_id": grant.meta_skill_row_id and str(grant.meta_skill_row_id),
+    }
 
 
 class RoleSkillService(LLCServiceBase):
@@ -93,13 +104,33 @@ class RoleSkillService(LLCServiceBase):
             meta_skill_row_id=meta_row_id,
             created_by=actor,
         )
+        await self._add(session, grant)
+        event = ActivityEventType.ROLE_SKILL_GRANTED
+        await self._audit(session, company_id, event, grant.id, actor, after=_view(grant))
+        return grant
+
+    async def _add(self, session: AsyncSession, grant: LLCRoleSkill) -> None:
         session.add(grant)
         try:
             await session.flush()
         except IntegrityError as exc:
             await session.rollback()
             raise CompanyOsConflict("the role already holds this skill") from exc
-        return grant
+
+    async def _audit(
+        self,
+        session: AsyncSession,
+        company_id: uuid.UUID,
+        event: ActivityEventType,
+        grant_id: uuid.UUID,
+        actor: Optional[uuid.UUID],
+        *,
+        before: Optional[dict] = None,
+        after: Optional[dict] = None,
+    ) -> None:
+        """Record the grant change in the caller's transaction (#20101)."""
+        entity = ("llc_role_skill", grant_id)
+        await audit_company_os(self.activity_log, session, company_id, event, entity, actor, before=before, after=after)
 
     async def _meta_row(self, session: AsyncSession, company_id: uuid.UUID, meta_skill_id: Optional[str]):
         if meta_skill_id is None:
@@ -126,3 +157,6 @@ class RoleSkillService(LLCServiceBase):
         )
         if result.rowcount == 0:
             raise CompanyOsNotFound("grant not found")
+        await self._audit(
+            session, company_id, ActivityEventType.ROLE_SKILL_REVOKED, grant_id, actor, before={"role_id": str(role_id)}
+        )

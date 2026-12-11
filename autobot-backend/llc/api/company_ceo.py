@@ -44,6 +44,8 @@ from llc.models.enums import RoleHolderType
 from llc.services.authz import NotAuthorisedError, require_company_admin_unless_platform
 from llc.services.company_ceo import CompanyCEOService
 
+from ._common import acting_user_id
+
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/companies", tags=["llc-companies"])
@@ -174,7 +176,9 @@ async def set_company_ceo(
 
     svc = CompanyCEOService()
     try:
-        row = await svc.set_ceo(session, company_id, body.holder_type, body.holder_id)
+        row = await svc.set_ceo(
+            session, company_id, body.holder_type, body.holder_id, actor_user_id=acting_user_id(_current_user)
+        )
     except ValueError as exc:
         await session.rollback()
         detail = await _explain_refusal(
@@ -217,7 +221,7 @@ async def clear_company_ceo(
     assert_company_access(ctx, company_id)
     await _require_owner_or_admin(session, ctx, company_id)
 
-    removed = await CompanyCEOService().clear(session, company_id)
+    removed = await CompanyCEOService().clear(session, company_id, actor_user_id=acting_user_id(_current_user))
     if not removed:
         await session.rollback()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No CEO designation for this company")

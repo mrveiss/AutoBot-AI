@@ -19,7 +19,7 @@ company", and it is worse than a reported absence because nothing looks broken.
 
 import uuid
 from dataclasses import dataclass
-from typing import Optional
+from typing import Optional, Union
 
 import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
@@ -28,12 +28,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from models.agent_org import AgentOrgNode, OrgRole
 
 from ..models.company_ceo import LLCCompanyCEO
-from ..models.enums import LLCAgentStatus, RoleHolderType
+from ..models.enums import ActivityEventType, LLCAgentStatus, RoleHolderType
 from ..models.membership import LLCCompanyMembership
 from .activity_log import LLCActivityLogService
 from .base import LLCServiceBase
+from .company_os.audit import audit_company_os
 from .company_os.errors import CompanyOsError
 from .heartbeat_activity import record_heartbeat_set
+
+#: Who acted: a user id (``str`` from a route, ``UUID`` from the move path), or ``None`` for the system.
+ActingUser = Optional[Union[str, uuid.UUID]]
 
 #: The holders a company may designate. Mirrors ``_PLACEABLE`` in
 #: :mod:`llc.services.reporting_line`: a contact is not a member of the
@@ -161,18 +165,21 @@ class CompanyCEOService(LLCServiceBase):
         if result.scalars().first() is None:
             raise CompanyOsError(f"{holder_type} {holder_id} is not part of company {company_id}")
 
-    async def set_ceo(
+    async def _audit(
+        self,
+        session: AsyncSession,
+        company_id: uuid.UUID,
+        event: ActivityEventType,
+        entity: tuple[str, uuid.UUID],
+        actor_user_id: ActingUser,
+        after: dict,
+    ) -> None:
+        """Record a CEO change in the caller's transaction (#20101); no acting user is the system's act."""
+        await audit_company_os(self.activity_log, session, company_id, event, entity, actor_user_id, after=after)
+
+    async def _write_designation(
         self, session: AsyncSession, company_id: uuid.UUID, holder_type: str, holder_id: uuid.UUID
     ) -> LLCCompanyCEO:
-        """Designate ``holder`` as CEO, replacing any existing designation.
-
-        Replacing rather than adding: the position is single-valued, and the
-        unique constraint on ``company_id`` would reject a second row anyway.
-        """
-        if holder_type not in _DESIGNABLE:
-            raise CompanyOsError(f"a {holder_type} cannot hold the CEO position")
-        await self._require_in_company(session, company_id, holder_type, holder_id)
-
         row = await self.designation(session, company_id)
         if row is None:
             row = LLCCompanyCEO(company_id=company_id, holder_type=holder_type)
@@ -186,29 +193,62 @@ class CompanyCEOService(LLCServiceBase):
         await session.flush()
         return row
 
-    async def clear(self, session: AsyncSession, company_id: uuid.UUID) -> bool:
+    async def set_ceo(
+        self,
+        session: AsyncSession,
+        company_id: uuid.UUID,
+        holder_type: str,
+        holder_id: uuid.UUID,
+        *,
+        actor_user_id: ActingUser = None,
+    ) -> LLCCompanyCEO:
+        """Designate ``holder`` as CEO, replacing any existing designation.
+
+        Replacing rather than adding: the position is single-valued, and the
+        unique constraint on ``company_id`` would reject a second row anyway.
+        """
+        if holder_type not in _DESIGNABLE:
+            raise CompanyOsError(f"a {holder_type} cannot hold the CEO position")
+        await self._require_in_company(session, company_id, holder_type, holder_id)
+
+        row = await self._write_designation(session, company_id, holder_type, holder_id)
+        after = {"holder_type": holder_type, "holder_id": str(holder_id)}
+        entity = ("llc_company_ceo", row.id)
+        await self._audit(session, company_id, ActivityEventType.COMPANY_CEO_SET, entity, actor_user_id, after)
+        return row
+
+    async def clear(self, session: AsyncSession, company_id: uuid.UUID, *, actor_user_id: ActingUser = None) -> bool:
         """Remove the designation. Returns whether there was one to remove."""
         row = await self.designation(session, company_id)
         if row is None:
             return False
+        after = {"holder_type": row.holder_type, "holder_id": str(row.holder_id)}
         await session.delete(row)
         await session.flush()
+        entity = ("llc_company_ceo", row.id)
+        await self._audit(session, company_id, ActivityEventType.COMPANY_CEO_CLEARED, entity, actor_user_id, after)
         return True
 
     async def sync_with_parent(
-        self, session: AsyncSession, company_id: uuid.UUID, parent_org_id: Optional[uuid.UUID]
+        self,
+        session: AsyncSession,
+        company_id: uuid.UUID,
+        parent_org_id: Optional[uuid.UUID],
+        *,
+        actor_user_id: ActingUser = None,
     ) -> None:
         """Make the CEO follow the organization's position in the tree (#15907).
 
         A top-level organization is a company and has a CEO; a sub-organization is
         not one and has none (migration 20260907_090, #15892). This is the single
         place creation and every re-parent decide it, so the two cannot diverge.
-        Runs in the caller's transaction, beside the ``parent_org_id`` change.
+        Runs in the caller's transaction, beside the ``parent_org_id`` change. Its rows are the ones
+        ``provision_default`` and ``_retire`` write, naming *actor_user_id*; it writes none itself.
         """
         if parent_org_id is None:
-            await self.provision_default(session, company_id)
+            await self.provision_default(session, company_id, actor_user_id=actor_user_id)
             return
-        await self._retire(session, company_id)
+        await self._retire(session, company_id, actor_user_id)
 
     async def stop_company_heartbeats(
         self, session: AsyncSession, company_id: uuid.UUID, actor_user_id: Optional[str] = None
@@ -227,7 +267,7 @@ class CompanyCEOService(LLCServiceBase):
         )
         for node_id, cron in enabled.all():
             await self._switch_off(session, company_id, node_id, cron, actor_user_id)
-        await self._retire(session, company_id)
+        await self._retire(session, company_id, actor_user_id)
 
     async def _switch_off(
         self,
@@ -249,7 +289,7 @@ class CompanyCEOService(LLCServiceBase):
             metadata={"reason": COMPANY_DELETED_REASON},
         )
 
-    async def _retire(self, session: AsyncSession, company_id: uuid.UUID) -> None:
+    async def _retire(self, session: AsyncSession, company_id: uuid.UUID, actor_user_id: ActingUser) -> None:
         """Drop a sub-organization's CEO designation and make its default CEO node dormant.
 
         090's end state for a non-company: "no CEO, and a dormant node nothing
@@ -257,18 +297,25 @@ class CompanyCEOService(LLCServiceBase):
         an agent the owner hired and designated keeps running as an ordinary
         agent; it merely stops holding a position the organization no longer has.
         """
-        await self.clear(session, company_id)
+        await self.clear(session, company_id, actor_user_id=actor_user_id)
         node = await self._find_default_agent(session, default_ceo_slug(company_id), company_id)
         if node is None:
             return
+        before = {"status": node.status, "heartbeat_enabled": node.heartbeat_enabled}
         node.heartbeat_enabled = False
         # Terminated is permanent ("no recovery path"); dormancy must not soften it.
         if node.status != LLCAgentStatus.TERMINATED.value:
             node.status = DORMANT_CEO_STATUS
             node.pause_reason = RETIRED_CEO_REASON
         await session.flush()
+        after = {"status": node.status, "heartbeat_enabled": node.heartbeat_enabled}
+        if after != before:
+            event = ActivityEventType.COMPANY_CEO_RETIRED
+            await self._audit(session, company_id, event, ("agent", node.id), actor_user_id, after)
 
-    async def provision_default(self, session: AsyncSession, company_id: uuid.UUID) -> LLCCompanyCEO:
+    async def provision_default(
+        self, session: AsyncSession, company_id: uuid.UUID, *, actor_user_id: ActingUser = None
+    ) -> LLCCompanyCEO:
         """Give a company an agent CEO, creating the agent if it is absent.
 
         Returns the existing designation untouched when there already is one.
@@ -281,7 +328,9 @@ class CompanyCEOService(LLCServiceBase):
             return existing
 
         agent = await self._get_or_create_default_agent(session, company_id)
-        return await self.set_ceo(session, company_id, RoleHolderType.AGENT.value, agent.id)
+        return await self.set_ceo(
+            session, company_id, RoleHolderType.AGENT.value, agent.id, actor_user_id=actor_user_id
+        )
 
     async def _get_or_create_default_agent(self, session: AsyncSession, company_id: uuid.UUID) -> AgentOrgNode:
         """The company's default CEO agent, created on first use.
