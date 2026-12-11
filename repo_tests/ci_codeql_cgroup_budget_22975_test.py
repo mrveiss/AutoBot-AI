@@ -105,3 +105,10 @@ def test_workers_follow_the_budget_and_never_drop_below_one(tmp_path):
     assert _budget(tmp_path / "2", "/a", limits, worker_mb=1)["workers"] == "4"  # capped at CI_THREADS
     assert _budget(tmp_path / "3", "/a", limits, worker_mb=9999)["workers"] == "1"
     assert "workers" not in _budget(tmp_path / "4", "/a", limits)
+
+
+def test_a_memory_lease_replaces_the_cgroup_limit(tmp_path, monkeypatch):
+    """CI_MEM_LEASED_MB (scripts/ci/mem_lease.sh) wins over the runner's own, host-wide cap: lease - reserve."""
+    monkeypatch.setenv("CI_MEM_LEASED_MB", "5120")
+    got = _budget(tmp_path, "/a", {"a": 10 * 1024 * _MIB}, reserve=1536, worker_mb=3584)
+    assert got == {"ram": "3584", "threads": "4", "workers": "1"}

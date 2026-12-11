@@ -8,6 +8,8 @@
 # Budget = the tightest finite memory.max from the job's cgroup up to the root, or MemAvailable when
 # none is finite, minus CI_MEMORY_RESERVE_MB. Writes ram=<MB> and threads=<n> to $GITHUB_OUTPUT.
 # With CI_WORKER_MB set it also writes workers=max(1, min(threads, ram / CI_WORKER_MB)) for an xdist run (#22975).
+# With CI_MEM_LEASED_MB set (scripts/ci/mem_lease.sh acquire exported it) the budget is the lease minus the reserve
+# instead of the cgroup limit: concurrent jobs share one host slice, so each may use only what it leased (#22975).
 # Test overrides: CGROUP_ROOT (default /sys/fs/cgroup), PROC_ROOT (default /proc).
 set -euo pipefail
 
@@ -29,7 +31,9 @@ while :; do
   path="${path%/*}"
 done
 
-if [[ -n "$limit_bytes" ]]; then
+if [[ -n "${CI_MEM_LEASED_MB:-}" ]]; then
+  total_mb="$CI_MEM_LEASED_MB"
+elif [[ -n "$limit_bytes" ]]; then
   total_mb=$(( limit_bytes / 1024 / 1024 ))
 else
   total_mb=$(( $(awk '/^MemAvailable:/ {print $2}' "$proc/meminfo") / 1024 ))

@@ -63,6 +63,14 @@ env:
   # self-hosted runner services are capped by a cgroup MemoryMax and share one host; CodeQL sizes --ram from
   # total host memory, so it overshot the cap and was OOM-killed (exit 137, run 48428267793).
   CI_MEMORY_RESERVE_MB: "1536"
+  # #22975: host-wide memory admission (scripts/ci/mem_lease.sh). CodeQL leases CI_MEM_LEASE_CODEQL_MB of the CI_MEM_POOL_MB
+  # shared slice and cgroup_memory_budget.sh sizes --ram from the lease (8192 - 1536 reserve), not from the runner's own cap
+  # (finalize was OOM-killed with --ram=8704 on 2026-12-11). Each is a repository variable of the same name when set.
+  CI_MEM_POOL_MB: ${{ vars.CI_MEM_POOL_MB || '10240' }}
+  CI_MEM_LEASE_CODEQL_MB: ${{ vars.CI_MEM_LEASE_CODEQL_MB || '8192' }}
+  CI_MEM_LEASE_POLL_S: ${{ vars.CI_MEM_LEASE_POLL_S || '15' }}
+  CI_MEM_LEASE_TIMEOUT_S: ${{ vars.CI_MEM_LEASE_TIMEOUT_S || '1200' }}
+  CI_MEM_LEASE_MAX_AGE_S: ${{ vars.CI_MEM_LEASE_MAX_AGE_S || '7200' }}
 
 jobs:
   analyze:
@@ -84,6 +92,10 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+
+      - name: Lease memory on the shared host (#22975)
+        if: ${{ runner.environment == 'self-hosted' }}
+        run: bash scripts/ci/mem_lease.sh acquire "$CI_MEM_LEASE_CODEQL_MB"
 
       - name: Size CodeQL to the runner's memory limit
         id: budget
@@ -113,3 +125,7 @@ jobs:
           upload: ${{ inputs.upload || 'always' }}
           ram: ${{ steps.budget.outputs.ram }}
           threads: ${{ steps.budget.outputs.threads }}
+
+      - name: Release the memory lease (#22975)
+        if: ${{ always() && runner.environment == 'self-hosted' }}
+        run: bash scripts/ci/mem_lease.sh release

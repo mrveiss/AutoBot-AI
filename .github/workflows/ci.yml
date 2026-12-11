@@ -714,6 +714,16 @@ jobs:
       # Hosted runners have no cap this tight and keep `-n auto`.
       PYTEST_WORKER_MB: 3584
       CI_MEMORY_RESERVE_MB: 1536
+      # #22975: host-wide memory admission (scripts/ci/mem_lease.sh). Every pooled runner service has the whole CI slice as its
+      # MemoryMax, so concurrent heavy jobs each assumed all of it and oversubscribed the slice (6 OOM kills on 2026-12-11).
+      # A shard leases CI_MEM_LEASE_SHARD_MB of the CI_MEM_POOL_MB slice before the heavy work and drops it in the last step;
+      # cgroup_memory_budget.sh then sizes the xdist workers from the lease (5120 - 1536 reserve = 1 worker of 3584).
+      # Each setting is a repository variable of the same name when set. The job timeout bounds the wait for a lease.
+      CI_MEM_POOL_MB: ${{ vars.CI_MEM_POOL_MB || '10240' }}
+      CI_MEM_LEASE_SHARD_MB: ${{ vars.CI_MEM_LEASE_SHARD_MB || '5120' }}
+      CI_MEM_LEASE_POLL_S: ${{ vars.CI_MEM_LEASE_POLL_S || '15' }}
+      CI_MEM_LEASE_TIMEOUT_S: ${{ vars.CI_MEM_LEASE_TIMEOUT_S || '1200' }}
+      CI_MEM_LEASE_MAX_AGE_S: ${{ vars.CI_MEM_LEASE_MAX_AGE_S || '7200' }}
 
     strategy:
       # Never cancel sibling shards. Cancelling them would hide every failure
@@ -768,6 +778,11 @@ jobs:
       # instead of a hand-summed total, and refuse when the base cannot be read.
       with:
         fetch-depth: 2
+
+    - name: Lease memory on the shared host (#22975)
+      id: mem-lease
+      if: ${{ runner.environment == 'self-hosted' }}
+      run: bash scripts/ci/mem_lease.sh acquire "$CI_MEM_LEASE_SHARD_MB"
 
     # #19283 review: the base a ratchet compares with. A merge group names its own base; a stack run and a
     # pull request dispatch name the merge base `pr-context` validated, so a raise a pull request's own run missed
@@ -1226,6 +1241,11 @@ jobs:
     # make it either. Those stay where #13286 puts every marked test:
     # marker-tests.yml, selected deliberately, not swept in by a directory
     # check regaining its footing.
+
+    # #22975: drop the memory lease whatever the outcome; a crashed job's is also reclaimed by the runner's next acquire.
+    - name: Release the memory lease (#22975)
+      if: ${{ always() && runner.environment == 'self-hosted' }}
+      run: bash scripts/ci/mem_lease.sh release
 
   # #22584: a frontend-only pull request runs only the frontend-subject Python guards, in place of the shards.
   run-python-frontend-guards:

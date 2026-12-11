@@ -47,10 +47,22 @@ jobs:
     # required check (#10298). Give Node enough heap.
     env:
       NODE_OPTIONS: --max-old-space-size=4096
+      # #22975: host-wide memory admission (scripts/ci/mem_lease.sh). The suite needs about 7 GB (exit 137 on 2026-12-11 with the
+      # whole CI slice assumed free by every runner), so it leases that much of the shared slice. Same settings and defaults as
+      # ci.yml's python-shard job; each is a repository variable of the same name when set.
+      CI_MEM_POOL_MB: ${{ vars.CI_MEM_POOL_MB || '10240' }}
+      CI_MEM_LEASE_FRONTEND_MB: ${{ vars.CI_MEM_LEASE_FRONTEND_MB || '7168' }}
+      CI_MEM_LEASE_POLL_S: ${{ vars.CI_MEM_LEASE_POLL_S || '15' }}
+      CI_MEM_LEASE_TIMEOUT_S: ${{ vars.CI_MEM_LEASE_TIMEOUT_S || '1200' }}
+      CI_MEM_LEASE_MAX_AGE_S: ${{ vars.CI_MEM_LEASE_MAX_AGE_S || '7200' }}
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+
+      - name: Lease memory on the shared host (#22975)
+        if: ${{ runner.environment == 'self-hosted' }}
+        run: bash scripts/ci/mem_lease.sh acquire "$CI_MEM_LEASE_FRONTEND_MB"
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -193,6 +205,10 @@ jobs:
         run: |
           rm -rf autobot-frontend/node_modules || true
           rm -rf libs/autobot-ui/node_modules || true
+
+      - name: Release the memory lease (#22975)
+        if: ${{ always() && runner.environment == 'self-hosted' }}
+        run: bash scripts/ci/mem_lease.sh release
 
       # Positive evidence for the `Unit & Integration Tests` gate in ci.yml (#18208): this step is
       # reached only when every step above it succeeded, so the output below is
