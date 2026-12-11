@@ -52,7 +52,8 @@ def cancel_decision_script() -> str:
     is never executed here. The marker is printed only if the block reached the cancel path.
     """
     steps = yaml.safe_load(CANCEL_ACTION.read_text(encoding="utf-8"))["runs"]["steps"]
-    head, found, _ = steps[0]["run"].partition(_FIRST_API_CALL)
+    (script,) = [s["run"] for s in steps if "run" in s]  # setup-gh (#22975) precedes the script
+    head, found, _ = script.partition(_FIRST_API_CALL)
     assert found, "the cancel action no longer has the API call this driver cuts before"
     return head + "echo DECISION=cancel\n"
 

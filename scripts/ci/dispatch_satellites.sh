@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-# Dispatch the advisory workflows (satellites) whose paths changed, for one pull request head (#22542, #20825).
+# Dispatch the advisory workflows (satellites) whose paths changed, for one pull request head or one landing stack
+# (#22542, #20825). A satellite has no `push` trigger (owner rule 2026-12-09: CI runs only on the landing stack), so a
+# stack run is the one place a check that used to run after a merge to main runs before it. A stack has no pull request:
+# PR_NUMBER is empty, IS_STACK=true, the dispatch ref is the `stack/*` branch and its runs are matched by head SHA.
 #
 # Called by ci.yml's `fan-out` job. One `gh workflow run` per satellite is one REST call against the token's
 # hourly budget, so a satellite that already has a live or green dispatched run for this exact head is not
@@ -17,13 +20,13 @@
 # GitHub dispatches a workflow only from the default branch, so a satellite this pull request adds answers
 # "HTTP 404: workflow ... not found on the default branch" until it is merged (#22885). Each satellite that would be
 # dispatched is therefore looked up first (one more REST call per satellite per run): a 404 skips it with a notice
-# and does not fail the fan-out (it first runs on main's push after the merge) ONLY when the satellite's file
+# and does not fail the fan-out (it first runs on the first stack after the merge) ONLY when the satellite's file
 # .github/workflows/<key>.yml is absent at BASE_SHA (checked through the contents API, only in the 404 case, #22888);
 # a 404 for a file that exists at the base (renamed or deleted on the default branch) fails closed, as does a lookup or
 # base check that fails any other way (after the retry above): counted like a failed dispatch.
 #
-# Env: GH_TOKEN, GITHUB_REPOSITORY, GITHUB_REF_NAME, SATELLITES (json array), PR_NUMBER, HEAD_SHA, BASE_SHA,
-#      BASE_REF, HEAD_REF. GITHUB_STEP_SUMMARY is optional.
+# Env: GH_TOKEN, GITHUB_REPOSITORY, GITHUB_REF_NAME, SATELLITES (json array), PR_NUMBER (empty on a stack), HEAD_SHA,
+#      BASE_SHA, BASE_REF, HEAD_REF, IS_STACK (optional, 'true' on a stack run). GITHUB_STEP_SUMMARY is optional.
 set -euo pipefail
 
 # shellcheck source=scripts/lib/retry.sh
@@ -42,9 +45,15 @@ in_list() {
   return 1
 }
 
-# Prints why a satellite does not apply to this base/head, or nothing when it does.
+# Prints why a satellite does not apply to this base/head, or nothing when it does. A stack is cut from main and
+# lands on it: it takes every main-only and main-or-release satellite, and also the release-only one, which has no
+# other run on main now that a push to main starts none.
 skip_reason() {
   local key="$1"
+  if [ "${IS_STACK:-}" = "true" ]; then
+    [ "${key}" = "train-content-gate" ] && echo "not a train head"
+    return 0
+  fi
   if in_list "${key}" "${main_only}" && [ "${BASE_REF}" != "main" ]; then echo "base is ${BASE_REF}"; return; fi
   if in_list "${key}" "${main_or_release}" && [ "${BASE_REF}" != "main" ] && [ "${BASE_REF}" != "release" ]; then
     echo "base is ${BASE_REF}"; return
@@ -61,9 +70,16 @@ LOOKUP_MAX_PAGES="${DISPATCH_LOOKUP_MAX_PAGES:-5}"
 # One page of dispatched runs on the dispatch ref, narrowed server-side; prints the matching workflow paths, then
 # the page's run count on the last line.
 dispatched_page() {
-  local q="event=workflow_dispatch&branch=${GITHUB_REF_NAME}&per_page=100&page=$1"
+  local q="event=workflow_dispatch&branch=${GITHUB_REF_NAME}&per_page=100&page=$1" pick
+  # A pull request's runs are named `PR #<n> @ <head sha>`; a stack run has no number, so its runs are the ones on the
+  # stack branch at the stack tip.
+  if [ -n "${PR_NUMBER}" ]; then
+    pick=".display_title == \"PR #${PR_NUMBER} @ ${HEAD_SHA}\""
+  else
+    pick=".head_sha == \"${HEAD_SHA}\""
+  fi
   retry_gh api "repos/${GITHUB_REPOSITORY}/actions/runs?${q}" \
-    --jq ".workflow_runs as \$runs | (\$runs[] | select(.display_title == \"PR #${PR_NUMBER} @ ${HEAD_SHA}\")
+    --jq ".workflow_runs as \$runs | (\$runs[] | select(${pick})
       | select(.conclusion == null or .conclusion == \"success\") | .path), (\$runs | length)"
 }
 
@@ -138,7 +154,7 @@ workflow_at_base() {
 }
 
 # Dispatches satellite $1 when its workflow is on the default branch. A workflow this pull request adds is not (404)
-# and is absent at BASE_SHA: it is skipped, not failed, and first runs on main's push after the merge (#22885). A 404
+# and is absent at BASE_SHA: it is skipped, not failed, and first runs on the first stack after the merge (#22885). A 404
 # for a file that exists at the base is a satellite main should have (renamed/deleted there): fails closed (#22888),
 # as does a lookup, or a base check, that fails otherwise: returns 1 like a failed dispatch. On a pull request into
 # `release` BASE_SHA is on release while the dispatch runs the default branch's file, so a satellite present on release
@@ -156,8 +172,8 @@ dispatch_or_skip() {
       echo "base check failed for ${key}.yml (not dispatched, #22888): ${LOOKUP_ERROR}" >&2
       return 1
     fi
-    echo "skip ${key}: new in this pull request — GitHub dispatches a workflow only once it is on the default branch; it first runs on main's push after the merge (#22885)"
-    echo "::notice title=satellite-not-dispatchable::${key}.yml is new in #${PR_NUMBER}; it first runs on main's push after the merge"
+    echo "skip ${key}: new in this pull request — GitHub dispatches a workflow only once it is on the default branch; it first runs on the first stack after the merge (#22885)"
+    echo "::notice title=satellite-not-dispatchable::${key}.yml is new in #${PR_NUMBER:-this stack}; it first runs on the first stack after the merge"
     # Where the coordinator reads; only a file absent at BASE_SHA gets here (#22888).
     echo "satellite-not-on-default-branch pr=#${PR_NUMBER} head=${HEAD_SHA} workflow=${key}" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
     return 0
