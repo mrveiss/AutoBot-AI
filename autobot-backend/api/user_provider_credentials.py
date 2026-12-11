@@ -13,11 +13,12 @@ import json
 from typing import Dict, List
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from api.secrets_audit import audit_secret_op
 from api.user_management.dependencies import get_current_user_id, get_db_session
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
@@ -62,6 +63,98 @@ def _redact_api_key(api_key: str) -> str:
     return redact_api_key(api_key)
 
 
+def _encrypted_credential(request: ProviderCredentialCreate) -> str:
+    """The credential JSON (api key, optional base URL and settings), encrypted for storage."""
+    credential_data = {"api_key": request.api_key}
+    if request.base_url:
+        credential_data["base_url"] = request.base_url
+    if request.additional_settings:
+        credential_data.update(request.additional_settings)
+    return SecretsService().cipher.encrypt(json.dumps(credential_data).encode()).decode()
+
+
+async def _find_credential(db: AsyncSession, user_id: UUID, secret_name: str) -> Secret | None:
+    """The user's active USER-scope credential row named *secret_name*, if any."""
+    stmt = select(Secret).where(
+        Secret.owner_id == user_id,
+        Secret.name == secret_name,
+        Secret.scope == SecretScope.USER.value,
+        Secret.is_active == True,  # noqa: E712
+    )
+    return (await db.execute(stmt)).scalar_one_or_none()
+
+
+async def _upsert_credential(
+    db: AsyncSession,
+    user_id: UUID,
+    request: ProviderCredentialCreate,
+    secret_name: str,
+    existing: Secret | None,
+) -> tuple[Secret, bool]:
+    """Write the credential row (replacing *existing* when given) and commit; returns ``(row, created)``."""
+    encrypted_value = _encrypted_credential(request)
+    if existing:
+        existing.encrypted_value = encrypted_value
+        existing.type = SecretType.API_KEY.value
+        logger.info("Updated provider credential for user %s, provider %s", user_id, request.provider_name)
+        await db.commit()
+        return existing, False
+    secret = Secret(
+        owner_id=user_id,
+        name=secret_name,
+        type=SecretType.API_KEY.value,
+        scope=SecretScope.USER.value,
+        encrypted_value=encrypted_value,
+        description=f"API credentials for {request.provider_name}",
+    )
+    db.add(secret)
+    logger.info("Created provider credential for user %s, provider %s", user_id, request.provider_name)
+    await db.commit()
+    await db.refresh(secret)
+    return secret, True
+
+
+async def _audited_upsert(
+    db: AsyncSession, user_id: UUID, request: ProviderCredentialCreate, http_request: Request, secret_name: str
+) -> tuple[Secret, bool]:
+    """Upsert one credential with its audit trail (#22627).
+
+    Replacing an existing credential is a rotation: its ``attempted`` record is written first and is
+    required (503 when unwritable), so the old credential is never replaced without a durable record
+    (#17038, #20557). A new credential has nothing to lose and is recorded best-effort once written.
+    """
+    actor = str(user_id)
+    existing = await _find_credential(db, user_id, secret_name)
+    if existing:
+        await audit_secret_op(
+            "UPDATE",
+            str(existing.id),
+            http_request,
+            "attempted",
+            required=True,
+            actor=actor,
+            phase="before_write",
+            name=secret_name,
+        )
+    try:
+        secret, created = await _upsert_credential(db, user_id, request, secret_name, existing)
+    except Exception as exc:
+        if existing:
+            await audit_secret_op(
+                "UPDATE", str(existing.id), http_request, "failed", actor=actor, reason=type(exc).__name__
+            )
+        raise
+    await audit_secret_op(
+        "CREATE" if created else "UPDATE",
+        str(secret.id),
+        http_request,
+        actor=actor,
+        phase="completed",
+        name=secret_name,
+    )
+    return secret, created
+
+
 @router.post(
     "",
     response_model=ProviderCredentialResponse,
@@ -73,72 +166,18 @@ def _redact_api_key(api_key: str) -> str:
 )
 async def create_or_update_credential(
     request: ProviderCredentialCreate,
+    http_request: Request,
     user_id: UUID = Depends(get_current_user_id),
     db: AsyncSession = Depends(get_db_session),
 ) -> ProviderCredentialResponse:
     """Create or update a user's provider credential.
 
     The credential is stored encrypted with USER scope, accessible only by
-    the owner. If a credential for the provider already exists, it is updated.
+    the owner; an existing credential for the provider is updated. One audit event per write
+    through the canonical emitter: name, actor and operation, never the value (#22627).
     """
-    # Build encrypted value as JSON
-    credential_data = {
-        "api_key": request.api_key,
-    }
-    if request.base_url:
-        credential_data["base_url"] = request.base_url
-    if request.additional_settings:
-        credential_data.update(request.additional_settings)
-
-    # Encrypt the credential data (stored as JSON)
-    secrets_service = SecretsService()
-    encrypted_value = secrets_service.cipher.encrypt(json.dumps(credential_data).encode()).decode()
-
-    # Check if credential already exists
     secret_name = f"provider_credential_{request.provider_name}"
-    stmt = select(Secret).where(
-        Secret.owner_id == user_id,
-        Secret.name == secret_name,
-        Secret.scope == SecretScope.USER.value,
-        Secret.is_active == True,  # noqa: E712
-    )
-    result = await db.execute(stmt)
-    existing = result.scalar_one_or_none()
-
-    if existing:
-        # Update existing credential
-        existing.encrypted_value = encrypted_value
-        existing.type = SecretType.API_KEY.value
-        logger.info(
-            "Updated provider credential for user %s, provider %s",
-            user_id,
-            request.provider_name,
-        )
-    else:
-        # Create new credential
-        secret = Secret(
-            owner_id=user_id,
-            name=secret_name,
-            type=SecretType.API_KEY.value,
-            scope=SecretScope.USER.value,
-            encrypted_value=encrypted_value,
-            description=f"API credentials for {request.provider_name}",
-        )
-        db.add(secret)
-        logger.info(
-            "Created provider credential for user %s, provider %s",
-            user_id,
-            request.provider_name,
-        )
-
-    await db.commit()
-
-    if existing:
-        final_secret = existing
-    else:
-        await db.refresh(secret)
-        final_secret = secret
-
+    final_secret, created = await _audited_upsert(db, user_id, request, http_request, secret_name)
     return ProviderCredentialResponse(
         id=final_secret.id,
         provider_name=request.provider_name,
@@ -212,6 +251,7 @@ async def list_credentials(
 )
 async def delete_credential(
     provider_name: str,
+    http_request: Request,
     user_id: UUID = Depends(get_current_user_id),
     db: AsyncSession = Depends(get_db_session),
 ) -> None:
@@ -220,14 +260,7 @@ async def delete_credential(
     Soft-delete by setting is_active = False.
     """
     secret_name = f"provider_credential_{provider_name}"
-    stmt = select(Secret).where(
-        Secret.owner_id == user_id,
-        Secret.name == secret_name,
-        Secret.scope == SecretScope.USER.value,
-        Secret.is_active == True,  # noqa: E712
-    )
-    result = await db.execute(stmt)
-    secret = result.scalar_one_or_none()
+    secret = await _find_credential(db, user_id, secret_name)
 
     if not secret:
         raise HTTPException(
@@ -237,6 +270,9 @@ async def delete_credential(
 
     secret.deactivate()
     await db.commit()
+    await audit_secret_op(
+        "DELETE", str(secret.id), http_request, actor=str(user_id), phase="completed", name=secret_name
+    )
 
     logger.info(
         "Deleted provider credential for user %s, provider %s",

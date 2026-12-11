@@ -419,19 +419,19 @@ class RateLimiter:
     ) -> bool:
         """Atomic check+record against a single, arbitrary-size window.
 
-        Generalizes the fixed minute/hour windows above to a caller-chosen
-        ``window_seconds`` — folded in from ``agents/web_researcher.py``,
-        ``security/threat_intelligence.py`` and ``api/secrets.py`` (Issue
-        #12646), each of which used one configurable window rather than the
-        dual minute/hour scheme.
+        Generalizes the fixed minute/hour windows above to a caller-chosen ``window_seconds``,
+        folded in from ``agents/web_researcher.py``, ``security/threat_intelligence.py`` and
+        ``api/secrets.py`` (Issue #12646), which each used one configurable window.
 
-        When *wait* is True, blocks (async sleep) and retries until a slot
-        frees up instead of returning False — matches the blocking-retry
-        behavior of the forks above, none of which ever rejected a caller.
+        When *wait* is True, blocks (async sleep) and retries until a slot frees up
+        instead of returning False. A *max_requests* <= 0 with *wait* raises
+        ``ValueError``: no slot would ever free, so it is a config error, not a wait (#22614).
 
         A rejection is logged (label, limit, window; never *key*) only when
         *log_label* or the constructor's ``log_label`` is set (#18087).
         """
+        if wait and max_requests <= 0:
+            raise ValueError(f"rate limit must be greater than 0 to wait for a slot, got {max_requests}")
         while True:
             allowed, retry_after = await self._try_acquire_window(key, max_requests, window_seconds)
             if allowed or not wait:

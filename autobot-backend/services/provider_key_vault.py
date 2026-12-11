@@ -391,19 +391,31 @@ async def capture_provider_key(
             plaintext=plaintext.encode("utf-8"),
             created_by=created_by,
         )
-    _refresh_hydrated_key(name, plaintext)
+    refresh_hydrated_key(name, plaintext)
     return True
 
 
-def _refresh_hydrated_key(name: str, plaintext: str) -> None:
+def refresh_hydrated_key(name: str, plaintext: str) -> None:
     """Keep the process cache in step with a successful vault write (never logs the value).
 
     The vault wins at resolution (#18094), so a captured value takes effect at
-    once, whether or not the env var is also set.
+    once, whether or not the env var is also set. ``_hydrated_keys`` is per process:
+    only the worker that handled the write sees it at once, the others pick it up at
+    their next hydration (restart) until cross-process refresh lands (#22628).
     """
     if name in VAULT_RESOLVED_CREDENTIAL_NAMES:
         _hydrated_keys[name] = plaintext
         _unreadable_keys.discard(name)
+
+
+def evict_hydrated_key(name: str) -> None:
+    """Drop a deleted vault key from the process cache, so it stops resolving here at once (#22614).
+
+    Per process, like :func:`refresh_hydrated_key`: other workers drop it at their next
+    hydration until cross-process refresh lands (#22628). Never logs the value.
+    """
+    _hydrated_keys.pop(name, None)
+    _unreadable_keys.discard(name)
 
 
 async def mirror_provider_key_best_effort(name: str, value: str, created_by: uuid.UUID) -> bool:
@@ -541,7 +553,7 @@ async def _hydrate_all(session: AsyncSession, root_key: bytes | None) -> list[st
         else:
             keys[name] = value
     if any_dependency_registered:
-        await session.commit()
+        await _staged(_STAGE_REGISTER, session.commit())  # the edge is only durable once committed (#21156)
     _hydrated_keys, _unreadable_keys = keys, unreadable
     return list(keys)
 
