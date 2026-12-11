@@ -1112,6 +1112,10 @@ jobs:
         # (it is per test, so no test was running past the limit): the loadscope scheduler stalled after the restart.
         # A crashed worker is already a failure; 0 restarts ends the session at once so the summary names the test
         # that killed it instead of the job waiting out the timeout.
+        # #23050: pytest's output is kept in a log so a crashed worker is named (pytest_crash_gate.sh); exit 5 from a
+        # worker killed during collection otherwise reads as an empty shard.
+        pytest_log="$RUNNER_TEMP/pytest-backend.log"
+        set +e
         python -m pytest \
           autobot-backend autobot_shared autobot-tts-worker repo_tests tools scripts pipeline-scripts autobot-infrastructure/shared/scripts/hooks autobot-infrastructure/shared/scripts/monitoring .claude/skills/claims-audit autobot-infrastructure/shared/tests libs plugins/core-plugins \
           -n "${XDIST_WORKERS:-auto}" --dist loadscope \
@@ -1125,7 +1129,10 @@ jobs:
           --durations=25 \
           --durations-min=10.0 \
           -o junit_family=xunit1 --junitxml="$RUNNER_TEMP/python-suite-evidence/junit.xml" \
-          -q -rs
+          -q -rs 2>&1 | tee "$pytest_log"
+        status=${PIPESTATUS[0]}
+        set -e
+        bash scripts/ci/pytest_crash_gate.sh "$status" "$pytest_log"
 
     - name: Run unit tests — slm-backend
       timeout-minutes: 35
@@ -1164,6 +1171,7 @@ jobs:
         # algorithm: a target that genuinely has fewer modules than shards still
         # empties one, and that must stay announced rather than red. The empty
         # shard is printed, and 5 remains the only tolerated code.
+        pytest_log="$RUNNER_TEMP/pytest-slm.log"
         set +e
         "$SLM_PYTHON" -m pytest \
           autobot-slm-backend \
@@ -1177,9 +1185,11 @@ jobs:
           --max-worker-restart=0 \
           --durations=25 \
           --durations-min=10.0 \
-          -q
-        status=$?
+          -q 2>&1 | tee "$pytest_log"
+        status=${PIPESTATUS[0]}
         set -e
+        # #23050: a crashed worker fails the step by name; exit 5 stays tolerated below (--empty-ok).
+        bash scripts/ci/pytest_crash_gate.sh "$status" "$pytest_log" --empty-ok || status=$?
         if [ "$status" -eq 5 ]; then
           echo "::notice::autobot-slm-backend shard ${{ matrix.shard }}/${{ strategy.job-total }} collected no tests (pytest exit 5) — empty split group, see #13637"
           exit 0

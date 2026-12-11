@@ -109,3 +109,29 @@ def test_the_backend_shard_does_not_restart_crashed_workers():
     assert backend, "FIX THE SWEEP: no loadscope pytest command found in the shard job"
     for tokens in backend:
         assert "--max-worker-restart=0" in tokens, "a crashed worker must end the run, not stall it"
+
+
+def test_every_shard_run_is_classified_for_a_crashed_worker():
+    """#23050: exit 5 from a worker killed during collection read as an empty shard, not as a crash."""
+    shard_steps = []
+    for step in _job()["steps"]:
+        body_lines = [x.strip() for x in step.get("run", "").splitlines()]
+        if any(_PYTEST_COMMAND.match(x) for x in body_lines):
+            shard_steps.append((step, body_lines))
+    assert len(shard_steps) == 2, "FIX THE SWEEP: expected the backend and slm-backend pytest steps"
+    for step, body_lines in shard_steps:
+        body, name = step["run"], step["name"]
+        order = [
+            next((i for i, x in enumerate(body_lines) if _PYTEST_COMMAND.match(x)), -1),
+            body.find("| tee "),
+            body.find("${PIPESTATUS[0]}"),
+            body.find("scripts/ci/pytest_crash_gate.sh"),
+        ]
+        assert min(order) >= 0, f"{name!r} lacks the pytest | tee, PIPESTATUS or crash-gate call"
+        pytest_at = body.find(body_lines[order[0]])
+        assert pytest_at < order[1] < order[2] < order[3], f"{name!r}: want pytest|tee, then PIPESTATUS, then the gate"
+        code = [x for x in body_lines if not x.startswith("#")]
+        gate_line = next(x for x in code if "scripts/ci/pytest_crash_gate.sh" in x)
+        is_slm = "slm" in name.lower()
+        assert ("--empty-ok" in gate_line) == is_slm, f"{name!r}: --empty-ok belongs to the SLM step only"
+        assert sum("--empty-ok" in x for x in code) == int(is_slm), f"{name!r}: stray --empty-ok"
