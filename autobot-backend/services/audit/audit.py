@@ -24,7 +24,11 @@ import threading
 import time
 from typing import Any, Dict, List
 
-from autobot_shared.async_compat import fire_and_forget_threadsafe, pending_background_tasks
+from autobot_shared.async_compat import (
+    fire_and_forget_threadsafe,
+    pending_background_tasks,
+    prune_closed_loop_dispatches,
+)
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
 
@@ -178,6 +182,7 @@ _CROSS_THREAD_LOCK = threading.Lock()
 
 def _track_cross_thread(future: "concurrent.futures.Future[Any]", loop: asyncio.AbstractEventLoop) -> None:
     """Register *future* until it is done; the callback runs at once if it already is."""
+    prune_closed_loop_dispatches(_CROSS_THREAD_WRITES, _CROSS_THREAD_LOCK)
     with _CROSS_THREAD_LOCK:
         _CROSS_THREAD_WRITES[future] = loop
 
@@ -201,6 +206,7 @@ def _hand_to_loop(event: AuditEvent) -> bool:
 def pending_audit_loops() -> set[asyncio.AbstractEventLoop]:
     """Loops that own an in-flight audit write, background or handed over from another thread."""
     loops = {t.get_loop() for t in pending_background_tasks() if t.get_name() == AUDIT_TASK_NAME and not t.done()}
+    prune_closed_loop_dispatches(_CROSS_THREAD_WRITES, _CROSS_THREAD_LOCK)
     with _CROSS_THREAD_LOCK:
         loops.update(loop for future, loop in _CROSS_THREAD_WRITES.items() if not future.done())
     return loops

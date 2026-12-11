@@ -262,7 +262,7 @@ def pending_background_tasks() -> frozenset[asyncio.Task[Any]]:
 # what a non-loop thread has to use instead, and the returned
 # ``concurrent.futures.Future`` is retained here for exactly the reason a Task
 # is: nothing awaits it, so nothing else holds it or reports how it ended.
-_THREADSAFE_DISPATCHES: set[concurrent.futures.Future[Any]] = set()
+_THREADSAFE_DISPATCHES: dict[concurrent.futures.Future[Any], asyncio.AbstractEventLoop] = {}
 # Unlike ``_BACKGROUND_TASKS`` this set is written from two threads — the caller
 # adds, the loop thread retires — so the membership changes take a lock.
 _THREADSAFE_LOCK = threading.Lock()
@@ -306,8 +306,9 @@ def fire_and_forget_threadsafe(
         _log_threadsafe("error", "cross-thread task %s could not be scheduled: %s", name, exc)
         coro.close()
         return None
+    prune_closed_loop_dispatches(_THREADSAFE_DISPATCHES, _THREADSAFE_LOCK)
     with _THREADSAFE_LOCK:
-        _THREADSAFE_DISPATCHES.add(future)
+        _THREADSAFE_DISPATCHES[future] = loop
     future.add_done_callback(lambda done: _retire_threadsafe_dispatch(done, name))
     return future
 
@@ -315,13 +316,30 @@ def fire_and_forget_threadsafe(
 def _retire_threadsafe_dispatch(future: concurrent.futures.Future[Any], name: str) -> None:
     """Release the hard reference and report how the cross-thread launch ended."""
     with _THREADSAFE_LOCK:
-        _THREADSAFE_DISPATCHES.discard(future)
+        _THREADSAFE_DISPATCHES.pop(future, None)
     if future.cancelled():
         _log_threadsafe("warning", "cross-thread task %s was cancelled", name)
         return
     exc = future.exception()
     if exc is not None:
         _log_threadsafe("error", "cross-thread task %s failed: %s", name, exc)
+
+
+def prune_closed_loop_dispatches(
+    registry: dict[concurrent.futures.Future[Any], asyncio.AbstractEventLoop], lock: threading.Lock
+) -> int:
+    """Cancel and release the entries of *registry* whose loop closed before it ran them; return how many.
+
+    A loop that stops or closes after :func:`asyncio.run_coroutine_threadsafe` never runs the callback, so
+    the future would stay in its registry forever holding the loop and the coroutine. Cancelling runs the
+    future's own done callbacks, which is how each registry already retires an entry. The cancel happens
+    outside *lock* because those callbacks take it.
+    """
+    with lock:
+        stale = [future for future, loop in registry.items() if loop.is_closed()]
+    for future in stale:
+        future.cancel()
+    return len(stale)
 
 
 def _log_threadsafe(level: str, message: str, *args: Any) -> None:
@@ -339,6 +357,7 @@ def _log_threadsafe(level: str, message: str, *args: Any) -> None:
 
 def pending_threadsafe_dispatches() -> frozenset[concurrent.futures.Future[Any]]:
     """Snapshot of the futures :func:`fire_and_forget_threadsafe` is retaining."""
+    prune_closed_loop_dispatches(_THREADSAFE_DISPATCHES, _THREADSAFE_LOCK)
     with _THREADSAFE_LOCK:
         return frozenset(_THREADSAFE_DISPATCHES)
 

@@ -71,11 +71,12 @@ async def _await_grace(task: asyncio.Task, timeout: float) -> None:
 
 async def _wait_out_cancellation(task: asyncio.Task, attempt: AttemptState | None = None) -> None:
     """The caller was cancelled mid-delivery: give the delivery what is left of the attempt's grace, then move on."""
+    timeout = attempt.grace_left() if attempt is not None else NOTIFY_CANCEL_GRACE_S
     try:
-        await _await_grace(task, attempt.grace_left() if attempt is not None else NOTIFY_CANCEL_GRACE_S)
+        await _await_grace(task, timeout)
     except asyncio.TimeoutError:
         _keep_unwatched(task)
-        logger.warning("observer delivery still running after %ss grace; not waiting for it", NOTIFY_CANCEL_GRACE_S)
+        logger.warning("observer delivery still running after %ss grace; not waiting for it", timeout)
     except asyncio.CancelledError:
         if task.cancelled():
             logger.warning("observer delivery was cancelled itself during the grace wait")
@@ -124,8 +125,8 @@ async def deliver(notify: Awaitable[None], attempt: AttemptState | None = None, 
     With *attempt*, the delivery starts only after the attempt's previous one has ended (ordering).
     *cancelled* says the caller is already handling a cancellation: it waits at most the grace period
     at once, an unfinished delivery is retained, and the result is True. If the attempt's previous delivery is
-    still unfinished the new one cannot start yet: it is retained without waiting, so one grace is the most a
-    cancelled caller ever spends: the attempt's deliveries share one cancellation deadline.
+    still unfinished the new one cannot start yet and is retained without waiting. So one grace is the most a
+    cancelled caller ever spends, because the attempt's deliveries share one cancellation deadline.
 
     Returns True when the caller was cancelled meanwhile, after the delivery finished (or the grace lapsed);
     the caller must then raise CancelledError itself. A delivery that cancelled ITSELF is not the caller

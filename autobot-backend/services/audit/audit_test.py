@@ -137,6 +137,19 @@ class TestCrossThreadHandOff:
         assert finished.is_set()
         assert not audit.pending_audit_loops()
 
+    def test_a_write_whose_loop_closed_is_pruned(self) -> None:
+        """#23031: a loop that closes before running the hand-over leaves no entry holding it forever."""
+        loop = asyncio.new_event_loop()
+        coro = asyncio.sleep(0)
+        future = asyncio.run_coroutine_threadsafe(coro, loop)  # queued; the loop never runs it
+        audit._track_cross_thread(future, loop)
+        assert loop in audit.pending_audit_loops()
+        loop.close()
+        assert loop not in audit.pending_audit_loops()
+        assert future.cancelled()
+        assert future not in audit._CROSS_THREAD_WRITES
+        coro.close()
+
     def test_nothing_to_hand_to_is_reported_not_silent(self) -> None:
         with patch.object(audit, "_LOOP", None), patch.object(audit, "record", new=AsyncMock()):
             assert audit.emit(_event()) is False

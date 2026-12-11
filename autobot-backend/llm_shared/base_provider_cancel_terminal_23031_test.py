@@ -367,7 +367,7 @@ async def test_a_delivery_cancelled_while_waiting_on_prev_closes_its_coroutine()
 
 async def test_start_and_terminal_share_one_cancellation_deadline(monkeypatch):
     """A start that ends late in its grace leaves the terminal only the rest of it, never a second full grace."""
-    monkeypatch.setattr(notify_delivery, "NOTIFY_CANCEL_GRACE_S", 0.4)
+    monkeypatch.setattr(notify_delivery, "NOTIFY_CANCEL_GRACE_S", 1.0)
     attempt = notify_delivery.AttemptState()
     release_start, release_terminal = asyncio.Event(), asyncio.Event()
 
@@ -378,10 +378,10 @@ async def test_start_and_terminal_share_one_cancellation_deadline(monkeypatch):
         await release_terminal.wait()
 
     loop = asyncio.get_running_loop()
-    loop.call_later(0.3, release_start.set)  # the start finishes late in its grace
+    loop.call_later(0.75, release_start.set)  # the start finishes late in its grace
     began = loop.time()
     assert await notify_delivery.deliver(_start(), attempt, cancelled=True)
     await notify_delivery.deliver(_terminal(), attempt, cancelled=True)  # stalled terminal
-    assert loop.time() - began < 0.6  # one grace (0.4) plus slack, not 0.3 + 0.4
+    assert loop.time() - began < 1.4  # one grace (1.0) plus slack, not 0.75 + 1.0
     release_terminal.set()
     await asyncio.gather(*notify_delivery.pending_unwatched())
