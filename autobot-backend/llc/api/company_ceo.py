@@ -180,7 +180,7 @@ async def set_company_ceo(
         detail = await _explain_refusal(
             session, body, http_refusal(422, exc, scope="company_ceo.set_company_ceo").detail
         )
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=detail) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=detail) from exc
 
     holder_type, holder_id = row.holder_type, row.holder_id
     # Derived, not hardcoded `True`. `set_ceo` has just validated the holder via

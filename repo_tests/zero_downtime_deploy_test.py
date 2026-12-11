@@ -13,6 +13,7 @@ subprocess/service calls — no real deploys.
 import ast
 import asyncio
 import importlib.util
+import inspect
 import sys
 from unittest.mock import MagicMock
 
@@ -106,7 +107,7 @@ def test_previously_missing_methods_exist_and_are_coroutines(deployer) -> None:
     for name in BLUE_GREEN_CANARY_METHODS:
         method = getattr(instance, name, None)
         assert method is not None, f"{name} is not defined"
-        assert asyncio.iscoroutinefunction(method), f"{name} is not async"
+        assert inspect.iscoroutinefunction(method), f"{name} is not async"
 
 
 def test_update_service_registry_for_green_records_urls(deployer) -> None:

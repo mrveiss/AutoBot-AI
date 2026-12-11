@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from autobot_shared.fleet_constants import FLEET_AGENT_DIR, FLEET_INSTALL_ROOT
 from autobot_shared.ssot_config import config
 from models.database import Role, SyncType
+from services.deploy_artifacts import staged_frontend_publish
 from services.role_manifest_shape import default_roles_for
 
 _BASE_DIR = os.environ.get("AUTOBOT_BASE_DIR", FLEET_INSTALL_ROOT)
@@ -75,9 +76,7 @@ _SLM_ROLES = [
         "sync_type": SyncType.COMPONENT.value,
         "systemd_service": "nginx",
         "auto_restart": False,
-        "post_sync_cmd": (
-            f"cd {_BASE_DIR}/autobot-slm-frontend && npm install && npm run build:slm"
-        ),  # #10435: VITE_API_URL=/slm; #22744: the build entry point copies its inputs from code_source
+        "post_sync_cmd": staged_frontend_publish(_BASE_DIR, "autobot-slm-frontend"),  # #15889, #10435, #22744
         "required": True,
         "degraded_without": [],
         # #12083: see slm-backend comment above — same path-prefix fix.
@@ -177,7 +176,7 @@ _FRONTEND_ROLES = [
         "display_name": "Frontend UI",
         "sync_type": SyncType.COMPONENT.value,
         "auto_restart": False,
-        "post_sync_cmd": (f"cd {_BASE_DIR}/autobot-frontend && npm install && npm run build"),
+        "post_sync_cmd": staged_frontend_publish(_BASE_DIR, "autobot-frontend", "build"),  # #15889
         "required": True,
         "degraded_without": [],
         # #12083: "deploy-frontend.yml" never existed anywhere under ansible/ —
@@ -381,13 +380,13 @@ _INFRA_ROLES = [
         "display_name": "SLM Agent",
         "sync_type": SyncType.COMPONENT.value,
         "auto_restart": True,
-        # #14278: the agent's venv, not system pip, and the SAME package set the
-        # ansible role installs. This listed two of six and targeted an
-        # interpreter the unit does not run, so a code-sync of this role could
-        # not update the dependencies the agent actually imports — and on a
-        # PEP 668 distro it fails outright with externally-managed-environment.
+        # #14278: the agent's venv, not system pip, and the SAME package set the ansible role installs.
+        # This listed two of six and targeted an interpreter the unit does not run, so a code-sync of
+        # this role could not update the dependencies the agent actually imports — and on a PEP 668
+        # distro it fails outright with externally-managed-environment.
         "post_sync_cmd": (
-            f"cd {_SLM_AGENT_DIR} && " "venv/bin/pip install aiohttp psutil redis pydantic-settings sqlalchemy pyyaml"
+            f"cd {_SLM_AGENT_DIR} && "
+            "venv/bin/pip install aiohttp psutil redis pydantic-settings sqlalchemy pyyaml prometheus-client"
         ),
         "required": True,
         "degraded_without": [],

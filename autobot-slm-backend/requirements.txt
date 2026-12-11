@@ -99,6 +99,7 @@ croniter  # version from constraints/shared.txt
 
 # SSO Integration (Issue #576 Phase 4)
 authlib>=1.9.1  # OAuth2/OIDC client
+httpx2  # authlib httpx_client + starlette TestClient use it; without it they fall back to deprecated httpx (#22933)
 ldap3  # LDAP/Active Directory
 pysaml2>=7.5.5  # SAML 2.0 Service Provider
 

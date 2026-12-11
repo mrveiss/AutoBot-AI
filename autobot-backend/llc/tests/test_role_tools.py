@@ -21,7 +21,6 @@ from typing import AsyncIterator
 
 import pytest
 import pytest_asyncio
-import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 # Fully-qualified, matching RoleToolService._require_registered_tool (#14373):
@@ -81,29 +80,8 @@ async def session_factory() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
     await engine.dispose()
 
 
-async def _grant_admin(session_factory, company_id: uuid.UUID) -> None:  # noqa: ANN001
-    async with session_factory() as session:
-        existing = await session.execute(
-            sa.select(LLCCompanyMembership.id).where(
-                LLCCompanyMembership.company_id == company_id,
-                LLCCompanyMembership.user_id == _ADMIN_USER,
-            )
-        )
-        if existing.scalar_one_or_none() is not None:
-            return
-        session.add(
-            LLCCompanyMembership(
-                id=uuid.uuid4(),
-                company_id=company_id,
-                user_id=_ADMIN_USER,
-                role=MembershipRole.ADMIN.value,
-            )
-        )
-        await session.commit()
-
-
 async def _seed_role(session_factory, company_id: uuid.UUID, name: str) -> uuid.UUID:  # noqa: ANN001
-    await _grant_admin(session_factory, company_id)
+    await harness.grant_admin(session_factory, company_id, _ADMIN_USER)
     async with session_factory() as session:
         role = await RoleService().create(session, company_id=company_id, name=name, actor_user_id=_ADMIN_USER)
         await session.commit()
@@ -255,7 +233,7 @@ async def test_attaching_twice_is_refused(session_factory, registry):  # noqa: A
 async def test_cannot_attach_to_another_companys_role(session_factory, registry):  # noqa: ANN001
     service = RoleToolService()
     company_a, company_b = uuid.uuid4(), uuid.uuid4()
-    await _grant_admin(session_factory, company_a)
+    await harness.grant_admin(session_factory, company_a, _ADMIN_USER)
     role_b = await _seed_role(session_factory, company_b, "SRE")
 
     async with session_factory() as session:
@@ -273,7 +251,7 @@ async def test_cannot_attach_to_another_companys_role(session_factory, registry)
 async def test_list_and_detach_are_company_scoped(session_factory, registry):  # noqa: ANN001
     service = RoleToolService()
     company_a, company_b = uuid.uuid4(), uuid.uuid4()
-    await _grant_admin(session_factory, company_a)
+    await harness.grant_admin(session_factory, company_a, _ADMIN_USER)
     role_b = await _seed_role(session_factory, company_b, "SRE")
 
     async with session_factory() as session:

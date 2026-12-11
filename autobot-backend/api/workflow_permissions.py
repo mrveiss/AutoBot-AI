@@ -73,7 +73,7 @@ async def _target_id(session: AsyncSession, ref: str) -> str:
     """Resolve a grant target (user id, or a username resolved once, here) to a user id; unknown is refused."""
     target = await resolve_user_ref(session, ref)
     if target is None:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Unknown user")
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Unknown user")
     return target
 
 
@@ -158,7 +158,7 @@ async def grant_workflow_permission(
     """
     if body.role not in ROLE_HIERARCHY:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Invalid role '{body.role}'. Valid roles: {ROLE_HIERARCHY}",
         )
 

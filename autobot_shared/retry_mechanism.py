@@ -9,6 +9,7 @@ Handles transient failures in network requests, database operations, and externa
 """
 
 import asyncio
+import inspect
 import logging  # stdlib: avoids circular import — retry_mechanism is on the config-manager init path (GH#7765 pattern)
 import random
 import threading
@@ -211,7 +212,7 @@ class RetryMechanism:
 
     async def _execute_function_async(self, func: Callable, *args, **kwargs) -> Any:
         """Execute a function, handling both sync and async callables. Issue #620."""
-        if asyncio.iscoroutinefunction(func):
+        if inspect.iscoroutinefunction(func):
             return await func(*args, **kwargs)
         return func(*args, **kwargs)
 
@@ -482,9 +483,7 @@ def with_retry(config: "RetryPolicy"):
             mechanism = RetryMechanism(config)
             return mechanism.execute_sync(func, *args, operation_name=func.__name__, **kwargs)
 
-        if asyncio.iscoroutinefunction(func):
-            return async_wrapper
-        return sync_wrapper
+        return async_wrapper if inspect.iscoroutinefunction(func) else sync_wrapper
 
     return decorator
 

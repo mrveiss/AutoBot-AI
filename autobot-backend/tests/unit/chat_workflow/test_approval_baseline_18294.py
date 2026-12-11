@@ -20,6 +20,7 @@ _ONE_TOOL_PER_CATEGORY = [
     ("writing data", "set_redis_value"),
     ("browser actions", "click"),
     ("delegating work", "delegate"),
+    ("desktop control", "desktop_mouse_click"),  # #21920
 ]
 
 
@@ -40,7 +41,10 @@ def test_a_default_run_raises_an_approval_request_for_the_category(category, too
     assert results[0]["category"] == category and results[0]["status"] == "pending_approval"
 
 
-@pytest.mark.parametrize("tool", ["read_file", "web_search", "list_dir", "sleep", "navigate"])
+@pytest.mark.parametrize(
+    "tool",
+    ["read_file", "web_search", "list_dir", "sleep", "navigate", "desktop_screenshot", "desktop_control_status"],
+)
 def test_a_read_tool_raises_no_approval_request(tool):
     assert run_guard({"name": tool, "params": {}}, _ctx([]), []) == (None, 0)
 
