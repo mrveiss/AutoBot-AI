@@ -940,7 +940,7 @@ async def update_secret(
     owner_id = remember_actor(http_request, get_auth_middleware().get_user_from_request(http_request))
     try:
         if request.value or request.credentials:  # #20557: no credential is replaced without its record
-            name = await attempted_secret_name(secret_id, request, chat_id, owner_id)  # #23047
+            name = await attempted_secret_name(secret_id, request, chat_id, owner_id, secrets_manager.list_secrets)
             await audit_secret_op("UPDATE", secret_id, http_request, "attempted", phase="before_write", name=name)
         secret = await asyncio.to_thread(secrets_manager.update_secret, secret_id, request, chat_id=chat_id)
         if secret:
