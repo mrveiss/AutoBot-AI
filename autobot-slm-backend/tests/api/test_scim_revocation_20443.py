@@ -21,6 +21,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from autobot_shared import membership_epoch
 from autobot_shared.db_session import async_session_scope
 from autobot_shared.user_management import password_epoch
 from autobot_shared.user_management.last_platform_admin import (
@@ -29,7 +30,10 @@ from autobot_shared.user_management.last_platform_admin import (
     LastPlatformAdminError,
     LastPlatformAdminRetry,
 )
-from autobot_shared.user_management.revocation_outcome import REVOCATION_INCOMPLETE_MESSAGE
+from autobot_shared.user_management.revocation_outcome import (
+    MEMBERSHIP_INCOMPLETE_MESSAGE,
+    REVOCATION_INCOMPLETE_MESSAGE,
+)
 from testkit.fake_async_session import FakeAsyncSession
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -55,6 +59,7 @@ def _user(active=True):
     return SimpleNamespace(
         id=uuid.uuid4(), username="alice", email="a@x.io", display_name="A", full_name="A B", is_active=active,
         deleted_at=None, scim_external_id=None, created_at=NOW, updated_at=NOW,
+        org_id=None,  # the lifecycle reads it to queue the knowledge-base epoch bump (#20443); none: nothing to bump
     )  # fmt: skip
 
 
@@ -71,6 +76,22 @@ class Store:
             raise ConnectionError("store down")
         self.epochs[subject] = now or int(time.time())
         return self.epochs[subject]
+
+
+@pytest.fixture(autouse=True)
+def bumps(monkeypatch):
+    """The membership-epoch store: records bumps, fails them while ``down``; no live Redis is touched."""
+    state = SimpleNamespace(bumped=[], down=False)
+
+    async def bump_once(org_id):
+        if state.down:
+            raise membership_epoch.MembershipEpochBumpError("no Redis client")
+        state.bumped.append(org_id)
+        return "token"
+
+    monkeypatch.setattr(membership_epoch, "MEMBERSHIP_EPOCH_BUMP_BACKOFF_SECONDS", 0.0)
+    monkeypatch.setattr(membership_epoch, "_bump_once", bump_once)
+    return state
 
 
 @pytest.fixture
@@ -175,6 +196,23 @@ async def test_repeating_the_request_for_an_already_inactive_user_writes_the_mar
     assert user.is_active is False, "the repeat meets an already inactive user"
     assert (await _call(transport, "PATCH", f"/scim/v2/Users/{user.id}", json=_patch_inactive())).status_code == 200
     assert "alice" in store.epochs
+
+
+@pytest.mark.asyncio
+async def test_repeating_the_reactivation_for_an_already_active_user_queues_the_bump_again(monkeypatch):
+    bumped = []
+
+    async def record_bump(org_id):
+        bumped.append(org_id)
+
+    monkeypatch.setattr(membership_epoch, "bump_membership_epoch", record_bump)
+    user = _user(active=True)  # the first reactivation committed; its epoch bump failed and was never stored
+    user.org_id = uuid.uuid4()
+    _session, transport = _client(user, monkeypatch)
+    patch_active = {"Operations": [{"op": "replace", "path": "active", "value": True}]}
+
+    assert (await _call(transport, "PATCH", f"/scim/v2/Users/{user.id}", json=patch_active)).status_code == 200
+    assert bumped == [user.org_id], "the repeat meets an already active user and must still queue the bump"
 
 
 @pytest.mark.asyncio
@@ -285,3 +323,18 @@ async def test_a_user_created_inactive_answers_201_when_the_marker_fails(store, 
     assert response.status_code == 201 and user.is_active is False
     assert session.commits >= 1, "the create stands"
     assert store.tries == ["alice"] * password_epoch.MEMBERSHIP_EPOCH_BUMP_ATTEMPTS, "run once, not again at scope exit"
+
+
+@pytest.mark.asyncio
+async def test_deprovisioning_answers_a_scim_503_when_the_membership_bump_fails_and_the_change_stands(
+    store, bumps, monkeypatch
+):
+    user = _user()
+    user.org_id = uuid.uuid4()
+    session, transport = _client(user, monkeypatch)
+    bumps.down = True
+    response = await _call(transport, "PATCH", f"/scim/v2/Users/{user.id}", json=_patch_inactive())
+
+    assert response.status_code == 503
+    assert response.json()["detail"]["detail"] == MEMBERSHIP_INCOMPLETE_MESSAGE
+    assert user.is_active is False and session.commits == 1
