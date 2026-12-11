@@ -59,9 +59,6 @@ REACH = declare(
     roots=_ROOTS,
     what="non-test backend, SLM and shared modules scanned for a 4xx answered 'Internal server error'",
 )
-#: 4xx calls seen on the live tree (2242 measured by the reach-floor check, 2026-11-22); growth 300 puts the pin
-#: mid-window (2242 - 150). Declared below, so a detector that stopped matching fails as a reach error, not a clean pass.
-_STATUS_SEEN_FLOOR = 2092
 
 
 def _status_of(node: ast.AST) -> int | None:
@@ -134,7 +131,6 @@ def _status_calls(root: Path) -> list[str]:
 STATUS_REACH = declare(
     "client-error-4xx-calls-21943",
     discover=_status_calls,
-    floor=_STATUS_SEEN_FLOOR,
     growth=300,
     what="4xx status calls the client-error detector recognised in the scanned modules",
 )

@@ -35,7 +35,6 @@ REACH_LLC_EXCEPTION_TEXT_FILES = declare(
     "llc-exception-text-sweep-files-21579",
     discover=exc_text_scanned_files,
     roots=(LLC_ROOT,),
-    floor=_LLC_FILES_FLOOR,
     growth=20,
     skips=0,
     what="non-test Python modules parsed for response bodies built from exception text",

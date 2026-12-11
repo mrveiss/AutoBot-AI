@@ -36,7 +36,6 @@ _INCLUDE_ACTIONS = (
     "import_tasks",
 )
 # Measured population when written: 12 (task file, template) renderings; the floor sits mid-window ([6, 12]).
-_MIN_ENTRIES = 9
 
 #: Names no entry defines because the controller supplies them: inventory structure and gathered facts.
 #: `slm_backend_port` is declared once, in inventory/group_vars/all.yml (#20600), which every play sees; so is
@@ -188,7 +187,6 @@ _UNRESOLVABLE = frozenset({f"{_ANSIBLE}/roles/backend_services/tasks/main.yml ->
 REACH = declare(
     "ansible-log-dir-templates-complete-20894",
     discover=lambda root: renderings(root) if (root / _ANSIBLE).is_dir() else [],
-    floor=_MIN_ENTRIES,
     growth=6,
     what="(task file, template) renderings of an AUTOBOT_LOGS_DIR template under the ansible tree",
 )

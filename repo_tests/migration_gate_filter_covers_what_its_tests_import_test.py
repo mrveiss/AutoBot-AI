@@ -75,15 +75,10 @@ REACH = declare(
     growth=6,
 )
 
-#: Measured 141 tracked .py under autobot-backend/migrations (2026-12-07); pinned mid-window at 141 - growth/2
-#: = 138 (#17356). A declaration new in this PR has no base declaration to compute a floor from, so it pins
-#: ``floor=`` until it lands (#19676).
-_MODULES_FLOOR = 138
 
 REACH_MODULES = declare(
     "migration-gate-module-import-sweep",
     discover=_migration_module_files,
-    floor=_MODULES_FLOOR,
     what="tracked migration chain modules",
     roots=(_MODULE_DIR.as_posix(),),
     growth=6,
