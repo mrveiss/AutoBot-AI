@@ -5,7 +5,7 @@
 """Per-day / per-month request quotas and slot acquisition for the threat-intel providers (#22614).
 
 The per-minute window lives in ``autobot_shared.rate_limiter``. This module adds the
-VirusTotal public-API daily and monthly quotas, so an exhausted quota is a clear
+VirusTotal public-API daily and monthly quotas and the URLVoid plan's monthly credits, so an exhausted quota is a clear
 ``quota_exhausted`` result and never a blocked wait or an outbound call. It also resolves
 provider keys on every read, so a key saved on ``/secrets`` applies without a restart.
 """
@@ -13,7 +13,7 @@ provider keys on every read, so a key saved on ``/secrets`` applies without a re
 import time
 from typing import Any, Dict
 
-from autobot_shared.env_utils import env_int_clamped
+from autobot_shared.env_utils import env_int_clamped, env_raw, env_str
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.ssot_config import config as _ssot
@@ -31,13 +31,42 @@ _MONTH_SECONDS = 31 * _DAY_SECONDS
 VIRUSTOTAL_DAILY_QUOTA = env_int_clamped("AUTOBOT_VIRUSTOTAL_DAILY_QUOTA", 500, min_v=1)
 VIRUSTOTAL_MONTHLY_QUOTA = env_int_clamped("AUTOBOT_VIRUSTOTAL_MONTHLY_QUOTA", 15500, min_v=1)
 
-#: URLVoid API request quotas (env AUTOBOT_URLVOID_DAILY_QUOTA / _MONTHLY_QUOTA); set them to the plan's allowance.
-URLVOID_DAILY_QUOTA = env_int_clamped("AUTOBOT_URLVOID_DAILY_QUOTA", 100, min_v=1)
-URLVOID_MONTHLY_QUOTA = env_int_clamped("AUTOBOT_URLVOID_MONTHLY_QUOTA", 3000, min_v=1)
+#: Monthly credits per URLVoid (APIVoid) plan, as published at https://www.apivoid.com/pricing/ (read 2026-12-11).
+#: A domain-reputation call costs 1 credit per HTTP-200 response (https://docs.apivoid.com/domain-reputation-api/).
+#: No plan publishes a daily cap and there is no free plan, only a trial of Basic (#22614, #23063).
+URLVOID_PLAN_MONTHLY_CREDITS: Dict[str, int] = {
+    "basic": 50_000,
+    "startup": 250_000,
+    "growth": 1_000_000,
+    "business": 2_500_000,
+}
+URLVOID_DEFAULT_PLAN = "basic"
 
+
+def _urlvoid_plan() -> str:
+    """The configured plan (env AUTOBOT_URLVOID_PLAN); an unknown name falls back to the default, logged."""
+    plan = env_str("AUTOBOT_URLVOID_PLAN", URLVOID_DEFAULT_PLAN).strip().lower()
+    if plan in URLVOID_PLAN_MONTHLY_CREDITS:
+        return plan
+    logger.warning("threat-intel: unknown AUTOBOT_URLVOID_PLAN %r; using %s", plan, URLVOID_DEFAULT_PLAN)
+    return URLVOID_DEFAULT_PLAN
+
+
+def urlvoid_periods() -> Dict[str, int]:
+    """URLVoid limits by period: the plan's month (or AUTOBOT_URLVOID_MONTHLY_QUOTA), a day only when set.
+
+    An absent period is never counted or enforced: the provider publishes no daily cap (#22614).
+    """
+    month = env_int_clamped("AUTOBOT_URLVOID_MONTHLY_QUOTA", URLVOID_PLAN_MONTHLY_CREDITS[_urlvoid_plan()], min_v=1)
+    if not env_raw("AUTOBOT_URLVOID_DAILY_QUOTA"):
+        return {"month": month}
+    return {"day": env_int_clamped("AUTOBOT_URLVOID_DAILY_QUOTA", month, min_v=1), "month": month}
+
+
+#: Per-provider limits by period; a provider counts and enforces only the periods it lists.
 _QUOTAS: Dict[str, Dict[str, int]] = {
     VIRUSTOTAL: {"day": VIRUSTOTAL_DAILY_QUOTA, "month": VIRUSTOTAL_MONTHLY_QUOTA},
-    URLVOID: {"day": URLVOID_DAILY_QUOTA, "month": URLVOID_MONTHLY_QUOTA},
+    URLVOID: urlvoid_periods(),
 }
 _PERIOD_SECONDS = {"day": _DAY_SECONDS, "month": _MONTH_SECONDS}
 _PERIOD_FORMAT = {"day": "%Y%m%d", "month": "%Y%m"}
