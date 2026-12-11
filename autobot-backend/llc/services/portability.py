@@ -22,7 +22,7 @@ from llc.models.enums import ActivityEventType, LLCCompanyStatus
 from llc.models.export import LLCExportArtifact
 from llc.services.portability_ceo import mint_agent_ids, settle_imported_ceo
 from llc.services.portability_export import PortabilityExportMixin, _scrub_adapter_config
-from llc.services.portability_import import _PLACEHOLDER_RE, PortabilityImportMixin
+from llc.services.portability_import import _PLACEHOLDER_RE, ImportRun, PortabilityImportMixin
 from user_management.models.organization import Organization
 
 from ..exceptions import PublicMessageMixin, refusal_text_keeping_public_reason
@@ -214,87 +214,32 @@ class PortabilityService(PortabilityExportMixin, PortabilityImportMixin, LLCServ
         secret_mapping: Optional[Dict[str, str]] = None,
         actor_user_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Transactional import.  Rolls back entirely on any entity failure."""
+        """Transactional import.  Rolls back entirely on any entity failure (CEO settled in the savepoint, #19588)."""
         self._validate_schema(template)
-        remapping_options = remapping_options or {}
-        secret_mapping = secret_mapping or {}
-
-        created_entities: Dict[str, Any] = {
-            "agents": [],
-            "goals": [],
-            "projects": [],
-            "work_items": [],
-        }
-        skipped: Dict[str, List[str]] = {"agents": [], "goals": [], "work_items": []}
-        warnings: List[str] = []
-
-        # Reporting lines the import could not honour because the manager was
-        # not created (#14811). Structured rather than folded into `warnings`:
-        # those are server-composed English f-strings the UI cannot translate,
-        # and this has to be renderable in every shipped locale.
-        dropped_links: List[Dict[str, str]] = []
-
+        run = ImportRun()
         await self._refuse_agents_into_gated_company(template, target_company_id)
         sp = await self.session.begin_nested()
         try:
-            company_id = await self._resolve_or_create_company(template, target_company_id, remapping_options, warnings)
-
-            # Pass 1: pre-mint all agent IDs so reports_to can be remapped before
-            # any INSERT, avoiding topology-ordering FK violations; the source's
-            # default CEO node keeps the ``ceo-<id>`` convention here (#19588)
-            agents_list = template.get("agents", [])
+            company_id = await self._resolve_or_create_company(
+                template, target_company_id, remapping_options or {}, run.warnings
+            )
             agent_id_map = await mint_agent_ids(self.session, template, company_id)
-
-            # Pass 2: insert agents. `reports_to` is deliberately NOT resolved
-            # here — which agents land is decided in this loop (an existing name
-            # in the target company, an adapter that cannot run on this host, or
-            # a duplicate name inside the template itself), while the pass-1 map
-            # was built before any of those decisions. Resolving against the map
-            # inline wrote a pre-minted UUID for a row that was never created
-            # (#14811).
-            landed: Dict[str, str] = {}
-            for agent in agents_list:
-                agent_id = await self._import_agent(agent, company_id, secret_mapping, warnings, agent_id_map)
-                if agent_id:
-                    created_entities["agents"].append(agent_id)
-                    if agent.get("agent_id"):
-                        landed[str(agent["agent_id"])] = agent_id
-                else:
-                    skipped["agents"].append(agent.get("name", ""))
-
-            # Pass 3: attach every reporting line whose manager actually landed,
-            # and name the ones that did not instead of pointing at nothing.
-            await self._link_reporting_lines(agents_list, landed, dropped_links, company_id)
-
-            # The company's CEO (#19588): the template's own, designated, or the default
-            # when it carries none -- never both. In the savepoint, so it rolls back too.
-            await settle_imported_ceo(self.session, template, company_id, landed, actor_user_id=actor_user_id)
-
-            # goals
-            for goal in template.get("goals", []):
-                goal_id = await self._import_goal(goal, company_id)
-                if goal_id:
-                    created_entities["goals"].append(str(goal_id))
-                else:
-                    skipped["goals"].append(goal.get("title", ""))
-
-            # projects, then work items (parents first)
-            skipped_items = await self._import_work(template, company_id, created_entities, skipped, warnings)
-
+            await self._import_agents(template, company_id, secret_mapping or {}, agent_id_map, run)
+            await self._link_reporting_lines(template.get("agents", []), run.landed, run.dropped_links, company_id)
+            await settle_imported_ceo(self.session, template, company_id, run.landed, actor_user_id=actor_user_id)
+            await self._import_goals(template, company_id, run)
+            made, skipped = run.created_entities, run.skipped
+            skipped_items = await self._import_work(template, company_id, made, skipped, run.warnings)
             await sp.commit()
         except Exception as exc:
-            await sp.rollback()
-            logger.warning("Template import rolled back: %s: %s", type(exc).__name__, safe_log_text(exc))
-            raise TemplateImportError(refusal_text_keeping_public_reason(exc, "Import rolled back")) from exc
+            await self._fail_import(sp, exc)
+        return run.result(company_id, skipped_items)
 
-        return {
-            "company_id": str(company_id),
-            "created_entities": created_entities,
-            "skipped": skipped,
-            "dropped_reporting_lines": dropped_links,
-            "skipped_work_items": skipped_items,
-            "warnings": warnings,
-        }
+    async def _fail_import(self, savepoint: Any, exc: Exception) -> None:
+        """Roll the import's savepoint back and refuse with the public reason."""
+        await savepoint.rollback()
+        logger.warning("Template import rolled back: %s: %s", type(exc).__name__, safe_log_text(exc))
+        raise TemplateImportError(refusal_text_keeping_public_reason(exc, "Import rolled back")) from exc
 
     # ------------------------------------------------------------------
     # Private helpers — export data collectors

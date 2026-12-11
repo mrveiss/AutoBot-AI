@@ -12,7 +12,7 @@ meta skill; ``held_skills`` resolves both and reports the source of each.
 from __future__ import annotations
 
 import uuid
-from typing import List, Optional
+from typing import List, Optional, Protocol
 
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
@@ -34,7 +34,15 @@ from .skill_resolution import HeldSkill, resolve_held_skills
 logger = get_logger(__name__)
 
 
-def _view(grant) -> dict:  # noqa: ANN001
+class _GrantColumns(Protocol):
+    """The columns the audit reads: an ``LLCRoleSkill`` or the row a ``DELETE ... RETURNING`` gives back."""
+
+    role_id: uuid.UUID
+    skill_name: Optional[str]
+    meta_skill_row_id: Optional[uuid.UUID]
+
+
+def _view(grant: _GrantColumns) -> dict:
     """The audited fields of a grant (a row, or the columns a DELETE returned)."""
     return {
         "role_id": str(grant.role_id),
