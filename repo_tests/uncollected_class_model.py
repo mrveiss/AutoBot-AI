@@ -47,14 +47,16 @@ So this model is checked against pytest itself, in
 module carrying one of every shape. A model of a collector is worthless if
 nothing ever compares it to the collector.
 
-ONE GUARDED PARSE, ONCE PER MODULE
+ONE GUARDED PARSE, AT MOST TWICE PER MODULE
 ----------------------------------
 ``_parse_source`` is the only place text becomes a tree, and every entry point
 goes through it, so a file the sweep cannot read fails by name instead of
 raising ``SyntaxError`` somewhere a caller might absorb. ``_scan`` parses each
-swept module once through ``_parse_module``, reduces it to a small summary of
+swept module through ``_parse_module``, reduces it to a small summary of
 strings and counts (``_scan_module``) and drops the tree, so no tree outlives
-its module's turn (#23021). Base resolution reads other modules through
+its module's turn (#23021). A module with an imported base is parsed at most
+twice: once in ``_scan_module`` and once more via ``_parsed`` in
+``_base_init_state``. Base resolution reads other modules through
 ``_parsed`` / ``_module_classes``, which are bounded (``_PARSE_CACHE_SIZE``):
 an unbounded cache here kept ~4,600 trees and grew one xdist worker to ~3 GB.
 
@@ -469,8 +471,8 @@ _ModuleSummary = tuple[str, int, tuple[str, ...], tuple[str, ...], tuple[str, ..
 def _scan_module(module: Path) -> _ModuleSummary:
     """One module's facts as strings and counts: the tree never leaves this call.
 
-    ``(tree, population, offenders, unresolved, stubs)``. Holding no ``ast``
-    node is what lets the caller keep thousands of these (#23021).
+    ``(tree_name, population, offenders, unresolved, stubs)``; ``tree_name`` is the
+    top-level directory name. Holding no ``ast`` node is what lets the caller keep thousands of these (#23021).
     """
     relative = module.relative_to(_REPO_ROOT)
     function_prefixes, _ = _prefixes()
