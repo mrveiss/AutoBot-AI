@@ -22,6 +22,7 @@ from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import RedisDatabase, get_async_redis_client
 from autobot_shared.time_utils import now_utc
+from constants.ttl_constants import TTL_24_HOURS
 from models.heartbeat import AgentRuntimeState, AgentWakeupRequest, new_control_id
 
 logger = get_logger(__name__)
@@ -33,6 +34,13 @@ _POLICY_TTL = 365 * 24 * 3600
 
 # Matches LLMCostTracker.AGENT_TOTALS_KEY prefix
 _AGENT_COST_NS = "llm_cost:by_agent"
+
+#: An hourly counter only has to outlive its own hour; a day is the shortest lifetime the shared constants offer
+#: (#20586).
+HOURLY_COUNTER_TTL = TTL_24_HOURS
+_HOURLY_STAMP = "%Y-%m-%dT%H"
+#: Outside every ``llm_cost:by_*`` listing scan, which would WRONGTYPE on a string counter (#20586).
+_HOURLY_NS = "llm_cost:hourly"
 
 _session_factory: Optional[async_sessionmaker] = None
 
@@ -184,11 +192,23 @@ async def get_period_spend(agent_id: str, period: str) -> float:
     return await get_namespace_period_spend(_AGENT_COST_NS, agent_id, period)
 
 
+def hourly_spend_key(namespace: str, subject_id: str, when=None) -> str:
+    """``llm_cost:hourly:{scope}:{subject_id}:{YYYY-MM-DDTHH}`` -- the counter the hour window reads and writers add to.
+
+    ``scope`` (user, agent, tenant) is the tail of ``namespace`` (``llm_cost:by_<scope>``). The key sits outside the
+    ``llm_cost:by_*`` namespaces, so the cost listings' SCANs (``get_all_agent_costs``/``get_all_user_costs``), which
+    expect hashes, never see it.
+    """
+    scope = namespace.rsplit(":", 1)[-1].removeprefix("by_")
+    return f"{_HOURLY_NS}:{scope}:{subject_id}:{(when or now_utc()).strftime(_HOURLY_STAMP)}"
+
+
 async def get_namespace_period_spend(namespace: str, subject_id: str, period: str) -> float:
     """
     Read accumulated spend for the given period from cost tracker Redis keys.
 
-    DAY/HOUR -> {namespace}:{subject_id}:daily:{YYYY-MM-DD}
+    HOUR     -> llm_cost:hourly:{scope}:{subject_id}:{YYYY-MM-DDTHH}  (#20586; own counter, see hourly_spend_key)
+    DAY      -> {namespace}:{subject_id}:daily:{YYYY-MM-DD}
     MONTH    -> sum of daily keys for current calendar month
 
     ``namespace`` is ``llm_cost:by_agent`` for agents; chat budgets (#16845)
@@ -197,7 +217,11 @@ async def get_namespace_period_spend(namespace: str, subject_id: str, period: st
     r = await _get_redis()
     today = now_utc()
 
-    if period in (PERIOD_DAY, PERIOD_HOUR):
+    if period == PERIOD_HOUR:
+        val = await r.get(hourly_spend_key(namespace, subject_id, today))
+        return float(val) if val else 0.0
+
+    if period == PERIOD_DAY:
         date_str = today.strftime("%Y-%m-%d")
         val = await r.get(f"{namespace}:{subject_id}:daily:{date_str}")
         return float(val) if val else 0.0
