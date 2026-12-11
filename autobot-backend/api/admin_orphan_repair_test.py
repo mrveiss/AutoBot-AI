@@ -172,3 +172,15 @@ def test_15779_ac1_a_null_scope_fact_is_denied_then_repaired_through_the_api(aud
     assert response.json()["conditions"] == {"owner": "none", "grant": "none", "scope": "organization_without_company"}
     assert asyncio.run(check("f1", LIVE_USER, facts["f1"]))
     assert not asyncio.run(check("f1", normal, facts["f1"], user_org_id="org-9"))
+
+
+def test_a_caller_with_no_principal_id_is_refused_and_nothing_is_repaired_21368(audit):
+    """#21368: a username-only caller is not an identity; no ``unknown`` actor is stored, nothing is repaired."""
+    fake = _Repairer(orphaned=True)
+    body = {"resource_type": "fake", "resource_id": "r-1", "new_owner_id": LIVE_USER}
+    with patch.dict(route.REPAIRERS, {"fake": fake}):
+        response = _client({"username": "root", "role": "admin"}).post("/api/admin/orphans/repair", json=body)
+
+    assert response.status_code == 401
+    assert not fake.repaired
+    audit.assert_not_called()
