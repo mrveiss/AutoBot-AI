@@ -317,3 +317,47 @@ async def test_a_caught_cancellation_with_a_stalled_error_hook_waits_only_the_gr
     registry.release.set()
     await asyncio.gather(*stalled)
     assert not notify_delivery.pending_unwatched()
+
+
+async def test_a_cancelled_caller_behind_an_unfinished_start_waits_no_second_grace(monkeypatch):
+    graces: list[object] = []
+
+    async def _counting_grace(task):
+        graces.append(task)
+
+    monkeypatch.setattr(notify_delivery, "_await_grace", _counting_grace)
+    release, ran = asyncio.Event(), asyncio.Event()
+    attempt = notify_delivery.AttemptState()
+    attempt.last = asyncio.ensure_future(release.wait())  # the start, still unfinished
+
+    async def _terminal() -> None:
+        ran.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await notify_delivery.deliver_terminal(attempt, _terminal(), cancelled=True)
+
+    assert graces == []  # the caller left at once, no grace spent on the doomed wait
+    assert not ran.is_set()  # ordering holds: the terminal is still chained behind the start
+    retained = notify_delivery.pending_unwatched()
+    assert len(retained) == 1
+    release.set()
+    await asyncio.gather(*retained)
+    assert ran.is_set()
+
+
+async def test_a_delivery_cancelled_while_waiting_on_prev_closes_its_coroutine():
+    release = asyncio.Event()
+    prev = asyncio.ensure_future(release.wait())
+
+    async def _notify() -> None:
+        raise AssertionError("must not run")
+
+    coro = _notify()
+    task = asyncio.ensure_future(notify_delivery._after(prev, coro))
+    await asyncio.sleep(0)
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+
+    assert coro.cr_frame is None  # closed, so no "never awaited" warning
+    release.set()
+    await prev

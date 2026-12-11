@@ -88,10 +88,16 @@ def _self_cancel_outcome() -> bool:
 
 async def _after(prev: asyncio.Task | None, notify: Awaitable[None]) -> None:
     """Run *notify* once *prev* is over; prev's failure or cancellation is its own business."""
-    if prev is not None and not prev.done():
-        # wait() does not cancel prev if this task is cancelled, and never raises prev's outcome
-        await asyncio.wait({prev})
-    await notify
+    awaited = False
+    try:
+        if prev is not None and not prev.done():
+            # wait() does not cancel prev if this task is cancelled, and never raises prev's outcome
+            await asyncio.wait({prev})
+        awaited = True
+        await notify
+    finally:
+        if not awaited and hasattr(notify, "close"):
+            notify.close()  # cancelled while waiting on prev: never silently drop an un-run coroutine
 
 
 def _start_delivery(notify: Awaitable[None], attempt: AttemptState | None) -> asyncio.Task:
@@ -107,13 +113,19 @@ async def deliver(notify: Awaitable[None], attempt: AttemptState | None = None, 
 
     With *attempt*, the delivery starts only after the attempt's previous one has ended (ordering).
     *cancelled* says the caller is already handling a cancellation: it waits at most the grace period
-    at once, an unfinished delivery is retained, and the result is True.
+    at once, an unfinished delivery is retained, and the result is True. If the attempt's previous delivery is
+    still unfinished the new one cannot start yet: it is retained without waiting, so one grace is the most a
+    cancelled caller ever spends.
 
     Returns True when the caller was cancelled meanwhile, after the delivery finished (or the grace lapsed);
     the caller must then raise CancelledError itself. A delivery that cancelled ITSELF is not the caller
     being cancelled: it is logged and the caller carries on.
     """
+    start_unfinished = attempt is not None and attempt.last is not None and not attempt.last.done()
     task = _start_delivery(notify, attempt)
+    if cancelled and start_unfinished:
+        _keep_unwatched(task)  # chained behind the unfinished start: waiting would not help, leave at once
+        return True
     if cancelled:
         await _wait_out_cancellation(task)
         return True
