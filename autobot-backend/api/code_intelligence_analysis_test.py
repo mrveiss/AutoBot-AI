@@ -276,11 +276,11 @@ def test_entries_older_than_the_ttl_are_pruned_from_every_key(client, fake):
     long_ago = store._now() - store.ANALYSIS_RETENTION_SECONDS - 60
     with patch.object(store, "_now", lambda: long_ago):
         _save("stale", filename="s.py")
-    assert "stale" in fake.index
+    assert "stale" in fake.index and store.analysis_lookup_key("s.py") in fake.data[store.ANALYSIS_LATEST_KEY]
     assert client.get("/code-intelligence/history").json() == {"analyses": []}
     assert "stale" not in fake.index
     assert store.ANALYSIS_SUMMARY_KEY not in fake.data or "stale" not in fake.data[store.ANALYSIS_SUMMARY_KEY]
-    assert "s.py" not in fake.data.get(store.ANALYSIS_LATEST_KEY, {})
+    assert store.analysis_lookup_key("s.py") not in fake.data.get(store.ANALYSIS_LATEST_KEY, {})
 
 
 def test_history_skips_ids_whose_record_expired_first(client, fake):
