@@ -176,12 +176,12 @@ class HotReloadManager:
                 if module_name in self.watched_modules:
                     # Clear module from sys.modules to force reload
                     if module_name in sys.modules:
-                        del sys.modules[module_name]
+                        del sys.modules[module_name]  # double-load: ok (hot reload IS the feature)
 
                     # Clear any submodules
                     submodules_to_clear = [name for name in sys.modules.keys() if name.startswith(module_name + ".")]
                     for submodule in submodules_to_clear:
-                        del sys.modules[submodule]
+                        del sys.modules[submodule]  # double-load: ok (hot reload IS the feature)
 
                     # Reload the module
                     new_module = importlib.import_module(module_name)

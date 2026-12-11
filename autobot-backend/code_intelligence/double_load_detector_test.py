@@ -1,0 +1,93 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Known-answer tests for the double-load detector (#22946): a positive and a negative sample per rule."""
+
+import ast
+import textwrap
+
+import pytest
+
+from code_intelligence.anti_pattern_detection.detectors.double_load import (
+    EAGER,
+    RE_EXEC,
+    RETRY,
+    TWO_NAMES,
+    DoubleLoadDetector,
+)
+from code_intelligence.anti_pattern_detection.models import AntiPatternResult
+from code_intelligence.anti_pattern_detection.types import AntiPatternSeverity, AntiPatternType
+
+
+def _scan(source: str) -> list[AntiPatternResult]:
+    source = textwrap.dedent(source)
+    return DoubleLoadDetector().detect_file_level(ast.parse(source), "sample.py", source.split("\n"))
+
+
+def _rules(source: str) -> list[str]:
+    return [f.metrics["rule"] for f in _scan(source)]
+
+
+POSITIVE = [
+    (RETRY, "try:\n    import torch\nexcept ImportError:\n    import torch as t2\n"),
+    (RETRY, "def f():\n    try:\n        import cv2\n    except ImportError:\n        pass\n    import cv2\n"),
+    (RE_EXEC, "import sys\ndel sys.modules['x']\n"),
+    (RE_EXEC, "import sys\nsys.modules.pop('x', None)\n"),
+    (RE_EXEC, "import importlib\nimportlib.reload(m)\n"),
+    (TWO_NAMES, "import os, sys\nsys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\n"),
+    (EAGER, "import torch\n"),
+    (EAGER, "try:\n    from transformers import CLIPModel\nexcept ImportError:\n    CLIPModel = None\n"),
+]
+
+NEGATIVE = [
+    (RETRY, "try:\n    import torch\nexcept ImportError:\n    torch = None\n"),
+    (RETRY, "def f():\n    try:\n        import cv2\n    except ImportError:\n        return None\n    import cv2\n"),
+    (RETRY, "try:\n    import a\nexcept ImportError:\n    import b\n"),
+    (RE_EXEC, "import sys\nsys.modules['x'] = object()\n"),
+    (RE_EXEC, "import importlib\nimportlib.import_module('x')\n"),
+    (TWO_NAMES, "import os, sys\nsys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))\n"),
+    (TWO_NAMES, "import os, sys\nsys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))\n"),
+    (EAGER, "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    import torch\n"),
+    (EAGER, "def f():\n    import torch\n    return torch\n"),
+    (EAGER, "import asyncio\nfrom sqlalchemy.ext import asyncio as sa_asyncio\n"),
+]
+
+
+@pytest.mark.parametrize("rule,source", POSITIVE)
+def test_a_double_load_shape_is_flagged_with_its_rule(rule, source):
+    assert rule in _rules(source)
+
+
+@pytest.mark.parametrize("rule,source", NEGATIVE)
+def test_the_safe_shape_is_not_flagged_for_that_rule(rule, source):
+    assert rule not in _rules(source)
+
+
+def test_a_retry_names_both_import_sites_with_lines():
+    source = "try:\n    import torch\nexcept ImportError:\n    import torch\n"
+    found = [f for f in _scan(source) if f.metrics["rule"] == RETRY]
+    assert len(found) == 1
+    assert [s["line"] for s in found[0].metrics["sites"]] == [2, 4]
+    assert "sample.py:2 and sample.py:4" in found[0].description
+    assert found[0].pattern_type is AntiPatternType.DOUBLE_LOAD
+    assert found[0].severity is AntiPatternSeverity.HIGH
+
+
+def test_a_marked_site_is_the_documented_exception():
+    marked = "import importlib\nimportlib.reload(m)  # double-load: ok (reload is the feature)\n"
+    assert RE_EXEC not in _rules(marked)
+    assert RE_EXEC in _rules("import importlib\nimportlib.reload(m)\n")
+
+
+def test_an_eager_heavy_import_is_the_lowest_severity():
+    (finding,) = _scan("import torch\n")
+    assert finding.severity is AntiPatternSeverity.LOW
+
+
+def test_the_analyzer_runs_the_detector():
+    from code_intelligence.anti_pattern_detection.analyzer import AntiPatternSuiteAnalyzer
+
+    source = "try:\n    import torch\nexcept ImportError:\n    import torch\n"
+    found = AntiPatternSuiteAnalyzer()._run_file_level_detections(ast.parse(source), "s.py", source.split("\n"))
+    assert any(f.pattern_type is AntiPatternType.DOUBLE_LOAD for f in found)

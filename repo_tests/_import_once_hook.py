@@ -1,0 +1,94 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+"""Runtime half of the double-load guard (#22946): the hook that runs inside the sandboxed probe.
+
+A module that executes twice in one process runs its import-time side effects twice. A heavy library whose
+first import failed part-way is the worst case: nothing is left in ``sys.modules``, the next importer re-runs
+the half-finished initialisation and dies somewhere else. The hook counts executions per ``__file__``; a
+second execution -- under the same name (a retry, a reload, a ``sys.modules`` pop) or a second name -- fails
+the probe, naming the file and both module names. It tracks first-party files under the roots given and the
+heavy libraries below; the static half is ``DoubleLoadDetector``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+#: Stateful libraries tracked wherever they live. ``cv2`` is left out: its own package bootstrap pops and
+#: re-imports itself by design.
+HEAVY = (
+    "torch", "torchvision", "torchaudio", "transformers", "sentence_transformers", "open_clip", "onnxruntime",
+    "librosa", "pyannote", "vllm", "faiss", "chromadb", "tensorflow",
+)  # fmt: skip
+
+_HOOK = """
+import atexit as _atexit
+import importlib.abc as _abc
+import sys as _sys
+
+_ROOTS = @ROOTS@
+_HEAVY = frozenset(@HEAVY@)
+_EXECUTED = {}
+_DOUBLE = []
+
+
+def _tracked(name, origin):
+    if not origin or not origin.endswith((".py", ".so", ".pyd")):
+        return False
+    if name.split(".")[0] in _HEAVY:
+        return True
+    return "site-packages" not in origin and any(origin.startswith(r + os.sep) for r in _ROOTS)
+
+
+def _record(name, origin):
+    names = _EXECUTED.setdefault(origin, [])
+    names.append(name)
+    if len(names) == 2:
+        _DOUBLE.append("%s executed twice, first as %r then as %r" % (origin, names[0], names[1]))
+
+
+def _watch(spec):
+    loader, origin = spec.loader, spec.origin
+    run = getattr(loader, "exec_module", None)
+    if run is None or getattr(loader, "_once_watched", False) or not _tracked(spec.name, origin):
+        return
+
+    def exec_module(module, _run=run, _name=spec.name, _origin=origin):
+        _record(_name, _origin)
+        return _run(module)
+
+    try:
+        loader.exec_module = exec_module
+        loader._once_watched = True
+    except (AttributeError, TypeError):
+        pass
+
+
+class _OnceFinder(_abc.MetaPathFinder):
+    def find_spec(self, name, path=None, target=None):
+        for finder in list(_sys.meta_path):
+            find = getattr(finder, "find_spec", None)
+            if finder is self or find is None:
+                continue
+            spec = find(name, path, target)
+            if spec is not None:
+                _watch(spec)
+                return spec
+        return None
+
+
+def _report():
+    if _DOUBLE:
+        _sys.stderr.write("HERMETIC_VIOLATION double load: " + "; ".join(_DOUBLE) + "\\n")
+        _sys.stderr.flush()
+        os._exit(1)
+
+
+_sys.meta_path.insert(0, _OnceFinder())
+_atexit.register(_report)
+"""
+
+
+def hook_source(roots: Sequence[str]) -> str:
+    """The sitecustomize text that installs the hook; it runs after the sandbox source (which imports ``os``)."""
+    return _HOOK.replace("@ROOTS@", repr(list(roots))).replace("@HEAVY@", repr(list(HEAVY)))

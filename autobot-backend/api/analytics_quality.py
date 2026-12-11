@@ -154,10 +154,10 @@ async def get_quality_data_from_storage(
     """
     cache_key = f"code_quality:latest:{require_source_id(source_id, 'quality cache key')}"
 
+    from autobot_shared.redis_client import get_redis_client  # noqa: PLC0415 - imported once, not per attempt
+
     # First try Redis cache for pre-calculated metrics
     try:
-        from autobot_shared.redis_client import get_redis_client
-
         redis = get_redis_client(async_client=False, database="analytics")
         if redis:
             # Issue #361 - avoid blocking
@@ -175,8 +175,6 @@ async def get_quality_data_from_storage(
     if real_data:
         # Cache the calculated data
         try:
-            from autobot_shared.redis_client import get_redis_client
-
             redis = get_redis_client(async_client=False, database="analytics")
             if redis:
                 real_data["source"] = "calculated"

@@ -1032,7 +1032,7 @@ async def reload_mcp_bridge(name: str) -> Metadata:
     )
     try:
         mod = importlib.import_module(module_path)
-        importlib.reload(mod)
+        importlib.reload(mod)  # double-load: ok (reload IS the feature: operator-triggered MCP bridge reload)
         new_manifest = getattr(mod, "MANIFEST", None)
         if isinstance(new_manifest, MCPBridgeManifest):
             _MANIFEST_REGISTRY[name] = (new_manifest, module_path)

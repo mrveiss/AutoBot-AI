@@ -82,7 +82,7 @@ def forget_module(entry_point: str) -> dict:
     within the same second with the same size would reuse a stale ``.pyc``. The
     cached bytecode is removed and the finder caches invalidated so the source is re-read.
     """
-    old = {m: sys.modules.pop(m) for m in _own_modules(entry_point)}
+    old = {m: sys.modules.pop(m) for m in _own_modules(entry_point)}  # double-load: ok (plugin reload IS the feature)
     for module in old.values():
         cached = getattr(module, "__cached__", None)
         if cached:

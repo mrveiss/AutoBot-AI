@@ -1,0 +1,128 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+"""No module may execute twice in one process (#22946): the static and the runtime half of one guard.
+
+* Static: ``DoubleLoadDetector`` (codebase analytics' anti-pattern suite) over the first-party tree. Its
+  retry, re-execution and second-name findings are the failures; a deliberate site carries
+  ``# double-load: ok (reason)`` on the flagged line. There is no baseline, so a new double load fails.
+* Runtime: ``_import_once_hook`` inside the import-hermeticity sandbox counts executions per ``__file__``
+  and fails the probe naming the file and both module names. The controls prove it can fail; the full-
+  population sweep runs when ``AUTOBOT_IMPORT_HERMETICITY_SWEEP`` is set, as the hermeticity sweep does.
+"""
+
+from __future__ import annotations
+
+import ast
+import os
+import tempfile
+from pathlib import Path
+
+import pytest
+from repo_tests import _import_hermeticity_scope as scope
+from repo_tests._import_once_hook import hook_source
+from repo_tests._paths import repo_root
+from repo_tests.import_hermeticity_test import _MODULES_ENV, _SANDBOX, _SWEEP_ENV, _probe, _selection
+
+_REPO_ROOT = repo_root()
+_TREES = ("autobot-backend", "autobot_shared", "autobot-slm-backend")
+_SKIP_PARTS = {"tests", "testkit", "node_modules", "venv", ".venv", "__pycache__", "fixtures"}
+_STATIC_RULES = {"retry_after_failed_import", "module_re_execution", "two_import_names"}
+
+
+def _first_party_sources():
+    for tree in _TREES:
+        for path in sorted((_REPO_ROOT / tree).rglob("*.py")):
+            rel = path.relative_to(_REPO_ROOT)
+            if _SKIP_PARTS & set(rel.parts) or path.name.endswith("_test.py") or path.name.startswith("test_"):
+                continue
+            if path.name == "conftest.py":
+                continue
+            yield rel.as_posix(), path.read_text(encoding="utf-8")
+
+
+def test_no_first_party_module_can_execute_twice_by_construction() -> None:
+    """Static half: the detector's retry / re-execution / second-name findings over the tree are empty."""
+    from code_intelligence.anti_pattern_detection.detectors.double_load import DoubleLoadDetector
+
+    detector = DoubleLoadDetector()
+    found = []
+    for rel, source in _first_party_sources():
+        for item in detector.detect_file_level(ast.parse(source), rel, source.split("\n")):
+            if item.metrics["rule"] in _STATIC_RULES:
+                found.append(item.description)
+    assert (
+        not found
+    ), "module(s) can execute twice in one process (fix, or mark '# double-load: ok (reason)'):\n" + "\n".join(found)
+
+
+def _sandbox_with_hook(tmp: str, roots: list[str]) -> str:
+    text = _SANDBOX.format(tree=str(_REPO_ROOT)) + hook_source(roots)
+    Path(tmp, "sitecustomize.py").write_text(text, encoding="utf-8")
+    return tmp
+
+
+def _run_planted(files: dict[str, str], module: str) -> tuple[bool, str]:
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, source in files.items():
+            target = Path(tmp, name)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(source, encoding="utf-8")
+        sandbox = _sandbox_with_hook(tempfile.mkdtemp(dir=tmp), [tmp, os.path.realpath(tmp)])
+        return _probe(tmp, module, sandbox_dir=sandbox)
+
+
+_FLAKY = (
+    "import builtins\n"
+    "if not hasattr(builtins, '_planted_flaky_seen'):\n"
+    "    builtins._planted_flaky_seen = True\n"
+    "    raise RuntimeError('first import fails part-way')\n"
+)
+
+
+def test_control_a_failed_import_retried_is_caught() -> None:
+    driver = "try:\n    import planted_flaky\nexcept RuntimeError:\n    pass\nimport planted_flaky\n"
+    ok, detail = _run_planted({"planted_flaky.py": _FLAKY, "planted_driver.py": driver}, "planted_driver")
+    assert not ok, "a module re-executed after its first import failed was reported clean"
+    assert "double load" in detail and "planted_flaky.py" in detail, detail
+
+
+def test_control_one_file_under_two_names_is_caught() -> None:
+    driver = (
+        "import os, sys\nimport planted_pkg.inner\n"
+        "sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'planted_pkg'))\nimport inner\n"
+    )
+    files = {"planted_pkg/__init__.py": "", "planted_pkg/inner.py": "VALUE = 1\n", "planted_driver2.py": driver}
+    ok, detail = _run_planted(files, "planted_driver2")
+    assert not ok, "one file executed under two names was reported clean"
+    assert "inner.py" in detail and "'planted_pkg.inner'" in detail and "'inner'" in detail, detail
+
+
+def test_control_a_reload_is_caught() -> None:
+    driver = "import importlib\nimport planted_reloaded\nimportlib.reload(planted_reloaded)\n"
+    ok, detail = _run_planted({"planted_reloaded.py": "VALUE = 1\n", "planted_driver3.py": driver}, "planted_driver3")
+    assert not ok, "an importlib.reload was reported clean"
+    assert "planted_reloaded.py" in detail, detail
+
+
+def test_control_a_module_imported_twice_normally_is_clean() -> None:
+    driver = "import planted_once\nimport planted_once\nfrom planted_once import VALUE\n"
+    ok, detail = _run_planted({"planted_once.py": "VALUE = 1\n", "planted_driver4.py": driver}, "planted_driver4")
+    assert ok, f"a cached re-import was reported as a double load: {detail}"
+
+
+@pytest.mark.skipif(
+    not os.environ.get(_SWEEP_ENV),
+    reason=f"the sweep runs in CI; set {_SWEEP_ENV}=1 to run it, one interpreter per module",
+)
+def test_no_module_executes_twice_when_imported_in_the_sandbox() -> None:
+    """Runtime half over the hermeticity sweep's population (or a pull request's subset of it)."""
+    population = scope.entries(_REPO_ROOT)
+    examined = _selection(_REPO_ROOT, population, os.environ.get(_MODULES_ENV, ""))
+    failures = []
+    with tempfile.TemporaryDirectory() as tmp:
+        sandbox = _sandbox_with_hook(tmp, [str(_REPO_ROOT)])
+        for entry in examined:
+            ok, detail = _probe(entry.path_entry(_REPO_ROOT), entry.module, sandbox_dir=sandbox)
+            if not ok and "double load" in detail:
+                failures.append(f"{entry.tree}  {entry.module}  {detail}")
+    assert not failures, "module(s) executed twice in one process:\n" + "\n".join(failures)

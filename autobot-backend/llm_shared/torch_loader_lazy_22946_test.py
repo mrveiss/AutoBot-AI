@@ -17,7 +17,8 @@ from llm_shared import torch_loader
 from llm_shared.torch_loader import LazyAttr, cuda_available, modules_available
 
 BACKEND = Path(__file__).resolve().parents[1]
-ML_MODULES = {"torch", "transformers", "librosa"}
+ML_MODULES = {"torch", "transformers", "librosa", "pyannote", "vllm", "cv2", "faiss", "chromadb"}
+TORCH_FAMILY = {"torch", "transformers", "librosa", "pyannote", "vllm"}
 # `training` imports torch at its top by design, so a module-level import of it is as eager as `import torch`:
 # it counts as an ML module for every file OUTSIDE training/ (the package's own files are the only exemption).
 HEAVY_PACKAGES = ML_MODULES | {"training"}
@@ -113,9 +114,9 @@ def test_importing_the_multimodal_api_leaves_torch_out_of_sys_modules(module):
         import sys
         sys.path[:0] = [%r, %r]
         import %s  # noqa: F401
-        bad = sorted(m for m in ("torch", "transformers", "librosa") if m in sys.modules)
+        bad = sorted(m for m in %r if m in sys.modules)
         print("LOADED:" + ",".join(bad))
-        """) % (str(BACKEND), str(BACKEND.parent), module)
+        """) % (str(BACKEND), str(BACKEND.parent), module, tuple(sorted(TORCH_FAMILY)))
     proc = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=300, check=False)
     if "LOADED:" not in proc.stdout:
         if "ModuleNotFoundError" in proc.stderr:
@@ -184,3 +185,25 @@ def test_cuda_available_is_false_for_a_broken_torch_install(monkeypatch):
 
     monkeypatch.setattr(torch_loader, "lazy_torch", boom)
     assert cuda_available() is False
+
+
+def test_a_failed_import_is_recorded_once_across_proxies_and_torch_dependents(monkeypatch):
+    monkeypatch.setattr(torch_loader, "_FAILED", {})
+    seen = []
+
+    def fake_import(name):
+        seen.append(name)
+        raise AssertionError("Artifact of type=precompile already registered")
+
+    monkeypatch.setattr(torch_loader.importlib, "import_module", fake_import)
+    monkeypatch.delitem(sys.modules, "torch", raising=False)
+    with pytest.raises(ImportError):
+        LazyAttr("transformers", "CLIPModel").anything
+    for second in (
+        LazyAttr("transformers", "Wav2Vec2Model"),
+        LazyAttr("sentence_transformers"),
+        LazyAttr("pyannote.audio"),
+    ):
+        with pytest.raises(ImportError):
+            second.anything
+    assert seen == ["transformers"], "a torch-dependent package that failed must not be imported again by anyone"

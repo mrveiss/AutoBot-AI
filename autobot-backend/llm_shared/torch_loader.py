@@ -32,6 +32,35 @@ _torch: Any = None
 _torch_error: Optional[Exception] = None
 _torch_lock = threading.Lock()
 
+#: Top-level packages whose import runs torch's own initialisation. When one of them fails, torch's
+#: half-finished init is gone from sys.modules and the next ``import torch`` re-runs it (#22946).
+_TORCH_DEPENDENT = frozenset(
+    {"torch", "torchvision", "torchaudio", "transformers", "sentence_transformers", "pyannote", "vllm", "open_clip"}
+)
+#: Process-wide record of the first import failure per top-level package, shared by every loader and every
+#: ``LazyAttr``: a package that failed to import is never imported a second time in this process.
+_FAILED: dict[str, Exception] = {}
+
+
+def _top(module: str) -> str:
+    return module.split(".")[0]
+
+
+def recorded_failure(module: str) -> Optional[Exception]:
+    """The first import failure recorded for *module*'s top-level package (or for torch it depends on)."""
+    top = _top(module)
+    if top in _FAILED:
+        return _FAILED[top]
+    return _FAILED.get("torch") if top in _TORCH_DEPENDENT else None
+
+
+def record_failure(module: str, exc: Exception) -> None:
+    """Record *exc* as the one failure of *module*'s package, and of torch when the package runs torch's init."""
+    top = _top(module)
+    _FAILED.setdefault(top, exc)
+    if top in _TORCH_DEPENDENT and "torch" not in sys.modules:
+        _FAILED.setdefault("torch", exc)
+
 
 def lazy_torch(required: bool = True, error_message: Optional[str] = None) -> Any:
     """Return the torch module, importing it on first call (thread-safe).
@@ -59,10 +88,13 @@ def lazy_torch(required: bool = True, error_message: Optional[str] = None) -> An
     if _torch is None and _torch_error is None:
         with _torch_lock:
             if _torch is None and _torch_error is None:
+                _torch_error = recorded_failure("torch")
+            if _torch is None and _torch_error is None:
                 try:
                     import torch as _t  # noqa: PLC0415
                 except (ImportError, RuntimeError) as exc:
                     _torch_error = exc
+                    record_failure("torch", exc)
                 else:
                     _torch = _t
     if _torch is None and required:
@@ -142,11 +174,14 @@ class LazyAttr:
         if self._target is None and self._error is None:
             with self._lock:
                 if self._target is None and self._error is None:
+                    self._error = recorded_failure(self._module)
+                if self._target is None and self._error is None:
                     try:
                         target = importlib.import_module(self._module)
                         self._target = getattr(target, self._attr) if self._attr else target
                     except Exception as exc:  # noqa: BLE001 - torch init can raise AssertionError, not only ImportError
                         self._error = exc
+                        record_failure(self._module, exc)
         if self._error is not None:
             raise ImportError(f"{self._module} is not importable: {self._error!r}") from self._error
         return self._target

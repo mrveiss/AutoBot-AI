@@ -37,6 +37,6 @@ def load_infra_script(filename: str, fallback_root: Path | None = None) -> Modul
     try:
         spec.loader.exec_module(module)
     except BaseException:
-        sys.modules.pop(name, None)
+        sys.modules.pop(name, None)  # double-load: ok (drops the half-built module after a failed exec, then re-raises)
         raise
     return module
