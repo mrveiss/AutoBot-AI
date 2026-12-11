@@ -8,7 +8,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const api = vi.hoisted(() => ({ get: vi.fn(), delete: vi.fn() }))
+const api = vi.hoisted(() => ({ get: vi.fn(), call: vi.fn(), delete: vi.fn() }))
 
 vi.mock('@/utils/ApiClient', () => ({ default: api }))
 vi.mock('@/config/ssot-config', () => ({ getApiBase: () => 'http://backend.test/api' }))
@@ -24,7 +24,7 @@ function deferred<T>() {
 }
 
 describe('useCodeIntelligence history ordering (#18748)', () => {
-  beforeEach(() => { api.get.mockReset(); api.delete.mockReset() })
+  beforeEach(() => { api.get.mockReset(); api.call.mockReset(); api.delete.mockReset() })
 
   it('does not restore a deleted row from a list response sent before the delete', async () => {
     const slow = deferred<{ analyses: unknown[] }>()
@@ -55,7 +55,7 @@ describe('useCodeIntelligence history ordering (#18748)', () => {
 
   it('does not let a trends response sent before a delete overwrite the newer trends', async () => {
     const slow = deferred<{ trends: unknown[] }>()
-    api.get.mockReturnValueOnce(slow.promise).mockResolvedValueOnce({ trends: [{ day: 'new' }] })
+    api.call.mockReturnValueOnce(slow.promise).mockResolvedValueOnce({ trends: [{ day: 'new' }] })
     api.delete.mockResolvedValue({})
     const ci = useCodeIntelligence()
     const stale = ci.getTrends()
@@ -68,12 +68,13 @@ describe('useCodeIntelligence history ordering (#18748)', () => {
 
   it('lets only the newest of two overlapping trends requests write the trends', async () => {
     const older = deferred<{ trends: unknown[] }>()
-    api.get.mockReturnValueOnce(older.promise).mockResolvedValueOnce({ trends: [{ day: 'new' }] })
+    api.call.mockReturnValueOnce(older.promise).mockResolvedValueOnce({ trends: [{ day: 'new' }] })
     const ci = useCodeIntelligence()
     const first = ci.getTrends()
     await ci.getTrends()
     older.resolve({ trends: [{ day: 'old' }] })
     await first
     expect(ci.trends.value).toEqual([{ day: 'new' }])
+    expect(api.call).toHaveBeenCalledWith('get', '/api/code-intelligence/trends', { query: { days: 30 } })
   })
 })

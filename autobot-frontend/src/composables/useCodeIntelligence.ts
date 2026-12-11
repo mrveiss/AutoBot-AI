@@ -339,8 +339,7 @@ export function useCodeIntelligence(options: UseCodeIntelligenceOptions = {}) {
     startLoading()
     const token = trendsLatest.begin()
     try {
-      const url = `${getApiBase()}/code-intelligence/trends?days=${days}`
-      const data = await ApiClient.get<{ trends?: AnalysisTrend[] }>(url)
+      const data = await ApiClient.call('get', '/api/code-intelligence/trends', { query: { days } })
       if (!trendsLatest.isCurrent(token)) return
       trends.value = data.trends || []
       logger.debug('Fetched trends:', trends.value)
