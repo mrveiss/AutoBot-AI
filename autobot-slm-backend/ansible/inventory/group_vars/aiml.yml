@@ -91,7 +91,7 @@ ai_stack:
     REDIS_HOST: "{{ redis_host }}"
     REDIS_PORT: "{{ redis_port }}"
     CHROMA_DB_PATH: "/var/lib/autobot-ai/chroma_db"
-    DISABLE_EXTERNAL_APIS: "false"  # Enable external APIs in production
+    # AUTOBOT_DISABLE_EXTERNAL_APIS is not restated: its one default is in autobot_shared/env_registry_ai_stack.py (#19822)
     TF_USE_LEGACY_KERAS: 1
     KERAS_BACKEND: "tensorflow"
 

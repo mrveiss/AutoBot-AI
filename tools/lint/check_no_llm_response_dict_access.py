@@ -50,8 +50,7 @@ from pathlib import Path
 # regardless of invocation mode (script / importlib from tests).
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from _check_harness import format_finding, run_anchored  # noqa: E402
-from _scan_helpers import PY_FLOOR, scan_python_files  # noqa: E402
+from _check_harness import format_finding, rel_posix, run_python_hook  # noqa: E402
 
 # LLM-service method names whose return value is LLMResponse. Variables
 # assigned from these calls are tracked.
@@ -191,17 +190,9 @@ def _summary(n: int) -> str:
     )
 
 
-def _rel_posix(path: Path, repo_root: Path) -> str:
-    """*path* relative to the repo (POSIX) when it is inside it, else as given."""
-    try:
-        return str(path.relative_to(repo_root)).replace("\\", "/")
-    except ValueError:
-        return str(path).replace("\\", "/")
-
-
 def _file_findings(path: Path, repo_root: Path) -> list[str]:
     """Finding lines for one file; an allowlisted or unreadable file has none."""
-    rel = _rel_posix(path, repo_root)
+    rel = rel_posix(path, repo_root)
     if rel in ALLOWLIST:
         return []
     try:
@@ -211,17 +202,9 @@ def _file_findings(path: Path, repo_root: Path) -> list[str]:
     return [format_finding(rel, lineno, msg) for lineno, msg in _scan_file(path, source)]
 
 
-def _collect(args: list[str], repo_root: Path) -> tuple[int, list[str]]:
-    """``(files reached, finding lines)`` for *args* (empty = whole repo)."""
-    files, _ = scan_python_files(args, repo_root)
-    return len(files), [line for path in files for line in _file_findings(path, repo_root)]
-
-
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
-    # Vacuity floor (#14896): full-repo mode only -- pre-commit legitimately
-    # hands this hook an argv with no Python in it. Exit 2 = the scan proved nothing.
-    return run_anchored(_HOOK, _collect, args, anchor=Path(__file__), floor=PY_FLOOR, summary=_summary)
+    return run_python_hook(_HOOK, _file_findings, args, anchor=Path(__file__), summary=_summary)
 
 
 if __name__ == "__main__":

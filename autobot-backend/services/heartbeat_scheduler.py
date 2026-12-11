@@ -198,6 +198,9 @@ class HeartbeatScheduler:
         if await self._should_skip_heartbeat(agent_id):
             logger.info("Skipping heartbeat for agent %s: not active", agent_id)
             return
+        if (refusal := await self._company_os_block_reason(agent_id)) is not None:
+            logger.info("Skipping heartbeat for agent %s: %s", agent_id, refusal)
+            return
         run_id, state_id, timeout, run_jwt, workspace_dir = await self._start_run(agent_id, trigger)
         final_status, error_msg, usage = await self._invoke_agent(
             agent_id, state_id, run_id, timeout, run_jwt, workspace_dir
@@ -228,6 +231,31 @@ class HeartbeatScheduler:
             )
             status = result.scalar_one_or_none()
             return status != HeartbeatStatus.ACTIVE.value
+
+    async def _company_os_block_reason(self, agent_id: str) -> str | None:
+        """Why a Company OS agent may not run, or ``None`` (#19971).
+
+        An id naming an ``agent_org_nodes`` row goes through the one dispatch gate (#19240): status, pause
+        flags and budget. An id with no node is not a Company OS agent and is not judged here. The gate is
+        imported here because this scheduler is the fallback for when the ``llc`` package cannot load; a node
+        that exists while the gate cannot load is refused, since unknown is not "may run".
+        """
+        # Imported lazily: four test harnesses load this module with a stubbed `models` package that has no `agent_org`.
+        from models.agent_org import AgentOrgNode
+
+        async with self._session_factory() as session:
+            result = await session.execute(
+                select(AgentOrgNode.company_id, AgentOrgNode.status).where(AgentOrgNode.agent_id == agent_id)
+            )
+            node = result.first()
+            if node is None:
+                return None
+            try:
+                from llc.scheduler.dispatch_gate import dispatch_block_reason
+            except ImportError:
+                logger.exception("Company OS dispatch gate unavailable; refusing agent %s", agent_id)
+                return "dispatch gate unavailable"
+            return await dispatch_block_reason(session, agent_id, node[0], node[1])
 
     async def _start_run(
         self, agent_id: str, trigger: WakeupTrigger

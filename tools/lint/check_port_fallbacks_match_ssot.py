@@ -31,20 +31,10 @@ import re
 import sys
 from pathlib import Path
 
-# The scrubbed root resolver lives in ``autobot_shared`` and this script runs
-# from a pre-commit virtualenv that does not have the repository installed, so
-# the import path is bootstrapped from this file's own location -- the one
-# derivation an inherited GIT_DIR cannot confuse (#15176).
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-
-from autobot_shared.paths import (  # noqa: E402
-    GitRepoRootUnavailable,
-    git_repo_root,
-)
-
 # tools/lint/ is not a package; this file lives there, so its siblings import bare.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from _check_harness import repo_root_or_exit  # noqa: E402
 from _scan_helpers import EmptyEnumeration, GitEnumerationFailed, tracked_paths  # noqa: E402
 
 _FALLBACK = re.compile(r"\$\{(AUTOBOT_[A-Z0-9_]*PORT):-([0-9]+)\}")
@@ -68,22 +58,9 @@ _ALLOWLIST = frozenset(
 )
 
 
-# Not project_root: this resolves the git toplevel with a scrubbed git environment (#15176), and dies when it cannot.
-def _repo_root() -> Path:
-    """Absolute repo root, or die — every path below is resolved against it.
-
-    Scrubbed of the ambient git environment first (#15176). This entry is a
-    pre-commit hook, and a hook exports ``GIT_DIR`` without ``GIT_WORK_TREE``,
-    which makes git call the caller's CWD the work tree. Measured before the
-    scrub: run from ``repo_tests/`` with ``GIT_DIR`` exported, this exited 1
-    with ``FATAL: autobot_shared/ssot_config.py not found`` — loud, unlike its
-    two sibling hooks, because the SSOT guard below refuses to report clean
-    without the file.
-    """
-    try:
-        return git_repo_root()
-    except GitRepoRootUnavailable as exc:
-        sys.exit(f"FATAL: cannot locate the repo root: {exc}")
+# Not project_root: the harness resolves the git toplevel with a scrubbed git environment (#15176), and dies when it
+# cannot -- the SSOT guard below refuses to report clean without the file.
+_repo_root = repo_root_or_exit
 
 
 def _resolve(root: Path, default: str) -> str:

@@ -15,6 +15,7 @@ import uuid
 
 from autobot_shared.logging_manager import get_logger
 
+from .guarded_session import GuardedTracingSession
 from .tracing_config import LangSmithTracingConfig
 from .tracing_policy import trace_ident, trace_messages, trace_text
 
@@ -30,7 +31,10 @@ class LangSmithObserver:
         except ImportError as exc:
             raise RuntimeError("langsmith package not installed — run: pip install langsmith>=0.1.0") from exc
 
-        self._client = langsmith.Client(api_url=config.api_url, api_key=config.api_key)
+        # Egress gap (#20144): langsmith builds a separate httpx sub-client for its v2 openapi APIs
+        # (_get_langsmith_api*), which bypasses Session.send and so GuardedTracingSession. This
+        # observer therefore only calls create_run/update_run; a test pins that set of calls.
+        self._client = langsmith.Client(api_url=config.api_url, api_key=config.api_key, session=GuardedTracingSession())
         self._project = config.project
         self._pending: dict[str, str] = {}
 
