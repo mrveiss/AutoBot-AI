@@ -83,8 +83,8 @@ EXTERNAL_CALLER_PREFIXES: dict[str, str] = {
     # #22614: the env-held provider-key listing and the migration proposal are called by an administrator over HTTP.
     # The POST only creates a PENDING approval; nothing moves into the vault until a human approves it (#17038).
     "/api/admin/provider-keys": (
-        "administrator over HTTP; POST creates a PENDING approval (#17038); no UI yet -> #22614 "
-        "(a 'propose migration' action on the threat-intel settings page)"
+        "administrator over HTTP, moving provider keys held in env into the vault; POST creates a PENDING "
+        "approval (#17038); no UI yet -> #23058"
     ),
     # #22033: the stale code-sync file listing and proposal are an explicit admin trigger per node (owner decision D4);
     # there is no UI for it yet. The removal itself is the backend's approved-action executor calling the SLM.
