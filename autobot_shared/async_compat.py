@@ -209,8 +209,8 @@ def fire_and_forget(coro: Coroutine[Any, Any, Any], *, name: str) -> asyncio.Tas
     return task
 
 
-def _retire_background_task(task: asyncio.Task[Any]) -> None:
-    """Release the hard reference and report how *task* ended."""
+def _retire_owned_task(task: asyncio.Task[Any], registry: set[asyncio.Task[Any]], label: str) -> None:
+    """Release the hard reference held in *registry* and report how *task* ended."""
     # Imported here, not at module scope: this module is a low-level utility
     # imported by API modules, and LoggingManager builds a real rotating file
     # handler on first use. Binding it at import time made merely importing
@@ -220,13 +220,32 @@ def _retire_background_task(task: asyncio.Task[Any]) -> None:
     from autobot_shared.logging_manager import get_logger
 
     logger = get_logger(__name__)
-    _BACKGROUND_TASKS.discard(task)
+    registry.discard(task)
     if task.cancelled():
-        logger.warning("background task %s was cancelled", task.get_name())
+        logger.warning("%s was cancelled", label)
         return
     exc = task.exception()
     if exc is not None:
-        logger.error("background task %s failed: %s", task.get_name(), exc, exc_info=exc)
+        logger.error("%s failed: %s", label, exc, exc_info=exc)
+
+
+def _retire_background_task(task: asyncio.Task[Any]) -> None:
+    """Release the hard reference and report how *task* ended."""
+    _retire_owned_task(task, _BACKGROUND_TASKS, f"background task {task.get_name()}")
+
+
+def retain_task(task: asyncio.Task[Any], registry: set[asyncio.Task[Any]], *, label: str) -> asyncio.Task[Any]:
+    """Hold an EXISTING *task* in the caller's *registry* until it finishes.
+
+    For a task the caller already owns (it created and may still await it) that
+    must outlive its awaiter. On completion the reference is released and a
+    cancellation or failure is logged under *label*. The caller's own set is
+    used, never ``_BACKGROUND_TASKS``, so :func:`pending_background_tasks` (the
+    #23031 leak guard) does not count it.
+    """
+    registry.add(task)
+    task.add_done_callback(lambda done: _retire_owned_task(done, registry, label))
+    return task
 
 
 def pending_background_tasks() -> frozenset[asyncio.Task[Any]]:
