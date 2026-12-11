@@ -18,14 +18,19 @@ Rollover behaviour (GH#8224 configurable):
 
 import logging
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+from enum import Enum
 from typing import List, Optional
 
+from redis.exceptions import RedisError
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared.coordination.work_claims import ClaimConflict, ClaimUnavailable, release_scope, try_acquire
+from autobot_shared.env_utils import env_int_clamped
+
 from ..kb.sprint_summarizer import SprintKbSummarizer
-from ..models.activity import ActorType
+from ..models.activity import ActorType, LLCActivityLog
 from ..models.enums import ActivityEventType, ApprovalStatus, ApprovalType, SprintStatus, WorkItemStatus
 from ..models.sprint import LLCSprint
 from ..models.work_item import LLCWorkItem
@@ -44,7 +49,45 @@ _INCOMPLETE_STATUSES = frozenset(
     ]
 )
 
+# #20209: the per-sprint claim that keeps the hourly re-run and a still-running first summary from overlapping.
+# It must exceed the longest a summary can run: the summarizer's one LLM call uses the ``LLMService.chat`` default
+# timeout of 60 s (services/llm_service.py), plus the direct-merge fallback and DB commit, so 1800 s is ample.
+# Raise it with any longer LLM timeout; it still expires on its own if the holder dies.
+SUMMARY_CLAIM_TTL_SECONDS = env_int_clamped("AUTOBOT_LLC_SPRINT_SUMMARY_CLAIM_TTL_SECONDS", 1800, min_v=60, max_v=86400)
+_SUMMARY_CLAIM_SCOPE = "kb:llc-sprint-summary/{sprint_id}"
+_SUMMARY_CLAIM_AGENT = "llc-sprint-summary"
+_SUMMARY_CLAIM_INTENT = "summarize closed sprint KB"
+# Backend outage only: ScopeError/HolderError are programming errors and must propagate.
+# A redis ResponseError (e.g. a Lua script error) is a RedisError, so it is also treated as a backend failure
+# and the summary runs unclaimed. A corrupt holder payload in the conflict path (decode_claim raising
+# ValueError or KeyError) deliberately propagates: it is corrupt data, not an outage.
+_CLAIM_BACKEND_ERRORS = (ClaimUnavailable, RedisError, OSError)
+
+
+class SummaryOutcome(str, Enum):
+    """Result of one ``summarize_closed_sprint`` run (#20209): ``SKIPPED`` means another run holds the claim."""
+
+    DONE = "done"
+    FAILED = "failed"
+    SKIPPED = "skipped"
+
+
 _SYSTEM_AGENT_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
+
+
+def _closed_at_expr():
+    """When the sprint closed: its SPRINT_COMPLETED activity time, else ``updated_at`` (#20209)."""
+    completed = (
+        select(func.max(LLCActivityLog.occurred_at))
+        .where(
+            LLCActivityLog.company_id == LLCSprint.company_id,
+            LLCActivityLog.entity_type == "sprint",
+            LLCActivityLog.entity_id == LLCSprint.id,
+            LLCActivityLog.action == ActivityEventType.SPRINT_COMPLETED.value,
+        )
+        .scalar_subquery()
+    )
+    return func.coalesce(completed, LLCSprint.updated_at)
 
 
 class SprintAutoCloseService(LLCServiceBase):
@@ -269,12 +312,59 @@ class SprintAutoCloseService(LLCServiceBase):
 
         fire_and_forget(self.summarize_closed_sprint(sprint_id), name=f"sprint-summary-{sprint_id}")
 
-    async def summarize_closed_sprint(self, sprint_id: uuid.UUID) -> None:
+    async def summarize_closed_sprint(self, sprint_id: uuid.UUID) -> SummaryOutcome:
         """Archive and summarise a closed sprint's KB, in its own transaction, after the close committed.
 
         The close is the authority; the KB is derived from it. A failure here is logged and leaves the sprint
-        closed, so the summary can be re-run, rather than undoing a decision that is already committed.
+        closed with its KB collection intact (#20209), so ``rerun_unsummarized_closed_sprints`` picks it up,
+        rather than undoing a decision that is already committed. Only one run per sprint holds the claim at a
+        time; a run that cannot claim returns ``SKIPPED``.
+        With the claim backend unavailable the summary runs unclaimed;
+        a malformed scope or holder is a programming error and raises.
         """
+        scope = _SUMMARY_CLAIM_SCOPE.format(sprint_id=sprint_id)
+        task_id = f"summary-{uuid.uuid4()}"
+        claimed, held = await self._try_claim(scope, task_id, sprint_id)
+        if not claimed:
+            logger.info("Sprint %s summary already running; skipping this run", sprint_id)
+            return SummaryOutcome.SKIPPED
+        try:
+            done = await self._summarize_in_own_transaction(sprint_id)
+        finally:
+            if held:
+                await self._release_claim(scope, task_id, sprint_id)
+        return SummaryOutcome.DONE if done else SummaryOutcome.FAILED
+
+    @staticmethod
+    async def _try_claim(scope: str, task_id: str, sprint_id: uuid.UUID) -> tuple[bool, bool]:
+        """Take the per-sprint claim through the claim registry; returns ``(may_run, holds_claim)``.
+
+        With the claim backend unavailable or erroring, run unclaimed (True, False) rather than not at all.
+        """
+        try:
+            outcome = await try_acquire(
+                scope,
+                agent_id=_SUMMARY_CLAIM_AGENT,
+                task_id=task_id,
+                intent=_SUMMARY_CLAIM_INTENT,
+                ttl_s=SUMMARY_CLAIM_TTL_SECONDS,
+            )
+        except _CLAIM_BACKEND_ERRORS:
+            logger.warning("Sprint %s summary claim failed; running without a claim", sprint_id, exc_info=True)
+            return True, False
+        held = not isinstance(outcome, ClaimConflict)
+        return held, held
+
+    @staticmethod
+    async def _release_claim(scope: str, task_id: str, sprint_id: uuid.UUID) -> None:
+        """Release the claim; an error is swallowed (it expires by TTL) so it never replaces the summary result."""
+        try:
+            await release_scope(scope, agent_id=_SUMMARY_CLAIM_AGENT, task_id=task_id)
+        except _CLAIM_BACKEND_ERRORS:
+            logger.warning("Sprint %s summary claim release failed; it expires by TTL", sprint_id, exc_info=True)
+
+    async def _summarize_in_own_transaction(self, sprint_id: uuid.UUID) -> bool:
+        """Run the summary in a fresh session; log and return False on failure."""
         from user_management.database import get_async_session_factory  # noqa: PLC0415
 
         try:
@@ -283,6 +373,48 @@ class SprintAutoCloseService(LLCServiceBase):
                 await session.commit()
         except Exception:
             logger.exception("KB summary failed for closed sprint %s; the sprint stays closed", sprint_id)
+            return False
+        return True
+
+    async def rerun_unsummarized_closed_sprints(self, *, lookback_days: int, batch_size: int) -> dict:
+        """Re-run the summary for recently closed sprints that have none and whose KB collection is intact (#20209).
+
+        Safe to repeat: the merge upserts by document id, and a sprint whose summary lands leaves the scan.
+        ``failed`` counts runs that errored; ``skipped`` counts sprints another run already holds the claim for.
+        """
+        candidates = await self._unsummarized_closed_sprints(lookback_days, batch_size)
+        counts = {"rerun": 0, "failed": 0, "skipped": 0}
+        for sprint_id in candidates:
+            if not await self._summarizer.has_unarchived_collection(sprint_id):
+                continue
+            counts["rerun"] += 1
+            outcome = await self.summarize_closed_sprint(sprint_id)
+            if outcome is not SummaryOutcome.DONE:
+                counts[outcome.value] += 1
+        logger.info(
+            "Closed-sprint summary re-run: %d re-run, %d still failing, %d skipped (claimed by another run)",
+            counts["rerun"],
+            counts["failed"],
+            counts["skipped"],
+        )
+        return counts
+
+    async def _unsummarized_closed_sprints(self, lookback_days: int, batch_size: int) -> List[uuid.UUID]:
+        """Closed sprints with no summary inside the window; warn for those past it that still hold a collection."""
+        from user_management.database import get_async_session_factory  # noqa: PLC0415
+
+        since = datetime.now(timezone.utc) - timedelta(days=lookback_days)
+        closed_at = _closed_at_expr()
+        base = select(LLCSprint.id).where(LLCSprint.status == SprintStatus.CLOSED.value, LLCSprint.kb_summary.is_(None))
+        async with get_async_session_factory()() as session:
+            inside = await session.execute(base.where(closed_at >= since).order_by(closed_at).limit(batch_size))
+            outside = await session.execute(base.where(closed_at < since).order_by(closed_at.desc()).limit(batch_size))
+            candidates = list(inside.scalars().all())
+            past_window = list(outside.scalars().all())
+        for sprint_id in past_window:
+            if await self._summarizer.has_unarchived_collection(sprint_id):
+                logger.warning("Closed sprint %s is past the summary re-run window with no summary", sprint_id)
+        return candidates
 
     # ------------------------------------------------------------------
     # Internal helpers
