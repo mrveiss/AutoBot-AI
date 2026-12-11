@@ -27,11 +27,6 @@ import aiohttp
 from aiohttp import ClientSession, ClientTimeout, TCPConnector
 from multidict import CIMultiDict
 
-# #15522: a launch whose handle is discarded can be collected before it runs —
-# the loop holds only a weak reference. ``fire_and_forget`` retains the task
-# until completion and logs a failure that would otherwise vanish. The import
-# is what #15641 could not afford until this file existed.
-from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.http_egress_guard import (
     _EgressPolicy,
     apply_egress_guard,
@@ -203,7 +198,11 @@ class HTTPClientManager:
         else:
             self._pending_pool_recreation = False
             logger.info("Recreating session with new pool size")
-            await self._create_session()
+            # #23031: same lock as get_session(), so a concurrent request waits for the replacement
+            # instead of creating a second session that this one then overwrites. Lock order is
+            # _counter_lock -> _lock; nothing takes them the other way round.
+            async with self._lock:
+                await self._create_session()
 
     async def _adjust_pool_size(self) -> None:
         """
@@ -217,6 +216,8 @@ class HTTPClientManager:
         # Only adjust at specified intervals
         if current_time - self._last_adjustment_time < self._pool_adjustment_interval:
             return
+        # #23031: stamped before the work, so a persistent failure retries once per interval, not per request.
+        self._last_adjustment_time = current_time
 
         async with self._counter_lock:
             # Calculate utilization metrics
@@ -226,7 +227,6 @@ class HTTPClientManager:
             # Issue #620: Use helper for pool size calculation
             new_size, adjusted = self._calculate_new_pool_size(utilization, error_rate)
             self._current_pool_size = new_size
-            self._last_adjustment_time = current_time
 
             # Issue #620: Use helper for session recreation
             if adjusted and self._session and not self._session.closed:
@@ -305,10 +305,14 @@ class HTTPClientManager:
                 # The check judged this URL only; a followed redirect would reach a destination it never saw.
                 kwargs["allow_redirects"] = False
 
-        # Check if pool adjustment needed (non-blocking). #15522: retained by
-        # ``fire_and_forget`` — a discarded task can be collected before it
-        # runs, and this one sits on the hot path of every guarded request.
-        fire_and_forget(self._adjust_pool_size(), name="http-client-pool-adjust")
+        # #23031: awaited inline. It used to be spawned per request with ``fire_and_forget``, and the
+        # task only runs at the caller's next suspension: a request that returned without one left it
+        # pending. The check is interval-gated (a clock read when nothing is due), so it costs nothing
+        # on the hot path. An adjustment failure must never fail the request it rode on.
+        try:
+            await self._adjust_pool_size()
+        except Exception:
+            logger.exception("http-client pool adjustment failed")
 
         session = await self.get_session()
 
@@ -408,7 +412,10 @@ class HTTPClientManager:
         # Issue #352: Apply deferred recreation outside of lock to avoid deadlock
         if should_recreate:
             logger.info("Applying deferred session recreation " f"(new pool size: {self._current_pool_size})")
-            await self._create_session()
+            # #23031: _counter_lock is released above, so taking _lock here keeps the order
+            # _counter_lock -> _lock and stops a concurrent get_session() creating a second session.
+            async with self._lock:
+                await self._create_session()
 
     @asynccontextmanager
     async def tracked_request(self, method: str, url: str, **kwargs) -> AsyncIterator[aiohttp.ClientResponse]:
