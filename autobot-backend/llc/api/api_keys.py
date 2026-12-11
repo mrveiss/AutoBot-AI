@@ -22,6 +22,7 @@ from api.user_management.dependencies import get_current_user, require_org_conte
 from autobot_shared.http_refusal import fixed_refusal
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.redaction import safe_log_text
+from llc.api._common import acting_user_id
 from llc.deps import SESSION_DEP
 from llc.models.api_key import LLCApiKey
 from llc.services.api_key import ApiKeyService
@@ -70,7 +71,9 @@ async def create_api_key(
     company_id = str(ctx.org_id)
     if body.company_id and str(body.company_id) != company_id:
         raise HTTPException(status_code=403, detail="Cannot issue an API key for another company")
-    record, plaintext = await _svc.issue_key(session, agent_id=agent_id, company_id=company_id, name=body.name)
+    record, plaintext = await _svc.issue_key(
+        session, agent_id=agent_id, company_id=company_id, name=body.name, actor_user_id=acting_user_id(_current_user)
+    )
     return ApiKeyCreated(
         id=record.id,
         agent_id=record.agent_id,
@@ -92,7 +95,13 @@ async def revoke_api_key(
     ctx: TenantContext = Depends(require_org_context),
 ) -> None:
     try:
-        await _svc.revoke_key(session, agent_id=agent_id, key_id=key_id, company_id=str(ctx.org_id))
+        await _svc.revoke_key(
+            session,
+            agent_id=agent_id,
+            key_id=key_id,
+            company_id=str(ctx.org_id),
+            actor_user_id=acting_user_id(_current_user),
+        )
     except KeyError as exc:
         logger.error("Exception in API handler: %s", safe_log_text(repr(exc)))
         raise fixed_refusal(404) from exc
