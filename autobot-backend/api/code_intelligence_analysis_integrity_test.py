@@ -93,7 +93,7 @@ async def test_a_heal_with_no_survivor_keeps_the_pointer_a_concurrent_save_set(f
 
     with patch.object(fake, "hvals", _hvals_then_racing_save):
         assert await store.get_latest_for_file("v.py") is None  # the snapshot had no survivor
-    assert fake.data[store.ANALYSIS_LATEST_KEY]["v.py"] == "v_racing"
+    assert fake.data[store.ANALYSIS_LATEST_KEY][store.analysis_lookup_key("v.py")] == "v_racing"
     assert (await store.get_latest_for_file("v.py"))["id"] == "v_racing"
 
 

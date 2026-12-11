@@ -27,6 +27,8 @@ from testkit.fake_analysis_redis import FakeAnalysisRedis, analysis_record
 from testkit.fake_redis_pipeline import FakeAsyncPipeline
 from tests.conftest import load_real_auth_middleware
 
+_V_LOOKUP = store.analysis_lookup_key("v.py")  # the pointer field a named v.py analysis is keyed by
+
 
 @pytest.fixture
 def fake():
@@ -252,7 +254,7 @@ def test_deleting_the_newest_analysis_points_the_filename_at_the_next_newest(cli
     _save("v_new", code="new", filename="v.py")
     _save("w1", filename="w.py")
     client.delete("/code-intelligence/analysis/v_new")
-    assert fake.data[store.ANALYSIS_LATEST_KEY]["v.py"] == "v_old"  # repointed by the delete, not healed by compare
+    assert fake.data[store.ANALYSIS_LATEST_KEY][_V_LOOKUP] == "v_old"  # repointed by the delete, not healed by compare
     body = client.post("/code-intelligence/compare", json={"file1": "w.py", "file2": "v.py"})
     assert body.status_code == 200
     client.delete("/code-intelligence/analysis/v_old")
@@ -322,10 +324,10 @@ async def test_a_dangling_latest_id_self_heals_to_the_newest_surviving_record(fa
     del fake.data[store._key("v_new")]  # a racing delete left latest pointing at a record that is gone
     found = await store.get_latest_for_file("v.py")
     assert found["id"] == "v_old"
-    assert fake.data[store.ANALYSIS_LATEST_KEY]["v.py"] == "v_old"
+    assert fake.data[store.ANALYSIS_LATEST_KEY][_V_LOOKUP] == "v_old"
     del fake.data[store._key("v_old")]
     assert await store.get_latest_for_file("v.py") is None
-    assert "v.py" not in fake.data[store.ANALYSIS_LATEST_KEY]
+    assert _V_LOOKUP not in fake.data[store.ANALYSIS_LATEST_KEY]
 
 
 async def test_a_repoint_never_overwrites_a_newer_save(fake):
@@ -333,10 +335,10 @@ async def test_a_repoint_never_overwrites_a_newer_save(fake):
     await _asave("v_old", filename="v.py", when=older)
     await _asave("v_new", filename="v.py")
     candidate = json.loads(fake.data[store.ANALYSIS_SUMMARY_KEY]["v_old"])
-    await store._set_latest_unless_newer(fake, "v.py", candidate, {"v_gone"})
-    assert fake.data[store.ANALYSIS_LATEST_KEY]["v.py"] == "v_new"
-    await store._set_latest_unless_newer(fake, "v.py", candidate, {"v_new"})
-    assert fake.data[store.ANALYSIS_LATEST_KEY]["v.py"] == "v_old"
+    await store._set_latest_unless_newer(fake, _V_LOOKUP, candidate, {"v_gone"})
+    assert fake.data[store.ANALYSIS_LATEST_KEY][_V_LOOKUP] == "v_new"
+    await store._set_latest_unless_newer(fake, _V_LOOKUP, candidate, {"v_new"})
+    assert fake.data[store.ANALYSIS_LATEST_KEY][_V_LOOKUP] == "v_old"
 
 
 async def test_a_heal_never_overwrites_a_newer_concurrent_save(fake):
@@ -354,7 +356,7 @@ async def test_a_heal_never_overwrites_a_newer_concurrent_save(fake):
     with patch.object(store, "_load", _load_with_racing_save):
         found = await store.get_latest_for_file("v.py")
     assert found["id"] == "v_old"
-    assert fake.data[store.ANALYSIS_LATEST_KEY]["v.py"] == "v_racing"
+    assert fake.data[store.ANALYSIS_LATEST_KEY][_V_LOOKUP] == "v_racing"
 
 
 async def test_history_reads_summaries_with_one_client_and_no_payload_mget(fake):
