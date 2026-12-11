@@ -7,7 +7,8 @@
 A value-only rotate names nothing in its request, so the intent record used to be written with an empty
 name while the ``completed`` record carried the real one. The name is resolved from whichever store holds
 the secret *before* the write, by metadata-only reads: nothing is decrypted and no access event is recorded
-(``list_secrets`` returns no encrypted value; the vault read is a plain ``Secret.name`` select).
+(``list_secrets`` returns no encrypted value; the connector read is one by-id SELECT of name and owner,
+``services/secrets_name_lookup.py``; the vault read is a plain ``Secret.name`` select).
 
 Rule: the ``attempted`` row carries the secret's stored name as it is before the write; the ``completed``
 row carries the name after the write, so the two differ only when the request itself renames the secret.
@@ -25,6 +26,7 @@ from typing import Any, Awaitable, Callable
 from api.secrets_audit import secret_name_of
 from api.secrets_system_vault import system_vault_secret_name
 from autobot_shared.logging_manager import get_logger
+from services.secrets_name_lookup import secret_name_and_owner
 from services.secrets_service import get_secrets_service
 
 logger = get_logger(__name__)
@@ -35,10 +37,8 @@ ConnectorName = Callable[[str, str], Awaitable[str | None]]
 
 
 def _connector_name_sync(secret_id: str, owner_id: str) -> str | None:
-    for item in get_secrets_service().list_secrets(include_expired=True):  # metadata only, no access event
-        if item.get("id") == secret_id and item.get("created_by") == owner_id:
-            return secret_name_of(item) or None
-    return None
+    found = secret_name_and_owner(get_secrets_service(), secret_id)  # one by-id SELECT, no access event
+    return found[0] or None if found and found[1] == owner_id else None
 
 
 async def connector_secret_name(secret_id: str, owner_id: str) -> str | None:

@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from api import secrets as secrets_module
-from api.secrets_system_vault_17731_test import client_and_vault  # noqa: F401 -- fixture
+from api.secrets_system_vault_17731_test import _SECRET_ID, client_and_vault  # noqa: F401 -- fixture
 from api.secrets_update_audit import attempted_secret_name
 
 
@@ -112,3 +112,83 @@ def test_a_cross_chat_rotate_is_refused_with_the_attempt_and_the_denial_recorded
     rows = _rows()
     assert [r[0] for r in rows] == ["attempted", "denied"]
     assert rows[0][1]["name"] == "asked" and rows[1][1]["reason"] == "permission_denied"
+
+
+def _connector_service(tmp_path, owner="owner", name="conn-name"):
+    """A real SecretsService database holding one active row (no encrypted value is ever read back)."""
+    import sqlite3
+
+    from cryptography.fernet import Fernet
+
+    from services.secrets_service import SecretsService
+
+    service = SecretsService(db_path=str(tmp_path / "s.db"), encryption_key=Fernet.generate_key().decode())
+    conn = sqlite3.connect(service.db_path)
+    conn.execute(
+        "INSERT INTO secrets (id, name, secret_type, encrypted_value, scope, created_at, updated_at, created_by)"
+        " VALUES ('sid', ?, 'api_key', 'ciphertext', 'general', 'now', 'now', ?)",
+        (name, owner),
+    )
+    conn.commit()
+    conn.close()
+    return service
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "stored_owner, secret_id, expected",
+    [("owner", "sid", "conn-name"), ("someone-else", "sid", None), (None, "sid", None), ("owner", "other-id", None)],
+)
+async def test_the_real_connector_lookup_names_only_the_owners_row(
+    tmp_path, monkeypatch, stored_owner, secret_id, expected
+):
+    from api import secrets_update_audit as audit
+
+    monkeypatch.setattr(audit, "get_secrets_service", lambda: _connector_service(tmp_path, stored_owner))
+    assert await audit.connector_secret_name(secret_id, "owner") == expected
+
+
+def test_a_value_only_rotate_of_a_system_vault_secret_names_it_on_both_rows(api, monkeypatch) -> None:
+    from unittest.mock import MagicMock
+
+    client, vault = api
+    secrets_module.secrets_manager.list_secrets.return_value = []
+    vault.rotate = AsyncMock(
+        return_value=SimpleNamespace(id=1, name="vault-key", type="api_key", owner_vault="system", version=2)
+    )
+
+    async def _one_session():
+        yield MagicMock(
+            commit=AsyncMock(),
+            execute=AsyncMock(return_value=MagicMock(scalar_one_or_none=MagicMock(return_value="vault-key"))),
+        )
+
+    monkeypatch.setattr("llc.deps.get_session", _one_session)
+
+    assert client.put(f"/api/secrets/{_SECRET_ID}", json={"value": "new"}).status_code == 200
+
+    rows = _rows()
+    assert rows[0][1]["name"] == rows[-1][1]["name"] == "vault-key"
+    assert rows[0][1]["phase"] == "before_write" and rows[-1][1]["phase"] == "completed"
+
+
+def test_a_credentials_only_rotate_of_a_connector_secret_names_it_on_both_rows(api, monkeypatch, tmp_path) -> None:
+    from api import secrets_system_vault
+    from api import secrets_update_audit as audit
+
+    client, _ = api
+    secrets_module.secrets_manager.list_secrets.return_value = []
+    monkeypatch.setattr(secrets_system_vault, "_coordinator_or_none", lambda: None)
+    service = _connector_service(tmp_path, owner="admin-user")
+    monkeypatch.setattr(audit, "get_secrets_service", lambda: service)
+    monkeypatch.setattr(secrets_module, "get_secrets_service", lambda: service)
+    monkeypatch.setattr(secrets_module, "get_credential_store", lambda: SimpleNamespace(rotate=AsyncMock()))
+    monkeypatch.setattr(
+        secrets_module, "remember_actor", lambda _r, _u: "admin-user"
+    )  # the owner the connector row records
+
+    response = client.put("/api/secrets/sid", json={"credentials": {"token": "t"}})
+
+    assert response.status_code == 200
+    rows = _rows()
+    assert rows[0][1]["name"] == rows[-1][1]["name"] == "conn-name"
