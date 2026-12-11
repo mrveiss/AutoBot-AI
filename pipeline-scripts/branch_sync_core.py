@@ -187,17 +187,26 @@ def ci_hold_reason(runs: Any) -> str:
 STACK_BRANCH_PREFIX = "stack/"
 
 
+def _run_key(run: Dict[str, Any]) -> Tuple[str, int]:
+    return str(run.get("created_at", "")), int(run.get("id") or 0)
+
+
 def stack_hold_reason(runs: Any, contains: Callable[[str], bool]) -> str:
     """Why a PR must not be synced: a ci.yml run on a ``stack/*`` branch that tests its head is running or green.
 
     A stack run's head SHA is the stack tip, never the PR head, so ``ci_hold_reason`` cannot see it (#23045).
     ``contains(tip)`` answers whether the PR head is an ancestor of that tip. Syncing such a PR moves its head
     and stack-land refuses the whole stack (head moved), throwing the run away. A failed or cancelled stack run
-    holds nothing.
+    holds nothing. Only the newest run of each stack branch counts: a later red run is not masked by an older green.
     """
+    newest: Dict[str, Dict[str, Any]] = {}
     for run in runs or []:
-        if not isinstance(run, dict) or not str(run.get("head_branch") or "").startswith(STACK_BRANCH_PREFIX):
-            continue
+        branch = str(run.get("head_branch") or "") if isinstance(run, dict) else ""
+        if branch.startswith(STACK_BRANCH_PREFIX) and (
+            branch not in newest or _run_key(run) > _run_key(newest[branch])
+        ):
+            newest[branch] = run
+    for run in newest.values():
         status, conclusion, tip = run.get("status"), run.get("conclusion"), str(run.get("head_sha") or "")
         state = status if status in CI_ACTIVE_STATUSES else ""
         state = state or ("green" if status == "completed" and conclusion == "success" else "")

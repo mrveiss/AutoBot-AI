@@ -76,3 +76,10 @@ def test_an_unknown_tip_commit_holds_nothing() -> None:
     runner = _git()
     runner.answers.insert(0, (("merge-base", "--is-ancestor"), (128, "fatal: Not a valid commit name")))
     assert not bs.Git(runner).contains(HEAD_SHA, TIP)
+
+
+def test_a_newer_failed_run_on_the_same_stack_is_not_masked_by_an_older_green_one() -> None:
+    green = dict(_stack_run("completed", "success"), id=1, created_at="2026-12-11T01:00:00Z")
+    red = dict(_stack_run("completed", "failure"), id=2, created_at="2026-12-11T02:00:00Z")
+    assert not core.stack_hold_reason([green, red], lambda _tip: True)
+    assert core.stack_hold_reason([red, dict(green, created_at="2026-12-11T03:00:00Z")], lambda _tip: True)
