@@ -16,6 +16,7 @@ Issue #1807: Usage metering and cost tracking.
 
 import csv
 import io
+import uuid
 from datetime import timedelta
 from typing import Any
 
@@ -186,18 +187,39 @@ def _caller_id(current_user: dict) -> str:
     return resolve_principal_id(current_user) or current_user.get("username", "")
 
 
+def _is_id_shaped(name: str) -> bool:
+    """True when ``name`` is in the format principal ids are minted in (a UUID), so it could be someone's id."""
+    try:
+        uuid.UUID(name)
+    except ValueError:
+        return False
+    return True
+
+
 def _caller_keys(current_user: dict) -> list[str]:
-    """Every key a caller's usage is kept under, the principal id first: records written before the principal id
-    was used are under the username, and are still theirs (never hidden)."""
-    keys = [_caller_id(current_user), current_user.get("username", "")]
-    return [key for i, key in enumerate(keys) if key and key not in keys[:i]]
+    """Every key a caller's usage is kept under, the principal id first.
+
+    Records written before the principal id was used are under the username and are still theirs (never hidden),
+    but a username in the id format could be ANOTHER user's id, so it is read only when it is the caller's own id.
+    """
+    principal, username = _caller_id(current_user), current_user.get("username", "")
+    if username and username != principal and not _is_id_shaped(username):
+        return [key for key in (principal, username) if key]
+    return [principal] if principal else []
 
 
 _TOTAL_KEYS = ("cost_usd", "input_tokens", "output_tokens", "call_count")
 
 
 def _merge_totals(parts: list[dict]) -> dict:
-    """One user's totals from their per-key reads. The keys are distinct hashes, so no call is counted twice."""
+    """One user's totals from their per-key reads. The keys are distinct hashes, so no call is counted twice.
+
+    A failed read fails the whole answer: partial totals must not read as complete.
+    """
+    for index, part in enumerate(parts):
+        if part.get("error"):
+            logger.error("Usage totals unreadable under key #%d of %d; no partial totals returned", index, len(parts))
+            return part
     found = [part for part in parts if part.get("found")]
     if not found:
         return parts[0]
@@ -207,13 +229,13 @@ def _merge_totals(parts: list[dict]) -> dict:
 def _event_user(body: UsageRecordEndpointRequest, current_user: dict) -> str:
     """The user the event is billed to: the caller, or whoever an admin names (403 for anyone else).
 
-    The caller is their principal id (what chat spend and the budget gate use) and, as records written before
-    that existed are keyed by it, their username.
+    The caller is their principal id (what chat spend and the budget gate use). The username counts only for a
+    caller with no principal id: elsewhere it could equal another user's id and bill them.
     """
-    own = {_caller_id(current_user), current_user.get("username", "")} - {""}
-    if body.user_id and body.user_id not in own and not is_admin_role(current_user.get("role")):
+    own = resolve_principal_id(current_user) or current_user.get("username", "")
+    if body.user_id and body.user_id != own and not is_admin_role(current_user.get("role")):
         raise HTTPException(status_code=403, detail="Only an admin may record usage for another user")
-    return body.user_id or _caller_id(current_user)
+    return body.user_id or own
 
 
 @router.post("/record", response_model=UsageRecordResponse)

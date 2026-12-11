@@ -378,10 +378,51 @@ async def test_the_usage_route_bills_the_principal_id_the_budget_gate_reads(redi
 
 
 @pytest.mark.asyncio
-async def test_the_caller_may_name_their_own_username_or_principal_id(redis, monkeypatch):
+async def test_a_caller_may_name_their_own_principal_id_but_not_their_username(redis, monkeypatch):
+    """The username counts as self only without a principal id: it could be another user's id."""
+    from fastapi import HTTPException
+
     caller = {"user_id": "uuid-A", "username": "alice", "org_id": ORG, "role": "user"}
-    for named in ("alice", "uuid-A"):
-        await _post_usage(redis, monkeypatch, caller, user_id=named)  # neither is another user: no 403
+    await _post_usage(redis, monkeypatch, caller, user_id="uuid-A")
+    with pytest.raises(HTTPException) as refused:
+        await _post_usage(redis, monkeypatch, caller, user_id="alice")
+    assert refused.value.status_code == 403
+    await _post_usage(redis, monkeypatch, {"username": "alice", "role": "user"}, user_id="alice")  # no principal id
+
+
+VICTIM_ID = "11111111-2222-3333-4444-555555555555"
+
+
+@pytest.mark.asyncio
+async def test_a_username_in_the_id_format_cannot_bill_or_read_another_user(redis, monkeypatch):
+    from fastapi import HTTPException
+
+    attacker = {"user_id": "uuid-X", "username": VICTIM_ID, "org_id": ORG, "role": "user"}
+    with pytest.raises(HTTPException) as refused:
+        await _post_usage(redis, monkeypatch, attacker, user_id=VICTIM_ID)
+    assert refused.value.status_code == 403
+    await _totals(redis, VICTIM_ID, 9.0, 9)
+    result = await _usage_me(redis, monkeypatch, attacker, [{"user_id": VICTIM_ID, "id": "r1"}])
+    assert result.get("found") is not True and result["recent_requests"] == []
+
+
+@pytest.mark.asyncio
+async def test_my_usage_is_an_error_when_one_of_the_keys_cannot_be_read(redis, monkeypatch):
+    from api import usage
+
+    caller = {"user_id": "uuid-A", "username": "alice", "org_id": ORG, "role": "user"}
+    await _totals(redis, "uuid-A", 2.0, 2)
+    tracker = _tracker(redis)
+    tracker.get_recent_usage = AsyncMock(return_value=[])
+    real = tracker.get_cost_by_user
+
+    async def _read(uid):
+        return {"user_id": uid, "error": "Failed to retrieve user cost"} if uid == "alice" else await real(uid)
+
+    tracker.get_cost_by_user = _read
+    monkeypatch.setattr(usage, "get_cost_tracker", lambda: tracker)
+    result = await usage.get_my_usage(current_user=caller)
+    assert result["error"] == "Failed to retrieve user cost" and "cost_usd" not in result
 
 
 async def _usage_me(redis, monkeypatch, user, recent):

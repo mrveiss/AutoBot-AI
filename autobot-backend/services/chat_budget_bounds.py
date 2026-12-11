@@ -40,7 +40,7 @@ OUTAGE_LOG_INTERVAL_SECONDS: float = env_float_clamped(
     "AUTOBOT_CHAT_BUDGET_OUTAGE_LOG_INTERVAL_SECONDS", default=60.0, min_v=1.0, max_v=3600.0
 )
 
-_spend_cache: Dict[Tuple[str, str, str, str], Tuple[float, float]] = {}  # key -> (expires_at, spend)
+_spend_cache: Dict[Tuple[str, str, str], Tuple[float, float, str]] = {}  # key -> (expires_at, spend, bucket)
 _outage_log = {"last": float("-inf"), "suppressed": 0}
 
 
