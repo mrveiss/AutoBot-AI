@@ -21,6 +21,7 @@ from sqlalchemy import select
 from llc.models.company import CompanyCreate
 from llc.models.enums import WorkItemType
 from llc.models.heartbeat_run import LLCHeartbeatRun
+from llc.models.sprint import LLCProject
 from llc.models.template import TemplateImportRequest
 from llc.models.work_item import LLCWorkItem
 from llc.services.company import CompanyService
@@ -84,15 +85,39 @@ async def test_execute_import_of_an_exported_company_round_trips_parents(session
     assert result["skipped"]["work_items"] == ["Orphan"] and len(result["created_entities"]["work_items"]) == 3
 
 
-async def test_execute_import_with_a_bad_item_type_rolls_back(session_factory) -> None:  # noqa: ANN001
+async def _seed_existing(session_factory, company_id) -> None:  # noqa: ANN001
+    """Commit one project and one work item that exist before the import, to prove a rollback leaves them."""
+    async with session_factory() as session:
+        project_id = await harness.seed_project(session, company_id)
+        await WorkItemService().create(
+            session, str(company_id), WorkItemType.TASK, "Pre-existing", project_id=project_id, wake_agents=False
+        )
+        await session.commit()
+
+
+async def _persisted(session_factory) -> tuple:  # noqa: ANN001
+    """(work item titles, project names) as a NEW session sees them: only what was committed."""
+    async with session_factory() as session:
+        titles = (await session.execute(select(LLCWorkItem.title))).scalars().all()
+        names = (await session.execute(select(LLCProject.name))).scalars().all()
+    return sorted(titles), sorted(names)
+
+
+async def test_execute_import_with_a_bad_item_type_rolls_back_every_write(session_factory) -> None:  # noqa: ANN001
+    """#21356: a project and a work item are written, then a later item fails; a fresh session sees none of it."""
+    await _seed_existing(session_factory, uuid.uuid4())
     template = _snapshot()
-    template["work_items"][0]["type"] = "not-a-type"
+    good = {"id": str(uuid.uuid4()), "project_id": "src-p", "type": "epic", "title": "Written first"}
+    bad = {"id": str(uuid.uuid4()), "project_id": "src-p", "type": "not-a-type", "title": "Bad type"}
+    template["work_items"] = [good, bad]
     async with session_factory() as session:
         with (
             patch.object(PortabilityService, "_agent_names_exist", AsyncMock(return_value=[])),
             pytest.raises(TemplateImportError, match="Import rolled back"),
         ):
             await PortabilityService(session).execute_import(template)
+        await session.commit()  # the caller's commit: only the savepoint rollback keeps the writes out
+    assert await _persisted(session_factory) == (["Pre-existing"], ["Project"])
 
 
 async def _library_session(session_factory, template_json) -> tuple:  # noqa: ANN001
@@ -121,7 +146,7 @@ async def test_import_template_creates_built_in_style_items_and_reports_counts(s
     assert result.skipped_work_items == []
 
 
-async def test_import_template_reports_a_missing_parent_and_rejects_a_bad_enum(session_factory) -> None:  # noqa: ANN001
+async def test_import_template_reports_a_missing_parent(session_factory) -> None:  # noqa: ANN001
     items = [{"id": "f", "title": "Lonely", "type": "feature", "parent_id": "gone"}]
     org, tid, row = await _library_session(session_factory, {"metadata": {"name": "T"}, "work_items": items})
     async with session_factory() as session:
@@ -132,14 +157,20 @@ async def test_import_template_reports_a_missing_parent_and_rejects_a_bad_enum(s
     assert [(s["title"], s["reason"]) for s in result.skipped_work_items] == [("Lonely", "parent_missing")]
     assert result.entities_created["work_items"] == 0
 
-    bad = {"metadata": {"name": "T"}, "work_items": [{"title": "X", "priority": "urgent-ish"}]}
-    row["template_json"] = bad
+
+async def test_import_template_with_a_bad_value_rolls_back_every_write(session_factory) -> None:  # noqa: ANN001
+    """#21356: a project and a work item are written, then a later item fails; a fresh session sees none of it."""
+    items = [{"title": "Written first"}, {"title": "Bad priority", "priority": "urgent-ish"}]
+    org, tid, row = await _library_session(session_factory, {"metadata": {"name": "T"}, "work_items": items})
+    await _seed_existing(session_factory, org.id)
     async with session_factory() as session:
         with (
             patch("llc.services.template._fetch_row", new=AsyncMock(return_value=row)),
             pytest.raises(TemplateImportError, match="Import rolled back"),
         ):
             await TemplateService(session).import_template(tid, TemplateImportRequest(target_company_id=org.id))
+        await session.commit()  # the caller's commit: only the savepoint rollback keeps the writes out
+    assert await _persisted(session_factory) == (["Pre-existing"], ["Project"])
 
 
 async def test_a_programming_error_in_a_library_import_propagates_and_rolls_back(
