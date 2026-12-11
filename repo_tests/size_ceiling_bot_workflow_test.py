@@ -61,9 +61,10 @@ def _evaluate(expr: str, *, changed: str, open_pr: str, fresh: str = "true") -> 
     return bool(eval(expr.replace("&&", " and "), {"__builtins__": {}}))  # noqa: S307 - this repo's own workflow text
 
 
-def test_the_workflow_runs_on_main_only_and_never_on_a_pull_request() -> None:
+def test_the_workflow_runs_daily_on_main_only_and_never_on_a_pull_request() -> None:
     triggers = _doc()[True]  # YAML parses the bare key `on` as the boolean True
-    assert triggers["push"]["branches"] == ["main"]
+    assert "push" not in triggers, "a daily schedule carries it: a stale ceiling is harmless (#22910)"
+    assert triggers["schedule"] == [{"cron": "40 4 * * *"}]
     assert "workflow_dispatch" in triggers and "pull_request" not in triggers
 
 
@@ -204,3 +205,11 @@ def test_a_blank_pr_body_does_not_hide_a_new_entry(tmp_path: Path, body: str) ->
 def test_the_job_runs_only_from_main() -> None:
     """A dispatch from a branch would run that branch's edited copy holding the token (#22748)."""
     assert _doc()["jobs"]["lower"]["if"] == "github.ref == 'refs/heads/main'"
+
+
+def test_the_dispatch_and_the_job_permissions_are_what_the_bot_needs() -> None:
+    """A manual dispatch is allowed (the `if` above pins it to main); the job writes only contents and PRs (#22910)."""
+    assert "workflow_dispatch" in _doc()[True]
+    (job,) = _doc()["jobs"].values()
+    assert job["permissions"] == {"contents": "write", "pull-requests": "write"}
+    assert _doc()["permissions"] == {"contents": "read"}
