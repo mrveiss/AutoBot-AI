@@ -40,6 +40,6 @@ def interpretation_never_fails_the_tool(stream: Callable[..., AsyncIterator[Any]
                 async for chunk in stream(*args, **kwargs):
                     yield chunk
         except Exception as exc:  # noqa: BLE001 - auxiliary step; the command already succeeded
-            logger.error("[interpretation] failed, the command result is kept without it: %s", exc)
+            logger.error("[interpretation] failed, the command result is kept without it: %r", exc)
 
     return guarded
