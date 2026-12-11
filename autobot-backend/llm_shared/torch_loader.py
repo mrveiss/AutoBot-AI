@@ -110,6 +110,9 @@ class LazyAttr:
         return getattr(target, self._attr) if self._attr else target
 
     def __getattr__(self, name: str) -> Any:
+        # Dunder and own-slot probes (copy, pickle, inspect.unwrap, hasattr) must never trigger the import.
+        if name.startswith("__") or name in ("_module", "_attr"):
+            raise AttributeError(name)
         return getattr(self._resolve(), name)
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
