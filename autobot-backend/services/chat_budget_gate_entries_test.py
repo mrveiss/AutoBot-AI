@@ -323,14 +323,39 @@ async def test_a_tracked_call_is_in_the_hour_before_the_evaluation_is_dispatched
         assert float(await redis.get(bp_mod.hourly_spend_key(namespace, subject))) == record.cost_usd
 
 
-@pytest.mark.asyncio
-async def test_the_usage_route_counts_the_hour_once_and_for_the_callers_organisation(redis, monkeypatch):
+async def _post_usage(redis, monkeypatch, user, **body_fields):
     from api import usage
     from api.schemas_analytics import UsageRecordEndpointRequest
 
     monkeypatch.setattr(usage, "get_cost_tracker", lambda: _tracker(redis))
-    body = UsageRecordEndpointRequest(provider="p", model="m", input_tokens=1_000_000, output_tokens=0)
-    result = await usage.record_usage_event(body, current_user={"user_id": USER, "username": USER, "org_id": ORG})
+    body = UsageRecordEndpointRequest(provider="p", model="m", input_tokens=1_000_000, output_tokens=0, **body_fields)
+    return await usage.record_usage_event(body, current_user=user)
+
+
+CALLER = {"user_id": USER, "username": USER, "org_id": ORG, "role": "user"}
+
+
+@pytest.mark.asyncio
+async def test_the_usage_route_counts_the_hour_once_and_for_the_callers_organisation(redis, monkeypatch):
+    result = await _post_usage(redis, monkeypatch, CALLER)
     assert result["cost_usd"] > 0
     for namespace, subject in ((gate.USER_SPEND_NS, USER), (gate.TENANT_SPEND_NS, ORG)):
         assert float(await redis.get(bp_mod.hourly_spend_key(namespace, subject))) == result["cost_usd"]
+    daily = f"{gate.TENANT_SPEND_NS}:{ORG}:daily:{now_utc().strftime('%Y-%m-%d')}"
+    assert float(await redis.get(daily)) == result["cost_usd"]  # the daily organisation total agrees with the hour
+
+
+@pytest.mark.asyncio
+async def test_a_non_admin_cannot_record_usage_against_another_user(redis, monkeypatch):
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as refused:
+        await _post_usage(redis, monkeypatch, CALLER, user_id="victim")
+    assert refused.value.status_code == 403
+    assert await redis.get(bp_mod.hourly_spend_key(gate.USER_SPEND_NS, "victim")) is None
+
+
+@pytest.mark.asyncio
+async def test_an_admin_may_record_usage_against_another_user(redis, monkeypatch):
+    result = await _post_usage(redis, monkeypatch, {**CALLER, "role": "admin"}, user_id="bob")
+    assert float(await redis.get(bp_mod.hourly_spend_key(gate.USER_SPEND_NS, "bob"))) == result["cost_usd"]

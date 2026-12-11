@@ -52,7 +52,7 @@ def _llm_returning(response: LLMResponse) -> MagicMock:
 
 
 def _fact() -> StoredFact:
-    """A real fact: ``MagicMock(spec=StoredFact)`` has no ``content`` (a dataclass field), so the prompt build raised."""
+    """A real fact: ``MagicMock(spec=StoredFact)`` has no ``content`` (a dataclass field), so the build raised."""
     return StoredFact("f1", "the sky is blue", 0.9, "https://example.org", "doc-1", True)
 
 

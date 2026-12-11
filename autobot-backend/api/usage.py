@@ -19,7 +19,7 @@ import io
 from datetime import timedelta
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 
 from api.schemas_analytics import (
@@ -31,10 +31,12 @@ from api.schemas_analytics import (
 )
 from api.schemas_common import UsageRecordResponse
 from auth_middleware import check_admin_permission, get_current_user
+from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import now_utc, utc_timestamp
 from llm_shared.run_credentials import llm_principal_scope_for
+from services.chat_budget_gate import record_tenant_spend
 from services.llm_cost_tracker import get_cost_tracker
 
 logger = get_logger(__name__)
@@ -178,6 +180,14 @@ async def get_my_usage(
 # ============================================================================
 
 
+def _event_user(body: UsageRecordEndpointRequest, current_user: dict) -> str:
+    """The user the event is billed to: the caller, or whoever an admin names (403 for anyone else)."""
+    own = current_user.get("username", "")
+    if body.user_id and body.user_id != own and not is_admin_role(current_user.get("role")):
+        raise HTTPException(status_code=403, detail="Only an admin may record usage for another user")
+    return body.user_id or own
+
+
 @router.post("/record", response_model=UsageRecordResponse)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -192,13 +202,13 @@ async def record_usage_event(
     Record a single LLM usage event.
 
     Called from LLM handlers after each API call to track tokens and cost.
-    The user_id in the body is used if provided; otherwise falls back to the
-    authenticated user's username.
+    The event is the authenticated user's. Naming another user in the body is
+    for admins only (403 otherwise): it writes that user's budget counters.
 
     Issue #1807: Billing-ready usage event ingestion.
     """
     tracker = get_cost_tracker()
-    user_id = body.user_id or current_user.get("username", "")
+    user_id = _event_user(body, current_user)
     with llm_principal_scope_for(current_user):  # the tracker's hourly counters name the caller's organisation (#20586)
         record = await tracker.track_usage(
             provider=body.provider,
@@ -211,6 +221,7 @@ async def record_usage_event(
             latency_ms=body.latency_ms,
             success=body.success,
         )
+        await record_tenant_spend(record)  # the organisation's daily total, as every other tracked chat path writes it
     return {
         "recorded": True,
         "cost_usd": record.cost_usd,

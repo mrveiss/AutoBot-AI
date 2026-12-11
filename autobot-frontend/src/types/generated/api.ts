@@ -3372,8 +3372,8 @@ export interface paths {
          * @description Record a single LLM usage event.
          *
          *     Called from LLM handlers after each API call to track tokens and cost.
-         *     The user_id in the body is used if provided; otherwise falls back to the
-         *     authenticated user's username.
+         *     The event is the authenticated user's. Naming another user in the body is
+         *     for admins only (403 otherwise): it writes that user's budget counters.
          *
          *     Issue #1807: Billing-ready usage event ingestion.
          */
