@@ -22,7 +22,7 @@ import asyncio
 import time
 from typing import Any, Dict, List
 
-from autobot_shared.async_compat import fire_and_forget_threadsafe
+from autobot_shared.async_compat import fire_and_forget_threadsafe, pending_background_tasks
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
 
@@ -50,6 +50,9 @@ logger = get_logger(__name__)
 AUDIT_DURABLE_TIMEOUT_SECONDS = env_float_clamped(
     "AUTOBOT_AUDIT_DURABLE_TIMEOUT_SECONDS", 5.0, 0.1, 60.0, positive_finite=True
 )
+
+#: Name every background audit write carries (``run_redis_write(..., label=...)``); :func:`drain` finds them by it.
+_WRITE_TASK_NAME = "audit"
 
 #: The serving loop, captured the first time a record is made on it, so a
 #: producer on a thread with no loop of its own can hand its write over.
@@ -179,6 +182,31 @@ def emit(event: AuditEvent) -> bool:
         return fire_and_forget_threadsafe(record(event), name="audit", loop=_LOOP) is not None
     run_redis_write(record(event), label="audit")
     return True
+
+
+def _pending_writes(loop: asyncio.AbstractEventLoop) -> list["asyncio.Task[Any]"]:
+    """Background audit writes still in flight on *loop*, never the task that is asking."""
+    me = asyncio.current_task()
+    return [
+        task
+        for task in pending_background_tasks()
+        if task.get_name() == _WRITE_TASK_NAME and not task.done() and task.get_loop() is loop and task is not me
+    ]
+
+
+async def drain(timeout: float = AUDIT_DURABLE_TIMEOUT_SECONDS) -> None:
+    """Wait until the background audit writes started on the running loop have finished (#23031).
+
+    :func:`emit` and :func:`record_committed` return before the Redis projection and the threat
+    analysis land, so a caller that must not leave work behind -- a shutdown flush, a test that
+    exercises audited code -- awaits this. Writes started while draining are awaited too. It never
+    raises and never cancels: a write's own failure is already logged and counted by :func:`record`,
+    and one still running after *timeout* seconds is left to run.
+    """
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while (pending := _pending_writes(loop)) and (left := deadline - loop.time()) > 0:
+        await asyncio.wait(pending, timeout=left)
 
 
 # ---------------------------------------------------------------------------
