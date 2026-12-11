@@ -47,6 +47,8 @@ migrations:
   - 'autobot_shared/__init__.py'
   - 'autobot_shared/audit_chain*.py'
   - 'autobot_shared/secrets_envelope.py'
+  # #20443: the migration tests import the membership epoch
+  - 'autobot_shared/membership_epoch.py'
   # #22827: what autobot-backend/migrations itself imports (db_url, env, baseline, secret_unique)
   - 'autobot_shared/postgres_identity.py'
   - 'autobot_shared/db_url.py'
