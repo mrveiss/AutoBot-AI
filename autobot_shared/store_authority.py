@@ -399,6 +399,17 @@ STORE_AUTHORITY: dict[str, Concept] = {
         "Redis list with a 7-day TTL and no durable copy, so it is not a projection of anything. It never "
         "receives router notices; those are durably recorded in the company activity log.",
     ),
+    "code_intelligence_analyses": Concept(
+        name="code_intelligence_analyses",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/api/code_intelligence_analysis_store.py",),
+        rebuilt_by="Nothing to rebuild: an analysis is a point-in-time snapshot of the submitted snippet; "
+        "re-running the analysis writes a new one rather than restoring the old.",
+        note="Deliberate exception (#18748). The history, trends and compare routes read a bounded "
+        "window of recent analyses (count cap and retention TTL, both env-backed); the snippet itself "
+        "stays with the caller, so the snapshot is a convenience record, not the only copy of anything.",
+    ),
     "terminal_session_state": Concept(
         name="terminal_session_state",
         system_of_record=Store.REDIS,
