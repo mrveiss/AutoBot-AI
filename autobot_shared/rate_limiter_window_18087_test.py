@@ -308,3 +308,22 @@ class TestLocalWindowCounterRecord:
         used, reset_in = counter.usage("k", 60)
         assert used == 3 and 59 < reset_in <= 60
         assert counter.try_acquire("k", 3, 60)[0] is False
+
+
+class TestNonPositiveLimitNeverWaits:
+    """A limit <= 0 with ``wait=True`` is a configuration error, never an unbounded wait (#22614)."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("limit", [0, -1])
+    async def test_wait_with_non_positive_limit_raises(self, limit):
+        limiter = RateLimiter(scope_prefix="zero_limit")
+        with pytest.raises(ValueError, match="greater than 0"):
+            await asyncio.wait_for(
+                limiter.acquire_window("k", max_requests=limit, window_seconds=60, wait=True), timeout=2
+            )
+
+    @pytest.mark.asyncio
+    async def test_positive_limit_still_acquires(self):
+        limiter = RateLimiter(scope_prefix="positive_limit")
+        with patch(_REDIS, new=AsyncMock(return_value=FakeWindowRedis())):
+            assert await limiter.acquire_window("k", max_requests=1, window_seconds=60, wait=True) is True
