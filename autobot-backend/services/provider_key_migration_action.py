@@ -20,9 +20,9 @@ import uuid
 from typing import TYPE_CHECKING
 
 from autobot_shared.logging_manager import get_logger
-from services.approval_execution import register_post_approval_action
+from services.approval_execution import register_post_approval_action, verified_decider
 from services.kb_cleanup_proposals import record_cleanup_outcome, require_context
-from services.provider_key_vault import VAULT_RESOLVED_CREDENTIAL_NAMES, _find_system_secret_id, capture_provider_key
+from services.provider_key_vault import VAULT_RESOLVED_CREDENTIAL_NAMES, capture_provider_key, find_system_secret_id
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -50,17 +50,7 @@ def env_key_names() -> list[str]:
 
 async def migratable_names(session: "AsyncSession") -> list[str]:
     """The env-held names the vault does not already hold: what a migration would move."""
-    return [name for name in env_key_names() if await _find_system_secret_id(session, name) is None]
-
-
-def _actor_uuid(approval: "Approval") -> uuid.UUID | None:
-    """The deciding admin's id (else the proposer's) as the vault's ``created_by``; None when neither is a UUID."""
-    for candidate in (approval.decided_by_user, getattr(approval, "requested_by_agent", None)):
-        try:
-            return uuid.UUID(str(candidate))
-        except ValueError:
-            continue
-    return None
+    return [name for name in env_key_names() if await find_system_secret_id(session, name) is None]
 
 
 async def _migrate_one(session: "AsyncSession", name: str, actor: uuid.UUID) -> str:
@@ -69,7 +59,7 @@ async def _migrate_one(session: "AsyncSession", name: str, actor: uuid.UUID) -> 
     if not value or name not in VAULT_RESOLVED_CREDENTIAL_NAMES:
         return "skipped"
     try:
-        if await _find_system_secret_id(session, name) is not None:
+        if await find_system_secret_id(session, name) is not None:
             return "skipped"  # the vault wins: never overwrite what it holds
         await capture_provider_key(session, name=name, plaintext=value, created_by=actor)
         await session.commit()
@@ -95,9 +85,11 @@ def _describe(outcome: dict[str, list[str]]) -> str:
 async def execute_provider_key_migration(approval: "Approval", session: "AsyncSession") -> None:
     """Move every named env key into the vault once approved, and record what happened."""
     (names,) = require_context(approval, NAMES_KEY)
-    actor = _actor_uuid(approval)
-    if actor is None:
-        await _record(approval, session, False, "the approver has no user id to attribute the vault write to")
+    actor = verified_decider(approval)  # never parsed from decided_by_user (approval_execution.py)
+    if not isinstance(actor, uuid.UUID):
+        await _record(
+            approval, session, False, "no verified human decider to attribute the vault write to; nothing was changed"
+        )
         return
     outcome = await _migrate_all(session, [n for n in names if n in VAULT_RESOLVED_CREDENTIAL_NAMES], actor)
     await _record(approval, session, not outcome["failed"], _describe(outcome))

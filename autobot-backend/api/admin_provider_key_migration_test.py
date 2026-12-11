@@ -46,7 +46,7 @@ def _as_admin():
 def env_key(monkeypatch):
     """One provider key in the environment, none in the vault."""
     monkeypatch.setenv("VIRUSTOTAL_API_KEY", _VALUE)
-    monkeypatch.setattr("services.provider_key_migration_action._find_system_secret_id", AsyncMock(return_value=None))
+    monkeypatch.setattr("services.provider_key_migration_action.find_system_secret_id", AsyncMock(return_value=None))
     monkeypatch.setattr("services.provider_key_migration_action.env_key_names", lambda: ["VIRUSTOTAL_API_KEY"])
 
 

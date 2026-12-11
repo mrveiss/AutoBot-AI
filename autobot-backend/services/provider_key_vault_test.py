@@ -100,14 +100,14 @@ async def test_an_unreachable_vault_log_names_the_stage_that_failed_and_the_exce
     opened = await _unreachable_log(monkeypatch, caplog, _SessionOpenFails)
     assert "stage: open session" in opened and "ConnectionRefusedError" in opened
     caplog.clear()
-    listed = await _unreachable_log(monkeypatch, caplog, FakeAsyncSession, _find_system_secret_id=_list_fails)
+    listed = await _unreachable_log(monkeypatch, caplog, FakeAsyncSession, find_system_secret_id=_list_fails)
     assert "stage: list" in listed and "TimeoutError" in listed
     caplog.clear()
     registered = await _unreachable_log(
         monkeypatch,
         caplog,
         FakeAsyncSession,
-        _find_system_secret_id=_found,
+        find_system_secret_id=_found,
         _register_credential_dependency=_register_fails,
     )
     assert "stage: register dependency" in registered and "PermissionError" in registered
@@ -142,7 +142,7 @@ async def test_a_transient_vault_failure_then_success_ends_with_the_key_loaded(m
         attempts.append(1)
         return _SessionOpenFails() if len(attempts) == 1 else FakeAsyncSession()
 
-    monkeypatch.setattr(vault, "_find_system_secret_id", _found)
+    monkeypatch.setattr(vault, "find_system_secret_id", _found)
     monkeypatch.setattr(vault, "_register_credential_dependency", _registered)
     monkeypatch.setattr(vault, "_read_one_key", _read)
     monkeypatch.setattr(vault, "_hydrated_keys", {})
@@ -185,7 +185,7 @@ async def test_a_failed_dependency_commit_is_labelled_register_dependency_not_op
         monkeypatch,
         caplog,
         _CommitFailsSession,
-        _find_system_secret_id=_found,
+        find_system_secret_id=_found,
         _register_credential_dependency=_registered,
         _read_one_key=_read,
     )

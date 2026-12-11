@@ -44,7 +44,7 @@ async def _hydrate(read: AsyncMock, monkeypatch) -> list[str]:
 
     with (
         patch("services.envelope_secrets_service.EnvelopeSecretsService", autospec=True, return_value=service),
-        patch.object(pkv, "_find_system_secret_id", side_effect=_only),
+        patch.object(pkv, "find_system_secret_id", side_effect=_only),
         patch.object(pkv, "_register_credential_dependency", AsyncMock()),
     ):
         return await pkv.hydrate_provider_keys_from_vault(MagicMock(commit=AsyncMock()), root_key=b"k" * 32)
@@ -93,7 +93,7 @@ async def test_a_failed_re_read_drops_the_old_cached_value(monkeypatch) -> None:
 @pytest.mark.asyncio
 async def test_a_row_removed_from_the_vault_returns_to_the_env_fallback(monkeypatch) -> None:
     pkv._unreadable_keys.add(_NAME)
-    with patch.object(pkv, "_find_system_secret_id", AsyncMock(return_value=None)):
+    with patch.object(pkv, "find_system_secret_id", AsyncMock(return_value=None)):
         with patch("services.envelope_secrets_service.EnvelopeSecretsService", autospec=True):
             await pkv.hydrate_provider_keys_from_vault(MagicMock(commit=AsyncMock()), root_key=b"k" * 32)
     assert pkv.resolve_provider_key(_NAME, _ENV_VALUE) == _ENV_VALUE

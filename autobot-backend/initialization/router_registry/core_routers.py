@@ -28,7 +28,6 @@ from api.admin_orphan_storage import router as admin_orphan_storage_router  # #1
 from api.admin_ownerless_chat_sessions import router as admin_ownerless_chat_sessions_router  # #20030
 from api.admin_person_links import router as admin_person_links_router  # #10200
 from api.admin_pricing import router as admin_pricing_router  # GH#6480
-from api.admin_provider_key_migration import router as admin_provider_key_migration_router  # #22614
 from api.admin_retention_policies import router as admin_retention_policies_router  # MVA-3145, GH#8995
 from api.admin_secret_duplicates import router as admin_secret_duplicates_router  # #17850
 from api.agent import router as agent_router
@@ -569,7 +568,6 @@ def _get_credential_admin_routers() -> list:
             "admin_ownerless_chat_sessions",
         ),
         (admin_kb_wipe_router, "", ["admin", "knowledge-wipe"], "admin_kb_wipe"),
-        (admin_provider_key_migration_router, "", ["admin", "provider-keys"], "admin_provider_key_migration"),  # #22614
     ]
 
 

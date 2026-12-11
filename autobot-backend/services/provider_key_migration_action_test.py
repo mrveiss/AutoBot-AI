@@ -20,13 +20,16 @@ _NAME = "VIRUSTOTAL_API_KEY"
 _OTHER = "URLVOID_API_KEY"
 
 
-def _approval(names, decider=None):
-    return types.SimpleNamespace(
+def _approval(names, decider="verified"):
+    """An approval; *decider* "verified" sets a verified decider id, None sets none (what an unverified route does)."""
+    approval = types.SimpleNamespace(
         id=uuid.uuid4(),
-        decided_by_user=decider or str(uuid.uuid4()),
-        requested_by_agent="proposer",
+        decided_by_user="alice",  # a display name: never the actor
+        requested_by_agent=str(uuid.uuid4()),  # a UUID, which must NOT be used as the actor either
         context={"action": action.ACTION, "names": names},
     )
+    approval_execution.set_verified_decider(approval, uuid.uuid4() if decider == "verified" else decider)
+    return approval
 
 
 @pytest.fixture
@@ -46,7 +49,7 @@ def run(monkeypatch):
     def _go(approval, held=()):
         monkeypatch.setattr(action, "capture_provider_key", _capture)
         monkeypatch.setattr(action, "record_cleanup_outcome", _record)
-        monkeypatch.setattr(action, "_find_system_secret_id", AsyncMock(side_effect=lambda s, n: n in held or None))
+        monkeypatch.setattr(action, "find_system_secret_id", AsyncMock(side_effect=lambda s, n: n in held or None))
         session = FakeAsyncSession()
         return session
 
@@ -103,11 +106,21 @@ async def test_one_failing_key_is_named_and_does_not_stop_the_others(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_an_approver_without_a_user_id_changes_nothing(monkeypatch, run):
+async def test_no_verified_decider_changes_nothing_and_says_so(monkeypatch, run):
     monkeypatch.setenv(_NAME, _VALUE)
-    approval = _approval([_NAME], decider="alice")
+    approval = _approval([_NAME], decider=None)
     await action.execute_provider_key_migration(approval, run.go(approval))
-    assert run.captured == {} and run.outcomes[0][1] is False
+    assert run.captured == {}
+    _op, done, reason = run.outcomes[0]
+    assert done is False and "no verified human decider" in reason
+
+
+@pytest.mark.asyncio
+async def test_the_vault_write_is_attributed_to_the_verified_decider(monkeypatch, run):
+    monkeypatch.setenv(_NAME, _VALUE)
+    approval = _approval([_NAME])
+    await action.execute_provider_key_migration(approval, run.go(approval))
+    assert run.captured[_NAME][1] == approval_execution.verified_decider(approval)
 
 
 def test_the_handler_is_registered_server_only_and_admin_only():

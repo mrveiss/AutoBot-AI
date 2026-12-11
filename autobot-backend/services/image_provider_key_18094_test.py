@@ -102,7 +102,7 @@ async def test_a_vault_only_key_is_hydrated_and_resolves() -> None:
 
     with (
         patch("services.envelope_secrets_service.EnvelopeSecretsService", autospec=True, return_value=service),
-        patch.object(pkv, "_find_system_secret_id", side_effect=_only_flux),
+        patch.object(pkv, "find_system_secret_id", side_effect=_only_flux),
         patch.object(pkv, "_register_credential_dependency", AsyncMock()),
     ):
         hydrated = await pkv.hydrate_provider_keys_from_vault(session, root_key=b"k" * 32)
@@ -125,7 +125,7 @@ async def test_hydration_loads_a_vaulted_key_even_when_its_env_var_is_set(monkey
 
     with (
         patch("services.envelope_secrets_service.EnvelopeSecretsService", autospec=True, return_value=service),
-        patch.object(pkv, "_find_system_secret_id", side_effect=_only_flux),
+        patch.object(pkv, "find_system_secret_id", side_effect=_only_flux),
         patch.object(pkv, "_register_credential_dependency", AsyncMock()),
     ):
         assert await pkv.hydrate_provider_keys_from_vault(session, root_key=b"k" * 32) == ["FLUX_API_KEY"]
@@ -205,7 +205,7 @@ async def test_a_capture_refreshes_the_cache_when_env_is_unset(caplog) -> None:
     pkv._hydrated_keys["FLUX_API_KEY"] = "old-value"  # pragma: allowlist secret
     service = MagicMock(rotate_value=AsyncMock())
     with (
-        patch.object(pkv, "_find_system_secret_id", AsyncMock(return_value="sid")),
+        patch.object(pkv, "find_system_secret_id", AsyncMock(return_value="sid")),
         patch("services.envelope_secrets_service.EnvelopeSecretsService", return_value=service),
         caplog.at_level(logging.DEBUG),
     ):
@@ -219,7 +219,7 @@ async def test_a_capture_wins_even_when_env_holds_the_name(monkeypatch) -> None:
     monkeypatch.setenv("FLUX_API_KEY", _ENV_VALUE)
     service = MagicMock(rotate_value=AsyncMock())
     with (
-        patch.object(pkv, "_find_system_secret_id", AsyncMock(return_value="sid")),
+        patch.object(pkv, "find_system_secret_id", AsyncMock(return_value="sid")),
         patch("services.envelope_secrets_service.EnvelopeSecretsService", return_value=service),
     ):
         await pkv.capture_provider_key(MagicMock(), name="FLUX_API_KEY", plaintext=_VAULT_VALUE, created_by=None)
