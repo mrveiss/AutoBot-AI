@@ -42,10 +42,12 @@ async def latest_runs_by_agent(session: AsyncSession, company_id: uuid.UUID) -> 
     latest_runs = (
         (
             await session.execute(
-                select(LLCHeartbeatRun).join(
+                select(LLCHeartbeatRun)
+                .join(
                     subq,
                     (LLCHeartbeatRun.agent_id == subq.c.agent_id) & (LLCHeartbeatRun.created_at == subq.c.latest_at),
                 )
+                .where(LLCHeartbeatRun.company_id == company_id)
             )
         )
         .scalars()
