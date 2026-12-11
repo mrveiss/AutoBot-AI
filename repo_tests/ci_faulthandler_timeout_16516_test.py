@@ -101,3 +101,11 @@ def test_no_timeout_literal_is_restated():
     """The number lives only in the setting, never inline on a command."""
     restated = _RESTATED_LITERAL.findall(_CI.read_text(encoding="utf-8"))
     assert not restated, f"ci.yml hardcodes a faulthandler_timeout; read {_SETTING} instead"
+
+
+def test_the_backend_shard_does_not_restart_crashed_workers():
+    """#22975: a crashed xdist worker was replaced and the loadscope run then stalled until the job timeout."""
+    backend = [c for c in _pytest_commands() if "--dist" in c and "loadscope" in c]
+    assert backend, "FIX THE SWEEP: no loadscope pytest command found in the shard job"
+    for tokens in backend:
+        assert "--max-worker-restart=0" in tokens, "a crashed worker must end the run, not stall it"
