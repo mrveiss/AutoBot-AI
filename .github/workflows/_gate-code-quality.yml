@@ -826,8 +826,8 @@ jobs:
     name: Code Quality - CodeQL alert ceiling
     # Leg 4 of 4 (#22918). One API-reading script, no tools: it runs beside the others instead of ahead of them.
     runs-on: ${{ fromJSON(inputs.runner) }}
-    # Above check_codeql_alert_ceiling.sh's CODEQL_WAIT_S (2400 s): the job must outlive the analysis wait it runs.
-    timeout-minutes: 50
+    # Above CODEQL_WAIT_S (17100 s = 285 min, set on the step below): the job must outlive the analysis wait it runs.
+    timeout-minutes: 300
     steps:
     - name: Checkout code
       uses: actions/checkout@v7
@@ -847,6 +847,11 @@ jobs:
         # #18123 review: on a dispatched run GITHUB_SHA is the branch tip, the PR head the check runs attach to;
         # the pinned head is the same commit (pr-context validates it). The check-run reads use this.
         CODEQL_CHECK_SHA: ${{ inputs.head_sha || github.sha }}
+        # #22975: _gate-codeql.yml runs its 3 languages one at a time (max-parallel: 1), each leg up to 90 min (a lease wait
+        # of up to 60 min plus the work). The serial bound is 3 x 90 min = 16200 s, plus 900 s for the queue and the detect
+        # job. A timeout is still not a verdict: the script fails closed when the wait runs out. Pinned by
+        # repo_tests/ci_mem_lease_wiring_22975_test.py.
+        CODEQL_WAIT_S: "17100"
       run: |
         set -euo pipefail
         # BLOCKING, and in this job rather than in codeql.yml on purpose: this is

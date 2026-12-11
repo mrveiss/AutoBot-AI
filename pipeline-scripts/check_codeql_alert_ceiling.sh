@@ -106,14 +106,15 @@ if [ -n "$ALERT_REF" ]; then
   # start on the same event and nothing orders this gate after the upload, so on a busy pool
   # the gate read before the analysis existed and failed a required check that a re-run turned
   # green. While a CodeQL check for this commit is not yet completed, re-read the analyses
-  # every CODEQL_POLL_S, for at most CODEQL_WAIT_S (a CodeQL run here takes about 14 min).
+  # every CODEQL_POLL_S, for at most CODEQL_WAIT_S (one language takes about 14 min, but #22975 runs the languages
+  # serially, each behind a memory lease: _gate-code-quality.yml sets the serial bound).
   # Only "not finished yet" waits: a run that has COMPLETED with no analysis still fails
   # below, and so does a run still going when the wait runs out -- a timeout is not a verdict.
   #
   # Check runs attach to the commit that was PUSHED -- the PR head -- while analyses are recorded
   # against the merge commit GITHUB_SHA names (#18123 review: merge bc3dd1f240 had 0 runs, its
   # head 54). So every check-run read uses CODEQL_CHECK_SHA, which _gate-code-quality.yml sets.
-  # The default wait covers codeql.yml's job bounds: Analyze 30 min plus detect 5 min, plus margin.
+  # The default wait covers a single unqueued run; a serial run sets CODEQL_WAIT_S from the workflow.
   #
   # #22842: CodeQL uploads one analysis PER CATEGORY (/language:actions, /language:python, ...)
   # at different times, so "one analysis exists" does not mean the scan is done. The wait ends

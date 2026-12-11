@@ -18,6 +18,8 @@ _SETTINGS = ("CI_MEM_POOL_MB", "CI_MEM_LEASE_POLL_S", "CI_MEM_LEASE_TIMEOUT_S", 
 #: the longest a job may wait for a lease (CI_MEM_LEASE_TIMEOUT_S default, minutes); the job budget adds it to the work bound
 _WAIT_MIN = 60
 #: (workflow, job, per-job MB variable, repository-variable default, work bound in minutes)
+#: python, javascript-typescript, actions: the most legs the CodeQL matrix can have
+_LANGUAGES = 3
 _HEAVY = [
     ("ci.yml", "python-shard", "CI_MEM_LEASE_SHARD_MB", "5120", 35),
     ("_python-frontend-guards.yml", "frontend-guards", "CI_MEM_LEASE_SHARD_MB", "5120", 60),
@@ -73,6 +75,18 @@ def test_waiting_for_a_lease_does_not_spend_the_work_budget(workflow, name, var,
 def test_codeql_legs_run_one_at_a_time():
     _, job = _job("_gate-codeql.yml", "analyze")
     assert job["strategy"]["max-parallel"] == 1
+
+
+def test_ceiling_waits_for_the_serial_codeql_bound():
+    """max-parallel 1 makes CodeQL take languages x leg budget; the ceiling's wait must cover it, or it fails red on a slow run."""
+    _, analyze = _job("_gate-codeql.yml", "analyze")
+    _, ceiling = _job("_gate-code-quality.yml", "codeql-ceiling")
+    step = next(s for s in ceiling["steps"] if "check_codeql_alert_ceiling.sh" in s.get("run", ""))
+    wait_s = int(step["env"]["CODEQL_WAIT_S"])
+    serial_s = _LANGUAGES * analyze["timeout-minutes"] * 60
+    assert analyze["strategy"]["max-parallel"] == 1
+    assert wait_s >= serial_s
+    assert ceiling["timeout-minutes"] * 60 > wait_s
 
 
 def test_vitest_workers_come_from_the_lease():
