@@ -71,7 +71,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from autobot_shared.logging_once import log_once
 from autobot_shared.plugin_sdk.credential_binding import CredentialUnavailableError
 from autobot_shared.secrets_vault import VaultKind, VaultRef
-from services.provider_key_publication import mark_changed, publication_lock, reconcile, snapshot
+from services.provider_key_publication import mark_changed, publication_counts, publication_lock, reconcile_publication
 
 if TYPE_CHECKING:  # pragma: no cover -- annotation-only; zero runtime import cost
     from services.envelope_secrets_service import EnvelopeSecretsService
@@ -537,7 +537,7 @@ def _publish(keys: dict[str, str], unreadable: set[str], seen: dict[str, int]) -
     """Swap the hydrated state in, deferring to any evict/refresh made since *seen* (#22641)."""
     global _hydrated_keys, _unreadable_keys
     with publication_lock:
-        reconcile(keys, unreadable, seen, _hydrated_keys, _unreadable_keys)
+        reconcile_publication(keys, unreadable, seen, _hydrated_keys, _unreadable_keys)
         _hydrated_keys, _unreadable_keys = keys, unreadable
 
 
@@ -546,7 +546,7 @@ async def _hydrate_all(session: AsyncSession, root_key: bytes | None) -> list[st
     from services.envelope_secrets_service import AmbiguousSecretError
 
     service = _decrypting_service(root_key)
-    seen = snapshot()  # before any read: an evict/refresh after this is newer than what is read
+    seen = publication_counts()  # before any read: an evict/refresh after this is newer than what is read
     keys: dict[str, str] = {}
     unreadable: set[str] = set()
     any_dependency_registered = False

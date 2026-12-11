@@ -26,13 +26,13 @@ def mark_changed(name: str) -> None:
     _changed[name] = _changed.get(name, 0) + 1
 
 
-def snapshot() -> dict[str, int]:
+def publication_counts() -> dict[str, int]:
     """The counters now; taken before a hydration starts reading."""
     with publication_lock:
         return dict(_changed)
 
 
-def reconcile(
+def reconcile_publication(
     keys: dict[str, str],
     unreadable: set[str],
     seen: dict[str, int],
