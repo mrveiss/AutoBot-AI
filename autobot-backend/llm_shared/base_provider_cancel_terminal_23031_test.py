@@ -18,7 +18,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from testkit.provider_call_doubles import FakeClock, NoRetry, OpenGate, PassthroughBreaker, TimedProvider
+from autobot_shared.monotonic_clock import FakeClock
+from testkit.provider_call_doubles import CLOCK_START_S, NoRetry, OpenGate, PassthroughBreaker, TimedProvider
 
 from . import base_provider, notify_delivery
 from .admission import AdmissionTimeout
@@ -52,14 +53,14 @@ class _ParkingRegistry:
 
 
 def _wire(monkeypatch, park: str | None) -> tuple[_ParkingRegistry, TimedProvider]:
-    clock = FakeClock()
+    clock = FakeClock(CLOCK_START_S)
     registry = _ParkingRegistry(park)
 
     @asynccontextmanager
     async def _token(_key):
         yield
 
-    monkeypatch.setattr(base_provider, "time", SimpleNamespace(monotonic=clock.monotonic))
+    monkeypatch.setattr(base_provider, "time", SimpleNamespace(monotonic=clock))
     monkeypatch.setattr(base_provider, "get_llm_rate_limiter", lambda: SimpleNamespace(acquire=_token))
     monkeypatch.setattr(base_provider, "get_backoff_handler", lambda: NoRetry())
     monkeypatch.setattr(base_provider, "get_token_budget_gate", lambda: OpenGate())

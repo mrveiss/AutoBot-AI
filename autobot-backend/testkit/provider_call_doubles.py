@@ -13,18 +13,12 @@ from __future__ import annotations
 
 from typing import AsyncIterator, List
 
+from autobot_shared.monotonic_clock import FakeClock
 from llm_shared.base_provider import BaseProvider
 from llm_shared.models import LLMRequest, LLMResponse
 
 PROVIDER_S = 0.25
-
-
-class FakeClock:
-    def __init__(self) -> None:
-        self.now = 1000.0
-
-    def monotonic(self) -> float:
-        return self.now
+CLOCK_START_S = 1000.0
 
 
 class TimedProvider(BaseProvider):
@@ -36,7 +30,7 @@ class TimedProvider(BaseProvider):
         self._clock = clock
 
     async def _chat_completion_impl(self, request: LLMRequest) -> LLMResponse:
-        self._clock.now += PROVIDER_S
+        self._clock.advance(PROVIDER_S)
         return LLMResponse(content="ok", provider=self.provider_name)
 
     async def stream_completion(self, request: LLMRequest) -> AsyncIterator[str]:

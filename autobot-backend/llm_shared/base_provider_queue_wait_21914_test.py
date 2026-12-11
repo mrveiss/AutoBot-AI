@@ -20,7 +20,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from testkit.provider_call_doubles import PROVIDER_S, FakeClock, NoRetry, OpenGate, PassthroughBreaker, TimedProvider
+from autobot_shared.monotonic_clock import FakeClock
+from testkit.provider_call_doubles import (
+    CLOCK_START_S,
+    PROVIDER_S,
+    NoRetry,
+    OpenGate,
+    PassthroughBreaker,
+    TimedProvider,
+)
 
 from . import base_provider, rate_limit_backoff
 from .base_provider import BaseProvider
@@ -46,7 +54,7 @@ def _recorder(record):
 @pytest.fixture
 def observed(monkeypatch):
     """Patch every collaborator of chat_completion; return the recorded observations."""
-    clock = FakeClock()
+    clock = FakeClock(CLOCK_START_S)
     seen: list = []
     errors: list = []
 
@@ -54,7 +62,7 @@ def observed(monkeypatch):
     async def _token(_key):
         yield
 
-    monkeypatch.setattr(base_provider, "time", SimpleNamespace(monotonic=clock.monotonic))
+    monkeypatch.setattr(base_provider, "time", SimpleNamespace(monotonic=clock))
     monkeypatch.setattr(base_provider, "get_llm_rate_limiter", lambda: SimpleNamespace(acquire=_token))
     monkeypatch.setattr(base_provider, "get_backoff_handler", lambda: NoRetry())
     monkeypatch.setattr(base_provider, "get_token_budget_gate", lambda: OpenGate())
@@ -78,7 +86,7 @@ async def test_latency_excludes_semaphore_wait_and_queue_wait_includes_it(observ
     await asyncio.sleep(0)  # let the call reach the semaphore and queue
     assert not call.done()
 
-    clock.now += HOLD_S  # the other call holds the slot for a known delay
+    clock.advance(HOLD_S)  # the other call holds the slot for a known delay
     provider._admission.release()
     response = await call
 
