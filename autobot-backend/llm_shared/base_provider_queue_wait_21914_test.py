@@ -110,7 +110,9 @@ def observed(monkeypatch):
     monkeypatch.setattr(base_provider, "get_token_budget_gate", lambda: _OpenGate())
     monkeypatch.setattr(BaseProvider, "_completion_circuit_breaker", lambda self: _PassthroughBreaker())
     monkeypatch.setattr(BaseProvider, "_notify_request_started", staticmethod(_async_noop))
-    monkeypatch.setattr(BaseProvider, "_notify_error", staticmethod(_recorder(errors.append)))
+    monkeypatch.setattr(
+        BaseProvider, "_notify_error", staticmethod(_recorder(lambda exc, _request: errors.append(exc)))
+    )
     record_response = _recorder(lambda resp, ms: seen.append((resp, ms)))
     monkeypatch.setattr(BaseProvider, "_notify_response", staticmethod(record_response))
     return clock, seen, errors

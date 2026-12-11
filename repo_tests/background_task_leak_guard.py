@@ -33,6 +33,7 @@ from pathlib import Path
 import pytest
 
 from autobot_shared.async_compat import pending_background_tasks
+from tools.lint._comment_syntax import code_lines
 
 _BASELINE_ENV = "AUTOBOT_BGTASK_LEAK_BASELINE"
 _BASELINE_NAME = "background_task_leak_baseline.txt"
@@ -56,8 +57,8 @@ def _load_baseline(path: Path) -> frozenset[str]:
     """One nodeid per line; blank lines and ``#`` comments are ignored; absent file allows nothing."""
     if not path.is_file():
         return frozenset()
-    lines = (line.strip() for line in path.read_text(encoding="utf-8").splitlines())
-    return frozenset(line for line in lines if line and not line.startswith("#"))
+    lines = (entry.text.strip() for entry in code_lines(path))
+    return frozenset(line for line in lines if line)
 
 
 def pytest_configure(config: pytest.Config) -> None:
