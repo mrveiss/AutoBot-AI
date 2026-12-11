@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.schemas_orphan_repair import OrphanListResponse, OrphanRepairRequest, OrphanRepairResponse
 from api.user_management.dependencies import get_db_session
 from auth_middleware import check_admin_permission, get_current_user
-from autobot_shared.principal import resolve_principal_id
+from autobot_shared.principal import require_audit_actor_id
 from services.orphan_repair import (
     InvalidNewOwner,
     NotAnOrphan,
@@ -63,7 +63,7 @@ async def repair_orphan_resource(
     session: AsyncSession = Depends(get_db_session),
 ) -> OrphanRepairResponse:
     """Assign a live owner to a resource no live principal can reach. Refused (409) if any can."""
-    actor = resolve_principal_id(current_user) or str(current_user.get("username") or "unknown")
+    actor = require_audit_actor_id(current_user)
     try:
         result = await repair_orphan(
             session, REPAIRERS, body.resource_type, body.resource_id, body.new_owner_id, actor_user_id=actor
