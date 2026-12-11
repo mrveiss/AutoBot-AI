@@ -1,0 +1,131 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Observer delivery survives cancellation and an attempt ends in ONE terminal event (#23031, #21929).
+
+Notification is awaited inline. A cancellation that lands while a delivery is awaiting must not tear it
+half-way, must not leave a started attempt without a terminal event, and must not add a second terminal
+event after one has begun. Each test parks an observer on an ``asyncio.Event``, cancels the caller, then
+releases it, so the interleaving is deterministic.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+
+import pytest
+
+from . import base_provider, notify_delivery
+from .base_provider import BaseProvider
+from .base_provider_queue_wait_21914_test import _FakeClock, _NoRetry, _OpenGate, _PassthroughBreaker, _TimedProvider
+from .models import LLMRequest
+
+
+class _ParkingRegistry:
+    """Stand-in for the observer registry: records each delivery and parks one kind until released."""
+
+    def __init__(self, park: str | None) -> None:
+        self.events: list[str] = []
+        self._park = park
+        self.parked = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def _deliver(self, kind: str) -> None:
+        self.events.append(kind)  # the observer ran
+        if kind == self._park:
+            self.parked.set()
+            await self.release.wait()
+
+    async def notify_request(self, *_args) -> None:
+        await self._deliver("start")
+
+    async def notify_response(self, *_args) -> None:
+        await self._deliver("response")
+
+    async def notify_error(self, *_args) -> None:
+        await self._deliver("error")
+
+
+def _wire(monkeypatch, park: str | None) -> tuple[_ParkingRegistry, _TimedProvider]:
+    clock = _FakeClock()
+    registry = _ParkingRegistry(park)
+
+    @asynccontextmanager
+    async def _token(_key):
+        yield
+
+    monkeypatch.setattr(base_provider, "time", SimpleNamespace(monotonic=clock.monotonic))
+    monkeypatch.setattr(base_provider, "get_llm_rate_limiter", lambda: SimpleNamespace(acquire=_token))
+    monkeypatch.setattr(base_provider, "get_backoff_handler", lambda: _NoRetry())
+    monkeypatch.setattr(base_provider, "get_token_budget_gate", lambda: _OpenGate())
+    monkeypatch.setattr(BaseProvider, "_completion_circuit_breaker", lambda self: _PassthroughBreaker())
+    monkeypatch.setattr(base_provider, "obs_registry", registry)
+    return registry, _TimedProvider(clock)
+
+
+def _request() -> LLMRequest:
+    return LLMRequest(messages=[{"role": "user", "content": "hi"}])
+
+
+async def _cancel_while_parked(registry: _ParkingRegistry, provider: _TimedProvider) -> None:
+    call = asyncio.create_task(provider.chat_completion(_request()))
+    await registry.parked.wait()
+    call.cancel()
+    registry.release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await call
+
+
+async def test_cancel_during_start_notify_delivers_start_then_one_error(monkeypatch):
+    registry, provider = _wire(monkeypatch, park="start")
+
+    await _cancel_while_parked(registry, provider)
+
+    assert registry.events == ["start", "error"]
+
+
+async def test_cancel_during_response_notify_sends_no_second_terminal(monkeypatch):
+    registry, provider = _wire(monkeypatch, park="response")
+
+    await _cancel_while_parked(registry, provider)
+
+    assert registry.events == ["start", "response"]
+
+
+async def test_uncancelled_success_is_start_then_response(monkeypatch):
+    registry, provider = _wire(monkeypatch, park=None)
+
+    response = await provider.chat_completion(_request())
+
+    assert response.content == "ok"
+    assert registry.events == ["start", "response"]
+
+
+async def test_uncancelled_failure_is_start_then_error(monkeypatch):
+    registry, provider = _wire(monkeypatch, park=None)
+
+    async def _raise(_request):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(provider, "_guarded_completion", _raise)
+
+    with pytest.raises(RuntimeError, match="boom"):
+        await provider.chat_completion(_request())
+
+    assert registry.events == ["start", "error"]
+
+
+async def test_a_stuck_observer_does_not_hang_a_cancelled_caller(monkeypatch):
+    registry, provider = _wire(monkeypatch, park="start")
+    monkeypatch.setattr(notify_delivery, "NOTIFY_CANCEL_GRACE_S", 0.01)
+    call = asyncio.create_task(provider.chat_completion(_request()))
+    await registry.parked.wait()
+    call.cancel()  # the observer is never released
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(call, 5)
+
+    registry.release.set()

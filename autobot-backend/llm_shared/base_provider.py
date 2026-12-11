@@ -32,6 +32,7 @@ from constants import CircuitBreakerDefaults
 from .admission import ADMISSION_TIMEOUT_KEY, AdmissionGate, AdmissionTimeout
 from .cross_worker_rate_limiter import get_llm_rate_limiter
 from .models import LLMRequest, LLMResponse, LLMSettings
+from .notify_delivery import AttemptState, deliver, deliver_terminal
 from .observability import registry as obs_registry
 from .provider_auth import ProviderAuthError, ProviderAuthStrategy, StaticApiKeyAuth, TokenExpiredError
 from .provider_degradation import DegradationCause, get_degradation_store
@@ -189,8 +190,12 @@ class BaseProvider(ABC):
                 # Issue #14211: only reached once the breaker guarantees a matching
                 # notify_response/notify_error below, so the recorder's in-flight
                 # gauge stays balanced.
-                await self._notify_request_started(request, provider_key)
-                return await self._complete_in_slot(request, provider_key, entered)
+                attempt = AttemptState()
+                if await deliver(self._notify_request_started(request, provider_key)):
+                    # Cancelled during the start delivery (now finished): the start needs its terminal.
+                    await deliver_terminal(attempt, self._notify_error(asyncio.CancelledError(), request))
+                    raise asyncio.CancelledError
+                return await self._complete_in_slot(request, provider_key, entered, attempt)
             finally:
                 record_progress()  # every exit of every attempt is progress (#15950 AC4)
 
@@ -201,7 +206,9 @@ class BaseProvider(ABC):
             # otherwise let the exception propagate to the registry for fallback.
             raise
 
-    async def _complete_in_slot(self, request: LLMRequest, provider_key: str, entered: float) -> LLMResponse:
+    async def _complete_in_slot(
+        self, request: LLMRequest, provider_key: str, entered: float, attempt: AttemptState
+    ) -> LLMResponse:
         """Wait for the concurrency slot and rate-limit token, then run the call (#21914).
 
         ``queue_wait_ms`` (attempt entry until slot and token are both held) and
@@ -211,21 +218,23 @@ class BaseProvider(ABC):
 
         #14211: the request-started notify already fired, so every exit yields exactly one terminal
         event: notify_response on success, notify_error on a failure, a rate limit (#21929) or a
-        cancellation while still queued.
+        cancellation while still queued. A cancellation after a terminal delivery has begun propagates
+        without a second one (``attempt.terminal_started``, #23031).
         """
         try:
             # GH#16527: bound in-flight requests per provider before the rate-limit token.
             async with self._admission.slot(request.priority):
                 # Issue #8170: cross-worker Redis token; allow-all when Redis is unavailable.
                 async with get_llm_rate_limiter().acquire(provider_key):
-                    return await self._timed_completion(request, entered)
+                    return await self._timed_completion(request, entered, attempt)
         except AdmissionTimeout as exc:
-            return await self._admission_timeout_response(request, exc, entered)
+            return await self._admission_timeout_response(request, exc, entered, attempt)
         except (Exception, asyncio.CancelledError) as exc:
-            await self._notify_error(exc, request)
+            if not attempt.terminal_started:
+                await deliver_terminal(attempt, self._notify_error(exc, request))
             raise
 
-    async def _timed_completion(self, request: LLMRequest, entered: float) -> LLMResponse:
+    async def _timed_completion(self, request: LLMRequest, entered: float, attempt: AttemptState) -> LLMResponse:
         """Run the provider call once slot and token are held; stamp latency and queue wait (#21914)."""
         start = time.monotonic()
         response = await self._guarded_completion(request)
@@ -235,11 +244,11 @@ class BaseProvider(ABC):
         # GH#8502: raise so the backoff handler can retry. Checked before notify_response so a
         # rate-limited attempt ends in ONE terminal event, the notify_error below (#21929).
         raise_if_rate_limited(response)
-        await self._notify_response(response, latency_ms)
+        await deliver_terminal(attempt, self._notify_response(response, latency_ms))
         return response
 
     async def _admission_timeout_response(
-        self, request: LLMRequest, exc: AdmissionTimeout, entered: float
+        self, request: LLMRequest, exc: AdmissionTimeout, entered: float, attempt: AttemptState
     ) -> LLMResponse:
         """Error response for a call that never got a slot (#21917).
 
@@ -261,7 +270,8 @@ class BaseProvider(ABC):
                 "queue_wait_ms": waited * 1000,  # the queue wait, kept out of provider latency (#21914)
             },
         )
-        await self._notify_response(response, 0.0)  # the one terminal event; the provider never ran, so latency is 0
+        # the one terminal event; the provider never ran, so latency is 0
+        await deliver_terminal(attempt, self._notify_response(response, 0.0))
         return response
 
     def applied_structured_output_mode(self, request: LLMRequest) -> StructuredOutputMode:
