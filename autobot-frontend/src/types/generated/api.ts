@@ -3878,7 +3878,8 @@ export interface paths {
          * @description Create or update a user's provider credential.
          *
          *     The credential is stored encrypted with USER scope, accessible only by
-         *     the owner. If a credential for the provider already exists, it is updated.
+         *     the owner; an existing credential for the provider is updated. One audit event per write
+         *     through the canonical emitter: name, actor and operation, never the value (#22627).
          */
         post: operations["create_or_update_credential_api_user_provider_credentials_post"];
         delete?: never;
@@ -52006,7 +52007,8 @@ export interface paths {
          * @description Designate a user or an agent as CEO, replacing any existing designation.
          *
          *     PUT rather than POST: the position is single-valued and the write is
-         *     idempotent -- setting the same holder twice leaves one row.
+         *     idempotent -- setting the same holder twice leaves one row, which is what
+         *     the unique constraint on `company_id` enforces anyway.
          *
          *     422 rather than 404 for a holder outside the company. The company is the
          *     caller's own (`assert_company_access` has already run), so this is a

@@ -240,10 +240,21 @@ class PortabilityImportMixin:
         created_entities: Dict[str, Any],
         skipped: Dict[str, Any],
         warnings: List[str],
+        landed_agents: Optional[Dict[str, str]] = None,
     ) -> List[Dict[str, Any]]:
-        """Projects then work items, through the one shared import (#20472); returns the structured skips."""
+        """Projects then work items, through the one shared import (#20472); returns the structured skips.
+
+        ``landed_agents`` (source agent slug -> landed slug) lets an item's assignee follow its agent (#21345).
+        """
         return await import_template_work(
-            self.session, template, company_id, created_entities, skipped, warnings, self._import_work_item
+            self.session,
+            template,
+            company_id,
+            created_entities,
+            skipped,
+            warnings,
+            self._import_work_item,
+            landed_agents,
         )
 
     async def _goal_titles_exist(self, titles: List[str], company_id: Optional[uuid.UUID] = None) -> List[str]:

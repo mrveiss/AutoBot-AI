@@ -54,7 +54,7 @@
       "title": "Establish Support Processes",
       "description": "Define ticket workflows, SLAs, and escalation procedures",
       "priority": "high",
-      "status": "todo"
+      "status": "ready"
     },
     {
       "title": "Build Knowledge Base",
@@ -75,21 +75,21 @@
       "description": "Establish taxonomy for issue types, urgency levels, and routing rules",
       "assignee_role": "triage",
       "priority": "high",
-      "status": "todo"
+      "status": "ready"
     },
     {
       "title": "Create response templates",
       "description": "Develop standard responses for common customer inquiries",
       "assignee_role": "support",
       "priority": "high",
-      "status": "todo"
+      "status": "ready"
     },
     {
       "title": "Setup escalation criteria",
       "description": "Define when and how to escalate issues to human staff",
       "assignee_role": "escalation",
       "priority": "high",
-      "status": "todo"
+      "status": "ready"
     }
   ],
   "kb_collections": [
