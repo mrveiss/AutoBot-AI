@@ -10,7 +10,7 @@ Contains the monitor_performance decorator for tracking function execution.
 Extracted from performance_monitor.py as part of Issue #381 refactoring.
 """
 
-import asyncio
+import inspect
 import json
 import time
 from functools import wraps
@@ -118,7 +118,7 @@ def monitor_performance(category: str = "general", client_provider: ClientProvid
 
     def decorator(func):
         """Wrap function with performance monitoring and Redis metric storage. Issue #620."""
-        if asyncio.iscoroutinefunction(func):
+        if inspect.iscoroutinefunction(func):
             return _create_async_wrapper(func, category, client_provider)
         else:
             return _create_sync_wrapper(func, category, client_provider)

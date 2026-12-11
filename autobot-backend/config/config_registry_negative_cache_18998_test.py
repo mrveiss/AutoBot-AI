@@ -9,6 +9,7 @@ Redis calls are counted on a fake client reached through the real
 never slept.
 """
 
+import asyncio
 import os
 from unittest.mock import patch
 
@@ -160,3 +161,97 @@ class TestNoClientNoNegativeCache:
             ConfigRegistry.get("x.key")
         assert ConfigRegistry._miss_timestamps == {}
         ConfigRegistry.clear_cache()
+
+
+class _AsyncFake:
+    """Async client over a ``_FakeRedis`` store; counts its own GETs."""
+
+    def __init__(self, backing):
+        self.backing = backing
+        self.gets = 0
+
+    async def get(self, key):
+        self.gets += 1
+        return self.backing.store.get(key)
+
+
+class _SyncClientForbidden:
+    def get(self, key):
+        raise AssertionError("sync Redis client used on the event loop")
+
+
+@pytest.fixture
+def aredis(redis):
+    """The async client the registry dials, with the sync path made fatal."""
+    fake = _AsyncFake(redis)
+
+    async def _client(database="main", decode_responses=None):
+        return fake
+
+    ConfigRegistry._redis_client = _SyncClientForbidden()
+    with (
+        patch("autobot_shared.redis_client.get_async_redis_client", _client),
+        patch.object(ConfigRegistry, "_get_redis", side_effect=AssertionError("sync connect on the event loop")),
+    ):
+        yield fake
+
+
+class TestAsyncAccessor:
+    """#18998 AC2: ``aget`` serves the chat path without the sync client, with ``get``'s cache semantics."""
+
+    def test_aget_reads_redis_through_the_async_client_only(self, aredis, redis):
+        """Reverting ``aget`` to call ``_fetch_from_redis`` trips the sync-client guard (value would be the default)."""
+        redis.store["autobot:config:a.key"] = b"from-redis"
+        assert asyncio.run(ConfigRegistry.aget("a.key", "d")) == "from-redis"
+        assert aredis.gets == 1
+
+    def test_aget_serves_a_hit_from_the_cache_without_any_redis_call(self, aredis, redis):
+        redis.store["autobot:config:a.key"] = "v"
+        asyncio.run(ConfigRegistry.aget("a.key"))
+        assert asyncio.run(ConfigRegistry.aget("a.key")) == "v"
+        assert aredis.gets == 1
+
+    def test_aget_negative_caches_a_miss_for_the_ttl_then_asks_again(self, aredis, redis):
+        assert asyncio.run(ConfigRegistry.aget("n.key", "d")) == "d"
+        assert asyncio.run(ConfigRegistry.aget("n.key", "d")) == "d"
+        assert aredis.gets == 1
+        redis.clock.t += ConfigRegistry._ttl_seconds + 1
+        asyncio.run(ConfigRegistry.aget("n.key", "d"))
+        assert aredis.gets == 2
+
+    def test_aget_and_get_share_one_cache(self, aredis, redis):
+        """A value ``aget`` cached is served to ``get`` with no sync call (the sync client is fatal)."""
+        redis.store["autobot:config:s.key"] = "shared"
+        asyncio.run(ConfigRegistry.aget("s.key"))
+        assert ConfigRegistry.get("s.key") == "shared"
+
+    def test_aget_falls_back_to_env_then_caller_default(self, aredis):
+        assert asyncio.run(ConfigRegistry.aget("some.knob", "d")) == "d"
+        with patch.dict(os.environ, {"AUTOBOT_SOME_KNOB": "from-env"}):
+            assert asyncio.run(ConfigRegistry.aget("some.knob", "d")) == "from-env"
+
+    def test_a_failed_async_get_is_not_remembered(self, aredis, redis):
+        async def _boom(key):
+            raise ConnectionError("boom")
+
+        aredis.get = _boom
+        assert asyncio.run(ConfigRegistry.aget("err.key", "d")) == "d"
+        assert ConfigRegistry._miss_timestamps == {}
+
+    def test_no_async_client_is_not_a_miss_and_arms_the_backoff(self, redis):
+        async def _none(database="main", decode_responses=None):
+            return None
+
+        with patch("autobot_shared.redis_client.get_async_redis_client", _none):
+            assert asyncio.run(ConfigRegistry.aget("x.key", "d")) == "d"
+        assert ConfigRegistry._miss_timestamps == {}
+        assert ConfigRegistry._redis_retry_after > 0
+
+    def test_tier_config_afrom_config_matches_from_config(self, aredis, redis):
+        from llm_shared.tiered_routing.tier_config import TIERED_ROUTING_KEY, TierConfig
+
+        redis.store[f"autobot:config:{TIERED_ROUTING_KEY}"] = '{"enabled": false, "trivial_threshold": 2.5}'
+        loaded = asyncio.run(TierConfig.afrom_config())
+        assert loaded.enabled is False
+        assert loaded.trivial_threshold == 2.5
+        assert loaded == TierConfig.from_raw(ConfigRegistry.get(TIERED_ROUTING_KEY, {}))

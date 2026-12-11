@@ -19,9 +19,9 @@ leaves, so the two differ only in the underscore. The module lives in `autobot_s
 because `prepared_facts` cannot import anything under `skills` (`skills.registry`
 imports it).
 
-Not this concept: `training/data_loader.Tokenizer.tokenize` keeps case and emits
-punctuation tokens (`\\b\\w+\\b|[^\\w\\s]`) to build a code-completion vocabulary. It
-is a lossless code tokenizer, not word extraction.
+`training/data_loader.Tokenizer.tokenize` is the same rule with `keep_punctuation=True,
+lowercase=False, split_underscore=False`: it keeps case and emits each punctuation
+character as its own token to build a code-completion vocabulary (#22797).
 """
 
 from __future__ import annotations
@@ -85,7 +85,20 @@ def _pattern(split_underscore: bool) -> Pattern[str]:
     return re.compile(f"(?:_|{separator})+" if split_underscore else f"{separator}+")
 
 
-def word_token_list(text: str, *, split_underscore: bool = True, lowercase: bool = True) -> List[str]:
+@lru_cache(maxsize=None)
+def _word_or_punct_pattern() -> Pattern[str]:
+    """Matches a maximal word run (marks inside, `_` a word character) or one punctuation character."""
+    word = f"\\w{_mark_class_body()}"
+    return re.compile(f"[{word}]+|[^{word}\\s]")
+
+
+def word_token_list(
+    text: str,
+    *,
+    split_underscore: bool = True,
+    lowercase: bool = True,
+    keep_punctuation: bool = False,
+) -> List[str]:
     """Lowercase *text* and return its word tokens in order, duplicates kept.
 
     Args:
@@ -94,14 +107,19 @@ def word_token_list(text: str, *, split_underscore: bool = True, lowercase: bool
             is two tokens; False keeps it inside a token, as `\\w` does.
         lowercase: False when the caller has already lowercased (or deliberately
             counts case-preserved runs), so the text is not lowered a second time.
+        keep_punctuation: True also returns each non-word, non-space character as
+            its own token (for lossless code tokenizing); `split_underscore` is
+            ignored then, `_` stays inside the word.
 
     >>> word_token_list("Analyze_this PDF-document!")
     ['analyze', 'this', 'pdf', 'document']
     >>> word_token_list("Analyze_this PDF-document!", split_underscore=False)
     ['analyze_this', 'pdf', 'document']
     """
-    pattern = _pattern(split_underscore)
-    return [t for t in pattern.split(text.lower() if lowercase else text) if t]
+    text = text.lower() if lowercase else text
+    if keep_punctuation:
+        return _word_or_punct_pattern().findall(text)
+    return [t for t in _pattern(split_underscore).split(text) if t]
 
 
 def word_tokens(text: str, *, split_underscore: bool = True, lowercase: bool = True) -> FrozenSet[str]:

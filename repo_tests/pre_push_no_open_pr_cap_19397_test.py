@@ -131,7 +131,7 @@ def _seed_repo(tmp_path: Path, env: dict, branch: str) -> tuple[Path, str, str]:
     # repo has neither, so it gets an empty record and a detector that finds nothing -- this
     # file tests that no open-PR cap remains, not those checks.
     (local / "repo_tests").mkdir()
-    (local / "repo_tests" / "_reach_roots_record.py").write_text("REACH_ROOTS = {}\n", encoding="utf-8")
+    (local / "repo_tests" / "_reach_roots_record_0.py").write_text("REACH_ROOTS = {}\n", encoding="utf-8")
     detector = local / "pipeline-scripts" / "detect-hardcoded-values.sh"
     detector.parent.mkdir()
     detector.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")

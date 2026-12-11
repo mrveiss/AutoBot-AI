@@ -22,6 +22,7 @@ from repo_tests._reach import declare
 from tools.lint import check_getenv_ssot_drift  # noqa: F401 -- puts tools/lint on sys.path for the sibling import
 
 from tools.lint import _env_fork_scan as scan_mod  # isort: skip
+from tools.lint import _parse_cache as parse_cache  # isort: skip
 
 _ROOT = repo_root()
 
@@ -241,3 +242,11 @@ def test_the_entrypoint_exits_two_on_a_tree_without_the_ssot_sources(
     git(root, "add", "-A")
     code = run_check(scan_mod.HOOK_ID, scan_mod.collect_env_forks, [], root=root, summary=scan_mod.summary)
     assert code == 2 and "ssot_tls.py is not in" in caplog.text
+
+
+def test_module_constants_and_literals_share_one_assignment_reader() -> None:
+    """Upper-case constants only vs every literal; annotated and plain assignments both count (#22550)."""
+    tree_source = "A_B = 1\nlower: int = 2\nC_D: str = 'x'\nE_F = other()\nA_B, G = 1, 2\n"
+    assert scan_mod.module_constants(tree_source) == {"A_B": (1, 1), "C_D": ("x", 3)}
+    assert scan_mod._module_literals(parse_cache.parse(tree_source)) == {"A_B": 1, "lower": 2, "C_D": "x"}
+    assert scan_mod.module_constants("def (") == {}

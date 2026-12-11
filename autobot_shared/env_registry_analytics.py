@@ -239,3 +239,19 @@ register_env_var(
         range=(60, 604800),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_BUG_PREDICTOR_CACHE_SIZE",
+        type=int,
+        default=8,
+        description=(
+            "How many scan roots keep a bug predictor in the scan-time LRU cache "
+            "(api/codebase_analytics/bug_prediction_scope.py, #22133). One predictor per source checkout, so a "
+            "scan fans out over many files of one root without re-reading its git history. A blank or "
+            "malformed value falls back to the default; minimum 1."
+        ),
+        component="analytics",
+        range=(1, None),
+    )
+)

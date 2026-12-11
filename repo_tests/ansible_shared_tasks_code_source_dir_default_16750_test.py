@@ -133,3 +133,30 @@ def test_the_live_sync_deletions_file_is_covered_by_the_sweep() -> None:
     this guard scans -- a future rename or move must not silently drop it."""
     files = {str(p.relative_to(_REPO_ROOT)) for p in _shared_task_files()}
     assert "autobot-slm-backend/ansible/roles/_shared/tasks/sync_deletions.yml" in files
+
+
+# --------------------------------------------------------------------------
+# Behaviour: the live _slm_code_source expression must not raise when only one input exists.
+# default() evaluates its argument eagerly, so the fallback is nested to survive an undefined `autobot`.
+# --------------------------------------------------------------------------
+
+
+def _slm_code_source_expression() -> str:
+    text = (_SHARED_TASKS_DIR / "build_publish_slm_frontend.yml").read_text(encoding="utf-8")
+    match = re.search(r"_slm_code_source: >-\s*(\{\{.*?\}\})", text, re.DOTALL)
+    assert match, "the _slm_code_source resolution moved -- update this test"
+    return match.group(1)
+
+
+@pytest.mark.parametrize(
+    ("variables", "expected"),
+    [
+        ({"code_source_dir": "/srv/cs"}, "/srv/cs"),
+        ({"autobot": {"base_dir": "/opt/ab"}}, "/opt/ab/code_source"),
+        ({"code_source_dir": "/srv/cs", "autobot": {"base_dir": "/opt/ab"}}, "/srv/cs"),
+    ],
+    ids=["explicit-only", "ssot-only", "both"],
+)
+def test_the_slm_code_source_expression_resolves_with_either_input(variables: dict, expected: str) -> None:
+    jinja2 = pytest.importorskip("jinja2")
+    assert jinja2.Template(_slm_code_source_expression()).render(**variables).strip() == expected

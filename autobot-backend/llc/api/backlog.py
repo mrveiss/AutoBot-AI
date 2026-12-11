@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.user_management.dependencies import get_current_user, require_org_context
+from llc.api._common import acting_user_id
 from llc.deps import SESSION_DEP, assert_company_access, service_dep
 from user_management.services import TenantContext
 
@@ -140,6 +141,7 @@ async def bulk_assign_sprint(
         company_id=body.company_id,
         work_item_ids=body.work_item_ids,
         sprint_id=body.sprint_id,
+        actor_user_id=acting_user_id(_current_user),
     )
     await session.commit()
     return BulkAssignSprintResponse(updated=updated, sprint_id=body.sprint_id)

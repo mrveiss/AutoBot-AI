@@ -163,6 +163,35 @@ class TestWritePath:
         assert pipe.zadd.await_count == 2
 
     @pytest.mark.asyncio
+    async def test_a_skipped_projection_is_counted_when_redis_is_unavailable(self) -> None:
+        with (
+            patch.object(audit, "record_audit_write_failure_safely") as counted,
+            patch.object(audit, "get_async_redis_client", new=AsyncMock(return_value=None)),
+        ):
+            await audit._project(_event(action="skipped.thing"))
+        counted.assert_called_once_with("skipped.thing", "projection:redis_unavailable")
+
+    @pytest.mark.asyncio
+    async def test_a_projection_with_redis_available_counts_nothing(self) -> None:
+        redis, _pipe = _redis_with_pipe()
+        with (
+            patch.object(audit, "record_audit_write_failure_safely") as counted,
+            patch.object(audit, "get_async_redis_client", new=AsyncMock(return_value=redis)),
+        ):
+            await audit._project(_event(action="ok.thing"))
+        counted.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_retention_not_applied_is_counted_when_redis_is_unavailable(self) -> None:
+        with (
+            patch.object(audit, "record_audit_write_failure_safely") as counted,
+            patch.object(audit, "get_async_redis_client", new=AsyncMock(return_value=None)),
+        ):
+            result = await audit.apply_retention()
+        assert result.errors == 1
+        counted.assert_called_once_with("retention", "redis_unavailable")
+
+    @pytest.mark.asyncio
     async def test_threat_analysis_runs_even_when_storage_is_down(self) -> None:
         analyse = AsyncMock()
         with (

@@ -145,6 +145,11 @@ jobs:
         with:
           python-version-file: '.python-version'
 
+      # #23032: ci_stack_policy parses workflow YAML to tell "no per-PR CI by policy" from a
+      # dispatch failure; without PyYAML it fails closed and the policy never applies.
+      - name: Install PyYAML
+        run: pip install -c constraints/shared.txt pyyaml
+
       # The sweep's output is kept for the summary step below. pipefail keeps
       # the script's exit code, which `| tee` would otherwise discard.
       - name: Approve the run this push just parked

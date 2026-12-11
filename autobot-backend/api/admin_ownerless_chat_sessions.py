@@ -80,10 +80,10 @@ async def propose_chat_session_owner(
         raise HTTPException(status.HTTP_409_CONFLICT, "That session is not in the ownerless report")
     owner_id = await active_user_id(session, body.owner)
     if owner_id is None:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "That owner is not an active user")
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "That owner is not an active user")
     title = f"Give chat session {body.session_id} to {body.owner}"
     if len(title) > APPROVAL_TITLE_MAX:  # the column is String(255): the insert would fail with a 500
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "The session id and owner are too long for a title")
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "The session id and owner are too long for a title")
     if await _pending_proposal_id(session, body.session_id):
         raise HTTPException(status.HTTP_409_CONFLICT, "That session already has a pending proposal")
     try:

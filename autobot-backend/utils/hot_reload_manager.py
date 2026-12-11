@@ -11,6 +11,7 @@ Enables reloading of chat workflow modules without backend restart
 import asyncio
 import concurrent.futures
 import importlib
+import inspect
 import sys
 import time
 from pathlib import Path
@@ -261,7 +262,7 @@ class HotReloadManager:
         if module_name in self.module_callbacks:
             for callback in self.module_callbacks[module_name]:
                 try:
-                    if asyncio.iscoroutinefunction(callback):
+                    if inspect.iscoroutinefunction(callback):
                         await callback(module_name, new_module)
                     else:
                         callback(module_name, new_module)

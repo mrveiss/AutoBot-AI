@@ -187,20 +187,33 @@ class ApiService {
   }
 
   // Workflow API
+  // #23002: the legacy /workflow/workflow/* routes read a dict nothing writes;
+  // the manager-backed reads and controls live under /workflow-automation.
   async getWorkflows(): Promise<ApiResponse> {
-    return this.get(`${getApiBase()}/workflow/workflows`)
+    return (await apiClient.call('get', '/api/workflow-automation/active_workflows')) as ApiResponse
   }
 
   async getWorkflowDetails(workflowId: string): Promise<ApiResponse> {
-    return this.get(`${getApiBase()}/workflow/workflow/${workflowId}`)
+    return (await apiClient.call('get', '/api/workflow-automation/workflow_status/{workflow_id}', {
+      path: { workflow_id: workflowId }
+    })) as ApiResponse
   }
 
   async getWorkflowStatus(workflowId: string): Promise<ApiResponse> {
-    return this.get(`${getApiBase()}/workflow/workflow/${workflowId}/status`)
+    return (await apiClient.call('get', '/api/workflow-automation/workflow_progress/{workflow_id}', {
+      path: { workflow_id: workflowId }
+    })) as ApiResponse
   }
 
   async approveWorkflowStep(workflowId: string, approval: WorkflowApproval): Promise<ApiResponse> {
-    return this.post(`${getApiBase()}/workflow/workflow/${workflowId}/approve`, approval)
+    // control_workflow supports pause/resume/cancel/approve_step/skip_step and has no
+    // reject action or comment field; sending a denial as approve_step would approve it.
+    if (!approval.approved) {
+      throw new Error('Rejecting a workflow step is not supported by /workflow-automation/control_workflow')
+    }
+    return (await apiClient.call('post', '/api/workflow-automation/control_workflow', {
+      body: { workflow_id: workflowId, action: 'approve_step', step_id: approval.stepId }
+    })) as ApiResponse
   }
 
   async executeWorkflow(request: { message: string; [key: string]: unknown }): Promise<ApiResponse> {
@@ -208,11 +221,15 @@ class ApiService {
   }
 
   async cancelWorkflow(workflowId: string): Promise<ApiResponse> {
-    return this.delete(`${getApiBase()}/workflow/workflow/${workflowId}`)
+    return (await apiClient.call('post', '/api/workflow-automation/control_workflow', {
+      body: { workflow_id: workflowId, action: 'cancel' }
+    })) as ApiResponse
   }
 
   async getPendingApprovals(workflowId: string): Promise<ApiResponse> {
-    return this.get(`${getApiBase()}/workflow/workflow/${workflowId}/pending_approvals`)
+    return (await apiClient.call('get', '/api/workflow-automation/step_approvals/{workflow_id}', {
+      path: { workflow_id: workflowId }
+    })) as ApiResponse
   }
 
   // Research Agent API

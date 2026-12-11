@@ -26,6 +26,7 @@ from typing import Any, Dict, List, Sequence
 
 from autobot_shared.embedding_model import active_embedding_model
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.text_tokens import word_token_list
 from knowledge.search_components.bm25 import bm25_score_terms
 
 from .core import ENTITY_TYPES as _ENTITY_TYPES  # noqa: F401 — re-exported via package
@@ -357,7 +358,7 @@ class MemoryGraphQueryProcessor:
             "your",
             "its",
         }
-        words = re.findall(r"[a-z0-9_]+", query.lower())
+        words = word_token_list(query, split_underscore=False)
         return [w for w in words if w not in _STOP and len(w) > 2]
 
     # ------------------------------------------------------------------
@@ -543,17 +544,10 @@ class MemoryGraphQueryProcessor:
     def _entity_to_terms(entity: Dict[str, Any]) -> List[str]:
         """Tokenise an entity's searchable text fields into lower-case terms."""
         parts: List[str] = []
-        name = entity.get("name", "")
-        if name:
-            parts.extend(re.findall(r"[a-z0-9_]+", name.lower()))
-
-        entity_type = entity.get("type", "")
-        if entity_type:
-            parts.extend(re.findall(r"[a-z0-9_]+", entity_type.lower()))
-
-        for obs in entity.get("observations", []):
-            if obs:
-                parts.extend(re.findall(r"[a-z0-9_]+", obs.lower()))
+        texts = [entity.get("name", ""), entity.get("type", ""), *entity.get("observations", [])]
+        for text in texts:
+            if text:
+                parts.extend(word_token_list(text, split_underscore=False))
 
         return parts
 

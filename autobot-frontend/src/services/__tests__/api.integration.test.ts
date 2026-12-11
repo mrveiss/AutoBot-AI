@@ -142,9 +142,9 @@ describe('API Service Integration Tests', () => {
         createMockWorkflow({ name: 'Workflow 2', status: 'completed' }),
       ]
 
-      // apiService.getWorkflows hits /api/workflow/workflows
+      // apiService.getWorkflows hits /api/workflow-automation/active_workflows
       server.use(
-        http.get(`${API_BASE}/api/workflow/workflows`, () => {
+        http.get(`${API_BASE}/api/workflow-automation/active_workflows`, () => {
           return HttpResponse.json(
             createMockApiResponse({ workflows: mockWorkflows })
           )
@@ -167,9 +167,9 @@ describe('API Service Integration Tests', () => {
         ],
       })
 
-      // apiService.getWorkflowDetails hits /api/workflow/workflow/{id}
+      // apiService.getWorkflowDetails hits /api/workflow-automation/workflow_status/{id}
       server.use(
-        http.get(`${API_BASE}/api/workflow/workflow/workflow-123`, () => {
+        http.get(`${API_BASE}/api/workflow-automation/workflow_status/workflow-123`, () => {
           return HttpResponse.json(
             createMockApiResponse({ workflow: mockWorkflow })
           )
@@ -184,9 +184,11 @@ describe('API Service Integration Tests', () => {
     })
 
     it('approves workflow step', async () => {
-      // apiService.approveWorkflowStep posts to /api/workflow/workflow/{id}/approve
+      // apiService.approveWorkflowStep posts approve_step to /api/workflow-automation/control_workflow
+      let posted: unknown
       server.use(
-        http.post(`${API_BASE}/api/workflow/workflow/workflow-123/approve`, () => {
+        http.post(`${API_BASE}/api/workflow-automation/control_workflow`, async ({ request }) => {
+          posted = await request.json()
           return HttpResponse.json(
             createMockApiResponse({
               workflowId: 'workflow-123',
@@ -204,12 +206,15 @@ describe('API Service Integration Tests', () => {
 
       expect(result.success).toBe(true)
       expect(result.data.approved).toBe(true)
+      expect(posted).toEqual({ workflow_id: 'workflow-123', action: 'approve_step', step_id: 'step-2' })
     })
 
     it('cancels workflow', async () => {
-      // apiService.cancelWorkflow hits DELETE /api/workflow/workflow/{id}
+      // apiService.cancelWorkflow posts cancel to /api/workflow-automation/control_workflow
+      let posted: unknown
       server.use(
-        http.delete(`${API_BASE}/api/workflow/workflow/workflow-123`, () => {
+        http.post(`${API_BASE}/api/workflow-automation/control_workflow`, async ({ request }) => {
+          posted = await request.json()
           return HttpResponse.json(
             createMockApiResponse({
               workflowId: 'workflow-123',
@@ -223,6 +228,7 @@ describe('API Service Integration Tests', () => {
 
       expect(result.success).toBe(true)
       expect(result.data.cancelled).toBe(true)
+      expect(posted).toEqual({ workflow_id: 'workflow-123', action: 'cancel' })
     })
   })
 
