@@ -76,6 +76,14 @@ class DrainOutcome:
         self.errored = self.errored or error
 
 
+def _safe_repr(exc: BaseException) -> str:
+    """``repr(exc)``, or the type name when the exception's own ``__repr__`` raises."""
+    try:
+        return repr(exc)
+    except Exception:  # noqa: BLE001 -- describing a failure must not raise a second one
+        return type(exc).__name__
+
+
 def _loop_state(loop: asyncio.AbstractEventLoop) -> str:
     if loop.is_closed():
         return "closed"
@@ -109,17 +117,20 @@ def drain_audit_writes() -> DrainOutcome:
                 _drain_loop(loop, outcome)
             except Exception as exc:  # noqa: BLE001 -- a drain failure must never replace the test's own outcome
                 logger.warning("audit drain failed; the hook reports what is left", exc_info=True)
-                outcome.note(f"loop {_loop_state(loop)}, drain raised {exc!r}", error=True)
+                outcome.note(f"loop {_loop_state(loop)}, drain raised {_safe_repr(exc)}", error=True)
     except Exception as exc:  # noqa: BLE001 -- same: listing the loops failed
         logger.warning("audit drain failed; the hook reports what is left", exc_info=True)
-        outcome.note(f"could not list audit loops: {exc!r}", error=True)
+        outcome.note(f"could not list audit loops: {_safe_repr(exc)}", error=True)
     return outcome
 
 
-def _residual_cross_thread_writes() -> int:
-    """Handed-over writes still unfinished after the drain; the leak guard only sees loop tasks, never these."""
+def _pending_cross_thread_futures() -> frozenset:
+    """Identities of the handed-over writes unfinished right now; the leak guard never sees these."""
     module = sys.modules.get("services.audit.audit")
-    return 0 if module is None else module.pending_cross_thread_writes()
+    return frozenset() if module is None else module.pending_cross_thread_write_futures()
+
+
+_DRAIN_PHRASE = {DrainVerdict.SKIPPED: "was skipped", DrainVerdict.ERRORED: "errored"}
 
 
 def unfinished_message(left: int, outcome: DrainOutcome) -> str:
@@ -130,19 +141,21 @@ def unfinished_message(left: int, outcome: DrainOutcome) -> str:
             "the leak guard cannot see them. Release what blocks the audit write."
         )
     return (
-        f"test left {left} cross-thread audit write(s) unfinished and the drain was "
-        f"{outcome.status.value}: {'; '.join(outcome.causes)}. This is the drain's cause, not proof of a leak."
+        f"test left {left} cross-thread audit write(s) unfinished and the drain "
+        f"{_DRAIN_PHRASE[outcome.status]}: {'; '.join(outcome.causes)}. "
+        "This is the drain's cause, not proof of a leak."
     )
 
 
 @pytest.hookimpl(wrapper=True, trylast=True)
 def pytest_runtest_call(item):  # noqa: ANN001, ANN201
+    before = _pending_cross_thread_futures()  # an earlier test's unfinished write is its own failure, not ours
     try:
         result = yield
     except BaseException:
         drain_audit_writes()
         raise  # the test already failed; do not mask its own error with ours
     outcome = drain_audit_writes()
-    if left := _residual_cross_thread_writes():
+    if left := len(_pending_cross_thread_futures() - before):
         pytest.fail(unfinished_message(left, outcome), pytrace=False)
     return result
