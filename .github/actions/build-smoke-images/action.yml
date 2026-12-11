@@ -96,10 +96,10 @@ runs:
         rm -rf /tmp/.buildx-cache
         mv /tmp/.buildx-cache-new /tmp/.buildx-cache
 
-    # #19308 review: restored everywhere, saved only from main. A save from every PR -- each
+    # #19308 review: restored everywhere, saved only by the nightly on main (#23060: no push run; a stack ref cannot share a cache -- a cache is readable only from its own ref, its base and the default branch -- so a stack save would only add eviction pressure). A save from every PR -- each
     # dependency PR has a new key -- brought the eviction back under dependabot load.
     - name: Save Docker layers (main only)
-      if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule') && steps.buildx-cache.outputs.cache-hit != 'true'
+      if: github.ref == 'refs/heads/main' && github.event_name == 'schedule' && steps.buildx-cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6
       with:
         path: /tmp/.buildx-cache

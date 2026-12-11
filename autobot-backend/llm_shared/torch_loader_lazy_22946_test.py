@@ -18,19 +18,40 @@ from llm_shared.torch_loader import LazyAttr, cuda_available, modules_available
 
 BACKEND = Path(__file__).resolve().parents[1]
 ML_MODULES = {"torch", "transformers", "librosa"}
-# training/ is the dedicated training package: it needs torch by design and no API chain imports it.
-ALLOWED_DIRS = {"training"}
+# `training` imports torch at its top by design, so a module-level import of it is as eager as `import torch`:
+# it counts as an ML module for every file OUTSIDE training/ (the package's own files are the only exemption).
+HEAVY_PACKAGES = ML_MODULES | {"training"}
+
+
+def _heavy(name):
+    return bool(name) and name.split(".")[0] in HEAVY_PACKAGES
+
+
+def _dynamic_import_lines(stmt):
+    """Lines of `importlib.import_module("torch")` / `__import__("torch")` run by *stmt* at import time."""
+    todo = [stmt]
+    while todo:
+        node = todo.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            continue
+        if isinstance(node, ast.Call) and node.args and isinstance(node.args[0], ast.Constant):
+            func = ast.unparse(node.func)
+            if func in ("importlib.import_module", "import_module", "__import__") and _heavy(node.args[0].value):
+                yield node.lineno
+        todo.extend(ast.iter_child_nodes(node))
 
 
 def _eager_ml_imports(body):
-    """Yield the line of each import of an ML module run at module import time (not in a def/class/TYPE_CHECKING)."""
+    """Yield the line of each ML import run at module import time (class bodies too; not def or TYPE_CHECKING)."""
     for node in body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
-        if isinstance(node, ast.Import):
-            yield from (node.lineno for a in node.names if a.name.split(".")[0] in ML_MODULES)
+        if isinstance(node, ast.ClassDef):
+            yield from _eager_ml_imports(node.body)
+        elif isinstance(node, ast.Import):
+            yield from (node.lineno for a in node.names if _heavy(a.name))
         elif isinstance(node, ast.ImportFrom):
-            if node.level == 0 and node.module and node.module.split(".")[0] in ML_MODULES:
+            if node.level == 0 and _heavy(node.module):
                 yield node.lineno
         elif isinstance(node, ast.If):
             if "TYPE_CHECKING" not in ast.unparse(node.test):
@@ -41,33 +62,65 @@ def _eager_ml_imports(body):
                 yield from _eager_ml_imports(block)
         elif isinstance(node, (ast.With, ast.For, ast.While)):
             yield from _eager_ml_imports(node.body)
+        else:
+            yield from _dynamic_import_lines(node)
+
+
+def _offenders(sources):
+    return [f"{name}:{line}" for name, text in sources for line in _eager_ml_imports(ast.parse(text).body)]
+
+
+def test_the_scanner_flags_class_bodies_dynamic_imports_and_the_training_package():
+    flagged = _offenders(
+        [
+            ("cls", "class A:\n    import torch\n"),
+            ("dyn", "import importlib\nm = importlib.import_module('torch')\n"),
+            ("dunder", "m = __import__('transformers')\n"),
+            ("train", "from training.completion_trainer import CompletionTrainer\n"),
+            ("try", "try:\n    import librosa\nexcept ImportError:\n    pass\n"),
+        ]
+    )
+    assert len(flagged) == 5, flagged
+    clean = _offenders(
+        [
+            ("def", "def f():\n    import torch\n    return __import__('torch')\n"),
+            ("tc", "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    import torch\n"),
+        ]
+    )
+    assert clean == []
 
 
 def test_no_backend_module_imports_torch_transformers_or_librosa_at_import_time():
-    offenders = []
+    sources = []
     for path in sorted(BACKEND.rglob("*.py")):
         rel = path.relative_to(BACKEND)
-        if rel.parts[0] in ALLOWED_DIRS or path.name.endswith("_test.py") or "tests" in rel.parts:
+        if rel.parts[0] == "training" or path.name.endswith("_test.py") or "tests" in rel.parts:
             continue
         try:
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-        except (SyntaxError, UnicodeDecodeError):
+            sources.append((str(rel), path.read_text(encoding="utf-8")))
+        except UnicodeDecodeError:
             continue
-        offenders += [f"{rel}:{line}" for line in _eager_ml_imports(tree.body)]
+    try:
+        offenders = _offenders(sources)
+    except SyntaxError as exc:
+        pytest.fail(f"cannot parse a backend module: {exc}")
     assert not offenders, f"eager ML import at module level (use LazyAttr / lazy_torch): {offenders}"
 
 
-def test_importing_api_multimodal_leaves_torch_out_of_sys_modules():
+@pytest.mark.parametrize("module", ["api.multimodal", "api.vision"])
+def test_importing_the_multimodal_api_leaves_torch_out_of_sys_modules(module):
     code = textwrap.dedent("""
         import sys
         sys.path[:0] = [%r, %r]
-        import api.multimodal  # noqa: F401
+        import %s  # noqa: F401
         bad = sorted(m for m in ("torch", "transformers", "librosa") if m in sys.modules)
         print("LOADED:" + ",".join(bad))
-        """) % (str(BACKEND), str(BACKEND.parent))
+        """) % (str(BACKEND), str(BACKEND.parent), module)
     proc = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=300, check=False)
     if "LOADED:" not in proc.stdout:
-        pytest.skip(f"api.multimodal cannot be imported in this environment: {proc.stderr[-300:]}")
+        if "ModuleNotFoundError" in proc.stderr:
+            pytest.skip(f"{module} needs a dependency this environment lacks: {proc.stderr[-300:]}")
+        pytest.fail(f"{module} failed to import: {proc.stderr[-600:]}")
     assert proc.stdout.strip().endswith("LOADED:"), proc.stdout
 
 

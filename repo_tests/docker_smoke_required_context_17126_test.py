@@ -135,6 +135,10 @@ def test_the_build_still_runs_off_pull_requests() -> None:
     assert "github.event_name == 'merge_group'" in expr
     assert "steps.pr.outputs.is-stack == 'true'" in expr
     assert "steps.dk.outputs.docker == 'true'" in expr
+    # #23060: smoke, migrations and security all run unconditionally on every stack run (owner decision).
+    outputs = _ci()["jobs"]["changes"]["outputs"]
+    for name in ("run_migrations", "run_security"):
+        assert "steps.pr.outputs.is-stack == 'true'" in " ".join(str(outputs[name]).split()), name
     schedule = yaml.safe_load((repo_root() / _WORKFLOWS / "scheduled-docker-smoke.yml").read_text(encoding="utf-8"))
     assert schedule["jobs"]["docker-smoke"]["uses"].endswith("/_gate-docker-smoke.yml")
     assert "if" not in schedule["jobs"]["docker-smoke"], "a scheduled run has no diff: it must build unconditionally"

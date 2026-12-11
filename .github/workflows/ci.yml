@@ -101,9 +101,9 @@ jobs:
       actions: write        # pr-context cancels a stale dispatch
       pull-requests: read
     outputs:
-      # The facts of the pull request, looked up live by `pr-context` (empty on push / merge_group / manual runs).
+      # The facts of the pull request, looked up live by `pr-context` (empty on merge_group / manual runs).
       is_pr: ${{ steps.pr.outputs.is-pr }}
-      # #22843: a stack run (coordinator dispatch on stack/* with no pull request). is_pr stays false, so it behaves as a push to main;
+      # #22843: a stack run (coordinator dispatch on stack/* with no pull request). is_pr stays false, so it runs the full gate set a push to main used to (#23060);
       # this flag lets the gates that scope by "a change under review" (security, CodeQL, pre-commit range) treat its diff the same way.
       is_stack: ${{ steps.pr.outputs.is-stack }}
       pr_number: ${{ steps.pr.outputs.number }}
@@ -124,7 +124,7 @@ jobs:
       # that branch is created by the coordinator from pull requests it already signed.
       trusted: ${{ steps.pr.outputs.is-pr != 'true' || steps.pr.outputs.same-repo == 'true' || (github.ref == format('refs/heads/ci/pr-{0}', steps.pr.outputs.number) && github.sha == steps.pr.outputs.head-sha) }}
       # heavy_runner (#22910): `python-shard` may run on the self-hosted `autobot-heavy` runners. Only for a
-      # push to main, a merge group, or a dispatch (only the owner and the coordinator can dispatch) whose head
+      # merge group, or a dispatch (only the owner and the coordinator can dispatch) whose head
       # is trusted -- a same-repository head. This workflow has no `pull_request` / `pull_request_target`
       # trigger, so fork code never reaches the host. `vars.HEAVY_RUNNER == 'on'` is the off switch: unset
       # (the default) keeps every shard on `ubuntu-latest`, so an offline runner cannot queue a run forever.
@@ -286,7 +286,7 @@ jobs:
       # One dorny step per filter file, each with a distinct id. `base` is the dispatched run's merge base
       # (`inputs.base_sha`, validated by pr-context above) or the merge group's base on EVERY step:
       # dorny/paths-filter errors on a merge_group event unless it is given, and a failed `changes` job fails
-      # every gate closed (#14054). It is empty on push, so push behaviour is unchanged.
+      # every gate closed (#14054). There is no push run (#23060).
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d  # v4.0.3
         id: gp
         with:
@@ -361,9 +361,6 @@ jobs:
                 [ "${ACTIONS}" = "true" ] && picked+=('"actions"')
                 langs="[$(IFS=,; echo "${picked[*]:-}")]"
               fi
-              ;;
-            *:push)
-              if [ "${REF_NAME}" = "release" ] || [ "${REF_NAME}" = "main" ]; then langs="${all}"; else langs='[]'; fi
               ;;
             *)
               langs='[]'
@@ -776,11 +773,9 @@ jobs:
       with:
         fetch-depth: 2
 
-    # #19283 review: the base a ratchet compares with. A merge group names its own base; a push
-    # to main compares with the commit main pointed at before, always an ancestor, so a raise a
-    # cancelled PR run missed turns main red on the push that lands it. A pull_request's
-    # `before` is the previous PR head (orphaned by a rebase), so it is not passed; HEAD^1 of
-    # the merge ref is the base there. The named commit is fetched here.
+    # #19283 review: the base a ratchet compares with. A merge group names its own base; a dispatched run
+    # names `base_sha` (the merge base, or on a stack run the main commit the stack was cut from, #22843),
+    # fetched here. #23060: there is no push run, so main's own `github.event.before` is no longer a base.
     #
     # #19466: a PR into `release` is judged only on commits not already on main (owner ruling
     # 2026-10-24), so its base is the merge base with main, not the release tip. HEAD^1 there is
@@ -966,7 +961,7 @@ jobs:
       # A floor the tree outgrew is stale, not lost. It fails where it is fixed -- the merge train,
       # which re-pins with scripts/repin_reach_floors.py -- and only warns on other PRs, whose
       # authors did not grow the tree. A real reach loss fails everywhere (repo_tests/_reach.py).
-      # #22110: main's own run (a push to main, or a merge group) enforces it too, so the merge that
+      # #22110: the landing evidence (a stack run, #23060, or a merge group) enforces it too, so the merge that
       # drove a floor into its bottom band is the one that goes red, never an unrelated later PR;
       # repin-reach-floors.yml then opens the one PR that re-pins it.
       # #22147: the rule lives in pipeline-scripts/reach_audit_scope.py, which the pre-board lane
@@ -1182,7 +1177,7 @@ jobs:
     with: {base_sha: "${{ needs.changes.outputs.base_sha }}"}
     permissions: {contents: read}
 
-  # Gate: publishes the REQUIRED `python-suite` context (#10691). Its job id is kept so `deployment-check`
+  # Gate: publishes the REQUIRED `python-suite` context (#10691). Its job id is kept so `deployment-check` (main, release and stack runs, #23060)
   # and `notify`, which gate on `needs.python-suite.result`, need no change.
   #
   # `if: always()`, never `!cancelled()` and never a filter condition: a gate that can be SKIPPED re-publishes
@@ -1797,7 +1792,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: [changes, short-check, python-suite, frontend-tests]
     if: |
-      (github.ref == 'refs/heads/release' || github.ref == 'refs/heads/main') &&
+      (github.ref == 'refs/heads/release' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/stack/')) &&
       (needs.python-suite.result == 'success' || needs.python-suite.result == 'skipped') &&
       (needs.frontend-tests.result == 'success' || needs.frontend-tests.result == 'skipped') &&
       needs.changes.outputs.preflight != 'true'
@@ -1905,6 +1900,8 @@ jobs:
 
         if [ "${{ needs.deployment-check.result }}" == "success" ]; then
           echo "✅ Deployment check: PASSED"
+        elif [ "${{ needs.deployment-check.result }}" == "skipped" ]; then
+          echo "⏭️ Deployment check: SKIPPED (runs on main, release and stack runs only)"
         else
           echo "❌ Deployment check: FAILED"
         fi
@@ -1912,7 +1909,8 @@ jobs:
         echo ""
         if [ "${{ needs.python-suite.result }}" == "success" ] &&
            [ "${{ needs.frontend-tests.result }}" == "success" ] &&
-           [ "${{ needs.deployment-check.result }}" == "success" ]; then
+           { [ "${{ needs.deployment-check.result }}" == "success" ] ||
+             [ "${{ needs.deployment-check.result }}" == "skipped" ]; }; then
           echo "🎉 All checks passed! AutoBot is ready for deployment."
         else
           echo "⚠️ Some checks failed. Review the logs above."

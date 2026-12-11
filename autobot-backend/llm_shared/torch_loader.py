@@ -26,6 +26,8 @@ import sys
 import threading
 from typing import Any, Optional
 
+from autobot_shared.logging_manager import get_logger
+
 _torch: Any = None
 _torch_error: Optional[Exception] = None
 _torch_lock = threading.Lock()
@@ -103,6 +105,15 @@ def cuda_available() -> bool:
         return bool(lazy_torch().cuda.is_available())
     except Exception:  # noqa: BLE001 - a broken torch install must report cuda absent, not raise (#22946)
         return False
+
+
+def build_or_none(factory: Any) -> Any:
+    """``factory()``, or None when building it fails (first use imports torch; a broken install must degrade)."""
+    try:
+        return factory()
+    except Exception as exc:  # noqa: BLE001 - torch init can raise AssertionError, not only ImportError
+        get_logger(__name__).warning("ML dependencies not available, degrading: %s", exc)
+        return None
 
 
 class LazyAttr:
