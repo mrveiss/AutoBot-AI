@@ -14,7 +14,9 @@ from api.schemas_system import HotReloadStatusData, ReloadRequest, ReloadRespons
 from api.system_health import ComponentHealth, register_health_probe
 from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
+from autobot_shared.error_utils import safe_http_detail
 from autobot_shared.logging_manager import get_logger
+from services.backend_restart import BackendRestartUnavailable
 from type_defs.common import Metadata
 
 logger = get_logger(__name__)
@@ -41,28 +43,26 @@ async def reload_chat_workflow():
         from utils.hot_reload_manager import hot_reload_manager
 
         logger.info("Hot reload request: chat workflow modules")
-
-        # Perform the reload
-        reload_results = await hot_reload_manager.reload_chat_workflow()
-
-        # Process results
-        successful_reloads = [module for module, success in reload_results.items() if success]
-        failed_reloads = [module for module, success in reload_results.items() if not success]
-
-        overall_success = len(successful_reloads) > 0
-
-        message = f"Backend restart scheduled for {len(successful_reloads)} chat workflow modules"
-        if failed_reloads:
-            message += f", {len(failed_reloads)} failed"
-
+        tickets = await hot_reload_manager.reload_chat_workflow()
+        results = {module: True for module in tickets}
+        scheduled = [t for t in tickets.values() if t.scheduled]
+        if scheduled:
+            message = f"Backend {scheduled[0].describe()} for {len(tickets)} chat workflow module(s)"
+        elif tickets:
+            message = f"A backend {next(iter(tickets.values())).describe()}; {len(tickets)} chat workflow module(s) covered"
+        else:
+            message = "Nothing scheduled: no chat workflow module is registered"
         return ReloadResponse(
-            success=overall_success,
+            success=bool(tickets),
             message=message,
-            results=reload_results,
-            reloaded_modules=successful_reloads,
-            errors=failed_reloads,
+            results=results,
+            reloaded_modules=list(tickets),
+            errors=[],
         )
 
+    except BackendRestartUnavailable as e:
+        logger.error("Chat workflow reload unavailable: %s", e)
+        raise HTTPException(status_code=503, detail=safe_http_detail(e, "Backend restart is unavailable"))
     except Exception as e:
         logger.error("Chat workflow reload failed: %s", e)
         raise HTTPException(status_code=500, detail="Failed to reload chat workflow")
@@ -92,22 +92,23 @@ async def reload_module(request: ReloadRequest):
             # Try to register it first
             hot_reload_manager.register_module(request.module_name)
 
-        # Perform the reload
-        success = await hot_reload_manager.reload_module(request.module_name)
+        ticket = await hot_reload_manager.reload_module(request.module_name)
 
-        if success:
+        if ticket is not None:
             return ReloadResponse(
                 success=True,
-                message=f"Backend restart scheduled for {request.module_name}",
+                message=f"Backend {ticket.describe()} for {request.module_name}",
                 reloaded_modules=[request.module_name],
             )
-        else:
-            return ReloadResponse(
-                success=False,
-                message=f"Could not schedule a backend restart for {request.module_name}",
-                errors=[request.module_name],
-            )
+        return ReloadResponse(
+            success=False,
+            message=f"{request.module_name} is not registered for hot reload",
+            errors=[request.module_name],
+        )
 
+    except BackendRestartUnavailable as e:
+        logger.error("Module reload unavailable: %s", e)
+        raise HTTPException(status_code=503, detail=safe_http_detail(e, "Backend restart is unavailable"))
     except Exception as e:
         logger.error("Module reload failed: %s", e)
         raise HTTPException(status_code=500, detail="Failed to reload module")
@@ -145,7 +146,7 @@ async def start_hot_reload():
     Start the hot reload manager
     """
     try:
-        from utils.hot_reload_manager import hot_reload_manager
+        from utils.hot_reload_manager import HotReloadDisabled, hot_reload_manager
 
         await hot_reload_manager.start()
 
@@ -157,6 +158,8 @@ async def start_hot_reload():
             "message": ("Hot reload manager started and chat workflow modules registered"),
         }
 
+    except HotReloadDisabled as e:
+        raise HTTPException(status_code=403, detail=str(e))
     except Exception as e:
         logger.error("Failed to start hot reload: %s", e)
         raise HTTPException(status_code=500, detail="Failed to start hot reload")

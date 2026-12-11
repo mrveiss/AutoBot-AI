@@ -44,6 +44,7 @@ from models.schemas import (
 from services.auth import get_current_user
 from services.database import get_db
 from services.journal_fetch import JournalFetchTimeout, build_journal_command, fetch_service_journal
+from services.sync_restart import record_backend_start
 from services.service_restart import (
     build_service_ssh_cmd,
     fetch_failure_diagnostics,
@@ -547,18 +548,12 @@ async def restart_service(
     db: Annotated[AsyncSession, Depends(get_db)],
     _: Annotated[dict, Depends(get_current_user)],
 ) -> ServiceActionResponse:
-    """Restart a service on a node.
+    """Restart a service on a node; a service with a known port is stopped, its orphans killed, then started.
 
-    For services that bind to specific ports, this will:
-    1. Stop the service
-    2. Kill any orphaned processes on the port
-    3. Start the service
-
-    This ensures orphaned processes don't block the service from starting.
+    Restarting the user backend records its start time first, as the builtin updater does (#17421, #22946).
     """
     node = await _get_node_or_404(db, node_id)
-
-    # Check if service uses a known port - if so, do stop/kill/start
+    await record_backend_start([service_name])  # the new backend reads the old one's start time
     port = SERVICE_PORT_MAP.get(service_name)
     success, message = await _perform_port_aware_restart(node, service_name, port)
 

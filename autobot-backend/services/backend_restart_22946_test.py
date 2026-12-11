@@ -30,17 +30,54 @@ class _FakeSlm:
 def slm(monkeypatch):
     fake = _FakeSlm(["node-a"])
     monkeypatch.setattr(backend_restart, "get_slm_client", lambda: fake)
-    monkeypatch.setattr(backend_restart, "_RESPONSE_FLUSH_DELAY_S", 0)
+    monkeypatch.setattr(backend_restart, "RESPONSE_FLUSH_DELAY_SECONDS", 0)
     monkeypatch.setattr(backend_restart, "_pending", None)
+    monkeypatch.setattr(backend_restart, "_lock", asyncio.Lock())
     return fake
 
 
 @pytest.mark.asyncio
 async def test_a_restart_is_sent_once_through_the_slm_service_action(slm):
-    assert await backend_restart.schedule_backend_restart("first") is True
-    assert await backend_restart.schedule_backend_restart("second") is False, "requests coalesce"
+    first = await backend_restart.schedule_backend_restart("first")
+    second = await backend_restart.schedule_backend_restart("second")
+    assert first.scheduled is True and second.scheduled is False, "a later request joins the pending restart"
+    assert first.nodes == second.nodes == ("node-a",)
     await backend_restart._pending
     assert slm.actions == [("node-a", BACKEND_UNIT, "restart")]
+
+
+@pytest.mark.asyncio
+async def test_every_backend_node_is_restarted_and_named(slm):
+    slm.owners = ["node-a", "node-b"]
+    ticket = await backend_restart.schedule_backend_restart("x")
+    await backend_restart._pending
+    assert ticket.nodes == ("node-a", "node-b")
+    assert "node-a, node-b" in ticket.describe()
+    assert [a[0] for a in slm.actions] == ["node-a", "node-b"]
+
+
+@pytest.mark.asyncio
+async def test_concurrent_requests_schedule_exactly_one_restart(slm):
+    tickets = await asyncio.gather(*(backend_restart.schedule_backend_restart("c") for _ in range(5)))
+    await backend_restart._pending
+    assert sum(t.scheduled for t in tickets) == 1
+    assert len(slm.actions) == 1
+
+
+@pytest.mark.asyncio
+async def test_one_node_failing_does_not_skip_the_rest(slm):
+    slm.owners = ["node-a", "node-b"]
+    original = slm.node_service_action
+
+    async def flaky(node_id, service, action):
+        if node_id == "node-a":
+            raise RuntimeError("down")
+        return await original(node_id, service, action)
+
+    slm.node_service_action = flaky
+    await backend_restart.schedule_backend_restart("x")
+    await backend_restart._pending
+    assert slm.actions == [("node-b", BACKEND_UNIT, "restart")]
 
 
 @pytest.mark.asyncio
@@ -60,8 +97,9 @@ async def test_hot_reload_schedules_a_restart_and_leaves_sys_modules_alone(slm):
     manager = HotReloadManager()
     manager.watched_modules["asyncio"] = asyncio
     before = sys.modules["asyncio"]
-    assert await manager.reload_module("asyncio") is True
+    ticket = await manager.reload_module("asyncio")
+    assert ticket is not None and ticket.scheduled
     assert sys.modules["asyncio"] is before
-    assert not await manager.reload_module("not_registered")
+    assert await manager.reload_module("not_registered") is None
     await backend_restart._pending
     assert len(slm.actions) == 1

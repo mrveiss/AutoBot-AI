@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import with_error_handling
+from autobot_shared.error_utils import safe_http_detail
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.plugin_sdk import (
     CapabilityChecker,
@@ -329,7 +330,7 @@ async def reload_plugin(
     """
     Pick up a plugin's changed code by restarting the backend (#22946).
 
-    Nothing is re-imported in a running worker; the restart is scheduled through the builtin updater so
+    Nothing is re-imported in a running worker; the restart is scheduled through the SLM on every backend node so
     every worker loads the plugin once.
 
     Args:
@@ -344,12 +345,15 @@ async def reload_plugin(
         await loader.reload_plugin(plugin_name)  # False (unknown plugin) falls through to the 404
     except RestartRequired:
         try:
-            await schedule_backend_restart(f"reload of plugin {plugin_name}")
+            restart = await schedule_backend_restart(f"reload of plugin {plugin_name}")
         except BackendRestartUnavailable as exc:
-            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=safe_http_detail(exc, "Backend restart is unavailable"),
+            )
         return {
             "status": "accepted",
-            "message": f"Restart scheduled so plugin {plugin_name} loads its current code on every worker",
+            "message": f"Backend {restart.describe()}; plugin {plugin_name} loads its current code when it comes back up",
         }
 
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Plugin not found: {plugin_name}")

@@ -14,14 +14,15 @@ import concurrent.futures
 import importlib
 import time
 from pathlib import Path
-from typing import Any, Dict, FrozenSet, Set
+from typing import Any, Dict, Set
 
 from watchdog.events import FileSystemEventHandler
 from watchdog.observers import Observer
 
 from autobot_shared.async_compat import fire_and_forget_threadsafe
 from autobot_shared.logging_manager import get_logger
-from services.backend_restart import BackendRestartUnavailable, schedule_backend_restart
+from autobot_shared.ssot_config import config
+from services.backend_restart import BackendRestart, schedule_backend_restart
 
 logger = get_logger(__name__)
 
@@ -29,8 +30,18 @@ logger = get_logger(__name__)
 _SRC_ROOT = Path(__file__).parent.parent  # the backend root (historically src/)
 _PROJECT_ROOT = _SRC_ROOT.parent  # project root
 
-# Issue #380: Module-level frozenset for valid source root directories
-_SOURCE_ROOTS: FrozenSet[str] = frozenset({"src", "backend"})
+
+
+class HotReloadDisabled(RuntimeError):
+    """The file watcher is development tooling and is refused unless explicitly enabled (#22946)."""
+
+
+def hot_reload_allowed() -> bool:
+    """True only when ``AUTOBOT_HOT_RELOAD`` AND ``AUTOBOT_DEBUG_MODE`` are on; both default off.
+
+    A watched save schedules a backend restart, which must never happen in production.
+    """
+    return bool(config.feature.hot_reload and config.feature.debug_mode)
 
 
 class ModuleReloadHandler(FileSystemEventHandler):
@@ -99,7 +110,9 @@ class HotReloadManager:
         ]
 
     async def start(self) -> None:
-        """Start the hot reload manager"""
+        """Start the hot reload manager; refused (HotReloadDisabled) unless development settings allow it."""
+        if not hot_reload_allowed():
+            raise HotReloadDisabled("Hot reload is development-only: set AUTOBOT_HOT_RELOAD and AUTOBOT_DEBUG_MODE")
         try:
             self._loop = asyncio.get_running_loop()
             self.observer = Observer()
@@ -157,37 +170,27 @@ class HotReloadManager:
         for module_name in self.chat_workflow_modules:
             self.register_module(module_name)
 
-    async def reload_module(self, module_name: str) -> bool:
+    async def reload_module(self, module_name: str) -> BackendRestart | None:
         """Pick up changed code for a registered module by scheduling a backend restart (#22946).
 
-        True when a restart is scheduled or already pending; False when the module is not registered or
-        the updater cannot be asked. The module is never re-imported in this process.
+        Returns the restart (``scheduled`` False when it joined one already pending), or None when the module
+        is not registered. Raises ``BackendRestartUnavailable`` when the updater cannot be asked. The module is
+        never re-imported in this process.
         """
         if module_name not in self.watched_modules:
             logger.warning("Module %s not registered for hot reload", module_name)
-            return False
+            return None
         async with self.reload_lock:
-            try:
-                await schedule_backend_restart(f"hot reload of {module_name}")
-                return True
-            except BackendRestartUnavailable as e:
-                logger.error("Cannot restart the backend for %s: %s", module_name, e)
-                return False
+            return await schedule_backend_restart(f"hot reload of {module_name}")
 
-    async def reload_chat_workflow(self) -> Dict[str, bool]:
-        """Reload all chat workflow modules"""
-        results = {}
-
-        logger.info("Scheduling a backend restart for the chat workflow modules...")
-
+    async def reload_chat_workflow(self) -> Dict[str, BackendRestart]:
+        """Schedule the restart for the registered chat workflow modules; modules not registered are absent."""
+        results: Dict[str, BackendRestart] = {}
         for module_name in self.chat_workflow_modules:
-            if module_name in self.watched_modules:
-                success = await self.reload_module(module_name)
-                results[module_name] = success
-
-        successful_reloads = sum(1 for success in results.values() if success)
-        logger.info(f"Chat workflow reload complete: {successful_reloads}/{len(results)} modules covered by the restart")
-
+            ticket = await self.reload_module(module_name)
+            if ticket is not None:
+                results[module_name] = ticket
+        logger.info("Chat workflow restart requests: %d registered module(s)", len(results))
         return results
 
     def dispatch_file_change(self, file_path: Path) -> concurrent.futures.Future | None:
@@ -216,20 +219,15 @@ class HotReloadManager:
             logger.error("Error handling file change for %s: %s", file_path, e)
 
     def _path_to_module_name(self, file_path: Path) -> str | None:
-        """Convert a file path to a Python module name"""
+        """The importable module name of a file under the backend root (``async_chat_workflow.py`` ->
+        ``async_chat_workflow``), or None for a file outside it."""
         try:
-            # Get path relative to project root
-            relative_path = file_path.relative_to(_PROJECT_ROOT)
-
-            # Convert to module name
-            parts = relative_path.with_suffix("").parts
-            if parts[0] in _SOURCE_ROOTS:
-                return ".".join(parts)
-
+            parts = file_path.relative_to(_SRC_ROOT).with_suffix("").parts
+        except ValueError:
             return None
-
-        except (ValueError, IndexError):
-            return None
+        if parts and parts[-1] == "__init__":
+            parts = parts[:-1]
+        return ".".join(parts) or None
 
     def get_module(self, module_name: str) -> Any | None:
         """Get a registered module"""
@@ -263,8 +261,8 @@ async def stop_hot_reload() -> None:
     await hot_reload_manager.stop()
 
 
-async def reload_chat_workflow() -> Dict[str, bool]:
-    """Reload chat workflow modules"""
+async def reload_chat_workflow() -> Dict[str, BackendRestart]:
+    """Schedule the restart for the chat workflow modules"""
     return await hot_reload_manager.reload_chat_workflow()
 
 
