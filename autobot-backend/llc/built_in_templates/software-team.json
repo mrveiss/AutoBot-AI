@@ -66,7 +66,7 @@
       "title": "Establish Development Workflow",
       "description": "Set up branching strategy, CI/CD pipeline, and code review process",
       "priority": "high",
-      "status": "todo"
+      "status": "ready"
     },
     {
       "title": "Build Core Features",
@@ -87,21 +87,21 @@
       "description": "Initialize project structure, configure linters, and set up pre-commit hooks",
       "assignee_role": "architect",
       "priority": "high",
-      "status": "todo"
+      "status": "ready"
     },
     {
       "title": "Define coding standards",
       "description": "Document coding conventions, architecture patterns, and best practices",
       "assignee_role": "architect",
       "priority": "high",
-      "status": "todo"
+      "status": "ready"
     },
     {
       "title": "Configure CI/CD pipeline",
       "description": "Set up automated testing, linting, and deployment workflows",
       "assignee_role": "developer",
       "priority": "medium",
-      "status": "todo"
+      "status": "ready"
     }
   ],
   "kb_collections": [
