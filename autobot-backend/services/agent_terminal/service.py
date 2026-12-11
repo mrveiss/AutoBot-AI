@@ -8,7 +8,6 @@ Agent Terminal Service
 Main service class that composes all agent terminal functionality.
 """
 
-import asyncio
 import time
 
 from autobot_logging.terminal_logger import TerminalLogger

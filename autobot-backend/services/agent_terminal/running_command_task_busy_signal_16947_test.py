@@ -16,8 +16,8 @@ import asyncio
 
 import pytest
 
-from services.agent_terminal.models import AgentTerminalSession
 from services.agent_terminal.command_executor import CommandExecutor
+from services.agent_terminal.models import AgentTerminalSession
 from services.command_approval_manager import AgentRole
 
 pytestmark = pytest.mark.asyncio
