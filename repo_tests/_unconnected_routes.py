@@ -116,6 +116,9 @@ EXTERNAL_CALLER_PREFIXES: dict[str, str] = {
     # calls it. It only looked wired while the removed main-GUI `deleteBackup` (`/system/backup/${id}`) matched its
     # shape. The SLM's backup screens use the unrelated `/stateful/backups`, so there is no SLM equivalent to rewire.
     "/api/system/backup/status": "an administrator, over HTTP (no UI yet)",
+    # #18395: the SLM backend (services/legacy_email_approval.py) reads and spends the legacy-email rewrite approval
+    # with APPROVAL_PATH_TEMPLATE.format(...) and APPROVAL_CLAIM_PATH_TEMPLATE.format(...): constants, no literal.
+    "/api/internal/slm/legacy-email-approvals": "the SLM backend's rewrite service (services/legacy_email_approval.py)",
 }
 
 

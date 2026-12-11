@@ -19,9 +19,11 @@ Author: AutoBot Security Fix Agent
 Version: 1.0.0
 """
 
+# isort: off
+import _bootstrap  # noqa: F401  # one import-path home for the scripts (#19913)
+
+# isort: on
 import logging
-import sys
-from pathlib import Path
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.status_enums import Severity
@@ -32,11 +34,6 @@ logging.basicConfig(level=logging.INFO, format="%(message)s")
 logger = get_logger(__name__)
 
 # Issue #380: Module-level constant for HTML extensions (performance optimization)
-
-# Issue #12660: auto-tools/ has no __init__.py (hyphenated dir name isn't a
-# valid package identifier) — add this directory to sys.path so the shared
-# tool skeleton can be imported by every standalone script here.
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import hashlib  # noqa: E402
 import os  # noqa: E402
@@ -63,7 +60,7 @@ class SecurityFixAgent(SecurityFixToolBase):
     """
 
     REPORT_FILE_PREFIX = "security_fix_report"
-    USAGE_PROGRAM_NAME = "security_tool.py"
+    USAGE_PROGRAM_NAME = "security_sanitizer.py"
 
     def __init__(self):
         self.fixes_applied = []
@@ -557,7 +554,7 @@ class SecurityFixAgent(SecurityFixToolBase):
 
         # Determine if target is file or directory
         if os.path.isfile(target_path):
-            files_to_process = [target_path]
+            files_to_process = self._explicit_file_targets(target_path)
         elif os.path.isdir(target_path):
             logger.info("📂 Scanning directory: %s", target_path)
             files_to_process = self.scan_directory(target_path)

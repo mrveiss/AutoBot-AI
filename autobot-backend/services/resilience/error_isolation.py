@@ -12,6 +12,7 @@ without affecting core functionality.
 
 import asyncio
 import functools
+import inspect
 from typing import Any, Callable, TypeVar
 
 from autobot_shared.logging_manager import get_logger
@@ -60,7 +61,7 @@ def isolate_errors(
 
     def decorator(func: Callable[..., T]) -> Callable[..., T]:
         """Wrap function with error isolation."""
-        is_async = asyncio.iscoroutinefunction(func)
+        is_async = inspect.iscoroutinefunction(func)
 
         if is_async:
 

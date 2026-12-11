@@ -25,14 +25,17 @@ from autobot_shared.circuit_breaker import (
     get_circuit_breaker_manager,
 )
 from autobot_shared.coordination.run_progress import record_progress
+from autobot_shared.http_egress_guard import EgressBlockedError
 from autobot_shared.logging_manager import get_logger
 from constants import CircuitBreakerDefaults
 
+from .admission import ADMISSION_TIMEOUT_KEY, AdmissionGate, AdmissionTimeout
 from .cross_worker_rate_limiter import get_llm_rate_limiter
 from .models import LLMRequest, LLMResponse, LLMSettings
 from .observability import registry as obs_registry
 from .provider_auth import ProviderAuthError, ProviderAuthStrategy, StaticApiKeyAuth, TokenExpiredError
 from .provider_degradation import DegradationCause, get_degradation_store
+from .provider_egress import assert_provider_egress_allowed, guard_stream, provider_base_url
 from .quota_headroom import get_quota_headroom_store
 from .rate_limit_backoff import extract_rate_limit_info, get_backoff_handler, raise_if_rate_limited
 from .rate_limit_headers import has_header_mapping, parse_rate_limit_headers
@@ -93,6 +96,12 @@ class BaseProvider(ABC):
     #: without one has nothing to map onto (Anthropic's output_config.format).
     structured_output_requires_schema: bool = False
 
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        """Put the privacy-switch gate (#19822) on every subclass's own ``stream_completion``."""
+        super().__init_subclass__(**kwargs)
+        if "stream_completion" in cls.__dict__:
+            cls.stream_completion = guard_stream(cls.__dict__["stream_completion"])  # type: ignore[method-assign]
+
     def __init__(
         self,
         settings: Dict[str, Any] | None = None,
@@ -133,7 +142,7 @@ class BaseProvider(ABC):
         max_concurrent = self.settings.get("max_concurrent_requests")
         if max_concurrent is None:
             max_concurrent = LLMSettings().max_concurrent_requests
-        self._concurrency_semaphore = asyncio.Semaphore(max_concurrent)
+        self._admission = AdmissionGate(max_concurrent)
         logger.debug("Initialized %s provider (auth=%s)", self.provider_name, type(self._auth_strategy).__name__)
 
     async def chat_completion(self, request: LLMRequest) -> LLMResponse:
@@ -150,6 +159,11 @@ class BaseProvider(ABC):
         perform fallback — implementations must not raise.
         """
         provider_key = self.provider_name or "default"
+        try:
+            # #19822: before any SDK call, against the URL the provider will really call
+            await assert_provider_egress_allowed(provider_key, self.settings, provider_base_url(self))
+        except EgressBlockedError as exc:
+            return self._breaker_error_response(request, str(exc), time.monotonic())
         # Issue #14211: the request may reach chat_completion without going
         # through ProviderRegistry.get_provider_for_request (which sets this
         # too) — e.g. direct provider usage in structured_ops/tests. Setting
@@ -201,22 +215,52 @@ class BaseProvider(ABC):
         """
         try:
             # GH#16527: bound in-flight requests per provider before the rate-limit token.
-            async with self._concurrency_semaphore:
+            async with self._admission.slot(request.priority):
                 # Issue #8170: cross-worker Redis token; allow-all when Redis is unavailable.
                 async with get_llm_rate_limiter().acquire(provider_key):
-                    start = time.monotonic()
-                    response = await self._guarded_completion(request)
-                    latency_ms = (time.monotonic() - start) * 1000
-                    response.metadata.setdefault("request_type", self._request_type_label(request))
-                    response.metadata["queue_wait_ms"] = (start - entered) * 1000
-                    # GH#8502: raise so the backoff handler can retry. Checked before notify_response so a
-                    # rate-limited attempt ends in ONE terminal event, the notify_error below (#21929).
-                    raise_if_rate_limited(response)
-                    self._notify_response(response, latency_ms)
-                    return response
+                    return await self._timed_completion(request, entered)
+        except AdmissionTimeout as exc:
+            return self._admission_timeout_response(request, exc, entered)
         except (Exception, asyncio.CancelledError) as exc:
             self._notify_error(exc, request)
             raise
+
+    async def _timed_completion(self, request: LLMRequest, entered: float) -> LLMResponse:
+        """Run the provider call once slot and token are held; stamp latency and queue wait (#21914)."""
+        start = time.monotonic()
+        response = await self._guarded_completion(request)
+        latency_ms = (time.monotonic() - start) * 1000
+        response.metadata.setdefault("request_type", self._request_type_label(request))
+        response.metadata["queue_wait_ms"] = (start - entered) * 1000
+        # GH#8502: raise so the backoff handler can retry. Checked before notify_response so a
+        # rate-limited attempt ends in ONE terminal event, the notify_error below (#21929).
+        raise_if_rate_limited(response)
+        self._notify_response(response, latency_ms)
+        return response
+
+    def _admission_timeout_response(self, request: LLMRequest, exc: AdmissionTimeout, entered: float) -> LLMResponse:
+        """Error response for a call that never got a slot (#21917).
+
+        Returned, not raised, per the ``chat_completion`` contract. The call never reached the provider, so the
+        breaker is untouched (admission precedes ``_guarded_completion``), it is not a provider error and the
+        error counters are not bumped; ``failure_from_response`` reads the metadata marker and never fails over.
+        """
+        waited = time.monotonic() - entered
+        response = LLMResponse(
+            content="",
+            model=request.model_name or "",
+            provider=self.provider_name,
+            processing_time=waited,
+            request_id=request.request_id,
+            error=f"admission timeout: {exc}",
+            metadata={
+                ADMISSION_TIMEOUT_KEY: True,
+                "request_type": self._request_type_label(request),
+                "queue_wait_ms": waited * 1000,  # the queue wait, kept out of provider latency (#21914)
+            },
+        )
+        self._notify_response(response, 0.0)  # the one terminal event; the provider never ran, so latency is 0
+        return response
 
     def applied_structured_output_mode(self, request: LLMRequest) -> StructuredOutputMode:
         """Return the structured-output mode this provider applies to *request* (#17305).

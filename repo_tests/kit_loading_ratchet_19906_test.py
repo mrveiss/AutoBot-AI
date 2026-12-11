@@ -27,6 +27,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from repo_tests._frontend_source_scan import drop_comment_lines
 from repo_tests._paths import repo_root
 from repo_tests._ratchet_base import base_file_present, base_table, raised_known_entries
 from repo_tests._reach import declare
@@ -37,12 +38,11 @@ _ROOTS = ("autobot-frontend/src", "autobot-slm-frontend/src", "autobot-plugins")
 _SKIPPED = re.compile(r"(/node_modules/|/dist/|\.test\.|\.spec\.|\.stories\.|/__tests__/)")
 _KEYFRAMES = re.compile(r"@keyframes\s+spin(?![\w-])")
 _UTILITY = re.compile(r"\b(?:animate-spin|fa-spin)(?![\w-])")
-_COMMENT_LINE = re.compile(r"^[ \t]*(?://|\*|/\*).*$", re.M)
 
 
 def _code_only(text: str) -> str:
     """*text* with block comments blanked (newlines kept) and comment lines dropped."""
-    return _COMMENT_LINE.sub("", strip_html_and_block_comments(text))
+    return drop_comment_lines(strip_html_and_block_comments(text))
 
 
 # 30 and 321 measured on bb5f0299e0; 15 and 317 after the first batch.

@@ -21,13 +21,13 @@ Design decisions:
 
 import asyncio
 import os
-import re
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List
 
 from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.text_tokens import word_token_list
 
 logger = get_logger(__name__)
 
@@ -135,7 +135,7 @@ _SYM_STOPWORDS = frozenset(
 
 def _extract_terms(text: str) -> set:
     """Salient alphanumeric terms (len>2, non-stopword) for the symbolic index."""
-    tokens = re.findall(r"[a-z0-9]+", (text or "").lower())
+    tokens = word_token_list(text or "")
     return {t for t in tokens if len(t) > 2 and t not in _SYM_STOPWORDS}
 
 

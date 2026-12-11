@@ -230,23 +230,45 @@ def ip_locality(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> str:
     return PUBLIC
 
 
+IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
+
+
+async def resolve_url_addresses_async(url: str, *, timeout: float = _DNS_TIMEOUT_SECONDS) -> list[IPAddress]:
+    """Every address *url*'s host resolves to, in ONE lookup; empty for no host or an unresolvable one.
+
+    An IP-literal host is returned as is, without a lookup. Callers that must classify AND apply the hard
+    blocks (#19822) take this list once and judge both from it, so a host that answers differently on a
+    second lookup (DNS rebinding) cannot be admitted by the second answer.
+    """
+    host = (urlparse(url).hostname or "").strip("[]").split("%", 1)[0].lower()
+    if not host:
+        return []
+    try:
+        return [ipaddress.ip_address(host)]
+    except ValueError:
+        return await _resolve_addresses(host, timeout)
+
+
+def locality_of_addresses(addresses: Collection[IPAddress]) -> str:
+    """The class of a resolved address set: ``public`` if empty or any address is public, else the common class."""
+    classes = {ip_locality(ip) for ip in addresses}
+    if not classes or PUBLIC in classes:
+        return PUBLIC
+    return LOOPBACK if classes == {LOOPBACK} else PRIVATE
+
+
+def any_hard_blocked(addresses: Collection[IPAddress]) -> bool:
+    """True if any address is never a legitimate egress target (loopback, link-local/metadata, reserved, ...)."""
+    return any(_ip_is_hard_blocked(ip) for ip in addresses)
+
+
 async def url_locality_async(url: str, *, timeout: float = _DNS_TIMEOUT_SECONDS) -> str:
     """The locality class of *url*'s host, resolved to addresses and failing closed.
 
     A hostname is ``loopback`` or ``private`` only when it resolves and EVERY address does; an unresolvable or
     empty host, or any public address among the answers, makes it ``public``.
     """
-    host = (urlparse(url).hostname or "").strip("[]").split("%", 1)[0].lower()
-    if not host:
-        return PUBLIC
-    try:
-        addresses = [ipaddress.ip_address(host)]
-    except ValueError:
-        addresses = await _resolve_addresses(host, timeout)
-    classes = {ip_locality(ip) for ip in addresses}
-    if not classes or PUBLIC in classes:
-        return PUBLIC
-    return LOOPBACK if classes == {LOOPBACK} else PRIVATE
+    return locality_of_addresses(await resolve_url_addresses_async(url, timeout=timeout))
 
 
 async def _resolve_addresses(host: str, timeout: float) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:

@@ -144,6 +144,7 @@ watchdog
 # Media processing pipelines (Issue #932)
 aiohttp  # Async HTTP client - SECURITY UPDATE
 httpx  # Issue #4412: hub registry fetches (async HTTP)
+httpx2  # starlette TestClient uses it; without it starlette warns and falls back to deprecated httpx (#22933)
 pywebpush>=2.5.0        # VAPID/RFC8291 browser push delivery (GH#4459)
 beautifulsoup4  # HTML parsing for link pipeline
 Pillow  # Image processing - SECURITY UPDATE (8 GHSA fixed only in 13.0.0)

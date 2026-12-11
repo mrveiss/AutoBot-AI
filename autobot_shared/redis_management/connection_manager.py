@@ -42,6 +42,7 @@ from autobot_shared.redis_management.config import (
     RedisDbConfig,
 )
 from autobot_shared.redis_management.database_names import database_number, validated_name
+from autobot_shared.redis_management.instrumented_clients import InstrumentedAsyncRedis, InstrumentedRedis
 from autobot_shared.redis_management.pool_params import PoolParamsMixin
 from autobot_shared.redis_management.pool_stats import count_idle_connections, pool_statistics, split_pool_key
 from autobot_shared.redis_management.statistics import (
@@ -859,7 +860,7 @@ class RedisConnectionManager(PoolParamsMixin):
             self._ensure_sync_pool_exists(database_name, decode_responses)
 
             pool = self._sync_pools[self._pool_key(database_name, decode_responses)]
-            client = redis.Redis(connection_pool=pool)
+            client = InstrumentedRedis(connection_pool=pool, metrics_database=database_name)
             client.ping()
 
             return self._handle_sync_client_success(database_name, client, start_time)
@@ -935,12 +936,9 @@ class RedisConnectionManager(PoolParamsMixin):
     async def _create_and_verify_async_client(
         self, database_name: str, decode_responses: bool | None = None
     ) -> async_redis.Redis:
-        """
-        Create async Redis client from pool and verify connection.
-
-        Issue #620.
-        """
-        client = async_redis.Redis(connection_pool=self._async_pools[self._pool_key(database_name, decode_responses)])
+        """Create async Redis client from pool and verify connection (Issue #620)."""
+        pool = self._async_pools[self._pool_key(database_name, decode_responses)]
+        client = InstrumentedAsyncRedis(connection_pool=pool, metrics_database=database_name)
         await client.ping()  # type: ignore[misc]  # GH#7105: redis ping() is Awaitable at runtime but stubs disagree
         self._active_async_connections.add(client)
         return client

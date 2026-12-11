@@ -32,6 +32,11 @@ def _register_one(service: str, config_cls, observer_cls, url_attr: str) -> None
         cfg = config_cls()
         if cfg.enabled and destination_allowed(service, getattr(cfg, url_attr)):
             register(observer_cls(cfg))
+            if service == "langfuse":
+                logger.warning(
+                    "LLM tracing for langfuse is checked at startup only, not at send time: its client is not "
+                    "verified to accept a guarded HTTP client (#20144)"
+                )
     except Exception as exc:  # noqa: BLE001 -- optional tracing must never stop the app
         logger.warning("LLM tracing for %s not registered (%s)", service, type(exc).__name__)
 

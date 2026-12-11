@@ -271,3 +271,17 @@ def test_foo():
     assert len(findings) == 1
     assert "src.something" in findings[0][1]
     assert "#6987" in findings[0][1]  # Should reference the original issue
+
+
+def test_main_reports_a_bad_file_and_passes_a_clean_one(tmp_path: Path, caplog) -> None:
+    """The shared run-loop's verdicts and output line for this checker (#22550)."""
+    head = "from unittest.mock import patch\n\ndef test_foo():\n"
+    bad = tmp_path / "bad_test.py"
+    bad.write_text(head + "    with patch('src.module.func'):\n        pass\n", encoding="utf-8")
+    clean = tmp_path / "clean_test.py"
+    clean.write_text(head + "    with patch('json.dumps'):\n        pass\n", encoding="utf-8")
+    assert hook.main([str(clean)]) == 0
+    assert caplog.text == ""
+    assert hook.main([str(bad)]) == 1
+    assert f"[no-src-mock-path] {bad}:4: " in caplog.text
+    assert "banned patch target(s) found" in caplog.text

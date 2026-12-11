@@ -108,3 +108,28 @@ def test_the_in_memory_fake_rejects_and_beside_another_top_level_key(call: str) 
             getattr(fake, call)(where=_AND_WITH_SIBLING)
     with pytest.raises(ValueError, match="exactly one operator"):
         InMemoryCollection("empty_18820").get(where=_AND_WITH_SIBLING)
+
+
+_MULTI_KEY = {"collection": "docs", "verification_status": "verified"}
+_MULTI_KEY_IN_AND = {"$and": [{"collection": "docs"}, {"a": 1, "b": 2}]}
+
+
+@pytest.mark.parametrize("where", [_MULTI_KEY, _MULTI_KEY_IN_AND], ids=["top_level", "inside_and"])
+def test_real_chromadb_rejects_a_multi_key_where(where: dict) -> None:
+    """#18970 control: a plain multi-key ``where`` is refused by the real library."""
+    with pytest.raises(ValueError, match="exactly one operator"):
+        _real_collection().get(where=where)
+
+
+@pytest.mark.parametrize("call", ["get", "query", "delete"])
+@pytest.mark.parametrize("where", [_MULTI_KEY, _MULTI_KEY_IN_AND], ids=["top_level", "inside_and"])
+def test_the_in_memory_fake_rejects_a_multi_key_where_like_real_chromadb(call: str, where: dict) -> None:
+    """#18970: the fake raised nothing for ``{"a": 1, "b": 2}``, so tests passed on code that fails live."""
+    fake = _fake_collection()
+    with pytest.raises(ValueError, match="exactly one operator"):
+        if call == "query":
+            fake.query(query_embeddings=[[1.0, 0.0]], n_results=4, where=where)
+        else:
+            getattr(fake, call)(where=where)
+    with pytest.raises(ValueError, match="exactly one operator"):
+        InMemoryCollection("empty_18970").get(where=where)
