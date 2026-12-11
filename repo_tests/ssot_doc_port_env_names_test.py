@@ -11,9 +11,10 @@ The doc states the env names a second time, so it is a second definition that dr
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+from repo_tests._paths import repo_root
+
+ROOT = repo_root()
 DOC = ROOT / "docs" / "architecture" / "SSOT_CONFIGURATION_ARCHITECTURE.md"
 SSOT = ROOT / "autobot_shared" / "ssot_config.py"
 _BLOCK_START = "# SERVICE PORTS"

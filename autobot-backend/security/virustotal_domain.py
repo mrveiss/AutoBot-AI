@@ -18,6 +18,7 @@ from urllib.parse import quote
 
 import aiohttp
 
+from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
 from security.threat_intel_quota import VIRUSTOTAL, acquire_provider_slot
 
@@ -31,7 +32,9 @@ async def _read_report(client: "VirusTotalClient", domain: str, api_key: str) ->
     endpoint = f"{client.BASE_URL}/domains/{quote(domain, safe='')}"
     headers = {"x-apikey": api_key, "Accept": "application/json"}
     timeout = aiohttp.ClientTimeout(total=client._timeout)
-    async with await client._http_client.get(endpoint, headers=headers, timeout=timeout) as response:
+    async with await client._http_client.get(
+        endpoint, headers=headers, timeout=timeout, guard_egress=EGRESS_POLICY
+    ) as response:
         if response.status == 200:
             return client._parse_url_response(await response.json())
         if response.status == 404:
