@@ -22,6 +22,8 @@ import shlex
 import yaml
 from repo_tests._paths import repo_root
 
+from tools.lint._comment_syntax import strip_trailing_comment
+
 _CI = repo_root() / ".github" / "workflows" / "ci.yml"
 _JOB = "python-shard"
 _SETTING = "PYTEST_FAULTHANDLER_TIMEOUT_S"
@@ -130,7 +132,7 @@ def test_every_shard_run_is_classified_for_a_crashed_worker():
         assert min(order) >= 0, f"{name!r} lacks the pytest | tee, PIPESTATUS or crash-gate call"
         pytest_at = body.find(body_lines[order[0]])
         assert pytest_at < order[1] < order[2] < order[3], f"{name!r}: want pytest|tee, then PIPESTATUS, then the gate"
-        code = [x for x in body_lines if not x.startswith("#")]
+        code = [c for c in (strip_trailing_comment(x, ("#",), escapes=True).strip() for x in body_lines) if c]
         gate_line = next(x for x in code if "scripts/ci/pytest_crash_gate.sh" in x)
         is_slm = "slm" in name.lower()
         assert ("--empty-ok" in gate_line) == is_slm, f"{name!r}: --empty-ok belongs to the SLM step only"
