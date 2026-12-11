@@ -43,6 +43,8 @@ REACH_ROOTS = {
         "autobot_shared",
     ),
     "repo_tests/ci_requirements_one_install_20191_test.py": (".github/workflows",),
+    "repo_tests/ci_sidepiece_every_job_22975_test.py": (".github/workflows",),
+    "repo_tests/ci_trusted_sidepiece_all_workflows_test.py": (".github/actions", ".github/workflows"),
     "repo_tests/client_error_not_server_error_21943_test.py": (
         "autobot-backend",
         "autobot-slm-backend",
