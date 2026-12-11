@@ -9,8 +9,11 @@ the route has answered, so a failed write reached only the server log and the ca
 A route that deactivates or deletes commits through :func:`commit_reporting_revocation` instead, so it
 learns of the failure while it can still answer.
 
-The change stays committed. The answer is 503 (not 500: nothing is broken in the request, the revocation
-store is unavailable) and says the change applied but existing sessions may not have been revoked. Repeating
+The change stays committed. The answer is 503 (not 500: nothing is broken in the request, a store is
+unavailable) when either the revocation marker (:class:`PasswordEpochWriteError`) or the membership-epoch bump
+(:class:`MembershipEpochBumpError`, the team-lookup cache invalidation) could not be written. The marker's
+message says existing sessions may not have been revoked; the bump's says the team-lookup caches may be stale;
+if both failed the revocation message wins. Repeating
 the request is safe and re-attempts the marker: deactivating an inactive account or organisation queues it
 again, and so does deleting one that was soft-deleted. A hard-deleted account or organisation cannot be
 retried, because its rows and usernames are gone, and neither can a rename, because the old name is no longer
@@ -21,12 +24,39 @@ from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.db_session import PostCommitCallbackError, commit_and_run_post_commit
+from autobot_shared.membership_epoch import MembershipEpochBumpError
 from autobot_shared.user_management.password_epoch import PasswordEpochWriteError
 
 #: What the caller is told; no username, store name or count (the server log has them).
 REVOCATION_INCOMPLETE_MESSAGE = (
     "The change was applied, but existing sessions may not have been revoked. "
     "Repeat the request to retry the revocation."
+)
+
+#: The access change is saved but the team-lookup caches were not told (the membership-epoch bump failed).
+MEMBERSHIP_INCOMPLETE_MESSAGE = (
+    "The change was applied, but team access caches may not have been invalidated. "
+    "Repeat the request to retry the invalidation."
+)
+
+#: A deletion cannot be repeated (a hard-deleted row is gone and a soft-deleted team is no longer found, so a
+#: repeat answers 404): the caches expire on their own.
+MEMBERSHIP_NOT_REPEATABLE_MESSAGE = (
+    "The deletion was applied, but team access caches may not have been invalidated. "
+    "They expire on their own; do not repeat the request."
+)
+
+#: A hard delete cannot be repeated (the account or organisation and its username are gone, a repeat answers 404):
+#: the sessions it held end when they expire.
+REVOCATION_NOT_REPEATABLE_MESSAGE = (
+    "The deletion was applied, but existing sessions may not have been revoked. "
+    "They end when they expire; do not repeat the request."
+)
+
+#: A member removal cannot be repeated (the membership row is gone, a repeat answers 400).
+MEMBERSHIP_REMOVAL_INCOMPLETE_MESSAGE = (
+    "The removal was applied, but team access caches may not have been invalidated. "
+    "They expire on their own; do not repeat the request."
 )
 
 #: A rename cannot be retried: repeating it changes nothing, so no marker for the old name is queued.
@@ -40,22 +70,42 @@ class RevocationIncompleteError(RuntimeError):
     """The change committed but a revocation marker could not be recorded."""
 
 
+class MembershipInvalidationIncompleteError(RevocationIncompleteError):
+    """The change committed but the membership-epoch bump failed (and no revocation marker did)."""
+
+
 async def commit_reporting_revocation(session: AsyncSession) -> None:
     """Commit and run the post-commit callbacks; raise :class:`RevocationIncompleteError` if a marker failed.
 
-    Any other failed callback (a cache bump) is not a revocation failure and propagates as it was.
+    A failed membership-epoch bump raises :class:`MembershipInvalidationIncompleteError`; if a marker failed
+    too, the revocation error wins. A ``PostCommitCallbackError`` holding a marker or bump error plus unrelated
+    errors also answers as incomplete (each failure was already logged by ``_run_post_commit_callbacks``); one
+    holding only unrelated errors propagates as it was.
     """
     try:
         await commit_and_run_post_commit(session)
     except PostCommitCallbackError as exc:
         if any(isinstance(error, PasswordEpochWriteError) for error in exc.errors):
             raise RevocationIncompleteError(REVOCATION_INCOMPLETE_MESSAGE) from exc
+        if any(isinstance(error, MembershipEpochBumpError) for error in exc.errors):
+            raise MembershipInvalidationIncompleteError(MEMBERSHIP_INCOMPLETE_MESSAGE) from exc
         raise
 
 
-async def commit_or_503(session: AsyncSession, message: str = REVOCATION_INCOMPLETE_MESSAGE) -> None:
-    """:func:`commit_reporting_revocation`, answering an incomplete revocation as HTTP 503."""
+async def commit_or_503(
+    session: AsyncSession,
+    message: str = REVOCATION_INCOMPLETE_MESSAGE,
+    *,
+    membership_message: str = MEMBERSHIP_INCOMPLETE_MESSAGE,
+) -> None:
+    """:func:`commit_reporting_revocation`, answering an incomplete revocation as HTTP 503.
+
+    *message* is the 503 detail for a failed revocation marker; *membership_message* the detail for a failed
+    membership-epoch bump (a hard delete passes the one that says not to repeat).
+    """
     try:
         await commit_reporting_revocation(session)
+    except MembershipInvalidationIncompleteError as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=membership_message) from exc
     except RevocationIncompleteError as exc:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=message) from exc
