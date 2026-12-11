@@ -18,11 +18,12 @@ from types import SimpleNamespace
 
 import pytest
 
+from testkit.provider_call_doubles import FakeClock, NoRetry, OpenGate, PassthroughBreaker, TimedProvider
+
 from . import base_provider, notify_delivery
 from .admission import AdmissionTimeout
 from .base_provider import BaseProvider
 from .models import LLMRequest
-from testkit.provider_call_doubles import FakeClock, NoRetry, OpenGate, PassthroughBreaker, TimedProvider
 
 
 class _ParkingRegistry:

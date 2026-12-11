@@ -17,15 +17,15 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from typing import AsyncIterator, List
 
 import pytest
+
+from testkit.provider_call_doubles import PROVIDER_S, FakeClock, NoRetry, OpenGate, PassthroughBreaker, TimedProvider
 
 from . import base_provider, rate_limit_backoff
 from .base_provider import BaseProvider
 from .models import LLMRequest, LLMResponse
 from .rate_limit_backoff import RateLimitError
-from testkit.provider_call_doubles import PROVIDER_S, FakeClock, NoRetry, OpenGate, PassthroughBreaker, TimedProvider
 
 HOLD_S = 5.0
 
