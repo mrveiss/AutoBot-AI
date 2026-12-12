@@ -14639,10 +14639,12 @@ export interface paths {
         put?: never;
         /**
          * Reload Mcp Bridge
-         * @description Hot-reload a bridge module and refresh its manifest (Issue #4462).
+         * @description Pick up a changed bridge by restarting the backend (Issue #4462, #22946).
          *
-         *     Returns 202 because importlib.reload only affects the current uvicorn worker;
-         *     other workers retain the previous state until they are restarted.
+         *     Nothing is re-imported in a running worker: ``importlib.reload`` reached only the worker that took the
+         *     request. The restart is scheduled through the SLM, on every node holding the backend role, so each loads the
+         *     bridge once and rebuilds the manifest registry from the fresh module at boot. Returns 202 (accepted); the
+         *     message names the nodes.
          */
         post: operations["reload_mcp_bridge_api_mcp_bridges__name__reload_post"];
         delete?: never;
@@ -19338,13 +19340,7 @@ export interface paths {
         put?: never;
         /**
          * Reload Plugin
-         * @description Reload a plugin.
-         *
-         *     Args:
-         *         plugin_name: Plugin name
-         *
-         *     Returns:
-         *         Success message
+         * @description Pick up changed plugin code: a backend restart on every backend node, never an in-place reload (#22946).
          */
         post: operations["reload_plugin_api_plugins__plugin_name__reload_post"];
         delete?: never;
@@ -37268,7 +37264,7 @@ export interface paths {
         put?: never;
         /**
          * Reload Chat Workflow
-         * @description Reload all chat workflow modules without restarting the backend
+         * @description Pick up changed chat workflow modules: schedules a backend restart (#22946), so every worker loads them once
          */
         post: operations["reload_chat_workflow_api_hot_reload_chat_workflow_post"];
         delete?: never;
@@ -37288,7 +37284,7 @@ export interface paths {
         put?: never;
         /**
          * Reload Module
-         * @description Reload a specific module
+         * @description Pick up a changed module: schedules a backend restart (#22946); the module is not re-imported in place
          */
         post: operations["reload_module_api_hot_reload_module_post"];
         delete?: never;

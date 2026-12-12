@@ -7,8 +7,8 @@
 Same shape as `backend_gpu_torch_gating_test.py` (#15162), for the sibling
 defect: `gpu_vector_search.py`'s GPU-accelerated search (#387) has been
 unreachable since introduction, because every automated install path only
-ever provided `faiss-cpu` — the module's own `FAISS_GPU_AVAILABLE` flag is
-always `False`. This pins the fix: `requirements-gpu-faiss.txt` installs
+ever provided `faiss-cpu` — the module's own `faiss_gpu_available()` (was the
+`FAISS_GPU_AVAILABLE` flag, #22946) is always `False`. This pins the fix: `requirements-gpu-faiss.txt` installs
 on `backend_gpu_available` alone, and `faiss-cpu` is removed first since
 `faiss-cpu`/`faiss-gpu` are two different package names that both provide the
 top-level `faiss` module (unlike torch's single-package, index-url-selected

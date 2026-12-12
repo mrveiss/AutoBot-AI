@@ -218,7 +218,10 @@ jobs:
           # sweep would abort here before rc is captured, and a real offender would be filed
           # as "could not run" (#16237). Not `|| true`: that resets PIPESTATUS.
           set +e
-          python -m pytest repo_tests/import_hermeticity_test.py -p no:cacheprovider -q \
+          # #22946: import_double_load_test.py is the double-load guard; it installs repo_tests/_import_once_hook.py
+          # into the same sandbox (hook_source -> sitecustomize), so it reads the same population and env as the sweep.
+          python -m pytest repo_tests/import_hermeticity_test.py repo_tests/import_double_load_test.py \
+            -p no:cacheprovider -q \
             2>&1 | tee sweep-output.txt
           rc=${PIPESTATUS[0]}
           set -e
