@@ -250,7 +250,7 @@
 }
 
 @utility card {
-  @apply relative flex flex-col min-w-0 wrap-break-word bg-autobot-bg-card rounded-lg shadow-xl-soft;
+  @apply relative flex flex-col min-w-0 wrap-break-word bg-autobot-bg-elevated rounded-lg shadow-xl-soft;
 }
 
 @utility card-header {

@@ -9,7 +9,7 @@
     <div
       v-for="approval in approvals"
       :key="approval.id"
-      class="bg-autobot-bg-card rounded-lg border border-autobot-border p-4"
+      class="bg-autobot-bg-secondary rounded-lg border border-autobot-border p-4"
     >
       <div class="flex items-start justify-between mb-2">
         <div>

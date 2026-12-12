@@ -12,7 +12,7 @@
           'px-3 py-1.5 rounded-sm text-sm border transition-colors',
           modelValue === m.value
             ? 'bg-autobot-primary border-autobot-primary text-autobot-text-on-primary'
-            : 'bg-autobot-bg-card border-autobot-border text-autobot-text-secondary hover:border-autobot-border-strong',
+            : 'bg-autobot-bg-secondary border-autobot-border text-autobot-text-secondary hover:border-autobot-border-strong',
         ]"
         @click="$emit('update:modelValue', m.value)"
       >

@@ -188,7 +188,7 @@ const detectLanguage = async () => {
 <style scoped>
 @reference "../../assets/tailwind.css";
 .translation-panel {
-  @apply border border-autobot-border rounded-lg bg-autobot-bg-card
+  @apply border border-autobot-border rounded-lg bg-autobot-bg-elevated
     shadow-lg mb-3;
 }
 

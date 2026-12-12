@@ -48,7 +48,7 @@ function save() {
     <BaseInput v-model="duration" size="sm" inputmode="decimal" :label="t('llc.workflowPlanner.measure.duration')" />
     <select
       v-model="unit"
-      class="rounded-md border border-autobot-border bg-autobot-bg-card px-2 py-1.5 text-sm text-autobot-text-primary"
+      class="rounded-md border border-autobot-border bg-autobot-bg-input px-2 py-1.5 text-sm text-autobot-text-primary"
       :aria-label="t('llc.workflowPlanner.measure.unit')"
     >
       <option v-for="u in DURATION_UNITS" :key="u" :value="u">{{ t(`llc.workflowPlanner.unit.${u}`) }}</option>

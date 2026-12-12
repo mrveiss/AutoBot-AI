@@ -39,7 +39,7 @@ const emit = defineEmits<{ select: [node: OrgNode] }>()
   <div class="flex flex-col items-center gap-1">
     <div
       class="relative cursor-pointer rounded-xl border-2 p-3 min-w-[130px] text-center transition-shadow hover:shadow-md"
-      :class="node.is_human ? 'border-blue-300 bg-blue-50 dark:bg-blue-900/20' : 'border-indigo-200 bg-autobot-bg-card'"
+      :class="node.is_human ? 'border-blue-300 bg-blue-50 dark:bg-blue-900/20' : 'border-indigo-200 bg-autobot-bg-elevated'"
       @click="emit('select', node)"
     >
       <div class="flex justify-center mb-1">

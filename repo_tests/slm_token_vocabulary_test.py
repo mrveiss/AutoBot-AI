@@ -23,10 +23,17 @@ from __future__ import annotations
 
 import itertools
 import re
+from pathlib import Path
 
 from repo_tests._paths import repo_root
 
-from tools.lint._comment_syntax import strip_block_comments
+from tools.lint._comment_syntax import (
+    SCRIPT_ELEMENT_FLAGS,
+    SCRIPT_OR_STYLE_ELEMENT,
+    code_text,
+    strip_block_comments,
+    strip_html_comments,
+)
 
 _ROOT = repo_root()
 _DOC = _ROOT / "docs" / "developer" / "DESIGN_SYSTEM.md"
@@ -432,3 +439,123 @@ def test_no_state_variant_resolves_to_its_base() -> None:
         f"{len(found)} class lists give a state the same utility as its base, so the state shows no change: "
         f"{found[:20]}. Use the -hover step of the base, or a hover tint token (--ok-bg-hover, --color-*-bg-hover)."
     )
+
+
+# #22369: the card surface has one name in the SLM. `bg-autobot-bg-card` is retired; the
+# `--color-autobot-bg-card` theme mapping stays only for the user-frontend contract (#14775) and
+# does not match, because the utility must not be preceded by `-` or a word character.
+_RETIRED_CARD_UTILITY = re.compile(r"(?<![\w-])bg-autobot-bg-card(?![\w-])")
+
+
+_SCRIPT_OR_STYLE = re.compile(SCRIPT_OR_STYLE_ELEMENT, SCRIPT_ELEMENT_FLAGS)
+
+
+def _split_style_bodies(text: str) -> tuple[list[str], str]:
+    """The ``<style>`` bodies of a ``.vue``/``.html`` text, and the text with each body blanked (newlines kept).
+
+    Taken from the RAW text, before any ``<!-- -->`` stripping, and from the one canonical script-or-style element
+    pattern (``SCRIPT_OR_STYLE_ELEMENT``), read left to right so a ``<style>`` inside a ``<script>`` is script text."""
+    bodies: list[str] = []
+
+    def take(match: re.Match) -> str:
+        if match.group("elem_tag").lower() != "style":
+            return match.group()
+        bodies.append(match.group("elem_body"))
+        head, tail = match.start("elem_body") - match.start(), match.end("elem_body") - match.start()
+        whole = match.group()
+        return whole[:head] + re.sub(r"[^\n]", " ", whole[head:tail]) + whole[tail:]
+
+    return bodies, _SCRIPT_OR_STYLE.sub(take, text)
+
+
+def _retired_card_uses(text: str, name: str = "sample.vue") -> list[str]:
+    """Uses of the retired utility in code, the comments removed by the file's own syntax. A ``.vue``/``.html``
+    ``<style>`` body is CSS: read like a ``.css`` file (``/* */`` only, no ``//`` or ``<!--``), before the rest is
+    read. The rest of a ``.vue`` loses its HTML comments (script-aware) and then reads per region (template
+    verbatim, script lexed); of an ``.html`` only its HTML comments go; ``.css`` only ``/* */``; others the lexer."""
+    suffix = Path(name).suffix
+    styles: list[str] = []
+    if suffix in (".vue", ".html"):
+        styles, text = _split_style_bodies(text)
+    if suffix == ".html":
+        code = strip_html_comments(text)
+    elif suffix == ".css":
+        code = strip_block_comments(text)
+    elif suffix == ".vue":
+        code = code_text(strip_html_comments(text), name=name, strip_trailing=True)
+    else:
+        code = code_text(text, name=name, strip_trailing=True)
+    code = "\n".join([code, *(strip_block_comments(body) for body in styles)])
+    return _RETIRED_CARD_UTILITY.findall(code)
+
+
+def test_the_retired_card_detector_flags_every_spelling() -> None:
+    for sample in (
+        '<div class="bg-autobot-bg-card p-4">',
+        """<div :class="['x', 'hover:bg-autobot-bg-card']">""",
+        ".card { @apply bg-autobot-bg-card; }",
+        '<!-- /* -->\n<div class="bg-autobot-bg-card">\n<!-- */ -->',
+    ):
+        assert _retired_card_uses(sample), sample
+    assert _retired_card_uses("const c = 'bg-autobot-bg-card' // x", "a.ts")
+    # a ``/*`` in an attribute or a glob string is data, not a comment opener
+    assert _retired_card_uses(
+        '<template><input placeholder="/logs/*">'
+        '<div class="bg-autobot-bg-card"></div></template>\n<style>/* x */</style>',
+        "a.vue",
+    )
+    assert _retired_card_uses(
+        "<script setup>const g = import.meta.glob('./*.vue'); const c = 'bg-autobot-bg-card'; /* x */</script>",
+        "b.vue",
+    )
+
+
+def test_the_retired_card_detector_reads_css_and_style_bodies_as_css_and_ignores_the_mapping() -> None:
+    # CSS has no ``#`` comments: a hex colour or an id selector is code
+    assert _retired_card_uses(".card { background: #fff; @apply bg-autobot-bg-card; }", "c.css")
+    assert _retired_card_uses("#panel { @apply bg-autobot-bg-card; }", "d.css")
+    assert _retired_card_uses('<div style="color:#fff" class="bg-autobot-bg-card">', "index.html")
+    assert not _retired_card_uses("/* bg-autobot-bg-card was retired */", "e.css")
+    assert not _retired_card_uses("// bg-autobot-bg-card was retired", "a.ts")
+    # a ``<style>`` body is CSS: ``//`` in a url() and ``<!--`` inside a ``/* */`` are not comment openers
+    assert _retired_card_uses("<style>.a{background:url(//c/x);@apply bg-autobot-bg-card}</style>", "a.vue")
+    assert _retired_card_uses("<style>.a{background:url(http://x);@apply bg-autobot-bg-card}</style>", "a.vue")
+    css = "<style>/* <!-- */ .a{@apply bg-autobot-bg-card} /* --> */</style>"
+    assert _retired_card_uses(css, "a.vue") and _retired_card_uses(css, "index.html")
+    assert not _retired_card_uses("<style>/* bg-autobot-bg-card was retired */</style>", "a.vue")
+    assert not _retired_card_uses("<!-- bg-autobot-bg-card was retired -->")
+    assert not _retired_card_uses("--color-autobot-bg-card: var(--bg-card);")
+    assert not _retired_card_uses("/* bg-autobot-bg-card was retired */")
+
+
+def test_no_bg_autobot_bg_card_in_slm_source() -> None:
+    files = _slm_files(".vue", ".ts", ".css") + [_SLM / "index.html"]
+    assert any(p.suffix == ".vue" for p in files) and any(p.suffix == ".css" for p in files)
+    found = [str(p.relative_to(_ROOT)) for p in files if _retired_card_uses(_read(p), p.name)]
+    assert not found, f"bg-autobot-bg-card is retired; use bg-autobot-bg-secondary (the one card surface): {found}"
+
+
+# The user frontend's remaining `bg-autobot-bg-card` uses (#22547): the files an open chat-panel PR still holds.
+# Shrink-only: convert a file, then delete it from this set; never add one.
+_USER_CARD_HELD = frozenset(
+    {
+        "autobot-frontend/src/components/chat/ChatFilePanel.vue",
+        "autobot-frontend/src/components/chat/FilePreviewPane.vue",
+        "autobot-frontend/src/components/chat/VoiceConversationPanel.vue",
+        "autobot-frontend/src/components/file-browser/FileBrowser.vue",
+        "autobot-frontend/src/components/file-browser/FileListTable.vue",
+        "autobot-frontend/src/components/file-browser/FilePreview.vue",
+        "autobot-frontend/src/components/file-browser/FileTreeView.vue",
+    }
+)
+
+
+def test_no_bg_autobot_bg_card_in_user_frontend_outside_the_held_files() -> None:
+    src = _ROOT / "autobot-frontend" / "src"
+    files = [p for p in src.rglob("*") if p.suffix in (".vue", ".ts", ".css") and "node_modules" not in p.parts]
+    assert any(p.suffix == ".vue" for p in files) and any(p.suffix == ".css" for p in files)
+    found = {str(p.relative_to(_ROOT)) for p in files if _retired_card_uses(_read(p), p.name)}
+    assert (
+        not found - _USER_CARD_HELD
+    ), f"bg-autobot-bg-card is retired; use bg-autobot-bg-elevated or -input: {sorted(found - _USER_CARD_HELD)}"
+    assert not _USER_CARD_HELD - found, f"converted; remove from _USER_CARD_HELD: {sorted(_USER_CARD_HELD - found)}"

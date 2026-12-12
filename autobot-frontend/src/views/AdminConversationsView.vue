@@ -221,7 +221,7 @@ onMounted(load)
             <li
               v-for="(m, i) in transcript.messages"
               :key="m.id ?? i"
-              class="border border-autobot-border rounded-lg bg-autobot-bg-card p-3"
+              class="border border-autobot-border rounded-lg bg-autobot-bg-elevated p-3"
             >
               <div class="flex items-center justify-between gap-2 text-xs text-autobot-text-muted mb-1">
                 <span class="font-semibold uppercase tracking-wide text-autobot-text-secondary">

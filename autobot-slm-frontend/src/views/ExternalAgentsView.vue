@@ -229,7 +229,7 @@ onMounted(() => {
     </div>
 
     <!-- Agent table -->
-    <div v-else class="bg-autobot-bg-card rounded-xl overflow-hidden border border-autobot-border">
+    <div v-else class="bg-autobot-bg-secondary rounded-xl overflow-hidden border border-autobot-border">
       <table class="w-full text-sm">
         <thead>
           <tr class="border-b border-autobot-border text-autobot-text-tertiary text-left">

@@ -230,7 +230,7 @@ function groupLabel(group: OrgPeopleGroup): string {
   <section data-testid="org-people" class="space-y-4">
     <!-- Legend: the three kinds, named and counted, with what each one is. -->
     <div
-      class="flex flex-wrap items-center gap-3 rounded-lg border border-autobot-border bg-autobot-bg-card p-3"
+      class="flex flex-wrap items-center gap-3 rounded-lg border border-autobot-border bg-autobot-bg-elevated p-3"
       data-testid="org-people-legend"
       :aria-label="t('llc.orgChart.peopleLegend')"
     >

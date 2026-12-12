@@ -18,7 +18,7 @@
           <div
             @click.stop
             @keydown.escape="closeModal"
-            class="w-full max-w-2xl bg-autobot-bg-card rounded-lg shadow-2xl border border-autobot-border overflow-hidden"
+            class="w-full max-w-2xl bg-autobot-bg-elevated rounded-lg shadow-2xl border border-autobot-border overflow-hidden"
           >
             <!-- Search Input -->
             <div class="p-4 border-b border-autobot-border">

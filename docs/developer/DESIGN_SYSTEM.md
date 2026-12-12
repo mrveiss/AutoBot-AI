@@ -50,11 +50,10 @@ All base tokens are defined once, in `src/assets/css/design-tokens.css`; per-the
 | Token | Use for |
 |---|---|
 | `var(--bg-primary)` | Main page background |
-| `var(--bg-secondary)` | Secondary panels, sidebars |
+| `var(--bg-secondary)` | User frontend: page-level sidebars and secondary panels (not cards). SLM: the card surface (`bg-secondary`; every SLM surface token aliases `--surface`) |
 | `var(--bg-tertiary)` | Nested surfaces, hover states |
-| `var(--bg-elevated)` | Modals, dropdowns, elevated cards |
-| `var(--bg-card)` | Card / panel backgrounds |
-| `var(--bg-input)` | Input field backgrounds |
+| `var(--bg-elevated)` | User frontend: cards, panels, popovers, dialogs (`bg-autobot-bg-elevated`) |
+| `var(--bg-input)` | User frontend: form controls (`bg-autobot-bg-input`) |
 
 ### Color — Text
 

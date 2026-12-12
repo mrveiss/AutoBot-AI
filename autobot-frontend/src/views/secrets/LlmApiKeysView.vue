@@ -24,14 +24,14 @@
         {{ t('llmKeys.rawKeyWarning') }}
       </p>
       <div class="flex items-center gap-2">
-        <code class="flex-1 text-sm font-mono bg-autobot-bg-card px-2 py-1 rounded border">{{ newRawKey }}</code>
+        <code class="flex-1 text-sm font-mono bg-autobot-bg-elevated px-2 py-1 rounded border">{{ newRawKey }}</code>
         <button class="btn-secondary text-xs" @click="copyRawKey">{{ t('common.copy') }}</button>
       </div>
       <button class="mt-2 text-xs text-yellow-600 underline" @click="newRawKey = ''">{{ t('common.dismiss') }}</button>
     </div>
 
     <!-- Keys table -->
-    <div class="bg-autobot-bg-card rounded-lg shadow overflow-x-auto">
+    <div class="bg-autobot-bg-elevated rounded-lg shadow overflow-x-auto">
       <table class="w-full text-sm">
         <thead class="bg-autobot-bg-surface text-autobot-text-muted uppercase text-xs">
           <tr>
