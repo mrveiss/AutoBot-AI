@@ -43,6 +43,13 @@ ANALYTICS_ROUTER_CONFIGS: List[Tuple[str, str, List[str], str]] = [
         ["code-evolution", "analytics"],
         "analytics_evolution",
     ),
+    # #18748: analysis history/trends/compare; the routes sit under /code-intelligence beside POST /analyze
+    (
+        "api.code_intelligence_analysis",
+        "/code-intelligence",
+        ["code-intelligence", "code-analysis"],
+        "code_intelligence_analysis",
+    ),
     (
         "api.analytics_debt",
         "/debt",
