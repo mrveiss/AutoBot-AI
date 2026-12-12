@@ -13,8 +13,14 @@ from pathlib import Path
 
 import yaml
 from repo_tests._paths import repo_root
+from tools.lint._comment_syntax import strip_trailing_comment
 
 _ACTION = Path(".github/actions/build-smoke-images/action.yml")
+
+
+def _code_of(run: str) -> str:
+    """The ``run`` script with comments stripped, so a commented-out retry does not satisfy the checks."""
+    return "\n".join(strip_trailing_comment(line, ("#",), escapes=True) for line in run.splitlines())
 
 
 def _step() -> dict:
@@ -23,7 +29,7 @@ def _step() -> dict:
 
 
 def test_the_compose_pull_goes_through_the_bounded_retry():
-    run = _step()["run"]
+    run = _code_of(_step()["run"])
     assert "scripts/lib/retry.sh" in run
     assert "retry_transient" in run and "pull --ignore-buildable" in run
     assert "SMOKE_PULL_ATTEMPTS:-" in run and "SMOKE_PULL_BACKOFF_SECONDS:-" in run, "bounds come from env, with defaults"
@@ -31,7 +37,7 @@ def test_the_compose_pull_goes_through_the_bounded_retry():
 
 
 def test_a_pull_that_fails_after_the_last_attempt_exits_with_its_status():
-    run = _step()["run"]
+    run = _code_of(_step()["run"])
     assert 'wait "$pull_pid" || pull_rc=$?' in run
     assert 'exit "$pull_rc"' in run
 

@@ -18,9 +18,11 @@ import tempfile
 from pathlib import Path
 
 import pytest
+import yaml
 from repo_tests import _import_hermeticity_scope as scope
 from repo_tests._import_once_hook import hook_source
 from repo_tests._paths import repo_root
+from tools.lint._comment_syntax import strip_trailing_comment
 from repo_tests.import_hermeticity_test import _MODULES_ENV, _SANDBOX, _SWEEP_ENV, _probe, _selection
 
 _REPO_ROOT = repo_root()
@@ -128,8 +130,15 @@ def test_no_module_executes_twice_when_imported_in_the_sandbox() -> None:
     assert not failures, "module(s) executed twice in one process:\n" + "\n".join(failures)
 
 
+def _code_of(run: str) -> str:
+    """A shell ``run`` block with its comments stripped, so a path named only in a comment does not count."""
+    return "\n".join(strip_trailing_comment(line, ("#",), escapes=True) for line in run.splitlines())
+
+
 def test_the_hermeticity_sweep_workflow_runs_the_double_load_guard() -> None:
     """The guard only protects what a run executes: the sweep's pytest step must name this file (#22946)."""
-    text = (_REPO_ROOT / ".github/workflows/import-hermeticity-sweep.yml").read_text(encoding="utf-8")
-    assert "repo_tests/import_double_load_test.py" in text
+    workflow = yaml.safe_load((_REPO_ROOT / ".github/workflows/import-hermeticity-sweep.yml").read_text(encoding="utf-8"))
+    runs = [step.get("run", "") for job in workflow["jobs"].values() for step in job.get("steps", [])]
+    code = [_code_of(run) for run in runs if "pytest" in run]
+    assert any("repo_tests/import_double_load_test.py" in c for c in code), "no pytest step runs the guard"
     assert {"repo_tests/import_double_load_test.py", "repo_tests/_import_once_hook.py"} <= scope.SELF_FILES

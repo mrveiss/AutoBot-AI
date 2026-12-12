@@ -233,7 +233,7 @@ jobs:
   coverage-report:
     name: coverage-report
     needs: coverage-shard
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.coverage-shard.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
