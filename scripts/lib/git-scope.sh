@@ -62,6 +62,15 @@ git_scope_die() {
     return 1
 }
 
+# Emit a non-fatal warning: an annotation in a workflow, a WARNING line elsewhere.
+git_scope_warn() {
+    if [ -n "${GITHUB_ACTIONS:-}" ]; then
+        printf '::warning::%s\n' "$*" >&2
+    else
+        printf 'WARNING: %s\n' "$*" >&2
+    fi
+}
+
 # True when $1 names a resolvable commit.
 git_scope_have_commit() {
     [ -n "${1:-}" ] || return 1
@@ -71,15 +80,22 @@ git_scope_have_commit() {
 # Deepen a shallow clone until <base> and <head> share a merge base, so the three-dot ranges the callers
 # use compute. A depth-1 fetch of the base alone leaves it unconnected to the shallow head ("no merge base").
 # Fatal when the history cannot be joined: an unconnected range must never degrade into "no changes" (#20825).
+# A failed deepening fetch is reported with git's own message, never discarded: a fetch error and a truly
+# unrelated history end in the same fatal line, and only the fetch output tells them apart (#22946).
 git_scope_connect_history() {
-    local head_sha base="$2" step
+    local head_sha base="$2" step err="" last="no fetch was needed"
     head_sha=$(git rev-parse --verify --quiet "${1}^{commit}") || return 1
     for step in 100 400 1600; do
         git merge-base "$base" "$head_sha" >/dev/null 2>&1 && return 0
-        git fetch --no-tags --deepen="$step" origin "$head_sha" "$base" >/dev/null 2>&1 || true
+        if err=$(git fetch --no-tags --deepen="$step" origin "$head_sha" "$base" 2>&1 >/dev/null); then
+            last="fetch --deepen=${step} succeeded"
+        else
+            last="fetch --deepen=${step} failed: ${err}"
+            git_scope_warn "git ${last}"
+        fi
     done
     git merge-base "$base" "$head_sha" >/dev/null 2>&1 && return 0
-    git_scope_die "'${base}' and '${head_sha}' share no merge base after deepening the clone; refusing to report an unconnected scope (#20825)." || return 1
+    git_scope_die "'${base}' and '${head_sha}' share no merge base after deepening the clone (last: ${last}); refusing to report an unconnected scope (#20825)." || return 1
 }
 
 # Resolve the base ref for "what did this change set touch?".
