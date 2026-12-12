@@ -80,12 +80,14 @@ ref_cursor = conn.execute(f"SELECT task_id, markdown_file_path FROM refs WHERE t
 
 **SQLite Optimizations Applied:**
 ```python
-conn.execute("PRAGMA journal_mode=WAL")        # Write-Ahead Logging
-conn.execute("PRAGMA synchronous=NORMAL")      # Faster writes
-conn.execute("PRAGMA cache_size=10000")        # Larger cache
-conn.execute("PRAGMA temp_store=MEMORY")       # Memory temp tables
-conn.execute("PRAGMA mmap_size=268435456")     # 256MB memory-mapped I/O
+from autobot_shared.sqlite_connection import apply_sqlite_pragmas
+
+apply_sqlite_pragmas(conn)  # the one canonical pragma set (#22328)
 ```
+
+`autobot_shared/sqlite_connection.py` owns the set: WAL, `synchronous=NORMAL`, `temp_store=MEMORY`,
+`mmap_size` 256MB, `foreign_keys=ON` and `cache_size=-64000` (negative means KiB, so about 64MB whatever the
+page size; the former 10000 was a page count). Each value is tunable through an `AUTOBOT_SQLITE_*` variable.
 
 #### 4. **HTTP Client Resource Management**
 - **Issue**: New `aiohttp.ClientSession` created for each request causing resource exhaustion

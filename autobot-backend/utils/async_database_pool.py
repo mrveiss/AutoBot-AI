@@ -21,6 +21,7 @@ import aiosqlite
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.sql_identifier import validate_sql_identifier
+from autobot_shared.sqlite_connection import apply_sqlite_pragmas_async
 
 # Import shared database helpers (Issue #292 - Eliminate duplicate code)
 from constants.threshold_constants import TimingConstants
@@ -79,12 +80,7 @@ class AsyncSQLiteConnectionPool:
 
     async def _apply_connection_pragmas(self, conn: aiosqlite.Connection) -> None:
         """Apply performance-tuning PRAGMA settings to connection. (Issue #315 - extracted)"""
-        await conn.execute("PRAGMA journal_mode=WAL")  # Write-Ahead Logging
-        await conn.execute("PRAGMA synchronous=NORMAL")  # Faster writes
-        await conn.execute("PRAGMA cache_size=10000")  # Larger cache
-        await conn.execute("PRAGMA temp_store=MEMORY")  # Use memory for temp tables
-        await conn.execute("PRAGMA mmap_size=268435456")  # 256MB memory-mapped I/O
-        await conn.execute("PRAGMA foreign_keys=ON")  # Enable foreign keys
+        await apply_sqlite_pragmas_async(conn)  # the one canonical pragma set (#22328)
 
     async def _close_connection_safely(self, conn: aiosqlite.Connection) -> None:
         """Close connection with error suppression. (Issue #315 - extracted)"""

@@ -237,6 +237,8 @@ class MemoryOptimizationApplier:
         try:
             import sqlite3
 
+            from autobot_shared.sqlite_connection import apply_sqlite_pragmas
+
             logger.info("🗄️  Optimizing SQLite database: %s", db_file.name)
 
             # Create backup first
@@ -252,10 +254,7 @@ class MemoryOptimizationApplier:
                 conn.execute("ANALYZE;")
 
                 # Set optimal pragmas
-                conn.execute("PRAGMA journal_mode=WAL;")
-                conn.execute("PRAGMA synchronous=NORMAL;")
-                conn.execute("PRAGMA cache_size=10000;")
-                conn.execute("PRAGMA temp_store=MEMORY;")
+                apply_sqlite_pragmas(conn)  # the one canonical pragma set (#22328)
 
                 conn.commit()
 
