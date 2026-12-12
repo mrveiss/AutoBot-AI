@@ -35,6 +35,11 @@ source "${REPO_ROOT}/scripts/lib/hardcoded-value-rules.sh" || {
     echo "FATAL: cannot load scripts/lib/hardcoded-value-rules.sh — refusing to report clean" >&2
     exit 1
 }
+# shellcheck source=scripts/lib/hardcoded-value-prune.sh
+source "${REPO_ROOT}/scripts/lib/hardcoded-value-prune.sh" || {
+    echo "FATAL: cannot load scripts/lib/hardcoded-value-prune.sh — refusing to prune" >&2
+    exit 1
+}
 
 BASELINE="${REPO_ROOT}/pipeline-scripts/hardcoded_values_baseline.txt"
 

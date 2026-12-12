@@ -55,7 +55,8 @@ def _scan_dirs() -> list[str]:
 def _repo_claiming_two(tmp_path: Path, occurrences: int) -> Path:
     """A tree whose baseline claims the fleet IP twice in svc.py, with *occurrences* left."""
     root = tmp_path / "repo"
-    for rel in ("pipeline-scripts/detect-hardcoded-values.sh", "scripts/lib/hardcoded-value-rules.sh"):
+    libs = ("scripts/lib/hardcoded-value-rules.sh", "scripts/lib/hardcoded-value-prune.sh")  # #18054
+    for rel in ("pipeline-scripts/detect-hardcoded-values.sh", *libs):
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(_HERE.parent / rel, root / rel)
     for scan_dir in _scan_dirs():
