@@ -98,3 +98,28 @@ def test_a_failed_attribute_lookup_leaves_sibling_attributes_and_the_package_alo
     assert recorded_failure("scoped_pkg_22946") is None
     assert sibling._resolve() is pkg.good
     assert sibling.failure is None
+
+
+def test_a_transient_os_error_through_a_lazy_attr_is_not_cached_and_the_package_not_recorded(monkeypatch):
+    monkeypatch.setattr(torch_loader, "_FAILED", {})
+    calls = []
+
+    def flaky(name):
+        calls.append(name)
+        raise OSError("transient")
+
+    monkeypatch.setattr(torch_loader.importlib, "import_module", flaky)
+    proxy = LazyAttr("scoped_pkg_22946_b", "thing")
+    for _ in range(2):
+        with pytest.raises(OSError):
+            proxy._resolve()
+    assert len(calls) == 2
+    assert proxy.failure is None
+    assert recorded_failure("scoped_pkg_22946_b") is None
+
+
+def test_one_classifier_decides_for_both_sites():
+    assert torch_loader.is_cacheable_failure(ImportError("x"))
+    assert torch_loader.is_cacheable_failure(RuntimeError("x"))
+    assert not torch_loader.is_cacheable_failure(OSError("x"))
+    assert not torch_loader.is_cacheable_failure(MemoryError())

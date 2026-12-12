@@ -49,8 +49,8 @@ def _first_party_paths(root: Path) -> list[str]:
 REACH = declare(
     "double-load-static-sources",
     discover=_first_party_paths,
-    # 3951 by this discovery function when written; pinned mid-window (3951 - 200 // 2). New in this PR, so there is
-    # no base declaration to compute from: the pin can go after merge (#19676).
+    # 3951 measured by this discovery function; pinned at 3951 - growth/2 = 3851. New in this PR, so there is no
+    # base declaration to compute from: the pin can go after merge (#19676).
     floor=3851,
     growth=200,
     what="first-party source files",

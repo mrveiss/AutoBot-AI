@@ -102,12 +102,12 @@ from services.git_tracker import start_version_checker
 from services.local_admin_socket import start_local_admin_socket
 from services.node_seeder import heal_existing_slm_node_roles
 from services.reconciler import reconciler_service
-from services.startup_reconcile import startup_reconcile
 from services.schedule_executor import start_schedule_executor, stop_schedule_executor
 from services.security_posture_auditor import (
     start_security_posture_auditor,
     stop_security_posture_auditor,
 )
+from services.startup_reconcile import startup_reconcile
 
 # #12488: split root-logger output by level instead of a single stdout
 # handler — WARNING+ (e.g. migration failures, table-collision errors)

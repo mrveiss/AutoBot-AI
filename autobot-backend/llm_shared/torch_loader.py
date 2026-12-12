@@ -65,6 +65,17 @@ def _failed_inside_torch(exc: BaseException) -> bool:
     return False
 
 
+def is_cacheable_failure(exc: BaseException) -> bool:
+    """Whether an import failure is permanent enough to remember for the process (#22946).
+
+    ``ImportError`` and ``RuntimeError`` are the ordinary shapes of a missing or broken install; anything else
+    (``AssertionError`` and the like) counts only when it was raised from torch's own frames, which means torch's
+    half-finished init is gone and a retry would re-run it. A transient ``OSError`` or ``MemoryError`` outside
+    torch says nothing lasting, so it is re-raised uncached.
+    """
+    return isinstance(exc, (ImportError, RuntimeError)) or _failed_inside_torch(exc)
+
+
 def record_failure(module: str, exc: Exception, *, package_wide: bool = True) -> None:
     """Record *exc* as the one failure of *module*'s package.
 
@@ -114,7 +125,7 @@ def lazy_torch(required: bool = True, error_message: Optional[str] = None) -> An
                 try:
                     import torch as _t  # noqa: PLC0415
                 except Exception as exc:  # noqa: BLE001 - classified below; transient errors are re-raised uncached
-                    if not (isinstance(exc, (ImportError, RuntimeError)) or _failed_inside_torch(exc)):
+                    if not is_cacheable_failure(exc):
                         raise  # a transient OSError/MemoryError outside torch must not poison the process (#22946)
                     _torch_error = exc
                     record_failure("torch", exc)
@@ -202,13 +213,17 @@ class LazyAttr:
         """Import the package, then look up the attribute; a failed attribute never poisons the package record."""
         try:
             target = importlib.import_module(self._module)
-        except Exception as exc:  # noqa: BLE001 - torch init can raise AssertionError, not only ImportError
+        except Exception as exc:  # noqa: BLE001 - classified: a transient error is re-raised uncached
+            if not is_cacheable_failure(exc):
+                raise
             self._error = exc
             record_failure(self._module, exc)
             return
         try:
             self._target = getattr(target, self._attr) if self._attr else target
         except Exception as exc:  # noqa: BLE001 - the lazy export's submodule failed; the package itself imported
+            if not is_cacheable_failure(exc):
+                raise
             self._error = exc
             record_failure(self._module, exc, package_wide=False)
 

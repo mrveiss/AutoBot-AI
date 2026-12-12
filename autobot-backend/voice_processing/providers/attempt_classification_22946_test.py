@@ -19,10 +19,17 @@ from voice_processing.providers import (
 class _Local(SpeechProvider):
     is_default_local = True
 
-    def __init__(self, error: Exception) -> None:
+    def __init__(self, error: Exception, unavailable_after_raising: bool = False) -> None:
         self._error = error
+        self._unavailable_after_raising = unavailable_after_raising
+        self._raised = False
+
+    def is_available(self) -> bool:
+        """False once it has raised, as inside a load-retry window."""
+        return not (self._unavailable_after_raising and self._raised)
 
     async def transcribe(self, audio_path, language=None):
+        self._raised = True
         raise self._error
 
     @property
@@ -54,9 +61,9 @@ class _External(SpeechProvider):
         return ["en"]
 
 
-async def _run(error: Exception):
+async def _run(error: Exception, unavailable_after_raising: bool = False):
     registry, external = SpeechProviderRegistry(), _External()
-    registry.register("en", _Local(error), priority=10)
+    registry.register("en", _Local(error, unavailable_after_raising), priority=10)
     registry.register("en", external, priority=1)
     try:
         return await registry.transcribe_with_fallback("a.wav", "en"), external
@@ -84,3 +91,13 @@ async def test_a_plain_error_from_an_available_provider_stays_raised():
     outcome, external = await _run(OSError("disk"))
     assert isinstance(outcome, TranscriptionUnavailableError)
     assert not external.heard_audio
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [ProviderFailed("inference died"), OSError("disk")])
+async def test_a_raise_that_leaves_the_provider_in_a_retry_window_is_not_unavailability(error):
+    """The regression: reclassifying on ``is_available()`` alone let a real error unlock an external provider."""
+    outcome, external = await _run(error, unavailable_after_raising=True)
+    assert isinstance(outcome, TranscriptionUnavailableError)
+    assert not external.heard_audio
+    assert any("external fallthrough refused" in reason for reason in outcome.reasons)
