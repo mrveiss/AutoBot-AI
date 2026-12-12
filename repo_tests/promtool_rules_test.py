@@ -164,40 +164,7 @@ def test_the_promtool_suite_is_not_empty():
     assert _test_suites(), "no *.promtool-test.yml suites found — rule behaviour is unverified"
 
 
-# Rule files that predate the promtool convention and have no behavioural suite
-# yet. Listed rather than skipped silently, so the gap is visible and shrinking
-# is a matter of deleting lines. Spun out as its own issue — writing suites for
-# them is not #13765's scope, but pretending they are covered would be the same
-# mistake this file exists to stop.
-_RULE_FILES_WITHOUT_A_SUITE: frozenset[str] = frozenset(
-    {
-        "alerts-chat-ssot.yml",
-        "alerts-tts-throughput.yml",
-    }
-)
-
-
-def _suite_param(path: Path):
-    """Mark the known-uncovered rule files with a STRICT declarative xfail.
-
-    Not `pytest.xfail()` inside the body: that is imperative — it raises before
-    the assertion runs, so XPASS is unreachable and the entry can never be
-    reported as obsolete. Someone adding chat-ssot.promtool-test.yml and
-    forgetting to delete the frozenset line would see the gap reported as
-    still-open forever. A guard that cannot report success is the exact defect
-    this file exists to catch, so it must not be one.
-
-    strict=True makes the XPASS a FAILURE that names the line to delete.
-    """
-    marks = (
-        [pytest.mark.xfail(strict=True, reason="predates the promtool convention — see #13927")]
-        if path.name in _RULE_FILES_WITHOUT_A_SUITE
-        else []
-    )
-    return pytest.param(path, marks=marks, id=path.name)
-
-
-@pytest.mark.parametrize("rule_file", [_suite_param(p) for p in _deployed_rule_files()])
+@pytest.mark.parametrize("rule_file", _deployed_rule_files(), ids=lambda p: p.name)
 def test_rule_file_has_a_behavioural_suite(rule_file: Path):
     """Validity is not behaviour. `promtool check rules` passes happily on an
     alert that can never fire — that is exactly what shipped here."""

@@ -56,6 +56,8 @@ class _User(_Base):
     is_platform_admin: Mapped[bool] = mapped_column(Boolean, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     deleted_at: Mapped[object] = mapped_column(DateTime, nullable=True)
+    # the soft-delete and deactivation bump reads it (#20443)
+    org_id: Mapped[object] = mapped_column(Uuid, nullable=True)
 
 
 #: A harness lock held by a failed session must fail the test, not hang it.
@@ -131,6 +133,7 @@ def _service(session) -> _Svc:
     svc._audit_log = AsyncMock(side_effect=write_audit)
     svc._admin_transitions = AsyncMock(return_value=[])
     svc.reassign_sessions = AsyncMock(return_value={})
+    svc._queue_membership_epoch_bumps = AsyncMock()  # reads the membership tables, which this harness lacks
     return svc
 
 
@@ -251,7 +254,6 @@ async def test_with_two_active_admins_deleting_one_succeeds_and_the_other_surviv
     first, second = await _seed(maker, 2)
     async with maker() as session:
         svc = _wire(_service(session))
-        svc._queue_membership_epoch_bumps = AsyncMock()  # reads the membership tables, which this harness lacks
         await svc.delete_user(first, hard_delete=hard_delete)
         await session.commit()
     async with maker() as session:

@@ -14,7 +14,6 @@ Issue #6970 - Hook registry with signatures and validation.
 
 from __future__ import annotations
 
-import asyncio
 import inspect
 import logging
 import threading
@@ -357,7 +356,7 @@ class HookRegistry:
             try:
                 # Handle both async and sync callbacks; a tool it registers is attributed to its plugin (#19302)
                 with scope_for(plugin_name):
-                    if asyncio.iscoroutinefunction(callback):
+                    if inspect.iscoroutinefunction(callback):
                         result = await callback(*args, **kwargs)
                     else:
                         result = callback(*args, **kwargs)

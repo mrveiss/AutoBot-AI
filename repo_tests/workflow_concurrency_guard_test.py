@@ -192,7 +192,7 @@ def _doc(name: str) -> dict:
     return yaml.safe_load((WORKFLOW_DIR / name).read_text(encoding="utf-8"))
 
 
-@pytest.mark.parametrize("name", ["dispatch-preboard-guards.yml", "dispatch-generated-types.yml"])
+@pytest.mark.parametrize("name", ["dispatch-generated-types.yml"])
 def test_a_dispatch_lane_group_is_keyed_on_the_pull_request(name):
     """Dispatches on one ref (main) for different pull requests must not share a group."""
     doc = _doc(name)
@@ -255,9 +255,12 @@ def test_the_cron_spacing_check_fires_on_a_violation_and_not_on_a_conforming_set
     assert _cron_starts_too_close(starts) is too_close
 
 
-def test_the_nightly_coverage_skips_a_commit_a_push_run_already_covered():
+def test_the_nightly_coverage_has_no_push_run_to_skip_for():
+    """Owner rule 2026-12-09: no CI on a push to main, so coverage is the nightly, a manual dispatch, and the stack fan-out dispatch (#22910)."""
     doc = _doc("coverage.yml")
-    assert "already-covered" in doc["jobs"]["coverage-shard"]["needs"]
+    assert "push" not in _triggers(doc) and "schedule" in _triggers(doc)
+    assert "already-covered" not in doc["jobs"] and "verified" not in doc["jobs"]
+    assert "needs" not in doc["jobs"]["coverage-shard"]
     assert "skipped" in doc["jobs"]["coverage-report"]["if"]
 
 

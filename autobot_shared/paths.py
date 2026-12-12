@@ -195,6 +195,18 @@ def _root_or(resolve: Callable[[], Path], fallback_root: Path | None) -> Path:
         return fallback_root
 
 
+def backend_templates_dir(fallback_root: Path | None = None) -> Path:
+    """Where the backend's tracked template files live: ``<root>/autobot-backend/resources/templates`` (#18290).
+
+    Derived from :func:`project_root` so a checkout and an install both resolve it, not by counting
+    ``parent`` hops from a caller's file. *fallback_root* names the root for an import-time caller
+    that must not raise when none is determinable.
+    """
+    # The component directory is named inline, not as a module constant: a constant naming a tree makes every guard
+    # that merely imports this module read as touching the backend (guard_subjects follows module constants, #22805).
+    return _root_or(project_root, fallback_root) / "autobot-backend" / "resources" / "templates"
+
+
 def install_base_dir(when_undeterminable: str | None = None) -> Path:
     """This process's install base: ``AUTOBOT_BASE_DIR``, else :func:`project_root` (#18094).
 

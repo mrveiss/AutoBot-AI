@@ -17,12 +17,11 @@ Two decisions live here so no observer carries its own copy:
   ``credential_redaction`` and the outbound PII pipeline (``a2a.pii_pipeline.scrub_outbound``). A
   blocked or failing scrub sends the omitted marker, because an observer callback must not raise.
 
-**Residual, stated rather than discovered.** ``destination_allowed`` is a *startup* check on the
-configured URL. There is no redirect or DNS-rebind protection at send time, because the tracing
-client libraries open their own connections instead of using the guarded HTTP client; a hostname
-that resolves publicly at startup is trusted wherever it resolves later. Origins registered at
-runtime by SLM (``egress_allowlist`` providers) are not consulted. A guarded tracing client is the
-follow-up that closes both.
+**Send time (#20144).** ``send_refusal`` applies the same decision to every request a tracing client
+makes, redirect hops included (see ``guarded_session``). A hop is additionally refused when its origin
+is an SSOT or registered provider origin (``internal_origins_snapshot``) that the operator did not
+list: those are AutoBot services, not tracing services. The remaining window is the gap between the
+per-request DNS check and the client's own connect; pinning the connected peer is tracked separately.
 """
 
 from __future__ import annotations
@@ -31,7 +30,11 @@ import re
 from typing import Any
 
 from a2a.pii_pipeline import PIIBlocked, scrub_outbound
-from autobot_shared.egress_allowlist import operator_origins, strict_origin
+from autobot_shared.egress_allowlist import (
+    internal_origins_snapshot_if_complete,
+    operator_origins,
+    strict_origin,
+)
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.url_safety import is_public_url
@@ -58,6 +61,27 @@ def _refusal(url: str) -> str:
         return "destination is not in AUTOBOT_LLM_TRACING_ALLOWED_ORIGINS and AUTOBOT_LLM_TRACING_ALLOW_EXTERNAL is off"
     if not is_public_url(url):
         return "destination is not a public address"
+    return ""
+
+
+def send_refusal(url: str) -> str:
+    """Why a tracing client may not send to *url* right now, or ``""`` (#20144).
+
+    Called for every request and every redirect hop. Re-runs :func:`_refusal` (so DNS is resolved
+    again for an unlisted public destination) and refuses an operator-unlisted SSOT or registered
+    provider origin, which the destination policy never trusted as a tracing service.
+    """
+    reason = _refusal(url)
+    if reason:
+        return reason
+    origin = strict_origin(url)
+    if origin in _listed_origins():
+        return ""
+    internal = internal_origins_snapshot_if_complete()
+    if internal is None:
+        return "internal service origins are not fully known; refusing until a provider refresh (fail closed)"
+    if origin in internal:
+        return "destination is an internal service origin, not a tracing service"
     return ""
 
 

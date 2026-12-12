@@ -429,3 +429,16 @@ def test_the_tz_aware_stdlib_form_passes(tmp_path: Path) -> None:
         tmp_path, "tz.py", "from datetime import datetime, timezone\nx = datetime.now(timezone.utc).isoformat()\n"
     )
     assert hook.main(["check_no_utcnow_isoformat", str(f)]) == 0
+
+
+def test_main_reports_a_bad_file_and_passes_a_clean_one(tmp_path: Path, caplog) -> None:
+    """The shared run-loop's verdicts and output line for this checker (#22550)."""
+    bad = tmp_path / "bad.py"
+    bad.write_text("from datetime import datetime\nts = datetime.utcnow().isoformat()\n", encoding="utf-8")
+    clean = tmp_path / "clean.py"
+    clean.write_text("from autobot_shared.time_utils import utc_timestamp\nts = utc_timestamp()\n", encoding="utf-8")
+    assert hook.main(["prog", str(clean)]) == 0
+    assert caplog.text == ""
+    assert hook.main(["prog", str(bad)]) == 1
+    assert f"[no-utcnow-isoformat] {bad}:2: " in caplog.text
+    assert "banned pattern(s) found" in caplog.text

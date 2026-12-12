@@ -19,13 +19,6 @@
 name: SLM Migration Gate
 
 on:
-  push:
-    branches: [ main ]
-    paths:
-      - 'autobot-slm-backend/migrations/**'
-      - 'autobot-slm-backend/models/database.py'
-      - 'autobot-slm-backend/user_management/models/**'
-      - '.github/workflows/slm-migration-gate.yml'
   workflow_dispatch:
     inputs:
       pr_number:
@@ -45,7 +38,7 @@ on:
         type: string
 run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || github.workflow }}"
 concurrency:
-  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.ref }}
+  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.run_id }}
   cancel-in-progress: ${{ inputs.pr_number != '' }}
 
 permissions:
@@ -58,7 +51,16 @@ jobs:
   pr-context:
     name: pr-context
     if: ${{ inputs.pr_number != '' }}
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -67,7 +69,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: ".github/actions\nscripts/lib"   # + scripts/lib: pr-context sources retry_gh (#22828)
+          sparse-checkout: ".github/actions\nscripts/lib\nscripts/ci"   # + scripts/lib: pr-context sources retry_gh (#22828); scripts/ci: setup-gh (#22910)
           persist-credentials: false
       - uses: ./.github/actions/pr-context
         with:
@@ -78,7 +80,16 @@ jobs:
   slm-migration-matrix:
     # Held (dependabot / release promotion), draft and un-admitted pull requests never reach this job: ci.yml's `fan-out` dispatches only what its `changes` job marked ready (#20825).
     name: SLM migration runner — Postgres 16
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
 
     services:
@@ -97,7 +108,7 @@ jobs:
           # CREATE DATABASE so we bootstrap via the default 'postgres' db.
           POSTGRES_DB: postgres
         ports:
-          - 5432:5432
+          - 5432   # container port only: the runner maps a free host port, read back through job.services.postgres.ports['5432'] (#22910)
         options: >-
           --health-cmd "pg_isready -U slmtest"
           --health-interval 5s
@@ -111,7 +122,7 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version-file: '.python-version'
-          cache: 'pip'
+          cache: ${{ runner.environment != 'self-hosted' && 'pip' || '' }}
           cache-dependency-path: autobot-slm-backend/requirements.txt
 
       - name: Install migration dependencies

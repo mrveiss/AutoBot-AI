@@ -8,6 +8,7 @@ Intelligent timeout management with adaptive behavior and fallback strategies
 """
 
 import asyncio
+import inspect
 import time
 from enum import Enum
 from typing import Any, Callable, Dict
@@ -125,7 +126,7 @@ class AdaptiveTimeout:
         Raises:
             asyncio.TimeoutError: If operation exceeds timeout_duration
         """
-        if asyncio.iscoroutinefunction(operation):
+        if inspect.iscoroutinefunction(operation):
             return await asyncio.wait_for(operation(), timeout=timeout_duration)
         else:
             # Run sync operation in thread pool
@@ -295,7 +296,7 @@ class AdaptiveTimeout:
             extended_timeout = 1200.0  # 20 minutes for background installations
             logger.info("Background installation with %ss timeout", extended_timeout)
 
-            if asyncio.iscoroutinefunction(operation):
+            if inspect.iscoroutinefunction(operation):
                 result = await asyncio.wait_for(operation(), timeout=extended_timeout)
             else:
                 result = await asyncio.wait_for(asyncio.to_thread(operation), timeout=extended_timeout)

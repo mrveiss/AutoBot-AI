@@ -410,3 +410,20 @@ class TestCoreCreateSearchIndexes:
         # The stub used to create nothing; it must now pass the live client
         # through to ensure_indexes so FT.CREATE actually runs.
         assert captured.get("client") is fake_client
+
+
+class TestEntityToTerms:
+    """``_entity_to_terms`` tokenises through the shared mark-aware rule (#22797)."""
+
+    def test_ascii_terms_are_lowercased_and_keep_underscores(self) -> None:
+        entity = {"name": "Redis_Cache", "type": "Service", "observations": ["Fails on boot", ""]}
+
+        terms = MemoryGraphQueryProcessor._entity_to_terms(entity)
+
+        assert terms == ["redis_cache", "service", "fails", "on", "boot"]
+
+    def test_non_latin_words_survive_whole(self) -> None:
+        # The old ASCII [a-z0-9_]+ split dropped these words and cut "café" to "caf".
+        entity = {"name": "café", "type": "हिन्दी", "observations": ["Москва"]}
+
+        assert MemoryGraphQueryProcessor._entity_to_terms(entity) == ["café", "हिन्दी", "москва"]

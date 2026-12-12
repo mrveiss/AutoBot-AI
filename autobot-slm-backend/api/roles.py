@@ -15,7 +15,7 @@ import re
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing_extensions import Annotated
@@ -51,8 +51,7 @@ class RoleDefinitionResponse(BaseModel):
     degraded_without: list = Field(default_factory=list)
     ansible_playbook: str | None = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class RoleDefinitionCreate(BaseModel):
@@ -373,13 +372,13 @@ async def migrate_role(
         )
     if not role.ansible_playbook:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Role '{role_name}' has no ansible_playbook configured",
         )
     result = await run_role_full_procedure(role, migrate_req.target_node_id)
     if result.get("error") == "playbook_not_found":
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Ansible playbook not found",
         )
     if result.get("error") == "execution_error":
@@ -485,7 +484,7 @@ def _role_procedure_result(
 # =========================================================================
 
 # Patterns to classify post_sync_cmd segments
-_BUILD_PATTERNS = re.compile(r"npm run build|webpack|vite build", re.IGNORECASE)
+_BUILD_PATTERNS = re.compile(r"npm run build|webpack|vite build|build-publish-slm-frontend", re.IGNORECASE)
 _SCHEMA_PATTERNS = re.compile(r"alembic upgrade|migrate|db upgrade", re.IGNORECASE)
 _INSTALL_PATTERNS = re.compile(r"pip install|npm install|yarn install", re.IGNORECASE)
 
@@ -615,7 +614,7 @@ async def execute_node_action(
     if req.category == "restart":
         if not role.systemd_service:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Role has no systemd_service",
             )
         success, output = await _reported(
@@ -625,7 +624,7 @@ async def execute_node_action(
         cmd = role.post_sync_cmd
         if not cmd:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Role has no post_sync_cmd",
             )
         success, output = await _run_ssh_cmd(node, cmd)
