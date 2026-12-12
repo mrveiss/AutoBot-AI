@@ -87,6 +87,8 @@ _THIS_FILE = "repo_tests/sys_modules_module_scope_restoration_test.py"
 
 #: Files with a module-scope `sys.modules` write and no restoration anywhere in
 #: them. Frozen so a NEW one fails. Shrinks only, and a shrink must be recorded.
+#: Never grows (`test_the_grandfathered_list_never_grows`), including when the detector widens:
+#: `sys.modules.update(..)` is both a write and a restore, so it is judged by `_RESTORES`, not flagged.
 GRANDFATHERED = frozenset(
     {
         "autobot-backend/chat_workflow/cot_events_test.py",
@@ -102,9 +104,7 @@ GRANDFATHERED = frozenset(
         "autobot-backend/services/knowledge/test_doc_indexer_dim_mismatch.py",
         "autobot-backend/tests/agents/test_json_formatter_agent.py",
         "autobot-backend/tests/agents/test_memory_hooks.py",
-        "autobot-backend/tests/api/test_onboarding_auth_regression.py",
         "autobot-backend/tests/llm_interface_pkg/test_provider_metadata.py",
-        "autobot-backend/tests/security/test_onboarding_auth_regression.py",
         "autobot-backend/tests/test_system_health_registry.py",
         "autobot-backend/tests/test_tool_schema_correction.py",
         "autobot-slm-backend/services/jwks_verifier_test.py",
@@ -127,40 +127,130 @@ GRANDFATHERED = frozenset(
 )
 
 
-def module_scope_sys_modules_writes(tree: ast.Module) -> list[int]:
-    """Line numbers of `sys.modules[...] = ...` reachable at import time.
+def _module_scope_statements(statements):
+    """Every statement executed at import: descends `if`/`try`/`for`/`with`, stops at `def`/`class`.
 
-    Descends `if`/`try`/`for`/`with` bodies -- those run on import -- and stops
-    at `def`/`class`, which do not.
+    A `with patch.dict(sys.modules, ..)` body is not descended: the block restores the mapping on exit,
+    so nothing written inside it outlives the import.
     """
+    for stmt in statements:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        yield stmt
+        if _restores_sys_modules_on_exit(stmt):
+            continue
+        for field in ("body", "orelse", "finalbody"):
+            yield from _module_scope_statements(getattr(stmt, field, []))
+        for handler in getattr(stmt, "handlers", []):
+            yield from _module_scope_statements(handler.body)
+
+
+def _restores_sys_modules_on_exit(stmt: ast.stmt) -> bool:
+    """True for `with patch.dict(sys.modules, ..):` - the whole mapping is restored when the block exits."""
+    if not isinstance(stmt, (ast.With, ast.AsyncWith)):
+        return False
+    return any(
+        isinstance(item.context_expr, ast.Call)
+        and _is_patch_dict(item.context_expr)
+        and bool(item.context_expr.args)
+        and _is_sys_modules(item.context_expr.args[0])
+        for item in stmt.items
+    )
+
+
+_SYS_NAMES = frozenset({"sys", "_sys"})  # `import sys` and the `import sys as _sys` alias the repo uses
+
+
+def _is_sys_modules(node: ast.AST) -> bool:
+    """`sys.modules` (or its `_sys` alias), or the string "sys.modules" that `patch.dict` also accepts."""
+    if isinstance(node, ast.Attribute):
+        return node.attr == "modules" and isinstance(node.value, ast.Name) and node.value.id in _SYS_NAMES
+    return isinstance(node, ast.Constant) and node.value == "sys.modules"
+
+
+def _writes_sys_modules(call: ast.Call) -> bool:
+    """`X.setitem(sys.modules, ..)`, `sys.modules.update(..)` or `patch.dict(sys.modules, ..)`."""
+    func = call.func
+    if not isinstance(func, ast.Attribute):
+        return False
+    if func.attr == "update":
+        return _is_sys_modules(func.value)
+    first_is_modules = bool(call.args) and _is_sys_modules(call.args[0])
+    if func.attr == "setitem":
+        return first_is_modules
+    return _is_patch_dict(call) and first_is_modules
+
+
+def _is_patch_dict(call: ast.Call) -> bool:
+    """`patch.dict(..)`: constructing it patches nothing; a `with` block or `.start()` activates it."""
+    func = call.func
+    if not (isinstance(func, ast.Attribute) and func.attr == "dict"):
+        return False
+    patcher = func.value.attr if isinstance(func.value, ast.Attribute) else getattr(func.value, "id", "")
+    return patcher == "patch"
+
+
+def module_scope_sys_modules_writes(tree: ast.Module) -> list[int]:
+    """Line numbers of `sys.modules[...] = ...` reachable at import time."""
     found: list[int] = []
-
-    def walk(statements) -> None:
-        for stmt in statements:
-            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                continue
-            if isinstance(stmt, ast.Assign):
-                for target in stmt.targets:
-                    if (
-                        isinstance(target, ast.Subscript)
-                        and isinstance(target.value, ast.Attribute)
-                        and target.value.attr == "modules"
-                    ):
-                        found.append(stmt.lineno)
-            for field in ("body", "orelse", "finalbody"):
-                if hasattr(stmt, field):
-                    walk(getattr(stmt, field))
-            for handler in getattr(stmt, "handlers", []):
-                walk(handler.body)
-
-    walk(tree.body)
+    for stmt in _module_scope_statements(tree.body):
+        if isinstance(stmt, ast.Assign):
+            found.extend(
+                stmt.lineno
+                for target in stmt.targets
+                if isinstance(target, ast.Subscript) and _is_sys_modules(target.value)
+            )
     return found
+
+
+def _module_scope_call_writes(tree: ast.Module) -> list[tuple[int, bool]]:
+    """(line, is_update) of each module-scope bare CALL that writes `sys.modules` (#18181).
+
+    The Assign matcher cannot see these: `pytest.MonkeyPatch().setitem(sys.modules, ..)` hid two
+    onboarding files from this guard. Only a bare statement counts. A `with patch.dict(..)` restores
+    on exit, still inside the import, so it never outlives the module. `patch.dict(..).start()` has
+    no such exit and is flagged.
+    """
+    found: list[tuple[int, bool]] = []
+    for stmt in _module_scope_statements(tree.body):
+        if not (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)):
+            continue
+        call = stmt.value
+        started = isinstance(call.func, ast.Attribute) and call.func.attr == "start"
+        if started and isinstance(call.func.value, ast.Call):
+            call = call.func.value
+        if _is_patch_dict(call) and not started:
+            continue  # an inactive patcher never touches `sys.modules`
+        if _writes_sys_modules(call):
+            found.append((stmt.lineno, call.func.attr == "update"))
+    return found
+
+
+def module_scope_sys_modules_call_writes(tree: ast.Module) -> list[int]:
+    """Line numbers of every module-scope call-shaped write, `update` included."""
+    return [line for line, _ in _module_scope_call_writes(tree)]
 
 
 def _tracked_python() -> list[Path]:
     """Enumerated through the canonical helper (#15926), not a direct git call."""
     root = repo_root()
     return [root / rel for rel in tracked_paths(root, "*.py")]
+
+
+def _leaks(tree: ast.Module, source: str) -> bool:
+    """A module-scope write nothing undoes. Judged per write, never per file.
+
+    `setitem(sys.modules, ..)` and `patch.dict(..).start()` are strict: no text fallback, and a
+    `StubSet` elsewhere in the file excuses nothing (a StubSet writes through its own methods, so a
+    raw write beside one is still raw). The Assign and `sys.modules.update(..)` shapes keep the
+    legacy `_RESTORES` text fallback, because `update` is also the restore idiom.
+    """
+    writes = _module_scope_call_writes(tree)
+    if any(not is_update for _, is_update in writes):
+        return True
+    if not (writes or module_scope_sys_modules_writes(tree)):
+        return False
+    return not _RESTORES.search(source)
 
 
 @functools.lru_cache(maxsize=1)
@@ -178,7 +268,7 @@ def _scan() -> tuple[set[str], int]:
         except (OSError, UnicodeDecodeError, SyntaxError):
             continue
         parsed += 1
-        if module_scope_sys_modules_writes(tree) and not _RESTORES.search(source):
+        if _leaks(tree, source):
             offenders.add(path.relative_to(root).as_posix())
     return offenders, parsed
 
@@ -191,6 +281,71 @@ def test_the_detector_sees_a_write_inside_a_module_level_try() -> None:
     """
     src = "import sys\ntry:\n    sys.modules['x'] = object()\nexcept ImportError:\n    pass\n"
     assert module_scope_sys_modules_writes(parse_cache.parse(src)), "detector misses a write inside a module-level try"
+
+
+_BAD_CALL_SHAPES = {
+    "setitem": "import sys\nimport pytest\n_P = pytest.MonkeyPatch()\n_P.setitem(sys.modules, 'x', object())\n",
+    "patch.dict": "import sys\nfrom unittest.mock import patch\npatch.dict(sys.modules, {'x': 1}).start()\n",
+}
+_UPDATE = "import sys\nsys.modules.update({'x': object()})\n"
+
+
+def test_the_detector_sees_each_module_scope_call_shape() -> None:
+    """Known bad, one control per strict shape: the Assign matcher alone hid two onboarding files (#18181)."""
+    for shape, src in _BAD_CALL_SHAPES.items():
+        tree = parse_cache.parse(src)
+        assert module_scope_sys_modules_call_writes(tree), f"detector misses the {shape} shape"
+        assert _leaks(tree, src), f"a bare {shape} write must count as a leak"
+    assert module_scope_sys_modules_call_writes(parse_cache.parse(_UPDATE)), "detector misses the update shape"
+
+
+def test_a_with_block_patch_dict_and_a_function_scope_call_are_not_flagged() -> None:
+    """Contrast set: a `with` restores on exit, a `def` body never runs at import, an unstarted patcher writes nothing.
+
+    The started control is `_BAD_CALL_SHAPES["patch.dict"]`: the same call with `.start()` IS flagged.
+    """
+    with_src = "import sys\nfrom unittest.mock import patch\nwith patch.dict(sys.modules, {'x': 1}):\n    pass\n"
+    def_src = "import sys\ndef f():\n    sys.modules.update({'x': 1})\n"
+    inactive_src = "import sys\nfrom unittest.mock import patch\npatch.dict(sys.modules, {'x': 1})\n"
+    for src in (with_src, def_src, inactive_src):
+        assert not module_scope_sys_modules_call_writes(parse_cache.parse(src))
+
+
+_ENCLOSED_WRITE = (
+    "import sys\nimport pytest\nfrom unittest.mock import patch\n_P = pytest.MonkeyPatch()\n"
+    "with patch.dict(sys.modules):\n    _P.setitem(sys.modules, 'scratch', object())\n"
+    "    sys.modules['other'] = object()\n"
+)
+
+
+def test_a_write_inside_an_enclosing_patch_dict_is_restored_and_not_flagged() -> None:
+    """Negative control (#18181): the `with` restores `sys.modules` on exit; the same writes outside it still count."""
+    tree = parse_cache.parse(_ENCLOSED_WRITE)
+    assert not module_scope_sys_modules_call_writes(tree)
+    assert not module_scope_sys_modules_writes(tree)
+    outside = _ENCLOSED_WRITE.replace("with patch.dict(sys.modules):\n    ", "").replace("\n    ", "\n")
+    assert module_scope_sys_modules_call_writes(parse_cache.parse(outside))
+    assert module_scope_sys_modules_writes(parse_cache.parse(outside))
+
+
+def test_update_is_judged_by_the_restore_fallback_not_flagged_as_a_write() -> None:
+    """`sys.modules.update(..)` is the restore idiom (#18181): the fallback text contains it, so it never leaks."""
+    assert not _leaks(parse_cache.parse(_UPDATE), _UPDATE)
+
+
+def test_a_stubset_elsewhere_does_not_excuse_a_raw_write() -> None:
+    """A file with a StubSet call AND a raw module-scope write is flagged: the exemption is per write."""
+    for raw in (_BAD_CALL_SHAPES["setitem"], _BAD_CALL_SHAPES["patch.dict"], "import sys\nsys.modules['x'] = 1\n"):
+        src = raw + "from testkit.module_stubs import StubSet\n_S = StubSet()\n"
+        assert _leaks(parse_cache.parse(src), src), f"a StubSet call excused a raw write: {raw!r}"
+    only_stubset = "from testkit.module_stubs import StubSet\n_S = StubSet()\n_S.install_package('x', 'p')\n"
+    assert not _leaks(parse_cache.parse(only_stubset), only_stubset)
+
+
+def test_an_incidental_pop_does_not_excuse_a_call_shaped_write() -> None:
+    """`_RESTORES` is text. It still excuses the old Assign shape, but never a strict call-shaped write."""
+    src = _BAD_CALL_SHAPES["setitem"] + "def unrelated():\n    sys.modules.pop('y', None)\n"
+    assert _RESTORES.search(src) and _leaks(parse_cache.parse(src), src)
 
 
 def test_the_detector_ignores_a_write_inside_a_function() -> None:
@@ -244,3 +399,14 @@ def test_the_growth_check_finds_an_added_entry() -> None:
     """Known positive: the check must see an addition before its silence means anything."""
     planted = "autobot-backend/planted_leak_test.py"
     assert added_entries(GRANDFATHERED | {planted}, GRANDFATHERED) == [planted]
+
+
+def test_a_patch_dict_of_another_modules_attribute_is_not_a_sys_modules_restore() -> None:
+    """Negative control (#18181): `patch.dict(foo.modules)` does not restore sys.modules."""
+    src = (
+        "import sys\nfrom unittest.mock import patch\n"
+        "with patch.dict(foo.modules):\n    sys.modules['x'] = object()\n"
+    )
+    assert module_scope_sys_modules_writes(parse_cache.parse(src))
+    aliased = src.replace("foo.modules", "_sys.modules")
+    assert not module_scope_sys_modules_writes(parse_cache.parse(aliased))
