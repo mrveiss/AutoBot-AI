@@ -13,11 +13,13 @@ Part of Issue #381 - God Class Refactoring
 from .bloaters import BloaterDetector
 from .couplers import CouplerDetector
 from .dispensables import DispensableDetector
+from .double_load import DoubleLoadDetector
 from .naming import NamingDetector
 
 __all__ = [
     "BloaterDetector",
     "CouplerDetector",
     "DispensableDetector",
+    "DoubleLoadDetector",
     "NamingDetector",
 ]
