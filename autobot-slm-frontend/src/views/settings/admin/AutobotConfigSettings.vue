@@ -16,7 +16,7 @@ import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAutobotApi } from '@/composables/useAutobotApi'
 import AutobotConfigField from './AutobotConfigField.vue'
-import { changedFields, cloneSection, isRecord, sectionNames } from './autobotConfigSettings'
+import { changedEditableFields, cloneSection, isRecord, readOnlyFor, sectionNames } from './autobotConfigSettings'
 
 const logger = createLogger('AutobotConfigSettings')
 const { t, te } = useI18n()
@@ -27,7 +27,7 @@ const names = ref<string[]>([])
 const invalid = ref<Record<string, string[]>>({})
 const generation = ref(0)
 const loading = ref(false)
-const savingSection = ref<string | null>(null)
+const saving = ref<Record<string, boolean>>({}) // per section: its own request is still in flight
 const savedSection = ref<string | null>(null)
 const error = ref<string | null>(null)
 // Not reactive: the values each section had when loaded or last saved, and how often it was edited.
@@ -57,11 +57,12 @@ async function load(): Promise<void> {
 }
 
 async function save(section: string): Promise<void> {
-  const patch = changedFields(baselines[section] ?? {}, drafts.value[section])
+  if (saving.value[section]) return // one save per section at a time, so an older reply cannot replace a newer baseline
+  const patch = changedEditableFields(section, baselines[section] ?? {}, drafts.value[section])
   if (Object.keys(patch).length === 0) return
   const snapshot = cloneSection(drafts.value[section])
   const sent = { generation: generation.value, edits: edits[section] ?? 0, snapshot }
-  savingSection.value = section
+  saving.value = { ...saving.value, [section]: true }
   savedSection.value = null
   error.value = null
   try {
@@ -71,7 +72,7 @@ async function save(section: string): Promise<void> {
     logger.error('Failed to save the AutoBot config section', e)
     error.value = messageOf(e, 'autobotConfigSettings.failedToSave')
   } finally {
-    savingSection.value = null
+    saving.value = { ...saving.value, [section]: false }
   }
 }
 
@@ -139,6 +140,7 @@ onMounted(load)
         :key="`${generation}-${field}`"
         :name="field"
         :model-value="drafts[section][field]"
+        :read-only="readOnlyFor(section, field)"
         @update:model-value="setField(section, field, $event)"
         @validity="(f: string, ok: boolean) => setValidity(section, f, ok)"
       />
@@ -146,8 +148,8 @@ onMounted(load)
       <div class="mt-6 pt-4 border-t border-(--aui-color-border) flex justify-end">
         <BaseButton
           :data-test="`save-${section}`"
-          :disabled="hasInvalid(section)"
-          :loading="savingSection === section"
+          :disabled="hasInvalid(section) || saving[section]"
+          :loading="saving[section]"
           @click="save(section)"
         >
           {{ $t('autobotConfigSettings.save') }}

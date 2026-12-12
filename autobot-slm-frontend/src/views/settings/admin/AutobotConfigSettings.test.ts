@@ -12,7 +12,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import AutobotConfigSettings from './AutobotConfigSettings.vue'
-import { changedFields, fieldKind, parseNumber, sectionNames } from './autobotConfigSettings'
+import {
+  READ_ONLY_FIELDS,
+  changedEditableFields,
+  changedFields,
+  fieldKind,
+  parseNumber,
+  readOnlyFor,
+  sectionNames,
+} from './autobotConfigSettings'
 import en from '@/locales/en.json'
 
 const api = vi.hoisted(() => ({ getSettings: vi.fn(), updateSettings: vi.fn() }))
@@ -24,14 +32,17 @@ const i18n = createI18n({ legacy: true, locale: 'en', fallbackLocale: 'en', mess
 const CONFIG = {
   security: { enable_encryption: false, session_timeout_minutes: 30, api_key: '**********' },
   ui: { theme: 'dark', font_size: 'medium', animations: true },
-  backend: { cors_origins: ['http://a.example'], llm: { provider: 'x' } },
+  backend: { cors_origins: ['http://a.example'], llm: { unified: { provider: 'x' } }, server_host: 'host.example' },
+  logging: { level: 'INFO', log_levels: { root: 'INFO' } },
   voice_interface: { enabled: true, voice: 'default', speech_rate: 1 },
   integrations: { providers: { token: '**********', retries: 3 }, note: null },
   version: '1.0',
 }
 
 async function mountView() {
-  const wrapper = mount(AutobotConfigSettings, { global: { plugins: [i18n] } })
+  const wrapper = mount(AutobotConfigSettings, {
+    global: { plugins: [i18n], stubs: { RouterLink: { props: ['to'], template: '<a class="rl"><slot /></a>' } } },
+  })
   await flushPromises()
   return wrapper
 }
@@ -61,7 +72,7 @@ describe('AutobotConfigSettings', () => {
 
   it('shows every field of every section, including theme, llm and the voice settings', async () => {
     const wrapper = await mountView()
-    for (const name of ['theme', 'llm', 'voice', 'speech_rate']) {
+    for (const name of ['theme', 'llm', 'voice', 'speech_rate', 'server_host', 'log_levels']) {
       expect(wrapper.find(`[data-test="field-${name}"]`).exists()).toBe(true)
     }
     expect(wrapper.find('[data-test^="elsewhere-"]').exists()).toBe(false)
@@ -125,6 +136,54 @@ describe('AutobotConfigSettings', () => {
     expect(api.updateSettings).toHaveBeenCalledWith({ backend: { cors_origins: ['http://b.example'] } })
   })
 
+  it('renders the llm projection, server_host and log_levels read-only, with a note and an LLM link', async () => {
+    const wrapper = await mountView()
+    for (const name of ['llm', 'server_host', 'log_levels']) {
+      expect(wrapper.find(`[data-test="readonly-${name}"]`).exists()).toBe(true)
+      expect(wrapper.find(`[data-test="input-${name}"]`).exists()).toBe(false)
+    }
+    expect(wrapper.find('[data-test="field-llm"] textarea').exists()).toBe(false)
+    expect(wrapper.text()).toContain(en.autobotConfigSettings.readOnly.serverHost)
+    expect(wrapper.find('[data-test="readonly-link-llm"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="readonly-link-server_host"]').exists()).toBe(false)
+  })
+
+  it('never sends a read-only field, even when the draft differs from the baseline', async () => {
+    const wrapper = await mountView()
+    await wrapper.find('[data-test="section-backend"] textarea').setValue('["http://b.example"]')
+    await wrapper.find('[data-test="save-backend"]').trigger('click')
+    await flushPromises()
+    expect(api.updateSettings).toHaveBeenCalledWith({ backend: { cors_origins: ['http://b.example'] } })
+    for (const [path] of Object.entries(READ_ONLY_FIELDS)) {
+      const [section, field] = path.split('.')
+      for (const call of api.updateSettings.mock.calls) expect(call[0][section]?.[field]).toBeUndefined()
+    }
+  })
+
+  it('keeps a section save disabled until its own request settles, and sends no duplicate', async () => {
+    const resolvers: Array<(v: unknown) => void> = []
+    api.updateSettings.mockImplementation(() => new Promise((r) => resolvers.push(r)))
+    const wrapper = await mountView()
+    await wrapper.find('[data-test="field-theme"] input').setValue('light')
+    await wrapper.find('[data-test="save-ui"]').trigger('click')
+    await wrapper.find('[data-test="field-theme"] input').setValue('blue')
+    expect(wrapper.find('[data-test="save-ui"]').attributes('disabled')).toBeDefined()
+    await wrapper.find('[data-test="save-ui"]').trigger('click')
+    expect(api.updateSettings).toHaveBeenCalledTimes(1)
+    // another section is not blocked by the pending ui save
+    await wrapper.find('[data-test="input-enable_encryption"]').trigger('click')
+    await wrapper.find('[data-test="save-security"]').trigger('click')
+    expect(api.updateSettings).toHaveBeenCalledTimes(2)
+    resolvers[0]({ status: 'success' })
+    await flushPromises()
+    expect(wrapper.find('[data-test="save-ui"]').attributes('disabled')).toBeUndefined()
+    await wrapper.find('[data-test="save-ui"]').trigger('click')
+    expect(api.updateSettings).toHaveBeenLastCalledWith({ ui: { theme: 'blue' } })
+    resolvers[2]({ status: 'success' })
+    resolvers[1]({ status: 'success' })
+    await flushPromises()
+  })
+
   it('shows the load error and a reload button when the config cannot be read', async () => {
     api.getSettings.mockRejectedValueOnce(new Error('boom'))
     const wrapper = await mountView()
@@ -147,6 +206,15 @@ describe('AutobotConfigSettings', () => {
 })
 
 describe('autobotConfigSettings helpers', () => {
+  it('changedEditableFields leaves out every read-only path, each with a stated reason', () => {
+    const base = { llm: { unified: 1 }, server_host: 'a', log_levels: { root: 'INFO' }, x: 1 }
+    const draft = { llm: { unified: 2 }, server_host: 'b', log_levels: { root: 'DEBUG' }, x: 2 }
+    expect(changedEditableFields('backend', base, draft)).toEqual({ x: 2 })
+    expect(changedEditableFields('logging', base, draft)).toEqual({ llm: { unified: 2 }, server_host: 'b', x: 2 })
+    expect(readOnlyFor('backend', 'x')).toBeUndefined()
+    for (const entry of Object.values(READ_ONLY_FIELDS)) expect(entry.reason.length).toBeGreaterThan(10)
+  })
+
   it('types fields from their loaded value', () => {
     expect(fieldKind(true)).toBe('boolean')
     expect(fieldKind(3)).toBe('number')
@@ -156,7 +224,7 @@ describe('autobotConfigSettings helpers', () => {
   })
 
   it('lists the sections', () => {
-    expect(sectionNames(CONFIG)).toEqual(['security', 'ui', 'backend', 'voice_interface', 'integrations'])
+    expect(sectionNames(CONFIG)).toEqual(['security', 'ui', 'backend', 'logging', 'voice_interface', 'integrations'])
   })
 
   it('lists only changed leaves, keeping object nesting and comparing lists whole', () => {

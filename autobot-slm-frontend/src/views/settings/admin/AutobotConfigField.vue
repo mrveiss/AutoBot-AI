@@ -15,9 +15,9 @@
 import { BaseInput, BaseSwitch } from '@autobot/ui'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { fieldKind, formatJson, parseJson, parseNumber } from './autobotConfigSettings'
+import { fieldKind, formatJson, parseJson, parseNumber, type ReadOnlyField } from './autobotConfigSettings'
 
-const props = defineProps<{ name: string; modelValue: unknown; disabled?: boolean }>()
+const props = defineProps<{ name: string; modelValue: unknown; disabled?: boolean; readOnly?: ReadOnlyField }>()
 const emit = defineEmits<{
   (e: 'update:modelValue', value: unknown): void
   (e: 'validity', name: string, valid: boolean): void
@@ -54,7 +54,17 @@ function onJson(event: Event): void {
 
 <template>
   <div class="py-2" :data-test="`field-${name}`">
-    <div v-if="kind === 'boolean'" class="flex items-center justify-between">
+    <div v-if="readOnly" :data-test="`readonly-${name}`">
+      <span class="block text-sm font-medium text-(--aui-color-text) mb-1">{{ name }}</span>
+      <pre class="px-3 py-2 border border-(--aui-color-border) rounded-lg font-mono text-sm overflow-auto">{{ formatJson(modelValue) }}</pre>
+      <p class="mt-1 text-sm text-(--aui-color-text-muted)">
+        {{ t(readOnly.noteKey) }}
+        <RouterLink v-if="readOnly.linkTo" :to="readOnly.linkTo" :data-test="`readonly-link-${name}`">
+          {{ t('autobotConfigSettings.readOnly.openEditor') }}
+        </RouterLink>
+      </p>
+    </div>
+    <div v-else-if="kind === 'boolean'" class="flex items-center justify-between">
       <span class="text-sm text-(--aui-color-text)">{{ name }}</span>
       <BaseSwitch
         :model-value="modelValue as boolean"

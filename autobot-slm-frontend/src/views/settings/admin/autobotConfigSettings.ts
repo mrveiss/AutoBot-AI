@@ -28,6 +28,53 @@ export function cloneSection(value: Record<string, unknown>): Record<string, unk
   return JSON.parse(JSON.stringify(value)) as Record<string, unknown>
 }
 
+/** A field the view shows but never saves, with why (the note shown to the admin is `noteKey`). */
+export interface ReadOnlyField {
+  reason: string
+  noteKey: string
+  /** The dedicated SLM view that edits this setting, when one exists. */
+  linkTo?: { name: string }
+}
+
+/**
+ * Fields of the whole-config blob that are rendered read-only, keyed `section.field`. Save never sends them:
+ * an edit either lands on a path the reader never uses or is dropped by the backend while "saved" is shown.
+ */
+export const READ_ONLY_FIELDS: Readonly<Record<string, ReadOnlyField>> = {
+  'backend.llm': {
+    reason:
+      'get_llm_config() returns the stored backend.llm wrapped in `unified`, so an edit would write ' +
+      'backend.llm.unified.*, a path the model reader never uses; no write contract maps the projection back',
+    noteKey: 'autobotConfigSettings.readOnly.llm',
+    linkTo: { name: 'settings-admin-llm' },
+  },
+  'backend.server_host': {
+    reason: 'computed by the backend on load and dropped on save (config_service / config_save_normalize)',
+    noteKey: 'autobotConfigSettings.readOnly.serverHost',
+  },
+  'logging.log_levels': {
+    reason: 'computed by the backend on load and dropped on save (config_service / config_save_normalize)',
+    noteKey: 'autobotConfigSettings.readOnly.logLevels',
+  },
+}
+
+export function readOnlyFor(section: string, field: string): ReadOnlyField | undefined {
+  return READ_ONLY_FIELDS[`${section}.${field}`]
+}
+
+function withoutReadOnly(section: string, value: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(value).filter(([field]) => !readOnlyFor(section, field)))
+}
+
+/** `changedFields` for one section, never including a read-only field. */
+export function changedEditableFields(
+  section: string,
+  base: Record<string, unknown>,
+  draft: Record<string, unknown>,
+): Record<string, unknown> {
+  return changedFields(withoutReadOnly(section, base), withoutReadOnly(section, draft))
+}
+
 function sameValue(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b)
 }

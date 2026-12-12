@@ -79,7 +79,7 @@
         :query="query"
         :loading="loadingDoc"
         :repository="repository"
-        @open-similar="emit('select', $event)"
+        @open-similar="openSimilar"
       />
     </div>
 
@@ -127,8 +127,13 @@ const selectedIndex = ref(-1)
 const loadingDoc = ref(false)
 const viewerContent = ref('')
 
+// A similar document opened from the viewer. It need not be in props.results, so it is held here and
+// wins over the ranked selection until the user selects a ranked hit again or the results change.
+const openedSimilar = ref<SearchResult | null>(null)
+let contentRequest = 0 // only the newest document load may write the viewer
+
 const activeResult = computed<SearchResult | null>(() =>
-  selectedIndex.value >= 0 ? (props.results[selectedIndex.value] ?? null) : null,
+  openedSimilar.value ?? (selectedIndex.value >= 0 ? (props.results[selectedIndex.value] ?? null) : null),
 )
 
 const percent = (score: number) => Math.round(score * 100)
@@ -141,11 +146,13 @@ watch(
   () => props.results,
   () => {
     selectedIndex.value = -1
+    openedSimilar.value = null
     viewerContent.value = ''
   },
 )
 
 watch(selectedIndex, async (idx) => {
+  openedSimilar.value = null
   if (idx < 0) {
     viewerContent.value = ''
     return
@@ -178,6 +185,14 @@ function openSelected(): void {
   if (activeResult.value) emit('select', activeResult.value)
 }
 
+/** Show a similar document in this panel, loading its text exactly as a ranked selection does. */
+async function openSimilar(hit: SearchResult): Promise<void> {
+  if (!hit.document) return
+  openedSimilar.value = hit
+  viewerContent.value = ''
+  await loadDocumentContent(hit.document)
+}
+
 function selectResult(index: number): void {
   selectedIndex.value = index
   nextTick(() => panelRef.value?.focus())
@@ -185,19 +200,21 @@ function selectResult(index: number): void {
 
 async function loadDocumentContent(document: KnowledgeDocument): Promise<void> {
   if (!document.id) return
+  const request = ++contentRequest
   if (document.content && document.content.length >= FULL_CONTENT_MIN) {
     viewerContent.value = document.content
+    loadingDoc.value = false
     return
   }
   loadingDoc.value = true
   try {
     const full = await props.repository.getDocument(document.id)
-    viewerContent.value = full?.content ?? document.content ?? ''
+    if (request === contentRequest) viewerContent.value = full?.content ?? document.content ?? ''
   } catch (err) {
     logger.error('Failed to load document content:', err)
-    viewerContent.value = document.content ?? ''
+    if (request === contentRequest) viewerContent.value = document.content ?? ''
   } finally {
-    loadingDoc.value = false
+    if (request === contentRequest) loadingDoc.value = false
   }
 }
 

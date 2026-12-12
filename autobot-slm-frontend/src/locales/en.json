@@ -4512,6 +4512,12 @@
     "invalidNumber": "Enter a number",
     "loading": "Loading the AutoBot configuration...",
     "maskedHelp": "Secrets show as masked placeholders. Leave a placeholder as it is to keep the stored value.",
+    "readOnly": {
+      "llm": "Read-only here: this is a combined view of the LLM settings. Change them in the LLM settings view.",
+      "logLevels": "Read-only: the backend computes log levels, so a change made here would not be kept.",
+      "openEditor": "Open LLM settings",
+      "serverHost": "Read-only: the backend computes the server host, so a change made here would not be kept."
+    },
     "reload": "Reload",
     "save": "Save section",
     "saved": "Section saved",
