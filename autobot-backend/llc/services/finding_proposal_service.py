@@ -225,6 +225,23 @@ async def scan(project, session: AsyncSession) -> dict:
     return {"gathered": gathered, "verified_real": verified_real, "queued": queued}
 
 
+async def _request_promotion_approval(proposal: LLCFindingProposal, session: AsyncSession, actor_user_id: uuid.UUID):
+    """Gate a promotion on an approval; returns the ``pending_approval`` result."""
+    approval = await _approval_service_request(
+        session,
+        company_id=uuid.UUID(str(proposal.company_id)),
+        gate_type=ApprovalType.FINDING_PROMOTION,
+        payload={
+            "proposal_id": str(proposal.id),
+            "finding_key": proposal.finding_key,
+            "requested_by_user_id": str(actor_user_id),
+        },
+        requested_by=uuid.UUID(str(actor_user_id)),
+    )
+    await session.flush()
+    return {"result": "pending_approval", "approval_id": str(approval.id)}
+
+
 async def promote(proposal: LLCFindingProposal, session: AsyncSession, actor_user_id: uuid.UUID):
     """Promote a pending finding proposal to a work item (or gate on approval).
 
@@ -236,24 +253,8 @@ async def promote(proposal: LLCFindingProposal, session: AsyncSession, actor_use
     """
     if proposal.status != FindingProposalStatus.PENDING:
         raise ProposalStateError(f"Cannot promote a proposal in status {proposal.status!r}")
-
-    policy = await get_findings_policy()
-
-    if policy.require_approval_to_promote:
-        approval = await _approval_service_request(
-            session,
-            company_id=uuid.UUID(str(proposal.company_id)),
-            gate_type=ApprovalType.FINDING_PROMOTION,
-            payload={
-                "proposal_id": str(proposal.id),
-                "finding_key": proposal.finding_key,
-                "requested_by_user_id": str(actor_user_id),
-            },
-            requested_by=uuid.UUID(str(actor_user_id)),
-        )
-        await session.flush()
-        return {"result": "pending_approval", "approval_id": str(approval.id)}
-
+    if (await get_findings_policy()).require_approval_to_promote:
+        return await _request_promotion_approval(proposal, session, actor_user_id)
     item = await _work_item_service_create(
         session,
         company_id=str(proposal.company_id),
@@ -263,6 +264,7 @@ async def promote(proposal: LLCFindingProposal, session: AsyncSession, actor_use
         priority=_priority(proposal.severity),
         project_id=str(proposal.project_id),
         labels=["analytics-finding", f"severity:{proposal.severity}"],
+        actor_user_id=str(actor_user_id),
     )
     proposal.status = FindingProposalStatus.PROMOTED
     proposal.work_item_id = item.id

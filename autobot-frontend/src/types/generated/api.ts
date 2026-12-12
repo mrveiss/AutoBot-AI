@@ -52088,8 +52088,7 @@ export interface paths {
          * @description Designate a user or an agent as CEO, replacing any existing designation.
          *
          *     PUT rather than POST: the position is single-valued and the write is
-         *     idempotent -- setting the same holder twice leaves one row, which is what
-         *     the unique constraint on `company_id` enforces anyway.
+         *     idempotent -- setting the same holder twice leaves one row.
          *
          *     422 rather than 404 for a holder outside the company. The company is the
          *     caller's own (`assert_company_access` has already run), so this is a

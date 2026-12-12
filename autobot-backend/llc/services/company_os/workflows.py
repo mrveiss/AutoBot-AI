@@ -20,13 +20,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from llc.models.company_os import LLCRoleSkill, LLCWorkflowNode, LLCWorkflowTransition
 from llc.models.company_os_enums import WorkflowKind, WorkflowTriggerKind
-from llc.models.enums import WorkflowStatus
+from llc.models.enums import ActivityEventType, WorkflowStatus
 from llc.services.activity_log import LLCActivityLogService
 from llc.services.authz import require_company_admin
 from llc.services.base import LLCServiceBase
 from llc.services.workflow import WorkflowConflictError, WorkflowService
 from models.workflow import Workflow
 
+from .audit import audit_company_os
 from .errors import CompanyOsConflict, CompanyOsError
 from .loaders import get_process_row, get_workflow_row, require_role_in_company
 from .triggers import validate_trigger
@@ -137,7 +138,29 @@ class CompanyOsWorkflowService(LLCServiceBase):
         if "trigger_type" in fields or "trigger_config" in fields:
             await self._set_trigger(session, company_id, row, fields)
         await session.flush()
+        await self._audit(session, row, ActivityEventType.WORKFLOW_UPDATED, actor, {"changed": sorted(fields)})
         return row
+
+    async def _audit(
+        self,
+        session: AsyncSession,
+        row: Workflow,
+        event: ActivityEventType,
+        actor: Optional[uuid.UUID],
+        extra: dict,
+        *,
+        before: Optional[dict] = None,
+    ) -> None:
+        """Record the change under the workflow row's id, in the caller's transaction (#20101).
+
+        The event types are the ones ``WorkflowService`` writes for a legacy row, so one workflow's
+        history reads the same whichever route changed it.
+        """
+        after = {"workflow_id": row.workflow_id, "status": row.status, **extra}
+        entity = ("workflow", row.id)
+        await audit_company_os(
+            self.activity_log, session, row.company_id, event, entity, actor, before=before, after=after
+        )
 
     async def _set_trigger(self, session: AsyncSession, company_id: uuid.UUID, row: Workflow, fields: dict) -> None:
         trigger_type, config = validate_trigger(
@@ -184,6 +207,7 @@ class CompanyOsWorkflowService(LLCServiceBase):
         row = await get_workflow_row(session, company_id, workflow_id)
         row.status = WorkflowStatus(status).value
         await session.flush()
+        await self._audit(session, row, ActivityEventType.WORKFLOW_UPDATED, actor, {})
         return row
 
     async def delete(
@@ -195,8 +219,10 @@ class CompanyOsWorkflowService(LLCServiceBase):
         for model in (LLCWorkflowTransition, LLCWorkflowNode):
             for stale in (await session.execute(select(model).where(model.workflow_row_id == row.id))).scalars():
                 await session.delete(stale)
+        before = {"workflow_id": row.workflow_id, "status": row.status, "kind": row.kind}
+        await session.delete(row)
         await session.flush()
-        await self._base.delete(session, company_id, workflow_id, actor=actor)
+        await self._audit(session, row, ActivityEventType.WORKFLOW_DELETED, actor, {}, before=before)
 
     async def _refuse_if_referenced(self, session: AsyncSession, company_id: uuid.UUID, row: Workflow) -> None:
         checks = (

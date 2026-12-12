@@ -322,7 +322,11 @@ async def create_project(session: AsyncSession, project: Dict[str, Any], company
 
 
 def _work_item_kwargs(
-    item: Dict[str, Any], company_id: uuid.UUID, project_id: Optional[str], parent_id: Optional[str]
+    item: Dict[str, Any],
+    company_id: uuid.UUID,
+    project_id: Optional[str],
+    parent_id: Optional[str],
+    actor_user_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """The ``WorkItemService.create`` keyword arguments for one exported item."""
     from llc.models.enums import WorkItemPriority, WorkItemType  # noqa: PLC0415
@@ -342,6 +346,7 @@ def _work_item_kwargs(
         "project_id": project_id,
         "parent_id": parent_id,
         "wake_agents": False,
+        "actor_user_id": actor_user_id,
     }
 
 
@@ -351,15 +356,18 @@ async def create_work_item(
     company_id: uuid.UUID,
     project_id: Optional[str],
     parent_id: Optional[str] = None,
+    *,
+    actor_user_id: Optional[str] = None,
 ) -> uuid.UUID:
     """Create a work item through ``WorkItemService``, so the hierarchy rules apply.
 
     No agent is woken: an import records existing work, it does not hand anyone a new assignment.
+    The row's ``work_item.created`` activity names *actor_user_id*, the user who ran the import.
     """
     from llc.services.accessors import get_work_item_service  # noqa: PLC0415
 
     service = get_work_item_service()
-    created = await service.create(session, **_work_item_kwargs(item, company_id, project_id, parent_id))
+    created = await service.create(session, **_work_item_kwargs(item, company_id, project_id, parent_id, actor_user_id))
     return created.id
 
 
@@ -448,8 +456,12 @@ async def import_template_work(
     warnings: List[str],
     create_item: Optional[ItemCreator] = None,
     landed_agents: Optional[Dict[str, str]] = None,
+    *,
+    actor_user_id: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """The public seam both imports call: projects, then work items parents-first.
+
+    *actor_user_id* is the user who ran the import; the default creator names it on each item's row.
 
     Returns the structured skip list (title, source_id, reason code); ``created``, ``skipped`` and
     ``warnings`` are filled in place.
@@ -457,7 +469,7 @@ async def import_template_work(
     project_ids = await import_projects(session, template, company_id, created)
 
     async def _default(item, cid, project_id, parent_id):  # noqa: ANN001, ANN202
-        return await create_work_item(session, item, cid, project_id, parent_id)
+        return await create_work_item(session, item, cid, project_id, parent_id, actor_user_id=actor_user_id)
 
     restore = await build_restore_map(session, template, company_id, landed_agents)
     report = await import_work_items(select_items(template), company_id, project_ids, create_item or _default, restore)
