@@ -291,7 +291,11 @@ class SpeechProviderRegistry:
         except Exception as exc:
             logger.warning("Provider %s failed for %r: %s", name, language, exc, exc_info=True)
             reasons.append(f"{name}: {type(exc).__name__}")
-            return _RAISED, []
+            # Only a typed dependency failure (ProviderUnavailable) of a LOCAL provider is unavailability in this
+            # request. Any other error, an inference failure included, stays _RAISED: it must not unlock an
+            # external provider, because audio stays on the host.
+            gone = isinstance(exc, ProviderUnavailable) and not provider.is_external
+            return (_UNAVAILABLE if gone else _RAISED), []
 
     def languages(self) -> List[str]:
         """Return the language codes that have at least one registered provider."""

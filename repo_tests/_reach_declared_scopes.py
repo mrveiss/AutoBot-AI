@@ -117,6 +117,7 @@ DECLARED_SCOPES = {
         "libs/autobot-ui/index.ts",
     ),
     "audit-writer-single-source": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
+    "double-load-static-sources": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),  # #22946
     "audit-integrity-wording": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
     "container-hardening-inline": (
         "autobot-backend",

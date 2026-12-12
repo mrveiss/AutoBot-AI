@@ -44,9 +44,13 @@ ModuleStub = _ms_mod.ModuleStub
 # ---------------------------------------------------------------------------
 _SLM_ROOT = Path(__file__).resolve().parent
 
-#: name -> the object THIS file put in ``sys.modules``; see the lifetime
-#: manager at the foot of this file (#16069).
-_INSTALLED_STUBS: dict = {}
+#: Every stub THIS file puts in ``sys.modules`` goes in through ``_LIFETIME.install`` so the manager can take it
+#: back out (#16069). Loaded by path: this directory is not on ``sys.path`` when pytest configures.
+_lt_spec = _ilu.spec_from_file_location("_slm_stub_lifetime", _SLM_ROOT / "_slm_stub_lifetime.py")
+_lt_mod = _ilu.module_from_spec(_lt_spec)
+sys.modules.setdefault("_slm_stub_lifetime", _lt_mod)
+_lt_spec.loader.exec_module(_lt_mod)
+_LIFETIME = _lt_mod.StubLifetime(_SLM_ROOT)
 
 _API_DIR = str(Path(__file__).parent / "api")
 
@@ -55,9 +59,8 @@ _api_mod.__path__ = [_API_DIR]  # type: ignore[assignment]
 _api_mod.__package__ = "api"
 _api_mod.__spec__ = None  # type: ignore[assignment]
 _api_was_absent = "api" not in sys.modules
-sys.modules.setdefault("api", _api_mod)
 if _api_was_absent:
-    _INSTALLED_STUBS["api"] = _api_mod
+    _LIFETIME.install("api", _api_mod)
 
 
 # ---------------------------------------------------------------------------
@@ -152,8 +155,7 @@ def _stub(name: str) -> MagicMock:
         mod.__name__ = name
         mod.__package__ = name.split(".")[0]
         mod.__spec__ = None
-        sys.modules[name] = mod
-        _INSTALLED_STUBS[name] = mod  # #16069: so it can be taken back out
+        _LIFETIME.install(name, mod)  # #16069: so it can be taken back out
     mod = sys.modules[name]
     parent_name, _, child = name.rpartition(".")
     if parent_name and parent_name in sys.modules:
@@ -308,8 +310,7 @@ if "services" not in sys.modules:
     _services_pkg.__path__ = [str(Path(__file__).parent / "services")]
     _services_pkg.__package__ = "services"
     _services_pkg.__spec__ = None
-    sys.modules["services"] = _services_pkg
-    _INSTALLED_STUBS["services"] = _services_pkg  # #16069: not via _stub(), record it here
+    _LIFETIME.install("services", _services_pkg)  # #16069: not via _stub(), install it through the manager
 
 # Each child stub binds onto the parent as it is created (see _stub docstring).
 for _m in sorted(_CODE_SYNC_SERVICE_MODULES | set(_EXTRA_SERVICE_MODULES)):
@@ -591,10 +592,4 @@ def pytest_configure(config) -> None:
     Loaded by path: this directory is not on ``sys.path`` when pytest configures,
     so a plain import raises and takes the session down with an INTERNALERROR.
     """
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location("_slm_stub_lifetime", _SLM_ROOT / "_slm_stub_lifetime.py")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules.setdefault("_slm_stub_lifetime", module)
-    spec.loader.exec_module(module)
-    module.register_stub_lifetime(config, _SLM_ROOT, _INSTALLED_STUBS)
+    _lt_mod.register_stub_lifetime(config, _SLM_ROOT, lifetime=_LIFETIME)

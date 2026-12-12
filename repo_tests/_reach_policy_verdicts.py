@@ -345,6 +345,12 @@ _A_TO_M: dict[str, tuple[str, str, str]] = {
         "SUBSET_DRIFTS",
         "Non-test source is a subset of tracked .py under three roots; the test-file share drifts.",
     ),
+    "double-load-static-sources": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Non-test source is a subset of tracked .py under three roots (#22946); the test-file share drifts, so a "
+        "share of all tracked Python would sink as tests are added.",
+    ),
     "import-hermeticity": (
         ABSOLUTE,
         "NOT_PATHS",
