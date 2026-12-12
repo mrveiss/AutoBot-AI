@@ -17,6 +17,7 @@ test asserting "not authorised" would pass on an unrelated crash.
 """
 
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from fastapi import FastAPI
@@ -173,6 +174,15 @@ def test_control_workflow_allows_an_admin(monkeypatch):
     client, manager = _client(monkeypatch, ADMIN)
     assert client.post("/control_workflow", json=_CONTROL_BODY).status_code == 200
     assert manager.controlled == ["cancel"]
+
+
+def test_approve_plan_refuses_another_users_workflow(monkeypatch):
+    """#17014: a plan decision on someone else's workflow is a 403, and the decision never reaches the manager."""
+    client, manager = _client(monkeypatch, BOB)
+    manager.handle_plan_approval_response = Mock(return_value=True)
+    response = client.post("/approve_plan", json={"workflow_id": "wf-1", "approved": True})
+    assert response.status_code == 403
+    manager.handle_plan_approval_response.assert_not_called()
 
 
 def test_control_workflow_404_is_not_masked_as_500(monkeypatch):
