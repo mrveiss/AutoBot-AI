@@ -86,7 +86,25 @@ describe('MCPTool bridge controls', () => {
     await cards(wrapper)[0].findAll('button')[0].trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('Could not update bridge alpha: boom')
-    expect(cards(wrapper)[0].findAll('button').every(b => !b.attributes('disabled'))).toBe(true)
+    expect(cards(wrapper)[0].findAll('button').every(b => b.attributes('disabled') === undefined)).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('keeps the newest bridge list when an older read resolves after it', async () => {
+    const wrapper = await mountTool()
+    let resolveOlder: (v: unknown[]) => void = () => {}
+    api.getMCPBridges
+      .mockReturnValueOnce(new Promise<unknown[]>(res => { resolveOlder = res }))
+      .mockResolvedValueOnce([bridge('newer', true)])
+    const reload = (card: number) => cards(wrapper)[card].findAll('button').find(b => b.text() === 'Reload')!
+    await reload(0).trigger('click') // its list read is the older one and stays pending
+    await flushPromises()
+    await reload(1).trigger('click') // a second action's read is newer and resolves first
+    await flushPromises()
+    resolveOlder([bridge('older', true)])
+    await flushPromises()
+    expect(wrapper.text()).toContain('newer bridge')
+    expect(wrapper.text()).not.toContain('older bridge')
     wrapper.unmount()
   })
 })

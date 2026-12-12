@@ -159,7 +159,14 @@ const totalSteps = 3
 const configuredNames = ref<Set<string>>(new Set())
 const namesLoading = ref(false)
 const namesFailed = ref(false)
+// The system vault could not be listed: a key absent from the legacy list may still be stored there.
+const vaultUnavailable = ref(false)
 const selectedRoles = ref<string[]>([])
+
+interface SecretsListBody {
+  secrets?: { name?: string }[]
+  system_vault?: { available?: boolean; secrets?: { name?: string }[] }
+}
 
 interface KeyEntry {
   envVar: string
@@ -242,14 +249,16 @@ function prevStep(): void {
 }
 
 function keyStatus(key: KeyEntry): string {
-  if (namesFailed.value && !key.configured) return 'unknown'
   if (key.configured) return 'ready'
+  if (namesLoading.value) return 'loading'
+  if (namesFailed.value || vaultUnavailable.value) return 'unknown'
   return key.required ? 'missing' : 'skipped'
 }
 
 function keyStatusLabel(key: KeyEntry): string {
   const status = keyStatus(key)
   if (status === 'ready') return t('settings.apiKeys.statusReady')
+  if (status === 'loading') return t('settings.apiKeys.statusLoading')
   if (status === 'unknown') return t('settings.apiKeys.statusUnknown')
   if (status === 'missing') return t('settings.apiKeys.statusMissing')
   return t('settings.apiKeys.statusSkipped')
@@ -260,12 +269,15 @@ function keyStatusLabel(key: KeyEntry): string {
 async function loadConfiguredNames(): Promise<void> {
   namesLoading.value = true
   namesFailed.value = false
+  vaultUnavailable.value = false
   try {
     const res = await apiClient.call('get', '/api/secrets/')
     // Generated GET /api/secrets/ type promises a DataResponse envelope never sent (#18744); drop cast when fixed.
-    const data = res as unknown as { secrets?: { name?: string }[] }
-    const names = (data?.secrets ?? []).map((s) => s.name).filter((n): n is string => !!n)
-    configuredNames.value = new Set(names)
+    const data = res as unknown as SecretsListBody
+    const vault = data?.system_vault
+    const listed = [...(data?.secrets ?? []), ...(vault?.secrets ?? [])]
+    configuredNames.value = new Set(listed.map((s) => s.name).filter((n): n is string => !!n))
+    vaultUnavailable.value = vault?.available === false
   } catch (err) {
     logger.error('Failed to load configured secret names:', err)
     namesFailed.value = true

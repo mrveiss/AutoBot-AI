@@ -138,10 +138,12 @@ function toggleToolSchema(toolName: string): void {
 }
 
 /** Resolves true when the read succeeded; the poller counts a false as a failed tick. */
+let bridgesRequest = 0 // only the newest list read may write the list (#22659)
 async function fetchBridges(): Promise<boolean> {
+  const token = ++bridgesRequest
   try {
-    // Issue #835 - use named function from useAutobotApi
-    bridges.value = (await api.getMCPBridges()) as unknown as MCPBridge[]
+    const list = (await api.getMCPBridges()) as unknown as MCPBridge[]
+    if (token === bridgesRequest) bridges.value = list
     return true
   } catch (e) {
     logger.error('Failed to fetch MCP bridges:', e)
@@ -151,7 +153,6 @@ async function fetchBridges(): Promise<boolean> {
 
 async function fetchTools(): Promise<boolean> {
   try {
-    // Issue #835 - use named function from useAutobotApi
     tools.value = (await api.getMCPTools()) as unknown as MCPTool[]
     return true
   } catch (e) {
@@ -162,7 +163,6 @@ async function fetchTools(): Promise<boolean> {
 
 async function fetchHealth(): Promise<void> {
   try {
-    // Issue #835 - use named function from useAutobotApi
     healthData.value = (await api.getMCPHealth()) as unknown as HealthData
   } catch (e) {
     logger.error('Failed to fetch MCP health:', e)
@@ -171,7 +171,6 @@ async function fetchHealth(): Promise<void> {
 
 async function fetchStats(): Promise<boolean> {
   try {
-    // Issue #835 - use named function from useAutobotApi
     const data = await api.getMCPStats()
     stats.value = ((data.overview || data) as unknown as MCPStats) || { total_tools: 0, total_bridges: 0, healthy_bridges: 0 }
     return true

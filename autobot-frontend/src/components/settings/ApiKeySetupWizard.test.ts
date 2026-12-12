@@ -73,6 +73,28 @@ describe('ApiKeySetupWizard secrets link (#22630)', () => {
     expect(wrapper.text()).not.toContain('Missing')
   })
 
+  it('counts a key held only in the system vault as configured', async () => {
+    call.mockResolvedValue({ secrets: [], system_vault: { available: true, secrets: [{ name: 'HF_TOKEN' }] } })
+    const wrapper = await openKeysStep()
+    expect(wrapper.find('.status-ok').exists()).toBe(true)
+  })
+
+  it('shows Unknown, not Missing, when the system vault could not be listed', async () => {
+    call.mockResolvedValue({ secrets: [], system_vault: { available: false, secrets: [] } })
+    const wrapper = await openKeysStep()
+    await wrapper.findAll('button').find((b) => b.text().includes('Next'))!.trigger('click')
+    expect(wrapper.text()).toContain('Unknown')
+    expect(wrapper.text()).not.toContain('Missing')
+  })
+
+  it('shows a checking state, not Missing, while the lookup is pending', async () => {
+    call.mockReturnValue(new Promise(() => {}))
+    const wrapper = await openKeysStep()
+    await wrapper.findAll('button').find((b) => b.text().includes('Next'))!.trigger('click')
+    expect(wrapper.text()).toContain('Checking...')
+    expect(wrapper.text()).not.toContain('Missing')
+  })
+
   it('Done emits saved and closes the modal', async () => {
     const wrapper = await openKeysStep()
     await wrapper.findAll('button').find((b) => b.text().includes('Next'))!.trigger('click')

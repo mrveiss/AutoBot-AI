@@ -38,6 +38,7 @@ from services.system_secrets_vault import (
     mirror_secret_to_vault,
     retrieve_secret,
 )
+from user_management.services.sso_secrets import SSOSecretsManager
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/secrets", tags=["secrets"])
@@ -116,6 +117,7 @@ async def create_secret(
     # #14759: the delete path already maintained the vault copy; create did not,
     # so a migrated key edited later served its superseded value to vault readers.
     await mirror_secret_to_vault(data.key, data.value)
+    await SSOSecretsManager(db).store_from_secret_key(data.key, data.value)
 
     logger.info("System secret created: %s [%s]", data.key, data.category)
     response = SecretResponse.model_validate(secret)
@@ -207,6 +209,7 @@ async def update_secret(
     # secret untouched, so re-writing the vault copy would be pure churn.
     if data.value is not None:
         await mirror_secret_to_vault(key, data.value)
+        await SSOSecretsManager(db).store_from_secret_key(key, data.value)
 
     logger.info("System secret updated: %s", key)
     response = SecretResponse.model_validate(secret)

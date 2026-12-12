@@ -61,6 +61,45 @@ describe('SecretsHomeLink (#22630)', () => {
     expect(w.text()).not.toContain('Status unavailable')
   })
 
+  it('says checking, never not-configured, until the list read settles', async () => {
+    let settle: (v: unknown[]) => void = () => {}
+    listSecrets.mockReturnValue(new Promise((res) => { settle = res }))
+    const w = mount(SecretsHomeLink, { props: { label: 'x', secretKey: 'k' }, global })
+    await flushPromises()
+    expect(w.text()).toContain('Checking...')
+    expect(w.text()).not.toContain('Not configured')
+    settle([])
+    await flushPromises()
+    expect(w.text()).toContain('Not configured.')
+  })
+
+  it('SecretsSettings starts an empty draft when the requested key changes', async () => {
+    listSecrets.mockResolvedValue([])
+    route.query = { key: 'key-a' }
+    const w = mount(SecretsSettings, { global })
+    await flushPromises()
+    const value = () => w.findAll('input').find((i) => i.attributes('type') === 'password')!
+    await value().setValue('password-for-a')
+    route.query = { key: 'key-b' }
+    await w.vm.$nextTick()
+    await flushPromises()
+    const inputs = w.findAll('input').map((i) => (i.element as HTMLInputElement).value)
+    expect(inputs).toContain('key-b')
+    expect(inputs).not.toContain('password-for-a')
+  })
+
+  it('SecretsSettings defers a requested key while the list loads, without an error', async () => {
+    let settle: (v: unknown[]) => void = () => {}
+    listSecrets.mockReturnValue(new Promise((res) => { settle = res }))
+    route.query = { key: 'key-a' }
+    const w = mount(SecretsSettings, { global })
+    await flushPromises()
+    expect(w.text()).not.toContain('Failed to load secrets')
+    settle([])
+    await flushPromises()
+    expect((w.findAll('input').map((i) => (i.element as HTMLInputElement).value))).toContain('key-a')
+  })
+
   it('asks to save first when the record has no key yet', async () => {
     const w = mount(SecretsHomeLink, { props: { label: 'x', secretKey: null }, global })
     await flushPromises()

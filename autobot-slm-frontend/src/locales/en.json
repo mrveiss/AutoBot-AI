@@ -2615,6 +2615,7 @@
     "enablePolicy": "Enable policy: {name}"
   },
   "secretsHomeLink": {
+    "checking": "Checking...",
     "configured": "Configured.",
     "manage": "Manage on the Secrets page",
     "notConfigured": "Not configured.",

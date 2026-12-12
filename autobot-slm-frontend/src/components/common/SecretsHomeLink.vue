@@ -15,22 +15,29 @@ import { useSecretsApi } from '@/composables/useSecretsApi'
 
 const props = defineProps<{ label: string; secretKey: string | null }>()
 
-type LinkState = 'configured' | 'missing' | 'unknown'
+type LinkState = 'configured' | 'missing' | 'unknown' | 'loading'
 const STATES: Record<LinkState, { variant: 'success' | 'warning' | 'neutral'; label: string }> = {
   configured: { variant: 'success', label: 'secretsHomeLink.configured' },
   missing: { variant: 'warning', label: 'secretsHomeLink.notConfigured' },
+  // Until the read settles nothing is known: neither configured nor missing.
+  loading: { variant: 'neutral', label: 'secretsHomeLink.checking' },
   // A failed read is not a missing secret.
   unknown: { variant: 'neutral', label: 'secretsHomeLink.statusUnavailable' },
 }
-const state = ref<LinkState>('missing')
+const state = ref<LinkState>('loading')
+let latest = 0 // only the newest read may set the state
 
 async function refresh(): Promise<void> {
-  state.value = 'missing'
+  const token = ++latest
+  state.value = 'loading'
   if (!props.secretKey) return
   try {
     const secrets = await useSecretsApi().listSecrets()
+    if (token !== latest) return
+    // "missing" only once a successful response confirms the key is absent.
     state.value = secrets.some((s) => s.key === props.secretKey) ? 'configured' : 'missing'
   } catch {
+    if (token !== latest) return
     // The list read failed: say so; the link to the secrets page still works.
     state.value = 'unknown'
   }

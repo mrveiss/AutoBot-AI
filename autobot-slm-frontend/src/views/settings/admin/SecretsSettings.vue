@@ -217,33 +217,48 @@ function categoryLabel(value: string): string {
 
 // #22630: other SLM pages link here with ?key=<name>. An existing key opens its
 // edit row; a missing one opens the add form with the name filled in.
+let handledKey: string | null = null // a requested key is acted on once, not again after every refresh
+
 function openRequestedKey(): void {
   const requested = route.query.key
-  if (typeof requested !== 'string' || !requested) return
+  if (typeof requested !== 'string' || !requested || requested === handledKey) return
+  // A request in flight settles the lookup: wait for it (the loading watcher re-runs this) instead of
+  // reporting an error for a list that has not been read yet.
+  if (loading.value) return
   if (!secretsLoaded.value) {
-    // The list failed to load: keep its message visible rather than skip silently.
+    // The completed lookup failed: keep its message visible rather than skip silently.
     error.value = error.value || t('settings.admin.secretsSettings.failedToLoadSecrets')
     return
   }
+  handledKey = requested
   if (secrets.value.some((s) => s.key === requested)) {
-    startEdit(requested)
+    if (editingKey.value !== requested) startEdit(requested)
     return
   }
-  newSecret.value = {
-    ...newSecret.value,
-    key: requested,
-    category: categoryOf({ key: requested, category: newSecret.value.category }),
-  }
+  prefillNewSecret(requested)
   showAddForm.value = true
 }
 
-onMounted(async () => {
-  await fetchSecrets()
-  openRequestedKey()
+// A draft belongs to one key: asking for a different key starts an empty one, so a value typed for key A
+// is never sent under key B.
+function prefillNewSecret(requested: string): void {
+  const draft = newSecret.value
+  newSecret.value =
+    draft.key === requested
+      ? { ...draft, category: categoryOf({ key: requested, category: draft.category }) }
+      : { key: requested, value: '', description: '', category: categoryOf({ key: requested, category: draft.category }) }
+}
+
+onMounted(() => {
+  void fetchSecrets()
   fetchDependentRolesMapping()
 })
 
-// A later ?key= change (same page, new link) is honoured too.
+// The requested ?key= is handled once the list has settled, and again when a later ?key= change
+// (same page, new link) arrives.
+watch(loading, (isLoading) => {
+  if (!isLoading) openRequestedKey()
+})
 watch(
   () => route.query.key,
   () => openRequestedKey()

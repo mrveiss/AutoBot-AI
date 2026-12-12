@@ -1018,6 +1018,7 @@
       "statusMissing": "Missing",
       "statusSkipped": "Skipped (optional)",
       "statusUnknown": "Unknown",
+      "statusLoading": "Checking...",
       "loadingStatus": "Checking which keys are configured...",
       "manageInSecrets": "Manage all secrets in Settings",
       "setKeyLink": "Set this key on the Secrets page",
