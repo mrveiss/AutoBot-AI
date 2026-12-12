@@ -88,6 +88,16 @@ Both outputs are `ubuntu-latest` on an untrusted run. A summary gate only queues
 - **The light runner must never carry `autobot-heavy`.** Shard memory budgets assume only heavy runners take shards.
 - **Guard:** `repo_tests/ci_sidepiece_every_job_22975_test.py` keeps both routes in step and finds the gate set from the workflow itself.
 
+### Shard overflow (#23081)
+
+The python-suite shards route one by one. The `route` step emits `shard_routes`, which python-shard's matrix attaches through `include`.
+
+- **Pool:** shards 1 to `HEAVY_RUNNER_CAPACITY` (a repository variable; 2 = what the host's memory holds at once) of a trusted run.
+- **Hosted:** every later shard runs on GitHub-hosted runners in parallel, so a stack's shards no longer serialise behind each other.
+- **A hosted shard:** maps Redis on the fixed port and passes `trusted: false`, so it never publishes the host venv cache.
+- **Unset or non-numeric:** every shard of a trusted run stays on the pool.
+- **Guard:** `repo_tests/ci_shard_overflow_23081_test.py` runs the route script itself.
+
 ## Verifying
 
 After provisioning, confirm a job actually landed on a runner rather than falling back:

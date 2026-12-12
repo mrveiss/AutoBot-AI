@@ -146,6 +146,8 @@ jobs:
       # #23074: the summary gates (a gate-verdict job) run on `autobot-light`, the SAME routing decision, so a
       # gate never queues behind a sibling stack's shards on the heavy pool. Hosted exactly when `runner` is.
       gate_runner: ${{ steps.route.outputs.gate_runner }}
+      # #23081: per-shard {shard, runner, pool}, attached to python-shard's matrix through `include`.
+      shard_routes: ${{ steps.route.outputs.shard_routes }}
       # JSON list of the path-filtered advisory workflows whose paths changed; `fan-out` dispatches them.
       satellites: ${{ steps.sat.outputs.satellites }}
       # ready: not a pull request, or the pull request is admitted (land-next slot, or a main->release
@@ -237,7 +239,24 @@ jobs:
             (steps.pr.outputs.is-pr != 'true' || steps.pr.outputs.same-repo == 'true') &&
             ((steps.pr.outputs.is-pr == 'true' && steps.pr.outputs.author == github.repository_owner) ||
             (steps.pr.outputs.is-stack == 'true' && inputs.ours == 'true')) }}
+          # #23081: shards 1..HEAVY_RUNNER_CAPACITY of a trusted run use the pool, the rest overflow to hosted
+          # runners in parallel. Unset or non-numeric = every shard on the pool. SHARD_COUNT is held equal to
+          # python-shard's `shard:` list (the shard count) by ci_shard_overflow_23081_test.py.
+          POOL_SHARDS: ${{ vars.HEAVY_RUNNER_CAPACITY }}
+          SHARD_COUNT: '8'
         run: |
+          pool="${POOL_SHARDS}"
+          case "${pool}" in ''|*[!0-9]*) pool="${SHARD_COUNT}" ;; esac
+          routes=""
+          for shard in $(seq 1 "${SHARD_COUNT}"); do
+            if [ "${HEAVY}" = "true" ] && [ "${shard}" -le "${pool}" ]; then
+              route="\"runner\":[\"self-hosted\",\"autobot-heavy\"],\"pool\":true"
+            else
+              route="\"runner\":\"ubuntu-latest\",\"pool\":false"
+            fi
+            routes="${routes:+${routes},}{\"shard\":${shard},${route}}"
+          done
+          echo "shard_routes=[${routes}]" >> "$GITHUB_OUTPUT"
           if [ "${HEAVY}" = "true" ]; then
             echo "heavy_runner=true" >> "$GITHUB_OUTPUT"
             echo 'runner=["self-hosted","autobot-heavy"]' >> "$GITHUB_OUTPUT"
@@ -659,8 +678,9 @@ jobs:
       ${{ needs.changes.outputs.run_python_suite == 'true' && needs.changes.outputs.ready == 'true'
       && needs.changes.outputs.frontend_only != 'true' }}
     # #22910: the self-hosted `autobot-heavy` runners for a trusted run (see `changes.outputs.runner`), else
-    # GitHub-hosted. Every shard goes the same way (#22975); the pool serialises them.
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    # GitHub-hosted. #23081: per shard -- the route step puts shards beyond HEAVY_RUNNER_CAPACITY on hosted
+    # runners so a stack's shards run in parallel instead of serialising on the pool.
+    runs-on: ${{ matrix.runner }}
     # #16320: first in, first out across PRs.
     #
     # Every push used to start all of its shards at once, and GitHub interleaved
@@ -751,6 +771,7 @@ jobs:
         # repo_tests/ci_shard_count_message_test.py holds the aggregate's
         # message to it.
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        include: ${{ fromJSON(needs.changes.outputs.shard_routes) }}
 
     # #10691: the suite has always run with no Redis, so every test needing
     # real atomic ops (rather than a `fakeredis` stub) was a standing failure
@@ -773,7 +794,7 @@ jobs:
           # #22910: several runners share one self-hosted host, so a fixed host port would collide between
           # concurrent shards. A bare container port gets an ephemeral host port, read back by the step
           # "Point the suite at the service container's Redis port". GitHub-hosted keeps 6379:6379.
-          - ${{ needs.changes.outputs.heavy_runner == 'true' && '6379' || '6379:6379' }}
+          - ${{ matrix.pool && '6379' || '6379:6379' }}
         options: >-
           --health-cmd "redis-cli ping"
           --health-interval 5s
@@ -857,7 +878,7 @@ jobs:
     - uses: ./.github/actions/setup-python-suite
       timeout-minutes: 35
       with:
-        trusted: ${{ needs.changes.outputs.heavy_runner }}
+        trusted: ${{ matrix.pool }}  # #23081: a hosted overflow shard never publishes the host cache
       # #16394: named so the SLM venv's own path (the `slm-venv` output) is
       # reachable from later steps in this job -- the composite action
       # deliberately does not activate it onto $GITHUB_PATH, unlike the

@@ -9,9 +9,9 @@ shard job picks ``[self-hosted, autobot-heavy]`` only when ``changes.outputs.hea
 ``'true'``, and that output is true only for a push to main, a merge group or a dispatch, only
 while the repository variable ``HEAVY_RUNNER`` is ``on`` (the off switch), and never for a
 ``pull_request`` / ``pull_request_target`` event. Several runners share one host, so the Redis
-service must not claim a fixed host port there. EVERY pooled job follows the shards through the one ``runner`` output
-(#22975, owner rule 2026-12-09): a trusted stack run queues all its jobs on the pool and the runners serialise them, so
-there is no slot count and no per-shard routing.
+service must not claim a fixed host port there. EVERY other pooled job follows the one ``runner`` output (#22975, owner
+rule 2026-12-09). #23081 (owner 2026-12-12): the shards alone route per shard, and only through the ``route`` step's
+``shard_routes`` -- shards beyond HEAVY_RUNNER_CAPACITY overflow to hosted (ci_shard_overflow_23081_test.py).
 """
 
 from __future__ import annotations
@@ -50,8 +50,10 @@ def test_the_route_step_is_the_one_source_of_both_outputs() -> None:
     assert 'echo \'runner=["self-hosted","autobot-heavy"]\'' in run and 'runner="ubuntu-latest"' in run
 
 
-def test_shard_runs_on_the_one_runner_output() -> None:
-    assert _jobs()["python-shard"]["runs-on"] == _RUNNER
+def test_shard_runs_on_its_route_from_the_one_route_step() -> None:
+    job = _jobs()["python-shard"]
+    assert job["runs-on"] == "${{ matrix.runner }}"
+    assert job["strategy"]["matrix"]["include"] == "${{ fromJSON(needs.changes.outputs.shard_routes) }}"
 
 
 #: #22912: the jobs that may run on the host, each through the same gate output. short-check holds no secret;
@@ -67,8 +69,9 @@ def test_no_job_has_a_routing_expression_of_its_own() -> None:
             assert name == "changes", f"{name} names the pool by hand"
 
 
-@pytest.mark.parametrize("name", sorted(_HEAVY_JOBS))
+@pytest.mark.parametrize("name", sorted(_HEAVY_JOBS - {"python-shard"}))
 def test_every_self_hosted_job_selects_it_through_the_same_output(name: str) -> None:
+    """python-shard is the one per-shard route (#23081): test_shard_runs_on_its_route_from_the_one_route_step."""
     assert _jobs()[name]["runs-on"] == _RUNNER
     assert "changes" in _jobs()[name]["needs"]
 
@@ -214,9 +217,9 @@ def test_workflow_has_no_fork_code_trigger() -> None:
 def test_redis_service_port_is_ephemeral_on_self_hosted_and_6379_on_hosted() -> None:
     job = _jobs()["python-shard"]
     (port,) = job["services"]["redis"]["ports"]
-    assert port == "${{ needs.changes.outputs.heavy_runner == 'true' && '6379' || '6379:6379' }}"
-    # the port mapping and the runner label both come from the one route step, so they can never disagree
-    assert job["runs-on"] == _RUNNER
+    assert port == "${{ matrix.pool && '6379' || '6379:6379' }}"
+    # the port mapping and the runner label both come from the shard's one route entry, so they can never disagree
+    assert job["runs-on"] == "${{ matrix.runner }}"
 
 
 def test_suite_reads_the_mapped_port_from_the_ssot_env_override() -> None:

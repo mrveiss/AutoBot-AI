@@ -109,20 +109,26 @@ def test_a_dispatched_pull_request_is_trusted_only_from_the_same_repository() ->
     assert expression.index("github.event_name") < expression.index("same-repo"), "the event gate comes first"
 
 
-def _trust_passed_to_the_action() -> list[tuple[str, str]]:
+def _trust_passed_to_the_action() -> list[tuple[str, str, str]]:
     passed = []
     for path in sorted(_ROOT.glob(".github/workflows/*.yml")):
-        for job in (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("jobs", {}).values():
+        for name, job in ((yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("jobs") or {}).items():
             for step in job.get("steps") or []:
                 if str(step.get("uses", "")).endswith("setup-python-suite") and "trusted" in (step.get("with") or {}):
-                    passed.append((path.name, str(step["with"]["trusted"])))
+                    passed.append((path.name, name, str(step["with"]["trusted"])))
     return passed
+
+
+#: #23081: the one other trust value -- a python-suite shard's own route entry, which the route step makes true only
+#: for a pool shard of a trusted run (ci_shard_overflow_23081_test.py pins that derivation).
+_SHARD_TRUST = ("ci.yml", "python-shard", "${{ matrix.pool }}")
 
 
 def test_every_caller_passes_the_same_trust_expression_and_nothing_else() -> None:
     passed = _trust_passed_to_the_action()
     assert passed, "the population (callers passing `trusted`) must not read as empty"
-    assert [p for p in passed if p[1] != "${{ needs.changes.outputs.heavy_runner }}"] == []
+    assert _SHARD_TRUST in passed
+    assert [p for p in passed if p != _SHARD_TRUST and p[2] != "${{ needs.changes.outputs.heavy_runner }}"] == []
 
 
 def test_the_script_header_states_the_publish_boundary_the_action_enforces() -> None:

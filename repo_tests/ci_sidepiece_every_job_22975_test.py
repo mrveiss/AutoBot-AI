@@ -90,6 +90,9 @@ def test_every_direct_job_routes_through_the_canonical_gate() -> None:
         if name in _HOSTED_DIRECT:
             assert _norm(job["runs-on"]) == "ubuntu-latest", f"{name} is hosted-only but says otherwise"
             continue
+        if name == "python-shard":  # #23081: the one per-shard route, from the route step's shard_routes
+            assert _norm(job["runs-on"]) == "${{ matrix.runner }}", "python-shard routes only through its matrix entry"
+            continue
         want = _GATE_RUNS_ON if _is_summary_gate(job) else _RUNS_ON
         assert _norm(job["runs-on"]) == want, f"{name}: runs-on is not the one routing expression for its kind"
         assert "changes" in job["needs"], f"{name}: the gate reads needs.changes"
