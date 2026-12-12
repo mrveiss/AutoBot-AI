@@ -42,26 +42,16 @@ if TYPE_CHECKING:
     import redis
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.missing_dep import MissingDep
+from llm_shared.torch_loader import LazyAttr, modules_available
 
 logger = get_logger(__name__)
 
 # Optional DiskANN import
-try:
-    import diskann  # type: ignore[import-untyped]
+diskann = LazyAttr("diskann")
+DISKANN_AVAILABLE = modules_available("diskann")
 
-    DISKANN_AVAILABLE = True
-except ImportError as _e:
-    diskann = MissingDep("diskann", _e)  # type: ignore[assignment]
-    DISKANN_AVAILABLE = False
-
-try:
-    import faiss  # type: ignore[import-untyped]
-
-    FAISS_AVAILABLE = True
-except ImportError as _e:
-    faiss = MissingDep("faiss", _e)  # type: ignore[assignment]
-    FAISS_AVAILABLE = False
+faiss = LazyAttr("faiss")
+FAISS_AVAILABLE = modules_available("faiss")
 
 
 # ---------------------------------------------------------------------------

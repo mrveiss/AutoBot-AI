@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import with_error_handling
+from autobot_shared.error_utils import safe_http_detail
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.plugin_sdk import (
     CapabilityChecker,
@@ -28,13 +29,14 @@ from autobot_shared.plugin_sdk import (
     TrustTier,
 )
 from autobot_shared.plugin_sdk.base import PluginLoadError
-from autobot_shared.plugin_sdk.lifecycle import enable_attributed
+from autobot_shared.plugin_sdk.lifecycle import RestartRequired, enable_attributed
 from autobot_shared.plugin_sdk.loader import validate_plugin_config
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
 from plugin_enable_state import decide_plugin_enabled, plugin_decision_message, require_enabled
 from plugin_install import install_from_git, install_from_zip
 from plugin_paths import plugin_search_dirs, trusted_plugin_roots
+from services.backend_restart import BackendRestartUnavailable, schedule_backend_restart
 from services.provider_key_vault import plugin_credential_resolvers
 
 logger = get_logger(__name__)
@@ -325,29 +327,25 @@ async def reload_plugin(
     plugin_name: str,
     admin_check: bool = Depends(check_admin_permission),
 ) -> Dict[str, str]:
-    """
-    Reload a plugin.
-
-    Args:
-        plugin_name: Plugin name
-
-    Returns:
-        Success message
-    """
+    """Pick up changed plugin code: a backend restart on every backend node, never an in-place reload (#22946)."""
     loader = get_plugin_loader()
 
-    success = await loader.reload_plugin(plugin_name)
+    try:
+        await loader.reload_plugin(plugin_name)  # False (unknown plugin) falls through to the 404
+    except RestartRequired:
+        try:
+            restart = await schedule_backend_restart(f"reload of plugin {plugin_name}")
+        except BackendRestartUnavailable as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=safe_http_detail(exc, "Backend restart is unavailable"),
+            )
+        return {
+            "status": "accepted",
+            "message": f"Backend {restart.describe()}; plugin {plugin_name} loads its current code when it comes back up",
+        }
 
-    if not success:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Plugin not found: {plugin_name}",
-        )
-
-    return {
-        "status": "success",
-        "message": f"Plugin {plugin_name} reloaded successfully",
-    }
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Plugin not found: {plugin_name}")
 
 
 @router.post("/plugins/{plugin_name}/enable")
