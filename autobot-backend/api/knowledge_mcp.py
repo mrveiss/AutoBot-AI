@@ -18,6 +18,7 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException
 
 from api.knowledge_mcp_llm import _get_chat_ollama
+from api.knowledge_mcp_vector_ops import _VECTOR_OPERATIONS
 from api.schemas_code import (
     SubscribeResourceRequest,
     UnsubscribeResourceRequest,
@@ -25,7 +26,7 @@ from api.schemas_code import (
 from auth_middleware import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_client import RedisDatabase, get_redis_client
+from autobot_shared.redis_client import get_redis_client
 from autobot_shared.singleton_factory import lazy_singleton
 from knowledge.ownership_index import refuses_platform_wide
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER, with_quarantine
@@ -469,6 +470,8 @@ async def mcp_search_knowledge_base(
             "count": len(formatted_results),
         }
 
+    except HTTPException:
+        raise  # #20384: an unauditable admin read is a 503
     except Exception as e:
         logger.error("Error searching knowledge base: %s", e)
         return {"success": False, "error": "Internal server error", "results": []}
@@ -652,6 +655,8 @@ async def mcp_vector_similarity_search(
                 "results": [],
             }
 
+    except HTTPException:
+        raise  # #20384: an unauditable admin read is a 503
     except Exception as e:
         logger.error("Error in vector similarity search: %s", e)
         return {"success": False, "error": "Internal server error", "results": []}
@@ -874,53 +879,6 @@ async def mcp_map_site(
     except Exception as exc:
         logger.error("mcp_map_site failed for %s: %s", domain, exc)
         return {"success": False, "error": "Internal server error"}
-
-
-async def _vector_op_info(kb, redis_mgr, params: dict) -> dict:
-    """Handle vector info operation. (Issue #315 - extracted)"""
-    vector_db = redis_mgr.get_connection(RedisDatabase.VECTORS)
-    info = await asyncio.to_thread(vector_db.info)
-    return {
-        "success": True,
-        "operation": "info",
-        "data": {
-            "used_memory": info.get("used_memory_human", "unknown"),
-            "total_keys": await asyncio.to_thread(vector_db.dbsize),  # its own DB, whichever number (#19232)
-            "vector_index": kb.redis_index_name if kb else "unknown",
-        },
-    }
-
-
-async def _vector_op_reindex(kb, vectors_client, params: dict) -> dict:
-    """Handle vector reindex operation. (Issue #315 - extracted)"""
-    if kb and hasattr(kb, "index"):
-        return {
-            "success": True,
-            "operation": "reindex",
-            "message": "Reindexing triggered (operation may take time)",
-        }
-    return {
-        "success": False,
-        "operation": "reindex",
-        "error": "Knowledge base index not available",
-    }
-
-
-async def _vector_op_backup(kb, vectors_client, params: dict) -> dict:
-    """Handle vector backup operation. (Issue #315 - extracted)"""
-    return {
-        "success": True,
-        "operation": "backup",
-        "message": "Backup operation not yet implemented",
-    }
-
-
-# Issue #315: Dispatch table for vector operations
-_VECTOR_OPERATIONS = {
-    "info": _vector_op_info,
-    "reindex": _vector_op_reindex,
-    "backup": _vector_op_backup,
-}
 
 
 @router.post("/mcp/redis_vector_operations", response_model=McpRedisVectorOpsResponse)
@@ -1152,6 +1110,8 @@ async def read_kb_resource(
             "size_bytes": len(content),
         }
 
+    except HTTPException:
+        raise  # #20384: an unauditable admin read is a 503
     except Exception as e:
         logger.error("Error reading KB resource: %s", e)
         return {"success": False, "error": "Internal server error"}
