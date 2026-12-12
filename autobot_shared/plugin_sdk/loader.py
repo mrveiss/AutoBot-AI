@@ -29,13 +29,23 @@ from autobot_shared.testfile_names import is_test_filename
 from .base import BasePlugin, PluginLoadError, PluginManifest, PluginRegistry, PluginStatus
 from .credential_binding import bound_resolver
 from .hooks import validate_hook_names
-from .lifecycle import initialize_attributed, reload_with_fresh_code, reverse_registrations, rollback_failed_load
+from .lifecycle import RestartRequired, initialize_attributed, reverse_registrations, rollback_failed_load
 from .registry import get_registry
 
 if TYPE_CHECKING:
     import jsonschema  # noqa: F401  # forward-ref for string annotations only
 
 logger = logging.getLogger(__name__)
+
+#: Entry points whose file was executed once and failed. The first failure is final: nothing executes that
+#: file again in this process (#22946), the same rule ``llm_shared.torch_loader`` applies to heavy imports.
+_FAILED_FILE_LOADS: Dict[str, Exception] = {}
+
+
+def _entry_module_missing(exc: ModuleNotFoundError, entry_point: str) -> bool:
+    """True when the entry module (or a parent package of it) is what was not found, so no file ran."""
+    name = exc.name or ""
+    return bool(name) and (entry_point == name or entry_point.startswith(name + "."))
 
 # #17138: jsonschema is imported lazily, inside the two functions below, not
 # at module level. This module is reached from api/secrets.py's import graph
@@ -406,28 +416,16 @@ class PluginLoader:
             return False
 
     async def reload_plugin(self, name: str) -> bool:
+        """Ask for a plugin's code to be reloaded (#22946).
+
+        Nothing is re-imported in this process: a module never executes twice. Raises ``RestartRequired``
+        for a loaded plugin, which the host answers by restarting its workers; returns False for an
+        unknown plugin.
         """
-        Reload a plugin.
-
-        Args:
-            name: Plugin name
-
-        Returns:
-            True if successfully reloaded
-        """
-        try:
-            plugin = self.registry.get_plugin(name)
-            if not plugin:
-                logger.warning("Plugin not found: %s", name)
-                return False
-
-            reloaded = await reload_with_fresh_code(self, plugin)
-            logger.info("Reload of plugin %s: %s", name, "done" if reloaded else "not done")
-            return reloaded
-
-        except Exception as e:
-            logger.error("Failed to reload plugin %s: %s", name, e, exc_info=True)
+        if not self.registry.get_plugin(name):
+            logger.warning("Plugin not found: %s", name)
             return False
+        raise RestartRequired(name)
 
     def _check_dependencies(self, manifest: PluginManifest) -> List[str]:
         """
@@ -535,6 +533,9 @@ class PluginLoader:
         try:
             module = importlib.import_module(entry_point)
         except ModuleNotFoundError as exc:
+            if not _entry_module_missing(exc, entry_point):
+                logger.error("Plugin module %s failed inside its own import: %s", entry_point, exc)
+                return None  # the file was found and ran once; a second execution would repeat its effects
             logger.debug(
                 "importlib.import_module(%r) failed (%s); attempting file-path fallback",
                 entry_point,
@@ -597,10 +598,12 @@ class PluginLoader:
             if rel_path is not None:
                 candidates.append(base_dir / rel_path)
 
+        if entry_point in _FAILED_FILE_LOADS:
+            logger.error("Plugin module %r failed to load once; not executing it again", entry_point)
+            return None
         for path in candidates:
             if not path.exists():
                 continue
-            synthesised: List[str] = []
             try:
                 spec = importlib.util.spec_from_file_location(entry_point, path)
                 if spec is None or spec.loader is None:
@@ -611,7 +614,7 @@ class PluginLoader:
                 # those parent packages exist in no sys.modules, so exec_module
                 # raised ModuleNotFoundError even though the right file had been
                 # found — which read as "the fallback failed to load the file".
-                synthesised = self._synthesise_parent_packages(entry_point, path)
+                self._synthesise_parent_packages(entry_point, path)
                 # Register before exec so intra-plugin dataclasses/relative refs resolve.
                 sys.modules[entry_point] = module
                 spec.loader.exec_module(module)  # type: ignore[union-attr]
@@ -619,10 +622,9 @@ class PluginLoader:
                 return module
             except Exception as exc:
                 logger.warning("File-path fallback failed for %r at %s: %s", entry_point, path, exc)
-                sys.modules.pop(entry_point, None)
-                for name in synthesised:
-                    sys.modules.pop(name, None)
-                continue
+                _FAILED_FILE_LOADS[entry_point] = exc
+                sys.modules[entry_point] = None  # the import system's marker for "failed, do not import again"
+                return None
 
         return None
 

@@ -29,6 +29,7 @@ from pathlib import Path
 
 import pytest
 
+from autobot_shared.plugin_sdk import loader as loader_module
 from autobot_shared.plugin_sdk.loader import PluginLoader
 
 _ENTRY = "plugins.core_plugins.demo_plugin.main"
@@ -40,7 +41,9 @@ def _clean_sys_modules():
     """Leave sys.modules exactly as found — these tests install packages into it."""
     touched = (_ENTRY, "plugins.core_plugins.demo_plugin.helper", *_PARENTS)
     saved = {k: sys.modules.get(k) for k in touched}
+    loader_module._FAILED_FILE_LOADS.clear()
     yield
+    loader_module._FAILED_FILE_LOADS.clear()
     for key, value in saved.items():
         if value is None:
             sys.modules.pop(key, None)
@@ -122,17 +125,26 @@ def test_the_module_filename_comes_from_the_entry_point(tmp_path):
     assert module.VALUE == "loaded"
 
 
-def test_a_failed_exec_withdraws_the_synthetic_packages(tmp_path):
-    """Half a package tree left behind would make the NEXT plugin's import
-    resolve against a directory nobody chose."""
+def test_a_failed_exec_is_final_and_the_file_never_runs_again(tmp_path):
+    """The first failure is recorded; a second load must not execute the file a second time (#22946)."""
     plugin_dir = _make_plugin(tmp_path)
-    (plugin_dir / "main.py").write_text("raise RuntimeError('boom')\n", encoding="utf-8")
+    counter = tmp_path / "executions.txt"
+    body = f"from pathlib import Path\nPath({str(counter)!r}).open('a').write('x')\nraise RuntimeError('boom')\n"
+    (plugin_dir / "main.py").write_text(body, encoding="utf-8")
     loader = PluginLoader(plugin_dirs=[tmp_path])
 
     assert loader._import_from_file(_ENTRY, plugin_dir) is None
-    for name in _PARENTS:
-        assert name not in sys.modules, f"{name} survived a failed load"
-    assert _ENTRY not in sys.modules
+    assert loader._import_from_file(_ENTRY, plugin_dir) is None
+    assert counter.read_text(encoding="utf-8") == "x", "the failed plugin file executed more than once"
+    assert sys.modules[_ENTRY] is None, "the failure is recorded the way the import system records one"
+
+
+def test_a_plugin_failing_inside_its_own_import_is_not_executed_again_by_the_fallback(tmp_path):
+    """ModuleNotFoundError from INSIDE the entry module means the file already ran once."""
+    exc = ModuleNotFoundError("No module named 'some_optional_dep'", name="some_optional_dep")
+    assert not loader_module._entry_module_missing(exc, _ENTRY)
+    assert loader_module._entry_module_missing(ModuleNotFoundError("x", name="plugins"), _ENTRY)
+    assert loader_module._entry_module_missing(ModuleNotFoundError("x", name=_ENTRY), _ENTRY)
 
 
 def test_an_existing_real_package_is_not_replaced(tmp_path):

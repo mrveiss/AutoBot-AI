@@ -141,3 +141,77 @@ class TestWhisperDevice:
 
         monkeypatch.setattr(module, "_whisper_pipeline", MagicMock(device="cuda:0"))
         assert whisper_device() == "cuda:0"
+
+
+class TestWhisperLoadableAfterADependencyFailure:
+    """#22946: a transformers import that already failed makes Whisper unavailable, not merely failing."""
+
+    def _ready(self, monkeypatch):
+        import media.audio.pipeline as module
+
+        monkeypatch.setattr(module, "_TRANSFORMERS_AVAILABLE", True)
+        monkeypatch.setattr(module, "_whisper_pipeline", None)
+        monkeypatch.setattr(module, "_whisper_integrity_error", None)
+        monkeypatch.setattr(module, "_whisper_retry_at", 0.0)
+        monkeypatch.setattr("autobot_shared.pinned_model_registry.get_pinned_revision", lambda name: "REV")
+        return module
+
+    def test_a_recorded_transformers_failure_makes_it_not_loadable(self, monkeypatch):
+        module = self._ready(monkeypatch)
+        monkeypatch.setattr(module, "recorded_failure", lambda name: ImportError("x") if name == "transformers" else None)
+        assert module.whisper_loadable() is False
+        assert module.whisper_dependency_failed() is True
+
+    def test_without_a_recorded_failure_it_is_loadable(self, monkeypatch):
+        module = self._ready(monkeypatch)
+        monkeypatch.setattr(module, "recorded_failure", lambda name: None)
+        monkeypatch.setattr(module, "hf_pipeline", MagicMock(), raising=False)
+        assert module.whisper_loadable() is True
+
+    def test_a_loaded_pipeline_and_an_integrity_error_still_read_loadable(self, monkeypatch):
+        module = self._ready(monkeypatch)
+        monkeypatch.setattr(module, "recorded_failure", lambda name: ImportError("x"))
+        monkeypatch.setattr(module, "_whisper_pipeline", object())
+        assert module.whisper_loadable() is True
+        monkeypatch.setattr(module, "_whisper_pipeline", None)
+        monkeypatch.setattr(module, "_whisper_integrity_error", RuntimeError("tampered"))
+        assert module.whisper_loadable() is True
+
+    def test_a_real_lazy_attr_that_failed_marks_the_dependency_failed(self, monkeypatch):
+        from llm_shared.torch_loader import LazyAttr
+
+        module = self._ready(monkeypatch)
+        monkeypatch.setattr(module, "recorded_failure", lambda name: None)
+        proxy = LazyAttr("no_such_package_22946", "pipeline")
+        monkeypatch.setattr(module, "hf_pipeline", proxy, raising=False)
+        assert module.whisper_dependency_failed() is False
+        with __import__("pytest").raises(ImportError):
+            proxy._resolve()
+        assert isinstance(proxy.failure, Exception)
+        assert module.whisper_dependency_failed() is True
+        assert module.whisper_loadable() is False
+
+
+class TestWhisperProviderReportsADependencyFailureAsUnavailable:
+    def test_a_missing_pipe_after_a_dependency_failure_raises_provider_unavailable(self, monkeypatch):
+        import pytest
+
+        from voice_processing.providers import ProviderUnavailable
+        from voice_processing.providers import whisper_provider as wp
+
+        monkeypatch.setattr(wp, "get_whisper_pipeline", lambda: None)
+        monkeypatch.setattr(wp, "whisper_dependency_failed", lambda: True)
+        with pytest.raises(ProviderUnavailable):
+            wp.WhisperProvider()._transcribe_blocking("a.wav", "en")
+
+    def test_a_missing_pipe_without_one_stays_a_plain_whisper_error(self, monkeypatch):
+        import pytest
+
+        from voice_processing.providers import ProviderUnavailable
+        from voice_processing.providers import whisper_provider as wp
+
+        monkeypatch.setattr(wp, "get_whisper_pipeline", lambda: None)
+        monkeypatch.setattr(wp, "whisper_dependency_failed", lambda: False)
+        with pytest.raises(wp.WhisperUnavailableError) as raised:
+            wp.WhisperProvider()._transcribe_blocking("a.wav", "en")
+        assert not isinstance(raised.value, ProviderUnavailable)
