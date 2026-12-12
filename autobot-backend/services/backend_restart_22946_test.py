@@ -11,6 +11,7 @@ import aiohttp
 import pytest
 
 from autobot_shared.backend_start_marker import BACKEND_UNIT
+from autobot_shared.eventually import eventually
 from services import backend_restart
 
 
@@ -111,13 +112,16 @@ async def test_a_request_after_dispatch_started_gets_its_own_restart_pass(slm):
     gate = asyncio.Event()
     original = slm.node_service_action
 
+    entered = asyncio.Event()
+
     async def held(node_id, service, action):
+        entered.set()
         await gate.wait()  # the first pass is mid-dispatch until released
         return await original(node_id, service, action)
 
     slm.node_service_action = held
     first = await backend_restart.schedule_backend_restart("first")
-    await asyncio.sleep(0.01)  # the flush delay is 0: the first pass is now dispatching
+    await eventually(entered.is_set)  # the first pass is now dispatching
     second = await backend_restart.schedule_backend_restart("second")
     assert first.scheduled and second.scheduled, "a request after dispatch started must not join the dispatched pass"
     gate.set()
@@ -141,13 +145,16 @@ async def test_a_b_c_queue_one_pass_behind_the_dispatched_one(slm):
     gate = asyncio.Event()
     original = slm.node_service_action
 
+    entered = asyncio.Event()
+
     async def held(node_id, service, action):
+        entered.set()
         await gate.wait()
         return await original(node_id, service, action)
 
     slm.node_service_action = held
     a = await backend_restart.schedule_backend_restart("A")
-    await asyncio.sleep(0.01)  # A is dispatching
+    await eventually(entered.is_set)  # A is dispatching
     b = await backend_restart.schedule_backend_restart("B")
     c = await backend_restart.schedule_backend_restart("C")
     assert (a.scheduled, b.scheduled, c.scheduled) == (True, True, False)

@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from autobot_shared.testfile_names import is_test_filename
 from llm_shared import torch_loader
 from llm_shared.torch_loader import LazyAttr, cuda_available, lazy_torch, modules_available
 
@@ -95,7 +96,7 @@ def test_no_backend_module_imports_torch_transformers_or_librosa_at_import_time(
     sources = []
     for path in sorted(BACKEND.rglob("*.py")):
         rel = path.relative_to(BACKEND)
-        if rel.parts[0] == "training" or path.name.endswith("_test.py") or "tests" in rel.parts:
+        if rel.parts[0] == "training" or is_test_filename(path.name) or "tests" in rel.parts:
             continue
         try:
             sources.append((str(rel), path.read_text(encoding="utf-8")))

@@ -27,6 +27,7 @@ from repo_tests.import_hermeticity_test import _MODULES_ENV, _SANDBOX, _SWEEP_EN
 from repo_tests.import_hermeticity_test import REACH as _SWEEP_REACH
 from repo_tests.import_hermeticity_test import _probe, _selection
 
+from autobot_shared.testfile_names import is_test_filename
 from tools.lint._comment_syntax import strip_trailing_comment
 
 _REPO_ROOT = repo_root()
@@ -41,10 +42,9 @@ def _first_party_paths(root: Path) -> list[str]:
     for tree in _TREES:
         for path in sorted((root / tree).rglob("*.py")):
             rel = path.relative_to(root)
-            if _SKIP_PARTS & set(rel.parts) or path.name.endswith("_test.py") or path.name.startswith("test_"):
+            if _SKIP_PARTS & set(rel.parts) or is_test_filename(path.name):  # includes conftest.py
                 continue
-            if path.name != "conftest.py":
-                found.append(rel.as_posix())
+            found.append(rel.as_posix())
     return found
 
 

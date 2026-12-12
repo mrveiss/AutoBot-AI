@@ -29,9 +29,8 @@ class TestHardwareDetector:
         assert "intel_arc" not in detected
 
     @patch("llm_shared.hardware.TORCH_AVAILABLE", True)
-    @patch("llm_shared.hardware.torch")
-    def test_cuda_detected_when_available(self, mock_torch):
-        mock_torch.cuda.is_available.return_value = True
+    @patch("llm_shared.hardware.cuda_available", return_value=True)  # detection asks the shared loader (#22946)
+    def test_cuda_detected_when_available(self, _cuda):
         detector = AccelerationDetector()
         detected = detector.detect_hardware()
         assert "cuda" in detected

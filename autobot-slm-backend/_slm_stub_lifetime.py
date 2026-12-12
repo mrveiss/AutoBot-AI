@@ -67,6 +67,8 @@ class StubLifetime:
     def install(self, name: str, stub: Any) -> None:
         """Put *stub* in ``sys.modules`` under *name*, remembering what it displaced."""
         self._stubs[name] = stub
+        if sys.modules.get(name) is stub:
+            del sys.modules[name]  # the caller already installed it: there is no earlier value, so undo() removes it
         patch = pytest.MonkeyPatch()
         patch.setitem(sys.modules, name, stub)
         self._patches[name] = patch
