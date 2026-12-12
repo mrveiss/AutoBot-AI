@@ -19,6 +19,11 @@ def _entry_module_missing(exc: ModuleNotFoundError, entry_point: str) -> bool:
     return bool(name) and (entry_point == name or entry_point.startswith(name + "."))
 
 
+def is_failed_file_load(entry_point: str) -> bool:
+    """True when the entry point's file already failed once in this process, so only a worker restart retries it."""
+    return entry_point in _FAILED_FILE_LOADS
+
+
 def record_failed_file_load(entry_point: str, exc: Exception) -> None:
     """First failure is final: remember it and block later imports instead of re-running the file."""
     _FAILED_FILE_LOADS[entry_point] = exc

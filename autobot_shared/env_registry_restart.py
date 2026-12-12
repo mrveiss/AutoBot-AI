@@ -27,3 +27,18 @@ register_env_var(
         range=(0.0, 60.0),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_PLUGIN_CONFIG_LOOKUP_TIMEOUT_S",
+        type=float,
+        default=5.0,
+        description=(
+            "Seconds the backend waits for one plugin's persisted configuration at boot. When the lookup fails, "
+            "times out or the stored config no longer fits the plugin's schema, the plugin loads with its "
+            "defaults and a warning is logged, rather than failing to load."
+        ),
+        component="backend",
+        range=(0.1, 60.0),
+    )
+)

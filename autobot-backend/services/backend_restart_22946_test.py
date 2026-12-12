@@ -7,6 +7,7 @@
 import asyncio
 import sys
 
+import aiohttp
 import pytest
 
 from autobot_shared.backend_start_marker import BACKEND_UNIT
@@ -127,8 +128,41 @@ async def test_a_request_after_dispatch_started_gets_its_own_restart_pass(slm):
 @pytest.mark.asyncio
 async def test_an_slm_lookup_failure_is_unavailable_not_an_internal_error(slm):
     async def down():
-        raise ConnectionError("slm unreachable")
+        raise aiohttp.ClientConnectionError("slm unreachable")
 
     slm.get_role_owners = down
+    with pytest.raises(backend_restart.BackendRestartUnavailable):
+        await backend_restart.schedule_backend_restart("x")
+
+
+@pytest.mark.asyncio
+async def test_a_b_c_queue_one_pass_behind_the_dispatched_one(slm):
+    """A dispatches; B arrives mid-dispatch (own pass, behind A); C arrives before B dispatches and joins B."""
+    gate = asyncio.Event()
+    original = slm.node_service_action
+
+    async def held(node_id, service, action):
+        await gate.wait()
+        return await original(node_id, service, action)
+
+    slm.node_service_action = held
+    a = await backend_restart.schedule_backend_restart("A")
+    await asyncio.sleep(0.01)  # A is dispatching
+    b = await backend_restart.schedule_backend_restart("B")
+    c = await backend_restart.schedule_backend_restart("C")
+    assert (a.scheduled, b.scheduled, c.scheduled) == (True, True, False)
+    gate.set()
+    await backend_restart._pending
+    assert len(slm.actions) == 2, "A's pass and one shared pass for B and C"
+
+
+@pytest.mark.asyncio
+async def test_a_json_decode_error_from_the_slm_is_unavailable(slm):
+    import json
+
+    async def bad():
+        raise json.JSONDecodeError("bad", "", 0)
+
+    slm.get_role_owners = bad
     with pytest.raises(backend_restart.BackendRestartUnavailable):
         await backend_restart.schedule_backend_restart("x")

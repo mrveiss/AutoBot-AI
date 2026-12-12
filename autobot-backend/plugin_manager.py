@@ -28,6 +28,7 @@ from autobot_shared.plugin_sdk import (
     TrustTier,
 )
 from autobot_shared.plugin_sdk.base import PluginLoadError
+from autobot_shared.plugin_sdk.file_load_guard import is_failed_file_load
 from autobot_shared.plugin_sdk.lifecycle import RestartRequired, enable_attributed
 from autobot_shared.plugin_sdk.loader import validate_plugin_config
 from autobot_shared.redis_client import get_async_redis_client
@@ -268,10 +269,10 @@ async def load_plugin(
     plugin = await loader.load_plugin(manifest, plugin_config)
 
     if not plugin:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to load plugin: {plugin_name}",
-        )
+        detail = f"Failed to load plugin: {plugin_name}"
+        if is_failed_file_load(manifest.entry_point):  # #22946: its code ran once and failed; it never runs again here
+            detail += "; its code already failed once in this process, so a backend worker restart is required to retry"
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=detail)
 
     try:
         await enable_attributed(plugin)  # only an ENABLED plugin's hooks and tools run (#19302)

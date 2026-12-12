@@ -16,13 +16,20 @@ import logging
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List
 
+from autobot_shared.env_utils import env_float_clamped
+
 from .base import PluginManifest, PluginRegistry, PluginStatus
 from .enable_gate import EnableGate
 from .hooks import HookRegistry
 from .lifecycle import enable_attributed
-from .loader import PluginLoader
+from .loader import PluginLoader, _validate_config_against_schema
 
 logger = logging.getLogger(__name__)
+
+#: Seconds one plugin's persisted-config lookup may take at boot before the plugin loads with defaults (#22946).
+CONFIG_LOOKUP_TIMEOUT_S = env_float_clamped(
+    "AUTOBOT_PLUGIN_CONFIG_LOOKUP_TIMEOUT_S", 5.0, 0.1, 60.0, positive_finite=True
+)
 
 
 class PluginManager:
@@ -89,9 +96,32 @@ class PluginManager:
     # Lifecycle
     # ------------------------------------------------------------------
 
-    async def _config_for(self, plugin_name: str) -> Dict[str, Any] | None:
-        """The plugin's persisted configuration, or None when no provider is wired or none was saved (#22946)."""
-        return await self._config_provider(plugin_name) if self._config_provider else None
+    async def _config_for(self, manifest: PluginManifest) -> Dict[str, Any] | None:
+        """The plugin's persisted configuration for boot, or None: no provider, none saved, or it cannot be used.
+
+        A lookup that fails, times out, returns bad JSON, or yields a config its manifest's schema now rejects
+        (a schema change left it stale) never fails the plugin: it loads with defaults and a warning (#22946).
+        """
+        if self._config_provider is None:
+            return None
+        try:
+            config = await asyncio.wait_for(self._config_provider(manifest.name), CONFIG_LOOKUP_TIMEOUT_S)
+            if config and manifest.config_schema:
+                _validate_config_against_schema(manifest.name, config, manifest.config_schema)
+            return config
+        except Exception as exc:
+            logger.warning(
+                "Plugin %s: stored configuration unusable at boot (%s: %s); loading with defaults",
+                manifest.name,
+                type(exc).__name__,
+                exc,
+            )
+            return None
+
+    async def _configs_for(self, manifests: List[PluginManifest]) -> Dict[str, Dict[str, Any] | None]:
+        """Every plugin's boot configuration, looked up concurrently (one bounded lookup each)."""
+        found = await asyncio.gather(*(self._config_for(m) for m in manifests))
+        return {m.name: config for m, config in zip(manifests, found)}
 
     async def startup(self) -> None:
         """
@@ -129,6 +159,7 @@ class PluginManager:
 
         loaded: List[str] = []
         failed: List[str] = []
+        configs = await self._configs_for(manifests)
 
         for manifest in manifests:
             # #14000 review: `PluginRegistry._plugins` is a process-wide class
@@ -147,7 +178,7 @@ class PluginManager:
             try:
                 if not await self._still_admitted(manifest.name):
                     continue
-                plugin = await self._loader.load_plugin(manifest, await self._config_for(manifest.name))
+                plugin = await self._loader.load_plugin(manifest, configs[manifest.name])
                 if plugin and not await self._still_admitted(manifest.name):
                     await self._loader.unload_plugin(manifest.name)  # disabled while it loaded (#17421)
                 elif plugin:

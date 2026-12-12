@@ -11,7 +11,9 @@ running worker, so every worker loads each module exactly once.
 
 import asyncio
 import concurrent.futures
+import fcntl
 import importlib
+import tempfile
 import time
 from pathlib import Path
 from typing import Any, Dict, Set
@@ -245,6 +247,9 @@ class HotReloadManager:
         }
 
 
+#: The open lock file once this worker owns the watcher (a list, so it needs no ``global``).
+_WATCHER_LOCK: list = []
+
 # Global hot reload manager instance
 hot_reload_manager = HotReloadManager()
 
@@ -265,12 +270,32 @@ async def restore_hot_reload() -> None:
 
     A watched save restarts the backend, which ends the process that owned the observer and its registrations;
     without this the second save would do nothing until a developer called ``/start`` again. ``start()`` and
-    ``register_module`` log their own failures, so nothing here raises.
+    ``register_module`` log their own failures; any other error is logged here, never raised into startup.
+
+    With several workers only the one that wins the advisory lock below starts an observer, so one save is
+    watched once; the lock dies with its process, so the next boot claims it again.
     """
-    if not hot_reload_allowed():
+    if not hot_reload_allowed() or not _claim_watcher():
         return
-    await hot_reload_manager.start()
-    hot_reload_manager.register_chat_workflow_modules()
+    try:
+        await hot_reload_manager.start()
+        hot_reload_manager.register_chat_workflow_modules()
+    except Exception as exc:
+        logger.warning("Hot reload watcher not restored: %s", exc, exc_info=True)
+
+
+def _claim_watcher() -> bool:
+    """Take the cross-process advisory lock that makes this worker the one watcher; False when another holds it."""
+    if _WATCHER_LOCK:
+        return True
+    handle = open(Path(tempfile.gettempdir()) / "autobot-hot-reload-watcher.lock", "a", encoding="utf-8")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        handle.close()
+        return False
+    _WATCHER_LOCK.append(handle)  # held for the life of the process
+    return True
 
 
 async def reload_chat_workflow() -> Dict[str, BackendRestart]:

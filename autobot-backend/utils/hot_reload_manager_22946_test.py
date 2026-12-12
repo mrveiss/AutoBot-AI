@@ -71,3 +71,59 @@ async def test_two_saves_of_a_watched_module_schedule_one_coalesced_restart(monk
     await backend_restart._pending
 
     assert len(slm.actions) == 1
+
+
+class _FakeWatcher:
+    def __init__(self, fail: bool = False):
+        self.started = 0
+        self.registered = 0
+        self.fail = fail
+
+    async def start(self):
+        self.started += 1
+        if self.fail:
+            raise RuntimeError("observer failed")
+
+    def register_chat_workflow_modules(self):
+        self.registered += 1
+
+
+@pytest.mark.parametrize(
+    "flags", [(False, False), (True, False), (False, True)], ids=["both-off", "reload-only", "debug-only"]
+)
+@pytest.mark.asyncio
+async def test_boot_restore_stays_off_unless_both_settings_are_on(monkeypatch, flags):
+    _settings(monkeypatch, hot_reload=flags[0], debug_mode=flags[1])
+    fake = _FakeWatcher()
+    monkeypatch.setattr(hrm, "hot_reload_manager", fake)
+    monkeypatch.setattr(hrm, "_claim_watcher", lambda: True)
+    await hrm.restore_hot_reload()
+    assert fake.started == 0 and fake.registered == 0
+
+
+@pytest.mark.asyncio
+async def test_boot_restore_starts_the_watcher_when_both_settings_are_on(monkeypatch):
+    _settings(monkeypatch, hot_reload=True, debug_mode=True)
+    fake = _FakeWatcher()
+    monkeypatch.setattr(hrm, "hot_reload_manager", fake)
+    monkeypatch.setattr(hrm, "_claim_watcher", lambda: True)
+    await hrm.restore_hot_reload()
+    assert fake.started == 1 and fake.registered == 1
+
+
+@pytest.mark.asyncio
+async def test_a_failing_watcher_start_is_logged_not_raised(monkeypatch):
+    _settings(monkeypatch, hot_reload=True, debug_mode=True)
+    monkeypatch.setattr(hrm, "hot_reload_manager", _FakeWatcher(fail=True))
+    monkeypatch.setattr(hrm, "_claim_watcher", lambda: True)
+    await hrm.restore_hot_reload()  # must not raise into startup
+
+
+@pytest.mark.asyncio
+async def test_a_worker_that_does_not_win_the_lock_starts_no_watcher(monkeypatch):
+    _settings(monkeypatch, hot_reload=True, debug_mode=True)
+    fake = _FakeWatcher()
+    monkeypatch.setattr(hrm, "hot_reload_manager", fake)
+    monkeypatch.setattr(hrm, "_claim_watcher", lambda: False)
+    await hrm.restore_hot_reload()
+    assert fake.started == 0

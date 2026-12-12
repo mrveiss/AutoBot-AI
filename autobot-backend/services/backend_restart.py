@@ -18,6 +18,7 @@ Every node holding the backend role is restarted, so no node is left on old code
 from __future__ import annotations
 
 import asyncio
+import json
 from dataclasses import dataclass
 
 import aiohttp
@@ -65,7 +66,8 @@ async def _backend_node_ids() -> tuple[str, ...]:
         raise BackendRestartUnavailable("SLM client is not initialised")
     try:
         owners = (await client.get_role_owners()).get(BACKEND_ROLE) or []
-    except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError) as exc:  # an SLM outage: 503, not 500
+    except (aiohttp.ClientError, asyncio.TimeoutError, json.JSONDecodeError) as exc:  # an SLM outage: 503, not 500
+        logger.warning("SLM role lookup failed: %s", exc, exc_info=True)
         raise BackendRestartUnavailable("SLM role lookup failed") from exc
     if not owners:
         raise BackendRestartUnavailable(f"No node holds the '{BACKEND_ROLE}' role")

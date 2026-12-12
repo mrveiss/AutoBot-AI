@@ -32,11 +32,12 @@ HEAVY = (
 
 _HOOK = """
 import atexit as _atexit
+import os as _os
 import importlib.abc as _abc
 import importlib.util as _util
 import sys as _sys
 
-_ROOTS = [os.path.realpath(_r) for _r in @ROOTS@]
+_ROOTS = [_os.path.realpath(_r) for _r in @ROOTS@]
 _HEAVY = frozenset(@HEAVY@)
 _EXECUTED = {}
 _DOUBLE = []
@@ -47,7 +48,7 @@ def _tracked(name, origin):
         return False
     if name.split(".")[0] in _HEAVY:
         return True
-    return "site-packages" not in origin and any(origin.startswith(r + os.sep) for r in _ROOTS)
+    return "site-packages" not in origin and any(origin.startswith(r + _os.sep) for r in _ROOTS)
 
 
 def _record(name, origin):
@@ -59,7 +60,7 @@ def _record(name, origin):
 
 def _watch(spec):
     loader = spec.loader
-    origin = os.path.realpath(spec.origin) if spec.origin else spec.origin  # a symlink alias is the same file
+    origin = _os.path.realpath(spec.origin) if spec.origin else spec.origin  # a symlink alias is the same file
     run = getattr(loader, "exec_module", None)
     if run is None or getattr(loader, "_once_watched", False) or not _tracked(spec.name, origin):
         return
@@ -92,7 +93,7 @@ def _report():
     if _DOUBLE:
         _sys.stderr.write("HERMETIC_VIOLATION double load: " + "; ".join(_DOUBLE) + "\\n")
         _sys.stderr.flush()
-        os._exit(1)
+        _os._exit(1)
 
 
 _spec_from_file_location = _util.spec_from_file_location
