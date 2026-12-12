@@ -65,10 +65,20 @@ git_scope_die() {
 # Emit a non-fatal warning: an annotation in a workflow, a WARNING line elsewhere.
 git_scope_warn() {
     if [ -n "${GITHUB_ACTIONS:-}" ]; then
-        printf '::warning::%s\n' "$*" >&2
+        local msg="$*"
+        printf '::warning::%s\n' "${msg//$'\n'/ }" >&2
     else
         printf 'WARNING: %s\n' "$*" >&2
     fi
+}
+
+# Run `git fetch "$@"`, discarding its stdout; on failure warn with git's own message and return non-zero (#22946).
+# A swallowed fetch error is indistinguishable from an absent commit at the next check.
+git_scope_fetch_reporting() {
+    local err
+    err=$(git fetch --no-tags "$@" 2>&1 >/dev/null) && return 0
+    git_scope_warn "git fetch $* failed: ${err}"
+    return 1
 }
 
 # True when $1 names a resolvable commit.
@@ -119,7 +129,7 @@ git_scope_connect_history() {
 git_scope_resolve_base() {
     local head="${1:-${GITHUB_SHA:-HEAD}}" event_base="${2:-}"
     if [ "${GITHUB_EVENT_NAME:-}" = "workflow_dispatch" ]; then
-        git_scope_have_commit "$event_base" || git fetch --no-tags --depth=1 origin "$event_base" >/dev/null 2>&1 || true
+        git_scope_have_commit "$event_base" || git_scope_fetch_reporting --depth=1 origin "$event_base" || true
         git_scope_have_commit "$event_base" \
             || git_scope_die "a workflow_dispatch run needs its pull request's merge base and '${event_base}' does not resolve; refusing to guess from HEAD^1 (#20825)." \
             || return 1
