@@ -146,9 +146,9 @@ def dump_openapi(out_path: str, include_websocket_paths: bool = True) -> int:
         from app_factory import create_app  # type: ignore
 
         app = create_app()
-        # Same anchor normalisation as the SLM path below — the main backend has
-        # no Field(pattern=…) today, so this is prophylactic, not a fix. It is
-        # here so the first one added does not silently publish `\z`.
+        # Same publishable_spec as the SLM path below: the main backend declares many
+        # Field(pattern=…) constraints, so a trailing `\z` is rewritten to `$` and any
+        # pattern a consumer would misread refuses the dump (#22745).
         spec = publishable_spec(app.openapi())  # codegen dump only (#22742)
         # FastAPI omits WebSocket routes from OpenAPI — record them in a
         # custom key so the audit can verify /api/ws* style frontend calls
