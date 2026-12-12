@@ -23,6 +23,7 @@ from llc.models.export import LLCExportArtifact
 from llc.services.portability_ceo import mint_agent_ids, settle_imported_ceo
 from llc.services.portability_export import PortabilityExportMixin, _scrub_adapter_config
 from llc.services.portability_import import _PLACEHOLDER_RE, PortabilityImportMixin
+from llc.services.work_item_import import select_items
 from user_management.models.organization import Organization
 
 from ..exceptions import PublicMessageMixin, refusal_text_keeping_public_reason
@@ -159,7 +160,7 @@ class PortabilityService(PortabilityExportMixin, PortabilityImportMixin, LLCServ
         agents = template.get("agents", [])
         goals = template.get("goals", [])
         projects = template.get("projects", [])
-        work_items = template.get("work_items", [])
+        work_items = select_items(template)  # what the import creates, seeds of a template export included
 
         collisions: List[Dict[str, Any]] = []
         warnings: List[str] = []
@@ -278,7 +279,7 @@ class PortabilityService(PortabilityExportMixin, PortabilityImportMixin, LLCServ
                     skipped["goals"].append(goal.get("title", ""))
 
             # projects, then work items (parents first)
-            skipped_items = await self._import_work(template, company_id, created_entities, skipped, warnings)
+            skipped_items = await self._import_work(template, company_id, created_entities, skipped, warnings, landed)
 
             await sp.commit()
         except Exception as exc:

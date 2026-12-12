@@ -291,7 +291,7 @@ async def _resolve_catalog(source_id: str) -> list[dict[str, Any]]:
         # Issue #6527: do NOT silently substitute the built-in catalog —
         # surface the misconfiguration so the operator can fix the source.
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Marketplace source '{source.name}' has no catalog URL configured",
         )
     remote_plugins = await fetch_remote_catalog(source.url)

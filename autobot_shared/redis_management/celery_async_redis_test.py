@@ -144,7 +144,7 @@ def test_get_async_client_returns_client_after_reset():
     async def _run():
         with patch.object(mgr, "_create_async_pool", return_value=fake_pool):
             with patch(
-                "autobot_shared.redis_management.connection_manager.async_redis.Redis",
+                "autobot_shared.redis_management.connection_manager.InstrumentedAsyncRedis",
                 return_value=fake_client,
             ):
                 return await mgr.get_async_client("main")
@@ -186,7 +186,7 @@ def test_get_async_client_none_without_reset_after_loop_close():
     # (pool already in dict) then fails on ping — returning None.
     async def _use():
         with patch(
-            "autobot_shared.redis_management.connection_manager.async_redis.Redis",
+            "autobot_shared.redis_management.connection_manager.InstrumentedAsyncRedis",
             return_value=stale_client,
         ):
             return await mgr.get_async_client("main")

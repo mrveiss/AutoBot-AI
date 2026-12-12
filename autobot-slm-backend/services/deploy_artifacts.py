@@ -23,6 +23,8 @@ Both consumers now derive from this module so they stay in lockstep (#11459):
 from __future__ import annotations
 
 import fnmatch
+import os
+from pathlib import Path
 
 # Exact directory names that are always build/deploy artifacts — never synced,
 # never drift-reported. VCS, Python/JS build caches, virtualenvs, bundler output.
@@ -102,6 +104,33 @@ SLM_FRONTEND_CURRENT_LINK = "current"
 SLM_FRONTEND_PREVIOUS_LINK = "previous"
 SLM_FRONTEND_LEGACY_DIR = "dist"
 SLM_FRONTEND_LEGACY_PREVIOUS_DIR = "dist.previous"
+# #22819: the per-frontend-root lock every staged publish holds from build to legacy removal. Not a `dist-*`
+# bundle, so the prune never matches it, and never named by the legacy-dist removal. The shell and Ansible
+# mirrors spell the same name; repo_tests/slm_frontend_publish_contract.py reads it from here.
+SLM_FRONTEND_PUBLISH_LOCK = ".publish.lock"
+# #15648: where the installed systemd units live. The legacy-`dist` removal refuses while one still names
+# `<root>/dist/index.html`, and role_delivery_probe reads its units from the same place -- one declaration.
+SYSTEMD_UNIT_DIR = Path(os.getenv("SLM_SYSTEMD_UNIT_DIR", "/etc/systemd/system"))
+# #15889: the shell half of the staged frontend publish, relative to the repo root. A frontend role's
+# post-sync command runs it from the node's code source (`staged_frontend_publish`), and api/roles.py
+# classifies that command as a build by this file name.
+STAGED_PUBLISH_HELPER = "autobot-infrastructure/autobot-slm-frontend/templates/build-publish-slm-frontend.sh"
+
+
+def staged_frontend_publish(base_dir: str, workdir: str, build_script: str = "") -> str:
+    """The post-sync command of a frontend role: build and publish through the one staged helper (#15889).
+
+    A bare ``npm run build`` writes vite's default ``dist/`` -- a directory nothing serves, since nginx
+    serves ``current`` (#15610) -- so the sync exited 0 and the served bundle stayed old, and the next
+    such build recreated the legacy ``dist/`` the staged publish removes (#15648). Runs the shell
+    publisher from the node's code source, as ``_filtered_pip_install`` runs
+    ``build-filtered-requirements.sh``. ``build_script`` is the helper's ``SLM_FRONTEND_BUILD_SCRIPT``
+    override; empty keeps the SLM frontend's own ``build:slm``.
+    """
+    env = f"SLM_FRONTEND_BUILD_SCRIPT={build_script} " if build_script else ""
+    return f"cd {base_dir}/{workdir} && npm install && {env}bash {base_dir}/code_source/{STAGED_PUBLISH_HELPER}"
+
+
 _STAGED_RELEASE_PATHS = frozenset(
     {
         f"{SLM_FRONTEND_BUILD_PREFIX}*",
@@ -109,6 +138,7 @@ _STAGED_RELEASE_PATHS = frozenset(
         SLM_FRONTEND_PREVIOUS_LINK,
         SLM_FRONTEND_LEGACY_DIR,
         SLM_FRONTEND_LEGACY_PREVIOUS_DIR,
+        SLM_FRONTEND_PUBLISH_LOCK,
     }
 )
 

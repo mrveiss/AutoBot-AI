@@ -20,6 +20,9 @@ from autobot_shared.config_file_loading import load_config_file
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from constants.path_constants import PATH
+from security.threat_intel_quota import VIRUSTOTAL
+from security.threat_intelligence import get_threat_intelligence_service
+from security.virustotal_domain import check_virustotal_domain
 
 logger = get_logger(__name__)
 
@@ -343,87 +346,42 @@ class DomainReputationService:
         return results
 
     def _is_service_enabled(self, service_name: str) -> bool:
-        """Check if external service is enabled and configured"""
+        """Check the service is switched on in config; its key comes from the secrets manager (#22614)."""
         services = self.config.get("domain_security", {}).get("reputation_services", {})
-        service_config = services.get(service_name, {})
+        return bool(services.get(service_name, {}).get("enabled", False))
 
-        return service_config.get("enabled", False) and service_config.get("api_key", "")
+    async def _check_provider(self, name: str, domain: str) -> Dict | None:
+        """Check *domain* through the shared threat-intel client: one reader, one key source (#22614)."""
+        try:
+            client = (await get_threat_intelligence_service()).clients[name]
+            if not client.is_configured:
+                return None
+            if name == VIRUSTOTAL:
+                result = await check_virustotal_domain(client, domain)  # the DOMAIN report, not a URL lookup
+            else:
+                result = await client.check_domain(f"http://{domain}")
+            if not result.get("success") or result.get("status") == "submitted_for_analysis":  # pending is no verdict
+                logger.warning("%s check for %s unavailable: %s", name, domain, result.get("error"))
+                return None
+            detections = result.get("malicious_count") or result.get("detections") or 0
+            return {
+                "service": name,
+                "malicious": detections > 0,
+                "suspicious": (result.get("suspicious_count") or 0) > 0,
+                "reputation_score": result["score"],
+                "raw_response": result,
+            }
+        except Exception as e:
+            logger.error("%s check failed for %s: %s", name, domain, e)
+        return None
 
     async def _check_virustotal(self, domain: str) -> Dict | None:
-        """Check domain reputation with VirusTotal API"""
-        try:
-            config = self.config["domain_security"]["reputation_services"]["virustotal"]
-            api_key = config.get("api_key", "")
-
-            if not api_key:
-                return None
-
-            url = "https://www.virustotal.com/vtapi/v2/domain/report"
-            params = {"apikey": api_key, "domain": domain}
-
-            http_client = get_http_client()
-            timeout = aiohttp.ClientTimeout(total=config.get("timeout", 5.0))
-            async with await http_client.get(url, params=params, timeout=timeout) as response:
-                if response.status == 200:
-                    data = await response.json()
-
-                    # Parse VirusTotal response
-                    positives = data.get("positives", 0)
-                    total = data.get("total", 0)
-
-                    return {
-                        "service": "virustotal",
-                        "positives": positives,
-                        "total": total,
-                        "malicious": positives > 0,
-                        "suspicious": (positives > total * 0.1 if total > 0 else False),
-                        "reputation_score": (max(0, 1 - (positives / total)) if total > 0 else 1.0),
-                        "raw_response": data,
-                    }
-                else:
-                    logger.error("VirusTotal API error: HTTP %s", response.status)
-
-        except Exception as e:
-            logger.error("VirusTotal check failed for %s: %s", domain, e)
-
-        return None
+        """Check domain reputation with VirusTotal."""
+        return await self._check_provider(VIRUSTOTAL, domain)
 
     async def _check_urlvoid(self, domain: str) -> Dict | None:
-        """Check domain reputation with URLVoid API"""
-        try:
-            config = self.config["domain_security"]["reputation_services"]["urlvoid"]
-            api_key = config.get("api_key", "")
-
-            if not api_key:
-                return None
-
-            url = f"http://api.urlvoid.com/1000/{api_key}/host/{domain}/"
-
-            http_client = get_http_client()
-            timeout = aiohttp.ClientTimeout(total=config.get("timeout", 5.0))
-            async with await http_client.get(url, timeout=timeout) as response:
-                if response.status == 200:
-                    # URLVoid returns XML, parse accordingly
-                    content = await response.text()
-                    # Basic parsing - in production, use proper XML parser
-
-                    malicious = "blacklisted" in content.lower()
-                    suspicious = "suspicious" in content.lower()
-
-                    return {
-                        "service": "urlvoid",
-                        "malicious": malicious,
-                        "suspicious": suspicious,
-                        "reputation_score": (0.0 if malicious else 0.5 if suspicious else 1.0),
-                        "raw_response": content[:500],  # Truncated for storage
-                    }
-                else:
-                    logger.error("URLVoid API error: HTTP %s", response.status)
-
-        except Exception as e:
-            logger.error("URLVoid check failed for %s: %s", domain, e)
-
-        return None
+        """Check domain reputation with URLVoid."""
+        return await self._check_provider("urlvoid", domain)
 
     def _calculate_risk_level(self, reputation_score: float) -> str:
         """Calculate risk level based on reputation score"""

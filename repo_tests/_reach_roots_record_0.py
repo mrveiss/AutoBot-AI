@@ -13,6 +13,13 @@ REACH_ROOTS = {
         "autobot-backend/code_analysis",
         "autobot-backend/code_intelligence",
     ),
+    "repo_tests/asyncio_subprocess_kill_goes_through_reap_test.py": (
+        "autobot-backend",
+        "autobot-infrastructure",
+        "autobot-npu-worker",
+        "autobot-slm-backend",
+        "autobot_shared",
+    ),
     "repo_tests/audit_action_vocabulary_18716_test.py": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
     "repo_tests/audit_integrity_wording_test.py": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
     "repo_tests/audit_writer_single_source_17225_test.py": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
@@ -36,6 +43,8 @@ REACH_ROOTS = {
         "autobot_shared",
     ),
     "repo_tests/ci_requirements_one_install_20191_test.py": (".github/workflows",),
+    "repo_tests/ci_sidepiece_every_job_22975_test.py": (".github/workflows",),
+    "repo_tests/ci_trusted_sidepiece_all_workflows_test.py": (".github/actions", ".github/workflows"),
     "repo_tests/client_error_not_server_error_21943_test.py": (
         "autobot-backend",
         "autobot-slm-backend",
@@ -385,6 +394,4 @@ REACH_ROOTS = {
         "autobot-frontend",
         "autobot-infrastructure",
     ),
-    "repo_tests/one_rate_limiter_18087_test.py": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
-    "repo_tests/one_semantic_chunker_14485_test.py": ("autobot-backend", "autobot_shared"),
 }

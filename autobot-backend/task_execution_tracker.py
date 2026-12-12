@@ -8,6 +8,7 @@ Integrates with orchestrator and agents to provide comprehensive execution track
 """
 
 import asyncio
+import inspect
 import json
 from collections import defaultdict
 from contextlib import asynccontextmanager
@@ -307,7 +308,7 @@ class TaskExecutionTracker:
             """Execute a single callback and handle errors."""
             try:
                 callback = callback_info["callback"]
-                if asyncio.iscoroutinefunction(callback):
+                if inspect.iscoroutinefunction(callback):
                     await callback(task_id)
                 else:
                     await asyncio.to_thread(callback, task_id)

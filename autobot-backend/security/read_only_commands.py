@@ -110,23 +110,76 @@ def _tokens(segment: str) -> Optional[List[str]]:
     return words
 
 
-def _arg_reads_unbounded(arg: str) -> bool:
-    """Whether this argument may read stdin, an endless device, or somewhere the text cannot show."""
+def _is_unbounded_path(path: str) -> bool:
+    """Whether this absolute, normalised path is a device, ``/proc`` or ``/sys`` file."""
+    return ("/" + path.lstrip("/") + "/").startswith(_UNBOUNDED_PATHS)
+
+
+def _resolved_path(path: str, cwd: Optional[str]) -> Optional[str]:
+    """Where *path* really ends up (symlinks followed), or ``None`` when that cannot be known.
+
+    An absolute path resolves on its own; a relative one only against a known, absolute *cwd*.
+    Raises ``ValueError`` for text the filesystem cannot take (a NUL byte): callers fail closed.
+    """
+    if path.startswith("/"):
+        return os.path.realpath(path)
+    if cwd and os.path.isabs(cwd) and not path.startswith("-"):
+        return os.path.realpath(os.path.join(cwd, path))
+    return None
+
+
+def _arg_reads_unbounded(arg: str, cwd: Optional[str] = None) -> bool:
+    """Whether this argument may read stdin, an endless device, or somewhere the text cannot show.
+
+    With *cwd* known, a path is resolved against it and its symlinks are followed before the device check, so
+    ``docs/../README.md`` is judged by where it lands and a link to ``/dev/zero`` is caught. Without it a ``..``
+    is refused: it is relative to a directory this check cannot see. Resolution is advisory against a race: a
+    link swapped between this check and the command running is not seen (the same limit as #20200).
+    """
     flag, _, value = arg.partition("=")
     if "-" in (arg, value) or (len(flag) >= _SHORTEST_FILES_FROM_ABBREVIATION and _FILES_FROM_FLAG.startswith(flag)):
         return True
     path = value or arg
     if "$" in path or (path.startswith(("/", "~")) and _SHELL_EXPANSION_CHARS & set(path)):
         return True
-    if ".." in path.split("/"):  # relative to a directory this check cannot see
+    known = bool(cwd) and os.path.isabs(cwd)
+    if ".." in path.split("/") and not known:  # relative to a directory this check cannot see
         return True
-    return ("/" + os.path.normpath(path).lstrip("/") + "/").startswith(_UNBOUNDED_PATHS) if path[0] == "/" else False
+    if path.startswith("/") and _is_unbounded_path(os.path.normpath(path)):
+        return True
+    resolved = _resolved_path(path, cwd)
+    return resolved is not None and _is_unbounded_path(resolved)
 
 
-def _names_a_secret(arg: str) -> bool:
-    """Whether any segment of this argument, or an option's value, is a secret file's name (``HEAD:id_rsa`` too)."""
+def _names_a_secret(arg: str, cwd: Optional[str] = None) -> bool:
+    """Whether the argument, or the file it resolves to, is a secret file's name (``HEAD:id_rsa`` too).
+
+    Both forms are judged: a link called ``notes.txt`` to ``id_rsa`` is a secret, and so is ``id_rsa`` reached
+    through a link with an innocent name. Below a known *cwd* only the part under it is judged.
+    """
     path = arg.partition("=")[2 if "=" in arg else 0]
-    return any(is_secret_file_name(part) for part in re.split(r"[/:]", path) if part)
+    if any(is_secret_file_name(part) for part in re.split(r"[/:]", path) if part):
+        return True
+    resolved = _resolved_path(path, cwd)
+    if resolved is None:
+        return False
+    base = os.path.realpath(cwd) if cwd and not path.startswith("/") else ""
+    tail = resolved[len(base) :] if base and resolved.startswith(base + os.sep) else resolved
+    return any(is_secret_file_name(part) for part in tail.split("/") if part)
+
+
+def _args_are_clean(args: List[str], cwd: Optional[str]) -> bool:
+    """Whether no argument is unbounded or secret.
+
+    Fails closed on a NUL byte (``os.path.realpath`` raises ``ValueError``). Non-strict ``realpath`` never raises
+    ``OSError``: a loop or an unstatable path comes back unresolved, which is acceptable because the same-uid
+    shell cannot read it either. A relative path that climbs out of *cwd* is judged on its full resolved path, so
+    a parent directory with a secret-like name can over-hold (fail-safe).
+    """
+    try:
+        return not any(_arg_reads_unbounded(arg, cwd) or _names_a_secret(arg, cwd) for arg in args)
+    except ValueError:
+        return False
 
 
 def _recurses_by_directories(args: List[str]) -> bool:
@@ -173,12 +226,12 @@ def _ip_is_read_only(args: List[str]) -> bool:
     return len(rest) == 1 or rest[1] in _IP_READ_VERBS
 
 
-def _segment_is_read_only(segment: str, piped: bool) -> bool:
+def _segment_is_read_only(segment: str, piped: bool, cwd: Optional[str] = None) -> bool:
     words = _tokens(segment)
     if words is None:
         return False
     base, args = words[0], words[1:]
-    if any(_arg_reads_unbounded(arg) or _names_a_secret(arg) for arg in args):
+    if not _args_are_clean(args, cwd):
         return False
     if base in _READ_ONLY_BASES:
         return True
@@ -213,10 +266,21 @@ def _only_pipes(command: str) -> bool:
     return operators <= {"|"} and "\n" not in command
 
 
-def is_read_only_command(command: str) -> bool:
-    """Whether every segment of *command* only reads, and ends. Unknown means no."""
+#: Command and process substitution run something the words do not show; refused wherever they appear.
+_SUBSTITUTION_MARKERS = ("`", "$(", "${", "<(", ">(")
+
+
+def is_read_only_command(command: str, cwd: Optional[str] = None) -> bool:
+    """Whether every segment of *command* only reads, and ends. Unknown means no.
+
+    *cwd* is the working directory the command will run in, on this host. Unknown (``None``) keeps the textual
+    rules: a ``..`` path is held. Substitution is refused here, so this does not rely on the risk rating that
+    callers also apply.
+    """
+    if any(marker in command for marker in _SUBSTITUTION_MARKERS):
+        return False
     segments = command_segments(command)
     piped = _only_pipes(command)
     return bool(segments) and all(
-        _segment_is_read_only(segment, piped and index > 0) for index, segment in enumerate(segments)
+        _segment_is_read_only(segment, piped and index > 0, cwd) for index, segment in enumerate(segments)
     )

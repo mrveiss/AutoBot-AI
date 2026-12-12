@@ -78,7 +78,8 @@ class _FakeProcess:
     def __init__(self, *, stdout: bytes = b"", stderr: bytes = b"", returncode: int = 0, hangs: bool = False):
         self._stdout = stdout
         self._stderr = stderr
-        self.returncode = returncode
+        # A hung child has not exited: its returncode stays None until it is killed and reaped.
+        self.returncode = None if hangs else returncode
         self._hangs = hangs
         self.killed = False
 
@@ -89,6 +90,13 @@ class _FakeProcess:
 
     def kill(self) -> None:
         self.killed = True
+        self.returncode = -9
+
+    async def wait(self) -> int:
+        """The reap kill_and_reap awaits after the kill (#20924)."""
+        if self.returncode is None:
+            self.returncode = 0
+        return self.returncode
 
 
 def _node_returning_session(node) -> FakeAsyncSession:

@@ -183,14 +183,14 @@ async def _merge_providers(db: AsyncSession, providers: List[LLMProviderConfig])
     names = [p.name for p in providers]
     if not all(names) or len(set(names)) != len(names):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="provider names must be unique and non-empty"
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="provider names must be unique and non-empty"
         )
     result = await db.execute(select(Setting).where(Setting.key == "llm_providers"))
     stored = _stored_providers({s.key: s.value for s in result.scalars().all()})
     try:
         return [await merge_provider_secret(p.name, p.model_dump(), stored.get(p.name)) for p in providers]
     except MaskedKeySubmitted as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     except VaultClientError as exc:
         logger.error("LLM config save: secrets vault unavailable: %s", type(exc).__name__)
         raise HTTPException(
