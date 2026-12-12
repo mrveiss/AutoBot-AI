@@ -266,9 +266,7 @@ def _names_a_pool(body: str) -> bool:
 def _ungated_pool_bodies(text: str) -> list[str]:
     """The folded runs-on bodies that name the pool without the trust gate."""
     return [
-        body
-        for body in _folded_runs_on_bodies(text)
-        if _names_a_pool(body) and not ("heavy_runner == 'true'" in body or "vars.HEAVY_RUNNER == 'on'" in body)
+        body for body in _folded_runs_on_bodies(text) if _names_a_pool(body) and "vars.HEAVY_RUNNER == 'on'" not in body
     ]
 
 

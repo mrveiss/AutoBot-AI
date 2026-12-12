@@ -86,7 +86,7 @@ def test_every_host_publish_step_is_gated_on_the_trusted_input() -> None:
     assert [s["name"] for s in publishing if "inputs.trusted == 'true'" not in s["if"]] == []
 
 
-def _heavy_runner_expression() -> str:
+def _trust_expression() -> str:
     """The trust expression (#22975: the `route` step's HEAVY env), which every `pool` route entry is derived from."""
     changes = yaml.safe_load(_CI.read_text(encoding="utf-8"))["jobs"]["changes"]
     route = next(s for s in changes["steps"] if s.get("id") == "route")
@@ -94,7 +94,7 @@ def _heavy_runner_expression() -> str:
 
 
 def test_a_pull_request_event_can_never_be_trusted() -> None:
-    expression = _heavy_runner_expression()
+    expression = _trust_expression()
     events = set(re.findall(r"github\.event_name == '([a-z_]+)'", expression))
     # #22975: ci.yml has no push trigger any more, and its merge_group trigger routes hosted on purpose (a queued
     # group can carry another author's code), so the one event ci.yml ever trusts is workflow_dispatch.
@@ -103,7 +103,7 @@ def test_a_pull_request_event_can_never_be_trusted() -> None:
 
 
 def test_a_dispatched_pull_request_is_trusted_only_from_the_same_repository() -> None:
-    expression = _heavy_runner_expression()
+    expression = _trust_expression()
     assert "(steps.pr.outputs.is-pr != 'true' || steps.pr.outputs.same-repo == 'true')" in expression
     assert expression.index("github.event_name") < expression.index("same-repo"), "the event gate comes first"
 
