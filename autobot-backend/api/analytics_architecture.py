@@ -23,11 +23,12 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 import aiofiles
 from fastapi import APIRouter, Depends, Query
 
+from api.analytics_architecture_diagram import derive_layer_edges, relative_import_targets, render_mermaid
 from api.schemas_analytics import (
     AnalyticsArchitectureConsistencyResponse,
     AnalyticsArchitectureDiagramResponse,
@@ -338,6 +339,41 @@ PATTERN_TEMPLATES = {
 }
 
 
+# Common layers and their indicators; the diagram's membership uses the same patterns.
+_LAYER_DEFINITIONS = [
+    {
+        "name": "API Layer",
+        "description": "HTTP endpoints and request handling",
+        "path_patterns": ["backend/api/", "api/"],
+        "patterns": [PatternType.AUTOBOT_ROUTER],
+    },
+    {
+        "name": "Service Layer",
+        "description": "Business logic and orchestration",
+        "path_patterns": ["backend/services/", "services/", "src/services/"],
+        "patterns": [PatternType.SERVICE_LAYER, PatternType.AUTOBOT_SERVICE],
+    },
+    {
+        "name": "Data Layer",
+        "description": "Data access and persistence",
+        "path_patterns": ["backend/data/", "repositories/", "src/utils/redis"],
+        "patterns": [PatternType.REPOSITORY, PatternType.REDIS_CACHING],
+    },
+    {
+        "name": "Core/Domain",
+        "description": "Core business entities and logic",
+        "path_patterns": ["backend/core/", "src/core/", "domain/"],
+        "patterns": [PatternType.FACTORY, PatternType.STRATEGY],
+    },
+    {
+        "name": "Infrastructure",
+        "description": "External services and utilities",
+        "path_patterns": ["src/utils/", "backend/initialization/"],
+        "patterns": [PatternType.ADAPTER, PatternType.FACADE],
+    },
+]
+
+
 # =============================================================================
 # Architecture Analyzer
 # =============================================================================
@@ -351,6 +387,7 @@ class FileAnalysis:
     classes: List[Dict[str, Any]] = field(default_factory=list)
     functions: List[Dict[str, Any]] = field(default_factory=list)
     imports: List[str] = field(default_factory=list)
+    relative_imports: List[Tuple[int, str]] = field(default_factory=list)
     patterns_found: List[PatternMatch] = field(default_factory=list)
 
 
@@ -494,7 +531,9 @@ class ArchitectureAnalyzer:
 
         return python_files
 
-    def _extract_imports_from_node(self, node: ast.AST, imports: List[str]) -> None:
+    def _extract_imports_from_node(
+        self, node: ast.AST, imports: List[str], relative: List[Tuple[int, str]] | None = None
+    ) -> None:
         """
         Extract import information from an AST node.
 
@@ -504,7 +543,10 @@ class ArchitectureAnalyzer:
             for alias in node.names:
                 imports.append(alias.name)
         elif isinstance(node, ast.ImportFrom):
-            if node.module:
+            if node.level:
+                if relative is not None:
+                    relative.extend(relative_import_targets(node))
+            elif node.module:
                 imports.append(node.module)
                 for alias in node.names:
                     imports.append(f"{node.module}.{alias.name}")
@@ -577,7 +619,7 @@ class ArchitectureAnalyzer:
 
         analysis = FileAnalysis(file_path=file_path)
         for node in ast.walk(tree):
-            self._extract_imports_from_node(node, analysis.imports)
+            self._extract_imports_from_node(node, analysis.imports, analysis.relative_imports)
             if isinstance(node, ast.ClassDef):
                 analysis.classes.append(self._extract_class_info(node))
         analysis.functions = self._extract_functions_from_tree(tree)
@@ -930,41 +972,7 @@ class ArchitectureAnalyzer:
         """Detect architectural layers from file organization."""
         layers = []
 
-        # Define common layers and their indicators
-        layer_definitions = [
-            {
-                "name": "API Layer",
-                "description": "HTTP endpoints and request handling",
-                "path_patterns": ["backend/api/", "api/"],
-                "patterns": [PatternType.AUTOBOT_ROUTER],
-            },
-            {
-                "name": "Service Layer",
-                "description": "Business logic and orchestration",
-                "path_patterns": ["backend/services/", "services/", "src/services/"],
-                "patterns": [PatternType.SERVICE_LAYER, PatternType.AUTOBOT_SERVICE],
-            },
-            {
-                "name": "Data Layer",
-                "description": "Data access and persistence",
-                "path_patterns": ["backend/data/", "repositories/", "src/utils/redis"],
-                "patterns": [PatternType.REPOSITORY, PatternType.REDIS_CACHING],
-            },
-            {
-                "name": "Core/Domain",
-                "description": "Core business entities and logic",
-                "path_patterns": ["backend/core/", "src/core/", "domain/"],
-                "patterns": [PatternType.FACTORY, PatternType.STRATEGY],
-            },
-            {
-                "name": "Infrastructure",
-                "description": "External services and utilities",
-                "path_patterns": ["src/utils/", "backend/initialization/"],
-                "patterns": [PatternType.ADAPTER, PatternType.FACADE],
-            },
-        ]
-
-        for layer_def in layer_definitions:
+        for layer_def in _LAYER_DEFINITIONS:
             layer = self._process_layer_definition(layer_def)
             if layer:
                 layers.append(layer)
@@ -1008,44 +1016,19 @@ class ArchitectureAnalyzer:
         return recommendations[:10]
 
     def _generate_mermaid_diagram(self) -> str:
-        """Generate Mermaid diagram of architecture."""
-        lines = ["graph TD"]
-        lines.append("    %% AutoBot Architecture Diagram")
-        lines.append("")
+        """Mermaid diagram whose edges come from resolved imports, never list order.
 
-        # Add layers as subgraphs
-        for layer in self.layers:
-            safe_name = layer.name.replace(" ", "_").replace("/", "_")
-            lines.append(f"    subgraph {safe_name}[{layer.name}]")
-
-            for i, component in enumerate(layer.components[:5]):
-                comp_id = f"{safe_name}_{i}"
-                lines.append(f"        {comp_id}[{component}]")
-
-            lines.append("    end")
-            lines.append("")
-
-        # Add inter-layer dependencies
-        if len(self.layers) >= 2:
-            lines.append("    %% Layer Dependencies")
-            for i in range(len(self.layers) - 1):
-                layer1 = self.layers[i].name.replace(" ", "_").replace("/", "_")
-                layer2 = self.layers[i + 1].name.replace(" ", "_").replace("/", "_")
-                lines.append(f"    {layer1} --> {layer2}")
-
-        # Add pattern annotations
-        lines.append("")
-        lines.append("    %% Patterns Detected")
-
-        pattern_counts = defaultdict(int)
-        for analysis in self.file_analyses.values():
-            for match in analysis.patterns_found:
-                pattern_counts[match.pattern_type.value] += 1
-
-        for pattern, count in sorted(pattern_counts.items(), key=lambda x: x[1], reverse=True)[:5]:
-            lines.append(f"    %% {pattern}: {count} instances")
-
-        return "\n".join(lines)
+        Follows static absolute and relative imports between analysed files; it
+        cannot see calls, dynamic imports, registry wiring or runtime data paths
+        (see ``api.analytics_architecture_diagram``).
+        """
+        members = {
+            d["name"]: [fp for fp in self.file_analyses if self._file_matches_layer(fp, d["path_patterns"])]
+            for d in _LAYER_DEFINITIONS
+        }
+        _, pattern_counts = self._aggregate_pattern_matches()
+        edges = derive_layer_edges(self.file_analyses, members)
+        return render_mermaid(self.layers, edges, pattern_counts)
 
 
 # =============================================================================

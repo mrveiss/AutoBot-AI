@@ -135,3 +135,60 @@ def test_every_template_regex_is_compiled_once_at_import():
         assert [rx.pattern for rx in template.code_res] == template.code_patterns
         assert [rx.pattern for rx in template.method_res] == template.method_indicators
         assert all(rx.flags & re.IGNORECASE for rx in template.method_res)
+
+
+# --- #17879: diagram edges come from resolved imports, not list order ---------
+
+_LAYER_FILES = {
+    "api/routes.py": "from services.core import run\nclass Routes:\n    pass\n",
+    "services/core.py": "class Core:\n    pass\n",
+    "repositories/store.py": "class Store:\n    pass\n",
+    "domain/entity.py": "class Entity:\n    pass\n",
+}
+
+
+def _diagram(tmp_path, files, reverse=False):
+    for name, body in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding="utf-8")
+    analyzer = ArchitectureAnalyzer(str(tmp_path))
+    asyncio.run(analyzer._analyze_all_files([str(tmp_path / n) for n in files], []))
+    analyzer.layers = asyncio.run(analyzer._detect_layers())
+    if reverse:
+        analyzer.layers.reverse()
+    return analyzer._generate_mermaid_diagram()
+
+
+def _edges(diagram):
+    return sorted(line.strip() for line in diagram.splitlines() if "-->" in line)
+
+
+def test_diagram_edge_follows_import_and_ignores_layer_order(tmp_path):
+    forward = _edges(_diagram(tmp_path, _LAYER_FILES))
+    reverse = _edges(_diagram(tmp_path, _LAYER_FILES, reverse=True))
+    assert forward == reverse == ["API_Layer --> Service_Layer"]
+
+
+def test_unrelated_adjacent_layers_get_no_edge(tmp_path):
+    files = {k: v for k, v in _LAYER_FILES.items() if k != "api/routes.py"}
+    files["api/routes.py"] = "class Routes:\n    pass\n"
+    assert _edges(_diagram(tmp_path, files)) == []
+
+
+def test_non_adjacent_layers_get_an_edge(tmp_path):
+    files = dict(_LAYER_FILES)
+    files["api/routes.py"] = "from domain.entity import Entity\nclass Routes:\n    pass\n"
+    assert _edges(_diagram(tmp_path, files)) == ["API_Layer --> Core_Domain"]
+
+
+def test_relative_import_resolves_to_an_edge(tmp_path):
+    files = dict(_LAYER_FILES)
+    files["services/core.py"] = "from ..domain import entity\nclass Core:\n    pass\n"
+    assert "Service_Layer --> Core_Domain" in _edges(_diagram(tmp_path, files))
+
+
+def test_components_beyond_the_shown_five_render_a_more_node(tmp_path):
+    body = "".join(f"class C{i}:\n    pass\n" for i in range(8))
+    diagram = _diagram(tmp_path, {"api/many.py": body})
+    assert '"+3 more"' in diagram
