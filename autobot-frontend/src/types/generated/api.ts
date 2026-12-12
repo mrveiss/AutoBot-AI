@@ -15140,6 +15140,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/code-intelligence/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_analysis_history_api_code_intelligence_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/code-intelligence/analysis/{analysis_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_stored_analysis_api_code_intelligence_analysis__analysis_id__get"];
+        put?: never;
+        post?: never;
+        delete: operations["delete_stored_analysis_api_code_intelligence_analysis__analysis_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/code-intelligence/trends": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_analysis_trends_api_code_intelligence_trends_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/code-intelligence/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["compare_analyses_api_code_intelligence_compare_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/debt/calculate": {
         parameters: {
             query?: never;
@@ -39864,6 +39928,56 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** AnalysisCompareDifferences */
+        AnalysisCompareDifferences: {
+            /** Added Lines */
+            added_lines: number;
+            /** Removed Lines */
+            removed_lines: number;
+            /** Modified Lines */
+            modified_lines: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** AnalysisCompareRequest */
+        AnalysisCompareRequest: {
+            /** File1 */
+            file1: string;
+            /** File2 */
+            file2: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** AnalysisCompareResponse */
+        AnalysisCompareResponse: {
+            /** File1 */
+            file1: string;
+            /** File2 */
+            file2: string;
+            /** Similarity Percent */
+            similarity_percent: number;
+            differences: components["schemas"]["AnalysisCompareDifferences"];
+            /** Quality Change */
+            quality_change: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** AnalysisDeleteResponse */
+        AnalysisDeleteResponse: {
+            /** Status */
+            status: string;
+            /** Id */
+            id: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** AnalysisHistoryResponse */
+        AnalysisHistoryResponse: {
+            /** Analyses */
+            analyses: components["schemas"]["CodeAnalysisRecord"][];
+        } & {
+            [key: string]: unknown;
+        };
         /** AnalysisResponse */
         AnalysisResponse: {
             /** Success */
@@ -39875,6 +39989,26 @@ export interface components {
             }[];
             /** Recommendations */
             recommendations: string[];
+        } & {
+            [key: string]: unknown;
+        };
+        /** AnalysisTrendPoint */
+        AnalysisTrendPoint: {
+            /** Date */
+            date: string;
+            /** Quality Score */
+            quality_score: number;
+            /** Health Score */
+            health_score: number;
+            /** Issues Count */
+            issues_count: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** AnalysisTrendsResponse */
+        AnalysisTrendsResponse: {
+            /** Trends */
+            trends: components["schemas"]["AnalysisTrendPoint"][];
         } & {
             [key: string]: unknown;
         };
@@ -45433,6 +45567,47 @@ export interface components {
          * @enum {string}
          */
         CodeActionKind: "quickfix" | "refactor" | "refactor.extract" | "refactor.inline" | "refactor.rewrite" | "source" | "source.organizeImports" | "source.fixAll";
+        /** CodeAnalysisRecord */
+        CodeAnalysisRecord: {
+            /** Id */
+            id: string;
+            /**
+             * Code
+             * @default
+             */
+            code: string;
+            /**
+             * Language
+             * @default python
+             */
+            language: string;
+            /** Filename */
+            filename?: string | null;
+            /** Metrics */
+            metrics?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Quality Score
+             * @default 0
+             */
+            quality_score: number;
+            /** Issues */
+            issues?: {
+                [key: string]: unknown;
+            }[];
+            /** Suggestions */
+            suggestions?: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Timestamp
+             * @default
+             */
+            timestamp: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** CodeAnalysisRequest */
         CodeAnalysisRequest: {
             /** Target Path */
@@ -110281,6 +110456,153 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EvolutionAnalysisResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_analysis_history_api_code_intelligence_history_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisHistoryResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_stored_analysis_api_code_intelligence_analysis__analysis_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                analysis_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeAnalysisRecord"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_stored_analysis_api_code_intelligence_analysis__analysis_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                analysis_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisDeleteResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_analysis_trends_api_code_intelligence_trends_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisTrendsResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compare_analyses_api_code_intelligence_compare_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnalysisCompareRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisCompareResponse"];
                 };
             };
             422: {
