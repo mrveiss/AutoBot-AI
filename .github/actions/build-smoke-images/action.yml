@@ -72,6 +72,10 @@ runs:
       env:
         BAKE_GROUP: ${{ inputs.group }}
         COMPOSE_ARGS: ${{ inputs.compose-args }}
+        # Retry knobs of the service-image pull (defaults in the script: 4 attempts, 10 s linear backoff).
+        SMOKE_PULL_ATTEMPTS: ${{ env.SMOKE_PULL_ATTEMPTS }}
+        SMOKE_PULL_BACKOFF_SECONDS: ${{ env.SMOKE_PULL_BACKOFF_SECONDS }}
+        SMOKE_PULL_TRANSIENT_ERE: 'HTTP 5[0-9]{2}|50[0-9] |Gateway Time-?out|Bad Gateway|Service Unavailable|TLS handshake timeout|i/o timeout|connection reset|unexpected EOF|toomanyrequests|temporarily unavailable'
       run: |
         set -euo pipefail
         # Both cache directories must exist: buildx grants filesystem entitlements by
@@ -81,7 +85,14 @@ runs:
         read -r -a compose_args <<< "$COMPOSE_ARGS"
         pull_log="$RUNNER_TEMP/compose-pull.log"
 
-        docker compose "${compose_args[@]}" pull --ignore-buildable --quiet > "$pull_log" 2>&1 &
+        # A registry 504 / reset must not red-flag a stack: the pull is retried a bounded number of times with a
+        # linear backoff (scripts/lib/retry.sh, the one shell retry, #22803). Only a transient registry failure
+        # is retried; the last attempt's exit status is what `wait` reports below, so nothing is swallowed.
+        source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"
+        pull_attempts="${SMOKE_PULL_ATTEMPTS:-4}"
+        pull_backoff="${SMOKE_PULL_BACKOFF_SECONDS:-10}"
+        (retry_transient "$pull_attempts" "$pull_backoff" "$SMOKE_PULL_TRANSIENT_ERE" \
+          docker compose "${compose_args[@]}" pull --ignore-buildable --quiet) > "$pull_log" 2>&1 &
         pull_pid=$!
 
         echo "=== Building bake group '${BAKE_GROUP}' ==="
@@ -95,10 +106,12 @@ runs:
           --file docker/docker-bake.hcl --progress plain --load "$BAKE_GROUP"
         df -h / | grep -v Filesystem
 
-        if ! wait "$pull_pid"; then
+        pull_rc=0
+        wait "$pull_pid" || pull_rc=$?
+        if [ "$pull_rc" -ne 0 ]; then
           cat "$pull_log"
-          echo "::error::docker compose pull of the service images failed (log above)"
-          exit 1
+          echo "::error::docker compose pull of the service images failed after ${pull_attempts} attempts (exit ${pull_rc}; log above)"
+          exit "$pull_rc"
         fi
         echo "Service images pulled."
 
