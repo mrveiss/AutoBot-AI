@@ -14,12 +14,14 @@ from sqlalchemy.orm import sessionmaker
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import now_utc, utc_timestamp
-from llm_shared.torch_loader import lazy_torch
+from llm_shared.torch_loader import LazyAttr, lazy_torch
 from models.completion_feedback import CompletionFeedback
-from training.completion_trainer import CompletionTrainer
 from user_management.database import get_async_engine
 
 logger = get_logger(__name__)
+
+# training.completion_trainer imports torch at its top: resolved on first use, never at import time (#22946).
+CompletionTrainer = LazyAttr("training.completion_trainer", "CompletionTrainer")
 
 # Issue #3016: lazy module-level import for torch
 # Issue #12714: torch loader unified onto the shared thread-safe llm_shared.torch_loader.

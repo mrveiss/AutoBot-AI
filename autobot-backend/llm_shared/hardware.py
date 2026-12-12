@@ -13,17 +13,15 @@ from typing import List, Set
 from autobot_shared.logging_manager import get_logger
 
 from .optimization.model_inspector import ModelArchitectureInfo, inspect_model
+from .torch_loader import LazyAttr, cuda_available, lazy_torch, modules_available
 
 logger = get_logger(__name__)
 
-# Check for PyTorch availability
-try:
-    import torch
-
-    TORCH_AVAILABLE = True
-except (ImportError, RuntimeError):
+# PyTorch availability, answered without importing it (#22946): torch is resolved on first use.
+torch = LazyAttr("torch")
+TORCH_AVAILABLE = modules_available("torch")
+if not TORCH_AVAILABLE:
     logger.warning("PyTorch not available or CUDA libraries missing")
-    TORCH_AVAILABLE = False
 
 
 class AccelerationDetector:
@@ -54,7 +52,7 @@ class AccelerationDetector:
         detected = set()
 
         # Check CUDA
-        if TORCH_AVAILABLE and torch.cuda.is_available():
+        if cuda_available():
             detected.add("cuda")
 
         # Check CPU (always available)
@@ -153,14 +151,10 @@ class AccelerationDetector:
 
         Returns 0.0 when CUDA is unavailable or no free memory is reported.
         """
-        if not TORCH_AVAILABLE:
+        if not cuda_available():
             return 0.0
         try:
-            import torch  # noqa: PLC0415
-
-            if not torch.cuda.is_available():
-                return 0.0
-            free_bytes, _ = torch.cuda.mem_get_info(0)
+            free_bytes, _ = lazy_torch().cuda.mem_get_info(0)
             return free_bytes / (1024**3)
         except Exception as exc:  # noqa: BLE001
             logger.debug("Could not query VRAM: %s", exc)

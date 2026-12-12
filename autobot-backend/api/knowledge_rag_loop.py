@@ -50,16 +50,15 @@ async def get_loop_status(
 
     cfg = get_rag_config()
 
-    # Import lazily to avoid hard startup dependency
-    try:
-        from services.knowledge.autonomous_loop import get_loop_runner as get_loop_orchestrator
+    # Import lazily to avoid hard startup dependency; once, so a failing import is not re-run in the handler
+    from services.knowledge.autonomous_loop import LoopStatus
+    from services.knowledge.autonomous_loop import get_loop_runner as get_loop_orchestrator
 
+    try:
         orchestrator = await get_loop_orchestrator(None, dry_run=cfg.autonomous_loop_dry_run)
         status = orchestrator.get_status()
     except Exception as exc:
         logger.warning("Loop status unavailable: %s", exc)
-        from services.knowledge.autonomous_loop import LoopStatus
-
         status = LoopStatus(
             enabled=cfg.autonomous_loop_enabled,
             dry_run=cfg.autonomous_loop_dry_run,

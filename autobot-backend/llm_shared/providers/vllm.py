@@ -9,20 +9,19 @@ High-performance inference for HuggingFace models using vLLM.
 Moved from llm_providers/ as part of Phase 2 consolidation (MVA-178 / GH#7637).
 """
 
+from __future__ import annotations
+
 import asyncio
 import time
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from llm_shared.torch_loader import LazyAttr, modules_available
 
-try:
-    from vllm import LLM, SamplingParams
-
-    VLLM_AVAILABLE = True
-except ImportError:
-    VLLM_AVAILABLE = False
-    LLM = None
-    SamplingParams = None
+# vLLM imports torch: resolved on first use through the shared loader (#22946).
+LLM = LazyAttr("vllm", "LLM")
+SamplingParams = LazyAttr("vllm", "SamplingParams")
+VLLM_AVAILABLE = modules_available("vllm")
 
 from .chat_template_loader import DEFAULT_TEMPLATE, render_chat_template
 
