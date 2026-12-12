@@ -119,28 +119,66 @@ async def test_a_failing_watcher_start_is_logged_not_raised(monkeypatch):
     await hrm.restore_hot_reload()  # must not raise into startup
 
 
+class _FakeObserver:
+    def __init__(self):
+        self.stopped = False
+
+    def is_alive(self):
+        return not self.stopped
+
+
+def _real_manager(monkeypatch):
+    """A real manager whose observer start is replaced, so the lock and idempotence logic of ``start`` runs."""
+    manager = hrm.HotReloadManager()
+    started = []
+
+    async def _fake_start_observer():
+        manager.observer = _FakeObserver()
+        started.append(manager.observer)
+
+    monkeypatch.setattr(manager, "_start_observer", _fake_start_observer)
+    return manager, started
+
+
 @pytest.mark.asyncio
-async def test_a_worker_that_does_not_win_the_lock_starts_no_watcher(monkeypatch):
+async def test_a_worker_that_does_not_win_the_lock_starts_no_watcher_for_boot_or_the_api(monkeypatch):
     _settings(monkeypatch, hot_reload=True, debug_mode=True)
-    fake = _FakeWatcher()
-    monkeypatch.setattr(hrm, "hot_reload_manager", fake)
+    manager, started = _real_manager(monkeypatch)
     monkeypatch.setattr(hrm, "_claim_watcher", lambda: False)
-    await hrm.restore_hot_reload()
-    assert fake.started == 0
+    monkeypatch.setattr(hrm, "hot_reload_manager", manager)
+    await hrm.restore_hot_reload()  # boot: logged, not raised
+    with pytest.raises(hrm.HotReloadOwnedElsewhere):  # /hot-reload/start goes through the same start()
+        await manager.start()
+    assert started == [] and manager.observer is None
 
 
 @pytest.mark.asyncio
 async def test_an_unexpected_lock_claim_error_is_logged_not_raised(monkeypatch):
     _settings(monkeypatch, hot_reload=True, debug_mode=True)
-    fake = _FakeWatcher()
-    monkeypatch.setattr(hrm, "hot_reload_manager", fake)
+    manager, started = _real_manager(monkeypatch)
+    monkeypatch.setattr(hrm, "hot_reload_manager", manager)
 
     def _broken_claim() -> bool:
         raise RuntimeError("lock path lookup failed")
 
     monkeypatch.setattr(hrm, "_claim_watcher", _broken_claim)
     await hrm.restore_hot_reload()  # must not raise into startup
-    assert fake.started == 0
+    assert started == []
+
+
+@pytest.mark.asyncio
+async def test_a_second_start_keeps_the_running_observer_and_concurrent_starts_make_one(monkeypatch):
+    _settings(monkeypatch, hot_reload=True, debug_mode=True)
+    manager, started = _real_manager(monkeypatch)
+    monkeypatch.setattr(hrm, "_claim_watcher", lambda: True)
+    await asyncio.gather(manager.start(), manager.start(), manager.start())
+    assert len(started) == 1, "overlapping starts must create one observer"
+    first = manager.observer
+    await manager.start()  # a boot start followed by /start
+    assert manager.observer is first and len(started) == 1
+    first.stopped = True  # a dead observer may be replaced
+    await manager.start()
+    assert len(started) == 2
 
 
 def test_the_real_lock_is_won_by_one_handle_and_lost_by_the_other(tmp_path):

@@ -191,16 +191,19 @@ class ConcurrencyPaths(set):
 
     per_commit: Dict[str, Optional[FrozenSet[str]]]
     run_specific: Dict[str, FrozenSet[str]]
+    input_keyed: Dict[str, FrozenSet[str]]
 
     def __init__(
         self,
         paths: Set[str],
         per_commit: Dict[str, Optional[FrozenSet[str]]],
         run_specific: Optional[Dict[str, FrozenSet[str]]] = None,
+        input_keyed: Optional[Dict[str, FrozenSet[str]]] = None,
     ) -> None:
         super().__init__(paths)
         self.per_commit = per_commit
         self.run_specific = run_specific or {}
+        self.input_keyed = input_keyed or {}
 
 
 def concurrency_workflow_paths(workflow_dir: str) -> Optional[Set[str]]:
@@ -215,6 +218,7 @@ def concurrency_workflow_paths(workflow_dir: str) -> Optional[Set[str]]:
         return None
     per_commit: Dict[str, Optional[FrozenSet[str]]] = {}
     run_specific: Dict[str, FrozenSet[str]] = {}
+    input_keyed: Dict[str, FrozenSet[str]] = {}
     for path in paths:
         try:
             text = Path(path).read_text(encoding="utf-8")
@@ -223,9 +227,11 @@ def concurrency_workflow_paths(workflow_dir: str) -> Optional[Set[str]]:
         events = per_commit_group_events(text)
         if events is None or events:
             per_commit[path] = events
-        if run_events := run_specific_group_events(text) | input_keyed_group_events(text):
+        if run_events := run_specific_group_events(text):
             run_specific[path] = run_events
-    return ConcurrencyPaths(paths, per_commit, run_specific)
+        if input_events := input_keyed_group_events(text):
+            input_keyed[path] = input_events
+    return ConcurrencyPaths(paths, per_commit, run_specific, input_keyed)
 
 
 def run_has_concurrency_group(run: Dict[str, Any], concurrency_paths: Optional[Set[str]]) -> bool:
@@ -245,6 +251,7 @@ def concurrency_group_key(
     run: Dict[str, Any],
     per_commit: Optional[Dict[str, Optional[FrozenSet[str]]]] = None,
     run_specific: Optional[Dict[str, FrozenSet[str]]] = None,
+    input_keyed: Optional[Dict[str, FrozenSet[str]]] = None,
 ) -> Tuple[Any, Any, Any]:
     """The identity a concurrency group actually has (#13439, #18036).
 
@@ -264,10 +271,22 @@ def concurrency_group_key(
     :func:`concurrency_workflow_paths`) keys on the commit instead: runs on two
     commits hold two groups, so the older is not a predecessor of the newer (#22946). An event the group keys
     on ``github.run_id`` (*run_specific*) is its own group per run: it never has a predecessor.
+
+    A dispatch whose group depends on ``inputs.*`` (*input_keyed*) is reconstructed from its run name when that
+    names the group (``PR #<n> @ ..`` holds ``pr-<n>``; ``stack <ref> @ ..`` has no pull request number and holds
+    the ref group). Anything else is ambiguous and is its own group (#22946).
     """
     path = str(run.get("path") or "")
     if run_specific and run.get("event") in run_specific.get(path, ()):
         return (run.get("workflow_id"), f"run:{run.get('id')}", run.get("event"))
+    if input_keyed and run.get("event") in input_keyed.get(path, ()):
+        title = str(run.get("display_title") or "")
+        pr = re.match(r"PR #(\d+) @ ", title)
+        if pr:
+            return (run.get("workflow_id"), f"pr-{pr.group(1)}", run.get("event"))
+        if not re.match(r"stack \S+ @ ", title):
+            return (run.get("workflow_id"), f"run:{run.get('id')}", run.get("event"))
+        return (run.get("workflow_id"), run.get("head_branch"), run.get("event"))
     if per_commit and path in per_commit:
         events = per_commit[path]
         if events is None or run.get("event") in events:
@@ -292,7 +311,10 @@ def _same_repo_concurrency_groups(
         if not run_is_same_repo(run, repository) or not run_has_concurrency_group(run, concurrency_paths):
             continue
         key = concurrency_group_key(
-            run, getattr(concurrency_paths, "per_commit", None), getattr(concurrency_paths, "run_specific", None)
+            run,
+            getattr(concurrency_paths, "per_commit", None),
+            getattr(concurrency_paths, "run_specific", None),
+            getattr(concurrency_paths, "input_keyed", None),
         )
         groups.setdefault(key, []).append(run)
     return groups

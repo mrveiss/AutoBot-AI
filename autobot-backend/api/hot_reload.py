@@ -148,7 +148,7 @@ async def start_hot_reload():
     Start the hot reload manager
     """
     try:
-        from utils.hot_reload_manager import HotReloadDisabled, hot_reload_manager
+        from utils.hot_reload_manager import HotReloadDisabled, HotReloadOwnedElsewhere, hot_reload_manager
 
         await hot_reload_manager.start()
 
@@ -160,6 +160,8 @@ async def start_hot_reload():
             "message": ("Hot reload manager started and chat workflow modules registered"),
         }
 
+    except HotReloadOwnedElsewhere as e:
+        raise HTTPException(status_code=409, detail=str(e))
     except HotReloadDisabled as e:
         raise HTTPException(status_code=403, detail=str(e))
     except Exception as e:

@@ -52,6 +52,10 @@ POSITIVE = [
 ]
 
 NEGATIVE = [
+    (  # the finally always raises: nothing after the try runs, so the later import is unreachable
+        RETRY,
+        "try:\n    import tiny\nexcept ImportError:\n    pass\nfinally:\n    raise RuntimeError()\nimport tiny\n",
+    ),
     (
         RETRY,
         "try:\n    import tiny\nfinally:\n    pass\nimport tiny\n",

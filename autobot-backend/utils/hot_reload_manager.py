@@ -38,6 +38,10 @@ class HotReloadDisabled(RuntimeError):
     """The file watcher is development tooling and is refused unless explicitly enabled (#22946)."""
 
 
+class HotReloadOwnedElsewhere(RuntimeError):
+    """Another worker already owns the watcher: one observer per checkout, so this worker starts none (#22946)."""
+
+
 def hot_reload_allowed() -> bool:
     """True only when ``AUTOBOT_HOT_RELOAD`` AND ``AUTOBOT_DEBUG_MODE`` are on; both default off.
 
@@ -95,6 +99,7 @@ class HotReloadManager:
         self.observer: Observer | None = None
         self.watched_paths: Set[Path] = set()
         self.reload_lock = asyncio.Lock()
+        self._start_lock = asyncio.Lock()  # serialises start(): a boot start and a /start request never overlap
         # The loop ``start()`` ran on; the Observer thread hands work back to it
         # because it cannot schedule onto a loop it does not run (#15636).
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -115,6 +120,15 @@ class HotReloadManager:
         """Start the hot reload manager; refused (HotReloadDisabled) unless development settings allow it."""
         if not hot_reload_allowed():
             raise HotReloadDisabled("Hot reload is development-only: set AUTOBOT_HOT_RELOAD and AUTOBOT_DEBUG_MODE")
+        async with self._start_lock:
+            if self.observer is not None and self.observer.is_alive():
+                return  # already running: a second start must not orphan the first observer (#22946)
+            if not _claim_watcher():
+                raise HotReloadOwnedElsewhere("Another worker owns the hot reload watcher; this worker starts none")
+            await self._start_observer()
+
+    async def _start_observer(self) -> None:
+        """Create, schedule and start the observer; failures are logged, never raised."""
         try:
             self._loop = asyncio.get_running_loop()
             self.observer = Observer()
@@ -273,16 +287,16 @@ async def restore_hot_reload() -> None:
     without this the second save would do nothing until a developer called ``/start`` again. ``start()`` and
     ``register_module`` log their own failures; any other error is logged here, never raised into startup.
 
-    With several workers only the one that wins the advisory lock below starts an observer, so one save is
-    watched once; the lock dies with its process, so the next boot claims it again.
+    With several workers only the one that wins the advisory lock (taken inside ``start()``, so ``/start`` is
+    bound by it too) runs an observer, so one save is watched once; the lock dies with its process.
     """
     if not hot_reload_allowed():
         return
     try:
-        if not _claim_watcher():
-            return
         await hot_reload_manager.start()
         hot_reload_manager.register_chat_workflow_modules()
+    except HotReloadOwnedElsewhere as exc:
+        logger.info("Hot reload watcher not restored here: %s", exc)
     except Exception as exc:
         logger.warning("Hot reload watcher not restored: %s", exc, exc_info=True)
 
