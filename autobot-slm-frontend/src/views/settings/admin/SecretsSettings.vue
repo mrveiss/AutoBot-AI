@@ -12,8 +12,9 @@ import { BaseAlert, BaseButton, createDateFormatter } from '@autobot/ui'
  * Values are stored encrypted at rest and never displayed.
  */
 
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute } from 'vue-router'
 import {
   useSecretsApi,
   type SecretResponse,
@@ -22,6 +23,7 @@ import {
 
 const api = useSecretsApi()
 const { t } = useI18n()
+const route = useRoute()
 
 const loading = ref(false)
 const error = ref<string | null>(null)
@@ -78,7 +80,19 @@ const categories = [
   { value: 'system', label: t('settings.admin.secretsSettings.categorySystem') },
   { value: 'api_token', label: t('settings.admin.secretsSettings.categoryApiToken') },
   { value: 'service', label: t('settings.admin.secretsSettings.categoryService') },
+  { value: 'sso', label: t('settings.admin.secretsSettings.categorySso') },
+  { value: 'llm', label: t('settings.admin.secretsSettings.categoryLlm') },
 ]
+
+// #22661: the SSO and LLM provider forms write keys under these prefixes.
+const KEY_PREFIX_CATEGORIES: [string, string][] = [
+  ['sso:provider:', 'sso'],
+  ['llm:provider:', 'llm'],
+]
+
+function categoryOf(secret: { key: string; category: string }): string {
+  return KEY_PREFIX_CATEGORIES.find(([prefix]) => secret.key.startsWith(prefix))?.[1] ?? secret.category
+}
 
 async function fetchSecrets(): Promise<void> {
   loading.value = true
@@ -201,10 +215,39 @@ function categoryLabel(value: string): string {
   return categories.find((c) => c.value === value)?.label || value
 }
 
-onMounted(() => {
-  fetchSecrets()
+// #22630: other SLM pages link here with ?key=<name>. An existing key opens its
+// edit row; a missing one opens the add form with the name filled in.
+function openRequestedKey(): void {
+  const requested = route.query.key
+  if (typeof requested !== 'string' || !requested) return
+  if (!secretsLoaded.value) {
+    // The list failed to load: keep its message visible rather than skip silently.
+    error.value = error.value || t('settings.admin.secretsSettings.failedToLoadSecrets')
+    return
+  }
+  if (secrets.value.some((s) => s.key === requested)) {
+    startEdit(requested)
+    return
+  }
+  newSecret.value = {
+    ...newSecret.value,
+    key: requested,
+    category: categoryOf({ key: requested, category: newSecret.value.category }),
+  }
+  showAddForm.value = true
+}
+
+onMounted(async () => {
+  await fetchSecrets()
+  openRequestedKey()
   fetchDependentRolesMapping()
 })
+
+// A later ?key= change (same page, new link) is honoured too.
+watch(
+  () => route.query.key,
+  () => openRequestedKey()
+)
 </script>
 
 <template>
@@ -360,11 +403,13 @@ onMounted(() => {
                   class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium"
                   :class="{
                     'bg-autobot-illus-1-tint text-autobot-text-primary': secret.category === 'system',
-                    'bg-autobot-illus-2-tint text-autobot-text-primary': secret.category === 'api_token',
-                    'bg-autobot-illus-3-tint text-autobot-text-primary': secret.category === 'service',
+                    'bg-autobot-illus-2-tint text-autobot-text-primary':
+                      ['api_token', 'sso'].includes(categoryOf(secret)),
+                    'bg-autobot-illus-3-tint text-autobot-text-primary':
+                      ['service', 'llm'].includes(categoryOf(secret)),
                   }"
                 >
-                  {{ categoryLabel(secret.category) }}
+                  {{ categoryLabel(categoryOf(secret)) }}
                 </span>
               </td>
               <td class="px-6 py-4 text-sm text-autobot-text-tertiary">
