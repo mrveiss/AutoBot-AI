@@ -287,3 +287,26 @@ def test_an_unidentifiable_dispatch_stays_its_own_group(sup):
     older = _run(1, 60, event="workflow_dispatch", head_branch="x", display_title="CI", path=ci)
     newer = _run(2, 30, event="workflow_dispatch", head_branch="x", display_title="CI", path=ci)
     assert _select(sup, [older, newer], paths) == []
+
+
+def test_two_manual_dispatches_on_one_ref_of_a_ref_fallback_workflow_still_supersede(sup):
+    """#23061 review: empty inputs title the run with the workflow name and fall the group back to the ref."""
+    paths = sup.concurrency_workflow_paths(str(repo_root() / ".github" / "workflows"))
+    sweep = next(p for p in paths if p.endswith("import-hermeticity-sweep.yml"))
+    assert paths.ref_fallback[sweep] == "import-hermeticity-sweep"
+    older = _run(
+        1, 60, event="workflow_dispatch", head_branch="main", display_title="import-hermeticity-sweep", path=sweep
+    )
+    newer = _run(
+        2, 30, event="workflow_dispatch", head_branch="main", display_title="import-hermeticity-sweep", path=sweep
+    )
+    other = _run(
+        3, 20, event="workflow_dispatch", head_branch="dev", display_title="import-hermeticity-sweep", path=sweep
+    )
+    assert [r["run_number"] for r in _select(sup, [older, newer, other], paths)] == [1]
+
+
+def test_a_run_id_or_sha_fallback_names_no_ref_group(sup):
+    paths = sup.concurrency_workflow_paths(str(repo_root() / ".github" / "workflows"))
+    for suffix in ("actionlint.yml", "coverage.yml", "wiki.yml"):
+        assert next(p for p in paths if p.endswith(suffix)) not in paths.ref_fallback, suffix

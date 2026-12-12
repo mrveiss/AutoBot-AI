@@ -133,6 +133,7 @@ def _real_manager(monkeypatch):
     started = []
 
     async def _fake_start_observer():
+        await asyncio.sleep(0)  # a real start yields here: without the lock, overlapping starts each install one
         manager.observer = _FakeObserver()
         started.append(manager.observer)
 

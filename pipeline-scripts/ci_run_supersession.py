@@ -142,6 +142,10 @@ _CONCURRENCY_BLOCK_RE = re.compile(r"^concurrency\s*:[ \t]*\n((?:[ \t]+.*\n|[ \t
 _GROUP_VALUE_RE = re.compile(r"^[ \t]+group\s*:\s*(.+)$", re.MULTILINE)
 _PUSH_ONLY_SHA_RE = re.compile(r"github\.event_name\s*==\s*'push'\s*&&\s*github\.sha")
 _RUN_SPECIFIC_RE = re.compile(r"github\.event_name\s*==\s*'(\w+)'\s*&&\s*github\.run_id")
+_WORKFLOW_NAME_RE = re.compile(r"^name\s*:\s*(.+?)\s*$", re.MULTILINE)
+_RUN_NAME_RE = re.compile(r"^run-name\s*:\s*(.+?)\s*$", re.MULTILINE)
+_ENDS_IN_REF_RE = re.compile(r"\|\|\s*github\.ref\s*\}\}\s*$")
+_ENDS_IN_WORKFLOW_RE = re.compile(r"\|\|\s*github\.workflow\s*\}\}[\"']?$")
 
 
 def run_specific_group_events(text: str) -> FrozenSet[str]:
@@ -164,6 +168,25 @@ def input_keyed_group_events(text: str) -> FrozenSet[str]:
     block = _CONCURRENCY_BLOCK_RE.search(text)
     group = _GROUP_VALUE_RE.search(block.group(1)) if block else None
     return frozenset({"workflow_dispatch"}) if group and "inputs." in group.group(1) else frozenset()
+
+
+def ref_fallback_title(text: str) -> Optional[str]:
+    """The run name a dispatch with empty inputs gets, when its group then falls back to ``github.ref``.
+
+    ``import-hermeticity-sweep.yml`` names a dispatch ``PR #<n> @ ..`` or, with no ``pr_number``, the workflow
+    name (``|| github.workflow``), and its group falls back the same way to ``|| github.ref``. A dispatch titled
+    with the workflow name therefore holds the ref group, so two on one ref are a group (#23061 review). ``None``
+    when either fallback is something else (``github.run_id``, a sha, a literal): that dispatch stays ambiguous.
+    """
+    block = _CONCURRENCY_BLOCK_RE.search(text)
+    group = _GROUP_VALUE_RE.search(block.group(1)) if block else None
+    run_name = _RUN_NAME_RE.search(text)
+    name = _WORKFLOW_NAME_RE.search(text)
+    if not (group and run_name and name) or not _ENDS_IN_REF_RE.search(group.group(1)):
+        return None
+    if not _ENDS_IN_WORKFLOW_RE.search(run_name.group(1)):
+        return None
+    return name.group(1).strip("\"'")
 
 
 def per_commit_group_events(text: str) -> Optional[FrozenSet[str]]:
@@ -192,6 +215,7 @@ class ConcurrencyPaths(set):
     per_commit: Dict[str, Optional[FrozenSet[str]]]
     run_specific: Dict[str, FrozenSet[str]]
     input_keyed: Dict[str, FrozenSet[str]]
+    ref_fallback: Dict[str, str]
 
     def __init__(
         self,
@@ -199,11 +223,13 @@ class ConcurrencyPaths(set):
         per_commit: Dict[str, Optional[FrozenSet[str]]],
         run_specific: Optional[Dict[str, FrozenSet[str]]] = None,
         input_keyed: Optional[Dict[str, FrozenSet[str]]] = None,
+        ref_fallback: Optional[Dict[str, str]] = None,
     ) -> None:
         super().__init__(paths)
         self.per_commit = per_commit
         self.run_specific = run_specific or {}
         self.input_keyed = input_keyed or {}
+        self.ref_fallback = ref_fallback or {}
 
 
 def concurrency_workflow_paths(workflow_dir: str) -> Optional[Set[str]]:
@@ -219,6 +245,7 @@ def concurrency_workflow_paths(workflow_dir: str) -> Optional[Set[str]]:
     per_commit: Dict[str, Optional[FrozenSet[str]]] = {}
     run_specific: Dict[str, FrozenSet[str]] = {}
     input_keyed: Dict[str, FrozenSet[str]] = {}
+    ref_fallback: Dict[str, str] = {}
     for path in paths:
         try:
             text = Path(path).read_text(encoding="utf-8")
@@ -231,7 +258,9 @@ def concurrency_workflow_paths(workflow_dir: str) -> Optional[Set[str]]:
             run_specific[path] = run_events
         if input_events := input_keyed_group_events(text):
             input_keyed[path] = input_events
-    return ConcurrencyPaths(paths, per_commit, run_specific, input_keyed)
+        if (title := ref_fallback_title(text)) is not None:
+            ref_fallback[path] = title
+    return ConcurrencyPaths(paths, per_commit, run_specific, input_keyed, ref_fallback)
 
 
 def run_has_concurrency_group(run: Dict[str, Any], concurrency_paths: Optional[Set[str]]) -> bool:
@@ -252,6 +281,7 @@ def concurrency_group_key(
     per_commit: Optional[Dict[str, Optional[FrozenSet[str]]]] = None,
     run_specific: Optional[Dict[str, FrozenSet[str]]] = None,
     input_keyed: Optional[Dict[str, FrozenSet[str]]] = None,
+    ref_fallback: Optional[Dict[str, str]] = None,
 ) -> Tuple[Any, Any, Any]:
     """The identity a concurrency group actually has (#13439, #18036).
 
@@ -274,19 +304,14 @@ def concurrency_group_key(
 
     A dispatch whose group depends on ``inputs.*`` (*input_keyed*) is reconstructed from its run name when that
     names the group (``PR #<n> @ ..`` holds ``pr-<n>``; ``stack <ref> @ ..`` has no pull request number and holds
-    the ref group). Anything else is ambiguous and is its own group (#22946).
+    the ref group; a title equal to the *ref_fallback* name holds it too). Anything else is ambiguous and is its
+    own group (#22946).
     """
     path = str(run.get("path") or "")
     if run_specific and run.get("event") in run_specific.get(path, ()):
         return (run.get("workflow_id"), f"run:{run.get('id')}", run.get("event"))
     if input_keyed and run.get("event") in input_keyed.get(path, ()):
-        title = str(run.get("display_title") or "")
-        pr = re.match(r"PR #(\d+) @ ", title)
-        if pr:
-            return (run.get("workflow_id"), f"pr-{pr.group(1)}", run.get("event"))
-        if not re.match(r"stack \S+ @ ", title):
-            return (run.get("workflow_id"), f"run:{run.get('id')}", run.get("event"))
-        return (run.get("workflow_id"), run.get("head_branch"), run.get("event"))
+        return _input_keyed_group(run, (ref_fallback or {}).get(path))
     if per_commit and path in per_commit:
         events = per_commit[path]
         if events is None or run.get("event") in events:
@@ -295,6 +320,17 @@ def concurrency_group_key(
     if run.get("event") in PULL_REQUEST_EVENTS and number is not None:
         return (run.get("workflow_id"), f"refs/pull/{number}/merge", run.get("event"))
     return (run.get("workflow_id"), run.get("head_branch"), run.get("event"))
+
+
+def _input_keyed_group(run: Dict[str, Any], fallback_title: Optional[str]) -> Tuple[Any, Any, Any]:
+    """The group of an ``inputs.*``-keyed dispatch, from its run name; its own group when that names none."""
+    title = str(run.get("display_title") or "")
+    pr = re.match(r"PR #(\d+) @ ", title)
+    if pr:
+        return (run.get("workflow_id"), f"pr-{pr.group(1)}", run.get("event"))
+    if re.match(r"stack \S+ @ ", title) or (fallback_title is not None and title == fallback_title):
+        return (run.get("workflow_id"), run.get("head_branch"), run.get("event"))
+    return (run.get("workflow_id"), f"run:{run.get('id')}", run.get("event"))
 
 
 def _run_ordering_key(run: Dict[str, Any]) -> Tuple[Any, Any]:
@@ -315,6 +351,7 @@ def _same_repo_concurrency_groups(
             getattr(concurrency_paths, "per_commit", None),
             getattr(concurrency_paths, "run_specific", None),
             getattr(concurrency_paths, "input_keyed", None),
+            getattr(concurrency_paths, "ref_fallback", None),
         )
         groups.setdefault(key, []).append(run)
     return groups
