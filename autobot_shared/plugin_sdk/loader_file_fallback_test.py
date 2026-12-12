@@ -41,9 +41,14 @@ def _clean_sys_modules():
     """Leave sys.modules exactly as found — these tests install packages into it."""
     touched = (_ENTRY, "plugins.core_plugins.demo_plugin.helper", *_PARENTS)
     saved = {k: sys.modules.get(k) for k in touched}
+    # `_import_plugin_class` runs `canonicalise_plugin_sdk()`, which binds the documented bare `plugin_sdk.*` names
+    # to the canonical modules (#13677, by design). They are the same objects, but they must not outlive the test.
+    bare_before = {k for k in sys.modules if k == "plugin_sdk" or k.startswith("plugin_sdk.")}
     loader_module._FAILED_FILE_LOADS.clear()
     yield
     loader_module._FAILED_FILE_LOADS.clear()
+    for key in [k for k in sys.modules if (k == "plugin_sdk" or k.startswith("plugin_sdk.")) and k not in bare_before]:
+        del sys.modules[key]
     for key, value in saved.items():
         if value is None:
             sys.modules.pop(key, None)
