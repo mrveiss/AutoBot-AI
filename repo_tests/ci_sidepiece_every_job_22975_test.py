@@ -34,6 +34,9 @@ WORKFLOW_REACH = declare(
 )
 _RUNS_ON = "${{ fromJSON(needs.changes.outputs.runner) }}"
 _RUNNER_INPUT = "${{ needs.changes.outputs.runner }}"
+# #23074: a summary gate (a job whose steps use the gate-verdict action) routes through `gate_runner`, the same
+# decision on the `autobot-light` label, so it never queues behind a sibling stack's shards on the heavy pool.
+_GATE_RUNS_ON = "${{ fromJSON(needs.changes.outputs.gate_runner) }}"
 
 # ci.yml direct jobs that stay on GitHub-hosted runners, and why. None: release-eligible moved to its own workflow.
 _HOSTED_DIRECT: dict[str, str] = {}
@@ -87,8 +90,24 @@ def test_every_direct_job_routes_through_the_canonical_gate() -> None:
         if name in _HOSTED_DIRECT:
             assert _norm(job["runs-on"]) == "ubuntu-latest", f"{name} is hosted-only but says otherwise"
             continue
-        assert _norm(job["runs-on"]) == _RUNS_ON, f"{name}: runs-on is not the one routing expression"
+        want = _GATE_RUNS_ON if _is_summary_gate(job) else _RUNS_ON
+        assert _norm(job["runs-on"]) == want, f"{name}: runs-on is not the one routing expression for its kind"
         assert "changes" in job["needs"], f"{name}: the gate reads needs.changes"
+
+
+def _is_summary_gate(job: dict) -> bool:
+    return any(str(step.get("uses", "")).endswith("/gate-verdict") for step in job.get("steps", []))
+
+
+def test_summary_gates_are_found_and_gate_runner_is_hosted_exactly_when_runner_is() -> None:
+    """#23074: the gate set is read from the workflow, never listed by hand; a zero would make the rule vacuous."""
+    gates = [name for name, job in _jobs().items() if "uses" not in job and _is_summary_gate(job)]
+    assert len(gates) >= 9, f"only {gates} use gate-verdict: the detector stopped reaching the gates"
+    route = next(st for st in _jobs()["changes"]["steps"] if st.get("id") == "route")["run"]
+    pooled, hosted = route.split("else", 1)
+    assert 'gate_runner=["self-hosted","autobot-light"]' in pooled
+    assert 'runner=["self-hosted","autobot-heavy"]' in pooled
+    assert 'gate_runner="ubuntu-latest"' in hosted and 'runner="ubuntu-latest"' in hosted
 
 
 def test_every_called_workflow_gets_the_runner_or_is_listed_hosted() -> None:
@@ -230,12 +249,17 @@ def _folded_runs_on_bodies(text: str) -> list[str]:
     return bodies
 
 
+def _names_a_pool(body: str) -> bool:
+    """#23074: both self-hosted labels are the pool -- `autobot-light` (the gates) as much as `autobot-heavy`."""
+    return any(label in body for label in ("autobot-heavy", "autobot-light"))
+
+
 def _ungated_pool_bodies(text: str) -> list[str]:
     """The folded runs-on bodies that name the pool without the trust gate."""
     return [
         body
         for body in _folded_runs_on_bodies(text)
-        if "autobot-heavy" in body and not ("heavy_runner == 'true'" in body or "vars.HEAVY_RUNNER == 'on'" in body)
+        if _names_a_pool(body) and not ("heavy_runner == 'true'" in body or "vars.HEAVY_RUNNER == 'on'" in body)
     ]
 
 

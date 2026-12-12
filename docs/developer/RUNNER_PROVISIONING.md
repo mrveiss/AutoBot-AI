@@ -71,6 +71,22 @@ The general rule this suggests: when a tool is missing on a runner, check whethe
 
 Docker is deliberately **not** listed. Image builds stay on GitHub-hosted runners, where Docker and buildx ship preinstalled and hosted concurrency is worth more than runner locality (#15310).
 
+## Runner pools: heavy work and summary gates (#23074)
+
+A trusted run routes every job through one decision in `ci.yml` (`changes` → `route` step), and the decision has two outputs:
+
+| Output | Label | Jobs |
+|---|---|---|
+| `runner` | `autobot-heavy` | every real-work job: shards, short-check, provisioning, frontend, the reusable gates |
+| `gate_runner` | `autobot-light` | the summary gates (each job whose steps use `.github/actions/gate-verdict`) |
+
+Both outputs are `ubuntu-latest` on an untrusted run. A summary gate only queues once all its upstream jobs are done. When several landing stacks run at once, the oldest job queued for the heavy pool wins, so a finished stack's gates used to wait behind sibling stacks' shards.
+
+- **Dedicated runner:** the `autobot-light` label has its own small runner, so a gate starts in seconds.
+- **Fallback:** the heavy runners also carry `autobot-light`, so a gate still runs if the light runner is offline.
+- **The light runner must never carry `autobot-heavy`.** Shard memory budgets assume only heavy runners take shards.
+- **Guard:** `repo_tests/ci_sidepiece_every_job_22975_test.py` keeps both routes in step and finds the gate set from the workflow itself.
+
 ## Verifying
 
 After provisioning, confirm a job actually landed on a runner rather than falling back:

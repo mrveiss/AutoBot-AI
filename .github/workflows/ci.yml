@@ -143,6 +143,9 @@ jobs:
       # `heavy_runner` is the same decision as a boolean (the shard Redis port, the suite's `trusted` input).
       heavy_runner: ${{ steps.route.outputs.heavy_runner }}
       runner: ${{ steps.route.outputs.runner }}
+      # #23074: the summary gates (a gate-verdict job) run on `autobot-light`, the SAME routing decision, so a
+      # gate never queues behind a sibling stack's shards on the heavy pool. Hosted exactly when `runner` is.
+      gate_runner: ${{ steps.route.outputs.gate_runner }}
       # JSON list of the path-filtered advisory workflows whose paths changed; `fan-out` dispatches them.
       satellites: ${{ steps.sat.outputs.satellites }}
       # ready: not a pull request, or the pull request is admitted (land-next slot, or a main->release
@@ -238,9 +241,11 @@ jobs:
           if [ "${HEAVY}" = "true" ]; then
             echo "heavy_runner=true" >> "$GITHUB_OUTPUT"
             echo 'runner=["self-hosted","autobot-heavy"]' >> "$GITHUB_OUTPUT"
+            echo 'gate_runner=["self-hosted","autobot-light"]' >> "$GITHUB_OUTPUT"
           else
             echo "heavy_runner=false" >> "$GITHUB_OUTPUT"
             echo 'runner="ubuntu-latest"' >> "$GITHUB_OUTPUT"
+            echo 'gate_runner="ubuntu-latest"' >> "$GITHUB_OUTPUT"
           fi
 
       # #16320: one of four python-suite shard lanes per pull request. Fails open to lane 0 on a non-numeric number.
@@ -1310,7 +1315,7 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    runs-on: ${{ fromJSON(needs.changes.outputs.gate_runner) }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -1534,7 +1539,7 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    runs-on: ${{ fromJSON(needs.changes.outputs.gate_runner) }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -1575,7 +1580,7 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    runs-on: ${{ fromJSON(needs.changes.outputs.gate_runner) }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -1617,7 +1622,7 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    runs-on: ${{ fromJSON(needs.changes.outputs.gate_runner) }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -1657,7 +1662,7 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    runs-on: ${{ fromJSON(needs.changes.outputs.gate_runner) }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -1698,7 +1703,7 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    runs-on: ${{ fromJSON(needs.changes.outputs.gate_runner) }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -1740,7 +1745,7 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    runs-on: ${{ fromJSON(needs.changes.outputs.gate_runner) }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -1802,7 +1807,7 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    runs-on: ${{ fromJSON(needs.changes.outputs.gate_runner) }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -1851,7 +1856,7 @@ jobs:
       contents: read
       actions: write  # force-cancel a parked run (#17764)
       checks: read    # job timeout annotations: a timeout fails the gate
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    runs-on: ${{ fromJSON(needs.changes.outputs.gate_runner) }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
