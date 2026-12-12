@@ -22,6 +22,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from autobot_shared.testfile_names import is_test_filename
 from services.gateway.egress_governor import EgressVerdict, mask_email
 from services.gateway.email_egress_guard import (
     governed_helper_names,
@@ -398,7 +399,7 @@ class TestEmailSendGuard:
         for path in sorted(_BACKEND.rglob("*.py")):
             rel = path.relative_to(_BACKEND).as_posix()
             if (
-                path.name.endswith("_test.py")
+                is_test_filename(path.name, include_js=False)  # #21078: the one test-name rule
                 or rel == _GUARD_RELPATH
                 or rel.startswith(("tests/", "code_analysis/"))
                 or "venv" in rel
