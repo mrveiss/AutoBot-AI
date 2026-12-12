@@ -36,24 +36,38 @@ _ENTRY = "plugins.core_plugins.demo_plugin.main"
 _PARENTS = ("plugins", "plugins.core_plugins", "plugins.core_plugins.demo_plugin")
 
 
-@pytest.fixture(autouse=True)
-def _clean_sys_modules():
-    """Leave sys.modules exactly as found — these tests install packages into it."""
-    touched = (_ENTRY, "plugins.core_plugins.demo_plugin.helper", *_PARENTS)
-    saved = {k: sys.modules.get(k) for k in touched}
-    # `_import_plugin_class` runs `canonicalise_plugin_sdk()`, which binds the documented bare `plugin_sdk.*` names
-    # to the canonical modules (#13677, by design). They are the same objects, but they must not outlive the test.
-    bare_before = {k for k in sys.modules if k == "plugin_sdk" or k.startswith("plugin_sdk.")}
-    loader_module._FAILED_FILE_LOADS.clear()
-    yield
-    loader_module._FAILED_FILE_LOADS.clear()
-    for key in [k for k in sys.modules if (k == "plugin_sdk" or k.startswith("plugin_sdk.")) and k not in bare_before]:
-        del sys.modules[key]
+def _bare_plugin_sdk() -> dict:
+    """The bare ``plugin_sdk`` / ``plugin_sdk.*`` entries of sys.modules, by value."""
+    return {k: sys.modules[k] for k in list(sys.modules) if k == "plugin_sdk" or k.startswith("plugin_sdk.")}
+
+
+def _restore_modules(saved: dict, bare_before: dict) -> None:
+    """The one teardown block for every sys.modules mutation these tests cause."""
+    for key in [k for k in _bare_plugin_sdk() if k not in bare_before]:
+        del sys.modules[key]  # bound by canonicalise_plugin_sdk where nothing was
+    for key, original in bare_before.items():
+        sys.modules[key] = original  # a genuine module it overwrote comes back as the same object
     for key, value in saved.items():
         if value is None:
             sys.modules.pop(key, None)
         else:
             sys.modules[key] = value
+
+
+@pytest.fixture(autouse=True)
+def _clean_sys_modules():
+    """Leave sys.modules exactly as found — these tests install packages into it.
+
+    ``_import_plugin_class`` runs ``canonicalise_plugin_sdk()``, which rebinds the documented bare ``plugin_sdk.*``
+    names to the canonical modules (#13677, by design), overwriting any separate copy another test loaded.
+    """
+    touched = (_ENTRY, "plugins.core_plugins.demo_plugin.helper", *_PARENTS)
+    saved = {k: sys.modules.get(k) for k in touched}
+    bare_before = _bare_plugin_sdk()
+    loader_module._FAILED_FILE_LOADS.clear()
+    yield
+    loader_module._FAILED_FILE_LOADS.clear()
+    _restore_modules(saved, bare_before)
 
 
 def _make_plugin(root: Path, *, module_name: str = "main", with_sibling_import: bool = False) -> Path:
@@ -167,6 +181,30 @@ def test_a_direct_import_failing_on_a_missing_dependency_is_final_too(tmp_path, 
         assert counter.read_text(encoding="utf-8") == "x", "the failing plugin executed more than once"
     finally:
         sys.modules.pop("planted_direct_plugin_22946", None)
+
+
+def test_a_distinct_bare_plugin_sdk_module_survives_the_canonicalisation(tmp_path):
+    """A separate copy of ``plugin_sdk.base`` loaded before is overwritten by the loader, and put back by teardown."""
+    import types
+
+    planted = types.ModuleType("plugin_sdk.base")
+    before = _bare_plugin_sdk()
+    original = sys.modules.get("plugin_sdk.base")
+    sys.modules["plugin_sdk.base"] = planted
+    bare_before = _bare_plugin_sdk()
+    try:
+        PluginLoader(plugin_dirs=[tmp_path])._import_plugin_class("planted_absent_entry_22946", tmp_path)
+        assert (
+            sys.modules["plugin_sdk.base"] is not planted
+        ), "the loader no longer overwrites: this test proves nothing"
+        _restore_modules({}, bare_before)
+        assert sys.modules["plugin_sdk.base"] is planted
+    finally:
+        if original is None:
+            sys.modules.pop("plugin_sdk.base", None)
+        else:
+            sys.modules["plugin_sdk.base"] = original
+        _restore_modules({}, before)
 
 
 def test_an_existing_real_package_is_not_replaced(tmp_path):
