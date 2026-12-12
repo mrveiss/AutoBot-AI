@@ -54,52 +54,62 @@ export interface ModelOverrideFields {
   provider?: string
 }
 
+/** auto: no override · available: live · pending: model list still loading ·
+ *  unavailable: loaded (or fetch failed) and the choice is not a live model. */
+type SelectionState = 'auto' | 'available' | 'pending' | 'unavailable'
+
+function selectionState(selected: string, liveNames: string[], pending: boolean): SelectionState {
+  if (!selected) return 'auto'
+  if (liveNames.includes(selected)) return 'available'
+  return pending ? 'pending' : 'unavailable'
+}
+
+/** Picker options: live models, plus the persisted choice when it is not live —
+ *  flagged `available: false` once known unavailable, plain while still loading (#22896). */
+function buildPickerModels(
+  models: AvailableModel[],
+  liveNames: string[],
+  selected: string,
+  state: SelectionState,
+): AvailableModel[] {
+  const live = models.filter((m) => liveNames.includes(m.name))
+  if (state === 'auto' || state === 'available') return live
+  const known = models.find((m) => m.name === selected)
+  const placeholder = { name: selected, provider: '', context_window: 0, capabilities: [] }
+  return [...live, { ...(known ?? placeholder), available: state === 'pending' }]
+}
+
+function buildOverrideFields(selected: string, provider: string, state: SelectionState): ModelOverrideFields {
+  if (state !== 'available' && state !== 'pending') return {}
+  return provider ? { model: selected, provider } : { model: selected }
+}
+
+function initSelection(): void {
+  if (_initialized) return
+  _initialized = true
+  loadPersistedSelection()
+  watch(selectedModel, (model) => {
+    persistSelection(model)
+    logger.debug('Chat model override set to: %s', model || '(auto)')
+  })
+}
+
 export function useChatModelSelection() {
-  const { models, isLoading, error, fetchModels } = useAvailableModels()
+  const { models, availableModelNames, isLoading, error, hasFetched, fetchModels } = useAvailableModels()
+  initSelection()
 
-  if (!_initialized) {
-    _initialized = true
-    loadPersistedSelection()
-    watch(selectedModel, (model) => {
-      persistSelection(model)
-      logger.debug('Chat model override set to: %s', model || '(auto)')
-    })
-  }
+  // Before the first fetch settles, or loading with no models yet: nothing says the choice is invalid, so keep it.
+  const pending = computed(() => !hasFetched.value || (isLoading.value && models.value.length === 0))
+  const state = computed(() => selectionState(selectedModel.value, availableModelNames.value, pending.value))
+  const pickerModels = computed(() =>
+    buildPickerModels(models.value, availableModelNames.value, selectedModel.value, state.value),
+  )
+  const selectedProvider = computed<string>(
+    () => models.value.find((m) => m.name === selectedModel.value)?.provider ?? '',
+  )
+  const overrideFields = computed(() =>
+    buildOverrideFields(selectedModel.value, selectedProvider.value, state.value),
+  )
 
-  /** Picker options: live models plus the persisted choice (stays selectable
-   *  even if its provider is briefly down — mirrors useModelPicker). */
-  const pickerModels = computed<AvailableModel[]>(() => {
-    if (!selectedModel.value || models.value.some((m) => m.name === selectedModel.value)) {
-      return models.value
-    }
-    return [
-      ...models.value,
-      { name: selectedModel.value, provider: '', available: false, context_window: 0, capabilities: [] },
-    ]
-  })
-
-  /** Provider of the selected model, derived from live metadata. */
-  const selectedProvider = computed<string>(() => {
-    if (!selectedModel.value) return ''
-    return models.value.find((m) => m.name === selectedModel.value)?.provider ?? ''
-  })
-
-  /** Request fields to spread into sendMessage options — empty when auto. */
-  const overrideFields = computed<ModelOverrideFields>(() => {
-    if (!selectedModel.value) return {}
-    const fields: ModelOverrideFields = { model: selectedModel.value }
-    if (selectedProvider.value) fields.provider = selectedProvider.value
-    return fields
-  })
-
-  return {
-    models,
-    pickerModels,
-    selectedModel,
-    selectedProvider,
-    overrideFields,
-    isLoading,
-    error,
-    fetchModels,
-  }
+  return { models, pickerModels, selectedModel, selectedProvider, overrideFields, isLoading, error, fetchModels }
 }
