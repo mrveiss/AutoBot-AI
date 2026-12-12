@@ -442,6 +442,22 @@ env_registry.register_env_var(
 
 env_registry.register_env_var(
     env_registry.EnvVarSpec(
+        name="AUTOBOT_LLC_SPRINT_SUMMARY_CLAIM_TTL_SECONDS",
+        type=int,
+        default=1800,
+        description=(
+            "Seconds a closed sprint's KB summary run holds its per-sprint claim (#20209), which keeps the hourly"
+            " re-run and a still-running first summary from overlapping. Must exceed the longest a summary can run (the"
+            " summarizer's LLM call times out at 60 s by default). The claim also expires on its own if the holder"
+            " dies."
+        ),
+        range=(60, 86400),
+        component="orchestrator",
+    )
+)
+
+env_registry.register_env_var(
+    env_registry.EnvVarSpec(
         name="AUTOBOT_USER_EMAIL_AUDIT_SCHEDULE",
         type=str,
         default="40 3 * * 0",
@@ -456,11 +472,39 @@ env_registry.register_env_var(
 
 env_registry.register_env_var(
     env_registry.EnvVarSpec(
+        name="AUTOBOT_LLC_SPRINT_SUMMARY_RERUN_BATCH_SIZE",
+        type=int,
+        default=20,
+        description=(
+            "Most closed sprints the hourly summary re-run scan re-checks per run (#20209), and most past-window "
+            "sprints it reports in the log."
+        ),
+        range=(1, 500),
+        component="orchestrator",
+    )
+)
+
+env_registry.register_env_var(
+    env_registry.EnvVarSpec(
         name="AUTOBOT_USER_EMAIL_AUDIT_BATCH_SIZE",
         type=int,
         default=500,
         description=("Users read per query by the legacy-email audit (#18395), scanned in id order. Floored at 50."),
         range=(50, None),
+        component="orchestrator",
+    )
+)
+
+env_registry.register_env_var(
+    env_registry.EnvVarSpec(
+        name="AUTOBOT_LLC_SPRINT_SUMMARY_RERUN_LOOKBACK_DAYS",
+        type=int,
+        default=30,
+        description=(
+            "How many days after its close a sprint with no KB summary is still re-run by the hourly scan "
+            "(#20209). Older ones are only logged as a warning."
+        ),
+        range=(1, 365),
         component="orchestrator",
     )
 )
