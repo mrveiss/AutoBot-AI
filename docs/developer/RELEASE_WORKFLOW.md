@@ -30,7 +30,7 @@ How AutoBot versions, tags, and changelogs are produced. Issue refs: #1296 (desi
 2. **Check if release needed** — reads the bumped version from the action's `content` output, validates `^v[0-9]+\.[0-9]+\.[0-9]+$`, and skips if that tag already exists (no bump → git-cliff echoes the *current* version).
 3. **Generate release notes** — `git-cliff --latest --strip header` → `RELEASE_NOTES.md`.
 4. **Compile fragments** — `compile_changelog.py` writes `changelog/{version}.md` (fragments first, git-cliff commit log after) and archives fragments to `changelog/{version}/fragments/`.
-5. **Regenerate `CHANGELOG.md`** — git-cliff rewrites the full history index from scratch.
+5. **Regenerate `CHANGELOG.md`** — git-cliff (`--tag`) rewrites the full history index from scratch, cutting a `## [X.Y.Z]` section; `scripts/finalize_changelog.py` then dates it from `changelog/{version}.md` and dedupes entries (#22752).
 6. **Commit + tag + release** — bot commits the changelog files, tags `vX.Y.Z`, pushes, and creates a GitHub Release with the compiled notes as body.
 
 `release` only receives pushes via `main` promotions (Dependabot security merges now land on `main` directly, like everything else, since `main` is the default branch), so releases are cut at promotion time.
