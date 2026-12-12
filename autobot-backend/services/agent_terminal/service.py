@@ -8,7 +8,6 @@ Agent Terminal Service
 Main service class that composes all agent terminal functionality.
 """
 
-import asyncio
 import time
 
 from autobot_logging.terminal_logger import TerminalLogger
@@ -127,6 +126,10 @@ class AgentTerminalService(InterpretationOwnershipMixin):
     async def close_session(self, session_id: str) -> bool:
         """Close an agent terminal session."""
         await self.approval_handler.cleanup_approval_lock(session_id)
+        session = await self.get_session(session_id)
+        if session:
+            await session.cancel_running_task()  # stop the running command first; it frees the lock (#20249)
+        self.command_executor.release_exec_lock(session_id)
         return await self.session_manager.close_session(session_id)
 
     async def get_session_info(self, session_id: str) -> Metadata | None:
@@ -264,14 +267,6 @@ class AgentTerminalService(InterpretationOwnershipMixin):
             interactive_reasons=interactive_reasons,
         )
 
-    async def _run_tracked(self, session: AgentTerminalSession, command: str) -> Metadata:
-        """Run in the PTY with `running_command_task` set for the duration (#16947 busy signal)."""
-        session.running_command_task = asyncio.ensure_future(self.command_executor.execute_in_pty(session, command))
-        try:
-            return await session.running_command_task
-        finally:
-            session.running_command_task = None
-
     def _drain_peer_messages(self, session: AgentTerminalSession) -> None:
         """Drain queued peer messages into session.metadata (#16948) -- never blocks.
 
@@ -311,7 +306,7 @@ class AgentTerminalService(InterpretationOwnershipMixin):
         task_start_time = time.time()
         await log_autobot_command(self.terminal_logger, session, command, "executing")
 
-        result = await self._run_tracked(session, command)
+        result = await self.command_executor.execute_in_pty(session, command)
 
         with post_execution_guard(result):
             status = "success" if result.get("status") == "success" else "error"
@@ -438,7 +433,7 @@ class AgentTerminalService(InterpretationOwnershipMixin):
         """Helper for _execute_approved_command. Ref: #1088."""
         await log_command_approval(self.terminal_logger, session, command, user_id)
 
-        result = await self._run_tracked(session, command)
+        result = await self.command_executor.execute_in_pty(session, command)
 
         with post_execution_guard(result):
             await self.approval_handler.update_command_queue_status(
