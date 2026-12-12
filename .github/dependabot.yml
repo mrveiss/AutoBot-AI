@@ -269,6 +269,10 @@ updates:
       - dependency-name: "stylelint"
         # #21472: owner holds the stylelint 18 major; no check on a package-only PR runs stylelint.
         versions: [">=18.0.0"]
+      - dependency-name: "typescript"
+        # #22767/#22769: typescript 7 breaks peers (@typescript-eslint/* <6.1.0, openapi-typescript 7.x needs ^5).
+        # Unblock when those peers support TypeScript 7.
+        versions: [">=7.0.0"]
       - dependency-name: "@vitest/eslint-plugin"
         # #21472: @vitest/eslint-plugin >=1.6.28 needs TypeScript 6.
         versions: [">=1.6.28"]
@@ -309,6 +313,10 @@ updates:
       - dependency-name: "stylelint"
         # #21472: owner holds the stylelint 18 major; no check on a package-only PR runs stylelint.
         versions: [">=18.0.0"]
+      - dependency-name: "typescript"
+        # #22767/#22769: typescript 7 breaks peers (@typescript-eslint/* <6.1.0, openapi-typescript 7.x needs ^5).
+        # Unblock when those peers support TypeScript 7.
+        versions: [">=7.0.0"]
       - dependency-name: "@vitest/eslint-plugin"
         # #21472: @vitest/eslint-plugin >=1.6.28 needs TypeScript 6.
         versions: [">=1.6.28"]
