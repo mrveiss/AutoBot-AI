@@ -37,9 +37,9 @@ class Expected:
 
 EXPECTED: tuple[Expected, ...] = (
     Expected("1", "company.created", "user", "company", AUDIT, "none"),
-    Expected("2", "agent.hired", "user", "agent:ceo", AUDIT, "none"),
-    Expected("2", "agent.hired", "user", "agent:a", AUDIT, "none"),
-    Expected("2", "agent.hired", "user", "agent:b", AUDIT, "none"),
+    Expected("2", "agent.hired", "user", "agent:ceo", None, "agent_hire_service.record_direct_hire (agent.hired)"),
+    Expected("2", "agent.hired", "user", "agent:a", None, "agent_hire_service.record_direct_hire (agent.hired)"),
+    Expected("2", "agent.hired", "user", "agent:b", None, "agent_hire_service.record_direct_hire (agent.hired)"),
     # "goal.created" is a bare string in GoalService.create (ActivityEventType has no goal member), hence action None.
     Expected("3", None, "user", "goal", None, "goal_service.create (goal.created)"),
     Expected("3", None, "user", "project", AUDIT, "no project event type exists"),
@@ -70,6 +70,8 @@ EXPECTED: tuple[Expected, ...] = (
     ),
     Expected("7", "control.agent_paused", "user", "agent:b", None, "controls_service.pause_agent"),
     Expected("7", "control.agent_resumed", "user", "agent:b", None, "controls_service.resume_agent"),
-    Expected("8", "approval.requested", "user", "approval", AUDIT, "none (sprint_autoclose only)"),
-    Expected("8", "approval.approved", "user", "approval", AUDIT, "none"),
+    Expected(
+        "8", "approval.requested", "user", "approval", None, "approval.record_approval_event (approval.requested)"
+    ),
+    Expected("8", "approval.approved", "user", "approval", None, "approval.record_approval_event (approval.approved)"),
 )

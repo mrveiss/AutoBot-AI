@@ -34,6 +34,7 @@ from llc.services.agent_hire_service import (
     HirePayload,
     company_requires_hire_approval,
     insert_hired_agent,
+    record_direct_hire,
     request_hire_approval,
     schedule_hired_agent,
 )
@@ -549,6 +550,14 @@ async def _require_manager_here(session: AsyncSession, company_id: uuid.UUID, re
         ) from exc
 
 
+async def _insert_direct_hire(
+    session: AsyncSession, company_id: uuid.UUID, hire: HirePayload, user_id: Optional[uuid.UUID]
+) -> None:
+    """Insert the hired agent and its ``agent.hired`` row in the caller's transaction (#20101)."""
+    node_id = await insert_hired_agent(session, company_id, hire)
+    await record_direct_hire(session, company_id, hire, node_id, user_id)
+
+
 @router.post(
     "/companies/{company_id}/agent-hires",
     response_model=Union[AgentHireResponse, AgentHirePending],
@@ -581,7 +590,7 @@ async def hire_agent(
         response.status_code = status.HTTP_202_ACCEPTED
         return await request_hire_approval(session, svc, company_id, hire, ctx.user_id)
 
-    await insert_hired_agent(session, company_id, hire)
+    await _insert_direct_hire(session, company_id, hire, ctx.user_id)
     await session.commit()
     # #15907: a hire that opts into the heartbeat wakes without waiting for a restart.
     await schedule_hired_agent(hire)
