@@ -32398,8 +32398,8 @@ export interface paths {
          * List Active Workflows
          * @description List all active workflows with their current status.
          *
-         *     Queries Redis-persisted workflows first, then merges legacy
-         *     in-memory workflows.  Redis takes precedence (#1380).
+         *     The in-memory workflows /execute runs. The Redis state machine this also read (#1380) had no
+         *     production writer and was retired with it (#23002); workflow_automation is the one state model.
          *
          *     Issue #744: Requires admin authentication.
          */
@@ -32507,28 +32507,6 @@ export interface paths {
          *     caused 422) with inline _try_simple_response + _validate_orchestrator.
          */
         post: operations["execute_workflow_api_workflow_execute_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/workflow/workflow/{workflow_id}/pending_approvals": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Pending Approvals
-         * @description Get pending approval requests for a workflow.
-         *
-         *     Issue #744: Requires admin authentication.
-         */
-        get: operations["get_pending_approvals_api_workflow_workflow__workflow_id__pending_approvals_get"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -110043,7 +110021,7 @@ export interface components {
         };
         /**
          * WorkflowPendingApprovalsResponse
-         * @description Response shape for GET /workflow/{workflow_id}/pending_approvals.
+         * @description Response shape for GET /workflow-automation/step_approvals/{workflow_id} (#19806).
          */
         WorkflowPendingApprovalsResponse: {
             /** Success */
@@ -153278,37 +153256,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkflowExecutionResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_pending_approvals_api_workflow_workflow__workflow_id__pending_approvals_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workflow_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkflowPendingApprovalsResponse"];
                 };
             };
             /** @description Validation Error */

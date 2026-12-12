@@ -32,7 +32,6 @@
 - GET /api/workflow/workflow/{id}/status
 - POST /api/workflow/workflow/{id}/approve
 - DELETE /api/workflow/workflow/{id}
-- GET /api/workflow/workflow/{id}/pending_approvals
 
 ### System Tests
 - Request classification accuracy: 100%

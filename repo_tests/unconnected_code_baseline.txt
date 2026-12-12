@@ -11,7 +11,6 @@
 # A second, #21428: following a router included through a package router unmasked twelve routes, added once and frozen.
 # A third, #21651 (2026-11-15/16): judging SLM routes at their real mount unmasked seven routes, added once and frozen.
 # A fourth, #21927 (owner ruling 2026-11-21, recorded on #10603): the collection-wide bulk-delete route, added once and frozen.
-# A fifth, #23002 (owner ruling 2026-12-10): the legacy workflow pending-approvals route, kept until #23002 retires it; added once and frozen.
 #
 # What it cannot see: a function nobody calls inside a module somebody imports; a module imported
 # only by another unused module; callers that build a path or key at runtime; plugins and
@@ -1450,7 +1449,3 @@ frontend:autobot-slm-frontend/src/composables/useNodeHealth.ts	#21629
 # The one-time addition of #21927 (frozen in unconnected_code_remeasure_21927.txt; owner ruling 2026-11-21 on #10603): the approval-gated
 # collection-wide delete from #21885 has no frontend caller because no collections UI exists yet. It is wired in when that UI is built (#10603).
 route:autobot-backend/api/knowledge_collections.py:POST /collections/{collection_id}/bulk-delete	#10603
-# The one-time addition of #23002 (owner ruling 2026-12-10, frozen in unconnected_code_remeasure_23002.txt): the legacy WorkflowStateMachine
-# pending-approvals route lost its only caller when getPendingApprovals moved to /workflow-automation/step_approvals (#23019).
-# It is kept until the automation path is proven in main, then retired by #23002; nothing is deleted for being listed.
-route:autobot-backend/api/workflow.py:GET /workflow/{workflow_id}/pending_approvals	#23002

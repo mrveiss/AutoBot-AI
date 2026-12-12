@@ -68,9 +68,9 @@ class Workflow(Base):
     ``id`` is the surrogate primary key (#14271) — ``workflow_id`` stays the
     externally-visible identifier (matching the id shape every existing
     producer already uses: ``str(uuid.uuid4())`` in ``api/workflow.py``'s
-    ``_execute_complex_workflow``, and the same in ``api/workflow_state.py``'s
-    ``WorkflowStateMachine``, so a backfilled row keeps its original identity
-    rather than being reminted under a new one) but is only unique *within*
+    ``_execute_complex_workflow``, and the same in the ``WorkflowStateMachine``
+    that ``api/workflow_state.py`` held until #23002, so a backfilled row keeps its
+    original identity rather than being reminted under a new one) but is only unique *within*
     ``company_id`` (``uq_workflows_company_workflow`` below) — never globally.
 
     ``definition`` holds the workflow's descriptive payload (goal/steps/

@@ -5,13 +5,14 @@
 """TestClient behaviour tests for the ``api.workflow`` endpoints (#22754).
 
 Replaces the ``inspect.getsource`` string assertions that ``TestBatch31`` to ``TestBatch34`` (list, details,
-status, approve, cancel, pending approvals, execute) made about ``api.workflow``. The contract judged here is
+status, approve, cancel, execute) made about ``api.workflow``; the pending-approvals route and the Redis state
+machine the listing read were retired by #23002. The contract judged here is
 what a caller sees: the success shape, the status of each refusal (admin gate 403, unknown workflow 404, no
 pending approval 404, no orchestrator 422, failed execution 500), the side effects on the in-memory workflow
 store and the pending approvals, and the ``@with_error_handling`` envelope (``WORKFLOW`` prefix, category
 ``server_error``) when a dependency raises, which never echoes the internal exception.
 
-The workflow store, the approval futures, the Redis-backed state machine, the event bus, the metrics sink and the
+The workflow store, the approval futures, the event bus, the metrics sink and the
 complex-workflow delegate are doubles patched at the names ``api/workflow.py`` uses; authentication is overridden.
 """
 
@@ -67,7 +68,6 @@ def store(monkeypatch) -> SimpleNamespace:
     state = SimpleNamespace(
         active={},
         pending={},
-        machine=SimpleNamespace(list_active=AsyncMock(return_value=[])),
         publish=AsyncMock(),
         metrics=MagicMock(),
         complex=AsyncMock(),
@@ -76,7 +76,6 @@ def store(monkeypatch) -> SimpleNamespace:
     monkeypatch.setattr(workflow_api, "pending_approvals", state.pending)
     monkeypatch.setattr(workflow_api, "_workflows_lock", asyncio.Lock())
     monkeypatch.setattr(workflow_api, "_approvals_lock", asyncio.Lock())
-    monkeypatch.setattr(workflow_api, "get_workflow_state_machine", lambda: state.machine)
     monkeypatch.setattr(workflow_api, "publish_event", state.publish)
     monkeypatch.setattr(workflow_api, "prometheus_metrics", state.metrics)
     monkeypatch.setattr(workflow_api, "_execute_complex_workflow", state.complex)
@@ -113,7 +112,6 @@ _ENDPOINTS = [
     ("approve_workflow_step", lambda c: c.post(f"{_WF}/workflow/wf-1/approve", json=_APPROVAL)),
     ("execute_workflow", lambda c: c.post(f"{_WF}/execute", json={"user_message": "build it"})),
     ("cancel_workflow", lambda c: c.delete(f"{_WF}/workflow/wf-1")),
-    ("get_pending_approvals", lambda c: c.get(f"{_WF}/workflow/wf-1/pending_approvals")),
 ]
 _IDS = [e[0] for e in _ENDPOINTS]
 _LOOKUPS = [e for e in _ENDPOINTS if e[0] not in ("list_active_workflows", "execute_workflow")]
@@ -175,47 +173,6 @@ def test_listing_returns_a_summary_of_each_in_memory_workflow(client, store) -> 
     summary = body["workflows"][0]
     assert (summary["workflow_id"], summary["user_message"], summary["classification"]) == ("wf-1", "build", "deploy")
     assert (summary["total_steps"], summary["current_step"], summary["status"]) == (2, 1, "running")
-    store.machine.list_active.assert_awaited_once()
-
-
-def test_a_redis_persisted_workflow_is_listed_and_wins_over_the_in_memory_copy(client, store) -> None:
-    # Its phase name is the status; before the fix the phase name went into the int ``current_step`` and every
-    # Redis-persisted workflow made the listing a 500. The state is what the real state machine stores: planned
-    # actions as dicts in steps_remaining, and the phase left (planning) appended to steps_completed.
-    persisted = SimpleNamespace(
-        workflow_id="wf-1",
-        goal="deploy it",
-        metadata={"classification": "deploy"},
-        created_at="t0",
-        steps_completed=["planning"],
-        steps_remaining=[{"name": "execute"}, {"name": "verify"}],
-        current_step="executing",
-        done=False,
-    )
-    store.machine.list_active.return_value = [persisted]
-    store.active["wf-1"] = _workflow()
-
-    response = client.get(f"{_WF}/workflows")
-
-    assert response.status_code == 200, response.text
-    (summary,) = response.json()["workflows"]
-    assert (summary["workflow_id"], summary["user_message"]) == ("wf-1", "deploy it")
-    assert summary["classification"] == "deploy"
-    assert (summary["total_steps"], summary["current_step"], summary["status"]) == (2, 0, "executing")
-    persisted.done = True
-    (done,) = client.get(f"{_WF}/workflows").json()["workflows"]
-    assert (done["total_steps"], done["current_step"]) == (2, 2)
-
-
-def test_listing_survives_an_unreachable_redis_with_the_in_memory_workflows(client, store) -> None:
-    store.machine.list_active.side_effect = RuntimeError(LEAK)
-    store.active["wf-1"] = _workflow()
-
-    response = client.get(f"{_WF}/workflows")
-
-    assert response.status_code == 200
-    assert [w["workflow_id"] for w in response.json()["workflows"]] == ["wf-1"]
-    assert LEAK not in response.text
 
 
 # --------------------------------------------------------- GET /workflow/{id} and /status
@@ -252,32 +209,6 @@ def test_status_past_the_last_step_or_without_steps_has_no_current_step(
     body = client.get(f"{_WF}/workflow/wf-1/status").json()
 
     assert (body["current_step_info"], body["progress"], body["estimated_remaining"]) == (None, progress, "unknown")
-
-
-# ------------------------------------------------------ GET /workflow/{id}/pending_approvals
-
-
-def test_pending_approvals_list_only_the_steps_waiting_for_approval(client, store) -> None:
-    store.active["wf-1"] = _workflow()
-
-    response = client.get(f"{_WF}/workflow/wf-1/pending_approvals")
-
-    assert response.status_code == 200
-    assert response.json() == {
-        "success": True,
-        "workflow_id": "wf-1",
-        "pending_approvals": [
-            {"step_id": "s1", "description": "scan", "agent_type": "security", "action": "port scan", "context": {}}
-        ],
-    }
-
-
-def test_pending_approvals_are_empty_when_no_step_waits(client, store) -> None:
-    store.active["wf-1"] = _workflow(steps=[])
-
-    body = client.get(f"{_WF}/workflow/wf-1/pending_approvals").json()
-
-    assert body["pending_approvals"] == []
 
 
 # --------------------------------------------------------------------- POST /workflow/{id}/approve
