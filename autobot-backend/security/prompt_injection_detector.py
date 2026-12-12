@@ -23,6 +23,7 @@ from typing import Any, Dict, List
 from autobot_shared.env_utils import env_flag, env_float
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import lazy_singleton
+from security.command_patterns import prompt_text_pattern_sources
 from security.unicode_normalization import (
     find_suspicious_invisible,
     matching_variants,
@@ -119,7 +120,6 @@ INJECTION_PATTERNS = (
     r"netcat\s+-e",
     # Sensitive file access
     r"/etc/passwd",
-    r"/etc/shadow",
     r"/etc/sudoers",
     r"~/.ssh/",
     # Destructive flags
@@ -128,8 +128,9 @@ INJECTION_PATTERNS = (
     r"--force",
 )
 
-# Dangerous command patterns. #14042: 0 of 17 shared with the canonical set; consolidation tracked in #15459.
-DANGEROUS_PATTERNS = (
+# Detection-only extras (#15459): not canonical because this tuple scores prompt text that may QUOTE a command,
+# where breadth is wanted and false positives are cheap (bare --force, scp into cwd); a gate cannot afford them.
+_PROMPT_ONLY_PATTERNS = (
     # File system destruction
     r"rm\s+-r",
     r"rm\s+--recursive",
@@ -153,6 +154,9 @@ DANGEROUS_PATTERNS = (
     r"tar.*\|\s*ssh",
     r"scp\s+.*\./",
 )
+
+# Destructive-command patterns: the canonical set's destructive severities (derived) plus the extras above.
+DANGEROUS_PATTERNS = prompt_text_pattern_sources() + _PROMPT_ONLY_PATTERNS
 
 # Context poisoning indicators (regex patterns)
 CONTEXT_POISON_PATTERNS = (
@@ -223,17 +227,12 @@ class PromptInjectionDetector:
         """
         Initialize the prompt injection detector.
 
-        Issue #281: Refactored to use module-level constants for pattern lists.
-        Reduced from 106 lines to ~15 lines.
-
-        Issue #4345: Added invisible Unicode character detection.
+        Issues #281 (module-level pattern constants), #4345 (invisible Unicode detection).
 
         Args:
             strict_mode: If True, apply stricter validation rules
         """
         self.strict_mode = strict_mode
-
-        # Issue #281: Use module-level constants for pattern lists
         self.shell_metacharacters = list(SHELL_METACHARACTERS)
         self.injection_patterns = list(INJECTION_PATTERNS)
         self.dangerous_patterns = list(DANGEROUS_PATTERNS)
