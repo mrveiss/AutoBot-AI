@@ -20,6 +20,7 @@ import content_reach.health  # noqa: F401 — registers KnownProbes.CONTENT_REAC
 from api.adapters import router as adapters_router  # Issue #1403
 from api.admin_cleanup_proposals import router as admin_cleanup_proposals_router  # #20567
 from api.admin_event_logs import router as admin_event_logs_router  # Issue #4461
+from api.admin_field_reseal import router as admin_field_reseal_router  # #20744
 from api.admin_kb_wipe import router as admin_kb_wipe_router  # #21048
 from api.admin_oauth_bundle_strip import router as admin_oauth_bundle_strip_router  # #13630
 from api.admin_org_tier_column import router as admin_org_tier_column_router  # #19997
@@ -568,6 +569,7 @@ def _get_credential_admin_routers() -> list:
             "admin_ownerless_chat_sessions",
         ),
         (admin_kb_wipe_router, "", ["admin", "knowledge-wipe"], "admin_kb_wipe"),
+        (admin_field_reseal_router, "", ["admin", "field-seal"], "admin_field_reseal"),  # #20744
     ]
 
 

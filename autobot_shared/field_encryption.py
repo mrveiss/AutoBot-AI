@@ -87,6 +87,27 @@ def decrypt_field(ciphertext: str, *, context: str) -> str:
         raise FieldDecryptionError(f"{context}: stored value cannot be decrypted ({type(exc).__name__})") from exc
 
 
+def reseal_field(ciphertext: str, *, context: str, previous_root_key: bytes) -> str | None:
+    """The value re-sealed under the current root key, or None when there is nothing to do (#20744).
+
+    None means the value already opens under the current key (idempotent) or is a pre-#17981 value,
+    which the root key never sealed. A value that opens under neither key raises
+    :class:`FieldDecryptionError`; the caller keeps the stored value untouched.
+    """
+    if is_legacy_ciphertext(ciphertext):
+        return None
+    try:
+        open_field(ciphertext, context=context)
+        return None
+    except (DecryptionError, UnsupportedFormatError, binascii.Error, ValueError):
+        pass  # sealed under another key, or malformed: the previous-key open below decides
+    try:
+        plaintext = open_field(ciphertext, context=context, root_key=previous_root_key)
+    except (DecryptionError, UnsupportedFormatError, binascii.Error, ValueError) as exc:
+        raise FieldDecryptionError(f"{context}: opens under neither root key ({type(exc).__name__})") from exc
+    return seal_field(plaintext, context=context)
+
+
 def is_legacy_ciphertext(ciphertext: str) -> bool:
     """True for a value sealed before #17981 (no binding); the next save writes the new format."""
     return not ciphertext.startswith(FIELD_FORMAT_PREFIX)
@@ -116,6 +137,14 @@ def open_tagged(stored: str, *, context: str) -> str:
     if is_plaintext(stored):
         return stored
     return decrypt_field(stored[len(_ENCRYPTED_PREFIX) :], context=context)
+
+
+def reseal_tagged(stored: str, *, context: str, previous_root_key: bytes) -> str | None:
+    """:func:`reseal_field` for a value written by :func:`seal_tagged`; None for plaintext or no change (#20744)."""
+    if is_plaintext(stored):
+        return None
+    inner = reseal_field(stored[len(_ENCRYPTED_PREFIX) :], context=context, previous_root_key=previous_root_key)
+    return None if inner is None else _ENCRYPTED_PREFIX + inner
 
 
 # Fields within sso_providers.config that hold credentials and must be

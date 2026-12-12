@@ -20116,6 +20116,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/field-seal/sites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Field Sealed Sites
+         * @description The registered stores of field-sealed values (names and locations, never values).
+         */
+        get: operations["list_field_sealed_sites_api_admin_field_seal_sites_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/field-seal/reseal-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Propose Field Reseal
+         * @description Propose re-sealing every registered site under the current root key: a request, not a rewrite.
+         *
+         *     409 when the previous root key is not configured, because the handler could not read anything.
+         */
+        post: operations["propose_field_reseal_api_admin_field_seal_reseal_requests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/analytics/dashboard/overview": {
         parameters: {
             query?: never;
@@ -78503,6 +78545,52 @@ export interface components {
          * @enum {string}
          */
         FeedbackType: "correct" | "incorrect" | "missed" | "partial" | "irrelevant";
+        /**
+         * FieldResealResponse
+         * @description The PENDING approval created; nothing has been re-sealed.
+         */
+        FieldResealResponse: {
+            /** Approval Id */
+            approval_id: string;
+            /** Status */
+            status: string;
+            /** Action */
+            action: string;
+            /** Sites */
+            sites: string[];
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * FieldSiteListResponse
+         * @description Every registered site, and whether the previous root key a re-seal needs is configured.
+         */
+        FieldSiteListResponse: {
+            /** Previous Root Key Configured */
+            previous_root_key_configured: boolean;
+            /** Sites */
+            sites: components["schemas"]["FieldSiteResponse"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * FieldSiteResponse
+         * @description One place a field-sealed value is stored. ``reseal_note`` is non-empty when this backend cannot re-seal it.
+         */
+        FieldSiteResponse: {
+            /** Name */
+            name: string;
+            /** Store */
+            store: string;
+            /** Location */
+            location: string;
+            /** Resealable */
+            resealable: boolean;
+            /** Reseal Note */
+            reseal_note: string;
+        } & {
+            [key: string]: unknown;
+        };
         /**
          * FileAssociationType
          * @enum {string}
@@ -137112,6 +137200,46 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    list_field_sealed_sites_api_admin_field_seal_sites_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FieldSiteListResponse"];
+                };
+            };
+        };
+    };
+    propose_field_reseal_api_admin_field_seal_reseal_requests_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FieldResealResponse"];
                 };
             };
         };

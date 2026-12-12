@@ -1,0 +1,187 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Re-seals field-sealed credentials under the new root key, only behind an approved request (#20744).
+
+After ``AUTOBOT_SECRETS_ROOT_KEY`` is rotated, every ``fe1.`` value fails to open. The proposal
+(``api/admin_field_reseal.py``) is an ordinary approval-gate request; approving it runs
+:func:`execute_field_reseal`, which opens each registered value under ``AUTOBOT_SECRETS_ROOT_KEY_PREVIOUS``
+and seals it under the current key. Idempotent: a value that already opens under the current key is skipped.
+A value that opens under neither key, or that changed while it was being re-sealed, keeps its stored bytes
+and is named in the outcome. The outcome records site names and counts, never a value (#17038).
+"""
+
+from __future__ import annotations
+
+import binascii
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+from autobot_shared.field_encryption import FieldDecryptionError, reseal_field, reseal_tagged, storage_context
+from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.secrets_envelope import load_previous_root_key
+from services.approval_execution import register_post_approval_action
+from services.field_reseal_sites import FIELD_SITES, FieldSite, redis_sites
+from services.kb_cleanup_proposals import record_cleanup_outcome
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from models.approval import Approval
+
+logger = get_logger(__name__)
+
+#: The ``context["action"]`` value a proposal names to route here.
+ACTION = "field_seal_reseal"
+#: The production module that PROPOSES this action (#17315).
+PROPOSED_BY = "api.admin_field_reseal"
+RESOURCE = "field-sealed credentials"
+PM_SITE = "company_pm_config"
+
+# Compare-and-set: the write lands only if the value is still the one that was read, so a save made
+# by the product while this runs is never overwritten with a re-sealed copy of the older value.
+_CAS_SCRIPT = "if redis.call('GET', KEYS[1]) == ARGV[1] then redis.call('SET', KEYS[1], ARGV[2]) return 1 end return 0"
+
+
+#: What one corrupt or unreadable value can raise: it becomes one named failure, never an aborted batch.
+_UNREADABLE = (FieldDecryptionError, RuntimeError, binascii.Error, ValueError)
+
+
+@dataclass
+class SiteOutcome:
+    """What happened to one site's values. ``failed`` holds names and ids, never values."""
+
+    name: str
+    resealed: int = 0
+    unchanged: int = 0
+    failed: list[str] = field(default_factory=list)
+
+    def describe(self) -> str:
+        text = f"{self.name}: {self.resealed} re-sealed, {self.unchanged} unchanged"
+        return f"{text}, FAILED {', '.join(self.failed)}" if self.failed else text
+
+
+def _as_text(raw: Any) -> str:
+    return raw.decode("utf-8") if isinstance(raw, bytes) else raw
+
+
+async def _reseal_redis_site(redis: Any, site: FieldSite, previous: bytes) -> SiteOutcome:
+    out = SiteOutcome(site.name)
+    raw = await redis.get(site.location)
+    if not raw:
+        out.unchanged = 1
+        return out
+    stored = _as_text(raw)
+    try:
+        fresh = reseal_tagged(stored, context=storage_context("redis", site.location), previous_root_key=previous)
+    except _UNREADABLE as exc:
+        logger.error("Re-seal of %s failed: %s", site.name, type(exc).__name__)
+        out.failed.append(site.name)
+        return out
+    if fresh is None:
+        out.unchanged = 1
+    elif await redis.eval(_CAS_SCRIPT, 1, site.location, stored, fresh):
+        out.resealed = 1
+    else:
+        out.failed.append(f"{site.name} (changed while re-sealing)")
+    return out
+
+
+async def _reseal_redis_site_isolated(redis: Any, site: FieldSite, previous: bytes) -> SiteOutcome:
+    """One site's Redis error is that site's failure, never the batch's: the others still re-seal and are counted."""
+    try:
+        return await _reseal_redis_site(redis, site, previous)
+    except Exception as exc:  # noqa: BLE001 -- any Redis/transport error; CancelledError still propagates
+        logger.error("Re-seal of %s failed: %s", site.name, type(exc).__name__)
+        return SiteOutcome(site.name, failed=[f"{site.name} (Redis error)"])
+
+
+async def _reseal_pm_row(session: "AsyncSession", row: Any, previous: bytes, out: SiteOutcome) -> None:
+    from sqlalchemy import update
+
+    from llc.sync.outbound_sync import pm_config_context
+    from user_management.models.organization import Organization
+
+    try:
+        fresh = reseal_field(row.external_pm_config, context=pm_config_context(row.id), previous_root_key=previous)
+    except _UNREADABLE as exc:
+        logger.error("Re-seal of a company PM config failed: %s", type(exc).__name__)
+        out.failed.append(f"organization {row.id}")
+        return
+    if fresh is None:
+        out.unchanged += 1
+        return
+    moved = await session.execute(
+        update(Organization)
+        .where(Organization.id == row.id, Organization.external_pm_config == row.external_pm_config)
+        .values(external_pm_config=fresh)
+    )
+    if moved.rowcount:
+        out.resealed += 1
+    else:
+        out.failed.append(f"organization {row.id} (changed while re-sealing)")
+
+
+async def _reseal_pm_configs(session: "AsyncSession", previous: bytes) -> SiteOutcome:
+    from sqlalchemy import select
+
+    from user_management.models.organization import Organization
+
+    out = SiteOutcome(PM_SITE)
+    rows = await session.execute(
+        select(Organization.id, Organization.external_pm_config).where(Organization.external_pm_config.isnot(None))
+    )
+    for row in rows.all():
+        await _reseal_pm_row(session, row, previous, out)
+    return out
+
+
+async def _reseal_all(session: "AsyncSession", previous: bytes) -> list[SiteOutcome]:
+    outcomes = [await _reseal_pm_configs(session, previous)]
+    redis = await get_async_redis_client()
+    for site in redis_sites():
+        if redis is None:
+            outcomes.append(SiteOutcome(site.name, failed=[f"{site.name} (Redis unavailable)"]))
+        else:
+            outcomes.append(await _reseal_redis_site_isolated(redis, site, previous))
+    return outcomes
+
+
+def _not_here() -> list[str]:
+    return [f"{site.name}: not re-sealed here ({site.reseal_note})" for site in FIELD_SITES if not site.resealable]
+
+
+async def execute_field_reseal(approval: "Approval", session: "AsyncSession") -> None:
+    """Re-seal every registered value the approved gate named, and record what happened."""
+    try:
+        previous = load_previous_root_key()
+    except RuntimeError:
+        await _record(approval, session, False, "AUTOBOT_SECRETS_ROOT_KEY_PREVIOUS is not usable; nothing was changed")
+        return
+    outcomes = await _reseal_all(session, previous)
+    lines = [o.describe() for o in outcomes] + _not_here()
+    await _record(approval, session, not any(o.failed for o in outcomes), "; ".join(lines))
+
+
+async def _record(approval: "Approval", session: "AsyncSession", done: bool, reason: str) -> None:
+    await record_cleanup_outcome(
+        approval,
+        session,
+        operation="field_seal.reseal",
+        done=done,
+        resource=RESOURCE,
+        summary="Field-seal re-key",
+        reason=reason,
+    )
+
+
+def register_field_reseal() -> None:
+    """Idempotent. Server-only and admin-decided: this approves rewriting stored credential data."""
+    register_post_approval_action(
+        ACTION, execute_field_reseal, proposed_by=PROPOSED_BY, server_only=True, admin_only=True
+    )
+
+
+__all__ = ["ACTION", "PROPOSED_BY", "execute_field_reseal", "register_field_reseal"]
