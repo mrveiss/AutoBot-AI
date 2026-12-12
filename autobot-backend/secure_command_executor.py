@@ -35,7 +35,8 @@ from security.command_patterns import (
     check_dangerous_patterns,
 )
 from security.command_segments import command_segments, unparsed_segment_reasons
-from security.docker_exec_check import docker_args, docker_escape_findings, split_or_fallback
+from security.container_cli_check import container_cli_findings
+from security.docker_exec_check import split_or_fallback
 from services.tool_output_filter import get_tool_output_filter
 from utils.command_utils import execute_shell_command
 
@@ -130,14 +131,10 @@ def _check_argument_aware_risk(command: str) -> Tuple["CommandRisk", List[str]] 
         return None
 
     # 1. Docker escape flags — `docker run --privileged …` etc.
-    docker_tokens = docker_args(tokens)
-    if docker_tokens is not None:
-        flagged_docker = docker_escape_findings(docker_tokens, command)
-        if flagged_docker:
-            return (
-                CommandRisk.FORBIDDEN,
-                [f"Docker escape flag: {flag}" for flag in flagged_docker],
-            )
+    # #22871: also nerdctl, ctr/crictl/kubectl exec, wrappers, sh -c and xargs.
+    container_findings = container_cli_findings(command)
+    if container_findings:
+        return (CommandRisk.FORBIDDEN, container_findings)
 
     # 2. `find` SUID / setgid recon.
     if tokens[0] == "find":

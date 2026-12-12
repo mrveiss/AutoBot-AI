@@ -42,7 +42,7 @@ WHAT THIS CANNOT SEE (known limits, reported as gaps)
 * An import inside a string that is not an import counts as one.
 * CI selection: `python-paths.yml` covers `autobot-frontend/src/**` and `autobot-slm-frontend/src/**` (#17885), so a
   frontend source change runs the python suite and this gate. The pre-push hook selects the gate through the `roots=`
-  declared for the frontend reach (`_reach_roots_record.py`).
+  declared for the frontend reach (`_reach_roots_record*.py`).
 """
 
 from __future__ import annotations

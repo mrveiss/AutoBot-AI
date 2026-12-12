@@ -8,13 +8,14 @@ Entity Model - Extracted entity representation for ECL pipeline.
 Issue #759: Knowledge Pipeline Foundation - Extract, Cognify, Load (ECL).
 """
 
-from datetime import datetime
 from typing import Any, Dict, List, Literal
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from autobot_shared.time_utils import now_utc
+
+from ._serialization import IsoDatetime
 
 EntityType = Literal[
     "PERSON",
@@ -36,10 +37,6 @@ class Entity(BaseModel):
     with relationships to other entities and supporting evidence.
     """
 
-    model_config = ConfigDict(
-        json_encoders={datetime: lambda v: v.isoformat(), UUID: str},
-    )
-
     id: UUID = Field(default_factory=uuid4, description="Unique entity ID")
     name: str = Field(..., description="Entity name as mentioned in text")
     canonical_name: str = Field(..., description="Normalized/standardized name for deduplication")
@@ -53,5 +50,5 @@ class Entity(BaseModel):
     source_document_id: UUID = Field(..., description="Primary source document ID")
     confidence: float = Field(default=1.0, ge=0.0, le=1.0, description="Extraction confidence score")
     extraction_count: int = Field(default=1, description="Number of times entity was extracted")
-    created_at: datetime = Field(default_factory=now_utc, description="Entity creation timestamp")
-    updated_at: datetime = Field(default_factory=now_utc, description="Last update timestamp")
+    created_at: IsoDatetime = Field(default_factory=now_utc, description="Entity creation timestamp")
+    updated_at: IsoDatetime = Field(default_factory=now_utc, description="Last update timestamp")

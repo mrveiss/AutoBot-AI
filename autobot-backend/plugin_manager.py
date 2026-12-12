@@ -527,7 +527,7 @@ async def update_plugin_config(
             validate_plugin_config(plugin_name, config_update.config, schema)
         except PluginLoadError as exc:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=str(exc),
             ) from exc
 

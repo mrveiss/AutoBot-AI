@@ -1512,8 +1512,8 @@ class MetricsQuery(BaseModel):
 
 
 class ThresholdUpdate(BaseModel):
-    category: str
-    metric: str
+    category: str = Field(..., max_length=64, pattern=r"^[a-z0-9_]{1,64}\z")
+    metric: str = Field(..., max_length=64, pattern=r"^[a-z0-9_]{1,64}\z")
     threshold: float
     comparison: str = Field(..., pattern=r"^(gt|lt|eq)\z")
 

@@ -3,6 +3,7 @@
 requests
 aiohttp
 httpx
+httpx2  # production dep (backend + slm requirements.txt, #22933): authlib httpx_client and starlette TestClient need it
 aiofiles
 asyncssh  # production dep (requirements.txt); pki/distributor.py + pki/configurator.py import it unconditionally, so pki/test_renewal.py fails collection without it (#13086)
 # #14551: production dep (autobot-backend/requirements.txt, #10932 content-reach

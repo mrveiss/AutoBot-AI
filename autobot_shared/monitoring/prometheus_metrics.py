@@ -651,6 +651,10 @@ class PrometheusMetricsManager:
         """Record a WebSocket error."""
         self._websocket.record_error(namespace, error_type)
 
+    def record_websocket_message_dropped(self, namespace: str, reason: str) -> None:
+        """Record a WebSocket message that was dropped instead of delivered."""
+        self._websocket.record_message_dropped(namespace, reason)
+
     def set_websocket_active_connections(self, namespace: str, count: int) -> None:
         """Set the number of active WebSocket connections."""
         self._websocket.set_active_connections(namespace, count)
@@ -879,11 +883,7 @@ class PrometheusMetricsManager:
         self._mobile_device.record_push_sent(platform, status)
 
     def record_device_cleanup_removed(self, count: int) -> None:
-        """Record devices removed by the cleanup job.
-
-        Args:
-            count: Number of devices removed
-        """
+        """Record devices removed by the cleanup job."""
         self._mobile_device.record_cleanup_removed(count)
 
     def set_active_device_count(self, platform: str, count: int) -> None:
