@@ -158,7 +158,9 @@ class TestWhisperLoadableAfterADependencyFailure:
 
     def test_a_recorded_transformers_failure_makes_it_not_loadable(self, monkeypatch):
         module = self._ready(monkeypatch)
-        monkeypatch.setattr(module, "recorded_failure", lambda name: ImportError("x") if name == "transformers" else None)
+        monkeypatch.setattr(
+            module, "recorded_failure", lambda name: ImportError("x") if name == "transformers" else None
+        )
         assert module.whisper_loadable() is False
         assert module.whisper_dependency_failed() is True
 
