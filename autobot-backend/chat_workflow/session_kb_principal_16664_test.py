@@ -26,3 +26,10 @@ def test_a_turn_with_no_user_reads_as_system_scope_not_as_anyone():
 
 def test_an_org_stamp_without_a_user_does_not_become_a_user_principal():
     assert _session(org_id="o1").kb_principal() is SYSTEM_SCOPE
+
+
+def test_a_superadmin_session_stays_scoped_because_a_session_carries_no_verified_role():
+    """Chat grounding does not get the root read (#20346): the session stamps user and org, never a role."""
+    principal = _session(user_id="A", org_id="o1", role="superadmin").kb_principal()
+
+    assert principal.is_superadmin is False
