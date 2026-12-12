@@ -59,10 +59,7 @@ class _Db:
 
 @pytest.fixture()
 def route(monkeypatch):
-    try:
-        mod = _load_route()
-    except Exception as exc:
-        pytest.skip(f"SLM secrets route not importable here: {exc}")
+    mod = _load_route()  # an import failure is a finding, never a skip
     calls = {"manager": [], "mirror": []}
 
     class Manager:
