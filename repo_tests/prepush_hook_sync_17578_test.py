@@ -52,10 +52,19 @@ _STALE_MANAGED = "#!/usr/bin/env bash\n# AutoBot pre-push, two revisions ago\nex
 _UNMANAGED = "#!/usr/bin/env bash\n# my own hook\nexit 0\n"
 
 
-def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess:
+def _git(cwd: Path, *args: str, sync_branch: str | None = None) -> subprocess.CompletedProcess:
     """#15246/#18940: isolated env -- an inherited GIT_DIR would point these calls at
-    the real repository instead of the throwaway one under tmp_path."""
-    return git(cwd, *args, check=False)
+    the real repository instead of the throwaway one under tmp_path.
+
+    #17921: the hooks sync only on one branch (scripts/lib/hook-sync-guard.sh, default `main`). A checkout to
+    *sync_branch* names that branch, so the behaviour under test runs; hook_shared_sync_main_only_test.py owns
+    proving every other branch is skipped.
+    """
+    if sync_branch is None:
+        return git(cwd, *args, check=False)
+    env = {**isolated_git_env(), "AUTOBOT_HOOK_SYNC_BRANCH": sync_branch}
+    argv = ["git", "-C", str(cwd), *args]
+    return subprocess.run(argv, capture_output=True, text=True, env=env, check=False)  # nosec B603  # fixed argv
 
 
 def _seed(tmp_path: Path) -> Path:
@@ -63,6 +72,7 @@ def _seed(tmp_path: Path) -> Path:
     repo = tmp_path / "repo"
     (repo / "scripts" / "hooks").mkdir(parents=True)
     (repo / "tools" / "git-hooks").mkdir(parents=True)
+    (repo / "scripts" / "lib").mkdir(parents=True)
     make_repo(repo, default_branch="main")
 
     for src, dest in (
@@ -70,6 +80,7 @@ def _seed(tmp_path: Path) -> Path:
         (REPO_ROOT / "scripts" / "hooks" / "post-checkout", repo / "scripts" / "hooks" / "post-checkout"),
         (REPO_ROOT / "scripts" / "hooks" / "post-merge", repo / "scripts" / "hooks" / "post-merge"),
         (_TRACKED_PREPUSH, repo / "tools" / "git-hooks" / "pre-push"),
+        (REPO_ROOT / "scripts" / "lib" / "hook-sync-guard.sh", repo / "scripts" / "lib" / "hook-sync-guard.sh"),
     ):
         dest.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
         dest.chmod(0o755)
@@ -110,7 +121,7 @@ class TestTheEventHooksConverge:
         _wire_event_hook(repo, "post-checkout")
         live = _install_hook(repo, "pre-push", _STALE_MANAGED)
 
-        _git(repo, "checkout", "other")
+        _git(repo, "checkout", "other", sync_branch="other")
 
         assert live.read_text(encoding="utf-8") == _tracked_text()
 
@@ -139,7 +150,7 @@ class TestTheEventHooksConverge:
         _wire_event_hook(repo, "post-checkout")
         live = repo / ".git" / "hooks" / "pre-push"
 
-        _git(repo, "checkout", "other")
+        _git(repo, "checkout", "other", sync_branch="other")
 
         assert live.is_file()
         assert live.read_text(encoding="utf-8") == _tracked_text()
@@ -150,7 +161,7 @@ class TestTheEventHooksConverge:
         _wire_event_hook(repo, "post-checkout")
         live = _install_hook(repo, "pre-push", _STALE_MANAGED)
 
-        _git(repo, "checkout", "other")
+        _git(repo, "checkout", "other", sync_branch="other")
 
         assert live.stat().st_mode & 0o111
 
@@ -168,7 +179,7 @@ class TestWhatTheSyncMustNotDo:
         _wire_event_hook(repo, "post-checkout")
         _install_hook(repo, "pre-push", _UNMANAGED)
 
-        _git(repo, "checkout", "other")
+        _git(repo, "checkout", "other", sync_branch="other")
 
         backups = list((repo / ".git" / "hooks").glob("pre-push.bak.*"))
         assert backups, "the developer's own hook was replaced with no backup"
@@ -315,7 +326,7 @@ class TestTheVersionSkewBetweenHookAndInstaller:
         _git(repo, "branch", "--force", "other", "main")
         live = _install_hook(repo, "pre-push", _STALE_MANAGED)
 
-        completed = _git(repo, "checkout", "other")
+        completed = _git(repo, "checkout", "other", sync_branch="other")
         output = completed.stdout + completed.stderr
 
         # Not synced, and -- the point -- no full install either.
@@ -355,7 +366,7 @@ class TestProvenance:
         _wire_event_hook(repo, "post-checkout")
         _install_hook(repo, "pre-push", _STALE_MANAGED)
 
-        completed = _git(repo, "checkout", "other")
+        completed = _git(repo, "checkout", "other", sync_branch="other")
         output = completed.stdout + completed.stderr
 
         assert "pre-push now" in output, output
@@ -367,6 +378,6 @@ class TestProvenance:
         _wire_event_hook(repo, "post-checkout")
         _install_hook(repo, "pre-push", _tracked_text())
 
-        completed = _git(repo, "checkout", "other")
+        completed = _git(repo, "checkout", "other", sync_branch="other")
 
         assert "pre-push now" not in (completed.stdout + completed.stderr)
