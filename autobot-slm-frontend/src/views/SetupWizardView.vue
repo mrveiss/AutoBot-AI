@@ -344,7 +344,7 @@
         </p>
 
         <div class="secrets-form">
-          <div class="secret-entry">
+          <div class="secret-entry"><!-- First-run exception (#22630) to the single secrets home; SLM vault only -->
             <h3>{{ $t('setupWizardView.huggingFaceToken') }}</h3>
             <p class="secret-desc">
               {{ $t('setupWizardView.requiredForTTSVoice') }}
