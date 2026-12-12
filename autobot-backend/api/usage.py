@@ -19,7 +19,7 @@ import io
 from datetime import timedelta
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 
 from api.schemas_analytics import (
@@ -31,9 +31,13 @@ from api.schemas_analytics import (
 )
 from api.schemas_common import UsageRecordResponse
 from auth_middleware import check_admin_permission, get_current_user
+from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.principal import resolve_principal_id
 from autobot_shared.time_utils import now_utc, utc_timestamp
+from llm_shared.run_credentials import llm_principal_scope_for
+from services.chat_budget_gate import record_tenant_spend
 from services.llm_cost_tracker import get_cost_tracker
 
 logger = get_logger(__name__)
@@ -156,15 +160,15 @@ async def get_my_usage(
     Issue #1807: Personal usage dashboard data.
     """
     tracker = get_cost_tracker()
-    user_id: str = current_user.get("username", "")
-    if not user_id:
+    keys = _caller_keys(current_user)
+    if not keys:
         return {"found": False, "message": "User identity not available"}
 
-    data = await tracker.get_cost_by_user(user_id)
+    data = await tracker.get_cost_by_user(keys[0])
 
     # Enrich with recent usage records filtered to this user
     recent = await tracker.get_recent_usage(limit=200)
-    user_recent = [r for r in recent if r.get("user_id") == user_id][:50]
+    user_recent = [r for r in recent if r.get("user_id") in keys][:50]
 
     return {
         **data,
@@ -175,6 +179,34 @@ async def get_my_usage(
 # ============================================================================
 # RECORD ENDPOINT
 # ============================================================================
+
+
+def _caller_id(current_user: dict) -> str:
+    """The id the caller's spend is kept under: the canonical principal id the chat gate reads, else the username."""
+    return resolve_principal_id(current_user) or current_user.get("username", "")
+
+
+def _caller_keys(current_user: dict) -> list[str]:
+    """The keys a caller's usage is read under: their principal id alone, else (no id) their username.
+
+    A username can equal ANOTHER principal's id (ids are not a fixed format: id, user_id or sub, run:/device:
+    names), so a caller with an id never reads the username key. Records stored under a username stay stored
+    and readable by admins (``/by-user/{user_id}``).
+    """
+    key = _caller_id(current_user)
+    return [key] if key else []
+
+
+def _event_user(body: UsageRecordEndpointRequest, current_user: dict) -> str:
+    """The user the event is billed to: the caller, or whoever an admin names (403 for anyone else).
+
+    The caller is their principal id (what chat spend and the budget gate use). The username counts only for a
+    caller with no principal id: elsewhere it could equal another user's id and bill them.
+    """
+    own = resolve_principal_id(current_user) or current_user.get("username", "")
+    if body.user_id and body.user_id != own and not is_admin_role(current_user.get("role")):
+        raise HTTPException(status_code=403, detail="Only an admin may record usage for another user")
+    return body.user_id or own
 
 
 @router.post("/record", response_model=UsageRecordResponse)
@@ -191,24 +223,26 @@ async def record_usage_event(
     Record a single LLM usage event.
 
     Called from LLM handlers after each API call to track tokens and cost.
-    The user_id in the body is used if provided; otherwise falls back to the
-    authenticated user's username.
+    The event is the authenticated user's. Naming another user in the body is
+    for admins only (403 otherwise): it writes that user's budget counters.
 
     Issue #1807: Billing-ready usage event ingestion.
     """
     tracker = get_cost_tracker()
-    user_id = body.user_id or current_user.get("username", "")
-    record = await tracker.track_usage(
-        provider=body.provider,
-        model=body.model,
-        input_tokens=body.input_tokens,
-        output_tokens=body.output_tokens,
-        session_id=body.session_id,
-        user_id=user_id,
-        agent_id=body.agent_id,
-        latency_ms=body.latency_ms,
-        success=body.success,
-    )
+    user_id = _event_user(body, current_user)
+    with llm_principal_scope_for(current_user):  # the tracker's hourly counters name the caller's organisation (#20586)
+        record = await tracker.track_usage(
+            provider=body.provider,
+            model=body.model,
+            input_tokens=body.input_tokens,
+            output_tokens=body.output_tokens,
+            session_id=body.session_id,
+            user_id=user_id,
+            agent_id=body.agent_id,
+            latency_ms=body.latency_ms,
+            success=body.success,
+        )
+        await record_tenant_spend(record)  # the organisation's daily total, as every other tracked chat path writes it
     return {
         "recorded": True,
         "cost_usd": record.cost_usd,

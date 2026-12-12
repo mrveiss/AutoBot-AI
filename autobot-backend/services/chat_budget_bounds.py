@@ -22,7 +22,7 @@ from typing import Dict, Tuple
 
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
-from services.budget_policy import get_namespace_period_spend
+from services.budget_policy import get_namespace_period_spend, period_bucket
 
 logger = get_logger(__name__)
 
@@ -40,19 +40,23 @@ OUTAGE_LOG_INTERVAL_SECONDS: float = env_float_clamped(
     "AUTOBOT_CHAT_BUDGET_OUTAGE_LOG_INTERVAL_SECONDS", default=60.0, min_v=1.0, max_v=3600.0
 )
 
-_spend_cache: Dict[Tuple[str, str, str], Tuple[float, float]] = {}  # key -> (expires_at, spend)
+_spend_cache: Dict[Tuple[str, str, str], Tuple[float, float, str]] = {}  # key -> (expires_at, spend, bucket)
 _outage_log = {"last": float("-inf"), "suppressed": 0}
 
 
 async def cached_spend(namespace: str, subject_id: str, period: str) -> float:
-    """``get_namespace_period_spend`` reused for :data:`SPEND_CACHE_TTL_SECONDS`."""
-    key, now = (namespace, subject_id, period), time.monotonic()
+    """``get_namespace_period_spend`` reused for :data:`SPEND_CACHE_TTL_SECONDS`, never across a period boundary.
+
+    One entry per subject and period, holding the calendar bucket it measured: a read of an exhausted hour is a
+    miss in the next one and is overwritten, so the cache does not grow by an entry per hour.
+    """
+    key, now, bucket = (namespace, subject_id, period), time.monotonic(), period_bucket(period)
     hit = _spend_cache.get(key)
-    if hit is not None and hit[0] > now:
+    if hit is not None and hit[0] > now and hit[2] == bucket:
         return hit[1]
     spend = await get_namespace_period_spend(namespace, subject_id, period)
     if SPEND_CACHE_TTL_SECONDS > 0:
-        _spend_cache[key] = (now + SPEND_CACHE_TTL_SECONDS, spend)
+        _spend_cache[key] = (now + SPEND_CACHE_TTL_SECONDS, spend, bucket)
     return spend
 
 
