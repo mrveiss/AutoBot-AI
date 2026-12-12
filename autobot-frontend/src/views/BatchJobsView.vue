@@ -4,8 +4,8 @@
 <!--
   BatchJobsView — Batch Processing, moved here from the SLM console (#20644).
   Lists the signed-in user's batch jobs (the backend scopes them to their owner, #21650), with counts by
-  status, a status filter, create, retry (run again) and remove. Loading, a failed load, and an empty
-  list each have their own state, so an outage never reads as "no jobs".
+  status, a status filter, create, retry (run again), cancel (keeps the job) and remove. Loading, a failed load,
+  and an empty list each have their own state, so an outage never reads as "no jobs".
 -->
 <template>
   <div class="flex flex-col gap-4 p-6">
@@ -72,6 +72,7 @@
         :job="job"
         :busy="busy"
         @run="runJob"
+        @cancel="cancelJob"
         @remove="removeJob"
       />
     </div>
@@ -89,8 +90,9 @@ import BatchCreateJobModal from '@/components/batch/BatchCreateJobModal.vue'
 import { useBatchJobsScreen } from '@/composables/useBatchJobsScreen'
 
 const { t } = useI18n()
-const { state, busy, actionError, createOpen, createError, openCreate, createJob, runJob, removeJob, filterBy } =
-  useBatchJobsScreen()
+const {
+  state, busy, actionError, createOpen, createError, openCreate, createJob, runJob, cancelJob, removeJob, filterBy,
+} = useBatchJobsScreen()
 
 const STATUSES = ['pending', 'running', 'completed', 'failed', 'cancelled'] as const
 

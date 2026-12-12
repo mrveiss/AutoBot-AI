@@ -81,6 +81,9 @@ export function useBatchJobsScreen() {
   const runJob = (job: BatchJob) =>
     runner.run(() => state.runJob(job.job_id), job.status === 'failed' ? 'batchJobs.errors.retry' : 'batchJobs.errors.run')
 
+  /** Non-destructive cancel (#18751): the job and its logs stay; the client reloads the list afterwards. */
+  const cancelJob = (job: BatchJob) => runner.run(() => state.cancelJob(job.job_id), 'batchJobs.errors.cancel')
+
   async function removeJob(job: BatchJob): Promise<void> {
     const active = job.status === 'pending' || job.status === 'running'
     const ok = await confirm({
@@ -99,5 +102,5 @@ export function useBatchJobsScreen() {
   })
   onScopeDispose(() => state.stopPolling())
 
-  return { state, ...runner, ...dialog, runJob, removeJob, filterBy }
+  return { state, ...runner, ...dialog, runJob, cancelJob, removeJob, filterBy }
 }

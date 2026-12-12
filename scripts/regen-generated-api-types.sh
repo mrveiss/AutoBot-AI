@@ -11,7 +11,7 @@
 # Usage: scripts/regen-generated-api-types.sh                  regenerate both
 #        scripts/regen-generated-api-types.sh main|slm [FILE...]
 #   main  autobot-frontend/src/types/generated/api.ts
-#   slm   autobot-slm-frontend/openapi.json and autobot-slm-frontend/src/types/generated/api.ts
+#   slm   autobot-slm-frontend/src/types/generated/api.ts (its openapi.json input is git-ignored, #22745)
 #   FILE  the staged files pre-commit passes: the target is regenerated only when one of them can shape
 #         the schema (defines a router, a route or a pydantic model, or is the dumper), so commits that
 #         touch neither skip the ~45 s dump. Routers live in a dozen directories, so this reads content
@@ -99,6 +99,7 @@ regen_main() {
 }
 
 # The SLM schema is written the way the gate writes it: x-websocket-paths dropped, keys sorted, indent 2.
+# The dump already has prose stripped (strip_prose, #22745); the file is git-ignored input, never committed.
 regen_slm() {
     mkdir -p data logs static config autobot-slm-backend/data
     PYTHONPATH="$ROOT:$ROOT/autobot-slm-backend${PYTHONPATH:+:$PYTHONPATH}" \
